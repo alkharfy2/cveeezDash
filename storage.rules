@@ -1,0 +1,36 @@
+rules_version = '2';
+
+// Craft rules based on data in your Firestore database
+// allow write: if firestore.get(
+//    /databases/(default)/documents/users/$(request.auth.uid)).data.isAdmin;
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Profile photos
+    match /profile-photos/{fileName} {
+      // Allow authenticated users to read all profile photos
+      allow read: if request.auth != null;
+
+      // Allow authenticated users to upload their own profile photos
+      // File must be an image and less than 5MB
+      allow write: if request.auth != null
+                   && request.resource.size < 5 * 1024 * 1024
+                   && request.resource.contentType.matches('image/.*');
+    }
+
+    // Task attachments
+    match /task-attachments/{fileName} {
+      // Allow authenticated users to read all task attachments
+      allow read: if request.auth != null;
+
+      // Allow authenticated users to upload task attachments
+      // File must be less than 10MB
+      allow write: if request.auth != null
+                   && request.resource.size < 10 * 1024 * 1024;
+    }
+
+    // Deny all other reads and writes by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

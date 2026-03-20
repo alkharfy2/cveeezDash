@@ -1,0 +1,10 @@
+# Notification Sound File
+
+This file should be a real MP3 audio file for notification sounds.
+
+To add a proper notification sound:
+1. Find a free notification sound (e.g., from freesound.org)
+2. Download it as MP3 format
+3. Place it here as notification.mp3
+
+For now, we'll create a silent placeholder.

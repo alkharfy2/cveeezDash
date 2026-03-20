@@ -1,0 +1,19 @@
+# Settings to manage and configure a Firebase App Hosting backend.
+# https://firebase.google.com/docs/app-hosting/configure
+
+runConfig:
+  # Increase this value if you'd like to automatically spin up
+  # more instances in response to increased traffic.
+  maxInstances: 2
+  # Increased memory for build process - Next.js 15 with large dependencies
+  memory: 2GiB
+  cpu: 2
+  # Increase timeout for build process
+  minInstances: 0
+
+env:
+  # Build environment settings
+  - variable: NODE_OPTIONS
+    value: "--max-old-space-size=4096"
+  - variable: NODE_ENV
+    value: "production"

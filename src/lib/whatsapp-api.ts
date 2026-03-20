@@ -1,0 +1,358 @@
+// WhatsApp Cloud API Service — Server-side only
+// Handles sending messages and media operations via Meta Graph API
+
+const getApiBase = () =>
+  `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || 'v22.0'}`;
+const getPhoneNumberId = () => process.env.WHATSAPP_PHONE_NUMBER_ID!;
+const getAccessToken = () => process.env.WHATSAPP_ACCESS_TOKEN!;
+
+interface WhatsAppApiError {
+  error: {
+    message: string;
+    type: string;
+    code: number;
+    error_subcode?: number;
+    fbtrace_id?: string;
+  };
+}
+
+async function callWhatsAppApi(
+  endpoint: string,
+  method: 'GET' | 'POST' = 'POST',
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  body?: Record<string, any>
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+): Promise<any> {
+  const url = `${getApiBase()}/${endpoint}`;
+  const options: RequestInit = {
+    method,
+    headers: {
+      Authorization: `Bearer ${getAccessToken()}`,
+      'Content-Type': 'application/json',
+    },
+  };
+
+  if (body && method === 'POST') {
+    options.body = JSON.stringify(body);
+  }
+
+  const response = await fetch(url, options);
+  const data = await response.json();
+
+  if (!response.ok) {
+    const apiError = data as WhatsAppApiError;
+    const errMsg = apiError.error?.message || 'Unknown API error';
+    const errCode = apiError.error?.code || response.status;
+    const fbtrace = apiError.error?.fbtrace_id || '';
+    console.error(`WhatsApp API Error [${errCode}]: ${errMsg} (fbtrace: ${fbtrace})`);
+    throw new Error(`فشل في التواصل مع WhatsApp API: ${errMsg} (code: ${errCode})`);
+  }
+
+  return data;
+}
+
+// ====== إرسال رسائل ======
+
+export async function sendTextMessage(to: string, text: string, replyToMessageId?: string): Promise<string> {
+  const payload: Record<string, unknown> = {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to,
+    type: 'text',
+    text: { body: text },
+  };
+  if (replyToMessageId) {
+    payload.context = { message_id: replyToMessageId };
+  }
+  const data = await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', payload);
+  return data.messages?.[0]?.id || '';
+}
+
+export async function sendTemplateMessage(
+  to: string,
+  templateName: string,
+  languageCode: string,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  components?: any[]
+): Promise<string> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const template: Record<string, any> = {
+    name: templateName,
+    language: { code: languageCode },
+  };
+  if (components?.length) {
+    template.components = components;
+  }
+
+  const data = await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', {
+    messaging_product: 'whatsapp',
+    to,
+    type: 'template',
+    template,
+  });
+  return data.messages?.[0]?.id || '';
+}
+
+export async function sendImageMessage(
+  to: string,
+  imageUrl: string,
+  caption?: string
+): Promise<string> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const image: Record<string, any> = { link: imageUrl };
+  if (caption) image.caption = caption;
+
+  const data = await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', {
+    messaging_product: 'whatsapp',
+    to,
+    type: 'image',
+    image,
+  });
+  return data.messages?.[0]?.id || '';
+}
+
+export async function sendDocumentMessage(
+  to: string,
+  documentUrl: string,
+  filename: string,
+  caption?: string
+): Promise<string> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const document: Record<string, any> = { link: documentUrl, filename };
+  if (caption) document.caption = caption;
+
+  const data = await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', {
+    messaging_product: 'whatsapp',
+    to,
+    type: 'document',
+    document,
+  });
+  return data.messages?.[0]?.id || '';
+}
+
+export async function sendInteractiveButtons(
+  to: string,
+  bodyText: string,
+  buttons: Array<{ id: string; title: string }>
+): Promise<string> {
+  const data = await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', {
+    messaging_product: 'whatsapp',
+    to,
+    type: 'interactive',
+    interactive: {
+      type: 'button',
+      body: { text: bodyText },
+      action: {
+        buttons: buttons.map(b => ({
+          type: 'reply',
+          reply: { id: b.id, title: b.title },
+        })),
+      },
+    },
+  });
+  return data.messages?.[0]?.id || '';
+}
+
+// ====== Reactions ======
+
+export async function sendReaction(
+  to: string,
+  messageId: string,
+  emoji: string
+): Promise<string> {
+  const data = await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to,
+    type: 'reaction',
+    reaction: { message_id: messageId, emoji },
+  });
+  return data.messages?.[0]?.id || '';
+}
+
+export async function markMessageAsRead(messageId: string): Promise<void> {
+  await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', {
+    messaging_product: 'whatsapp',
+    status: 'read',
+    message_id: messageId,
+  });
+}
+
+// ====== Typing Indicator ======
+
+export async function sendTypingIndicator(messageId: string): Promise<void> {
+  await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', {
+    messaging_product: 'whatsapp',
+    status: 'read',
+    message_id: messageId,
+    typing_indicator: { type: 'text' },
+  });
+}
+
+// ====== Interactive List ======
+
+export async function sendInteractiveList(
+  to: string,
+  header: string,
+  body: string,
+  footer: string,
+  buttonText: string,
+  sections: Array<{
+    title: string;
+    rows: Array<{ id: string; title: string; description?: string }>;
+  }>
+): Promise<string> {
+  const data = await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to,
+    type: 'interactive',
+    interactive: {
+      type: 'list',
+      header: { type: 'text', text: header },
+      body: { text: body },
+      footer: { text: footer },
+      action: { button: buttonText, sections },
+    },
+  });
+  return data.messages?.[0]?.id || '';
+}
+
+// ====== CTA URL Button ======
+
+export async function sendCtaUrlButton(
+  to: string,
+  bodyText: string,
+  buttonText: string,
+  url: string,
+  headerText?: string,
+  footerText?: string
+): Promise<string> {
+  const interactive: Record<string, unknown> = {
+    type: 'cta_url',
+    body: { text: bodyText },
+    action: {
+      name: 'cta_url',
+      parameters: { display_text: buttonText, url },
+    },
+  };
+  if (headerText) interactive.header = { type: 'text', text: headerText };
+  if (footerText) interactive.footer = { text: footerText };
+
+  const data = await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to,
+    type: 'interactive',
+    interactive,
+  });
+  return data.messages?.[0]?.id || '';
+}
+
+// ====== Media ======
+
+export async function getMediaUrl(mediaId: string): Promise<string> {
+  const data = await callWhatsAppApi(mediaId, 'GET');
+  return data.url;
+}
+
+export async function uploadMedia(
+  fileBuffer: Buffer,
+  mimeType: string,
+  fileName: string
+): Promise<string> {
+  const url = `${getApiBase()}/${getPhoneNumberId()}/media`;
+  const formData = new FormData();
+  formData.append('messaging_product', 'whatsapp');
+  formData.append('type', mimeType);
+  formData.append('file', new Blob([new Uint8Array(fileBuffer)], { type: mimeType }), fileName);
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${getAccessToken()}`,
+    },
+    body: formData,
+  });
+
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(`فشل رفع الملف: ${data.error?.message || response.status}`);
+  }
+  return data.id;
+}
+
+export async function sendMediaByIdMessage(
+  to: string,
+  mediaType: 'image' | 'document' | 'audio' | 'video',
+  mediaId: string,
+  options?: { caption?: string; filename?: string }
+): Promise<string> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const mediaPayload: Record<string, any> = { id: mediaId };
+  if (options?.caption) mediaPayload.caption = options.caption;
+  if (options?.filename && mediaType === 'document') mediaPayload.filename = options.filename;
+
+  const data = await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', {
+    messaging_product: 'whatsapp',
+    to,
+    type: mediaType,
+    [mediaType]: mediaPayload,
+  });
+  return data.messages?.[0]?.id || '';
+}
+
+export async function downloadMedia(mediaUrl: string): Promise<Buffer> {
+  const response = await fetch(mediaUrl, {
+    headers: { Authorization: `Bearer ${getAccessToken()}` },
+  });
+
+  if (!response.ok) {
+    throw new Error(`فشل تحميل الملف: ${response.status} ${response.statusText}`);
+  }
+
+  const arrayBuffer = await response.arrayBuffer();
+  return Buffer.from(arrayBuffer);
+}
+
+// ====== Templates ======
+
+export interface WhatsAppTemplate {
+  id: string;
+  name: string;
+  language: string;
+  status: string;
+  category: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  components: any[];
+}
+
+export async function getMessageTemplates(): Promise<WhatsAppTemplate[]> {
+  const waba = process.env.WHATSAPP_BUSINESS_ACCOUNT_ID;
+  if (!waba) throw new Error('WHATSAPP_BUSINESS_ACCOUNT_ID غير معرّف');
+
+  const data = await callWhatsAppApi(
+    `${waba}/message_templates?fields=id,name,language,status,category,components&limit=100`,
+    'GET'
+  );
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (data.data || []).map((t: any) => ({
+    id: t.id,
+    name: t.name,
+    language: t.language,
+    status: t.status,
+    category: t.category,
+    components: t.components || [],
+  }));
+}
+
+// ====== Utility ======
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function getBusinessProfile(): Promise<any> {
+  return callWhatsAppApi(
+    `${getPhoneNumberId()}/whatsapp_business_profile?fields=about,address,description,email,profile_picture_url,websites,vertical`,
+    'GET'
+  );
+}

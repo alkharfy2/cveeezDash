@@ -1,0 +1,124 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { GoogleGenerativeAI } from '@google/generative-ai';
+import { rateLimit, getClientIp } from '@/lib/rate-limiter';
+
+const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
+
+export async function POST(request: NextRequest) {
+  const limited = rateLimit(getClientIp(request), { maxRequests: 10, windowMs: 60_000 });
+  if (limited) return limited;
+
+  try {
+    const { conversation } = await request.json();
+
+    if (!conversation || typeof conversation !== 'string') {
+      return NextResponse.json(
+        { error: 'المحادثة مطلوبة' },
+        { status: 400 }
+      );
+    }
+
+    // Use Gemini 2.5 Flash - the latest available model
+    const model = genAI.getGenerativeModel({
+      model: 'gemini-2.5-flash',
+      generationConfig: {
+        temperature: 0.7,
+        topP: 0.8,
+        topK: 40,
+      }
+    });
+
+    const prompt = `أنت مساعد ذكي متخصص في تحليل المحادثات بين مقدمي خدمات السير الذاتية (CV) والعملاء. قم بتحليل المحادثة التالية واستخراج البيانات المهمة لنظام إدارة المهام.
+
+المحادثة:
+${conversation}
+
+قم باستخراج البيانات التالية من المحادثة وإرجاعها بصيغة JSON فقط بدون أي نص إضافي:
+
+{
+  "clientName": "اسم العميل الكامل",
+  "clientPhone": "رقم الهاتف الأساسي",
+  "clientEmail": "البريد الإلكتروني الأساسي",
+  "clientJobTitle": "المسمى الوظيفي الحالي",
+  "clientWhatsapp": "رقم واتساب إذا كان مختلف عن الموبايل",
+  "clientAddress": "العنوان الكامل",
+  "clientEducation": "ملخص التعليم (الدرجة + الجامعة + السنة)",
+  "clientSkills": "قائمة المهارات التقنية واللغوية (نص واحد مفصول بفواصل)",
+  "clientExperience": "ملخص الخبرات العملية",
+  "services": [
+    {
+      "type": "نوع الخدمة المطلوبة (مثل: سيرة ذاتية ATS، تحسين بروفايل لينكدإن، إلخ)",
+      "description": "تفاصيل الخدمة",
+      "language": "لغة الخدمة (عربي/إنجليزي/ثنائي)",
+      "deliveryTime": "وقت التسليم المتوقع"
+    }
+  ],
+  "financialTotal": المبلغ الإجمالي المتفق عليه (رقم فقط - استخرجه من سياق المحادثة),
+  "financialCurrency": "العملة (EGP, USD, SAR, AED)",
+  "dueDate": "تاريخ التسليم المتوقع بصيغة YYYY-MM-DD",
+  "notes": "أي ملاحظات إضافية مهمة مثل: المراجع، الشهادات، الروابط المهنية (LinkedIn/GitHub/Portfolio)، التطوع، الجوائز، التفضيلات الوظيفية، معلومات السفر والرخص، وأي تفاصيل أخرى مذكورة"
+}
+
+ملاحظات مهمة:
+- إذا لم تجد بيانات معينة، ضع null
+- استخرج جميع الخدمات المطلوبة من المحادثة
+- اجمع كل التفاصيل الإضافية المهمة في "notes" بشكل منظم
+- إذا لم يكن هناك مبلغ محدد في المحادثة، ضع null في financialTotal
+- تأكد من صحة التواريخ والأرقام
+- إرجع JSON فقط بدون أي نص توضيحي أو تنسيق markdown
+
+أرجع JSON فقط:`;
+
+    const result = await model.generateContent(prompt);
+    const response = await result.response;
+    let text = response.text();
+
+    // تنظيف النص من markdown code blocks
+    text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
+
+    try {
+      const parsedData = JSON.parse(text);
+
+      // التحقق من صحة البيانات
+      const validatedData = {
+        clientName: parsedData.clientName || null,
+        clientPhone: parsedData.clientPhone || null,
+        clientEmail: parsedData.clientEmail || null,
+        clientJobTitle: parsedData.clientJobTitle || null,
+        clientWhatsapp: parsedData.clientWhatsapp || null,
+        clientAddress: parsedData.clientAddress || null,
+        clientEducation: parsedData.clientEducation || null,
+        clientSkills: parsedData.clientSkills || null,
+        clientExperience: parsedData.clientExperience || null,
+        services: Array.isArray(parsedData.services) ? parsedData.services : [],
+        financialTotal: parsedData.financialTotal ? Number(parsedData.financialTotal) : null,
+        financialCurrency: parsedData.financialCurrency || 'EGP',
+        dueDate: parsedData.dueDate || null,
+        notes: parsedData.notes || null,
+      };
+
+      return NextResponse.json({
+        success: true,
+        data: validatedData,
+      });
+    } catch (parseError) {
+      console.error('JSON Parse Error:', parseError);
+      console.error('Raw text:', text);
+
+      return NextResponse.json(
+        {
+          error: 'فشل في تحليل الرد من AI',
+          rawText: text
+        },
+        { status: 500 }
+      );
+    }
+  } catch (error: any) {
+    console.error('AI Analysis Error:', error);
+
+    return NextResponse.json(
+      { error: error.message || 'حدث خطأ أثناء تحليل المحادثة' },
+      { status: 500 }
+    );
+  }
+}

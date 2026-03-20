@@ -1,0 +1,145 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import { Button } from '@/components/ui/button';
+import { Textarea } from '@/components/ui/textarea';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
+import { StickyNote, Trash2, Loader2 } from 'lucide-react';
+
+interface Note {
+  id: string;
+  text: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt: { _seconds: number };
+  isPinned: boolean;
+}
+
+interface InternalNotesProps {
+  conversationId: string;
+  userId: string;
+  userName?: string;
+}
+
+export function InternalNotes({ conversationId, userId, userName }: InternalNotesProps) {
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [newNote, setNewNote] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  const loadNotes = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/whatsapp/notes?conversationId=${encodeURIComponent(conversationId)}`);
+      const data = await res.json();
+      if (data.notes) setNotes(data.notes);
+    } catch { /* ignore */ }
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    if (open && conversationId) loadNotes();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, conversationId]);
+
+  const handleAdd = async () => {
+    if (!newNote.trim()) return;
+    setSaving(true);
+    try {
+      await fetch('/api/whatsapp/notes', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversationId,
+          text: newNote.trim(),
+          createdBy: userId,
+          createdByName: userName || 'مودريتور',
+        }),
+      });
+      setNewNote('');
+      await loadNotes();
+    } catch { /* ignore */ }
+    setSaving(false);
+  };
+
+  const handleDelete = async (noteId: string) => {
+    try {
+      await fetch('/api/whatsapp/notes', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId, noteId }),
+      });
+      setNotes(prev => prev.filter(n => n.id !== noteId));
+    } catch { /* ignore */ }
+  };
+
+  return (
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7 text-amber-600 dark:text-amber-400"
+          title="ملاحظات داخلية"
+        >
+          <StickyNote className="h-3.5 w-3.5" />
+        </Button>
+      </SheetTrigger>
+      <SheetContent side="left" className="w-80 sm:w-96">
+        <SheetHeader>
+          <SheetTitle>📝 ملاحظات داخلية</SheetTitle>
+        </SheetHeader>
+        <div className="mt-4 space-y-3">
+          <div className="space-y-2">
+            <Textarea
+              placeholder="أكتب ملاحظة للفريق..."
+              value={newNote}
+              onChange={e => setNewNote(e.target.value)}
+              rows={2}
+              className="resize-none text-sm"
+            />
+            <Button
+              size="sm"
+              className="w-full"
+              onClick={handleAdd}
+              disabled={!newNote.trim() || saving}
+            >
+              {saving ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : null}
+              إضافة ملاحظة
+            </Button>
+          </div>
+          <ScrollArea className="h-[calc(100vh-200px)]">
+            {loading ? (
+              <div className="flex justify-center py-8">
+                <Loader2 className="h-4 w-4 animate-spin" />
+              </div>
+            ) : notes.length === 0 ? (
+              <p className="text-xs text-muted-foreground text-center py-8">لا توجد ملاحظات بعد</p>
+            ) : (
+              <div className="space-y-2">
+                {notes.map(note => (
+                  <div
+                    key={note.id}
+                    className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-3 text-sm"
+                  >
+                    <p className="whitespace-pre-wrap text-slate-800 dark:text-slate-200">{note.text}</p>
+                    <div className="flex items-center justify-between mt-2 text-[10px] text-muted-foreground">
+                      <span>{note.createdByName} — {new Date(note.createdAt._seconds * 1000).toLocaleDateString('ar-EG', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                      {note.createdBy === userId && (
+                        <button onClick={() => handleDelete(note.id)} className="text-red-400 hover:text-red-600">
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </ScrollArea>
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}

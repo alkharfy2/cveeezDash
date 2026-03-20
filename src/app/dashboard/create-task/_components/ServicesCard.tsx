@@ -1,0 +1,161 @@
+'use client';
+
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { X, Plus } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import type { Service, ServiceType, LanguageType, DeliveryTimeType } from '@/lib/types';
+
+const SERVICE_TYPES: ServiceType[] = [
+  'سيرة ذاتية (ATS)',
+  'سيرة ذاتية (Standard)',
+  'تحسين بروفايل لينكدإن',
+  'سيرة ذاتية بنمط Europass',
+  'بورتفوليو أعمال',
+  'التقديم على 1000 وظيفة',
+  'تعديل/تحسين السيرة',
+  'سيرة ذاتية بنمط الخليج',
+];
+
+const LANGUAGES: LanguageType[] = [
+  'عربي',
+  'إنجليزي',
+  'ثنائي (ع+E)',
+  'فرنسي',
+  'ألماني',
+  'صيني',
+  'ياباني',
+  'روسي',
+  'برتغالي',
+];
+
+const DELIVERY_TIMES: DeliveryTimeType[] = [
+  '3 ساعات',
+  '6 ساعات',
+  '12 ساعة',
+  '24 ساعة',
+  '48 ساعة',
+  '72 ساعة',
+];
+
+interface ServicesCardProps {
+  services: Service[];
+  addService: () => void;
+  removeService: (index: number) => void;
+  updateService: (index: number, field: keyof Service, value: any) => void;
+}
+
+export function ServicesCard({ services, addService, removeService, updateService }: ServicesCardProps) {
+  return (
+    <Card className="border-2 border-slate-200 dark:border-slate-800 shadow-xl rounded-2xl overflow-hidden">
+      <CardHeader className="bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/30 dark:to-teal-950/30 border-b-2 border-emerald-200 dark:border-emerald-900">
+        <CardTitle className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-3">
+          <div className="p-2 bg-gradient-to-br from-emerald-500 to-emerald-600 rounded-xl shadow-lg">
+            <span className="text-white text-lg">2️⃣</span>
+          </div>
+          الخدمات المطلوبة
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="flex justify-end">
+          <Button type="button" variant="outline" onClick={addService}>
+            <Plus className="h-4 w-4 mr-1" />
+            إضافة خدمة
+          </Button>
+        </div>
+
+        {services.length === 0 && (
+          <div className="text-center py-8 text-muted-foreground">
+            لم تتم إضافة خدمات بعد
+          </div>
+        )}
+
+        <div className="space-y-4">
+          {services.map((service, index) => (
+            <Card key={index} className="relative">
+              <button
+                type="button"
+                onClick={() => removeService(index)}
+                className="absolute top-2 right-2 text-destructive hover:bg-destructive/10 rounded-full p-1"
+              >
+                <X className="h-4 w-4" />
+              </button>
+              <CardContent className="pt-6 space-y-3">
+                <div>
+                  <Label>نوع الخدمة</Label>
+                  <Select
+                    value={service.type}
+                    onValueChange={(v) => updateService(index, 'type', v as ServiceType)}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {SERVICE_TYPES.map((type) => (
+                        <SelectItem key={type} value={type}>
+                          {type}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <Label>اللغة</Label>
+                    <Select
+                      value={service.language}
+                      onValueChange={(v) => updateService(index, 'language', v as LanguageType)}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {LANGUAGES.map((lang) => (
+                          <SelectItem key={lang} value={lang}>
+                            {lang}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label>وقت التسليم</Label>
+                    <Select
+                      value={service.deliveryTime}
+                      onValueChange={(v) =>
+                        updateService(index, 'deliveryTime', v as DeliveryTimeType)
+                      }
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {DELIVERY_TIMES.map((time) => (
+                          <SelectItem key={time} value={time}>
+                            {time}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+                <div>
+                  <Label>ملاحظات (اختياري)</Label>
+                  <Textarea
+                    value={service.notes}
+                    onChange={(e) => updateService(index, 'notes', e.target.value)}
+                    rows={2}
+                    placeholder="أي ملاحظات خاصة بالخدمة..."
+                  />
+                </div>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

@@ -1,0 +1,513 @@
+'use client';
+
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import {
+  Sidebar,
+  SidebarHeader,
+  SidebarContent,
+  SidebarMenu,
+  SidebarMenuItem,
+  SidebarMenuButton,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupLabel,
+  SidebarGroupContent,
+  SidebarSeparator,
+  useSidebar,
+} from "@/components/ui/sidebar";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import {
+  LayoutDashboard, PlusCircle, ListTodo, Users, Settings, LogOut,
+  BarChart3, CheckSquare, Calculator, FileText, User,
+  Moon, Sun, Monitor, MessageSquareText, MessageCircle,
+  Activity, AlertTriangle, Megaphone, Sparkles,
+  ChevronDown, RefreshCw, ClipboardCheck, Zap,
+  ChevronsLeft, ChevronsRight,
+  type LucideIcon,
+} from "lucide-react";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { getAuth, signOut } from "firebase/auth";
+import { useFirebaseApp, useUser, useFirestore } from "@/firebase";
+import { collection, query, where, onSnapshot } from "firebase/firestore";
+import { useLanguage } from "@/contexts/LanguageContext";
+import { useTheme } from "@/contexts/ThemeContext";
+import { useQuickCreate } from "@/contexts/QuickCreateContext";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { cn } from "@/lib/utils";
+
+// ─── Config Types ────────────────────────────────────────────
+interface SidebarItem {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  href: string;
+  roles: string[]; // empty = all roles
+  badge?: number;
+}
+
+interface SidebarSection {
+  id: string;
+  title: string;
+  items: SidebarItem[];
+  collapsible?: boolean;
+  defaultCollapsed?: boolean;
+  /** If set, section only visible to these roles */
+  visibleToRoles?: string[];
+}
+
+// ─── All roles shorthand ─────────────────────────────────────
+const ALL: string[] = [];
+const MANAGEMENT = ['admin', 'moderator', 'team_leader', 'designer_manager', 'moderator_manager'];
+const NON_DESIGNER = ['admin', 'moderator', 'team_leader', 'designer_manager', 'moderator_manager'];
+
+// ─── Sidebar Configuration ──────────────────────────────────
+const SIDEBAR_SECTIONS: SidebarSection[] = [
+  {
+    id: 'main',
+    title: 'القائمة الرئيسية',
+    items: [
+      { id: 'dashboard',    label: 'لوحة التحكم',  icon: LayoutDashboard,  href: '/dashboard',               roles: ALL },
+      { id: 'create-task',  label: 'إنشاء مهمة',   icon: PlusCircle,       href: '/dashboard/create-task',    roles: MANAGEMENT },
+      { id: 'tasks',        label: 'المهام',        icon: ListTodo,         href: '/dashboard/tasks',          roles: ALL },
+      { id: 'my-tasks',     label: 'مهامي',         icon: CheckSquare,      href: '/dashboard/my-tasks',       roles: ['moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'] },
+      { id: 'cv-ai',        label: 'كاتب CV AI',    icon: Sparkles,         href: '/dashboard/cv-ai',          roles: MANAGEMENT },
+    ],
+  },
+  {
+    id: 'management',
+    title: 'المتابعة والإدارة',
+    visibleToRoles: MANAGEMENT,
+    items: [
+      { id: 'follow-up',            label: 'متابعة العملاء',       icon: RefreshCw,         href: '/dashboard/follow-up',              roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
+      { id: 'reports',              label: 'التقارير',             icon: BarChart3,         href: '/dashboard/reports',                roles: ['admin', 'team_leader'] },
+      { id: 'designer-performance', label: 'أداء المصممين',        icon: Activity,          href: '/dashboard/designer-performance',   roles: ['admin', 'team_leader'] },
+      { id: 'rejection-tracker',    label: 'متتبع الرفض',         icon: AlertTriangle,     href: '/dashboard/rejection-tracker',      roles: ['admin', 'team_leader', 'moderator'] },
+      { id: 'clients',              label: 'العملاء',              icon: User,              href: '/dashboard/clients',                roles: ['admin', 'team_leader', 'designer_manager', 'moderator_manager'] },
+      { id: 'templates',            label: 'قوالب الرسائل',       icon: MessageSquareText, href: '/dashboard/templates',              roles: ['moderator', 'admin'] },
+      { id: 'whatsapp',             label: 'واتساب',               icon: MessageCircle,     href: '/dashboard/whatsapp',               roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
+      { id: 'whatsapp-analytics',    label: 'تحليلات واتساب',       icon: BarChart3,         href: '/dashboard/whatsapp-analytics',     roles: ['admin', 'team_leader'] },
+    ],
+  },
+  {
+    id: 'financial',
+    title: 'المالية',
+    collapsible: true,
+    defaultCollapsed: true, // collapsed by default for non-admin
+    visibleToRoles: NON_DESIGNER,
+    items: [
+      { id: 'accounting',            label: 'الحسابات والرواتب',   icon: Calculator,        href: '/dashboard/accounting',              roles: ['admin'] },
+      { id: 'payment-verification',  label: 'التحقق من المدفوعات', icon: ClipboardCheck,    href: '/dashboard/payment-verification',    roles: ['admin', 'moderator'] },
+      { id: 'invoices',              label: 'الفواتير',            icon: FileText,          href: '/dashboard/invoices',                roles: ALL },
+    ],
+  },
+  {
+    id: 'settings',
+    title: 'الإعدادات',
+    collapsible: true,
+    defaultCollapsed: true,
+    visibleToRoles: ['admin'],
+    items: [
+      { id: 'users',      label: 'المستخدمين',       icon: Users,     href: '/dashboard/users',      roles: ['admin'] },
+      { id: 'campaigns',  label: 'الحملات الإعلانية', icon: Megaphone, href: '/dashboard/campaigns',  roles: ['admin'] },
+      { id: 'settings',   label: 'الإعدادات',         icon: Settings,  href: '/dashboard/settings',   roles: ['admin'] },
+    ],
+  },
+];
+
+// ─── localStorage key for collapsed state ────────────────────
+const COLLAPSED_KEY = 'cveeez-sidebar-collapsed';
+
+function getStoredCollapsed(): Record<string, boolean> {
+  if (typeof window === 'undefined') return {};
+  try {
+    return JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '{}');
+  } catch { return {}; }
+}
+
+function storeCollapsed(state: Record<string, boolean>) {
+  if (typeof window === 'undefined') return;
+  localStorage.setItem(COLLAPSED_KEY, JSON.stringify(state));
+}
+
+// ─── Component ───────────────────────────────────────────────
+export function DashboardSidebar() {
+  const pathname = usePathname();
+  const router = useRouter();
+  const app = useFirebaseApp();
+  const auth = getAuth(app);
+  const firestore = useFirestore();
+  const { t, dir } = useLanguage();
+  const { user } = useUser();
+  const { setOpenMobile, state, toggleSidebar } = useSidebar();
+  const { theme, setTheme, resolvedTheme } = useTheme();
+  const { openQuickCreate } = useQuickCreate();
+  const isCollapsed = state === 'collapsed';
+
+  // WhatsApp unread count for badge
+  const [waUnreadCount, setWaUnreadCount] = useState(0);
+  const prevUnreadRef = useRef(0);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Listen to WhatsApp conversations with unread messages
+  useEffect(() => {
+    if (!firestore || !user?.role) return;
+    const whatsappRoles = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
+    if (!whatsappRoles.includes(user.role)) return;
+
+    const q = query(
+      collection(firestore, 'whatsapp_conversations'),
+      where('unreadCount', '>', 0)
+    );
+
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const totalUnread = snapshot.docs.reduce((sum, doc) => {
+        const data = doc.data();
+        return sum + (data.unreadCount || 0);
+      }, 0);
+      setWaUnreadCount(totalUnread);
+
+      // Play notification sound on new messages (when count increases)
+      if (totalUnread > prevUnreadRef.current && prevUnreadRef.current >= 0) {
+        try {
+          if (!audioRef.current) {
+            audioRef.current = new Audio('/notification.mp3');
+            audioRef.current.volume = 0.5;
+          }
+          audioRef.current.currentTime = 0;
+          audioRef.current.play().catch(() => {});
+        } catch {}
+      }
+      prevUnreadRef.current = totalUnread;
+    }, () => {
+      // Silently ignore errors (missing index, etc.)
+    });
+
+    return () => unsubscribe();
+  }, [firestore, user?.role]);
+
+  // Collapsible sections state
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    const stored = getStoredCollapsed();
+    // Apply stored state, falling back to section defaults
+    const initial: Record<string, boolean> = {};
+    for (const section of SIDEBAR_SECTIONS) {
+      if (section.collapsible) {
+        if (stored[section.id] !== undefined) {
+          initial[section.id] = stored[section.id];
+        } else {
+          // For admin, financial is open by default; for others, use defaultCollapsed
+          initial[section.id] = user?.role === 'admin' ? false : (section.defaultCollapsed ?? false);
+        }
+      }
+    }
+    setCollapsedSections(initial);
+  }, [user?.role]);
+
+  const toggleSection = useCallback((sectionId: string) => {
+    setCollapsedSections(prev => {
+      const next = { ...prev, [sectionId]: !prev[sectionId] };
+      storeCollapsed(next);
+      return next;
+    });
+  }, []);
+
+  const handleLogout = async () => {
+    await signOut(auth);
+    router.push('/login');
+  };
+
+  const handleLinkClick = () => {
+    setOpenMobile(false);
+  };
+
+  // Check if a path is active
+  const isActive = useCallback((href: string) => {
+    if (href === '/dashboard') return pathname === '/dashboard';
+    return pathname?.startsWith(href) ?? false;
+  }, [pathname]);
+
+  // Filter items by user role
+  const filterByRole = useCallback((items: SidebarItem[]) => {
+    if (!user?.role) return [];
+    return items.filter(item => item.roles.length === 0 || item.roles.includes(user.role!));
+  }, [user?.role]);
+
+  // Check if section is visible to user
+  const isSectionVisible = useCallback((section: SidebarSection) => {
+    if (!user?.role) return false;
+    if (!section.visibleToRoles || section.visibleToRoles.length === 0) return true;
+    return section.visibleToRoles.includes(user.role!);
+  }, [user?.role]);
+
+  // Theme options
+  const themeOptions = [
+    { value: 'light' as const, icon: Sun, color: 'text-amber-500' },
+    { value: 'dark' as const, icon: Moon, color: 'text-indigo-500' },
+    { value: 'system' as const, icon: Monitor, color: 'text-slate-500' },
+  ];
+
+  const getRoleBadge = (role: string) => {
+    const badges: Record<string, { label: string; color: string }> = {
+      admin: { label: 'مدير', color: 'bg-red-500/10 text-red-600 dark:text-red-400' },
+      moderator: { label: 'مشرف', color: 'bg-teal-500/10 text-teal-600 dark:text-teal-400' },
+      team_leader: { label: 'قائد فريق', color: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400' },
+      designer_manager: { label: 'مدير المصممين', color: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400' },
+      moderator_manager: { label: 'مدير المودريتور', color: 'bg-amber-500/10 text-amber-600 dark:text-amber-400' },
+      designer: { label: 'مصمم', color: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' },
+    };
+    return badges[role] || { label: role, color: 'bg-gray-500/10 text-gray-600 dark:text-gray-400' };
+  };
+
+  const roleBadge = user?.role ? getRoleBadge(user.role) : null;
+
+  // Visible sections with filtered items
+  const visibleSections = useMemo(() => {
+    return SIDEBAR_SECTIONS
+      .filter(isSectionVisible)
+      .map(section => ({
+        ...section,
+        items: filterByRole(section.items).map(item => {
+          // Inject real-time WhatsApp unread badge
+          if (item.id === 'whatsapp' && waUnreadCount > 0) {
+            return { ...item, badge: waUnreadCount };
+          }
+          return item;
+        }),
+      }))
+      .filter(section => section.items.length > 0);
+  }, [isSectionVisible, filterByRole, waUnreadCount]);
+
+  return (
+    <Sidebar side={dir === 'rtl' ? 'right' : 'left'} collapsible="icon" className="border-r border-slate-200 dark:border-slate-800">
+      <SidebarHeader className="border-b border-slate-200 dark:border-slate-800 pb-4">
+        <div className="flex items-center gap-3 px-3 pt-4">
+          <div className="relative shrink-0">
+            <div className="absolute inset-0 bg-gradient-to-r from-emerald-400 to-teal-500 rounded-xl blur opacity-75"></div>
+            <div className="relative bg-gradient-to-br from-emerald-500 to-teal-600 p-2 rounded-xl shadow-lg">
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" className="w-6 h-6 text-white fill-current">
+                <path d="M12 2L2 7v10c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-10-5z"/>
+                <path d="M10 17l-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z" fill="white" opacity="0.9"/>
+              </svg>
+            </div>
+          </div>
+          {!isCollapsed && (
+            <div className="flex-1 min-w-0">
+              <span className="font-bold text-xl bg-gradient-to-r from-emerald-600 to-teal-600 dark:from-emerald-400 dark:to-teal-400 bg-clip-text text-transparent block">
+                Cveezy
+              </span>
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium truncate">إدارة السير الذاتية</p>
+            </div>
+          )}
+        </div>
+
+        {/* User Profile Section */}
+        {user && !isCollapsed && (
+          <div className="mt-3 mx-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
+            <div className="flex items-center gap-3">
+              <Avatar className="h-10 w-10 border-2 border-emerald-500/20">
+                <AvatarImage src={user?.photoURL || undefined} alt={user?.displayName || ''} />
+                <AvatarFallback className="bg-gradient-to-br from-emerald-500 to-teal-600 text-white text-sm font-semibold">
+                  {user?.displayName?.charAt(0) || user?.email?.charAt(0) || 'U'}
+                </AvatarFallback>
+              </Avatar>
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                  {user?.displayName || user?.email?.split('@')[0]}
+                </p>
+                {roleBadge && (
+                  <span className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${roleBadge.color}`}>
+                    {roleBadge.label}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+        {user && isCollapsed && (
+          <div className="flex justify-center mt-2">
+            <Avatar className="h-8 w-8 border-2 border-emerald-500/20">
+              <AvatarImage src={user?.photoURL || undefined} alt={user?.displayName || ''} />
+              <AvatarFallback className="bg-gradient-to-br from-emerald-500 to-teal-600 text-white text-xs font-semibold">
+                {user?.displayName?.charAt(0) || user?.email?.charAt(0) || 'U'}
+              </AvatarFallback>
+            </Avatar>
+          </div>
+        )}
+      </SidebarHeader>
+
+      <SidebarContent className="px-2 py-2">
+        {/* Quick Create Button — visible to management roles */}
+        {user?.role && MANAGEMENT.includes(user.role) && !isCollapsed && (
+          <div className="px-2 mb-2">
+            <button
+              onClick={() => { openQuickCreate(); handleLinkClick(); }}
+              className="w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium bg-gradient-to-l from-amber-500/10 to-emerald-500/10 hover:from-amber-500/20 hover:to-emerald-500/20 border border-amber-500/20 dark:border-amber-500/30 text-amber-700 dark:text-amber-400 transition-all"
+            >
+              <Zap className="w-4 h-4" />
+              إنشاء سريع
+              <kbd className="mr-auto text-[10px] opacity-60 bg-white/50 dark:bg-black/20 px-1.5 py-0.5 rounded hidden lg:inline-block">
+                Ctrl+Shift+N
+              </kbd>
+            </button>
+          </div>
+        )}
+        {user?.role && MANAGEMENT.includes(user.role) && isCollapsed && (
+          <div className="flex justify-center mb-2">
+            <button
+              onClick={() => { openQuickCreate(); handleLinkClick(); }}
+              title="إنشاء سريع"
+              className="p-2 rounded-lg text-amber-700 dark:text-amber-400 hover:bg-amber-500/10 transition-all"
+            >
+              <Zap className="w-5 h-5" />
+            </button>
+          </div>
+        )}
+
+        {visibleSections.map((section, idx) => (
+          <div key={section.id}>
+            {idx > 0 && <SidebarSeparator className="my-2" />}
+            <SidebarGroup>
+              {section.collapsible ? (
+                <Collapsible
+                  open={!collapsedSections[section.id]}
+                  onOpenChange={() => toggleSection(section.id)}
+                >
+                  <CollapsibleTrigger asChild>
+                    <SidebarGroupLabel className="px-2 text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1 cursor-pointer hover:text-slate-700 dark:hover:text-slate-300 flex items-center justify-between w-full">
+                      <span>{section.title}</span>
+                      <ChevronDown className={cn(
+                        "w-3.5 h-3.5 transition-transform duration-200",
+                        collapsedSections[section.id] && "-rotate-90"
+                      )} />
+                    </SidebarGroupLabel>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <SidebarGroupContent>
+                      <SidebarMenu className="gap-1">
+                        {section.items.map(item => (
+                          <SidebarMenuItem key={item.id}>
+                            <SidebarMenuButton asChild isActive={isActive(item.href)} tooltip={item.label}>
+                              <Link href={item.href} onClick={handleLinkClick} className="flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all">
+                                <item.icon className="w-5 h-5" />
+                                <span className="font-medium">{item.label}</span>
+                                {item.badge != null && item.badge > 0 && (
+                                  <span className="mr-auto text-[10px] bg-red-500 text-white rounded-full px-1.5 py-0.5 min-w-[18px] text-center">
+                                    {item.badge > 99 ? '99+' : item.badge}
+                                  </span>
+                                )}
+                              </Link>
+                            </SidebarMenuButton>
+                          </SidebarMenuItem>
+                        ))}
+                      </SidebarMenu>
+                    </SidebarGroupContent>
+                  </CollapsibleContent>
+                </Collapsible>
+              ) : (
+                <>
+                  <SidebarGroupLabel className="px-2 text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                    {section.title}
+                  </SidebarGroupLabel>
+                  <SidebarGroupContent>
+                    <SidebarMenu className="gap-1">
+                      {section.items.map(item => (
+                        <SidebarMenuItem key={item.id}>
+                          <SidebarMenuButton asChild isActive={isActive(item.href)} tooltip={item.label}>
+                            <Link href={item.href} onClick={handleLinkClick} className="flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all">
+                              <item.icon className="w-5 h-5" />
+                              <span className="font-medium">{item.label}</span>
+                              {item.badge != null && item.badge > 0 && (
+                                <span className="mr-auto text-[10px] bg-red-500 text-white rounded-full px-1.5 py-0.5 min-w-[18px] text-center">
+                                  {item.badge > 99 ? '99+' : item.badge}
+                                </span>
+                              )}
+                            </Link>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      ))}
+                    </SidebarMenu>
+                  </SidebarGroupContent>
+                </>
+              )}
+            </SidebarGroup>
+          </div>
+        ))}
+      </SidebarContent>
+
+      <SidebarFooter className="border-t border-slate-200 dark:border-slate-800 mt-auto p-2">
+        {/* Theme Toggle */}
+        {!isCollapsed && (
+        <div className="px-2 py-2 mb-1">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              المظهر
+            </span>
+            <div className="flex items-center gap-1">
+              <div className={cn(
+                "w-1.5 h-1.5 rounded-full transition-colors",
+                resolvedTheme === 'dark' ? "bg-indigo-400" : "bg-amber-400"
+              )} />
+              <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                {resolvedTheme === 'dark' ? 'داكن' : 'فاتح'}
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
+            {themeOptions.map((opt) => (
+              <button
+                key={opt.value}
+                onClick={() => setTheme(opt.value)}
+                className={cn(
+                  "flex-1 flex items-center justify-center p-1.5 rounded-md transition-all duration-200",
+                  theme === opt.value
+                    ? "bg-white dark:bg-slate-700 shadow-sm"
+                    : "hover:bg-slate-200/50 dark:hover:bg-slate-700/50"
+                )}
+                title={opt.value === 'light' ? 'فاتح' : opt.value === 'dark' ? 'داكن' : 'تلقائي'}
+              >
+                <opt.icon className={cn("h-3.5 w-3.5", theme === opt.value ? opt.color : "text-slate-400")} />
+              </button>
+            ))}
+          </div>
+        </div>
+        )}
+
+        <SidebarMenu className="gap-1">
+          <SidebarMenuItem>
+            <SidebarMenuButton asChild tooltip={t('nav.settings')} isActive={pathname === '/dashboard/profile'}>
+              <Link href="/dashboard/profile" onClick={handleLinkClick} className="flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all">
+                <Settings className="w-5 h-5" />
+                <span className="font-medium">{t('nav.settings')}</span>
+              </Link>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+          <SidebarMenuItem>
+            <SidebarMenuButton onClick={handleLogout} tooltip={t('nav.logout')} className="flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all hover:bg-red-50 dark:hover:bg-red-950/20 hover:text-red-600 dark:hover:text-red-400">
+              <LogOut className="w-5 h-5" />
+              <span className="font-medium">{t('nav.logout')}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+
+          {/* Toggle collapse/expand */}
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              onClick={toggleSidebar}
+              tooltip={isCollapsed ? 'توسيع القائمة' : 'تصغير القائمة'}
+              className="flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              {dir === 'rtl' ? (
+                isCollapsed ? <ChevronsLeft className="w-5 h-5" /> : <ChevronsRight className="w-5 h-5" />
+              ) : (
+                isCollapsed ? <ChevronsRight className="w-5 h-5" /> : <ChevronsLeft className="w-5 h-5" />
+              )}
+              <span className="font-medium">{isCollapsed ? 'توسيع' : 'تصغير القائمة'}</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarFooter>
+    </Sidebar>
+  );
+}

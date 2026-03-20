@@ -1,0 +1,354 @@
+'use client';
+
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import {
+  User, Mail, Phone, MapPin, Briefcase, GraduationCap,
+  FileText, Clock, AlertCircle, Loader2,
+} from 'lucide-react';
+import { TimeTracker } from '@/components/dashboard/time-tracker';
+import type { Service, Experience } from '@/lib/types';
+
+interface DetailsTabProps {
+  task: any;
+  designer: any;
+  moderator: any;
+  user: any;
+  newStatus: string;
+  setNewStatus: (v: string) => void;
+  updating: boolean;
+  canUpdateStatus: boolean;
+  handleUpdateStatus: () => void;
+  formatDate: (date: any) => string;
+  getPriorityText: (p: string) => string;
+  getPriorityColor: (p: string) => string;
+}
+
+export function DetailsTab({
+  task, designer, moderator, user,
+  newStatus, setNewStatus, updating, canUpdateStatus,
+  handleUpdateStatus, formatDate, getPriorityText, getPriorityColor,
+}: DetailsTabProps) {
+  return (
+    <div className="space-y-6">
+      {/* بيانات العميل */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <User className="h-5 w-5" />
+            بيانات العميل
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="flex items-center gap-3">
+              <User className="h-4 w-4 text-muted-foreground" />
+              <div>
+                <p className="text-sm text-muted-foreground">الاسم الكامل</p>
+                <p className="font-medium">{task.clientName}</p>
+              </div>
+            </div>
+
+            {task.clientJobTitle && (
+              <div className="flex items-center gap-3">
+                <Briefcase className="h-4 w-4 text-muted-foreground" />
+                <div>
+                  <p className="text-sm text-muted-foreground">المسمى الوظيفي</p>
+                  <p className="font-medium">{task.clientJobTitle}</p>
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center gap-3">
+              <Phone className="h-4 w-4 text-muted-foreground" />
+              <div>
+                <p className="text-sm text-muted-foreground">رقم التليفون</p>
+                <p className="font-medium">{task.clientPhone}</p>
+              </div>
+            </div>
+
+            {task.clientEmail && (
+              <div className="flex items-center gap-3">
+                <Mail className="h-4 w-4 text-muted-foreground" />
+                <div>
+                  <p className="text-sm text-muted-foreground">البريد الإلكتروني</p>
+                  <p className="font-medium">{task.clientEmail}</p>
+                </div>
+              </div>
+            )}
+
+            {task.clientWhatsapp && (
+              <div className="flex items-center gap-3">
+                <Phone className="h-4 w-4 text-muted-foreground" />
+                <div>
+                  <p className="text-sm text-muted-foreground">واتساب</p>
+                  <p className="font-medium">{task.clientWhatsapp}</p>
+                </div>
+              </div>
+            )}
+
+            {task.clientAddress && (
+              <div className="flex items-center gap-3">
+                <MapPin className="h-4 w-4 text-muted-foreground" />
+                <div>
+                  <p className="text-sm text-muted-foreground">العنوان</p>
+                  <p className="font-medium">{task.clientAddress}</p>
+                </div>
+              </div>
+            )}
+
+            {task.clientEducation && (
+              <div className="flex items-center gap-3">
+                <GraduationCap className="h-4 w-4 text-muted-foreground" />
+                <div>
+                  <p className="text-sm text-muted-foreground">التعليم</p>
+                  <p className="font-medium">{task.clientEducation}</p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {task.clientSkillsList && task.clientSkillsList.length > 0 && (
+            <div>
+              <p className="text-sm text-muted-foreground mb-2">المهارات</p>
+              <div className="flex flex-wrap gap-2">
+                {task.clientSkillsList.map((skill: string, index: number) => (
+                  <Badge key={index} variant="secondary">{skill}</Badge>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {task.clientExperience && (
+            <div>
+              <p className="text-sm text-muted-foreground mb-2">الخبرات</p>
+              <p className="text-sm whitespace-pre-wrap">{task.clientExperience}</p>
+            </div>
+          )}
+
+          {task.clientExperienceList && task.clientExperienceList.length > 0 && (
+            <div>
+              <p className="text-sm text-muted-foreground mb-3">الخبرات التفصيلية</p>
+              <div className="space-y-3">
+                {task.clientExperienceList.map((exp: Experience, index: number) => (
+                  <Card key={index}>
+                    <CardContent className="pt-4">
+                      <h4 className="font-semibold">{exp.jobTitle}</h4>
+                      <p className="text-sm text-muted-foreground">{exp.companyName}</p>
+                      <p className="text-xs text-muted-foreground mt-1">
+                        {exp.startMonth}/{exp.startYear} -{' '}
+                        {exp.isCurrent ? 'حالياً' : `${exp.endMonth}/${exp.endYear}`}
+                      </p>
+                      {exp.notes && <p className="text-sm mt-2">{exp.notes}</p>}
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* معلومات الفريق */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {designer && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <User className="h-5 w-5" />
+                  المصمم
+                </div>
+                <Badge className={getPriorityColor(task.priority)}>
+                  <AlertCircle className="h-3 w-3 mr-1" />
+                  {getPriorityText(task.priority)}
+                </Badge>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex items-center gap-3">
+                <User className="h-4 w-4 text-muted-foreground" />
+                <div>
+                  <p className="text-sm text-muted-foreground">الاسم</p>
+                  <p className="font-medium">{designer.name}</p>
+                </div>
+              </div>
+              {designer.phoneNumber && (
+                <div className="flex items-center gap-3">
+                  <Phone className="h-4 w-4 text-muted-foreground" />
+                  <div>
+                    <p className="text-sm text-muted-foreground">رقم التليفون</p>
+                    <p className="font-medium">{designer.phoneNumber}</p>
+                  </div>
+                </div>
+              )}
+              {designer.email && (
+                <div className="flex items-center gap-3">
+                  <Mail className="h-4 w-4 text-muted-foreground" />
+                  <div>
+                    <p className="text-sm text-muted-foreground">البريد الإلكتروني</p>
+                    <p className="font-medium">{designer.email}</p>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
+
+        {moderator && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <User className="h-5 w-5" />
+                  المشرف
+                </div>
+                <Badge className={getPriorityColor(task.priority)}>
+                  <AlertCircle className="h-3 w-3 mr-1" />
+                  {getPriorityText(task.priority)}
+                </Badge>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex items-center gap-3">
+                <User className="h-4 w-4 text-muted-foreground" />
+                <div>
+                  <p className="text-sm text-muted-foreground">الاسم</p>
+                  <p className="font-medium">{moderator.name}</p>
+                </div>
+              </div>
+              {moderator.phoneNumber && (
+                <div className="flex items-center gap-3">
+                  <Phone className="h-4 w-4 text-muted-foreground" />
+                  <div>
+                    <p className="text-sm text-muted-foreground">رقم التليفون</p>
+                    <p className="font-medium">{moderator.phoneNumber}</p>
+                  </div>
+                </div>
+              )}
+              {moderator.email && (
+                <div className="flex items-center gap-3">
+                  <Mail className="h-4 w-4 text-muted-foreground" />
+                  <div>
+                    <p className="text-sm text-muted-foreground">البريد الإلكتروني</p>
+                    <p className="font-medium">{moderator.email}</p>
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+        )}
+      </div>
+
+      <TimeTracker
+        taskId={task.id}
+        taskName={task.clientName}
+        designerId={task.designerId}
+        isDesigner={user?.uid === task.designerId}
+      />
+
+      {/* الخدمات */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <FileText className="h-5 w-5" />
+            الخدمات المطلوبة
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="space-y-3">
+            {task.services?.map((service: Service, index: number) => (
+              <Card key={index}>
+                <CardContent className="pt-4">
+                  <div className="flex items-start justify-between">
+                    <div className="space-y-1">
+                      <h4 className="font-semibold">{service.type}</h4>
+                      <div className="flex gap-4 text-sm text-muted-foreground">
+                        <span>اللغة: {service.language}</span>
+                        <span>التسليم: {service.deliveryTime}</span>
+                      </div>
+                      {service.notes && <p className="text-sm mt-2">{service.notes}</p>}
+                    </div>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* التواريخ */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Clock className="h-5 w-5" />
+            التواريخ المهمة
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-muted-foreground">تاريخ المهمة:</span>
+            <span className="font-medium">{formatDate(task.taskDate)}</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-muted-foreground">تاريخ الإنشاء:</span>
+            <span className="font-medium">{formatDate(task.createdAt)}</span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-muted-foreground">موعد التسليم:</span>
+            <span className="font-medium">{formatDate(task.dueDate)}</span>
+          </div>
+          {task.completedAt && (
+            <div className="flex items-center justify-between">
+              <span className="text-muted-foreground">تاريخ الاكتمال:</span>
+              <span className="font-medium text-green-600">{formatDate(task.completedAt)}</span>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {task.notes && (
+        <Card>
+          <CardHeader><CardTitle>ملاحظات</CardTitle></CardHeader>
+          <CardContent>
+            <p className="text-sm whitespace-pre-wrap">{task.notes}</p>
+          </CardContent>
+        </Card>
+      )}
+
+      {canUpdateStatus && (
+        <Card>
+          <CardHeader><CardTitle>تحديث حالة المهمة</CardTitle></CardHeader>
+          <CardContent className="space-y-4">
+            <Select value={newStatus} onValueChange={setNewStatus}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="new">جديد</SelectItem>
+                <SelectItem value="in_progress">قيد التنفيذ</SelectItem>
+                <SelectItem value="submitted">تم التسليم</SelectItem>
+                <SelectItem value="to_review">قيد المراجعة</SelectItem>
+                <SelectItem value="done">مكتمل</SelectItem>
+                <SelectItem value="revision">مطلوب تعديل</SelectItem>
+                <SelectItem value="rejected">مرفوض</SelectItem>
+                <SelectItem value="cancelled">ملغي</SelectItem>
+              </SelectContent>
+            </Select>
+            <Button
+              onClick={handleUpdateStatus}
+              disabled={updating || newStatus === task.status}
+              className="w-full"
+            >
+              {updating ? (
+                <><Loader2 className="h-4 w-4 animate-spin mr-2" />جاري التحديث...</>
+              ) : (
+                'تحديث الحالة'
+              )}
+            </Button>
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}

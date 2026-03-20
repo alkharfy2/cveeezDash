@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="ar">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CV Templates Diagnostic Tool - أداة فحص قوالب السيرة الذاتية</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .container {
+            background: white;
+            border-radius: 16px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+            max-width: 800px;
+            width: 100%;
+            padding: 40px;
+        }
+        h1 {
+            color: #2d3748;
+            margin-bottom: 10px;
+            font-size: 28px;
+            text-align: center;
+        }
+        .subtitle {
+            color: #718096;
+            text-align: center;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+        .status-box {
+            background: #f7fafc;
+            border: 2px solid #e2e8f0;
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+        }
+        .status-box h2 {
+            color: #2d3748;
+            font-size: 18px;
+            margin-bottom: 15px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .template-list {
+            list-style: none;
+        }
+        .template-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 12px;
+            margin-bottom: 8px;
+            background: white;
+            border-radius: 6px;
+            border: 1px solid #e2e8f0;
+        }
+        .template-item.enabled {
+            border-color: #48bb78;
+            background: #f0fff4;
+        }
+        .template-item.disabled {
+            border-color: #fc8181;
+            background: #fff5f5;
+            opacity: 0.7;
+        }
+        .template-name {
+            font-weight: 600;
+            color: #2d3748;
+        }
+        .template-id {
+            font-size: 12px;
+            color: #718096;
+            font-family: monospace;
+        }
+        .status-badge {
+            padding: 4px 12px;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        .status-badge.enabled {
+            background: #48bb78;
+            color: white;
+        }
+        .status-badge.disabled {
+            background: #fc8181;
+            color: white;
+        }
+        .buttons {
+            display: flex;
+            gap: 12px;
+            margin-top: 20px;
+            flex-wrap: wrap;
+        }
+        button {
+            flex: 1;
+            min-width: 150px;
+            padding: 14px 24px;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+        }
+        .btn-success {
+            background: #48bb78;
+            color: white;
+        }
+        .btn-danger {
+            background: #fc8181;
+            color: white;
+        }
+        .btn-secondary {
+            background: #cbd5e0;
+            color: #2d3748;
+        }
+        .alert {
+            padding: 16px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+            display: none;
+        }
+        .alert.show {
+            display: block;
+        }
+        .alert-info {
+            background: #bee3f8;
+            color: #2c5282;
+            border: 1px solid #90cdf4;
+        }
+        .alert-warning {
+            background: #feebc8;
+            color: #7c2d12;
+            border: 1px solid #fbd38d;
+        }
+        .alert-success {
+            background: #c6f6d5;
+            color: #22543d;
+            border: 1px solid #9ae6b4;
+        }
+        .icon {
+            font-size: 24px;
+        }
+        .no-templates {
+            text-align: center;
+            padding: 40px;
+            color: #718096;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔧 أداة فحص قوالب السيرة الذاتية</h1>
+        <p class="subtitle">CV Templates Diagnostic & Reset Tool</p>
+
+        <div id="alertBox" class="alert"></div>
+
+        <div class="status-box">
+            <h2><span class="icon">📊</span> حالة القوالب الحالية</h2>
+            <div id="templateStatus"></div>
+        </div>
+
+        <div class="buttons">
+            <button class="btn-primary" onclick="checkStatus()">
+                🔍 فحص الحالة
+            </button>
+            <button class="btn-success" onclick="enableAll()">
+                ✅ تفعيل جميع القوالب
+            </button>
+            <button class="btn-danger" onclick="resetToDefaults()">
+                🔄 إعادة تعيين افتراضي
+            </button>
+            <button class="btn-secondary" onclick="location.reload()">
+                ♻️ تحديث الصفحة
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const defaultTemplates = [
+            { id: 'standard', name: 'Standard Template', enabled: true },
+            { id: 'modern', name: 'Modern Creative', enabled: true },
+            { id: 'executive', name: 'Executive', enabled: true },
+            { id: 'tech', name: 'Tech-Focused', enabled: true },
+            { id: 'ats', name: 'ATS-Optimized Template', enabled: true }
+        ];
+
+        function showAlert(message, type = 'info') {
+            const alertBox = document.getElementById('alertBox');
+            alertBox.className = `alert alert-${type} show`;
+            alertBox.textContent = message;
+            setTimeout(() => {
+                alertBox.classList.remove('show');
+            }, 5000);
+        }
+
+        function checkStatus() {
+            const stored = localStorage.getItem('cv-templates');
+            const statusDiv = document.getElementById('templateStatus');
+
+            if (!stored) {
+                statusDiv.innerHTML = `
+                    <div class="no-templates">
+                        <p style="font-size: 48px; margin-bottom: 20px;">✨</p>
+                        <p><strong>لا توجد قوالب محفوظة في المتصفح</strong></p>
+                        <p style="margin-top: 10px; font-size: 14px;">سيتم استخدام القوالب الافتراضية (جميعها مفعّلة)</p>
+                    </div>
+                `;
+                showAlert('✓ لا توجد قوالب محفوظة - سيتم استخدام الإعدادات الافتراضية', 'info');
+                return;
+            }
+
+            try {
+                const templates = JSON.parse(stored);
+                const enabled = templates.filter(t => t.enabled);
+                const disabled = templates.filter(t => !t.enabled);
+
+                let html = '<ul class="template-list">';
+                templates.forEach(template => {
+                    html += `
+                        <li class="template-item ${template.enabled ? 'enabled' : 'disabled'}">
+                            <div>
+                                <div class="template-name">${template.name}</div>
+                                <div class="template-id">ID: ${template.id}</div>
+                            </div>
+                            <span class="status-badge ${template.enabled ? 'enabled' : 'disabled'}">
+                                ${template.enabled ? '✓ مفعّل' : '✗ معطّل'}
+                            </span>
+                        </li>
+                    `;
+                });
+                html += '</ul>';
+
+                statusDiv.innerHTML = html;
+
+                if (disabled.length > 0) {
+                    showAlert(`⚠️ تحذير: ${disabled.length} قالب معطّل من أصل ${templates.length}`, 'warning');
+                } else {
+                    showAlert(`✓ رائع! جميع القوالب الـ ${templates.length} مفعّلة`, 'success');
+                }
+            } catch (error) {
+                statusDiv.innerHTML = `
+                    <div class="no-templates">
+                        <p style="font-size: 48px; margin-bottom: 20px;">❌</p>
+                        <p><strong>خطأ في قراءة البيانات المحفوظة</strong></p>
+                        <p style="margin-top: 10px; font-size: 14px;">${error.message}</p>
+                    </div>
+                `;
+                showAlert('❌ خطأ في قراءة القوالب المحفوظة', 'warning');
+            }
+        }
+
+        function enableAll() {
+            const stored = localStorage.getItem('cv-templates');
+
+            if (!stored) {
+                // No templates stored, save defaults with all enabled
+                const templatesWithComponents = defaultTemplates.map(t => ({ ...t, enabled: true }));
+                localStorage.setItem('cv-templates', JSON.stringify(templatesWithComponents));
+                showAlert('✓ تم حفظ جميع القوالب الافتراضية بحالة مفعّلة!', 'success');
+            } else {
+                try {
+                    const templates = JSON.parse(stored);
+                    const updated = templates.map(t => ({ ...t, enabled: true }));
+                    localStorage.setItem('cv-templates', JSON.stringify(updated));
+                    showAlert('✓ تم تفعيل جميع القوالب بنجاح!', 'success');
+                } catch (error) {
+                    showAlert('❌ فشل في تحديث القوالب: ' + error.message, 'warning');
+                    return;
+                }
+            }
+
+            checkStatus();
+        }
+
+        function resetToDefaults() {
+            if (confirm('هل أنت متأكد من إعادة تعيين جميع القوالب للإعدادات الافتراضية؟\n\nسيتم حذف جميع التخصيصات.')) {
+                localStorage.removeItem('cv-templates');
+                showAlert('✓ تم إعادة التعيين بنجاح! سيتم استخدام القوالب الافتراضية.', 'success');
+                checkStatus();
+            }
+        }
+
+        // Auto-check on load
+        window.addEventListener('load', checkStatus);
+    </script>
+</body>
+</html>

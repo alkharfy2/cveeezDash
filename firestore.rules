@@ -1,0 +1,495 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function getUserRole() {
+      return getUserData().role;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && getUserRole() == 'admin';
+    }
+
+    function isModerator() {
+      return isAuthenticated() && getUserRole() == 'moderator';
+    }
+
+    function isDesigner() {
+      return isAuthenticated() && getUserRole() == 'designer';
+    }
+
+    function isTeamLeader() {
+      return isAuthenticated() && (
+        getUserRole() == 'team_leader' ||
+        getUserRole() == 'designer_manager' ||
+        getUserRole() == 'moderator_manager'
+      );
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Clients collection
+    match /clients/{clientId} {
+      // القراءة: الكل يمكنه القراءة (للمستخدمين المصادقين)
+      allow read: if isAuthenticated();
+
+      // الإنشاء: الأدمن، المشرف، أو قائد الفريق
+      allow create: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isTeamLeader()
+      );
+
+      // التحديث: الأدمن، المشرف، أو قائد الفريق
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isTeamLeader()
+      );
+
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // Users collection
+    match /users/{userId} {
+      // الكل يمكنه القراءة (للمستخدمين المصادقين)
+      allow read: if isAuthenticated();
+
+      // السماح بالإنشاء:
+      // 1. للمستخدمين الجدد: يمكنهم إنشاء حساباتهم الخاصة فقط بدور 'client'
+      // 2. للأدمن: يمكنهم إنشاء أي حساب بأي دور
+      allow create: if (
+        // المستخدم ينشئ حسابه الخاص بدور client
+        (request.auth.uid == userId && request.resource.data.role == 'client')
+        ||
+        // أو المستخدم أدمن (يمكنه إنشاء أي دور)
+        isAdmin()
+      );
+
+      // التحديث فقط للأدمن أو المالك
+      allow update: if isAdmin() || isOwner(userId);
+
+      // الحذف فقط للأدمن
+      allow delete: if isAdmin();
+    }
+
+    // Tasks collection
+    match /tasks/{taskId} {
+      // القراءة: الأدمن، المشرف، المصمم، أو العميل المعين
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isTeamLeader() ||
+        resource.data.designerId == request.auth.uid ||
+        resource.data.moderatorId == request.auth.uid ||
+        resource.data.clientId == request.auth.uid
+      );
+
+      // الإنشاء: الأدمن أو المشرف أو قائد الفريق
+      allow create: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isTeamLeader()
+      );
+
+      // التحديث: الأدمن، المشرف المسؤول، المصمم المعين
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        resource.data.moderatorId == request.auth.uid ||
+        resource.data.designerId == request.auth.uid ||
+        isTeamLeader()
+      );
+
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // Notifications collection
+    match /notifications/{notificationId} {
+      // القراءة فقط للمستخدم المستهدف أو الأدمن
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+
+      // الإنشاء: أي مستخدم مصادق (لإرسال الإشعارات)
+      allow create: if isAuthenticated();
+
+      // التحديث: المستخدم المستهدف فقط (لوضع علامة "مقروء")
+      allow update: if isAuthenticated() && resource.data.userId == request.auth.uid;
+
+      // الحذف: المستخدم المستهدف أو الأدمن
+      allow delete: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    // Task Comments collection
+    match /taskComments/{commentId} {
+      // القراءة: أي مستخدم مصادق يمكنه قراءة التعليقات
+      allow read: if isAuthenticated();
+
+      // الإنشاء: أي مستخدم مصادق يمكنه إضافة تعليق
+      allow create: if isAuthenticated();
+
+      // التحديث: صاحب التعليق أو الأدمن
+      allow update: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+
+      // الحذف: صاحب التعليق أو الأدمن
+      allow delete: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    // Salaries collection (Monthly payroll data)
+    match /salaries/{salaryId} {
+      // القراءة: الأدمن يمكنه قراءة الكل، والمصممين والمودريتورز يمكنهم القراءة لجلب رواتبهم
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        isDesigner() ||
+        isModerator() ||
+        isTeamLeader()
+      );
+
+      // الإنشاء: الأدمن فقط
+      allow create: if isAdmin();
+
+      // التحديث: الأدمن فقط
+      allow update: if isAdmin();
+
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // Invoices collection
+    match /invoices/{invoiceId} {
+      // القراءة: الأدمن، المشرف، قائد الفريق، أو العميل المعني
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isTeamLeader() ||
+        resource.data.clientId == request.auth.uid
+      );
+
+      // الإنشاء: الأدمن، المشرف، أو قائد الفريق
+      allow create: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isTeamLeader()
+      );
+
+      // التحديث: الأدمن، المشرف، أو قائد الفريق
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isTeamLeader()
+      );
+
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // Time Entries collection (تتبع الوقت)
+    match /timeEntries/{entryId} {
+      // القراءة: أي مستخدم مصادق يمكنه قراءة سجلات الوقت
+      allow read: if isAuthenticated();
+
+      // الإنشاء: المصمم أو المشرف أو الأدمن
+      allow create: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isDesigner()
+      );
+
+      // التحديث: صاحب السجل أو الأدمن
+      allow update: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // Goals collection (الأهداف)
+    match /goals/{goalId} {
+      // القراءة: صاحب الهدف أو الأدمن
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+
+      // الإنشاء: المصمم أو المشرف أو الأدمن
+      allow create: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isDesigner()
+      );
+
+      // التحديث: صاحب الهدف أو الأدمن
+      allow update: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // Rewards collection (المكافآت)
+    match /rewards/{rewardId} {
+      // القراءة: صاحب المكافأة أو الأدمن
+      allow read: if isAuthenticated() && (
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+
+      // الإنشاء: المصمم أو المشرف أو الأدمن
+      allow create: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isDesigner()
+      );
+
+      // التحديث: الأدمن فقط
+      allow update: if isAdmin();
+
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // Message Templates collection (قوالب الرسائل)
+    match /messageTemplates/{templateId} {
+      // القراءة: المشرف أو الأدمن
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator()
+      );
+
+      // الإنشاء: المشرف أو الأدمن
+      allow create: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator()
+      );
+
+      // التحديث: منشئ القالب أو الأدمن
+      allow update: if isAuthenticated() && (
+        resource.data.createdBy == request.auth.uid ||
+        isAdmin()
+      );
+
+      // الحذف: منشئ القالب أو الأدمن
+      allow delete: if isAuthenticated() && (
+        resource.data.createdBy == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    // Campaigns collection (الحملات الإعلانية)
+    match /campaigns/{campaignId} {
+      // القراءة: أي مستخدم مصادق (لعرض الحملات في نموذج إنشاء المهام)
+      allow read: if isAuthenticated();
+
+      // الإنشاء: الأدمن فقط
+      allow create: if isAdmin();
+
+      // التحديث: الأدمن فقط
+      allow update: if isAdmin();
+
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // InstaPay Comparisons collection (مقارنات InstaPay)
+    match /instapay_comparisons/{comparisonId} {
+      // القراءة: الأدمن فقط
+      allow read: if isAdmin();
+
+      // الإنشاء: الأدمن فقط
+      allow create: if isAdmin();
+
+      // التحديث: الأدمن فقط
+      allow update: if isAdmin();
+
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // SMS Payments collection (رسائل المدفوعات)
+    match /sms_payments/{paymentId} {
+      // القراءة: الأدمن والمودريتور
+      allow read: if isAdmin() || isModerator();
+
+      // الإنشاء: لا أحد من خلال Client SDK (يتم الإنشاء عبر Admin SDK فقط)
+      allow create: if false;
+
+      // التحديث: الأدمن فقط
+      allow update: if isAdmin();
+
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // Rejections collection (سجل الرفض)
+    match /rejections/{rejectionId} {
+      // القراءة: الأدمن والمودريتور وقائد الفريق والمصمم (صاحب الرفض)
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isTeamLeader() ||
+        resource.data.designerId == request.auth.uid ||
+        resource.data.rejectedBy == request.auth.uid
+      );
+
+      // الإنشاء: الأدمن والمودريتور وقائد الفريق
+      allow create: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isTeamLeader()
+      );
+
+      // التحديث: الأدمن فقط
+      allow update: if isAdmin();
+
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // Daily & Weekly Reports collection (التقارير التلقائية)
+    match /daily-reports/{reportId} {
+      // القراءة: الأدمن وقائد الفريق
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        isTeamLeader()
+      );
+
+      // الإنشاء: Admin SDK فقط (Cloud Functions)
+      allow create: if false;
+
+      // التحديث: الأدمن وقائد الفريق (لحفظ AI report)
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        isTeamLeader()
+      );
+
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // Leads collection (متابعة العملاء المحتملين)
+    match /leads/{leadId} {
+      // القراءة: الأدمن والمودريتور وقائد الفريق
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isTeamLeader()
+      );
+
+      // الإنشاء: الأدمن والمودريتور وقائد الفريق
+      allow create: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isTeamLeader()
+      );
+
+      // التحديث: الأدمن أو المودريتور المسؤول أو قائد الفريق
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        resource.data.assignedModerator == request.auth.uid ||
+        isTeamLeader()
+      );
+
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // CV Templates approvals (اعتماد قوالب السيرة الذاتية)
+    match /cv-templates/{docId} {
+      // القراءة: أي مستخدم مصادق (المصمم يحتاج يعرف المعتمد)
+      allow read: if isAuthenticated();
+
+      // الإنشاء والتحديث: الأدمن وقائد الفريق فقط
+      allow create, update: if isAuthenticated() && (
+        isAdmin() ||
+        isTeamLeader()
+      );
+
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // WhatsApp Conversations collection (محادثات واتساب)
+    match /whatsapp_conversations/{conversationId} {
+      // القراءة: الأدمن والمودريتور وقائد الفريق
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isTeamLeader()
+      );
+
+      // الإنشاء والتحديث: الأدمن والمودريتور وقائد الفريق
+      allow create, update: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isTeamLeader()
+      );
+
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // WhatsApp Messages collection (رسائل واتساب)
+    match /whatsapp_messages/{messageId} {
+      // القراءة: الأدمن والمودريتور وقائد الفريق
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isTeamLeader()
+      );
+
+      // الإنشاء: الأدمن والمودريتور وقائد الفريق
+      allow create: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isTeamLeader()
+      );
+
+      // الرسائل لا تُعدّل ولا تُحذف من الكلاينت
+      // الـ Webhook (server-side) بيعدّل الـ status عبر Admin SDK
+    }
+
+    // WhatsApp AI Suggestions (اقتراحات الذكاء الاصطناعي)
+    match /whatsapp_ai_suggestions/{suggestionId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        isModerator() ||
+        isTeamLeader()
+      );
+      // الإنشاء والتعديل عبر Admin SDK فقط
+    }
+
+    // WhatsApp Settings (إعدادات واتساب)
+    match /whatsapp_settings/{settingId} {
+      allow read: if isAuthenticated() && isAdmin();
+      allow write: if isAuthenticated() && isAdmin();
+    }
+  }
+}

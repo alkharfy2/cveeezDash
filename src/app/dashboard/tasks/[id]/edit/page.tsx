@@ -1,0 +1,782 @@
+'use client';
+
+import { useState, useEffect, useCallback } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { useToast } from '@/hooks/use-toast';
+import { useUser, useFirestore } from '@/firebase';
+import { doc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { ArrowLeft, Save, Loader2, MessageSquare, Lock, Check, AlertCircle } from 'lucide-react';
+import { Skeleton } from '@/components/ui/skeleton';
+import { updateTaskInAirtable, createTaskInAirtable, findTaskInAirtableByFirestoreId, getUserName } from '@/lib/airtable-service';
+import { getAvailableSmsPayments, linkSmsPaymentToTask, formatSmsPaymentForDropdown } from '@/lib/sms-matching-service';
+import type { SmsPayment } from '@/lib/types';
+
+const STATUS_OPTIONS = [
+  { value: 'new', label: 'جديد' },
+  { value: 'in_progress', label: 'قيد التنفيذ' },
+  { value: 'submitted', label: 'تم التسليم' },
+  { value: 'to_review', label: 'قيد المراجعة' },
+  { value: 'done', label: 'مكتمل' },
+  { value: 'cancelled', label: 'ملغي' },
+];
+
+export default function EditTaskPage() {
+  const params = useParams();
+  const router = useRouter();
+  const { user } = useUser();
+  const firestore = useFirestore();
+  const { toast } = useToast();
+
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [task, setTask] = useState<any>(null);
+
+  // Form fields
+  const [clientName, setClientName] = useState('');
+  const [clientPhone, setClientPhone] = useState('');
+  const [clientEmail, setClientEmail] = useState('');
+  const [clientJobTitle, setClientJobTitle] = useState('');
+  const [clientWhatsapp, setClientWhatsapp] = useState('');
+  const [clientAddress, setClientAddress] = useState('');
+  const [clientEducation, setClientEducation] = useState('');
+  const [clientSkills, setClientSkills] = useState('');
+  const [clientExperience, setClientExperience] = useState('');
+  const [conversation, setConversation] = useState('');
+  const [status, setStatus] = useState('new');
+  const [notes, setNotes] = useState('');
+  const [financialTotal, setFinancialTotal] = useState('');
+  const [financialPaid, setFinancialPaid] = useState('');
+  const [financialCurrency, setFinancialCurrency] = useState('EGP');
+
+  // SMS Payment linking states
+  const [availableSmsPayments, setAvailableSmsPayments] = useState<SmsPayment[]>([]);
+  const [selectedSmsPaymentId, setSelectedSmsPaymentId] = useState<string>('');
+  const [selectedSmsPaymentId2, setSelectedSmsPaymentId2] = useState<string>('');
+  const [originalLinkedSmsId, setOriginalLinkedSmsId] = useState<string | null>(null);
+  const [originalLinkedSmsId2, setOriginalLinkedSmsId2] = useState<string | null>(null);
+  const [smsPaymentsLoading, setSmsPaymentsLoading] = useState(false);
+
+  // Load available SMS payments
+  const loadAvailableSmsPayments = useCallback(async () => {
+    if (!firestore) return;
+    setSmsPaymentsLoading(true);
+    try {
+      const payments = await getAvailableSmsPayments(firestore, 48);
+      setAvailableSmsPayments(payments);
+    } catch (error) {
+      console.error('Error loading SMS payments:', error);
+    } finally {
+      setSmsPaymentsLoading(false);
+    }
+  }, [firestore]);
+
+  // Load SMS payments when page loads
+  useEffect(() => {
+    loadAvailableSmsPayments();
+  }, [loadAvailableSmsPayments]);
+
+  // Load task data
+  useEffect(() => {
+    const loadTask = async () => {
+      if (!params.id || !firestore) return;
+
+      try {
+        setLoading(true);
+        const taskDoc = await getDoc(doc(firestore, 'tasks', params.id as string));
+
+        if (!taskDoc.exists()) {
+          toast({
+            variant: 'destructive',
+            title: 'خطأ',
+            description: 'المهمة غير موجودة',
+          });
+          router.push('/dashboard/tasks');
+          return;
+        }
+
+        const taskData: any = { id: taskDoc.id, ...taskDoc.data() };
+        setTask(taskData);
+
+        // Populate form fields
+        setClientName(taskData.clientName || '');
+        setClientPhone(taskData.clientPhone || '');
+        setClientEmail(taskData.clientEmail || '');
+        setClientJobTitle(taskData.clientJobTitle || '');
+        setClientWhatsapp(taskData.clientWhatsapp || '');
+        setClientAddress(taskData.clientAddress || '');
+        setClientEducation(taskData.clientEducation || '');
+        setClientSkills(taskData.clientSkills || '');
+        setClientExperience(taskData.clientExperience || '');
+        setConversation(taskData.conversation || '');
+        setStatus(taskData.status || 'new');
+        setNotes(taskData.notes || '');
+        setFinancialTotal(taskData.financialTotal?.toString() || '');
+        setFinancialPaid(taskData.financialPaid?.toString() || '');
+        setFinancialCurrency(taskData.financialCurrency || 'EGP');
+        
+        // تحميل بيانات ربط SMS
+        setSelectedSmsPaymentId(taskData.linkedSmsPaymentId || '');
+        setSelectedSmsPaymentId2(taskData.linkedSmsPaymentId2 || '');
+        setOriginalLinkedSmsId(taskData.linkedSmsPaymentId || null);
+        setOriginalLinkedSmsId2(taskData.linkedSmsPaymentId2 || null);
+      } catch (error: any) {
+        console.error('Error loading task:', error);
+        toast({
+          variant: 'destructive',
+          title: 'خطأ',
+          description: error.message,
+        });
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadTask();
+  }, [params.id, firestore, toast, router]);
+
+  // Check permissions
+  // الجميع ما عدا المصمم يستطيع التعديل
+  const canEdit = user?.role !== 'designer';
+  const isModerator = user?.role === 'moderator';
+  const isTeamLeader = user?.role === 'team_leader' || user?.role === 'designer_manager' || user?.role === 'moderator_manager';
+  const isAdmin = user?.role === 'admin';
+  // فقط الأدمن يستطيع التعديل على البيانات المالية
+  const canEditFinancial = isAdmin;
+
+  useEffect(() => {
+    if (!loading && !canEdit) {
+      toast({
+        variant: 'destructive',
+        title: 'غير مصرح',
+        description: 'ليس لديك صلاحية لتعديل المهام',
+      });
+      router.push(`/dashboard/tasks/${params.id}`);
+    }
+  }, [loading, canEdit, router, params.id, toast]);
+
+  // Handle save
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!task || !firestore) return;
+
+    // Basic validation
+    if (!clientName.trim()) {
+      toast({
+        variant: 'destructive',
+        title: 'خطأ',
+        description: 'اسم العميل مطلوب',
+      });
+      return;
+    }
+
+    if (!clientPhone.trim()) {
+      toast({
+        variant: 'destructive',
+        title: 'خطأ',
+        description: 'رقم هاتف العميل مطلوب',
+      });
+      return;
+    }
+
+setSaving(true);
+
+    try {
+      // Calculate remaining
+      const total = parseFloat(financialTotal) || 0;
+      const paid = parseFloat(financialPaid) || 0;
+      const remaining = total - paid;
+
+      // Prepare update data
+      const updateData: any = {
+        clientName: clientName.trim(),
+        clientPhone: clientPhone.trim(),
+        clientEmail: clientEmail.trim() || null,
+        clientJobTitle: clientJobTitle.trim() || null,
+        clientWhatsapp: clientWhatsapp.trim() || null,
+        clientAddress: clientAddress.trim() || null,
+        clientEducation: clientEducation.trim() || null,
+        clientSkills: clientSkills.trim() || null,
+        clientExperience: clientExperience.trim() || null,
+        conversation: conversation.trim() || null,
+        status,
+        notes: notes.trim() || null,
+        financialCurrency,
+        updatedAt: serverTimestamp(),
+        ...(status === 'done' && !task.completedAt ? { completedAt: serverTimestamp() } : {}),
+      };
+
+      // إضافة ربط SMS إذا تم اختيار رسالة جديدة (ولم تكن مربوطة من قبل)
+      if (selectedSmsPaymentId && !originalLinkedSmsId) {
+        updateData.linkedSmsPaymentId = selectedSmsPaymentId;
+        updateData.hasUnlinkedPayment = false;
+      }
+      if (selectedSmsPaymentId2 && !originalLinkedSmsId2) {
+        updateData.linkedSmsPaymentId2 = selectedSmsPaymentId2;
+      }
+
+      // Only Admin can update financial totals and paid amounts
+      if (isAdmin) {
+        updateData.financialTotal = total;
+        updateData.financialPaid = paid;
+        updateData.financialRemaining = remaining;
+      }
+
+      // الحصول على أسماء المصمم والمودريتور
+      const designerName = task.designerId ? await getUserName(task.designerId) : '';
+      const moderatorName = task.moderatorId ? await getUserName(task.moderatorId) : '';
+
+      // تحضير البيانات لـ Airtable
+      const airtableData = {
+        ...task,
+        ...updateData,
+        designerName,
+        moderatorName,
+        id: task.id, // Firestore ID
+        updatedAt: new Date(),
+        ...(status === 'done' && !task.completedAt ? { completedAt: new Date() } : {}),
+      };
+
+      // التحديث في Airtable
+      let airtableRecordId = task.airtableRecordId;
+
+      try {
+        if (airtableRecordId) {
+          // تحديث السجل الموجود
+          await updateTaskInAirtable(airtableRecordId, airtableData);
+        } else {
+          // البحث عن السجل بواسطة Firestore ID
+          const foundRecordId = await findTaskInAirtableByFirestoreId(task.id);
+          if (foundRecordId) {
+            // تحديث السجل الموجود
+            await updateTaskInAirtable(foundRecordId, airtableData);
+            updateData.airtableRecordId = foundRecordId;
+          } else {
+            // إنشاء سجل جديد
+            const newRecordId = await createTaskInAirtable(airtableData);
+            updateData.airtableRecordId = newRecordId;
+          }
+        }
+      } catch (airtableError: any) {
+        console.error('Airtable error:', airtableError);
+        toast({
+          variant: 'destructive',
+          title: 'فشل التحديث في Airtable',
+          description: airtableError.message
+        });
+        setSaving(false);
+        return; // إيقاف العملية إذا فشل Airtable
+      }
+
+      // Update task in Firebase
+      await updateDoc(doc(firestore, 'tasks', task.id), updateData);
+
+      // ربط رسائل SMS بالمهمة (إذا تم اختيار رسالة جديدة)
+      try {
+        if (selectedSmsPaymentId && !originalLinkedSmsId) {
+          await linkSmsPaymentToTask(
+            firestore,
+            selectedSmsPaymentId,
+            task.id,
+            clientName,
+            false
+          );
+        }
+        if (selectedSmsPaymentId2 && !originalLinkedSmsId2) {
+          await linkSmsPaymentToTask(
+            firestore,
+            selectedSmsPaymentId2,
+            task.id,
+            clientName,
+            false
+          );
+        }
+      } catch (smsError) {
+        console.error('Error linking SMS payments:', smsError);
+      }
+
+      toast({
+        title: 'تم الحفظ ✅',
+        description: 'تم تحديث بيانات المهمة بنجاح',
+      });
+
+      // Redirect back to task details
+      router.push(`/dashboard/tasks/${task.id}`);
+    } catch (error: any) {
+      console.error('Error saving task:', error);
+      toast({
+        variant: 'destructive',
+        title: 'فشل الحفظ',
+        description: error.message,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="max-w-4xl mx-auto space-y-6">
+        <Skeleton className="h-12 w-full" />
+        <Skeleton className="h-96 w-full" />
+      </div>
+    );
+  }
+
+  if (!task || !canEdit) {
+    return null;
+  }
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-4 sm:space-y-6 px-4 sm:px-0">
+      {/* Header */}
+      <div className="flex items-center gap-3 sm:gap-4">
+        <Button variant="outline" size="icon" onClick={() => router.back()} className="shrink-0">
+          <ArrowLeft className="h-4 w-4" />
+        </Button>
+        <div className="flex-1 min-w-0">
+          <h1 className="text-2xl sm:text-3xl font-headline font-bold truncate">تعديل المهمة</h1>
+          <p className="text-sm sm:text-base text-muted-foreground truncate">المهمة #{task.taskId}</p>
+        </div>
+      </div>
+
+      <form onSubmit={handleSave} className="space-y-6">
+        {/* Client Information */}
+        <Card>
+          <CardHeader>
+            <CardTitle>معلومات العميل</CardTitle>
+            <CardDescription>البيانات الأساسية للعميل</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {/* Client Name */}
+            <div className="space-y-2">
+              <Label htmlFor="clientName">
+                اسم العميل <span className="text-red-500">*</span>
+              </Label>
+              <Input
+                id="clientName"
+                value={clientName}
+                onChange={(e) => setClientName(e.target.value)}
+                placeholder="أدخل اسم العميل الكامل"
+                required
+              />
+            </div>
+
+            {/* Client Phone */}
+            <div className="space-y-2">
+              <Label htmlFor="clientPhone">
+                رقم الهاتف <span className="text-red-500">*</span>
+              </Label>
+              <Input
+                id="clientPhone"
+                type="tel"
+                value={clientPhone}
+                onChange={(e) => setClientPhone(e.target.value)}
+                placeholder="01234567890"
+                required
+              />
+            </div>
+
+            {/* Client Email */}
+            <div className="space-y-2">
+              <Label htmlFor="clientEmail">البريد الإلكتروني</Label>
+              <Input
+                id="clientEmail"
+                type="email"
+                value={clientEmail}
+                onChange={(e) => setClientEmail(e.target.value)}
+                placeholder="example@email.com"
+              />
+            </div>
+
+            {/* Job Title */}
+            <div className="space-y-2">
+              <Label htmlFor="clientJobTitle">المسمى الوظيفي</Label>
+              <Input
+                id="clientJobTitle"
+                value={clientJobTitle}
+                onChange={(e) => setClientJobTitle(e.target.value)}
+                placeholder="مثل: مدير مبيعات"
+              />
+            </div>
+
+            {/* WhatsApp */}
+            <div className="space-y-2">
+              <Label htmlFor="clientWhatsapp">رقم واتساب</Label>
+              <Input
+                id="clientWhatsapp"
+                type="tel"
+                value={clientWhatsapp}
+                onChange={(e) => setClientWhatsapp(e.target.value)}
+                placeholder="01234567890"
+              />
+            </div>
+
+            {/* Address */}
+            <div className="space-y-2">
+              <Label htmlFor="clientAddress">العنوان</Label>
+              <Input
+                id="clientAddress"
+                value={clientAddress}
+                onChange={(e) => setClientAddress(e.target.value)}
+                placeholder="المدينة، الحي..."
+              />
+            </div>
+
+            {/* Education */}
+            <div className="space-y-2">
+              <Label htmlFor="clientEducation">التعليم</Label>
+              <Input
+                id="clientEducation"
+                value={clientEducation}
+                onChange={(e) => setClientEducation(e.target.value)}
+                placeholder="مثل: بكالوريوس هندسة"
+              />
+            </div>
+
+            {/* Skills */}
+            <div className="space-y-2">
+              <Label htmlFor="clientSkills">المهارات</Label>
+              <Textarea
+                id="clientSkills"
+                value={clientSkills}
+                onChange={(e) => setClientSkills(e.target.value)}
+                placeholder="Python, React, etc..."
+                rows={2}
+              />
+            </div>
+
+            {/* Experience */}
+            <div className="space-y-2">
+              <Label htmlFor="clientExperience">الخبرات</Label>
+              <Textarea
+                id="clientExperience"
+                value={clientExperience}
+                onChange={(e) => setClientExperience(e.target.value)}
+                placeholder="اكتب ملخص الخبرات..."
+                rows={3}
+              />
+            </div>
+
+            {/* Conversation */}
+            {conversation && (
+              <div className="space-y-2">
+                <Label htmlFor="conversation">المحادثة الأصلية</Label>
+                <Textarea
+                  id="conversation"
+                  value={conversation}
+                  onChange={(e) => setConversation(e.target.value)}
+                  placeholder="المحادثة مع العميل..."
+                  rows={6}
+                  className="font-mono text-sm"
+                />
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Task Status */}
+        <Card>
+          <CardHeader>
+            <CardTitle>حالة المهمة</CardTitle>
+            <CardDescription>تحديث حالة المهمة الحالية</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-2">
+              <Label htmlFor="status">الحالة</Label>
+              <Select value={status} onValueChange={setStatus}>
+                <SelectTrigger id="status">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {STATUS_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Financial Information */}
+        <Card>
+          <CardHeader>
+            <CardTitle>المعلومات المالية</CardTitle>
+            <CardDescription>
+              {isModerator
+                ? 'عرض البيانات المالية (للتعديل تواصل مع المدير)'
+                : 'تحديث البيانات المالية للمهمة'}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {!canEditFinancial && (
+              <div className="p-3 bg-yellow-50 dark:bg-yellow-950 border border-yellow-200 dark:border-yellow-800 rounded-lg">
+                <p className="text-sm text-yellow-800 dark:text-yellow-200">
+                  ملاحظة: لا يمكن تعديل المبالغ المالية. فقط المدير يمكنه ذلك.
+                </p>
+              </div>
+            )}
+
+            {/* Currency */}
+            <div className="space-y-2">
+              <Label htmlFor="currency">العملة</Label>
+              <Select
+                value={financialCurrency}
+                onValueChange={setFinancialCurrency}
+                disabled={!canEditFinancial}
+              >
+                <SelectTrigger id="currency">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="EGP">جنيه مصري (EGP)</SelectItem>
+                  <SelectItem value="USD">دولار أمريكي (USD)</SelectItem>
+                  <SelectItem value="SAR">ريال سعودي (SAR)</SelectItem>
+                  <SelectItem value="AED">درهم إماراتي (AED)</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Total Amount */}
+              <div className="space-y-2">
+                <Label htmlFor="financialTotal">المبلغ الإجمالي</Label>
+                <Input
+                  id="financialTotal"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={financialTotal}
+                  onChange={(e) => setFinancialTotal(e.target.value)}
+                  placeholder="0.00"
+                  disabled={!canEditFinancial}
+                  className={!canEditFinancial ? 'bg-muted cursor-not-allowed' : ''}
+                />
+              </div>
+
+              {/* Paid Amount */}
+              <div className="space-y-2">
+                <Label htmlFor="financialPaid">المبلغ المدفوع</Label>
+                <Input
+                  id="financialPaid"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={financialPaid}
+                  onChange={(e) => setFinancialPaid(e.target.value)}
+                  placeholder="0.00"
+                  disabled={!canEditFinancial}
+                  className={!canEditFinancial ? 'bg-muted cursor-not-allowed' : ''}
+                />
+              </div>
+            </div>
+
+            {/* Remaining (calculated) */}
+            {financialTotal && financialPaid && (
+              <div className="p-4 bg-muted rounded-lg">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-medium">المبلغ المتبقي:</span>
+                  <span className="text-lg font-bold">
+                    {(parseFloat(financialTotal) - parseFloat(financialPaid)).toFixed(2)}{' '}
+                    {financialCurrency}
+                  </span>
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* SMS Payment Linking */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <MessageSquare className="h-5 w-5 text-emerald-600" />
+              ربط رسائل الدفع SMS
+            </CardTitle>
+            <CardDescription>
+              ربط رسائل SMS المستلمة بالمهمة للتحقق من الدفع
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {/* رسالة SMS للدفعة الأولى */}
+            <div className="space-y-2">
+              <Label>رسالة SMS للدفعة الأولى (المبلغ المدفوع)</Label>
+              {originalLinkedSmsId ? (
+                // مربوطة مسبقاً - مقفلة
+                <div className="flex items-center gap-2 p-3 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-lg">
+                  <Lock className="h-4 w-4 text-emerald-600" />
+                  <span className="text-sm text-emerald-700 dark:text-emerald-300">
+                    ✅ مربوطة برسالة SMS (ID: {originalLinkedSmsId.slice(-8)})
+                  </span>
+                </div>
+              ) : (
+                // غير مربوطة - يمكن الاختيار
+                <>
+                  <Select 
+                    value={selectedSmsPaymentId || '_none'} 
+                    onValueChange={(val) => setSelectedSmsPaymentId(val === '_none' ? '' : val)}
+                  >
+                    <SelectTrigger className={selectedSmsPaymentId ? 'border-emerald-500' : ''}>
+                      <SelectValue placeholder={smsPaymentsLoading ? 'جاري التحميل...' : 'اختر رسالة الدفع...'} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="_none">-- بدون ربط --</SelectItem>
+                      {availableSmsPayments
+                        .filter(p => p.id !== selectedSmsPaymentId2)
+                        .map((payment) => (
+                          <SelectItem key={payment.id} value={payment.id}>
+                            {formatSmsPaymentForDropdown(payment)}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                  {selectedSmsPaymentId && (
+                    <p className="text-xs text-emerald-600 flex items-center gap-1">
+                      <Check className="h-3 w-3" /> تم اختيار رسالة - ستُقفل بعد الحفظ
+                    </p>
+                  )}
+                  {/* تحذير عدم تطابق المبلغ */}
+                  {selectedSmsPaymentId && financialPaid && (() => {
+                    const selectedPayment = availableSmsPayments.find(p => p.id === selectedSmsPaymentId);
+                    const paidAmount = parseFloat(financialPaid);
+                    if (selectedPayment?.extractedAmount && Math.abs(selectedPayment.extractedAmount - paidAmount) > 5) {
+                      return (
+                        <Alert className="bg-red-50 dark:bg-red-950/30 border-red-200">
+                          <AlertCircle className="h-4 w-4 text-red-600" />
+                          <AlertDescription className="text-red-700 dark:text-red-300 text-sm">
+                            ⚠️ المبلغ لا يتطابق! SMS: {selectedPayment.extractedAmount} جنيه ≠ المدفوع: {paidAmount} جنيه
+                          </AlertDescription>
+                        </Alert>
+                      );
+                    }
+                    return null;
+                  })()}
+                </>
+              )}
+            </div>
+
+            {/* رسالة SMS للدفعة الثانية */}
+            <div className="space-y-2">
+              <Label>رسالة SMS للدفعة الثانية (المبلغ المتبقي)</Label>
+              {originalLinkedSmsId2 ? (
+                // مربوطة مسبقاً - مقفلة
+                <div className="flex items-center gap-2 p-3 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-lg">
+                  <Lock className="h-4 w-4 text-emerald-600" />
+                  <span className="text-sm text-emerald-700 dark:text-emerald-300">
+                    ✅ مربوطة برسالة SMS (ID: {originalLinkedSmsId2.slice(-8)})
+                  </span>
+                </div>
+              ) : (
+                // غير مربوطة - يمكن الاختيار
+                <>
+                  <Select 
+                    value={selectedSmsPaymentId2 || '_none'} 
+                    onValueChange={(val) => setSelectedSmsPaymentId2(val === '_none' ? '' : val)}
+                  >
+                    <SelectTrigger className={selectedSmsPaymentId2 ? 'border-emerald-500' : ''}>
+                      <SelectValue placeholder="اختر رسالة الدفع..." />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="_none">-- بدون ربط --</SelectItem>
+                      {availableSmsPayments
+                        .filter(p => p.id !== selectedSmsPaymentId)
+                        .map((payment) => (
+                          <SelectItem key={payment.id} value={payment.id}>
+                            {formatSmsPaymentForDropdown(payment)}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                  {selectedSmsPaymentId2 && (
+                    <p className="text-xs text-emerald-600 flex items-center gap-1">
+                      <Check className="h-3 w-3" /> تم اختيار رسالة - ستُقفل بعد الحفظ
+                    </p>
+                  )}
+                  {/* تحذير عدم تطابق المبلغ */}
+                  {selectedSmsPaymentId2 && financialTotal && financialPaid && (() => {
+                    const selectedPayment = availableSmsPayments.find(p => p.id === selectedSmsPaymentId2);
+                    const remainingAmount = parseFloat(financialTotal) - parseFloat(financialPaid);
+                    if (selectedPayment?.extractedAmount && remainingAmount > 0 && Math.abs(selectedPayment.extractedAmount - remainingAmount) > 5) {
+                      return (
+                        <Alert className="bg-red-50 dark:bg-red-950/30 border-red-200">
+                          <AlertCircle className="h-4 w-4 text-red-600" />
+                          <AlertDescription className="text-red-700 dark:text-red-300 text-sm">
+                            ⚠️ المبلغ لا يتطابق! SMS: {selectedPayment.extractedAmount} جنيه ≠ المتبقي: {remainingAmount} جنيه
+                          </AlertDescription>
+                        </Alert>
+                      );
+                    }
+                    return null;
+                  })()}
+                </>
+              )}
+            </div>
+
+            {availableSmsPayments.length === 0 && !smsPaymentsLoading && !originalLinkedSmsId && !originalLinkedSmsId2 && (
+              <p className="text-sm text-muted-foreground">
+                لا توجد رسائل دفع متاحة في آخر 48 ساعة
+              </p>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Notes */}
+        <Card>
+          <CardHeader>
+            <CardTitle>ملاحظات</CardTitle>
+            <CardDescription>ملاحظات إضافية حول المهمة</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Textarea
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="أي ملاحظات إضافية..."
+              rows={4}
+            />
+          </CardContent>
+        </Card>
+
+        {/* Actions */}
+        <div className="flex flex-col sm:flex-row items-center gap-3 sm:gap-4">
+          <Button type="submit" disabled={saving} className="w-full sm:flex-1 order-1">
+            {saving ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                جاري الحفظ...
+              </>
+            ) : (
+              <>
+                <Save className="h-4 w-4 mr-2" />
+                حفظ التغييرات
+              </>
+            )}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => router.back()}
+            disabled={saving}
+            className="w-full sm:w-auto order-2"
+          >
+            إلغاء
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
+}

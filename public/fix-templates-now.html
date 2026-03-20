@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Fix Templates - تصليح القوالب</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 50px auto;
+            padding: 20px;
+            background: #f5f5f5;
+        }
+        .card {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        button {
+            padding: 15px 30px;
+            font-size: 18px;
+            margin: 10px;
+            cursor: pointer;
+            border: none;
+            border-radius: 5px;
+            color: white;
+        }
+        .btn-fix { background: #10b981; }
+        .btn-reset { background: #ef4444; }
+        .btn-check { background: #3b82f6; }
+        #output {
+            margin-top: 20px;
+            padding: 15px;
+            background: #f9fafb;
+            border-radius: 5px;
+            white-space: pre-wrap;
+            font-family: monospace;
+        }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h1>🔧 إصلاح قوالب السيرة الذاتية</h1>
+        <p>اضغط على زر "تصليح الآن" لتفعيل جميع القوالب</p>
+
+        <button class="btn-check" onclick="checkNow()">🔍 فحص الحالة</button>
+        <button class="btn-fix" onclick="fixNow()">✅ تصليح الآن</button>
+        <button class="btn-reset" onclick="resetNow()">🔄 حذف وإعادة تعيين</button>
+
+        <div id="output"></div>
+    </div>
+
+    <script>
+        const output = document.getElementById('output');
+
+        const defaultTemplates = [
+            { id: 'standard', name: 'Standard Template', nameKey: 'cv_template.standard', description: 'Clean and professional layout with sidebar', descriptionKey: 'cv_template.standard_desc', enabled: true },
+            { id: 'modern', name: 'Modern Creative', nameKey: 'cv_template.modern', description: 'Colorful gradient design for creative professionals', descriptionKey: 'cv_template.modern_desc', enabled: true },
+            { id: 'executive', name: 'Executive', nameKey: 'cv_template.executive', description: 'Formal and elegant design for senior positions', descriptionKey: 'cv_template.executive_desc', enabled: true },
+            { id: 'tech', name: 'Tech-Focused', nameKey: 'cv_template.tech', description: 'Terminal-style design for developers and tech professionals', descriptionKey: 'cv_template.tech_desc', enabled: true },
+            { id: 'ats', name: 'ATS-Optimized Template', nameKey: 'cv_template.ats', description: 'Simple format optimized for applicant tracking systems', descriptionKey: 'cv_template.ats_desc', enabled: true }
+        ];
+
+        function log(msg) {
+            output.innerHTML += msg + '\n';
+        }
+
+        function checkNow() {
+            output.innerHTML = '=== فحص الحالة الحالية ===\n\n';
+
+            const stored = localStorage.getItem('cv-templates');
+
+            if (!stored) {
+                log('❌ لا توجد قوالب محفوظة في localStorage');
+                log('💡 سيتم استخدام القوالب الافتراضية (5 قوالب)');
+                log('\nالقوالب الافتراضية:');
+                defaultTemplates.forEach(t => {
+                    log(`  ✓ ${t.name} (${t.id})`);
+                });
+                return;
+            }
+
+            try {
+                const templates = JSON.parse(stored);
+                log(`✓ تم العثور على ${templates.length} قالب في localStorage:\n`);
+
+                templates.forEach(t => {
+                    const status = t.enabled ? '✓ مفعّل' : '✗ معطّل';
+                    const icon = t.enabled ? '✅' : '❌';
+                    log(`${icon} ${t.name} (${t.id}) - ${status}`);
+                });
+
+                const disabled = templates.filter(t => !t.enabled);
+                if (disabled.length > 0) {
+                    log(`\n⚠️ تحذير: ${disabled.length} قالب معطّل!`);
+                    log('💡 اضغط "تصليح الآن" لتفعيل جميع القوالب');
+                } else {
+                    log('\n✓ جميع القوالب مفعّلة!');
+                }
+            } catch (e) {
+                log('❌ خطأ في قراءة البيانات: ' + e.message);
+            }
+        }
+
+        function fixNow() {
+            output.innerHTML = '=== بدء التصليح ===\n\n';
+
+            const stored = localStorage.getItem('cv-templates');
+
+            if (!stored) {
+                log('📝 لا توجد قوالب محفوظة، سيتم حفظ القوالب الافتراضية...\n');
+                localStorage.setItem('cv-templates', JSON.stringify(defaultTemplates));
+                log('✅ تم حفظ 5 قوالب (جميعها مفعّلة)');
+            } else {
+                try {
+                    const templates = JSON.parse(stored);
+                    log(`📝 تم العثور على ${templates.length} قالب\n`);
+
+                    // Check if all 5 templates exist
+                    const existingIds = templates.map(t => t.id);
+                    const missingTemplates = defaultTemplates.filter(dt => !existingIds.includes(dt.id));
+
+                    if (missingTemplates.length > 0) {
+                        log(`⚠️ قوالب مفقودة: ${missingTemplates.length}`);
+                        missingTemplates.forEach(t => log(`   - ${t.name}`));
+                        log('\n📝 سيتم إضافة القوالب المفقودة...\n');
+                        templates.push(...missingTemplates);
+                    }
+
+                    // Enable all
+                    const updated = templates.map(t => ({ ...t, enabled: true }));
+                    localStorage.setItem('cv-templates', JSON.stringify(updated));
+
+                    log(`✅ تم تفعيل جميع القوالب الـ ${updated.length}!\n`);
+                    updated.forEach(t => {
+                        log(`  ✓ ${t.name} (${t.id})`);
+                    });
+                } catch (e) {
+                    log('❌ خطأ: ' + e.message);
+                    log('\n📝 سيتم إعادة التعيين للقوالب الافتراضية...\n');
+                    localStorage.setItem('cv-templates', JSON.stringify(defaultTemplates));
+                    log('✅ تم حفظ القوالب الافتراضية');
+                }
+            }
+
+            log('\n🎉 اكتمل التصليح!');
+            log('🔄 حدّث صفحة Template Management للتحقق');
+            log('\nأو اضغط هنا: ');
+
+            setTimeout(() => {
+                const link = document.createElement('a');
+                link.href = '/dashboard/cv-templates';
+                link.textContent = 'اذهب إلى Template Management';
+                link.style.color = '#10b981';
+                link.style.fontWeight = 'bold';
+                link.style.fontSize = '18px';
+                output.appendChild(document.createElement('br'));
+                output.appendChild(link);
+            }, 100);
+        }
+
+        function resetNow() {
+            if (!confirm('هل أنت متأكد من حذف جميع الإعدادات؟')) return;
+
+            output.innerHTML = '=== إعادة تعيين ===\n\n';
+            localStorage.removeItem('cv-templates');
+            log('✅ تم حذف القوالب المخصصة');
+            log('💡 سيتم استخدام القوالب الافتراضية (5 قوالب، جميعها مفعّلة)');
+            log('\n🔄 حدّث صفحة Template Management');
+        }
+
+        // Auto check on load
+        window.onload = checkNow;
+    </script>
+</body>
+</html>

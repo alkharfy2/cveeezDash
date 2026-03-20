@@ -1,0 +1,1138 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { useToast } from '@/hooks/use-toast';
+import { useUser, useFirestore } from '@/firebase';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { doc, getDoc, updateDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import {
+  ArrowLeft,
+  FileText,
+  Edit,
+  Loader2,
+  Trash2,
+  Receipt,
+  ArrowRightLeft,
+  Sparkles,
+  ShieldCheck,
+  Search,
+} from 'lucide-react';
+import { uploadMultipleFiles } from '@/lib/storage-service';
+import { STORAGE_FOLDERS } from '@/lib/r2';
+import { notifyTaskStatusChanged, notifyDeliveryUploaded } from '@/lib/notifications';
+import { TaskTimeline } from '@/components/tasks/TaskTimeline';
+import { TaskComments } from '@/components/tasks/TaskComments';
+import { FilePreviewModal } from '@/components/tasks/FilePreviewModal';
+import { TransferTaskDialog } from '@/components/tasks/TransferTaskDialog';
+import { createInvoiceFromTask } from '@/lib/invoice-service';
+import { ExportTaskPDFButton } from '@/components/dashboard/export-pdf-button';
+import { DetailsTab, FilesTab, DeliveryTab, FinancialTab } from './_components';
+import { QCChecklistTab } from '@/components/qc-checklist/qc-checklist-tab';
+import { CvWriter } from '@/components/cv-writer/cv-writer';
+import { RejectionModal } from '@/components/rejection/rejection-modal';
+import { RejectionHistory } from '@/components/rejection/rejection-history';
+import { ClientFeedback } from '@/components/tasks/ClientFeedback';
+import { WorkflowProgressBar } from '@/components/tasks/WorkflowProgressBar';
+import type { TaskQCChecklist, TaskStatus, VisualQcResult } from '@/lib/types';
+
+// دالة للحصول على لون الحالة
+const getStatusColor = (status: string) => {
+  const colors: Record<string, string> = {
+    new: 'bg-blue-500',
+    in_progress: 'bg-yellow-500',
+    submitted: 'bg-purple-500',
+    to_review: 'bg-orange-500',
+    done: 'bg-green-500',
+    cancelled: 'bg-gray-500',
+    revision: 'bg-red-400',
+    rejected: 'bg-red-600',
+  };
+  return colors[status] || 'bg-gray-500';
+};
+
+// دالة للحصول على نص الحالة بالعربية
+const getStatusText = (status: string) => {
+  const texts: Record<string, string> = {
+    new: 'جديد',
+    in_progress: 'قيد التنفيذ',
+    submitted: 'تم التسليم',
+    to_review: 'قيد المراجعة',
+    done: 'مكتمل',
+    cancelled: 'ملغي',
+    revision: 'مطلوب تعديل',
+    rejected: 'مرفوض',
+  };
+  return texts[status] || status;
+};
+
+// دالة للحصول على نص الأولوية بالعربية
+const getPriorityText = (priority: string) => {
+  const texts: Record<string, string> = {
+    low: 'عادي',
+    medium: 'متوسط',
+    high: 'مستعجل',
+  };
+  return texts[priority] || priority;
+};
+
+// دالة للحصول على لون الأولوية
+const getPriorityColor = (priority: string) => {
+  const colors: Record<string, string> = {
+    low: 'bg-gray-100 text-gray-800',
+    medium: 'bg-yellow-100 text-yellow-800',
+    high: 'bg-red-100 text-red-800',
+  };
+  return colors[priority] || 'bg-gray-100 text-gray-800';
+};
+
+// دالة لتنسيق التاريخ
+const formatDate = (date: any) => {
+  if (!date) return 'غير محدد';
+  const d = date.toDate ? date.toDate() : new Date(date);
+  return d.toLocaleDateString('ar-EG', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+};
+
+export default function TaskDetailsPage() {
+  const params = useParams();
+  const router = useRouter();
+  const { user } = useUser();
+  const firestore = useFirestore();
+  const { toast } = useToast();
+  const { t } = useLanguage();
+
+  const [task, setTask] = useState<any>(null);
+  const [designer, setDesigner] = useState<any>(null);
+  const [moderator, setModerator] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+  const [updating, setUpdating] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [creatingInvoice, setCreatingInvoice] = useState(false);
+  const [newStatus, setNewStatus] = useState('');
+  const [deliveryUrls, setDeliveryUrls] = useState<string[]>([]);
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  const [showTransferDialog, setShowTransferDialog] = useState(false);
+  const [previewFiles, setPreviewFiles] = useState<any[]>([]);
+  const [previewIndex, setPreviewIndex] = useState(0);
+  const [showPreview, setShowPreview] = useState(false);
+  const [showRejectionModal, setShowRejectionModal] = useState(false);
+  const [rejectionNewStatus, setRejectionNewStatus] = useState<'revision' | 'rejected'>('revision');
+
+  // حالة مرفقات العميل للتعديل
+  const [oldCvUrls, setOldCvUrls] = useState<string[]>([]);
+  const [certificatesUrls, setCertificatesUrls] = useState<string[]>([]);
+  const [imagesUrls, setImagesUrls] = useState<string[]>([]);
+  const [payment1Urls, setPayment1Urls] = useState<string[]>([]);
+  const [payment2Urls, setPayment2Urls] = useState<string[]>([]);
+  const [secondPaymentAmount, setSecondPaymentAmount] = useState<number>(0);
+  const [secondPaymentMethod, setSecondPaymentMethod] = useState<string>('');
+
+  // تحميل بيانات المهمة
+  useEffect(() => {
+    const loadTask = async () => {
+      if (!params.id) return;
+
+      try {
+        setLoading(true);
+        const taskDoc = await getDoc(doc(firestore, 'tasks', params.id as string));
+
+        if (!taskDoc.exists()) {
+          toast({
+            variant: 'destructive',
+            title: 'خطأ',
+            description: 'المهمة غير موجودة',
+          });
+          router.push('/dashboard');
+          return;
+        }
+
+        const taskData = { id: taskDoc.id, ...taskDoc.data() } as any;
+        setTask(taskData);
+        setNewStatus(taskData.status || 'new');
+        setDeliveryUrls(taskData.deliveryUrls || []);
+
+        // تهيئة مرفقات العميل
+        setOldCvUrls(taskData.oldCvUrls || []);
+        setCertificatesUrls(taskData.certificatesUrls || []);
+        setImagesUrls(taskData.imagesUrls || []);
+        setPayment1Urls(taskData.payment1Urls || []);
+        setPayment2Urls(taskData.payment2Urls || []);
+
+        // جلب بيانات المصمم
+        if (taskData.designerId) {
+          try {
+            const designerDoc = await getDoc(doc(firestore, 'users', taskData.designerId));
+            if (designerDoc.exists()) {
+              setDesigner({ id: designerDoc.id, ...designerDoc.data() });
+            }
+          } catch (error) {
+            console.error('Error loading designer:', error);
+          }
+        }
+
+        // جلب بيانات المودريتور
+        if (taskData.moderatorId) {
+          try {
+            const moderatorDoc = await getDoc(doc(firestore, 'users', taskData.moderatorId));
+            if (moderatorDoc.exists()) {
+              setModerator({ id: moderatorDoc.id, ...moderatorDoc.data() });
+            }
+          } catch (error) {
+            console.error('Error loading moderator:', error);
+          }
+        }
+      } catch (error: any) {
+        console.error('Error loading task:', error);
+        toast({
+          variant: 'destructive',
+          title: 'خطأ',
+          description: error.message,
+        });
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    loadTask();
+  }, [params.id, firestore, toast, router]);
+
+  // تحديث حالة المهمة
+  const handleUpdateStatus = async () => {
+    if (!task || newStatus === task.status) return;
+
+    // QC Gate: منع التحويل لـ done بدون إكمال الـ QC Checklist
+    if (newStatus === 'done') {
+      const qc = task.qcChecklist as TaskQCChecklist | undefined;
+      if (!qc?.isComplete) {
+        toast({
+          variant: 'destructive',
+          title: '⚠️ فحص الجودة غير مكتمل',
+          description: 'لا يمكن تحويل التاسك لحالة "مكتمل" قبل إكمال جميع نقاط فحص الجودة (QC).',
+        });
+        return;
+      }
+    }
+
+    // Rejection Gate: فتح نافذة تسجيل سبب الرفض
+    if (newStatus === 'revision' || newStatus === 'rejected') {
+      setRejectionNewStatus(newStatus as 'revision' | 'rejected');
+      setShowRejectionModal(true);
+      return;
+    }
+
+    setUpdating(true);
+    try {
+      await updateDoc(doc(firestore, 'tasks', task.id), {
+        status: newStatus,
+        updatedAt: serverTimestamp(),
+        ...(newStatus === 'done' ? { completedAt: serverTimestamp() } : {}),
+      });
+
+      setTask({ ...task, status: newStatus });
+
+      // إرسال إشعار بتحديث الحالة
+      try {
+        await notifyTaskStatusChanged(
+          firestore,
+          task.id,
+          task.taskId,
+          task.clientName,
+          newStatus,
+          task.moderatorId,
+          task.designerId
+        );
+      } catch (notifError) {
+        console.error('Error sending notification:', notifError);
+      }
+
+      toast({
+        title: 'تم التحديث',
+        description: `تم تغيير الحالة إلى: ${getStatusText(newStatus)}`,
+      });
+    } catch (error: any) {
+      toast({
+        variant: 'destructive',
+        title: 'فشل',
+        description: error.message,
+      });
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  // حذف المهمة
+  const handleDeleteTask = async () => {
+    if (!task) return;
+
+    setDeleting(true);
+    try {
+      await deleteDoc(doc(firestore, 'tasks', task.id));
+      toast({
+        title: 'تم الحذف',
+        description: 'تم حذف المهمة بنجاح',
+      });
+      router.push('/dashboard/tasks');
+    } catch (error: any) {
+      toast({
+        variant: 'destructive',
+        title: 'فشل',
+        description: error.message,
+      });
+      setDeleting(false);
+    }
+  };
+
+  // إنشاء فاتورة من المهمة
+  const handleCreateInvoice = async () => {
+    if (!task || !user) return;
+
+    setCreatingInvoice(true);
+    try {
+      const companyData = {
+        companyName: 'Cveezy',
+        companyAddress: 'القاهرة، مصر',
+        companyPhone: '+20 123 456 7890',
+        companyEmail: 'info@cveezy.com',
+        companyTaxId: '123-456-789',
+      };
+
+      const invoiceId = await createInvoiceFromTask(
+        firestore,
+        task,
+        user.uid,
+        companyData,
+        {
+          taxRate: 0, // 0% ضريبة (يمكن تخصيصها)
+          discount: 0,
+          dueDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // استحقاق بعد 7 أيام
+        }
+      );
+
+      toast({
+        title: 'تم إنشاء الفاتورة',
+        description: 'تم إنشاء الفاتورة بنجاح',
+      });
+
+      // الانتقال لصفحة الفاتورة
+      router.push(`/dashboard/invoices/${invoiceId}`);
+    } catch (error: any) {
+      console.error('Error creating invoice:', error);
+      toast({
+        variant: 'destructive',
+        title: 'فشل',
+        description: 'فشل إنشاء الفاتورة',
+      });
+    } finally {
+      setCreatingInvoice(false);
+    }
+  };
+
+  // إعادة تحميل المهمة بعد التحويل
+  const handleTransferComplete = async () => {
+    if (!params.id) return;
+
+    try {
+      const taskDoc = await getDoc(doc(firestore, 'tasks', params.id as string));
+      if (taskDoc.exists()) {
+        const taskData = { id: taskDoc.id, ...taskDoc.data() } as any;
+        setTask(taskData);
+
+        // جلب بيانات المصمم الجديد
+        if (taskData.designerId) {
+          const designerDoc = await getDoc(doc(firestore, 'users', taskData.designerId));
+          if (designerDoc.exists()) {
+            setDesigner({ id: designerDoc.id, ...designerDoc.data() });
+          }
+        }
+
+        toast({
+          title: 'تم التحويل بنجاح',
+          description: 'تم تحويل المهمة إلى المصمم الجديد',
+        });
+      }
+    } catch (error) {
+      console.error('Error reloading task:', error);
+    }
+  };
+
+  // رفع ملفات التسليم
+  const handleDeliveryUpload = async (files: File[]) => {
+    const urls = await uploadMultipleFiles(files, task.taskId, STORAGE_FOLDERS.DELIVERY);
+    return urls;
+  };
+
+  // حفظ ملفات التسليم
+  const handleSaveDelivery = async () => {
+    if (deliveryUrls.length === 0) {
+      toast({
+        variant: 'destructive',
+        title: 'خطأ',
+        description: 'يجب رفع ملف واحد على الأقل',
+      });
+      return;
+    }
+
+    setUpdating(true);
+    try {
+      // تحديث الملفات وتغيير الحالة إلى "تم التسليم"
+      await updateDoc(doc(firestore, 'tasks', task.id), {
+        deliveryUrls,
+        status: 'submitted',
+        updatedAt: serverTimestamp(),
+      });
+
+      setTask({ ...task, deliveryUrls, status: 'submitted' });
+      setNewStatus('submitted');
+
+      // إرسال إشعار للمشرف بأن التسليم تم
+      try {
+        await notifyDeliveryUploaded(
+          firestore,
+          task.id,
+          task.taskId,
+          task.clientName,
+          task.moderatorId
+        );
+      } catch (notifError) {
+        console.error('Error sending notification:', notifError);
+      }
+
+      toast({
+        title: 'تم الحفظ',
+        description: 'تم رفع ملفات التسليم بنجاح',
+      });
+    } catch (error: any) {
+      toast({
+        variant: 'destructive',
+        title: 'فشل',
+        description: error.message,
+      });
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  // رفع مرفقات العميل مع الحفظ التلقائي في Firestore
+  const handleOldCvUpload = async (files: File[]) => {
+    try {
+      const urls = await uploadMultipleFiles(files, task.taskId, STORAGE_FOLDERS.OLD_CV);
+      // حفظ تلقائي في Firestore
+      if (urls.length > 0) {
+        const newUrls = [...oldCvUrls, ...urls];
+        setOldCvUrls(newUrls);
+        await updateDoc(doc(firestore, 'tasks', task.id), {
+          oldCvUrls: newUrls,
+          updatedAt: serverTimestamp(),
+        });
+        setTask({ ...task, oldCvUrls: newUrls });
+        toast({
+          title: 'تم الرفع',
+          description: `تم رفع وحفظ ${urls.length} ملف بنجاح`,
+        });
+      }
+      return urls;
+    } catch (error: any) {
+      toast({
+        variant: 'destructive',
+        title: 'فشل',
+        description: error.message,
+      });
+      return [];
+    }
+  };
+
+  const handleCertificatesUpload = async (files: File[]) => {
+    try {
+      const urls = await uploadMultipleFiles(files, task.taskId, STORAGE_FOLDERS.CERTIFICATES);
+      // حفظ تلقائي في Firestore
+      if (urls.length > 0) {
+        const newUrls = [...certificatesUrls, ...urls];
+        setCertificatesUrls(newUrls);
+        await updateDoc(doc(firestore, 'tasks', task.id), {
+          certificatesUrls: newUrls,
+          updatedAt: serverTimestamp(),
+        });
+        setTask({ ...task, certificatesUrls: newUrls });
+        toast({
+          title: 'تم الرفع',
+          description: `تم رفع وحفظ ${urls.length} ملف بنجاح`,
+        });
+      }
+      return urls;
+    } catch (error: any) {
+      toast({
+        variant: 'destructive',
+        title: 'فشل',
+        description: error.message,
+      });
+      return [];
+    }
+  };
+
+  const handleImagesUpload = async (files: File[]) => {
+    try {
+      const urls = await uploadMultipleFiles(files, task.taskId, STORAGE_FOLDERS.IMAGES);
+      // حفظ تلقائي في Firestore
+      if (urls.length > 0) {
+        const newUrls = [...imagesUrls, ...urls];
+        setImagesUrls(newUrls);
+        await updateDoc(doc(firestore, 'tasks', task.id), {
+          imagesUrls: newUrls,
+          updatedAt: serverTimestamp(),
+        });
+        setTask({ ...task, imagesUrls: newUrls });
+        toast({
+          title: 'تم الرفع',
+          description: `تم رفع وحفظ ${urls.length} ملف بنجاح`,
+        });
+      }
+      return urls;
+    } catch (error: any) {
+      toast({
+        variant: 'destructive',
+        title: 'فشل',
+        description: error.message,
+      });
+      return [];
+    }
+  };
+
+  const handlePayment1Upload = async (files: File[]) => {
+    try {
+      const urls = await uploadMultipleFiles(files, task.taskId, STORAGE_FOLDERS.PAYMENT_1);
+      // حفظ تلقائي في Firestore
+      if (urls.length > 0) {
+        const newUrls = [...payment1Urls, ...urls];
+        setPayment1Urls(newUrls);
+        await updateDoc(doc(firestore, 'tasks', task.id), {
+          payment1Urls: newUrls,
+          updatedAt: serverTimestamp(),
+        });
+        setTask({ ...task, payment1Urls: newUrls });
+        toast({
+          title: 'تم الرفع',
+          description: `تم رفع وحفظ ${urls.length} ملف بنجاح`,
+        });
+      }
+      return urls;
+    } catch (error: any) {
+      toast({
+        variant: 'destructive',
+        title: 'فشل',
+        description: error.message,
+      });
+      return [];
+    }
+  };
+
+  const handlePayment2Upload = async (files: File[]) => {
+    try {
+      const urls = await uploadMultipleFiles(files, task.taskId, STORAGE_FOLDERS.PAYMENT_2);
+      // حفظ تلقائي في Firestore
+      if (urls.length > 0) {
+        const newUrls = [...payment2Urls, ...urls];
+        setPayment2Urls(newUrls);
+        await updateDoc(doc(firestore, 'tasks', task.id), {
+          payment2Urls: newUrls,
+          updatedAt: serverTimestamp(),
+        });
+        setTask({ ...task, payment2Urls: newUrls });
+        toast({
+          title: 'تم الرفع',
+          description: `تم رفع وحفظ ${urls.length} ملف بنجاح`,
+        });
+      }
+      return urls;
+    } catch (error: any) {
+      toast({
+        variant: 'destructive',
+        title: 'فشل',
+        description: error.message,
+      });
+      return [];
+    }
+  };
+
+
+  // حذف ملف من مرفقات العميل
+  const handleDeleteAttachment = async (type: string, index: number) => {
+    const attachmentMap: Record<string, [string[], (urls: string[]) => void]> = {
+      oldCv: [oldCvUrls, setOldCvUrls],
+      certificates: [certificatesUrls, setCertificatesUrls],
+      images: [imagesUrls, setImagesUrls],
+      payment1: [payment1Urls, setPayment1Urls],
+      payment2: [payment2Urls, setPayment2Urls],
+    };
+
+    const [currentUrls, setUrls] = attachmentMap[type];
+    const newUrls = currentUrls.filter((_, i) => i !== index);
+    setUrls(newUrls);
+
+    // حفظ التغييرات مباشرة في قاعدة البيانات
+    setUpdating(true);
+    try {
+      const fieldName = type === 'oldCv' ? 'oldCvUrls' : `${type}Urls`;
+      await updateDoc(doc(firestore, 'tasks', task.id), {
+        [fieldName]: newUrls,
+        updatedAt: serverTimestamp(),
+      });
+
+      setTask({ ...task, [fieldName]: newUrls });
+
+      toast({
+        title: 'تم الحذف',
+        description: 'تم حذف الملف بنجاح',
+      });
+    } catch (error: any) {
+      toast({
+        variant: 'destructive',
+        title: 'فشل',
+        description: error.message,
+      });
+      // استعادة الملف في حالة الفشل
+      setUrls(currentUrls);
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  // فتح معاينة الملف
+  const handlePreviewFile = (files: string[], index: number) => {
+    const fileObjects = files.map((url, i) => ({
+      url,
+      name: `ملف ${i + 1}`,
+      type: url.toLowerCase().endsWith('.pdf') ? 'pdf' as const : 'image' as const,
+    }));
+    setPreviewFiles(fileObjects);
+    setPreviewIndex(index);
+    setShowPreview(true);
+  };
+
+  // إضافة الدفعة الثانية
+  const handleAddSecondPayment = async () => {
+    if (secondPaymentAmount <= 0) {
+      toast({
+        variant: 'destructive',
+        title: 'خطأ',
+        description: 'يجب إدخال مبلغ الدفعة الثانية',
+      });
+      return;
+    }
+
+    if (secondPaymentAmount > task.financialRemaining) {
+      toast({
+        variant: 'destructive',
+        title: 'خطأ',
+        description: `المبلغ أكبر من المتبقي (${task.financialRemaining} ${task.financialCurrency})`,
+      });
+      return;
+    }
+
+    if (payment2Urls.length === 0) {
+      toast({
+        variant: 'destructive',
+        title: 'خطأ',
+        description: 'يجب رفع إيصال الدفعة الثانية',
+      });
+      return;
+    }
+
+    setUpdating(true);
+    try {
+      const newPaidAmount = task.financialPaid + secondPaymentAmount;
+      const newRemainingAmount = task.financialTotal - newPaidAmount;
+
+      await updateDoc(doc(firestore, 'tasks', task.id), {
+        financialPaid: newPaidAmount,
+        financialRemaining: newRemainingAmount,
+        payment2Urls,
+        paymentMethod2: secondPaymentMethod || task.paymentMethod,
+        updatedAt: serverTimestamp(),
+      });
+
+      setTask({
+        ...task,
+        financialPaid: newPaidAmount,
+        financialRemaining: newRemainingAmount,
+        payment2Urls,
+        paymentMethod2: secondPaymentMethod || task.paymentMethod,
+      });
+
+      setSecondPaymentAmount(0);
+      setSecondPaymentMethod('');
+
+      toast({
+        title: 'تم الحفظ',
+        description: 'تم إضافة الدفعة الثانية بنجاح',
+      });
+    } catch (error: any) {
+      toast({
+        variant: 'destructive',
+        title: 'فشل',
+        description: error.message,
+      });
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="max-w-[1200px] mx-auto space-y-6">
+        <Skeleton className="h-12 w-full" />
+        <Skeleton className="h-96 w-full" />
+      </div>
+    );
+  }
+
+  if (!task) {
+    return (
+      <div className="text-center py-12">
+        <p className="text-muted-foreground">المهمة غير موجودة</p>
+      </div>
+    );
+  }
+
+  // التحقق من الصلاحيات
+  // الجميع ما عدا المصمم يستطيع التعديل
+  const canEdit = user?.role !== 'designer';
+  // الأدمن فقط يستطيع الحذف
+  const canDelete = user?.role === 'admin';
+  const canUpdateStatus = user?.uid === task.designerId || user?.uid === task.moderatorId || user?.role === 'admin';
+  // المصمم فقط يستطيع رفع ملفات التسليم
+  const canUploadDelivery = user?.uid === task.designerId;
+  // الجميع ما عدا المصمم يستطيع تعديل مرفقات العميل
+  const canEditClientAttachments = user?.role !== 'designer';
+  // المشرف، المدير، والقائد يستطيعون إضافة الدفعة الثانية
+  const canAddSecondPayment = user?.role === 'admin' || user?.role === 'moderator' || user?.role === 'team_leader' || user?.role === 'designer_manager' || user?.role === 'moderator_manager';
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-blue-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
+      <div className="max-w-7xl mx-auto space-y-4 sm:space-y-6 px-4 sm:px-6 lg:px-8 py-6">
+        {/* Modern Header Card */}
+        <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6 hover:shadow-2xl transition-shadow duration-300">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 sm:gap-6">
+            {/* Title Section */}
+            <div className="flex items-start gap-4">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => router.back()}
+                className="shrink-0 h-10 w-10 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <ArrowLeft className="h-5 w-5" />
+              </Button>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-2">
+                  <h1 className="text-2xl sm:text-3xl font-bold bg-gradient-to-r from-slate-900 to-slate-600 dark:from-slate-100 dark:to-slate-400 bg-clip-text text-transparent">
+                    {task.clientName}
+                  </h1>
+                  <Badge className={`${getStatusColor(task.status)} text-white border-0 px-4 py-1.5 text-sm font-medium shadow-md w-fit`}>
+                    {getStatusText(task.status)}
+                  </Badge>
+                </div>
+                <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
+                  <div className="inline-flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-lg">
+                    <FileText className="h-3.5 w-3.5" />
+                    <span className="font-medium">#{task.taskId.slice(-8)}</span>
+                  </div>
+                  {/* Service Quality Badge */}
+                  {task.visualQcResults && Object.keys(task.visualQcResults).length > 0 && (
+                    <ServiceQualityBadge
+                      visualQcResults={task.visualQcResults}
+                      serviceType={task.services?.[0]?.type || task.serviceType}
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Actions */}
+            <div className="flex flex-wrap items-center gap-2">
+              {(user?.role === 'admin' || user?.role === 'moderator' || user?.role === 'team_leader' || user?.role === 'designer_manager' || user?.role === 'moderator_manager') && (
+                <>
+                  <Button
+                    onClick={() => setShowTransferDialog(true)}
+                    className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white shadow-lg hover:shadow-xl transition-all"
+                  >
+                    <ArrowRightLeft className="h-4 w-4 mr-2" />
+                    <span className="hidden sm:inline">تحويل المهمة</span>
+                    <span className="sm:hidden">تحويل</span>
+                  </Button>
+                  <Button
+                    onClick={handleCreateInvoice}
+                    disabled={creatingInvoice}
+                    className="bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-700 hover:to-emerald-800 text-white shadow-lg hover:shadow-xl transition-all"
+                  >
+                    {creatingInvoice ? (
+                      <>
+                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        <span>جاري...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Receipt className="h-4 w-4 mr-2" />
+                        <span className="hidden sm:inline">إنشاء فاتورة</span>
+                        <span className="sm:hidden">فاتورة</span>
+                      </>
+                    )}
+                  </Button>
+                </>
+              )}
+
+              {(user?.role === 'designer' || user?.role === 'moderator' || user?.role === 'admin') && (
+                <Button
+                  onClick={() => {
+                    const params = new URLSearchParams({
+                      taskId: task.taskId,
+                      taskDocId: task.id,
+                      moderatorId: task.moderatorId,
+                      clientName: task.clientName,
+                      clientJobTitle: task.clientJobTitle || '',
+                      clientPhone: task.clientPhone,
+                      clientEmail: task.clientEmail || '',
+                      clientAddress: task.clientAddress || '',
+                      clientEducation: task.clientEducation || '',
+                      clientSkills: task.clientSkills || '',
+                      clientExperience: task.clientExperience || '',
+                      notes: task.notes || '',
+                    });
+                    router.push(`/dashboard/cv-ai?${params.toString()}`);
+                  }}
+                  className="bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white border-0"
+                >
+                  <Sparkles className="h-4 w-4 mr-2" />
+                  {t('task.generate_cv')}
+                </Button>
+              )}
+
+              {canEdit && (
+                <Button
+                  onClick={() => router.push(`/dashboard/tasks/${task.id}/edit`)}
+                  variant="outline"
+                  className="border-2 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <Edit className="h-4 w-4 mr-2" />
+                  تعديل
+                </Button>
+              )}
+
+              <ExportTaskPDFButton 
+                task={task} 
+                designer={designer} 
+                moderator={moderator}
+              />
+
+              {canDelete && (
+                <Button
+                  onClick={() => setShowDeleteDialog(true)}
+                  disabled={deleting}
+                  variant="outline"
+                  className="border-2 border-red-200 text-red-600 hover:bg-red-50 dark:border-red-900 dark:hover:bg-red-950"
+                >
+                  <Trash2 className="h-4 w-4 mr-2" />
+                  حذف
+                </Button>
+              )}
+            </div>
+          </div>
+        </div>
+
+      {/* Workflow Progress Bar */}
+      <WorkflowProgressBar currentStatus={task.status} />
+
+      <Tabs defaultValue="details" className="w-full">
+        <TabsList className="flex w-full overflow-x-auto gap-1.5 sm:gap-2 bg-slate-100 dark:bg-slate-900 p-1.5 sm:p-2 rounded-xl h-auto">
+          <TabsTrigger value="details" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">التفاصيل</TabsTrigger>
+          <TabsTrigger value="files" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">الملفات</TabsTrigger>
+          <TabsTrigger value="delivery-qc" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">التسليم والجودة</TabsTrigger>
+          <TabsTrigger value="financial" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">المالية</TabsTrigger>
+          <TabsTrigger value="cv-ai" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">كاتب CV</TabsTrigger>
+          <TabsTrigger value="comments" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">التعليقات</TabsTrigger>
+        </TabsList>
+
+        {/* Tab 1: التفاصيل + Timeline */}
+        <TabsContent value="details" className="space-y-6">
+          <DetailsTab
+            task={task}
+            designer={designer}
+            moderator={moderator}
+            user={user}
+            newStatus={newStatus}
+            setNewStatus={setNewStatus}
+            updating={updating}
+            canUpdateStatus={canUpdateStatus}
+            handleUpdateStatus={handleUpdateStatus}
+            formatDate={formatDate}
+            getPriorityText={getPriorityText}
+            getPriorityColor={getPriorityColor}
+          />
+          {/* سجل الرفض */}
+          {(task.rejectionCount > 0 || task.status === 'revision' || task.status === 'rejected') && (
+            <RejectionHistory taskId={task.id} rejectionCount={task.rejectionCount} />
+          )}
+          {/* Timeline merged here */}
+          <div className="border-t pt-4 sm:pt-6">
+            <h3 className="text-lg font-semibold mb-4">سير العمل</h3>
+            <TaskTimeline
+              currentStatus={task.status}
+              createdAt={task.createdAt}
+              updatedAt={task.updatedAt}
+              completedAt={task.completedAt}
+              statusHistory={task.statusHistory}
+            />
+          </div>
+        </TabsContent>
+
+        {/* Tab 2: الملفات */}
+        <TabsContent value="files" className="space-y-4 sm:space-y-6">
+          <FilesTab
+            task={task}
+            canEditClientAttachments={canEditClientAttachments}
+            updating={updating}
+            oldCvUrls={oldCvUrls}
+            setOldCvUrls={setOldCvUrls}
+            certificatesUrls={certificatesUrls}
+            setCertificatesUrls={setCertificatesUrls}
+            imagesUrls={imagesUrls}
+            setImagesUrls={setImagesUrls}
+            payment1Urls={payment1Urls}
+            setPayment1Urls={setPayment1Urls}
+            payment2Urls={payment2Urls}
+            setPayment2Urls={setPayment2Urls}
+            handleOldCvUpload={handleOldCvUpload}
+            handleCertificatesUpload={handleCertificatesUpload}
+            handleImagesUpload={handleImagesUpload}
+            handlePayment1Upload={handlePayment1Upload}
+            handlePayment2Upload={handlePayment2Upload}
+            handleDeleteAttachment={handleDeleteAttachment}
+            handlePreviewFile={handlePreviewFile}
+          />
+        </TabsContent>
+
+        {/* Tab 3: التسليم + فحص الجودة */}
+        <TabsContent value="delivery-qc" className="space-y-6">
+          <DeliveryTab
+            task={task}
+            canUploadDelivery={canUploadDelivery}
+            updating={updating}
+            deliveryUrls={deliveryUrls}
+            setDeliveryUrls={setDeliveryUrls}
+            handleDeliveryUpload={handleDeliveryUpload}
+            handleSaveDelivery={handleSaveDelivery}
+            handlePreviewFile={handlePreviewFile}
+            t={t}
+          />
+          <div className="border-t pt-4 sm:pt-6">
+            <h3 className="text-lg font-semibold mb-4">فحص الجودة</h3>
+            <QCChecklistTab
+              task={task}
+              user={user}
+              onChecklistUpdate={(checklist) => setTask({ ...task, qcChecklist: checklist })}
+              onVisualQcResultsUpdate={(results) => setTask({ ...task, visualQcResults: results })}
+            />
+          </div>
+        </TabsContent>
+
+        {/* Tab 4: المالية */}
+        <TabsContent value="financial" className="space-y-6">
+          <FinancialTab
+            task={task}
+            canAddSecondPayment={canAddSecondPayment}
+            updating={updating}
+            secondPaymentAmount={secondPaymentAmount}
+            setSecondPaymentAmount={setSecondPaymentAmount}
+            secondPaymentMethod={secondPaymentMethod}
+            setSecondPaymentMethod={setSecondPaymentMethod}
+            payment2Urls={payment2Urls}
+            setPayment2Urls={setPayment2Urls}
+            handlePayment2Upload={handlePayment2Upload}
+            handleAddSecondPayment={handleAddSecondPayment}
+            handlePreviewFile={handlePreviewFile}
+          />
+        </TabsContent>
+
+        {/* Tab 5: كاتب السيرة الذاتية AI */}
+        <TabsContent value="cv-ai" className="space-y-6">
+          <CvWriter
+            task={task}
+            onCvGenerated={(cv) => setTask({ ...task, generatedCV: cv })}
+            onAutoQcComplete={(result) => setTask({ ...task, autoQcResult: result })}
+          />
+        </TabsContent>
+
+        {/* Tab 6: التعليقات + تقييم العميل */}
+        <TabsContent value="comments" className="space-y-6">
+          <TaskComments
+            taskId={task.id}
+            taskDisplayId={task.taskId}
+            clientName={task.clientName}
+            designerId={task.designerId}
+          />
+          {/* Client feedback merged here */}
+          <div className="border-t pt-4 sm:pt-6">
+            <h3 className="text-lg font-semibold mb-4">تقييم العميل</h3>
+            <ClientFeedback
+              task={task}
+              onFeedbackSaved={(fb) => setTask({ ...task, clientFeedback: fb })}
+            />
+          </div>
+        </TabsContent>
+      </Tabs>
+
+      {/* File Preview Modal */}
+      <FilePreviewModal
+        isOpen={showPreview}
+        onClose={() => setShowPreview(false)}
+        files={previewFiles}
+        initialIndex={previewIndex}
+      />
+
+      {/* Delete Confirmation Dialog */}
+      <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>هل أنت متأكد من الحذف؟</AlertDialogTitle>
+            <AlertDialogDescription>
+              هذا الإجراء لا يمكن التراجع عنه. سيتم حذف المهمة نهائياً من النظام.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>إلغاء</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleDeleteTask}
+              className="bg-red-600 hover:bg-red-700"
+              disabled={deleting}
+            >
+              {deleting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                  جاري الحذف...
+                </>
+              ) : (
+                'حذف المهمة'
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Rejection Modal */}
+      {task && user && (
+        <RejectionModal
+          open={showRejectionModal}
+          onClose={() => setShowRejectionModal(false)}
+          onSubmit={async () => {
+            setShowRejectionModal(false);
+            // تحديث الحالة بعد تسجيل سبب الرفض
+            setUpdating(true);
+            try {
+              await updateDoc(doc(firestore, 'tasks', task.id), {
+                status: rejectionNewStatus,
+                updatedAt: serverTimestamp(),
+              });
+              setTask({ ...task, status: rejectionNewStatus });
+              try {
+                await notifyTaskStatusChanged(
+                  firestore,
+                  task.id,
+                  task.taskId,
+                  task.clientName,
+                  rejectionNewStatus,
+                  task.moderatorId,
+                  task.designerId
+                );
+              } catch (notifError) {
+                console.error('Error sending notification:', notifError);
+              }
+              toast({
+                title: 'تم التحديث',
+                description: `تم تغيير الحالة إلى: ${getStatusText(rejectionNewStatus)}`,
+              });
+            } catch (error: any) {
+              toast({
+                variant: 'destructive',
+                title: 'فشل',
+                description: error.message,
+              });
+            } finally {
+              setUpdating(false);
+            }
+          }}
+          task={task}
+          user={user}
+          newStatus={rejectionNewStatus}
+          previousStatus={task.status as TaskStatus}
+          designerName={designer?.name || designer?.displayName || task.designerName || 'غير محدد'}
+        />
+      )}
+
+      {/* Transfer Task Dialog */}
+      {task && user && (
+        <TransferTaskDialog
+          open={showTransferDialog}
+          onOpenChange={setShowTransferDialog}
+          task={{
+            id: task.id,
+            taskId: task.taskId,
+            clientName: task.clientName,
+            designerId: task.designerId,
+            designerName: task.designerName,
+            moderatorId: task.moderatorId,
+          }}
+          currentUserName={user.name || user.email || 'مستخدم'}
+          onTransferComplete={handleTransferComplete}
+        />
+      )}
+      </div>
+    </div>
+  );
+}
+
+// Service Quality Badge — shown in task header
+function ServiceQualityBadge({ visualQcResults, serviceType }: { visualQcResults: { [fileName: string]: VisualQcResult }; serviceType?: string }) {
+  const results = Object.values(visualQcResults);
+  const avgScore = results.reduce((sum, r) => sum + r.overallScore, 0) / results.length;
+  const isAts = serviceType?.includes('ATS');
+  const avgAts = isAts ? results.reduce((sum, r) => sum + (r.atsCheck?.score || 0), 0) / results.length : undefined;
+
+  const getColor = (s: number) => {
+    if (s >= 80) return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400';
+    if (s >= 60) return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400';
+    return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400';
+  };
+
+  return (
+    <div className="flex items-center gap-1.5 flex-wrap">
+      <div className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium ${getColor(avgScore)}`}>
+        <ShieldCheck className="h-3.5 w-3.5" />
+        <span>جودة الخدمة: {Math.round(avgScore)}/100</span>
+        {results.length > 1 && <span className="text-[10px] opacity-70">({results.length} ملفات)</span>}
+      </div>
+      {isAts && avgAts !== undefined && (
+        <div className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium ${getColor(avgAts)}`}>
+          <Search className="h-3.5 w-3.5" />
+          <span>ATS: {Math.round(avgAts)}/100</span>
+        </div>
+      )}
+    </div>
+  );
+}

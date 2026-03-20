@@ -1,0 +1,182 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { Input } from '@/components/ui/input';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
+import { LayoutTemplate, Search, Send, Loader2 } from 'lucide-react';
+
+interface TemplateComponent {
+  type: string;
+  text?: string;
+  format?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  buttons?: any[];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  example?: any;
+}
+
+interface Template {
+  id: string;
+  name: string;
+  language: string;
+  status: string;
+  category: string;
+  components: TemplateComponent[];
+}
+
+interface TemplateSendPickerProps {
+  onSendTemplate: (templateName: string, languageCode: string) => Promise<void>;
+  disabled?: boolean;
+}
+
+function getTemplatePreview(components: TemplateComponent[]): string {
+  const body = components.find(c => c.type === 'BODY');
+  return body?.text || '';
+}
+
+function getCategoryLabel(category: string): string {
+  switch (category) {
+    case 'MARKETING': return 'تسويق';
+    case 'UTILITY': return 'خدمة';
+    case 'AUTHENTICATION': return 'مصادقة';
+    default: return category;
+  }
+}
+
+export function TemplateSendPicker({ onSendTemplate, disabled }: TemplateSendPickerProps) {
+  const [open, setOpen] = useState(false);
+  const [templates, setTemplates] = useState<Template[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [sending, setSending] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    setLoading(true);
+    fetch('/api/whatsapp/templates')
+      .then(r => r.json())
+      .then(data => {
+        setTemplates(data.templates || []);
+      })
+      .catch(console.error)
+      .finally(() => setLoading(false));
+  }, [open]);
+
+  const filtered = templates.filter(t =>
+    t.name.toLowerCase().includes(search.toLowerCase())
+  );
+
+  const handleSend = async (template: Template) => {
+    setSending(template.id);
+    try {
+      await onSendTemplate(template.name, template.language);
+      setOpen(false);
+    } catch (error) {
+      console.error('Send template error:', error);
+    }
+    setSending(null);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="shrink-0 h-8 w-8 rounded-full text-emerald-600 hover:text-emerald-700 hover:bg-emerald-100 dark:text-emerald-400 dark:hover:bg-emerald-900/30"
+          disabled={disabled}
+          title="إرسال قالب"
+        >
+          <LayoutTemplate className="h-4 w-4" />
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-w-[95vw] sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>إرسال قالب واتساب</DialogTitle>
+        </DialogHeader>
+
+        <div className="relative">
+          <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <Input
+            placeholder="بحث عن قالب..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            className="pr-9"
+          />
+        </div>
+
+        <ScrollArea className="max-h-[400px]">
+          {loading ? (
+            <div className="flex items-center justify-center py-10">
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+            </div>
+          ) : filtered.length === 0 ? (
+            <div className="text-center py-10 text-muted-foreground text-sm">
+              {search ? 'لا توجد قوالب مطابقة' : 'لا توجد قوالب معتمدة'}
+            </div>
+          ) : (
+            <div className="space-y-2 p-1">
+              {filtered.map(template => {
+                const preview = getTemplatePreview(template.components);
+                const hasButtons = template.components.some(c => c.type === 'BUTTONS');
+                return (
+                  <div
+                    key={template.id}
+                    className="border rounded-lg p-3 hover:bg-accent/50 transition-colors"
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-sm">{template.name}</span>
+                        <Badge variant="outline" className="text-[10px] h-4">
+                          {getCategoryLabel(template.category)}
+                        </Badge>
+                      </div>
+                      <span className="text-[10px] text-muted-foreground">{template.language}</span>
+                    </div>
+                    {preview && (
+                      <p className="text-xs text-muted-foreground line-clamp-2 mb-2">{preview}</p>
+                    )}
+                    {hasButtons && (
+                      <div className="flex flex-wrap gap-1 mb-2">
+                        {template.components
+                          .filter(c => c.type === 'BUTTONS')
+                          .flatMap(c => c.buttons || [])
+                          .map((btn: { text?: string }, i: number) => (
+                            <Badge key={i} variant="secondary" className="text-[10px]">
+                              {btn.text || 'زر'}
+                            </Badge>
+                          ))}
+                      </div>
+                    )}
+                    <Button
+                      size="sm"
+                      className="w-full h-7 text-xs bg-emerald-600 hover:bg-emerald-700"
+                      onClick={() => handleSend(template)}
+                      disabled={sending === template.id || disabled}
+                    >
+                      {sending === template.id ? (
+                        <Loader2 className="h-3 w-3 animate-spin ml-1" />
+                      ) : (
+                        <Send className="h-3 w-3 ml-1" />
+                      )}
+                      إرسال
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </ScrollArea>
+      </DialogContent>
+    </Dialog>
+  );
+}

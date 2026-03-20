@@ -1,0 +1,162 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  sendTextMessage,
+  sendTemplateMessage,
+  sendImageMessage,
+  sendDocumentMessage,
+  sendInteractiveButtons,
+  sendReaction,
+  sendTypingIndicator,
+  sendInteractiveList,
+  sendCtaUrlButton,
+} from '@/lib/whatsapp-api';
+import { saveOutboundMessage, moveLeadToInConversation } from '@/lib/whatsapp-firestore';
+import type { WhatsAppMessageType } from '@/lib/types';
+
+// POST /api/whatsapp/send — Send a WhatsApp message from the dashboard
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const { to, type, content, sentBy, replyToMessageId } = body;
+
+    // Validate required fields
+    if (!to || !type || !sentBy) {
+      return NextResponse.json(
+        { error: 'الحقول المطلوبة: to, type, sentBy' },
+        { status: 400 }
+      );
+    }
+
+    // Validate phone number format (international, digits only)
+    const phoneRegex = /^\d{10,15}$/;
+    if (!phoneRegex.test(to)) {
+      return NextResponse.json(
+        { error: 'رقم الهاتف غير صالح — يجب أن يكون بصيغة دولية بدون + (مثال: 201012345678)' },
+        { status: 400 }
+      );
+    }
+
+    let waMessageId: string;
+    let msgType: WhatsAppMessageType = type;
+
+    switch (type) {
+      case 'text':
+        if (!content?.text) {
+          return NextResponse.json({ error: 'نص الرسالة مطلوب' }, { status: 400 });
+        }
+        waMessageId = await sendTextMessage(to, content.text, replyToMessageId);
+        break;
+
+      case 'template':
+        if (!content?.templateName) {
+          return NextResponse.json({ error: 'اسم القالب مطلوب' }, { status: 400 });
+        }
+        waMessageId = await sendTemplateMessage(
+          to,
+          content.templateName,
+          content.languageCode || 'en_US',
+          content.components
+        );
+        msgType = 'template';
+        break;
+
+      case 'image':
+        if (!content?.imageUrl) {
+          return NextResponse.json({ error: 'رابط الصورة مطلوب' }, { status: 400 });
+        }
+        waMessageId = await sendImageMessage(to, content.imageUrl, content.caption);
+        break;
+
+      case 'document':
+        if (!content?.documentUrl || !content?.fileName) {
+          return NextResponse.json(
+            { error: 'رابط المستند واسم الملف مطلوبان' },
+            { status: 400 }
+          );
+        }
+        waMessageId = await sendDocumentMessage(
+          to,
+          content.documentUrl,
+          content.fileName,
+          content.caption
+        );
+        break;
+
+      case 'interactive':
+        if (!content?.text || !content?.buttons?.length) {
+          return NextResponse.json(
+            { error: 'نص الرسالة والأزرار مطلوبان' },
+            { status: 400 }
+          );
+        }
+        waMessageId = await sendInteractiveButtons(to, content.text, content.buttons);
+        break;
+
+      case 'reaction':
+        if (!content?.messageId || content?.emoji === undefined) {
+          return NextResponse.json(
+            { error: 'messageId و emoji مطلوبان لإرسال reaction' },
+            { status: 400 }
+          );
+        }
+        waMessageId = await sendReaction(to, content.messageId, content.emoji);
+        break;
+
+      case 'typing':
+        if (!content?.messageId) {
+          return NextResponse.json({ error: 'messageId مطلوب لإرسال typing indicator' }, { status: 400 });
+        }
+        await sendTypingIndicator(content.messageId);
+        return NextResponse.json({ success: true });
+
+      case 'interactive_list':
+        if (!content?.header || !content?.body || !content?.buttonText || !content?.sections?.length) {
+          return NextResponse.json({ error: 'header, body, buttonText, sections مطلوبة' }, { status: 400 });
+        }
+        waMessageId = await sendInteractiveList(to, content.header, content.body, content.footer || '', content.buttonText, content.sections);
+        msgType = 'interactive';
+        break;
+
+      case 'cta_url':
+        if (!content?.text || !content?.buttonText || !content?.url) {
+          return NextResponse.json({ error: 'text, buttonText, url مطلوبة' }, { status: 400 });
+        }
+        waMessageId = await sendCtaUrlButton(to, content.text, content.buttonText, content.url, content.header, content.footer);
+        msgType = 'interactive';
+        break;
+
+      default:
+        return NextResponse.json(
+          { error: `نوع الرسالة غير مدعوم: ${type}` },
+          { status: 400 }
+        );
+    }
+
+    // Save outbound message to Firestore
+    await saveOutboundMessage({
+      to,
+      type: msgType,
+      content: content || {},
+      waMessageId,
+      sentBy,
+    });
+
+    // Auto-move lead from "new" to "in_conversation" when moderator replies
+    const conversationId = to.replace(/\+/g, '');
+    moveLeadToInConversation(conversationId).catch((err) =>
+      console.error('Auto-move lead error (non-fatal):', err)
+    );
+
+    return NextResponse.json({
+      success: true,
+      messageId: waMessageId,
+    });
+  } catch (error) {
+    console.error('WhatsApp send error:', error);
+    const message = error instanceof Error ? error.message : 'خطأ غير معروف';
+    return NextResponse.json(
+      { error: message },
+      { status: 500 }
+    );
+  }
+}

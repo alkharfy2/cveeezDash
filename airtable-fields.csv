@@ -1,0 +1,42 @@
+اسم العمود,نوع الحقل,الخيارات,الوصف
+taskId,Single line text,,معرف المهمة الفريد
+firestoreId,Single line text,,معرف المهمة في Firebase
+clientName,Single line text,,اسم العميل الكامل
+clientPhone,Phone number,,رقم هاتف العميل
+clientEmail,Email,,البريد الإلكتروني للعميل
+clientJobTitle,Single line text,,المسمى الوظيفي
+clientWhatsapp,Phone number,,رقم واتساب
+clientAddress,Single line text,,عنوان العميل
+clientEducation,Single line text,,التعليم
+clientSkills,Long text,,المهارات (نص حر)
+clientExperience,Long text,,الخبرات (نص حر)
+clientSkillsList,Long text,,قائمة المهارات المنظمة (JSON)
+clientExperienceList,Long text,,قائمة الخبرات التفصيلية (JSON)
+services,Long text,,الخدمات المطلوبة (JSON)
+designerId,Single line text,,معرف المصمم
+moderatorId,Single line text,,معرف المشرف
+status,Single select,"new,in_progress,submitted,to_review,done,cancelled",حالة المهمة
+priority,Single select,"low,medium,high",الأولوية
+paymentStatus,Single select,"unpaid,partial,paid",حالة الدفع
+financialTotal,Number (Decimal),,المبلغ الإجمالي
+financialPaid,Number (Decimal),,المبلغ المدفوع
+financialRemaining,Number (Decimal),,المبلغ المتبقي
+financialCurrency,Single select,EGP,العملة
+whatsappSource,Single line text,,مصدر واتساب
+paymentMethod,Single line text,,طريقة الدفع
+oldCvUrls,Long text,,روابط السيرة الذاتية القديمة (JSON)
+certificatesUrls,Long text,,روابط الشهادات (JSON)
+imagesUrls,Long text,,روابط الصور (JSON)
+payment1Urls,Long text,,روابط إيصالات الدفعة الأولى (JSON)
+payment2Urls,Long text,,روابط إيصالات الدفعة الثانية (JSON)
+deliveryUrls,Long text,,روابط التسليم (JSON)
+notes,Long text,,ملاحظات عامة
+conversation,Long text,,المحادثة مع العميل
+deliveryLink,URL,,رابط التسليم
+taskDate,Date with time,,تاريخ المهمة
+dueDate,Date with time,,موعد التسليم
+createdAt,Date with time,,تاريخ الإنشاء
+updatedAt,Date with time,,تاريخ آخر تحديث
+completedAt,Date with time,,تاريخ الاكتمال
+createdBy,Single line text,,معرف المستخدم الذي أنشأ المهمة
+clientId,Single line text,,معرف العميل في Firebase

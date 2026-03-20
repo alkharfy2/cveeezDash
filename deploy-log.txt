@@ -1,0 +1,122 @@
+Vercel CLI 50.1.2
+Retrieving projectΓÇª
+Deploying alkharfy1-6344s-projects/cveeez-dashboard
+Uploading [--------------------] (0.0B/8.3KB)
+Uploading [====================] (8.3KB/8.3KB)
+Inspect: https://vercel.com/alkharfy1-6344s-projects/cveeez-dashboard/J1F6HtYmebWRktGwzSNkwoJ4oF7N [4s]
+Production: https://cveeez-dashboard-bneg2frd9-alkharfy1-6344s-projects.vercel.app [4s]
+Building...
+Building...
+Building: Running build in Washington, D.C., USA (East) ΓÇô iad1
+Building: Build machine configuration: 2 cores, 8 GB
+Building: Retrieving list of deployment files...
+Building: Downloading 301 deployment files...
+Building: Restored build cache from previous deployment (AykF75eux2cfdayu9spbzuhfPfmw)
+Building: Running "vercel build"
+Building: Vercel CLI 50.32.4
+Building: Installing dependencies...
+Building: up to date in 2s
+Building: 163 packages are looking for funding
+Building: run `npm fund` for details
+Building: Detected Next.js version: 15.5.9
+Building: Running "npm run build"
+Building: > nextn@0.1.0 build
+Building: > NODE_ENV=production next build
+Building: Γû▓ Next.js 15.5.9
+Building: - Environments: .env
+Building: Creating an optimized production build ...
+Building: Γ£ô Compiled successfully in 18.7s
+Building: Linting and checking validity of types ...
+Building: Collecting page data ...
+Building: Generating static pages (0/68) ...
+Building: Generating static pages (17/68)
+Building: Generating static pages (34/68)
+Building: Generating static pages (51/68)
+Building: Γ£ô Generating static pages (68/68)
+Building: Finalizing page optimization ...
+Building: Collecting build traces ...
+Building: Route (app)                                 Size  First Load JS
+Building: Γöî Γùï /                                      203 B         102 kB
+Building: Γö£ Γùï /_not-found                             1 kB         103 kB
+Building: Γö£ Γùï /admin                               9.45 kB         294 kB
+Building: Γö£ ╞Æ /api/analyze-conversation              203 B         102 kB
+Building: Γö£ ╞Æ /api/auto-qc                           203 B         102 kB
+Building: Γö£ ╞Æ /api/compare-instapay                  203 B         102 kB
+Building: Γö£ ╞Æ /api/delete-file                       203 B         102 kB
+Building: Γö£ ╞Æ /api/extract-text                      203 B         102 kB
+Building: Γö£ ╞Æ /api/facebook-ads                      203 B         102 kB
+Building: Γö£ ╞Æ /api/generate-cv                       203 B         102 kB
+Building: Γö£ ╞Æ /api/parse-bank-statement              203 B         102 kB
+Building: Γö£ ╞Æ /api/sms-payments                      203 B         102 kB
+Building: Γö£ ╞Æ /api/upload                            203 B         102 kB
+Building: Γö£ ╞Æ /api/verify-payment                    203 B         102 kB
+Building: Γö£ ╞Æ /api/verify-payments-batch             203 B         102 kB
+Building: Γö£ ╞Æ /api/visual-qc                         203 B         102 kB
+Building: Γö£ ╞Æ /api/weekly-comparison                 203 B         102 kB
+Building: Γö£ ╞Æ /api/whatsapp/ai                       203 B         102 kB
+Building: Γö£ ╞Æ /api/whatsapp/ai-suggestion            203 B         102 kB
+Building: Γö£ ╞Æ /api/whatsapp/analytics                203 B         102 kB
+Building: Γö£ ╞Æ /api/whatsapp/client-info              203 B         102 kB
+Building: Γö£ ╞Æ /api/whatsapp/conversations            203 B         102 kB
+Building: Γö£ ╞Æ /api/whatsapp/debug-media              203 B         102 kB
+Building: Γö£ ╞Æ /api/whatsapp/send                     203 B         102 kB
+Building: Γö£ ╞Æ /api/whatsapp/settings                 203 B         102 kB
+Building: Γö£ ╞Æ /api/whatsapp/status                   203 B         102 kB
+Building: Γö£ ╞Æ /api/whatsapp/templates                203 B         102 kB
+Building: Γö£ ╞Æ /api/whatsapp/upload-send              203 B         102 kB
+Building: Γö£ ╞Æ /api/whatsapp/webhook                  203 B         102 kB
+Building: Γö£ Γùï /dashboard                           13.2 kB         416 kB
+Building: Γö£ Γùï /dashboard/accounting                  13 kB         308 kB
+Building: Γö£ Γùï /dashboard/activity-log              8.51 kB         307 kB
+Building: Γö£ Γùï /dashboard/calendar                  9.67 kB         300 kB
+Building: Γö£ Γùï /dashboard/campaigns                 11.4 kB         303 kB
+Building: Γö£ Γùï /dashboard/clients                   12.3 kB         300 kB
+Building: Γö£ Γùï /dashboard/create-task               18.4 kB         397 kB
+Building: Γö£ Γùï /dashboard/cv-ai                     7.83 kB         298 kB
+Building: Γö£ Γùï /dashboard/cv-templates               8.3 kB         265 kB
+Building: Γö£ Γùï /dashboard/daily-profits             24.9 kB         319 kB
+Building: Γö£ Γùï /dashboard/designer-performance      25.5 kB         405 kB
+Building: Γö£ Γùï /dashboard/follow-up                 10.6 kB         321 kB
+Building: Γö£ Γùï /dashboard/goals                     9.72 kB         289 kB
+Building: Γö£ Γùï /dashboard/invoices                  6.48 kB         295 kB
+Building: Γö£ ╞Æ /dashboard/invoices/[id]             8.64 kB         265 kB
+Building: Γö£ Γùï /dashboard/leaderboard               3.11 kB         280 kB
+Building: Γö£ Γùï /dashboard/my-tasks                  8.11 kB         296 kB
+Building: Γö£ Γùï /dashboard/notifications             5.16 kB         310 kB
+Building: Γö£ Γùï /dashboard/payment-verification      2.67 kB         121 kB
+Building: Γö£ Γùï /dashboard/profile                   20.5 kB         277 kB
+Building: Γö£ Γùï /dashboard/rejection-tracker         8.01 kB         293 kB
+Building: Γö£ Γùï /dashboard/reports                   9.42 kB         415 kB
+Building: Γö£ Γùï /dashboard/reports/daily-auto        8.93 kB         297 kB
+Building: Γö£ Γùï /dashboard/sms-payments              9.82 kB         301 kB
+Building: Γö£ Γùï /dashboard/tasks                     18.7 kB         320 kB
+Building: Γö£ ╞Æ /dashboard/tasks/[id]                37.8 kB         427 kB
+Building: Γö£ ╞Æ /dashboard/tasks/[id]/edit           6.88 kB         311 kB
+Building: Γö£ Γùï /dashboard/templates                  9.3 kB         304 kB
+Building: Γö£ Γùï /dashboard/time-reports              9.48 kB         309 kB
+Building: Γö£ Γùï /dashboard/unverified-payments       14.2 kB         305 kB
+Building: Γö£ Γùï /dashboard/users                      9.7 kB         307 kB
+Building: Γö£ ╞Æ /dashboard/users/[id]/edit           10.9 kB         299 kB
+Building: Γö£ Γùï /dashboard/users/add                 7.63 kB         296 kB
+Building: Γö£ Γùï /dashboard/vip-clients               13.4 kB         304 kB
+Building: Γö£ Γùï /dashboard/whatsapp                  18.1 kB         314 kB
+Building: Γö£ Γùï /dashboard/whatsapp-analytics        7.29 kB         298 kB
+Building: Γö£ Γùï /dashboard/whatsapp-test             8.26 kB         265 kB
+Building: Γö£ Γùï /forgot-password                     7.24 kB         267 kB
+Building: Γö£ Γùï /login                                5.7 kB         266 kB
+Building: Γöö Γùï /register                            9.05 kB         297 kB
+Building: + First Load JS shared by all             102 kB
+Building: Γö£ chunks/1255-de0c1abd22c7cccd.js      45.2 kB
+Building: Γö£ chunks/4bd1b696-182b6b13bdad92e3.js  54.2 kB
+Building: Γöö other shared chunks (total)          2.73 kB
+Building: Γùï  (Static)   prerendered as static content
+Building: ╞Æ  (Dynamic)  server-rendered on demand
+Building: Traced Next.js server files in: 84.499ms
+Building: Created all serverless functions in: 855.167ms
+Building: Collected static files (public/, static/, .next/static): 21.457ms
+Building: Build Completed in /vercel/output [1m]
+Building: Deploying outputs...
+[2K[1A[2K[GProduction: https://cveeez-dashboard-bneg2frd9-alkharfy1-6344s-projects.vercel.app [1m]
+Completing...
+Aliased: https://cveeez-dashboard.vercel.app [1m]
+https://cveeez-dashboard-bneg2frd9-alkharfy1-6344s-projects.vercel.app
