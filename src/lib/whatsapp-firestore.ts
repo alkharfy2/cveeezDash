@@ -1286,16 +1286,16 @@ export async function deleteConversationNote(conversationId: string, noteId: str
  * Falls back to text message if interactive fails (outside 24h window).
  * Returns true if sent successfully.
  */
-export async function sendFeedbackRequest(conversationId: string): Promise<{ sent: boolean; method: 'interactive' | 'text' | 'none' }> {
+export async function sendFeedbackRequest(conversationId: string): Promise<{ sent: boolean; method: 'interactive' | 'text' | 'none'; reason?: string }> {
   const db = getDb();
   const convRef = db.collection('whatsapp_conversations').doc(conversationId);
   const convSnap = await convRef.get();
-  if (!convSnap.exists) return { sent: false, method: 'none' };
+  if (!convSnap.exists) return { sent: false, method: 'none', reason: 'conversation_not_found' };
 
   const conv = convSnap.data()!;
 
   // Prevent duplicate feedback requests
-  if (conv.feedbackSent) return { sent: false, method: 'none' };
+  if (conv.feedbackSent) return { sent: false, method: 'none', reason: 'already_sent' };
 
   const clientPhone = conv.clientPhone;
   if (!clientPhone) return { sent: false, method: 'none' };

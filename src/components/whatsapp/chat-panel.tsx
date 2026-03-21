@@ -1315,6 +1315,10 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
                       const result = await res.json();
                       if (result.feedbackSent) {
                         toast({ title: 'تم إرسال طلب تقييم للعميل ⭐' });
+                      } else if (result.feedbackReason === 'already_sent') {
+                        toast({ title: 'طلب التقييم تم إرساله مسبقاً ✅', description: 'شيل تاغ مكتملة وارجعه لو عايز تبعت تاني' });
+                      } else if (result.feedbackReason === 'error') {
+                        toast({ title: 'فشل إرسال طلب التقييم ⚠️', variant: 'destructive' });
                       }
                       if (result.capiEvent === 'Lead' && result.capiSent === true) {
                         toast({ title: 'تم إرسال Lead event لفيسبوك 💳' });
