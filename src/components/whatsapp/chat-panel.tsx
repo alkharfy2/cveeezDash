@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
 import data from '@emoji-mart/data';
 import Picker from '@emoji-mart/react';
 import { Button } from '@/components/ui/button';
@@ -36,9 +37,10 @@ import {
   ChevronUp,
   Reply,
   Tag,
+  ClipboardList,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { collection, query, where, orderBy, onSnapshot } from 'firebase/firestore';
+import { collection, query, where, orderBy, onSnapshot, getDocs } from 'firebase/firestore';
 import { useFirestore } from '@/firebase';
 import type { ConversationItem } from './conversation-list';
 import { TemplateSendPicker } from './template-picker';
@@ -372,6 +374,7 @@ function MessageContent({ msg }: { msg: MessageItem }) {
 
 export function ChatPanel({ conversation, userId, onBack, showBackButton }: ChatPanelProps) {
   const firestore = useFirestore();
+  const router = useRouter();
   const { toast } = useToast();
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -418,6 +421,9 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
 
   // Translation state
   const [translations, setTranslations] = useState<Record<string, string>>({});
+
+  // Linked task state
+  const [linkedTaskId, setLinkedTaskId] = useState<string | null>(null);
 
   // Sound notification
   const playNotificationSound = useCallback(() => {
@@ -572,6 +578,34 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
   useEffect(() => {
     if (conversation) inputRef.current?.focus();
   }, [conversation?.id]);
+
+  // Look up linked task by phone number
+  useEffect(() => {
+    setLinkedTaskId(null);
+    if (!conversation?.clientPhone) return;
+    const phone = conversation.clientPhone.replace(/[^0-9]/g, '');
+    if (!phone) return;
+    const variations: string[] = [phone, `+${phone}`];
+    if (phone.startsWith('0')) variations.push(phone.substring(1));
+    if (phone.length > 10) {
+      const local = phone.substring(phone.length - 10);
+      variations.push(local, `0${local}`);
+    }
+    const unique = [...new Set(variations)].slice(0, 10);
+    const tasksRef = collection(firestore, 'tasks');
+    const q = query(tasksRef, where('clientPhone', 'in', unique));
+    getDocs(q).then((snap) => {
+      if (!snap.empty) {
+        setLinkedTaskId(snap.docs[0].id);
+      } else {
+        // Try clientWhatsapp field
+        const q2 = query(tasksRef, where('clientWhatsapp', 'in', unique));
+        getDocs(q2).then((snap2) => {
+          if (!snap2.empty) setLinkedTaskId(snap2.docs[0].id);
+        }).catch(() => {});
+      }
+    }).catch(() => {});
+  }, [conversation?.clientPhone, firestore]);
 
   // Click outside to close emoji picker
   useEffect(() => {
@@ -1223,6 +1257,17 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
               }`}>
                 {conversation.feedbackRating >= 5 ? '⭐ ممتاز' : conversation.feedbackRating >= 3 ? '👍 جيد' : '👎 ضعيف'}
               </Badge>
+            )}
+            {linkedTaskId && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-4 px-2 text-[10px] gap-1 text-violet-600 dark:text-violet-400 border-violet-200 dark:border-violet-800 bg-violet-50 dark:bg-violet-900/20"
+                onClick={() => router.push(`/dashboard/tasks/${linkedTaskId}`)}
+              >
+                <ClipboardList className="h-3 w-3" />
+                المهمة
+              </Button>
             )}
           </div>
           <div className="flex items-center gap-0.5">
