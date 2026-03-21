@@ -1289,7 +1289,9 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
                   { id: 'sales', label: '💰 مبيعات' },
                   { id: 'support', label: '🛟 دعم' },
                   { id: 'inquiry', label: '❓ استفسار' },
-                  { id: 'purchased', label: '✅ اشترى' },
+                  { id: 'purchased', label: '💳 اشترى' },
+                  { id: 'completed', label: '✅ مكتملة' },
+                  { id: 'bad_client', label: '❌ عميل خاطئ' },
                 ].map(tag => (
                   <button
                     key={tag.id}
@@ -1302,8 +1304,10 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
                         body: JSON.stringify({ conversationId: conversation?.id, action: 'updateTags', tags: next }),
                       });
                       const result = await res.json();
-                      if (result.capiSent === true) {
-                        toast({ title: 'تم إرسال event الشراء لفيسبوك ✅' });
+                      if (result.capiEvent === 'Lead' && result.capiSent === true) {
+                        toast({ title: 'تم إرسال Lead event لفيسبوك 💳' });
+                      } else if (result.capiEvent === 'Purchase' && result.capiSent === true) {
+                        toast({ title: 'تم إرسال Purchase event كامل لفيسبوك ✅' });
                       } else if (result.capiSent === false) {
                         toast({ title: 'تم حفظ الـ tag — لكن إرسال فيسبوك فشل', variant: 'destructive' });
                       }

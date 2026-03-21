@@ -157,7 +157,9 @@ export function ConversationList({
             { id: 'sales', label: '💰 مبيعات', color: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300' },
             { id: 'support', label: '🛟 دعم', color: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300' },
             { id: 'inquiry', label: '❓ استفسار', color: 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300' },
-            { id: 'purchased', label: '✅ اشترى', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300' },
+            { id: 'purchased', label: '💳 اشترى', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300' },
+            { id: 'completed', label: '✅ مكتملة', color: 'bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300' },
+            { id: 'bad_client', label: '❌ عميل خاطئ', color: 'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-300' },
           ].map(tag => (
             <button
               key={tag.id}

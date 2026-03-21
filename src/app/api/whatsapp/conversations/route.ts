@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getConversations, markConversationRead, assignModerator, setConversationAiPaused, updateConversationTags, updateConversationStatus, addConversationNote, getConversation } from '@/lib/whatsapp-firestore';
-import { sendPurchaseEvent } from '@/lib/facebook-conversions';
+import { getConversations, markConversationRead, assignModerator, setConversationAiPaused, updateConversationTags, updateConversationStatus, addConversationNote, getConversation, getClientForConversation } from '@/lib/whatsapp-firestore';
+import { sendPurchaseEvent, sendLeadEvent } from '@/lib/facebook-conversions';
 
 // GET /api/whatsapp/conversations — fetch conversation list
 export async function GET() {
@@ -51,19 +51,49 @@ export async function PATCH(request: NextRequest) {
         // Save tags (always, even if CAPI fails)
         await updateConversationTags(conversationId, tags);
 
-        // If "purchased" is newly added, send Purchase event to Facebook
         let capiSent: boolean | null = null;
-        const isPurchasedNew = tags.includes('purchased') && !oldTags.includes('purchased');
+        let capiEvent: string | null = null;
 
-        if (isPurchasedNew && conversation?.clientPhone) {
+        const isPurchasedNew = tags.includes('purchased') && !oldTags.includes('purchased');
+        const isCompletedNew = tags.includes('completed') && !oldTags.includes('completed');
+
+        if (isCompletedNew && conversation?.clientPhone) {
+          // "completed" → Send full Purchase event with all client data
+          capiEvent = 'Purchase';
+          const clientData = await getClientForConversation(conversationId);
+          const client = clientData?.client as Record<string, unknown> | null;
+
+          // Split name into first/last
+          const fullName = (client?.name as string) || '';
+          const nameParts = fullName.trim().split(/\s+/);
+          const firstName = nameParts[0] || undefined;
+          const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : undefined;
+
           const capiResult = await sendPurchaseEvent({
             phone: conversation.clientPhone,
             ctwaClid: conversation.ctwaClid,
+            value: (client?.totalSpent as number) || 0,
+            email: (client?.email as string) || undefined,
+            firstName,
+            lastName,
+            externalId: (client?.id as string) || undefined,
+            birthYear: (client?.birthYear as number) || undefined,
+          });
+          capiSent = capiResult.success;
+        } else if (isPurchasedNew && conversation?.clientPhone) {
+          // "purchased" → Send Lead event (client is interested/paid)
+          capiEvent = 'Lead';
+          const clientData = await getClientForConversation(conversationId);
+          const clientId = (clientData?.client as Record<string, unknown>)?.id as string | undefined;
+
+          const capiResult = await sendLeadEvent({
+            phone: conversation.clientPhone,
+            externalId: clientId,
           });
           capiSent = capiResult.success;
         }
 
-        return NextResponse.json({ success: true, capiSent });
+        return NextResponse.json({ success: true, capiSent, capiEvent });
       }
       case 'updateStatus': {
         const { status } = body;

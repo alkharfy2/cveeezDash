@@ -66,10 +66,16 @@ export async function sendConversionEvent(params: ConversionEventParams): Promis
     userData.whatsapp_business_account_id = params.whatsappBusinessAccountId;
     userData.ctwa_clid = params.ctwaClid;
   } else {
-    // Standard CAPI uses hashed phone/email
+    // Standard CAPI uses hashed phone/email/name/external_id
     if (params.userData.phone) userData.ph = [params.userData.phone];
     if (params.userData.email) userData.em = [params.userData.email];
     if (params.userData.country) userData.country = [params.userData.country];
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const ud = params.userData as any;
+    if (ud.firstName) userData.fn = [ud.firstName];
+    if (ud.lastName) userData.ln = [ud.lastName];
+    if (ud.externalId) userData.external_id = [ud.externalId];
+    if (ud.birthYear) userData.db = [ud.birthYear];
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -140,6 +146,11 @@ interface PurchaseEventParams {
   value?: number;
   currency?: string;
   ctwaClid?: string;
+  email?: string;      // Raw email (will be hashed)
+  firstName?: string;  // Raw first name (will be hashed)
+  lastName?: string;   // Raw last name (will be hashed)
+  externalId?: string; // Raw external ID (will be hashed)
+  birthYear?: number;  // Birth year (will be hashed)
 }
 
 export async function sendPurchaseEvent(params: PurchaseEventParams): Promise<ConversionResult> {
@@ -149,14 +160,22 @@ export async function sendPurchaseEvent(params: PurchaseEventParams): Promise<Co
   // Use business_messaging only if we have ctwa_clid + WABA + Dataset
   const useWhatsAppCapi = params.ctwaClid && WABA_ID && hasDataset;
 
+  // Build enriched user data
+  const userData: { phone?: string; email?: string; country?: string; firstName?: string; lastName?: string; externalId?: string; birthYear?: string } = {
+    phone: hashPhone(params.phone),
+    country: hashData('eg'),
+  };
+  if (params.email) userData.email = hashData(params.email);
+  if (params.firstName) userData.firstName = hashData(params.firstName);
+  if (params.lastName) userData.lastName = hashData(params.lastName);
+  if (params.externalId) userData.externalId = hashData(params.externalId);
+  if (params.birthYear) userData.birthYear = hashData(String(params.birthYear));
+
   return sendConversionEvent({
     eventName: 'Purchase',
     eventTime: Math.floor(Date.now() / 1000),
     eventId: generateEventId(),
-    userData: {
-      phone: hashPhone(params.phone),
-      country: hashData('eg'),
-    },
+    userData,
     customData: {
       value: params.value ?? 0,
       currency: params.currency || 'EGP',
@@ -170,17 +189,21 @@ export async function sendPurchaseEvent(params: PurchaseEventParams): Promise<Co
 
 interface LeadEventParams {
   phone: string;
+  externalId?: string;
 }
 
 export async function sendLeadEvent(params: LeadEventParams): Promise<ConversionResult> {
+  const userData: { phone?: string; country?: string; externalId?: string } = {
+    phone: hashPhone(params.phone),
+    country: hashData('eg'),
+  };
+  if (params.externalId) userData.externalId = hashData(params.externalId);
+
   return sendConversionEvent({
     eventName: 'Lead',
     eventTime: Math.floor(Date.now() / 1000),
     eventId: generateEventId(),
-    userData: {
-      phone: hashPhone(params.phone),
-      country: hashData('eg'),
-    },
+    userData,
     actionSource: 'other',
   });
 }
