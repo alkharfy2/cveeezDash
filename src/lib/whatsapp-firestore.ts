@@ -1278,3 +1278,151 @@ export async function deleteConversationNote(conversationId: string, noteId: str
   const db = getDb();
   await db.doc(`whatsapp_conversations/${conversationId}/notes/${noteId}`).delete();
 }
+
+// ====== Customer Feedback System ======
+
+/**
+ * Send feedback request to client via WhatsApp interactive buttons.
+ * Falls back to text message if interactive fails (outside 24h window).
+ * Returns true if sent successfully.
+ */
+export async function sendFeedbackRequest(conversationId: string): Promise<{ sent: boolean; method: 'interactive' | 'text' | 'none' }> {
+  const db = getDb();
+  const convRef = db.collection('whatsapp_conversations').doc(conversationId);
+  const convSnap = await convRef.get();
+  if (!convSnap.exists) return { sent: false, method: 'none' };
+
+  const conv = convSnap.data()!;
+
+  // Prevent duplicate feedback requests
+  if (conv.feedbackSent) return { sent: false, method: 'none' };
+
+  const clientPhone = conv.clientPhone;
+  if (!clientPhone) return { sent: false, method: 'none' };
+
+  const clientName = conv.clientName || 'عميلنا الكريم';
+  const { sendInteractiveButtons, sendTextMessage } = await import('@/lib/whatsapp-api');
+
+  const feedbackBody =
+    `مرحباً ${clientName} 👋\n\n` +
+    `تم الانتهاء من خدمتك بنجاح ✅\n` +
+    `هذه رسالة تلقائية من نظام CVeeez.\n\n` +
+    `نقدّر لو تقيّم تجربتك معنا — تقييمك يُعرض على الإدارة لتحسين جودة الخدمة وضمان رضاكم. 🙏`;
+
+  const buttons = [
+    { id: 'feedback_excellent', title: '⭐ ممتاز' },
+    { id: 'feedback_good', title: '👍 جيد' },
+    { id: 'feedback_poor', title: '👎 ضعيف' },
+  ];
+
+  // Mark feedbackSent immediately to prevent duplicates
+  await convRef.update({ feedbackSent: true, updatedAt: Timestamp.now() });
+
+  try {
+    // Plan A: Interactive buttons (works within 24h service window)
+    const waMessageId = await sendInteractiveButtons(stripPlus(clientPhone), feedbackBody, buttons);
+    await saveOutboundMessage({
+      to: clientPhone,
+      type: 'interactive',
+      content: { text: feedbackBody, buttonReplyId: 'feedback_request', buttonReplyTitle: 'طلب تقييم' },
+      waMessageId,
+      sentBy: 'feedback-system',
+    });
+    return { sent: true, method: 'interactive' };
+  } catch (interactiveError) {
+    console.warn('Interactive feedback failed (likely outside 24h window), falling back to text:', interactiveError);
+    try {
+      // Plan B: Plain text message (also requires 24h window, but simpler)
+      const textMsg =
+        `مرحباً ${clientName} 👋\n\n` +
+        `تم الانتهاء من خدمتك بنجاح ✅\n` +
+        `هذه رسالة تلقائية من نظام CVeeez.\n\n` +
+        `نقدّر لو تقيّم تجربتك معنا:\n` +
+        `⭐ ممتاز\n` +
+        `👍 جيد\n` +
+        `👎 ضعيف\n\n` +
+        `(رد بكلمة واحدة: ممتاز / جيد / ضعيف)\n\n` +
+        `تقييمك يُعرض على الإدارة لتحسين جودة الخدمة 🙏`;
+      const waMessageId = await sendTextMessage(stripPlus(clientPhone), textMsg);
+      await saveOutboundMessage({
+        to: clientPhone,
+        type: 'text',
+        content: { text: textMsg },
+        waMessageId,
+        sentBy: 'feedback-system',
+      });
+      return { sent: true, method: 'text' };
+    } catch (textError) {
+      console.error('Text feedback also failed:', textError);
+      // Revert feedbackSent flag so it can be retried
+      await convRef.update({ feedbackSent: false });
+      return { sent: false, method: 'none' };
+    }
+  }
+}
+
+/**
+ * Save feedback rating from client reply.
+ * Also updates the linked task's clientFeedback if found.
+ */
+export async function saveFeedbackRating(
+  conversationId: string,
+  rating: number,
+  ratingLabel: string
+): Promise<void> {
+  const db = getDb();
+  const now = Timestamp.now();
+
+  // Save to whatsapp_conversations
+  const convRef = db.collection('whatsapp_conversations').doc(conversationId);
+  await convRef.update({
+    feedbackRating: rating,
+    feedbackLabel: ratingLabel,
+    feedbackAt: now,
+    updatedAt: now,
+  });
+
+  // Also save to whatsapp_feedback collection for analytics
+  const convSnap = await convRef.get();
+  const conv = convSnap.data();
+  await db.collection('whatsapp_feedback').add({
+    conversationId,
+    clientId: conv?.clientId || null,
+    clientName: conv?.clientName || '',
+    clientPhone: conv?.clientPhone || '',
+    assignedModerator: conv?.assignedModerator || null,
+    assignedModeratorName: conv?.assignedModeratorName || null,
+    rating,
+    ratingLabel,
+    createdAt: now,
+  });
+
+  // Try to update linked task's clientFeedback
+  if (conv?.clientPhone) {
+    const phone = conv.clientPhone.replace(/[^0-9]/g, '');
+    // Find task with matching phone
+    const tasksSnap = await db.collection('tasks')
+      .where('status', '==', 'done')
+      .limit(50)
+      .get();
+
+    for (const taskDoc of tasksSnap.docs) {
+      const taskData = taskDoc.data();
+      const taskPhone = (taskData.clientPhone || taskData.clientWhatsapp || '').replace(/[^0-9]/g, '');
+      if (taskPhone && phone.includes(taskPhone)) {
+        // Only update if no existing feedback
+        if (!taskData.clientFeedback?.rating) {
+          await taskDoc.ref.update({
+            clientFeedback: {
+              rating,
+              comment: ratingLabel,
+              createdAt: now,
+            },
+            updatedAt: now,
+          });
+        }
+        break;
+      }
+    }
+  }
+}

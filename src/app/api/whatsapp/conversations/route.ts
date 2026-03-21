@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getConversations, markConversationRead, assignModerator, setConversationAiPaused, updateConversationTags, updateConversationStatus, addConversationNote, getConversation, getClientForConversation } from '@/lib/whatsapp-firestore';
+import { getConversations, markConversationRead, assignModerator, setConversationAiPaused, updateConversationTags, updateConversationStatus, addConversationNote, getConversation, getClientForConversation, sendFeedbackRequest } from '@/lib/whatsapp-firestore';
 import { sendPurchaseEvent, sendLeadEvent } from '@/lib/facebook-conversions';
 
 // GET /api/whatsapp/conversations — fetch conversation list
@@ -53,6 +53,7 @@ export async function PATCH(request: NextRequest) {
 
         let capiSent: boolean | null = null;
         let capiEvent: string | null = null;
+        let feedbackSent = false;
 
         const isPurchasedNew = tags.includes('purchased') && !oldTags.includes('purchased');
         const isCompletedNew = tags.includes('completed') && !oldTags.includes('completed');
@@ -80,6 +81,17 @@ export async function PATCH(request: NextRequest) {
             birthYear: (client?.birthYear as number) || undefined,
           });
           capiSent = capiResult.success;
+
+          // Send feedback request to client automatically
+          try {
+            const feedbackResult = await sendFeedbackRequest(conversationId);
+            feedbackSent = feedbackResult.sent;
+            if (feedbackResult.sent) {
+              console.log(`Feedback request sent via ${feedbackResult.method} for conversation ${conversationId}`);
+            }
+          } catch (feedbackError) {
+            console.error('Feedback request error (non-fatal):', feedbackError);
+          }
         } else if (isPurchasedNew && conversation?.clientPhone) {
           // "purchased" → Send Lead event (client is interested/paid)
           capiEvent = 'Lead';
@@ -93,7 +105,7 @@ export async function PATCH(request: NextRequest) {
           capiSent = capiResult.success;
         }
 
-        return NextResponse.json({ success: true, capiSent, capiEvent });
+        return NextResponse.json({ success: true, capiSent, capiEvent, feedbackSent });
       }
       case 'updateStatus': {
         const { status } = body;

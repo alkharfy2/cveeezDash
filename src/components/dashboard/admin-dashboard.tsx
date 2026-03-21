@@ -136,6 +136,12 @@ export default function AdminDashboard({ user }: { user: UserType }) {
         monthlyRevenue: 0,
         completionRate: 0,
         overdueTasks: 0,
+        feedbackAvg: 0,
+        feedbackCount: 0,
+        feedbackExcellent: 0,
+        feedbackGood: 0,
+        feedbackPoor: 0,
+        moderatorFeedback: [] as { name: string; avg: number; count: number }[],
       };
     }
 
@@ -202,6 +208,31 @@ export default function AdminDashboard({ user }: { user: UserType }) {
       return dueDate < now;
     }).length;
 
+    // إحصائيات تقييم العملاء
+    const tasksWithFeedback = tasks.filter((t) => t.clientFeedback?.rating);
+    const feedbackCount = tasksWithFeedback.length;
+    const feedbackAvg = feedbackCount > 0
+      ? Math.round((tasksWithFeedback.reduce((sum, t) => sum + (t.clientFeedback?.rating || 0), 0) / feedbackCount) * 10) / 10
+      : 0;
+    const feedbackExcellent = tasksWithFeedback.filter((t) => (t.clientFeedback?.rating || 0) >= 5).length;
+    const feedbackGood = tasksWithFeedback.filter((t) => { const r = t.clientFeedback?.rating || 0; return r >= 3 && r < 5; }).length;
+    const feedbackPoor = tasksWithFeedback.filter((t) => (t.clientFeedback?.rating || 0) < 3).length;
+
+    // تقييمات حسب المشرف
+    const modMap = new Map<string, { name: string; total: number; count: number }>();
+    for (const t of tasksWithFeedback) {
+      const modId = t.moderatorId || 'unknown';
+      const modUser = users.find((u) => u.id === modId);
+      const modName = modUser?.name || 'غير محدد';
+      const existing = modMap.get(modId) || { name: modName, total: 0, count: 0 };
+      existing.total += t.clientFeedback?.rating || 0;
+      existing.count += 1;
+      modMap.set(modId, existing);
+    }
+    const moderatorFeedback = Array.from(modMap.values())
+      .map((m) => ({ name: m.name, avg: Math.round((m.total / m.count) * 10) / 10, count: m.count }))
+      .sort((a, b) => b.avg - a.avg);
+
     return {
       totalUsers: users.length,
       designers,
@@ -215,6 +246,12 @@ export default function AdminDashboard({ user }: { user: UserType }) {
       monthlyRevenue,
       completionRate,
       overdueTasks,
+      feedbackAvg,
+      feedbackCount,
+      feedbackExcellent,
+      feedbackGood,
+      feedbackPoor,
+      moderatorFeedback,
     };
   }, [users, tasks, clients, invoices]);
 
@@ -538,6 +575,85 @@ export default function AdminDashboard({ user }: { user: UserType }) {
               </p>
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      {/* تقييمات العملاء */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            ⭐ تقييمات العملاء
+            {statistics.feedbackCount > 0 && (
+              <Badge variant="outline" className="text-xs">
+                {statistics.feedbackCount} تقييم
+              </Badge>
+            )}
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {statistics.feedbackCount === 0 ? (
+            <p className="text-center text-muted-foreground py-6">لا توجد تقييمات بعد</p>
+          ) : (
+            <div className="space-y-6">
+              {/* ملخص التقييمات */}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div className="p-4 bg-blue-50 dark:bg-blue-900/20 rounded-lg text-center">
+                  <p className="text-sm text-muted-foreground mb-1">المتوسط العام</p>
+                  <p className="text-3xl font-bold text-blue-700 dark:text-blue-400">{statistics.feedbackAvg}</p>
+                  <p className="text-xs text-muted-foreground">من 5</p>
+                </div>
+                <div className="p-4 bg-green-50 dark:bg-green-900/20 rounded-lg text-center">
+                  <p className="text-sm text-muted-foreground mb-1">⭐ ممتاز</p>
+                  <p className="text-3xl font-bold text-green-700 dark:text-green-400">{statistics.feedbackExcellent}</p>
+                </div>
+                <div className="p-4 bg-amber-50 dark:bg-amber-900/20 rounded-lg text-center">
+                  <p className="text-sm text-muted-foreground mb-1">👍 جيد</p>
+                  <p className="text-3xl font-bold text-amber-700 dark:text-amber-400">{statistics.feedbackGood}</p>
+                </div>
+                <div className="p-4 bg-red-50 dark:bg-red-900/20 rounded-lg text-center">
+                  <p className="text-sm text-muted-foreground mb-1">👎 ضعيف</p>
+                  <p className="text-3xl font-bold text-red-700 dark:text-red-400">{statistics.feedbackPoor}</p>
+                </div>
+              </div>
+
+              {/* تقييمات حسب المشرف */}
+              {statistics.moderatorFeedback.length > 0 && (
+                <div>
+                  <h4 className="text-sm font-medium mb-3">متوسط التقييم حسب المشرف</h4>
+                  <div className="space-y-2">
+                    {statistics.moderatorFeedback.map((mod) => (
+                      <div key={mod.name} className="flex items-center justify-between p-3 rounded-lg border">
+                        <div className="flex items-center gap-2">
+                          <div className="w-8 h-8 rounded-full bg-gradient-to-br from-teal-500 to-emerald-600 flex items-center justify-center text-white text-xs font-bold">
+                            {mod.name.charAt(0)}
+                          </div>
+                          <div>
+                            <p className="text-sm font-medium">{mod.name}</p>
+                            <p className="text-xs text-muted-foreground">{mod.count} تقييم</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <div className={`w-16 h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden`}>
+                            <div
+                              className={`h-full rounded-full ${
+                                mod.avg >= 4 ? 'bg-green-500' : mod.avg >= 3 ? 'bg-amber-500' : 'bg-red-500'
+                              }`}
+                              style={{ width: `${(mod.avg / 5) * 100}%` }}
+                            />
+                          </div>
+                          <span className={`text-sm font-bold ${
+                            mod.avg >= 4 ? 'text-green-600' : mod.avg >= 3 ? 'text-amber-600' : 'text-red-600'
+                          }`}>
+                            {mod.avg}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
     </div>

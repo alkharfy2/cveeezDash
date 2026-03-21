@@ -1215,6 +1215,15 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
                 نافذة مفتوحة
               </Badge>
             )}
+            {conversation.feedbackRating && (
+              <Badge variant="outline" className={`text-[10px] h-4 ${
+                conversation.feedbackRating >= 5 ? 'bg-green-50 text-green-600 dark:bg-green-900/20 dark:text-green-400 border-green-200 dark:border-green-800' :
+                conversation.feedbackRating >= 3 ? 'bg-amber-50 text-amber-600 dark:bg-amber-900/20 dark:text-amber-400 border-amber-200 dark:border-amber-800' :
+                'bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400 border-red-200 dark:border-red-800'
+              }`}>
+                {conversation.feedbackRating >= 5 ? '⭐ ممتاز' : conversation.feedbackRating >= 3 ? '👍 جيد' : '👎 ضعيف'}
+              </Badge>
+            )}
           </div>
           <div className="flex items-center gap-0.5">
             <Button
@@ -1304,6 +1313,9 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
                         body: JSON.stringify({ conversationId: conversation?.id, action: 'updateTags', tags: next }),
                       });
                       const result = await res.json();
+                      if (result.feedbackSent) {
+                        toast({ title: 'تم إرسال طلب تقييم للعميل ⭐' });
+                      }
                       if (result.capiEvent === 'Lead' && result.capiSent === true) {
                         toast({ title: 'تم إرسال Lead event لفيسبوك 💳' });
                       } else if (result.capiEvent === 'Purchase' && result.capiSent === true) {

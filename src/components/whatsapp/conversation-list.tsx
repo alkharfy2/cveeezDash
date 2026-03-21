@@ -26,6 +26,9 @@ export interface ConversationItem {
   tags?: string[];
   ctwaClid?: string;
   source?: string;
+  feedbackRating?: number;
+  feedbackLabel?: string;
+  feedbackSent?: boolean;
 }
 
 interface ConversationListProps {
@@ -160,6 +163,7 @@ export function ConversationList({
             { id: 'purchased', label: '💳 اشترى', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300' },
             { id: 'completed', label: '✅ مكتملة', color: 'bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300' },
             { id: 'bad_client', label: '❌ عميل خاطئ', color: 'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-300' },
+            { id: 'rated', label: '⭐ مقيّمة', color: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300' },
           ].map(tag => (
             <button
               key={tag.id}

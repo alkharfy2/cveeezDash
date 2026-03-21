@@ -137,6 +137,7 @@ export default function MyTasksPage() {
   const [paymentFilter, setPaymentFilter] = useState<PaymentStatus[]>([]);
   const [designerFilter, setDesignerFilter] = useState<string>('all');
   const [moderatorFilter, setModeratorFilter] = useState<string>('all');
+  const [feedbackFilter, setFeedbackFilter] = useState<string>('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [createdFrom, setCreatedFrom] = useState('');
@@ -244,6 +245,17 @@ export default function MyTasksPage() {
       filtered = filtered.filter((task) => task.moderatorId === moderatorFilter);
     }
 
+    if (feedbackFilter !== 'all') {
+      filtered = filtered.filter((task) => {
+        const r = task.clientFeedback?.rating;
+        if (feedbackFilter === 'excellent') return r && r >= 5;
+        if (feedbackFilter === 'good') return r && r >= 3 && r < 5;
+        if (feedbackFilter === 'poor') return r !== undefined && r < 3;
+        if (feedbackFilter === 'none') return !r;
+        return true;
+      });
+    }
+
     if (dateFrom) {
       const fromMs = new Date(dateFrom).setHours(0, 0, 0, 0);
       filtered = filtered.filter((task) => {
@@ -296,6 +308,7 @@ export default function MyTasksPage() {
     paymentFilter,
     designerFilter,
     moderatorFilter,
+    feedbackFilter,
     jobTitleFilter,
     dateFrom,
     dateTo,
@@ -381,13 +394,14 @@ export default function MyTasksPage() {
           paymentFilter.length > 0 ||
           designerFilter !== 'all' ||
           moderatorFilter !== 'all' ||
+          feedbackFilter !== 'all' ||
           jobTitleFilter.trim() ||
           dateFrom ||
           dateTo ||
           createdFrom ||
           createdTo
       ),
-    [searchQuery, statusFilter, priorityFilter, paymentFilter, designerFilter, moderatorFilter, jobTitleFilter, dateFrom, dateTo, createdFrom, createdTo]
+    [searchQuery, statusFilter, priorityFilter, paymentFilter, designerFilter, moderatorFilter, feedbackFilter, jobTitleFilter, dateFrom, dateTo, createdFrom, createdTo]
   );
 
   if (loading || usersLoading) {
@@ -811,6 +825,22 @@ export default function MyTasksPage() {
               </Select>
             </div>
           )}
+
+          {/* Feedback Filter */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
+            <Select value={feedbackFilter} onValueChange={(v) => { setFeedbackFilter(v); setCurrentPage(1); }}>
+              <SelectTrigger className="h-10 sm:h-11 text-sm sm:text-base">
+                <SelectValue placeholder="تقييم الخدمة" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">كل التقييمات</SelectItem>
+                <SelectItem value="excellent">⭐ ممتاز</SelectItem>
+                <SelectItem value="good">👍 جيد</SelectItem>
+                <SelectItem value="poor">👎 ضعيف</SelectItem>
+                <SelectItem value="none">بدون تقييم</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </CardContent>
       </Card>
 
@@ -931,6 +961,18 @@ export default function MyTasksPage() {
                             +{task.services.length - 2}
                           </Badge>
                         )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Client Feedback Rating */}
+                  {task.clientFeedback?.rating && (
+                    <div className="pt-2 border-t flex items-center justify-between">
+                      <span className="text-xs text-muted-foreground">تقييم العميل:</span>
+                      <div className="flex items-center gap-1">
+                        <span className="text-sm">
+                          {task.clientFeedback.rating >= 5 ? '⭐ ممتاز' : task.clientFeedback.rating >= 3 ? '👍 جيد' : '👎 ضعيف'}
+                        </span>
                       </div>
                     </div>
                   )}

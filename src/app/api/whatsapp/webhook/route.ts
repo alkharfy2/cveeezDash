@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse, after } from 'next/server';
 import crypto from 'crypto';
-import { saveInboundMessage, updateMessageStatus, getWhatsAppSettings, saveAiSuggestion, isConversationAiPaused, autoAssignConversation, createClientFromWhatsApp, createLeadFromWhatsApp, uploadInboundMedia } from '@/lib/whatsapp-firestore';
+import { saveInboundMessage, updateMessageStatus, getWhatsAppSettings, saveAiSuggestion, isConversationAiPaused, autoAssignConversation, createClientFromWhatsApp, createLeadFromWhatsApp, uploadInboundMedia, saveFeedbackRating } from '@/lib/whatsapp-firestore';
 import { generateAutoReply, extractClientInfo } from '@/ai/flows/whatsapp-ai';
 
 // GET /api/whatsapp/webhook — Webhook Verification (Meta sends this once)
@@ -107,6 +107,83 @@ export async function POST(request: NextRequest) {
     // Handle incoming messages — save to Firestore immediately
     if (value.messages?.length) {
       await saveInboundMessage(body);
+
+      // Check if this is a feedback button reply
+      const msg = value.messages[0];
+      if (msg.type === 'interactive') {
+        const buttonId = msg.interactive?.button_reply?.id || '';
+        if (buttonId.startsWith('feedback_')) {
+          const contact = value.contacts?.[0];
+          const waId = contact?.wa_id || msg.from;
+          const feedbackConvId = waId?.replace('+', '');
+          const feedbackMap: Record<string, { rating: number; label: string }> = {
+            'feedback_excellent': { rating: 5, label: 'ممتاز' },
+            'feedback_good': { rating: 3, label: 'جيد' },
+            'feedback_poor': { rating: 1, label: 'ضعيف' },
+          };
+          const fb = feedbackMap[buttonId];
+          if (fb && feedbackConvId) {
+            try {
+              await saveFeedbackRating(feedbackConvId, fb.rating, fb.label);
+              // Send thank-you message
+              const { sendTextMessage: sendThank } = await import('@/lib/whatsapp-api');
+              const { saveOutboundMessage: saveThank } = await import('@/lib/whatsapp-firestore');
+              const thankMsg = fb.rating >= 3
+                ? 'شكراً لتقييمك! 🌟 سعداء بأن الخدمة نالت رضاك. نتطلع لخدمتك مجدداً!'
+                : 'شكراً لتقييمك. نعتذر عن أي تقصير وسنعمل على تحسين خدماتنا. 🙏';
+              const thankId = await sendThank(waId, thankMsg);
+              await saveThank({
+                to: waId,
+                type: 'text',
+                content: { text: thankMsg },
+                waMessageId: thankId,
+                sentBy: 'feedback-system',
+              });
+            } catch (fbError) {
+              console.error('Error saving feedback rating:', fbError);
+            }
+          }
+        }
+      }
+
+      // Also detect text-based feedback replies (Plan B fallback)
+      if (msg.type === 'text') {
+        const textBody = (msg.text?.body || '').trim();
+        const contact = value.contacts?.[0];
+        const waId = contact?.wa_id || msg.from;
+        const feedbackConvId = waId?.replace('+', '');
+        const textFeedbackMap: Record<string, { rating: number; label: string }> = {
+          'ممتاز': { rating: 5, label: 'ممتاز' },
+          'جيد': { rating: 3, label: 'جيد' },
+          'ضعيف': { rating: 1, label: 'ضعيف' },
+        };
+        const textFb = textFeedbackMap[textBody];
+        if (textFb && feedbackConvId) {
+          try {
+            // Only save if feedback was requested but not yet rated
+            const { getConversation: getConvCheck } = await import('@/lib/whatsapp-firestore');
+            const convCheck = await getConvCheck(feedbackConvId);
+            if (convCheck?.feedbackSent && !convCheck?.feedbackRating) {
+              await saveFeedbackRating(feedbackConvId, textFb.rating, textFb.label);
+              const { sendTextMessage: sendThank } = await import('@/lib/whatsapp-api');
+              const { saveOutboundMessage: saveThank } = await import('@/lib/whatsapp-firestore');
+              const thankMsg = textFb.rating >= 3
+                ? 'شكراً لتقييمك! 🌟 سعداء بأن الخدمة نالت رضاك. نتطلع لخدمتك مجدداً!'
+                : 'شكراً لتقييمك. نعتذر عن أي تقصير وسنعمل على تحسين خدماتنا. 🙏';
+              const thankId = await sendThank(waId, thankMsg);
+              await saveThank({
+                to: waId,
+                type: 'text',
+                content: { text: thankMsg },
+                waMessageId: thankId,
+                sentBy: 'feedback-system',
+              });
+            }
+          } catch (textFbError) {
+            console.error('Error saving text feedback:', textFbError);
+          }
+        }
+      }
     }
   } catch (saveError) {
     // Log failed saves to R2 so we don't lose messages
