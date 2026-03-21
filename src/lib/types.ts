@@ -765,6 +765,25 @@ export interface VisualQcResult {
 // Rejection Record — سجل الرفض
 export type RejectionCategory = 'data_error' | 'design_issue' | 'ats_fail' | 'client_request' | 'quality' | 'other';
 
+// Conversation QC — تقييم جودة محادثة الواتساب
+export interface ConversationQcCheck {
+  passed: boolean;
+  note: string;
+}
+
+export interface ConversationQcResult {
+  score: number; // 0-6
+  responseTime: ConversationQcCheck;
+  diagnosticQuestion: ConversationQcCheck;
+  rightPackage: ConversationQcCheck;
+  valueBeforePrice: ConversationQcCheck;
+  downsell: ConversationQcCheck;
+  followUp: ConversationQcCheck;
+  summary: string;
+  checkedAt: Timestamp;
+  checkedBy?: string;
+}
+
 export interface Rejection {
   id: string;
   taskId: string;

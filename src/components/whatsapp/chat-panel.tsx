@@ -38,6 +38,9 @@ import {
   Reply,
   Tag,
   ClipboardList,
+  ShieldCheck,
+  CheckCircle2,
+  XCircle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { collection, query, where, orderBy, onSnapshot, getDocs } from 'firebase/firestore';
@@ -424,6 +427,20 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
 
   // Linked task state
   const [linkedTaskId, setLinkedTaskId] = useState<string | null>(null);
+
+  // Conversation QC state
+  const [convQc, setConvQc] = useState<{
+    score: number;
+    responseTime: { passed: boolean; note: string };
+    diagnosticQuestion: { passed: boolean; note: string };
+    rightPackage: { passed: boolean; note: string };
+    valueBeforePrice: { passed: boolean; note: string };
+    downsell: { passed: boolean; note: string };
+    followUp: { passed: boolean; note: string };
+    summary: string;
+  } | null>(null);
+  const [convQcLoading, setConvQcLoading] = useState(false);
+  const [convQcOpen, setConvQcOpen] = useState(false);
 
   // Sound notification
   const playNotificationSound = useCallback(() => {
@@ -1271,6 +1288,63 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
                 المهمة
               </Button>
             )}
+            {/* Conversation QC Badge */}
+            {convQc && (
+              <Button
+                variant="outline"
+                size="sm"
+                className={`h-4 px-2 text-[10px] gap-1 cursor-pointer ${
+                  convQc.score >= 5 ? 'text-green-600 dark:text-green-400 border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20' :
+                  convQc.score >= 3 ? 'text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20' :
+                  'text-red-600 dark:text-red-400 border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20'
+                }`}
+                onClick={() => setConvQcOpen(true)}
+              >
+                <ShieldCheck className="h-3 w-3" />
+                QC {convQc.score}/6
+              </Button>
+            )}
+            {/* Conversation QC Trigger Button */}
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-4 px-2 text-[10px] gap-1 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-900/20"
+              disabled={convQcLoading || messages.length < 2}
+              onClick={async () => {
+                setConvQcLoading(true);
+                try {
+                  const textMsgs = messages
+                    .filter(m => m.content?.text && m.type === 'text')
+                    .map(m => ({
+                      direction: m.direction,
+                      text: m.content.text!,
+                      timestamp: new Date(m.timestamp.seconds * 1000).toISOString(),
+                    }));
+                  const res = await fetch('/api/conversation-qc', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      messages: textMsgs,
+                      moderatorName: conversation?.assignedModeratorName || 'غير محدد',
+                    }),
+                  });
+                  const data = await res.json();
+                  if (data.result) {
+                    setConvQc(data.result);
+                    setConvQcOpen(true);
+                  } else {
+                    toast({ variant: 'destructive', title: 'خطأ', description: data.error || 'فشل تحليل المحادثة' });
+                  }
+                } catch {
+                  toast({ variant: 'destructive', title: 'خطأ', description: 'فشل الاتصال بخدمة التحليل' });
+                } finally {
+                  setConvQcLoading(false);
+                }
+              }}
+            >
+              {convQcLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <ShieldCheck className="h-3 w-3" />}
+              {convQcLoading ? 'جاري التحليل...' : 'تقييم المحادثة'}
+            </Button>
           </div>
           <div className="flex items-center gap-0.5">
             <Button
@@ -1854,6 +1928,63 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
               {leadLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'تأكيد'}
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Conversation QC Details Dialog */}
+      <Dialog open={convQcOpen} onOpenChange={setConvQcOpen}>
+        <DialogContent className="max-w-md max-h-[85vh] overflow-y-auto" dir="rtl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-lg">
+              <ShieldCheck className="h-5 w-5" />
+              تقييم جودة المحادثة
+            </DialogTitle>
+          </DialogHeader>
+          {convQc && (
+            <div className="space-y-4">
+              {/* Overall Score */}
+              <div className={`text-center p-4 rounded-lg ${
+                convQc.score >= 5 ? 'bg-green-50 dark:bg-green-900/20' :
+                convQc.score >= 3 ? 'bg-amber-50 dark:bg-amber-900/20' :
+                'bg-red-50 dark:bg-red-900/20'
+              }`}>
+                <p className="text-3xl font-bold">{convQc.score}/6</p>
+                <p className="text-sm text-muted-foreground mt-1">
+                  {convQc.score >= 5 ? 'أداء ممتاز 🌟' : convQc.score >= 3 ? 'أداء مقبول 👍' : 'يحتاج تحسين ⚠️'}
+                </p>
+              </div>
+
+              {/* Criteria List */}
+              <div className="space-y-3">
+                {[
+                  { key: 'responseTime', label: 'سرعة الرد (خلال 2 دقيقة)', data: convQc.responseTime },
+                  { key: 'diagnosticQuestion', label: 'السؤال التشخيصي', data: convQc.diagnosticQuestion },
+                  { key: 'rightPackage', label: 'عرض الباقة المناسبة', data: convQc.rightPackage },
+                  { key: 'valueBeforePrice', label: 'شرح القيمة قبل السعر', data: convQc.valueBeforePrice },
+                  { key: 'downsell', label: 'Downsell عند اعتراض السعر', data: convQc.downsell },
+                  { key: 'followUp', label: 'تسجيل المتابعة', data: convQc.followUp },
+                ].map(({ key, label, data }) => (
+                  <div key={key} className="flex items-start gap-3 p-2 rounded-lg border">
+                    {data.passed ? (
+                      <CheckCircle2 className="h-5 w-5 text-green-500 shrink-0 mt-0.5" />
+                    ) : (
+                      <XCircle className="h-5 w-5 text-red-500 shrink-0 mt-0.5" />
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium">{label}</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">{data.note}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* AI Summary */}
+              <div className="p-3 rounded-lg bg-muted/50 border">
+                <p className="text-xs font-medium text-muted-foreground mb-1">ملخص AI</p>
+                <p className="text-sm">{convQc.summary}</p>
+              </div>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
     </div>
