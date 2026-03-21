@@ -19,7 +19,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { useUser, useFirestore } from '@/firebase';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { doc, getDoc, updateDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, updateDoc, deleteDoc, serverTimestamp, collection, query, where, getDocs } from 'firebase/firestore';
 import {
   ArrowLeft,
   FileText,
@@ -31,6 +31,10 @@ import {
   Sparkles,
   ShieldCheck,
   Search,
+  MessageCircle,
+  Star,
+  ThumbsUp,
+  ThumbsDown,
 } from 'lucide-react';
 import { uploadMultipleFiles } from '@/lib/storage-service';
 import { STORAGE_FOLDERS } from '@/lib/r2';
@@ -136,6 +140,9 @@ export default function TaskDetailsPage() {
   const [showRejectionModal, setShowRejectionModal] = useState(false);
   const [rejectionNewStatus, setRejectionNewStatus] = useState<'revision' | 'rejected'>('revision');
 
+  // WhatsApp conversation ID for linking
+  const [whatsappConvId, setWhatsappConvId] = useState<string | null>(null);
+
   // حالة مرفقات العميل للتعديل
   const [oldCvUrls, setOldCvUrls] = useState<string[]>([]);
   const [certificatesUrls, setCertificatesUrls] = useState<string[]>([]);
@@ -213,6 +220,32 @@ export default function TaskDetailsPage() {
 
     loadTask();
   }, [params.id, firestore, toast, router]);
+
+  // البحث عن محادثة واتساب مرتبطة بالعميل عبر رقم الهاتف
+  useEffect(() => {
+    if (!task?.clientPhone && !task?.clientWhatsapp) return;
+    const phone = (task.clientPhone || task.clientWhatsapp || '').replace(/[^0-9]/g, '');
+    if (!phone) return;
+
+    const phoneVariations: string[] = [];
+    phoneVariations.push(phone);
+    phoneVariations.push(`+${phone}`);
+    if (phone.startsWith('0')) phoneVariations.push(phone.substring(1));
+    if (phone.length > 10) {
+      const local = phone.substring(phone.length - 10);
+      phoneVariations.push(local);
+      phoneVariations.push(`0${local}`);
+    }
+    const unique = [...new Set(phoneVariations)].slice(0, 10);
+
+    const convRef = collection(firestore, 'whatsapp_conversations');
+    const q = query(convRef, where('clientPhone', 'in', unique));
+    getDocs(q).then((snap) => {
+      if (!snap.empty) {
+        setWhatsappConvId(snap.docs[0].id);
+      }
+    }).catch(() => {});
+  }, [task?.clientPhone, task?.clientWhatsapp, firestore]);
 
   // تحديث حالة المهمة
   const handleUpdateStatus = async () => {
@@ -754,6 +787,23 @@ export default function TaskDetailsPage() {
                     <FileText className="h-3.5 w-3.5" />
                     <span className="font-medium">#{task.taskId.slice(-8)}</span>
                   </div>
+                  {/* Client Feedback Rating Badge */}
+                  {task.clientFeedback?.rating && (
+                    <div className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium ${
+                      task.clientFeedback.rating >= 5
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
+                        : task.clientFeedback.rating >= 3
+                        ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
+                        : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
+                    }`}>
+                      {task.clientFeedback.rating >= 5
+                        ? <><Star className="h-3.5 w-3.5" /><span>تقييم العميل: ⭐ ممتاز</span></>
+                        : task.clientFeedback.rating >= 3
+                        ? <><ThumbsUp className="h-3.5 w-3.5" /><span>تقييم العميل: 👍 جيد</span></>
+                        : <><ThumbsDown className="h-3.5 w-3.5" /><span>تقييم العميل: 👎 ضعيف</span></>
+                      }
+                    </div>
+                  )}
                   {/* Service Quality Badge */}
                   {task.visualQcResults && Object.keys(task.visualQcResults).length > 0 && (
                     <ServiceQualityBadge
@@ -821,6 +871,18 @@ export default function TaskDetailsPage() {
                 >
                   <Sparkles className="h-4 w-4 mr-2" />
                   {t('task.generate_cv')}
+                </Button>
+              )}
+
+              {/* WhatsApp Conversation Link Button - visible to moderators and designers */}
+              {whatsappConvId && (user?.role === 'admin' || user?.role === 'moderator' || user?.role === 'designer' || user?.role === 'team_leader' || user?.role === 'designer_manager' || user?.role === 'moderator_manager') && (
+                <Button
+                  onClick={() => router.push(`/dashboard/whatsapp?conversation=${whatsappConvId}`)}
+                  className="bg-gradient-to-r from-green-600 to-green-700 hover:from-green-700 hover:to-green-800 text-white shadow-lg hover:shadow-xl transition-all"
+                >
+                  <MessageCircle className="h-4 w-4 mr-2" />
+                  <span className="hidden sm:inline">محادثة واتساب</span>
+                  <span className="sm:hidden">واتساب</span>
                 </Button>
               )}
 

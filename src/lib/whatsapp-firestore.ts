@@ -1399,18 +1399,36 @@ export async function saveFeedbackRating(
 
   // Try to update linked task's clientFeedback
   if (conv?.clientPhone) {
-    const phone = conv.clientPhone.replace(/[^0-9]/g, '');
-    // Find task with matching phone
-    const tasksSnap = await db.collection('tasks')
-      .where('status', '==', 'done')
-      .limit(50)
-      .get();
+    const rawDigits = conv.clientPhone.replace(/[^0-9]/g, '');
+    // Generate phone variations for Firestore `in` query
+    const phoneVariations = new Set<string>();
+    phoneVariations.add(rawDigits);                    // e.g. "201234567890"
+    phoneVariations.add(`+${rawDigits}`);              // e.g. "+201234567890"
+    if (rawDigits.startsWith('0')) {
+      phoneVariations.add(rawDigits.substring(1));     // strip leading 0
+    }
+    // Try with/without country code (assuming 2-3 digit country code)
+    if (rawDigits.length > 10) {
+      const local = rawDigits.substring(rawDigits.length - 10);
+      phoneVariations.add(local);
+      phoneVariations.add(`0${local}`);
+    }
+    const variations = Array.from(phoneVariations).slice(0, 10); // Firestore `in` limit
 
-    for (const taskDoc of tasksSnap.docs) {
-      const taskData = taskDoc.data();
-      const taskPhone = (taskData.clientPhone || taskData.clientWhatsapp || '').replace(/[^0-9]/g, '');
-      if (taskPhone && phone.includes(taskPhone)) {
-        // Only update if no existing feedback
+    // Query by clientPhone field directly
+    let matched = false;
+    for (const field of ['clientPhone', 'clientWhatsapp'] as const) {
+      if (matched) break;
+      const tasksSnap = await db.collection('tasks')
+        .where('status', '==', 'done')
+        .where(field, 'in', variations)
+        .orderBy('updatedAt', 'desc')
+        .limit(1)
+        .get();
+
+      if (!tasksSnap.empty) {
+        const taskDoc = tasksSnap.docs[0];
+        const taskData = taskDoc.data();
         if (!taskData.clientFeedback?.rating) {
           await taskDoc.ref.update({
             clientFeedback: {
@@ -1421,7 +1439,7 @@ export async function saveFeedbackRating(
             updatedAt: now,
           });
         }
-        break;
+        matched = true;
       }
     }
   }
