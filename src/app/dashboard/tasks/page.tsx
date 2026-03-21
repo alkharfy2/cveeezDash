@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useUser, useFirestore } from '@/firebase';
-import { collection, query, where, orderBy } from 'firebase/firestore';
+import { collection, query, where, orderBy, getDocs, limit as fbLimit } from 'firebase/firestore';
 import { useCollection } from '@/firebase/firestore/use-collection';
 import {
   Search,
@@ -26,6 +26,7 @@ import {
   ArrowLeft,
   X,
   Upload,
+  MessageCircle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { Task, TaskStatus, TaskPriority, PaymentStatus, User as UserType } from '@/lib/types';
@@ -976,6 +977,38 @@ export default function MyTasksPage() {
                       </div>
                     </div>
                   )}
+
+                  {/* WhatsApp Conversation Button */}
+                  <div className="pt-2 border-t">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="w-full text-xs gap-1.5 text-green-700 border-green-300 hover:bg-green-50"
+                      onClick={async (e) => {
+                        e.stopPropagation();
+                        e.preventDefault();
+                        const phone = task.clientPhone || task.clientWhatsapp;
+                        if (!phone) return;
+                        const raw = phone.replace(/[^\d]/g, '');
+                        const variations = [...new Set([raw, `+${raw}`, raw.replace(/^0/, ''), raw.slice(-10), `0${raw.slice(-10)}`])];
+                        const db = firestore;
+                        if (!db) return;
+                        const convRef = collection(db, 'whatsapp_conversations');
+                        const snap = await getDocs(query(convRef, where('clientPhone', 'in', variations.slice(0, 10)), fbLimit(1)));
+                        if (!snap.empty) {
+                          router.push(`/dashboard/whatsapp?conversation=${snap.docs[0].id}`);
+                        } else {
+                          const snap2 = await getDocs(query(convRef, where('clientWhatsapp', 'in', variations.slice(0, 10)), fbLimit(1)));
+                          if (!snap2.empty) {
+                            router.push(`/dashboard/whatsapp?conversation=${snap2.docs[0].id}`);
+                          }
+                        }
+                      }}
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      محادثة واتساب
+                    </Button>
+                  </div>
                 </CardContent>
               </Card>
             </Link>

@@ -946,6 +946,7 @@ export default function TaskDetailsPage() {
             formatDate={formatDate}
             getPriorityText={getPriorityText}
             getPriorityColor={getPriorityColor}
+            whatsappConvId={whatsappConvId}
           />
           {/* سجل الرفض */}
           {(task.rejectionCount > 0 || task.status === 'revision' || task.status === 'rejected') && (

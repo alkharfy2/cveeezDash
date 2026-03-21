@@ -1,12 +1,13 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   User, Mail, Phone, MapPin, Briefcase, GraduationCap,
-  FileText, Clock, AlertCircle, Loader2,
+  FileText, Clock, AlertCircle, Loader2, MessageCircle, Star,
 } from 'lucide-react';
 import { TimeTracker } from '@/components/dashboard/time-tracker';
 import type { Service, Experience } from '@/lib/types';
@@ -24,13 +25,16 @@ interface DetailsTabProps {
   formatDate: (date: any) => string;
   getPriorityText: (p: string) => string;
   getPriorityColor: (p: string) => string;
+  whatsappConvId?: string | null;
 }
 
 export function DetailsTab({
   task, designer, moderator, user,
   newStatus, setNewStatus, updating, canUpdateStatus,
   handleUpdateStatus, formatDate, getPriorityText, getPriorityColor,
+  whatsappConvId,
 }: DetailsTabProps) {
+  const router = useRouter();
   return (
     <div className="space-y-6">
       {/* بيانات العميل */}
@@ -107,6 +111,33 @@ export function DetailsTab({
                   <p className="font-medium">{task.clientEducation}</p>
                 </div>
               </div>
+            )}
+          </div>
+
+          {/* Client Rating + WhatsApp Button */}
+          <div className="flex flex-wrap items-center gap-3 pt-3 border-t">
+            {task.clientFeedback?.rating && (
+              <Badge className={`text-sm px-3 py-1 ${
+                task.clientFeedback.rating >= 5
+                  ? 'bg-green-100 text-green-800 hover:bg-green-100'
+                  : task.clientFeedback.rating >= 3
+                  ? 'bg-amber-100 text-amber-800 hover:bg-amber-100'
+                  : 'bg-red-100 text-red-800 hover:bg-red-100'
+              }`}>
+                <Star className="h-3.5 w-3.5 mr-1" />
+                {task.clientFeedback.rating >= 5 ? 'تقييم: ممتاز' : task.clientFeedback.rating >= 3 ? 'تقييم: جيد' : 'تقييم: ضعيف'}
+              </Badge>
+            )}
+            {whatsappConvId && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-xs gap-1.5 text-green-700 border-green-300 hover:bg-green-50"
+                onClick={() => router.push(`/dashboard/whatsapp?conversation=${whatsappConvId}`)}
+              >
+                <MessageCircle className="h-3.5 w-3.5" />
+                محادثة واتساب
+              </Button>
             )}
           </div>
 
