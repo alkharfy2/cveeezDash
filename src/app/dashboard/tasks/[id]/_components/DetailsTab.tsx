@@ -116,18 +116,20 @@ export function DetailsTab({
 
           {/* Client Rating + WhatsApp Button */}
           <div className="flex flex-wrap items-center gap-3 pt-3 border-t">
-            {task.clientFeedback?.rating && (
-              <Badge className={`text-sm px-3 py-1 ${
-                task.clientFeedback.rating >= 5
+            <Badge className={`text-sm px-3 py-1 ${
+              task.clientFeedback?.rating
+                ? (task.clientFeedback.rating >= 5
                   ? 'bg-green-100 text-green-800 hover:bg-green-100'
                   : task.clientFeedback.rating >= 3
                   ? 'bg-amber-100 text-amber-800 hover:bg-amber-100'
-                  : 'bg-red-100 text-red-800 hover:bg-red-100'
-              }`}>
-                <Star className="h-3.5 w-3.5 mr-1" />
-                {task.clientFeedback.rating >= 5 ? 'تقييم: ممتاز' : task.clientFeedback.rating >= 3 ? 'تقييم: جيد' : 'تقييم: ضعيف'}
-              </Badge>
-            )}
+                  : 'bg-red-100 text-red-800 hover:bg-red-100')
+                : 'bg-gray-100 text-gray-600 hover:bg-gray-100'
+            }`}>
+              <Star className="h-3.5 w-3.5 mr-1" />
+              {task.clientFeedback?.rating
+                ? (task.clientFeedback.rating >= 5 ? 'تقييم: ممتاز' : task.clientFeedback.rating >= 3 ? 'تقييم: جيد' : 'تقييم: ضعيف')
+                : 'لم يتم التقييم'}
+            </Badge>
             {whatsappConvId && (
               <Button
                 size="sm"

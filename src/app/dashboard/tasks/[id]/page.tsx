@@ -227,16 +227,18 @@ export default function TaskDetailsPage() {
     const phone = (task.clientPhone || task.clientWhatsapp || '').replace(/[^0-9]/g, '');
     if (!phone) return;
 
-    const phoneVariations: string[] = [];
-    phoneVariations.push(phone);
-    phoneVariations.push(`+${phone}`);
-    if (phone.startsWith('0')) phoneVariations.push(phone.substring(1));
+    const vars = new Set<string>();
+    vars.add(phone);
+    vars.add(`+${phone}`);
+    if (phone.startsWith('0')) vars.add(phone.substring(1));
+    const stripped = phone.startsWith('0') ? phone.substring(1) : phone;
+    if (!stripped.startsWith('20')) { vars.add(`20${stripped}`); vars.add(`+20${stripped}`); }
     if (phone.length > 10) {
       const local = phone.substring(phone.length - 10);
-      phoneVariations.push(local);
-      phoneVariations.push(`0${local}`);
+      vars.add(local);
+      vars.add(`0${local}`);
     }
-    const unique = [...new Set(phoneVariations)].slice(0, 10);
+    const unique = Array.from(vars).slice(0, 10);
 
     const convRef = collection(firestore, 'whatsapp_conversations');
     const q = query(convRef, where('clientPhone', 'in', unique));

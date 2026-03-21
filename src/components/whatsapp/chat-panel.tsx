@@ -587,6 +587,8 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     if (!phone) return;
     const variations: string[] = [phone, `+${phone}`];
     if (phone.startsWith('0')) variations.push(phone.substring(1));
+    const stripped = phone.startsWith('0') ? phone.substring(1) : phone;
+    if (!stripped.startsWith('20')) { variations.push(`20${stripped}`, `+20${stripped}`); }
     if (phone.length > 10) {
       const local = phone.substring(phone.length - 10);
       variations.push(local, `0${local}`);

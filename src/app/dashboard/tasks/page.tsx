@@ -967,16 +967,16 @@ export default function MyTasksPage() {
                   )}
 
                   {/* Client Feedback Rating */}
-                  {task.clientFeedback?.rating && (
-                    <div className="pt-2 border-t flex items-center justify-between">
-                      <span className="text-xs text-muted-foreground">تقييم العميل:</span>
-                      <div className="flex items-center gap-1">
-                        <span className="text-sm">
-                          {task.clientFeedback.rating >= 5 ? '⭐ ممتاز' : task.clientFeedback.rating >= 3 ? '👍 جيد' : '👎 ضعيف'}
-                        </span>
-                      </div>
+                  <div className="pt-2 border-t flex items-center justify-between">
+                    <span className="text-xs text-muted-foreground">تقييم العميل:</span>
+                    <div className="flex items-center gap-1">
+                      <span className="text-sm">
+                        {task.clientFeedback?.rating
+                          ? (task.clientFeedback.rating >= 5 ? '⭐ ممتاز' : task.clientFeedback.rating >= 3 ? '👍 جيد' : '👎 ضعيف')
+                          : '— لم يتم التقييم'}
+                      </span>
                     </div>
-                  )}
+                  </div>
 
                   {/* WhatsApp Conversation Button */}
                   <div className="pt-2 border-t">
@@ -990,18 +990,20 @@ export default function MyTasksPage() {
                         const phone = task.clientPhone || task.clientWhatsapp;
                         if (!phone) return;
                         const raw = phone.replace(/[^\d]/g, '');
-                        const variations = [...new Set([raw, `+${raw}`, raw.replace(/^0/, ''), raw.slice(-10), `0${raw.slice(-10)}`])];
+                        const vars = new Set<string>();
+                        vars.add(raw);
+                        vars.add(`+${raw}`);
+                        if (raw.startsWith('0')) vars.add(raw.substring(1));
+                        const stripped = raw.startsWith('0') ? raw.substring(1) : raw;
+                        if (!stripped.startsWith('20')) { vars.add(`20${stripped}`); vars.add(`+20${stripped}`); }
+                        if (raw.length > 10) { const local = raw.slice(-10); vars.add(local); vars.add(`0${local}`); }
+                        const variations = Array.from(vars).slice(0, 10);
                         const db = firestore;
                         if (!db) return;
                         const convRef = collection(db, 'whatsapp_conversations');
-                        const snap = await getDocs(query(convRef, where('clientPhone', 'in', variations.slice(0, 10)), fbLimit(1)));
+                        const snap = await getDocs(query(convRef, where('clientPhone', 'in', variations), fbLimit(1)));
                         if (!snap.empty) {
                           router.push(`/dashboard/whatsapp?conversation=${snap.docs[0].id}`);
-                        } else {
-                          const snap2 = await getDocs(query(convRef, where('clientWhatsapp', 'in', variations.slice(0, 10)), fbLimit(1)));
-                          if (!snap2.empty) {
-                            router.push(`/dashboard/whatsapp?conversation=${snap2.docs[0].id}`);
-                          }
                         }
                       }}
                     >
