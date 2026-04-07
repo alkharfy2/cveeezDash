@@ -491,5 +491,103 @@ service cloud.firestore {
       allow read: if isAuthenticated() && isAdmin();
       allow write: if isAuthenticated() && isAdmin();
     }
+
+    // Broadcast campaigns
+    match /broadcasts/{broadcastId} {
+      allow read: if isAdmin() || isTeamLeader();
+      allow create, update: if isAdmin();
+      allow delete: if isAdmin();
+
+      match /broadcast_recipients/{recipientId} {
+        allow read: if isAdmin();
+        allow write: if false; // Server-side only via Admin SDK
+      }
+    }
+
+    // Broadcast opt-outs
+    match /broadcast_optouts/{optoutId} {
+      allow read: if isAdmin() || isModerator() || isTeamLeader();
+      allow create, update: if false; // Server-side only via Admin SDK
+      allow delete: if isAdmin();
+    }
+
+    // Escalations (Smart Escalation System)
+    match /escalations/{escalationId} {
+      // القراءة: الأدمن والمودريتور وقائد الفريق
+      allow read: if isAuthenticated() && (
+        isAdmin() || isModerator() || isTeamLeader()
+      );
+      // الإنشاء: Server-side only (webhook / escalation-service)
+      allow create: if false;
+      // التحديث: الأدمن والمودريتور وقائد الفريق (لتعيين أو حل التصعيد)
+      allow update: if isAuthenticated() && (
+        isAdmin() || isModerator() || isTeamLeader()
+      );
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // Conversation Quality (AI QC results)
+    match /conversation_quality/{qualityId} {
+      // القراءة: الأدمن وقائد الفريق فقط
+      allow read: if isAuthenticated() && (
+        isAdmin() || isTeamLeader()
+      );
+      // الإنشاء: Server-side only (quality-check API)
+      allow create: if false;
+      // لا تعديل أو حذف
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // Payment verifications (auto-detected from WhatsApp)
+    match /payment_verifications/{verificationId} {
+      // القراءة: الأدمن والمودريتور وقائد الفريق
+      allow read: if isAuthenticated() && (
+        isAdmin() || isModerator() || isTeamLeader()
+      );
+      // الإنشاء: Server-side only
+      allow create: if false;
+      // التحديث: الأدمن والمودريتور (لتأكيد أو رفض)
+      allow update: if isAuthenticated() && (
+        isAdmin() || isModerator()
+      );
+      // الحذف: الأدمن فقط
+      allow delete: if isAdmin();
+    }
+
+    // ═══════════════════════════════════════════════
+    // Sales WhatsApp Collections (PromptMaster)
+    // ═══════════════════════════════════════════════
+
+    // Sales WhatsApp Conversations (محادثات واتساب المبيعات)
+    match /sales_whatsapp_conversations/{conversationId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || isModerator() || isTeamLeader()
+      );
+      allow create, update: if isAuthenticated() && (
+        isAdmin() || isModerator() || isTeamLeader()
+      );
+      allow delete: if isAdmin();
+    }
+
+    // Sales WhatsApp Messages (رسائل واتساب المبيعات)
+    match /sales_whatsapp_messages/{messageId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || isModerator() || isTeamLeader()
+      );
+      allow create: if isAuthenticated() && (
+        isAdmin() || isModerator() || isTeamLeader()
+      );
+      // التعديل عبر Admin SDK (webhook status updates)
+    }
+
+    // Sales AI Suggestions (اقتراحات Claude AI للمبيعات)
+    match /sales_ai_suggestions/{suggestionId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || isModerator() || isTeamLeader()
+      );
+      // الإنشاء والتعديل عبر Admin SDK فقط (webhook)
+    }
   }
 }
