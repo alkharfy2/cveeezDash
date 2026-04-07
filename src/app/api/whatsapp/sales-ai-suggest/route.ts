@@ -1,0 +1,43 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { generateSalesReply, getConversationContext } from '@/lib/claude-ai-service';
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const { conversationId, clientName } = body;
+
+    if (!conversationId) {
+      return NextResponse.json({ error: 'conversationId required' }, { status: 400 });
+    }
+
+    // Get conversation history from Firestore
+    const history = await getConversationContext(conversationId);
+    if (!history) {
+      return NextResponse.json({ error: 'No messages found' }, { status: 404 });
+    }
+
+    // Extract last client message from history
+    const lines = history.split('\n');
+    const lastClientLine = [...lines].reverse().find(l => l.startsWith('العميل:'));
+    const clientMessage = lastClientLine?.replace('العميل: ', '') || '';
+
+    if (!clientMessage) {
+      return NextResponse.json({ error: 'No client message to respond to' }, { status: 400 });
+    }
+
+    const result = await generateSalesReply(clientMessage, history, clientName);
+
+    return NextResponse.json({
+      success: true,
+      data: {
+        reply: result.reply,
+        intent: result.intent,
+        confidence: result.confidence,
+        suggestedAction: result.suggestedAction,
+      },
+    });
+  } catch (error) {
+    console.error('Sales AI suggest error:', error);
+    return NextResponse.json({ error: 'AI suggestion failed' }, { status: 500 });
+  }
+}

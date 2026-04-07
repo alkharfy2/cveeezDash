@@ -18,9 +18,9 @@ import {
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   LayoutDashboard, PlusCircle, ListTodo, Users, Settings, LogOut,
-  BarChart3, CheckSquare, Calculator, FileText, User,
+  BarChart3, CheckSquare, Calculator, FileText, User, UserCheck,
   Moon, Sun, Monitor, MessageSquareText, MessageCircle,
-  Activity, AlertTriangle, Megaphone, Sparkles,
+  Activity, AlertTriangle, Megaphone, Sparkles, ShoppingCart,
   ChevronDown, RefreshCw, ClipboardCheck, Zap,
   ChevronsLeft, ChevronsRight,
   type LucideIcon,
@@ -80,12 +80,16 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     visibleToRoles: MANAGEMENT,
     items: [
       { id: 'follow-up',            label: 'متابعة العملاء',       icon: RefreshCw,         href: '/dashboard/follow-up',              roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
+      { id: 'whatsapp-broadcast',   label: 'حملات واتساب',         icon: Megaphone,         href: '/dashboard/whatsapp-broadcast',     roles: ['admin'] },
       { id: 'reports',              label: 'التقارير',             icon: BarChart3,         href: '/dashboard/reports',                roles: ['admin', 'team_leader'] },
       { id: 'designer-performance', label: 'أداء المصممين',        icon: Activity,          href: '/dashboard/designer-performance',   roles: ['admin', 'team_leader'] },
+      { id: 'moderator-performance', label: 'أداء المودريتور',      icon: UserCheck,         href: '/dashboard/moderator-performance',  roles: ['admin', 'team_leader', 'moderator_manager'] },
+      { id: 'supervisor',              label: 'لوحة المشرفة',         icon: Users,             href: '/dashboard/supervisor',             roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
       { id: 'rejection-tracker',    label: 'متتبع الرفض',         icon: AlertTriangle,     href: '/dashboard/rejection-tracker',      roles: ['admin', 'team_leader', 'moderator'] },
       { id: 'clients',              label: 'العملاء',              icon: User,              href: '/dashboard/clients',                roles: ['admin', 'team_leader', 'designer_manager', 'moderator_manager'] },
       { id: 'templates',            label: 'قوالب الرسائل',       icon: MessageSquareText, href: '/dashboard/templates',              roles: ['moderator', 'admin'] },
       { id: 'whatsapp',             label: 'واتساب',               icon: MessageCircle,     href: '/dashboard/whatsapp',               roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
+      { id: 'whatsapp-sales',        label: 'واتساب المبيعات',      icon: ShoppingCart,      href: '/dashboard/whatsapp-sales',          roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
       { id: 'whatsapp-analytics',    label: 'تحليلات واتساب',       icon: BarChart3,         href: '/dashboard/whatsapp-analytics',     roles: ['admin', 'team_leader'] },
     ],
   },
@@ -146,6 +150,7 @@ export function DashboardSidebar() {
 
   // WhatsApp unread count for badge
   const [waUnreadCount, setWaUnreadCount] = useState(0);
+  const [waSalesUnreadCount, setWaSalesUnreadCount] = useState(0);
   const prevUnreadRef = useRef(0);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -182,6 +187,28 @@ export function DashboardSidebar() {
     }, () => {
       // Silently ignore errors (missing index, etc.)
     });
+
+    return () => unsubscribe();
+  }, [firestore, user?.role]);
+
+  // Listen to Sales WhatsApp conversations with unread messages
+  useEffect(() => {
+    if (!firestore || !user?.role) return;
+    const whatsappRoles = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
+    if (!whatsappRoles.includes(user.role)) return;
+
+    const q = query(
+      collection(firestore, 'sales_whatsapp_conversations'),
+      where('unreadCount', '>', 0)
+    );
+
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const totalUnread = snapshot.docs.reduce((sum, doc) => {
+        const data = doc.data();
+        return sum + (data.unreadCount || 0);
+      }, 0);
+      setWaSalesUnreadCount(totalUnread);
+    }, () => {});
 
     return () => unsubscribe();
   }, [firestore, user?.role]);
@@ -274,11 +301,14 @@ export function DashboardSidebar() {
           if (item.id === 'whatsapp' && waUnreadCount > 0) {
             return { ...item, badge: waUnreadCount };
           }
+          if (item.id === 'whatsapp-sales' && waSalesUnreadCount > 0) {
+            return { ...item, badge: waSalesUnreadCount };
+          }
           return item;
         }),
       }))
       .filter(section => section.items.length > 0);
-  }, [isSectionVisible, filterByRole, waUnreadCount]);
+  }, [isSectionVisible, filterByRole, waUnreadCount, waSalesUnreadCount]);
 
   return (
     <Sidebar side={dir === 'rtl' ? 'right' : 'left'} collapsible="icon" className="border-r border-slate-200 dark:border-slate-800">
