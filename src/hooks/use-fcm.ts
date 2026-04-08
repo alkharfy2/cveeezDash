@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useFirebaseApp, useUser, useFirestore } from '@/firebase';
 import {
   initializeFCM,
@@ -42,10 +42,26 @@ export function useFCM(): UseFCMReturn {
     getNotificationPermissionStatus()
   );
 
+  // Track user.uid to avoid re-running on user object reference changes
+  const userId = user?.uid;
+  const initializedRef = useRef(false);
+
   // Initialize FCM when user is logged in
   useEffect(() => {
+    // Reset when user changes (different uid)
+    if (!userId) {
+      initializedRef.current = false;
+      setIsLoading(false);
+      return;
+    }
+
+    // Prevent re-initialization (user object reference changes on Firestore snapshot)
+    if (initializedRef.current) {
+      return;
+    }
+
     const initialize = async () => {
-      if (!user || !firebaseApp || !firestore) {
+      if (!firebaseApp || !firestore) {
         setIsLoading(false);
         return;
       }
@@ -70,7 +86,7 @@ export function useFCM(): UseFCMReturn {
 
         // If permission granted, initialize FCM
         if (permission) {
-          const fcmToken = await initializeFCM(firebaseApp, firestore, user.uid);
+          const fcmToken = await initializeFCM(firebaseApp, firestore, userId);
           setToken(fcmToken);
 
           if (fcmToken) {
@@ -80,6 +96,7 @@ export function useFCM(): UseFCMReturn {
 
         // Update permission status
         setPermissionStatus(getNotificationPermissionStatus());
+        initializedRef.current = true;
       } catch (err: any) {
         console.error('Error initializing FCM:', err);
         setError(err.message || 'فشل تفعيل الإشعارات');
@@ -89,7 +106,7 @@ export function useFCM(): UseFCMReturn {
     };
 
     initialize();
-  }, [user, firebaseApp, firestore]);
+  }, [userId, firebaseApp, firestore]);
 
   // Setup foreground message listener
   useEffect(() => {
@@ -119,7 +136,7 @@ export function useFCM(): UseFCMReturn {
 
   // Request notification permission
   const requestPermission = useCallback(async (): Promise<boolean> => {
-    if (!user || !firebaseApp || !firestore) {
+    if (!userId || !firebaseApp || !firestore) {
       toast({
         variant: 'destructive',
         title: 'خطأ',
@@ -138,8 +155,9 @@ export function useFCM(): UseFCMReturn {
         setHasPermission(true);
 
         // Initialize FCM and get token
-        const fcmToken = await initializeFCM(firebaseApp, firestore, user.uid);
+        const fcmToken = await initializeFCM(firebaseApp, firestore, userId);
         setToken(fcmToken);
+        initializedRef.current = true;
 
         if (fcmToken) {
           toast({
@@ -176,22 +194,24 @@ export function useFCM(): UseFCMReturn {
     } finally {
       setIsLoading(false);
     }
-  }, [user, firebaseApp, firestore, toast]);
+  }, [userId, firebaseApp, firestore, toast]);
 
   // Disable notifications
   const disableNotifications = useCallback(async (): Promise<boolean> => {
-    if (!user || !firestore) {
+    if (!userId || !firestore) {
       return false;
     }
 
     try {
       setIsLoading(true);
 
-      const success = await deleteFCMToken(firestore, user.uid);
+      const success = await deleteFCMToken(firestore, userId);
 
       if (success) {
         setToken(null);
         setHasPermission(false);
+        // Allow re-initialization if user enables again
+        initializedRef.current = false;
         toast({
           title: 'تم',
           description: 'تم تعطيل الإشعارات',
@@ -211,7 +231,7 @@ export function useFCM(): UseFCMReturn {
     } finally {
       setIsLoading(false);
     }
-  }, [user, firestore, toast]);
+  }, [userId, firestore, toast]);
 
   return {
     isSupported,

@@ -1,0 +1,58 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  starReply,
+  unstarReplyByMessageId,
+  getStarredReplies,
+  isMessageStarred,
+} from '@/lib/whatsapp-firestore';
+
+export async function GET(request: NextRequest) {
+  try {
+    const messageId = request.nextUrl.searchParams.get('messageId');
+
+    // Check if a specific message is starred
+    if (messageId) {
+      const starred = await isMessageStarred(messageId);
+      return NextResponse.json({ starred });
+    }
+
+    // Get all starred replies
+    const replies = await getStarredReplies();
+    return NextResponse.json({ replies });
+  } catch (error) {
+    console.error('Get starred replies error:', error);
+    return NextResponse.json({ error: 'فشل جلب الردود المميزة' }, { status: 500 });
+  }
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const { conversationId, messageId, clientMessage, moderatorReply } = body;
+
+    if (!conversationId || !messageId || !clientMessage || !moderatorReply) {
+      return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+    }
+
+    const id = await starReply({ conversationId, messageId, clientMessage, moderatorReply });
+    return NextResponse.json({ success: true, id });
+  } catch (error) {
+    console.error('Star reply error:', error);
+    return NextResponse.json({ error: 'فشل تمييز الرد' }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const messageId = request.nextUrl.searchParams.get('messageId');
+    if (!messageId) {
+      return NextResponse.json({ error: 'messageId required' }, { status: 400 });
+    }
+
+    await unstarReplyByMessageId(messageId);
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error('Unstar reply error:', error);
+    return NextResponse.json({ error: 'فشل إلغاء التمييز' }, { status: 500 });
+  }
+}

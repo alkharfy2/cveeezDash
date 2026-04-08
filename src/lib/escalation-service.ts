@@ -1,0 +1,409 @@
+import { initializeApp, getApps, cert, App } from 'firebase-admin/app';
+import { getFirestore, Timestamp, Firestore } from 'firebase-admin/firestore';
+import type { EscalationReason, EscalationStatus } from './types';
+
+let app: App;
+let db: Firestore;
+
+function getDb(): Firestore {
+  if (db) return db;
+
+  if (getApps().length > 0) {
+    app = getApps()[0];
+    db = getFirestore(app);
+    return db;
+  }
+
+  const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT;
+  if (serviceAccountJson) {
+    try {
+      const serviceAccount = JSON.parse(serviceAccountJson);
+      app = initializeApp({ credential: cert(serviceAccount) });
+      db = getFirestore(app);
+      return db;
+    } catch (error) {
+      console.error('Failed to parse FIREBASE_SERVICE_ACCOUNT:', error);
+    }
+  }
+
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+  let privateKey = process.env.FIREBASE_PRIVATE_KEY;
+
+  if (!projectId || !clientEmail || !privateKey) {
+    throw new Error('Firebase Admin credentials not configured');
+  }
+
+  if (privateKey.includes('\\n')) {
+    privateKey = privateKey.replace(/\\n/g, '\n');
+  }
+  privateKey = privateKey.replace(/^["']|["']$/g, '');
+
+  app = initializeApp({
+    credential: cert({ projectId, clientEmail, privateKey }),
+  });
+  db = getFirestore(app);
+  return db;
+}
+
+/**
+ * Create a new escalation and auto-assign to least-loaded moderator.
+ */
+export async function createEscalation(data: {
+  conversationId: string;
+  reason: EscalationReason;
+  reasonDetails: string;
+  aiSummary: string;
+  clientPhone: string;
+  clientName?: string;
+}): Promise<string> {
+  const firestore = getDb();
+  const now = Timestamp.now();
+
+  // Find best moderator using same logic as whatsapp-firestore
+  const moderator = await getSmartModerator();
+
+  const escalationData: Record<string, unknown> = {
+    conversationId: data.conversationId,
+    reason: data.reason,
+    reasonDetails: data.reasonDetails,
+    aiSummary: data.aiSummary,
+    clientPhone: data.clientPhone,
+    clientName: data.clientName || null,
+    status: moderator ? 'assigned' : 'pending',
+    assignedModerator: moderator?.id || null,
+    assignedModeratorName: moderator?.name || null,
+    assignedAt: moderator ? now : null,
+    createdAt: now,
+  };
+
+  const docRef = await firestore.collection('escalations').add(escalationData);
+
+  // Update conversation status to indicate escalation
+  try {
+    await firestore.collection('whatsapp_conversations').doc(data.conversationId).update({
+      escalated: true,
+      escalationId: docRef.id,
+      escalationReason: data.reason,
+      updatedAt: now,
+    });
+  } catch (err) {
+    console.error('Failed to update conversation escalation flag:', err);
+  }
+
+  // Send notification to assigned moderator
+  if (moderator) {
+    const reasonLabels: Record<EscalationReason, string> = {
+      negative_sentiment: 'العميل غير راضٍ',
+      complex_question: 'سؤال معقد',
+      payment_issue: 'مشكلة في الدفع',
+      explicit_request: 'العميل طلب التحدث مع شخص',
+      long_conversation: 'محادثة طويلة بدون نتيجة',
+      high_value: 'مبلغ كبير',
+      vip_client: 'عميل VIP',
+      unknown_service: 'طلب خدمة غير متوفرة',
+    };
+
+    await firestore.collection('notifications').add({
+      userId: moderator.id,
+      title: '🚨 محادثة تحتاج تدخلك',
+      message: `سبب التصعيد: ${reasonLabels[data.reason]}\nالعميل: ${data.clientName || data.clientPhone}\n${data.reasonDetails}`,
+      type: 'escalation',
+      link: `/dashboard/whatsapp?conversation=${data.conversationId}`,
+      isRead: false,
+      createdAt: now,
+    });
+  }
+
+  // Also notify admins if no moderator available
+  if (!moderator) {
+    const adminSnap = await firestore.collection('users')
+      .where('role', '==', 'admin')
+      .limit(3)
+      .get();
+
+    for (const adminDoc of adminSnap.docs) {
+      await firestore.collection('notifications').add({
+        userId: adminDoc.id,
+        title: '⚠️ تصعيد بدون مودريتور متاح',
+        message: `محادثة ${data.conversationId} تحتاج تدخل بشري — مفيش مودريتور أونلاين حالياً.\nالعميل: ${data.clientName || data.clientPhone}`,
+        type: 'escalation',
+        link: `/dashboard/whatsapp?conversation=${data.conversationId}`,
+        isRead: false,
+        createdAt: now,
+      });
+    }
+  }
+
+  return docRef.id;
+}
+
+/**
+ * Assign an escalation to a specific moderator.
+ */
+export async function assignEscalation(
+  escalationId: string,
+  moderatorId: string,
+  moderatorName: string
+): Promise<void> {
+  const firestore = getDb();
+  const now = Timestamp.now();
+
+  await firestore.collection('escalations').doc(escalationId).update({
+    assignedModerator: moderatorId,
+    assignedModeratorName: moderatorName,
+    status: 'assigned',
+    assignedAt: now,
+  });
+
+  // Notify the moderator
+  const escDoc = await firestore.collection('escalations').doc(escalationId).get();
+  const escData = escDoc.data();
+
+  await firestore.collection('notifications').add({
+    userId: moderatorId,
+    title: '🚨 تم تعيينك لمحادثة مصعّدة',
+    message: `العميل: ${escData?.clientName || escData?.clientPhone || 'غير معروف'}\n${escData?.reasonDetails || ''}`,
+    type: 'escalation',
+    link: `/dashboard/whatsapp?conversation=${escData?.conversationId}`,
+    isRead: false,
+    createdAt: now,
+  });
+}
+
+/**
+ * Resolve an escalation.
+ */
+export async function resolveEscalation(
+  escalationId: string,
+  resolvedBy: string
+): Promise<void> {
+  const firestore = getDb();
+  const now = Timestamp.now();
+
+  await firestore.collection('escalations').doc(escalationId).update({
+    status: 'resolved',
+    resolvedAt: now,
+    resolvedBy,
+  });
+
+  // Remove escalation flag from conversation
+  const escDoc = await firestore.collection('escalations').doc(escalationId).get();
+  const escData = escDoc.data();
+  if (escData?.conversationId) {
+    try {
+      await firestore.collection('whatsapp_conversations').doc(escData.conversationId).update({
+        escalated: false,
+        updatedAt: now,
+      });
+    } catch { /* non-fatal */ }
+  }
+}
+
+/**
+ * Get pending escalations (unresolved).
+ */
+export async function getPendingEscalations(status?: EscalationStatus): Promise<Record<string, unknown>[]> {
+  const firestore = getDb();
+  let q = firestore.collection('escalations')
+    .orderBy('createdAt', 'desc');
+
+  if (status) {
+    q = q.where('status', '==', status) as typeof q;
+  } else {
+    q = q.where('status', 'in', ['pending', 'assigned']) as typeof q;
+  }
+
+  const snap = await q.limit(50).get();
+  return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+}
+
+/**
+ * Get the least-loaded moderator who is currently online.
+ * Same logic as findBestModerator in whatsapp-firestore.ts.
+ */
+export async function getSmartModerator(): Promise<{ id: string; name: string } | null> {
+  const firestore = getDb();
+
+  const usersSnap = await firestore.collection('users')
+    .where('isActive', '==', true)
+    .where('role', '==', 'moderator')
+    .get();
+
+  const tenMinutesAgo = Timestamp.fromMillis(Date.now() - 10 * 60 * 1000);
+
+  const moderators = usersSnap.docs
+    .filter(doc => !doc.data().isTrainee)
+    .filter(doc => {
+      const lastSeen = doc.data().lastSeenAt as Timestamp | undefined;
+      return lastSeen && lastSeen.toMillis() > tenMinutesAgo.toMillis();
+    })
+    .map(doc => ({
+      id: doc.data().uid as string || doc.id,
+      name: doc.data().name as string,
+    }));
+
+  if (moderators.length === 0) return null;
+
+  // Count active conversations per moderator
+  const activeConvsSnap = await firestore.collection('whatsapp_conversations')
+    .where('status', '==', 'active')
+    .get();
+
+  const convCount: Record<string, number> = {};
+  activeConvsSnap.docs.forEach(doc => {
+    const assignedId = doc.data().assignedModerator;
+    if (assignedId) {
+      convCount[assignedId] = (convCount[assignedId] || 0) + 1;
+    }
+  });
+
+  // Also count pending escalations per moderator
+  const pendingEscSnap = await firestore.collection('escalations')
+    .where('status', 'in', ['pending', 'assigned'])
+    .get();
+
+  pendingEscSnap.docs.forEach(doc => {
+    const assignedId = doc.data().assignedModerator;
+    if (assignedId) {
+      convCount[assignedId] = (convCount[assignedId] || 0) + 1;
+    }
+  });
+
+  // Pick moderator with lowest load
+  const scored = moderators
+    .map(m => ({ ...m, load: convCount[m.id] || 0 }))
+    .sort((a, b) => a.load - b.load);
+
+  return scored[0] || null;
+}
+
+/**
+ * Detect if a message should trigger escalation based on rules.
+ * Returns escalation reason or null if no escalation needed.
+ */
+export async function detectEscalation(params: {
+  conversationId: string;
+  messageText: string;
+  clientPhone: string;
+  aiSuggestedAction?: string;
+  aiMessageCount?: number;
+}): Promise<{ reason: EscalationReason; details: string } | null> {
+  const { conversationId, messageText, clientPhone, aiSuggestedAction, aiMessageCount } = params;
+
+  // 1. AI already suggested escalation
+  if (aiSuggestedAction === 'escalate') {
+    return {
+      reason: 'complex_question',
+      details: 'الذكاء الاصطناعي قرر أن المحادثة تحتاج تدخل بشري',
+    };
+  }
+
+  const text = messageText.toLowerCase().trim();
+
+  // 2. Explicit request to talk to a human
+  const humanKeywords = [
+    'عايز اكلم حد', 'عايز أكلم حد', 'عاوز اكلم حد',
+    'محتاج اكلم حد', 'محتاج أكلم حد',
+    'عايز المدير', 'عاوز المدير',
+    'كلمني حد', 'كلّمني حد',
+    'ابعتلي حد', 'ابعتلي شخص',
+    'مش عايز بوت', 'مش عايز روبوت',
+    'want to speak', 'talk to someone', 'human agent',
+  ];
+  if (humanKeywords.some(kw => text.includes(kw))) {
+    return {
+      reason: 'explicit_request',
+      details: `العميل طلب التحدث مع شخص: "${messageText.substring(0, 100)}"`,
+    };
+  }
+
+  // 3. Negative sentiment detection
+  const negativeKeywords = [
+    'نصب', 'نصاب', 'نصابين', 'احتيال',
+    'سرقة', 'سرقتوني', 'حرامية',
+    'أسوأ', 'اسوء', 'وحشة', 'قرف',
+    'شكوى', 'هشتكي', 'هبلغ',
+    'فضيحة', 'هفضحكم',
+    'رد فلوسي', 'فلوسي ارجعها', 'عايز فلوسي',
+    'scam', 'fraud', 'worst',
+  ];
+  if (negativeKeywords.some(kw => text.includes(kw))) {
+    return {
+      reason: 'negative_sentiment',
+      details: `العميل غاضب أو يشتكي: "${messageText.substring(0, 100)}"`,
+    };
+  }
+
+  // 4. Payment issue keywords
+  const paymentKeywords = [
+    'حولت ومحدش رد', 'حولت الفلوس',
+    'دفعت ومفيش',
+    'اتخصمت مرتين', 'خصم مرتين',
+    'الفلوس اتاخدت', 'الفلوس اتخصمت',
+    'مشكلة في الدفع', 'مشكلة فالدفع',
+    'payment issue', 'payment problem',
+  ];
+  if (paymentKeywords.some(kw => text.includes(kw))) {
+    return {
+      reason: 'payment_issue',
+      details: `مشكلة في الدفع: "${messageText.substring(0, 100)}"`,
+    };
+  }
+
+  // 5. Long conversation without result (more than 5 AI messages)
+  if (aiMessageCount && aiMessageCount > 5) {
+    return {
+      reason: 'long_conversation',
+      details: `المحادثة فيها ${aiMessageCount} رد من الـ AI بدون تحويل — محتاجة تدخل بشري`,
+    };
+  }
+
+  // 6. VIP client check
+  try {
+    const firestore = getDb();
+    const normalizedPhone = clientPhone.startsWith('+') ? clientPhone : `+${clientPhone}`;
+    const strippedPhone = clientPhone.replace('+', '');
+
+    const clientSnap = await firestore.collection('clients')
+      .where('phone', 'in', [normalizedPhone, strippedPhone, clientPhone])
+      .limit(1)
+      .get();
+
+    if (!clientSnap.empty) {
+      const clientData = clientSnap.docs[0].data();
+      if (clientData.isVip || clientData.vip) {
+        return {
+          reason: 'vip_client',
+          details: `عميل VIP: ${clientData.name || clientPhone}`,
+        };
+      }
+    }
+  } catch {
+    // Non-fatal — VIP check failure shouldn't block
+  }
+
+  return null;
+}
+
+/**
+ * Send escalation message to client via WhatsApp.
+ */
+export async function sendEscalationReplyToClient(clientPhone: string): Promise<void> {
+  try {
+    const { sendTextMessage } = await import('@/lib/whatsapp-api');
+    const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');
+
+    const msg = 'شكراً لتواصلك 🙏\nتم تحويلك لأحد مختصينا — هيرد عليك خلال دقائق.\nلو محتاج أي حاجة تانية متترددش تكلمنا.';
+    const waMessageId = await sendTextMessage(clientPhone, msg);
+    await saveOutboundMessage({
+      to: clientPhone,
+      type: 'text',
+      content: { text: msg },
+      waMessageId,
+      sentBy: 'escalation-system',
+    });
+  } catch (err) {
+    console.error('Failed to send escalation reply to client:', err);
+  }
+}

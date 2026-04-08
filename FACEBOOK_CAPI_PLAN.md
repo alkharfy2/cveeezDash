@@ -54,7 +54,7 @@
 ### المعرفات الحالية:
 ```
 Business ID:           935739434647192
-WABA ID:               387243353638513
+WABA ID:               3872433536385131
 Phone Number ID:       1045980535265356
 Ad Account ID:         act_2780653662101043
 Phone:                 +20 11 43945797
@@ -169,7 +169,7 @@ Quality Rating:        ✅ High
 | # | الخطوة | المكان | الملاحظات |
 |---|--------|--------|----------|
 | E | **طلب permission: `whatsapp_business_manage_events`** | App Dashboard → Permissions & Features → Request | يحتاج Business Verification متقبل |
-| F | **إنشاء Dataset** | API call مرة واحدة: `POST graph.facebook.com/v25.0/387243353638513/dataset` | يرجع `dataset_id` → يتحفظ كـ `WHATSAPP_DATASET_ID` |
+| F | **إنشاء Dataset** | API call مرة واحدة: `POST graph.facebook.com/v25.0/3872433536385131/dataset` | يرجع `dataset_id` → يتحفظ كـ `WHATSAPP_DATASET_ID` |
 | G | **إعادة تقديم Business Verification** | Business Settings → Business Info → Start Verification | الـ verification اترفض في نوفمبر 2024 — لازم يتقدم تاني |
 | H | **طلب "Ads Management Standard Access"** | App Dashboard → Features → Request | يحتاج 1500 Marketing API call ناجحة في آخر 15 يوم مع error rate < 10% |
 
@@ -531,7 +531,7 @@ const referral = message?.referral || value.referral;
 
 ```bash
 # API call:
-curl -X POST "https://graph.facebook.com/v25.0/387243353638513/dataset" \
+curl -X POST "https://graph.facebook.com/v25.0/3872433536385131/dataset" \
   -H "Authorization: Bearer {WHATSAPP_ACCESS_TOKEN}" \
   -d '{"name": "CVeeez WhatsApp Conversions"}'
 
@@ -563,7 +563,7 @@ curl -X POST "https://graph.facebook.com/v25.0/387243353638513/dataset" \
 //     action_source: "business_messaging",
 //     messaging_channel: "whatsapp",
 //     user_data: {
-//       whatsapp_business_account_id: "387243353638513",
+//       whatsapp_business_account_id: "3872433536385131",
 //       ctwa_clid: "ARAkLkA8rml..."
 //     },
 //     custom_data: { currency: "EGP", value: 500 }

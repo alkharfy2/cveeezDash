@@ -847,7 +847,7 @@ export interface Notification {
   isRead: boolean;
   link?: string;
   createdAt: Timestamp;
-  type?: 'task' | 'system' | 'payment';
+  type?: 'task' | 'system' | 'payment' | 'escalation' | 'quality';
   taskId?: string;
 }
 
@@ -1250,6 +1250,168 @@ export interface WhatsAppConversation {
   serviceWindowExpiresAt?: Timestamp;  // 24h window أو 72h لو من إعلان
   isInServiceWindow: boolean;          // هل لسه نقدر نبعت رسائل مجانية
 
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+// ============================================
+// WhatsApp Broadcast Types
+// ============================================
+
+export type BroadcastStatus = 'draft' | 'sending' | 'paused' | 'completed' | 'failed';
+export type BroadcastAudienceType = 
+  | 'all_clients'
+  | 'recent_24hours'
+  | 'recent_week'
+  | 'recent_month'
+  | 'recent_3months'
+  | 'vip_only'
+  | 'ats_only'
+  | 'linkedin_only'
+  | 'standard_cv_only'
+  | 'europass_only'
+  | 'gulf_cv_only'
+  | 'portfolio_only'
+  | 'job_applications_only'
+  | 'cv_edit_only'
+  | 'custom';
+export type BroadcastRecipientStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'replied' | 'failed';
+export type BroadcastOptoutSource = 'reply' | 'manual';
+
+export interface BroadcastCustomFilter {
+  minSpent?: number;
+  maxSpent?: number;
+  services?: string[];
+  dateRange?: { from: Timestamp; to: Timestamp };
+}
+
+export interface BroadcastTargetAudience {
+  type: BroadcastAudienceType;
+  customFilter?: BroadcastCustomFilter;
+}
+
+export interface BroadcastStats {
+  totalRecipients: number;
+  sent: number;
+  delivered: number;
+  read: number;
+  replied: number;
+  failed: number;
+  optedOut: number;
+  blocked: number;
+}
+
+export interface Broadcast {
+  id: string;
+  name: string;
+  templateName: string;
+  templateLanguage: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  templateComponents?: any[];
+  targetAudience: BroadcastTargetAudience;
+  stats: BroadcastStats;
+  estimatedCost: number;
+  actualCost: number;
+  status: BroadcastStatus;
+  batchSize: number;
+  batchDelaySeconds: number;
+  currentBatch: number;
+  pauseReason?: string;
+  createdBy: string;
+  createdAt: Timestamp;
+  startedAt?: Timestamp;
+  completedAt?: Timestamp;
+}
+
+export interface BroadcastRecipient {
+  id: string;
+  clientId: string;
+  clientName: string;
+  clientPhone: string;
+  status: BroadcastRecipientStatus;
+  messageId?: string;
+  sentAt?: Timestamp;
+  deliveredAt?: Timestamp;
+  readAt?: Timestamp;
+  errorCode?: number;
+  errorMessage?: string;
+  pricing?: {
+    billable: boolean;
+    category: 'marketing' | 'utility' | 'authentication';
+    model: string;
+  };
+}
+
+export interface BroadcastOptout {
+  id: string;
+  phone: string;
+  clientName?: string;
+  optedOutAt: Timestamp;
+  source: BroadcastOptoutSource;
+}
+
+// ─── Smart Escalation System ───
+
+export type EscalationReason =
+  | 'negative_sentiment'      // العميل زعلان أو بيشتكي
+  | 'complex_question'        // سؤال الـ AI مش عارف يجاوبه
+  | 'payment_issue'           // مشكلة في الدفع
+  | 'explicit_request'        // العميل طلب يكلم حد "عايز أكلم حد"
+  | 'long_conversation'       // أكتر من 5 رسائل بدون نتيجة
+  | 'high_value'              // مبلغ أكتر من 500 جنيه
+  | 'vip_client'              // عميل VIP
+  | 'unknown_service';        // طلب خدمة مش في القائمة
+
+export type EscalationStatus = 'pending' | 'assigned' | 'resolved';
+
+export interface Escalation {
+  id: string;
+  conversationId: string;
+  reason: EscalationReason;
+  reasonDetails: string;
+  aiSummary: string;
+  assignedModerator?: string;
+  assignedModeratorName?: string;
+  clientPhone: string;
+  clientName?: string;
+  status: EscalationStatus;
+  createdAt: Timestamp;
+  assignedAt?: Timestamp;
+  resolvedAt?: Timestamp;
+  resolvedBy?: string;
+}
+
+// ─── Conversation Quality Storage ───
+
+export interface StoredConversationQuality {
+  id: string;
+  conversationId: string;
+  moderatorId: string;
+  moderatorName: string;
+  scores: ConversationQcResult;
+  createdAt: Timestamp;
+}
+
+// --- Unified WhatsApp Channel Types ---
+export type { WhatsAppChannel, ChannelConfig } from '@/lib/channel-config';
+
+export interface Sale {
+  id: string;
+  clientName: string;
+  clientPhone: string;
+  conversationId?: string;
+  packageId: 'basic' | 'advanced' | 'vip';
+  packageName: string;
+  originalPrice: number;
+  promoCode?: string;
+  discount?: number;
+  finalAmount: number;
+  currency: 'EGP';
+  paymentStatus: 'pending' | 'paid' | 'refunded';
+  paymentMethod?: 'vodafone_cash' | 'e_wallet' | 'kashier' | 'other';
+  notes?: string;
+  createdBy: string;
+  createdByName: string;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }

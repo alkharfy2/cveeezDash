@@ -41,6 +41,7 @@ import {
   ShieldCheck,
   CheckCircle2,
   XCircle,
+  Star,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { collection, query, where, orderBy, onSnapshot, getDocs } from 'firebase/firestore';
@@ -80,6 +81,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
+import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
+import { RegisterSaleDialog } from '@/components/whatsapp/register-sale-dialog';
 
 interface MessageItem {
   id: string;
@@ -118,6 +121,7 @@ interface ChatPanelProps {
   userId: string;
   onBack: () => void;
   showBackButton: boolean;
+  channel?: WhatsAppChannel;
 }
 
 interface AiSuggestion {
@@ -375,10 +379,11 @@ function MessageContent({ msg }: { msg: MessageItem }) {
   }
 }
 
-export function ChatPanel({ conversation, userId, onBack, showBackButton }: ChatPanelProps) {
+export function ChatPanel({ conversation, userId, onBack, showBackButton, channel = 'cveeez' }: ChatPanelProps) {
   const firestore = useFirestore();
   const router = useRouter();
   const { toast } = useToast();
+  const chConfig = CHANNELS[channel];
   const [messages, setMessages] = useState<MessageItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [text, setText] = useState('');
@@ -412,6 +417,9 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
   const [searchResults, setSearchResults] = useState<MessageItem[]>([]);
   const [searchIndex, setSearchIndex] = useState(0);
   const [replyTo, setReplyTo] = useState<MessageItem | null>(null);
+
+  // Starred replies state
+  const [starredMessageIds, setStarredMessageIds] = useState<Set<string>>(new Set());
 
   // Summary state
   const [conversationSummary, setConversationSummary] = useState<{
@@ -477,7 +485,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
 
     // Auto-load pending AI suggestion from Firestore
     if (conversation?.id) {
-      fetch(`/api/whatsapp/ai-suggestion?conversationId=${conversation.id}`)
+      fetch(`${chConfig.aiSuggestionEndpoint}?conversationId=${conversation.id}`)
         .then((r) => r.json())
         .then((data) => {
           if (data.suggestion) {
@@ -492,12 +500,22 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
         .catch(() => {});
 
       // Load lead status for this conversation
-      fetch(`/api/whatsapp/lead-status?conversationId=${conversation.id}`)
+      fetch(`${chConfig.leadStatusEndpoint}?conversationId=${conversation.id}`)
         .then((r) => r.json())
         .then((data) => {
           if (data.lead) {
             setLeadId(data.lead.id);
             setLeadStage(data.lead.stage);
+          }
+        })
+        .catch(() => {});
+
+      // Load starred message IDs
+      fetch('/api/whatsapp/starred-replies')
+        .then((r) => r.json())
+        .then((data) => {
+          if (data.replies) {
+            setStarredMessageIds(new Set(data.replies.map((r: { messageId: string }) => r.messageId)));
           }
         })
         .catch(() => {});
@@ -513,7 +531,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
 
     setLoading(true);
     const q = query(
-      collection(firestore, 'whatsapp_messages'),
+      collection(firestore, chConfig.messagesCollection),
       where('conversationId', '==', conversation.id),
       orderBy('timestamp', 'asc')
     );
@@ -538,7 +556,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
           playNotificationSound();
           // Delay to give webhook time to generate AI suggestion
           setTimeout(() => {
-            fetch(`/api/whatsapp/ai-suggestion?conversationId=${conversation.id}`)
+            fetch(`${chConfig.aiSuggestionEndpoint}?conversationId=${conversation.id}`)
               .then((r) => r.json())
               .then((data) => {
                 if (data.suggestion) {
@@ -569,7 +587,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
   // Mark as read when conversation changes
   useEffect(() => {
     if (!conversation || conversation.unreadCount === 0) return;
-    fetch('/api/whatsapp/conversations', {
+    fetch(chConfig.conversationsEndpoint, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ conversationId: conversation.id, action: 'markRead' }),
@@ -596,9 +614,10 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     if (conversation) inputRef.current?.focus();
   }, [conversation?.id]);
 
-  // Look up linked task by phone number
+  // Look up linked task by phone number (only for channels with tasks enabled)
   useEffect(() => {
     setLinkedTaskId(null);
+    if (!chConfig.enableTasks) return;
     if (!conversation?.clientPhone) return;
     const phone = conversation.clientPhone.replace(/[^0-9]/g, '');
     if (!phone) return;
@@ -624,7 +643,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
         }).catch(() => {});
       }
     }).catch(() => {});
-  }, [conversation?.clientPhone, firestore]);
+  }, [conversation?.clientPhone, firestore, chConfig.enableTasks]);
 
   // Click outside to close emoji picker
   useEffect(() => {
@@ -678,7 +697,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     if (!conversation || leadLoading) return;
     setLeadLoading(true);
     try {
-      const res = await fetch('/api/whatsapp/lead-status', {
+      const res = await fetch(chConfig.leadStatusEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -707,7 +726,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     }
     setLeadLoading(true);
     try {
-      const res = await fetch('/api/whatsapp/lead-status', {
+      const res = await fetch(chConfig.leadStatusEndpoint, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ leadId, stage: newStage }),
@@ -726,7 +745,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     if (!leadId || leadLoading) return;
     setLeadLoading(true);
     try {
-      const res = await fetch('/api/whatsapp/lead-status', {
+      const res = await fetch(chConfig.leadStatusEndpoint, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ leadId, stage: 'lost', lostReason: lostReason || 'غير محدد' }),
@@ -765,7 +784,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     const lastInbound = [...messages].reverse().find(m => m.direction === 'inbound');
     if (!lastInbound) return;
     try {
-      await fetch('/api/whatsapp/send', {
+      await fetch(chConfig.sendEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -783,7 +802,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     if (!conversation) return;
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     try {
-      await fetch('/api/whatsapp/send', {
+      await fetch(chConfig.sendEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -798,6 +817,54 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     }
   };
 
+  // Star/unstar a moderator reply for AI few-shot learning
+  const handleStar = async (msg: MessageItem) => {
+    if (!conversation) return;
+    const isStarred = starredMessageIds.has(msg.id);
+
+    try {
+      if (isStarred) {
+        await fetch(`/api/whatsapp/starred-replies?messageId=${encodeURIComponent(msg.id)}`, { method: 'DELETE' });
+        setStarredMessageIds(prev => { const next = new Set(prev); next.delete(msg.id); return next; });
+      } else {
+        // Find the preceding inbound message (the client message this is a reply to)
+        const msgIndex = messages.findIndex(m => m.id === msg.id);
+        let clientMessage = '';
+        for (let i = msgIndex + 1; i < messages.length; i++) {
+          if (messages[i].direction === 'inbound' && messages[i].content.text) {
+            clientMessage = messages[i].content.text!;
+            break;
+          }
+        }
+        // Messages are newest-first in state, so search backwards
+        if (!clientMessage) {
+          // Try searching forward (messages might be oldest-first)
+          for (let i = msgIndex - 1; i >= 0; i--) {
+            if (messages[i].direction === 'inbound' && messages[i].content.text) {
+              clientMessage = messages[i].content.text!;
+              break;
+            }
+          }
+        }
+        if (!clientMessage) clientMessage = '(رسالة العميل غير متوفرة)';
+
+        await fetch('/api/whatsapp/starred-replies', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            conversationId: msg.conversationId,
+            messageId: msg.id,
+            clientMessage,
+            moderatorReply: msg.content.text,
+          }),
+        });
+        setStarredMessageIds(prev => new Set(prev).add(msg.id));
+      }
+    } catch (error) {
+      console.error('Star error:', error);
+    }
+  };
+
   // Send message
   const handleSend = async (overrideText?: string) => {
     const trimmed = (overrideText || text).trim();
@@ -807,7 +874,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
 
     try {
-      const res = await fetch('/api/whatsapp/send', {
+      const res = await fetch(chConfig.sendEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -825,7 +892,6 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
         setReplyTo(null);
         if (inputRef.current) {
           inputRef.current.style.height = 'auto';
-          inputRef.current.focus();
         }
         // Auto-move lead from "new" to "in_conversation" on moderator reply
         if (leadStage === 'new' && leadId) {
@@ -836,6 +902,8 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
       console.error('Send error:', error);
     }
     setSending(false);
+    // Re-focus after sending is done and textarea is re-enabled
+    requestAnimationFrame(() => inputRef.current?.focus());
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -850,7 +918,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     if (!conversation || aiLoading) return;
     setAiLoading(true);
     try {
-      const res = await fetch('/api/whatsapp/ai', {
+      const res = await fetch(chConfig.aiEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -877,7 +945,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     if (!conversation || extractLoading) return;
     setExtractLoading(true);
     try {
-      const res = await fetch('/api/whatsapp/ai', {
+      const res = await fetch(chConfig.aiEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -902,7 +970,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     if (!conversation || summaryLoading) return;
     setSummaryLoading(true);
     try {
-      const res = await fetch('/api/whatsapp/ai', {
+      const res = await fetch(chConfig.aiEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -925,7 +993,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
   const handleTranslate = async (msgId: string, text: string) => {
     if (translations[msgId]) return; // already translated
     try {
-      const res = await fetch('/api/whatsapp/ai', {
+      const res = await fetch(chConfig.aiEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -965,7 +1033,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     setPauseLoading(true);
     const newPaused = !aiPaused;
     try {
-      await fetch('/api/whatsapp/conversations', {
+      await fetch(chConfig.conversationsEndpoint, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -987,7 +1055,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     setSending(true);
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     try {
-      const res = await fetch('/api/whatsapp/send', {
+      const res = await fetch(chConfig.sendEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1011,7 +1079,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
   const handleSendList = async (data: { header: string; body: string; footer: string; buttonText: string; sections: Array<{ title: string; rows: Array<{ id: string; title: string; description?: string }> }> }) => {
     if (!conversation) return;
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
-    await fetch('/api/whatsapp/send', {
+    await fetch(chConfig.sendEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1027,7 +1095,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
   const handleSendCtaUrl = async (data: { text: string; buttonText: string; url: string; header?: string; footer?: string }) => {
     if (!conversation) return;
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
-    await fetch('/api/whatsapp/send', {
+    await fetch(chConfig.sendEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1050,7 +1118,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     formData.append('mediaType', 'audio');
     formData.append('sentBy', userId);
     try {
-      await fetch('/api/whatsapp/upload-send', { method: 'POST', body: formData });
+      await fetch(chConfig.uploadEndpoint, { method: 'POST', body: formData });
     } catch (error) {
       console.error('Voice send error:', error);
     }
@@ -1063,7 +1131,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     setSending(true);
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     try {
-      await fetch('/api/whatsapp/send', {
+      await fetch(chConfig.sendEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1085,7 +1153,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
     setSending(true);
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     try {
-      await fetch('/api/whatsapp/send', {
+      await fetch(chConfig.sendEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1132,7 +1200,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
       formData.append('mediaType', mediaType);
       formData.append('sentBy', userId);
 
-      const res = await fetch('/api/whatsapp/upload-send', {
+      const res = await fetch(chConfig.uploadEndpoint, {
         method: 'POST',
         body: formData,
       });
@@ -1193,9 +1261,16 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
             </AvatarFallback>
           </Avatar>
           <div className="flex-1 min-w-0">
-            <h3 className="font-medium text-sm truncate">
-              {conversation.clientName || conversation.clientPhone}
-            </h3>
+            <div className="flex items-center gap-1.5">
+              <h3 className="font-medium text-sm truncate">
+                {conversation.clientName || conversation.clientPhone}
+              </h3>
+              {channel !== 'cveeez' && (
+                <span className={cn('px-1.5 py-0 rounded text-[9px] font-medium shrink-0', chConfig.badgeClass)}>
+                  {chConfig.label}
+                </span>
+              )}
+            </div>
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Phone className="h-3 w-3 shrink-0" />
               <span dir="ltr" className="truncate">{conversation.clientPhone}</span>
@@ -1277,7 +1352,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
                 {conversation.feedbackRating >= 5 ? '⭐ ممتاز' : conversation.feedbackRating >= 3 ? '👍 جيد' : '👎 ضعيف'}
               </Badge>
             )}
-            {linkedTaskId && (
+            {chConfig.enableTasks && linkedTaskId && (
               <Button
                 variant="outline"
                 size="sm"
@@ -1404,6 +1479,15 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
               conversationId={conversation.id}
               currentModeratorId={conversation.assignedModeratorId}
             />
+            {chConfig.enableRegisterSale && (
+              <RegisterSaleDialog
+                clientName={conversation.clientName || 'غير معروف'}
+                clientPhone={conversation.clientPhone || ''}
+                conversationId={conversation.id}
+                userId={userId}
+                userName={conversation.assignedModeratorName || 'مشرف'}
+              />
+            )}
             {/* Tag Popover */}
             <Popover>
               <PopoverTrigger asChild>
@@ -1428,7 +1512,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
                     onClick={async () => {
                       const current = conversation?.tags || [];
                       const next = current.includes(tag.id) ? current.filter((t: string) => t !== tag.id) : [...current, tag.id];
-                      const res = await fetch('/api/whatsapp/conversations', {
+                      const res = await fetch(chConfig.conversationsEndpoint, {
                         method: 'PATCH',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ conversationId: conversation?.id, action: 'updateTags', tags: next }),
@@ -1462,7 +1546,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
             <Select
               value={conversation?.status || 'active'}
               onValueChange={async (val) => {
-                await fetch('/api/whatsapp/conversations', {
+                await fetch(chConfig.conversationsEndpoint, {
                   method: 'PATCH',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ conversationId: conversation?.id, action: 'updateStatus', status: val }),
@@ -1692,7 +1776,9 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
                         className={cn(
                           'rounded-lg px-3 py-1.5 shadow-sm max-w-[70%] break-words overflow-hidden',
                           msg.direction === 'outbound'
-                            ? 'bg-[#d9fdd3] dark:bg-emerald-900/40 text-slate-900 dark:text-slate-100'
+                            ? channel === 'promptmaster'
+                              ? 'bg-[#ffe4c9] dark:bg-orange-900/40 text-slate-900 dark:text-slate-100'
+                              : 'bg-[#d9fdd3] dark:bg-emerald-900/40 text-slate-900 dark:text-slate-100'
                             : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100',
                           searchResults.some(r => r.id === msg.id) && 'ring-2 ring-amber-400/50',
                           searchResults[searchIndex]?.id === msg.id && 'ring-2 ring-amber-500 bg-amber-50/30 dark:bg-amber-900/20',
@@ -1737,6 +1823,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
                           <span className="text-[10px] text-slate-500 dark:text-slate-400">
                             {formatMessageTime(msg.timestamp)}
                           </span>
+                          {starredMessageIds.has(msg.id) && <Star className="h-2.5 w-2.5 fill-amber-500 text-amber-500" />}
                           {msg.direction === 'outbound' && <StatusIcon status={msg.status} />}
                         </div>
                       </div>
@@ -1759,6 +1846,18 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton }: Chat
                         >
                           👍
                         </button>
+                        {msg.direction === 'outbound' && msg.content.text && (
+                          <button
+                            onClick={() => handleStar(msg)}
+                            className={cn(
+                              'hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full p-1',
+                              starredMessageIds.has(msg.id) && 'text-amber-500'
+                            )}
+                            title={starredMessageIds.has(msg.id) ? 'إلغاء التعلم من هذا الرد' : 'علّم الـ AI يتعلم من هذا الرد'}
+                          >
+                            <Star className={cn('h-3 w-3', starredMessageIds.has(msg.id) ? 'fill-amber-500 text-amber-500' : 'text-slate-500')} />
+                          </button>
+                        )}
                       </div>
                     </div>
                   );

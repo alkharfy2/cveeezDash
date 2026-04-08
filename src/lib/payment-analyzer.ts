@@ -1,0 +1,445 @@
+import Groq from 'groq-sdk';
+
+interface PaymentData {
+  amount: number | null;
+  currency: string;
+  confidence: 'high' | 'medium' | 'low';
+  paymentMethod?: string;
+  transactionId?: string;
+  senderName?: string;
+  receiverName?: string;
+  date?: string;
+  rawText?: string;
+}
+
+interface MatchedTask {
+  taskId: string;
+  taskDisplayId: string;
+  clientName: string;
+  financialRemaining: number;
+  financialTotal: number;
+  amountMatch: boolean;
+  difference: number;
+  differencePercentage: number;
+}
+
+export interface PaymentAnalysisResult {
+  success: boolean;
+  paymentData: PaymentData | null;
+  matchedTask: MatchedTask | null;
+  error?: string;
+}
+
+// Same prompt used in verify-payment — no new AI flow
+const PAYMENT_PROMPT = `أنت خبير في تحليل إيصالات الدفع وسكرين شوت التحويلات البنكية والمحافظ الإلكترونية.
+
+قم بتحليل هذه الصورة واستخرج المعلومات التالية:
+
+1. **المبلغ المالي**: استخرج المبلغ الرئيسي للتحويل/الدفع (الأرقام فقط بدون العملة)
+2. **العملة**: (EGP, USD, SAR, إلخ) - إذا لم تظهر، افترض EGP
+3. **طريقة الدفع**: (InstaPay, Vodafone Cash, تحويل بنكي, فوري، إلخ)
+4. **رقم العملية/المرجع**: إن وجد
+5. **اسم المرسل**: إن وجد
+6. **اسم المستلم**: إن وجد
+7. **التاريخ**: إن وجد
+
+أجب بصيغة JSON فقط (بدون markdown code blocks):
+{
+  "amount": رقم المبلغ (number فقط، مثال: 500),
+  "currency": "EGP",
+  "paymentMethod": "اسم طريقة الدفع",
+  "transactionId": "رقم العملية أو null",
+  "senderName": "اسم المرسل أو null",
+  "receiverName": "اسم المستلم أو null",
+  "date": "التاريخ أو null",
+  "confidence": "high" أو "medium" أو "low",
+  "rawText": "النص الكامل المستخرج من الصورة"
+}
+
+ملاحظات مهمة:
+- إذا ظهر أكثر من مبلغ، اختر المبلغ الرئيسي للتحويل (عادة الأكبر أو المميز)
+- تجاهل الرسوم والعمولات، ركز على مبلغ التحويل
+- إذا لم تستطع تحديد المبلغ بثقة، اضبط confidence على "low"
+- أرجع amount بقيمة null إذا لم تجد أي مبلغ`;
+
+async function analyzeWithGroq(dataUrl: string): Promise<string> {
+  const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+  const completion = await groq.chat.completions.create({
+    model: 'meta-llama/llama-4-scout-17b-16e-instruct',
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: PAYMENT_PROMPT },
+          { type: 'image_url', image_url: { url: dataUrl } },
+        ],
+      },
+    ],
+    temperature: 0.1,
+    max_completion_tokens: 1024,
+  });
+  return completion.choices[0]?.message?.content || '';
+}
+
+async function analyzeWithGemini(dataUrl: string): Promise<string> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error('GEMINI_API_KEY not configured');
+
+  const base64Match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+  if (!base64Match) throw new Error('Invalid image format for Gemini');
+
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [
+              { text: PAYMENT_PROMPT },
+              { inline_data: { mime_type: base64Match[1], data: base64Match[2] } },
+            ],
+          },
+        ],
+        generationConfig: { temperature: 0.1 },
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const errorData = await response.json();
+    throw new Error(`Gemini API error: ${JSON.stringify(errorData)}`);
+  }
+
+  const data = await response.json();
+  return data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+}
+
+/**
+ * Analyze a payment screenshot and match with tasks.
+ * Uses Groq (primary) + Gemini (fallback) — same AI logic as verify-payment.
+ */
+export async function analyzeAndProcessPayment(params: {
+  imageUrl: string;
+  conversationId: string;
+  messageId: string;
+}): Promise<PaymentAnalysisResult> {
+  const { imageUrl, conversationId, messageId } = params;
+
+  // 1. Download image and convert to base64 data URL (same approach as verify-payment)
+  let mediaUrl = imageUrl;
+  if (!imageUrl.startsWith('data:')) {
+    const imgResponse = await fetch(imageUrl);
+    const arrayBuffer = await imgResponse.arrayBuffer();
+    const base64 = Buffer.from(arrayBuffer).toString('base64');
+    const contentType = imgResponse.headers.get('content-type') || 'image/jpeg';
+    mediaUrl = `data:${contentType};base64,${base64}`;
+  }
+
+  // 2. Analyze with Groq (primary) + Gemini (fallback)
+  let responseText = '';
+  try {
+    responseText = await analyzeWithGroq(mediaUrl);
+  } catch (groqErr: unknown) {
+    const groqMsg = groqErr instanceof Error ? groqErr.message : String(groqErr);
+    try {
+      responseText = await analyzeWithGemini(mediaUrl);
+    } catch (geminiErr: unknown) {
+      const geminiMsg = geminiErr instanceof Error ? geminiErr.message : String(geminiErr);
+      throw new Error(`Both AI providers failed. Groq: ${groqMsg}, Gemini: ${geminiMsg}`);
+    }
+  }
+
+  // 3. Parse AI response
+  let parsedResult;
+  try {
+    const jsonMatch = responseText.match(/\{[\s\S]*\}/);
+    if (jsonMatch) {
+      parsedResult = JSON.parse(jsonMatch[0]);
+    } else {
+      throw new Error('No JSON found');
+    }
+  } catch {
+    const amountMatch = responseText.match(/(\d{1,3}(?:,\d{3})*(?:\.\d{2})?|\d+(?:\.\d{2})?)/);
+    if (amountMatch) {
+      parsedResult = {
+        amount: parseFloat(amountMatch[1].replace(/,/g, '')),
+        currency: 'EGP',
+        confidence: 'low',
+        rawText: responseText,
+      };
+    } else {
+      return { success: false, paymentData: null, matchedTask: null, error: 'لم يتم العثور على مبلغ في الصورة' };
+    }
+  }
+
+  const paymentData: PaymentData = {
+    amount: parsedResult.amount != null ? parseFloat(parsedResult.amount) : null,
+    currency: parsedResult.currency || 'EGP',
+    confidence: parsedResult.confidence || 'medium',
+    paymentMethod: parsedResult.paymentMethod || undefined,
+    transactionId: parsedResult.transactionId || undefined,
+    senderName: parsedResult.senderName || undefined,
+    receiverName: parsedResult.receiverName || undefined,
+    date: parsedResult.date || undefined,
+    rawText: parsedResult.rawText || undefined,
+  };
+
+  // 4. Store result in message metadata
+  const { getFirestore, Timestamp } = await import('firebase-admin/firestore');
+  const { getApps, initializeApp, cert } = await import('firebase-admin/app');
+
+  if (getApps().length === 0) {
+    const svcJson = process.env.FIREBASE_SERVICE_ACCOUNT;
+    if (svcJson) {
+      initializeApp({ credential: cert(JSON.parse(svcJson)) });
+    } else {
+      const projectId = process.env.FIREBASE_PROJECT_ID;
+      const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+      let privateKey = process.env.FIREBASE_PRIVATE_KEY || '';
+      if (privateKey.includes('\\n')) privateKey = privateKey.replace(/\\n/g, '\n');
+      privateKey = privateKey.replace(/^["']|["']$/g, '');
+      initializeApp({ credential: cert({ projectId: projectId!, clientEmail: clientEmail!, privateKey }) });
+    }
+  }
+
+  const db = getFirestore();
+  const now = Timestamp.now();
+
+  try {
+    await db.collection('whatsapp_messages').doc(messageId).update({
+      'metadata.paymentAnalysis': {
+        amount: paymentData.amount,
+        currency: paymentData.currency,
+        confidence: paymentData.confidence,
+        paymentMethod: paymentData.paymentMethod || null,
+        transactionId: paymentData.transactionId || null,
+        senderName: paymentData.senderName || null,
+        receiverName: paymentData.receiverName || null,
+        date: paymentData.date || null,
+        analyzedAt: now,
+      },
+    });
+  } catch (err) {
+    console.error('Failed to update message metadata:', err);
+  }
+
+  // 5. Search for matching task
+  let matchedTask: MatchedTask | null = null;
+  try {
+    const convDoc = await db.collection('whatsapp_conversations').doc(conversationId).get();
+    const convData = convDoc.data();
+
+    if (convData && paymentData.amount) {
+      const clientPhone = (convData.clientPhone as string) || '';
+      const clientName = (convData.clientName as string) || (convData.profileName as string) || '';
+      const assignedModerator = (convData.assignedModerator as string) || '';
+
+      if (clientPhone) {
+        const normalizedPhone = clientPhone.startsWith('+') ? clientPhone : `+${clientPhone}`;
+        const strippedPhone = clientPhone.replace('+', '');
+
+        // Query tasks with outstanding payment by phone (try both formats)
+        const q1 = await db
+          .collection('tasks')
+          .where('clientPhone', '==', normalizedPhone)
+          .where('paymentStatus', 'in', ['unpaid', 'partial'])
+          .limit(5)
+          .get();
+
+        let q2: FirebaseFirestore.QuerySnapshot = { docs: [], empty: true, size: 0 } as unknown as FirebaseFirestore.QuerySnapshot;
+        if (q1.empty) {
+          q2 = await db
+            .collection('tasks')
+            .where('clientPhone', '==', strippedPhone)
+            .where('paymentStatus', 'in', ['unpaid', 'partial'])
+            .limit(5)
+            .get();
+        }
+
+        const taskDocs = [...q1.docs, ...q2.docs];
+
+        for (const taskDoc of taskDocs) {
+          const task = taskDoc.data();
+          const remaining = task.financialRemaining || 0;
+          const total = task.financialTotal || 0;
+
+          if (remaining > 0) {
+            const diff = paymentData.amount! - remaining;
+            const diffPercentage = remaining > 0 ? (Math.abs(diff) / remaining) * 100 : 100;
+            const isMatch = diffPercentage <= 5; // ±5% tolerance
+
+            matchedTask = {
+              taskId: taskDoc.id,
+              taskDisplayId: task.taskId || taskDoc.id,
+              clientName: task.clientName || clientName,
+              financialRemaining: remaining,
+              financialTotal: total,
+              amountMatch: isMatch,
+              difference: Math.round(diff * 100) / 100,
+              differencePercentage: Math.round(diffPercentage * 10) / 10,
+            };
+
+            if (isMatch) break; // Exact match found
+          }
+        }
+
+        // 6. Create notification for assigned moderator
+        if (assignedModerator && paymentData.amount) {
+          const isLow = paymentData.confidence === 'low';
+          const notifTitle = isLow
+            ? '📷 صورة مستلمة — مراجعة يدوية مطلوبة'
+            : '💰 إيصال دفع مستلم';
+
+          let notifMessage = '';
+          if (!isLow) {
+            notifMessage = `تم استلام إيصال دفع من ${clientName || clientPhone}:\nالمبلغ: ${paymentData.amount} ${paymentData.currency}`;
+            if (paymentData.paymentMethod) notifMessage += ` | ${paymentData.paymentMethod}`;
+            if (matchedTask) {
+              if (matchedTask.amountMatch) {
+                notifMessage += `\n✅ متطابق مع التاسك ${matchedTask.taskDisplayId} (المتبقي: ${matchedTask.financialRemaining})`;
+              } else {
+                notifMessage += `\n⚠️ المبلغ في الإيصال ${paymentData.amount} بينما المتبقي ${matchedTask.financialRemaining} في التاسك ${matchedTask.taskDisplayId}`;
+              }
+            }
+          } else {
+            notifMessage = `تم استلام صورة من ${clientName || clientPhone} — يرجى مراجعتها يدوياً`;
+          }
+
+          await db.collection('notifications').add({
+            userId: assignedModerator,
+            title: notifTitle,
+            message: notifMessage,
+            type: 'payment',
+            link: `/dashboard/whatsapp?conversation=${conversationId}`,
+            isRead: false,
+            createdAt: now,
+          });
+        }
+
+        // 7. Auto-update task financialPaid when amount matches
+        if (matchedTask?.amountMatch && paymentData.amount && paymentData.confidence !== 'low') {
+          try {
+            const taskRef = db.collection('tasks').doc(matchedTask.taskId);
+            const taskSnap = await taskRef.get();
+            const taskData = taskSnap.data();
+            if (taskData) {
+              const currentPaid = (taskData.financialPaid as number) || 0;
+              const total = (taskData.financialTotal as number) || 0;
+              const newPaid = currentPaid + paymentData.amount;
+              const newRemaining = Math.max(0, total - newPaid);
+              const newPaymentStatus = newRemaining <= 0 ? 'paid' : 'partial';
+
+              await taskRef.update({
+                financialPaid: newPaid,
+                financialRemaining: newRemaining,
+                paymentStatus: newPaymentStatus,
+                lastPaymentAt: now,
+                lastPaymentAmount: paymentData.amount,
+                lastPaymentMethod: paymentData.paymentMethod || null,
+                lastPaymentSource: 'whatsapp-auto',
+                updatedAt: now,
+              });
+
+              // Notify admin about auto-applied payment
+              const adminUsers = await db.collection('users')
+                .where('role', '==', 'admin')
+                .limit(3)
+                .get();
+
+              for (const adminDoc of adminUsers.docs) {
+                await db.collection('notifications').add({
+                  userId: adminDoc.id,
+                  title: '💰 تم تطبيق دفعة تلقائياً',
+                  message: `تم تحديث التاسك ${matchedTask.taskDisplayId} — المبلغ: ${paymentData.amount} ${paymentData.currency} | الحالة: ${newPaymentStatus === 'paid' ? 'مدفوع بالكامل' : 'مدفوع جزئياً'} | العميل: ${matchedTask.clientName}`,
+                  type: 'payment',
+                  link: `/dashboard/tasks?taskId=${matchedTask.taskId}`,
+                  isRead: false,
+                  createdAt: now,
+                });
+              }
+
+              console.log(`Auto-applied payment ${paymentData.amount} to task ${matchedTask.taskDisplayId} — new status: ${newPaymentStatus}`);
+            }
+          } catch (taskUpdateErr) {
+            console.error('Failed to auto-update task payment:', taskUpdateErr);
+          }
+        }
+
+        // 8. Save to payment_verifications collection
+        if (paymentData.amount && paymentData.confidence !== 'low') {
+          await db.collection('payment_verifications').add({
+            conversationId,
+            messageId,
+            imageUrl,
+            clientPhone: clientPhone || '',
+            clientName: clientName || '',
+            extractedAmount: paymentData.amount,
+            currency: paymentData.currency,
+            confidence: paymentData.confidence,
+            paymentMethod: paymentData.paymentMethod || null,
+            transactionId: paymentData.transactionId || null,
+            senderName: paymentData.senderName || null,
+            receiverName: paymentData.receiverName || null,
+            matchedTaskId: matchedTask?.taskId || null,
+            matchedTaskDisplayId: matchedTask?.taskDisplayId || null,
+            amountMatch: matchedTask?.amountMatch || false,
+            autoApplied: matchedTask?.amountMatch || false,
+            status: matchedTask?.amountMatch ? 'matched' : 'pending',
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+
+        // 8. Update conversation with payment detection flag
+        try {
+          const convUpdateData: Record<string, unknown> = {
+            hasPaymentScreenshot: true,
+            lastPaymentAmount: paymentData.amount,
+            lastPaymentCurrency: paymentData.currency,
+            lastPaymentConfidence: paymentData.confidence,
+            lastPaymentAt: now,
+            updatedAt: now,
+          };
+          if (matchedTask) {
+            convUpdateData.lastPaymentMatchedTaskId = matchedTask.taskId;
+            convUpdateData.lastPaymentAmountMatch = matchedTask.amountMatch;
+          }
+          await db.collection('whatsapp_conversations').doc(conversationId).update(convUpdateData);
+        } catch (convErr) {
+          console.error('Failed to update conversation payment flag:', convErr);
+        }
+
+        // 9. Auto-reply to client confirming payment receipt
+        if (paymentData.amount && paymentData.confidence !== 'low') {
+          try {
+            const { sendTextMessage } = await import('@/lib/whatsapp-api');
+            const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');
+            
+            const replyMsg = `✅ تم استلام إيصال الدفع بنجاح!\n\n💰 المبلغ: ${paymentData.amount} ${paymentData.currency}${paymentData.paymentMethod ? `\n💳 الطريقة: ${paymentData.paymentMethod}` : ''}\n\nجاري مراجعة الدفعة وسيتم تأكيدها قريباً. شكراً لك! 🙏`;
+            
+            const waMessageId = await sendTextMessage(clientPhone, replyMsg);
+            await saveOutboundMessage({
+              to: clientPhone,
+              type: 'text',
+              content: { text: replyMsg },
+              waMessageId,
+              sentBy: 'payment-system',
+            });
+          } catch (replyErr) {
+            console.error('Payment auto-reply error (non-fatal):', replyErr);
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.error('Task matching/notification error:', err);
+  }
+
+  return {
+    success: paymentData.amount !== null,
+    paymentData,
+    matchedTask,
+  };
+}

@@ -253,16 +253,23 @@ export default function TaskDetailsPage() {
   const handleUpdateStatus = async () => {
     if (!task || newStatus === task.status) return;
 
-    // QC Gate: منع التحويل لـ done بدون إكمال الـ QC Checklist
+    // QC تنبيه فقط (غير إلزامي) عند التحويل لـ done
     if (newStatus === 'done') {
-      const qc = task.qcChecklist as TaskQCChecklist | undefined;
-      if (!qc?.isComplete) {
-        toast({
-          variant: 'destructive',
-          title: '⚠️ فحص الجودة غير مكتمل',
-          description: 'لا يمكن تحويل التاسك لحالة "مكتمل" قبل إكمال جميع نقاط فحص الجودة (QC).',
-        });
-        return;
+      try {
+        const freshTaskDoc = await getDoc(doc(firestore, 'tasks', task.id));
+        const freshQc = freshTaskDoc.data()?.qcChecklist as TaskQCChecklist | undefined;
+        if (!freshQc?.isComplete) {
+          toast({
+            title: '⚠️ تنبيه: فحص الجودة غير مكتمل',
+            description: 'يُفضل إكمال فحص الجودة (QC) قبل تحويل المهمة لمكتمل.',
+          });
+        }
+        // تحديث الـ local state بأحدث بيانات QC
+        if (freshQc) {
+          setTask((prev: any) => ({ ...prev, qcChecklist: freshQc }));
+        }
+      } catch {
+        // لو فشل التحقق نكمل عادي
       }
     }
 

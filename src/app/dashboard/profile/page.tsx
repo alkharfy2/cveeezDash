@@ -1,31 +1,29 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
-import { Separator } from '@/components/ui/separator';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useToast } from '@/hooks/use-toast';
-import { useUser, useAuth, useFirestore, useStorage } from '@/firebase';
+import { useUser, useAuth, useFirestore } from '@/firebase';
 import { updateProfile, updatePassword, signOut } from 'firebase/auth';
 import { doc, updateDoc } from 'firebase/firestore';
-import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
-import { User, Mail, Phone, Shield, Loader2, Save, LogOut, Lock, Eye, EyeOff, Camera } from 'lucide-react';
+import { User, Mail, Phone, Loader2, Save, LogOut, Lock, Eye, EyeOff, Camera, ImagePlus, Trash2, CheckCircle2, Shield } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { NotificationSettings } from '@/components/notifications/NotificationSettings';
 
-const ROLE_LABELS: Record<string, string> = {
-  admin: 'مدير (Admin)',
-  moderator: 'مشرف (Moderator)',
-  designer: 'مصمم (Designer)',
-  client: 'عميل (Client)',
-  team_leader: 'قائد فريق (Team Leader)',
-  designer_manager: 'مدير المصممين (Designer Manager)',
-  moderator_manager: 'مدير المودريتور (Moderator Manager)',
+const ROLE_LABELS: Record<string, { label: string; color: string }> = {
+  admin: { label: 'مدير', color: 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20' },
+  moderator: { label: 'مشرف', color: 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20' },
+  designer: { label: 'مصمم', color: 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20' },
+  client: { label: 'عميل', color: 'bg-gray-500/10 text-gray-600 dark:text-gray-400 border-gray-500/20' },
+  team_leader: { label: 'قائد فريق', color: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20' },
+  designer_manager: { label: 'مدير المصممين', color: 'bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20' },
+  moderator_manager: { label: 'مدير المشرفين', color: 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/20' },
 };
 
 export default function ProfilePage() {
@@ -33,8 +31,8 @@ export default function ProfilePage() {
   const { user: currentUser, loading: userLoading } = useUser();
   const auth = useAuth();
   const firestore = useFirestore();
-  const storage = useStorage();
   const { toast } = useToast();
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Profile state
   const [name, setName] = useState('');
@@ -54,6 +52,8 @@ export default function ProfilePage() {
   const [showCurrentPassword, setShowCurrentPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [profileSaved, setProfileSaved] = useState(false);
+  const [passwordSaved, setPasswordSaved] = useState(false);
 
   const [profileErrors, setProfileErrors] = useState<Record<string, string>>({});
   const [passwordErrors, setPasswordErrors] = useState<Record<string, string>>({});
@@ -76,24 +76,12 @@ export default function ProfilePage() {
         if (!value.trim()) return 'الاسم الكامل مطلوب';
         if (value.trim().length < 3) return 'الاسم يجب أن يكون 3 أحرف على الأقل';
         return undefined;
-
       case 'phoneNumber':
-        if (!value.trim()) return undefined; // Optional
-        const phoneRegex = /^[0-9]{10,15}$/;
-        if (!phoneRegex.test(value.replace(/\s/g, ''))) {
+        if (!value.trim()) return undefined;
+        if (!/^[0-9]{10,15}$/.test(value.replace(/\s/g, ''))) {
           return 'رقم الهاتف يجب أن يكون بين 10-15 رقماً';
         }
         return undefined;
-
-      case 'photoURL':
-        if (!value.trim()) return undefined; // Optional
-        try {
-          new URL(value);
-          return undefined;
-        } catch {
-          return 'رابط الصورة غير صحيح';
-        }
-
       default:
         return undefined;
     }
@@ -105,7 +93,6 @@ export default function ProfilePage() {
       case 'currentPassword':
         if (!value) return 'كلمة السر الحالية مطلوبة';
         return undefined;
-
       case 'newPassword':
         if (!value) return 'كلمة السر الجديدة مطلوبة';
         if (value.length < 6) return 'كلمة السر يجب أن تكون 6 أحرف على الأقل';
@@ -114,12 +101,10 @@ export default function ProfilePage() {
         if (!/(?=.*[0-9])/.test(value)) return 'يجب أن تحتوي على رقم';
         if (value === currentPassword) return 'كلمة السر الجديدة يجب أن تكون مختلفة عن القديمة';
         return undefined;
-
       case 'confirmNewPassword':
         if (!value) return 'تأكيد كلمة السر مطلوب';
         if (value !== newPassword) return 'كلمة السر غير متطابقة';
         return undefined;
-
       default:
         return undefined;
     }
@@ -129,15 +114,11 @@ export default function ProfilePage() {
     switch (fieldName) {
       case 'name': setName(value); break;
       case 'phoneNumber': setPhoneNumber(value); break;
-      case 'photoURL': setPhotoURL(value); break;
     }
-
+    setProfileSaved(false);
     if (profileTouched[fieldName]) {
       const error = validateProfileField(fieldName, value);
-      setProfileErrors(prev => ({
-        ...prev,
-        [fieldName]: error || '',
-      }));
+      setProfileErrors(prev => ({ ...prev, [fieldName]: error || '' }));
     }
   };
 
@@ -147,112 +128,88 @@ export default function ProfilePage() {
       case 'newPassword': setNewPassword(value); break;
       case 'confirmNewPassword': setConfirmNewPassword(value); break;
     }
-
+    setPasswordSaved(false);
     if (passwordTouched[fieldName]) {
       const error = validatePasswordField(fieldName, value);
-      setPasswordErrors(prev => ({
-        ...prev,
-        [fieldName]: error || '',
-      }));
+      setPasswordErrors(prev => ({ ...prev, [fieldName]: error || '' }));
     }
   };
 
   const handleProfileFieldBlur = (fieldName: string, value: string) => {
     setProfileTouched(prev => ({ ...prev, [fieldName]: true }));
     const error = validateProfileField(fieldName, value);
-    setProfileErrors(prev => ({
-      ...prev,
-      [fieldName]: error || '',
-    }));
+    setProfileErrors(prev => ({ ...prev, [fieldName]: error || '' }));
   };
 
   const handlePasswordFieldBlur = (fieldName: string, value: string) => {
     setPasswordTouched(prev => ({ ...prev, [fieldName]: true }));
     const error = validatePasswordField(fieldName, value);
-    setPasswordErrors(prev => ({
-      ...prev,
-      [fieldName]: error || '',
-    }));
+    setPasswordErrors(prev => ({ ...prev, [fieldName]: error || '' }));
   };
 
-  // Handle photo upload
+  // Handle photo upload via R2
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    // Validate file type
     const validTypes = ['image/jpeg', 'image/png', 'image/jpg', 'image/webp'];
     if (!validTypes.includes(file.type)) {
-      toast({
-        title: 'نوع ملف غير صالح',
-        description: 'يرجى اختيار صورة بصيغة JPG أو PNG أو WEBP',
-        variant: 'destructive',
-      });
+      toast({ title: 'نوع ملف غير صالح', description: 'يرجى اختيار صورة بصيغة JPG أو PNG أو WEBP', variant: 'destructive' });
       return;
     }
 
-    // Validate file size (max 5MB)
-    const maxSize = 5 * 1024 * 1024; // 5MB
-    if (file.size > maxSize) {
-      toast({
-        title: 'حجم الملف كبير جداً',
-        description: 'يرجى اختيار صورة أصغر من 5 ميجابايت',
-        variant: 'destructive',
-      });
+    if (file.size > 5 * 1024 * 1024) {
+      toast({ title: 'حجم الملف كبير جداً', description: 'يرجى اختيار صورة أصغر من 5 ميجابايت', variant: 'destructive' });
       return;
     }
 
-    if (!auth?.currentUser || !storage || !firestore) {
-      toast({
-        title: 'خطأ',
-        description: 'لم يتم العثور على بيانات المستخدم',
-        variant: 'destructive',
-      });
+    if (!auth?.currentUser || !firestore || !currentUser) {
+      toast({ title: 'خطأ', description: 'لم يتم العثور على بيانات المستخدم', variant: 'destructive' });
       return;
     }
 
     setLoadingPhotoUpload(true);
 
     try {
-      // Create a reference to the file in Firebase Storage
-      const fileExtension = file.name.split('.').pop();
-      const fileName = `profile-${currentUser?.uid}-${Date.now()}.${fileExtension}`;
-      const storageRef = ref(storage, `profile-photos/${fileName}`);
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('userId', currentUser.uid);
 
-      // Upload the file
-      await uploadBytes(storageRef, file);
+      const res = await fetch('/api/profile-upload', { method: 'POST', body: formData });
+      const data = await res.json();
 
-      // Get the download URL
-      const downloadURL = await getDownloadURL(storageRef);
+      if (!res.ok) throw new Error(data.error || 'فشل رفع الصورة');
+
+      const downloadURL = data.url;
 
       // Update Firebase Auth profile
-      await updateProfile(auth.currentUser, {
-        photoURL: downloadURL,
-      });
+      await updateProfile(auth.currentUser, { photoURL: downloadURL });
 
       // Update Firestore document
-      await updateDoc(doc(firestore, 'users', currentUser!.uid), {
-        photoURL: downloadURL,
-      });
+      await updateDoc(doc(firestore, 'users', currentUser.uid), { photoURL: downloadURL });
 
-      // Update local state
       setPhotoURL(downloadURL);
-
-      toast({
-        title: 'تم رفع الصورة بنجاح! ✅',
-        description: 'تم تحديث صورة الملف الشخصي',
-      });
+      toast({ title: 'تم تحديث الصورة', description: 'تم رفع صورتك الشخصية بنجاح' });
     } catch (error: any) {
       console.error('Photo upload error:', error);
-      toast({
-        title: 'فشل رفع الصورة',
-        description: 'حدث خطأ أثناء رفع الصورة. يرجى المحاولة مرة أخرى.',
-        variant: 'destructive',
-      });
+      toast({ title: 'فشل رفع الصورة', description: error.message || 'حدث خطأ أثناء رفع الصورة', variant: 'destructive' });
     } finally {
       setLoadingPhotoUpload(false);
-      // Reset the input
       e.target.value = '';
+    }
+  };
+
+  // Remove photo
+  const handleRemovePhoto = async () => {
+    if (!auth?.currentUser || !firestore || !currentUser) return;
+
+    try {
+      await updateProfile(auth.currentUser, { photoURL: '' });
+      await updateDoc(doc(firestore, 'users', currentUser.uid), { photoURL: null });
+      setPhotoURL('');
+      toast({ title: 'تم حذف الصورة', description: 'تم إزالة صورتك الشخصية' });
+    } catch {
+      toast({ title: 'خطأ', description: 'فشل حذف الصورة', variant: 'destructive' });
     }
   };
 
@@ -260,61 +217,43 @@ export default function ProfilePage() {
   const handleUpdateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Validate all fields
     const errors: Record<string, string> = {};
-    ['name', 'phoneNumber', 'photoURL'].forEach(field => {
-      const error = validateProfileField(field, field === 'name' ? name : field === 'phoneNumber' ? phoneNumber : photoURL);
+    ['name', 'phoneNumber'].forEach(field => {
+      const error = validateProfileField(field, field === 'name' ? name : phoneNumber);
       if (error) errors[field] = error;
     });
 
     setProfileErrors(errors);
-    setProfileTouched({ name: true, phoneNumber: true, photoURL: true });
+    setProfileTouched({ name: true, phoneNumber: true });
 
     if (Object.keys(errors).length > 0) {
-      toast({
-        title: 'خطأ في البيانات',
-        description: 'يرجى تصحيح الأخطاء في النموذج',
-        variant: 'destructive',
-      });
+      toast({ title: 'خطأ في البيانات', description: 'يرجى تصحيح الأخطاء', variant: 'destructive' });
       return;
     }
 
     if (!auth?.currentUser || !firestore || !currentUser) {
-      toast({
-        title: 'خطأ',
-        description: 'لم يتم العثور على بيانات المستخدم',
-        variant: 'destructive',
-      });
+      toast({ title: 'خطأ', description: 'لم يتم العثور على بيانات المستخدم', variant: 'destructive' });
       return;
     }
 
     setLoadingProfile(true);
 
     try {
-      // Update Firebase Auth profile
       await updateProfile(auth.currentUser, {
         displayName: name.trim(),
         photoURL: photoURL.trim() || null,
       });
 
-      // Update Firestore document
       await updateDoc(doc(firestore, 'users', currentUser.uid), {
         name: name.trim(),
         phoneNumber: phoneNumber.trim() || null,
         photoURL: photoURL.trim() || null,
       });
 
-      toast({
-        title: 'تم التحديث بنجاح! ✅',
-        description: 'تم حفظ بياناتك الشخصية',
-      });
-    } catch (error: any) {
-      console.error('Profile update error:', error);
-      toast({
-        title: 'فشل التحديث',
-        description: 'حدث خطأ أثناء تحديث الملف الشخصي',
-        variant: 'destructive',
-      });
+      setProfileSaved(true);
+      toast({ title: 'تم الحفظ', description: 'تم تحديث بياناتك الشخصية بنجاح' });
+    } catch {
+      toast({ title: 'فشل التحديث', description: 'حدث خطأ أثناء تحديث الملف الشخصي', variant: 'destructive' });
     } finally {
       setLoadingProfile(false);
     }
@@ -324,7 +263,6 @@ export default function ProfilePage() {
   const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Validate all fields
     const errors: Record<string, string> = {};
     ['currentPassword', 'newPassword', 'confirmNewPassword'].forEach(field => {
       const value = field === 'currentPassword' ? currentPassword : field === 'newPassword' ? newPassword : confirmNewPassword;
@@ -336,57 +274,36 @@ export default function ProfilePage() {
     setPasswordTouched({ currentPassword: true, newPassword: true, confirmNewPassword: true });
 
     if (Object.keys(errors).length > 0) {
-      toast({
-        title: 'خطأ في البيانات',
-        description: 'يرجى تصحيح الأخطاء في النموذج',
-        variant: 'destructive',
-      });
+      toast({ title: 'خطأ في البيانات', description: 'يرجى تصحيح الأخطاء', variant: 'destructive' });
       return;
     }
 
     if (!auth?.currentUser) {
-      toast({
-        title: 'خطأ',
-        description: 'لم يتم العثور على بيانات المستخدم',
-        variant: 'destructive',
-      });
+      toast({ title: 'خطأ', description: 'لم يتم العثور على بيانات المستخدم', variant: 'destructive' });
       return;
     }
 
     setLoadingPassword(true);
 
     try {
-      // Note: In production, you should re-authenticate the user first
-      // using reauthenticateWithCredential before changing password
       await updatePassword(auth.currentUser, newPassword);
 
-      toast({
-        title: 'تم تغيير كلمة السر! ✅',
-        description: 'تم تحديث كلمة السر بنجاح',
-      });
+      setPasswordSaved(true);
+      toast({ title: 'تم تغيير كلمة السر', description: 'تم تحديث كلمة السر بنجاح' });
 
-      // Clear password fields
       setCurrentPassword('');
       setNewPassword('');
       setConfirmNewPassword('');
       setPasswordTouched({});
       setPasswordErrors({});
     } catch (error: any) {
-      console.error('Password update error:', error);
-
       let errorMessage = 'حدث خطأ أثناء تغيير كلمة السر';
-
       if (error.code === 'auth/requires-recent-login') {
         errorMessage = 'يجب تسجيل الدخول مرة أخرى لتغيير كلمة السر';
       } else if (error.code === 'auth/weak-password') {
         errorMessage = 'كلمة السر ضعيفة جداً';
       }
-
-      toast({
-        title: 'فشل التحديث',
-        description: errorMessage,
-        variant: 'destructive',
-      });
+      toast({ title: 'فشل التحديث', description: errorMessage, variant: 'destructive' });
     } finally {
       setLoadingPassword(false);
     }
@@ -395,43 +312,49 @@ export default function ProfilePage() {
   // Sign out
   const handleSignOut = async () => {
     if (!auth) return;
-
     setLoadingSignOut(true);
-
     try {
       await signOut(auth);
-      toast({
-        title: 'تم تسجيل الخروج',
-        description: 'نراك قريباً!',
-      });
+      toast({ title: 'تم تسجيل الخروج', description: 'نراك قريباً!' });
       router.push('/login');
-    } catch (error) {
-      console.error('Sign out error:', error);
-      toast({
-        title: 'خطأ',
-        description: 'حدث خطأ أثناء تسجيل الخروج',
-        variant: 'destructive',
-      });
+    } catch {
+      toast({ title: 'خطأ', description: 'حدث خطأ أثناء تسجيل الخروج', variant: 'destructive' });
     } finally {
       setLoadingSignOut(false);
     }
   };
 
+  // Password strength indicator
+  const getPasswordStrength = (pw: string) => {
+    if (!pw) return { score: 0, label: '', color: '' };
+    let score = 0;
+    if (pw.length >= 6) score++;
+    if (pw.length >= 10) score++;
+    if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) score++;
+    if (/[0-9]/.test(pw)) score++;
+    if (/[^a-zA-Z0-9]/.test(pw)) score++;
+
+    if (score <= 2) return { score, label: 'ضعيفة', color: 'bg-red-500' };
+    if (score <= 3) return { score, label: 'متوسطة', color: 'bg-amber-500' };
+    return { score, label: 'قوية', color: 'bg-emerald-500' };
+  };
+
   if (userLoading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Loader2 className="w-8 h-8 animate-spin text-purple-600" />
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <div className="flex flex-col items-center gap-3">
+          <Loader2 className="w-8 h-8 animate-spin text-emerald-600" />
+          <p className="text-sm text-muted-foreground">جاري تحميل الملف الشخصي...</p>
+        </div>
       </div>
     );
   }
 
   if (!currentUser) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Alert variant="destructive">
-          <AlertDescription>
-            لم يتم العثور على بيانات المستخدم
-          </AlertDescription>
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <Alert variant="destructive" className="max-w-md">
+          <AlertDescription>لم يتم العثور على بيانات المستخدم</AlertDescription>
         </Alert>
       </div>
     );
@@ -439,162 +362,181 @@ export default function ProfilePage() {
 
   const initials = currentUser.name
     ?.split(' ')
-    .map(n => n[0])
+    .map((n: string) => n[0])
     .join('')
     .toUpperCase()
     .slice(0, 2) || 'U';
 
-  return (
-    <div className="container max-w-4xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-4 sm:space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-bold">الملف الشخصي</h1>
-        <p className="text-sm sm:text-base text-gray-500 dark:text-gray-400 mt-1">
-          إدارة معلوماتك الشخصية وإعدادات الحساب
-        </p>
-      </div>
+  const roleInfo = ROLE_LABELS[currentUser.role || ''] || { label: 'مستخدم', color: 'bg-gray-500/10 text-gray-600 border-gray-500/20' };
+  const pwStrength = getPasswordStrength(newPassword);
 
-      {/* User Info Card */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center gap-4 sm:gap-6">
-            <div className="relative">
-              <Avatar className="w-24 h-24">
-                <AvatarImage src={photoURL || currentUser.photoURL || undefined} />
-                <AvatarFallback className="text-2xl bg-gradient-to-br from-purple-500 to-blue-500 text-white">
+  return (
+    <div className="container max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6">
+      {/* Hero Profile Card */}
+      <Card className="overflow-hidden border-0 shadow-xl">
+        {/* Gradient Banner */}
+        <div className="h-28 sm:h-36 bg-gradient-to-l from-emerald-600 via-teal-600 to-cyan-600 relative">
+          <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDAiIGhlaWdodD0iNDAiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGNpcmNsZSBjeD0iMjAiIGN5PSIyMCIgcj0iMSIgZmlsbD0icmdiYSgyNTUsMjU1LDI1NSwwLjEpIi8+PC9zdmc+')] opacity-50" />
+        </div>
+
+        <CardContent className="relative px-6 pb-6">
+          {/* Avatar — overlapping the banner */}
+          <div className="flex flex-col sm:flex-row items-center sm:items-end gap-4 -mt-16 sm:-mt-14">
+            <div className="relative group">
+              <Avatar className="w-28 h-28 sm:w-32 sm:h-32 border-4 border-white dark:border-slate-900 shadow-lg">
+                <AvatarImage src={photoURL || undefined} className="object-cover" />
+                <AvatarFallback className="text-3xl sm:text-4xl font-bold bg-gradient-to-br from-emerald-500 to-teal-600 text-white">
                   {initials}
                 </AvatarFallback>
               </Avatar>
+
+              {/* Upload overlay on hover */}
+              <div
+                className="absolute inset-0 rounded-full bg-black/50 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer border-4 border-transparent"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {loadingPhotoUpload ? (
+                  <Loader2 className="w-7 h-7 text-white animate-spin" />
+                ) : (
+                  <Camera className="w-7 h-7 text-white" />
+                )}
+              </div>
               <input
+                ref={fileInputRef}
                 type="file"
-                id="photo-upload"
                 accept="image/jpeg,image/png,image/jpg,image/webp"
                 onChange={handlePhotoUpload}
                 className="hidden"
                 disabled={loadingPhotoUpload}
               />
-              <label
-                htmlFor="photo-upload"
-                className={`absolute bottom-0 right-0 w-8 h-8 bg-gradient-to-br from-purple-600 to-blue-600 rounded-full flex items-center justify-center cursor-pointer hover:scale-110 transition-transform shadow-lg ${loadingPhotoUpload ? 'opacity-50 cursor-not-allowed' : ''}`}
-              >
-                {loadingPhotoUpload ? (
-                  <Loader2 className="w-4 h-4 text-white animate-spin" />
-                ) : (
-                  <Camera className="w-4 h-4 text-white" />
-                )}
-              </label>
             </div>
 
-            <div className="flex-1">
-              <h2 className="text-xl sm:text-2xl font-bold">{currentUser.name}</h2>
-              <p className="text-gray-500 dark:text-gray-400">{currentUser.email}</p>
-              <div className="mt-2">
-                <Badge className="bg-gradient-to-r from-purple-600 to-blue-600">
-                  {currentUser.role ? ROLE_LABELS[currentUser.role] || currentUser.role : 'مستخدم'}
+            <div className="flex-1 text-center sm:text-right sm:pb-1">
+              <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
+                {currentUser.name || 'مستخدم'}
+              </h1>
+              <p className="text-muted-foreground mt-0.5">{currentUser.email}</p>
+              <div className="flex items-center gap-2 mt-2 justify-center sm:justify-start">
+                <Badge variant="outline" className={`${roleInfo.color} border font-medium`}>
+                  <Shield className="w-3 h-3 ml-1" />
+                  {roleInfo.label}
                 </Badge>
               </div>
             </div>
+
+            {/* Photo actions */}
+            <div className="flex gap-2 sm:pb-1">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={loadingPhotoUpload}
+                className="text-xs"
+              >
+                {loadingPhotoUpload ? <Loader2 className="w-3.5 h-3.5 ml-1 animate-spin" /> : <ImagePlus className="w-3.5 h-3.5 ml-1" />}
+                {loadingPhotoUpload ? 'جارٍ الرفع...' : 'تغيير الصورة'}
+              </Button>
+              {photoURL && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleRemovePhoto}
+                  className="text-xs text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                >
+                  <Trash2 className="w-3.5 h-3.5 ml-1" />
+                  حذف
+                </Button>
+              )}
+            </div>
           </div>
-        </CardHeader>
+        </CardContent>
       </Card>
 
       {/* Profile Information */}
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <User className="w-5 h-5" />
+        <CardHeader className="pb-4">
+          <CardTitle className="flex items-center gap-2 text-lg">
+            <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center">
+              <User className="w-4 h-4 text-emerald-600" />
+            </div>
             المعلومات الشخصية
           </CardTitle>
-          <CardDescription>
-            تحديث البيانات الأساسية لملفك الشخصي
-          </CardDescription>
+          <CardDescription>تحديث بياناتك الأساسية</CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleUpdateProfile} className="space-y-4">
-            {/* Name */}
-            <div className="space-y-2">
-              <Label htmlFor="name">
-                الاسم الكامل <span className="text-red-500">*</span>
-              </Label>
-              <Input
-                id="name"
-                value={name}
-                onChange={(e) => handleProfileFieldChange('name', e.target.value)}
-                onBlur={(e) => handleProfileFieldBlur('name', e.target.value)}
-                disabled={loadingProfile}
-                className={profileErrors.name && profileTouched.name ? 'border-red-500' : ''}
-              />
-              {profileErrors.name && profileTouched.name && (
-                <p className="text-sm text-red-500">⚠️ {profileErrors.name}</p>
-              )}
+          <form onSubmit={handleUpdateProfile} className="space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              {/* Name */}
+              <div className="space-y-2">
+                <Label htmlFor="name" className="text-sm font-medium">
+                  الاسم الكامل <span className="text-red-500">*</span>
+                </Label>
+                <div className="relative">
+                  <User className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input
+                    id="name"
+                    value={name}
+                    onChange={(e) => handleProfileFieldChange('name', e.target.value)}
+                    onBlur={(e) => handleProfileFieldBlur('name', e.target.value)}
+                    disabled={loadingProfile}
+                    className={`pr-10 ${profileErrors.name && profileTouched.name ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
+                  />
+                </div>
+                {profileErrors.name && profileTouched.name && (
+                  <p className="text-xs text-red-500">{profileErrors.name}</p>
+                )}
+              </div>
+
+              {/* Phone */}
+              <div className="space-y-2">
+                <Label htmlFor="phoneNumber" className="text-sm font-medium">رقم الهاتف</Label>
+                <div className="relative">
+                  <Phone className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input
+                    id="phoneNumber"
+                    type="tel"
+                    dir="ltr"
+                    placeholder="01234567890"
+                    value={phoneNumber}
+                    onChange={(e) => handleProfileFieldChange('phoneNumber', e.target.value)}
+                    onBlur={(e) => handleProfileFieldBlur('phoneNumber', e.target.value)}
+                    disabled={loadingProfile}
+                    className={`pr-10 text-left ${profileErrors.phoneNumber && profileTouched.phoneNumber ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
+                  />
+                </div>
+                {profileErrors.phoneNumber && profileTouched.phoneNumber && (
+                  <p className="text-xs text-red-500">{profileErrors.phoneNumber}</p>
+                )}
+              </div>
             </div>
 
             {/* Email (Read-only) */}
             <div className="space-y-2">
-              <Label htmlFor="email">البريد الإلكتروني</Label>
-              <Input
-                id="email"
-                type="email"
-                value={currentUser.email}
-                disabled
-                className="bg-gray-100 dark:bg-gray-800 cursor-not-allowed"
-              />
-              <p className="text-xs text-gray-500">
-                لا يمكن تغيير البريد الإلكتروني
-              </p>
-            </div>
-
-            {/* Phone */}
-            <div className="space-y-2">
-              <Label htmlFor="phoneNumber">رقم الهاتف</Label>
-              <Input
-                id="phoneNumber"
-                type="tel"
-                placeholder="01234567890"
-                value={phoneNumber}
-                onChange={(e) => handleProfileFieldChange('phoneNumber', e.target.value)}
-                onBlur={(e) => handleProfileFieldBlur('phoneNumber', e.target.value)}
-                disabled={loadingProfile}
-                className={profileErrors.phoneNumber && profileTouched.phoneNumber ? 'border-red-500' : ''}
-              />
-              {profileErrors.phoneNumber && profileTouched.phoneNumber && (
-                <p className="text-sm text-red-500">⚠️ {profileErrors.phoneNumber}</p>
-              )}
-            </div>
-
-            {/* Photo URL */}
-            <div className="space-y-2">
-              <Label htmlFor="photoURL">رابط الصورة الشخصية</Label>
-              <Input
-                id="photoURL"
-                type="url"
-                placeholder="https://example.com/photo.jpg"
-                value={photoURL}
-                onChange={(e) => handleProfileFieldChange('photoURL', e.target.value)}
-                onBlur={(e) => handleProfileFieldBlur('photoURL', e.target.value)}
-                disabled={loadingProfile}
-                className={profileErrors.photoURL && profileTouched.photoURL ? 'border-red-500' : ''}
-              />
-              {profileErrors.photoURL && profileTouched.photoURL && (
-                <p className="text-sm text-red-500">⚠️ {profileErrors.photoURL}</p>
-              )}
+              <Label htmlFor="email" className="text-sm font-medium">البريد الإلكتروني</Label>
+              <div className="relative">
+                <Mail className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <Input
+                  id="email"
+                  type="email"
+                  value={currentUser.email}
+                  disabled
+                  className="pr-10 bg-muted/50 cursor-not-allowed text-muted-foreground"
+                />
+              </div>
+              <p className="text-xs text-muted-foreground">لا يمكن تغيير البريد الإلكتروني</p>
             </div>
 
             <Button
               type="submit"
               disabled={loadingProfile}
-              className="w-full sm:w-auto"
+              className="bg-emerald-600 hover:bg-emerald-700 text-white"
             >
               {loadingProfile ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  جارٍ الحفظ...
-                </>
+                <><Loader2 className="ml-2 h-4 w-4 animate-spin" />جارٍ الحفظ...</>
+              ) : profileSaved ? (
+                <><CheckCircle2 className="ml-2 h-4 w-4" />تم الحفظ</>
               ) : (
-                <>
-                  <Save className="mr-2 h-4 w-4" />
-                  حفظ التغييرات
-                </>
+                <><Save className="ml-2 h-4 w-4" />حفظ التغييرات</>
               )}
             </Button>
           </form>
@@ -606,154 +548,152 @@ export default function ProfilePage() {
 
       {/* Change Password */}
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Lock className="w-5 h-5" />
+        <CardHeader className="pb-4">
+          <CardTitle className="flex items-center gap-2 text-lg">
+            <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center">
+              <Lock className="w-4 h-4 text-amber-600" />
+            </div>
             تغيير كلمة السر
           </CardTitle>
-          <CardDescription>
-            تحديث كلمة السر الخاصة بحسابك
-          </CardDescription>
+          <CardDescription>تحديث كلمة السر الخاصة بحسابك</CardDescription>
         </CardHeader>
         <CardContent>
-          <form onSubmit={handleUpdatePassword} className="space-y-4">
+          <form onSubmit={handleUpdatePassword} className="space-y-5">
             {/* Current Password */}
             <div className="space-y-2">
-              <Label htmlFor="currentPassword">
+              <Label htmlFor="currentPassword" className="text-sm font-medium">
                 كلمة السر الحالية <span className="text-red-500">*</span>
               </Label>
               <div className="relative">
                 <Input
                   id="currentPassword"
                   type={showCurrentPassword ? 'text' : 'password'}
-                  placeholder="********"
+                  placeholder="••••••••"
                   value={currentPassword}
                   onChange={(e) => handlePasswordFieldChange('currentPassword', e.target.value)}
                   onBlur={(e) => handlePasswordFieldBlur('currentPassword', e.target.value)}
                   disabled={loadingPassword}
-                  className={`pr-10 ${passwordErrors.currentPassword && passwordTouched.currentPassword ? 'border-red-500' : ''}`}
+                  className={`pl-10 ${passwordErrors.currentPassword && passwordTouched.currentPassword ? 'border-red-500' : ''}`}
                 />
                 <button
                   type="button"
                   onClick={() => setShowCurrentPassword(!showCurrentPassword)}
-                  className="absolute right-3 top-3 text-gray-400 hover:text-gray-600"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
                 >
                   {showCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
               {passwordErrors.currentPassword && passwordTouched.currentPassword && (
-                <p className="text-sm text-red-500">⚠️ {passwordErrors.currentPassword}</p>
+                <p className="text-xs text-red-500">{passwordErrors.currentPassword}</p>
               )}
             </div>
 
-            {/* New Password */}
-            <div className="space-y-2">
-              <Label htmlFor="newPassword">
-                كلمة السر الجديدة <span className="text-red-500">*</span>
-              </Label>
-              <div className="relative">
-                <Input
-                  id="newPassword"
-                  type={showNewPassword ? 'text' : 'password'}
-                  placeholder="********"
-                  value={newPassword}
-                  onChange={(e) => handlePasswordFieldChange('newPassword', e.target.value)}
-                  onBlur={(e) => handlePasswordFieldBlur('newPassword', e.target.value)}
-                  disabled={loadingPassword}
-                  className={`pr-10 ${passwordErrors.newPassword && passwordTouched.newPassword ? 'border-red-500' : ''}`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowNewPassword(!showNewPassword)}
-                  className="absolute right-3 top-3 text-gray-400 hover:text-gray-600"
-                >
-                  {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              {/* New Password */}
+              <div className="space-y-2">
+                <Label htmlFor="newPassword" className="text-sm font-medium">
+                  كلمة السر الجديدة <span className="text-red-500">*</span>
+                </Label>
+                <div className="relative">
+                  <Input
+                    id="newPassword"
+                    type={showNewPassword ? 'text' : 'password'}
+                    placeholder="••••••••"
+                    value={newPassword}
+                    onChange={(e) => handlePasswordFieldChange('newPassword', e.target.value)}
+                    onBlur={(e) => handlePasswordFieldBlur('newPassword', e.target.value)}
+                    disabled={loadingPassword}
+                    className={`pl-10 ${passwordErrors.newPassword && passwordTouched.newPassword ? 'border-red-500' : ''}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword(!showNewPassword)}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+                {passwordErrors.newPassword && passwordTouched.newPassword && (
+                  <p className="text-xs text-red-500">{passwordErrors.newPassword}</p>
+                )}
+                {/* Strength indicator */}
+                {newPassword && (
+                  <div className="space-y-1.5">
+                    <div className="flex gap-1">
+                      {[1, 2, 3, 4, 5].map(i => (
+                        <div key={i} className={`h-1 flex-1 rounded-full transition-colors ${i <= pwStrength.score ? pwStrength.color : 'bg-muted'}`} />
+                      ))}
+                    </div>
+                    <p className={`text-xs ${pwStrength.score <= 2 ? 'text-red-500' : pwStrength.score <= 3 ? 'text-amber-500' : 'text-emerald-500'}`}>
+                      قوة كلمة السر: {pwStrength.label}
+                    </p>
+                  </div>
+                )}
               </div>
-              {passwordErrors.newPassword && passwordTouched.newPassword && (
-                <p className="text-sm text-red-500">⚠️ {passwordErrors.newPassword}</p>
-              )}
-            </div>
 
-            {/* Confirm New Password */}
-            <div className="space-y-2">
-              <Label htmlFor="confirmNewPassword">
-                تأكيد كلمة السر الجديدة <span className="text-red-500">*</span>
-              </Label>
-              <div className="relative">
-                <Input
-                  id="confirmNewPassword"
-                  type={showConfirmPassword ? 'text' : 'password'}
-                  placeholder="********"
-                  value={confirmNewPassword}
-                  onChange={(e) => handlePasswordFieldChange('confirmNewPassword', e.target.value)}
-                  onBlur={(e) => handlePasswordFieldBlur('confirmNewPassword', e.target.value)}
-                  disabled={loadingPassword}
-                  className={`pr-10 ${passwordErrors.confirmNewPassword && passwordTouched.confirmNewPassword ? 'border-red-500' : ''}`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                  className="absolute right-3 top-3 text-gray-400 hover:text-gray-600"
-                >
-                  {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
+              {/* Confirm New Password */}
+              <div className="space-y-2">
+                <Label htmlFor="confirmNewPassword" className="text-sm font-medium">
+                  تأكيد كلمة السر الجديدة <span className="text-red-500">*</span>
+                </Label>
+                <div className="relative">
+                  <Input
+                    id="confirmNewPassword"
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    placeholder="••••••••"
+                    value={confirmNewPassword}
+                    onChange={(e) => handlePasswordFieldChange('confirmNewPassword', e.target.value)}
+                    onBlur={(e) => handlePasswordFieldBlur('confirmNewPassword', e.target.value)}
+                    disabled={loadingPassword}
+                    className={`pl-10 ${passwordErrors.confirmNewPassword && passwordTouched.confirmNewPassword ? 'border-red-500' : ''}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+                {passwordErrors.confirmNewPassword && passwordTouched.confirmNewPassword && (
+                  <p className="text-xs text-red-500">{passwordErrors.confirmNewPassword}</p>
+                )}
               </div>
-              {passwordErrors.confirmNewPassword && passwordTouched.confirmNewPassword && (
-                <p className="text-sm text-red-500">⚠️ {passwordErrors.confirmNewPassword}</p>
-              )}
             </div>
 
             <Button
               type="submit"
               disabled={loadingPassword}
-              className="w-full sm:w-auto"
+              variant="outline"
+              className="border-amber-500/30 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/30"
             >
               {loadingPassword ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  جارٍ التحديث...
-                </>
+                <><Loader2 className="ml-2 h-4 w-4 animate-spin" />جارٍ التحديث...</>
+              ) : passwordSaved ? (
+                <><CheckCircle2 className="ml-2 h-4 w-4" />تم التغيير</>
               ) : (
-                <>
-                  <Lock className="mr-2 h-4 w-4" />
-                  تغيير كلمة السر
-                </>
+                <><Lock className="ml-2 h-4 w-4" />تغيير كلمة السر</>
               )}
             </Button>
           </form>
         </CardContent>
       </Card>
 
-      {/* Danger Zone */}
-      <Card className="border-red-200 dark:border-red-900">
-        <CardHeader>
-          <CardTitle className="text-red-600 dark:text-red-400">منطقة الخطر</CardTitle>
-          <CardDescription>
-            إجراءات لا يمكن التراجع عنها
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Button
-            variant="destructive"
-            onClick={handleSignOut}
-            disabled={loadingSignOut}
-            className="w-full sm:w-auto"
-          >
-            {loadingSignOut ? (
-              <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                جارٍ تسجيل الخروج...
-              </>
-            ) : (
-              <>
-                <LogOut className="mr-2 h-4 w-4" />
-                تسجيل الخروج
-              </>
-            )}
-          </Button>
-        </CardContent>
-      </Card>
+      {/* Sign Out */}
+      <div className="flex justify-center pt-2 pb-8">
+        <Button
+          variant="ghost"
+          onClick={handleSignOut}
+          disabled={loadingSignOut}
+          className="text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+        >
+          {loadingSignOut ? (
+            <><Loader2 className="ml-2 h-4 w-4 animate-spin" />جارٍ تسجيل الخروج...</>
+          ) : (
+            <><LogOut className="ml-2 h-4 w-4" />تسجيل الخروج</>
+          )}
+        </Button>
+      </div>
     </div>
   );
 }

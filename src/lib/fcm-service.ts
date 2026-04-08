@@ -3,7 +3,7 @@ import { doc, updateDoc } from 'firebase/firestore';
 import type { Firestore } from 'firebase/firestore';
 
 // VAPID Key from environment variables
-const VAPID_KEY = process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY;
+const VAPID_KEY = process.env.NEXT_PUBLIC_FIREBASE_VAPID_KEY?.trim();
 
 /**
  * Check if FCM is supported in the current browser
@@ -56,9 +56,9 @@ export async function getFCMToken(firebaseApp: any): Promise<string | null> {
     }
 
     // Check if VAPID key is configured
-    if (!VAPID_KEY) {
+    if (!VAPID_KEY || VAPID_KEY === 'YOUR_VAPID_KEY_HERE') {
       console.error('VAPID key is not configured. Please add NEXT_PUBLIC_FIREBASE_VAPID_KEY to .env');
-      return null;
+      throw new Error('مفتاح VAPID غير مهيأ. تواصل مع مدير النظام لإعداد الإشعارات.');
     }
 
     // Request permission
@@ -77,7 +77,6 @@ export async function getFCMToken(firebaseApp: any): Promise<string | null> {
     });
 
     if (token) {
-
       return token;
     } else {
       console.warn('No registration token available');
@@ -85,6 +84,11 @@ export async function getFCMToken(firebaseApp: any): Promise<string | null> {
     }
   } catch (error: any) {
     console.error('Error getting FCM token:', error);
+
+    // Re-throw configuration errors so they reach the UI
+    if (error.message?.includes('VAPID')) {
+      throw error;
+    }
 
     // Provide helpful error messages
     if (error.code === 'messaging/permission-blocked') {

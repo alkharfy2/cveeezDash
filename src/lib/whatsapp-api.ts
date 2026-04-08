@@ -325,6 +325,7 @@ export interface WhatsAppTemplate {
   category: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   components: any[];
+  quality_score?: { score: string };
 }
 
 export async function getMessageTemplates(): Promise<WhatsAppTemplate[]> {
@@ -332,7 +333,7 @@ export async function getMessageTemplates(): Promise<WhatsAppTemplate[]> {
   if (!waba) throw new Error('WHATSAPP_BUSINESS_ACCOUNT_ID غير معرّف');
 
   const data = await callWhatsAppApi(
-    `${waba}/message_templates?fields=id,name,language,status,category,components&limit=100`,
+    `${waba}/message_templates?fields=id,name,language,status,category,components,quality_score&limit=100`,
     'GET'
   );
 
@@ -344,6 +345,7 @@ export async function getMessageTemplates(): Promise<WhatsAppTemplate[]> {
     status: t.status,
     category: t.category,
     components: t.components || [],
+    quality_score: t.quality_score || null,
   }));
 }
 

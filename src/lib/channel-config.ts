@@ -1,0 +1,82 @@
+// Channel configuration for unified WhatsApp inbox
+// Cveeez (CV line) + PromptMaster (Sales line)
+
+export type WhatsAppChannel = 'cveeez' | 'promptmaster';
+
+export interface ChannelConfig {
+  id: WhatsAppChannel;
+  label: string;
+  labelEn: string;
+  color: string;
+  bgColor: string;
+  borderColor: string;
+  badgeClass: string;
+  textColor: string;
+  bubbleColor: string;
+  // Firestore collections
+  conversationsCollection: string;
+  messagesCollection: string;
+  // API endpoints
+  sendEndpoint: string;
+  aiEndpoint: string;
+  aiSuggestionEndpoint: string;
+  uploadEndpoint: string;
+  conversationsEndpoint: string;
+  leadStatusEndpoint: string;
+  // Features
+  enableTasks: boolean;
+  enableRegisterSale: boolean;
+}
+
+export const CHANNELS: Record<WhatsAppChannel, ChannelConfig> = {
+  cveeez: {
+    id: 'cveeez',
+    label: 'سيفيز',
+    labelEn: 'Cveeez',
+    color: '#3B82F6',
+    bgColor: 'bg-blue-50 dark:bg-blue-950/30',
+    borderColor: 'border-blue-400',
+    badgeClass: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300',
+    textColor: 'text-blue-600 dark:text-blue-400',
+    bubbleColor: 'bg-blue-500',
+    conversationsCollection: 'whatsapp_conversations',
+    messagesCollection: 'whatsapp_messages',
+    sendEndpoint: '/api/whatsapp/send',
+    aiEndpoint: '/api/whatsapp/ai',
+    aiSuggestionEndpoint: '/api/whatsapp/ai-suggestion',
+    uploadEndpoint: '/api/whatsapp/upload-send',
+    conversationsEndpoint: '/api/whatsapp/conversations',
+    leadStatusEndpoint: '/api/whatsapp/lead-status',
+    enableTasks: true,
+    enableRegisterSale: false,
+  },
+  promptmaster: {
+    id: 'promptmaster',
+    label: 'برومبت ماستر',
+    labelEn: 'PromptMaster',
+    color: '#F97316',
+    bgColor: 'bg-orange-50 dark:bg-orange-950/30',
+    borderColor: 'border-orange-400',
+    badgeClass: 'bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300',
+    textColor: 'text-orange-600 dark:text-orange-400',
+    bubbleColor: 'bg-orange-500',
+    conversationsCollection: 'sales_whatsapp_conversations',
+    messagesCollection: 'sales_whatsapp_messages',
+    sendEndpoint: '/api/whatsapp/send-sales',
+    aiEndpoint: '/api/whatsapp/sales-ai-suggest',
+    aiSuggestionEndpoint: '/api/whatsapp/sales-ai-suggestion',
+    uploadEndpoint: '/api/whatsapp/upload-send-sales',
+    conversationsEndpoint: '/api/whatsapp/conversations-sales',
+    leadStatusEndpoint: '/api/whatsapp/lead-status-sales',
+    enableTasks: true,
+    enableRegisterSale: true,
+  },
+};
+
+export function getChannelConfig(channel: WhatsAppChannel): ChannelConfig {
+  return CHANNELS[channel];
+}
+
+export function getChannelById(id: string): ChannelConfig | undefined {
+  return CHANNELS[id as WhatsAppChannel];
+}

@@ -65,7 +65,7 @@ export function QCChecklistTab({ task, user, onChecklistUpdate, onVisualQcResult
   const [savingNotes, setSavingNotes] = useState(false);
 
   // الأدوار اللي تقدر تعمل فحص AI
-  const canRunQc = ['admin', 'team_leader', 'designer_manager', 'moderator_manager'].includes(user?.role || '');
+  const canRunQc = ['admin', 'team_leader', 'designer_manager', 'moderator_manager', 'designer', 'moderator'].includes(user?.role || '');
 
   const qcChecklist: TaskQCChecklist | undefined = task.qcChecklist;
   const { canEdit, saving, toggleItem } = useQCChecklist({

@@ -146,14 +146,15 @@ export default function CreateTaskPage() {
         // تحميل الحملات النشطة فقط
         const campaignsQuery = query(
           collection(firestore, 'campaigns'),
-          where('isActive', '==', true),
           orderBy('name', 'asc')
         );
         const campaignsSnap = await getDocs(campaignsQuery);
-        const campaignsData = campaignsSnap.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        })) as Campaign[];
+        const campaignsData = (campaignsSnap.docs
+          .map((doc) => ({
+            id: doc.id,
+            ...doc.data(),
+          })) as Campaign[])
+          .filter((c) => c.isActive === true);
         setCampaigns(campaignsData);
       } catch (error) {
         console.error('Error loading users:', error);

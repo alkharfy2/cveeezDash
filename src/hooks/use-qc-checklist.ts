@@ -33,9 +33,8 @@ export function useQCChecklist({ taskId, userId, userRole, taskDesignerId }: Use
   const { toast } = useToast();
   const [saving, setSaving] = useState(false);
 
-  // الأدوار الإدارية فقط تقدر تملا الـ QC (المدير، تيم ليدر، مدير المصممين، مدير المودريتور)
-  // المصمم والمودريتور يشوفوا النتيجة بس
-  const qcRoles = ['admin', 'team_leader', 'designer_manager', 'moderator_manager'];
+  // الأدوار اللي تقدر تملا الـ QC (المدير، تيم ليدر، مدير المصممين، مدير المودريتور، المصمم، المودريتور)
+  const qcRoles = ['admin', 'team_leader', 'designer_manager', 'moderator_manager', 'designer', 'moderator'];
   const canEdit = qcRoles.includes(userRole);
   const canView = true; // الكل يقدر يشوف
 
@@ -48,7 +47,7 @@ export function useQCChecklist({ taskId, userId, userRole, taskDesignerId }: Use
         toast({
           variant: 'destructive',
           title: 'غير مسموح',
-          description: 'فحص الجودة مسموح فقط للمدير والتيم ليدر ومدير المصممين ومدير المودريتور',
+          description: 'فحص الجودة مسموح فقط للأدوار المصرح لها',
         });
         return currentChecklist || { items: {}, isComplete: false };
       }

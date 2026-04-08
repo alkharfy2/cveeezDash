@@ -6,8 +6,9 @@ import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Search, MessageSquare, BotOff } from 'lucide-react';
+import { Search, MessageSquare, BotOff, Banknote } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
 
 export interface ConversationItem {
   id: string;
@@ -29,6 +30,11 @@ export interface ConversationItem {
   feedbackRating?: number;
   feedbackLabel?: string;
   feedbackSent?: boolean;
+  hasPaymentScreenshot?: boolean;
+  lastPaymentAmount?: number;
+  lastPaymentCurrency?: string;
+  lastPaymentConfidence?: string;
+  channel?: WhatsAppChannel;
 }
 
 interface ConversationListProps {
@@ -38,6 +44,8 @@ interface ConversationListProps {
   searchQuery: string;
   onSearchChange: (query: string) => void;
   onSelect: (conversation: ConversationItem) => void;
+  channelFilter?: 'all' | WhatsAppChannel;
+  onChannelFilterChange?: (filter: 'all' | WhatsAppChannel) => void;
 }
 
 function getInitials(name: string, phone: string): string {
@@ -75,6 +83,8 @@ export function ConversationList({
   searchQuery,
   onSearchChange,
   onSelect,
+  channelFilter,
+  onChannelFilterChange,
 }: ConversationListProps) {
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [activeStatus, setActiveStatus] = useState<string | null>(null);
@@ -131,6 +141,29 @@ export function ConversationList({
             className="ps-9 h-9"
           />
         </div>
+        {/* Channel Filter */}
+        {onChannelFilterChange && (
+          <div className="flex gap-1 mt-2">
+            {([
+              { id: 'all' as const, label: 'الكل', color: '' },
+              { id: 'cveeez' as const, label: '🔵 سيفيز', color: 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border-blue-300' },
+              { id: 'promptmaster' as const, label: '🟠 برومبت', color: 'bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-300 border-orange-300' },
+            ]).map(ch => (
+              <button
+                key={ch.id}
+                onClick={() => onChannelFilterChange(ch.id)}
+                className={cn(
+                  'px-2 py-0.5 rounded text-[10px] border transition-all',
+                  channelFilter === ch.id
+                    ? (ch.color || 'bg-slate-200 dark:bg-slate-700 font-medium border-slate-300')
+                    : 'border-transparent text-muted-foreground hover:bg-slate-100 dark:hover:bg-slate-800'
+                )}
+              >
+                {ch.label}
+              </button>
+            ))}
+          </div>
+        )}
         {/* Status Filter */}
         <div className="flex gap-1 mt-2">
           {([
@@ -180,7 +213,7 @@ export function ConversationList({
       </div>
 
       {/* Conversation list */}
-      <ScrollArea className="flex-1">
+      <ScrollArea className="flex-1 [&>div>div]:!block">
         {filtered.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
             <MessageSquare className="h-10 w-10 mb-2 opacity-40" />
@@ -190,13 +223,16 @@ export function ConversationList({
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800/50">
-            {filtered.map((conv) => (
+            {filtered.map((conv) => {
+              const chConfig = conv.channel ? CHANNELS[conv.channel] : null;
+              return (
               <button
-                key={conv.id}
+                key={conv.id + (conv.channel || '')}
                 onClick={() => onSelect(conv)}
                 className={cn(
                   'w-full flex items-start gap-3 p-3 text-start transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50',
-                  selectedId === conv.id && 'bg-emerald-50 dark:bg-emerald-900/20 hover:bg-emerald-50 dark:hover:bg-emerald-900/20'
+                  selectedId === conv.id && 'bg-emerald-50 dark:bg-emerald-900/20 hover:bg-emerald-50 dark:hover:bg-emerald-900/20',
+                  chConfig && `border-s-[3px] ${chConfig.borderColor}`
                 )}
               >
                 {/* Avatar */}
@@ -221,28 +257,46 @@ export function ConversationList({
                 {/* Content */}
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-sm truncate">
-                      {conv.clientName || conv.clientPhone}
-                    </span>
-                    <span className="text-[11px] text-muted-foreground shrink-0">
-                      {formatTime(conv.lastMessageAt)}
-                    </span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className={cn(
+                        'font-medium text-sm truncate',
+                        conv.unreadCount > 0 && 'font-bold'
+                      )}>
+                        {conv.clientName || conv.clientPhone}
+                      </span>
+                      {chConfig && (
+                        <span className={cn('px-1.5 py-0 rounded text-[9px] font-medium shrink-0', chConfig.badgeClass)}>
+                          {chConfig.label}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {conv.unreadCount > 0 && (
+                        <Badge
+                          variant="default"
+                          className="bg-emerald-500 text-white h-5 min-w-[20px] rounded-full flex items-center justify-center text-[11px] font-bold px-1.5"
+                        >
+                          {conv.unreadCount}
+                        </Badge>
+                      )}
+                      <span className={cn(
+                        'text-[11px] shrink-0',
+                        conv.unreadCount > 0 ? 'text-emerald-600 dark:text-emerald-400 font-medium' : 'text-muted-foreground'
+                      )}>
+                        {formatTime(conv.lastMessageAt)}
+                      </span>
+                    </div>
                   </div>
-                  <div className="flex items-center justify-between gap-2 mt-0.5">
-                    <p className="text-xs text-muted-foreground truncate">
+                  <div className="flex items-center gap-2 mt-0.5">
+                    <p className={cn(
+                      'text-xs truncate',
+                      conv.unreadCount > 0 ? 'text-foreground font-medium' : 'text-muted-foreground'
+                    )}>
                       {conv.lastMessageDirection === 'outbound' && (
                         <span className="text-emerald-600 dark:text-emerald-400">← </span>
                       )}
                       {conv.lastMessage || '...'}
                     </p>
-                    {conv.unreadCount > 0 && (
-                      <Badge
-                        variant="default"
-                        className="bg-emerald-500 text-white h-5 min-w-[20px] flex items-center justify-center text-[10px] px-1.5 shrink-0"
-                      >
-                        {conv.unreadCount}
-                      </Badge>
-                    )}
                   </div>
                   <div className="flex items-center gap-1 mt-0.5">
                     {conv.assignedModeratorName && (
@@ -253,6 +307,12 @@ export function ConversationList({
                     {conv.aiPaused && (
                       <span className="flex items-center gap-0.5 text-[10px] text-orange-500 dark:text-orange-400" title="AI متوقف">
                         <BotOff className="h-3 w-3" />
+                      </span>
+                    )}
+                    {conv.hasPaymentScreenshot && (
+                      <span className="flex items-center gap-0.5 text-[10px] text-green-600 dark:text-green-400" title={`إيصال دفع${conv.lastPaymentAmount ? ` — ${conv.lastPaymentAmount} ${conv.lastPaymentCurrency || 'EGP'}` : ''}`}>
+                        <Banknote className="h-3 w-3" />
+                        {conv.lastPaymentAmount && <span>{conv.lastPaymentAmount}</span>}
                       </span>
                     )}
                     {conv.tags && conv.tags.length > 0 && (
@@ -267,7 +327,8 @@ export function ConversationList({
                   </div>
                 </div>
               </button>
-            ))}
+              );
+            })}
           </div>
         )}
       </ScrollArea>

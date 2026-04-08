@@ -89,7 +89,6 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'clients',              label: 'العملاء',              icon: User,              href: '/dashboard/clients',                roles: ['admin', 'team_leader', 'designer_manager', 'moderator_manager'] },
       { id: 'templates',            label: 'قوالب الرسائل',       icon: MessageSquareText, href: '/dashboard/templates',              roles: ['moderator', 'admin'] },
       { id: 'whatsapp',             label: 'واتساب',               icon: MessageCircle,     href: '/dashboard/whatsapp',               roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
-      { id: 'whatsapp-sales',        label: 'واتساب المبيعات',      icon: ShoppingCart,      href: '/dashboard/whatsapp-sales',          roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
       { id: 'whatsapp-analytics',    label: 'تحليلات واتساب',       icon: BarChart3,         href: '/dashboard/whatsapp-analytics',     roles: ['admin', 'team_leader'] },
     ],
   },
@@ -298,11 +297,8 @@ export function DashboardSidebar() {
         ...section,
         items: filterByRole(section.items).map(item => {
           // Inject real-time WhatsApp unread badge
-          if (item.id === 'whatsapp' && waUnreadCount > 0) {
-            return { ...item, badge: waUnreadCount };
-          }
-          if (item.id === 'whatsapp-sales' && waSalesUnreadCount > 0) {
-            return { ...item, badge: waSalesUnreadCount };
+          if (item.id === 'whatsapp' && (waUnreadCount + waSalesUnreadCount) > 0) {
+            return { ...item, badge: waUnreadCount + waSalesUnreadCount };
           }
           return item;
         }),

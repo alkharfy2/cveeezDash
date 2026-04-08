@@ -308,7 +308,7 @@ export async function uploadInboundMedia(
   messageWamid: string,
   mediaId: string,
   mimeType?: string
-): Promise<void> {
+): Promise<string | null> {
   const db = getDb();
   const msgRef = db.collection('whatsapp_messages').doc(messageWamid);
 
@@ -335,8 +335,10 @@ export async function uploadInboundMedia(
     const publicUrl = `${R2_PUBLIC_URL}/${filePath}`;
     await msgRef.update({ 'content.mediaUrl': publicUrl });
     console.log(`Media uploaded to R2 for message ${messageWamid}: ${publicUrl}`);
+    return publicUrl;
   } catch (mediaError) {
     console.error(`Failed to upload media for message ${messageWamid}:`, mediaError);
+    return null;
   }
 }
 
@@ -608,6 +610,7 @@ export async function getWhatsAppStats(): Promise<{
 export interface WhatsAppAISettings {
   aiEnabled: boolean;
   autoSendEnabled: boolean;
+  customInstructions?: string;
 }
 
 export async function getWhatsAppSettings(): Promise<WhatsAppAISettings> {
@@ -620,12 +623,77 @@ export async function getWhatsAppSettings(): Promise<WhatsAppAISettings> {
   return {
     aiEnabled: data.aiEnabled ?? false,
     autoSendEnabled: data.autoSendEnabled ?? false,
+    customInstructions: data.customInstructions ?? undefined,
   };
 }
 
 export async function updateWhatsAppSettings(settings: Partial<WhatsAppAISettings>): Promise<void> {
   const db = getDb();
   await db.collection('whatsapp_settings').doc('ai').set(settings, { merge: true });
+}
+
+// ====== Starred Replies (Few-Shot Learning) ======
+
+export interface StarredReply {
+  id: string;
+  conversationId: string;
+  messageId: string;
+  clientMessage: string;
+  moderatorReply: string;
+  intent?: string;
+  starredAt: { seconds: number };
+}
+
+export async function starReply(data: {
+  conversationId: string;
+  messageId: string;
+  clientMessage: string;
+  moderatorReply: string;
+}): Promise<string> {
+  const db = getDb();
+  const now = Timestamp.now();
+  const docRef = await db.collection('ai_starred_replies').add({
+    ...data,
+    starredAt: now,
+  });
+  return docRef.id;
+}
+
+export async function unstarReply(id: string): Promise<void> {
+  const db = getDb();
+  await db.collection('ai_starred_replies').doc(id).delete();
+}
+
+export async function unstarReplyByMessageId(messageId: string): Promise<void> {
+  const db = getDb();
+  const snap = await db.collection('ai_starred_replies')
+    .where('messageId', '==', messageId)
+    .limit(1)
+    .get();
+  if (!snap.empty) {
+    await snap.docs[0].ref.delete();
+  }
+}
+
+export async function getStarredReplies(): Promise<StarredReply[]> {
+  const db = getDb();
+  const snap = await db.collection('ai_starred_replies')
+    .orderBy('starredAt', 'desc')
+    .limit(20)
+    .get();
+  return snap.docs.map(doc => ({
+    id: doc.id,
+    ...doc.data(),
+  })) as StarredReply[];
+}
+
+export async function isMessageStarred(messageId: string): Promise<boolean> {
+  const db = getDb();
+  const snap = await db.collection('ai_starred_replies')
+    .where('messageId', '==', messageId)
+    .limit(1)
+    .get();
+  return !snap.empty;
 }
 
 // ====== AI Suggestions ======
@@ -704,15 +772,21 @@ export async function findBestModerator(): Promise<{ id: string; name: string } 
   const settings = await getDistributionSettings();
   if (!settings.distributionEnabled) return null;
 
-  // Get active moderators (roles: moderator, team_leader, moderator_manager)
-  const moderatorRoles = ['moderator', 'team_leader', 'moderator_manager'];
+  // Only assign to moderators (exclude team_leader, moderator_manager)
   const usersSnap = await db.collection('users')
     .where('isActive', '==', true)
+    .where('role', '==', 'moderator')
     .get();
 
+  // Only consider moderators who are currently online (lastSeenAt within last 10 minutes)
+  const tenMinutesAgo = Timestamp.fromMillis(Date.now() - 10 * 60 * 1000);
+
   const moderators = usersSnap.docs
-    .filter(doc => moderatorRoles.includes(doc.data().role))
     .filter(doc => !doc.data().isTrainee) // Exclude trainees
+    .filter(doc => {
+      const lastSeen = doc.data().lastSeenAt as Timestamp | undefined;
+      return lastSeen && lastSeen.toMillis() > tenMinutesAgo.toMillis();
+    })
     .map(doc => ({
       id: doc.id,
       uid: doc.data().uid as string,
@@ -774,6 +848,13 @@ export async function autoAssignConversation(conversationId: string): Promise<{ 
 
   await assignModerator(conversationId, moderator.id, moderator.name);
   return moderator;
+}
+
+export async function updateModeratorLastSeen(userId: string): Promise<void> {
+  const db = getDb();
+  await db.collection('users').doc(userId).update({
+    lastSeenAt: Timestamp.now(),
+  });
 }
 
 // ====== Auto Follow-up Pipeline (Server-side) ======

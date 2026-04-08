@@ -32,11 +32,12 @@ export async function GET() {
 export async function PATCH(request: NextRequest) {
   try {
     const body = await request.json();
-    const { aiEnabled, autoSendEnabled, distributionEnabled, distributionMode } = body;
+    const { aiEnabled, autoSendEnabled, distributionEnabled, distributionMode, customInstructions } = body;
 
-    const aiUpdates: Record<string, boolean> = {};
+    const aiUpdates: Record<string, unknown> = {};
     if (typeof aiEnabled === 'boolean') aiUpdates.aiEnabled = aiEnabled;
     if (typeof autoSendEnabled === 'boolean') aiUpdates.autoSendEnabled = autoSendEnabled;
+    if (typeof customInstructions === 'string') aiUpdates.customInstructions = customInstructions;
 
     const distUpdates: Record<string, unknown> = {};
     if (typeof distributionEnabled === 'boolean') distUpdates.distributionEnabled = distributionEnabled;

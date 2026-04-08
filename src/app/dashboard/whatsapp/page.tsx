@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useUser, useFirestore } from '@/firebase';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { collection, query, orderBy, onSnapshot } from 'firebase/firestore';
@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
 
 const ALLOWED_ROLES = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
 
@@ -25,10 +26,13 @@ export default function WhatsAppInboxPage() {
   const pendingConversationId = useRef(searchParams.get('conversation'));
 
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
+  const [salesConversations, setSalesConversations] = useState<ConversationItem[]>([]);
   const [convsLoading, setConvsLoading] = useState(true);
+  const [salesConvsLoading, setSalesConvsLoading] = useState(true);
   const [selectedConv, setSelectedConv] = useState<ConversationItem | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileShowChat, setMobileShowChat] = useState(false);
+  const [channelFilter, setChannelFilter] = useState<'all' | WhatsAppChannel>('all');
   const selectedConvRef = useRef<string | null>(null);
 
   // AI settings
@@ -37,6 +41,7 @@ export default function WhatsAppInboxPage() {
   const [distributionEnabled, setDistributionEnabled] = useState(false);
   const [distributionMode, setDistributionMode] = useState<'round_robin' | 'load_based'>('load_based');
   const [settingsLoading, setSettingsLoading] = useState(false);
+  const [customInstructions, setCustomInstructions] = useState('');
 
   // Follow-up settings
   const [followUpEnabled, setFollowUpEnabled] = useState(false);
@@ -47,6 +52,23 @@ export default function WhatsAppInboxPage() {
 
   const userRole = (user as { role?: string })?.role;
   const userId = (user as { uid?: string })?.uid || '';
+
+  // Heartbeat: update lastSeenAt every 2 minutes so distribution knows who's online
+  useEffect(() => {
+    if (!userId || !ALLOWED_ROLES.includes(userRole || '')) return;
+
+    const sendHeartbeat = () => {
+      fetch('/api/whatsapp/heartbeat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId }),
+      }).catch(() => {});
+    };
+
+    sendHeartbeat(); // Send immediately on page load
+    const interval = setInterval(sendHeartbeat, 2 * 60 * 1000); // Every 2 minutes
+    return () => clearInterval(interval);
+  }, [userId, userRole]);
 
   // Keep ref in sync with selected conversation
   useEffect(() => {
@@ -63,6 +85,7 @@ export default function WhatsAppInboxPage() {
         setAutoSendEnabled(data.autoSendEnabled ?? false);
         setDistributionEnabled(data.distributionEnabled ?? false);
         setDistributionMode(data.distributionMode ?? 'load_based');
+        setCustomInstructions(data.customInstructions ?? '');
         if (data.followUp) {
           setFollowUpEnabled(data.followUp.enabled ?? false);
           if (data.followUp.followUps?.length) setFollowUps(data.followUp.followUps);
@@ -97,7 +120,7 @@ export default function WhatsAppInboxPage() {
     }
   }, [user, userLoading, userRole, router]);
 
-  // Real-time conversations listener
+  // Real-time conversations listener (Cveeez)
   useEffect(() => {
     if (!firestore) return;
 
@@ -113,6 +136,7 @@ export default function WhatsAppInboxPage() {
         const convs = snapshot.docs.map((doc) => ({
           id: doc.id,
           ...doc.data(),
+          channel: 'cveeez' as const,
         })) as ConversationItem[];
         setConversations(convs);
         setConvsLoading(false);
@@ -143,6 +167,53 @@ export default function WhatsAppInboxPage() {
 
     return () => unsubscribe();
   }, [firestore]);
+
+  // Real-time conversations listener (PromptMaster / Sales)
+  useEffect(() => {
+    if (!firestore) return;
+
+    const q = query(
+      collection(firestore, 'sales_whatsapp_conversations'),
+      orderBy('lastMessageAt', 'desc')
+    );
+
+    const unsubscribe = onSnapshot(
+      q,
+      { includeMetadataChanges: true },
+      (snapshot) => {
+        const convs = snapshot.docs.map((doc) => ({
+          id: doc.id,
+          ...doc.data(),
+          channel: 'promptmaster' as const,
+        })) as ConversationItem[];
+        setSalesConversations(convs);
+        setSalesConvsLoading(false);
+
+        // Update selected conversation if it's a sales one
+        const currentId = selectedConvRef.current;
+        if (currentId) {
+          const updated = convs.find((c) => c.id === currentId);
+          if (updated) setSelectedConv(updated);
+        }
+      },
+      (error) => {
+        console.error('Error listening to sales conversations:', error);
+        setSalesConvsLoading(false);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [firestore]);
+
+  // Merge and sort conversations from both channels
+  const allConversations = useMemo(() => {
+    const merged = [...conversations, ...salesConversations];
+    merged.sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
+    if (channelFilter !== 'all') {
+      return merged.filter(c => c.channel === channelFilter);
+    }
+    return merged;
+  }, [conversations, salesConversations, channelFilter]);
 
   const handleSelectConversation = (conv: ConversationItem) => {
     setSelectedConv(conv);
@@ -180,7 +251,7 @@ export default function WhatsAppInboxPage() {
                 <Settings2 className="h-4 w-4" />
               </Button>
             </PopoverTrigger>
-            <PopoverContent className="w-72" align="end">
+            <PopoverContent className="w-80 max-h-[80vh] overflow-y-auto" align="end">
               <div className="space-y-4">
                 <h4 className="font-medium text-sm">إعدادات الذكاء الاصطناعي</h4>
                 <div className="flex items-center justify-between">
@@ -350,6 +421,41 @@ export default function WhatsAppInboxPage() {
                     </div>
                   )}
                 </div>
+
+                {/* AI Custom Instructions / Memory */}
+                <div className="border-t pt-3">
+                  <div className="flex items-center gap-2 mb-3">
+                    <Sparkles className="h-4 w-4 text-purple-500" />
+                    <h4 className="font-medium text-sm">ذاكرة الـ AI</h4>
+                  </div>
+                  <p className="text-xs text-muted-foreground mb-2">
+                    أضف معلومات ونعليمات إضافية للذكاء الاصطناعي (عروض، تفاصيل خدمات، سياسات...)
+                  </p>
+                  <Textarea
+                    className="text-xs min-h-[120px] resize-none"
+                    placeholder="مثال: حالياً بنقدم رصيد مجاني 100 جنيه لكل عميل جديد يسجل على الموقع..."
+                    value={customInstructions}
+                    onChange={(e) => setCustomInstructions(e.target.value)}
+                  />
+                  <Button
+                    size="sm"
+                    className="w-full h-8 text-xs mt-2"
+                    disabled={settingsLoading}
+                    onClick={async () => {
+                      setSettingsLoading(true);
+                      try {
+                        await fetch('/api/whatsapp/settings', {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ customInstructions }),
+                        });
+                      } catch (e) { console.error(e); }
+                      setSettingsLoading(false);
+                    }}
+                  >
+                    حفظ ذاكرة الـ AI
+                  </Button>
+                </div>
               </div>
             </PopoverContent>
           </Popover>
@@ -365,12 +471,14 @@ export default function WhatsAppInboxPage() {
         )}
       >
         <ConversationList
-          conversations={conversations}
-          loading={convsLoading}
+          conversations={allConversations}
+          loading={convsLoading && salesConvsLoading}
           selectedId={selectedConv?.id ?? null}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           onSelect={handleSelectConversation}
+          channelFilter={channelFilter}
+          onChannelFilterChange={setChannelFilter}
         />
       </div>
 
@@ -386,6 +494,7 @@ export default function WhatsAppInboxPage() {
           userId={userId}
           onBack={handleBack}
           showBackButton={mobileShowChat}
+          channel={selectedConv?.channel || 'cveeez'}
         />
       </div>
       </div>

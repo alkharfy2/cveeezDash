@@ -1,0 +1,417 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { sendTemplateMessage } from '@/lib/whatsapp-api';
+import { saveOutboundMessage } from '@/lib/whatsapp-firestore';
+import {
+  createBroadcast,
+  getBroadcasts,
+  getBroadcast,
+  updateBroadcast,
+  updateBroadcastStatus,
+  getTargetClients,
+  getOptouts,
+  getRecentlyMessagedPhones,
+  saveRecipientsBatched,
+  getRecipients,
+  getPendingRecipients,
+  updateRecipientStatus,
+  incrementBroadcastStat,
+  estimateCost,
+  getAllOptouts,
+  removeOptout,
+} from '@/lib/broadcast-service';
+import { Timestamp } from 'firebase-admin/firestore';
+
+// GET /api/whatsapp/broadcast — list broadcasts or get single broadcast + recipients
+export async function GET(request: NextRequest) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const broadcastId = searchParams.get('id');
+    const action = searchParams.get('action');
+
+    // Get optouts list
+    if (action === 'optouts') {
+      const optouts = await getAllOptouts();
+      return NextResponse.json({ optouts });
+    }
+
+    // Preview audience count
+    if (action === 'preview') {
+      const audienceType = searchParams.get('audienceType') as string;
+      const customFilterStr = searchParams.get('customFilter');
+      const customFilter = customFilterStr ? JSON.parse(customFilterStr) : undefined;
+
+      let clients;
+      try {
+        clients = await getTargetClients(
+          audienceType as 'all_clients' | 'recent_3months' | 'vip_only' | 'ats_only' | 'custom',
+          customFilter
+        );
+      } catch (err) {
+        console.error('getTargetClients error:', err);
+        // Return zero counts instead of failing
+        return NextResponse.json({
+          totalClients: 0,
+          eligibleCount: 0,
+          excludedOptout: 0,
+          excludedRecent: 0,
+          estimatedCost: 0,
+        });
+      }
+
+      let optouts: Set<string>;
+      let recentlyMessaged: Set<string>;
+      try {
+        optouts = await getOptouts();
+        recentlyMessaged = await getRecentlyMessagedPhones();
+      } catch (err) {
+        console.error('getOptouts/getRecentlyMessagedPhones error:', err);
+        optouts = new Set();
+        recentlyMessaged = new Set();
+      }
+
+      const eligible = clients.filter(c => {
+        const phone = normalizePhoneForWA((c.phone || c.whatsapp || ''));
+        return !optouts.has(phone) && !recentlyMessaged.has(phone);
+      });
+
+      const excludedOptout = clients.length - eligible.length;
+
+      return NextResponse.json({
+        totalClients: clients.length,
+        eligibleCount: eligible.length,
+        excludedOptout,
+        excludedRecent: clients.filter(c => {
+          const phone = normalizePhoneForWA((c.phone || c.whatsapp || ''));
+          return recentlyMessaged.has(phone);
+        }).length,
+        estimatedCost: estimateCost(eligible.length),
+      });
+    }
+
+    // Single broadcast with recipients
+    if (broadcastId) {
+      const broadcast = await getBroadcast(broadcastId);
+      if (!broadcast) {
+        return NextResponse.json({ error: 'الحملة غير موجودة' }, { status: 404 });
+      }
+      const recipients = await getRecipients(broadcastId);
+      return NextResponse.json({ broadcast, recipients });
+    }
+
+    // List all broadcasts
+    const broadcasts = await getBroadcasts();
+    return NextResponse.json({ broadcasts });
+  } catch (error) {
+    console.error('Broadcast GET error:', error);
+    return NextResponse.json(
+      { error: 'خطأ في جلب البيانات' },
+      { status: 500 }
+    );
+  }
+}
+
+// POST /api/whatsapp/broadcast — create or execute broadcast
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const { action } = body;
+
+    // Create a new broadcast
+    if (action === 'create') {
+      const { name, templateName, templateLanguage, templateComponents, targetAudience, createdBy } = body;
+
+      if (!name || !templateName || !templateLanguage || !targetAudience?.type || !createdBy) {
+        return NextResponse.json(
+          { error: 'جميع الحقول مطلوبة: name, templateName, templateLanguage, targetAudience, createdBy' },
+          { status: 400 }
+        );
+      }
+
+      const broadcast = await createBroadcast({
+        name,
+        templateName,
+        templateLanguage,
+        templateComponents,
+        targetAudience,
+        createdBy,
+      });
+
+      // Fetch and save recipients
+      const clients = await getTargetClients(targetAudience.type, targetAudience.customFilter);
+      const optouts = await getOptouts();
+      const recentlyMessaged = await getRecentlyMessagedPhones();
+
+      const eligible = clients
+        .filter(c => {
+          const phone = normalizePhoneForWA((c.phone || c.whatsapp || ''));
+          return phone.length >= 10 && !optouts.has(phone) && !recentlyMessaged.has(phone);
+        })
+        .map(c => ({
+          clientId: c.id,
+          clientName: c.name || 'بدون اسم',
+          clientPhone: normalizePhoneForWA((c.phone || c.whatsapp || '')),
+        }));
+
+      if (eligible.length === 0) {
+        return NextResponse.json(
+          { error: 'لا يوجد عملاء مؤهلين للإرسال' },
+          { status: 400 }
+        );
+      }
+
+      await saveRecipientsBatched(broadcast.id, eligible);
+      await updateBroadcast(broadcast.id, {
+        'stats.totalRecipients': eligible.length,
+        estimatedCost: estimateCost(eligible.length),
+      });
+
+      return NextResponse.json({
+        broadcast: { ...broadcast, stats: { ...broadcast.stats, totalRecipients: eligible.length } },
+        recipientCount: eligible.length,
+        estimatedCost: estimateCost(eligible.length),
+      });
+    }
+
+    // Execute/send a broadcast
+    if (action === 'send') {
+      const { broadcastId } = body;
+      if (!broadcastId) {
+        return NextResponse.json({ error: 'broadcastId مطلوب' }, { status: 400 });
+      }
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const broadcast = await getBroadcast(broadcastId) as any;
+      if (!broadcast) {
+        return NextResponse.json({ error: 'الحملة غير موجودة' }, { status: 404 });
+      }
+      if (broadcast.status !== 'draft' && broadcast.status !== 'paused') {
+        return NextResponse.json(
+          { error: `لا يمكن إرسال حملة بحالة: ${broadcast.status}` },
+          { status: 400 }
+        );
+      }
+
+      await updateBroadcastStatus(broadcastId, 'sending', {
+        startedAt: Timestamp.now(),
+      });
+
+      // Get pending recipients
+      const recipients = await getPendingRecipients(broadcastId);
+      if (recipients.length === 0) {
+        await updateBroadcastStatus(broadcastId, 'completed', {
+          completedAt: Timestamp.now(),
+        });
+        return NextResponse.json({ message: 'لا يوجد مستلمين معلقين', status: 'completed' });
+      }
+
+      const batchSize = broadcast.batchSize || 20;
+      const batchDelay = (broadcast.batchDelaySeconds || 5) * 1000;
+      let totalSent = 0;
+      let totalFailed = 0;
+      let blocked = 0;
+
+      // Process in batches
+      for (let i = 0; i < recipients.length; i += batchSize) {
+        // Check if broadcast was paused by admin
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const current = await getBroadcast(broadcastId) as any;
+        if (current?.status === 'paused') {
+          return NextResponse.json({ message: 'الحملة متوقفة', status: 'paused' });
+        }
+
+        const batch = recipients.slice(i, i + batchSize);
+        const batchNum = Math.floor(i / batchSize) + 1;
+        await updateBroadcast(broadcastId, { currentBatch: batchNum });
+
+        for (const recipient of batch) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const r = recipient as any;
+          try {
+            // Build template components with client-specific data
+            const components = buildComponents(
+              broadcast.templateComponents || [],
+              r.clientName,
+              r.clientPhone
+            );
+
+            const wamid = await sendTemplateMessage(
+              r.clientPhone,
+              broadcast.templateName,
+              broadcast.templateLanguage,
+              components
+            );
+
+            // Save to whatsapp_messages & whatsapp_conversations for chat visibility
+            const templateBody = (broadcast.templateComponents || [])
+              .find((c: { type: string }) => c.type?.toUpperCase() === 'BODY');
+            let messageText = templateBody?.text || broadcast.templateName;
+            // Replace {{1}} with client name
+            messageText = messageText.replace(/\{\{1\}\}/, r.clientName);
+
+            await saveOutboundMessage({
+              to: r.clientPhone,
+              type: 'template',
+              content: { text: `[حملة: ${broadcast.name}]\n${messageText}` },
+              waMessageId: wamid,
+              sentBy: broadcast.createdBy || 'broadcast',
+            });
+
+            await updateRecipientStatus(broadcastId, r.id, 'sent', {
+              messageId: wamid,
+              sentAt: Timestamp.now(),
+            });
+            await incrementBroadcastStat(broadcastId, 'sent');
+            totalSent++;
+          } catch (error) {
+            const errMsg = error instanceof Error ? error.message : 'Unknown error';
+            const errorCode = extractErrorCode(errMsg);
+
+            // Template paused/disabled — stop entire campaign
+            if (errorCode === 131051 || errorCode === 368) {
+              await updateBroadcastStatus(broadcastId, 'paused', {
+                pauseReason: errorCode === 131051
+                  ? 'template_paused'
+                  : 'account_blocked',
+              });
+              return NextResponse.json({
+                message: `الحملة متوقفة: ${errorCode === 131051 ? 'Template متوقف من Meta' : 'الحساب محظور مؤقتاً'}`,
+                status: 'paused',
+                sent: totalSent,
+                failed: totalFailed,
+              });
+            }
+
+            await updateRecipientStatus(broadcastId, r.id, 'failed', {
+              errorCode,
+              errorMessage: errMsg,
+            });
+            await incrementBroadcastStat(broadcastId, 'failed');
+            totalFailed++;
+
+            // Track blocks for auto-pause
+            if (errorCode === 131026) {
+              blocked++;
+              await incrementBroadcastStat(broadcastId, 'blocked');
+            }
+          }
+        }
+
+        // Check block rate
+        const totalProcessed = totalSent + totalFailed;
+        if (totalProcessed > 0 && (blocked / totalProcessed) > 0.05) {
+          await updateBroadcastStatus(broadcastId, 'paused', {
+            pauseReason: 'high_block_rate',
+          });
+          return NextResponse.json({
+            message: 'الحملة متوقفة: نسبة Block أعلى من 5%',
+            status: 'paused',
+            sent: totalSent,
+            failed: totalFailed,
+            blocked,
+          });
+        }
+
+        // Delay between batches (skip on last batch)
+        if (i + batchSize < recipients.length) {
+          await new Promise(resolve => setTimeout(resolve, batchDelay));
+        }
+      }
+
+      // Mark as completed — compute actual cost from cumulative sent stat  
+      const finalBroadcast = await getBroadcast(broadcastId);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const cumulativeSent = (finalBroadcast as any)?.stats?.sent || totalSent;
+      await updateBroadcastStatus(broadcastId, 'completed', {
+        completedAt: Timestamp.now(),
+        actualCost: cumulativeSent * 0.85,
+      });
+
+      return NextResponse.json({
+        message: 'تم إرسال الحملة بنجاح',
+        status: 'completed',
+        sent: totalSent,
+        failed: totalFailed,
+      });
+    }
+
+    // Pause a broadcast
+    if (action === 'pause') {
+      const { broadcastId } = body;
+      await updateBroadcastStatus(broadcastId, 'paused', {
+        pauseReason: 'manual',
+      });
+      return NextResponse.json({ message: 'تم إيقاف الحملة' });
+    }
+
+    return NextResponse.json({ error: 'action غير صالح' }, { status: 400 });
+  } catch (error) {
+    console.error('Broadcast POST error:', error);
+    const errMsg = error instanceof Error ? error.message : String(error);
+    return NextResponse.json(
+      { error: `خطأ في تنفيذ العملية: ${errMsg}` },
+      { status: 500 }
+    );
+  }
+}
+
+// DELETE /api/whatsapp/broadcast — remove optout
+export async function DELETE(request: NextRequest) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const phone = searchParams.get('phone');
+    if (!phone) {
+      return NextResponse.json({ error: 'phone مطلوب' }, { status: 400 });
+    }
+    await removeOptout(phone);
+    return NextResponse.json({ message: 'تم إزالة الرقم من قائمة الإلغاء' });
+  } catch (error) {
+    console.error('Broadcast DELETE error:', error);
+    return NextResponse.json({ error: 'خطأ' }, { status: 500 });
+  }
+}
+
+// ====== Helpers ======
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function buildComponents(templateComponents: any[], clientName: string, _clientPhone: string): any[] {
+  if (!templateComponents || templateComponents.length === 0) return [];
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const sendComponents: any[] = [];
+
+  for (const comp of templateComponents) {
+    const compType = (comp.type || '').toUpperCase();
+
+    if (compType === 'BODY') {
+      // Count {{1}}, {{2}}, etc. placeholders in the body text
+      const text = comp.text || '';
+      const matches = text.match(/\{\{\d+\}\}/g);
+      if (matches && matches.length > 0) {
+        // Build parameters — first param is always client name
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const parameters: any[] = matches.map((_: string, index: number) => {
+          if (index === 0) return { type: 'text', text: clientName };
+          return { type: 'text', text: '' }; // placeholder for additional params
+        });
+        sendComponents.push({ type: 'body', parameters });
+      }
+    }
+    // HEADER, FOOTER, BUTTONS don't need parameters for simple templates
+  }
+
+  return sendComponents;
+}
+
+function normalizePhoneForWA(phone: string): string {
+  let cleaned = phone.replace(/[^0-9]/g, '');
+  // Egyptian numbers: convert 01xxxxxxxxx to 201xxxxxxxxx
+  if (cleaned.startsWith('0') && cleaned.length === 11) {
+    cleaned = '2' + cleaned;
+  }
+  return cleaned;
+}
+
+function extractErrorCode(errMsg: string): number {
+  const match = errMsg.match(/code:\s*(\d+)/);
+  return match ? parseInt(match[1], 10) : 0;
+}

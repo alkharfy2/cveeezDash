@@ -1,0 +1,919 @@
+'use client';
+
+import React, { useState, useEffect, useCallback } from 'react';
+import { useRouter } from 'next/navigation';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { useUser } from '@/firebase';
+import {
+  Megaphone,
+  Send,
+  Users,
+  Eye,
+  MessageCircle,
+  DollarSign,
+  Loader2,
+  Plus,
+  ArrowRight,
+  ArrowLeft,
+  Pause,
+  CheckCircle2,
+  XCircle,
+  AlertTriangle,
+  RefreshCw,
+} from 'lucide-react';
+import type { WhatsAppTemplate } from '@/lib/whatsapp-api';
+
+const ALLOWED_ROLES = ['admin'];
+const VIEWER_ROLES = ['admin', 'team_leader', 'designer_manager', 'moderator_manager'];
+
+type AudienceType = 
+  | 'all_clients'
+  | 'recent_24hours'
+  | 'recent_week'
+  | 'recent_month'
+  | 'recent_3months'
+  | 'vip_only'
+  | 'ats_only'
+  | 'linkedin_only'
+  | 'standard_cv_only'
+  | 'europass_only'
+  | 'gulf_cv_only'
+  | 'portfolio_only'
+  | 'job_applications_only'
+  | 'cv_edit_only'
+  | 'custom';
+
+interface BroadcastItem {
+  id: string;
+  name: string;
+  templateName: string;
+  status: string;
+  createdAt: { _seconds: number };
+  stats: {
+    totalRecipients: number;
+    sent: number;
+    delivered: number;
+    read: number;
+    replied: number;
+    failed: number;
+    optedOut: number;
+    blocked: number;
+  };
+  actualCost: number;
+  estimatedCost?: number;
+  targetAudience: { type: string };
+}
+
+interface RecipientItem {
+  id: string;
+  clientName: string;
+  clientPhone: string;
+  status: string;
+  sentAt?: { _seconds: number };
+  errorMessage?: string;
+}
+
+interface PreviewData {
+  totalClients: number;
+  eligibleCount: number;
+  excludedOptout: number;
+  excludedRecent: number;
+  estimatedCost: number;
+}
+
+const AUDIENCE_LABELS: Record<string, string> = {
+  all_clients: 'كل العملاء السابقين',
+  recent_3months: 'عملاء آخر 3 شهور',
+  vip_only: 'عملاء VIP فقط',
+  ats_only: 'عملاء ATS فقط',
+  custom: 'فلتر مخصص',
+};
+
+const STATUS_CONFIG: Record<string, { label: string; variant: 'default' | 'secondary' | 'destructive' | 'outline'; className?: string }> = {
+  draft: { label: 'مسودة', variant: 'secondary' },
+  sending: { label: 'جاري الإرسال', variant: 'default', className: 'bg-blue-500 hover:bg-blue-600' },
+  paused: { label: 'متوقفة', variant: 'outline', className: 'border-yellow-500 text-yellow-600' },
+  completed: { label: 'مكتملة', variant: 'default', className: 'bg-green-600 hover:bg-green-700' },
+  failed: { label: 'فشلت', variant: 'destructive' },
+};
+
+function StatCard({ title, value, icon: Icon, subtitle }: {
+  title: string;
+  value: string | number;
+  icon: React.ElementType;
+  subtitle?: string;
+}) {
+  return (
+    <Card>
+      <CardContent className="p-4 sm:p-6">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-sm text-muted-foreground">{title}</p>
+            <p className="text-2xl font-bold mt-1">{value}</p>
+            {subtitle && <p className="text-xs text-muted-foreground mt-1">{subtitle}</p>}
+          </div>
+          <div className="p-3 rounded-full bg-primary/10">
+            <Icon className="h-5 w-5 text-primary" />
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+export default function WhatsAppBroadcastPage() {
+  const { user, loading: userLoading } = useUser();
+  const router = useRouter();
+
+  const userRole = (user as { role?: string })?.role;
+
+  const [broadcasts, setBroadcasts] = useState<BroadcastItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [showWizard, setShowWizard] = useState(false);
+  const [selectedBroadcast, setSelectedBroadcast] = useState<string | null>(null);
+  const [detailData, setDetailData] = useState<{ broadcast: BroadcastItem; recipients: RecipientItem[] } | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  const isAdmin = userRole === 'admin';
+  const canView = VIEWER_ROLES.includes(userRole || '');
+
+  // Fetch broadcasts
+  const fetchBroadcasts = useCallback(async () => {
+    try {
+      const res = await fetch('/api/whatsapp/broadcast');
+      const data = await res.json();
+      setBroadcasts(data.broadcasts || []);
+    } catch (err) {
+      console.error('Failed to fetch broadcasts:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user || !canView) return;
+    fetchBroadcasts();
+  }, [user, canView, fetchBroadcasts]);
+
+  // Fetch broadcast details
+  const openDetails = async (broadcastId: string) => {
+    setSelectedBroadcast(broadcastId);
+    setDetailLoading(true);
+    try {
+      const res = await fetch(`/api/whatsapp/broadcast?id=${broadcastId}`);
+      const data = await res.json();
+      setDetailData(data);
+    } catch (err) {
+      console.error('Failed to fetch details:', err);
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  // Auth guard
+  useEffect(() => {
+    if (!userLoading && (!user || !canView)) {
+      router.push('/dashboard');
+    }
+  }, [user, userLoading, canView, router]);
+
+  if (userLoading || !user) return null;
+  if (!canView) return null;
+
+  // Summary stats
+  const totalCampaigns = broadcasts.length;
+  const totalSent = broadcasts.reduce((s, b) => s + (b.stats?.sent || 0), 0);
+  const totalDelivered = broadcasts.reduce((s, b) => s + (b.stats?.delivered || 0), 0);
+  const totalRead = broadcasts.reduce((s, b) => s + (b.stats?.read || 0), 0);
+  const avgReadRate = totalDelivered > 0 ? Math.round((totalRead / totalDelivered) * 100) : 0;
+  const totalCost = broadcasts.reduce((s, b) => s + (b.actualCost || 0), 0) || 0;
+
+  return (
+    <div className="p-4 sm:p-6 space-y-6" dir="rtl">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold flex items-center gap-2">
+            <Megaphone className="h-6 w-6" />
+            حملات واتساب
+          </h1>
+          <p className="text-muted-foreground mt-1">إرسال رسائل جماعية للعملاء السابقين</p>
+        </div>
+        {isAdmin && (
+          <Button onClick={() => setShowWizard(true)} size="lg">
+            <Plus className="h-4 w-4 ml-2" />
+            إنشاء حملة جديدة
+          </Button>
+        )}
+      </div>
+
+      {/* Stats Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard title="إجمالي الحملات" value={totalCampaigns} icon={Megaphone} />
+        <StatCard title="إجمالي المرسلة" value={totalSent} icon={Send} />
+        <StatCard title="متوسط نسبة القراءة" value={`${avgReadRate}%`} icon={Eye} />
+        <StatCard title="إجمالي التكلفة" value={`${(totalCost || 0).toFixed(0)} ج`} icon={DollarSign} />
+      </div>
+
+      {/* Broadcasts Table */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <CardTitle>الحملات السابقة</CardTitle>
+            <Button variant="ghost" size="sm" onClick={fetchBroadcasts}>
+              <RefreshCw className="h-4 w-4" />
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {loading ? (
+            <div className="space-y-3">
+              {[1, 2, 3].map(i => <Skeleton key={i} className="h-14 w-full" />)}
+            </div>
+          ) : broadcasts.length === 0 ? (
+            <div className="text-center py-12 text-muted-foreground">
+              <Megaphone className="h-12 w-12 mx-auto mb-3 opacity-30" />
+              <p>لا توجد حملات بعد</p>
+              {isAdmin && <p className="text-sm mt-1">أنشئ حملتك الأولى!</p>}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b text-muted-foreground">
+                    <th className="text-right py-3 px-2">الحملة</th>
+                    <th className="text-right py-3 px-2 hidden sm:table-cell">الجمهور</th>
+                    <th className="text-right py-3 px-2">المستلمين</th>
+                    <th className="text-right py-3 px-2 hidden md:table-cell">وصلت</th>
+                    <th className="text-right py-3 px-2 hidden md:table-cell">اتقرأت</th>
+                    <th className="text-right py-3 px-2 hidden lg:table-cell">التكلفة</th>
+                    <th className="text-right py-3 px-2">الحالة</th>
+                    <th className="text-right py-3 px-2"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {broadcasts.map(b => {
+                    const cfg = STATUS_CONFIG[b.status] || STATUS_CONFIG.draft;
+                    return (
+                      <tr key={b.id} className="border-b hover:bg-muted/50 transition-colors">
+                        <td className="py-3 px-2">
+                          <div className="font-medium">{b.name}</div>
+                          <div className="text-xs text-muted-foreground">
+                            {b.createdAt?._seconds
+                              ? new Date(b.createdAt._seconds * 1000).toLocaleDateString('ar-EG')
+                              : '—'}
+                          </div>
+                        </td>
+                        <td className="py-3 px-2 hidden sm:table-cell text-muted-foreground">
+                          {AUDIENCE_LABELS[b.targetAudience?.type] || b.targetAudience?.type}
+                        </td>
+                        <td className="py-3 px-2">{b.stats?.totalRecipients || 0}</td>
+                        <td className="py-3 px-2 hidden md:table-cell">{b.stats?.delivered || 0}</td>
+                        <td className="py-3 px-2 hidden md:table-cell">{b.stats?.read || 0}</td>
+                        <td className="py-3 px-2 hidden lg:table-cell">{(b.actualCost || 0).toFixed(0)} ج</td>
+                        <td className="py-3 px-2">
+                          <Badge variant={cfg.variant} className={cfg.className}>
+                            {cfg.label}
+                          </Badge>
+                        </td>
+                        <td className="py-3 px-2">
+                          <Button variant="ghost" size="sm" onClick={() => openDetails(b.id)}>
+                            التفاصيل
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Campaign Wizard Dialog */}
+      {showWizard && (
+        <CampaignWizard
+          open={showWizard}
+          onClose={() => {
+            setShowWizard(false);
+            fetchBroadcasts();
+          }}
+          userId={user.uid}
+        />
+      )}
+
+      {/* Campaign Detail Dialog */}
+      {selectedBroadcast && (
+        <CampaignDetail
+          open={!!selectedBroadcast}
+          onClose={() => {
+            setSelectedBroadcast(null);
+            setDetailData(null);
+            fetchBroadcasts();
+          }}
+          data={detailData}
+          loading={detailLoading}
+          isAdmin={isAdmin}
+          broadcastId={selectedBroadcast}
+        />
+      )}
+    </div>
+  );
+}
+
+// ============================================
+// Campaign Wizard
+// ============================================
+
+function CampaignWizard({ open, onClose, userId }: {
+  open: boolean;
+  onClose: () => void;
+  userId: string;
+}) {
+  const [step, setStep] = useState(1);
+  const [name, setName] = useState('');
+  const [audienceType, setAudienceType] = useState<AudienceType>('all_clients');
+  const [preview, setPreview] = useState<PreviewData | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
+  const [templatesLoading, setTemplatesLoading] = useState(false);
+  const [selectedTemplate, setSelectedTemplate] = useState<WhatsAppTemplate | null>(null);
+
+  const [sending, setSending] = useState(false);
+  const [createdBroadcastId, setCreatedBroadcastId] = useState<string | null>(null);
+  const [sendResult, setSendResult] = useState<{ status: string; sent?: number; failed?: number } | null>(null);
+
+  // Fetch audience preview
+  const fetchPreview = useCallback(async () => {
+    setPreviewLoading(true);
+    try {
+      const res = await fetch(`/api/whatsapp/broadcast?action=preview&audienceType=${audienceType}`);
+      const data = await res.json();
+      if (res.ok && data.eligibleCount !== undefined) {
+        setPreview(data);
+      } else {
+        setPreview(null);
+        console.error('Preview API error:', data.error || 'Unknown error');
+      }
+    } catch (err) {
+      console.error('Preview error:', err);
+    } finally {
+      setPreviewLoading(false);
+    }
+  }, [audienceType]);
+
+  useEffect(() => {
+    if (step === 1) fetchPreview();
+  }, [step, fetchPreview]);
+
+  const [templatesWarning, setTemplatesWarning] = useState<string | null>(null);
+
+  // Fetch templates
+  const fetchTemplates = useCallback(async () => {
+    setTemplatesLoading(true);
+    setTemplatesWarning(null);
+    try {
+      const res = await fetch('/api/whatsapp/templates?category=MARKETING');
+      const data = await res.json();
+      setTemplates(data.templates || []);
+      if (data.warning) {
+        setTemplatesWarning(data.warning);
+      }
+    } catch (err) {
+      console.error('Templates error:', err);
+      setTemplatesWarning('فشل في الاتصال بسيرفر الـ Templates');
+    } finally {
+      setTemplatesLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (step === 2) fetchTemplates();
+  }, [step, fetchTemplates]);
+
+  // Create and send broadcast
+  const handleSend = async () => {
+    if (!selectedTemplate || !name.trim()) return;
+    setSending(true);
+
+    try {
+      // 1. Create the broadcast
+      const createRes = await fetch('/api/whatsapp/broadcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'create',
+          name: name.trim(),
+          templateName: selectedTemplate.name,
+          templateLanguage: selectedTemplate.language,
+          templateComponents: selectedTemplate.components,
+          targetAudience: { type: audienceType },
+          createdBy: userId,
+        }),
+      });
+
+      const createData = await createRes.json();
+      if (!createRes.ok) {
+        alert(createData.error || 'خطأ في إنشاء الحملة');
+        setSending(false);
+        return;
+      }
+
+      const broadcastId = createData.broadcast.id;
+      setCreatedBroadcastId(broadcastId);
+
+      // 2. Send
+      const sendRes = await fetch('/api/whatsapp/broadcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'send', broadcastId }),
+      });
+
+      const sendData = await sendRes.json();
+      if (!sendRes.ok) {
+        setSendResult({ status: 'error', sent: 0, failed: 0, error: sendData.error || 'خطأ في الإرسال' } as typeof sendResult & { error?: string });
+      } else {
+        setSendResult(sendData);
+      }
+    } catch (err) {
+      console.error('Send error:', err);
+      alert('خطأ في إرسال الحملة');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const getTemplateBody = (template: WhatsAppTemplate) => {
+    const body = template.components?.find((c: { type: string }) => c.type === 'BODY');
+    return body?.text || '';
+  };
+
+  const getQualityBadge = (template: WhatsAppTemplate) => {
+    const score = template.quality_score?.score;
+    if (!score) return <Badge variant="secondary">غير محدد</Badge>;
+    if (score === 'GREEN') return <Badge className="bg-green-600">جودة عالية</Badge>;
+    if (score === 'YELLOW') return <Badge className="bg-yellow-500 text-black">متوسطة</Badge>;
+    if (score === 'RED') return <Badge variant="destructive">منخفضة</Badge>;
+    return <Badge variant="secondary">{score}</Badge>;
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={() => !sending && onClose()}>
+      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto" dir="rtl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <Megaphone className="h-5 w-5" />
+            إنشاء حملة جديدة — الخطوة {step} من 4
+          </DialogTitle>
+        </DialogHeader>
+
+        {/* Step indicators */}
+        <div className="flex items-center gap-1 mb-4">
+          {[1, 2, 3, 4].map(s => (
+            <div
+              key={s}
+              className={`h-2 flex-1 rounded-full transition-colors ${
+                s <= step ? 'bg-primary' : 'bg-muted'
+              }`}
+            />
+          ))}
+        </div>
+
+        {/* Step 1: Name + Audience */}
+        {step === 1 && (
+          <div className="space-y-4">
+            <div>
+              <Label>اسم الحملة</Label>
+              <Input
+                value={name}
+                onChange={e => setName(e.target.value)}
+                placeholder="مثال: حملة عودة العملاء — مارس 2026"
+                className="mt-1"
+              />
+            </div>
+
+            <div>
+              <Label>اختر الجمهور</Label>
+              <Select value={audienceType} onValueChange={(v) => setAudienceType(v as AudienceType)}>
+                <SelectTrigger className="mt-1">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all_clients">كل العملاء</SelectItem>
+                  
+                  <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">حسب الفترة</div>
+                  <SelectItem value="recent_24hours">عملاء آخر 24 ساعة</SelectItem>
+                  <SelectItem value="recent_week">عملاء آخر أسبوع</SelectItem>
+                  <SelectItem value="recent_month">عملاء آخر شهر</SelectItem>
+                  <SelectItem value="recent_3months">عملاء آخر 3 شهور</SelectItem>
+                  
+                  <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">حسب المستوى</div>
+                  <SelectItem value="vip_only">عملاء VIP فقط</SelectItem>
+                  
+                  <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">حسب الخدمة</div>
+                  <SelectItem value="ats_only">سيرة ذاتية ATS</SelectItem>
+                  <SelectItem value="standard_cv_only">سيرة ذاتية Standard</SelectItem>
+                  <SelectItem value="linkedin_only">تحسين بروفايل لينكدإن</SelectItem>
+                  <SelectItem value="europass_only">سيرة ذاتية Europass</SelectItem>
+                  <SelectItem value="gulf_cv_only">سيرة ذاتية بنمط الخليج</SelectItem>
+                  <SelectItem value="portfolio_only">بورتفوليو أعمال</SelectItem>
+                  <SelectItem value="job_applications_only">التقديم على 1000 وظيفة</SelectItem>
+                  <SelectItem value="cv_edit_only">تعديل/تحسين السيرة</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {previewLoading ? (
+              <Skeleton className="h-20 w-full" />
+            ) : preview && (
+              <Card className="bg-muted/50">
+                <CardContent className="p-4 space-y-1 text-sm">
+                  <p>👥 العدد المتوقع: <strong>{preview.eligibleCount}</strong> عميل</p>
+                  <p>💰 التكلفة المتوقعة: <strong>~{(preview.estimatedCost || 0).toFixed(0)}</strong> جنيه</p>
+                  {preview.excludedOptout > 0 && (
+                    <p className="text-yellow-600">⚠️ مستبعدين: {preview.excludedOptout} (إلغاء اشتراك أو أُرسل لهم مؤخراً)</p>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
+            <div className="flex justify-end">
+              <Button
+                onClick={() => setStep(2)}
+                disabled={!name.trim() || !preview || preview.eligibleCount === 0}
+              >
+                التالي
+                <ArrowLeft className="h-4 w-4 mr-2" />
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Step 2: Choose Template */}
+        {step === 2 && (
+          <div className="space-y-4">
+            {templatesLoading ? (
+              <div className="space-y-3">
+                {[1, 2, 3].map(i => <Skeleton key={i} className="h-24 w-full" />)}
+              </div>
+            ) : templates.length === 0 ? (
+              <Card className="bg-yellow-50 dark:bg-yellow-950/20 border-yellow-200">
+                <CardContent className="p-4 text-sm">
+                  <p className="font-medium text-yellow-700 dark:text-yellow-400 flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4" />
+                    لا توجد Templates معتمدة من Meta
+                  </p>
+                  {templatesWarning && (
+                    <p className="mt-2 text-red-600 dark:text-red-400 text-xs bg-red-50 dark:bg-red-950/30 p-2 rounded">
+                      خطأ من API: {templatesWarning}
+                    </p>
+                  )}
+                  <ol className="mt-2 space-y-1 text-muted-foreground list-decimal list-inside">
+                    <li>افتح business.facebook.com</li>
+                    <li>WhatsApp Manager ← Message Templates ← Create Template</li>
+                    <li>اختر Category: Marketing</li>
+                    <li>اكتب الرسالة بالعربي مع المتغيرات</li>
+                    <li>انتظر الموافقة (دقائق لـ 24 ساعة)</li>
+                  </ol>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="mt-3"
+                    onClick={() => fetchTemplates()}
+                  >
+                    <RefreshCw className="h-3 w-3 ml-1" />
+                    إعادة المحاولة
+                  </Button>
+                </CardContent>
+              </Card>
+            ) : (
+              <div className="space-y-3 max-h-[400px] overflow-y-auto">
+                {templates.map(t => (
+                  <Card
+                    key={t.id}
+                    className={`cursor-pointer transition-all hover:border-primary ${
+                      selectedTemplate?.id === t.id ? 'border-primary ring-2 ring-primary/20' : ''
+                    }`}
+                    onClick={() => setSelectedTemplate(t)}
+                  >
+                    <CardContent className="p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex-1 min-w-0">
+                          <p className="font-medium">{t.name}</p>
+                          <p className="text-xs text-muted-foreground mt-1">
+                            اللغة: {t.language} | الفئة: {t.category}
+                          </p>
+                          <p className="text-sm mt-2 text-muted-foreground line-clamp-3 whitespace-pre-wrap">
+                            {getTemplateBody(t) || '(بدون نص)'}
+                          </p>
+                        </div>
+                        {getQualityBadge(t)}
+                      </div>
+                    </CardContent>
+                  </Card>
+                ))}
+              </div>
+            )}
+
+            <div className="flex justify-between">
+              <Button variant="outline" onClick={() => setStep(1)}>
+                <ArrowRight className="h-4 w-4 ml-2" />
+                السابق
+              </Button>
+              <Button onClick={() => setStep(3)} disabled={!selectedTemplate}>
+                التالي
+                <ArrowLeft className="h-4 w-4 mr-2" />
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Step 3: Preview & Confirm */}
+        {step === 3 && selectedTemplate && (
+          <div className="space-y-4">
+            {/* Message Preview */}
+            <Card className="bg-green-50 dark:bg-green-950/20 border-green-200 dark:border-green-800">
+              <CardContent className="p-4">
+                <p className="text-xs text-muted-foreground mb-2">📱 معاينة الرسالة</p>
+                <div className="bg-white dark:bg-gray-900 rounded-lg p-3 border text-sm whitespace-pre-wrap">
+                  {getTemplateBody(selectedTemplate)}
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Summary */}
+            <Card>
+              <CardContent className="p-4 space-y-2 text-sm">
+                <h3 className="font-semibold mb-2">📊 ملخص الحملة</h3>
+                <div className="grid grid-cols-2 gap-2">
+                  <p className="text-muted-foreground">الاسم:</p>
+                  <p className="font-medium">{name}</p>
+                  <p className="text-muted-foreground">الجمهور:</p>
+                  <p className="font-medium">{AUDIENCE_LABELS[audienceType]}</p>
+                  <p className="text-muted-foreground">العدد:</p>
+                  <p className="font-medium">{preview?.eligibleCount || 0} عميل</p>
+                  <p className="text-muted-foreground">الـ Template:</p>
+                  <p className="font-medium">{selectedTemplate.name}</p>
+                  <p className="text-muted-foreground">التكلفة المتوقعة:</p>
+                  <p className="font-medium">~{preview?.estimatedCost.toFixed(0) || 0} جنيه</p>
+                </div>
+                <hr className="my-2" />
+                <div className="text-xs text-muted-foreground space-y-1">
+                  <p>⚙️ حجم الدفعة: 20 رسالة | الانتظار: 5 ثواني</p>
+                  <p>🛑 إيقاف تلقائي لو Block {'>'} 5%</p>
+                </div>
+              </CardContent>
+            </Card>
+
+            <div className="flex justify-between">
+              <Button variant="outline" onClick={() => setStep(2)}>
+                <ArrowRight className="h-4 w-4 ml-2" />
+                السابق
+              </Button>
+              <Button onClick={() => setStep(4)} className="bg-green-600 hover:bg-green-700">
+                <CheckCircle2 className="h-4 w-4 ml-2" />
+                تأكيد وإرسال
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Step 4: Sending */}
+        {step === 4 && (
+          <div className="space-y-4">
+            {!sendResult && !sending && (
+              <div className="text-center py-6">
+                <p className="text-lg mb-4">هل أنت متأكد من إرسال الحملة؟</p>
+                <p className="text-muted-foreground text-sm mb-6">
+                  سيتم إرسال <strong>{preview?.eligibleCount || 0}</strong> رسالة
+                  بتكلفة تقريبية <strong>~{preview?.estimatedCost.toFixed(0) || 0}</strong> جنيه
+                </p>
+                <div className="flex justify-center gap-3">
+                  <Button variant="outline" onClick={() => setStep(3)}>
+                    رجوع
+                  </Button>
+                  <Button onClick={handleSend} className="bg-green-600 hover:bg-green-700">
+                    <Send className="h-4 w-4 ml-2" />
+                    إرسال الآن
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {sending && (
+              <div className="text-center py-12">
+                <Loader2 className="h-12 w-12 animate-spin mx-auto mb-4 text-primary" />
+                <p className="text-lg font-medium">جاري الإرسال...</p>
+                <p className="text-sm text-muted-foreground mt-2">
+                  يرجى عدم إغلاق هذه الصفحة
+                </p>
+              </div>
+            )}
+
+            {sendResult && (
+              <div className="text-center py-6">
+                {sendResult.status === 'completed' ? (
+                  <CheckCircle2 className="h-16 w-16 text-green-500 mx-auto mb-4" />
+                ) : sendResult.status === 'paused' ? (
+                  <Pause className="h-16 w-16 text-yellow-500 mx-auto mb-4" />
+                ) : (
+                  <XCircle className="h-16 w-16 text-red-500 mx-auto mb-4" />
+                )}
+                <p className="text-lg font-medium mb-2">
+                  {sendResult.status === 'completed' ? 'تم الإرسال بنجاح!' :
+                   sendResult.status === 'paused' ? 'الحملة متوقفة' : 'حدث خطأ'}
+                </p>
+                {sendResult.sent !== undefined && (
+                  <p className="text-sm text-muted-foreground">
+                    ✅ اتبعت: {sendResult.sent}
+                    {sendResult.failed ? ` | ❌ فشلت: ${sendResult.failed}` : ''}
+                  </p>
+                )}
+                <Button onClick={onClose} className="mt-6">
+                  إغلاق
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// ============================================
+// Campaign Detail Dialog
+// ============================================
+
+function CampaignDetail({
+  open, onClose, data, loading, isAdmin, broadcastId,
+}: {
+  open: boolean;
+  onClose: () => void;
+  data: { broadcast: BroadcastItem; recipients: RecipientItem[] } | null;
+  loading: boolean;
+  isAdmin: boolean;
+  broadcastId: string;
+}) {
+  const [pausing, setPausing] = useState(false);
+
+  const handlePause = async () => {
+    setPausing(true);
+    try {
+      await fetch('/api/whatsapp/broadcast', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'pause', broadcastId }),
+      });
+      onClose();
+    } catch (err) {
+      console.error('Pause error:', err);
+    } finally {
+      setPausing(false);
+    }
+  };
+
+  const RECIPIENT_STATUS_LABEL: Record<string, { label: string; color: string }> = {
+    pending: { label: 'معلق', color: 'text-gray-500' },
+    sent: { label: 'اتبعت', color: 'text-blue-500' },
+    delivered: { label: 'وصلت', color: 'text-green-500' },
+    read: { label: 'اتقرأت', color: 'text-green-700' },
+    replied: { label: 'رد', color: 'text-purple-500' },
+    failed: { label: 'فشلت', color: 'text-red-500' },
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onClose}>
+      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto" dir="rtl">
+        <DialogHeader>
+          <DialogTitle>تفاصيل الحملة</DialogTitle>
+        </DialogHeader>
+
+        {loading || !data ? (
+          <div className="space-y-3">
+            {[1, 2, 3, 4].map(i => <Skeleton key={i} className="h-14 w-full" />)}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {/* Stats */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <MiniStat label="اتبعت" value={data.broadcast.stats?.sent || 0} icon={Send} />
+              <MiniStat
+                label="وصلت"
+                value={`${data.broadcast.stats?.delivered || 0} (${
+                  data.broadcast.stats?.sent
+                    ? Math.round(((data.broadcast.stats?.delivered || 0) / data.broadcast.stats.sent) * 100)
+                    : 0
+                }%)`}
+                icon={CheckCircle2}
+              />
+              <MiniStat
+                label="اتقرأت"
+                value={`${data.broadcast.stats?.read || 0} (${
+                  data.broadcast.stats?.delivered
+                    ? Math.round(((data.broadcast.stats?.read || 0) / data.broadcast.stats.delivered) * 100)
+                    : 0
+                }%)`}
+                icon={Eye}
+              />
+              <MiniStat label="ردوا" value={data.broadcast.stats?.replied || 0} icon={MessageCircle} />
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <MiniStat label="فشلت" value={data.broadcast.stats?.failed || 0} icon={XCircle} />
+              <MiniStat label="إلغاء" value={data.broadcast.stats?.optedOut || 0} icon={AlertTriangle} />
+              <MiniStat label="Block" value={data.broadcast.stats?.blocked || 0} icon={XCircle} />
+              <MiniStat label="التكلفة" value={`${(data.broadcast.actualCost || data.broadcast.estimatedCost || 0).toFixed(0)} ج`} icon={DollarSign} />
+            </div>
+
+            {/* Pause button for sending campaigns */}
+            {isAdmin && data.broadcast.status === 'sending' && (
+              <Button
+                variant="outline"
+                className="border-yellow-500 text-yellow-600"
+                onClick={handlePause}
+                disabled={pausing}
+              >
+                {pausing ? <Loader2 className="h-4 w-4 animate-spin ml-2" /> : <Pause className="h-4 w-4 ml-2" />}
+                إيقاف الحملة
+              </Button>
+            )}
+
+            {/* Recipients table */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">المستلمين ({data.recipients.length})</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="overflow-x-auto max-h-[300px] overflow-y-auto">
+                  <table className="w-full text-sm">
+                    <thead className="sticky top-0 bg-background">
+                      <tr className="border-b text-muted-foreground">
+                        <th className="text-right py-2 px-2">الاسم</th>
+                        <th className="text-right py-2 px-2">الرقم</th>
+                        <th className="text-right py-2 px-2">الحالة</th>
+                        <th className="text-right py-2 px-2 hidden sm:table-cell">التاريخ</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.recipients.map(r => {
+                        const st = RECIPIENT_STATUS_LABEL[r.status] || RECIPIENT_STATUS_LABEL.pending;
+                        return (
+                          <tr key={r.id} className="border-b">
+                            <td className="py-2 px-2">{r.clientName}</td>
+                            <td className="py-2 px-2 font-mono text-xs" dir="ltr">{r.clientPhone}</td>
+                            <td className={`py-2 px-2 font-medium ${st.color}`}>
+                              {st.label}
+                              {r.errorMessage && (
+                                <span className="block text-xs text-red-400 mt-0.5">{r.errorMessage}</span>
+                              )}
+                            </td>
+                            <td className="py-2 px-2 hidden sm:table-cell text-xs text-muted-foreground">
+                              {r.sentAt?._seconds
+                                ? new Date(r.sentAt._seconds * 1000).toLocaleTimeString('ar-EG')
+                                : '—'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function MiniStat({ label, value, icon: Icon }: { label: string; value: string | number; icon: React.ElementType }) {
+  return (
+    <div className="bg-muted/50 rounded-lg p-3 text-center">
+      <Icon className="h-4 w-4 mx-auto text-muted-foreground mb-1" />
+      <p className="text-lg font-bold">{value}</p>
+      <p className="text-xs text-muted-foreground">{label}</p>
+    </div>
+  );
+}

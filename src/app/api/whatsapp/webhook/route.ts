@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse, after } from 'next/server';
 import crypto from 'crypto';
 import { saveInboundMessage, updateMessageStatus, getWhatsAppSettings, saveAiSuggestion, isConversationAiPaused, autoAssignConversation, createClientFromWhatsApp, createLeadFromWhatsApp, uploadInboundMedia, saveFeedbackRating } from '@/lib/whatsapp-firestore';
-import { generateAutoReply, extractClientInfo } from '@/ai/flows/whatsapp-ai';
+import { generateAutoReply, extractClientInfo, summarizeConversation } from '@/ai/flows/whatsapp-ai';
 
 // GET /api/whatsapp/webhook — Webhook Verification (Meta sends this once)
 export async function GET(request: NextRequest) {
@@ -108,6 +108,19 @@ export async function POST(request: NextRequest) {
     if (value.messages?.length) {
       await saveInboundMessage(body);
 
+      // Track broadcast replies — increment 'replied' stat
+      const inMsg = value.messages[0];
+      const inWaId = value.contacts?.[0]?.wa_id || inMsg.from;
+      if (inWaId) {
+        try {
+          const { findRecentBroadcastByPhone, incrementBroadcastStat: incReplied } = await import('@/lib/broadcast-service');
+          const bc = await findRecentBroadcastByPhone(inWaId);
+          if (bc) {
+            await incReplied(bc.broadcastId, 'replied');
+          }
+        } catch { /* non-fatal */ }
+      }
+
       // Check if this is a feedback button reply
       const msg = value.messages[0];
       if (msg.type === 'interactive') {
@@ -152,6 +165,58 @@ export async function POST(request: NextRequest) {
         const contact = value.contacts?.[0];
         const waId = contact?.wa_id || msg.from;
         const feedbackConvId = waId?.replace('+', '');
+
+        // Broadcast opt-out detection
+        const OPT_OUT_KEYWORDS = ['إلغاء', 'الغاء', 'ألغاء', 'وقف', 'أوقف', 'stop', 'unsubscribe', 'مش عايز', 'الغي', 'ألغي', 'إلغي'];
+        const normalizedText = textBody.trim().toLowerCase();
+        const isOptOut = OPT_OUT_KEYWORDS.some(kw => {
+          const kwLower = kw.toLowerCase();
+          // Exact match or the keyword appears as a standalone word
+          return normalizedText === kwLower || normalizedText.split(/\s+/).includes(kwLower);
+        });
+        if (isOptOut && waId) {
+          try {
+            const { addOptout } = await import('@/lib/broadcast-service');
+            const { findClientByPhone } = await import('@/lib/whatsapp-firestore');
+            const clientId = await findClientByPhone(waId);
+            let clientName: string | undefined;
+            if (clientId) {
+              const { getFirestore: getFs2 } = await import('firebase-admin/firestore');
+              const { getApps: getApps2 } = await import('firebase-admin/app');
+              if (getApps2().length > 0) {
+                const db3 = getFs2();
+                const clientDoc = await db3.collection('clients').doc(clientId).get();
+                clientName = clientDoc.data()?.name;
+              }
+            }
+            await addOptout(waId, clientName, 'reply');
+
+            // Increment optedOut stat on the most recent broadcast for this phone
+            try {
+              const { findRecentBroadcastByPhone, incrementBroadcastStat: incStat } = await import('@/lib/broadcast-service');
+              const broadcast = await findRecentBroadcastByPhone(waId);
+              if (broadcast) {
+                await incStat(broadcast.broadcastId, 'optedOut');
+              }
+            } catch { /* non-fatal */ }
+
+            // Send opt-out confirmation
+            const { sendTextMessage: sendOptOut } = await import('@/lib/whatsapp-api');
+            const { saveOutboundMessage: saveOptOut } = await import('@/lib/whatsapp-firestore');
+            const optOutMsg = 'تم إلغاء اشتراكك بنجاح ✅\nلن تصلك رسائل ترويجية بعد الآن.\nلو حبيت ترجع — بعتلنا رسالة في أي وقت.';
+            const optOutId = await sendOptOut(waId, optOutMsg);
+            await saveOptOut({
+              to: waId,
+              type: 'text',
+              content: { text: optOutMsg },
+              waMessageId: optOutId,
+              sentBy: 'optout-system',
+            });
+          } catch (optOutError) {
+            console.error('Error processing opt-out:', optOutError);
+          }
+        }
+
         const textFeedbackMap: Record<string, { rating: number; label: string }> = {
           'ممتاز': { rating: 5, label: 'ممتاز' },
           'جيد': { rating: 3, label: 'جيد' },
@@ -216,6 +281,43 @@ export async function POST(request: NextRequest) {
 
         if (messageId && statusValue) {
           await updateMessageStatus(messageId, statusValue, errorCode, errorMessage);
+
+          // Update broadcast recipient status if this message belongs to a broadcast
+          try {
+            const { findRecipientByMessageId, updateRecipientStatus, incrementBroadcastStat } = await import('@/lib/broadcast-service');
+            const recipient = await findRecipientByMessageId(messageId);
+            if (recipient) {
+              const statusMap: Record<string, string> = {
+                sent: 'sent',
+                delivered: 'delivered',
+                read: 'read',
+                failed: 'failed',
+              };
+              const newStatus = statusMap[statusValue];
+              if (newStatus) {
+                const extra: Record<string, unknown> = {};
+                if (statusValue === 'delivered') extra.deliveredAt = new Date();
+                if (statusValue === 'read') extra.readAt = new Date();
+                if (statusValue === 'failed') {
+                  extra.errorCode = errorCode;
+                  extra.errorMessage = errorMessage;
+                }
+                // Track pricing info from webhook
+                if (status.pricing) {
+                  extra.pricing = {
+                    billable: status.pricing.billable ?? false,
+                    category: status.pricing.category || 'marketing',
+                    model: status.pricing.pricing_model || 'PMP',
+                  };
+                }
+                await updateRecipientStatus(recipient.broadcastId, recipient.recipientId, newStatus as 'sent' | 'delivered' | 'read' | 'failed', extra);
+                await incrementBroadcastStat(recipient.broadcastId, statusValue);
+              }
+            }
+          } catch (broadcastErr) {
+            // Non-fatal — don't break normal status processing
+            console.error('Broadcast status update error (non-fatal):', broadcastErr);
+          }
         }
 
         if (statusValue === 'failed') {
@@ -227,6 +329,17 @@ export async function POST(request: NextRequest) {
     }
   } catch (error) {
     console.error('Error processing WhatsApp webhook (fast path):', error);
+  }
+
+  // Check if opt-out was triggered in the fast path
+  let handledOptOut = false;
+  if (value.messages?.length) {
+    const fastMsg = value.messages[0];
+    if (fastMsg.type === 'text') {
+      const fastText = (fastMsg.text?.body || '').trim().toLowerCase();
+      const OPT_OUT_KW = ['إلغاء', 'الغاء', 'ألغاء', 'وقف', 'أوقف', 'stop', 'unsubscribe', 'مش عايز', 'الغي', 'ألغي', 'إلغي'];
+      handledOptOut = OPT_OUT_KW.some(kw => fastText === kw.toLowerCase() || fastText.split(/\s+/).includes(kw.toLowerCase()));
+    }
   }
 
   // Schedule SLOW work to run AFTER the 200 response is sent
@@ -245,7 +358,21 @@ export async function POST(request: NextRequest) {
     if (mediaId && messageWamid) {
       after(async () => {
         try {
-          await uploadInboundMedia(messageWamid, mediaId, mimeType);
+          const uploadedUrl = await uploadInboundMedia(messageWamid, mediaId, mimeType);
+
+          // Auto-analyze payment screenshots for image messages
+          if (msg.image?.id && uploadedUrl && conversationId) {
+            try {
+              const { analyzeAndProcessPayment } = await import('@/lib/payment-analyzer');
+              await analyzeAndProcessPayment({
+                imageUrl: uploadedUrl,
+                conversationId,
+                messageId: messageWamid,
+              });
+            } catch (paymentErr) {
+              console.error('Payment analysis error (non-fatal):', paymentErr);
+            }
+          }
         } catch (err) {
           console.error('after() media upload error:', err);
         }
@@ -276,16 +403,43 @@ export async function POST(request: NextRequest) {
           }
         }
 
-        // AI processing
-        if (messageText && conversationId) {
+        // AI processing — skip if opt-out was already handled
+        if (messageText && conversationId && !handledOptOut) {
           try {
             const settings = await getWhatsAppSettings();
             const aiPausedForConv = await isConversationAiPaused(conversationId);
 
             if (settings.aiEnabled && !aiPausedForConv) {
+              // Get conversation history for context
+              let conversationHistory = '';
+              try {
+                const { getConversationMessages } = await import('@/lib/whatsapp-firestore');
+                const msgs = await getConversationMessages(conversationId, 20);
+                conversationHistory = msgs.map((m: Record<string, unknown>) => {
+                  const dir = m.direction === 'inbound' ? 'العميل' : 'CVeeez';
+                  const content = m.content as { text?: string } | undefined;
+                  return `${dir}: ${content?.text || '[ملف/صورة]'}`;
+                }).join('\n');
+              } catch { /* ignore */ }
+
+              // Get starred replies for few-shot examples
+              let starredExamples = '';
+              try {
+                const { getStarredReplies } = await import('@/lib/whatsapp-firestore');
+                const starred = await getStarredReplies();
+                if (starred.length > 0) {
+                  starredExamples = starred.slice(0, 10).map((s, i) =>
+                    `مثال ${i + 1}:\nالعميل: ${s.clientMessage}\nالرد الناجح: ${s.moderatorReply}`
+                  ).join('\n\n');
+                }
+              } catch { /* ignore */ }
+
               const replyResult = await generateAutoReply({
                 clientMessage: messageText,
                 clientName: contact?.profile?.name || undefined,
+                conversationHistory: conversationHistory || undefined,
+                customInstructions: settings.customInstructions || undefined,
+                starredExamples: starredExamples || undefined,
               });
 
               const willAutoSend = settings.autoSendEnabled && replyResult.confidence >= 0.5;
@@ -345,12 +499,89 @@ export async function POST(request: NextRequest) {
 
                   console.log(`Auto-created lead for conversation ${conversationId}`);
                 }
+
+                // Handle escalation — AI suggested or rule-based detection
+                if (suggestedAction === 'escalate' || suggestedAction === 'assign_moderator') {
+                  try {
+                    const { createEscalation, sendEscalationReplyToClient } = await import('@/lib/escalation-service');
+
+                    let aiSummary = '';
+                    try {
+                      const summaryResult = await summarizeConversation(conversationHistory || messageText);
+                      aiSummary = summaryResult.summary || '';
+                    } catch { aiSummary = `آخر رسالة: ${messageText.substring(0, 200)}`; }
+
+                    await createEscalation({
+                      conversationId,
+                      reason: suggestedAction === 'escalate' ? 'complex_question' : 'explicit_request',
+                      reasonDetails: `الذكاء الاصطناعي اقترح التصعيد — النية: ${replyResult.intent}`,
+                      aiSummary,
+                      clientPhone: waId || '',
+                      clientName: profileName || undefined,
+                    });
+
+                    await sendEscalationReplyToClient(waId || '');
+                    console.log(`Escalated conversation ${conversationId} — AI suggestedAction: ${suggestedAction}`);
+                  } catch (escError) {
+                    console.error('Escalation error (non-fatal):', escError);
+                  }
+                }
               } catch (followUpError) {
                 console.error('Auto follow-up error (non-fatal):', followUpError);
               }
             }
           } catch (aiError) {
             console.error('AI processing error (non-fatal):', aiError);
+          }
+        }
+
+        // Rule-based escalation detection (runs even if AI is disabled)
+        if (messageText && conversationId) {
+          try {
+            const { detectEscalation, createEscalation, sendEscalationReplyToClient } = await import('@/lib/escalation-service');
+
+            // Count AI messages in conversation to detect long conversations
+            let aiMessageCount = 0;
+            try {
+              const { getFirestore: getFs3 } = await import('firebase-admin/firestore');
+              const db3 = getFs3();
+              const aiMsgSnap = await db3.collection('whatsapp_messages')
+                .where('conversationId', '==', conversationId)
+                .where('sentBy', '==', 'ai-auto-reply')
+                .get();
+              aiMessageCount = aiMsgSnap.size;
+            } catch { /* non-fatal */ }
+
+            // Check if conversation is already escalated
+            const { getFirestore: getFs4 } = await import('firebase-admin/firestore');
+            const db4 = getFs4();
+            const convCheck = await db4.collection('whatsapp_conversations').doc(conversationId).get();
+            const convCheckData = convCheck.data();
+
+            if (!convCheckData?.escalated) {
+              const escalationResult = await detectEscalation({
+                conversationId,
+                messageText,
+                clientPhone: waId || '',
+                aiMessageCount,
+              });
+
+              if (escalationResult) {
+                await createEscalation({
+                  conversationId,
+                  reason: escalationResult.reason,
+                  reasonDetails: escalationResult.details,
+                  aiSummary: `آخر رسالة: ${messageText.substring(0, 200)}`,
+                  clientPhone: waId || '',
+                  clientName: profileName || undefined,
+                });
+
+                await sendEscalationReplyToClient(waId || '');
+                console.log(`Rule-based escalation for ${conversationId}: ${escalationResult.reason}`);
+              }
+            }
+          } catch (ruleEscError) {
+            console.error('Rule-based escalation error (non-fatal):', ruleEscError);
           }
         }
       } catch (err) {

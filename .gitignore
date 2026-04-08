@@ -1,43 +1,10 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
-
-# dependencies
-/node_modules
-/.pnp
-.pnp.js
-.yarn/install-state.gz
-
-# testing
-/coverage
-
-# next.js
-/.next/
-/out/
-
-# production
-/build
-
-# misc
-.DS_Store
-*.pem
-
-# debug
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-
-# local env files
-.env*.local
+.vercel
 .env
-.env.vercel
-
-# vercel
-.vercel
-
-# typescript
-*.tsbuildinfo
+.env.*
+node_modules
+.next
+tsconfig.tsbuildinfo
 next-env.d.ts
-
-.vercel
-
-.vercel
-.env*.local
+build-output.txt
+deploy-debug.txt
+vapid-temp.txt
