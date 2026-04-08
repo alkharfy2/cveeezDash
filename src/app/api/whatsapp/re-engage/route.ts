@@ -153,6 +153,7 @@ export async function POST(request: NextRequest) {
           await new Promise(r => setTimeout(r, BATCH_DELAY));
         }
       } catch (err) {
+        console.error(`[RE-ENGAGE] Failed to send to ${convId}:`, err);
         results.push({ phone: convId, success: false, error: String(err) });
       }
     }

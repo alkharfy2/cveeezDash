@@ -105,7 +105,7 @@ export default function ReEngagePage() {
   const [templatesLoading, setTemplatesLoading] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<WhatsAppTemplate | null>(null);
   const [sending, setSending] = useState(false);
-  const [sendResult, setSendResult] = useState<{ sent: number; failed: number } | null>(null);
+  const [sendResult, setSendResult] = useState<{ sent: number; failed: number; errors?: string[] } | null>(null);
 
   // Auth check
   useEffect(() => {
@@ -245,7 +245,8 @@ export default function ReEngagePage() {
         }),
       });
       const data = await res.json();
-      setSendResult({ sent: data.sent, failed: data.failed });
+      const errors = data.results?.filter((r: { success: boolean }) => !r.success).map((r: { error?: string; phone?: string }) => r.error || 'خطأ غير معروف') || [];
+      setSendResult({ sent: data.sent || 0, failed: data.failed || 0, errors });
       if (data.sent > 0) {
         toast({ title: `تم إرسال ${data.sent} رسالة بنجاح ✅` });
       }
@@ -557,6 +558,14 @@ export default function ReEngagePage() {
                   <span className="text-green-600">✅ نجح: {sendResult.sent}</span>
                   <span className="text-red-600">❌ فشل: {sendResult.failed}</span>
                 </div>
+                {sendResult.errors && sendResult.errors.length > 0 && (
+                  <div className="mt-3 p-3 bg-red-500/10 rounded-lg text-right max-h-40 overflow-y-auto">
+                    <p className="text-xs font-bold text-red-400 mb-1">تفاصيل الأخطاء:</p>
+                    {sendResult.errors.slice(0, 5).map((err, i) => (
+                      <p key={i} className="text-xs text-red-300 truncate">{err}</p>
+                    ))}
+                  </div>
+                )}
               </div>
               <Button onClick={() => { setShowSendDialog(false); fetchData(); }}>
                 إغلاق
