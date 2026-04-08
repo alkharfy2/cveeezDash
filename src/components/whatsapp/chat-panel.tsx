@@ -1254,7 +1254,12 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             </Button>
           )}
           <Avatar className="h-9 w-9 shrink-0">
-            <AvatarFallback className="bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300 text-xs">
+            <AvatarFallback className={cn(
+              'text-xs',
+              channel === 'promptmaster'
+                ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300'
+                : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+            )}>
               {conversation.clientName
                 ? conversation.clientName.slice(0, 2).toUpperCase()
                 : conversation.clientPhone.slice(-2)}

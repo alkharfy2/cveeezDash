@@ -241,7 +241,9 @@ export function ConversationList({
                     <AvatarFallback className={cn(
                       'text-xs font-medium',
                       conv.isInServiceWindow
-                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                        ? conv.channel === 'promptmaster'
+                          ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300'
+                          : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
                         : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                     )}>
                       {getInitials(conv.clientName, conv.clientPhone)}
