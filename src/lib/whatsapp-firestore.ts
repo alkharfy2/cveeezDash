@@ -100,7 +100,7 @@ function getMessagePreview(type: WhatsAppMessageType, content: MessageContent): 
     case 'reaction': return `${content.reactionEmoji || '👍'}`;
     case 'sticker': return '🏷️ ملصق';
     case 'contacts': return '📇 جهة اتصال';
-    case 'template': return content.templateName || '📋 قالب';
+    case 'template': return content.text || `📋 ${content.templateName || 'قالب'}`;
     default: return 'رسالة';
   }
 }

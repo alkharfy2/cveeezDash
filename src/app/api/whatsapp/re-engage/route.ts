@@ -191,6 +191,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'بيانات ناقصة' }, { status: 400 });
     }
 
+    // Extract template body text for display in chat
+    const bodyComp = (templateComponents || []).find((c: { type: string }) => (c.type || '').toUpperCase() === 'BODY');
+    const templateBodyText = bodyComp?.text || '';
+    // Check if template has image header
+    const headerComp = (templateComponents || []).find((c: { type: string; format?: string }) => 
+      (c.type || '').toUpperCase() === 'HEADER' && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes((c.format || '').toUpperCase())
+    );
+    const mediaUrl = headerMediaUrl || headerComp?.example?.header_handle?.[0] || '';
+
     const results: { phone: string; success: boolean; messageId?: string; error?: string }[] = [];
     const BATCH_DELAY = 1000; // 1 second between messages
 
@@ -221,10 +230,16 @@ export async function POST(request: NextRequest) {
         );
 
         // Save the outbound message to Firestore
+        // Include body text (with client name substituted) and media URL for chat display
+        const displayText = templateBodyText ? templateBodyText.replace(/\{\{1\}\}/g, clientName || 'عميل') : '';
         await saveOutboundMessage({
           to: phone,
           type: 'template',
-          content: { templateName } as Record<string, unknown>,
+          content: {
+            templateName,
+            text: displayText,
+            ...(mediaUrl ? { mediaUrl } : {}),
+          } as Record<string, unknown>,
           waMessageId,
           sentBy,
           clientName: (conv.clientName as string) || '',
