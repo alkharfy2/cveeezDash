@@ -114,6 +114,8 @@ interface MessageItem {
   timestamp: { seconds: number };
   metadata?: {
     profileName?: string;
+    errorCode?: number;
+    errorMessage?: string;
   };
 }
 
@@ -1874,6 +1876,12 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                           {starredMessageIds.has(msg.id) && <Star className="h-2.5 w-2.5 fill-amber-500 text-amber-500" />}
                           {msg.direction === 'outbound' && <StatusIcon status={msg.status} />}
                         </div>
+                        {msg.status === 'failed' && msg.metadata?.errorMessage && (
+                          <div className="text-[10px] text-red-500 dark:text-red-400 mt-0.5 flex items-center gap-1">
+                            <AlertCircle className="h-2.5 w-2.5 shrink-0" />
+                            <span>{msg.metadata.errorCode}: {msg.metadata.errorMessage}</span>
+                          </div>
+                        )}
                       </div>
                       {/* Reply & Reaction buttons — visible on hover */}
                       <div className={cn(
