@@ -109,6 +109,7 @@ interface MessageItem {
     replyToMessageId?: string;
     replyToPreview?: string;
     replyToDirection?: string;
+    buttons?: string[];
   };
   status: string;
   timestamp: { seconds: number };
@@ -377,6 +378,15 @@ function MessageContent({ msg }: { msg: MessageItem }) {
           )}
           {!msg.content.text && !msg.content.mediaUrl && (
             <p>{msg.content.templateName || 'رسالة قالب'}</p>
+          )}
+          {msg.content.buttons && msg.content.buttons.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 mt-2 pt-2 border-t border-white/10">
+              {msg.content.buttons.map((btn: string, i: number) => (
+                <span key={i} className="px-3 py-1 rounded-full text-xs bg-white/10 border border-white/20">
+                  {btn}
+                </span>
+              ))}
+            </div>
           )}
         </div>
       );

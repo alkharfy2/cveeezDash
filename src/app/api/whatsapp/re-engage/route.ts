@@ -199,6 +199,10 @@ export async function POST(request: NextRequest) {
       (c.type || '').toUpperCase() === 'HEADER' && ['IMAGE', 'VIDEO', 'DOCUMENT'].includes((c.format || '').toUpperCase())
     );
     const mediaUrl = headerMediaUrl || headerComp?.example?.header_handle?.[0] || '';
+    // Extract quick reply button texts
+    const buttonsComp = (templateComponents || []).find((c: { type: string }) => (c.type || '').toUpperCase() === 'BUTTONS');
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const buttonTexts: string[] = buttonsComp?.buttons?.map((b: any) => b.text || '').filter(Boolean) || [];
 
     const results: { phone: string; success: boolean; messageId?: string; error?: string }[] = [];
     const BATCH_DELAY = 1000; // 1 second between messages
@@ -230,7 +234,7 @@ export async function POST(request: NextRequest) {
         );
 
         // Save the outbound message to Firestore
-        // Include body text (with client name substituted) and media URL for chat display
+        // Include body text (with client name substituted), media URL, and buttons for chat display
         const displayText = templateBodyText ? templateBodyText.replace(/\{\{1\}\}/g, clientName || 'عميل') : '';
         await saveOutboundMessage({
           to: phone,
@@ -239,6 +243,7 @@ export async function POST(request: NextRequest) {
             templateName,
             text: displayText,
             ...(mediaUrl ? { mediaUrl } : {}),
+            ...(buttonTexts.length > 0 ? { buttons: buttonTexts } : {}),
           } as Record<string, unknown>,
           waMessageId,
           sentBy,
