@@ -382,6 +382,44 @@ function buildComponents(templateComponents: any[], clientName: string, _clientP
   for (const comp of templateComponents) {
     const compType = (comp.type || '').toUpperCase();
 
+    // Handle HEADER with media (IMAGE, VIDEO, DOCUMENT) or TEXT placeholders
+    if (compType === 'HEADER') {
+      const format = (comp.format || '').toUpperCase();
+      if (format === 'IMAGE') {
+        const imageUrl = comp.example?.header_handle?.[0] || '';
+        if (imageUrl) {
+          sendComponents.push({
+            type: 'header',
+            parameters: [{ type: 'image', image: { link: imageUrl } }],
+          });
+        }
+      } else if (format === 'VIDEO') {
+        const videoUrl = comp.example?.header_handle?.[0] || '';
+        if (videoUrl) {
+          sendComponents.push({
+            type: 'header',
+            parameters: [{ type: 'video', video: { link: videoUrl } }],
+          });
+        }
+      } else if (format === 'DOCUMENT') {
+        const docUrl = comp.example?.header_handle?.[0] || '';
+        if (docUrl) {
+          sendComponents.push({
+            type: 'header',
+            parameters: [{ type: 'document', document: { link: docUrl } }],
+          });
+        }
+      }
+      if (format === 'TEXT' && comp.text) {
+        const headerMatches = comp.text.match(/\{\{\d+\}\}/g);
+        if (headerMatches && headerMatches.length > 0) {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const params: any[] = headerMatches.map(() => ({ type: 'text', text: clientName || 'عميل' }));
+          sendComponents.push({ type: 'header', parameters: params });
+        }
+      }
+    }
+
     if (compType === 'BODY') {
       // Count {{1}}, {{2}}, etc. placeholders in the body text
       const text = comp.text || '';
@@ -396,7 +434,21 @@ function buildComponents(templateComponents: any[], clientName: string, _clientP
         sendComponents.push({ type: 'body', parameters });
       }
     }
-    // HEADER, FOOTER, BUTTONS don't need parameters for simple templates
+
+    // Handle BUTTONS (quick_reply type needs index + payload)
+    if (compType === 'BUTTONS' && Array.isArray(comp.buttons)) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      comp.buttons.forEach((btn: any, idx: number) => {
+        if (btn.type === 'QUICK_REPLY') {
+          sendComponents.push({
+            type: 'button',
+            sub_type: 'quick_reply',
+            index: String(idx),
+            parameters: [{ type: 'payload', payload: btn.text || '' }],
+          });
+        }
+      });
+    }
   }
 
   return sendComponents;
