@@ -80,6 +80,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     visibleToRoles: MANAGEMENT,
     items: [
       { id: 'follow-up',            label: 'متابعة العملاء',       icon: RefreshCw,         href: '/dashboard/follow-up',              roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
+      { id: 're-engage',             label: 'إعادة التواصل',        icon: Zap,               href: '/dashboard/re-engage',              roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
       { id: 'whatsapp-broadcast',   label: 'حملات واتساب',         icon: Megaphone,         href: '/dashboard/whatsapp-broadcast',     roles: ['admin'] },
       { id: 'reports',              label: 'التقارير',             icon: BarChart3,         href: '/dashboard/reports',                roles: ['admin', 'team_leader'] },
       { id: 'designer-performance', label: 'أداء المصممين',        icon: Activity,          href: '/dashboard/designer-performance',   roles: ['admin', 'team_leader'] },

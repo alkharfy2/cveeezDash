@@ -1,0 +1,167 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { initializeApp, getApps, cert } from 'firebase-admin/app';
+import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+
+function getDb() {
+  const apps = getApps();
+  if (apps.length > 0) return getFirestore(apps[0]);
+  const sa = process.env.FIREBASE_SERVICE_ACCOUNT;
+  if (sa) {
+    const app = initializeApp({ credential: cert(JSON.parse(sa)) });
+    return getFirestore(app);
+  }
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+  let privateKey = process.env.FIREBASE_PRIVATE_KEY || '';
+  if (privateKey.includes('\\n')) privateKey = privateKey.replace(/\\n/g, '\n');
+  privateKey = privateKey.replace(/^["']|["']$/g, '');
+  const app = initializeApp({ credential: cert({ projectId: projectId!, clientEmail: clientEmail!, privateKey }) });
+  return getFirestore(app);
+}
+
+// GET: Fetch non-purchaser conversations grouped by day
+export async function GET(request: NextRequest) {
+  try {
+    const moderatorId = request.nextUrl.searchParams.get('moderatorId');
+    const daysBack = parseInt(request.nextUrl.searchParams.get('daysBack') || '7');
+    const role = request.nextUrl.searchParams.get('role') || 'moderator';
+
+    const db = getDb();
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - daysBack);
+    cutoff.setHours(0, 0, 0, 0);
+
+    let q = db.collection('whatsapp_conversations')
+      .where('lastMessageAt', '>=', Timestamp.fromDate(cutoff))
+      .orderBy('lastMessageAt', 'desc');
+
+    // Moderators only see their own conversations
+    if (role !== 'admin' && role !== 'team_leader' && moderatorId) {
+      q = q.where('assignedModerator', '==', moderatorId) as typeof q;
+    }
+
+    const snap = await q.get();
+    const purchasedTags = ['purchased', 'completed'];
+
+    // Filter: no purchased/completed tag, has at least 2 messages (real conversation)
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const allConvs: any[] = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+    const nonPurchasers = allConvs.filter((conv) => {
+      const tags = conv.tags || [];
+      const hasPurchased = tags.some((t: string) => purchasedTags.includes(t));
+      const msgCount = conv.messageCount || 0;
+      return !hasPurchased && msgCount >= 2;
+    });
+
+    // Group by day based on lastMessageAt
+    const grouped: Record<string, { date: string; label: string; conversations: unknown[] }> = {};
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    for (const conv of nonPurchasers) {
+      const lastMsg = conv.lastMessageAt as { _seconds: number };
+      const msgDate = new Date(lastMsg._seconds * 1000);
+      const dateKey = msgDate.toISOString().split('T')[0]; // YYYY-MM-DD
+
+      if (!grouped[dateKey]) {
+        const diffDays = Math.floor((today.getTime() - new Date(dateKey).getTime()) / (86400000));
+        let label = dateKey;
+        if (diffDays === 0) label = 'النهاردة';
+        else if (diffDays === 1) label = 'إمبارح';
+        else if (diffDays === 2) label = 'من يومين';
+        else if (diffDays === 3) label = 'من 3 أيام';
+        else label = `من ${diffDays} أيام`;
+
+        grouped[dateKey] = { date: dateKey, label, conversations: [] };
+      }
+
+      grouped[dateKey].conversations.push({
+        id: conv.id,
+        clientName: conv.clientName || '',
+        clientPhone: conv.clientPhone || '',
+        lastMessage: typeof conv.lastMessage === 'string' ? conv.lastMessage.substring(0, 80) : '',
+        lastMessageAt: conv.lastMessageAt,
+        messageCount: conv.messageCount || 0,
+        assignedModeratorName: conv.assignedModeratorName || '',
+        tags: conv.tags || [],
+        source: conv.source || '',
+      });
+    }
+
+    // Sort by date descending
+    const days = Object.values(grouped).sort((a, b) => b.date.localeCompare(a.date));
+    const totalCount = nonPurchasers.length;
+
+    return NextResponse.json({ days, totalCount });
+  } catch (error) {
+    console.error('Re-engage API error:', error);
+    return NextResponse.json({ error: String(error) }, { status: 500 });
+  }
+}
+
+// POST: Send template to selected conversations
+export async function POST(request: NextRequest) {
+  try {
+    const { conversationIds, templateName, languageCode, components, sentBy, sentByName } = await request.json();
+
+    if (!conversationIds?.length || !templateName || !sentBy) {
+      return NextResponse.json({ error: 'بيانات ناقصة' }, { status: 400 });
+    }
+
+    const results: { phone: string; success: boolean; messageId?: string; error?: string }[] = [];
+    const BATCH_DELAY = 1000; // 1 second between messages
+
+    for (const convId of conversationIds) {
+      try {
+        // Get conversation phone
+        const db = getDb();
+        const convDoc = await db.collection('whatsapp_conversations').doc(convId).get();
+        if (!convDoc.exists) {
+          results.push({ phone: convId, success: false, error: 'محادثة غير موجودة' });
+          continue;
+        }
+        const conv = convDoc.data()!;
+        let phone = (conv.clientPhone as string) || '';
+        phone = phone.replace(/[^0-9]/g, '');
+        if (phone.startsWith('0') && phone.length === 11) phone = '2' + phone;
+
+        // Send via the existing send API internally
+        const sendRes = await fetch(new URL('/api/whatsapp/send', request.url).toString(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            to: phone,
+            type: 'template',
+            content: { templateName, languageCode: languageCode || 'ar', components },
+            sentBy,
+            sentByName,
+            channel: 'cveeez',
+          }),
+        });
+        const sendData = await sendRes.json();
+
+        if (sendData.success) {
+          results.push({ phone, success: true, messageId: sendData.messageId });
+        } else {
+          results.push({ phone, success: false, error: sendData.error });
+        }
+
+        // Rate limiting delay
+        if (conversationIds.indexOf(convId) < conversationIds.length - 1) {
+          await new Promise(r => setTimeout(r, BATCH_DELAY));
+        }
+      } catch (err) {
+        results.push({ phone: convId, success: false, error: String(err) });
+      }
+    }
+
+    const sent = results.filter(r => r.success).length;
+    const failed = results.filter(r => !r.success).length;
+
+    return NextResponse.json({ sent, failed, total: results.length, results });
+  } catch (error) {
+    console.error('Re-engage send error:', error);
+    return NextResponse.json({ error: String(error) }, { status: 500 });
+  }
+}
