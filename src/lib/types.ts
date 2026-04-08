@@ -1175,6 +1175,7 @@ export type WhatsAppMessageType =
   | 'video'
   | 'location'
   | 'interactive'
+  | 'button'
   | 'reaction'
   | 'sticker'
   | 'contacts'

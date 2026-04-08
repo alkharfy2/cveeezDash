@@ -97,6 +97,7 @@ function getMessagePreview(type: WhatsAppMessageType, content: MessageContent): 
     case 'video': return content.caption || '🎥 فيديو';
     case 'location': return '📍 موقع';
     case 'interactive': return content.buttonReplyTitle || '🔘 رد تفاعلي';
+    case 'button': return `🔘 ${content.buttonReplyTitle || content.text || 'رد سريع'}`;
     case 'reaction': return `${content.reactionEmoji || '👍'}`;
     case 'sticker': return '🏷️ ملصق';
     case 'contacts': return '📇 جهة اتصال';
@@ -169,6 +170,12 @@ function parseMessageContent(msg: any): { type: WhatsAppMessageType; content: Me
       break;
     case 'contacts':
       content.text = msg.contacts?.[0]?.name?.formatted_name || 'جهة اتصال';
+      break;
+    case 'button':
+      // Quick Reply button responses from templates
+      content.text = msg.button?.text || '';
+      content.buttonReplyTitle = msg.button?.text || '';
+      content.buttonReplyId = msg.button?.payload || '';
       break;
     default:
       content.text = JSON.stringify(msg);

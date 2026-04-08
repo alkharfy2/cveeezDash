@@ -394,6 +394,14 @@ function MessageContent({ msg }: { msg: MessageItem }) {
       return <p className="text-2xl">{msg.content.reactionEmoji || msg.content.text || '👍'}</p>;
     case 'interactive':
       return <p className="text-sm">🔘 {msg.content.buttonReplyTitle || msg.content.text || 'رد تفاعلي'}</p>;
+    case 'button':
+      return (
+        <div className="text-sm">
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-500/20 border border-blue-400/30 text-blue-300">
+            🔘 {msg.content.buttonReplyTitle || msg.content.text || 'رد سريع'}
+          </span>
+        </div>
+      );
     case 'contacts':
       return <p className="text-sm opacity-70">📇 جهة اتصال</p>;
     default:
