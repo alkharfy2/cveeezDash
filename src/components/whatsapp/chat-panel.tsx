@@ -1051,7 +1051,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   };
 
   // Send template message
-  const handleSendTemplate = async (templateName: string, languageCode: string) => {
+  const handleSendTemplate = async (templateName: string, languageCode: string, components?: { type: string; parameters: { type: string; text: string }[] }[]) => {
     if (!conversation || sending) return;
     setSending(true);
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
@@ -1062,7 +1062,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         body: JSON.stringify({
           to: phoneDigits,
           type: 'template',
-          content: { templateName, languageCode },
+          content: { templateName, languageCode, components },
           sentBy: userId,
         }),
       });

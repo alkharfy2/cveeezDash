@@ -34,7 +34,7 @@ interface Template {
 }
 
 interface TemplateSendPickerProps {
-  onSendTemplate: (templateName: string, languageCode: string) => Promise<void>;
+  onSendTemplate: (templateName: string, languageCode: string, components?: { type: string; parameters: { type: string; text: string }[] }[]) => Promise<void>;
   disabled?: boolean;
   channel?: string;
 }
@@ -42,6 +42,13 @@ interface TemplateSendPickerProps {
 function getTemplatePreview(components: TemplateComponent[]): string {
   const body = components.find(c => c.type === 'BODY');
   return body?.text || '';
+}
+
+function getTemplateParamCount(components: TemplateComponent[]): number {
+  const body = components.find(c => c.type === 'BODY');
+  if (!body?.text) return 0;
+  const matches = body.text.match(/\{\{\d+\}\}/g);
+  return matches ? matches.length : 0;
 }
 
 function getCategoryLabel(category: string): string {
@@ -59,6 +66,8 @@ export function TemplateSendPicker({ onSendTemplate, disabled, channel }: Templa
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [selectedTemplate, setSelectedTemplate] = useState<Template | null>(null);
+  const [paramValues, setParamValues] = useState<string[]>([]);
 
   useEffect(() => {
     if (!open) return;
@@ -77,11 +86,26 @@ export function TemplateSendPicker({ onSendTemplate, disabled, channel }: Templa
     t.name.toLowerCase().includes(search.toLowerCase())
   );
 
-  const handleSend = async (template: Template) => {
+  const handleSelect = (template: Template) => {
+    const paramCount = getTemplateParamCount(template.components);
+    if (paramCount === 0) {
+      handleSend(template, []);
+    } else {
+      setSelectedTemplate(template);
+      setParamValues(Array(paramCount).fill(''));
+    }
+  };
+
+  const handleSend = async (template: Template, params: string[]) => {
     setSending(template.id);
     try {
-      await onSendTemplate(template.name, template.language);
+      const components = params.length > 0
+        ? [{ type: 'body' as const, parameters: params.map(val => ({ type: 'text' as const, text: val || ' ' })) }]
+        : undefined;
+      await onSendTemplate(template.name, template.language, components);
       setOpen(false);
+      setSelectedTemplate(null);
+      setParamValues([]);
     } catch (error) {
       console.error('Send template error:', error);
     }
@@ -120,6 +144,59 @@ export function TemplateSendPicker({ onSendTemplate, disabled, channel }: Templa
           {loading ? (
             <div className="flex items-center justify-center py-10">
               <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+            </div>
+          ) : selectedTemplate ? (
+            <div className="p-3 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-sm">{selectedTemplate.name}</span>
+                  <Badge variant="outline" className="text-[10px] h-4">
+                    {getCategoryLabel(selectedTemplate.category)}
+                  </Badge>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-xs h-6"
+                  onClick={() => { setSelectedTemplate(null); setParamValues([]); }}
+                >
+                  تغيير
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                {getTemplatePreview(selectedTemplate.components)}
+              </p>
+              <div className="space-y-2">
+                <p className="text-xs font-medium">أدخل قيم المتغيرات:</p>
+                {paramValues.map((val, i) => (
+                  <div key={i}>
+                    <label className="text-[11px] text-muted-foreground">{`{{${i + 1}}}`}</label>
+                    <Input
+                      placeholder={`قيمة المتغير ${i + 1}`}
+                      value={val}
+                      onChange={(e) => {
+                        const newVals = [...paramValues];
+                        newVals[i] = e.target.value;
+                        setParamValues(newVals);
+                      }}
+                      className="h-8 text-sm mt-1"
+                    />
+                  </div>
+                ))}
+              </div>
+              <Button
+                size="sm"
+                className="w-full h-7 text-xs bg-emerald-600 hover:bg-emerald-700"
+                disabled={sending === selectedTemplate.id || disabled || paramValues.some(v => !v.trim())}
+                onClick={() => handleSend(selectedTemplate, paramValues)}
+              >
+                {sending === selectedTemplate.id ? (
+                  <Loader2 className="h-3 w-3 animate-spin ml-1" />
+                ) : (
+                  <Send className="h-3 w-3 ml-1" />
+                )}
+                إرسال
+              </Button>
             </div>
           ) : filtered.length === 0 ? (
             <div className="text-center py-10 text-muted-foreground text-sm">
@@ -162,7 +239,7 @@ export function TemplateSendPicker({ onSendTemplate, disabled, channel }: Templa
                     <Button
                       size="sm"
                       className="w-full h-7 text-xs bg-emerald-600 hover:bg-emerald-700"
-                      onClick={() => handleSend(template)}
+                      onClick={() => handleSelect(template)}
                       disabled={sending === template.id || disabled}
                     >
                       {sending === template.id ? (
