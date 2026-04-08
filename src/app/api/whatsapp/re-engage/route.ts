@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { sendTemplateMessage } from '@/lib/whatsapp-api';
+import { saveOutboundMessage } from '@/lib/whatsapp-firestore';
 
 function getDb() {
   const apps = getApps();
@@ -126,26 +128,25 @@ export async function POST(request: NextRequest) {
         phone = phone.replace(/[^0-9]/g, '');
         if (phone.startsWith('0') && phone.length === 11) phone = '2' + phone;
 
-        // Send via the existing send API internally
-        const sendRes = await fetch(new URL('/api/whatsapp/send', request.url).toString(), {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            to: phone,
-            type: 'template',
-            content: { templateName, languageCode: languageCode || 'ar', components },
-            sentBy,
-            sentByName,
-            channel: 'cveeez',
-          }),
-        });
-        const sendData = await sendRes.json();
+        // Call sendTemplateMessage directly (no internal HTTP fetch)
+        const waMessageId = await sendTemplateMessage(
+          phone,
+          templateName,
+          languageCode || 'ar',
+          components
+        );
 
-        if (sendData.success) {
-          results.push({ phone, success: true, messageId: sendData.messageId });
-        } else {
-          results.push({ phone, success: false, error: sendData.error });
-        }
+        // Save the outbound message to Firestore
+        await saveOutboundMessage({
+          to: phone,
+          type: 'template',
+          content: { templateName } as Record<string, unknown>,
+          waMessageId,
+          sentBy,
+          clientName: (conv.clientName as string) || '',
+        });
+
+        results.push({ phone, success: true, messageId: waMessageId });
 
         // Rate limiting delay
         if (conversationIds.indexOf(convId) < conversationIds.length - 1) {
