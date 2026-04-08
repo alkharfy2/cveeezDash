@@ -662,8 +662,30 @@ export default function ReEngagePage() {
                           if (!file) return;
                           setUploading(true);
                           try {
+                            // Compress image client-side to stay under Vercel's 4.5MB limit
+                            let uploadFile: File | Blob = file;
+                            if (file.type.startsWith('image/') && file.size > 1 * 1024 * 1024) {
+                              const compressed = await new Promise<Blob>((resolve) => {
+                                const img = new Image();
+                                img.onload = () => {
+                                  const canvas = document.createElement('canvas');
+                                  let { width, height } = img;
+                                  // Scale down if too large (max 1200px width)
+                                  const MAX = 1200;
+                                  if (width > MAX) { height = (height * MAX) / width; width = MAX; }
+                                  canvas.width = width;
+                                  canvas.height = height;
+                                  const ctx = canvas.getContext('2d')!;
+                                  ctx.drawImage(img, 0, 0, width, height);
+                                  canvas.toBlob((blob) => resolve(blob!), 'image/jpeg', 0.85);
+                                };
+                                img.src = URL.createObjectURL(file);
+                              });
+                              uploadFile = compressed;
+                            }
+
                             const formData = new FormData();
-                            formData.append('file', file);
+                            formData.append('file', uploadFile, file.name);
                             const res = await fetch('/api/upload-media', {
                               method: 'POST',
                               body: formData,
