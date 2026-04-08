@@ -69,6 +69,13 @@ function getTemplatePreview(components: TemplateComponent[]): string {
   return body?.text || '';
 }
 
+function getTemplateParams(components: TemplateComponent[]): number {
+  const body = components.find(c => c.type === 'BODY');
+  if (!body?.text) return 0;
+  const matches = body.text.match(/\{\{\d+\}\}/g);
+  return matches ? matches.length : 0;
+}
+
 function normalizePhone(input: string): string {
   return input.replace(/[\s\-\(\)\+]/g, '');
 }
@@ -92,6 +99,8 @@ export function NewConversationDialog({
   const [error, setError] = useState('');
   const [existingConv, setExistingConv] = useState<{ exists: boolean; hasCSW: boolean } | null>(null);
   const [checkingExisting, setCheckingExisting] = useState(false);
+  const [selectedTemplate, setSelectedTemplate] = useState<Template | null>(null);
+  const [paramValues, setParamValues] = useState<string[]>([]);
 
   // Reset state when dialog opens
   useEffect(() => {
@@ -103,6 +112,8 @@ export function NewConversationDialog({
       setError('');
       setExistingConv(null);
       setSending(null);
+      setSelectedTemplate(null);
+      setParamValues([]);
     }
   }, [open, defaultChannel]);
 
@@ -162,7 +173,22 @@ export function NewConversationDialog({
     t.name.toLowerCase().includes(templateSearch.toLowerCase())
   );
 
-  const handleSendTemplate = async (template: Template) => {
+  const handleSelectTemplate = (template: Template) => {
+    const paramCount = getTemplateParams(template.components);
+    if (paramCount === 0) {
+      // No parameters — send directly
+      handleSendTemplate(template, []);
+    } else {
+      // Has parameters — show input fields
+      setSelectedTemplate(template);
+      // Pre-fill first param with client name if available
+      const defaults = Array(paramCount).fill('');
+      if (clientName.trim()) defaults[0] = clientName.trim();
+      setParamValues(defaults);
+    }
+  };
+
+  const handleSendTemplate = async (template: Template, params: string[]) => {
     if (!isPhoneValid) {
       setError('رقم الهاتف غير صالح — يجب أن يكون 10-15 رقم بصيغة دولية');
       return;
@@ -173,6 +199,16 @@ export function NewConversationDialog({
 
     try {
       const chConfig = CHANNELS[channel];
+
+      // Build components array for Meta API if template has parameters
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const components: any[] | undefined = params.length > 0
+        ? [{
+            type: 'body',
+            parameters: params.map(val => ({ type: 'text', text: val || ' ' })),
+          }]
+        : undefined;
+
       const res = await fetch(chConfig.sendEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -182,6 +218,7 @@ export function NewConversationDialog({
           content: {
             templateName: template.name,
             languageCode: template.language,
+            components,
           },
           sentBy: userId,
           clientName: clientName.trim() || undefined,
@@ -307,62 +344,125 @@ export function NewConversationDialog({
               Meta تتطلب إرسال قالب (Template) كأول رسالة لأي رقم جديد
             </p>
 
-            {/* Template search */}
-            <div className="relative">
-              <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="بحث في القوالب..."
-                value={templateSearch}
-                onChange={(e) => setTemplateSearch(e.target.value)}
-                className="pr-9"
-              />
-            </div>
-
-            <ScrollArea className="max-h-[250px] border rounded-md">
-              {templatesLoading ? (
-                <div className="flex items-center justify-center py-8">
-                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+            {/* Selected template with parameters */}
+            {selectedTemplate ? (
+              <div className="border rounded-md p-3 space-y-3 bg-slate-50 dark:bg-slate-800/50">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-medium">{selectedTemplate.name}</span>
+                    <Badge variant="outline" className={getCategoryColor(selectedTemplate.category) + ' text-[10px] px-1.5 py-0'}>
+                      {getCategoryLabel(selectedTemplate.category)}
+                    </Badge>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-xs h-6"
+                    onClick={() => { setSelectedTemplate(null); setParamValues([]); }}
+                  >
+                    تغيير
+                  </Button>
                 </div>
-              ) : filteredTemplates.length === 0 ? (
-                <div className="text-center py-8 text-sm text-muted-foreground">
-                  {templateSearch ? 'لا توجد نتائج' : 'لا توجد قوالب'}
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {filteredTemplates.map((t) => (
-                    <div
-                      key={t.id}
-                      className="p-3 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="text-sm font-medium truncate">{t.name}</span>
-                          <Badge variant="outline" className={getCategoryColor(t.category) + ' text-[10px] px-1.5 py-0'}>
-                            {getCategoryLabel(t.category)}
-                          </Badge>
-                        </div>
-                        <Button
-                          size="sm"
-                          className="shrink-0 h-7 text-xs gap-1"
-                          disabled={!isPhoneValid || sending !== null}
-                          onClick={() => handleSendTemplate(t)}
-                        >
-                          {sending === t.id ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <Send className="h-3 w-3" />
-                          )}
-                          إرسال
-                        </Button>
-                      </div>
-                      <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
-                        {getTemplatePreview(t.components) || `(${t.language})`}
-                      </p>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {getTemplatePreview(selectedTemplate.components)}
+                </p>
+                <div className="space-y-2">
+                  <p className="text-xs font-medium">أدخل قيم المتغيرات:</p>
+                  {paramValues.map((val, i) => (
+                    <div key={i} className="space-y-1">
+                      <label className="text-[11px] text-muted-foreground">{`{{${i + 1}}}`}</label>
+                      <Input
+                        placeholder={i === 0 ? 'مثال: اسم العميل' : `قيمة المتغير ${i + 1}`}
+                        value={val}
+                        onChange={(e) => {
+                          const newVals = [...paramValues];
+                          newVals[i] = e.target.value;
+                          setParamValues(newVals);
+                        }}
+                        className="h-8 text-sm"
+                      />
                     </div>
                   ))}
                 </div>
-              )}
-            </ScrollArea>
+                <Button
+                  size="sm"
+                  className="w-full gap-1"
+                  disabled={!isPhoneValid || sending !== null || paramValues.some(v => !v.trim())}
+                  onClick={() => handleSendTemplate(selectedTemplate, paramValues)}
+                >
+                  {sending === selectedTemplate.id ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Send className="h-3 w-3" />
+                  )}
+                  إرسال وبدء المحادثة
+                </Button>
+              </div>
+            ) : (
+              <>
+                {/* Template search */}
+                <div className="relative">
+                  <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    placeholder="بحث في القوالب..."
+                    value={templateSearch}
+                    onChange={(e) => setTemplateSearch(e.target.value)}
+                    className="pr-9"
+                  />
+                </div>
+
+                <ScrollArea className="max-h-[250px] border rounded-md">
+                  {templatesLoading ? (
+                    <div className="flex items-center justify-center py-8">
+                      <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                    </div>
+                  ) : filteredTemplates.length === 0 ? (
+                    <div className="text-center py-8 text-sm text-muted-foreground">
+                      {templateSearch ? 'لا توجد نتائج' : 'لا توجد قوالب'}
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {filteredTemplates.map((t) => (
+                        <div
+                          key={t.id}
+                          className="p-3 hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-sm font-medium truncate">{t.name}</span>
+                              <Badge variant="outline" className={getCategoryColor(t.category) + ' text-[10px] px-1.5 py-0'}>
+                                {getCategoryLabel(t.category)}
+                              </Badge>
+                              {getTemplateParams(t.components) > 0 && (
+                                <span className="text-[10px] text-muted-foreground">
+                                  ({getTemplateParams(t.components)} متغير)
+                                </span>
+                              )}
+                            </div>
+                            <Button
+                              size="sm"
+                              className="shrink-0 h-7 text-xs gap-1"
+                              disabled={!isPhoneValid || sending !== null}
+                              onClick={() => handleSelectTemplate(t)}
+                            >
+                              {sending === t.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Send className="h-3 w-3" />
+                              )}
+                              إرسال
+                            </Button>
+                          </div>
+                          <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+                            {getTemplatePreview(t.components) || `(${t.language})`}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </ScrollArea>
+              </>
+            )}
           </div>
         </div>
       </DialogContent>
