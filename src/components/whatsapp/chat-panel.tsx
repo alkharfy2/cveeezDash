@@ -42,6 +42,7 @@ import {
   CheckCircle2,
   XCircle,
   Star,
+  Trash2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { collection, query, where, orderBy, onSnapshot, getDocs } from 'firebase/firestore';
@@ -449,6 +450,9 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   } | null>(null);
   const [convQcLoading, setConvQcLoading] = useState(false);
   const [convQcOpen, setConvQcOpen] = useState(false);
+
+  // Delete conversation state
+  const [deleteLoading, setDeleteLoading] = useState(false);
 
   // Sound notification
   const playNotificationSound = useCallback(() => {
@@ -988,6 +992,32 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
       console.error('AI summarize error:', error);
     }
     setSummaryLoading(false);
+  };
+
+  // Delete conversation
+  const handleDeleteConversation = async () => {
+    if (!conversation || deleteLoading) return;
+    if (!confirm('هل أنت متأكد من حذف هذه المحادثة وجميع رسائلها؟')) return;
+    setDeleteLoading(true);
+    try {
+      const res = await fetch('/api/whatsapp/delete-conversation', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: conversation.id, channel }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast({ title: `تم حذف المحادثة (${data.deletedMessages} رسالة)` });
+        onBack();
+      } else {
+        toast({ variant: 'destructive', title: 'فشل الحذف', description: data.error });
+      }
+    } catch (error) {
+      console.error('Delete conversation error:', error);
+      toast({ variant: 'destructive', title: 'خطأ', description: 'فشل حذف المحادثة' });
+    } finally {
+      setDeleteLoading(false);
+    }
   };
 
   // AI: Translate message
@@ -1575,6 +1605,16 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                 <SelectItem value="resolved"><span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-slate-400" /> محلولة</span></SelectItem>
               </SelectContent>
             </Select>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20"
+              onClick={handleDeleteConversation}
+              disabled={deleteLoading}
+              title="حذف المحادثة"
+            >
+              {deleteLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+            </Button>
             <Button
               variant="ghost"
               size="icon"

@@ -280,6 +280,10 @@ export async function POST(request: NextRequest) {
         const errorMessage = status.errors?.[0]?.title;
 
         if (messageId && statusValue) {
+          // Log failed statuses with full error details
+          if (statusValue === 'failed') {
+            console.error(`[WEBHOOK FAILED] msgId=${messageId} errorCode=${errorCode} errorMsg=${errorMessage} fullErrors=${JSON.stringify(status.errors)}`);
+          }
           await updateMessageStatus(messageId, statusValue, errorCode, errorMessage);
 
           // Update broadcast recipient status if this message belongs to a broadcast
