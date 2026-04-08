@@ -37,8 +37,9 @@ import {
   Filter,
   UserCheck,
   AlertCircle,
+  Upload,
+  ImageIcon,
 } from 'lucide-react';
-import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 
@@ -108,6 +109,8 @@ export default function ReEngagePage() {
   const [sending, setSending] = useState(false);
   const [sendResult, setSendResult] = useState<{ sent: number; failed: number; errors?: string[] } | null>(null);
   const [headerMediaUrl, setHeaderMediaUrl] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const [uploadedFileName, setUploadedFileName] = useState('');
 
   // Auth check
   useEffect(() => {
@@ -210,6 +213,7 @@ export default function ReEngagePage() {
     setSendResult(null);
     setSelectedTemplate(null);
     setHeaderMediaUrl('');
+    setUploadedFileName('');
     fetchTemplates();
   };
 
@@ -617,23 +621,94 @@ export default function ReEngagePage() {
                 )}
               </div>
 
-              {/* Media URL input for templates with IMAGE/VIDEO/DOCUMENT header */}
+              {/* Media upload for templates with IMAGE/VIDEO/DOCUMENT header */}
               {selectedTemplate && selectedMediaType && (
                 <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-50 dark:bg-amber-900/10 space-y-2">
                   <p className="text-xs font-medium text-amber-700 dark:text-amber-400 flex items-center gap-1">
                     <AlertCircle className="h-3.5 w-3.5" />
                     القالب يحتاج {selectedMediaType === 'IMAGE' ? 'صورة' : selectedMediaType === 'VIDEO' ? 'فيديو' : 'ملف'} في الهيدر
                   </p>
-                  <Input
-                    placeholder={selectedMediaType === 'IMAGE' ? 'رابط الصورة (https://...)' : selectedMediaType === 'VIDEO' ? 'رابط الفيديو (https://...)' : 'رابط الملف (https://...)'}
-                    value={headerMediaUrl}
-                    onChange={e => setHeaderMediaUrl(e.target.value)}
-                    dir="ltr"
-                    className="text-sm h-9"
-                  />
-                  <p className="text-[10px] text-muted-foreground">
-                    لازم يكون رابط عام (publicly accessible) ينتهي بـ .jpg أو .png أو .mp4 إلخ
-                  </p>
+                  {headerMediaUrl ? (
+                    <div className="flex items-center gap-2 p-2 rounded-md bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800">
+                      {selectedMediaType === 'IMAGE' ? (
+                        <img src={headerMediaUrl} alt="" className="h-12 w-12 rounded object-cover" />
+                      ) : (
+                        <ImageIcon className="h-8 w-8 text-green-600" />
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-medium text-green-700 dark:text-green-400 truncate">
+                          {uploadedFileName || 'تم الرفع ✅'}
+                        </p>
+                        <p className="text-[10px] text-muted-foreground truncate" dir="ltr">{headerMediaUrl}</p>
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 text-xs text-red-500 hover:text-red-700"
+                        onClick={() => { setHeaderMediaUrl(''); setUploadedFileName(''); }}
+                      >
+                        تغيير
+                      </Button>
+                    </div>
+                  ) : (
+                    <div>
+                      <input
+                        type="file"
+                        id="header-media-upload"
+                        className="hidden"
+                        accept={selectedMediaType === 'IMAGE' ? 'image/png,image/jpeg,image/webp' : selectedMediaType === 'VIDEO' ? 'video/mp4' : '*/*'}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          setUploading(true);
+                          try {
+                            const formData = new FormData();
+                            formData.append('file', file);
+                            const res = await fetch('/api/upload-media', {
+                              method: 'POST',
+                              body: formData,
+                            });
+                            const data = await res.json();
+                            if (data.error) {
+                              toast({ variant: 'destructive', title: 'خطأ', description: data.error });
+                            } else {
+                              setHeaderMediaUrl(data.url);
+                              setUploadedFileName(file.name);
+                              toast({ title: 'تم رفع الملف بنجاح ✅' });
+                            }
+                          } catch {
+                            toast({ variant: 'destructive', title: 'خطأ', description: 'فشل رفع الملف' });
+                          } finally {
+                            setUploading(false);
+                            e.target.value = '';
+                          }
+                        }}
+                      />
+                      <Button
+                        variant="outline"
+                        className="w-full h-16 border-dashed border-2 hover:border-amber-500"
+                        onClick={() => document.getElementById('header-media-upload')?.click()}
+                        disabled={uploading}
+                      >
+                        {uploading ? (
+                          <span className="flex items-center gap-2">
+                            <Loader2 className="h-5 w-5 animate-spin" />
+                            جاري الرفع...
+                          </span>
+                        ) : (
+                          <span className="flex flex-col items-center gap-1">
+                            <Upload className="h-5 w-5 text-amber-600" />
+                            <span className="text-xs">
+                              اضغط لرفع {selectedMediaType === 'IMAGE' ? 'صورة' : selectedMediaType === 'VIDEO' ? 'فيديو' : 'ملف'}
+                            </span>
+                            <span className="text-[10px] text-muted-foreground">
+                              {selectedMediaType === 'IMAGE' ? 'PNG, JPG, WEBP — حتى 5MB' : 'حتى 5MB'}
+                            </span>
+                          </span>
+                        )}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               )}
 
