@@ -649,6 +649,7 @@ export async function starReply(data: {
   messageId: string;
   clientMessage: string;
   moderatorReply: string;
+  channel?: string;
 }): Promise<string> {
   const db = getDb();
   const now = Timestamp.now();
@@ -675,12 +676,13 @@ export async function unstarReplyByMessageId(messageId: string): Promise<void> {
   }
 }
 
-export async function getStarredReplies(): Promise<StarredReply[]> {
+export async function getStarredReplies(channel?: string): Promise<StarredReply[]> {
   const db = getDb();
-  const snap = await db.collection('ai_starred_replies')
-    .orderBy('starredAt', 'desc')
-    .limit(20)
-    .get();
+  let q = db.collection('ai_starred_replies').orderBy('starredAt', 'desc').limit(20);
+  if (channel) {
+    q = db.collection('ai_starred_replies').where('channel', '==', channel).orderBy('starredAt', 'desc').limit(20);
+  }
+  const snap = await q.get();
   return snap.docs.map(doc => ({
     id: doc.id,
     ...doc.data(),
@@ -1271,14 +1273,14 @@ export async function getWhatsAppAnalytics(startDate?: Date, endDate?: Date): Pr
 
 // ====== CRM Client Details ======
 
-export async function getClientForConversation(conversationId: string): Promise<{
+export async function getClientForConversation(conversationId: string, conversationsCollection = 'whatsapp_conversations'): Promise<{
   conversation: Record<string, unknown>;
   client: Record<string, unknown> | null;
   lead: Record<string, unknown> | null;
 } | null> {
   const db = getDb();
 
-  const convDoc = await db.collection('whatsapp_conversations').doc(conversationId).get();
+  const convDoc = await db.collection(conversationsCollection).doc(conversationId).get();
   if (!convDoc.exists) return null;
 
   const convData = convDoc.data() as Record<string, unknown>;
@@ -1333,19 +1335,19 @@ export async function saveQuickReplies(replies: Array<{ id: string; title: strin
 
 // ====== Internal Notes ======
 
-export async function getConversationNotes(conversationId: string) {
+export async function getConversationNotes(conversationId: string, conversationsCollection = 'whatsapp_conversations') {
   const db = getDb();
   const snapshot = await db
-    .collection(`whatsapp_conversations/${conversationId}/notes`)
+    .collection(`${conversationsCollection}/${conversationId}/notes`)
     .orderBy('createdAt', 'desc')
     .limit(50)
     .get();
   return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 }
 
-export async function addConversationNote(conversationId: string, text: string, createdBy: string, createdByName: string) {
+export async function addConversationNote(conversationId: string, text: string, createdBy: string, createdByName: string, conversationsCollection = 'whatsapp_conversations') {
   const db = getDb();
-  const ref = await db.collection(`whatsapp_conversations/${conversationId}/notes`).add({
+  const ref = await db.collection(`${conversationsCollection}/${conversationId}/notes`).add({
     text,
     createdBy,
     createdByName,
@@ -1355,9 +1357,9 @@ export async function addConversationNote(conversationId: string, text: string, 
   return ref.id;
 }
 
-export async function deleteConversationNote(conversationId: string, noteId: string) {
+export async function deleteConversationNote(conversationId: string, noteId: string, conversationsCollection = 'whatsapp_conversations') {
   const db = getDb();
-  await db.doc(`whatsapp_conversations/${conversationId}/notes/${noteId}`).delete();
+  await db.doc(`${conversationsCollection}/${conversationId}/notes/${noteId}`).delete();
 }
 
 // ====== Customer Feedback System ======

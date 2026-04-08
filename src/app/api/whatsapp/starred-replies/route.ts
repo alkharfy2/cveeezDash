@@ -9,6 +9,7 @@ import {
 export async function GET(request: NextRequest) {
   try {
     const messageId = request.nextUrl.searchParams.get('messageId');
+    const channel = request.nextUrl.searchParams.get('channel') || undefined;
 
     // Check if a specific message is starred
     if (messageId) {
@@ -16,8 +17,8 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ starred });
     }
 
-    // Get all starred replies
-    const replies = await getStarredReplies();
+    // Get all starred replies (optionally filtered by channel)
+    const replies = await getStarredReplies(channel);
     return NextResponse.json({ replies });
   } catch (error) {
     console.error('Get starred replies error:', error);
@@ -28,13 +29,13 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { conversationId, messageId, clientMessage, moderatorReply } = body;
+    const { conversationId, messageId, clientMessage, moderatorReply, channel } = body;
 
     if (!conversationId || !messageId || !clientMessage || !moderatorReply) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
     }
 
-    const id = await starReply({ conversationId, messageId, clientMessage, moderatorReply });
+    const id = await starReply({ conversationId, messageId, clientMessage, moderatorReply, channel });
     return NextResponse.json({ success: true, id });
   } catch (error) {
     console.error('Star reply error:', error);

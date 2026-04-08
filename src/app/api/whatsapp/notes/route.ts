@@ -1,13 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getConversationNotes, addConversationNote, deleteConversationNote } from '@/lib/whatsapp-firestore';
 
+const CONV_COLLECTIONS: Record<string, string> = {
+  cveeez: 'whatsapp_conversations',
+  promptmaster: 'sales_whatsapp_conversations',
+};
+
 export async function GET(request: NextRequest) {
   const conversationId = request.nextUrl.searchParams.get('conversationId');
   if (!conversationId) {
     return NextResponse.json({ error: 'conversationId مطلوب' }, { status: 400 });
   }
+  const channel = request.nextUrl.searchParams.get('channel') || 'cveeez';
+  const col = CONV_COLLECTIONS[channel] || 'whatsapp_conversations';
   try {
-    const notes = await getConversationNotes(conversationId);
+    const notes = await getConversationNotes(conversationId, col);
     return NextResponse.json({ notes });
   } catch (error) {
     console.error('Get notes error:', error);
@@ -17,11 +24,12 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const { conversationId, text, createdBy, createdByName } = await request.json();
+    const { conversationId, text, createdBy, createdByName, channel } = await request.json();
     if (!conversationId || !text || !createdBy) {
       return NextResponse.json({ error: 'الحقول المطلوبة ناقصة' }, { status: 400 });
     }
-    const id = await addConversationNote(conversationId, text, createdBy, createdByName || 'مودريتور');
+    const col = CONV_COLLECTIONS[channel] || 'whatsapp_conversations';
+    const id = await addConversationNote(conversationId, text, createdBy, createdByName || 'مودريتور', col);
     return NextResponse.json({ success: true, id });
   } catch (error) {
     console.error('Add note error:', error);
@@ -31,11 +39,12 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
-    const { conversationId, noteId } = await request.json();
+    const { conversationId, noteId, channel } = await request.json();
     if (!conversationId || !noteId) {
       return NextResponse.json({ error: 'conversationId و noteId مطلوبان' }, { status: 400 });
     }
-    await deleteConversationNote(conversationId, noteId);
+    const col = CONV_COLLECTIONS[channel] || 'whatsapp_conversations';
+    await deleteConversationNote(conversationId, noteId, col);
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('Delete note error:', error);

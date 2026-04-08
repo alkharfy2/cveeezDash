@@ -94,6 +94,28 @@ export async function PATCH(request: NextRequest) {
         break;
       }
 
+      case 'transfer': {
+        const { moderatorId, moderatorName, transferNote, transferredBy } = body;
+        if (!moderatorId || !moderatorName) {
+          return NextResponse.json({ error: 'moderatorId و moderatorName مطلوبان' }, { status: 400 });
+        }
+        await convRef.update({
+          assignedModeratorId: moderatorId,
+          assignedModeratorName: moderatorName,
+          updatedAt: Timestamp.now(),
+        });
+        if (transferNote) {
+          await db.collection(`${COLLECTION}/${conversationId}/notes`).add({
+            text: `🔄 تم التحويل بواسطة ${transferredBy || 'مودريتور'}: ${transferNote}`,
+            createdBy: 'system',
+            createdByName: 'نظام',
+            createdAt: Timestamp.now(),
+            isPinned: false,
+          });
+        }
+        break;
+      }
+
       default:
         return NextResponse.json({ error: `action غير معروف: ${action}` }, { status: 400 });
     }

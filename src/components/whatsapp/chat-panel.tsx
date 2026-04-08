@@ -511,7 +511,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         .catch(() => {});
 
       // Load starred message IDs
-      fetch('/api/whatsapp/starred-replies')
+      fetch(`/api/whatsapp/starred-replies?channel=${channel}`)
         .then((r) => r.json())
         .then((data) => {
           if (data.replies) {
@@ -520,7 +520,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         })
         .catch(() => {});
     }
-  }, [conversation?.id]);
+  }, [conversation?.id, channel]);
 
   // Real-time messages listener
   useEffect(() => {
@@ -856,6 +856,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             messageId: msg.id,
             clientMessage,
             moderatorReply: msg.content.text,
+            channel,
           }),
         });
         setStarredMessageIds(prev => new Set(prev).add(msg.id));
@@ -1478,11 +1479,12 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             >
               {summaryLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
             </Button>
-            <ClientInfoPanel conversationId={conversation.id} />
-            <InternalNotes conversationId={conversation.id} userId={userId} />
+            <ClientInfoPanel conversationId={conversation.id} channel={channel} />
+            <InternalNotes conversationId={conversation.id} userId={userId} channel={channel} />
             <TransferDialog
               conversationId={conversation.id}
               currentModeratorId={conversation.assignedModeratorId}
+              channel={channel}
             />
             {chConfig.enableRegisterSale && (
               <RegisterSaleDialog

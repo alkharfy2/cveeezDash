@@ -1,15 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getClientForConversation, linkToClient } from '@/lib/whatsapp-firestore';
 
-// GET /api/whatsapp/client-info?conversationId=xxx
+const CONV_COLLECTIONS: Record<string, string> = {
+  cveeez: 'whatsapp_conversations',
+  promptmaster: 'sales_whatsapp_conversations',
+};
+
+// GET /api/whatsapp/client-info?conversationId=xxx&channel=cveeez
 export async function GET(request: NextRequest) {
   try {
     const conversationId = request.nextUrl.searchParams.get('conversationId');
     if (!conversationId) {
       return NextResponse.json({ error: 'conversationId مطلوب' }, { status: 400 });
     }
+    const channel = request.nextUrl.searchParams.get('channel') || 'cveeez';
+    const col = CONV_COLLECTIONS[channel] || 'whatsapp_conversations';
 
-    const result = await getClientForConversation(conversationId);
+    const result = await getClientForConversation(conversationId, col);
     if (!result) {
       return NextResponse.json({ error: 'المحادثة غير موجودة' }, { status: 404 });
     }

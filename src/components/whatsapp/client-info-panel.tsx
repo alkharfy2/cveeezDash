@@ -25,6 +25,8 @@ import {
   Loader2,
 } from 'lucide-react';
 
+import { type WhatsAppChannel } from '@/lib/channel-config';
+
 interface ClientData {
   id: string;
   name?: string;
@@ -60,6 +62,7 @@ interface ConversationData {
 
 interface ClientInfoPanelProps {
   conversationId: string | null;
+  channel?: WhatsAppChannel;
 }
 
 function formatDate(ts: { _seconds: number } | undefined): string {
@@ -83,7 +86,7 @@ function getStageBadge(stage: string): { label: string; className: string } {
   return stages[stage] || { label: stage, className: 'bg-gray-100 text-gray-700' };
 }
 
-export function ClientInfoPanel({ conversationId }: ClientInfoPanelProps) {
+export function ClientInfoPanel({ conversationId, channel = 'cveeez' }: ClientInfoPanelProps) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [client, setClient] = useState<ClientData | null>(null);
@@ -93,7 +96,7 @@ export function ClientInfoPanel({ conversationId }: ClientInfoPanelProps) {
   useEffect(() => {
     if (!open || !conversationId) return;
     setLoading(true);
-    fetch(`/api/whatsapp/client-info?conversationId=${conversationId}`)
+    fetch(`/api/whatsapp/client-info?conversationId=${conversationId}&channel=${channel}`)
       .then(r => r.json())
       .then(data => {
         setClient(data.client || null);

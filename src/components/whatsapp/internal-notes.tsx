@@ -6,6 +6,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { StickyNote, Trash2, Loader2 } from 'lucide-react';
+import { type WhatsAppChannel } from '@/lib/channel-config';
 
 interface Note {
   id: string;
@@ -20,9 +21,10 @@ interface InternalNotesProps {
   conversationId: string;
   userId: string;
   userName?: string;
+  channel?: WhatsAppChannel;
 }
 
-export function InternalNotes({ conversationId, userId, userName }: InternalNotesProps) {
+export function InternalNotes({ conversationId, userId, userName, channel = 'cveeez' }: InternalNotesProps) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [newNote, setNewNote] = useState('');
   const [loading, setLoading] = useState(false);
@@ -32,7 +34,7 @@ export function InternalNotes({ conversationId, userId, userName }: InternalNote
   const loadNotes = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/whatsapp/notes?conversationId=${encodeURIComponent(conversationId)}`);
+      const res = await fetch(`/api/whatsapp/notes?conversationId=${encodeURIComponent(conversationId)}&channel=${channel}`);
       const data = await res.json();
       if (data.notes) setNotes(data.notes);
     } catch { /* ignore */ }
@@ -56,6 +58,7 @@ export function InternalNotes({ conversationId, userId, userName }: InternalNote
           text: newNote.trim(),
           createdBy: userId,
           createdByName: userName || 'مودريتور',
+          channel,
         }),
       });
       setNewNote('');
@@ -69,7 +72,7 @@ export function InternalNotes({ conversationId, userId, userName }: InternalNote
       await fetch('/api/whatsapp/notes', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conversationId, noteId }),
+        body: JSON.stringify({ conversationId, noteId, channel }),
       });
       setNotes(prev => prev.filter(n => n.id !== noteId));
     } catch { /* ignore */ }

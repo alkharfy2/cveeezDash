@@ -17,6 +17,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { ArrowRightLeft, Loader2 } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { useFirestore } from '@/firebase';
+import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
 
 interface Moderator {
   id: string;
@@ -29,9 +30,10 @@ interface TransferDialogProps {
   currentModeratorId?: string;
   disabled?: boolean;
   onTransfer?: () => void;
+  channel?: WhatsAppChannel;
 }
 
-export function TransferDialog({ conversationId, currentModeratorId, disabled, onTransfer }: TransferDialogProps) {
+export function TransferDialog({ conversationId, currentModeratorId, disabled, onTransfer, channel = 'cveeez' }: TransferDialogProps) {
   const firestore = useFirestore();
   const [open, setOpen] = useState(false);
   const [moderators, setModerators] = useState<Moderator[]>([]);
@@ -57,7 +59,8 @@ export function TransferDialog({ conversationId, currentModeratorId, disabled, o
     setTransferring(true);
     const mod = moderators.find(m => m.id === selectedMod);
     try {
-      await fetch('/api/whatsapp/conversations', {
+      const chConfig = CHANNELS[channel];
+      await fetch(chConfig.conversationsEndpoint, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
