@@ -102,10 +102,34 @@ export async function GET(request: NextRequest) {
   }
 }
 
+// Build template send components per-client (same logic as broadcast)
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function buildComponents(templateComponents: any[], clientName: string): any[] {
+  if (!templateComponents || templateComponents.length === 0) return [];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const sendComponents: any[] = [];
+  for (const comp of templateComponents) {
+    const compType = (comp.type || '').toUpperCase();
+    if (compType === 'BODY') {
+      const text = comp.text || '';
+      const matches = text.match(/\{\{\d+\}\}/g);
+      if (matches && matches.length > 0) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const parameters: any[] = matches.map((_: string, index: number) => {
+          if (index === 0) return { type: 'text', text: clientName || 'عميل' };
+          return { type: 'text', text: '' };
+        });
+        sendComponents.push({ type: 'body', parameters });
+      }
+    }
+  }
+  return sendComponents;
+}
+
 // POST: Send template to selected conversations
 export async function POST(request: NextRequest) {
   try {
-    const { conversationIds, templateName, languageCode, components, sentBy, sentByName } = await request.json();
+    const { conversationIds, templateName, languageCode, templateComponents, sentBy, sentByName } = await request.json();
 
     if (!conversationIds?.length || !templateName || !sentBy) {
       return NextResponse.json({ error: 'بيانات ناقصة' }, { status: 400 });
@@ -127,13 +151,17 @@ export async function POST(request: NextRequest) {
         let phone = (conv.clientPhone as string) || '';
         phone = phone.replace(/[^0-9]/g, '');
         if (phone.startsWith('0') && phone.length === 11) phone = '2' + phone;
+        const clientName = (conv.clientName as string) || '';
 
-        // Call sendTemplateMessage directly (no internal HTTP fetch)
+        // Build proper components per-client (substitutes client name)
+        const components = buildComponents(templateComponents || [], clientName);
+
+        // Call sendTemplateMessage directly
         const waMessageId = await sendTemplateMessage(
           phone,
           templateName,
           languageCode || 'ar',
-          components
+          components.length > 0 ? components : undefined
         );
 
         // Save the outbound message to Firestore

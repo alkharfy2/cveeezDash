@@ -215,22 +215,6 @@ export default function ReEngagePage() {
     if (!selectedTemplate || !user) return;
     setSending(true);
 
-    // Build components from template (same as broadcast)
-    const bodyComp = selectedTemplate.components?.find(
-      (c: { type: string }) => c.type === 'BODY'
-    );
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const components: any[] = [];
-    if (bodyComp?.example?.body_text?.[0]?.length) {
-      components.push({
-        type: 'body',
-        parameters: bodyComp.example.body_text[0].map((val: string) => ({
-          type: 'text',
-          text: val,
-        })),
-      });
-    }
-
     try {
       const res = await fetch('/api/whatsapp/re-engage', {
         method: 'POST',
@@ -239,7 +223,7 @@ export default function ReEngagePage() {
           conversationIds: Array.from(selectedConversations),
           templateName: selectedTemplate.name,
           languageCode: selectedTemplate.language,
-          components: components.length ? components : undefined,
+          templateComponents: selectedTemplate.components,
           sentBy: user.uid,
           sentByName: user.name,
         }),
