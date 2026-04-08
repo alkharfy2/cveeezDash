@@ -76,8 +76,39 @@ function getTemplateParams(components: TemplateComponent[]): number {
   return matches ? matches.length : 0;
 }
 
+// Build components array for Meta API — exact same approach as broadcast
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function buildSendComponents(templateComponents: TemplateComponent[], paramValues: string[]): any[] {
+  if (!paramValues.length) return [];
+  const sendComponents: { type: string; parameters: { type: string; text: string }[] }[] = [];
+  for (const comp of templateComponents) {
+    const compType = (comp.type || '').toUpperCase();
+    if (compType === 'BODY') {
+      const text = comp.text || '';
+      const matches = text.match(/\{\{\d+\}\}/g);
+      if (matches && matches.length > 0) {
+        const parameters = matches.map((_: string, index: number) => ({
+          type: 'text',
+          text: paramValues[index] || ' ',
+        }));
+        sendComponents.push({ type: 'body', parameters });
+      }
+    }
+  }
+  return sendComponents;
+}
+
 function normalizePhone(input: string): string {
   return input.replace(/[\s\-\(\)\+]/g, '');
+}
+
+// Normalize Egyptian numbers: 01xxxxxxxxx → 201xxxxxxxxx
+function normalizePhoneForWA(phone: string): string {
+  let cleaned = phone.replace(/[^0-9]/g, '');
+  if (cleaned.startsWith('0') && cleaned.length === 11) {
+    cleaned = '2' + cleaned;
+  }
+  return cleaned;
 }
 
 export function NewConversationDialog({
@@ -136,8 +167,9 @@ export function NewConversationDialog({
     }
     setCheckingExisting(true);
     try {
+      const normalized = normalizePhoneForWA(phoneDigits);
       const chConfig = CHANNELS[channel];
-      const convRef = doc(firestore, chConfig.conversationsCollection, phoneDigits);
+      const convRef = doc(firestore, chConfig.conversationsCollection, normalized);
       const convSnap = await getDoc(convRef);
       if (convSnap.exists()) {
         const data = convSnap.data();
@@ -167,6 +199,7 @@ export function NewConversationDialog({
   }, [phone, channel, checkExisting]);
 
   const phoneDigits = normalizePhone(phone);
+  const phoneForWA = normalizePhoneForWA(phoneDigits);
   const isPhoneValid = /^\d{10,15}$/.test(phoneDigits);
 
   const filteredTemplates = templates.filter(t =>
@@ -200,25 +233,19 @@ export function NewConversationDialog({
     try {
       const chConfig = CHANNELS[channel];
 
-      // Build components array for Meta API if template has parameters
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const components: any[] | undefined = params.length > 0
-        ? [{
-            type: 'body',
-            parameters: params.map(val => ({ type: 'text', text: val || ' ' })),
-          }]
-        : undefined;
+      // Build components using same approach as broadcast
+      const components = buildSendComponents(template.components, params);
 
       const res = await fetch(chConfig.sendEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          to: phoneDigits,
+          to: phoneForWA,
           type: 'template',
           content: {
             templateName: template.name,
             languageCode: template.language,
-            components,
+            components: components.length > 0 ? components : undefined,
           },
           sentBy: userId,
           clientName: clientName.trim() || undefined,
@@ -232,7 +259,7 @@ export function NewConversationDialog({
         return;
       }
 
-      onConversationCreated(phoneDigits, channel);
+      onConversationCreated(phoneForWA, channel);
       onOpenChange(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'خطأ غير متوقع');
@@ -242,7 +269,7 @@ export function NewConversationDialog({
 
   const handleGoToExisting = () => {
     if (existingConv?.exists) {
-      onConversationCreated(phoneDigits, channel);
+      onConversationCreated(phoneForWA, channel);
       onOpenChange(false);
     }
   };

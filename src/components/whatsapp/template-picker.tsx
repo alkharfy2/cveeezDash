@@ -60,6 +60,28 @@ function getCategoryLabel(category: string): string {
   }
 }
 
+// Build components array for Meta API — same approach as broadcast
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function buildSendComponents(templateComponents: TemplateComponent[], paramValues: string[]): any[] {
+  if (!paramValues.length) return [];
+  const sendComponents: { type: string; parameters: { type: string; text: string }[] }[] = [];
+  for (const comp of templateComponents) {
+    const compType = (comp.type || '').toUpperCase();
+    if (compType === 'BODY') {
+      const text = comp.text || '';
+      const matches = text.match(/\{\{\d+\}\}/g);
+      if (matches && matches.length > 0) {
+        const parameters = matches.map((_: string, index: number) => ({
+          type: 'text',
+          text: paramValues[index] || ' ',
+        }));
+        sendComponents.push({ type: 'body', parameters });
+      }
+    }
+  }
+  return sendComponents;
+}
+
 export function TemplateSendPicker({ onSendTemplate, disabled, channel }: TemplateSendPickerProps) {
   const [open, setOpen] = useState(false);
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -99,10 +121,8 @@ export function TemplateSendPicker({ onSendTemplate, disabled, channel }: Templa
   const handleSend = async (template: Template, params: string[]) => {
     setSending(template.id);
     try {
-      const components = params.length > 0
-        ? [{ type: 'body' as const, parameters: params.map(val => ({ type: 'text' as const, text: val || ' ' })) }]
-        : undefined;
-      await onSendTemplate(template.name, template.language, components);
+      const components = buildSendComponents(template.components, params);
+      await onSendTemplate(template.name, template.language, components.length > 0 ? components : undefined);
       setOpen(false);
       setSelectedTemplate(null);
       setParamValues([]);
