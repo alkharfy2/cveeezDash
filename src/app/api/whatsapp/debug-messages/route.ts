@@ -20,16 +20,32 @@ function getDb() {
 }
 
 export async function GET(request: NextRequest) {
-  const conversationId = request.nextUrl.searchParams.get('cid');
-  if (!conversationId) return NextResponse.json({ error: 'cid required' }, { status: 400 });
+  try {
+    const conversationId = request.nextUrl.searchParams.get('cid');
+    if (!conversationId) return NextResponse.json({ error: 'cid required' }, { status: 400 });
 
-  const db = getDb();
-  const snap = await db.collection('whatsapp_messages')
-    .where('conversationId', '==', conversationId)
-    .orderBy('timestamp', 'desc')
-    .limit(5)
-    .get();
+    const db = getDb();
+    // Simple query without ordering to avoid index issues
+    const snap = await db.collection('whatsapp_messages')
+      .where('conversationId', '==', conversationId)
+      .limit(10)
+      .get();
 
-  const messages = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  return NextResponse.json({ messages });
+    const messages = snap.docs.map(d => {
+      const data = d.data();
+      return {
+        id: d.id,
+        type: data.type,
+        status: data.status,
+        direction: data.direction,
+        metadata: data.metadata,
+        content: data.content,
+        templateName: data.content?.templateName,
+      };
+    });
+    return NextResponse.json({ count: messages.length, messages });
+  } catch (error) {
+    console.error('Debug messages error:', error);
+    return NextResponse.json({ error: String(error) }, { status: 500 });
+  }
 }
