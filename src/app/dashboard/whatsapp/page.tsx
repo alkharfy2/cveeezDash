@@ -34,6 +34,7 @@ export default function WhatsAppInboxPage() {
   const [mobileShowChat, setMobileShowChat] = useState(false);
   const [channelFilter, setChannelFilter] = useState<'all' | WhatsAppChannel>('all');
   const selectedConvRef = useRef<string | null>(null);
+  const pendingNewConvRef = useRef<{ id: string; channel: WhatsAppChannel } | null>(null);
 
   // AI settings
   const [aiEnabled, setAiEnabled] = useState(false);
@@ -158,6 +159,17 @@ export default function WhatsAppInboxPage() {
           const updated = convs.find((c) => c.id === currentId);
           if (updated) setSelectedConv(updated);
         }
+
+        // Auto-select new conversation created via NewConversationDialog
+        if (pendingNewConvRef.current?.channel === 'cveeez') {
+          const target = convs.find((c) => c.id === pendingNewConvRef.current!.id);
+          if (target) {
+            setSelectedConv(target);
+            setMobileShowChat(true);
+            selectedConvRef.current = target.id;
+            pendingNewConvRef.current = null;
+          }
+        }
       },
       (error) => {
         console.error('Error listening to conversations:', error);
@@ -195,6 +207,17 @@ export default function WhatsAppInboxPage() {
           const updated = convs.find((c) => c.id === currentId);
           if (updated) setSelectedConv(updated);
         }
+
+        // Auto-select new conversation created via NewConversationDialog
+        if (pendingNewConvRef.current?.channel === 'promptmaster') {
+          const target = convs.find((c) => c.id === pendingNewConvRef.current!.id);
+          if (target) {
+            setSelectedConv(target);
+            setMobileShowChat(true);
+            selectedConvRef.current = target.id;
+            pendingNewConvRef.current = null;
+          }
+        }
       },
       (error) => {
         console.error('Error listening to sales conversations:', error);
@@ -218,6 +241,23 @@ export default function WhatsAppInboxPage() {
   const handleSelectConversation = (conv: ConversationItem) => {
     setSelectedConv(conv);
     setMobileShowChat(true);
+  };
+
+  const handleNewConversation = (conversationId: string, channel: WhatsAppChannel) => {
+    // Switch filter to the target channel so it's visible
+    setChannelFilter(channel);
+    // Store pending selection — Firestore listener will auto-select when the doc appears
+    pendingNewConvRef.current = { id: conversationId, channel };
+    // Also try to select immediately if it already exists in the list
+    const existing = [...conversations, ...salesConversations].find(
+      (c) => c.id === conversationId && c.channel === channel
+    );
+    if (existing) {
+      setSelectedConv(existing);
+      setMobileShowChat(true);
+      selectedConvRef.current = existing.id;
+      pendingNewConvRef.current = null;
+    }
   };
 
   const handleBack = () => {
@@ -479,6 +519,9 @@ export default function WhatsAppInboxPage() {
           onSelect={handleSelectConversation}
           channelFilter={channelFilter}
           onChannelFilterChange={setChannelFilter}
+          userId={userId}
+          currentChannel={channelFilter !== 'all' ? channelFilter : 'cveeez'}
+          onNewConversation={handleNewConversation}
         />
       </div>
 

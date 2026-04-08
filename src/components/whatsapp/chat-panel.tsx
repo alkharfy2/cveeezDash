@@ -824,7 +824,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
 
     try {
       if (isStarred) {
-        await fetch(`/api/whatsapp/starred-replies?messageId=${encodeURIComponent(msg.id)}`, { method: 'DELETE' });
+        await fetch(`/api/whatsapp/starred-replies?messageId=${encodeURIComponent(msg.id)}&channel=${channel}`, { method: 'DELETE' });
         setStarredMessageIds(prev => { const next = new Set(prev); next.delete(msg.id); return next; });
       } else {
         // Find the preceding inbound message (the client message this is a reply to)
@@ -1407,6 +1407,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                     body: JSON.stringify({
                       messages: textMsgs,
                       moderatorName: conversation?.assignedModeratorName || 'غير محدد',
+                      channel,
                     }),
                   });
                   const data = await res.json();
@@ -1897,7 +1898,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         {/* Floating toolbar */}
         <div className="flex items-center justify-center gap-1 px-3 pt-2 pb-1">
           <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800 rounded-full px-1.5 py-0.5 shadow-sm">
-            <TemplateSendPicker onSendTemplate={handleSendTemplate} disabled={sending} />
+            <TemplateSendPicker onSendTemplate={handleSendTemplate} disabled={sending} channel={channel} />
             <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
             {/* Emoji Picker */}
             <div className="relative" ref={emojiPickerRef}>

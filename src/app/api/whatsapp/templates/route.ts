@@ -1,16 +1,20 @@
 import { NextResponse } from 'next/server';
 import { getMessageTemplates } from '@/lib/whatsapp-api';
+import { getSalesMessageTemplates } from '@/lib/whatsapp-sales-api';
 
 // GET /api/whatsapp/templates — Fetch approved WhatsApp message templates
-// Optional query param: ?category=MARKETING to filter by category
+// Optional query params: ?category=MARKETING to filter by category, ?channel=promptmaster for sales
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const category = searchParams.get('category');
+    const channel = searchParams.get('channel');
 
     let templates;
     try {
-      templates = await getMessageTemplates();
+      templates = channel === 'promptmaster'
+        ? await getSalesMessageTemplates()
+        : await getMessageTemplates();
     } catch (apiErr) {
       console.error('Meta API error fetching templates:', apiErr);
       // Return empty list with error info instead of 500

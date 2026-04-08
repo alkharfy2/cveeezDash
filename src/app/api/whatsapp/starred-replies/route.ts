@@ -46,11 +46,12 @@ export async function POST(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   try {
     const messageId = request.nextUrl.searchParams.get('messageId');
+    const channel = request.nextUrl.searchParams.get('channel');
     if (!messageId) {
       return NextResponse.json({ error: 'messageId required' }, { status: 400 });
     }
 
-    await unstarReplyByMessageId(messageId);
+    await unstarReplyByMessageId(messageId, channel || undefined);
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('Unstar reply error:', error);

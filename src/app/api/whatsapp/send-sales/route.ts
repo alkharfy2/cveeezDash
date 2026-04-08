@@ -3,9 +3,12 @@ import {
   salesSendTextMessage,
   salesSendTemplateMessage,
   salesSendImageMessage,
+  salesSendDocumentMessage,
   salesSendInteractiveButtons,
   salesSendReaction,
   salesSendCtaUrlButton,
+  salesSendTypingIndicator,
+  salesSendInteractiveList,
 } from '@/lib/whatsapp-sales-api';
 import { saveSalesOutboundMessage } from '@/lib/whatsapp-sales-firestore';
 import type { WhatsAppMessageType } from '@/lib/types';
@@ -14,7 +17,7 @@ import type { WhatsAppMessageType } from '@/lib/types';
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { to, type, content, sentBy, replyToMessageId } = body;
+    const { to, type, content, sentBy, replyToMessageId, clientName } = body;
 
     if (!to || !type || !sentBy) {
       return NextResponse.json(
@@ -62,11 +65,41 @@ export async function POST(request: NextRequest) {
         waMessageId = await salesSendImageMessage(to, content.imageUrl, content.caption);
         break;
 
+      case 'document':
+        if (!content?.documentUrl || !content?.fileName) {
+          return NextResponse.json(
+            { error: 'رابط المستند واسم الملف مطلوبان' },
+            { status: 400 }
+          );
+        }
+        waMessageId = await salesSendDocumentMessage(
+          to,
+          content.documentUrl,
+          content.fileName,
+          content.caption
+        );
+        break;
+
       case 'interactive':
         if (!content?.text || !content?.buttons?.length) {
           return NextResponse.json({ error: 'نص الرسالة والأزرار مطلوبان' }, { status: 400 });
         }
         waMessageId = await salesSendInteractiveButtons(to, content.text, content.buttons);
+        break;
+
+      case 'typing':
+        if (!content?.messageId) {
+          return NextResponse.json({ error: 'messageId مطلوب لإرسال typing indicator' }, { status: 400 });
+        }
+        await salesSendTypingIndicator(content.messageId);
+        return NextResponse.json({ success: true });
+
+      case 'interactive_list':
+        if (!content?.header || !content?.body || !content?.buttonText || !content?.sections?.length) {
+          return NextResponse.json({ error: 'header, body, buttonText, sections مطلوبة' }, { status: 400 });
+        }
+        waMessageId = await salesSendInteractiveList(to, content.header, content.body, content.footer || '', content.buttonText, content.sections);
+        msgType = 'interactive';
         break;
 
       case 'reaction':
@@ -99,7 +132,16 @@ export async function POST(request: NextRequest) {
       content: content || {},
       waMessageId,
       sentBy,
+      clientName,
     });
+
+    // Auto-move lead from "new" to "in_conversation" when moderator replies
+    const conversationId = to.replace(/\+/g, '');
+    import('@/lib/whatsapp-firestore').then(({ moveLeadToInConversation }) =>
+      moveLeadToInConversation(conversationId).catch((err: unknown) =>
+        console.error('Auto-move lead error (non-fatal):', err)
+      )
+    );
 
     return NextResponse.json({ success: true, messageId: waMessageId });
   } catch (error) {

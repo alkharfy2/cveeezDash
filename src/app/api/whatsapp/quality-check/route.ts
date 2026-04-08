@@ -30,7 +30,7 @@ function getDb() {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { conversationId, batch, limit: batchLimit } = body;
+    const { conversationId, batch, limit: batchLimit, channel } = body;
 
     if (!conversationId && !batch) {
       return NextResponse.json(
@@ -38,6 +38,9 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    const convsCollection = channel === 'promptmaster' ? 'sales_whatsapp_conversations' : 'whatsapp_conversations';
+    const msgsCollection = channel === 'promptmaster' ? 'sales_whatsapp_messages' : 'whatsapp_messages';
 
     const db = getDb();
     const results: Array<{
@@ -50,12 +53,12 @@ export async function POST(request: NextRequest) {
 
     if (conversationId) {
       // Single conversation mode
-      const result = await analyzeConversation(db, conversationId);
+      const result = await analyzeConversation(db, conversationId, convsCollection, msgsCollection);
       results.push(result);
     } else {
       // Batch mode — analyze unchecked resolved conversations
       const maxBatch = Math.min(batchLimit || 10, 20); // Cap at 20 per batch
-      const resolvedSnap = await db.collection('whatsapp_conversations')
+      const resolvedSnap = await db.collection(convsCollection)
         .where('status', '==', 'resolved')
         .limit(maxBatch * 3)
         .get();
@@ -67,7 +70,7 @@ export async function POST(request: NextRequest) {
 
       for (const convDoc of conversations) {
         try {
-          const result = await analyzeConversation(db, convDoc.id);
+          const result = await analyzeConversation(db, convDoc.id, convsCollection, msgsCollection);
           results.push(result);
         } catch (err) {
           results.push({
@@ -97,7 +100,9 @@ export async function POST(request: NextRequest) {
 
 async function analyzeConversation(
   db: FirebaseFirestore.Firestore,
-  conversationId: string
+  conversationId: string,
+  convsCollection = 'whatsapp_conversations',
+  msgsCollection = 'whatsapp_messages',
 ): Promise<{
   conversationId: string;
   moderatorName: string;
@@ -108,7 +113,7 @@ async function analyzeConversation(
   const now = Timestamp.now();
 
   // 1. Get conversation
-  const convDoc = await db.collection('whatsapp_conversations').doc(conversationId).get();
+  const convDoc = await db.collection(convsCollection).doc(conversationId).get();
   if (!convDoc.exists) {
     return { conversationId, moderatorName: '', score: 0, success: false, error: 'المحادثة غير موجودة' };
   }
@@ -118,7 +123,7 @@ async function analyzeConversation(
   const moderatorName = (convData.assignedModeratorName as string) || 'غير معيّن';
 
   // 2. Get messages
-  const msgsSnap = await db.collection('whatsapp_messages')
+  const msgsSnap = await db.collection(msgsCollection)
     .where('conversationId', '==', conversationId)
     .orderBy('timestamp', 'asc')
     .limit(100)
@@ -171,7 +176,7 @@ async function analyzeConversation(
   });
 
   // 5. Mark conversation as QC checked
-  await db.collection('whatsapp_conversations').doc(conversationId).update({
+  await db.collection(convsCollection).doc(conversationId).update({
     qcChecked: true,
     qcScore: qcResult.score,
     qcCheckedAt: now,

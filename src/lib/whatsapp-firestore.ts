@@ -348,6 +348,7 @@ export async function saveOutboundMessage(data: {
   content: MessageContent;
   waMessageId: string;
   sentBy: string;
+  clientName?: string;
 }): Promise<void> {
   const db = getDb();
   const now = Timestamp.now();
@@ -400,7 +401,7 @@ export async function saveOutboundMessage(data: {
   } else {
     // Create conversation for outbound-first scenario
     const convData = {
-      clientName: '',
+      clientName: data.clientName || '',
       clientPhone: normalizePhone(data.to),
       lastMessage: preview,
       lastMessageAt: now,
@@ -665,12 +666,14 @@ export async function unstarReply(id: string): Promise<void> {
   await db.collection('ai_starred_replies').doc(id).delete();
 }
 
-export async function unstarReplyByMessageId(messageId: string): Promise<void> {
+export async function unstarReplyByMessageId(messageId: string, channel?: string): Promise<void> {
   const db = getDb();
-  const snap = await db.collection('ai_starred_replies')
-    .where('messageId', '==', messageId)
-    .limit(1)
-    .get();
+  let q = db.collection('ai_starred_replies')
+    .where('messageId', '==', messageId);
+  if (channel) {
+    q = q.where('channel', '==', channel);
+  }
+  const snap = await q.limit(1).get();
   if (!snap.empty) {
     await snap.docs[0].ref.delete();
   }

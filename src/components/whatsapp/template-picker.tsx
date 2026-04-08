@@ -36,6 +36,7 @@ interface Template {
 interface TemplateSendPickerProps {
   onSendTemplate: (templateName: string, languageCode: string) => Promise<void>;
   disabled?: boolean;
+  channel?: string;
 }
 
 function getTemplatePreview(components: TemplateComponent[]): string {
@@ -52,7 +53,7 @@ function getCategoryLabel(category: string): string {
   }
 }
 
-export function TemplateSendPicker({ onSendTemplate, disabled }: TemplateSendPickerProps) {
+export function TemplateSendPicker({ onSendTemplate, disabled, channel }: TemplateSendPickerProps) {
   const [open, setOpen] = useState(false);
   const [templates, setTemplates] = useState<Template[]>([]);
   const [loading, setLoading] = useState(false);
@@ -62,14 +63,15 @@ export function TemplateSendPicker({ onSendTemplate, disabled }: TemplateSendPic
   useEffect(() => {
     if (!open) return;
     setLoading(true);
-    fetch('/api/whatsapp/templates')
+    const url = channel ? `/api/whatsapp/templates?channel=${channel}` : '/api/whatsapp/templates';
+    fetch(url)
       .then(r => r.json())
       .then(data => {
         setTemplates(data.templates || []);
       })
       .catch(console.error)
       .finally(() => setLoading(false));
-  }, [open]);
+  }, [open, channel]);
 
   const filtered = templates.filter(t =>
     t.name.toLowerCase().includes(search.toLowerCase())

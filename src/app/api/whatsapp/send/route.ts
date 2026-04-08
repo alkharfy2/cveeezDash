@@ -17,7 +17,7 @@ import type { WhatsAppMessageType } from '@/lib/types';
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { to, type, content, sentBy, replyToMessageId } = body;
+    const { to, type, content, sentBy, replyToMessageId, clientName } = body;
 
     // Validate required fields
     if (!to || !type || !sentBy) {
@@ -139,6 +139,7 @@ export async function POST(request: NextRequest) {
       content: content || {},
       waMessageId,
       sentBy,
+      clientName,
     });
 
     // Auto-move lead from "new" to "in_conversation" when moderator replies

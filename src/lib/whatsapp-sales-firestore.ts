@@ -273,6 +273,7 @@ export async function saveSalesOutboundMessage(data: {
   content: MessageContent;
   waMessageId: string;
   sentBy: string;
+  clientName?: string;
 }): Promise<void> {
   const db = getDb();
   const now = Timestamp.now();
@@ -319,7 +320,7 @@ export async function saveSalesOutboundMessage(data: {
     await convRef.update(updateData);
   } else {
     await convRef.set({
-      clientName: '',
+      clientName: data.clientName || '',
       clientPhone: normalizePhone(data.to),
       lastMessage: preview,
       lastMessageAt: now,

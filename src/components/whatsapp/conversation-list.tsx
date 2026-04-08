@@ -6,9 +6,11 @@ import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Search, MessageSquare, BotOff, Banknote } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Search, MessageSquare, BotOff, Banknote, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
+import { NewConversationDialog } from './new-conversation-dialog';
 
 export interface ConversationItem {
   id: string;
@@ -46,6 +48,9 @@ interface ConversationListProps {
   onSelect: (conversation: ConversationItem) => void;
   channelFilter?: 'all' | WhatsAppChannel;
   onChannelFilterChange?: (filter: 'all' | WhatsAppChannel) => void;
+  userId?: string;
+  currentChannel?: WhatsAppChannel;
+  onNewConversation?: (conversationId: string, channel: WhatsAppChannel) => void;
 }
 
 function getInitials(name: string, phone: string): string {
@@ -85,9 +90,13 @@ export function ConversationList({
   onSelect,
   channelFilter,
   onChannelFilterChange,
+  userId,
+  currentChannel,
+  onNewConversation,
 }: ConversationListProps) {
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [activeStatus, setActiveStatus] = useState<string | null>(null);
+  const [newConvOpen, setNewConvOpen] = useState(false);
 
   const filtered = useMemo(() => {
     let result = conversations;
@@ -132,14 +141,27 @@ export function ConversationList({
     <div className="flex flex-col h-full">
       {/* Search */}
       <div className="p-3 border-b border-slate-200 dark:border-slate-800">
-        <div className="relative">
-          <Search className="absolute top-1/2 -translate-y-1/2 start-3 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder="بحث بالاسم أو الرقم..."
-            value={searchQuery}
-            onChange={(e) => onSearchChange(e.target.value)}
-            className="ps-9 h-9"
-          />
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="absolute top-1/2 -translate-y-1/2 start-3 h-4 w-4 text-muted-foreground" />
+            <Input
+              placeholder="بحث بالاسم أو الرقم..."
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              className="ps-9 h-9"
+            />
+          </div>
+          {onNewConversation && (
+            <Button
+              variant="outline"
+              size="icon"
+              className="shrink-0 h-9 w-9 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-900/30"
+              onClick={() => setNewConvOpen(true)}
+              title="محادثة جديدة"
+            >
+              <Plus className="h-4 w-4" />
+            </Button>
+          )}
         </div>
         {/* Channel Filter */}
         {onChannelFilterChange && (
@@ -334,6 +356,17 @@ export function ConversationList({
           </div>
         )}
       </ScrollArea>
+
+      {/* New Conversation Dialog */}
+      {onNewConversation && (
+        <NewConversationDialog
+          open={newConvOpen}
+          onOpenChange={setNewConvOpen}
+          defaultChannel={currentChannel || 'cveeez'}
+          userId={userId || ''}
+          onConversationCreated={onNewConversation}
+        />
+      )}
     </div>
   );
 }

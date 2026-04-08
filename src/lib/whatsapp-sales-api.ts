@@ -150,6 +150,61 @@ export async function salesSendCtaUrlButton(
   return data.messages?.[0]?.id || '';
 }
 
+export async function salesSendDocumentMessage(
+  to: string,
+  documentUrl: string,
+  filename: string,
+  caption?: string
+): Promise<string> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const document: Record<string, any> = { link: documentUrl, filename };
+  if (caption) document.caption = caption;
+
+  const data = await callSalesWhatsAppApi(`${getSalesPhoneNumberId()}/messages`, 'POST', {
+    messaging_product: 'whatsapp',
+    to,
+    type: 'document',
+    document,
+  });
+  return data.messages?.[0]?.id || '';
+}
+
+export async function salesSendTypingIndicator(messageId: string): Promise<void> {
+  await callSalesWhatsAppApi(`${getSalesPhoneNumberId()}/messages`, 'POST', {
+    messaging_product: 'whatsapp',
+    status: 'read',
+    message_id: messageId,
+    typing_indicator: { type: 'text' },
+  });
+}
+
+export async function salesSendInteractiveList(
+  to: string,
+  header: string,
+  body: string,
+  footer: string,
+  buttonText: string,
+  sections: Array<{
+    title: string;
+    rows: Array<{ id: string; title: string; description?: string }>;
+  }>
+): Promise<string> {
+  const data = await callSalesWhatsAppApi(`${getSalesPhoneNumberId()}/messages`, 'POST', {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to,
+    type: 'interactive',
+    interactive: {
+      type: 'list',
+      header: { type: 'text', text: header },
+      body: { text: body },
+      footer: { text: footer },
+      action: { button: buttonText, sections },
+    },
+  });
+  return data.messages?.[0]?.id || '';
+}
+
 export async function salesMarkMessageAsRead(messageId: string): Promise<void> {
   await callSalesWhatsAppApi(`${getSalesPhoneNumberId()}/messages`, 'POST', {
     messaging_product: 'whatsapp',
@@ -176,4 +231,34 @@ export async function salesSendReaction(
 export async function salesGetMediaUrl(mediaId: string): Promise<string> {
   const data = await callSalesWhatsAppApi(mediaId, 'GET');
   return data.url;
+}
+
+export async function getSalesMessageTemplates(): Promise<Array<{
+  id: string;
+  name: string;
+  language: string;
+  status: string;
+  category: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  components: any[];
+  quality_score?: { score: string } | null;
+}>> {
+  const waba = process.env.SALES_WHATSAPP_BUSINESS_ACCOUNT_ID;
+  if (!waba) throw new Error('SALES_WHATSAPP_BUSINESS_ACCOUNT_ID غير معرّف');
+
+  const data = await callSalesWhatsAppApi(
+    `${waba}/message_templates?fields=id,name,language,status,category,components,quality_score&limit=100`,
+    'GET'
+  );
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (data.data || []).map((t: any) => ({
+    id: t.id,
+    name: t.name,
+    language: t.language,
+    status: t.status,
+    category: t.category,
+    components: t.components || [],
+    quality_score: t.quality_score || null,
+  }));
 }
