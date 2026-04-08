@@ -231,7 +231,8 @@ export async function POST(request: NextRequest) {
             const components = buildComponents(
               broadcast.templateComponents || [],
               r.clientName,
-              r.clientPhone
+              r.clientPhone,
+              broadcast.headerMediaUrl
             );
 
             const wamid = await sendTemplateMessage(
@@ -373,7 +374,7 @@ export async function DELETE(request: NextRequest) {
 // ====== Helpers ======
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function buildComponents(templateComponents: any[], clientName: string, _clientPhone: string): any[] {
+function buildComponents(templateComponents: any[], clientName: string, _clientPhone: string, headerMediaUrl?: string): any[] {
   if (!templateComponents || templateComponents.length === 0) return [];
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -386,7 +387,7 @@ function buildComponents(templateComponents: any[], clientName: string, _clientP
     if (compType === 'HEADER') {
       const format = (comp.format || '').toUpperCase();
       if (format === 'IMAGE') {
-        const imageUrl = comp.example?.header_handle?.[0] || '';
+        const imageUrl = headerMediaUrl || comp.example?.header_handle?.[0] || '';
         if (imageUrl) {
           sendComponents.push({
             type: 'header',
@@ -394,7 +395,7 @@ function buildComponents(templateComponents: any[], clientName: string, _clientP
           });
         }
       } else if (format === 'VIDEO') {
-        const videoUrl = comp.example?.header_handle?.[0] || '';
+        const videoUrl = headerMediaUrl || comp.example?.header_handle?.[0] || '';
         if (videoUrl) {
           sendComponents.push({
             type: 'header',
@@ -402,7 +403,7 @@ function buildComponents(templateComponents: any[], clientName: string, _clientP
           });
         }
       } else if (format === 'DOCUMENT') {
-        const docUrl = comp.example?.header_handle?.[0] || '';
+        const docUrl = headerMediaUrl || comp.example?.header_handle?.[0] || '';
         if (docUrl) {
           sendComponents.push({
             type: 'header',

@@ -38,6 +38,7 @@ import {
   UserCheck,
   AlertCircle,
 } from 'lucide-react';
+import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 
@@ -106,6 +107,7 @@ export default function ReEngagePage() {
   const [selectedTemplate, setSelectedTemplate] = useState<WhatsAppTemplate | null>(null);
   const [sending, setSending] = useState(false);
   const [sendResult, setSendResult] = useState<{ sent: number; failed: number; errors?: string[] } | null>(null);
+  const [headerMediaUrl, setHeaderMediaUrl] = useState('');
 
   // Auth check
   useEffect(() => {
@@ -207,6 +209,7 @@ export default function ReEngagePage() {
     setShowSendDialog(true);
     setSendResult(null);
     setSelectedTemplate(null);
+    setHeaderMediaUrl('');
     fetchTemplates();
   };
 
@@ -224,6 +227,7 @@ export default function ReEngagePage() {
           templateName: selectedTemplate.name,
           languageCode: selectedTemplate.language,
           templateComponents: selectedTemplate.components,
+          headerMediaUrl: headerMediaUrl || undefined,
           sentBy: user.uid,
           sentByName: user.name,
         }),
@@ -246,6 +250,18 @@ export default function ReEngagePage() {
     const body = template.components?.find((c: { type: string }) => c.type === 'BODY');
     return body?.text || '';
   };
+
+  // Check if template has media header (IMAGE/VIDEO/DOCUMENT)
+  const getHeaderMediaType = (template: WhatsAppTemplate | null): string | null => {
+    if (!template) return null;
+    const header = template.components?.find((c: { type: string }) => c.type === 'HEADER');
+    if (!header) return null;
+    const format = (header.format || '').toUpperCase();
+    if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(format)) return format;
+    return null;
+  };
+
+  const selectedMediaType = getHeaderMediaType(selectedTemplate);
 
   const getQualityColor = (score?: string) => {
     if (score === 'GREEN') return 'bg-green-600';
@@ -601,6 +617,26 @@ export default function ReEngagePage() {
                 )}
               </div>
 
+              {/* Media URL input for templates with IMAGE/VIDEO/DOCUMENT header */}
+              {selectedTemplate && selectedMediaType && (
+                <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-50 dark:bg-amber-900/10 space-y-2">
+                  <p className="text-xs font-medium text-amber-700 dark:text-amber-400 flex items-center gap-1">
+                    <AlertCircle className="h-3.5 w-3.5" />
+                    القالب يحتاج {selectedMediaType === 'IMAGE' ? 'صورة' : selectedMediaType === 'VIDEO' ? 'فيديو' : 'ملف'} في الهيدر
+                  </p>
+                  <Input
+                    placeholder={selectedMediaType === 'IMAGE' ? 'رابط الصورة (https://...)' : selectedMediaType === 'VIDEO' ? 'رابط الفيديو (https://...)' : 'رابط الملف (https://...)'}
+                    value={headerMediaUrl}
+                    onChange={e => setHeaderMediaUrl(e.target.value)}
+                    dir="ltr"
+                    className="text-sm h-9"
+                  />
+                  <p className="text-[10px] text-muted-foreground">
+                    لازم يكون رابط عام (publicly accessible) ينتهي بـ .jpg أو .png أو .mp4 إلخ
+                  </p>
+                </div>
+              )}
+
               {/* Send button */}
               <div className="flex items-center justify-between pt-2 border-t">
                 <p className="text-xs text-muted-foreground">
@@ -609,7 +645,7 @@ export default function ReEngagePage() {
                 <Button
                   className="bg-green-600 hover:bg-green-700"
                   onClick={handleSend}
-                  disabled={!selectedTemplate || sending}
+                  disabled={!selectedTemplate || sending || (!!selectedMediaType && !headerMediaUrl)}
                 >
                   {sending ? (
                     <><Loader2 className="h-4 w-4 animate-spin ml-1" /> جاري الإرسال...</>

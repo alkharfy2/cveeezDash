@@ -104,7 +104,7 @@ export async function GET(request: NextRequest) {
 
 // Build template send components per-client (same logic as broadcast)
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function buildComponents(templateComponents: any[], clientName: string): any[] {
+function buildComponents(templateComponents: any[], clientName: string, headerMediaUrl?: string): any[] {
   if (!templateComponents || templateComponents.length === 0) return [];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const sendComponents: any[] = [];
@@ -115,7 +115,7 @@ function buildComponents(templateComponents: any[], clientName: string): any[] {
     if (compType === 'HEADER') {
       const format = (comp.format || '').toUpperCase();
       if (format === 'IMAGE') {
-        const imageUrl = comp.example?.header_handle?.[0] || '';
+        const imageUrl = headerMediaUrl || comp.example?.header_handle?.[0] || '';
         if (imageUrl) {
           sendComponents.push({
             type: 'header',
@@ -123,7 +123,7 @@ function buildComponents(templateComponents: any[], clientName: string): any[] {
           });
         }
       } else if (format === 'VIDEO') {
-        const videoUrl = comp.example?.header_handle?.[0] || '';
+        const videoUrl = headerMediaUrl || comp.example?.header_handle?.[0] || '';
         if (videoUrl) {
           sendComponents.push({
             type: 'header',
@@ -131,7 +131,7 @@ function buildComponents(templateComponents: any[], clientName: string): any[] {
           });
         }
       } else if (format === 'DOCUMENT') {
-        const docUrl = comp.example?.header_handle?.[0] || '';
+        const docUrl = headerMediaUrl || comp.example?.header_handle?.[0] || '';
         if (docUrl) {
           sendComponents.push({
             type: 'header',
@@ -185,7 +185,7 @@ function buildComponents(templateComponents: any[], clientName: string): any[] {
 // POST: Send template to selected conversations
 export async function POST(request: NextRequest) {
   try {
-    const { conversationIds, templateName, languageCode, templateComponents, sentBy, sentByName } = await request.json();
+    const { conversationIds, templateName, languageCode, templateComponents, headerMediaUrl, sentBy, sentByName } = await request.json();
 
     if (!conversationIds?.length || !templateName || !sentBy) {
       return NextResponse.json({ error: 'بيانات ناقصة' }, { status: 400 });
@@ -210,7 +210,7 @@ export async function POST(request: NextRequest) {
         const clientName = (conv.clientName as string) || '';
 
         // Build proper components per-client (substitutes client name)
-        const components = buildComponents(templateComponents || [], clientName);
+        const components = buildComponents(templateComponents || [], clientName, headerMediaUrl);
 
         // Call sendTemplateMessage directly
         const waMessageId = await sendTemplateMessage(
