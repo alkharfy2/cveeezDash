@@ -51,12 +51,19 @@ export async function POST(request: NextRequest) {
         if (!content?.templateName) {
           return NextResponse.json({ error: 'اسم القالب مطلوب' }, { status: 400 });
         }
+        console.log('[TEMPLATE SEND]', JSON.stringify({
+          to,
+          templateName: content.templateName,
+          languageCode: content.languageCode || 'en_US',
+          components: content.components,
+        }));
         waMessageId = await sendTemplateMessage(
           to,
           content.templateName,
           content.languageCode || 'en_US',
           content.components
         );
+        console.log('[TEMPLATE SENT OK] wamid:', waMessageId);
         msgType = 'template';
         break;
 
