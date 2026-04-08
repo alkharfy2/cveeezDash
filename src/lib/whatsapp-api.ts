@@ -84,16 +84,12 @@ export async function sendTemplateMessage(
     template.components = components;
   }
 
-  const payload = {
+  const data = await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', {
     messaging_product: 'whatsapp',
     to,
     type: 'template',
     template,
-  };
-  console.log('[META API] sendTemplateMessage payload:', JSON.stringify(payload));
-
-  const data = await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', payload);
-  console.log('[META API] sendTemplateMessage response:', JSON.stringify(data));
+  });
   return data.messages?.[0]?.id || '';
 }
 
