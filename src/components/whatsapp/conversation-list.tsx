@@ -1,13 +1,14 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
-import { Search, MessageSquare, BotOff, Banknote, Plus } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Search, MessageSquare, BotOff, Banknote, Plus, Zap, Send, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
 import { NewConversationDialog } from './new-conversation-dialog';
@@ -23,8 +24,10 @@ export interface ConversationItem {
   status: string;
   assignedModeratorName?: string;
   assignedModeratorId?: string;
+  assignedToAi?: boolean;
   messageCount: number;
   isInServiceWindow?: boolean;
+  serviceWindowExpiresAt?: { seconds: number } | null;
   aiPaused?: boolean;
   tags?: string[];
   ctwaClid?: string;
@@ -36,7 +39,10 @@ export interface ConversationItem {
   lastPaymentAmount?: number;
   lastPaymentCurrency?: string;
   lastPaymentConfidence?: string;
+  policySentAt?: { seconds: number } | null;
   channel?: WhatsAppChannel;
+  clientClassification?: 'hot' | 'warm' | 'cold' | 'urgent' | 'unclassified';
+  classificationReason?: string;
 }
 
 interface ConversationListProps {
@@ -51,6 +57,7 @@ interface ConversationListProps {
   userId?: string;
   currentChannel?: WhatsAppChannel;
   onNewConversation?: (conversationId: string, channel: WhatsAppChannel) => void;
+  onQuickReply?: (conversationId: string, phone: string, text: string) => void;
 }
 
 function getInitials(name: string, phone: string): string {
@@ -93,10 +100,54 @@ export function ConversationList({
   userId,
   currentChannel,
   onNewConversation,
+  onQuickReply,
 }: ConversationListProps) {
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [activeStatus, setActiveStatus] = useState<string | null>(null);
   const [newConvOpen, setNewConvOpen] = useState(false);
+  const [quickReplyTarget, setQuickReplyTarget] = useState<ConversationItem | null>(null);
+  const [quickReplyText, setQuickReplyText] = useState('');
+  const [quickReplySending, setQuickReplySending] = useState(false);
+  const [quickReplies, setQuickReplies] = useState<Array<{ id: string; title: string; text: string; category: string }>>([]);
+
+  // Load quick replies when popover opens
+  useEffect(() => {
+    if (quickReplyTarget) {
+      fetch('/api/whatsapp/quick-replies')
+        .then(r => r.json())
+        .then(data => { if (data.replies) setQuickReplies(data.replies); })
+        .catch(() => {});
+    }
+  }, [quickReplyTarget]);
+
+  const handleQuickReplySend = async (text: string) => {
+    if (!quickReplyTarget || !text.trim()) return;
+    const windowExpired = quickReplyTarget.serviceWindowExpiresAt
+      ? quickReplyTarget.serviceWindowExpiresAt.seconds * 1000 <= Date.now()
+      : true;
+    if (windowExpired) return;
+    setQuickReplySending(true);
+    try {
+      const phone = quickReplyTarget.clientPhone.replace(/\D/g, '');
+      if (onQuickReply) {
+        onQuickReply(quickReplyTarget.id, phone, text);
+      } else {
+        await fetch('/api/whatsapp/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            to: phone,
+            type: 'text',
+            content: { text },
+            sentBy: userId || 'unknown',
+          }),
+        });
+      }
+      setQuickReplyTarget(null);
+      setQuickReplyText('');
+    } catch { /* ignore */ }
+    setQuickReplySending(false);
+  };
 
   const filtered = useMemo(() => {
     let result = conversations;
@@ -252,7 +303,7 @@ export function ConversationList({
                 key={conv.id + (conv.channel || '')}
                 onClick={() => onSelect(conv)}
                 className={cn(
-                  'w-full flex items-start gap-3 p-3 text-start transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50',
+                  'w-full flex items-start gap-3 p-3 text-start transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 group',
                   selectedId === conv.id && 'bg-emerald-50 dark:bg-emerald-900/20 hover:bg-emerald-50 dark:hover:bg-emerald-900/20',
                   chConfig && `border-s-[3px] ${chConfig.borderColor}`
                 )}
@@ -262,7 +313,7 @@ export function ConversationList({
                   <Avatar className="h-10 w-10">
                     <AvatarFallback className={cn(
                       'text-xs font-medium',
-                      conv.isInServiceWindow
+                      (conv.serviceWindowExpiresAt && conv.serviceWindowExpiresAt.seconds * 1000 > Date.now())
                         ? conv.channel === 'promptmaster'
                           ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300'
                           : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
@@ -348,8 +399,86 @@ export function ConversationList({
                         ))}
                       </div>
                     )}
+                    {conv.clientClassification && conv.clientClassification !== 'unclassified' && (
+                      <span className={cn('text-[8px] px-1 rounded font-medium',
+                        conv.clientClassification === 'hot' && 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
+                        conv.clientClassification === 'warm' && 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400',
+                        conv.clientClassification === 'cold' && 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400',
+                        conv.clientClassification === 'urgent' && 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400',
+                      )}>
+                        {conv.clientClassification === 'hot' ? '🔥 ساخن' : conv.clientClassification === 'warm' ? '🟡 دافئ' : conv.clientClassification === 'cold' ? '🔵 بارد' : '⚡ عاجل'}
+                      </span>
+                    )}
                   </div>
                 </div>
+
+                {/* Quick Reply Button */}
+                {(() => {
+                  const windowExpired = conv.serviceWindowExpiresAt
+                    ? conv.serviceWindowExpiresAt.seconds * 1000 <= Date.now()
+                    : true;
+                  return (
+                    <div className="shrink-0 self-center opacity-0 group-hover:opacity-100 transition-opacity">
+                      <Popover
+                        open={quickReplyTarget?.id === conv.id}
+                        onOpenChange={(open) => {
+                          if (open) setQuickReplyTarget(conv);
+                          else { setQuickReplyTarget(null); setQuickReplyText(''); }
+                        }}
+                      >
+                        <PopoverTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-6 w-6 text-blue-500 hover:text-blue-600 hover:bg-blue-100 dark:hover:bg-blue-900/30"
+                            onClick={(e) => { e.stopPropagation(); }}
+                            disabled={windowExpired}
+                            title={windowExpired ? 'النافذة مغلقة — استخدم Template' : 'رد سريع'}
+                          >
+                            <Zap className="h-3 w-3" />
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent className="w-72 p-2" align="end" side="left" onClick={(e) => e.stopPropagation()}>
+                          <div className="space-y-2">
+                            <p className="text-xs font-medium text-muted-foreground">رد سريع على {conv.clientName || conv.clientPhone}</p>
+                            {quickReplies.length > 0 && (
+                              <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
+                                {quickReplies.map(qr => (
+                                  <button
+                                    key={qr.id}
+                                    className="text-[10px] px-2 py-1 rounded-full bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/40 transition-colors"
+                                    onClick={() => handleQuickReplySend(qr.text)}
+                                    disabled={quickReplySending}
+                                  >
+                                    {qr.title}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                            <div className="flex gap-1">
+                              <Input
+                                value={quickReplyText}
+                                onChange={e => setQuickReplyText(e.target.value)}
+                                placeholder="اكتب رد..."
+                                className="h-7 text-xs"
+                                onKeyDown={e => { if (e.key === 'Enter') handleQuickReplySend(quickReplyText); }}
+                                disabled={quickReplySending}
+                              />
+                              <Button
+                                size="icon"
+                                className="h-7 w-7 shrink-0"
+                                onClick={() => handleQuickReplySend(quickReplyText)}
+                                disabled={!quickReplyText.trim() || quickReplySending}
+                              >
+                                <Send className="h-3 w-3" />
+                              </Button>
+                            </div>
+                          </div>
+                        </PopoverContent>
+                      </Popover>
+                    </div>
+                  );
+                })()}
               </button>
               );
             })}

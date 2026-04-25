@@ -8,3 +8,4 @@ next-env.d.ts
 build-output.txt
 deploy-debug.txt
 vapid-temp.txt
+cron-secret-temp.txt

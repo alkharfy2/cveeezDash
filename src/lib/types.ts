@@ -255,6 +255,7 @@ export interface User {
   serviceExpertise?: string[];
   isTrainee?: boolean;
   maxDailyTasks?: number;
+  priorityWeight?: number; // 0-100 أولوية يدوية من الأدمن
 }
 
 // نظام تتبع الوقت (Time Tracking)
@@ -1259,7 +1260,7 @@ export interface WhatsAppConversation {
 // WhatsApp Broadcast Types
 // ============================================
 
-export type BroadcastStatus = 'draft' | 'sending' | 'paused' | 'completed' | 'failed';
+export type BroadcastStatus = 'draft' | 'scheduled' | 'sending' | 'paused' | 'completed' | 'failed';
 export type BroadcastAudienceType = 
   | 'all_clients'
   | 'recent_24hours'

@@ -278,6 +278,9 @@ export function SmartAssignment({
                     {d.breakdown.speedBonus !== 0 && (
                       <span className="text-blue-600">سرعة: +{d.breakdown.speedBonus}</span>
                     )}
+                    {d.breakdown.priorityBonus !== 0 && (
+                      <span className="text-purple-600">أولوية: +{d.breakdown.priorityBonus}</span>
+                    )}
                     <span className="border-r pr-3 mr-1">
                       <Clock className="h-3 w-3 inline ml-0.5" />
                       {d.currentLoad} نشطة

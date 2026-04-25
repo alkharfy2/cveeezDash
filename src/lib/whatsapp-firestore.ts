@@ -264,6 +264,7 @@ export async function saveInboundMessage(webhookData: any): Promise<void> {
       serviceWindowExpiresAt: Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000),
       status: 'active',
       updatedAt: now,
+      windowReopenAttempts: 0,
     });
   } else {
     // New conversation
@@ -372,6 +373,7 @@ export async function saveOutboundMessage(data: {
     type: data.type,
     content: stripUndefined(data.content),
     status: 'sent',
+    sentBy: data.sentBy,
     timestamp: now,
     metadata: {
       phoneNumberId: from,
@@ -394,6 +396,12 @@ export async function saveOutboundMessage(data: {
       messageCount: FieldValue.increment(1),
       updatedAt: now,
     };
+
+    // Reset follow-up counter when a human moderator replies (not auto-follow-up/system messages)
+    if (data.sentBy && !['auto-follow-up', 'ai-auto-reply', 'ai-hybrid-reply', 'escalation-system', 'feedback-system', 'optout-system'].includes(data.sentBy)) {
+      updateData.autoFollowUpsSent = 0;
+      updateData.lastAutoFollowUpAt = null;
+    }
 
     // Calculate response time if this is the first outbound message
     if (!convData?.firstResponseAt) {
@@ -758,20 +766,87 @@ export async function getAiSuggestion(conversationId: string): Promise<Record<st
 
 export interface DistributionSettings {
   distributionEnabled: boolean;
-  distributionMode: 'round_robin' | 'load_based';
+  distributionMode: 'round_robin' | 'load_based' | 'hybrid';
+  hybridIncludeAi: boolean;
+  hybridAiConfidenceThreshold: number;
+  autoPolicySendEnabled: boolean;
+  aiScheduleEnabled: boolean;
+  aiScheduleStart: string;
+  aiScheduleEnd: string;
+  aiScheduleTimezone: string;
 }
 
 export async function getDistributionSettings(): Promise<DistributionSettings> {
   const db = getDb();
   const snap = await db.collection('whatsapp_settings').doc('distribution').get();
   if (!snap.exists) {
-    return { distributionEnabled: false, distributionMode: 'load_based' };
+    return {
+      distributionEnabled: false,
+      distributionMode: 'load_based',
+      hybridIncludeAi: true,
+      hybridAiConfidenceThreshold: 0.5,
+      autoPolicySendEnabled: true,
+      aiScheduleEnabled: false,
+      aiScheduleStart: '10:00',
+      aiScheduleEnd: '20:00',
+      aiScheduleTimezone: 'Africa/Cairo',
+    };
   }
   const data = snap.data()!;
   return {
     distributionEnabled: data.distributionEnabled ?? false,
     distributionMode: data.distributionMode ?? 'load_based',
+    hybridIncludeAi: data.hybridIncludeAi ?? true,
+    hybridAiConfidenceThreshold: data.hybridAiConfidenceThreshold ?? 0.5,
+    autoPolicySendEnabled: data.autoPolicySendEnabled ?? true,
+    aiScheduleEnabled: data.aiScheduleEnabled ?? false,
+    aiScheduleStart: data.aiScheduleStart ?? '10:00',
+    aiScheduleEnd: data.aiScheduleEnd ?? '20:00',
+    aiScheduleTimezone: data.aiScheduleTimezone ?? 'Africa/Cairo',
   };
+}
+
+function parseHHmmToMinutes(value: string): number | null {
+  if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(value)) return null;
+  const [h, m] = value.split(':').map(Number);
+  return h * 60 + m;
+}
+
+function getMinutesInTimeZone(now: Date, timeZone: string): number | null {
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(now);
+    const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? 'NaN');
+    const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? 'NaN');
+    if (!Number.isFinite(hour) || !Number.isFinite(minute)) return null;
+    return hour * 60 + minute;
+  } catch {
+    return null;
+  }
+}
+
+export function isAiAllowedBySchedule(
+  settings: Pick<DistributionSettings, 'aiScheduleEnabled' | 'aiScheduleStart' | 'aiScheduleEnd' | 'aiScheduleTimezone'>,
+  now: Date = new Date(),
+): boolean {
+  if (!settings.aiScheduleEnabled) return true;
+
+  const startMin = parseHHmmToMinutes(settings.aiScheduleStart);
+  const endMin = parseHHmmToMinutes(settings.aiScheduleEnd);
+  const currentMin = getMinutesInTimeZone(now, settings.aiScheduleTimezone || 'Africa/Cairo');
+
+  if (startMin === null || endMin === null || currentMin === null) return false;
+  if (startMin === endMin) return false;
+
+  if (startMin < endMin) {
+    return currentMin >= startMin && currentMin < endMin;
+  }
+
+  return currentMin >= startMin || currentMin < endMin;
 }
 
 export async function updateDistributionSettings(settings: Partial<DistributionSettings>): Promise<void> {
@@ -779,7 +854,7 @@ export async function updateDistributionSettings(settings: Partial<DistributionS
   await db.collection('whatsapp_settings').doc('distribution').set(settings, { merge: true });
 }
 
-export async function findBestModerator(): Promise<{ id: string; name: string } | null> {
+export async function findBestModerator(): Promise<{ id: string; name: string; isAi?: boolean } | null> {
   const db = getDb();
   const settings = await getDistributionSettings();
   if (!settings.distributionEnabled) return null;
@@ -806,6 +881,44 @@ export async function findBestModerator(): Promise<{ id: string; name: string } 
       maxDailyTasks: (doc.data().maxDailyTasks as number) || 20,
       serviceExpertise: (doc.data().serviceExpertise as string[]) || [],
     }));
+
+  // Hybrid mode: round-robin between online moderators + AI
+  if (settings.distributionMode === 'hybrid') {
+    const slots: Array<{ type: 'moderator' | 'ai'; id: string; name: string }> = moderators.map(m => ({
+      type: 'moderator' as const,
+      id: m.uid,
+      name: m.name,
+    }));
+
+    if (settings.hybridIncludeAi) {
+      slots.push({ type: 'ai', id: 'AI', name: 'AI Assistant' });
+    }
+
+    if (slots.length === 0) return null;
+
+    // Get last rotation index
+    const lastSlotSnap = await db.collection('whatsapp_settings').doc('hybridRotation').get();
+    const lastIndex = lastSlotSnap.exists ? (lastSlotSnap.data()?.lastIndex ?? -1) : -1;
+
+    const nextIndex = (lastIndex + 1) % slots.length;
+    const chosen = slots[nextIndex];
+
+    // Update rotation state
+    await db.collection('whatsapp_settings').doc('hybridRotation').set({
+      lastIndex: nextIndex,
+      lastAssigneeId: chosen.id,
+      lastAssigneeName: chosen.name,
+      lastAssigneeType: chosen.type,
+      slotsCount: slots.length,
+      slotsList: slots.map(s => `${s.type}:${s.id}`),
+      updatedAt: Timestamp.now(),
+    });
+
+    if (chosen.type === 'ai') {
+      return { id: 'AI', name: 'AI Assistant', isAi: true };
+    }
+    return { id: chosen.id, name: chosen.name };
+  }
 
   if (moderators.length === 0) return null;
 
@@ -854,9 +967,21 @@ export async function findBestModerator(): Promise<{ id: string; name: string } 
   return { id: scored[0].uid, name: scored[0].name };
 }
 
-export async function autoAssignConversation(conversationId: string): Promise<{ id: string; name: string } | null> {
+export async function autoAssignConversation(conversationId: string): Promise<{ id: string; name: string; isAi?: boolean } | null> {
   const moderator = await findBestModerator();
   if (!moderator) return null;
+
+  if (moderator.isAi) {
+    // Mark conversation as AI-assigned
+    const db = getDb();
+    await db.collection('whatsapp_conversations').doc(conversationId).update({
+      assignedToAi: true,
+      assignedModerator: 'AI',
+      assignedModeratorName: 'AI Assistant',
+      updatedAt: Timestamp.now(),
+    });
+    return moderator;
+  }
 
   await assignModerator(conversationId, moderator.id, moderator.name);
   return moderator;
@@ -1040,6 +1165,43 @@ export async function updateFollowUpSettings(settings: Partial<FollowUpSettings>
   await db.collection('whatsapp_settings').doc('follow_up').set(settings, { merge: true });
 }
 
+// ====== Window Reopen Settings ======
+
+export interface WindowReopenSettings {
+  autoTemplateOnWindowClose: boolean;
+  windowCloseTemplateName: string;
+  windowCloseTemplateLanguage: string;
+  windowCloseMaxRetries: number;
+  windowCloseDelayMinutes: number;
+}
+
+const DEFAULT_WINDOW_REOPEN_SETTINGS: WindowReopenSettings = {
+  autoTemplateOnWindowClose: false,
+  windowCloseTemplateName: 'hello_world',
+  windowCloseTemplateLanguage: 'en_US',
+  windowCloseMaxRetries: 1,
+  windowCloseDelayMinutes: 30,
+};
+
+export async function getWindowReopenSettings(): Promise<WindowReopenSettings> {
+  const db = getDb();
+  const snap = await db.collection('whatsapp_settings').doc('window').get();
+  if (!snap.exists) return DEFAULT_WINDOW_REOPEN_SETTINGS;
+  const data = snap.data()!;
+  return {
+    autoTemplateOnWindowClose: data.autoTemplateOnWindowClose ?? false,
+    windowCloseTemplateName: data.windowCloseTemplateName ?? 'hello_world',
+    windowCloseTemplateLanguage: data.windowCloseTemplateLanguage ?? 'en_US',
+    windowCloseMaxRetries: data.windowCloseMaxRetries ?? 1,
+    windowCloseDelayMinutes: data.windowCloseDelayMinutes ?? 30,
+  };
+}
+
+export async function updateWindowReopenSettings(settings: Partial<WindowReopenSettings>): Promise<void> {
+  const db = getDb();
+  await db.collection('whatsapp_settings').doc('window').set(settings, { merge: true });
+}
+
 export async function processAutoFollowUps(): Promise<{ sent: number; errors: number }> {
   const db = getDb();
   const settings = await getFollowUpSettings();
@@ -1048,64 +1210,247 @@ export async function processAutoFollowUps(): Promise<{ sent: number; errors: nu
     return { sent: 0, errors: 0 };
   }
 
-  // Get all leads in "thinking" stage that have a WhatsApp conversation
-  const snap = await db.collection('leads')
-    .where('stage', '==', 'thinking')
-    .get();
-
   let sent = 0;
   let errors = 0;
   const now = Date.now();
 
-  for (const doc of snap.docs) {
-    const lead = doc.data();
-    const conversationId = lead.whatsappConversationId;
-    if (!conversationId) continue;
+  // ===== Part 1: Follow up on leads in "thinking" stage =====
+  try {
+    const leadSnap = await db.collection('leads')
+      .where('stage', '==', 'thinking')
+      .get();
 
-    // Determine which follow-up to send based on when they entered "thinking" stage
-    const stageEnteredAt = lead.lastContactDate?.toMillis?.() || lead.updatedAt?.toMillis?.() || 0;
-    if (!stageEnteredAt) continue;
+    const processedConversationIds = new Set<string>();
 
-    const hoursSinceEntry = (now - stageEnteredAt) / (1000 * 60 * 60);
-    const followUpsSent = lead.autoFollowUpsSent || 0;
+    for (const doc of leadSnap.docs) {
+      const lead = doc.data();
+      const conversationId = lead.whatsappConversationId;
+      if (!conversationId) continue;
 
-    // Find the next follow-up that is due
-    if (followUpsSent >= settings.followUps.length) continue; // All follow-ups already sent
+      processedConversationIds.add(conversationId);
 
-    const nextFollowUp = settings.followUps[followUpsSent];
-    if (hoursSinceEntry < nextFollowUp.delayHours) continue; // Not time yet
+      const stageEnteredAt = lead.lastContactDate?.toMillis?.() || lead.updatedAt?.toMillis?.() || 0;
+      if (!stageEnteredAt) continue;
 
-    // Check we haven't already sent recently (prevent double-sends)
-    const lastSentAt = lead.lastAutoFollowUpAt?.toMillis?.() || 0;
-    if (lastSentAt && (now - lastSentAt) < 3600000) continue; // Wait at least 1 hour
+      const hoursSinceEntry = (now - stageEnteredAt) / (1000 * 60 * 60);
+      const followUpsSent = lead.autoFollowUpsSent || 0;
 
-    try {
-      // Send the follow-up message
-      const { sendTextMessage } = await import('@/lib/whatsapp-api');
-      const phone = lead.clientPhone?.replace(/[^0-9]/g, '') || conversationId;
-      const waMessageId = await sendTextMessage(phone, nextFollowUp.message);
+      if (followUpsSent >= settings.followUps.length) continue;
 
-      // Save message to Firestore
-      await saveOutboundMessage({
-        to: phone,
-        type: 'text',
-        content: { text: nextFollowUp.message },
-        waMessageId,
-        sentBy: 'auto-follow-up',
-      });
+      const nextFollowUp = settings.followUps[followUpsSent];
+      if (hoursSinceEntry < nextFollowUp.delayHours) continue;
 
-      // Update lead tracking
-      await doc.ref.update({
-        autoFollowUpsSent: followUpsSent + 1,
-        lastAutoFollowUpAt: Timestamp.now(),
-        updatedAt: Timestamp.now(),
-      });
+      const lastSentAt = lead.lastAutoFollowUpAt?.toMillis?.() || 0;
+      if (lastSentAt && (now - lastSentAt) < 3600000) continue;
 
-      sent++;
-    } catch (err) {
-      console.error(`Follow-up error for lead ${doc.id}:`, err);
-      errors++;
+      try {
+        const { sendTextMessage } = await import('@/lib/whatsapp-api');
+        const phone = lead.clientPhone?.replace(/[^0-9]/g, '') || conversationId;
+        const waMessageId = await sendTextMessage(phone, nextFollowUp.message);
+
+        await saveOutboundMessage({
+          to: phone,
+          type: 'text',
+          content: { text: nextFollowUp.message },
+          waMessageId,
+          sentBy: 'auto-follow-up',
+        });
+
+        await doc.ref.update({
+          autoFollowUpsSent: followUpsSent + 1,
+          lastAutoFollowUpAt: Timestamp.now(),
+          updatedAt: Timestamp.now(),
+        });
+
+        sent++;
+      } catch (err) {
+        console.error(`Follow-up error for lead ${doc.id}:`, err);
+        errors++;
+      }
     }
+  } catch (leadErr) {
+    console.error('Lead follow-up scan error:', leadErr);
+  }
+
+  // ===== Part 2: Follow up on conversations where client is waiting =====
+  // Target: active conversations where last message is inbound (client sent, no reply)
+  try {
+    const convSnap = await db.collection('whatsapp_conversations')
+      .where('status', '==', 'active')
+      .where('lastMessageDirection', '==', 'inbound')
+      .get();
+
+    for (const doc of convSnap.docs) {
+      const conv = doc.data();
+      const conversationId = doc.id;
+
+      // Skip if already processed via leads
+      if (conv.leadId) continue;
+
+      const lastMsgAt = conv.lastMessageAt?.toMillis?.() || 0;
+      if (!lastMsgAt) continue;
+
+      const hoursSinceLastMsg = (now - lastMsgAt) / (1000 * 60 * 60);
+      const followUpsSent = conv.autoFollowUpsSent || 0;
+
+      if (followUpsSent >= settings.followUps.length) continue;
+
+      const nextFollowUp = settings.followUps[followUpsSent];
+      if (hoursSinceLastMsg < nextFollowUp.delayHours) continue;
+
+      // Prevent double-sends
+      const lastSentAt = conv.lastAutoFollowUpAt?.toMillis?.() || 0;
+      if (lastSentAt && (now - lastSentAt) < 3600000) continue;
+
+      try {
+        const { sendTextMessage } = await import('@/lib/whatsapp-api');
+        const phone = conv.clientPhone?.replace(/[^0-9]/g, '') || conversationId;
+        const waMessageId = await sendTextMessage(phone, nextFollowUp.message);
+
+        await saveOutboundMessage({
+          to: phone,
+          type: 'text',
+          content: { text: nextFollowUp.message },
+          waMessageId,
+          sentBy: 'auto-follow-up',
+        });
+
+        await doc.ref.update({
+          autoFollowUpsSent: followUpsSent + 1,
+          lastAutoFollowUpAt: Timestamp.now(),
+          updatedAt: Timestamp.now(),
+        });
+
+        sent++;
+      } catch (err) {
+        console.error(`Follow-up error for conversation ${conversationId}:`, err);
+        errors++;
+      }
+    }
+  } catch (convErr) {
+    console.error('Conversation follow-up scan error:', convErr);
+  }
+
+  // ===== Part 3: Auto-send template when service window closes =====
+  try {
+    const windowSettings = await getWindowReopenSettings();
+    if (windowSettings.autoTemplateOnWindowClose && windowSettings.windowCloseTemplateName) {
+      const now2 = Date.now();
+      const delayMs = windowSettings.windowCloseDelayMinutes * 60 * 1000;
+      // Find conversations where window JUST closed (within last 2 hours) and last direction is inbound
+      const twoHoursAgo = Timestamp.fromMillis(now2 - 2 * 60 * 60 * 1000);
+      const nowTs = Timestamp.fromMillis(now2 - delayMs); // Only process after delay
+
+      const windowClosedSnap = await db.collection('whatsapp_conversations')
+        .where('status', '==', 'active')
+        .where('serviceWindowExpiresAt', '>=', twoHoursAgo)
+        .where('serviceWindowExpiresAt', '<=', nowTs)
+        .limit(50)
+        .get();
+
+      for (const doc of windowClosedSnap.docs) {
+        const conv = doc.data();
+        const conversationId = doc.id;
+
+        // Skip if last message is outbound (we already responded)
+        if (conv.lastMessageDirection !== 'inbound') continue;
+        // Skip resolved or tagged as purchased/lost
+        if (conv.status === 'resolved') continue;
+        const tags = conv.tags || [];
+        if (tags.includes('purchased') || tags.includes('lost') || tags.includes('bad_client')) continue;
+        // Skip if max retries reached
+        const attempts = conv.windowReopenAttempts || 0;
+        if (attempts >= windowSettings.windowCloseMaxRetries) continue;
+
+        try {
+          const { sendTemplateMessage } = await import('@/lib/whatsapp-api');
+          const phone = conv.clientPhone?.replace(/[^0-9]/g, '') || conversationId;
+          const waMessageId = await sendTemplateMessage(
+            phone,
+            windowSettings.windowCloseTemplateName,
+            windowSettings.windowCloseTemplateLanguage
+          );
+
+          await saveOutboundMessage({
+            to: phone,
+            type: 'template',
+            content: { templateName: windowSettings.windowCloseTemplateName },
+            waMessageId,
+            sentBy: 'auto-window-reopen',
+          });
+
+          await doc.ref.update({
+            windowReopenAttempts: attempts + 1,
+            updatedAt: Timestamp.now(),
+          });
+
+          sent++;
+        } catch (err) {
+          console.error(`Window reopen error for ${conversationId}:`, err);
+          errors++;
+        }
+      }
+    }
+  } catch (windowErr) {
+    console.error('Window reopen scan error:', windowErr);
+  }
+
+  // ===== Part 4: Process scheduled messages =====
+  try {
+    const nowScheduled = Timestamp.now();
+    const scheduledSnap = await db.collection('scheduled_messages')
+      .where('status', '==', 'pending')
+      .where('scheduledAt', '<=', nowScheduled)
+      .limit(30)
+      .get();
+
+    for (const doc of scheduledSnap.docs) {
+      const msg = doc.data();
+      try {
+        const phone = msg.to;
+        if (msg.type === 'text' && msg.content?.text) {
+          const { sendTextMessage } = await import('@/lib/whatsapp-api');
+          const waMessageId = await sendTextMessage(phone, msg.content.text);
+          await saveOutboundMessage({
+            to: phone,
+            type: 'text',
+            content: { text: msg.content.text },
+            waMessageId,
+            sentBy: msg.createdBy || 'scheduled',
+          });
+        } else if (msg.type === 'template' && msg.content?.templateName) {
+          const { sendTemplateMessage } = await import('@/lib/whatsapp-api');
+          const waMessageId = await sendTemplateMessage(
+            phone,
+            msg.content.templateName,
+            msg.content.languageCode || 'en_US',
+            msg.content.components
+          );
+          await saveOutboundMessage({
+            to: phone,
+            type: 'template',
+            content: { templateName: msg.content.templateName },
+            waMessageId,
+            sentBy: msg.createdBy || 'scheduled',
+          });
+        }
+
+        await doc.ref.update({
+          status: 'sent',
+          sentAt: Timestamp.now(),
+        });
+        sent++;
+      } catch (err) {
+        console.error(`Scheduled message error for ${doc.id}:`, err);
+        await doc.ref.update({
+          status: 'failed',
+          errorMessage: err instanceof Error ? err.message : 'Unknown error',
+        });
+        errors++;
+      }
+    }
+  } catch (schedErr) {
+    console.error('Scheduled messages scan error:', schedErr);
   }
 
   return { sent, errors };

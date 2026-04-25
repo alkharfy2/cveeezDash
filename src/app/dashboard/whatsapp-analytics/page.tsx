@@ -25,6 +25,7 @@ import {
   ArrowUpRight,
   Target,
   Loader2,
+  Flame,
 } from 'lucide-react';
 import { format, startOfMonth, endOfMonth, startOfYear, endOfYear, subMonths } from 'date-fns';
 
@@ -34,6 +35,18 @@ const DailyMessagesChart = dynamic(
 );
 const ModeratorPerformanceChart = dynamic(
   () => import('@/components/charts/ModeratorPerformanceChart').then(m => m.ModeratorPerformanceChart),
+  { ssr: false }
+);
+const PeakHoursHeatmap = dynamic(
+  () => import('@/components/charts/PeakHoursHeatmap').then(m => m.PeakHoursHeatmap),
+  { ssr: false }
+);
+const HourlyDistribution = dynamic(
+  () => import('@/components/charts/HourlyDistribution').then(m => m.HourlyDistribution),
+  { ssr: false }
+);
+const DailyDistribution = dynamic(
+  () => import('@/components/charts/DailyDistribution').then(m => m.DailyDistribution),
   { ssr: false }
 );
 
@@ -113,6 +126,10 @@ export default function WhatsAppAnalyticsPage() {
   const [dateRange, setDateRange] = useState<DateRange>('this_month');
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const [peakData, setPeakData] = useState<any>(null);
+  const [peakPeriod, setPeakPeriod] = useState<'week' | 'month' | '3months'>('month');
+  const [peakLoading, setPeakLoading] = useState(false);
 
   const userRole = (user as { role?: string })?.role;
 
@@ -160,6 +177,17 @@ export default function WhatsAppAnalyticsPage() {
       })
       .finally(() => setLoading(false));
   }, [dateRange, user, userRole, getDateParams]);
+
+  // Fetch peak hours data
+  useEffect(() => {
+    if (!user || !ALLOWED_ROLES.includes(userRole || '')) return;
+    setPeakLoading(true);
+    fetch(`/api/analytics/peak-hours?period=${peakPeriod}`)
+      .then(r => r.json())
+      .then(setPeakData)
+      .catch(() => setPeakData(null))
+      .finally(() => setPeakLoading(false));
+  }, [peakPeriod, user, userRole]);
 
   if (userLoading) {
     return (
@@ -278,6 +306,61 @@ export default function WhatsAppAnalyticsPage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <DailyMessagesChart data={data.dailyMessages} />
             <ModeratorPerformanceChart data={data.moderatorStats} />
+          </div>
+
+          {/* Peak Hours Section */}
+          <div className="space-y-4 mt-6">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Flame className="h-5 w-5 text-orange-500" />
+                <h2 className="text-lg font-bold">أوقات الذروة</h2>
+              </div>
+              <Select value={peakPeriod} onValueChange={(v) => setPeakPeriod(v as 'week' | 'month' | '3months')}>
+                <SelectTrigger className="w-[140px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="week">آخر أسبوع</SelectItem>
+                  <SelectItem value="month">آخر شهر</SelectItem>
+                  <SelectItem value="3months">آخر 3 شهور</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {peakLoading ? (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <Skeleton className="h-80" />
+                <Skeleton className="h-80" />
+              </div>
+            ) : peakData ? (
+              <>
+                {/* Insights Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <StatCard title="أكثر ساعة" value={peakData.insights?.busiestHour || '—'} icon={Clock} color="bg-red-500" />
+                  <StatCard title="أكثر يوم" value={peakData.insights?.busiestDay || '—'} icon={TrendingUp} color="bg-orange-500" />
+                  <StatCard title="أهدأ ساعة" value={peakData.insights?.quietestHour || '—'} icon={Clock} color="bg-blue-500" />
+                  <StatCard title="إجمالي رسائل الفترة" value={peakData.insights?.totalMessages || 0} icon={MessageCircle} color="bg-emerald-500" />
+                </div>
+                {peakData.insights?.recommendation && (
+                  <Card>
+                    <CardContent className="py-3 px-4">
+                      <p className="text-sm text-amber-700 dark:text-amber-300">💡 {peakData.insights.recommendation}</p>
+                    </CardContent>
+                  </Card>
+                )}
+                <PeakHoursHeatmap data={peakData.heatmap || []} />
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  <HourlyDistribution data={peakData.hourlyDistribution || []} peakHours={peakData.peakHours || []} />
+                  <DailyDistribution data={peakData.dailyDistribution || []} peakDays={peakData.peakDays || []} />
+                </div>
+              </>
+            ) : (
+              <Card>
+                <CardContent className="flex items-center justify-center h-40">
+                  <p className="text-muted-foreground">لا توجد بيانات أوقات الذروة</p>
+                </CardContent>
+              </Card>
+            )}
           </div>
         </>
       ) : (

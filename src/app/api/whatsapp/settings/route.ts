@@ -6,17 +6,20 @@ import {
   updateDistributionSettings,
   getFollowUpSettings,
   updateFollowUpSettings,
+  getWindowReopenSettings,
+  updateWindowReopenSettings,
 } from '@/lib/whatsapp-firestore';
 
-// GET /api/whatsapp/settings — fetch AI + distribution + follow-up settings
+// GET /api/whatsapp/settings — fetch AI + distribution + follow-up + window settings
 export async function GET() {
   try {
-    const [aiSettings, distSettings, followUpSettings] = await Promise.all([
+    const [aiSettings, distSettings, followUpSettings, windowSettings] = await Promise.all([
       getWhatsAppSettings(),
       getDistributionSettings(),
       getFollowUpSettings(),
+      getWindowReopenSettings(),
     ]);
-    return NextResponse.json({ ...aiSettings, ...distSettings, followUp: followUpSettings });
+    return NextResponse.json({ ...aiSettings, ...distSettings, followUp: followUpSettings, window: windowSettings });
   } catch (error) {
     console.error('Error fetching WhatsApp settings:', error);
     return NextResponse.json({
@@ -24,6 +27,10 @@ export async function GET() {
       autoSendEnabled: false,
       distributionEnabled: false,
       distributionMode: 'load_based',
+      aiScheduleEnabled: false,
+      aiScheduleStart: '10:00',
+      aiScheduleEnd: '20:00',
+      aiScheduleTimezone: 'Africa/Cairo',
     });
   }
 }
@@ -41,8 +48,21 @@ export async function PATCH(request: NextRequest) {
 
     const distUpdates: Record<string, unknown> = {};
     if (typeof distributionEnabled === 'boolean') distUpdates.distributionEnabled = distributionEnabled;
-    if (distributionMode === 'round_robin' || distributionMode === 'load_based') {
+    if (distributionMode === 'round_robin' || distributionMode === 'load_based' || distributionMode === 'hybrid') {
       distUpdates.distributionMode = distributionMode;
+    }
+    if (typeof body.hybridIncludeAi === 'boolean') distUpdates.hybridIncludeAi = body.hybridIncludeAi;
+    if (typeof body.hybridAiConfidenceThreshold === 'number') distUpdates.hybridAiConfidenceThreshold = body.hybridAiConfidenceThreshold;
+    if (typeof body.autoPolicySendEnabled === 'boolean') distUpdates.autoPolicySendEnabled = body.autoPolicySendEnabled;
+    if (typeof body.aiScheduleEnabled === 'boolean') distUpdates.aiScheduleEnabled = body.aiScheduleEnabled;
+    if (typeof body.aiScheduleStart === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(body.aiScheduleStart)) {
+      distUpdates.aiScheduleStart = body.aiScheduleStart;
+    }
+    if (typeof body.aiScheduleEnd === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.test(body.aiScheduleEnd)) {
+      distUpdates.aiScheduleEnd = body.aiScheduleEnd;
+    }
+    if (typeof body.aiScheduleTimezone === 'string' && body.aiScheduleTimezone.trim()) {
+      distUpdates.aiScheduleTimezone = body.aiScheduleTimezone.trim();
     }
 
     const promises: Promise<void>[] = [];
@@ -55,6 +75,17 @@ export async function PATCH(request: NextRequest) {
       if (typeof body.followUp.enabled === 'boolean') fuUpdates.enabled = body.followUp.enabled;
       if (Array.isArray(body.followUp.followUps)) fuUpdates.followUps = body.followUp.followUps;
       if (Object.keys(fuUpdates).length > 0) promises.push(updateFollowUpSettings(fuUpdates));
+    }
+
+    // Window reopen settings
+    if (body.window) {
+      const winUpdates: Record<string, unknown> = {};
+      if (typeof body.window.autoTemplateOnWindowClose === 'boolean') winUpdates.autoTemplateOnWindowClose = body.window.autoTemplateOnWindowClose;
+      if (typeof body.window.windowCloseTemplateName === 'string') winUpdates.windowCloseTemplateName = body.window.windowCloseTemplateName;
+      if (typeof body.window.windowCloseTemplateLanguage === 'string') winUpdates.windowCloseTemplateLanguage = body.window.windowCloseTemplateLanguage;
+      if (typeof body.window.windowCloseMaxRetries === 'number') winUpdates.windowCloseMaxRetries = body.window.windowCloseMaxRetries;
+      if (typeof body.window.windowCloseDelayMinutes === 'number') winUpdates.windowCloseDelayMinutes = body.window.windowCloseDelayMinutes;
+      if (Object.keys(winUpdates).length > 0) promises.push(updateWindowReopenSettings(winUpdates));
     }
 
     if (promises.length === 0) {

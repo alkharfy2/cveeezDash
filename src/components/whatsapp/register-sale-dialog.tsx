@@ -1,16 +1,18 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
+import { Checkbox } from '@/components/ui/checkbox';
 import { ShoppingCart, Loader2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { collection, addDoc, Timestamp } from 'firebase/firestore';
+import { collection, addDoc, Timestamp, doc, updateDoc } from 'firebase/firestore';
 import { useFirestore } from '@/firebase';
+import { DELIVERY_POLICY_MESSAGE } from '@/lib/policy-templates';
 
 const PACKAGES = [
   { id: 'basic', name: 'الباقة الأساسية', price: 150 },
@@ -28,9 +30,10 @@ interface RegisterSaleDialogProps {
   conversationId: string;
   userId: string;
   userName: string;
+  policySentAt?: { seconds: number } | null;
 }
 
-export function RegisterSaleDialog({ clientName, clientPhone, conversationId, userId, userName }: RegisterSaleDialogProps) {
+export function RegisterSaleDialog({ clientName, clientPhone, conversationId, userId, userName, policySentAt }: RegisterSaleDialogProps) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [packageId, setPackageId] = useState<string>('');
@@ -38,6 +41,24 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
   const [paymentMethod, setPaymentMethod] = useState<string>('');
   const [paymentStatus, setPaymentStatus] = useState<string>('pending');
   const [notes, setNotes] = useState('');
+  const [sendPolicy, setSendPolicy] = useState(true);
+  const [policySettingLoaded, setPolicySettingLoaded] = useState(false);
+  const policyAlreadySent = !!policySentAt;
+
+  // Load autoPolicySendEnabled setting from API
+  useEffect(() => {
+    if (open && !policySettingLoaded) {
+      fetch('/api/whatsapp/settings')
+        .then(r => r.json())
+        .then(data => {
+          if (data.autoPolicySendEnabled === false) {
+            setSendPolicy(false);
+          }
+          setPolicySettingLoaded(true);
+        })
+        .catch(() => setPolicySettingLoaded(true));
+    }
+  }, [open, policySettingLoaded]);
   const { toast } = useToast();
   const firestore = useFirestore();
 
@@ -73,7 +94,46 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
         createdAt: now,
         updatedAt: now,
       });
-      toast({ title: 'تم تسجيل البيع', description: `${selectedPkg?.name} - ${finalAmount} ج.م` });
+      // Send delivery policy message if checkbox is checked and not already sent
+      if (sendPolicy && !policyAlreadySent) {
+        try {
+          const phoneDigits = clientPhone.replace(/\D/g, '');
+          await fetch('/api/whatsapp/send', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              to: phoneDigits,
+              type: 'text',
+              content: { text: DELIVERY_POLICY_MESSAGE },
+              sentBy: userId,
+            }),
+          });
+          // Mark policySentAt on the conversation to prevent duplicates
+          await updateDoc(doc(firestore, 'whatsapp_conversations', conversationId), {
+            policySentAt: Timestamp.now(),
+          });
+        } catch (policyErr) {
+          console.error('Error sending delivery policy:', policyErr);
+          toast({ variant: 'destructive', title: 'تنبيه', description: 'تم تسجيل البيع لكن فشل إرسال سياسة التسليم' });
+        }
+      }
+      // Send Facebook CAPI Purchase event
+      try {
+        const phoneDigits = clientPhone.replace(/\D/g, '');
+        await fetch('/api/facebook-conversions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'purchase',
+            phone: phoneDigits,
+            value: finalAmount,
+            currency: 'EGP',
+          }),
+        });
+      } catch (capiErr) {
+        console.error('CAPI purchase event error:', capiErr);
+      }
+      toast({ title: 'تم تسجيل البيع', description: `${selectedPkg?.name} - ${finalAmount} ج.م${sendPolicy ? ' + تم إرسال سياسة التسليم' : ''}` });
       setOpen(false);
       resetForm();
     } catch (err) {
@@ -90,6 +150,7 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
     setPaymentMethod('');
     setPaymentStatus('pending');
     setNotes('');
+    setSendPolicy(true);
   };
 
   return (
@@ -207,6 +268,18 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
               </div>
             </div>
           )}
+
+          <div className="flex items-center gap-2">
+            <Checkbox
+              id="sendPolicy"
+              checked={sendPolicy && !policyAlreadySent}
+              onCheckedChange={(checked) => setSendPolicy(checked === true)}
+              disabled={policyAlreadySent}
+            />
+            <Label htmlFor="sendPolicy" className="text-xs cursor-pointer">
+              {policyAlreadySent ? '✅ تم إرسال سياسة التسليم مسبقاً' : '📋 إرسال سياسة التسليم للعميل بعد البيع'}
+            </Label>
+          </div>
 
           <Button
             onClick={handleSubmit}

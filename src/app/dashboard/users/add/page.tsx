@@ -13,14 +13,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { useFirestore } from '@/firebase';
-import { collection, addDoc, serverTimestamp, query, where, getDocs } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import { ArrowRight, Loader2, UserPlus } from 'lucide-react';
 import Link from 'next/link';
+import { useUser } from '@/firebase';
 
 export default function AddUserPage() {
-  const firestore = useFirestore();
+  const { user: currentUser } = useUser();
   const router = useRouter();
   const { toast } = useToast();
 
@@ -66,50 +65,33 @@ export default function AddUserPage() {
       return;
     }
 
-    if (!firestore) return;
+    if (!currentUser?.uid) return;
 
     setLoading(true);
 
     try {
-      // Check if email already exists
-      const emailQuery = query(
-        collection(firestore, 'users'),
-        where('email', '==', formData.email)
-      );
-      const emailSnapshot = await getDocs(emailQuery);
+      const res = await fetch('/api/admin/create-user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: formData.name,
+          email: formData.email,
+          password: formData.password,
+          phoneNumber: formData.phoneNumber,
+          role: formData.role,
+          adminUid: currentUser.uid,
+        }),
+      });
 
-      if (!emailSnapshot.empty) {
-        toast({
-          variant: 'destructive',
-          title: 'خطأ',
-          description: 'البريد الإلكتروني مستخدم بالفعل',
-        });
-        setLoading(false);
-        return;
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.error || 'فشل إنشاء المستخدم');
       }
-
-      // Create user in Firebase Authentication would go here
-      // For now, we'll just create the Firestore document
-      // In production, you'd use Firebase Admin SDK in a Cloud Function
-
-      const userData: Record<string, unknown> = {
-        name: formData.name,
-        email: formData.email,
-        phoneNumber: formData.phoneNumber,
-        role: formData.role,
-        isActive: formData.isActive,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-        // Note: In production, create the user via Firebase Admin SDK
-        // and use the generated uid here
-        uid: `temp_${Date.now()}`, // Temporary UID until proper auth
-      };
-
-      await addDoc(collection(firestore, 'users'), userData);
 
       toast({
         title: 'تم الإضافة',
-        description: 'تم إضافة المستخدم بنجاح',
+        description: `تم إضافة المستخدم ${formData.name} بنجاح`,
       });
 
       router.push('/dashboard/users');
@@ -288,12 +270,11 @@ export default function AddUserPage() {
       </form>
 
       {/* ملاحظة */}
-      <Card className="border-blue-200 bg-blue-50">
+      <Card className="border-green-200 bg-green-50">
         <CardContent className="p-4">
-          <p className="text-sm text-blue-800">
-            <strong>ملاحظة:</strong> في النظام الحالي، يتم إنشاء المستخدمين مباشرة في Firestore.
-            في الإنتاج، يجب استخدام Firebase Admin SDK لإنشاء حسابات المستخدمين في
-            Firebase Authentication أولاً، ثم حفظ البيانات في Firestore.
+          <p className="text-sm text-green-800">
+            <strong>ملاحظة:</strong> يتم إنشاء حساب المستخدم في Firebase Authentication و Firestore معاً.
+            المستخدم الجديد يقدر يسجل دخول فوراً بالبريد الإلكتروني وكلمة المرور.
           </p>
         </CardContent>
       </Card>

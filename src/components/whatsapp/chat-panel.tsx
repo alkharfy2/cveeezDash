@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import data from '@emoji-mart/data';
 import Picker from '@emoji-mart/react';
@@ -16,6 +16,7 @@ import {
   Check,
   CheckCheck,
   Clock,
+  CalendarClock,
   AlertCircle,
   FileText,
   Image as ImageIcon,
@@ -112,6 +113,7 @@ interface MessageItem {
     buttons?: string[];
   };
   status: string;
+  sentBy?: string;
   timestamp: { seconds: number };
   metadata?: {
     profileName?: string;
@@ -451,6 +453,11 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // Starred replies state
   const [starredMessageIds, setStarredMessageIds] = useState<Set<string>>(new Set());
 
+  // Schedule message state
+  const [scheduleDialogOpen, setScheduleDialogOpen] = useState(false);
+  const [scheduleDateTime, setScheduleDateTime] = useState('');
+  const [scheduleSending, setScheduleSending] = useState(false);
+
   // Summary state
   const [conversationSummary, setConversationSummary] = useState<{
     summary: string;
@@ -482,6 +489,17 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
 
   // Delete conversation state
   const [deleteLoading, setDeleteLoading] = useState(false);
+
+  // Transfer from AI state
+  const [transferFromAiLoading, setTransferFromAiLoading] = useState(false);
+
+  // Compute real service window status from serviceWindowExpiresAt
+  const windowExpired = useMemo(() => {
+    if (!conversation) return false;
+    const expiresAt = conversation.serviceWindowExpiresAt;
+    if (!expiresAt || !expiresAt.seconds) return true; // No expiry data = expired
+    return Date.now() > expiresAt.seconds * 1000;
+  }, [conversation]);
 
   // Sound notification
   const playNotificationSound = useCallback(() => {
@@ -902,7 +920,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // Send message
   const handleSend = async (overrideText?: string) => {
     const trimmed = (overrideText || text).trim();
-    if (!trimmed || !conversation || sending) return;
+    if (!trimmed || !conversation || sending || windowExpired) return;
 
     setSending(true);
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
@@ -938,6 +956,45 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     setSending(false);
     // Re-focus after sending is done and textarea is re-enabled
     requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  // Schedule message for later
+  const handleScheduleMessage = async () => {
+    const trimmed = text.trim();
+    if (!trimmed || !conversation || scheduleSending) return;
+    if (!scheduleDateTime) {
+      toast({ title: 'اختر وقت الإرسال', variant: 'destructive' });
+      return;
+    }
+    setScheduleSending(true);
+    try {
+      const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
+      const res = await fetch('/api/whatsapp/scheduled', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversationId: conversation.id,
+          to: phoneDigits,
+          type: 'text',
+          content: { text: trimmed },
+          scheduledAt: new Date(scheduleDateTime).toISOString(),
+          createdBy: userId,
+        }),
+      });
+      if (res.ok) {
+        toast({ title: 'تم جدولة الرسالة بنجاح' });
+        setText('');
+        setScheduleDialogOpen(false);
+        setScheduleDateTime('');
+      } else {
+        const err = await res.json();
+        toast({ title: err.error || 'فشل في الجدولة', variant: 'destructive' });
+      }
+    } catch (error) {
+      console.error('Schedule error:', error);
+      toast({ title: 'خطأ في الجدولة', variant: 'destructive' });
+    }
+    setScheduleSending(false);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -1049,6 +1106,32 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     }
   };
 
+  // Transfer conversation from AI to moderator
+  const handleTransferFromAi = async () => {
+    if (!conversation || transferFromAiLoading) return;
+    setTransferFromAiLoading(true);
+    try {
+      const res = await fetch(chConfig.conversationsEndpoint, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversationId: conversation.id,
+          action: 'transferFromAi',
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        toast({ title: data.newModerator ? `تم التحويل لـ ${data.newModerator.name}` : 'تم إلغاء تعيين AI' });
+      } else {
+        toast({ variant: 'destructive', title: 'خطأ', description: data.error });
+      }
+    } catch (error) {
+      console.error('Transfer from AI error:', error);
+      toast({ variant: 'destructive', title: 'خطأ', description: 'فشل التحويل من AI' });
+    }
+    setTransferFromAiLoading(false);
+  };
+
   // AI: Translate message
   const handleTranslate = async (msgId: string, text: string) => {
     if (translations[msgId]) return; // already translated
@@ -1137,7 +1220,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
 
   // Send interactive list
   const handleSendList = async (data: { header: string; body: string; footer: string; buttonText: string; sections: Array<{ title: string; rows: Array<{ id: string; title: string; description?: string }> }> }) => {
-    if (!conversation) return;
+    if (!conversation || windowExpired) return;
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     await fetch(chConfig.sendEndpoint, {
       method: 'POST',
@@ -1153,7 +1236,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
 
   // Send CTA URL button
   const handleSendCtaUrl = async (data: { text: string; buttonText: string; url: string; header?: string; footer?: string }) => {
-    if (!conversation) return;
+    if (!conversation || windowExpired) return;
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     await fetch(chConfig.sendEndpoint, {
       method: 'POST',
@@ -1169,7 +1252,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
 
   // Send voice message
   const handleVoiceMessage = async (audioBlob: Blob) => {
-    if (!conversation || sending) return;
+    if (!conversation || sending || windowExpired) return;
     setSending(true);
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     const formData = new FormData();
@@ -1187,7 +1270,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
 
   // Send image via URL
   const handleSendImage = async (imageUrl: string, caption?: string) => {
-    if (!conversation || sending) return;
+    if (!conversation || sending || windowExpired) return;
     setSending(true);
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     try {
@@ -1209,7 +1292,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
 
   // Send document via URL
   const handleSendDocument = async (documentUrl: string, fileName: string, caption?: string) => {
-    if (!conversation || sending) return;
+    if (!conversation || sending || windowExpired) return;
     setSending(true);
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     try {
@@ -1232,7 +1315,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // Upload and send file
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !conversation || sending) return;
+    if (!file || !conversation || sending || windowExpired) return;
     
     // Reset file input
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -1403,9 +1486,13 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         {/* Row 2: Service badge + Action buttons */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5">
-            {conversation.isInServiceWindow && (
+            {!windowExpired ? (
               <Badge variant="outline" className="text-[10px] h-4 bg-emerald-50 text-emerald-600 dark:bg-emerald-900/20 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800">
                 نافذة مفتوحة
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="text-[10px] h-4 bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400 border-red-200 dark:border-red-800">
+                النافذة مغلقة
               </Badge>
             )}
             {conversation.feedbackRating && (
@@ -1415,6 +1502,16 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                 'bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400 border-red-200 dark:border-red-800'
               }`}>
                 {conversation.feedbackRating >= 5 ? '⭐ ممتاز' : conversation.feedbackRating >= 3 ? '👍 جيد' : '👎 ضعيف'}
+              </Badge>
+            )}
+            {conversation.clientClassification && conversation.clientClassification !== 'unclassified' && (
+              <Badge variant="outline" className={`text-[10px] h-4 ${
+                conversation.clientClassification === 'hot' ? 'bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400 border-red-200 dark:border-red-800' :
+                conversation.clientClassification === 'warm' ? 'bg-yellow-50 text-yellow-600 dark:bg-yellow-900/20 dark:text-yellow-400 border-yellow-200 dark:border-yellow-800' :
+                conversation.clientClassification === 'cold' ? 'bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border-slate-200 dark:border-slate-800' :
+                'bg-purple-50 text-purple-600 dark:bg-purple-900/20 dark:text-purple-400 border-purple-200 dark:border-purple-800'
+              }`} title={conversation.classificationReason || ''}>
+                {conversation.clientClassification === 'hot' ? '🔥 ساخن' : conversation.clientClassification === 'warm' ? '🟡 دافئ' : conversation.clientClassification === 'cold' ? '🔵 بارد' : '⚡ عاجل'}
               </Badge>
             )}
             {chConfig.enableTasks && linkedTaskId && (
@@ -1553,7 +1650,25 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                 conversationId={conversation.id}
                 userId={userId}
                 userName={conversation.assignedModeratorName || 'مشرف'}
+                policySentAt={conversation.policySentAt}
               />
+            )}
+            {/* Transfer from AI button — only visible when conversation is AI-assigned */}
+            {conversation.assignedToAi && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7 text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-900/20 hover:bg-violet-100 dark:hover:bg-violet-900/40"
+                onClick={handleTransferFromAi}
+                disabled={transferFromAiLoading}
+                title="نقل المحادثة من AI لمودريتور"
+              >
+                {transferFromAiLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <span className="text-xs">🙋</span>
+                )}
+              </Button>
             )}
             {/* Tag Popover */}
             <Popover>
@@ -1853,15 +1968,32 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                         className={cn(
                           'rounded-lg px-3 py-1.5 shadow-sm max-w-[70%] break-words overflow-hidden',
                           msg.direction === 'outbound'
-                            ? channel === 'promptmaster'
-                              ? 'bg-[#ffe4c9] dark:bg-orange-900/40 text-slate-900 dark:text-slate-100'
-                              : 'bg-[#d9fdd3] dark:bg-emerald-900/40 text-slate-900 dark:text-slate-100'
+                            ? (msg.sentBy === 'ai-auto-reply' || msg.sentBy === 'ai-hybrid-reply')
+                              ? 'bg-violet-100 dark:bg-violet-900/40 text-violet-950 dark:text-violet-50 border border-violet-300 dark:border-violet-700'
+                              : msg.sentBy === 'escalation-system'
+                                ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-950 dark:text-amber-50 border border-amber-300 dark:border-amber-700'
+                                : channel === 'promptmaster'
+                                  ? 'bg-[#ffe4c9] dark:bg-orange-900/40 text-slate-900 dark:text-slate-100'
+                                  : 'bg-[#d9fdd3] dark:bg-emerald-900/40 text-slate-900 dark:text-slate-100'
                             : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100',
                           searchResults.some(r => r.id === msg.id) && 'ring-2 ring-amber-400/50',
                           searchResults[searchIndex]?.id === msg.id && 'ring-2 ring-amber-500 bg-amber-50/30 dark:bg-amber-900/20',
                         )}
                         style={{ wordBreak: 'break-word', overflowWrap: 'anywhere' }}
                       >
+                        {/* AI message badge */}
+                        {msg.direction === 'outbound' && (msg.sentBy === 'ai-auto-reply' || msg.sentBy === 'ai-hybrid-reply') && (
+                          <div className="flex items-center gap-1 mb-0.5 text-[10px] text-violet-600 dark:text-violet-400 font-medium">
+                            <Bot className="w-3 h-3" />
+                            <span>{msg.sentBy === 'ai-hybrid-reply' ? 'رد AI هجين' : 'رد AI تلقائي'}</span>
+                          </div>
+                        )}
+                        {/* System message badge */}
+                        {msg.direction === 'outbound' && msg.sentBy === 'escalation-system' && (
+                          <div className="flex items-center gap-1 mb-0.5 text-[10px] text-amber-600 dark:text-amber-400 font-medium">
+                            <span>🔄 رسالة نظام</span>
+                          </div>
+                        )}
                         {msg.direction === 'inbound' && msg.metadata?.profileName && (
                           <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400 mb-0.5">
                             {msg.metadata.profileName}
@@ -1970,6 +2102,15 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             </Button>
           </div>
         )}
+        {/* Window expired warning */}
+        {windowExpired && (
+          <div className="flex items-center gap-2 px-3 py-2 bg-amber-50 dark:bg-amber-900/20 border-b border-amber-200 dark:border-amber-800">
+            <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+            <span className="text-xs text-amber-700 dark:text-amber-300">
+              نافذة الـ 24 ساعة انتهت — لا يمكن إرسال رسائل نصية. استخدم قالب (Template) للتواصل مع العميل.
+            </span>
+          </div>
+        )}
         {/* Floating toolbar */}
         <div className="flex items-center justify-center gap-1 px-3 pt-2 pb-1">
           <div className="flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800 rounded-full px-1.5 py-0.5 shadow-sm">
@@ -1982,7 +2123,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                 size="icon"
                 className="shrink-0 h-8 w-8 rounded-full text-amber-500 hover:text-amber-600 hover:bg-amber-100 dark:hover:bg-amber-900/30"
                 onClick={() => setShowEmojiPicker(!showEmojiPicker)}
-                disabled={sending}
+                disabled={sending || windowExpired}
                 title="إيموجي"
               >
                 <Smile className="h-4 w-4" />
@@ -1999,7 +2140,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
               size="icon"
               className="shrink-0 h-8 w-8 rounded-full text-slate-500 hover:text-slate-600 hover:bg-slate-200 dark:hover:bg-slate-700"
               onClick={() => fileInputRef.current?.click()}
-              disabled={sending}
+              disabled={sending || windowExpired}
               title="إرسال ملف / صورة / فيديو"
             >
               <Paperclip className="h-4 w-4" />
@@ -2008,12 +2149,12 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             <QuickReplies
               onSelect={(t) => setText(t)}
               onSend={(t) => handleSend(t)}
-              disabled={sending}
+              disabled={sending || windowExpired}
             />
             <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
-            <ListMessageBuilder onSend={handleSendList} disabled={sending} />
+            <ListMessageBuilder onSend={handleSendList} disabled={sending || windowExpired} />
             <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
-            <CtaUrlButton onSend={handleSendCtaUrl} disabled={sending} />
+            <CtaUrlButton onSend={handleSendCtaUrl} disabled={sending || windowExpired} />
             <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
             <Button
               variant="ghost"
@@ -2038,7 +2179,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         <div className="flex items-end gap-2 px-3 pb-3 pt-1">
           <textarea
             ref={inputRef}
-            placeholder="اكتب رسالة..."
+            placeholder={windowExpired ? "النافذة مغلقة — استخدم قالب Template ↑" : "اكتب رسالة..."}
             value={text}
             onChange={(e) => {
               setText(e.target.value);
@@ -2054,31 +2195,79 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
               }
             }}
             onKeyDown={handleKeyDown}
-            disabled={sending}
+            disabled={sending || windowExpired}
             rows={1}
             className="flex-1 resize-none rounded-full border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-4 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-0 disabled:cursor-not-allowed disabled:opacity-50 max-h-[120px] min-h-[40px]"
           />
           {text.trim() ? (
-            <Button
-              size="icon"
-              onClick={() => handleSend()}
-              disabled={!text.trim() || sending}
-              className="bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-700 shrink-0 h-10 w-10 rounded-full shadow-md"
-            >
-              {sending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Send className="h-4 w-4" />
-              )}
-            </Button>
+            <>
+              <Button
+                size="icon"
+                variant="ghost"
+                onClick={() => setScheduleDialogOpen(true)}
+                disabled={!text.trim() || sending || windowExpired}
+                className="shrink-0 h-10 w-10 rounded-full text-amber-600 hover:bg-amber-100 dark:hover:bg-amber-900/30"
+                title="جدولة الرسالة"
+              >
+                <CalendarClock className="h-4 w-4" />
+              </Button>
+              <Button
+                size="icon"
+                onClick={() => handleSend()}
+                disabled={!text.trim() || sending || windowExpired}
+                className="bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-700 shrink-0 h-10 w-10 rounded-full shadow-md"
+              >
+                {sending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+              </Button>
+            </>
           ) : (
             <VoiceRecorder
               onSend={handleVoiceMessage}
-              disabled={sending || !conversation?.isInServiceWindow}
+              disabled={sending || windowExpired}
             />
           )}
         </div>
       </div>
+
+      {/* Schedule Message Dialog */}
+      <Dialog open={scheduleDialogOpen} onOpenChange={setScheduleDialogOpen}>
+        <DialogContent className="sm:max-w-[400px]">
+          <DialogHeader>
+            <DialogTitle>جدولة الرسالة</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="p-3 bg-slate-100 dark:bg-slate-800 rounded-lg text-sm">
+              <p className="text-muted-foreground mb-1">الرسالة:</p>
+              <p className="line-clamp-3">{text}</p>
+            </div>
+            <div>
+              <label className="text-sm font-medium mb-1 block">وقت الإرسال</label>
+              <input
+                type="datetime-local"
+                value={scheduleDateTime}
+                onChange={(e) => setScheduleDateTime(e.target.value)}
+                min={new Date(Date.now() + 5 * 60 * 1000).toISOString().slice(0, 16)}
+                className="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setScheduleDialogOpen(false)}>إلغاء</Button>
+            <Button
+              onClick={handleScheduleMessage}
+              disabled={!scheduleDateTime || scheduleSending}
+              className="bg-amber-600 hover:bg-amber-700"
+            >
+              {scheduleSending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <CalendarClock className="h-4 w-4 mr-2" />}
+              جدولة
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Lost Reason Dialog */}
       <Dialog open={lostDialogOpen} onOpenChange={setLostDialogOpen}>

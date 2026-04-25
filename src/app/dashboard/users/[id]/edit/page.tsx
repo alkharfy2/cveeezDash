@@ -53,6 +53,7 @@ export default function EditUserPage() {
     serviceExpertise: [] as string[],
     isTrainee: false,
     maxDailyTasks: 5,
+    priorityWeight: 0,
   });
 
   // Load user data
@@ -84,6 +85,7 @@ export default function EditUserPage() {
           serviceExpertise: userData.serviceExpertise || [],
           isTrainee: userData.isTrainee === true,
           maxDailyTasks: userData.maxDailyTasks ?? 5,
+          priorityWeight: userData.priorityWeight ?? 0,
         });
       } catch (error: any) {
         toast({
@@ -126,6 +128,7 @@ export default function EditUserPage() {
         serviceExpertise: formData.serviceExpertise,
         isTrainee: formData.isTrainee,
         maxDailyTasks: formData.maxDailyTasks,
+        priorityWeight: formData.priorityWeight,
         updatedAt: serverTimestamp(),
       };
 
@@ -301,7 +304,7 @@ export default function EditUserPage() {
                     id="maxDailyTasks"
                     type="number"
                     min={1}
-                    max={20}
+                    max={100}
                     value={formData.maxDailyTasks}
                     onChange={(e) =>
                       setFormData({ ...formData, maxDailyTasks: parseInt(e.target.value) || 5 })
@@ -309,6 +312,24 @@ export default function EditUserPage() {
                   />
                   <p className="text-xs text-muted-foreground">
                     افتراضي: 5 للمحترفين، 3 للمتدربين
+                  </p>
+                </div>
+
+                {/* وزن الأولوية */}
+                <div className="space-y-2">
+                  <Label htmlFor="priorityWeight">وزن الأولوية (0-100)</Label>
+                  <Input
+                    id="priorityWeight"
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={formData.priorityWeight}
+                    onChange={(e) =>
+                      setFormData({ ...formData, priorityWeight: Math.min(100, Math.max(0, parseInt(e.target.value) || 0)) })
+                    }
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    كلما زاد الرقم، زادت أولوية المصمم في التوزيع الذكي (يُضاف مباشرة للدرجة)
                   </p>
                 </div>
 

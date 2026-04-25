@@ -9,9 +9,6 @@ import { Lock, Mail, User as UserIcon, Phone, Eye, EyeOff } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import React from "react";
-import { getAuth, createUserWithEmailAndPassword, updateProfile } from "firebase/auth";
-import { doc, setDoc, serverTimestamp } from "firebase/firestore";
-import { useFirebaseApp, useFirestore } from "@/firebase";
 import { useUser } from "@/firebase/auth/use-user";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Progress } from "@/components/ui/progress";
@@ -42,9 +39,6 @@ const PasswordStrengthIndicator = ({ password }: { password?: string }) => {
 };
 
 export default function AdminCreateUserPage() {
-  const app = useFirebaseApp();
-  const firestore = useFirestore();
-  const auth = getAuth(app);
   const router = useRouter();
   const { toast } = useToast();
   const { user: currentUser, loading: authLoading } = useUser();
@@ -81,29 +75,37 @@ export default function AdminCreateUserPage() {
     setLoading(true);
 
     try {
-      const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-      const user = userCredential.user;
-
-      await updateProfile(user, {
-        displayName: name,
+      const res = await fetch('/api/admin/create-user', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name,
+          email,
+          password,
+          phoneNumber,
+          role,
+          adminUid: currentUser.uid,
+        }),
       });
 
-      await setDoc(doc(firestore, "users", user.uid), {
-        uid: user.uid,
-        name: name,
-        email: email,
-        phoneNumber: phoneNumber,
-        role: role,
-        createdAt: serverTimestamp(),
-        isActive: true,
-      });
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.error || 'فشل إنشاء الحساب');
+      }
 
       toast({
         title: "تم إنشاء الحساب",
-        description: "لقد تم إنشاء حساب المستخدم بنجاح.",
+        description: `تم إنشاء حساب ${name} (${role}) بنجاح.`,
       });
 
-      router.push('/dashboard');
+      // Reset form
+      setName('');
+      setEmail('');
+      setPhoneNumber('');
+      setPassword('');
+      setConfirmPassword('');
+      setRole('client');
     } catch (error: any) {
       toast({
         variant: "destructive",

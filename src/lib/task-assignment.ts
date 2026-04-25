@@ -20,6 +20,7 @@ export interface DesignerScore {
   maxDailyTasks: number;
   todayTasks: number;
   serviceExpertise: string[];
+  priorityWeight: number;
 }
 
 export interface ScoreBreakdown {
@@ -27,6 +28,7 @@ export interface ScoreBreakdown {
   rejectionPenalty: number;  // -50 لكل 10%
   loadPenalty: number;       // -10 لكل تاسك نشط
   speedBonus: number;        // +20 لو أقل من 12 ساعة
+  priorityBonus: number;     // 0-100 أولوية يدوية من الأدمن
   baseScore: number;         // 100 (البداية)
 }
 
@@ -101,6 +103,7 @@ export async function calculateSmartAssignment(
     const isTrainee = designer.isTrainee === true;
     const maxDaily = designer.maxDailyTasks ?? (isTrainee ? 3 : 5);
     const expertise: string[] = designer.serviceExpertise ?? [];
+    const priorityWeight: number = designer.priorityWeight ?? 0;
 
     // ─ الحمل الحالي ─
     const currentLoad = activeTasks.filter((t) => t.designerId === uid).length;
@@ -148,13 +151,17 @@ export async function calculateSmartAssignment(
     // (4) نسبة الرفض: -50 لكل 10%
     const rejectionPenalty = -Math.floor(rejectionRate / 10) * 50;
 
-    // (5) الحمل: -10 لكل تاسك
-    const loadPenalty = -currentLoad * 10;
+    // (5) الحمل: عقوبة نسبية من السعة اليومية (أقصى -50)
+    const loadRatio = maxDaily > 0 ? currentLoad / maxDaily : 1;
+    const loadPenalty = -Math.round(Math.min(loadRatio, 2) * 25);
 
     // (6) السرعة: +20 لو أقل من 12 ساعة
     const speedBonus = avgDeliveryHours < 12 ? 20 : 0;
 
-    const score = BASE + expertiseBonus + rejectionPenalty + loadPenalty + speedBonus;
+    // (7) الأولوية اليدوية: 0-100 من الأدمن
+    const priorityBonus = Math.min(Math.max(priorityWeight, 0), 100);
+
+    const score = BASE + expertiseBonus + rejectionPenalty + loadPenalty + speedBonus + priorityBonus;
 
     // ──────── التحقق من الحظر ────────
     let blocked = false;
@@ -189,6 +196,7 @@ export async function calculateSmartAssignment(
         rejectionPenalty,
         loadPenalty,
         speedBonus,
+        priorityBonus,
       },
       blocked,
       blockReason,
@@ -199,6 +207,7 @@ export async function calculateSmartAssignment(
       maxDailyTasks: maxDaily,
       todayTasks,
       serviceExpertise: expertise,
+      priorityWeight: priorityWeight,
     };
   });
 

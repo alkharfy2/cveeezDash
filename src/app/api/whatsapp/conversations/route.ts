@@ -129,6 +129,12 @@ export async function PATCH(request: NextRequest) {
           return NextResponse.json({ error: 'moderatorId و moderatorName مطلوبان' }, { status: 400 });
         }
         await assignModerator(conversationId, moderatorId, moderatorName);
+        // Clear AI assignment when transferring to moderator
+        const { getFirestore: getFsTrans } = await import('firebase-admin/firestore');
+        const dbTrans = getFsTrans();
+        await dbTrans.collection('whatsapp_conversations').doc(conversationId).update({
+          assignedToAi: false,
+        });
         const { transferNote, transferredBy } = body;
         if (transferNote) {
           await addConversationNote(
@@ -139,6 +145,41 @@ export async function PATCH(request: NextRequest) {
           );
         }
         break;
+      }
+      case 'transferFromAi': {
+        // Transfer conversation from AI to a moderator
+        const { getFirestore: getFsAi } = await import('firebase-admin/firestore');
+        const { Timestamp: TsAi } = await import('firebase-admin/firestore');
+        const dbAi = getFsAi();
+        await dbAi.collection('whatsapp_conversations').doc(conversationId).update({
+          assignedToAi: false,
+          assignedModerator: null,
+          assignedModeratorName: null,
+        });
+        // Auto-assign to best available moderator
+        const { autoAssignConversation: autoAssignAi } = await import('@/lib/whatsapp-firestore');
+        const newMod = await autoAssignAi(conversationId);
+        if (newMod && !newMod.isAi) {
+          // Send FCM notification
+          try {
+            await dbAi.collection('notifications').add({
+              userId: newMod.id,
+              title: '🙋 محادثة محولة من AI',
+              message: `تم تحويل محادثة لك من AI`,
+              type: 'whatsapp_escalation',
+              link: `/dashboard/whatsapp?conversation=${conversationId}`,
+              read: false,
+              createdAt: TsAi.now(),
+            });
+          } catch { /* non-fatal */ }
+          await addConversationNote(
+            conversationId,
+            `🤖→👤 تم التحويل من AI إلى ${newMod.name}`,
+            'system',
+            'نظام'
+          );
+        }
+        return NextResponse.json({ success: true, newModerator: newMod });
       }
       default:
         return NextResponse.json({ error: `إجراء غير معروف: ${action}` }, { status: 400 });

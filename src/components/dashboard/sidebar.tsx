@@ -21,7 +21,7 @@ import {
   BarChart3, CheckSquare, Calculator, FileText, User, UserCheck,
   Moon, Sun, Monitor, MessageSquareText, MessageCircle,
   Activity, AlertTriangle, Megaphone, Sparkles, ShoppingCart,
-  ChevronDown, RefreshCw, ClipboardCheck, Zap,
+  ChevronDown, RefreshCw, ClipboardCheck, Zap, SlidersHorizontal,
   ChevronsLeft, ChevronsRight,
   type LucideIcon,
 } from "lucide-react";
@@ -84,6 +84,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'whatsapp-broadcast',   label: 'حملات واتساب',         icon: Megaphone,         href: '/dashboard/whatsapp-broadcast',     roles: ['admin'] },
       { id: 'reports',              label: 'التقارير',             icon: BarChart3,         href: '/dashboard/reports',                roles: ['admin', 'team_leader'] },
       { id: 'designer-performance', label: 'أداء المصممين',        icon: Activity,          href: '/dashboard/designer-performance',   roles: ['admin', 'team_leader'] },
+      { id: 'designer-capacity',    label: 'سعة المصممين',         icon: SlidersHorizontal, href: '/dashboard/designer-capacity',      roles: ['admin', 'team_leader', 'designer_manager'] },
       { id: 'moderator-performance', label: 'أداء المودريتور',      icon: UserCheck,         href: '/dashboard/moderator-performance',  roles: ['admin', 'team_leader', 'moderator_manager'] },
       { id: 'supervisor',              label: 'لوحة المشرفة',         icon: Users,             href: '/dashboard/supervisor',             roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
       { id: 'rejection-tracker',    label: 'متتبع الرفض',         icon: AlertTriangle,     href: '/dashboard/rejection-tracker',      roles: ['admin', 'team_leader', 'moderator'] },
