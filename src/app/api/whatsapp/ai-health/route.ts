@@ -1,0 +1,121 @@
+// AI health probe — live-pings Gemini + Claude with a 1-token prompt so an
+// outage (like the GCP-project key break) is detectable in seconds instead
+// of "after a customer complains". Also surfaces recent ai_health_events.
+//
+// GET /api/whatsapp/ai-health  → { ok, gemini:{ok,ms,error?}, claude:{...}, recentFailures }
+
+import { NextRequest, NextResponse } from 'next/server';
+import { initializeApp, getApps, cert } from 'firebase-admin/app';
+import { getFirestore } from 'firebase-admin/firestore';
+import Anthropic from '@anthropic-ai/sdk';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 30;
+
+const CLAUDE_MODEL = 'claude-haiku-4-5-20251001';
+
+function ensureAdmin() {
+  if (getApps().length > 0) return;
+  let pk = process.env.FIREBASE_PRIVATE_KEY || '';
+  if (pk.includes('\\n')) pk = pk.replace(/\\n/g, '\n');
+  pk = pk.replace(/^["']|["']$/g, '');
+  if (process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_CLIENT_EMAIL && pk) {
+    initializeApp({ credential: cert({
+      projectId: process.env.FIREBASE_PROJECT_ID,
+      clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+      privateKey: pk,
+    }) });
+  }
+}
+
+async function probeGemini(): Promise<{ ok: boolean; ms: number; error?: string }> {
+  const key = process.env.GOOGLE_GENAI_API_KEY || process.env.GEMINI_API_KEY || '';
+  const t0 = Date.now();
+  if (!key) return { ok: false, ms: 0, error: 'GEMINI_API_KEY missing' };
+  try {
+    const ctrl = new AbortController();
+    const to = setTimeout(() => ctrl.abort(), 12_000);
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with: OK' }] }] }),
+        signal: ctrl.signal,
+      },
+    );
+    clearTimeout(to);
+    const ms = Date.now() - t0;
+    if (!res.ok) {
+      const body = await res.text();
+      return { ok: false, ms, error: `HTTP ${res.status}: ${body.slice(0, 160)}` };
+    }
+    return { ok: true, ms };
+  } catch (e) {
+    return { ok: false, ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+async function probeClaude(): Promise<{ ok: boolean; ms: number; error?: string }> {
+  const key = process.env.ANTHROPIC_API_KEY;
+  const t0 = Date.now();
+  if (!key) return { ok: false, ms: 0, error: 'ANTHROPIC_API_KEY missing' };
+  try {
+    const client = new Anthropic({ apiKey: key });
+    await client.messages.create({
+      model: CLAUDE_MODEL,
+      max_tokens: 5,
+      messages: [{ role: 'user', content: 'Reply with: OK' }],
+    });
+    return { ok: true, ms: Date.now() - t0 };
+  } catch (e) {
+    return { ok: false, ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export async function GET(req: NextRequest) {
+  // Detailed upstream error bodies (which can carry project/billing/key
+  // diagnostics) are only returned to an authenticated caller. Anonymous
+  // callers get a minimal up/down status so the endpoint can't be used to
+  // fingerprint infra or scrape outage details.
+  const authed =
+    !process.env.CRON_SECRET ||
+    req.headers.get('authorization') === `Bearer ${process.env.CRON_SECRET}`;
+
+  const [gemini, claude] = await Promise.all([probeGemini(), probeClaude()]);
+
+  let recentFailures: { severity: string; provider: string; message: string; at: string }[] = [];
+  try {
+    ensureAdmin();
+    if (getApps().length > 0) {
+      const db = getFirestore();
+      const snap = await db.collection('ai_health_events').orderBy('createdAt', 'desc').limit(5).get();
+      recentFailures = snap.docs.map(d => {
+        const x = d.data();
+        return {
+          severity: x.severity,
+          provider: x.provider,
+          message: String(x.message || '').slice(0, 160),
+          at: x.createdAt?.toDate?.()?.toISOString?.() || null,
+        };
+      });
+    }
+  } catch { /* event log is best-effort */ }
+
+  const ok = gemini.ok || claude.ok; // service degraded-but-up if at least one works
+  const healthyProviders = [gemini.ok && 'gemini', claude.ok && 'claude'].filter(Boolean);
+
+  if (!authed) {
+    // Minimal status only — no raw upstream error strings, no event log.
+    return NextResponse.json(
+      { ok, healthyProviders, gemini: { ok: gemini.ok }, claude: { ok: claude.ok } },
+      { status: ok ? 200 : 503 },
+    );
+  }
+
+  return NextResponse.json(
+    { ok, healthyProviders, gemini, claude, recentFailures },
+    { status: ok ? 200 : 503 },
+  );
+}

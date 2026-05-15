@@ -28,12 +28,18 @@ const config: CapacitorConfig = {
       presentationOptions: ['badge', 'sound', 'alert'],
     },
     SplashScreen: {
-      launchShowDuration: 2000,
+      launchShowDuration: 800,
       launchAutoHide: true,
       backgroundColor: '#000000',
       androidSplashResourceName: 'splash',
       androidScaleType: 'CENTER_CROP',
       showSpinner: false,
+    },
+    FirebaseAuthentication: {
+      // Use native Android Firebase Auth (persists in Android Keystore — bulletproof)
+      // Auto-syncs with JS SDK so Firestore queries continue to work
+      skipNativeAuth: false,
+      providers: ['password.provider'],
     },
   },
 };

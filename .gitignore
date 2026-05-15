@@ -9,3 +9,13 @@ build-output.txt
 deploy-debug.txt
 vapid-temp.txt
 cron-secret-temp.txt
+android/keystore.properties
+android/app/cveezy-release.keystore
+*.keystore
+*.jks
+KEYSTORE_BACKUP.md
+
+# Firebase migration artifacts — service account keys + exported data
+migration-data/
+*-service-account.json
+*service-account*.json

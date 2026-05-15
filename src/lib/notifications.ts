@@ -1,5 +1,7 @@
 import { addDoc, collection, Firestore, serverTimestamp } from 'firebase/firestore';
+import { getAuth } from 'firebase/auth';
 import type { Notification } from './types';
+import type { NotificationEvent } from './notification-prefs';
 
 export interface CreateNotificationParams {
   firestore: Firestore;
@@ -10,13 +12,32 @@ export interface CreateNotificationParams {
   link?: string;
   type?: 'task' | 'system' | 'payment';
   taskId?: string;
+  /** When provided, also sends an FCM push notification respecting user prefs */
+  pushEvent?: NotificationEvent;
+  /** When true, also pushes to all admins for this event */
+  pushIncludeAdmins?: boolean;
+}
+
+async function sendPushFireAndForget(opts: { userIds: string[]; title: string; body: string; event: NotificationEvent; link?: string; includeAdmins?: boolean }) {
+  try {
+    const auth = getAuth();
+    const idToken = await auth.currentUser?.getIdToken();
+    if (!idToken) return;
+    fetch('/api/notifications/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+      body: JSON.stringify(opts),
+    }).catch(() => {});
+  } catch {
+    /* non-fatal */
+  }
 }
 
 /**
- * Create a notification in Firestore
+ * Create a notification in Firestore + optional FCM push
  */
 export async function createNotification(params: CreateNotificationParams): Promise<void> {
-  const { firestore, userId, title, message, body, link, type, taskId } = params;
+  const { firestore, userId, title, message, body, link, type, taskId, pushEvent, pushIncludeAdmins } = params;
 
   try {
     // Build notification data, excluding undefined fields
@@ -35,6 +56,18 @@ export async function createNotification(params: CreateNotificationParams): Prom
     if (taskId !== undefined) notificationData.taskId = taskId;
 
     await addDoc(collection(firestore, 'notifications'), notificationData);
+
+    // Also send FCM push (fire-and-forget) if event type provided
+    if (pushEvent) {
+      sendPushFireAndForget({
+        userIds: userId ? [userId] : [],
+        includeAdmins: pushIncludeAdmins,
+        title,
+        body: body ? `${message} — ${body}` : message,
+        event: pushEvent,
+        link,
+      });
+    }
   } catch (error) {
     console.error('Error creating notification:', error);
     throw error;
@@ -47,9 +80,10 @@ export async function createNotification(params: CreateNotificationParams): Prom
 export async function createNotificationForMultipleUsers(
   params: Omit<CreateNotificationParams, 'userId'> & { userIds: string[] }
 ): Promise<void> {
-  const { firestore, userIds, title, message, body, link, type, taskId } = params;
+  const { firestore, userIds, title, message, body, link, type, taskId, pushEvent, pushIncludeAdmins } = params;
 
   try {
+    // First write the in-app notifications (without per-user push to avoid duplicates)
     await Promise.all(
       userIds.map((userId) =>
         createNotification({
@@ -64,6 +98,18 @@ export async function createNotificationForMultipleUsers(
         })
       )
     );
+
+    // Then send a single FCM push to all userIds + admins (fire-and-forget)
+    if (pushEvent) {
+      sendPushFireAndForget({
+        userIds,
+        includeAdmins: pushIncludeAdmins,
+        title,
+        body: body ? `${message} — ${body}` : message,
+        event: pushEvent,
+        link,
+      });
+    }
   } catch (error) {
     console.error('Error creating notifications for multiple users:', error);
     throw error;
@@ -71,7 +117,7 @@ export async function createNotificationForMultipleUsers(
 }
 
 /**
- * Notify when a new task is created
+ * Notify when a new task is created (designer + moderator + admins)
  */
 export async function notifyTaskCreated(
   firestore: Firestore,
@@ -81,7 +127,7 @@ export async function notifyTaskCreated(
   designerId: string,
   moderatorId: string
 ): Promise<void> {
-  // Notify designer
+  // Notify designer (assigned to them)
   await createNotification({
     firestore,
     userId: designerId,
@@ -91,9 +137,11 @@ export async function notifyTaskCreated(
     link: `/dashboard/tasks/${taskId}`,
     type: 'task',
     taskId,
+    pushEvent: 'task_assigned',
+    pushIncludeAdmins: true,
   });
 
-  // Notify moderator
+  // Notify moderator (creator)
   await createNotification({
     firestore,
     userId: moderatorId,
@@ -103,11 +151,12 @@ export async function notifyTaskCreated(
     link: `/dashboard/tasks/${taskId}`,
     type: 'task',
     taskId,
+    pushEvent: 'task_created',
   });
 }
 
 /**
- * Notify when task status changes
+ * Notify when task status changes (designer + moderator + admins)
  */
 export async function notifyTaskStatusChanged(
   firestore: Firestore,
@@ -128,16 +177,21 @@ export async function notifyTaskStatusChanged(
   };
 
   const userIds = [moderatorId, designerId].filter(Boolean);
+  const isCompleted = newStatus === 'done';
+  const pushEvent = isCompleted ? 'task_completed' : 'task_status_changed';
+  const title = isCompleted ? '✅ تم إكمال مهمة' : 'تحديث حالة المهمة';
 
   await createNotificationForMultipleUsers({
     firestore,
     userIds,
-    title: 'تحديث حالة المهمة',
+    title,
     message: `تم تحديث حالة مهمة ${clientName} إلى: ${statusText[newStatus] || newStatus}`,
     body: `رقم المهمة: #${taskDisplayId.slice(-8)}`,
     link: `/dashboard/tasks/${taskId}`,
     type: 'task',
     taskId,
+    pushEvent,
+    pushIncludeAdmins: true,
   });
 }
 

@@ -93,11 +93,18 @@ export default function AccountingPage() {
   // التحقق من الصلاحيات - المدير فقط
   const hasAccess = user?.role === 'admin';
 
-  // جلب جميع المهام
+  // جلب مهام الشهر المحدد فقط (بدل تحميل كل المهام ~1900 doc كل مرة).
+  // createdAt مخزّن كـ Timestamp، فنطاق الشهر يقلّل القراءات ~95%.
   const tasksQuery = useMemo(() => {
     if (!firestore) return null;
-    return query(collection(firestore, 'tasks'));
-  }, [firestore]);
+    const start = Timestamp.fromDate(new Date(selectedYear, selectedMonth - 1, 1));
+    const end = Timestamp.fromDate(new Date(selectedYear, selectedMonth, 1));
+    return query(
+      collection(firestore, 'tasks'),
+      where('createdAt', '>=', start),
+      where('createdAt', '<', end)
+    );
+  }, [firestore, selectedYear, selectedMonth]);
 
   const { data: allTasks, loading: tasksLoading } = useCollection<Task>(tasksQuery);
 

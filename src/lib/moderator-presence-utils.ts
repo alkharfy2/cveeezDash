@@ -1,0 +1,44 @@
+import type { ModeratorPresence, PresenceStatus } from './types/moderator-presence';
+
+const OFFLINE_THRESHOLD_MS = 90_000;
+const AWAY_THRESHOLD_MS = 5 * 60_000;
+
+interface TimestampLike {
+  toMillis?: () => number;
+  seconds?: number;
+  _seconds?: number;
+}
+
+function toMillis(ts: unknown): number {
+  if (!ts) return 0;
+  if (typeof ts === 'number') return ts;
+  const t = ts as TimestampLike;
+  if (typeof t.toMillis === 'function') return t.toMillis();
+  if (typeof t.seconds === 'number') return t.seconds * 1000;
+  if (typeof t._seconds === 'number') return t._seconds * 1000;
+  return 0;
+}
+
+/**
+ * Computes the live presence status from `lastHeartbeatAt`, regardless of the
+ * `status` field stored on the doc. The stored status can be stale because no
+ * cron flips it (Vercel Hobby restriction) — this helper is the source of
+ * truth at read time.
+ */
+export function getLivePresenceStatus(doc: Partial<ModeratorPresence> | null | undefined, now: number = Date.now()): PresenceStatus {
+  if (!doc?.lastHeartbeatAt) return 'offline';
+  const last = toMillis(doc.lastHeartbeatAt);
+  const age = now - last;
+  if (age > OFFLINE_THRESHOLD_MS) return 'offline';
+  if (!doc.tabVisible) return 'away';
+  if (age > AWAY_THRESHOLD_MS) return 'away';
+  return 'online';
+}
+
+export function getLastSeenMs(doc: Partial<ModeratorPresence> | null | undefined): number {
+  return doc?.lastHeartbeatAt ? toMillis(doc.lastHeartbeatAt) : 0;
+}
+
+export function isLiveOnline(doc: Partial<ModeratorPresence> | null | undefined, now: number = Date.now()): boolean {
+  return getLivePresenceStatus(doc, now) === 'online';
+}

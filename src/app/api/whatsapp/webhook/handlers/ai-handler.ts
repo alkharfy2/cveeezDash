@@ -1,0 +1,1169 @@
+import { after } from 'next/server';
+import {
+  getWhatsAppSettings,
+  isConversationAiPaused,
+  autoAssignConversation,
+  saveAiSuggestion,
+  createClientFromWhatsApp,
+  createLeadFromWhatsApp,
+  isAiAllowedBySchedule,
+} from '@/lib/whatsapp-firestore';
+import { generateAutoReply, extractClientInfo, summarizeConversation } from '@/ai/flows/whatsapp-ai';
+
+function shouldHonorAiEscalation(messageText: string, replyResult: {
+  suggestedAction?: string;
+  conversationStage?: string;
+  emotionalTone?: string;
+  intent?: string;
+}): { ok: boolean; reason: 'explicit_request' | 'commitment' | 'complaint' | 'blocked_pricing_only' } {
+  const text = messageText.toLowerCase().trim();
+  const explicitSupport = /خدمة عملاء|خدمه عملاء|اكلم حد|أكلم حد|كلموني|كلمني|موظف|بشري|إنسان|انسان|حد يرد|حد يساعد|human|agent|support|real person|مودريتور/.test(text);
+  if (explicitSupport) return { ok: true, reason: 'explicit_request' };
+
+  const complaint = /شكوى|مشكلة|مش راضي|مش راضية|زعلان|زعلانة|اتأخر|متأخر|فين الطلب|محدش بيرد|نصاب|حرامي|سيء|سيئ|وحش/.test(text)
+    || replyResult.emotionalTone === 'frustrated'
+    || replyResult.conversationStage === 'support'
+    || replyResult.intent === 'complaint';
+  if (complaint) return { ok: true, reason: 'complaint' };
+
+  const commitment = /هبدأ|ابدأ|أبدأ|هدفع|ادفع|أدفع|موافق|موافقة|ابعت رابط|رابط الدفع|عايز اشترك|عاوز اشترك|جاهز|جاهزة|يلا نبدأ|تمام نبدأ/.test(text);
+  if (commitment) return { ok: true, reason: 'commitment' };
+
+  return { ok: false, reason: 'blocked_pricing_only' };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function scheduleAiProcessing(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  msg: any,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  contact: any,
+  waId: string,
+  conversationId: string,
+  messageText: string,
+  profileName: string,
+  handledOptOut: boolean,
+): void {
+  after(async () => {
+    try {
+      // VOICE-NOTE SUPPORT: if client sent audio, wait for media-handler to finish transcribing
+      // (it runs in parallel via after()). Poll up to 20s; AI then replies based on the transcript.
+      if (msg.type === 'audio' && !messageText && conversationId) {
+        try {
+          const { getFirestore: getFsTr } = await import('firebase-admin/firestore');
+          const { getApps: getAppsTr } = await import('firebase-admin/app');
+          if (getAppsTr().length > 0) {
+            const dbTr = getFsTr();
+            for (let attempt = 0; attempt < 20; attempt++) {
+              await new Promise(r => setTimeout(r, 2000));
+              const snap = await dbTr.collection('whatsapp_messages')
+                .where('waMessageId', '==', msg.id)
+                .limit(1)
+                .get();
+              const transcript = !snap.empty ? (snap.docs[0].data().content?.transcription as string | undefined) : undefined;
+              if (transcript && transcript.trim()) {
+                messageText = transcript;
+                console.log(`[ai-handler] using transcript for ${conversationId}: "${transcript.slice(0, 60)}..."`);
+                break;
+              }
+            }
+            if (!messageText) {
+              console.warn(`[ai-handler] no transcript after 40s for audio msg ${msg.id} — skipping AI`);
+              return;
+            }
+          }
+        } catch (trErr) {
+          console.warn('[ai-handler] transcript wait failed:', trErr);
+          return;
+        }
+      }
+
+      // Smart Distribution — auto-assign new conversations
+      let assignedToAi = false;
+      if (conversationId) {
+        try {
+          const { getFirestore } = await import('firebase-admin/firestore');
+          const { getApps } = await import('firebase-admin/app');
+          if (getApps().length > 0) {
+            const db = getFirestore();
+            const convSnap = await db.collection('whatsapp_conversations').doc(conversationId).get();
+            const convData = convSnap.data();
+            if (convData && !convData.assignedModerator && (convData.messageCount || 0) <= 1) {
+              const assigned = await autoAssignConversation(conversationId);
+              if (assigned) {
+                console.log(`Auto-assigned conversation ${conversationId} to ${assigned.name}${assigned.isAi ? ' (AI)' : ''}`);
+                assignedToAi = !!assigned.isAi;
+
+                // In-app + FCM push notification for moderator assignment
+                if (!assigned.isAi && assigned.id) {
+                  try {
+                    const { Timestamp: Ts } = await import('firebase-admin/firestore');
+                    await db.collection('notifications').add({
+                      userId: assigned.id,
+                      title: '💬 محادثة جديدة',
+                      message: `تم تعيينك على محادثة ${profileName || waId}`,
+                      type: 'whatsapp_assignment',
+                      link: `/dashboard/whatsapp?conversation=${conversationId}`,
+                      read: false,
+                      createdAt: Ts.now(),
+                    });
+                    const { sendPushToUsers } = await import('@/lib/push-fcm');
+                    await sendPushToUsers({
+                      userIds: [assigned.id],
+                      title: '💬 محادثة جديدة',
+                      body: `${profileName || waId}: ${messageText.slice(0, 80) || 'رسالة جديدة'}`,
+                      conversationId,
+                      event: 'whatsapp_assignment',
+                      includeAdmins: true,
+                    });
+                  } catch (notifErr) {
+                    console.error('FCM notification error (non-fatal):', notifErr);
+                  }
+                }
+              }
+            } else if (convData?.assignedToAi) {
+              assignedToAi = true;
+            } else if (convData?.assignedModerator) {
+              // Existing conversation with assigned moderator — push new message notification
+              try {
+                const { sendPushToUsers } = await import('@/lib/push-fcm');
+                await sendPushToUsers({
+                  userIds: [convData.assignedModerator as string],
+                  title: `💬 ${profileName || waId}`,
+                  body: messageText ? messageText.slice(0, 100) : 'رسالة جديدة',
+                  conversationId,
+                  event: 'whatsapp_message',
+                  includeAdmins: true,
+                });
+              } catch { /* non-fatal */ }
+            } else {
+              // No assignment yet (e.g. messageCount > 1 but still unassigned) — push to admins only
+              try {
+                const { sendPushToUsers } = await import('@/lib/push-fcm');
+                await sendPushToUsers({
+                  userIds: [],
+                  title: `💬 ${profileName || waId}`,
+                  body: messageText ? messageText.slice(0, 100) : 'رسالة جديدة',
+                  conversationId,
+                  event: 'whatsapp_message',
+                  includeAdmins: true,
+                });
+              } catch { /* non-fatal */ }
+            }
+          }
+        } catch (distError) {
+          console.error('Distribution error (non-fatal):', distError);
+        }
+      }
+
+      // Escalation keyword detection — auto-transfer from AI to moderator
+      if (messageText && conversationId && assignedToAi) {
+        try {
+          const { ESCALATION_KEYWORDS } = await import('@/lib/policy-templates');
+          const normalizedMsg = messageText.trim().toLowerCase();
+          const isEscalation = ESCALATION_KEYWORDS.some(kw =>
+            normalizedMsg.includes(kw.toLowerCase())
+          );
+          if (isEscalation) {
+            console.log(`Escalation keyword detected in conversation ${conversationId}, transferring to moderator`);
+            const { getFirestore: getFs } = await import('firebase-admin/firestore');
+            const { Timestamp: Ts } = await import('firebase-admin/firestore');
+            const dbEsc = getFs();
+            // Clear AI assignment so findBestModerator picks a human
+            await dbEsc.collection('whatsapp_conversations').doc(conversationId).update({
+              assignedToAi: false,
+              assignedModerator: null,
+              assignedModeratorName: null,
+            });
+            // Re-assign to a real moderator
+            const { findBestModerator: findMod } = await import('@/lib/whatsapp-firestore');
+            // Temporarily force non-hybrid to get a human
+            const humanMod = await (async () => {
+              const { getDistributionSettings } = await import('@/lib/whatsapp-firestore');
+              const settings = await getDistributionSettings();
+              // If hybrid, we need to find a moderator directly
+              if (settings.distributionMode === 'hybrid') {
+                const usersSnap = await dbEsc.collection('users')
+                  .where('isActive', '==', true)
+                  .where('role', '==', 'moderator')
+                  .get();
+                const tenMinAgo = Ts.fromMillis(Date.now() - 10 * 60 * 1000);
+                const online = usersSnap.docs
+                  .filter(d => !d.data().isTrainee)
+                  .filter(d => {
+                    const ls = d.data().lastSeenAt;
+                    return ls && ls.toMillis() > tenMinAgo.toMillis();
+                  });
+                if (online.length > 0) {
+                  const pick = online[0];
+                  return { id: pick.data().uid as string, name: pick.data().name as string };
+                }
+                return null;
+              }
+              return findMod();
+            })();
+            if (humanMod && !humanMod.isAi) {
+              const { assignModerator: assignMod } = await import('@/lib/whatsapp-firestore');
+              await assignMod(conversationId, humanMod.id, humanMod.name);
+              assignedToAi = false;
+
+              // Send transfer message to client
+              const { sendTextMessage: sendEscMsg } = await import('@/lib/whatsapp-api');
+              const { saveOutboundMessage: saveEscMsg } = await import('@/lib/whatsapp-firestore');
+              const escText = 'تم تحويلك لخدمة العملاء 🙌 هيردوا عليك في أقرب وقت!';
+              const escId = await sendEscMsg(waId, escText);
+              await saveEscMsg({
+                to: waId,
+                type: 'text',
+                content: { text: escText },
+                waMessageId: escId,
+                sentBy: 'escalation-system',
+              });
+
+              // In-app + FCM push for the human moderator
+              try {
+                await dbEsc.collection('notifications').add({
+                  userId: humanMod.id,
+                  title: '🙋 طلب تحويل من AI',
+                  message: `عميل ${profileName || waId} طلب التحدث مع إنسان`,
+                  type: 'whatsapp_escalation',
+                  link: `/dashboard/whatsapp?conversation=${conversationId}`,
+                  read: false,
+                  createdAt: Ts.now(),
+                });
+                const { sendPushToUsers } = await import('@/lib/push-fcm');
+                await sendPushToUsers({
+                  userIds: [humanMod.id],
+                  title: '🙋 طلب تحويل من AI',
+                  body: `${profileName || waId}: محتاج إنسان`,
+                  conversationId,
+                  event: 'whatsapp_escalation',
+                  includeAdmins: true,
+                });
+              } catch { /* non-fatal */ }
+
+              console.log(`Escalation: transferred ${conversationId} from AI to ${humanMod.name}`);
+            }
+          }
+        } catch (escKeyErr) {
+          console.error('Escalation keyword error (non-fatal):', escKeyErr);
+        }
+      }
+
+      // AI processing — with double-reply guard + skip-trivial + debounce + escalation lock
+      if (messageText && conversationId && !handledOptOut) {
+        try {
+          const settings = await getWhatsAppSettings();
+          const aiPausedForConv = await isConversationAiPaused(conversationId);
+
+          // CRITICAL: If conversation has been escalated to a human, AI must NOT reply
+          try {
+            const { getFirestore: getFsEsc } = await import('firebase-admin/firestore');
+            const dbEscCheck = getFsEsc();
+            const convEscCheck = await dbEscCheck.collection('whatsapp_conversations').doc(conversationId).get();
+            const convEscData = convEscCheck.data();
+            if (convEscData?.escalated === true && convEscData?.assignedToAi !== true) {
+              console.log(`[ai-skip] conversation ${conversationId} escalated to human — AI silent`);
+              return; // exit AI processing entirely
+            }
+          } catch { /* if check fails, proceed normally */ }
+
+          // Re-read conversation to get latest assignment after possible changes above
+          let convIsAiAssigned = assignedToAi;
+          if (!assignedToAi) {
+            try {
+              const { getFirestore: getFsCheck } = await import('firebase-admin/firestore');
+              const dbCheck = getFsCheck();
+              const freshConv = await dbCheck.collection('whatsapp_conversations').doc(conversationId).get();
+              convIsAiAssigned = freshConv.data()?.assignedToAi === true;
+            } catch { /* use previous value */ }
+          }
+
+          // Double-reply guard: In hybrid mode, only AI processes if assigned to AI
+          const { getDistributionSettings: getDistSettings } = await import('@/lib/whatsapp-firestore');
+          const distSettings = await getDistSettings();
+          const isHybridMode = distSettings.distributionMode === 'hybrid' && distSettings.distributionEnabled;
+          const scheduleAllowsAi = isAiAllowedBySchedule(distSettings);
+
+          // Should AI process this message?
+          const shouldAiProcess = isHybridMode
+            ? (settings.aiEnabled && convIsAiAssigned && !aiPausedForConv && scheduleAllowsAi)  // Hybrid: must be AI-enabled + assigned to AI + not paused + in schedule
+            : (settings.aiEnabled && !aiPausedForConv && scheduleAllowsAi);  // Normal: follow global setting + schedule
+
+          if (shouldAiProcess) {
+            // SAFETY 1: Toxicity filter — angry clients get immediate human handoff (no AI)
+            try {
+              const { detectToxicity } = await import('@/lib/toxicity-filter');
+              const tox = detectToxicity(messageText);
+              if (tox.isToxic && tox.suggestedAction !== 'continue') {
+                console.log(`[safety:toxicity] level=${tox.level} keywords=${tox.matchedKeywords.join(',')} → handoff`);
+                // Send calming message + escalate
+                if (tox.calmingPrefix) {
+                  const { sendTextMessage: sendCalm } = await import('@/lib/whatsapp-api');
+                  const { saveOutboundMessage: saveCalm } = await import('@/lib/whatsapp-firestore');
+                  const wamidCalm = await sendCalm(waId, tox.calmingPrefix);
+                  await saveCalm({
+                    to: waId,
+                    type: 'text',
+                    content: { text: tox.calmingPrefix },
+                    waMessageId: wamidCalm,
+                    sentBy: 'safety-toxicity',
+                  });
+                }
+                // Trigger escalation
+                try {
+                  const { createEscalation } = await import('@/lib/escalation-service');
+                  await createEscalation({
+                    conversationId,
+                    reason: 'negative_sentiment',
+                    reasonDetails: `Toxicity ${tox.level}: ${tox.matchedKeywords.join(', ')}`,
+                    aiSummary: `العميل غاضب — ${tox.level}`,
+                    clientPhone: waId || '',
+                    clientName: contact?.profile?.name || undefined,
+                  });
+                } catch (escErr) { console.error('Toxicity escalation failed:', escErr); }
+                return; // AI does not reply
+              }
+            } catch (toxErr) { console.warn('Toxicity check failed (non-fatal):', toxErr); }
+
+            // SAFETY 2: PII detection — alert if client sent card/CVV/national ID
+            try {
+              const { detectAndRedactPii } = await import('@/lib/pii-protection');
+              const pii = detectAndRedactPii(messageText);
+              if (pii.hasPii) {
+                console.log(`[safety:pii] detected ${pii.types.join(',')} in conv ${conversationId} — escalating`);
+                // Send safe instruction to client (don't echo their PII)
+                const { sendTextMessage: sendPii } = await import('@/lib/whatsapp-api');
+                const { saveOutboundMessage: savePii } = await import('@/lib/whatsapp-firestore');
+                const piiMsg = '🔒 رصدنا بيانات حساسة في رسالتك (بطاقة دفع/رقم قومي). أمانك مهم — حضرتك هتتحوّل لمختص لتلقي بياناتك بأمان.';
+                const wamidPii = await sendPii(waId, piiMsg);
+                await savePii({ to: waId, type: 'text', content: { text: piiMsg }, waMessageId: wamidPii, sentBy: 'safety-pii' });
+                try {
+                  const { createEscalation } = await import('@/lib/escalation-service');
+                  await createEscalation({
+                    conversationId,
+                    reason: 'payment_issue',
+                    reasonDetails: `PII detected: ${pii.types.join(', ')}`,
+                    aiSummary: 'العميل بعت بيانات حساسة',
+                    clientPhone: waId || '',
+                    clientName: contact?.profile?.name || undefined,
+                  });
+                } catch { /* non-fatal */ }
+                return; // AI does not reply
+              }
+            } catch (piiErr) { console.warn('PII check failed (non-fatal):', piiErr); }
+
+            // SKIP RULE: trivial acknowledgements (شكرا، تمام، إيموجي) → no AI call needed
+            const { shouldSkipAi } = await import('@/lib/ai-skip-rules');
+            const skipResult = shouldSkipAi(messageText);
+            if (skipResult.skip) {
+              console.log(`[ai-skip] trivial message — skipping AI call for conv ${conversationId}`);
+              return; // exit AI processing entirely, save tokens
+            }
+
+            // FAQ CACHE: instant fixed reply for common operational questions (saves tokens + faster)
+            try {
+              const { matchFaq } = await import('@/lib/faq-cache');
+              const faqMatch = matchFaq(messageText);
+              if (faqMatch) {
+                console.log(`[faq-cache] matched FAQ ${faqMatch.faqId} for ${conversationId}`);
+                const { sendTextMessage: sendFaq } = await import('@/lib/whatsapp-api');
+                const { saveOutboundMessage: saveFaq } = await import('@/lib/whatsapp-firestore');
+                const wamid = await sendFaq(waId, faqMatch.reply);
+                await saveFaq({
+                  to: waId,
+                  type: 'text',
+                  content: { text: faqMatch.reply },
+                  waMessageId: wamid,
+                  sentBy: 'ai-faq-cache',
+                });
+                return; // skip AI call entirely
+              }
+            } catch (faqErr) {
+              console.warn('FAQ cache check failed (non-fatal):', faqErr);
+            }
+
+            // DEBOUNCE: wait 18s for user to finish typing — avoids replying mid-burst
+            try {
+              const { sendTypingIndicator } = await import('@/lib/whatsapp-api');
+              await sendTypingIndicator(msg.id);
+            } catch { /* non-fatal */ }
+
+            const { markPendingReply, isStillLatestPending, clearPendingReply, delay, DEBOUNCE_WAIT_MS } = await import('@/lib/ai-debounce');
+            const myStamp = await markPendingReply(conversationId);
+            await delay(DEBOUNCE_WAIT_MS);
+            const stillMine = await isStillLatestPending(conversationId, myStamp);
+            if (!stillMine) {
+              console.log(`[ai-debounce] newer message took over for ${conversationId} — abandoning this run`);
+              return; // a newer message will trigger its own AI run
+            }
+            await clearPendingReply(conversationId);
+            // Re-fetch latest message text in case of burst (use the most recent inbound)
+            try {
+              const { getConversationMessages: getMsgsForBurst } = await import('@/lib/whatsapp-firestore');
+              const recentMsgs = await getMsgsForBurst(conversationId, 5);
+              const latestInbound = recentMsgs.find((m: Record<string, unknown>) => m.direction === 'inbound');
+              const latestText = ((latestInbound?.content as { text?: string } | undefined)?.text) as string | undefined;
+              void latestText;
+            } catch { /* ignore */ }
+            // Get conversation history for context
+            let conversationHistory = '';
+            try {
+              const { getConversationMessages } = await import('@/lib/whatsapp-firestore');
+              const msgs = await getConversationMessages(conversationId, 20);
+              conversationHistory = msgs.map((m: Record<string, unknown>) => {
+                const dir = m.direction === 'inbound' ? 'العميل' : 'CVeeez';
+                const content = m.content as { text?: string } | undefined;
+                return `${dir}: ${content?.text || '[ملف/صورة]'}`;
+              }).join('\n');
+            } catch { /* ignore */ }
+
+            // Get starred replies for few-shot examples (manual selections from moderator)
+            let starredExamples = '';
+            try {
+              const { getStarredReplies } = await import('@/lib/whatsapp-firestore');
+              const starred = await getStarredReplies();
+              if (starred.length > 0) {
+                starredExamples = starred.slice(0, 8).map((s, i) =>
+                  `مثال ${i + 1}:\nالعميل: ${s.clientMessage}\nالرد الناجح: ${s.moderatorReply}`
+                ).join('\n\n');
+              }
+            } catch { /* ignore */ }
+
+            // RAG: Find similar successful conversations (auto-learned from purchased tags)
+            try {
+              const { findRelevantSuccessfulExamples, formatExamplesForPrompt } = await import('@/lib/successful-examples');
+              // Quick intent guess from message for filtering
+              const lower = messageText.toLowerCase();
+              let inferredIntent: 'greeting' | 'pricing' | 'objection' | 'closing' | 'service_request' | 'inquiry' = 'inquiry';
+              if (/^(السلام|اهلا|مرحبا|hi|hello)/i.test(messageText.trim())) inferredIntent = 'greeting';
+              else if (/سعر|تكلفة|كام|بكام/.test(lower)) inferredIntent = 'pricing';
+              else if (/مكلف|غالي|خصم/.test(lower)) inferredIntent = 'objection';
+              else if (/هبدأ|هدفع|ازاي ادفع|عاوز اشترك/.test(lower)) inferredIntent = 'closing';
+              else if (/سيرة|cv|لينكدإن|بورتفوليو/.test(lower)) inferredIntent = 'service_request';
+
+              const relevant = await findRelevantSuccessfulExamples(inferredIntent, messageText, 3);
+              if (relevant.length > 0) {
+                const ragBlock = formatExamplesForPrompt(relevant);
+                starredExamples = starredExamples
+                  ? `${starredExamples}\n\n=== أمثلة من بيعات ناجحة سابقة (تعلّم آلي) ===\n${ragBlock}`
+                  : ragBlock;
+                console.log(`[rag] injected ${relevant.length} successful examples for intent ${inferredIntent}`);
+              }
+
+              // Inject negative examples (things to AVOID) — recent thumbs-downs
+              try {
+                const { getFirestore: getFsNeg } = await import('firebase-admin/firestore');
+                const dbNeg = getFsNeg();
+                const negSnap = await dbNeg.collection('negative_examples')
+                  .orderBy('createdAt', 'desc')
+                  .limit(5)
+                  .get();
+                if (!negSnap.empty) {
+                  const negBlock = negSnap.docs.map((d, i) => {
+                    const data = d.data();
+                    return `❌ مثال ${i + 1} (تجنب الأسلوب ده):\nالعميل: ${data.clientMessage}\nرد سيء: ${data.badReply}\nالسبب: ${data.reason}`;
+                  }).join('\n\n');
+                  starredExamples += `\n\n=== أمثلة سيئة لتجنبها ===\n${negBlock}`;
+                }
+              } catch { /* ignore */ }
+
+              // Inject objection playbook if message matches a known objection
+              try {
+                const { matchObjection, formatPlaybookForPrompt } = await import('@/lib/objection-playbook');
+                const matched = matchObjection(messageText);
+                if (matched) {
+                  starredExamples += `\n\n${formatPlaybookForPrompt([matched])}`;
+                  console.log(`[playbook] matched objection: ${matched.id}`);
+                }
+              } catch { /* ignore */ }
+            } catch (ragErr) {
+              console.warn('RAG retrieval failed (non-fatal):', ragErr);
+            }
+
+            // Build live social-proof line (real stats — refreshed hourly)
+            let socialProofLine: string | undefined;
+            try {
+              const { getSalesStats, pickSocialProofLine } = await import('@/lib/sales-stats');
+              const stats = await getSalesStats();
+              socialProofLine = pickSocialProofLine(stats);
+            } catch { /* non-fatal */ }
+
+            // Cross-conversation memory — recognize returning clients
+            try {
+              const { getClientHistory, formatHistoryForPrompt } = await import('@/lib/client-history');
+              const phoneE164 = waId?.startsWith('+') ? waId : `+${waId}`;
+              const history = await getClientHistory(phoneE164, conversationId);
+              if (history?.isReturningClient) {
+                const block = formatHistoryForPrompt(history, contact?.profile?.name);
+                if (block) {
+                  starredExamples = starredExamples
+                    ? `${starredExamples}\n\n${block}`
+                    : block;
+                  console.log(`[memory] returning client detected: ${history.conversationsCount} past convs, purchased=${history.hasPurchasedBefore}`);
+                }
+              }
+            } catch (memErr) {
+              console.warn('[memory] check failed', memErr);
+            }
+
+            // Lead Scoring — calculate buying intent (saved for UI prioritization)
+            try {
+              const { calculateLeadScore, persistLeadScore } = await import('@/lib/lead-scoring');
+              const lead = await calculateLeadScore({ conversationId });
+              if (lead) {
+                await persistLeadScore(conversationId, lead);
+                if (lead.level === 'on_fire' || lead.level === 'hot') {
+                  console.log(`[lead-score] ${conversationId}: ${lead.score} ${lead.level} | ${lead.signals.join(', ')}`);
+                }
+              }
+            } catch { /* non-fatal */ }
+
+            // Funnel tracking — record stage transitions for analytics dashboard
+            try {
+              const { trackFunnelEvent, inferStageFromMessage } = await import('@/lib/funnel-tracker');
+              await trackFunnelEvent(conversationId, 'first_message');
+              const stage = inferStageFromMessage(messageText);
+              if (stage) await trackFunnelEvent(conversationId, stage, messageText);
+            } catch { /* non-fatal */ }
+
+            // Client Profile + Industry Detection — tailor tone & content
+            try {
+              const { detectClientProfile, formatProfileForPrompt } = await import('@/lib/client-profile');
+              const detection = detectClientProfile(conversationHistory + ' ' + messageText);
+              if (detection.confidence > 0) {
+                const profileBlock = formatProfileForPrompt(detection);
+                if (profileBlock) {
+                  starredExamples = starredExamples
+                    ? `${starredExamples}\n\n${profileBlock}`
+                    : profileBlock;
+                  console.log(`[profile] detected ${detection.profile} | ${detection.industry} (conf=${detection.confidence.toFixed(2)})`);
+                }
+                // Save to conversation for analytics
+                try {
+                  const { getFirestore: getFsP } = await import('firebase-admin/firestore');
+                  await getFsP().collection('whatsapp_conversations').doc(conversationId).update({
+                    clientProfile: detection.profile,
+                    clientIndustry: detection.industry,
+                  });
+                } catch { /* non-fatal */ }
+              }
+            } catch (pErr) { console.warn('[profile] detection failed', pErr); }
+
+            let replyResult = await generateAutoReply({
+              clientMessage: messageText,
+              clientName: contact?.profile?.name || undefined,
+              conversationHistory: conversationHistory || undefined,
+              customInstructions: settings.customInstructions || undefined,
+              starredExamples: starredExamples || undefined,
+              socialProof: socialProofLine,
+            });
+
+            // TIERED MODEL: Use Claude Haiku for high-leverage stages (closing/objection/pricing)
+            const highLeverageStages = ['closing', 'objection', 'pricing', 'complaint'];
+            if (replyResult.conversationStage && highLeverageStages.includes(replyResult.conversationStage)) {
+              try {
+                const { generateClaudeReply } = await import('@/ai/flows/claude-closing');
+                const claudeOut = await generateClaudeReply({
+                  clientMessage: messageText,
+                  clientName: contact?.profile?.name || undefined,
+                  conversationHistory: conversationHistory || undefined,
+                  customInstructions: settings.customInstructions || undefined,
+                  starredExamples: starredExamples || undefined,
+                  stage: replyResult.conversationStage as 'closing' | 'objection' | 'pricing' | 'complaint',
+                });
+                if (claudeOut?.reply) {
+                  replyResult = { ...replyResult, reply: claudeOut.reply };
+                  console.log(`[tiered-model] used Claude Haiku for stage=${replyResult.conversationStage}`);
+                }
+              } catch (claudeErr) {
+                console.warn('[tiered-model] Claude fallback to Gemini:', claudeErr);
+              }
+            }
+
+            // PERSONALIZED CONFIRMATION (Phase 10.2): on commitment, ensure reply has name + industry
+            try {
+              const { isCommitmentMessage, ensurePersonalizedConfirmation } = await import('@/lib/commitment-reply');
+              if (isCommitmentMessage(messageText)) {
+                let clientIndustry: string | undefined;
+                let jobTitle: string | undefined;
+                try {
+                  const { getFirestore: getFsConv } = await import('firebase-admin/firestore');
+                  const convDoc = await getFsConv().collection('whatsapp_conversations').doc(conversationId).get();
+                  const data = convDoc.data() || {};
+                  clientIndustry = data.clientIndustry as string | undefined;
+                  jobTitle = (data.extractedClientInfo as { jobTitle?: string } | undefined)?.jobTitle;
+                } catch { /* non-fatal */ }
+                replyResult.reply = ensurePersonalizedConfirmation(replyResult.reply, {
+                  clientName: contact?.profile?.name,
+                  clientIndustry,
+                  jobTitle,
+                });
+                console.log(`[personalized-confirm] commitment detected for ${conversationId}`);
+              }
+            } catch { /* non-fatal */ }
+
+            // SENTIMENT TRACKING: record tone, alert admin on negative streak
+            try {
+              if (replyResult.emotionalTone) {
+                const { trackTone } = await import('@/lib/sentiment-tracker');
+                await trackTone(
+                  conversationId,
+                  replyResult.emotionalTone as 'curious' | 'hesitant' | 'urgent' | 'frustrated' | 'ready_to_buy' | 'neutral',
+                  contact?.profile?.name
+                );
+              }
+            } catch { /* non-fatal */ }
+
+            // In hybrid mode: AI always auto-sends when assigned (uses hybrid threshold)
+            // In normal mode: follows autoSendEnabled setting
+            const confidenceThreshold = isHybridMode
+              ? (distSettings.hybridAiConfidenceThreshold || 0.5)
+              : 0.5;
+            // Claude-fallback replies are the Gemini-outage safety net: honor
+            // their own shouldAutoSend even if it sits below a high custom
+            // confidence threshold, otherwise the bot goes silent precisely
+            // during the outage the fallback exists to survive.
+            const meetsConfidence =
+              replyResult.confidence >= confidenceThreshold ||
+              (replyResult.aiProvider === 'claude-fallback' && replyResult.shouldAutoSend === true);
+            const willAutoSend = isHybridMode
+              ? (convIsAiAssigned && meetsConfidence)
+              : (settings.autoSendEnabled && meetsConfidence);
+            const aiSentBy = isHybridMode ? 'ai-hybrid-reply' : 'ai-auto-reply';
+
+            // MEDIA LIBRARY SUGGESTION: if client asked for sample/template, find a matching image
+            try {
+              const { suggestMediaForMessage } = await import('@/lib/media-library');
+              const mediaSuggestion = await suggestMediaForMessage(messageText);
+              if (mediaSuggestion) {
+                const { getFirestore: getFsMs } = await import('firebase-admin/firestore');
+                await getFsMs().collection('whatsapp_conversations').doc(conversationId).set({
+                  suggestedMediaId: mediaSuggestion.id,
+                  suggestedMediaUrl: mediaSuggestion.r2Url,
+                  suggestedMediaName: mediaSuggestion.name,
+                  suggestedMediaAt: new Date(),
+                }, { merge: true });
+                console.log(`[media-suggest] suggested ${mediaSuggestion.name} for ${conversationId}`);
+              }
+            } catch { /* non-fatal */ }
+
+            await saveAiSuggestion(conversationId, msg.id, {
+              suggestedReply: replyResult.reply,
+              intent: replyResult.intent,
+              confidence: replyResult.confidence,
+              shouldAutoSend: willAutoSend,
+              suggestedAction: replyResult.suggestedAction || 'none',
+              aiProvider: replyResult.aiProvider || 'gemini',
+            });
+
+            if (willAutoSend) {
+              // SAFETY 3: Hallucination Guard — validate prices/claims before sending
+              try {
+                const { validateAiReply } = await import('@/lib/hallucination-guard');
+                const guard = validateAiReply(replyResult.reply);
+                if (!guard.ok) {
+                  console.warn(`[safety:hallucination] BLOCKED reply — reason=${guard.reason} flagged=${guard.flaggedPrice || guard.flaggedPhrase}`);
+                  // Don't send the AI reply; mark for moderator review instead
+                  await saveAiSuggestion(conversationId, msg.id, {
+                    suggestedReply: replyResult.reply,
+                    intent: replyResult.intent,
+                    confidence: 0.1, // forces moderator review
+                    shouldAutoSend: false,
+                    suggestedAction: 'assign_moderator',
+                  });
+                  // Notify admin
+                  try {
+                    const { sendPushToUsers } = await import('@/lib/push-fcm');
+                    await sendPushToUsers({
+                      userIds: [],
+                      title: '🛡️ Hallucination Guard فعّل',
+                      body: `AI كاد يبعت رد فيه خطأ (${guard.reason}) — راجع المحادثة`,
+                      conversationId,
+                      event: 'whatsapp_low_confidence',
+                      includeAdmins: true,
+                    });
+                  } catch { /* non-fatal */ }
+                  return; // do not send the bad reply
+                }
+              } catch (gErr) { console.warn('Hallucination guard failed (non-fatal):', gErr); }
+
+              // Prepend AI disclosure on first AI message in this conversation
+              let finalReply = replyResult.reply;
+              try {
+                const { getDisclosureIfFirstTime } = await import('@/lib/ai-disclosure');
+                const disclosure = await getDisclosureIfFirstTime(conversationId);
+                if (disclosure) finalReply = disclosure + replyResult.reply;
+              } catch { /* non-fatal */ }
+
+              const { sendTextMessage, sendMediaByIdMessage, uploadMedia } = await import('@/lib/whatsapp-api');
+              const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');
+
+              // VOICE REPLY: if client sent audio + voice replies enabled → reply with voice
+              let waMessageId: string;
+              let messageType: 'text' | 'audio' = 'text';
+              try {
+                const { generateVoiceReply, shouldSendVoiceReply } = await import('@/lib/voice-reply');
+                if (shouldSendVoiceReply({
+                  lastInboundType: msg.type,
+                  conversationStage: replyResult.conversationStage,
+                  emotionalTone: replyResult.emotionalTone,
+                  replyLength: finalReply.length,
+                })) {
+                  const voice = await generateVoiceReply(finalReply);
+                  if (voice) {
+                    const mediaId = await uploadMedia(voice.audioBuffer, voice.mimeType, 'reply.mp3');
+                    waMessageId = await sendMediaByIdMessage(waId, 'audio', mediaId);
+                    messageType = 'audio';
+                    console.log(`[voice-reply] sent voice reply for ${conversationId}`);
+                  } else {
+                    waMessageId = await sendTextMessage(waId, finalReply);
+                  }
+                } else {
+                  waMessageId = await sendTextMessage(waId, finalReply);
+                }
+              } catch (vErr) {
+                console.warn('[voice-reply] fell back to text:', vErr);
+                waMessageId = await sendTextMessage(waId, finalReply);
+              }
+
+              await saveOutboundMessage({
+                to: waId,
+                type: messageType,
+                content: { text: finalReply }, // keep text for display + transcription record
+                waMessageId,
+                sentBy: aiSentBy,
+              });
+
+              // Attendance: log any moderators who were observing this conversation when AI replied.
+              try {
+                const { getFirestore: getFsObs } = await import('firebase-admin/firestore');
+                const dbObs = getFsObs();
+                const observersSnap = await dbObs.collection('moderator_presence')
+                  .where('activeConversationId', '==', conversationId)
+                  .get();
+                const now = Date.now();
+                const OBSERVE_WINDOW_MS = 90_000;
+                const observers: { uid: string; name: string }[] = [];
+                observersSnap.forEach((d) => {
+                  const data = d.data();
+                  const last = data.lastHeartbeatAt?.toMillis?.() ?? 0;
+                  if (now - last <= OBSERVE_WINDOW_MS && data.tabVisible) {
+                    observers.push({ uid: data.uid || d.id, name: (data.name as string) || 'مشرف' });
+                  }
+                });
+                if (observers.length > 0) {
+                  const convObs = await dbObs.collection('whatsapp_conversations').doc(conversationId).get();
+                  const customerName = (convObs.data()?.clientName as string | undefined)
+                    || (convObs.data()?.clientPhone as string | undefined);
+                  const { ModeratorActivityHelpersAdmin } = await import('@/lib/activity-logger-admin');
+                  await Promise.all(observers.map((o) =>
+                    ModeratorActivityHelpersAdmin.aiReplyObserved({
+                      moderatorUid: o.uid,
+                      moderatorName: o.name,
+                      conversationId,
+                      customerName,
+                    })
+                  ));
+                }
+              } catch (obsErr) {
+                console.warn('[ai-handler] observer-log failed (non-fatal):', obsErr);
+              }
+
+              // TRUST ENGINE: deliver industry sample / review / guarantee at the right moment.
+              // Each signal fires at most once per conversation.
+              try {
+                const { decideTrustSignal, recordTrustSignalSent } = await import('@/lib/trust-engine');
+                const { getFirestore: getFsTrust } = await import('firebase-admin/firestore');
+                const dbTrust = getFsTrust();
+                const convTrust = await dbTrust.collection('whatsapp_conversations').doc(conversationId).get();
+                const convTrustData = convTrust.data() || {};
+                const trustResult = await decideTrustSignal({
+                  conversationId,
+                  industry: (convTrustData.clientIndustry as string | undefined),
+                  lastInboundText: messageText,
+                  trustSignalsSent: (convTrustData.trustSignalsSent as string[] | undefined) || [],
+                });
+                if (trustResult) {
+                  const { sendTextMessage: sendTrustText } = await import('@/lib/whatsapp-api');
+                  const trustWaId = await sendTrustText(waId, trustResult.message);
+                  await saveOutboundMessage({
+                    to: waId,
+                    type: 'text',
+                    content: { text: trustResult.message },
+                    waMessageId: trustWaId,
+                    sentBy: 'ai-trust-engine',
+                  });
+                  // If we have a media artifact, queue it via the suggestion mechanism so the
+                  // moderator/auto-pipeline can deliver it (avoids re-implementing media upload here).
+                  if (trustResult.media) {
+                    await dbTrust.collection('whatsapp_conversations').doc(conversationId).set({
+                      suggestedMediaId: trustResult.media.id,
+                      suggestedMediaUrl: trustResult.media.r2Url,
+                      suggestedMediaName: trustResult.media.name,
+                      suggestedMediaAt: new Date(),
+                    }, { merge: true });
+                  }
+                  await recordTrustSignalSent(conversationId, trustResult.signal);
+                  console.log(`[trust-engine] sent "${trustResult.signal}" to ${conversationId}`);
+                }
+              } catch (trustErr) {
+                console.warn('[trust-engine] auto-send failed (non-fatal):', trustErr);
+              }
+
+              // INTERACTIVE LIST: if the inbound message matches a service/pricing/delivery
+              // trigger, follow up with a tappable list (24h cooldown per template).
+              try {
+                const { detectTriggerForMessage, pickTemplateForTrigger, recordTemplateSent } = await import('@/lib/list-templates');
+                const trigger = detectTriggerForMessage(messageText);
+                if (trigger) {
+                  const tpl = await pickTemplateForTrigger(trigger, conversationId);
+                  if (tpl) {
+                    const { sendInteractiveList } = await import('@/lib/whatsapp-api');
+                    const listWaId = await sendInteractiveList(
+                      waId,
+                      tpl.header,
+                      tpl.body,
+                      tpl.footer,
+                      tpl.buttonText,
+                      tpl.sections,
+                    );
+                    await saveOutboundMessage({
+                      to: waId,
+                      type: 'interactive',
+                      content: {
+                        text: `${tpl.header}\n${tpl.body}`,
+                        listTemplate: tpl.name,
+                        sections: tpl.sections,
+                      },
+                      waMessageId: listWaId,
+                      sentBy: aiSentBy,
+                    });
+                    await recordTemplateSent(conversationId, tpl.id);
+                    console.log(`[list-template] sent "${tpl.name}" (trigger=${trigger}) to ${conversationId}`);
+                  }
+                }
+              } catch (listErr) {
+                console.warn('[list-template] auto-send failed (non-fatal):', listErr);
+              }
+
+              // Track consecutive AI replies — alert admin if no human on shift covered enough
+              try {
+                const { getShiftConfig, getCurrentShiftSlot, getOnShiftModerators } = await import('@/lib/shift-service');
+                const shiftConfig = await getShiftConfig();
+                const { day: shiftDay, shift: currentShift } = getCurrentShiftSlot(shiftConfig);
+                const onShiftMods = currentShift ? await getOnShiftModerators(shiftDay, currentShift) : [];
+                if (onShiftMods.length === 0) {
+                  const { getFirestore: getFsAlert } = await import('firebase-admin/firestore');
+                  const { Timestamp: TsAlert } = await import('firebase-admin/firestore');
+                  const dbAlert = getFsAlert();
+                  const alertRef = dbAlert.collection('shift_alerts').doc('ai_overload');
+                  const alertSnap = await alertRef.get();
+                  const data = alertSnap.exists ? alertSnap.data() || {} : {};
+                  const lastAlertAt = (data.lastAlertAt as { toMillis?: () => number })?.toMillis?.() || 0;
+                  const consecutiveCount = (data.consecutiveCount as number) || 0;
+                  const newCount = consecutiveCount + 1;
+
+                  // Only alert once per hour to avoid spam
+                  const oneHourMs = 60 * 60 * 1000;
+                  if (newCount >= shiftConfig.adminAlertThreshold && Date.now() - lastAlertAt > oneHourMs) {
+                    const { sendPushToUsers } = await import('@/lib/push-fcm');
+                    await sendPushToUsers({
+                      userIds: [],
+                      title: '🚨 مفيش خدمة عملاء على الشيفت',
+                      body: `AI رد على ${newCount} محادثة متتالية — راجع جدول الشيفتات`,
+                      event: 'whatsapp_escalation',
+                      includeAdmins: true,
+                    });
+                    await alertRef.set({
+                      consecutiveCount: 0,
+                      lastAlertAt: TsAlert.now(),
+                    }, { merge: true });
+                  } else {
+                    await alertRef.set({
+                      consecutiveCount: newCount,
+                      lastIncrementAt: TsAlert.now(),
+                    }, { merge: true });
+                  }
+                } else {
+                  // Reset counter when on-shift moderators exist
+                  const { getFirestore: getFsReset } = await import('firebase-admin/firestore');
+                  await getFsReset().collection('shift_alerts').doc('ai_overload').set({
+                    consecutiveCount: 0,
+                  }, { merge: true });
+                }
+              } catch (overloadErr) {
+                console.error('AI overload check error (non-fatal):', overloadErr);
+              }
+            } else if (isHybridMode && convIsAiAssigned && replyResult.confidence < confidenceThreshold) {
+              // Low confidence in hybrid mode — notify nearest moderator
+              try {
+                const { getFirestore: getFsNotif } = await import('firebase-admin/firestore');
+                const { Timestamp: TsNotif } = await import('firebase-admin/firestore');
+                const dbNotif = getFsNotif();
+                // Find any online moderator to notify
+                const usersNotif = await dbNotif.collection('users')
+                  .where('isActive', '==', true)
+                  .where('role', '==', 'moderator')
+                  .get();
+                const tenMinAgoN = TsNotif.fromMillis(Date.now() - 10 * 60 * 1000);
+                const onlineNotif = usersNotif.docs.filter(d => {
+                  const ls = d.data().lastSeenAt;
+                  return ls && ls.toMillis() > tenMinAgoN.toMillis() && !d.data().isTrainee;
+                });
+                if (onlineNotif.length > 0) {
+                  const targetUid = onlineNotif[0].data().uid;
+                  await dbNotif.collection('notifications').add({
+                    userId: targetUid,
+                    title: '⚠️ AI بثقة منخفضة',
+                    message: `AI رد على ${profileName || waId} بثقة ${Math.round(replyResult.confidence * 100)}% — يرجى المراجعة`,
+                    type: 'ai_low_confidence',
+                    link: `/dashboard/whatsapp?conversation=${conversationId}`,
+                    read: false,
+                    createdAt: TsNotif.now(),
+                  });
+                  const { sendPushToUsers } = await import('@/lib/push-fcm');
+                  await sendPushToUsers({
+                    userIds: [targetUid],
+                    title: '⚠️ AI بثقة منخفضة',
+                    body: `راجع رد AI على ${profileName || waId}`,
+                    conversationId,
+                    event: 'whatsapp_low_confidence',
+                    includeAdmins: true,
+                  });
+                }
+              } catch { /* non-fatal */ }
+            }
+
+            try {
+              const suggestedAction = replyResult.suggestedAction || 'none';
+              if (suggestedAction === 'create_lead' || suggestedAction === 'create_task') {
+                const extractResult = await extractClientInfo({ messages: messageText });
+                const clientPhone = waId || '';
+                const clientName = extractResult.name || profileName || '';
+                if (clientName && clientPhone) {
+                  await createClientFromWhatsApp({
+                    name: clientName,
+                    phone: clientPhone,
+                    email: extractResult.email || undefined,
+                    country: extractResult.country || undefined,
+                  });
+                }
+
+                const { getFirestore: getFs } = await import('firebase-admin/firestore');
+                const db2 = getFs();
+                const convDoc = await db2.collection('whatsapp_conversations').doc(conversationId).get();
+                const convInfo = convDoc.data();
+                const moderatorId = convInfo?.assignedModerator || '';
+                const moderatorName = convInfo?.assignedModeratorName || '';
+
+                await createLeadFromWhatsApp({
+                  clientName,
+                  clientPhone,
+                  clientEmail: extractResult.email || undefined,
+                  assignedModerator: moderatorId,
+                  assignedModeratorName: moderatorName,
+                  conversationId,
+                  notes: `تم الإنشاء تلقائياً - النية: ${replyResult.intent}`,
+                });
+
+                console.log(`Auto-created lead for conversation ${conversationId}`);
+              }
+
+              // Handle escalation — AI suggested or rule-based detection
+              if (suggestedAction === 'escalate' || suggestedAction === 'assign_moderator') {
+                const escalationGate = shouldHonorAiEscalation(messageText, {
+                  suggestedAction,
+                  conversationStage: replyResult.conversationStage,
+                  emotionalTone: replyResult.emotionalTone,
+                  intent: replyResult.intent,
+                });
+                if (!escalationGate.ok) {
+                  console.log(`[escalation-blocked] ignored AI suggestedAction=${suggestedAction} for ${conversationId}; client did not explicitly request support/commit/complain`);
+                  return;
+                }
+
+                try {
+                  const { createEscalation, sendEscalationReplyToClient } = await import('@/lib/escalation-service');
+
+                  let aiSummary = '';
+                  try {
+                    const summaryResult = await summarizeConversation(conversationHistory || messageText);
+                    aiSummary = summaryResult.summary || '';
+                  } catch { aiSummary = `آخر رسالة: ${messageText.substring(0, 200)}`; }
+
+                  await createEscalation({
+                    conversationId,
+                    reason: escalationGate.reason === 'explicit_request'
+                      ? 'explicit_request'
+                      : escalationGate.reason === 'complaint'
+                        ? 'negative_sentiment'
+                        : 'complex_question',
+                    reasonDetails: `الذكاء الاصطناعي اقترح التصعيد — النية: ${replyResult.intent}`,
+                    aiSummary,
+                    clientPhone: waId || '',
+                    clientName: profileName || undefined,
+                  });
+
+                  await sendEscalationReplyToClient(waId || '');
+                  console.log(`Escalated conversation ${conversationId} — AI suggestedAction: ${suggestedAction}`);
+                } catch (escError) {
+                  console.error('Escalation error (non-fatal):', escError);
+                }
+              }
+            } catch (followUpError) {
+              console.error('Auto follow-up error (non-fatal):', followUpError);
+            }
+          }
+        } catch (aiError) {
+          console.error('AI processing error (non-fatal):', aiError);
+        }
+      }
+
+      // AI Client Classification (runs after at least 3 messages)
+      if (messageText && conversationId) {
+        try {
+          const { getFirestore: getFsCls } = await import('firebase-admin/firestore');
+          const { Timestamp: TsCls } = await import('firebase-admin/firestore');
+          const dbCls = getFsCls();
+          const convCls = await dbCls.collection('whatsapp_conversations').doc(conversationId).get();
+          const convClsData = convCls.data();
+          const msgCount = convClsData?.messageCount || 0;
+          const existingClassification = convClsData?.clientClassification;
+          const classifiedAt = convClsData?.classifiedAt?.toMillis?.() || 0;
+          const lastMsgAt = convClsData?.lastMessageAt?.toMillis?.() || Date.now();
+          // Classify if: 3+ messages AND (never classified OR 5+ new messages since last classification)
+          const messagesChangedSince = classifiedAt ? (lastMsgAt - classifiedAt > 0) : true;
+          const shouldClassify = msgCount >= 3 && (!existingClassification || (msgCount % 5 === 0 && messagesChangedSince));
+          if (shouldClassify) {
+            // Fetch recent messages for context
+            let classifyHistory = '';
+            try {
+              const clsMsgs = await dbCls.collection('whatsapp_messages')
+                .where('conversationId', '==', conversationId)
+                .orderBy('timestamp', 'desc')
+                .limit(10)
+                .get();
+              classifyHistory = clsMsgs.docs.reverse().map(m => {
+                const d = m.data();
+                const dir = d.direction === 'inbound' ? 'العميل' : 'CVeeez';
+                const text = d.content?.text || '[ملف/صورة]';
+                return `${dir}: ${text}`;
+              }).join('\n');
+            } catch { /* ignore */ }
+
+            if (classifyHistory) {
+              const { classifyClient } = await import('@/ai/flows/classify-client');
+              const clsResult = await classifyClient({
+                conversationHistory: classifyHistory,
+                clientName: convClsData?.clientName || profileName || undefined,
+                messageCount: msgCount,
+              });
+
+              await dbCls.collection('whatsapp_conversations').doc(conversationId).update({
+                clientClassification: clsResult.classification,
+                classificationConfidence: clsResult.confidence,
+                classificationReason: clsResult.reason,
+                classifiedAt: TsCls.now(),
+              });
+
+              // Notify moderator if hot or urgent
+              if (clsResult.classification === 'hot' || clsResult.classification === 'urgent') {
+                const modId = convClsData?.assignedModerator;
+                if (modId) {
+                  try {
+                    const clsTitle = clsResult.classification === 'hot' ? '🔥 عميل ساخن!' : '⚡ عميل عاجل!';
+                    await dbCls.collection('notifications').add({
+                      userId: modId,
+                      title: clsTitle,
+                      message: `${convClsData?.clientName || waId} — ${clsResult.reason}`,
+                      type: 'client_classification',
+                      link: `/dashboard/whatsapp?conversation=${conversationId}`,
+                      read: false,
+                      createdAt: TsCls.now(),
+                    });
+                    const { sendPushToUsers } = await import('@/lib/push-fcm');
+                    await sendPushToUsers({
+                      userIds: [modId],
+                      title: clsTitle,
+                      body: `${convClsData?.clientName || waId}`,
+                      conversationId,
+                      event: 'whatsapp_classification',
+                      includeAdmins: true,
+                    });
+                  } catch { /* non-fatal */ }
+                }
+              }
+              console.log(`Classified ${conversationId} as ${clsResult.classification} (${Math.round(clsResult.confidence * 100)}%)`);
+            }
+          }
+        } catch (clsError) {
+          console.error('Client classification error (non-fatal):', clsError);
+        }
+      }
+
+      // Rule-based escalation detection (runs even if AI is disabled)
+      if (messageText && conversationId) {
+        try {
+          const { detectEscalation, createEscalation, sendEscalationReplyToClient } = await import('@/lib/escalation-service');
+
+          // Count AI messages in conversation to detect long conversations
+          let aiMessageCount = 0;
+          try {
+            const { getFirestore: getFs3 } = await import('firebase-admin/firestore');
+            const db3 = getFs3();
+            const aiMsgSnap = await db3.collection('whatsapp_messages')
+              .where('conversationId', '==', conversationId)
+              .where('sentBy', '==', 'ai-auto-reply')
+              .get();
+            aiMessageCount = aiMsgSnap.size;
+          } catch { /* non-fatal */ }
+
+          // Check if conversation is already escalated
+          const { getFirestore: getFs4 } = await import('firebase-admin/firestore');
+          const db4 = getFs4();
+          const convCheck = await db4.collection('whatsapp_conversations').doc(conversationId).get();
+          const convCheckData = convCheck.data();
+
+          if (!convCheckData?.escalated) {
+            const escalationResult = await detectEscalation({
+              conversationId,
+              messageText,
+              clientPhone: waId || '',
+              aiMessageCount,
+            });
+
+            if (escalationResult) {
+              await createEscalation({
+                conversationId,
+                reason: escalationResult.reason,
+                reasonDetails: escalationResult.details,
+                aiSummary: `آخر رسالة: ${messageText.substring(0, 200)}`,
+                clientPhone: waId || '',
+                clientName: profileName || undefined,
+              });
+
+              await sendEscalationReplyToClient(waId || '');
+              console.log(`Rule-based escalation for ${conversationId}: ${escalationResult.reason}`);
+            }
+          }
+        } catch (ruleEscError) {
+          console.error('Rule-based escalation error (non-fatal):', ruleEscError);
+        }
+      }
+
+      // Shift-based escalation check — fires every webhook to escalate stuck conversations
+      try {
+        const { checkAndEscalateStuckConversations } = await import('@/lib/escalation-check');
+        const result = await checkAndEscalateStuckConversations();
+        if (result.escalated > 0) {
+          console.log(`[escalation] notified ${result.escalated} stuck conversations`);
+        }
+      } catch (escCheckErr) {
+        console.error('Escalation check error (non-fatal):', escCheckErr);
+      }
+    } catch (err) {
+      console.error('after() AI/distribution error:', err);
+    }
+  });
+}

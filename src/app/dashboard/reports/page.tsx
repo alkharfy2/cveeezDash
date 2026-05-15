@@ -33,7 +33,7 @@ import {
 import { format, startOfMonth, endOfMonth, startOfYear, endOfYear, isWithinInterval, subMonths } from 'date-fns';
 import { ar } from 'date-fns/locale';
 import { toDate } from '@/lib/date-utils';
-import { TasksStatusChart } from '@/components/charts/TasksStatusChart';
+const TasksStatusChart = dynamic(() => import('@/components/charts/TasksStatusChart').then(m => m.TasksStatusChart), { ssr: false });
 const MonthlyRevenueChart = dynamic(() => import('@/components/charts/MonthlyRevenueChart').then(m => m.MonthlyRevenueChart), { ssr: false });
 const DesignersPerformanceChart = dynamic(() => import('@/components/charts/DesignersPerformanceChart').then(m => m.DesignersPerformanceChart), { ssr: false });
 import { ExportPDFButton } from '@/components/dashboard/export-pdf-button';

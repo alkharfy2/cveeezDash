@@ -181,12 +181,18 @@ export async function markMessageAsRead(messageId: string): Promise<void> {
 // ====== Typing Indicator ======
 
 export async function sendTypingIndicator(messageId: string): Promise<void> {
-  await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', {
-    messaging_product: 'whatsapp',
-    status: 'read',
-    message_id: messageId,
-    typing_indicator: { type: 'text' },
-  });
+  if (!messageId) return;
+  try {
+    await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', {
+      messaging_product: 'whatsapp',
+      status: 'read',
+      message_id: messageId,
+      typing_indicator: { type: 'text' },
+    });
+  } catch (err) {
+    // Non-fatal: typing is just a UX hint and should never block replies.
+    console.warn('[typing-indicator] failed:', err instanceof Error ? err.message : err);
+  }
 }
 
 // ====== Interactive List ======

@@ -8,18 +8,21 @@ import {
   updateFollowUpSettings,
   getWindowReopenSettings,
   updateWindowReopenSettings,
+  getTaskTemplateMap,
+  updateTaskTemplateMap,
 } from '@/lib/whatsapp-firestore';
 
 // GET /api/whatsapp/settings — fetch AI + distribution + follow-up + window settings
 export async function GET() {
   try {
-    const [aiSettings, distSettings, followUpSettings, windowSettings] = await Promise.all([
+    const [aiSettings, distSettings, followUpSettings, windowSettings, taskTemplateMap] = await Promise.all([
       getWhatsAppSettings(),
       getDistributionSettings(),
       getFollowUpSettings(),
       getWindowReopenSettings(),
+      getTaskTemplateMap(),
     ]);
-    return NextResponse.json({ ...aiSettings, ...distSettings, followUp: followUpSettings, window: windowSettings });
+    return NextResponse.json({ ...aiSettings, ...distSettings, followUp: followUpSettings, window: windowSettings, taskTemplates: taskTemplateMap });
   } catch (error) {
     console.error('Error fetching WhatsApp settings:', error);
     return NextResponse.json({
@@ -85,7 +88,20 @@ export async function PATCH(request: NextRequest) {
       if (typeof body.window.windowCloseTemplateLanguage === 'string') winUpdates.windowCloseTemplateLanguage = body.window.windowCloseTemplateLanguage;
       if (typeof body.window.windowCloseMaxRetries === 'number') winUpdates.windowCloseMaxRetries = body.window.windowCloseMaxRetries;
       if (typeof body.window.windowCloseDelayMinutes === 'number') winUpdates.windowCloseDelayMinutes = body.window.windowCloseDelayMinutes;
+      if (typeof body.window.proactiveBeforeCloseHours === 'number') winUpdates.proactiveBeforeCloseHours = body.window.proactiveBeforeCloseHours;
       if (Object.keys(winUpdates).length > 0) promises.push(updateWindowReopenSettings(winUpdates));
+    }
+
+    // Task-status template map
+    if (body.taskTemplates) {
+      const ttUpdates: Record<string, unknown> = {};
+      if (typeof body.taskTemplates.enabled === 'boolean') ttUpdates.enabled = body.taskTemplates.enabled;
+      if (typeof body.taskTemplates.delayMinutes === 'number') ttUpdates.delayMinutes = body.taskTemplates.delayMinutes;
+      if (typeof body.taskTemplates.language === 'string') ttUpdates.language = body.taskTemplates.language;
+      if (body.taskTemplates.templates && typeof body.taskTemplates.templates === 'object') {
+        ttUpdates.templates = body.taskTemplates.templates;
+      }
+      if (Object.keys(ttUpdates).length > 0) promises.push(updateTaskTemplateMap(ttUpdates));
     }
 
     if (promises.length === 0) {

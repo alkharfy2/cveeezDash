@@ -1,0 +1,18 @@
+# Planning & documentation files
+*_PLAN.md
+*_PROMPT.md
+*_GUIDE.md
+*_REPORT.md
+*_RESEARCH.md
+README.md
+KEYSTORE_BACKUP.md
+
+# Directories Claude doesn't need
+docs/
+android/
+build/
+.next/
+node_modules/
+.vercel/
+public/icons/
+scripts/

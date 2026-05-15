@@ -1,0 +1,317 @@
+'use client';
+
+import { useState, useEffect, useCallback } from 'react';
+import { useUser, useFirestore } from '@/firebase';
+import { doc, getDoc, setDoc, serverTimestamp, collection, getDocs } from 'firebase/firestore';
+import { Capacitor } from '@capacitor/core';
+import { Loader2, Bell, BellOff, Save, Smartphone, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Switch } from '@/components/ui/switch';
+import { Badge } from '@/components/ui/badge';
+import { useToast } from '@/hooks/use-toast';
+import { useRouter } from 'next/navigation';
+import { EVENT_LABELS, defaultPrefs, type NotificationEvent, type NotificationPrefs } from '@/lib/notification-prefs';
+
+const SECTIONS: { title: string; events: NotificationEvent[] }[] = [
+  {
+    title: 'واتساب',
+    events: ['whatsapp_message', 'whatsapp_assignment', 'whatsapp_escalation', 'whatsapp_low_confidence', 'whatsapp_classification'],
+  },
+  {
+    title: 'المهام',
+    events: ['task_created', 'task_assigned', 'task_status_changed', 'task_completed', 'task_overdue', 'task_transferred', 'delivery_uploaded'],
+  },
+  {
+    title: 'المالية',
+    events: ['payment_updated', 'sale_registered'],
+  },
+];
+
+export default function NotificationsSettingsPage() {
+  const { user, loading: userLoading } = useUser();
+  const router = useRouter();
+  const firestore = useFirestore();
+  const { toast } = useToast();
+
+  const userId = (user as { uid?: string })?.uid || '';
+  const userRole = (user as { role?: string })?.role;
+
+  const [prefs, setPrefs] = useState<NotificationPrefs>(() => defaultPrefs(userRole));
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [activating, setActivating] = useState(false);
+  const [deviceCount, setDeviceCount] = useState<number | null>(null);
+  const isNative = Capacitor.isNativePlatform();
+
+  const checkDevices = useCallback(async () => {
+    if (!userId || !firestore) return;
+    try {
+      const snap = await getDocs(collection(firestore, 'users', userId, 'devices'));
+      setDeviceCount(snap.size);
+    } catch {
+      setDeviceCount(0);
+    }
+  }, [userId, firestore]);
+
+  useEffect(() => {
+    if (userLoading) return;
+    if (!user) {
+      router.push('/login');
+    }
+  }, [user, userLoading, router]);
+
+  useEffect(() => {
+    if (!userId || !firestore) return;
+    setLoading(true);
+    getDoc(doc(firestore, 'users', userId, 'prefs', 'notifications'))
+      .then((snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as NotificationPrefs;
+          setPrefs({
+            pushEnabled: data.pushEnabled ?? true,
+            events: { ...defaultPrefs(userRole).events, ...data.events },
+          });
+        } else {
+          setPrefs(defaultPrefs(userRole));
+        }
+      })
+      .catch(() => setPrefs(defaultPrefs(userRole)))
+      .finally(() => setLoading(false));
+    checkDevices();
+  }, [userId, firestore, userRole, checkDevices]);
+
+  const handleActivate = async () => {
+    if (!userId) return;
+    setActivating(true);
+    try {
+      const { initPushNotifications, resetPushInit } = await import('@/lib/native/push');
+      resetPushInit();
+      const result = await initPushNotifications(userId);
+      if (result.success) {
+        toast({ title: 'تم تفعيل الإشعارات ✅', description: 'الجهاز مسجّل وجاهز يستقبل الإشعارات' });
+        await checkDevices();
+      } else {
+        const reasonMap: Record<string, string> = {
+          not_native: 'الإشعارات تشتغل بس من تطبيق الأندرويد، مش من المتصفح',
+          no_user_id: 'لازم تسجّل دخول الأول',
+          firebase_not_initialized: 'Firebase لسه ما اتحمّلش — جرّب تعيد تحميل الصفحة',
+          permission_denied: 'إذن الإشعارات مرفوض. روح Settings → Apps → cveeez → Notifications وفعّلها',
+          registration_timeout_30s: 'انتهت المهلة — تأكد من اتصال الإنترنت وحاول تاني',
+        };
+        const friendly = reasonMap[result.reason || ''] || `سبب الفشل: ${result.reason || 'غير معروف'}`;
+        toast({
+          variant: 'destructive',
+          title: 'فشل التفعيل',
+          description: friendly,
+        });
+        console.error('[push activation failed]', result);
+      }
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'خطأ', description: `${err}` });
+    } finally {
+      setActivating(false);
+    }
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await setDoc(
+        doc(firestore, 'users', userId, 'prefs', 'notifications'),
+        { ...prefs, updatedAt: serverTimestamp() },
+        { merge: true }
+      );
+      toast({ title: 'تم الحفظ ✅', description: 'إعدادات الإشعارات اتحدّثت' });
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'خطأ في الحفظ', description: `${err}` });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    try {
+      const { getAuth } = await import('firebase/auth');
+      const auth = getAuth();
+      const idToken = await auth.currentUser?.getIdToken();
+      if (!idToken) {
+        toast({ variant: 'destructive', title: 'غير مسجّل دخول' });
+        return;
+      }
+      const res = await fetch('/api/notifications/test', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const data = await res.json();
+      if (res.ok) {
+        toast({
+          title: data.successCount > 0 ? '✅ تم إرسال إشعار اختباري' : '⚠️ الإرسال فشل',
+          description: `tokens: ${data.tokenCount}, نجح: ${data.successCount}, فشل: ${data.failureCount}`,
+        });
+      } else {
+        toast({ variant: 'destructive', title: 'فشل', description: data.message || data.error || 'unknown' });
+      }
+    } catch (err) {
+      toast({ variant: 'destructive', title: 'خطأ', description: `${err}` });
+    }
+  };
+
+  const toggleEvent = (event: NotificationEvent) => {
+    setPrefs((p) => ({
+      ...p,
+      events: { ...p.events, [event]: !(p.events[event] ?? true) },
+    }));
+  };
+
+  if (userLoading || loading) {
+    return (
+      <div className="flex items-center justify-center min-h-[60vh]">
+        <Loader2 className="h-8 w-8 animate-spin" />
+      </div>
+    );
+  }
+
+  if (!user) return null;
+
+  return (
+    <div className="max-w-2xl mx-auto space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold">إعدادات الإشعارات</h1>
+          <p className="text-sm text-muted-foreground">تحكّم في الإشعارات اللي بتوصلك</p>
+        </div>
+        <Button onClick={handleSave} disabled={saving} size="sm">
+          {saving ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}
+          حفظ
+        </Button>
+      </div>
+
+      {/* Device FCM status card */}
+      <Card className={deviceCount === 0 ? 'border-red-300 dark:border-red-700 bg-red-50/50 dark:bg-red-900/10' : 'border-emerald-300 dark:border-emerald-700 bg-emerald-50/50 dark:bg-emerald-900/10'}>
+        <CardContent className="pt-5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <Smartphone className={`h-5 w-5 ${deviceCount === 0 ? 'text-red-500' : 'text-emerald-600'}`} />
+              <div>
+                <div className="flex items-center gap-2">
+                  <p className="font-medium text-sm">حالة هذا الجهاز</p>
+                  {deviceCount === null ? (
+                    <Badge variant="secondary" className="text-xs">جارٍ التحقق…</Badge>
+                  ) : deviceCount > 0 ? (
+                    <Badge className="text-xs bg-emerald-600 hover:bg-emerald-600">
+                      <CheckCircle2 className="h-3 w-3 me-1" /> مسجّل ({deviceCount})
+                    </Badge>
+                  ) : (
+                    <Badge variant="destructive" className="text-xs">
+                      <AlertCircle className="h-3 w-3 me-1" /> غير مسجّل
+                    </Badge>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {!isNative
+                    ? 'الإشعارات تعمل فقط من التطبيق الأندرويد، مش المتصفح'
+                    : deviceCount === 0
+                    ? 'الجهاز مش مسجّل بعد — اضغط تفعيل علشان تستقبل الإشعارات'
+                    : 'الجهاز مسجّل وجاهز يستقبل الإشعارات'}
+                </p>
+              </div>
+            </div>
+            {isNative && (
+              <Button
+                size="sm"
+                variant={deviceCount === 0 ? 'default' : 'outline'}
+                onClick={handleActivate}
+                disabled={activating}
+                className="shrink-0"
+              >
+                {activating ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-4 w-4 me-1" />
+                )}
+                {deviceCount === 0 ? 'تفعيل' : 'تجديد'}
+              </Button>
+            )}
+          </div>
+          {/* Debug info + test button */}
+          {deviceCount && deviceCount > 0 ? (
+            <div className="mt-3 flex items-center justify-between text-xs">
+              <span className="text-muted-foreground">UID: {userId.slice(0, 12)}… · الدور: {userRole || '?'}</span>
+              <Button size="sm" variant="ghost" onClick={handleTestPush} className="h-7 text-xs">
+                🔔 اختبر push
+              </Button>
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
+
+      {/* Master toggle */}
+      <Card>
+        <CardContent className="pt-6">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              {prefs.pushEnabled ? <Bell className="h-5 w-5 text-emerald-600" /> : <BellOff className="h-5 w-5 text-slate-400" />}
+              <div>
+                <p className="font-medium">الإشعارات المنبثقة (Push)</p>
+                <p className="text-xs text-muted-foreground">تفعيل/إيقاف كل الإشعارات على الموبايل</p>
+              </div>
+            </div>
+            <Switch
+              checked={prefs.pushEnabled}
+              onCheckedChange={(v) => setPrefs((p) => ({ ...p, pushEnabled: v }))}
+            />
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Admin super-toggle */}
+      {userRole === 'admin' && (
+        <Card className="border-amber-200 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-900/10">
+          <CardContent className="pt-6">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <span className="text-2xl">👑</span>
+                <div>
+                  <p className="font-medium">استقبال كل الأحداث (للأدمن)</p>
+                  <p className="text-xs text-muted-foreground">يوصلك push عن كل حركة في الموقع</p>
+                </div>
+              </div>
+              <Switch
+                checked={prefs.events.admin_all ?? false}
+                onCheckedChange={() => toggleEvent('admin_all')}
+                disabled={!prefs.pushEnabled}
+              />
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Per-event sections */}
+      {SECTIONS.map((section) => (
+        <Card key={section.title}>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">{section.title}</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {section.events.map((event) => (
+              <div key={event} className="flex items-center justify-between gap-3">
+                <span className="text-sm">{EVENT_LABELS[event]}</span>
+                <Switch
+                  checked={prefs.events[event] ?? true}
+                  onCheckedChange={() => toggleEvent(event)}
+                  disabled={!prefs.pushEnabled}
+                />
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      ))}
+
+      <Button onClick={handleSave} disabled={saving} className="w-full">
+        {saving ? <Loader2 className="h-4 w-4 animate-spin me-2" /> : <Save className="h-4 w-4 me-2" />}
+        حفظ الإعدادات
+      </Button>
+    </div>
+  );
+}

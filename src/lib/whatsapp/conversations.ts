@@ -1,0 +1,179 @@
+import { getDb, normalizePhone, stripPlus, Timestamp } from './db';
+import type { WhatsAppConversationStatus } from '../types';
+
+export async function getConversations(filters?: {
+  status?: WhatsAppConversationStatus;
+  assignedModerator?: string;
+  limit?: number;
+}): Promise<Record<string, unknown>[]> {
+  const db = getDb();
+  let q = db.collection('whatsapp_conversations').orderBy('lastMessageAt', 'desc');
+
+  if (filters?.status) {
+    q = q.where('status', '==', filters.status) as typeof q;
+  }
+  if (filters?.assignedModerator) {
+    q = q.where('assignedModerator', '==', filters.assignedModerator) as typeof q;
+  }
+  if (filters?.limit) {
+    q = q.limit(filters.limit);
+  }
+
+  const snap = await q.get();
+  return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+}
+
+export async function getConversationMessages(
+  conversationId: string,
+  limit = 50,
+  before?: ReturnType<typeof Timestamp.now>
+): Promise<Record<string, unknown>[]> {
+  const db = getDb();
+  let q = db.collection('whatsapp_messages')
+    .where('conversationId', '==', conversationId)
+    .orderBy('timestamp', 'asc');
+
+  if (before) {
+    q = q.where('timestamp', '<', before) as typeof q;
+  }
+
+  q = q.limitToLast(limit);
+  const snap = await q.get();
+  return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+}
+
+export async function markConversationRead(conversationId: string): Promise<void> {
+  const db = getDb();
+  await db.collection('whatsapp_conversations').doc(conversationId).update({
+    unreadCount: 0,
+    updatedAt: Timestamp.now(),
+  });
+}
+
+export async function assignModerator(
+  conversationId: string,
+  moderatorId: string,
+  moderatorName: string
+): Promise<void> {
+  const db = getDb();
+  await db.collection('whatsapp_conversations').doc(conversationId).update({
+    assignedModerator: moderatorId,
+    assignedModeratorName: moderatorName,
+    updatedAt: Timestamp.now(),
+  });
+}
+
+export async function setConversationAiPaused(conversationId: string, paused: boolean): Promise<void> {
+  const db = getDb();
+  await db.collection('whatsapp_conversations').doc(conversationId).update({
+    aiPaused: paused,
+    updatedAt: Timestamp.now(),
+  });
+}
+
+export async function isConversationAiPaused(conversationId: string): Promise<boolean> {
+  const db = getDb();
+  const snap = await db.collection('whatsapp_conversations').doc(conversationId).get();
+  return snap.exists ? (snap.data()?.aiPaused === true) : false;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function getConversation(conversationId: string): Promise<any | null> {
+  const db = getDb();
+  const doc = await db.collection('whatsapp_conversations').doc(conversationId).get();
+  return doc.exists ? { id: doc.id, ...doc.data() } : null;
+}
+
+export async function updateConversationTags(conversationId: string, tags: string[]): Promise<void> {
+  const db = getDb();
+  await db.collection('whatsapp_conversations').doc(conversationId).update({
+    tags,
+    updatedAt: Timestamp.now(),
+  });
+}
+
+export async function updateConversationStatus(
+  conversationId: string,
+  status: 'active' | 'waiting' | 'resolved'
+): Promise<void> {
+  const db = getDb();
+  await db.collection('whatsapp_conversations').doc(conversationId).update({
+    status,
+    updatedAt: Timestamp.now(),
+  });
+}
+
+export async function linkToClient(conversationId: string, clientId: string): Promise<void> {
+  const db = getDb();
+  await db.collection('whatsapp_conversations').doc(conversationId).update({
+    clientId,
+    updatedAt: Timestamp.now(),
+  });
+}
+
+export async function findClientByPhone(phone: string): Promise<string | null> {
+  const db = getDb();
+  const normalized = normalizePhone(phone);
+  const stripped = stripPlus(phone);
+
+  const q1 = db.collection('clients').where('phone', '==', normalized).limit(1);
+  const snap1 = await q1.get();
+  if (!snap1.empty) return snap1.docs[0].id;
+
+  const q2 = db.collection('clients').where('phone', '==', stripped).limit(1);
+  const snap2 = await q2.get();
+  if (!snap2.empty) return snap2.docs[0].id;
+
+  return null;
+}
+
+export async function getWhatsAppStats(): Promise<{ conversationCount: number; messageCount: number }> {
+  const db = getDb();
+  const [convSnap, msgSnap] = await Promise.all([
+    db.collection('whatsapp_conversations').count().get(),
+    db.collection('whatsapp_messages').count().get(),
+  ]);
+  return {
+    conversationCount: convSnap.data().count,
+    messageCount: msgSnap.data().count,
+  };
+}
+
+// ====== Internal Notes ======
+
+export async function getConversationNotes(conversationId: string, conversationsCollection = 'whatsapp_conversations') {
+  const db = getDb();
+  const snapshot = await db
+    .collection(`${conversationsCollection}/${conversationId}/notes`)
+    .orderBy('createdAt', 'desc')
+    .limit(50)
+    .get();
+  return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+}
+
+export async function addConversationNote(
+  conversationId: string,
+  text: string,
+  createdBy: string,
+  createdByName: string,
+  conversationsCollection = 'whatsapp_conversations'
+) {
+  const db = getDb();
+  const ref = await db.collection(`${conversationsCollection}/${conversationId}/notes`).add({
+    text,
+    createdBy,
+    createdByName,
+    createdAt: Timestamp.now(),
+    isPinned: false,
+  });
+  return ref.id;
+}
+
+export async function deleteConversationNote(
+  conversationId: string,
+  noteId: string,
+  conversationsCollection = 'whatsapp_conversations'
+) {
+  const db = getDb();
+  await db.doc(`${conversationsCollection}/${conversationId}/notes/${noteId}`).delete();
+}

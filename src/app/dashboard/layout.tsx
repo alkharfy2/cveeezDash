@@ -12,6 +12,7 @@ import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import { QuickCreateProvider } from "@/contexts/QuickCreateContext";
+import { usePresenceHeartbeat } from "@/hooks/use-presence-heartbeat";
 
 function DashboardContent({
   children,
@@ -21,11 +22,53 @@ function DashboardContent({
   const { user, loading } = useUser();
   const router = useRouter();
 
+  // Presence heartbeat — runs for moderator / team_leader / moderator_manager;
+  // the API silently no-ops for other roles.
+  usePresenceHeartbeat();
+
   useEffect(() => {
     if (!loading && !user) {
       router.push('/login');
     }
   }, [user, loading, router]);
+
+  // One-time native init (status bar, splash, back button) — no-op on web
+  useEffect(() => {
+    import('@/lib/native/setup').then(({ setupNative }) => {
+      setupNative();
+    }).catch(() => {});
+  }, []);
+
+  // Register FCM push token once user is loaded — works on any dashboard page
+  useEffect(() => {
+    if (!user) return;
+    const uid = (user as { uid?: string })?.uid;
+    if (!uid) return;
+    import('@/lib/native/push').then(({ initPushNotifications }) => {
+      initPushNotifications(uid).catch(() => {});
+    }).catch(() => {});
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [(user as { uid?: string })?.uid]);
+
+  // Prefetch most-visited routes when idle — makes navigation feel instant
+  useEffect(() => {
+    if (!user) return;
+    const role = (user as { role?: string })?.role;
+    const idle = (cb: () => void) => {
+      const w = window as Window & { requestIdleCallback?: (cb: () => void) => void };
+      if (typeof w.requestIdleCallback === 'function') w.requestIdleCallback(cb);
+      else setTimeout(cb, 1500);
+    };
+    idle(() => {
+      const whatsappRoles = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
+      const routes: string[] = ['/dashboard/my-tasks', '/dashboard/tasks', '/dashboard/notifications'];
+      if (whatsappRoles.includes(role || '')) routes.push('/dashboard/whatsapp');
+      routes.forEach((href) => {
+        try { router.prefetch(href); } catch { /* ignore */ }
+      });
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [(user as { uid?: string })?.uid]);
 
   if (loading || !user) {
     return (

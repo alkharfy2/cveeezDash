@@ -106,7 +106,7 @@ export async function PATCH(request: NextRequest) {
         });
         if (transferNote) {
           await db.collection(`${COLLECTION}/${conversationId}/notes`).add({
-            text: `🔄 تم التحويل بواسطة ${transferredBy || 'مودريتور'}: ${transferNote}`,
+            text: `🔄 تم التحويل بواسطة ${transferredBy || 'خدمة العملاء'}: ${transferNote}`,
             createdBy: 'system',
             createdByName: 'نظام',
             createdAt: Timestamp.now(),

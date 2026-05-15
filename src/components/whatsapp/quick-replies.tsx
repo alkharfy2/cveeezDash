@@ -63,7 +63,7 @@ export function QuickReplies({ onSelect, onSend, disabled }: QuickRepliesProps) 
           <MessageSquareText className="h-4 w-4" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-80 p-0" align="start" side="top">
+      <PopoverContent className="w-[min(90vw,320px)] p-0" align="start" side="top">
         <div className="p-2 border-b">
           <div className="relative">
             <Search className="absolute right-2 top-2.5 h-3.5 w-3.5 text-muted-foreground" />

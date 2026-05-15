@@ -84,6 +84,16 @@ service cloud.firestore {
 
       // الحذف فقط للأدمن
       allow delete: if isAdmin();
+
+      // FCM device tokens — المالك فقط (Admin SDK بيتجاوز القواعد للسيرفر)
+      match /devices/{deviceId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      // Notification preferences — المالك فقط
+      match /prefs/{prefId} {
+        allow read, write: if isOwner(userId);
+      }
     }
 
     // Tasks collection
@@ -492,6 +502,59 @@ service cloud.firestore {
       allow write: if isAuthenticated() && isAdmin();
     }
 
+    // Shift Settings (إعدادات الشيفتات)
+    match /shift_settings/{settingId} {
+      // الكل يقرأ (المودريتور يحتاج يعرف وقت شيفته) — الأدمن فقط يكتب
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+    }
+
+    // Moderator Presence (تتبع تواجد المودريتورز)
+    match /moderator_presence/{uid} {
+      // القراءة: الأدمن وقائد الفريق + المودريتور نفسه يقرأ صفحته الشخصية
+      allow read: if isAuthenticated() && (
+        isAdmin() ||
+        isTeamLeader() ||
+        isOwner(uid)
+      );
+      // الكتابة عبر Admin SDK من /api/moderator/heartbeat فقط
+      allow write: if false;
+    }
+
+    // Alert Throttle (server-side dedup للتنبيهات)
+    match /alert_throttle/{key} {
+      allow read: if isAdmin();
+      allow write: if false; // Admin SDK only
+    }
+
+    // Shift Alerts (تنبيهات الشيفت — Server-side only)
+    match /shift_alerts/{alertId} {
+      allow read: if isAdmin();
+      // التحديث عبر Admin SDK من الـ webhook فقط
+      allow write: if false;
+    }
+
+    // AI message ratings (تقييمات ردود AI)
+    match /ai_message_ratings/{ratingId} {
+      // القراءة: الأدمن وقائد الفريق فقط
+      allow read: if isAuthenticated() && (isAdmin() || isTeamLeader());
+      // الإنشاء: عبر API endpoint مع Firebase Auth (server-side validation)
+      // هنا نسمح للمسؤولين فقط لو حدث write مباشر — لكن الأصل عبر Admin SDK
+      allow write: if isAuthenticated() && (isAdmin() || isModerator() || isTeamLeader());
+    }
+
+    // Successful sales examples (RAG learning — server-side only)
+    match /successful_sales_examples/{exId} {
+      allow read: if isAdmin();
+      allow write: if false; // Admin SDK only
+    }
+
+    // Negative examples (Things AI should avoid — server-side only)
+    match /negative_examples/{exId} {
+      allow read: if isAdmin();
+      allow write: if false; // Admin SDK only
+    }
+
     // Broadcast campaigns
     match /broadcasts/{broadcastId} {
       allow read: if isAdmin() || isTeamLeader();
@@ -588,6 +651,30 @@ service cloud.firestore {
         isAdmin() || isModerator() || isTeamLeader()
       );
       // الإنشاء والتعديل عبر Admin SDK فقط (webhook)
+    }
+
+    // Media Library (مكتبة الصور والنماذج للإرسال السريع)
+    match /media_library/{itemId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || isModerator() || isTeamLeader()
+      );
+      // الإنشاء والتعديل والحذف عبر Admin SDK (مع فحص ownership في الـ API)
+    }
+
+    // List Templates (نماذج القوائم التفاعلية)
+    match /list_templates/{templateId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || isModerator() || isTeamLeader()
+      );
+      // الإنشاء والتعديل والحذف عبر Admin SDK
+    }
+
+    // List Template Sent Log (سجل الإرسال للـ cooldown)
+    match /list_template_sent_log/{conversationId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || isModerator() || isTeamLeader()
+      );
+      // الكتابة عبر Admin SDK فقط (webhook)
     }
   }
 }

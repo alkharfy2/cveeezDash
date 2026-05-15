@@ -1,0 +1,273 @@
+import { Timestamp } from 'firebase/firestore';
+import type { ServiceType } from './task';
+
+// Follow-up Pipeline (Leads)
+export type LeadStage = 'new' | 'in_conversation' | 'thinking' | 'sold' | 'lost';
+export type LeadSource = 'facebook' | 'instagram' | 'whatsapp' | 'referral' | 'website' | 'other';
+
+export const LEAD_STAGES: Record<LeadStage, { label: string; color: string; bgColor: string }> = {
+  new: { label: 'جديد', color: 'text-blue-600 dark:text-blue-400', bgColor: 'bg-blue-50 dark:bg-blue-950' },
+  in_conversation: { label: 'في محادثة', color: 'text-amber-600 dark:text-amber-400', bgColor: 'bg-amber-50 dark:bg-amber-950' },
+  thinking: { label: 'يفكر', color: 'text-purple-600 dark:text-purple-400', bgColor: 'bg-purple-50 dark:bg-purple-950' },
+  sold: { label: 'تم البيع', color: 'text-green-600 dark:text-green-400', bgColor: 'bg-green-50 dark:bg-green-950' },
+  lost: { label: 'خسارة', color: 'text-red-600 dark:text-red-400', bgColor: 'bg-red-50 dark:bg-red-950' },
+};
+
+export const LEAD_SOURCES: Record<LeadSource, string> = {
+  facebook: 'فيسبوك',
+  instagram: 'إنستجرام',
+  whatsapp: 'واتساب',
+  referral: 'إحالة',
+  website: 'موقع',
+  other: 'أخرى',
+};
+
+export interface Lead {
+  id: string;
+  clientName: string;
+  clientPhone: string;
+  clientEmail?: string;
+  stage: LeadStage;
+  source: LeadSource;
+  assignedModerator: string;
+  assignedModeratorName?: string;
+  expectedPackage?: ServiceType;
+  expectedAmount?: number;
+  lostReason?: string;
+  notes?: string;
+  nextFollowUpDate?: Timestamp;
+  lastContactDate?: Timestamp;
+  followUpCount: number;
+  taskId?: string;
+  whatsappConversationId?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+  createdBy: string;
+}
+
+// WhatsApp Cloud API Types
+export type WhatsAppMessageType =
+  | 'text' | 'image' | 'document' | 'audio' | 'video' | 'location'
+  | 'interactive' | 'button' | 'reaction' | 'sticker' | 'contacts'
+  | 'template' | 'unsupported' | 'unknown';
+
+export type WhatsAppMessageStatus = 'sent' | 'delivered' | 'read' | 'failed';
+export type WhatsAppMessageDirection = 'inbound' | 'outbound';
+export type WhatsAppConversationStatus = 'active' | 'waiting' | 'resolved';
+
+export interface WhatsAppMessage {
+  id: string;
+  conversationId: string;
+  from: string;
+  to: string;
+  direction: WhatsAppMessageDirection;
+  type: WhatsAppMessageType;
+  content: {
+    text?: string;
+    mediaId?: string;
+    mediaUrl?: string;
+    storedMediaUrl?: string;
+    mimeType?: string;
+    fileName?: string;
+    caption?: string;
+    latitude?: number;
+    longitude?: number;
+    templateName?: string;
+    buttonReplyId?: string;
+    buttonReplyTitle?: string;
+    reactionEmoji?: string;
+    reactionMessageId?: string;
+    transcription?: string;
+  };
+  status: WhatsAppMessageStatus;
+  timestamp: Timestamp;
+  metadata?: {
+    profileName?: string;
+    phoneNumberId?: string;
+    waId?: string;
+    errorCode?: number;
+    errorMessage?: string;
+  };
+  createdAt: Timestamp;
+}
+
+export interface WhatsAppConversation {
+  id: string;
+  clientName: string;
+  clientPhone: string;
+  lastMessage: string;
+  lastMessageAt: Timestamp;
+  lastMessageDirection: WhatsAppMessageDirection;
+  unreadCount: number;
+  status: WhatsAppConversationStatus;
+  assignedModerator?: string;
+  assignedModeratorName?: string;
+  clientId?: string;
+  leadId?: string;
+  taskId?: string;
+  messageCount: number;
+  firstMessageAt: Timestamp;
+  firstResponseAt?: Timestamp;
+  responseTimeSeconds?: number;
+  source?: 'facebook_ad' | 'direct' | 'website' | 'referral' | 'unknown';
+  serviceWindowExpiresAt?: Timestamp;
+  isInServiceWindow: boolean;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+  // Smart follow-up fields
+  smartFollowUpCount?: number;
+  lastSmartFollowUpAt?: Timestamp;
+  smartFollowUpHistory?: Array<{
+    stage: string;
+    sentAt: Timestamp;
+    messagePreview: string;
+  }>;
+  // AI / moderation fields
+  assignedToAi?: boolean;
+  feedbackSent?: boolean;
+  feedbackRating?: number;
+  escalated?: boolean;
+  clientClassification?: string;
+  classificationConfidence?: number;
+  classificationReason?: string;
+  classifiedAt?: Timestamp;
+  clientProfile?: string;
+  clientIndustry?: string;
+}
+
+// WhatsApp Broadcast Types
+export type BroadcastStatus = 'draft' | 'scheduled' | 'sending' | 'paused' | 'completed' | 'failed';
+export type BroadcastAudienceType =
+  | 'all_clients' | 'recent_24hours' | 'recent_week' | 'recent_month' | 'recent_3months'
+  | 'vip_only' | 'ats_only' | 'linkedin_only' | 'standard_cv_only' | 'europass_only'
+  | 'gulf_cv_only' | 'portfolio_only' | 'job_applications_only' | 'cv_edit_only' | 'custom';
+export type BroadcastRecipientStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'replied' | 'failed';
+export type BroadcastOptoutSource = 'reply' | 'manual';
+
+export interface BroadcastCustomFilter {
+  minSpent?: number;
+  maxSpent?: number;
+  services?: string[];
+  dateRange?: { from: Timestamp; to: Timestamp };
+}
+
+export interface BroadcastTargetAudience {
+  type: BroadcastAudienceType;
+  customFilter?: BroadcastCustomFilter;
+}
+
+export interface BroadcastStats {
+  totalRecipients: number;
+  sent: number;
+  delivered: number;
+  read: number;
+  replied: number;
+  failed: number;
+  optedOut: number;
+  blocked: number;
+}
+
+export interface Broadcast {
+  id: string;
+  name: string;
+  templateName: string;
+  templateLanguage: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  templateComponents?: any[];
+  targetAudience: BroadcastTargetAudience;
+  stats: BroadcastStats;
+  estimatedCost: number;
+  actualCost: number;
+  status: BroadcastStatus;
+  batchSize: number;
+  batchDelaySeconds: number;
+  currentBatch: number;
+  pauseReason?: string;
+  createdBy: string;
+  createdAt: Timestamp;
+  startedAt?: Timestamp;
+  completedAt?: Timestamp;
+}
+
+export interface BroadcastRecipient {
+  id: string;
+  clientId: string;
+  clientName: string;
+  clientPhone: string;
+  status: BroadcastRecipientStatus;
+  messageId?: string;
+  sentAt?: Timestamp;
+  deliveredAt?: Timestamp;
+  readAt?: Timestamp;
+  errorCode?: number;
+  errorMessage?: string;
+  pricing?: {
+    billable: boolean;
+    category: 'marketing' | 'utility' | 'authentication';
+    model: string;
+  };
+}
+
+export interface BroadcastOptout {
+  id: string;
+  phone: string;
+  clientName?: string;
+  optedOutAt: Timestamp;
+  source: BroadcastOptoutSource;
+}
+
+// Smart Escalation System
+export type EscalationReason =
+  | 'negative_sentiment' | 'complex_question' | 'payment_issue'
+  | 'explicit_request' | 'long_conversation' | 'high_value'
+  | 'vip_client' | 'unknown_service';
+
+export type EscalationStatus = 'pending' | 'assigned' | 'resolved';
+
+export interface Escalation {
+  id: string;
+  conversationId: string;
+  reason: EscalationReason;
+  reasonDetails: string;
+  aiSummary: string;
+  assignedModerator?: string;
+  assignedModeratorName?: string;
+  clientPhone: string;
+  clientName?: string;
+  status: EscalationStatus;
+  createdAt: Timestamp;
+  assignedAt?: Timestamp;
+  resolvedAt?: Timestamp;
+  resolvedBy?: string;
+}
+
+export interface StoredConversationQuality {
+  id: string;
+  conversationId: string;
+  moderatorId: string;
+  moderatorName: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  scores: any;
+  createdAt: Timestamp;
+}
+
+export interface Sale {
+  id: string;
+  clientName: string;
+  clientPhone: string;
+  conversationId?: string;
+  packageId: 'basic' | 'advanced' | 'vip';
+  packageName: string;
+  originalPrice: number;
+  promoCode?: string;
+  discount?: number;
+  finalAmount: number;
+  currency: 'EGP';
+  paymentStatus: 'pending' | 'paid' | 'refunded';
+  paymentMethod?: 'vodafone_cash' | 'e_wallet' | 'kashier' | 'other';
+  notes?: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}

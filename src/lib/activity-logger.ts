@@ -13,7 +13,7 @@ const getDb = () => {
 };
 
 // Activity Types
-export type ActivityType = 
+export type ActivityType =
   | 'task_created'
   | 'task_updated'
   | 'task_status_changed'
@@ -32,7 +32,12 @@ export type ActivityType =
   | 'bulk_action'
   | 'goal_created'
   | 'goal_completed'
-  | 'reward_claimed';
+  | 'reward_claimed'
+  // Moderator engagement events
+  | 'conversation_opened'
+  | 'moderator_reply_sent'
+  | 'ai_reply_observed'
+  | 'ai_reply_intervened';
 
 export interface Activity {
   id?: string;
@@ -42,7 +47,7 @@ export interface Activity {
   userId: string;
   userName: string;
   userRole?: string;
-  entityType?: 'task' | 'client' | 'user' | 'payment' | 'goal' | 'reward';
+  entityType?: 'task' | 'client' | 'user' | 'payment' | 'goal' | 'reward' | 'conversation';
   entityId?: string;
   entityName?: string;
   metadata?: Record<string, any>;
@@ -74,6 +79,10 @@ export const ACTIVITY_METADATA: Record<ActivityType, {
   goal_created: { icon: '🎯', color: 'bg-rose-100 text-rose-800', label: 'إنشاء هدف' },
   goal_completed: { icon: '🏆', color: 'bg-yellow-100 text-yellow-800', label: 'إكمال هدف' },
   reward_claimed: { icon: '🎁', color: 'bg-fuchsia-100 text-fuchsia-800', label: 'استلام مكافأة' },
+  conversation_opened: { icon: '💬', color: 'bg-blue-100 text-blue-800', label: 'فتح محادثة' },
+  moderator_reply_sent: { icon: '📨', color: 'bg-green-100 text-green-800', label: 'إرسال رد' },
+  ai_reply_observed: { icon: '👁️', color: 'bg-purple-100 text-purple-800', label: 'متابعة رد AI' },
+  ai_reply_intervened: { icon: '🤝', color: 'bg-amber-100 text-amber-800', label: 'تدخل في محادثة AI' },
 };
 
 // Log an activity
@@ -234,5 +243,34 @@ export const ActivityHelpers = {
       entityType: 'task',
       entityId: taskId,
       entityName: clientName,
+    }),
+};
+
+// Helpers for moderator engagement events (Phase 2 attendance tracking).
+// Stored in the same `activities` collection — queryable by entityType='conversation'.
+export const ModeratorActivityHelpers = {
+  conversationOpened: (userId: string, userName: string, conversationId: string, customerName?: string) =>
+    logActivity({
+      type: 'conversation_opened',
+      title: 'فتح محادثة',
+      description: `فتح ${userName} محادثة ${customerName || conversationId}`,
+      userId,
+      userName,
+      entityType: 'conversation',
+      entityId: conversationId,
+      entityName: customerName,
+    }),
+
+  replySent: (userId: string, userName: string, conversationId: string, customerName: string | undefined, opts?: { responseTimeSec?: number; messageType?: string }) =>
+    logActivity({
+      type: 'moderator_reply_sent',
+      title: 'إرسال رد',
+      description: `رد ${userName} على ${customerName || conversationId}`,
+      userId,
+      userName,
+      entityType: 'conversation',
+      entityId: conversationId,
+      entityName: customerName,
+      metadata: opts ? { responseTimeSec: opts.responseTimeSec, messageType: opts.messageType } : undefined,
     }),
 };

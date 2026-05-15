@@ -165,12 +165,12 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
           <ShoppingCart className="h-3.5 w-3.5" />
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-md" dir="rtl">
+      <DialogContent className="w-[95vw] sm:max-w-md max-h-[85dvh] overflow-y-auto" dir="rtl">
         <DialogHeader>
           <DialogTitle>تسجيل بيع جديد</DialogTitle>
         </DialogHeader>
         <div className="space-y-4 mt-2">
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <Label className="text-xs">العميل</Label>
               <Input value={clientName} disabled className="h-8 text-sm" />
@@ -197,7 +197,7 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
             </Select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <Label className="text-xs">كود الخصم</Label>
               <Input

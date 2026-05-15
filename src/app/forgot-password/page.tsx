@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { useAuth } from '@/firebase';
 import { sendPasswordResetEmail } from 'firebase/auth';
+import { Capacitor } from '@capacitor/core';
 import { KeyRound, Mail, Loader2, ArrowLeft, CheckCircle } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 
@@ -69,10 +70,22 @@ export default function ForgotPasswordPage() {
     setError(undefined);
 
     try {
-      await sendPasswordResetEmail(auth, email, {
-        url: `${window.location.origin}/login`,
-        handleCodeInApp: false,
-      });
+      let usedNative = false;
+      if (Capacitor.isNativePlatform()) {
+        try {
+          const { FirebaseAuthentication } = await import('@capacitor-firebase/authentication');
+          await FirebaseAuthentication.sendPasswordResetEmail({ email });
+          usedNative = true;
+        } catch (nativeErr: any) {
+          console.warn('[reset] native failed, falling back:', nativeErr?.message);
+        }
+      }
+      if (!usedNative) {
+        await sendPasswordResetEmail(auth, email, {
+          url: `${window.location.origin}/login`,
+          handleCodeInApp: false,
+        });
+      }
 
       setEmailSent(true);
       toast({

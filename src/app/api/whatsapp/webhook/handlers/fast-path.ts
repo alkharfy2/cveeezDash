@@ -1,0 +1,136 @@
+import { saveInboundMessage, saveFeedbackRating } from '@/lib/whatsapp-firestore';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function handleInboundFastPath(body: any, value: any): Promise<void> {
+  if (!value.messages?.length) return;
+
+  await saveInboundMessage(body);
+
+  // Track broadcast replies — increment 'replied' stat
+  const inMsg = value.messages[0];
+  const inWaId = value.contacts?.[0]?.wa_id || inMsg.from;
+  if (inWaId) {
+    try {
+      const { findRecentBroadcastByPhone, incrementBroadcastStat: incReplied } = await import('@/lib/broadcast-service');
+      const bc = await findRecentBroadcastByPhone(inWaId);
+      if (bc) {
+        await incReplied(bc.broadcastId, 'replied');
+      }
+    } catch { /* non-fatal */ }
+  }
+
+  const msg = value.messages[0];
+
+  // Feedback button replies
+  if (msg.type === 'interactive') {
+    const buttonId = msg.interactive?.button_reply?.id || '';
+    if (buttonId.startsWith('feedback_')) {
+      const contact = value.contacts?.[0];
+      const waId = contact?.wa_id || msg.from;
+      const feedbackConvId = waId?.replace('+', '');
+      const feedbackMap: Record<string, { rating: number; label: string }> = {
+        'feedback_excellent': { rating: 5, label: 'ممتاز' },
+        'feedback_good': { rating: 3, label: 'جيد' },
+        'feedback_poor': { rating: 1, label: 'ضعيف' },
+      };
+      const fb = feedbackMap[buttonId];
+      if (fb && feedbackConvId) {
+        try {
+          await saveFeedbackRating(feedbackConvId, fb.rating, fb.label);
+          const { sendTextMessage: sendThank } = await import('@/lib/whatsapp-api');
+          const { saveOutboundMessage: saveThank } = await import('@/lib/whatsapp-firestore');
+          const thankMsg = fb.rating >= 3
+            ? 'شكراً لتقييمك! 🌟 سعداء بأن الخدمة نالت رضاك. نتطلع لخدمتك مجدداً!'
+            : 'شكراً لتقييمك. نعتذر عن أي تقصير وسنعمل على تحسين خدماتنا. 🙏';
+          const thankId = await sendThank(waId, thankMsg);
+          await saveThank({ to: waId, type: 'text', content: { text: thankMsg }, waMessageId: thankId, sentBy: 'feedback-system' });
+        } catch (fbError) {
+          console.error('Error saving feedback rating:', fbError);
+        }
+      }
+    }
+  }
+
+  // Text messages: opt-out + text feedback
+  if (msg.type === 'text') {
+    const textBody = (msg.text?.body || '').trim();
+    const contact = value.contacts?.[0];
+    const waId = contact?.wa_id || msg.from;
+    const feedbackConvId = waId?.replace('+', '');
+
+    // Opt-out detection
+    const OPT_OUT_KEYWORDS = ['إلغاء', 'الغاء', 'ألغاء', 'وقف', 'أوقف', 'stop', 'unsubscribe', 'مش عايز', 'الغي', 'ألغي', 'إلغي'];
+    const normalizedText = textBody.trim().toLowerCase();
+    const isOptOut = OPT_OUT_KEYWORDS.some(kw => {
+      const kwLower = kw.toLowerCase();
+      return normalizedText === kwLower || normalizedText.split(/\s+/).includes(kwLower);
+    });
+    if (isOptOut && waId) {
+      try {
+        const { addOptout } = await import('@/lib/broadcast-service');
+        const { findClientByPhone } = await import('@/lib/whatsapp-firestore');
+        const clientId = await findClientByPhone(waId);
+        let clientName: string | undefined;
+        if (clientId) {
+          const { getFirestore: getFs2 } = await import('firebase-admin/firestore');
+          const { getApps: getApps2 } = await import('firebase-admin/app');
+          if (getApps2().length > 0) {
+            const db3 = getFs2();
+            const clientDoc = await db3.collection('clients').doc(clientId).get();
+            clientName = clientDoc.data()?.name;
+          }
+        }
+        await addOptout(waId, clientName, 'reply');
+
+        try {
+          const { findRecentBroadcastByPhone, incrementBroadcastStat: incStat } = await import('@/lib/broadcast-service');
+          const broadcast = await findRecentBroadcastByPhone(waId);
+          if (broadcast) await incStat(broadcast.broadcastId, 'optedOut');
+        } catch { /* non-fatal */ }
+
+        const { sendTextMessage: sendOptOut } = await import('@/lib/whatsapp-api');
+        const { saveOutboundMessage: saveOptOut } = await import('@/lib/whatsapp-firestore');
+        const optOutMsg = 'تم إلغاء اشتراكك بنجاح ✅\nلن تصلك رسائل ترويجية بعد الآن.\nلو حبيت ترجع — بعتلنا رسالة في أي وقت.';
+        const optOutId = await sendOptOut(waId, optOutMsg);
+        await saveOptOut({ to: waId, type: 'text', content: { text: optOutMsg }, waMessageId: optOutId, sentBy: 'optout-system' });
+      } catch (optOutError) {
+        console.error('Error processing opt-out:', optOutError);
+      }
+    }
+
+    // Text-based feedback replies (Plan B fallback)
+    const textFeedbackMap: Record<string, { rating: number; label: string }> = {
+      'ممتاز': { rating: 5, label: 'ممتاز' },
+      'جيد': { rating: 3, label: 'جيد' },
+      'ضعيف': { rating: 1, label: 'ضعيف' },
+    };
+    const textFb = textFeedbackMap[textBody];
+    if (textFb && feedbackConvId) {
+      try {
+        const { getConversation: getConvCheck } = await import('@/lib/whatsapp-firestore');
+        const convCheck = await getConvCheck(feedbackConvId);
+        if (convCheck?.feedbackSent && !convCheck?.feedbackRating) {
+          await saveFeedbackRating(feedbackConvId, textFb.rating, textFb.label);
+          const { sendTextMessage: sendThank } = await import('@/lib/whatsapp-api');
+          const { saveOutboundMessage: saveThank } = await import('@/lib/whatsapp-firestore');
+          const thankMsg = textFb.rating >= 3
+            ? 'شكراً لتقييمك! 🌟 سعداء بأن الخدمة نالت رضاك. نتطلع لخدمتك مجدداً!'
+            : 'شكراً لتقييمك. نعتذر عن أي تقصير وسنعمل على تحسين خدماتنا. 🙏';
+          const thankId = await sendThank(waId, thankMsg);
+          await saveThank({ to: waId, type: 'text', content: { text: thankMsg }, waMessageId: thankId, sentBy: 'feedback-system' });
+        }
+      } catch (textFbError) {
+        console.error('Error saving text feedback:', textFbError);
+      }
+    }
+  }
+}
+
+/** Detect opt-out in a text message */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function detectOptOut(msg: any): boolean {
+  if (msg.type !== 'text') return false;
+  const fastText = (msg.text?.body || '').trim().toLowerCase();
+  const OPT_OUT_KW = ['إلغاء', 'الغاء', 'ألغاء', 'وقف', 'أوقف', 'stop', 'unsubscribe', 'مش عايز', 'الغي', 'ألغي', 'إلغي'];
+  return OPT_OUT_KW.some(kw => fastText === kw.toLowerCase() || fastText.split(/\s+/).includes(kw.toLowerCase()));
+}

@@ -1,15 +1,18 @@
 'use client';
 
 import React, { useMemo } from 'react';
+import dynamic from 'next/dynamic';
 import { useUser, useDoc, useFirestore } from '@/firebase';
 import { doc, DocumentReference } from 'firebase/firestore';
 import type { User } from '@/lib/types';
-import ModeratorDashboard from '@/components/dashboard/moderator-dashboard';
-import DesignerDashboard from '@/components/dashboard/designer-dashboard';
-import AdminDashboard from '@/components/dashboard/admin-dashboard';
-import ClientDashboard from '@/components/dashboard/client-dashboard';
-import TeamLeaderDashboard from '@/components/dashboard/team-leader-dashboard';
 import { Skeleton } from '@/components/ui/skeleton';
+
+// Lazy-load role-specific dashboards — user only downloads their own role's bundle
+const ModeratorDashboard = dynamic(() => import('@/components/dashboard/moderator-dashboard'), { ssr: false });
+const DesignerDashboard = dynamic(() => import('@/components/dashboard/designer-dashboard'), { ssr: false });
+const AdminDashboard = dynamic(() => import('@/components/dashboard/admin-dashboard'), { ssr: false });
+const ClientDashboard = dynamic(() => import('@/components/dashboard/client-dashboard'), { ssr: false });
+const TeamLeaderDashboard = dynamic(() => import('@/components/dashboard/team-leader-dashboard'), { ssr: false });
 
 function DashboardSkeleton() {
   return (

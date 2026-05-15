@@ -19,7 +19,6 @@ import { notifyTaskCreated } from '@/lib/notifications';
 import { AIConversationDialog } from '@/components/tasks/AIConversationDialog';
 import { upsertClient, updateClientStats } from '@/lib/clients-service';
 import type { Client } from '@/lib/types';
-import { createTaskInAirtable, getUserName } from '@/lib/airtable-service';
 import { getAvailableSmsPayments, findMatchingPayments, linkSmsPaymentToTask, MatchResult } from '@/lib/sms-matching-service';
 import { extractText } from '@/lib/text-extractor';
 import { checkDataCompleteness, formatMissingFieldsMessage } from '@/lib/data-completeness';
@@ -631,37 +630,15 @@ export default function CreateTaskPage() {
         hasUnlinkedPayment: parseFloat(financialPaid) > 0 && !selectedSmsPaymentId,
       };
 
-      // حفظ في Airtable أولاً
-      let airtableRecordId: string | undefined;
-      try {
-        // الحصول على أسماء المصمم والمودريتور
-        const designerName = designerId ? await getUserName(designerId) : '';
-        const moderatorName = moderatorId ? await getUserName(moderatorId) : '';
+      // إنشاء المهمة في Firebase (Airtable sync يتم server-side بعد الحفظ، non-blocking)
+      const docRef = await addDoc(collection(firestore, 'tasks'), taskData);
 
-        airtableRecordId = await createTaskInAirtable({
-          ...taskData,
-          designerName,
-          moderatorName,
-          // تحويل serverTimestamp إلى تاريخ فعلي لـ Airtable
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        });
-      } catch (airtableError: any) {
-        console.error('Airtable error:', airtableError);
-        toast({
-          variant: 'destructive',
-          title: 'فشل الحفظ في Airtable',
-          description: airtableError.message
-        });
-        setLoading(false);
-        return; // إيقاف العملية إذا فشل Airtable
-      }
-
-      // إنشاء المهمة في Firebase
-      const docRef = await addDoc(collection(firestore, 'tasks'), {
-        ...taskData,
-        airtableRecordId, // حفظ معرف Airtable
-      });
+      // مزامنة Airtable في الخلفية — لا توقف إنشاء المهمة لو فشلت
+      fetch('/api/airtable/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ table: 'tasks', firestoreId: docRef.id }),
+      }).catch(() => {});
 
       // تحديث إحصائيات العميل
       if (clientId) {

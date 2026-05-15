@@ -1,0 +1,82 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { initializeApp, getApps, cert } from 'firebase-admin/app';
+import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { sendPushToUsers } from '@/lib/push-fcm';
+import { getShiftConfig, getCurrentShiftSlot, getOnShiftModerators } from '@/lib/shift-service';
+
+function ensureAdmin() {
+  if (getApps().length > 0) return;
+  const json = process.env.FIREBASE_SERVICE_ACCOUNT;
+  if (json) {
+    initializeApp({ credential: cert(JSON.parse(json)) });
+    return;
+  }
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+  let privateKey = process.env.FIREBASE_PRIVATE_KEY || '';
+  if (privateKey.includes('\\n')) privateKey = privateKey.replace(/\\n/g, '\n');
+  privateKey = privateKey.replace(/^["']|["']$/g, '');
+  initializeApp({ credential: cert({ projectId: projectId!, clientEmail: clientEmail!, privateKey }) });
+}
+
+export async function GET(req: NextRequest) {
+  // Vercel Cron auth — header `authorization: Bearer <CRON_SECRET>` (set in Vercel)
+  const authHeader = req.headers.get('authorization');
+  if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  }
+
+  try {
+    ensureAdmin();
+    const db = getFirestore();
+    const config = await getShiftConfig();
+    const escalationMs = config.escalationMinutes * 60 * 1000;
+    const cutoff = Timestamp.fromMillis(Date.now() - escalationMs);
+
+    // Find conversations: last inbound message > escalationMinutes ago, no outbound reply since,
+    // assigned to a human moderator, status active
+    const convs = await db.collection('whatsapp_conversations')
+      .where('status', '==', 'active')
+      .where('lastMessageDirection', '==', 'inbound')
+      .where('lastMessageAt', '<', cutoff)
+      .where('lastMessageAt', '>', Timestamp.fromMillis(Date.now() - 6 * 60 * 60 * 1000)) // ignore very old
+      .get();
+
+    let escalated = 0;
+    const { day, shift } = getCurrentShiftSlot(config);
+    const onShiftMods = shift ? await getOnShiftModerators(day, shift) : [];
+
+    for (const conv of convs.docs) {
+      const data = conv.data();
+      // Skip already escalated this round
+      if (data.escalationNotifiedAt) {
+        const notified = (data.escalationNotifiedAt as Timestamp).toMillis();
+        if (notified > Date.now() - 30 * 60 * 1000) continue; // re-notify only after 30 min
+      }
+      // Skip if assigned to AI
+      if (data.assignedToAi) continue;
+
+      const assignedMod = data.assignedModerator as string | undefined;
+      const targetUids = onShiftMods.filter(uid => uid !== assignedMod);
+      if (targetUids.length === 0 && !assignedMod) continue;
+
+      const clientName = (data.clientName as string) || (data.clientPhone as string) || 'عميل';
+      await sendPushToUsers({
+        userIds: [...(assignedMod ? [assignedMod] : []), ...targetUids],
+        title: '⏰ محادثة بدون رد',
+        body: `${clientName} مستنّي رد بقاله ${config.escalationMinutes}+ دقيقة`,
+        conversationId: conv.id,
+        event: 'whatsapp_escalation',
+        includeAdmins: true,
+      });
+
+      await conv.ref.update({ escalationNotifiedAt: Timestamp.now() });
+      escalated++;
+    }
+
+    return NextResponse.json({ ok: true, escalated, onShiftCount: onShiftMods.length, currentShift: shift });
+  } catch (err) {
+    console.error('[shift-escalation] error', err);
+    return NextResponse.json({ error: String(err) }, { status: 500 });
+  }
+}

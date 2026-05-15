@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
+import { Capacitor } from '@capacitor/core';
 import { useAuth, useFirestore } from '../provider';
 import type { User } from '@/lib/types';
 
@@ -11,24 +12,87 @@ interface UseUserResponse {
   loading: boolean;
 }
 
+const USER_CACHE_KEY = 'cveeez_user_cache_v1';
+
+function readCachedUser(): (FirebaseUser & Partial<User>) | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const cached = localStorage.getItem(USER_CACHE_KEY);
+    if (!cached) return null;
+    const parsed = JSON.parse(cached);
+    if (parsed?.uid && parsed?.role) return parsed;
+  } catch { /* ignore */ }
+  return null;
+}
+
+function writeCachedUser(user: (FirebaseUser & Partial<User>) | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (user) {
+      // Strip non-serializable bits and keep only the fields the app actually uses
+      const slim = {
+        uid: user.uid,
+        email: user.email,
+        displayName: user.displayName,
+        name: user.name,
+        role: user.role,
+        photoURL: user.photoURL,
+      };
+      localStorage.setItem(USER_CACHE_KEY, JSON.stringify(slim));
+    } else {
+      localStorage.removeItem(USER_CACHE_KEY);
+    }
+  } catch { /* ignore */ }
+}
+
 export function useUser(): UseUserResponse {
   const auth = useAuth();
   const firestore = useFirestore();
+  // Initial state matches SSR (null + loading) to avoid hydration mismatch
   const [user, setUser] = useState<(FirebaseUser & Partial<User>) | null>(null);
   const [loading, setLoading] = useState(true);
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
 
-  // Listen to auth state changes
+  // Hydrate from localStorage AFTER initial render (post-hydration) for fast first paint
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
-      setFirebaseUser(fbUser);
-      if (!fbUser) {
-        setUser(null);
-        setLoading(false);
-      }
-    });
+    const cached = readCachedUser();
+    if (cached) {
+      setUser(cached);
+      setLoading(false);
+    }
+    // Firestore listener below will refresh with live data
+  }, []);
 
-    return () => unsubscribe();
+  // Listen to auth state changes — wait for native bridge first on Capacitor
+  useEffect(() => {
+    let unsubscribe: (() => void) | null = null;
+    let cancelled = false;
+
+    const setup = async () => {
+      if (Capacitor.isNativePlatform()) {
+        try {
+          const { getBridgePromise } = await import('@/lib/native/auth-bridge');
+          await getBridgePromise(); // wait for native → JS SDK sync attempt
+        } catch { /* fall through to listener */ }
+      }
+      if (cancelled) return;
+
+      unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+        setFirebaseUser(fbUser);
+        if (!fbUser) {
+          setUser(null);
+          setLoading(false);
+          writeCachedUser(null); // clear cache on signout
+        }
+      });
+    };
+
+    setup();
+
+    return () => {
+      cancelled = true;
+      if (unsubscribe) unsubscribe();
+    };
   }, [auth]);
 
   // Listen to user document in Firestore
@@ -46,22 +110,23 @@ export function useUser(): UseUserResponse {
       (docSnap) => {
         if (docSnap.exists()) {
           const userData = docSnap.data() as User;
-          // دمج بيانات Firebase Auth مع بيانات Firestore
-          setUser({
+          const merged = {
             ...firebaseUser,
             ...userData,
-            // التأكد من تطابق الحقول
             name: userData.name || firebaseUser.displayName || '',
             email: userData.email || firebaseUser.email || '',
-          } as FirebaseUser & Partial<User>);
+          } as FirebaseUser & Partial<User>;
+          setUser(merged);
+          writeCachedUser(merged);
         } else {
-          // إذا لم يكن هناك مستند في Firestore، استخدم بيانات Auth فقط
-          setUser({
+          const fallback = {
             ...firebaseUser,
             name: firebaseUser.displayName || '',
             email: firebaseUser.email || '',
-            role: 'client', // Default role
-          } as any);
+            role: 'client',
+          } as any;
+          setUser(fallback);
+          writeCachedUser(fallback);
         }
         setLoading(false);
       },

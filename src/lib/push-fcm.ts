@@ -1,6 +1,8 @@
 import { getFirestore } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getApps } from 'firebase-admin/app';
+import type { NotificationEvent, NotificationPrefs } from './notification-prefs';
+import { isEventEnabled } from './notification-prefs';
 
 interface PushOptions {
   userIds: string[];
@@ -8,18 +10,73 @@ interface PushOptions {
   body: string;
   conversationId?: string;
   link?: string;
+  event?: NotificationEvent;
+  includeAdmins?: boolean;
 }
 
-export async function sendPushToUsers({ userIds, title, body, conversationId }: PushOptions): Promise<void> {
-  if (!userIds.length) return;
+async function getAdminUserIds(): Promise<string[]> {
+  if (getApps().length === 0) return [];
+  try {
+    const db = getFirestore();
+    const snap = await db.collection('users').where('role', '==', 'admin').get();
+    const ids: string[] = [];
+    snap.forEach((d) => {
+      const uid = (d.data()?.uid as string) || d.id;
+      if (uid) ids.push(uid);
+    });
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+async function shouldNotifyUser(uid: string, event: NotificationEvent | undefined, isAdminContext: boolean): Promise<boolean> {
+  if (!event) return true;
+  try {
+    const db = getFirestore();
+    const prefDoc = await db.collection('users').doc(uid).collection('prefs').doc('notifications').get();
+    const prefs = (prefDoc.exists ? prefDoc.data() : null) as NotificationPrefs | null;
+    if (!prefs) return true;
+    if (prefs.pushEnabled === false) return false;
+    if (isAdminContext && prefs.events?.admin_all === true) return true;
+    return isEventEnabled(prefs, event);
+  } catch {
+    return true;
+  }
+}
+
+export async function sendPushToUsers({ userIds, title, body, conversationId, link, event, includeAdmins }: PushOptions): Promise<void> {
   if (getApps().length === 0) return;
 
   try {
     const db = getFirestore();
+
+    // Build target user list, optionally including admins
+    const targetSet = new Set<string>(userIds.filter(Boolean));
+    if (includeAdmins) {
+      const admins = await getAdminUserIds();
+      admins.forEach((id) => targetSet.add(id));
+    }
+    if (targetSet.size === 0) return;
+
+    console.log(`[push-fcm] event=${event} targets=${[...targetSet].join(',')} includeAdmins=${includeAdmins}`);
+
+    // Filter by per-user preferences
+    const allowedUsers: string[] = [];
+    for (const uid of targetSet) {
+      const isAdminContext = !userIds.includes(uid);
+      const allowed = await shouldNotifyUser(uid, event, isAdminContext);
+      if (allowed) allowedUsers.push(uid);
+    }
+    if (allowedUsers.length === 0) {
+      console.log('[push-fcm] all users blocked by prefs, skipping');
+      return;
+    }
+
     const tokens: string[] = [];
     const tokenToDevice: Map<string, { uid: string; deviceId: string }> = new Map();
 
-    for (const uid of userIds) {
+    for (const uid of allowedUsers) {
       const snap = await db.collection('users').doc(uid).collection('devices').get();
       snap.forEach((d) => {
         const t = d.data()?.fcmToken;
@@ -30,22 +87,29 @@ export async function sendPushToUsers({ userIds, title, body, conversationId }: 
       });
     }
 
+    console.log(`[push-fcm] found ${tokens.length} device tokens for ${allowedUsers.length} users`);
     if (tokens.length === 0) return;
+
+    const dataPayload: Record<string, string> = {};
+    if (conversationId) dataPayload.conversationId = conversationId;
+    if (link) dataPayload.link = link;
+    if (event) dataPayload.event = event;
 
     const messaging = getMessaging();
     const result = await messaging.sendEachForMulticast({
       tokens,
       notification: { title, body },
-      data: conversationId ? { conversationId } : undefined,
+      data: Object.keys(dataPayload).length > 0 ? dataPayload : undefined,
       android: {
         priority: 'high',
-        notification: { channelId: 'whatsapp_messages', sound: 'default' },
+        notification: { channelId: event?.startsWith('task') ? 'tasks' : 'whatsapp_messages', sound: 'default' },
       },
     });
 
     const cleanups: Promise<unknown>[] = [];
     result.responses.forEach((r, i) => {
       if (!r.success && r.error) {
+        console.log(`[push-fcm] token[${i}] failed: ${r.error.code}`);
         const code = r.error.code;
         if (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token') {
           const dev = tokenToDevice.get(tokens[i]);
@@ -53,6 +117,8 @@ export async function sendPushToUsers({ userIds, title, body, conversationId }: 
             cleanups.push(db.collection('users').doc(dev.uid).collection('devices').doc(dev.deviceId).delete());
           }
         }
+      } else if (r.success) {
+        console.log(`[push-fcm] token[${i}] sent OK: ${r.messageId}`);
       }
     });
     if (cleanups.length) await Promise.allSettled(cleanups);

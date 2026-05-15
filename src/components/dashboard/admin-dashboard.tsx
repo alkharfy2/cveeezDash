@@ -38,7 +38,7 @@ import Link from 'next/link';
 import { formatDistanceToNow } from 'date-fns';
 import { ar } from 'date-fns/locale';
 import { startOfMonth, endOfMonth, subMonths, startOfDay, subDays, differenceInBusinessDays, addMonths, getDate, getDaysInMonth } from 'date-fns';
-import { TasksStatusChart } from '@/components/charts/TasksStatusChart';
+const TasksStatusChart = dynamic(() => import('@/components/charts/TasksStatusChart').then(m => m.TasksStatusChart), { ssr: false });
 const MonthlyRevenueChart = dynamic(() => import('@/components/charts/MonthlyRevenueChart').then(m => m.MonthlyRevenueChart), { ssr: false });
 const DesignersPerformanceChart = dynamic(() => import('@/components/charts/DesignersPerformanceChart').then(m => m.DesignersPerformanceChart), { ssr: false });
 const GrowthChart = dynamic(() => import('@/components/charts/GrowthChart').then(m => m.GrowthChart), { ssr: false });

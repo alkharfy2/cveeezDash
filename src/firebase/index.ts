@@ -1,5 +1,5 @@
 import { initializeApp, getApp, getApps, type FirebaseOptions } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import { initializeAuth, getAuth, indexedDBLocalPersistence, browserLocalPersistence, browserSessionPersistence, type Auth } from 'firebase/auth';
 import { initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import { FirebaseProvider, useFirebaseApp, useFirestore, useAuth, useStorage } from './provider';
@@ -21,7 +21,27 @@ let persistenceEnabled = false;
 
 function initializeFirebase() {
   const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
-  const auth = getAuth(app);
+
+  // Initialize auth with persistence priority list — synchronous, no race conditions
+  // The first available persistence is used: IndexedDB (most reliable in Capacitor) → localStorage → session
+  let auth: Auth;
+  if (typeof window !== 'undefined') {
+    try {
+      auth = initializeAuth(app, {
+        persistence: [
+          indexedDBLocalPersistence,
+          browserLocalPersistence,
+          browserSessionPersistence,
+        ],
+      });
+    } catch {
+      // Already initialized (e.g. hot reload) — return existing
+      auth = getAuth(app);
+    }
+  } else {
+    auth = getAuth(app);
+  }
+
   let firestore;
   // Use persistent local cache with multi-tab support (replaces deprecated enableIndexedDbPersistence)
   if (typeof window !== 'undefined' && !persistenceEnabled) {
@@ -38,7 +58,7 @@ function initializeFirebase() {
     firestore = getFirestore(app);
   }
   const storage = getStorage(app);
-  
+
   return { app, auth, firestore, storage };
 }
 

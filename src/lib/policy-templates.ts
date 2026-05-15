@@ -39,8 +39,14 @@ export const DELIVERY_POLICY_MESSAGE = `أهلاً بيك في CVeeez 💚
 مع خالص التحية،
 فريق خدمة عملاء CVeeez 🌟`;
 
-// Escalation keywords — when client says any of these, auto-transfer to moderator
+// Escalation keywords — when client explicitly asks for customer support/human help
 export const ESCALATION_KEYWORDS = [
+  'خدمة عملاء',
+  'خدمه عملاء',
+  'عايز خدمة العملاء',
+  'عاوز خدمة العملاء',
+  'اكلم خدمة العملاء',
+  'أكلم خدمة العملاء',
   'عاوز أكلم حد',
   'محتاج إنسان',
   'حد يساعدني',

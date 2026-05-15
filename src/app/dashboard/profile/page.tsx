@@ -314,6 +314,17 @@ export default function ProfilePage() {
     if (!auth) return;
     setLoadingSignOut(true);
     try {
+      const { Capacitor } = await import('@capacitor/core');
+      if (Capacitor.isNativePlatform()) {
+        try {
+          const { FirebaseAuthentication } = await import('@capacitor-firebase/authentication');
+          await FirebaseAuthentication.signOut();
+        } catch { /* non-fatal */ }
+        try {
+          const { clearCredentials } = await import('@/lib/native/auth-storage');
+          await clearCredentials();
+        } catch { /* non-fatal */ }
+      }
       await signOut(auth);
       toast({ title: 'تم تسجيل الخروج', description: 'نراك قريباً!' });
       router.push('/login');

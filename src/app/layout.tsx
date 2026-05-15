@@ -1,20 +1,17 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
-import { Inter, Space_Grotesk } from 'next/font/google';
+import { Inter } from 'next/font/google';
 import { cn } from '@/lib/utils';
 import { Toaster } from '@/components/ui/toaster';
 import { FirebaseClientProvider } from '@/firebase';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { LanguageProvider } from '@/contexts/LanguageContext';
 
+// Single font (Inter) for body + headlines — saves ~300KB vs adding Space_Grotesk
 const fontBody = Inter({
   subsets: ['latin'],
   variable: '--font-body',
-});
-
-const fontHeadline = Space_Grotesk({
-  subsets: ['latin'],
-  variable: '--font-headline',
+  display: 'swap',
 });
 
 export const metadata: Metadata = {
@@ -51,7 +48,7 @@ export default function RootLayout({
         <meta name="apple-mobile-web-app-status-bar-style" content="default" />
         <meta name="apple-mobile-web-app-title" content="Cveeez" />
       </head>
-      <body className={cn("font-body antialiased", fontBody.variable, fontHeadline.variable)}>
+      <body className={cn("font-body antialiased", fontBody.variable)} style={{ ['--font-headline' as string]: 'var(--font-body)' }}>
         <LanguageProvider>
           <ThemeProvider>
             <FirebaseClientProvider>

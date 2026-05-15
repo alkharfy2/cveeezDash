@@ -79,14 +79,20 @@ export async function createEscalation(data: {
 
   const docRef = await firestore.collection('escalations').add(escalationData);
 
-  // Update conversation status to indicate escalation
+  // Update conversation: mark escalated, STOP AI, assign to the chosen moderator (by name)
   try {
-    await firestore.collection('whatsapp_conversations').doc(data.conversationId).update({
+    const updateData: Record<string, unknown> = {
       escalated: true,
       escalationId: docRef.id,
       escalationReason: data.reason,
+      assignedToAi: false, // CRITICAL: stop AI from replying after escalation
       updatedAt: now,
-    });
+    };
+    if (moderator) {
+      updateData.assignedModerator = moderator.id;
+      updateData.assignedModeratorName = moderator.name;
+    }
+    await firestore.collection('whatsapp_conversations').doc(data.conversationId).update(updateData);
   } catch (err) {
     console.error('Failed to update conversation escalation flag:', err);
   }
@@ -125,8 +131,8 @@ export async function createEscalation(data: {
     for (const adminDoc of adminSnap.docs) {
       await firestore.collection('notifications').add({
         userId: adminDoc.id,
-        title: '⚠️ تصعيد بدون مودريتور متاح',
-        message: `محادثة ${data.conversationId} تحتاج تدخل بشري — مفيش مودريتور أونلاين حالياً.\nالعميل: ${data.clientName || data.clientPhone}`,
+        title: '⚠️ تصعيد بدون خدمة عملاء متاحة',
+        message: `محادثة ${data.conversationId} تحتاج تدخل بشري — مفيش خدمة عملاء أونلاين حالياً.\nالعميل: ${data.clientName || data.clientPhone}`,
         type: 'escalation',
         link: `/dashboard/whatsapp?conversation=${data.conversationId}`,
         isRead: false,
@@ -230,18 +236,50 @@ export async function getSmartModerator(): Promise<{ id: string; name: string } 
     .where('role', '==', 'moderator')
     .get();
 
-  const tenMinutesAgo = Timestamp.fromMillis(Date.now() - 10 * 60 * 1000);
+  // PRIORITY 1: on-shift moderators (regardless of online status)
+  let moderators: { id: string; name: string }[] = [];
+  try {
+    const { getShiftConfig, getCurrentShiftSlot } = await import('./shift-service');
+    const shiftConfig = await getShiftConfig();
+    const { day, shift } = getCurrentShiftSlot(shiftConfig);
+    if (shift) {
+      moderators = usersSnap.docs
+        .filter(doc => !doc.data().isTrainee)
+        .filter(doc => {
+          const schedule = doc.data()?.shiftSchedule;
+          return schedule?.[day]?.[shift] === true;
+        })
+        .map(doc => ({
+          id: (doc.data().uid as string) || doc.id,
+          name: doc.data().name as string,
+        }));
+    }
+  } catch { /* fall through to online-only */ }
 
-  const moderators = usersSnap.docs
-    .filter(doc => !doc.data().isTrainee)
-    .filter(doc => {
-      const lastSeen = doc.data().lastSeenAt as Timestamp | undefined;
-      return lastSeen && lastSeen.toMillis() > tenMinutesAgo.toMillis();
-    })
-    .map(doc => ({
-      id: doc.data().uid as string || doc.id,
-      name: doc.data().name as string,
-    }));
+  // PRIORITY 2: fallback to online moderators (lastSeen < 10 min) if no on-shift
+  if (moderators.length === 0) {
+    const tenMinutesAgo = Timestamp.fromMillis(Date.now() - 10 * 60 * 1000);
+    moderators = usersSnap.docs
+      .filter(doc => !doc.data().isTrainee)
+      .filter(doc => {
+        const lastSeen = doc.data().lastSeenAt as Timestamp | undefined;
+        return lastSeen && lastSeen.toMillis() > tenMinutesAgo.toMillis();
+      })
+      .map(doc => ({
+        id: (doc.data().uid as string) || doc.id,
+        name: doc.data().name as string,
+      }));
+  }
+
+  // PRIORITY 3: any active moderator (last resort, even if offline + not on shift)
+  if (moderators.length === 0) {
+    moderators = usersSnap.docs
+      .filter(doc => !doc.data().isTrainee)
+      .map(doc => ({
+        id: (doc.data().uid as string) || doc.id,
+        name: doc.data().name as string,
+      }));
+  }
 
   if (moderators.length === 0) return null;
 
@@ -394,7 +432,7 @@ export async function sendEscalationReplyToClient(clientPhone: string): Promise<
     const { sendTextMessage } = await import('@/lib/whatsapp-api');
     const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');
 
-    const msg = 'شكراً لتواصلك 🙏\nتم تحويلك لأحد مختصينا — هيرد عليك خلال دقائق.\nلو محتاج أي حاجة تانية متترددش تكلمنا.';
+    const msg = 'شكراً لتواصلك 🙏\nتم تحويلك لخدمة العملاء — هيردوا عليك خلال دقائق.\nلو محتاج أي حاجة تانية متترددش تكلمنا.';
     const waMessageId = await sendTextMessage(clientPhone, msg);
     await saveOutboundMessage({
       to: clientPhone,

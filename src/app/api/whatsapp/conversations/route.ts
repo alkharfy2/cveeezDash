@@ -53,6 +53,7 @@ export async function PATCH(request: NextRequest) {
 
         let capiSent: boolean | null = null;
         let capiEvent: string | null = null;
+        let capiError: string | undefined;
         let feedbackSent = false;
         let feedbackReason: string | undefined;
 
@@ -90,6 +91,9 @@ export async function PATCH(request: NextRequest) {
             birthYear: (client?.birthYear as number) || undefined,
           });
           capiSent = capiResult.success;
+          if (!capiResult.success && capiResult.messages?.length) {
+            capiError = capiResult.messages.join('; ');
+          }
 
           // Send feedback request to client automatically
           try {
@@ -112,9 +116,31 @@ export async function PATCH(request: NextRequest) {
             externalId: clientId,
           });
           capiSent = capiResult.success;
+          if (!capiResult.success && capiResult.messages?.length) {
+            capiError = capiResult.messages.join('; ');
+          }
         }
 
-        return NextResponse.json({ success: true, capiSent, capiEvent, feedbackSent, feedbackReason });
+        // Track funnel: purchased stage reached
+        if (isPurchasedNew) {
+          try {
+            const { trackFunnelEvent } = await import('@/lib/funnel-tracker');
+            await trackFunnelEvent(conversationId, 'purchased');
+          } catch { /* non-fatal */ }
+        }
+
+        // Auto-extract winning patterns when conversation gets `purchased` tag (RAG learning)
+        if (isPurchasedNew) {
+          try {
+            const { extractWinningPatterns } = await import('@/lib/successful-examples');
+            const count = await extractWinningPatterns(conversationId);
+            if (count > 0) console.log(`[rag-learning] extracted ${count} winning patterns from ${conversationId}`);
+          } catch (extractErr) {
+            console.error('Winning pattern extraction (non-fatal):', extractErr);
+          }
+        }
+
+        return NextResponse.json({ success: true, capiSent, capiEvent, capiError, feedbackSent, feedbackReason });
       }
       case 'updateStatus': {
         const { status } = body;
@@ -139,7 +165,7 @@ export async function PATCH(request: NextRequest) {
         if (transferNote) {
           await addConversationNote(
             conversationId,
-            `🔄 تم التحويل بواسطة ${transferredBy || 'مودريتور'}: ${transferNote}`,
+            `🔄 تم التحويل بواسطة ${transferredBy || 'خدمة العملاء'}: ${transferNote}`,
             'system',
             'نظام'
           );

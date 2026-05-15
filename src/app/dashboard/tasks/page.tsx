@@ -169,6 +169,10 @@ export default function MyTasksPage() {
 
     const base = collection(firestore, 'tasks');
 
+    // Full set intentionally loaded: the stat cards AND the financial totals
+    // (إجمالي المبالغ) are summed from every task, so a limit would understate
+    // money figures. Tasks page is manager-facing / low-frequency, so the
+    // per-open read cost is acceptable on Blaze (unlike the webhook hot paths).
     if (user.role === 'admin' || user.role === 'team_leader' || user.role === 'moderator' || user.role === 'designer_manager' || user.role === 'moderator_manager') {
       return query(base, orderBy('createdAt', 'desc'));
     }

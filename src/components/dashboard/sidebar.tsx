@@ -22,14 +22,14 @@ import {
   Moon, Sun, Monitor, MessageSquareText, MessageCircle,
   Activity, AlertTriangle, Megaphone, Sparkles, ShoppingCart,
   ChevronDown, RefreshCw, ClipboardCheck, Zap, SlidersHorizontal,
-  ChevronsLeft, ChevronsRight,
+  ChevronsLeft, ChevronsRight, Bell, Calendar, Flame,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { getAuth, signOut } from "firebase/auth";
 import { useFirebaseApp, useUser, useFirestore } from "@/firebase";
-import { collection, query, where, onSnapshot } from "firebase/firestore";
+import { collection, query, where, onSnapshot, limit } from "firebase/firestore";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useQuickCreate } from "@/contexts/QuickCreateContext";
@@ -86,12 +86,16 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'designer-performance', label: 'أداء المصممين',        icon: Activity,          href: '/dashboard/designer-performance',   roles: ['admin', 'team_leader'] },
       { id: 'designer-capacity',    label: 'سعة المصممين',         icon: SlidersHorizontal, href: '/dashboard/designer-capacity',      roles: ['admin', 'team_leader', 'designer_manager'] },
       { id: 'moderator-performance', label: 'أداء المودريتور',      icon: UserCheck,         href: '/dashboard/moderator-performance',  roles: ['admin', 'team_leader', 'moderator_manager'] },
+      { id: 'moderators-live',      label: 'المودريتورز — مباشر', icon: Activity,         href: '/dashboard/moderators-live',        roles: ['admin', 'team_leader', 'moderator_manager'] },
+      { id: 'moderators-attendance', label: 'انضباط المودريتورز',  icon: Calendar,         href: '/dashboard/moderators-attendance',  roles: ['admin', 'team_leader', 'moderator_manager'] },
       { id: 'supervisor',              label: 'لوحة المشرفة',         icon: Users,             href: '/dashboard/supervisor',             roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
       { id: 'rejection-tracker',    label: 'متتبع الرفض',         icon: AlertTriangle,     href: '/dashboard/rejection-tracker',      roles: ['admin', 'team_leader', 'moderator'] },
       { id: 'clients',              label: 'العملاء',              icon: User,              href: '/dashboard/clients',                roles: ['admin', 'team_leader', 'designer_manager', 'moderator_manager'] },
       { id: 'templates',            label: 'قوالب الرسائل',       icon: MessageSquareText, href: '/dashboard/templates',              roles: ['moderator', 'admin'] },
       { id: 'whatsapp',             label: 'واتساب',               icon: MessageCircle,     href: '/dashboard/whatsapp',               roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
+      { id: 'whatsapp-queue',       label: 'أولوية المحادثات',     icon: Flame,             href: '/dashboard/whatsapp/queue',         roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
       { id: 'whatsapp-analytics',    label: 'تحليلات واتساب',       icon: BarChart3,         href: '/dashboard/whatsapp-analytics',     roles: ['admin', 'team_leader'] },
+      { id: 'ai-performance',        label: 'أداء الـ AI',           icon: Sparkles,          href: '/dashboard/ai-performance',         roles: ['admin', 'team_leader'] },
     ],
   },
   {
@@ -114,8 +118,19 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     visibleToRoles: ['admin'],
     items: [
       { id: 'users',      label: 'المستخدمين',       icon: Users,     href: '/dashboard/users',      roles: ['admin'] },
+      { id: 'shifts',     label: 'شيفتات المودريتور', icon: Calendar,  href: '/dashboard/shifts',     roles: ['admin'] },
       { id: 'campaigns',  label: 'الحملات الإعلانية', icon: Megaphone, href: '/dashboard/campaigns',  roles: ['admin'] },
       { id: 'settings',   label: 'الإعدادات',         icon: Settings,  href: '/dashboard/settings',   roles: ['admin'] },
+    ],
+  },
+  {
+    id: 'account',
+    title: 'حسابي',
+    collapsible: true,
+    defaultCollapsed: true,
+    items: [
+      { id: 'notif-settings', label: 'إعدادات الإشعارات', icon: Bell,  href: '/dashboard/settings/notifications', roles: ALL },
+      { id: 'profile',        label: 'البروفايل',           icon: User,  href: '/dashboard/profile',                roles: ALL },
     ],
   },
 ];
@@ -163,7 +178,8 @@ export function DashboardSidebar() {
 
     const q = query(
       collection(firestore, 'whatsapp_conversations'),
-      where('unreadCount', '>', 0)
+      where('unreadCount', '>', 0),
+      limit(50)
     );
 
     const unsubscribe = onSnapshot(q, (snapshot) => {
@@ -200,7 +216,8 @@ export function DashboardSidebar() {
 
     const q = query(
       collection(firestore, 'sales_whatsapp_conversations'),
-      where('unreadCount', '>', 0)
+      where('unreadCount', '>', 0),
+      limit(50)
     );
 
     const unsubscribe = onSnapshot(q, (snapshot) => {
@@ -243,6 +260,18 @@ export function DashboardSidebar() {
   }, []);
 
   const handleLogout = async () => {
+    const { Capacitor } = await import('@capacitor/core');
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const { FirebaseAuthentication } = await import('@capacitor-firebase/authentication');
+        await FirebaseAuthentication.signOut();
+      } catch { /* non-fatal */ }
+      // Clear stored credentials so app doesn't auto-restore on next open
+      try {
+        const { clearCredentials } = await import('@/lib/native/auth-storage');
+        await clearCredentials();
+      } catch { /* non-fatal */ }
+    }
     await signOut(auth);
     router.push('/login');
   };

@@ -1,0 +1,72 @@
+/**
+ * Hallucination Guard — validate AI replies before sending.
+ * Prevents AI from inventing prices, made-up services, or unsafe claims.
+ */
+
+// Allowed price ranges per service (matches the prompt)
+const ALLOWED_PRICE_RANGES = [
+  { service: 'ATS', min: 150, max: 300 },
+  { service: 'Standard', min: 200, max: 400 },
+  { service: 'LinkedIn', min: 150, max: 250 },
+  { service: 'Europass', min: 200, max: 350 },
+  { service: 'Portfolio', min: 300, max: 500 },
+  { service: '1000 jobs', min: 400, max: 600 },
+  { service: 'CV edit', min: 100, max: 200 },
+  { service: 'Gulf CV', min: 200, max: 400 },
+];
+
+const PRICE_REGEX = /(\d{2,5})\s*(?:جنيه|ج\.م|EGP|egp|ج\b|le)/gi;
+const FORBIDDEN_PHRASES = [
+  'مضمون 100%', // Cannot guarantee outcomes
+  'وظيفة مضمونة',
+  'مؤكد القبول',
+  'guaranteed job',
+  'وظيفة فورية',
+];
+
+const ABSOLUTE_MIN_PRICE = 100;
+const ABSOLUTE_MAX_PRICE = 600;
+
+export interface GuardResult {
+  ok: boolean;
+  reason?: string;
+  flaggedPrice?: number;
+  flaggedPhrase?: string;
+}
+
+/**
+ * Validate an AI-generated reply before sending it to the client.
+ * Returns ok=false if any unsafe content is detected.
+ */
+export function validateAiReply(reply: string): GuardResult {
+  if (!reply || reply.trim().length === 0) {
+    return { ok: false, reason: 'empty_reply' };
+  }
+
+  // 1. Check forbidden absolute claims
+  const lower = reply.toLowerCase();
+  for (const phrase of FORBIDDEN_PHRASES) {
+    if (lower.includes(phrase.toLowerCase())) {
+      return { ok: false, reason: 'forbidden_claim', flaggedPhrase: phrase };
+    }
+  }
+
+  // 2. Check prices are within reasonable range
+  const matches = [...reply.matchAll(PRICE_REGEX)];
+  for (const m of matches) {
+    const price = parseInt(m[1], 10);
+    if (isNaN(price)) continue;
+    if (price < ABSOLUTE_MIN_PRICE || price > ABSOLUTE_MAX_PRICE) {
+      return { ok: false, reason: 'price_out_of_range', flaggedPrice: price };
+    }
+  }
+
+  // 3. Length sanity check (AI hallucinating long irrelevant content)
+  if (reply.length > 1500) {
+    return { ok: false, reason: 'reply_too_long' };
+  }
+
+  return { ok: true };
+}
+
+export { ALLOWED_PRICE_RANGES };

@@ -1,0 +1,70 @@
+import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { getApps } from 'firebase-admin/app';
+import { sendPushToUsers } from './push-fcm';
+import { getShiftConfig, getCurrentShiftSlot, getOnShiftModerators } from './shift-service';
+
+/**
+ * Checks for active conversations that have been waiting too long without a reply.
+ * Sends escalation push notifications to on-shift moderators (or admins if no one on shift).
+ * Designed to run from the webhook (fire-and-forget) — no separate cron needed.
+ */
+export async function checkAndEscalateStuckConversations(): Promise<{ escalated: number; checked: number }> {
+  if (getApps().length === 0) return { escalated: 0, checked: 0 };
+
+  try {
+    const db = getFirestore();
+    const config = await getShiftConfig();
+    const escalationMs = config.escalationMinutes * 60 * 1000;
+    const now = Date.now();
+    const cutoff = Timestamp.fromMillis(now - escalationMs);
+    const sixHoursAgo = Timestamp.fromMillis(now - 6 * 60 * 60 * 1000);
+
+    const convs = await db.collection('whatsapp_conversations')
+      .where('status', '==', 'active')
+      .where('lastMessageDirection', '==', 'inbound')
+      .where('lastMessageAt', '<', cutoff)
+      .where('lastMessageAt', '>', sixHoursAgo)
+      .limit(20)
+      .get();
+
+    if (convs.empty) return { escalated: 0, checked: 0 };
+
+    const { day, shift } = getCurrentShiftSlot(config);
+    const onShiftMods = shift ? await getOnShiftModerators(day, shift) : [];
+
+    let escalated = 0;
+    for (const conv of convs.docs) {
+      const data = conv.data();
+      if (data.assignedToAi) continue;
+
+      const lastNotified = (data.escalationNotifiedAt as Timestamp | undefined)?.toMillis() || 0;
+      // Re-notify only if 30+ minutes since last escalation push
+      if (now - lastNotified < 30 * 60 * 1000) continue;
+
+      const assignedMod = data.assignedModerator as string | undefined;
+      const targets = new Set<string>();
+      if (assignedMod) targets.add(assignedMod);
+      onShiftMods.forEach(uid => targets.add(uid));
+
+      if (targets.size === 0) continue;
+
+      const clientName = (data.clientName as string) || (data.clientPhone as string) || 'عميل';
+      await sendPushToUsers({
+        userIds: [...targets],
+        title: '⏰ محادثة بدون رد',
+        body: `${clientName} مستنّي رد بقاله ${config.escalationMinutes}+ دقيقة`,
+        conversationId: conv.id,
+        event: 'whatsapp_escalation',
+        includeAdmins: true,
+      });
+
+      await conv.ref.update({ escalationNotifiedAt: Timestamp.now() });
+      escalated++;
+    }
+
+    return { escalated, checked: convs.size };
+  } catch (err) {
+    console.error('[escalation-check] error', err);
+    return { escalated: 0, checked: 0 };
+  }
+}

@@ -3,6 +3,26 @@
     {
       "path": "/api/cron/follow-up",
       "schedule": "0 9 * * *"
+    },
+    {
+      "path": "/api/cron/pattern-alerts",
+      "schedule": "0 12 * * *"
+    },
+    {
+      "path": "/api/cron/smart-follow-up",
+      "schedule": "0 10 * * *"
+    },
+    {
+      "path": "/api/cron/process-scheduled",
+      "schedule": "0 8 * * *"
+    },
+    {
+      "path": "/api/cron/attendance-summary",
+      "schedule": "0 7 * * *"
+    },
+    {
+      "path": "/api/cron/airtable-reconcile",
+      "schedule": "15 3 * * *"
     }
   ]
 }

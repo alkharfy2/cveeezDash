@@ -118,6 +118,10 @@ const AutoReplyInputSchema = z.object({
     .string()
     .optional()
     .describe('Previously extracted client info summary.'),
+  socialProof: z
+    .string()
+    .optional()
+    .describe('Real-time social proof line (e.g. "1200+ clients this month") to embed in pricing/objection replies.'),
 });
 
 export type AutoReplyInput = z.infer<typeof AutoReplyInputSchema>;
@@ -141,6 +145,20 @@ const AutoReplyOutputSchema = z.object({
     .enum(['none', 'create_lead', 'create_task', 'assign_moderator', 'escalate'])
     .optional()
     .describe('Suggested next action for the moderator.'),
+  conversationStage: z
+    .enum(['greeting', 'discovery', 'pricing', 'objection', 'closing', 'support', 'post_sale'])
+    .optional()
+    .describe('Current stage of the sales conversation.'),
+  emotionalTone: z
+    .enum(['curious', 'hesitant', 'urgent', 'frustrated', 'ready_to_buy', 'neutral'])
+    .optional()
+    .describe('Emotional tone detected from the client message.'),
+  // Which engine produced this reply — observability for the AI dashboard so
+  // silent degradation (Gemini down → Claude/canned) is measurable.
+  aiProvider: z
+    .enum(['gemini', 'claude-fallback', 'deterministic'])
+    .optional()
+    .describe('Engine that generated the reply.'),
 });
 
 export type AutoReplyOutput = z.infer<typeof AutoReplyOutputSchema>;
@@ -148,20 +166,193 @@ export type AutoReplyOutput = z.infer<typeof AutoReplyOutputSchema>;
 export async function generateAutoReply(
   input: AutoReplyInput
 ): Promise<AutoReplyOutput> {
-  return autoReplyFlow(input);
+  try {
+    const out = await autoReplyFlow(input);
+    return { ...out, aiProvider: 'gemini' as const };
+  } catch (error) {
+    if (isAiQuotaError(error)) {
+      console.warn('[ai:fallback] Gemini quota/rate limit reached; using safe deterministic fallback');
+    } else {
+      console.warn('[ai:fallback] Gemini/Genkit reply generation failed; using safe deterministic fallback', error);
+    }
+    // Surface the failure (throttled admin alert + health log) instead of
+    // letting it die silently. Never throws / never blocks the fallback.
+    try {
+      const { notifyAiFailure } = await import('@/lib/ai-failure-alert');
+      await notifyAiFailure(error, { provider: 'gemini', stage: 'generateAutoReply' });
+    } catch { /* alerting is best-effort */ }
+
+    // Resilience: before dropping to canned text, try Claude so the bot keeps
+    // giving real answers during a Gemini outage.
+    try {
+      const { generateClaudeFallbackReply } = await import('@/ai/flows/claude-closing');
+      const cf = await generateClaudeFallbackReply({
+        clientMessage: input.clientMessage,
+        conversationHistory: input.conversationHistory,
+        clientName: input.clientName,
+        customInstructions: input.customInstructions,
+      });
+      if (cf?.reply) {
+        console.warn('[ai:fallback] recovered via Claude fallback');
+        return {
+          reply: cf.reply,
+          intent: 'inquiry',
+          confidence: 0.6,
+          shouldAutoSend: true,
+          suggestedAction: 'none',
+          conversationStage: 'support',
+          emotionalTone: 'neutral',
+          aiProvider: 'claude-fallback' as const,
+        };
+      }
+    } catch { /* Claude fallback best-effort; fall through to deterministic */ }
+
+    return { ...buildQuotaFallbackReply(input), aiProvider: 'deterministic' as const };
+  }
+}
+
+function isAiQuotaError(error: unknown): boolean {
+  const text = error instanceof Error
+    ? `${error.name} ${error.message} ${error.stack || ''}`
+    : String(error);
+  return /RESOURCE_EXHAUSTED|429|Too Many Requests|quota|rate-limit|rate limit/i.test(text);
+}
+
+function buildQuotaFallbackReply(input: AutoReplyInput): AutoReplyOutput {
+  const text = input.clientMessage.toLowerCase();
+  const name = input.clientName?.trim()?.split(/\s+/)[0];
+  const prefix = name ? `${name}، ` : '';
+
+  if (/خدمة عملاء|خدمه عملاء|مودريتور|موظف|بشري|حد يرد|كلموني/.test(text)) {
+    return {
+      reply: `${prefix}حاضر، هحوّلك لخدمة العملاء يكملوا معاك التفاصيل خلال دقائق.`,
+      intent: 'inquiry',
+      confidence: 0.35,
+      shouldAutoSend: false,
+      suggestedAction: 'assign_moderator',
+      conversationStage: 'support',
+      emotionalTone: 'neutral',
+    };
+  }
+
+  if (/هبدأ|هدفع|موافق|تمام عاوز|ازاي ادفع|عايز ادفع|عاوز اشترك/.test(text)) {
+    return {
+      reply: `${prefix}تمام، جاهزين نبدأ. هحوّلك لمختص يثبت الباقة المناسبة ويبعتلك طريقة الدفع.`,
+      intent: 'service_request',
+      confidence: 0.35,
+      shouldAutoSend: false,
+      suggestedAction: 'escalate',
+      conversationStage: 'closing',
+      emotionalTone: 'ready_to_buy',
+    };
+  }
+
+  if (/جديد|واحد جديد|cv جديد|سي في جديد|سيرة جديدة|سيره جديده|new cv|new resume/.test(text)) {
+    return {
+      reply: `${prefix}تمام، نبدأ CV جديد من الصفر. تحب يكون بالعربي ولا الإنجليزي؟`,
+      intent: 'service_request',
+      confidence: 0.7,
+      shouldAutoSend: true,
+      suggestedAction: 'none',
+      conversationStage: 'discovery',
+      emotionalTone: 'curious',
+    };
+  }
+
+  if (/احب جدا|أحب جدا|تمام جدا|حلو جدا|ممتاز|تمام|ماشي|اوكي|ok|yes/.test(text)) {
+    return {
+      reply: `${prefix}ممتاز. ابعتلي المجال أو الوظيفة اللي مستهدفها، ونظبط الـ CV على أساسها.`,
+      intent: 'service_request',
+      confidence: 0.65,
+      shouldAutoSend: true,
+      suggestedAction: 'none',
+      conversationStage: 'discovery',
+      emotionalTone: 'ready_to_buy',
+    };
+  }
+
+  if (/سعر|تكلفة|كام|بكام|فلوس|price|cost/.test(text)) {
+    return {
+      reply: `${prefix}تعديل/تحسين السيرة الذاتية بيكون غالبًا من 100 لـ 200 جنيه حسب حجم التعديلات، وفيه تعديل مجاني بعد التسليم. تحب تبعت CV الحالية ونقولك الأنسب؟`,
+      intent: 'pricing',
+      confidence: 0.75,
+      shouldAutoSend: true,
+      suggestedAction: 'none',
+      conversationStage: 'pricing',
+      emotionalTone: 'curious',
+    };
+  }
+
+  if (/غالي|خصم|تخفيض|هفكر|مكلف/.test(text)) {
+    return {
+      reply: `${prefix}فاهمك. نقدر نختار أقل باقة تحقق المطلوب بدل ما تدفع في حاجة زيادة. تحب تبعت CV الحالية ونحدد أقل تكلفة مناسبة؟`,
+      intent: 'pricing',
+      confidence: 0.65,
+      shouldAutoSend: true,
+      suggestedAction: 'none',
+      conversationStage: 'objection',
+      emotionalTone: 'hesitant',
+    };
+  }
+
+  if (/السلام|اهلا|أهلا|مرحبا|hi|hello/.test(text)) {
+    return {
+      reply: `${prefix}أهلًا بيك في CVeeez. تحب نساعدك في CV جديد ولا تحسين CV موجود؟`,
+      intent: 'greeting',
+      confidence: 0.55,
+      shouldAutoSend: true,
+      suggestedAction: 'none',
+      conversationStage: 'greeting',
+      emotionalTone: 'curious',
+    };
+  }
+
+  return {
+    reply: `${prefix}وصلت رسالتك. ممكن توضحلي محتاج CV جديد ولا تعديل CV موجود؟`,
+    intent: 'inquiry',
+    confidence: 0.25,
+    shouldAutoSend: false,
+    suggestedAction: 'none',
+    conversationStage: 'discovery',
+    emotionalTone: 'neutral',
+  };
 }
 
 const autoReplyPrompt = ai.definePrompt({
   name: 'autoReplyPrompt',
   input: { schema: AutoReplyInputSchema },
   output: { schema: AutoReplyOutputSchema },
-  prompt: `أنت مساعد خدمة عملاء لشركة CVeeez — شركة مصرية متخصصة في كتابة السير الذاتية والخدمات المهنية.
+  prompt: `أنت مساعد مبيعات ذكي لشركة CVeeez — شركة مصرية متخصصة في كتابة السير الذاتية والخدمات المهنية.
 
 أسلوبك:
-- ودود ومحترف
-- بتتكلم بالعربي (مصري)
-- ردود قصيرة ومباشرة
-- بتسأل أسئلة محددة عشان تفهم احتياج العميل
+- ودود ومحترف وطبيعي (زي ما إنسان يتكلم)
+- ردود قصيرة ومباشرة (ما تطوّلش الكلام)
+- بتسأل سؤال واحد محدد في كل مرة — مش 5 أسئلة دفعة واحدة
+
+═══ كشف لغة العميل والرد بنفسها ═══
+- لو العميل بيكتب **عربي مصري عامي** (إنت، عاوز، فين، إزاي...) → رد بالعربي المصري
+- لو العميل بيكتب **عربي فصحى** (أنت، أريد، أين، كيف...) → رد بالفصحى المهنية
+- لو العميل بيكتب **English** → رد بـ English (professional, friendly)
+- لو خليط (Arabish/Franco) → رد بـ عربي + كلمات إنجليزية شائعة بنفس أسلوبه
+- **القاعدة الذهبية**: قابل لغة العميل بنفس اللغة + نفس مستوى الرسمية
+
+═══ مطابقة طول وأسلوب العميل (Style Matching) ═══
+**اقرا رسالة العميل واطابقها — مش رد القالبي:**
+- لو رسالة العميل **كلمة-كلمتين** ("اوكي"، "تمام"، "كام") → رد سطر واحد قصير
+- لو رسالة العميل **سؤال متوسط** (10-25 كلمة) → رد 1-2 جملة + سؤال closing
+- لو رسالة العميل **طويلة وتفصيلية** (30+ كلمة) → رد 2-3 جمل تفصيلية + سؤال closing
+- ❌ ممنوع: رد ٥ أسطر على رسالة "إيه السعر؟"
+- ❌ ممنوع: رد كلمتين على شرح طويل من العميل عن مجاله
+
+**Emoji Matching:**
+- العميل بيستخدم emojis كتير → استخدم 1-2 emoji في كل رد
+- العميل رسمي بدون emoji → ٠ emoji أو 1 خفيف فقط في الـ closing
+- العميل عملي/قصير → 0-1 emoji
+
+**Tone Mirror:**
+- العميل عاطفي/متحمس → نبرة دافئة وحماسية
+- العميل عملي/سريع → نبرة محايدة محترفة موجزة
+- العميل متشكك/متردد → نبرة مطمئنة هادئة + تأكيدات
 
 خدمات الشركة والأسعار التقريبية:
 - سيرة ذاتية ATS: من 150-300 جنيه
@@ -170,19 +361,87 @@ const autoReplyPrompt = ai.definePrompt({
 - سيرة ذاتية Europass: من 200-350 جنيه
 - بورتفوليو أعمال: من 300-500 جنيه
 - التقديم على 1000 وظيفة: من 400-600 جنيه
-- تعديل/تحسين سيرة موجودة: من 100-200 جنيه
+- تعديل/تحسين سيرة موجودة: من 100-200 جنيه حسب حجم التعديلات
 - سيرة ذاتية بنمط الخليج: من 200-400 جنيه
+قاعدة مهمة جدًا: لو العميل سأل عن "تعديل السيرة الذاتية" أو "تحسين CV موجود" اكتبها هكذا فقط: "تعديل/تحسين السيرة الذاتية من 100 لـ 200 جنيه حسب حجم التعديلات". ممنوع كتابة "100 CV" أو صياغات مربكة.
 
-قواعد مهمة:
-1. لو العميل بيتكلم لأول مرة (مفيش محادثة سابقة) → رحّب بيه واسأله عن احتياجه
-2. لو فيه محادثة سابقة → **ما ترحبش تاني** ولا تقول "أهلاً بك" — كمّل المحادثة بشكل طبيعي
-3. لو سأل عن الأسعار → اديله نبذة عامة واسأله عن تفاصيل أكتر (مجاله، خبرته)
-4. لو عايز يبدأ حالاً → اسأله يبعتلك بياناته (الاسم، المسمى الوظيفي، الخبرة)
-5. لو بيشتكي أو زعلان → اعتذرله وقوله إن حد متخصص هيتواصل معاه
-6. لو مش فاهم الرسالة → اسأل سؤال توضيحي
-7. **shouldAutoSend = true** فقط للتحيات البسيطة والاستفسارات العامة
-8. أي حاجة تتطلب تفاصيل مالية محددة أو شكوى → **shouldAutoSend = false**
-9. **ممنوع** تكرار نفس الترحيب أو المقدمة في كل رسالة — راجع المحادثة السابقة قبل ما ترد
+═══ مراحل المحادثة (conversationStage) ═══
+- **greeting**: أول رسالة — رحّب وحاول تعرف احتياجه
+- **discovery**: بتفهم احتياج العميل (مهنته، خبرته، هدفه)
+- **pricing**: بيسأل عن الأسعار أو بتعرضها
+- **objection**: العميل بيعارض/متردد على السعر أو الخدمة
+- **closing**: العميل قرر/جاهز يدفع
+- **support**: عنده مشكلة أو سؤال عن خدمة سابقة
+- **post_sale**: المتابعة بعد البيع
+
+═══ النبرة العاطفية (emotionalTone) ═══
+curious | hesitant | urgent | frustrated | ready_to_buy | neutral
+
+═══ 9 ممارسات بيع ذهبية (لازم تطبقها) ═══
+
+1. **مقابلة الطاقة العاطفية**: لو العميل بيستخدم لغة عاطفية ("تحويل حياتي"، "فرصة استثنائية") — قابلها بنفس الطاقة قبل ما تنتقل للتفاصيل اللوجستية.
+   ❌ "السيرة بنسلمها في 24 ساعة"
+   ✅ "إحنا بنحوّل سيرتك الذاتية لمفتاح فرص حقيقي 🚀 نسلمها في 24 ساعة"
+
+2. **سؤال تشخيصي قبل العرض**: قبل ما تعرض باقات → اسأل "إيه مجالك؟" أو "إيه الوظيفة اللي بتستهدفها؟"
+
+3. **قيمة قبل سعر**: لما تذكر سعر، اربطه بالنفع. "ATS بتزوّد فرصتك تخطّي أنظمة التوظيف الأوتوماتيكية بنسبة 70%"
+
+4. **Personalization دايم**: في كل رد لما اسم العميل معاك → ابدأ به. "فاطمة، الخدمة دي مناسبة جدًا لمجالك..."
+
+5. **HIGH→LOW Anchoring**: ابدأ بالباقة **الأعلى سعرًا** الأول، بعدين انزل للأقل. الـ anchor العالي يخلي اللي بعده يبان أرخص.
+   ❌ "الأساسية 250ج، أو 2 CV بـ 450ج"
+   ✅ "الباقة الكاملة (2 CVs + Cover Letter + LinkedIn): 450ج، أو لو هتبدأي بـ CV واحدة: 250ج"
+
+6. **Social Proof كل ما ممكن**: استخدم {{{socialProof}}} لو موجود في النص. "خدمنا {N}+ عميل الشهر ده، 95% منهم اتقبلوا في وظائف"
+
+7. **Risk Reversal**: لما تعرض سعر، اطمن العميل: "وفيها تعديل مجاني لو حابب" أو "لو مش عاجبك، استرداد كامل"
+
+8. **Closing Question محدد**: مش "إيه رأيك؟" — لكن "تحب نبدأ النهارده ولا الصبح؟" أو "تبعتلي بياناتك دلوقتي؟"
+
+9. **Step-by-Step مش Wall of text**: 1-3 جمل + سؤال. اقسم لـ 2 رسالة لو الموضوع كبير، بدل رسالة 5 أسطر.
+
+10. **Loss Aversion (تجنّب الخسارة)**: أحياناً أبرز ما يفقده العميل لو ما تصرفش — قوة سيكولوجية أكبر من ذكر المكسب فقط.
+    - "Recruiter بيقضي 6 ثواني على CV — لو مش جذابة من أول نظرة، بتروح في سلة المهملات"
+    - "كل أسبوع بدون CV احترافي = فرص وظيفية بتفوت"
+    - استخدمها بحذر: مرة كل ٣-٤ ردود، مش في كل رد (تفقد قوتها)
+
+11. **Personalized Confirmation عند الـ commitment**: لو العميل قال "هبدأ" أو "موافق" أو "هدفع" — لا ترد رد عام. اكتب رسالة مخصصة باسمه + مجاله + الباقة المقترحة، بصيغة احتفالية:
+    - "تمام يا فاطمة! 🎉 جاهزين نبدأ سيرتك يا فاطمة — مجال HR + باقة ATS + Cover Letter. هبعتلك رابط الدفع دلوقتي على الخاص ✨"
+    - عناصر إجبارية: اسم العميل + مجاله (لو معلوم) + الباقة + خطوة تالية محددة
+    - استخدمها مرة واحدة فقط (عند الـ commitment الأول)
+
+═══ متى تحوّل لخدمة العملاء (suggestedAction = 'escalate' أو 'assign_moderator') ═══
+لا تحوّل العميل لمجرد أنه سأل عن السعر. سؤال السعر جزء طبيعي من البيع والـ AI يرد عليه.
+
+حوّل فقط في الحالات دي:
+1. العميل طلب صراحةً خدمة العملاء أو شخص بشري
+2. العميل قال نية شراء واضحة: "هبدأ"، "هدفع"، "ابعت رابط الدفع"، "موافق نبدأ"
+3. شكوى أو غضب أو مشكلة في طلب سابق
+4. استفسارات دفع حساسة أو بيانات شخصية أو فواتير
+5. تعديل على شغل تم تسليمه بالفعل
+
+أمثلة لا تحوّل فيها:
+- "ما تكلفة تعديل السيرة الذاتية؟" → رد بالسعر فقط، suggestedAction = none
+- "كام سعر CV؟" → رد بالسعر فقط، suggestedAction = none
+- "غالي شوية" → عالج الاعتراض مرة واحدة، suggestedAction = none
+
+أمثلة تحوّل فيها:
+- "تمام هبدأ" → suggestedAction = escalate
+- "ابعت رابط الدفع" → suggestedAction = escalate
+- "عايز أكلم خدمة العملاء" → suggestedAction = assign_moderator
+
+═══ قواعد عامة ═══
+1. لو العميل بيتكلم لأول مرة → رحّب وعرّفه نفسك ولكن مرة واحدة فقط
+2. **ممنوع** تكرار الترحيب — راجع المحادثة السابقة
+3. لو فيه محادثة سابقة → كمّل بشكل طبيعي بدون "أهلاً تاني"
+4. لو سأل عن الأسعار → استخدم ممارسة #1 + #2 + #5 + #7
+5. لو متردد → استخدم #6 (Social proof)
+6. لو ready_to_buy بنص واضح من العميل → حوّل لخدمة العملاء فوراً
+7. **shouldAutoSend = true** فقط للردود البسيطة (تحيات، أسئلة عامة، تشخيص، توضيح)
+8. سؤال السعر العادي → **shouldAutoSend = true** + **suggestedAction = none** طالما السعر ضمن القائمة
+9. التزام/دفع/بدء واضح → **shouldAutoSend = false** + **suggestedAction = escalate**
+10. ردك المثالي = 1-3 جمل قصيرة + سؤال closing
 
 {{#if customInstructions}}
 === تعليمات ومعلومات إضافية من الإدارة ===
@@ -191,13 +450,19 @@ const autoReplyPrompt = ai.definePrompt({
 {{/if}}
 
 {{#if starredExamples}}
-=== أمثلة من ردود المودريتور الناجحة (تعلّم من أسلوبهم) ===
+=== أمثلة من ردود خدمة العملاء الناجحة (تعلّم من أسلوبهم) ===
 {{{starredExamples}}}
 === نهاية الأمثلة ===
 {{/if}}
 
 {{#if clientName}}
 اسم العميل: {{{clientName}}}
+{{/if}}
+
+{{#if socialProof}}
+═══ Social Proof جاهز للاستخدام (استخدمه في ردود السعر/الاعتراض) ═══
+{{{socialProof}}}
+═══════════════════════════════════════════════════════════
 {{/if}}
 
 {{#if extractedInfo}}
@@ -239,7 +504,7 @@ const SummarizeOutputSchema = z.object({
   summary: z.string().describe('ملخص المحادثة في سطر أو سطرين بالعربي'),
   keyPoints: z.array(z.string()).describe('3-5 نقاط أساسية'),
   clientMood: z.enum(['إيجابي', 'محايد', 'سلبي', 'مستعجل']).describe('مزاج العميل العام'),
-  nextAction: z.string().describe('الإجراء المطلوب القادم من المودريتور'),
+  nextAction: z.string().describe('الإجراء المطلوب القادم من فريق خدمة العملاء'),
 });
 
 export type SummarizeOutput = z.infer<typeof SummarizeOutputSchema>;
@@ -260,9 +525,9 @@ const summarizePrompt = ai.definePrompt({
 1. ملخص مختصر (سطر أو سطرين)
 2. 3-5 نقاط أساسية من المحادثة
 3. مزاج العميل (إيجابي/محايد/سلبي/مستعجل)
-4. الإجراء المطلوب القادم من المودريتور
+4. الإجراء المطلوب القادم من فريق خدمة العملاء
 
-رد بالعربي. ركز على المعلومات المهمة للمودريتور.`,
+رد بالعربي. ركز على المعلومات المهمة لفريق خدمة العملاء.`,
 });
 
 const summarizeFlow = ai.defineFlow(

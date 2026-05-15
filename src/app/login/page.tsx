@@ -9,7 +9,8 @@ import { Lock, Mail } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import React from "react";
-import { getAuth, signInWithEmailAndPassword } from "firebase/auth";
+import { getAuth, signInWithEmailAndPassword, setPersistence, indexedDBLocalPersistence, browserLocalPersistence, onAuthStateChanged } from "firebase/auth";
+import { Capacitor } from "@capacitor/core";
 import { useFirebaseApp } from "@/firebase";
 
 export default function LoginPage() {
@@ -21,11 +22,43 @@ export default function LoginPage() {
   const [password, setPassword] = React.useState('');
   const [loading, setLoading] = React.useState(false);
 
+  // If user is already signed in (e.g., bridge restored their session), go to dashboard
+  React.useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (user) router.replace('/dashboard');
+    });
+    return () => unsubscribe();
+  }, [auth, router]);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     try {
+      // JS SDK FIRST — this is what useUser/Firestore depends on. MUST succeed before navigating.
+      try {
+        await setPersistence(auth, indexedDBLocalPersistence);
+      } catch {
+        await setPersistence(auth, browserLocalPersistence).catch(() => {});
+      }
       await signInWithEmailAndPassword(auth, email, password);
+
+      // Native plugin (best-effort — for native session restoration on app restart)
+      if (Capacitor.isNativePlatform()) {
+        try {
+          const { FirebaseAuthentication } = await import('@capacitor-firebase/authentication');
+          await FirebaseAuthentication.signInWithEmailAndPassword({ email, password });
+        } catch (nativeErr: any) {
+          console.warn('[auth] native plugin failed (non-critical):', nativeErr?.message);
+        }
+      }
+
+      // Save credentials in encrypted Preferences for auto-restore on app restart
+      try {
+        const { saveCredentials } = await import('@/lib/native/auth-storage');
+        await saveCredentials(email, password);
+      } catch (storeErr) {
+        console.warn('[auth] save credentials failed:', storeErr);
+      }
       router.push('/dashboard');
     } catch (error: any) {
       toast({

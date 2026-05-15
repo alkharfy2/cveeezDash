@@ -3,8 +3,9 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useUser, useFirestore } from '@/firebase';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { collection, query, orderBy, onSnapshot } from 'firebase/firestore';
-import { Loader2, Sparkles, Settings2 } from 'lucide-react';
+import { collection, query, where, orderBy, onSnapshot, limit, Timestamp, getDocs } from 'firebase/firestore';
+import { Capacitor } from '@capacitor/core';
+import { Loader2, Sparkles, Settings2, Zap } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ConversationList, type ConversationItem } from '@/components/whatsapp/conversation-list';
 import { ChatPanel } from '@/components/whatsapp/chat-panel';
@@ -13,6 +14,28 @@ import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
 import Link from 'next/link';
 
 const ALLOWED_ROLES = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
+
+// Platform-aware conversation scope:
+// - Mobile app (Capacitor): today + yesterday + any tagged "purchased"/"completed"
+// - Web: all conversations (with optional month filter)
+const TAGGED_FILTER = ['purchased', 'completed'];
+
+function getStartOfYesterdayTimestamp(): Timestamp {
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  yesterday.setHours(0, 0, 0, 0);
+  return Timestamp.fromDate(yesterday);
+}
+
+function getMonthRange(monthKey: string): { start: Timestamp; end: Timestamp } {
+  // monthKey format: "YYYY-MM" e.g. "2026-04"
+  const [yearStr, monthStr] = monthKey.split('-');
+  const year = parseInt(yearStr, 10);
+  const month = parseInt(monthStr, 10) - 1; // JS months are 0-indexed
+  const start = new Date(year, month, 1, 0, 0, 0, 0);
+  const end = new Date(year, month + 1, 1, 0, 0, 0, 0);
+  return { start: Timestamp.fromDate(start), end: Timestamp.fromDate(end) };
+}
 
 export default function WhatsAppInboxPage() {
   const { user, loading: userLoading } = useUser();
@@ -29,6 +52,13 @@ export default function WhatsAppInboxPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileShowChat, setMobileShowChat] = useState(false);
   const [channelFilter, setChannelFilter] = useState<'all' | WhatsAppChannel>('all');
+  // Month filter (web only — null = all/recent, "YYYY-MM" = specific month)
+  const [monthFilter, setMonthFilter] = useState<string | null>(null);
+  // Moderator-only: when on, show only conversations assigned to me + unassigned
+  const [myConvsOnly, setMyConvsOnly] = useState(false);
+  // Admin-only: filter conversations by a chosen active moderator (null = all)
+  const [activeModerators, setActiveModerators] = useState<{ id: string; name: string }[]>([]);
+  const [selectedModeratorId, setSelectedModeratorId] = useState<string | null>(null);
   const selectedConvRef = useRef<string | null>(null);
   const pendingNewConvRef = useRef<{ id: string; channel: WhatsAppChannel } | null>(null);
 
@@ -60,6 +90,34 @@ export default function WhatsAppInboxPage() {
     }).catch(() => {});
   }, [userId, userRole]);
 
+  // Toggle full-screen chat mode on mobile (hides BottomNav + Header + padding)
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (mobileShowChat) {
+      document.body.classList.add('whatsapp-chat-open');
+    } else {
+      document.body.classList.remove('whatsapp-chat-open');
+    }
+    return () => {
+      document.body.classList.remove('whatsapp-chat-open');
+    };
+  }, [mobileShowChat]);
+
+  // Native Android back button: when in chat view, back returns to conversation list
+  useEffect(() => {
+    if (!mobileShowChat) return;
+    let cleanup: (() => void) | undefined;
+    import('@/lib/native/setup').then(({ pushBackHandler }) => {
+      cleanup = pushBackHandler(() => {
+        setMobileShowChat(false);
+        return true;
+      });
+    }).catch(() => {});
+    return () => {
+      if (cleanup) cleanup();
+    };
+  }, [mobileShowChat]);
+
   // Keep ref in sync with selected conversation
   useEffect(() => {
     selectedConvRef.current = selectedConv?.id ?? null;
@@ -72,55 +130,107 @@ export default function WhatsAppInboxPage() {
     }
   }, [user, userLoading, userRole, router]);
 
-  // Real-time conversations listener (Cveeez)
+  // Admin-only: load active moderators once (one-time read, no live listener).
+  useEffect(() => {
+    if (!firestore || userRole !== 'admin') return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const snap = await getDocs(query(collection(firestore, 'users'), where('role', '==', 'moderator')));
+        if (cancelled) return;
+        const list = snap.docs
+          .map(d => ({ id: d.id, ...(d.data() as { name?: string; isActive?: boolean }) }))
+          .filter(u => u.isActive !== false)
+          .map(u => ({ id: u.id, name: u.name || u.id }))
+          .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+        setActiveModerators(list);
+      } catch (e) {
+        console.error('Failed to load active moderators:', e);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [firestore, userRole]);
+
+  // Real-time conversations listener (Cveeez) — platform-aware scope
   useEffect(() => {
     if (!firestore) return;
+    const isApp = Capacitor.isNativePlatform();
 
-    const q = query(
-      collection(firestore, 'whatsapp_conversations'),
-      orderBy('lastMessageAt', 'desc')
-    );
+    const baseRef = collection(firestore, 'whatsapp_conversations');
+    let recentQ;
+    if (isApp) {
+      // Mobile: today's conversations only (lighter)
+      recentQ = query(baseRef, where('lastMessageAt', '>=', getStartOfYesterdayTimestamp()), orderBy('lastMessageAt', 'desc'), limit(150));
+    } else if (monthFilter) {
+      // Web with month filter: that specific month range. Kept at the
+      // production-proven 2000 cap so no month's conversations are hidden.
+      const { start, end } = getMonthRange(monthFilter);
+      recentQ = query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(2000));
+    } else {
+      // Web default: production-proven 1000. Restored from an over-aggressive
+      // 400 cap that hid active conversations. Real webhook-side savings come
+      // from the broadcast-scan caches, not from starving this list.
+      recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(1000));
+    }
 
-    const unsubscribe = onSnapshot(
-      q,
+    let taggedConvsCache: ConversationItem[] = [];
+    let recentConvsCache: ConversationItem[] = [];
+
+    const merge = () => {
+      const map = new Map<string, ConversationItem>();
+      for (const c of [...recentConvsCache, ...taggedConvsCache]) map.set(c.id, c);
+      const merged = Array.from(map.values());
+      merged.sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
+      setConversations(merged);
+      setConvsLoading(false);
+    };
+
+    const handleRecentSnapshot = () => {
+      const allConvs = [...recentConvsCache, ...taggedConvsCache];
+      const seen = new Set<string>();
+      const convs = allConvs.filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
+
+      // Auto-select conversation from URL query param (e.g., from follow-up page)
+      if (pendingConversationId.current) {
+        const target = convs.find((c) => c.id === pendingConversationId.current);
+        if (target) {
+          setSelectedConv(target);
+          setMobileShowChat(true);
+        }
+        pendingConversationId.current = null;
+        return;
+      }
+
+      // Update selected conversation data via ref (avoids stale closure)
+      const currentId = selectedConvRef.current;
+      if (currentId) {
+        const updated = convs.find((c) => c.id === currentId);
+        if (updated) setSelectedConv(updated);
+      }
+
+      // Auto-select new conversation created via NewConversationDialog
+      if (pendingNewConvRef.current?.channel === 'cveeez') {
+        const target = convs.find((c) => c.id === pendingNewConvRef.current!.id);
+        if (target) {
+          setSelectedConv(target);
+          setMobileShowChat(true);
+          selectedConvRef.current = target.id;
+          pendingNewConvRef.current = null;
+        }
+      }
+    };
+
+    const unsubRecent = onSnapshot(
+      recentQ,
       { includeMetadataChanges: true },
       (snapshot) => {
-        const convs = snapshot.docs.map((doc) => ({
+        recentConvsCache = snapshot.docs.map((doc) => ({
           id: doc.id,
           ...doc.data(),
           channel: 'cveeez' as const,
         })) as ConversationItem[];
-        setConversations(convs);
-        setConvsLoading(false);
-
-        // Auto-select conversation from URL query param (e.g., from follow-up page)
-        if (pendingConversationId.current) {
-          const target = convs.find((c) => c.id === pendingConversationId.current);
-          if (target) {
-            setSelectedConv(target);
-            setMobileShowChat(true);
-          }
-          pendingConversationId.current = null;
-          return;
-        }
-
-        // Update selected conversation data via ref (avoids stale closure)
-        const currentId = selectedConvRef.current;
-        if (currentId) {
-          const updated = convs.find((c) => c.id === currentId);
-          if (updated) setSelectedConv(updated);
-        }
-
-        // Auto-select new conversation created via NewConversationDialog
-        if (pendingNewConvRef.current?.channel === 'cveeez') {
-          const target = convs.find((c) => c.id === pendingNewConvRef.current!.id);
-          if (target) {
-            setSelectedConv(target);
-            setMobileShowChat(true);
-            selectedConvRef.current = target.id;
-            pendingNewConvRef.current = null;
-          }
-        }
+        merge();
+        handleRecentSnapshot();
       },
       (error) => {
         console.error('Error listening to conversations:', error);
@@ -128,47 +238,96 @@ export default function WhatsAppInboxPage() {
       }
     );
 
-    return () => unsubscribe();
-  }, [firestore]);
+    // Mobile-only: also subscribe to tagged conversations (purchased/completed) regardless of date
+    let unsubTagged: (() => void) | null = null;
+    if (isApp) {
+      const taggedQ = query(
+        baseRef,
+        where('tags', 'array-contains-any', TAGGED_FILTER),
+        orderBy('lastMessageAt', 'desc'),
+        limit(100)
+      );
+      unsubTagged = onSnapshot(
+        taggedQ,
+        (snapshot) => {
+          taggedConvsCache = snapshot.docs.map((doc) => ({
+            id: doc.id,
+            ...doc.data(),
+            channel: 'cveeez' as const,
+          })) as ConversationItem[];
+          merge();
+        },
+        (err) => console.warn('Tagged conversations listener error:', err)
+      );
+    }
 
-  // Real-time conversations listener (PromptMaster / Sales)
+    return () => {
+      unsubRecent();
+      if (unsubTagged) unsubTagged();
+    };
+  }, [firestore, monthFilter]);
+
+  // Real-time conversations listener (PromptMaster / Sales) — platform-aware scope
   useEffect(() => {
     if (!firestore) return;
+    const isApp = Capacitor.isNativePlatform();
 
-    const q = query(
-      collection(firestore, 'sales_whatsapp_conversations'),
-      orderBy('lastMessageAt', 'desc')
-    );
+    const baseRef = collection(firestore, 'sales_whatsapp_conversations');
+    let recentQ;
+    if (isApp) {
+      recentQ = query(baseRef, where('lastMessageAt', '>=', getStartOfYesterdayTimestamp()), orderBy('lastMessageAt', 'desc'), limit(150));
+    } else if (monthFilter) {
+      const { start, end } = getMonthRange(monthFilter);
+      recentQ = query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(2000));
+    } else {
+      recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(1000));
+    }
 
-    const unsubscribe = onSnapshot(
-      q,
+    let recentSalesCache: ConversationItem[] = [];
+    let taggedSalesCache: ConversationItem[] = [];
+
+    const mergeSales = () => {
+      const map = new Map<string, ConversationItem>();
+      for (const c of [...recentSalesCache, ...taggedSalesCache]) map.set(c.id, c);
+      const merged = Array.from(map.values());
+      merged.sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
+      setSalesConversations(merged);
+      setSalesConvsLoading(false);
+    };
+
+    const handleSalesSnapshot = () => {
+      const allConvs = [...recentSalesCache, ...taggedSalesCache];
+      const seen = new Set<string>();
+      const convs = allConvs.filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
+
+      const currentId = selectedConvRef.current;
+      if (currentId) {
+        const updated = convs.find((c) => c.id === currentId);
+        if (updated) setSelectedConv(updated);
+      }
+
+      if (pendingNewConvRef.current?.channel === 'promptmaster') {
+        const target = convs.find((c) => c.id === pendingNewConvRef.current!.id);
+        if (target) {
+          setSelectedConv(target);
+          setMobileShowChat(true);
+          selectedConvRef.current = target.id;
+          pendingNewConvRef.current = null;
+        }
+      }
+    };
+
+    const unsubRecent = onSnapshot(
+      recentQ,
       { includeMetadataChanges: true },
       (snapshot) => {
-        const convs = snapshot.docs.map((doc) => ({
+        recentSalesCache = snapshot.docs.map((doc) => ({
           id: doc.id,
           ...doc.data(),
           channel: 'promptmaster' as const,
         })) as ConversationItem[];
-        setSalesConversations(convs);
-        setSalesConvsLoading(false);
-
-        // Update selected conversation if it's a sales one
-        const currentId = selectedConvRef.current;
-        if (currentId) {
-          const updated = convs.find((c) => c.id === currentId);
-          if (updated) setSelectedConv(updated);
-        }
-
-        // Auto-select new conversation created via NewConversationDialog
-        if (pendingNewConvRef.current?.channel === 'promptmaster') {
-          const target = convs.find((c) => c.id === pendingNewConvRef.current!.id);
-          if (target) {
-            setSelectedConv(target);
-            setMobileShowChat(true);
-            selectedConvRef.current = target.id;
-            pendingNewConvRef.current = null;
-          }
-        }
+        mergeSales();
+        handleSalesSnapshot();
       },
       (error) => {
         console.error('Error listening to sales conversations:', error);
@@ -176,18 +335,58 @@ export default function WhatsAppInboxPage() {
       }
     );
 
-    return () => unsubscribe();
-  }, [firestore]);
+    let unsubTagged: (() => void) | null = null;
+    if (isApp) {
+      const taggedQ = query(
+        baseRef,
+        where('tags', 'array-contains-any', TAGGED_FILTER),
+        orderBy('lastMessageAt', 'desc'),
+        limit(100)
+      );
+      unsubTagged = onSnapshot(
+        taggedQ,
+        (snapshot) => {
+          taggedSalesCache = snapshot.docs.map((doc) => ({
+            id: doc.id,
+            ...doc.data(),
+            channel: 'promptmaster' as const,
+          })) as ConversationItem[];
+          mergeSales();
+        },
+        (err) => console.warn('Tagged sales conversations listener error:', err)
+      );
+    }
+
+    return () => {
+      unsubRecent();
+      if (unsubTagged) unsubTagged();
+    };
+  }, [firestore, monthFilter]);
 
   // Merge and sort conversations from both channels
   const allConversations = useMemo(() => {
-    const merged = [...conversations, ...salesConversations];
+    let merged = [...conversations, ...salesConversations];
     merged.sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
     if (channelFilter !== 'all') {
-      return merged.filter(c => c.channel === channelFilter);
+      merged = merged.filter(c => c.channel === channelFilter);
+    }
+    // Moderator "my conversations" filter: assigned to me OR unassigned
+    // (so they can pick up new ones). Conversations assigned to another
+    // moderator or to 'AI' are hidden while the toggle is on.
+    if (myConvsOnly && userRole === 'moderator' && userId) {
+      merged = merged.filter(c => {
+        const assigned = (c as { assignedModerator?: string }).assignedModerator;
+        return assigned === userId || !assigned;
+      });
+    }
+    // Admin-only: show only the selected moderator's conversations
+    if (userRole === 'admin' && selectedModeratorId) {
+      merged = merged.filter(
+        c => (c as { assignedModerator?: string }).assignedModerator === selectedModeratorId,
+      );
     }
     return merged;
-  }, [conversations, salesConversations, channelFilter]);
+  }, [conversations, salesConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId]);
 
   const handleSelectConversation = (conv: ConversationItem) => {
     setSelectedConv(conv);
@@ -228,19 +427,29 @@ export default function WhatsAppInboxPage() {
   }
 
   return (
-    <div className="flex flex-col h-[calc(100vh-8rem)] md:h-[calc(100vh-6rem)]">
-      {/* Header with settings link (admin only) */}
-      {userRole === 'admin' && (
-        <div className="flex items-center justify-between px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-t-lg shrink-0">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-purple-500" />
-            <span className="text-sm font-medium">واتساب CVeeez</span>
+    <div className={cn(
+      'whatsapp-chat-shell flex flex-col md:h-[calc(100vh-6rem)]',
+      mobileShowChat ? 'h-[100dvh]' : 'h-[calc(100dvh-8rem)] md:h-[calc(100vh-6rem)]'
+    )}>
+      {/* Header with settings link (admin only) — hidden on mobile when chat is open */}
+      {userRole === 'admin' && !mobileShowChat && (
+        <div className="flex items-center justify-between px-2 sm:px-3 py-1.5 sm:py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-t-lg shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <Sparkles className="h-4 w-4 text-purple-500 shrink-0" />
+            <span className="text-xs sm:text-sm font-medium truncate">واتساب CVeeez</span>
           </div>
-          <Link href="/dashboard/whatsapp/settings">
-            <Button variant="ghost" size="icon" className="h-8 w-8" title="الإعدادات">
-              <Settings2 className="h-4 w-4" />
-            </Button>
-          </Link>
+          <div className="flex items-center gap-1 shrink-0">
+            <Link href="/dashboard/whatsapp/follow-up-settings">
+              <Button variant="ghost" size="icon" className="h-8 w-8" title="المتابعة الذكية">
+                <Zap className="h-4 w-4 text-emerald-600" />
+              </Button>
+            </Link>
+            <Link href="/dashboard/whatsapp/settings">
+              <Button variant="ghost" size="icon" className="h-8 w-8" title="الإعدادات">
+                <Settings2 className="h-4 w-4" />
+              </Button>
+            </Link>
+          </div>
         </div>
       )}
 
@@ -264,6 +473,13 @@ export default function WhatsAppInboxPage() {
           userId={userId}
           currentChannel={channelFilter !== 'all' ? channelFilter : 'cveeez'}
           onNewConversation={handleNewConversation}
+          monthFilter={monthFilter}
+          onMonthFilterChange={setMonthFilter}
+          mineOnly={myConvsOnly}
+          onMineOnlyChange={userRole === 'moderator' ? setMyConvsOnly : undefined}
+          moderatorOptions={userRole === 'admin' ? activeModerators : undefined}
+          selectedModeratorId={selectedModeratorId}
+          onSelectedModeratorChange={userRole === 'admin' ? setSelectedModeratorId : undefined}
         />
       </div>
 

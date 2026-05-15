@@ -49,7 +49,7 @@ export function CtaUrlButton({ onSend, disabled }: CtaUrlButtonProps) {
           <ExternalLink className="h-4 w-4" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-72 p-3" align="start" side="top">
+      <PopoverContent className="w-[min(90vw,288px)] p-3" align="start" side="top">
         <p className="text-xs font-medium mb-2">🔗 إرسال رابط بزر CTA</p>
         <div className="space-y-2">
           <div>

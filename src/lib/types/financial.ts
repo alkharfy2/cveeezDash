@@ -1,0 +1,253 @@
+import { Timestamp } from 'firebase/firestore';
+import type { ServiceType } from './task';
+
+export type PaymentVerificationStatus = 'pending' | 'matched' | 'mismatched' | 'approved';
+
+export interface PaymentVerificationLog {
+  id: string;
+  taskId: string;
+  taskRef: string;
+  clientId?: string;
+  clientName: string;
+  clientPhone: string;
+  moderatorId: string;
+  moderatorName?: string;
+  recordedAmount: number;
+  extractedAmount: number;
+  difference: number;
+  differencePercentage: number;
+  paymentScreenshots: string[];
+  status: PaymentVerificationStatus;
+  approvedBy?: string;
+  approvedByName?: string;
+  approvedAt?: Timestamp;
+  approvalNote?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+}
+
+export interface UserPayout {
+  userId: string;
+  userName: string;
+  servicesCount: number;
+  totalRevenue: number;
+  advertisingCost: number;
+  netProfit: number;
+  salary: number;
+  percentage: number;
+  defaultPercentage: number;
+  isCustomPercentage: boolean;
+}
+
+export interface ManagerPayout {
+  userId: string;
+  userName: string;
+  managerType: 'designer_manager' | 'moderator_manager';
+  teamTotalNetProfit: number;
+  salary: number;
+  percentage: number;
+  defaultPercentage: number;
+  isCustomPercentage: boolean;
+  teamMembersCount: number;
+}
+
+export interface MonthlySalary {
+  id: string;
+  year: number;
+  month: number;
+  advertisingCost: number;
+  totalServices: number;
+  costPerService: number;
+  designerPayouts: { [userId: string]: UserPayout };
+  moderatorPayouts: { [userId: string]: UserPayout };
+  managerPayouts?: { [userId: string]: ManagerPayout };
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+  createdBy: string;
+}
+
+export type InvoiceStatus = 'draft' | 'sent' | 'paid' | 'cancelled';
+
+export interface InvoiceItem {
+  description: string;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+  serviceType?: ServiceType;
+}
+
+export interface Invoice {
+  id: string;
+  invoiceNumber: string;
+  clientId?: string;
+  clientName: string;
+  clientEmail?: string;
+  clientPhone: string;
+  clientAddress?: string;
+  companyName: string;
+  companyAddress: string;
+  companyPhone: string;
+  companyEmail: string;
+  companyTaxId?: string;
+  companyLogo?: string;
+  items: InvoiceItem[];
+  subtotal: number;
+  taxRate: number;
+  taxAmount: number;
+  discount: number;
+  total: number;
+  paidAmount: number;
+  remainingAmount: number;
+  paymentMethod?: string;
+  issueDate: Timestamp;
+  dueDate: Timestamp;
+  paidDate?: Timestamp;
+  status: InvoiceStatus;
+  taskId?: string;
+  taskRef?: string;
+  notes?: string;
+  terms?: string;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
+  createdBy: string;
+  currency: 'EGP' | 'USD' | 'SAR';
+  languageCode: 'ar' | 'en';
+}
+
+export interface FacebookAdSpend {
+  date: string;
+  spend: number;
+  impressions: number;
+  clicks: number;
+  accountId: string;
+}
+
+export interface PaymentBreakdown {
+  method: string;
+  amount: number;
+  count: number;
+}
+
+export interface DailyProfitData {
+  date: Date;
+  totalRevenue: number;
+  adSpend: number;
+  adSpendWithVAT: number;
+  netProfit: number;
+  moderatorShare: number;
+  designerShare: number;
+  ownerProfit: number;
+  clientsCount: number;
+  tasksCount: number;
+  paymentBreakdown: PaymentBreakdown[];
+}
+
+export interface FacebookAPIConfig {
+  appId: string;
+  appSecret: string;
+  accessToken: string;
+  adAccountId: string;
+}
+
+export interface SmsPayment {
+  id: string;
+  sender: string;
+  message: string;
+  extractedAmount: number | null;
+  currency: string;
+  timestamp: Timestamp;
+  receivedAt: Timestamp;
+  sim?: string;
+  receiverNumber?: string;
+  senderName?: string;
+  isMatched: boolean;
+  matchedTaskId?: string;
+  matchedAt?: Timestamp;
+  matchedClientName?: string;
+  matchedFromScreenshot?: boolean;
+  notes?: string;
+}
+
+export interface SmsPaymentsStats {
+  totalMessages: number;
+  totalAmount: number;
+  matchedCount: number;
+  unmatchedCount: number;
+  todayMessages: number;
+  todayAmount: number;
+}
+
+export interface BankTransaction {
+  amount: number;
+  senderName: string;
+  date: string;
+  time: string;
+  description: string;
+  reference?: string;
+}
+
+export interface TaskPaymentForComparison {
+  taskId: string;
+  taskRef: string;
+  clientName: string;
+  clientPhone: string;
+  amount: number;
+  paymentMethod: string;
+  paymentDate?: string;
+  senderName?: string;
+}
+
+export interface MatchedTransaction {
+  pdfTransaction: BankTransaction;
+  taskPayment: TaskPaymentForComparison;
+  matchConfidence: 'high' | 'medium' | 'low';
+}
+
+export interface MissingTransaction {
+  taskPayment: TaskPaymentForComparison;
+  reason: string;
+}
+
+export interface ComparisonSummary {
+  totalInPdf: number;
+  totalInSystem: number;
+  matchedCount: number;
+  missingCount: number;
+  totalAmountPdf: number;
+  totalAmountSystem: number;
+}
+
+export interface InstapayComparisonResult {
+  success: boolean;
+  comparisonId?: string;
+  month: string;
+  summary: ComparisonSummary;
+  matched: MatchedTransaction[];
+  missing: MissingTransaction[];
+  error?: string;
+}
+
+export interface InstapayComparisonRecord {
+  id: string;
+  comparedAt: Date | string;
+  month: string;
+  comparedBy: string;
+  summary: ComparisonSummary;
+  matchedCount: number;
+  missingCount: number;
+  matchedTasks: Array<{
+    taskId: string;
+    taskRef: string;
+    amount: number;
+    clientName: string;
+    pdfSenderName: string;
+    confidence: 'high' | 'medium' | 'low';
+  }>;
+  missingTasks: Array<{
+    taskId: string;
+    taskRef: string;
+    amount: number;
+    clientName: string;
+    reason: string;
+  }>;
+}

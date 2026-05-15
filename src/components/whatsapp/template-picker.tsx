@@ -145,12 +145,12 @@ export function TemplateSendPicker({ onSendTemplate, disabled, channel }: Templa
           <LayoutTemplate className="h-4 w-4" />
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-[95vw] sm:max-w-md">
-        <DialogHeader>
+      <DialogContent className="w-[95vw] max-w-md max-h-[85dvh] flex flex-col p-4 sm:p-6">
+        <DialogHeader className="shrink-0">
           <DialogTitle>إرسال قالب واتساب</DialogTitle>
         </DialogHeader>
 
-        <div className="relative">
+        <div className="relative shrink-0">
           <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
             placeholder="بحث عن قالب..."
@@ -160,7 +160,7 @@ export function TemplateSendPicker({ onSendTemplate, disabled, channel }: Templa
           />
         </div>
 
-        <ScrollArea className="max-h-[400px]">
+        <ScrollArea className="flex-1 min-h-0 max-h-[60dvh]">
           {loading ? (
             <div className="flex items-center justify-center py-10">
               <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />

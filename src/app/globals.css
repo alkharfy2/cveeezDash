@@ -18,6 +18,33 @@
   --touch-target-size: 44px;
 }
 
+/* WhatsApp full-screen chat mode (mobile only) */
+@media (max-width: 767px) {
+  body.whatsapp-chat-open nav.md\:hidden,
+  body.whatsapp-chat-open header.md\:hidden,
+  body.whatsapp-chat-open [data-mobile-header="true"] {
+    display: none !important;
+  }
+  body.whatsapp-chat-open main {
+    padding: 0 !important;
+    padding-bottom: 0 !important;
+  }
+  /* Honor iOS notch / Android status-bar safe-area when chat is full-screen */
+  body.whatsapp-chat-open .whatsapp-chat-shell {
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+/* Hide horizontal scrollbar on chips/badges containers */
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
 /* Base Body Styles - Mobile First */
 body {
   font-family: Arial, Helvetica, sans-serif;
@@ -720,5 +747,40 @@ button, a[role="button"], [role="button"] {
 @media (min-width: 768px) {
   .fab {
     @apply bottom-8 right-8 h-12 w-12;
+  }
+}
+
+/* =====================================================
+   WhatsApp inbox — mobile responsiveness helpers
+   ===================================================== */
+
+/* Auto resizable textarea fix for mobile */
+.wa-composer textarea {
+  font-size: 16px; /* prevents iOS auto-zoom on focus */
+}
+
+/* Mobile breakpoint for WhatsApp chat shell */
+@media (max-width: 767px) {
+  /* Reduce internal padding on chat header rows */
+  .wa-chat-header {
+    padding-left: 0.5rem !important;
+    padding-right: 0.5rem !important;
+  }
+  /* Quick-reply suggestion chip row should wrap rather than overflow */
+  .wa-quick-suggestions {
+    flex-wrap: wrap;
+    overflow-x: visible !important;
+  }
+  /* Composer toolbar: more compact spacing */
+  .wa-composer-toolbar {
+    padding-left: 0.5rem !important;
+    padding-right: 0.5rem !important;
+  }
+}
+
+/* On very small phones, message bubbles should take more width */
+@media (max-width: 479px) {
+  .wa-bubble {
+    max-width: 88% !important;
   }
 }

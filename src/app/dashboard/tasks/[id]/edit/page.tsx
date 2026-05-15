@@ -20,7 +20,6 @@ import { useUser, useFirestore } from '@/firebase';
 import { doc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { ArrowLeft, Save, Loader2, MessageSquare, Lock, Check, AlertCircle } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
-import { updateTaskInAirtable, createTaskInAirtable, findTaskInAirtableByFirestoreId, getUserName } from '@/lib/airtable-service';
 import { getAvailableSmsPayments, linkSmsPaymentToTask, formatSmsPaymentForDropdown } from '@/lib/sms-matching-service';
 import type { SmsPayment } from '@/lib/types';
 
@@ -235,54 +234,33 @@ setSaving(true);
         updateData.financialRemaining = remaining;
       }
 
-      // الحصول على أسماء المصمم والمودريتور
-      const designerName = task.designerId ? await getUserName(task.designerId) : '';
-      const moderatorName = task.moderatorId ? await getUserName(task.moderatorId) : '';
-
-      // تحضير البيانات لـ Airtable
-      const airtableData = {
-        ...task,
-        ...updateData,
-        designerName,
-        moderatorName,
-        id: task.id, // Firestore ID
-        updatedAt: new Date(),
-        ...(status === 'done' && !task.completedAt ? { completedAt: new Date() } : {}),
-      };
-
-      // التحديث في Airtable
-      let airtableRecordId = task.airtableRecordId;
-
-      try {
-        if (airtableRecordId) {
-          // تحديث السجل الموجود
-          await updateTaskInAirtable(airtableRecordId, airtableData);
-        } else {
-          // البحث عن السجل بواسطة Firestore ID
-          const foundRecordId = await findTaskInAirtableByFirestoreId(task.id);
-          if (foundRecordId) {
-            // تحديث السجل الموجود
-            await updateTaskInAirtable(foundRecordId, airtableData);
-            updateData.airtableRecordId = foundRecordId;
-          } else {
-            // إنشاء سجل جديد
-            const newRecordId = await createTaskInAirtable(airtableData);
-            updateData.airtableRecordId = newRecordId;
-          }
-        }
-      } catch (airtableError: any) {
-        console.error('Airtable error:', airtableError);
-        toast({
-          variant: 'destructive',
-          title: 'فشل التحديث في Airtable',
-          description: airtableError.message
-        });
-        setSaving(false);
-        return; // إيقاف العملية إذا فشل Airtable
-      }
-
       // Update task in Firebase
       await updateDoc(doc(firestore, 'tasks', task.id), updateData);
+
+      // مزامنة Airtable في الخلفية — لا توقف حفظ التعديل لو فشلت
+      fetch('/api/airtable/sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ table: 'tasks', firestoreId: task.id }),
+      }).catch(() => {});
+
+      // Fire WhatsApp follow-up trigger only if status actually changed
+      if (status !== task.status) {
+        fetch('/api/whatsapp/task-trigger', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            task: {
+              id: task.id,
+              taskId: task.taskId,
+              clientName: clientName.trim(),
+              clientPhone: clientPhone.trim(),
+              clientWhatsapp: clientWhatsapp.trim(),
+            },
+            newStatus: status,
+          }),
+        }).catch((err) => console.error('Task trigger failed:', err));
+      }
 
       // ربط رسائل SMS بالمهمة (إذا تم اختيار رسالة جديدة)
       try {

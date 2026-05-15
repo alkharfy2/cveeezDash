@@ -39,6 +39,30 @@ import {
 import { uploadMultipleFiles } from '@/lib/storage-service';
 import { STORAGE_FOLDERS } from '@/lib/r2';
 import { notifyTaskStatusChanged, notifyDeliveryUploaded } from '@/lib/notifications';
+
+// Fire-and-forget: tells the WhatsApp follow-up engine to schedule a utility
+// template (5 min later) when a task transitions into a status that has an
+// approved Meta template mapped (e.g. to_review → cveeez_task_review).
+async function triggerTaskStatusTemplate(task: any, newStatus: string) {
+  try {
+    await fetch('/api/whatsapp/task-trigger', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        task: {
+          id: task.id,
+          taskId: task.taskId,
+          clientName: task.clientName,
+          clientPhone: task.clientPhone,
+          clientWhatsapp: task.clientWhatsapp,
+        },
+        newStatus,
+      }),
+    });
+  } catch (err) {
+    console.error('Task trigger failed:', err);
+  }
+}
 import { TaskTimeline } from '@/components/tasks/TaskTimeline';
 import { TaskComments } from '@/components/tasks/TaskComments';
 import { FilePreviewModal } from '@/components/tasks/FilePreviewModal';
@@ -305,6 +329,8 @@ export default function TaskDetailsPage() {
         console.error('Error sending notification:', notifError);
       }
 
+      triggerTaskStatusTemplate(task, newStatus);
+
       toast({
         title: 'تم التحديث',
         description: `تم تغيير الحالة إلى: ${getStatusText(newStatus)}`,
@@ -443,6 +469,8 @@ export default function TaskDetailsPage() {
 
       setTask({ ...task, deliveryUrls, status: 'submitted' });
       setNewStatus('submitted');
+
+      triggerTaskStatusTemplate(task, 'submitted');
 
       // إرسال إشعار للمشرف بأن التسليم تم
       try {
@@ -1122,6 +1150,7 @@ export default function TaskDetailsPage() {
                 updatedAt: serverTimestamp(),
               });
               setTask({ ...task, status: rejectionNewStatus });
+              triggerTaskStatusTemplate(task, rejectionNewStatus);
               try {
                 await notifyTaskStatusChanged(
                   firestore,

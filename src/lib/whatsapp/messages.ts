@@ -1,0 +1,266 @@
+import { getDb, normalizePhone, stripPlus, Timestamp, FieldValue, type MessageContent } from './db';
+import { getMessagePreview, mimeToExtension, stripUndefined, parseMessageContent } from './message-helpers';
+import { findClientByPhone } from './conversations';
+import type { WhatsAppMessageType, WhatsAppMessageStatus } from '../types';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function saveInboundMessage(webhookData: any): Promise<void> {
+  const db = getDb();
+  const entry = webhookData.entry?.[0];
+  const change = entry?.changes?.[0];
+  const value = change?.value;
+
+  if (!value?.messages?.length) return;
+
+  const msg = value.messages[0];
+  const contact = value.contacts?.[0];
+  const metadata = value.metadata;
+
+  // Extract referral (Click-to-WhatsApp ad tracking)
+  const referral = msg.referral || value.referral || null;
+
+  const messageId = msg.id;
+  if (!messageId) return;
+
+  // Idempotency: check if message already exists
+  const msgRef = db.collection('whatsapp_messages').doc(messageId);
+  const existing = await msgRef.get();
+  if (existing.exists) return;
+
+  const { type, content } = parseMessageContent(msg);
+
+  const from = msg.from;
+  const to = metadata?.display_phone_number || process.env.WHATSAPP_PHONE_NUMBER_ID || '';
+  const profileName = contact?.profile?.name || '';
+  const waId = contact?.wa_id || from;
+  const conversationId = stripPlus(waId);
+
+  const now = Timestamp.now();
+  const msgTimestamp = msg.timestamp
+    ? Timestamp.fromMillis(parseInt(msg.timestamp) * 1000)
+    : now;
+
+  const messageData = {
+    conversationId,
+    from: normalizePhone(from),
+    to: normalizePhone(to),
+    direction: 'inbound' as const,
+    type,
+    content,
+    status: 'delivered' as const,
+    timestamp: msgTimestamp,
+    metadata: {
+      profileName,
+      phoneNumberId: metadata?.phone_number_id,
+      waId,
+    },
+    createdAt: now,
+  };
+
+  await msgRef.set(messageData);
+
+  const convRef = db.collection('whatsapp_conversations').doc(conversationId);
+  const convSnap = await convRef.get();
+  const preview = getMessagePreview(type, content);
+
+  // CTWA detection: opens a 72h Free Entry Point (FEP) window where all messages
+  // (text + templates) are free. Independent of the standard 24h service window —
+  // resets on every CTWA-originated inbound message.
+  const isCtwa = !!referral?.ctwa_clid;
+  const fepExpiry = isCtwa ? Timestamp.fromMillis(Date.now() + 72 * 60 * 60 * 1000) : null;
+
+  if (convSnap.exists) {
+    const convUpdate: Record<string, unknown> = {
+      lastMessage: preview,
+      lastMessageAt: now,
+      lastMessageDirection: 'inbound',
+      unreadCount: FieldValue.increment(1),
+      messageCount: FieldValue.increment(1),
+      isInServiceWindow: true,
+      serviceWindowExpiresAt: Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000),
+      status: 'active',
+      updatedAt: now,
+      windowReopenAttempts: 0,
+    };
+    if (isCtwa && fepExpiry) {
+      convUpdate.fepExpiresAt = fepExpiry;
+      convUpdate.entryPoint = 'ctwa';
+      convUpdate.ctwaClid = referral.ctwa_clid;
+    }
+    await convRef.update(convUpdate);
+  } else {
+    const convData: Record<string, unknown> = {
+      clientName: profileName,
+      clientPhone: normalizePhone(from),
+      lastMessage: preview,
+      lastMessageAt: now,
+      lastMessageDirection: 'inbound',
+      unreadCount: 1,
+      status: 'active',
+      messageCount: 1,
+      firstMessageAt: now,
+      source: isCtwa ? 'ad' : 'unknown',
+      entryPoint: isCtwa ? 'ctwa' : 'organic',
+      isInServiceWindow: true,
+      serviceWindowExpiresAt: Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    if (isCtwa) {
+      convData.ctwaClid = referral.ctwa_clid;
+      convData.fepExpiresAt = fepExpiry;
+      convData.referral = {
+        sourceUrl: referral.source_url || null,
+        headline: referral.headline || null,
+        body: referral.body || null,
+        sourceId: referral.source_id || null,
+        sourceType: referral.source_type || null,
+      };
+    }
+
+    await convRef.set(convData);
+
+    const clientId = await findClientByPhone(normalizePhone(from));
+    if (clientId) {
+      await convRef.update({ clientId });
+    }
+  }
+}
+
+/**
+ * Upload inbound media to R2 and update Firestore message.
+ * Called from webhook after() so it runs AFTER the 200 response.
+ */
+export async function uploadInboundMedia(
+  messageWamid: string,
+  mediaId: string,
+  mimeType?: string
+): Promise<string | null> {
+  const db = getDb();
+  const msgRef = db.collection('whatsapp_messages').doc(messageWamid);
+
+  try {
+    const { getMediaUrl, downloadMedia } = await import('@/lib/whatsapp-api');
+    const { PutObjectCommand } = await import('@aws-sdk/client-s3');
+    const { r2Client, R2_BUCKET, R2_PUBLIC_URL } = await import('@/lib/r2');
+
+    const waMediaUrl = await getMediaUrl(mediaId);
+    const mediaBuffer = await downloadMedia(waMediaUrl);
+    const ext = mimeToExtension(mimeType || 'application/octet-stream');
+    const filePath = `whatsapp-media/${Date.now()}-${mediaId}.${ext}`;
+
+    await r2Client.send(
+      new PutObjectCommand({
+        Bucket: R2_BUCKET,
+        Key: filePath,
+        Body: mediaBuffer,
+        ContentType: mimeType || 'application/octet-stream',
+        CacheControl: 'public, max-age=31536000',
+      })
+    );
+
+    const publicUrl = `${R2_PUBLIC_URL}/${filePath}`;
+    await msgRef.update({ 'content.mediaUrl': publicUrl });
+    console.log(`Media uploaded to R2 for message ${messageWamid}: ${publicUrl}`);
+    return publicUrl;
+  } catch (mediaError) {
+    console.error(`Failed to upload media for message ${messageWamid}:`, mediaError);
+    return null;
+  }
+}
+
+export async function saveOutboundMessage(data: {
+  to: string;
+  type: WhatsAppMessageType;
+  content: MessageContent;
+  waMessageId: string;
+  sentBy: string;
+  clientName?: string;
+}): Promise<void> {
+  const db = getDb();
+  const now = Timestamp.now();
+  const conversationId = stripPlus(data.to);
+  const from = process.env.WHATSAPP_PHONE_NUMBER_ID || '';
+
+  const msgRef = db.collection('whatsapp_messages').doc(data.waMessageId);
+  await msgRef.set({
+    conversationId,
+    from: normalizePhone(from),
+    to: normalizePhone(data.to),
+    direction: 'outbound',
+    type: data.type,
+    content: stripUndefined(data.content),
+    status: 'sent',
+    sentBy: data.sentBy,
+    timestamp: now,
+    metadata: { phoneNumberId: from },
+    createdAt: now,
+  });
+
+  const convRef = db.collection('whatsapp_conversations').doc(conversationId);
+  const convSnap = await convRef.get();
+  const preview = getMessagePreview(data.type, data.content);
+
+  if (convSnap.exists) {
+    const convData = convSnap.data();
+    const updateData: Record<string, unknown> = {
+      lastMessage: preview,
+      lastMessageAt: now,
+      lastMessageDirection: 'outbound',
+      messageCount: FieldValue.increment(1),
+      updatedAt: now,
+    };
+
+    if (data.sentBy && !['auto-follow-up', 'ai-auto-reply', 'ai-hybrid-reply', 'escalation-system', 'feedback-system', 'optout-system', 'smart-follow-up'].includes(data.sentBy)) {
+      updateData.autoFollowUpsSent = 0;
+      updateData.lastAutoFollowUpAt = null;
+    }
+
+    if (!convData?.firstResponseAt) {
+      updateData.firstResponseAt = now;
+      if (convData?.firstMessageAt) {
+        updateData.responseTimeSeconds = Math.round((Date.now() - convData.firstMessageAt.toMillis()) / 1000);
+      }
+    }
+
+    await convRef.update(updateData);
+  } else {
+    await convRef.set({
+      clientName: data.clientName || '',
+      clientPhone: normalizePhone(data.to),
+      lastMessage: preview,
+      lastMessageAt: now,
+      lastMessageDirection: 'outbound',
+      unreadCount: 0,
+      status: 'active',
+      messageCount: 1,
+      firstMessageAt: now,
+      firstResponseAt: now,
+      source: 'unknown',
+      isInServiceWindow: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+}
+
+export async function updateMessageStatus(
+  messageId: string,
+  status: WhatsAppMessageStatus,
+  errorCode?: number,
+  errorMessage?: string
+): Promise<void> {
+  const db = getDb();
+  const msgRef = db.collection('whatsapp_messages').doc(messageId);
+  const snap = await msgRef.get();
+  if (!snap.exists) return;
+
+  const updateData: Record<string, unknown> = { status };
+  if (errorCode !== undefined) {
+    updateData['metadata.errorCode'] = errorCode;
+    updateData['metadata.errorMessage'] = errorMessage || '';
+  }
+
+  await msgRef.update(updateData);
+}

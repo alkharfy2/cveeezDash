@@ -1,0 +1,654 @@
+/**
+ * Smart Follow-Up Engine
+ *
+ * Automatically sends personalized follow-up messages to clients who stop responding,
+ * based on their conversation stage, sentiment, lead score, and profile.
+ *
+ * This is DISTINCT from the existing auto follow-up system in `pipeline.ts`, which sends
+ * static admin-configured messages to leads and stale conversations. This engine uses
+ * AI-detected conversation stages (`funnelStages`), client profile, sentiment, and lead
+ * score to craft stage-aware, personalized follow-ups.
+ *
+ * Follow-up windows:
+ *   closing    → 2 hours (hot lead, close now!)
+ *   objection  → 6 hours (address concerns before they walk away)
+ *   pricing    → 12 hours (re-ignite pricing discussion)
+ *   discovery  → 24 hours (help them decide)
+ *   post_sale  → 72 hours (check in after delivery)
+ */
+
+import { getFirestore, Timestamp, FieldValue } from 'firebase-admin/firestore';
+import { getApps } from 'firebase-admin/app';
+
+// ══════════════════════════════════════════════════════════════════
+// Types
+// ══════════════════════════════════════════════════════════════════
+
+export type SmartFollowUpStage = 'closing' | 'objection' | 'pricing' | 'discovery' | 'post_sale';
+
+/**
+ * Each stage can now fire a SEQUENCE of follow-ups (T1, T2, T3) instead of just one.
+ *
+ *   T1 = `reminder`     — quick gentle nudge
+ *   T2 = `value_sample` — share a sample / value prop / real testimonial
+ *   T3 = `final_offer`  — last-chance soft urgency or recovery question
+ */
+export type FollowUpTactic = 'reminder' | 'value_sample' | 'final_offer';
+
+export interface SmartFollowUpWindow {
+  stage: SmartFollowUpStage;
+  inactivityHours: number;
+  maxFollowUpsPerStage: number;
+}
+
+export interface SmartFollowUpEntry {
+  stage: SmartFollowUpStage;
+  /** Optional for backwards compatibility with rows written before sequencing was added. */
+  tactic?: FollowUpTactic;
+  sentAt: Timestamp;
+  messagePreview: string;
+}
+
+export interface SmartFollowUpResult {
+  scanned: number;
+  sent: number;
+  skipped: number;
+  errors: number;
+  details: Array<{
+    conversationId: string;
+    action: 'sent' | 'skipped' | 'error';
+    reason?: string;
+  }>;
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Configuration
+// ══════════════════════════════════════════════════════════════════
+
+export const FOLLOW_UP_WINDOWS: SmartFollowUpWindow[] = [
+  { stage: 'closing', inactivityHours: 2, maxFollowUpsPerStage: 3 },
+  { stage: 'objection', inactivityHours: 6, maxFollowUpsPerStage: 3 },
+  { stage: 'pricing', inactivityHours: 12, maxFollowUpsPerStage: 3 },
+  { stage: 'discovery', inactivityHours: 24, maxFollowUpsPerStage: 1 },
+  { stage: 'post_sale', inactivityHours: 72, maxFollowUpsPerStage: 1 },
+];
+
+/**
+ * Multi-touchpoint sequences for high-leverage stages.
+ * Each touchpoint waits `delayHoursFromPrev` hours after the previous one.
+ *
+ * Stages not listed here fall back to a single touchpoint (legacy behavior).
+ */
+export const SEQUENCE_TOUCHES: Partial<Record<SmartFollowUpStage, Array<{
+  tactic: FollowUpTactic;
+  delayHoursFromPrev: number;
+}>>> = {
+  closing: [
+    { tactic: 'reminder', delayHoursFromPrev: 2 },        // T1 = 2h after last inbound
+    { tactic: 'value_sample', delayHoursFromPrev: 22 },    // T2 ≈ 24h total
+    { tactic: 'final_offer', delayHoursFromPrev: 48 },     // T3 ≈ 72h total
+  ],
+  pricing: [
+    { tactic: 'value_sample', delayHoursFromPrev: 12 },    // T1 = 12h with sample CV
+    { tactic: 'reminder', delayHoursFromPrev: 60 },        // T2 ≈ 3 days total
+    { tactic: 'final_offer', delayHoursFromPrev: 96 },     // T3 ≈ 7 days total
+  ],
+  objection: [
+    { tactic: 'value_sample', delayHoursFromPrev: 6 },     // T1 = 6h, share testimonial
+    { tactic: 'reminder', delayHoursFromPrev: 18 },        // T2 ≈ 24h
+    { tactic: 'final_offer', delayHoursFromPrev: 72 },     // T3 ≈ 4 days
+  ],
+};
+
+export const MAX_PRE_SALE_FOLLOW_UPS = 6;  // bumped to allow sequencing across stages
+export const MAX_POST_SALE_FOLLOW_UPS = 1;
+export const HISTORY_MAX_AGE_DAYS = 30;
+
+const SKIP_TAGS = ['completed', 'bad_client', 'lost', 'spam'];
+
+// ══════════════════════════════════════════════════════════════════
+// Stage Detection
+// ══════════════════════════════════════════════════════════════════
+
+/**
+ * Map funnel tracker stages to smart follow-up stages.
+ * FunnelStages use: first_message, discovery, pricing_inquiry, objection, commitment, purchased
+ * SmartFollowUpStage uses: closing, objection, pricing, discovery, post_sale
+ */
+export function inferSmartStage(funnelStages: Record<string, unknown>): SmartFollowUpStage | null {
+  const stages = Object.keys(funnelStages);
+
+  if (stages.includes('purchased')) return 'post_sale';
+  if (stages.includes('commitment')) return 'closing';
+  if (stages.includes('objection')) return 'objection';
+  if (stages.includes('pricing_inquiry')) return 'pricing';
+  if (stages.includes('discovery')) return 'discovery';
+  if (stages.includes('first_message')) return 'discovery';
+
+  return null;
+}
+
+/**
+ * Fallback: infer stage from the latest AI intent.
+ */
+export function inferStageFromIntent(intent: string): SmartFollowUpStage | null {
+  const map: Record<string, SmartFollowUpStage> = {
+    pricing: 'pricing',
+    service_request: 'discovery',
+    inquiry: 'discovery',
+    complaint: 'objection',
+    follow_up: 'discovery',
+    greeting: 'discovery',
+  };
+  return map[intent] || null;
+}
+
+/**
+ * Fallback: infer stage from recent messages using keyword matching.
+ */
+export function inferStageFromMessages(recentText: string): SmartFollowUpStage | null {
+  const t = recentText.toLowerCase();
+  if (/هبدأ|هدفع|عاوز اشترك|عاوز ابدأ|تمام عاوز|ابعتلي/.test(t)) return 'closing';
+  if (/غالي|مكلف|هفكر|خصم|مش متأكد|مش رخيص/.test(t)) return 'objection';
+  if (/سعر|تكلفة|كام|بكام|الأسعار|عروض/.test(t)) return 'pricing';
+  if (/شكراً|تمام|ممتاز|واصل|استلمت|شغل حلو/.test(t)) return 'post_sale';
+  if (/محتاج|عايز|عاوز|سيرة|cv|لينكدإن|بورتفوليو/.test(t)) return 'discovery';
+  return null;
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Personalized Message Templates
+// ══════════════════════════════════════════════════════════════════
+
+export interface MessageContext {
+  clientName: string;
+  stage: SmartFollowUpStage;
+  profile: string;
+  industry: string;
+  sentiment: string;
+  leadLevel: string;
+  /** Touchpoint number within the stage (1, 2, 3). Defaults to 1 for legacy callers. */
+  touchpoint?: number;
+  /** Tactic to apply (reminder/value_sample/final_offer). */
+  tactic?: FollowUpTactic;
+}
+
+/**
+ * Generate a personalized follow-up message based on stage, profile, sentiment, lead score,
+ * and the active sequencing touchpoint.
+ *
+ * Rule-based (not AI-generated) to keep cron costs near zero — the moderator sees the actual
+ * message in the chat panel and can edit if needed.
+ */
+export function generateFollowUpMessage(ctx: MessageContext): string {
+  const tactic = ctx.tactic || 'reminder';
+
+  // Sequencing tactics override the legacy stage-based templates for the high-leverage stages
+  const sequencedMessage = getSequencedMessage(ctx, tactic);
+  if (sequencedMessage) {
+    return personalizeRawMessage(sequencedMessage, ctx);
+  }
+
+  const templates = getTemplatesForStage(ctx.stage, ctx.profile, ctx.industry);
+  const personalized = personalizeTemplates(templates, ctx);
+
+  if (ctx.leadLevel === 'on_fire' || ctx.leadLevel === 'hot') {
+    return personalized.urgent || personalized.default;
+  }
+  if (ctx.sentiment === 'frustrated' || ctx.sentiment === 'hesitant') {
+    return personalized.reassurance || personalized.default;
+  }
+  return personalized.default;
+}
+
+/**
+ * Build a tactic-aware sequenced follow-up. Returns null when no specific
+ * sequencing is configured for the stage/tactic — caller falls back to legacy templates.
+ *
+ * Tactic content guide (Egyptian market focus):
+ *  - reminder      → short, low pressure, anchor on next step
+ *  - value_sample  → reciprocity hit (sample CV / testimonial / industry tip)
+ *  - final_offer   → last touch before mark-as-lost; include risk reversal + soft urgency
+ */
+function getSequencedMessage(ctx: MessageContext, tactic: FollowUpTactic): string | null {
+  const isPricing = ctx.stage === 'pricing';
+  const isObjection = ctx.stage === 'objection';
+  const isClosing = ctx.stage === 'closing';
+
+  if (!isPricing && !isObjection && !isClosing) return null;
+
+  if (tactic === 'value_sample') {
+    if (isPricing) {
+      return `{name}، عملتلك نموذج CV من نفس مجالك (${ctx.industry || 'مجالك'}) — تشوفه قبل ما تقرر أي حاجة 📎\nالأسعار بتبدأ من ١٥٠ج للـ ATS، وفيه تعديل مجاني بعد التسليم. أبعتلك النموذج دلوقتي؟`;
+    }
+    if (isObjection) {
+      return `{name}، فهمت إن فيه تردد. خد ثانيتين تشوف ده — تقييم حقيقي من عميل اشتغل معانا الشهر اللي فات في نفس مجالك ⭐\nولو لقيت إن شغلنا مش مناسب، عندك ضمان استرداد كامل. تحب أبعتلك التقييم؟`;
+    }
+    if (isClosing) {
+      return `{name}، احنا جاهزين نبدأ معاك دلوقتي. باعتلك ملخص صغير لأهم اللي هتاخده في الباقة + خطوات الدفع 📋\nأي وقت تكون مستعد، الباقة محجوزة باسمك. تبدأ امتى؟`;
+    }
+  }
+
+  if (tactic === 'final_offer') {
+    if (isPricing) {
+      return `{name}، آخر تواصل مني — لو لسه مهتم بالـ CV، عندنا خصم بسيط للحجز قبل آخر الأسبوع. لو لقيت اختيار تاني فعلاً، اتمنالك التوفيق 🤝\nحابب نتكلم تاني؟`;
+    }
+    if (isObjection) {
+      return `{name}، آخر رسالة مني. لو فيه أي قلق محدد منعك تكمّل، قولي عليه وهحاول أحلّه. لو القرار اتاخد فعلاً، شكراً لوقتك واتمنالك كل التوفيق 🙏`;
+    }
+    if (isClosing) {
+      return `{name}، فهمت إنك مشغول. الباقة لسه محجوزة لك ٢٤ ساعة كمان وبعد كده هيتفتح المكان لعميل تاني. لو حابب تكمل، رد بكلمة واحدة ✅`;
+    }
+  }
+
+  // tactic === 'reminder' — short nudge anchored on next step
+  if (tactic === 'reminder') {
+    if (isClosing) {
+      return `{name}، ابدأ معانا أوّل ما تجهز — رد بـ "نبدأ" وهنبعتلك رابط الدفع فوراً 🚀`;
+    }
+    if (isPricing) {
+      return `{name}، لسه عايز نتكلم عن الأسعار؟ ابعت "آه" وهبعتلك التفاصيل + خصم خفيف للسرعة 💰`;
+    }
+    if (isObjection) {
+      return `{name}، مفيش ضغط — بس لو فيه أي سؤال خلاك متردد، خليني أساعدك دلوقتي. شغلنا مضمون ١٠٠٪ بضمان استرداد 💪`;
+    }
+  }
+
+  return null;
+}
+
+function personalizeRawMessage(template: string, ctx: MessageContext): string {
+  const name = ctx.clientName ? ctx.clientName.split(' ')[0] : '';
+  return template.replace(/{name}/g, name || 'هلا').trim();
+}
+
+interface StageTemplates {
+  default: string;
+  urgent?: string;
+  reassurance?: string;
+}
+
+function getTemplatesForStage(stage: SmartFollowUpStage, profile?: string, industry?: string): StageTemplates {
+  switch (stage) {
+    case 'closing':
+      return {
+        default: `{name}، لسه مستنيك تبدأ معانا! 🚀 خلينا نجهزلك السيديهه اللي هتفرق معاك.`,
+        urgent: `{name}، فيه مكان محجوز ليك — تبدأ النهارده ولا بكرة؟ 🔥`,
+        reassurance: `{name}، أي سؤال عندك أنا هنا — مش هتلتزم بحاجة غير ما تكون متأكد ١٠٠٪ 🛡️`,
+      };
+    case 'objection':
+      return {
+        default: `{name}، فاهم قلقك تمام. خليني أوضحلك حاجة بسيطة — ${objectionHook(profile || '')}`,
+        urgent: `{name}، في عرض محدود النهارده — خصم لحد ٢٠٪ لو بدأت دلوقتي ✨`,
+        reassurance: `{name}، مش لازم تلتزم دلوقتي — بس خليني اوضحلك إيه اللي بيفرقنا: تعديل مجاني لو مش عاجبك، وضمان استرداد كامل 💯`,
+      };
+    case 'pricing':
+      return {
+        default: `{name}، لما سألت عن السعر كنت محتاج أوضحلك حاجة — الأسعار تبدأ من ١٥٠ جنيه بس وفي ضمان تعديل مجاني 💰`,
+        urgent: `{name}، عرض النهارده: ATS CV بـ ١٥٠ جنيه بس! خلينا نبدأ 💪`,
+        reassurance: `{name}، مش هتدفع حاجة لو مش عاجبك — فيه ضمان استرداد كامل. إيه رأيك نشوف الأسعار؟ 🛡️`,
+      };
+    case 'discovery':
+      return {
+        default: `{name}، لسة هنا لو محتاج مساعدة في السيديهه! أي مجال بتشتغل فيه وهنظبطلك اللي تحتاجه 👋`,
+        urgent: `{name}، كل يوم بيعدّي = فرصة شغل بتنقص. خلينا نجهزلك CV متوافق ATS النهارده ⚡`,
+        reassurance: `{name}، مش عايزك تتعب في البحث — أنا هنا أساعدك لو فيه أي سؤال 😊`,
+      };
+    case 'post_sale':
+      return {
+        default: `{name}، وصلت السيديهه كويس؟ لو محتاج أي تعديل أو عندك سؤال، أنا هنا! 😊`,
+        urgent: `{name}، حابب نتأكد إن كل حاجة تمام — لو محتاج تعديل، التعديل الأول مجاناً ✨`,
+        reassurance: `{name}، لو فيه أي مشكلة في السيديهه ابعتلي فوراً — هنظبطها زي ما تحب 💯`,
+      };
+  }
+}
+
+function personalizeTemplates(templates: StageTemplates, ctx: MessageContext): { default: string; urgent?: string; reassurance?: string } {
+  const name = ctx.clientName ? `يا ${ctx.clientName.split(' ')[0]}` : 'أهلاً';
+  const profileTip = profileBasedTip(ctx.profile, ctx.industry);
+
+  const result = {
+    default: templates.default.replace(/{name}/g, name) + (profileTip ? ` ${profileTip}` : ''),
+    urgent: templates.urgent?.replace(/{name}/g, name),
+    reassurance: templates.reassurance?.replace(/{name}/g, name),
+  };
+  return result;
+}
+
+function objectionHook(profile: string): string {
+  switch (profile) {
+    case 'student': return 'السعر للطلبة فيه خصم خاص، والتعديل مجاني!';
+    case 'fresh_grad': return 'أول وظيفة محتاجة CV ATS يوقف ثانية عند الـ HR!';
+    case 'experienced': return 'خبرتك تستاهل CV تعكس مستواك المهني!';
+    case 'executive': return 'الباقات Premium بتاعة فيها كل حاجة المحترف محتاجها!';
+    case 'freelancer': return 'Portfolio + LinkedIn أقوى دليل على شغلك!';
+    default: return 'في ضمان تعديل مجاني واسترداد كامل لو مش عاجبك!';
+  }
+}
+
+function profileBasedTip(profile: string, industry: string): string {
+  if (profile === 'student') return 'باقة الطلبة ميسرة وبتشتمل على ATS + Cover Letter 👨‍🎓';
+  if (profile === 'fresh_grad') return 'أول وظيفة محتاجة CV ATS + LinkedIn قوي 💪';
+  if (profile === 'experienced') return 'خبرتك تستاهل CV احترافي يبرز إنجازاتك 📈';
+  if (profile === 'executive') return 'الباقة Premium مثالية للمناصب القيادية 🏆';
+  if (profile === 'freelancer') return 'بورتفوليو + LinkedIn هيفتحولك أبواب شغل جديدة 💼';
+  if (industry === 'IT') return 'CV متوافق ATS مع كلمات مفتاحية تقنية زي شغلك بالظبط 💻';
+  if (industry === 'Healthcare') return 'بنضيف الشهادات والخبرة الطبية بشكل ATS-approved 🏥';
+  if (industry === 'Marketing') return 'بنبرز نتائج الحملات والأرقام في الـ CV 📊';
+  return '';
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Core Engine
+// ══════════════════════════════════════════════════════════════════
+
+/**
+ * Main entry point: scans conversations and sends stage-aware personalized follow-ups.
+ * Designed to run as a Vercel Cron job every 2 hours.
+ */
+export async function processSmartFollowUps(): Promise<SmartFollowUpResult> {
+  if (getApps().length === 0) {
+    return { scanned: 0, sent: 0, skipped: 0, errors: 0, details: [] };
+  }
+
+  const db = getFirestore();
+  const now = Date.now();
+  const result: SmartFollowUpResult = {
+    scanned: 0,
+    sent: 0,
+    skipped: 0,
+    errors: 0,
+    details: [],
+  };
+
+  try {
+    // Query 1: Active conversations where client sent the last message (pre-sale follow-ups)
+    const inboundSnap = await db.collection('whatsapp_conversations')
+      .where('status', '==', 'active')
+      .where('lastMessageDirection', '==', 'inbound')
+      .limit(200)
+      .get();
+
+    // Query 2: Purchased conversations for post_sale follow-ups (business may have sent last message)
+    const purchasedSnap = await db.collection('whatsapp_conversations')
+      .where('status', '==', 'active')
+      .where('tags', 'array-contains', 'purchased')
+      .limit(100)
+      .get();
+
+    // Merge and deduplicate
+    const seenIds = new Set<string>();
+    const allDocs: FirebaseFirestore.QueryDocumentSnapshot[] = [];
+
+    for (const doc of inboundSnap.docs) {
+      if (!seenIds.has(doc.id)) {
+        seenIds.add(doc.id);
+        allDocs.push(doc);
+      }
+    }
+    for (const doc of purchasedSnap.docs) {
+      if (!seenIds.has(doc.id)) {
+        seenIds.add(doc.id);
+        allDocs.push(doc);
+      }
+    }
+
+    result.scanned = allDocs.length;
+
+    for (const doc of allDocs) {
+      const conv = doc.data();
+      const conversationId = doc.id;
+
+      try {
+        const action = await processConversationFollowUp(db, doc, conv, now);
+
+        if (action.type === 'sent') {
+          result.sent++;
+          result.details.push({ conversationId, action: 'sent' });
+        } else if (action.type === 'skipped') {
+          result.skipped++;
+          result.details.push({ conversationId, action: 'skipped', reason: action.reason });
+        }
+      } catch (err) {
+        console.error(`[smart-follow-up] error for conversation ${conversationId}:`, err);
+        result.errors++;
+        result.details.push({ conversationId, action: 'error', reason: err instanceof Error ? err.message : 'Unknown error' });
+      }
+    }
+  } catch (err) {
+    console.error('[smart-follow-up] scan error:', err);
+    result.errors++;
+  }
+
+  return result;
+}
+
+interface ProcessResult {
+  type: 'sent' | 'skipped';
+  reason?: string;
+}
+
+async function processConversationFollowUp(
+  db: FirebaseFirestore.Firestore,
+  doc: FirebaseFirestore.QueryDocumentSnapshot,
+  conv: FirebaseFirestore.DocumentData,
+  now: number,
+): Promise<ProcessResult> {
+  const conversationId = doc.id;
+
+  // ═══ Skip conditions ═══
+
+  // 1. Skip if completed, lost, bad_client, or spam
+  //    But allow 'purchased' tag for post_sale follow-ups
+  const tags = (conv.tags || []) as string[];
+  if (SKIP_TAGS.some((t) => tags.includes(t))) {
+    return { type: 'skipped', reason: 'has_skip_tag' };
+  }
+
+  // 2. Skip if escalated (human handling)
+  if (conv.escalated === true) {
+    return { type: 'skipped', reason: 'escalated' };
+  }
+
+  // 3. Skip if conversation is resolved
+  if (conv.status === 'resolved') {
+    return { type: 'skipped', reason: 'resolved' };
+  }
+
+  // 4. Skip if no client phone
+  const phone = ((conv.clientPhone as string) || '').replace(/^\+/, '');
+  if (!phone) {
+    return { type: 'skipped', reason: 'no_phone' };
+  }
+
+  // ═══ Determine stage ═══
+
+  const funnelStages = (conv.funnelStages || {}) as Record<string, unknown>;
+  let stage: SmartFollowUpStage | null = inferSmartStage(funnelStages);
+
+  // Fallback to latest AI intent
+  if (!stage) {
+    const latestIntent = (conv.latestAiIntent as string) || '';
+    stage = inferStageFromIntent(latestIntent);
+  }
+
+  // Fallback to message-based inference
+  if (!stage) {
+    const lastMessage = (conv.lastMessage as string) || '';
+    if (lastMessage.length > 2) {
+      stage = inferStageFromMessages(lastMessage);
+    }
+  }
+
+  // If still no stage, check if purchased tag → post_sale
+  if (!stage && tags.includes('purchased')) {
+    stage = 'post_sale';
+  }
+
+  // If still no stage, skip
+  if (!stage) {
+    return { type: 'skipped', reason: 'no_detectable_stage' };
+  }
+
+  // ═══ Expire old follow-up history entries (older than HISTORY_MAX_AGE_DAYS) ═══
+
+  const rawHistory = (conv.smartFollowUpHistory || []) as SmartFollowUpEntry[];
+  const historyMaxAge = now - (HISTORY_MAX_AGE_DAYS * 24 * 60 * 60 * 1000);
+  const history = rawHistory.filter((entry: SmartFollowUpEntry) => {
+    const sentAt = entry.sentAt?.toMillis?.();
+    return sentAt && sentAt >= historyMaxAge;
+  });
+
+  // ═══ Sequencing — figure out the next touchpoint for this stage ═══
+
+  const stageHistory = history.filter((e: SmartFollowUpEntry) => e.stage === stage);
+  const sentTouchpointCount = stageHistory.length;
+  const sequence = SEQUENCE_TOUCHES[stage];
+  const isSequencedStage = !!sequence && sequence.length > 0;
+
+  if (isSequencedStage) {
+    // For pricing/objection/closing — allow up to 3 touchpoints with sequencing
+    if (sentTouchpointCount >= sequence.length) {
+      return { type: 'skipped', reason: `sequence_exhausted_${stage}` };
+    }
+  } else {
+    // Legacy single-touch stages (discovery, post_sale)
+    if (sentTouchpointCount > 0) {
+      return { type: 'skipped', reason: `already_sent_for_${stage}` };
+    }
+  }
+
+  // ═══ Check follow-up count limits per category ═══
+
+  const preSaleSent = history.filter((e: SmartFollowUpEntry) => e.stage !== 'post_sale').length;
+  const postSaleSent = history.filter((e: SmartFollowUpEntry) => e.stage === 'post_sale').length;
+
+  if (stage === 'post_sale') {
+    if (postSaleSent >= MAX_POST_SALE_FOLLOW_UPS) {
+      return { type: 'skipped', reason: 'max_post_sale_follow_ups' };
+    }
+  } else {
+    if (preSaleSent >= MAX_PRE_SALE_FOLLOW_UPS) {
+      return { type: 'skipped', reason: 'max_pre_sale_follow_ups' };
+    }
+  }
+
+  // ═══ Check inactivity window — use sequence delays for high-leverage stages ═══
+
+  const window = FOLLOW_UP_WINDOWS.find((w) => w.stage === stage);
+  if (!window) {
+    return { type: 'skipped', reason: 'no_window_configured' };
+  }
+
+  const lastMessageAt = conv.lastMessageAt?.toMillis?.() || 0;
+  if (!lastMessageAt) {
+    return { type: 'skipped', reason: 'no_lastMessageAt' };
+  }
+
+  const hoursSinceLastMsg = (now - lastMessageAt) / (1000 * 60 * 60);
+
+  // Pick the next sequenced touch step (if any). For non-sequenced stages it's null.
+  const nextTouch = isSequencedStage && sequence ? sequence[sentTouchpointCount] : null;
+
+  if (stage === 'post_sale') {
+    const purchasedAt = (funnelStages.purchased as Timestamp)?.toMillis?.() || lastMessageAt;
+    const hoursSincePurchase = (now - purchasedAt) / (1000 * 60 * 60);
+    if (hoursSincePurchase < window.inactivityHours) {
+      return { type: 'skipped', reason: 'not_enough_time_since_purchase' };
+    }
+  } else if (nextTouch) {
+    // Sequenced stage: gate against the previous touchpoint (or last inbound for T1)
+    const lastTouchAt = stageHistory.length > 0
+      ? stageHistory[stageHistory.length - 1].sentAt?.toMillis?.() || lastMessageAt
+      : lastMessageAt;
+    const hoursSinceLastTouch = (now - lastTouchAt) / (1000 * 60 * 60);
+    if (hoursSinceLastTouch < nextTouch.delayHoursFromPrev) {
+      return { type: 'skipped', reason: `seq_wait_${stage}_t${sentTouchpointCount + 1}` };
+    }
+  } else {
+    if (hoursSinceLastMsg < window.inactivityHours) {
+      return { type: 'skipped', reason: 'not_enough_inactivity' };
+    }
+  }
+
+  // ═══ Throttle: min 1 hour between smart follow-ups ═══
+
+  const lastSmartFollowUpAt = conv.lastSmartFollowUpAt?.toMillis?.() || 0;
+  if (lastSmartFollowUpAt && (now - lastSmartFollowUpAt) < 60 * 60 * 1000) {
+    return { type: 'skipped', reason: 'throttled_1h' };
+  }
+
+  // ═══ Generate personalized message (sequence-aware) ═══
+
+  const touchpointNumber = sentTouchpointCount + 1;
+  const tactic = nextTouch?.tactic;
+
+  const message = generateFollowUpMessage({
+    clientName: conv.clientName || '',
+    stage,
+    profile: conv.clientProfile || '',
+    industry: conv.clientIndustry || '',
+    sentiment: conv.lastEmotionalTone || '',
+    leadLevel: conv.leadLevel || '',
+    touchpoint: touchpointNumber,
+    tactic,
+  });
+
+  // ═══ Send message ═══
+
+  const isInWindow = conv.isInServiceWindow !== false;
+
+  let waMessageId: string;
+
+  if (isInWindow) {
+    const { sendTextMessage } = await import('@/lib/whatsapp-api');
+    waMessageId = await sendTextMessage(phone, message);
+  } else {
+    const templateName = process.env.WHATSAPP_FOLLOWUP_TEMPLATE || '';
+    if (!templateName) {
+      return { type: 'skipped', reason: 'outside_window_no_template' };
+    }
+    try {
+      const { sendTemplateMessage } = await import('@/lib/whatsapp-api');
+      const clientName = conv.clientName || '';
+      const components = clientName
+        ? [{ type: 'body', parameters: [{ type: 'text', text: clientName.split(' ')[0] }] }]
+        : undefined;
+      waMessageId = await sendTemplateMessage(phone, templateName, 'ar', components);
+    } catch (templateErr) {
+      console.error(`[smart-follow-up] template send failed for ${conversationId}, skipping:`, templateErr);
+      return { type: 'skipped', reason: 'template_send_failed' };
+    }
+  }
+
+  // ═══ Record outbound message ═══
+
+  const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');
+  await saveOutboundMessage({
+    to: phone,
+    type: isInWindow ? 'text' : 'template',
+    content: isInWindow ? { text: message } : { templateName: process.env.WHATSAPP_FOLLOWUP_TEMPLATE || 'smart-follow-up' },
+    waMessageId,
+    sentBy: 'smart-follow-up',
+  });
+
+  // ═══ Update conversation with follow-up metadata (atomic array append) ═══
+
+  const historyEntry: SmartFollowUpEntry = {
+    stage,
+    ...(tactic ? { tactic } : {}),
+    sentAt: Timestamp.now(),
+    messagePreview: message.substring(0, 80) + (message.length > 80 ? '...' : ''),
+  };
+
+  await doc.ref.update({
+    smartFollowUpCount: FieldValue.increment(1),
+    lastSmartFollowUpAt: Timestamp.now(),
+    smartFollowUpHistory: FieldValue.arrayUnion(historyEntry),
+    updatedAt: Timestamp.now(),
+  });
+
+  console.log(`[smart-follow-up] sent ${stage} follow-up to ${conversationId} (${conv.clientName || phone})`);
+
+  return { type: 'sent' };
+}

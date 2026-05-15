@@ -120,9 +120,12 @@ export function ClientInfoPanel({ conversationId, channel = 'cveeez' }: ClientIn
           <User className="h-4 w-4" />
         </Button>
       </SheetTrigger>
-      <SheetContent side="left" className="w-full max-w-[340px] sm:max-w-[380px]">
+      <SheetContent
+        side="left"
+        className="w-full max-w-[100vw] sm:max-w-[380px] md:max-w-[380px] overflow-y-auto"
+      >
         <SheetHeader>
-          <SheetTitle>بيانات العميل</SheetTitle>
+          <SheetTitle className="text-right md:text-left">بيانات العميل</SheetTitle>
         </SheetHeader>
 
         {loading ? (

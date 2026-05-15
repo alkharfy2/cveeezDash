@@ -63,12 +63,136 @@ export async function POST(request: NextRequest) {
           (lastInbound.content as { caption?: string })?.caption ||
           '';
 
-        const result = await generateAutoReply({
+        // Load same rich context the auto-webhook uses, so manual suggestions match its quality.
+        let customInstructions: string | undefined;
+        try {
+          const { getWhatsAppSettings } = await import('@/lib/whatsapp-firestore');
+          const settings = await getWhatsAppSettings();
+          customInstructions = settings.customInstructions || undefined;
+        } catch { /* non-fatal */ }
+
+        let starredExamples = '';
+        try {
+          const { getStarredReplies } = await import('@/lib/whatsapp-firestore');
+          const starred = await getStarredReplies();
+          if (starred.length > 0) {
+            starredExamples = starred.slice(0, 8).map((s, i) =>
+              `مثال ${i + 1}:\nالعميل: ${s.clientMessage}\nالرد الناجح: ${s.moderatorReply}`
+            ).join('\n\n');
+          }
+        } catch { /* non-fatal */ }
+
+        try {
+          const { findRelevantSuccessfulExamples, formatExamplesForPrompt } = await import('@/lib/successful-examples');
+          const lower = lastMessage.toLowerCase();
+          let inferredIntent: 'greeting' | 'pricing' | 'objection' | 'closing' | 'service_request' | 'inquiry' = 'inquiry';
+          if (/^(السلام|اهلا|مرحبا|hi|hello)/i.test(lastMessage.trim())) inferredIntent = 'greeting';
+          else if (/سعر|تكلفة|كام|بكام/.test(lower)) inferredIntent = 'pricing';
+          else if (/مكلف|غالي|خصم/.test(lower)) inferredIntent = 'objection';
+          else if (/هبدأ|هدفع|ازاي ادفع|عاوز اشترك/.test(lower)) inferredIntent = 'closing';
+          else if (/سيرة|cv|لينكدإن|بورتفوليو/.test(lower)) inferredIntent = 'service_request';
+
+          const relevant = await findRelevantSuccessfulExamples(inferredIntent, lastMessage, 3);
+          if (relevant.length > 0) {
+            const ragBlock = formatExamplesForPrompt(relevant);
+            starredExamples = starredExamples
+              ? `${starredExamples}\n\n=== أمثلة من بيعات ناجحة سابقة (تعلّم آلي) ===\n${ragBlock}`
+              : ragBlock;
+          }
+        } catch { /* non-fatal */ }
+
+        try {
+          const { matchObjection, formatPlaybookForPrompt } = await import('@/lib/objection-playbook');
+          const matched = matchObjection(lastMessage);
+          if (matched) {
+            starredExamples += `\n\n${formatPlaybookForPrompt([matched])}`;
+          }
+        } catch { /* non-fatal */ }
+
+        let socialProof: string | undefined;
+        try {
+          const { getSalesStats, pickSocialProofLine } = await import('@/lib/sales-stats');
+          const stats = await getSalesStats();
+          socialProof = pickSocialProofLine(stats);
+        } catch { /* non-fatal */ }
+
+        try {
+          const { getClientHistory, formatHistoryForPrompt } = await import('@/lib/client-history');
+          const phoneE164 = conversationId.startsWith('+') ? conversationId : `+${conversationId}`;
+          const history = await getClientHistory(phoneE164, conversationId);
+          if (history?.isReturningClient) {
+            const block = formatHistoryForPrompt(history, clientName);
+            if (block) {
+              starredExamples = starredExamples ? `${starredExamples}\n\n${block}` : block;
+            }
+          }
+        } catch { /* non-fatal */ }
+
+        try {
+          const { detectClientProfile, formatProfileForPrompt } = await import('@/lib/client-profile');
+          const detection = detectClientProfile(formattedMessages + ' ' + lastMessage);
+          if (detection.confidence > 0) {
+            const profileBlock = formatProfileForPrompt(detection);
+            if (profileBlock) {
+              starredExamples = starredExamples ? `${starredExamples}\n\n${profileBlock}` : profileBlock;
+            }
+          }
+        } catch { /* non-fatal */ }
+
+        let result = await generateAutoReply({
           clientMessage: lastMessage,
           conversationHistory: formattedMessages,
           clientName: clientName || undefined,
           extractedInfo: existingClientInfo || undefined,
+          customInstructions,
+          starredExamples: starredExamples || undefined,
+          socialProof,
         });
+
+        // TIERED MODEL: route high-leverage stages to Claude (matches webhook behavior)
+        const highLeverageStages = ['pricing', 'objection', 'closing', 'complaint'] as const;
+        type HighLeverageStage = typeof highLeverageStages[number];
+        if (result.conversationStage && (highLeverageStages as readonly string[]).includes(result.conversationStage)) {
+          try {
+            const { generateClaudeReply } = await import('@/ai/flows/claude-closing');
+            const claudeOut = await generateClaudeReply({
+              clientMessage: lastMessage,
+              clientName: clientName || undefined,
+              conversationHistory: formattedMessages || undefined,
+              customInstructions,
+              starredExamples: starredExamples || undefined,
+              stage: result.conversationStage as HighLeverageStage,
+            });
+            if (claudeOut?.reply) {
+              result = { ...result, reply: claudeOut.reply };
+            }
+          } catch { /* fall back to Gemini result */ }
+        }
+
+        // Phase 10.2 — Personalized Confirmation on commitment moments
+        try {
+          const { isCommitmentMessage, ensurePersonalizedConfirmation } = await import('@/lib/commitment-reply');
+          if (isCommitmentMessage(lastMessage)) {
+            let clientIndustry: string | undefined;
+            let jobTitle: string | undefined;
+            try {
+              const { getFirestore: getFsConv } = await import('firebase-admin/firestore');
+              const convDoc = await getFsConv().collection('whatsapp_conversations').doc(conversationId).get();
+              const data = convDoc.data() || {};
+              clientIndustry = data.clientIndustry as string | undefined;
+              jobTitle = (data.extractedClientInfo as { jobTitle?: string } | undefined)?.jobTitle;
+            } catch { /* non-fatal */ }
+            result = {
+              ...result,
+              reply: ensurePersonalizedConfirmation(result.reply, {
+                clientName: clientName || undefined,
+                clientIndustry,
+                jobTitle,
+              }),
+            };
+          }
+        } catch { /* non-fatal */ }
+
         return NextResponse.json({ success: true, data: result });
       }
 
@@ -76,7 +200,7 @@ export async function POST(request: NextRequest) {
         const summaryMessages = rawMessages
           .slice(-50)
           .map((msg) => {
-            const dir = msg.direction === 'inbound' ? 'عميل' : 'مودريتور';
+            const dir = msg.direction === 'inbound' ? 'عميل' : 'خدمة العملاء';
             const content =
               (msg.content as { text?: string })?.text ||
               (msg.content as { caption?: string })?.caption ||
@@ -105,8 +229,19 @@ export async function POST(request: NextRequest) {
     }
   } catch (error) {
     console.error('WhatsApp AI error:', error);
-    const message = error instanceof Error ? error.message : 'خطأ في الذكاء الاصطناعي';
-    const stack = error instanceof Error ? error.stack : undefined;
-    return NextResponse.json({ error: message, detail: stack?.split('\n').slice(0, 5).join('\n') }, { status: 500 });
+    const text = error instanceof Error
+      ? `${error.name} ${error.message} ${error.stack || ''}`
+      : String(error);
+    const isQuota = /RESOURCE_EXHAUSTED|429|Too Many Requests|quota|rate-limit|rate limit/i.test(text);
+    return NextResponse.json(
+      {
+        error: isQuota
+          ? 'خدمة AI وصلت للحد المؤقت. جرّب بعد دقيقة أو حوّل المحادثة لخدمة العملاء.'
+          : 'تعذر تنفيذ طلب AI حاليًا.',
+        code: isQuota ? 'ai_quota_exhausted' : 'ai_failed',
+        details: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+      },
+      { status: isQuota ? 429 : 500 }
+    );
   }
 }

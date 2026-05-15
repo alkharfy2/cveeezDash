@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useDeferredValue } from 'react';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -8,7 +8,8 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Search, MessageSquare, BotOff, Banknote, Plus, Zap, Send, X } from 'lucide-react';
+import { Search, MessageSquare, BotOff, Banknote, Plus, Zap, Send, X, Calendar, ChevronDown } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
 import { cn } from '@/lib/utils';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
 import { NewConversationDialog } from './new-conversation-dialog';
@@ -43,6 +44,9 @@ export interface ConversationItem {
   channel?: WhatsAppChannel;
   clientClassification?: 'hot' | 'warm' | 'cold' | 'urgent' | 'unclassified';
   classificationReason?: string;
+  suggestedMediaId?: string;
+  suggestedMediaUrl?: string;
+  suggestedMediaName?: string;
 }
 
 interface ConversationListProps {
@@ -58,6 +62,36 @@ interface ConversationListProps {
   currentChannel?: WhatsAppChannel;
   onNewConversation?: (conversationId: string, channel: WhatsAppChannel) => void;
   onQuickReply?: (conversationId: string, phone: string, text: string) => void;
+  /** Web-only month filter — null = all/recent, "YYYY-MM" = specific month */
+  monthFilter?: string | null;
+  onMonthFilterChange?: (monthKey: string | null) => void;
+  /** When provided, renders the "my conversations" toggle (moderators only). */
+  mineOnly?: boolean;
+  onMineOnlyChange?: (value: boolean) => void;
+  /** When provided, renders the active-moderator picker (admin only). */
+  moderatorOptions?: { id: string; name: string }[];
+  selectedModeratorId?: string | null;
+  onSelectedModeratorChange?: (id: string | null) => void;
+}
+
+const ARABIC_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+
+function formatMonthLabel(monthKey: string): string {
+  const [yearStr, monthStr] = monthKey.split('-');
+  const m = parseInt(monthStr, 10) - 1;
+  return `${ARABIC_MONTHS[m]} ${yearStr}`;
+}
+
+function getRecentMonthKeys(count = 12): string[] {
+  const out: string[] = [];
+  const now = new Date();
+  for (let i = 0; i < count; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    out.push(`${y}-${m}`);
+  }
+  return out;
 }
 
 function getInitials(name: string, phone: string): string {
@@ -93,6 +127,8 @@ export function ConversationList({
   loading,
   selectedId,
   searchQuery,
+  monthFilter = null,
+  onMonthFilterChange,
   onSearchChange,
   onSelect,
   channelFilter,
@@ -101,10 +137,19 @@ export function ConversationList({
   currentChannel,
   onNewConversation,
   onQuickReply,
+  mineOnly = false,
+  onMineOnlyChange,
+  moderatorOptions,
+  selectedModeratorId = null,
+  onSelectedModeratorChange,
 }: ConversationListProps) {
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [activeStatus, setActiveStatus] = useState<string | null>(null);
   const [newConvOpen, setNewConvOpen] = useState(false);
+  const [monthPickerOpen, setMonthPickerOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const isWeb = !Capacitor.isNativePlatform();
+  const monthOptions = useMemo(() => getRecentMonthKeys(12), []);
   const [quickReplyTarget, setQuickReplyTarget] = useState<ConversationItem | null>(null);
   const [quickReplyText, setQuickReplyText] = useState('');
   const [quickReplySending, setQuickReplySending] = useState(false);
@@ -149,6 +194,9 @@ export function ConversationList({
     setQuickReplySending(false);
   };
 
+  // Defer the search query so typing stays responsive even with 500+ conversations
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+
   const filtered = useMemo(() => {
     let result = conversations;
     if (activeTag) {
@@ -157,15 +205,15 @@ export function ConversationList({
     if (activeStatus) {
       result = result.filter(c => c.status === activeStatus);
     }
-    if (!searchQuery.trim()) return result;
-    const q = searchQuery.toLowerCase();
+    if (!deferredSearchQuery.trim()) return result;
+    const q = deferredSearchQuery.toLowerCase();
     return result.filter(
       (c) =>
         c.clientName?.toLowerCase().includes(q) ||
         c.clientPhone?.includes(q) ||
         c.lastMessage?.toLowerCase().includes(q)
     );
-  }, [conversations, searchQuery, activeTag, activeStatus]);
+  }, [conversations, deferredSearchQuery, activeTag, activeStatus]);
 
   if (loading) {
     return (
@@ -188,20 +236,39 @@ export function ConversationList({
     );
   }
 
+  // Whether any filter is active (used to hint user that filters are applied when collapsed)
+  const hasActiveFilter = !!activeTag || !!activeStatus || (channelFilter && channelFilter !== 'all') || !!monthFilter;
+
   return (
     <div className="flex flex-col h-full">
-      {/* Search */}
-      <div className="p-3 border-b border-slate-200 dark:border-slate-800">
+      {/* Search + filters toggle */}
+      <div className="p-2 sm:p-3 border-b border-slate-200 dark:border-slate-800 space-y-2">
         <div className="flex items-center gap-2">
-          <div className="relative flex-1">
-            <Search className="absolute top-1/2 -translate-y-1/2 start-3 h-4 w-4 text-muted-foreground" />
+          <div className="relative flex-1 min-w-0">
+            <Search className="absolute top-1/2 -translate-y-1/2 start-3 h-4 w-4 text-muted-foreground pointer-events-none" />
             <Input
               placeholder="بحث بالاسم أو الرقم..."
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              className="ps-9 h-9"
+              className="ps-9 h-9 text-sm"
             />
           </div>
+          {/* Filters toggle (mobile) — collapses all filters into a single chip on small screens */}
+          <Button
+            variant={hasActiveFilter ? 'default' : 'outline'}
+            size="icon"
+            className={cn(
+              'shrink-0 h-9 w-9 sm:hidden relative',
+              hasActiveFilter && 'bg-emerald-600 hover:bg-emerald-700 text-white'
+            )}
+            onClick={() => setFiltersOpen(v => !v)}
+            title="فلاتر"
+          >
+            {filtersOpen ? <X className="h-4 w-4" /> : <Search className="h-4 w-4" />}
+            {hasActiveFilter && !filtersOpen && (
+              <span className="absolute -top-0.5 -end-0.5 h-2 w-2 rounded-full bg-amber-400 border border-white dark:border-slate-950" />
+            )}
+          </Button>
           {onNewConversation && (
             <Button
               variant="outline"
@@ -214,74 +281,169 @@ export function ConversationList({
             </Button>
           )}
         </div>
-        {/* Channel Filter */}
-        {onChannelFilterChange && (
-          <div className="flex gap-1 mt-2">
+
+        {/* Filters area: always visible from sm+, collapsible on mobile */}
+        <div className={cn(
+          'space-y-1.5 sm:space-y-2',
+          !filtersOpen && 'hidden sm:block'
+        )}>
+          {/* Channel Filter */}
+          {onChannelFilterChange && (
+            <div className="flex gap-1 flex-wrap">
+              {([
+                { id: 'all' as const, label: 'الكل', color: '' },
+                { id: 'cveeez' as const, label: '🔵 سيفيز', color: 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border-blue-300' },
+                { id: 'promptmaster' as const, label: '🟠 برومبت', color: 'bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-300 border-orange-300' },
+              ]).map(ch => (
+                <button
+                  key={ch.id}
+                  onClick={() => onChannelFilterChange(ch.id)}
+                  className={cn(
+                    'px-2 py-0.5 rounded text-[11px] border transition-all',
+                    channelFilter === ch.id
+                      ? (ch.color || 'bg-slate-200 dark:bg-slate-700 font-medium border-slate-300')
+                      : 'border-transparent text-muted-foreground hover:bg-slate-100 dark:hover:bg-slate-800'
+                  )}
+                >
+                  {ch.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Month filter (web only) */}
+          {isWeb && onMonthFilterChange && (
+            <Popover open={monthPickerOpen} onOpenChange={setMonthPickerOpen}>
+              <PopoverTrigger asChild>
+                <button
+                  className={cn(
+                    'w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-md border text-xs transition-all',
+                    monthFilter
+                      ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-slate-50 dark:bg-slate-900/40 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  )}
+                >
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <Calendar className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{monthFilter ? formatMonthLabel(monthFilter) : 'الكل (آخر 1000 محادثة)'}</span>
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 opacity-60 shrink-0" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent className="w-[min(90vw,260px)] p-1" align="start">
+                <button
+                  onClick={() => { onMonthFilterChange(null); setMonthPickerOpen(false); }}
+                  className={cn(
+                    'w-full text-right px-3 py-2 rounded text-xs flex items-center justify-between',
+                    !monthFilter ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 font-medium' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                  )}
+                >
+                  <span>📋 كل المحادثات</span>
+                  <span className="text-[10px] opacity-60">الافتراضي</span>
+                </button>
+                <div className="h-px bg-slate-200 dark:bg-slate-800 my-1" />
+                <div className="max-h-64 overflow-y-auto">
+                  {monthOptions.map((mk) => (
+                    <button
+                      key={mk}
+                      onClick={() => { onMonthFilterChange(mk); setMonthPickerOpen(false); }}
+                      className={cn(
+                        'w-full text-right px-3 py-2 rounded text-xs flex items-center gap-2',
+                        monthFilter === mk ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 font-medium' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                      )}
+                    >
+                      <Calendar className="h-3 w-3 opacity-60" />
+                      {formatMonthLabel(mk)}
+                    </button>
+                  ))}
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+
+          {/* My conversations toggle — moderators only (parent gates by passing the handler) */}
+          {onMineOnlyChange && (
+            <button
+              onClick={() => onMineOnlyChange(!mineOnly)}
+              className={cn(
+                'px-2 py-0.5 rounded text-[11px] transition-all border w-fit',
+                mineOnly
+                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300 border-emerald-300 font-medium'
+                  : 'text-muted-foreground border-transparent hover:bg-slate-100 dark:hover:bg-slate-800'
+              )}
+              title="عرض المحادثات المسندة لي + غير المسندة فقط"
+            >
+              💬 محادثاتي
+            </button>
+          )}
+
+          {/* Active-moderator picker — admin only (parent gates by passing the handler) */}
+          {onSelectedModeratorChange && moderatorOptions && moderatorOptions.length > 0 && (
+            <select
+              value={selectedModeratorId ?? ''}
+              onChange={(e) => onSelectedModeratorChange(e.target.value || null)}
+              className={cn(
+                'px-2 py-1 rounded text-[11px] border bg-transparent w-fit max-w-[180px]',
+                selectedModeratorId
+                  ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-300 border-indigo-300 font-medium'
+                  : 'text-muted-foreground border-slate-200 dark:border-slate-700'
+              )}
+              title="عرض محادثات مودريتور معيّن"
+            >
+              <option value="">👤 كل المودريتورز</option>
+              {moderatorOptions.map((m) => (
+                <option key={m.id} value={m.id}>{m.name}</option>
+              ))}
+            </select>
+          )}
+
+          {/* Status Filter */}
+          <div className="flex gap-1 flex-wrap">
             {([
-              { id: 'all' as const, label: 'الكل', color: '' },
-              { id: 'cveeez' as const, label: '🔵 سيفيز', color: 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border-blue-300' },
-              { id: 'promptmaster' as const, label: '🟠 برومبت', color: 'bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-300 border-orange-300' },
-            ]).map(ch => (
+              { id: null, label: 'الكل', dot: '' },
+              { id: 'active', label: 'مفتوحة', dot: 'bg-green-500' },
+              { id: 'waiting', label: 'انتظار', dot: 'bg-amber-500' },
+              { id: 'resolved', label: 'محلولة', dot: 'bg-slate-400' },
+            ] as const).map(st => (
               <button
-                key={ch.id}
-                onClick={() => onChannelFilterChange(ch.id)}
+                key={st.id || 'all'}
+                onClick={() => setActiveStatus(activeStatus === st.id ? null : st.id)}
                 className={cn(
-                  'px-2 py-0.5 rounded text-[10px] border transition-all',
-                  channelFilter === ch.id
-                    ? (ch.color || 'bg-slate-200 dark:bg-slate-700 font-medium border-slate-300')
-                    : 'border-transparent text-muted-foreground hover:bg-slate-100 dark:hover:bg-slate-800'
+                  'px-2 py-0.5 rounded text-[11px] transition-all',
+                  activeStatus === st.id ? 'bg-slate-200 dark:bg-slate-700 font-medium' : 'text-muted-foreground hover:bg-slate-100 dark:hover:bg-slate-800'
                 )}
               >
-                {ch.label}
+                {st.dot && <span className={cn('inline-block w-1.5 h-1.5 rounded-full me-1', st.dot)} />}
+                {st.label}
               </button>
             ))}
           </div>
-        )}
-        {/* Status Filter */}
-        <div className="flex gap-1 mt-2">
-          {([
-            { id: null, label: 'الكل', dot: '' },
-            { id: 'active', label: 'مفتوحة', dot: 'bg-green-500' },
-            { id: 'waiting', label: 'انتظار', dot: 'bg-amber-500' },
-            { id: 'resolved', label: 'محلولة', dot: 'bg-slate-400' },
-          ] as const).map(st => (
-            <button
-              key={st.id || 'all'}
-              onClick={() => setActiveStatus(activeStatus === st.id ? null : st.id)}
-              className={cn(
-                'px-2 py-0.5 rounded text-[10px] transition-all',
-                activeStatus === st.id ? 'bg-slate-200 dark:bg-slate-700 font-medium' : 'text-muted-foreground hover:bg-slate-100 dark:hover:bg-slate-800'
-              )}
-            >
-              {st.dot && <span className={cn('inline-block w-1.5 h-1.5 rounded-full mr-1', st.dot)} />}
-              {st.label}
-            </button>
-          ))}
-        </div>
-        {/* Tag Filter */}
-        <div className="flex gap-1 mt-1 overflow-x-auto">
-          {[
-            { id: 'vip', label: '⭐ VIP', color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300' },
-            { id: 'urgent', label: '🔥 عاجل', color: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300' },
-            { id: 'sales', label: '💰 مبيعات', color: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300' },
-            { id: 'support', label: '🛟 دعم', color: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300' },
-            { id: 'inquiry', label: '❓ استفسار', color: 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300' },
-            { id: 'purchased', label: '💳 اشترى', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300' },
-            { id: 'completed', label: '✅ مكتملة', color: 'bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300' },
-            { id: 'bad_client', label: '❌ عميل خاطئ', color: 'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-300' },
-            { id: 'rated', label: '⭐ مقيّمة', color: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300' },
-          ].map(tag => (
-            <button
-              key={tag.id}
-              onClick={() => setActiveTag(activeTag === tag.id ? null : tag.id)}
-              className={cn(
-                'px-2 py-0.5 rounded-full text-[10px] whitespace-nowrap border transition-all',
-                activeTag === tag.id ? tag.color + ' border-current font-medium' : 'bg-transparent border-slate-200 dark:border-slate-700 text-muted-foreground hover:bg-slate-50 dark:hover:bg-slate-800'
-              )}
-            >
-              {tag.label}
-            </button>
-          ))}
+
+          {/* Tag Filter — wraps on mobile, scrolls on desktop if too many */}
+          <div className="flex gap-1 flex-wrap sm:flex-nowrap sm:overflow-x-auto scrollbar-hide">
+            {[
+              { id: 'vip', label: '⭐ VIP', color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300' },
+              { id: 'urgent', label: '🔥 عاجل', color: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300' },
+              { id: 'sales', label: '💰 مبيعات', color: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300' },
+              { id: 'support', label: '🛟 دعم', color: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300' },
+              { id: 'inquiry', label: '❓ استفسار', color: 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300' },
+              { id: 'purchased', label: '💳 اشترى', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300' },
+              { id: 'completed', label: '✅ مكتملة', color: 'bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300' },
+              { id: 'bad_client', label: '❌ عميل خاطئ', color: 'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-300' },
+              { id: 'rated', label: '⭐ مقيّمة', color: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300' },
+            ].map(tag => (
+              <button
+                key={tag.id}
+                onClick={() => setActiveTag(activeTag === tag.id ? null : tag.id)}
+                className={cn(
+                  'px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap border transition-all shrink-0',
+                  activeTag === tag.id ? tag.color + ' border-current font-medium' : 'bg-transparent border-slate-200 dark:border-slate-700 text-muted-foreground hover:bg-slate-50 dark:hover:bg-slate-800'
+                )}
+              >
+                {tag.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -303,14 +465,14 @@ export function ConversationList({
                 key={conv.id + (conv.channel || '')}
                 onClick={() => onSelect(conv)}
                 className={cn(
-                  'w-full flex items-start gap-3 p-3 text-start transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 group',
+                  'w-full flex items-start gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2.5 sm:py-3 text-start transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 group',
                   selectedId === conv.id && 'bg-emerald-50 dark:bg-emerald-900/20 hover:bg-emerald-50 dark:hover:bg-emerald-900/20',
                   chConfig && `border-s-[3px] ${chConfig.borderColor}`
                 )}
               >
                 {/* Avatar */}
                 <div className="relative shrink-0">
-                  <Avatar className="h-10 w-10">
+                  <Avatar className="h-9 w-9 sm:h-10 sm:w-10">
                     <AvatarFallback className={cn(
                       'text-xs font-medium',
                       (conv.serviceWindowExpiresAt && conv.serviceWindowExpiresAt.seconds * 1000 > Date.now())
@@ -323,7 +485,7 @@ export function ConversationList({
                     </AvatarFallback>
                   </Avatar>
                   <span className={cn(
-                    'absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full border-2 border-white dark:border-slate-900',
+                    'absolute bottom-0 end-0 w-2.5 h-2.5 rounded-full border-2 border-white dark:border-slate-900',
                     conv.status === 'active' ? 'bg-green-500' :
                     conv.status === 'waiting' ? 'bg-amber-500' : 'bg-slate-400'
                   )} />
@@ -412,13 +574,13 @@ export function ConversationList({
                   </div>
                 </div>
 
-                {/* Quick Reply Button */}
+                {/* Quick Reply Button — hidden on touch (mobile) since hover doesn't apply, shown md+ */}
                 {(() => {
                   const windowExpired = conv.serviceWindowExpiresAt
                     ? conv.serviceWindowExpiresAt.seconds * 1000 <= Date.now()
                     : true;
                   return (
-                    <div className="shrink-0 self-center opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="hidden md:block shrink-0 self-center opacity-0 group-hover:opacity-100 transition-opacity">
                       <Popover
                         open={quickReplyTarget?.id === conv.id}
                         onOpenChange={(open) => {
@@ -438,7 +600,7 @@ export function ConversationList({
                             <Zap className="h-3 w-3" />
                           </Button>
                         </PopoverTrigger>
-                        <PopoverContent className="w-72 p-2" align="end" side="left" onClick={(e) => e.stopPropagation()}>
+                        <PopoverContent className="w-[min(90vw,288px)] p-2" align="end" side="left" onClick={(e) => e.stopPropagation()}>
                           <div className="space-y-2">
                             <p className="text-xs font-medium text-muted-foreground">رد سريع على {conv.clientName || conv.clientPhone}</p>
                             {quickReplies.length > 0 && (

@@ -436,16 +436,16 @@ export function estimateCost(recipientCount: number): number {
 
 export async function findRecipientByMessageId(wamid: string) {
   const db_ = getDb();
-  // Search across all broadcasts for this wamid
-  const broadcastsSnap = await db_
-    .collection(BROADCASTS_COLLECTION)
-    .where('status', 'in', ['sending', 'completed'])
-    .get();
+  // Called on EVERY delivery/read status webhook. Use the cached recent
+  // broadcast list (7-day window) instead of re-scanning the broadcasts
+  // collection per receipt. Non-broadcast messages short-circuit instantly.
+  const recentIds = await getRecentBroadcastIds(db_);
+  if (recentIds.length === 0) return null;
 
-  for (const bDoc of broadcastsSnap.docs) {
+  for (const bId of recentIds) {
     const recipSnap = await db_
       .collection(BROADCASTS_COLLECTION)
-      .doc(bDoc.id)
+      .doc(bId)
       .collection(RECIPIENTS_SUBCOLLECTION)
       .where('messageId', '==', wamid)
       .limit(1)
@@ -454,7 +454,7 @@ export async function findRecipientByMessageId(wamid: string) {
     if (!recipSnap.empty) {
       const rDoc = recipSnap.docs[0];
       return {
-        broadcastId: bDoc.id,
+        broadcastId: bId,
         recipientId: rDoc.id,
         ...rDoc.data(),
       };
@@ -464,25 +464,42 @@ export async function findRecipientByMessageId(wamid: string) {
   return null;
 }
 
-// Find the most recent broadcast that sent to this phone number
-export async function findRecentBroadcastByPhone(phone: string) {
-  const db_ = getDb();
-  const normalized = normalizePhone(phone);
-  const cutoff = Timestamp.fromDate(
-    new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) // last 7 days
-  );
+// Cache the "recent broadcasts" list across inbound webhooks. This query is
+// phone-independent, so without a cache every single incoming message
+// re-scans the broadcasts collection (1 + N reads/message). 60s TTL keeps
+// it fresh enough for reply attribution while cutting webhook reads ~90%.
+let _recentBroadcastsCache: { ids: string[]; expires: number } | null = null;
+const RECENT_BROADCASTS_TTL_MS = 60_000;
 
-  const broadcastsSnap = await db_
+async function getRecentBroadcastIds(db_: ReturnType<typeof getFirestore>): Promise<string[]> {
+  if (_recentBroadcastsCache && _recentBroadcastsCache.expires > Date.now()) {
+    return _recentBroadcastsCache.ids;
+  }
+  const cutoff = Timestamp.fromDate(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
+  const snap = await db_
     .collection(BROADCASTS_COLLECTION)
     .where('status', 'in', ['sending', 'completed'])
     .where('createdAt', '>=', cutoff)
     .orderBy('createdAt', 'desc')
     .get();
+  const ids = snap.docs.map(d => d.id);
+  _recentBroadcastsCache = { ids, expires: Date.now() + RECENT_BROADCASTS_TTL_MS };
+  return ids;
+}
 
-  for (const bDoc of broadcastsSnap.docs) {
+// Find the most recent broadcast that sent to this phone number
+export async function findRecentBroadcastByPhone(phone: string) {
+  const db_ = getDb();
+  const normalized = normalizePhone(phone);
+
+  const recentIds = await getRecentBroadcastIds(db_);
+  // No active broadcasts in the last 7 days → this can't be a broadcast reply.
+  if (recentIds.length === 0) return null;
+
+  for (const bId of recentIds) {
     const recipSnap = await db_
       .collection(BROADCASTS_COLLECTION)
-      .doc(bDoc.id)
+      .doc(bId)
       .collection(RECIPIENTS_SUBCOLLECTION)
       .where('clientPhone', '==', normalized)
       .where('status', 'in', ['sent', 'delivered', 'read'])
@@ -490,7 +507,7 @@ export async function findRecentBroadcastByPhone(phone: string) {
       .get();
 
     if (!recipSnap.empty) {
-      return { broadcastId: bDoc.id };
+      return { broadcastId: bId };
     }
   }
   return null;

@@ -49,7 +49,13 @@ export function TransferDialog({ conversationId, currentModeratorId, disabled, o
       const mods = snap.docs
         .map(d => ({ id: d.id, name: d.data().name || d.data().displayName || d.data().email || d.id, email: d.data().email || '' } as Moderator))
         .filter(m => m.id !== currentModeratorId);
-      setModerators(mods);
+      // Add AI Assistant as a virtual moderator option (always at top)
+      const aiOption: Moderator = { id: 'AI', name: '🤖 AI Assistant', email: 'رد تلقائي ذكي' };
+      if (currentModeratorId !== 'AI') {
+        setModerators([aiOption, ...mods]);
+      } else {
+        setModerators(mods);
+      }
       setLoading(false);
     }).catch(() => setLoading(false));
   }, [open, currentModeratorId, firestore]);
@@ -69,7 +75,7 @@ export function TransferDialog({ conversationId, currentModeratorId, disabled, o
           moderatorId: selectedMod,
           moderatorName: mod?.name || '',
           transferNote: note,
-          transferredBy: mod?.name || 'مودريتور',
+          transferredBy: mod?.name || 'خدمة العملاء',
         }),
       });
       setOpen(false);
@@ -89,13 +95,13 @@ export function TransferDialog({ conversationId, currentModeratorId, disabled, o
           <ArrowRightLeft className="h-3.5 w-3.5" />
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-sm">
-        <DialogHeader>
+      <DialogContent className="w-[95vw] max-w-sm max-h-[85dvh] flex flex-col p-0">
+        <DialogHeader className="px-4 pt-4 pb-2 shrink-0">
           <DialogTitle>🔄 تحويل المحادثة</DialogTitle>
         </DialogHeader>
-        <div className="space-y-4">
+        <div className="space-y-4 px-4 pb-2 flex-1 overflow-y-auto">
           <div>
-            <Label className="text-xs mb-2 block">اختر المودريتور</Label>
+            <Label className="text-xs mb-2 block">اختر مسؤول خدمة العملاء</Label>
             {loading ? (
               <div className="flex justify-center py-4"><Loader2 className="h-4 w-4 animate-spin" /></div>
             ) : (
@@ -111,7 +117,7 @@ export function TransferDialog({ conversationId, currentModeratorId, disabled, o
                     </label>
                   ))}
                   {moderators.length === 0 && !loading && (
-                    <p className="text-xs text-muted-foreground text-center py-4">لا يوجد مودريتورز آخرين</p>
+                    <p className="text-xs text-muted-foreground text-center py-4">لا يوجد مسؤولو خدمة عملاء آخرون</p>
                   )}
                 </ScrollArea>
               </RadioGroup>
@@ -128,8 +134,8 @@ export function TransferDialog({ conversationId, currentModeratorId, disabled, o
             />
           </div>
         </div>
-        <DialogFooter>
-          <Button onClick={handleTransfer} disabled={!selectedMod || transferring} size="sm">
+        <DialogFooter className="px-4 pb-4 pt-2 shrink-0 border-t border-slate-200 dark:border-slate-800">
+          <Button onClick={handleTransfer} disabled={!selectedMod || transferring} size="sm" className="w-full sm:w-auto">
             {transferring ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : null}
             تحويل
           </Button>
