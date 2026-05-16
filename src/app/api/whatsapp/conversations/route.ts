@@ -121,6 +121,14 @@ export async function PATCH(request: NextRequest) {
           }
         }
 
+        // Propagate the conversation's ad campaign onto the client + tasks
+        // (+ Airtable) so "bought via campaign X" is saved in client details.
+        if (isPurchasedNew || isCompletedNew) {
+          import('@/lib/whatsapp/campaign-write')
+            .then(({ propagateCampaignFromConversation }) => propagateCampaignFromConversation(conversationId))
+            .catch(() => {});
+        }
+
         // Track funnel: purchased stage reached
         if (isPurchasedNew) {
           try {

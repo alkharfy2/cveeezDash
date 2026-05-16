@@ -33,10 +33,10 @@ export const TABLES: TableDef[] = [
   {
     key: 'tasks',
     collection: 'tasks',
-    // Named "Tasks (Cveeez)" because a pre-existing xlsx-imported "Tasks"
-    // table occupies the plain name. Rename ours to "Tasks" only after the
-    // user deletes that foreign table, then update this string.
-    table: 'Tasks (Cveeez)',
+    // Curated/ordered table. Temp name "Tasks ✦" until the user deletes the
+    // old xlsx "Tasks" + "Tasks (Cveeez)" tables, then rename this to "Tasks"
+    // and update this string.
+    table: 'Tasks ✦',
     fields: [
       FID,
       { name: 'taskId', type: 'singleLineText' },
@@ -65,6 +65,13 @@ export const TABLES: TableDef[] = [
       { name: 'deliveryLink', type: 'singleLineText' },
       { name: 'createdBy', type: 'singleLineText' },
       { name: 'clientId', type: 'singleLineText' },
+      { name: 'Delivery Files', type: 'multipleAttachments' },
+      { name: 'Delivery Link', type: 'url' },
+      { name: 'Payment Proof 1', type: 'multipleAttachments' },
+      { name: 'Payment Proof 2', type: 'multipleAttachments' },
+      { name: 'paymentVerified', type: 'checkbox', options: { icon: 'check', color: 'greenBright' } },
+      { name: 'paymentVerificationStatus', type: 'singleLineText' },
+      { name: 'paymentVerifiedAt', type: 'date', options: isoDate },
       RAW,
     ],
     views: [

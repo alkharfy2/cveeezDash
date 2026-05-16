@@ -17,6 +17,12 @@ function toIso(v: any): string | null {
 
 const num = (v: any): number | undefined => (typeof v === 'number' ? v : v ? Number(v) || 0 : undefined);
 const str = (v: any): string | undefined => (v == null || v === '' ? undefined : String(v));
+// URL array -> Airtable attachment value [{url}]; undefined when empty so the
+// field is omitted (Airtable rejects an empty attachment array on write).
+const attach = (v: any): { url: string }[] | undefined => {
+  const arr = Array.isArray(v) ? v.filter((u) => typeof u === 'string' && /^https?:\/\//.test(u)) : [];
+  return arr.length ? arr.map((url: string) => ({ url })) : undefined;
+};
 
 type Mapper = (d: any) => Record<string, unknown>;
 
@@ -48,6 +54,18 @@ const mappers: Record<string, Mapper> = {
     deliveryLink: str(d.deliveryLink),
     createdBy: str(d.createdBy),
     clientId: str(d.clientId),
+    // Ad-campaign attribution (propagated from the CTWA conversation).
+    Campaign: str(d.campaign?.campaignName),
+    campaignId: str(d.campaign?.campaignId),
+    // Files: the final deliverable + payment proof as in-grid attachments,
+    // plus the payment-verification trio.
+    'Delivery Files': attach(d.deliveryUrls),
+    'Delivery Link': str(d.deliveryLink),
+    'Payment Proof 1': attach(d.payment1Urls),
+    'Payment Proof 2': attach(d.payment2Urls),
+    paymentVerified: typeof d.paymentVerified === 'boolean' ? d.paymentVerified : undefined,
+    paymentVerificationStatus: str(d.paymentVerificationStatus),
+    paymentVerifiedAt: toIso(d.paymentVerifiedAt),
   }),
   clients: (d) => ({
     name: str(d.name),
@@ -57,6 +75,9 @@ const mappers: Record<string, Mapper> = {
     totalSpent: num(d.totalSpent),
     tasksCount: num(d.tasksCount),
     createdAt: toIso(d.createdAt),
+    // Ad-campaign attribution (from CTWA referral resolution).
+    Campaign: str(d.campaign?.campaignName),
+    campaignId: str(d.campaign?.campaignId),
   }),
   leads: (d) => ({
     name: str(d.name),

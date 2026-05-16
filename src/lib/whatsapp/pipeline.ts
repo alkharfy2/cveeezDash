@@ -32,6 +32,15 @@ export async function createClientFromWhatsApp(data: {
   if (data.email) cleanedData.email = data.email;
   if (data.country) cleanedData.country = data.country;
 
+  // Stamp the ad campaign from this phone's CTWA conversation, so the new
+  // client carries its attribution from creation (flows to Airtable too).
+  try {
+    const convId = normalizePhone(data.phone);
+    const convSnap = await db.collection('whatsapp_conversations').doc(convId).get();
+    const campaign = convSnap.data()?.campaign;
+    if (campaign?.campaignId) cleanedData.campaign = campaign;
+  } catch { /* non-fatal — attribution is best-effort */ }
+
   const docRef = await db.collection('clients').add(cleanedData);
   return docRef.id;
 }

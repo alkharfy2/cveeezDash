@@ -1,0 +1,101 @@
+// Persists ad-campaign attribution onto a conversation + its linked client.
+// Runs in the webhook's after() (post-response) so it never delays the 200.
+// Idempotent and fully guarded — attribution must never break the webhook.
+
+import { getDb, normalizePhone } from './db';
+import { findClientByPhone } from './conversations';
+import { resolveAdToCampaign } from '../campaign-attribution';
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export async function attributeCampaign(
+  conversationId: string,
+  phone: string,
+  referral: any,
+): Promise<void> {
+  try {
+    const adId = referral?.source_id || referral?.sourceId;
+    if (!adId) return;
+
+    const db = getDb();
+    const convRef = db.collection('whatsapp_conversations').doc(conversationId);
+    const snap = await convRef.get();
+    // Already attributed to this exact ad → nothing to do.
+    if (snap.exists && snap.data()?.campaign?.adId === adId) return;
+
+    const info = await resolveAdToCampaign(adId);
+    if (!info) return; // unresolved (e.g. expired token + unknown ad) — skip silently
+
+    const campaign = {
+      adId: info.adId,
+      campaignId: info.campaignId,
+      campaignName: info.campaignName,
+    };
+
+    await convRef.set({ campaign }, { merge: true });
+
+    // Mirror onto the client so "this client came from campaign X" persists
+    // across conversations and is available at purchase time.
+    const clientId = snap.data()?.clientId || (await findClientByPhone(normalizePhone(phone)));
+    if (clientId) {
+      await db.collection('clients').doc(clientId).set({ campaign }, { merge: true });
+    }
+  } catch (e) {
+    console.warn('[campaign-write] attribution failed (non-fatal):', e instanceof Error ? e.message : e);
+  }
+}
+
+/**
+ * Pushes the conversation's resolved campaign onto the client record + that
+ * client's tasks, and syncs both to Airtable. Called at purchase/completion
+ * (and client creation) so "this client bought via campaign X" is saved in
+ * the client/task details — closing the gap where a brand-new lead has no
+ * client doc at first ad-click. Fully guarded; never throws.
+ */
+export async function propagateCampaignFromConversation(conversationId: string): Promise<void> {
+  try {
+    const db = getDb();
+    const convSnap = await db.collection('whatsapp_conversations').doc(conversationId).get();
+    const conv = convSnap.data();
+    if (!conv) return;
+    const campaign = conv.campaign;
+    if (!campaign?.campaignId) return;
+
+    const phone = conv.clientPhone || conversationId;
+    const clientId = conv.clientId || (await findClientByPhone(normalizePhone(phone)));
+    const { syncToAirtable } = await import('../airtable/sync');
+
+    if (clientId) {
+      const cRef = db.collection('clients').doc(clientId);
+      const cSnap = await cRef.get();
+      if (cSnap.exists && cSnap.data()?.campaign?.campaignId !== campaign.campaignId) {
+        await cRef.set({ campaign }, { merge: true });
+      }
+      if (cSnap.exists) {
+        const data = { ...cSnap.data(), campaign };
+        syncToAirtable('clients', clientId, data as Record<string, unknown>).catch(() => {});
+      }
+    }
+
+    // Stamp the client's tasks + sync. Tasks store clientPhone in several
+    // formats (20…, +20…, local 0…) so try each variant.
+    const normalized = normalizePhone(phone);
+    const digits = normalized.replace(/\D/g, '');
+    const variants = [...new Set([normalized, digits, '+' + digits, '0' + digits.slice(-10)])];
+    const seenTask = new Set<string>();
+    for (const v of variants) {
+      const tasksSnap = await db.collection('tasks').where('clientPhone', '==', v).limit(25).get();
+      for (const t of tasksSnap.docs) {
+        if (seenTask.has(t.id)) continue;
+        seenTask.add(t.id);
+        if (t.data().campaign?.campaignId === campaign.campaignId) {
+          syncToAirtable('tasks', t.id, t.data() as Record<string, unknown>).catch(() => {});
+          continue;
+        }
+        await t.ref.set({ campaign }, { merge: true });
+        syncToAirtable('tasks', t.id, { ...t.data(), campaign } as Record<string, unknown>).catch(() => {});
+      }
+    }
+  } catch (e) {
+    console.warn('[campaign-write] propagate failed (non-fatal):', e instanceof Error ? e.message : e);
+  }
+}

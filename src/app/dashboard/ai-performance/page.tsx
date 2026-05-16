@@ -37,6 +37,7 @@ interface AiStats {
     autoSendPct: number;
   };
   recentAiFailures?: { severity: string; provider: string; message: string; at: string | null }[];
+  campaignAttribution?: { campaign: string; leads: number; purchased: number }[];
   errors?: string[];
 }
 
@@ -347,6 +348,29 @@ export default function AiPerformancePage() {
               )}
             </CardContent>
           </Card>
+
+          {stats.campaignAttribution && stats.campaignAttribution.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">📣 عزو الحملات (Click-to-WhatsApp)</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="space-y-1.5 text-sm">
+                  <div className="flex justify-between text-xs text-muted-foreground font-medium border-b pb-1">
+                    <span>الحملة</span><span>عملاء محتملين / اشتروا</span>
+                  </div>
+                  {stats.campaignAttribution.map((c, i) => (
+                    <div key={i} className="flex justify-between gap-2">
+                      <span className="truncate">{c.campaign}</span>
+                      <span className="shrink-0 tabular-nums">
+                        {c.leads} / <span className="font-bold text-emerald-700 dark:text-emerald-300">{c.purchased}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          )}
         </>
       )}
     </div>

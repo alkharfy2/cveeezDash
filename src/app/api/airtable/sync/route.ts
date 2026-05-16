@@ -54,7 +54,42 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'doc_not_found' }, { status: 404 });
     }
 
-    const result = await syncToAirtable(table, firestoreId, snap.data() || {});
+    let data = snap.data() || {};
+
+    // Task campaign attribution: every task is linked to its WhatsApp
+    // conversation by phone. Tasks are created 1-4h after the "purchased"
+    // tag, so the conversation already carries the resolved ad campaign.
+    // Stamp it onto the task + client here (this endpoint fires on task
+    // create AND status change) — no fragile timed delay needed.
+    if (table === 'tasks' && !(data as { campaign?: unknown }).campaign) {
+      try {
+        const rawPhone = String((data as { clientPhone?: string }).clientPhone || '');
+        const digits = rawPhone.replace(/\D/g, '');
+        if (digits.length >= 10) {
+          const variants = [...new Set([
+            digits.startsWith('0') && digits.length === 11 ? '2' + digits : digits,
+            digits, '0' + digits.slice(-10),
+          ])];
+          for (const v of variants) {
+            const conv = await db.collection('whatsapp_conversations').doc(v).get();
+            const campaign = conv.exists ? conv.data()?.campaign : null;
+            if (campaign?.campaignId) {
+              data = { ...data, campaign };
+              await db.collection('tasks').doc(firestoreId).set({ campaign }, { merge: true });
+              const clientId = (data as { clientId?: string }).clientId;
+              if (clientId) {
+                await db.collection('clients').doc(clientId).set({ campaign }, { merge: true });
+              }
+              break;
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('[airtable/sync] task campaign enrich failed (non-fatal):', e instanceof Error ? e.message : e);
+      }
+    }
+
+    const result = await syncToAirtable(table, firestoreId, data);
     return NextResponse.json(result, { status: result.ok ? 200 : 502 });
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);

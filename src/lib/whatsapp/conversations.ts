@@ -124,6 +124,17 @@ export async function findClientByPhone(phone: string): Promise<string | null> {
   const snap2 = await q2.get();
   if (!snap2.empty) return snap2.docs[0].id;
 
+  // Clients/tasks are often stored in Egyptian local format (0XXXXXXXXXX)
+  // while conversations use 20XXXXXXXXXX / +20… — try the local form too,
+  // otherwise the conversation↔client join silently fails.
+  const digits = normalized.replace(/\D/g, '');
+  const local = '0' + digits.slice(-10);
+  if (local !== normalized && local !== stripped && local.length === 11) {
+    const q3 = db.collection('clients').where('phone', '==', local).limit(1);
+    const snap3 = await q3.get();
+    if (!snap3.empty) return snap3.docs[0].id;
+  }
+
   return null;
 }
 

@@ -224,5 +224,27 @@ export async function GET(req: NextRequest) {
     (result.errors as string[]).push(`aiFailures: ${String(e).slice(0, 100)}`);
   }
 
+  // 7. Campaign attribution — purchased clients per ad campaign (CTWA).
+  try {
+    const snap = await db.collection('whatsapp_conversations')
+      .where('entryPoint', '==', 'ctwa')
+      .limit(5000)
+      .get();
+    const camp: Record<string, { leads: number; purchased: number }> = {};
+    snap.forEach((d) => {
+      const x = d.data();
+      const name = x.campaign?.campaignName;
+      if (!name) return;
+      camp[name] = camp[name] || { leads: 0, purchased: 0 };
+      camp[name].leads++;
+      if ((x.tags || []).includes('purchased')) camp[name].purchased++;
+    });
+    result.campaignAttribution = Object.entries(camp)
+      .map(([name, v]) => ({ campaign: name, leads: v.leads, purchased: v.purchased }))
+      .sort((a, b) => b.purchased - a.purchased || b.leads - a.leads);
+  } catch (e) {
+    (result.errors as string[]).push(`campaign: ${String(e).slice(0, 100)}`);
+  }
+
   return NextResponse.json(result);
 }

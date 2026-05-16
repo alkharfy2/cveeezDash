@@ -162,6 +162,20 @@ export async function POST(request: NextRequest) {
 
     scheduleMediaProcessing(msg, messageWamid, waId, conversationId);
     scheduleAiProcessing(msg, contact, waId, conversationId, messageText, profileName, handledOptOut);
+
+    // Click-to-WhatsApp ad attribution — resolve the ad's campaign and tag
+    // the conversation + client. Post-response, non-blocking, idempotent.
+    const ctwaReferral = msg.referral || value.referral;
+    if (ctwaReferral && conversationId) {
+      after(async () => {
+        try {
+          const { attributeCampaign } = await import('@/lib/whatsapp/campaign-write');
+          await attributeCampaign(conversationId, waId, ctwaReferral);
+        } catch (err) {
+          console.error('campaign attribution failed (non-fatal):', err);
+        }
+      });
+    }
   }
 
   // Opportunistic drain of due scheduled_messages — runs after the 200 response
