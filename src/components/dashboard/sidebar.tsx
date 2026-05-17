@@ -22,7 +22,7 @@ import {
   Moon, Sun, Monitor, MessageSquareText, MessageCircle,
   Activity, AlertTriangle, Megaphone, Sparkles, ShoppingCart,
   ChevronDown, RefreshCw, ClipboardCheck, Zap, SlidersHorizontal,
-  ChevronsLeft, ChevronsRight, Bell, Calendar, Flame,
+  ChevronsLeft, ChevronsRight, Bell, Calendar, Flame, FileSpreadsheet,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -96,6 +96,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'whatsapp-queue',       label: 'أولوية المحادثات',     icon: Flame,             href: '/dashboard/whatsapp/queue',         roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
       { id: 'whatsapp-analytics',    label: 'تحليلات واتساب',       icon: BarChart3,         href: '/dashboard/whatsapp-analytics',     roles: ['admin', 'team_leader'] },
       { id: 'ai-performance',        label: 'أداء الـ AI',           icon: Sparkles,          href: '/dashboard/ai-performance',         roles: ['admin', 'team_leader'] },
+      { id: 'conversations-export',  label: 'تصدير المحادثات',      icon: FileSpreadsheet,   href: '/dashboard/conversations-export',   roles: ['admin'] },
     ],
   },
   {
