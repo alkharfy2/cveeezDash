@@ -168,7 +168,7 @@ const SERVICE_TYPE_MAP: Record<string, string> = {
   europass_only: 'سيرة ذاتية بنمط Europass',
   gulf_cv_only: 'سيرة ذاتية بنمط الخليج',
   portfolio_only: 'بورتفوليو أعمال',
-  job_applications_only: 'التقديم على 1000 وظيفة',
+  job_applications_only: 'تنسيق وتجهيز 10 مواقع توظيف',
   cv_edit_only: 'تعديل/تحسين السيرة',
 };
 

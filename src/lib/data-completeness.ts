@@ -67,7 +67,7 @@ export const REQUIRED_FIELDS_BY_SERVICE: Record<string, { fields: string[]; labe
       clientSkills: 'المهارات',
     },
   },
-  'التقديم على 1000 وظيفة': {
+  'تنسيق وتجهيز 10 مواقع توظيف': {
     fields: ['clientName', 'clientEmail', 'clientPhone', 'clientJobTitle'],
     labels: {
       clientName: 'اسم العميل',

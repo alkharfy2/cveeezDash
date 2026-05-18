@@ -537,7 +537,7 @@ function CampaignWizard({ open, onClose, userId }: {
                   <SelectItem value="europass_only">سيرة ذاتية Europass</SelectItem>
                   <SelectItem value="gulf_cv_only">سيرة ذاتية بنمط الخليج</SelectItem>
                   <SelectItem value="portfolio_only">بورتفوليو أعمال</SelectItem>
-                  <SelectItem value="job_applications_only">التقديم على 1000 وظيفة</SelectItem>
+                  <SelectItem value="job_applications_only">تنسيق وتجهيز 10 مواقع توظيف</SelectItem>
                   <SelectItem value="cv_edit_only">تعديل/تحسين السيرة</SelectItem>
                 </SelectContent>
               </Select>

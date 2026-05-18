@@ -11,10 +11,10 @@ const ALLOWED_PRICE_RANGES = [
   { service: 'LinkedIn', min: 500, max: 2000 },
   { service: 'Portfolio', min: 1000, max: 2000 },
   { service: '10 job sites', min: 700, max: 700 },
-  // Not in the official 2026 list — kept pending decision (FINDINGS.md)
-  { service: 'Europass', min: 200, max: 350 },
-  { service: 'CV edit', min: 100, max: 200 },
-  { service: 'Gulf CV', min: 200, max: 400 },
+  // Additional services — official 2026 flat prices.
+  { service: 'Europass', min: 500, max: 500 },
+  { service: 'CV edit', min: 150, max: 150 },
+  { service: 'Gulf CV', min: 500, max: 500 }, // dual-language (AR+EN), Saudi market
 ];
 
 const PRICE_REGEX = /(\d{2,5})\s*(?:جنيه|ج\.م|EGP|egp|ج\b|le)/gi;

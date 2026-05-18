@@ -66,12 +66,11 @@ export const MARKET_CONFIG: Record<Market, MarketConfig> = {
       standard: { min: 200, max: 500 },   // Standard CV: 200/350/350/500
       linkedin: { min: 500, max: 2000 },  // LinkedIn Personal 500 / Company 2000
       portfolio: { min: 1000, max: 2000 },// Portfolio Personal 1000 / Company 2000
-      thousand_jobs: { min: 700, max: 700 }, // 10 job-sites setup: 700 (was "1000 jobs")
-      // NOT in the official 2026 list — left unchanged pending decision
-      // (see FINDINGS.md): europass, cv_edit, gulf_cv.
-      europass: { min: 200, max: 350 },
-      cv_edit: { min: 100, max: 200 },
-      gulf_cv: { min: 200, max: 400 },
+      thousand_jobs: { min: 700, max: 700 }, // تنسيق وتجهيز 10 مواقع توظيف: 700
+      // Additional services — official 2026 flat prices (single price, not a range).
+      europass: { min: 500, max: 500 },   // Europass CV (European format): 500
+      cv_edit: { min: 150, max: 150 },    // CV Edit (edit an existing CV): 150
+      gulf_cv: { min: 500, max: 500 },    // Gulf/Saudi dual-language CV (AR+EN same page): 500
     },
     phonePrefixes: ['+20', '20', '0020'],
     promptHint:
@@ -127,6 +126,7 @@ export function detectMarketFromPhone(phone?: string | null): Market {
  */
 export function formatPriceRange(range: ServicePriceRange, market: Market): string {
   const cfg = MARKET_CONFIG[market];
+  if (range.min === range.max) return `${range.min}${cfg.currency.shortAr}`;
   return `${range.min}-${range.max}${cfg.currency.shortAr}`;
 }
 
@@ -142,9 +142,9 @@ export function buildPricingBlock(market: Market = 'EG'): string {
 - لينكدإن: ${formatPriceRange(cfg.services.linkedin, market)}
 - Europass: ${formatPriceRange(cfg.services.europass, market)}
 - بورتفوليو: ${formatPriceRange(cfg.services.portfolio, market)}
-- التقديم على ١٠٠٠ وظيفة: ${formatPriceRange(cfg.services.thousand_jobs, market)}
+- تنسيق وتجهيز ١٠ مواقع توظيف: ${formatPriceRange(cfg.services.thousand_jobs, market)}
 - تعديل سيرة موجودة: ${formatPriceRange(cfg.services.cv_edit, market)}
-- سيرة الخليج: ${formatPriceRange(cfg.services.gulf_cv, market)}`;
+- سيرة الخليج (مزدوجة اللغة عربي+إنجليزي — السوق السعودي): ${formatPriceRange(cfg.services.gulf_cv, market)}`;
 }
 
 /**

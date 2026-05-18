@@ -15,9 +15,10 @@ import { useFirestore } from '@/firebase';
 import { DELIVERY_POLICY_MESSAGE } from '@/lib/policy-templates';
 
 const PACKAGES = [
-  { id: 'basic', name: 'الباقة الأساسية', price: 200 },
-  { id: 'advanced', name: 'الباقة المتقدمة', price: 250 },
-  { id: 'vip', name: 'باقة VIP', price: 400 },
+  // ids kept stable (stored in `sales.packageId` — historical records depend on them).
+  { id: 'basic', name: 'الأساسية — Standard CV (لغة واحدة)', price: 200 },
+  { id: 'advanced', name: 'المتقدمة — ATS + Cover Letter (لغة واحدة)', price: 250 },
+  { id: 'vip', name: 'VIP — ATS + Cover Letter (لغتين)', price: 450 },
 ] as const;
 
 const PROMO_CODES: Record<string, number> = {

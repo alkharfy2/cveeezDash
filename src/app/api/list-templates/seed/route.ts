@@ -41,7 +41,7 @@ const SEED_TEMPLATES: Array<Omit<ListTemplate, 'id' | 'createdBy' | 'createdByNa
         rows: [
           { id: 'svc_ats', title: '⭐ سيرة ATS — 250ج', description: 'متوافقة مع أنظمة التوظيف، الأكثر مبيعاً' },
           { id: 'svc_standard', title: 'سيرة تصميم — 200ج', description: 'تصميم احترافي عادي + Cover Letter' },
-          { id: 'svc_gulf', title: 'سيرة خليجية — 300ج', description: 'مخصصة لسوق الخليج بنمطها المعتمد' },
+          { id: 'svc_gulf', title: 'سيرة خليجية — 500ج', description: 'مزدوجة اللغة (عربي + إنجليزي في نفس الصفحة) — مخصصة للسوق السعودي' },
         ],
       },
       {
@@ -65,7 +65,7 @@ const SEED_TEMPLATES: Array<Omit<ListTemplate, 'id' | 'createdBy' | 'createdByNa
       {
         title: '⭐ الباقات الموصى بها',
         rows: [
-          { id: 'pkg_premium', title: 'الكاملة — 600ج', description: 'CV + Cover Letter + LinkedIn + 1000 وظيفة' },
+          { id: 'pkg_premium', title: 'الكاملة — 600ج', description: 'CV + Cover Letter + LinkedIn + تنسيق 10 مواقع توظيف' },
           { id: 'pkg_pro', title: '⭐ Pro — 400ج', description: 'CV احترافي + Cover Letter + LinkedIn (الأكثر طلباً)' },
           { id: 'pkg_basic', title: 'الأساسية — 250ج', description: 'CV احترافي بنمط ATS — للبداية السريعة' },
         ],
