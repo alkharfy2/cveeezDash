@@ -3,14 +3,16 @@
  * Prevents AI from inventing prices, made-up services, or unsafe claims.
  */
 
-// Allowed price ranges per service (matches the prompt)
+// Allowed price ranges per service — official 2026 list (matches the prompt).
+// Ranges span the language/experience variants.
 const ALLOWED_PRICE_RANGES = [
-  { service: 'ATS', min: 150, max: 300 },
-  { service: 'Standard', min: 200, max: 400 },
-  { service: 'LinkedIn', min: 150, max: 250 },
+  { service: 'ATS', min: 250, max: 500 },
+  { service: 'Standard', min: 200, max: 500 },
+  { service: 'LinkedIn', min: 500, max: 2000 },
+  { service: 'Portfolio', min: 1000, max: 2000 },
+  { service: '10 job sites', min: 700, max: 700 },
+  // Not in the official 2026 list — kept pending decision (FINDINGS.md)
   { service: 'Europass', min: 200, max: 350 },
-  { service: 'Portfolio', min: 300, max: 500 },
-  { service: '1000 jobs', min: 400, max: 600 },
   { service: 'CV edit', min: 100, max: 200 },
   { service: 'Gulf CV', min: 200, max: 400 },
 ];
@@ -25,7 +27,7 @@ const FORBIDDEN_PHRASES = [
 ];
 
 const ABSOLUTE_MIN_PRICE = 100;
-const ABSOLUTE_MAX_PRICE = 600;
+const ABSOLUTE_MAX_PRICE = 2000; // raised from 600: official prices reach 2000 (Portfolio/LinkedIn Company)
 
 export interface GuardResult {
   ok: boolean;

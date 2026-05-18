@@ -60,12 +60,16 @@ export const MARKET_CONFIG: Record<Market, MarketConfig> = {
       comparisonSignals: ['خمسات', 'كافيل', 'فايفر', 'في ناس بـ', 'بـ٥٠', 'بمية جنيه'],
     },
     services: {
-      ats: { min: 150, max: 300 },
-      standard: { min: 200, max: 400 },
-      linkedin: { min: 150, max: 250 },
+      // Official 2026 price list. Ranges span the language/experience
+      // variants (1 lang / 2 lang / different lang / +10y experience).
+      ats: { min: 250, max: 500 },        // CV ATS + Cover Letter: 250/450/400/500
+      standard: { min: 200, max: 500 },   // Standard CV: 200/350/350/500
+      linkedin: { min: 500, max: 2000 },  // LinkedIn Personal 500 / Company 2000
+      portfolio: { min: 1000, max: 2000 },// Portfolio Personal 1000 / Company 2000
+      thousand_jobs: { min: 700, max: 700 }, // 10 job-sites setup: 700 (was "1000 jobs")
+      // NOT in the official 2026 list — left unchanged pending decision
+      // (see FINDINGS.md): europass, cv_edit, gulf_cv.
       europass: { min: 200, max: 350 },
-      portfolio: { min: 300, max: 500 },
-      thousand_jobs: { min: 400, max: 600 },
       cv_edit: { min: 100, max: 200 },
       gulf_cv: { min: 200, max: 400 },
     },

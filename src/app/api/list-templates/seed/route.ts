@@ -47,8 +47,8 @@ const SEED_TEMPLATES: Array<Omit<ListTemplate, 'id' | 'createdBy' | 'createdByNa
       {
         title: 'خدمات إضافية',
         rows: [
-          { id: 'svc_linkedin', title: 'تحسين LinkedIn — 200ج', description: 'بروفايل احترافي يجذب الـ Recruiters' },
-          { id: 'svc_apply', title: 'تقديم 1000 وظيفة — 500ج', description: 'بنقدم بدلاً عنك على وظائف مناسبة' },
+          { id: 'svc_linkedin', title: 'تحسين LinkedIn — 500ج', description: 'بروفايل احترافي يجذب الـ Recruiters' },
+          { id: 'svc_apply', title: 'تنسيق وتجهيز 10 مواقع توظيف — 700ج', description: 'بنجهّز ونظبط حساباتك على 10 مواقع توظيف' },
         ],
       },
     ],

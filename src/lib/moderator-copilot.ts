@@ -238,7 +238,7 @@ function deriveHintsFromContext(ctx: HintsContext): CopilotHint[] {
       level: 'info',
       icon: '💼',
       title: 'خريج جديد + مجال IT',
-      suggestedAction: 'اعرض ATS بـ 150ج + ركز على keywords للمجال',
+      suggestedAction: 'اعرض ATS بـ 250ج + ركز على keywords للمجال',
     });
   } else if (ctx.clientProfile === 'fresh_grad') {
     hints.push({
@@ -416,7 +416,7 @@ export function validateModeratorMessage(
   if (!guard.ok) {
     blocking = true;
     if (guard.reason === 'price_out_of_range' && guard.flaggedPrice) {
-      warnings.push(`⚠️ السعر اللي كتبته (${guard.flaggedPrice}ج) خارج النطاق المسموح (100-600ج)`);
+      warnings.push(`⚠️ السعر اللي كتبته (${guard.flaggedPrice}ج) خارج النطاق المسموح (100-2000ج)`);
     } else if (guard.reason === 'forbidden_claim' && guard.flaggedPhrase) {
       warnings.push(`🚫 ممنوع تذكر: "${guard.flaggedPhrase}" — وعد مش مضمون`);
     } else if (guard.reason === 'reply_too_long') {

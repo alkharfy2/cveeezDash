@@ -90,7 +90,7 @@ export const OBJECTION_PLAYBOOK: ObjectionEntry[] = [
     triggerKeywords: ['ميزانيتي', 'ميزانية محدودة', 'مش معايا', 'مش قادر', 'مش فالحد ده', 'دخلي قليل', 'لسه طالب', 'مفيش معايا'],
     category: 'price',
     recommendedReply:
-      'فاهم تماماً. خلينا نعمل كده — اختارلي الباقة اللي ميزانيتك تسمح بيها (٢٥٠ج / ٢٠٠ج / ١٥٠ج) ونرجع نتفق على التفاصيل. الأهم إن سيرتك تكون شغّالة دلوقتي بدل ما تتأخر فرصتك. تحب نبدأ بالباقة الأساسية؟',
+      'فاهم تماماً. خلينا نعمل كده — اختارلي الباقة اللي ميزانيتك تسمح بيها (٤٥٠ج / ٢٥٠ج / ٢٠٠ج) ونرجع نتفق على التفاصيل. الأهم إن سيرتك تكون شغّالة دلوقتي بدل ما تتأخر فرصتك. تحب نبدأ بالباقة الأساسية؟',
     rationale: 'Acknowledges constraint without rejection, offers tiered choice (Egyptian bargaining style), urgency on opportunity cost',
     conversionImpact: '+22% on real budget objections (vs hard sell)',
   },

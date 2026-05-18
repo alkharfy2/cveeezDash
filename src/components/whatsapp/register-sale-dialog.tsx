@@ -15,7 +15,7 @@ import { useFirestore } from '@/firebase';
 import { DELIVERY_POLICY_MESSAGE } from '@/lib/policy-templates';
 
 const PACKAGES = [
-  { id: 'basic', name: 'الباقة الأساسية', price: 150 },
+  { id: 'basic', name: 'الباقة الأساسية', price: 200 },
   { id: 'advanced', name: 'الباقة المتقدمة', price: 250 },
   { id: 'vip', name: 'باقة VIP', price: 400 },
 ] as const;

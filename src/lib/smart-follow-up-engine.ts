@@ -219,7 +219,7 @@ function getSequencedMessage(ctx: MessageContext, tactic: FollowUpTactic): strin
 
   if (tactic === 'value_sample') {
     if (isPricing) {
-      return `{name}، عملتلك نموذج CV من نفس مجالك (${ctx.industry || 'مجالك'}) — تشوفه قبل ما تقرر أي حاجة 📎\nالأسعار بتبدأ من ١٥٠ج للـ ATS، وفيه تعديل مجاني بعد التسليم. أبعتلك النموذج دلوقتي؟`;
+      return `{name}، عملتلك نموذج CV من نفس مجالك (${ctx.industry || 'مجالك'}) — تشوفه قبل ما تقرر أي حاجة 📎\nالأسعار بتبدأ من ٢٥٠ج للـ ATS، وفيه تعديل مجاني بعد التسليم. أبعتلك النموذج دلوقتي؟`;
     }
     if (isObjection) {
       return `{name}، فهمت إن فيه تردد. خد ثانيتين تشوف ده — تقييم حقيقي من عميل اشتغل معانا الشهر اللي فات في نفس مجالك ⭐\nولو لقيت إن شغلنا مش مناسب، عندك ضمان استرداد كامل. تحب أبعتلك التقييم؟`;
@@ -284,8 +284,8 @@ function getTemplatesForStage(stage: SmartFollowUpStage, profile?: string, indus
       };
     case 'pricing':
       return {
-        default: `{name}، لما سألت عن السعر كنت محتاج أوضحلك حاجة — الأسعار تبدأ من ١٥٠ جنيه بس وفي ضمان تعديل مجاني 💰`,
-        urgent: `{name}، عرض النهارده: ATS CV بـ ١٥٠ جنيه بس! خلينا نبدأ 💪`,
+        default: `{name}، لما سألت عن السعر كنت محتاج أوضحلك حاجة — الأسعار تبدأ من ٢٠٠ جنيه بس وفي ضمان تعديل مجاني 💰`,
+        urgent: `{name}، عرض النهارده: ATS CV بـ ٢٥٠ جنيه بس! خلينا نبدأ 💪`,
         reassurance: `{name}، مش هتدفع حاجة لو مش عاجبك — فيه ضمان استرداد كامل. إيه رأيك نشوف الأسعار؟ 🛡️`,
       };
     case 'discovery':

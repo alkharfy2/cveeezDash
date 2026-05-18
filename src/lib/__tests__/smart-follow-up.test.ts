@@ -200,7 +200,7 @@ const pricingNeutral = generateFollowUpMessage({
   leadLevel: 'warm',
 });
 assert(
-  pricingNeutral.includes('محمد') || pricingNeutral.includes('الأسعار') || pricingNeutral.includes('١٥٠'),
+  pricingNeutral.includes('محمد') || pricingNeutral.includes('الأسعار') || pricingNeutral.includes('٢٠٠'),
   'pricing + neutral uses default template with name'
 );
 
