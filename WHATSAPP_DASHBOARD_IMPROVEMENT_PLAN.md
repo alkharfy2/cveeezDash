@@ -17,11 +17,14 @@
 | **Phase 0 — الأمان** | ✅ **شُحنت** | `f254222` + `b2f8e0a` (hotfix) + `efad5ce` (إصلاح سباق توكن apiFetch — من المستخدم) |
 | **Phase 1 — الأداء** | ✅ **شُحنت** (حد الرسائل 40 + load-older + memoization) | `1c96220` |
 | **Phase 4 — الموبايل** | 🟡 **جزئي** (زر الرجوع للموبايل-ويب) | `047a4a9` |
+| **Phase 5 — a11y** | 🟡 **جزئي** (aria-label تلقائي لأزرار الأيقونات من الـ title) | `b0b3b04` |
 | **إصلاح .gitignore** | ✅ استرجاع أنماط حماية الأسرار (كانت اتشالت بالغلط في `b31dc97`) | `0e34773` |
 | Phase 2 — تفكيك المونوليث | ⏳ لم تبدأ (الأكبر/الأخطر — تُنفَّذ كاستخراج تدريجي مُتحقَّق) | — |
 | Phase 3 — تبسيط UX | ⏳ لم تبدأ | — |
-| Phase 4 — باقي الموبايل (tap targets, copilot-on-mobile, RTL) | ⏳ متبقٍّ | — |
-| Phase 5 — a11y | ⏳ لم تبدأ | — |
+| Phase 4 — باقي الموبايل (tap targets, RTL) | ⏳ متبقٍّ | — |
+| Phase 5 — باقي a11y (aria-live للوارد، focus management) | ⏳ متبقٍّ | — |
+
+> **تصحيح:** الكوبايلوت **متاح فعلًا على الموبايل** عبر زر عائم + Sheet (chat-panel.tsx:3412/3421). أهداف اللمس مؤجَّلة بعناية لـ Phase 2 (الهيدر مضغوط بقصد؛ تكبير أعمى يكسر التخطيط).
 
 **اللي اتعمل فعليًا:**
 - **Phase 0:** أنشأت `src/lib/firebase-admin.ts` (Admin SDK موحّد)، `src/lib/api-auth.ts` (`requireOperator`/`requireOperatorOrSecret`)، `src/lib/api-client.ts` (`apiFetch` بيرفق ID token). قفلت ~30 راوت، وهاجرت ~24 ملف عميل لـ `apiFetch` (شامل نداءات `chConfig.*Endpoint` الديناميكية اللي الـ hotfix لحقها)، وختمت هوية المُرسِل من التوكن في `send`/`send-sales`/`heartbeat`، + rate-limit 30/دقيقة على الإرسال.
