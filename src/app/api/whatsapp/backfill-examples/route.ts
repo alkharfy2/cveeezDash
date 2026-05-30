@@ -1,11 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
-import { initAdmin } from '@/lib/firebase-admin';
 import { extractWinningPatterns } from '@/lib/successful-examples';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
+
+let cachedApp: ReturnType<typeof initializeApp> | null = null;
+function getAdminApp() {
+  if (getApps().length > 0) return getApps()[0];
+  if (cachedApp) return cachedApp;
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+  let privateKey = process.env.FIREBASE_PRIVATE_KEY;
+  if (!projectId || !clientEmail || !privateKey) throw new Error('Missing Firebase Admin credentials');
+  privateKey = privateKey.replace(/\\n/g, '\n');
+  cachedApp = initializeApp({ credential: cert({ projectId, clientEmail, privateKey }) }, `backfill-${Date.now()}`);
+  return cachedApp;
+}
 
 // POST /api/whatsapp/backfill-examples
 // One-time (re-runnable) backfill: mine winning patterns from ALL past
@@ -14,12 +27,12 @@ export const maxDuration = 300;
 // Body: { limit?: number } — cap conversations processed per run (default 200, max 500).
 export async function POST(request: NextRequest) {
   try {
-    initAdmin();
-    const db = getFirestore();
+    const app = getAdminApp();
+    const db = getFirestore(app);
 
     const idToken = request.headers.get('authorization')?.replace('Bearer ', '');
     if (!idToken) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    await getAuth().verifyIdToken(idToken);
+    await getAuth(app).verifyIdToken(idToken);
 
     const body = await request.json().catch(() => ({}));
     const limit: number = Math.min(Number(body.limit) || 200, 500);

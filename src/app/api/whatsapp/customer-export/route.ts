@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getAuth } from 'firebase-admin/auth';
-import { initAdmin } from '@/lib/firebase-admin';
 import { getClientForConversation } from '@/lib/whatsapp/analytics';
 import * as XLSX from 'xlsx';
 
@@ -9,6 +9,19 @@ export const runtime = 'nodejs';
 export const maxDuration = 60;
 
 const MESSAGE_CAP = 1000;
+
+let cachedApp: ReturnType<typeof initializeApp> | null = null;
+function getAdminApp() {
+  if (getApps().length > 0) return getApps()[0];
+  if (cachedApp) return cachedApp;
+  const projectId = process.env.FIREBASE_PROJECT_ID;
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+  let privateKey = process.env.FIREBASE_PRIVATE_KEY;
+  if (!projectId || !clientEmail || !privateKey) throw new Error('Missing Firebase Admin credentials');
+  privateKey = privateKey.replace(/\\n/g, '\n');
+  cachedApp = initializeApp({ credential: cert({ projectId, clientEmail, privateKey }) }, `cust-export-${Date.now()}`);
+  return cachedApp;
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function tsToStr(ts: any): string {
@@ -39,12 +52,12 @@ function toKvRows(obj: any): Array<{ Field: string; Value: string }> {
 // POST /api/whatsapp/customer-export — export all data of one customer as XLSX
 export async function POST(request: NextRequest) {
   try {
-    initAdmin();
-    const db = getFirestore();
+    const app = getAdminApp();
+    const db = getFirestore(app);
 
     const idToken = request.headers.get('authorization')?.replace('Bearer ', '');
     if (!idToken) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    await getAuth().verifyIdToken(idToken);
+    await getAuth(app).verifyIdToken(idToken);
 
     const body = await request.json().catch(() => ({}));
     const { conversationId } = body;

@@ -46,6 +46,7 @@ import {
   Trash2,
   MoreVertical,
   Plus,
+  ClipboardList,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { collection, query, where, orderBy, onSnapshot, getDocs } from 'firebase/firestore';
