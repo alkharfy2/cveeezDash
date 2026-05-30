@@ -360,11 +360,37 @@ const STATIC_SNIPPETS: CopilotSnippet[] = [
   },
 ];
 
+// Firestore doc holding admin-managed custom Co-Pilot snippets.
+const COPILOT_SNIPPETS_DOC = { collection: 'whatsapp_settings', doc: 'copilot_snippets' };
+
+/** Read admin-added custom snippets (returns [] on any error / when none exist). */
+export async function getCustomSnippets(): Promise<CopilotSnippet[]> {
+  try {
+    if (getApps().length === 0) return [];
+    const snap = await getFirestore().collection(COPILOT_SNIPPETS_DOC.collection).doc(COPILOT_SNIPPETS_DOC.doc).get();
+    const arr = snap.exists ? (snap.data()?.snippets as CopilotSnippet[] | undefined) : undefined;
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Overwrite the full custom-snippets array (CRUD via full-array save, like quick-replies). */
+export async function saveCustomSnippets(snippets: CopilotSnippet[]): Promise<void> {
+  if (getApps().length === 0) throw new Error('admin not initialized');
+  await getFirestore().collection(COPILOT_SNIPPETS_DOC.collection).doc(COPILOT_SNIPPETS_DOC.doc).set({
+    snippets,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
 /**
- * Returns top snippets — combines static high-value snippets with objection-playbook entries.
+ * Returns top snippets — admin custom snippets first, then static high-value
+ * snippets, then objection-playbook entries.
  */
-export function getQuickSnippets(filter?: { intent?: string }): CopilotSnippet[] {
-  const out: CopilotSnippet[] = [...STATIC_SNIPPETS];
+export async function getQuickSnippets(filter?: { intent?: string }): Promise<CopilotSnippet[]> {
+  const custom = await getCustomSnippets();
+  const out: CopilotSnippet[] = [...custom, ...STATIC_SNIPPETS];
 
   // Add top 4 objection-playbook entries as snippets
   for (const entry of OBJECTION_PLAYBOOK.slice(0, 4)) {

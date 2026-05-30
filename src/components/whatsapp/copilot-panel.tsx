@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Sparkles, Loader2, Send, Pencil, RefreshCw, X, Lightbulb, Zap } from 'lucide-react';
+import { Sparkles, Loader2, Send, Pencil, RefreshCw, X, Lightbulb, Zap, Plus } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 
@@ -77,6 +77,11 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
   const [variantsLoading, setVariantsLoading] = useState(false);
   const [hintsLoading, setHintsLoading] = useState(false);
   const [showSnippets, setShowSnippets] = useState(false);
+  // Custom-snippet management (admin add/edit/delete of the purple Co-Pilot bar)
+  const [manageSnippets, setManageSnippets] = useState(false);
+  const [savingSnip, setSavingSnip] = useState(false);
+  const [customSnips, setCustomSnips] = useState<CopilotSnippet[]>([]);
+  const [snipDraft, setSnipDraft] = useState<CopilotSnippet | null>(null);
   // Default collapsed on mobile (<md, 768px) to save vertical space — unless caller forces expanded
   const [collapsed, setCollapsed] = useState(() => {
     if (defaultExpanded) return false;
@@ -123,6 +128,54 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
       console.warn('Copilot snippets load failed:', err);
     }
   }, []);
+
+  // ─── Custom-snippet management (admin add/edit/delete) ───
+  const loadCustomSnips = useCallback(async () => {
+    try {
+      const res = await fetch('/api/whatsapp/copilot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'getCustomSnippets' }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) setCustomSnips(data.data.snippets || []);
+    } catch { /* non-fatal */ }
+  }, []);
+
+  const persistCustomSnips = useCallback(async (next: CopilotSnippet[]) => {
+    setCustomSnips(next);
+    setSavingSnip(true);
+    try {
+      await fetch('/api/whatsapp/copilot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'saveCustomSnippets', snippets: next }),
+      });
+      loadSnippets(); // refresh the live bar so new items show immediately
+    } catch {
+      toast({ title: 'تعذّر حفظ الردود السريعة', variant: 'destructive' });
+    } finally {
+      setSavingSnip(false);
+    }
+  }, [loadSnippets, toast]);
+
+  const saveSnipDraft = useCallback(async () => {
+    if (!snipDraft || !snipDraft.label.trim() || !snipDraft.text.trim()) return;
+    const clean: CopilotSnippet = {
+      id: snipDraft.id && snipDraft.id.startsWith('cs_') ? snipDraft.id : `cs_${Date.now()}`,
+      label: snipDraft.label.trim(),
+      text: snipDraft.text.trim(),
+      category: snipDraft.category || 'discovery',
+    };
+    const exists = customSnips.some((s) => s.id === clean.id);
+    const next = exists ? customSnips.map((s) => (s.id === clean.id ? clean : s)) : [...customSnips, clean];
+    await persistCustomSnips(next);
+    setSnipDraft(null);
+  }, [snipDraft, customSnips, persistCustomSnips]);
+
+  const deleteSnip = useCallback(async (id: string) => {
+    await persistCustomSnips(customSnips.filter((s) => s.id !== id));
+  }, [customSnips, persistCustomSnips]);
 
   // ─── Generate 3 Variants (expensive, only on demand) ───
   const loadVariants = useCallback(async () => {
@@ -247,6 +300,22 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
               <Lightbulb className="h-3 w-3" />
               {showSnippets ? 'إخفاء الردود السريعة' : 'ردود سريعة'}
             </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 text-xs gap-1 text-purple-700 dark:text-purple-300"
+              onClick={() => {
+                setManageSnippets((m) => {
+                  const next = !m;
+                  if (next) { setShowSnippets(true); loadCustomSnips(); }
+                  return next;
+                });
+              }}
+              title="إدارة الردود السريعة (إضافة/تعديل/حذف)"
+            >
+              <Pencil className="h-3 w-3" />
+              {manageSnippets ? 'إنهاء الإدارة' : 'إدارة'}
+            </Button>
             {!hintsLoading && (
               <Button
                 size="sm"
@@ -275,6 +344,67 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
                   {snip.label}
                 </Button>
               ))}
+            </div>
+          )}
+
+          {/* Custom-snippet management (admin add/edit/delete) */}
+          {manageSnippets && (
+            <div className="mt-1 rounded-md border border-purple-200 dark:border-purple-800/60 bg-white/60 dark:bg-slate-900/40 p-2 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-purple-800 dark:text-purple-200">ردود سريعة مخصّصة</span>
+                {savingSnip && <Loader2 className="h-3 w-3 animate-spin text-purple-500" />}
+              </div>
+
+              {/* Existing custom snippets with edit/delete */}
+              {customSnips.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {customSnips.map((s) => (
+                    <span key={s.id} className="inline-flex items-center gap-1 rounded-full border border-purple-200 dark:border-purple-800/60 bg-purple-50 dark:bg-purple-900/20 pl-1 pr-2 py-0.5 text-[11px]">
+                      <button onClick={() => deleteSnip(s.id)} className="text-red-500 hover:text-red-600" title="حذف">
+                        <X className="h-3 w-3" />
+                      </button>
+                      <button onClick={() => setSnipDraft(s)} className="hover:underline" title="تعديل">
+                        {s.label}
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Add / edit form */}
+              {snipDraft ? (
+                <div className="space-y-1.5">
+                  <input
+                    type="text"
+                    placeholder="العنوان (الزر)"
+                    value={snipDraft.label}
+                    onChange={(e) => setSnipDraft({ ...snipDraft, label: e.target.value })}
+                    className="w-full text-xs bg-transparent border border-purple-200 dark:border-purple-800/60 rounded px-2 py-1 outline-none"
+                  />
+                  <textarea
+                    placeholder="نص الرد..."
+                    value={snipDraft.text}
+                    onChange={(e) => setSnipDraft({ ...snipDraft, text: e.target.value })}
+                    rows={3}
+                    className="w-full text-xs bg-transparent border border-purple-200 dark:border-purple-800/60 rounded px-2 py-1 outline-none resize-none"
+                  />
+                  <div className="flex items-center gap-1.5">
+                    <Button size="sm" className="h-6 text-[11px] flex-1 bg-purple-600 hover:bg-purple-700" onClick={saveSnipDraft} disabled={!snipDraft.label.trim() || !snipDraft.text.trim()}>
+                      حفظ
+                    </Button>
+                    <Button size="sm" variant="ghost" className="h-6 text-[11px]" onClick={() => setSnipDraft(null)}>
+                      إلغاء
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setSnipDraft({ id: '', label: '', text: '', category: 'discovery' })}
+                  className="w-full flex items-center justify-center gap-1 text-[11px] text-purple-700 dark:text-purple-300 py-1 rounded hover:bg-purple-50 dark:hover:bg-purple-900/20"
+                >
+                  <Plus className="h-3 w-3" /> إضافة رد سريع
+                </button>
+              )}
             </div>
           )}
 

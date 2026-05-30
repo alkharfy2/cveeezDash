@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from '@/lib/api-auth';
 import { getConversationMessages } from '@/lib/whatsapp-firestore';
 import {
   generateWarmVariant,
@@ -8,9 +9,12 @@ import {
 import {
   computeLiveHints,
   getQuickSnippets,
+  getCustomSnippets,
+  saveCustomSnippets,
   validateModeratorMessage,
   VARIANT_META,
   type CopilotVariant,
+  type CopilotSnippet,
 } from '@/lib/moderator-copilot';
 
 interface RawMessage {
@@ -133,6 +137,8 @@ async function buildVariantContext(conversationId: string, clientName?: string) 
 
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const body = await request.json();
     const { action, conversationId, clientName, draft, context } = body;
 
@@ -212,8 +218,35 @@ export async function POST(request: NextRequest) {
 
       case 'snippets': {
         const intent = typeof body.intent === 'string' ? body.intent : undefined;
-        const snippets = getQuickSnippets({ intent });
+        const snippets = await getQuickSnippets({ intent });
         return NextResponse.json({ success: true, data: { snippets } });
+      }
+
+      // Return ONLY the admin-managed custom snippets (for the management UI).
+      case 'getCustomSnippets': {
+        const snippets = await getCustomSnippets();
+        return NextResponse.json({ success: true, data: { snippets } });
+      }
+
+      // Overwrite the full custom-snippets array (add/edit/delete via full-array save).
+      case 'saveCustomSnippets': {
+        const incoming = Array.isArray(body.snippets) ? (body.snippets as CopilotSnippet[]) : null;
+        if (!incoming) {
+          return NextResponse.json({ error: 'snippets must be array' }, { status: 400 });
+        }
+        // Sanitize + keep only custom entries (id prefixed cs_) to avoid clobbering static ids.
+        const clean: CopilotSnippet[] = incoming
+          .filter((s) => s && typeof s.label === 'string' && typeof s.text === 'string' && s.label.trim() && s.text.trim())
+          .map((s) => ({
+            id: s.id && String(s.id).startsWith('cs_') ? s.id : `cs_${Date.now()}_${Math.round(Math.random() * 1e6)}`,
+            label: String(s.label).trim().slice(0, 40),
+            text: String(s.text).trim().slice(0, 1200),
+            category: (['sample', 'pricing', 'objection', 'closing', 'trust', 'discovery'] as const).includes(s.category)
+              ? s.category
+              : 'discovery',
+          }));
+        await saveCustomSnippets(clean);
+        return NextResponse.json({ success: true, data: { snippets: clean } });
       }
 
       case 'validate': {
