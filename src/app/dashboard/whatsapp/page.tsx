@@ -119,6 +119,19 @@ export default function WhatsAppInboxPage() {
     };
   }, [mobileShowChat]);
 
+  // Mobile web back button: when in chat view, the browser/Android back gesture
+  // returns to the conversation list instead of leaving the page. We push one
+  // history entry on open and let popstate flip the view back. (Native uses the
+  // Capacitor handler above.)
+  useEffect(() => {
+    if (!mobileShowChat) return;
+    if (Capacitor.isNativePlatform()) return;
+    window.history.pushState({ waChat: true }, '');
+    const onPop = () => setMobileShowChat(false);
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [mobileShowChat]);
+
   // Keep ref in sync with selected conversation
   useEffect(() => {
     selectedConvRef.current = selectedConv?.id ?? null;
@@ -412,7 +425,14 @@ export default function WhatsAppInboxPage() {
   };
 
   const handleBack = () => {
-    setMobileShowChat(false);
+    // On mobile web, consume the history entry pushed when the chat opened so the
+    // back stack stays consistent; popstate flips the view. Native/desktop just
+    // close the chat directly.
+    if (!Capacitor.isNativePlatform() && typeof window !== 'undefined' && window.history.state?.waChat) {
+      window.history.back();
+    } else {
+      setMobileShowChat(false);
+    }
   };
 
   if (userLoading) {
