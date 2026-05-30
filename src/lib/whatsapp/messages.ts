@@ -170,6 +170,24 @@ export async function uploadInboundMedia(
   }
 }
 
+// Resolve a human display name for an outbound sender id. Cached per warm
+// instance so Firestore reads stay near-zero. AI/system ids are skipped
+// (the UI already badges them) so they incur no read at all.
+const SYSTEM_SENDER_IDS = new Set(['ai-auto-reply', 'ai-hybrid-reply', 'escalation-system']);
+const senderNameCache = new Map<string, string>();
+export async function resolveSenderName(sentBy: string): Promise<string | undefined> {
+  if (!sentBy || SYSTEM_SENDER_IDS.has(sentBy)) return undefined;
+  if (senderNameCache.has(sentBy)) return senderNameCache.get(sentBy) || undefined;
+  try {
+    const snap = await getDb().collection('users').doc(sentBy).get();
+    const name = snap.exists ? String((snap.data() as Record<string, unknown>)?.name || '') : '';
+    if (name) senderNameCache.set(sentBy, name);
+    return name || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function saveOutboundMessage(data: {
   to: string;
   type: WhatsAppMessageType;
@@ -183,6 +201,8 @@ export async function saveOutboundMessage(data: {
   const conversationId = stripPlus(data.to);
   const from = process.env.WHATSAPP_PHONE_NUMBER_ID || '';
 
+  const sentByName = await resolveSenderName(data.sentBy);
+
   const msgRef = db.collection('whatsapp_messages').doc(data.waMessageId);
   await msgRef.set({
     conversationId,
@@ -193,6 +213,7 @@ export async function saveOutboundMessage(data: {
     content: stripUndefined(data.content),
     status: 'sent',
     sentBy: data.sentBy,
+    ...(sentByName ? { sentByName } : {}),
     timestamp: now,
     metadata: { phoneNumberId: from },
     createdAt: now,

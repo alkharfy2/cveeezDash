@@ -2637,6 +2637,10 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                             <span>🔄 رسالة نظام</span>
                           </div>
                         )}
+                        {/* Sender name (which moderator/admin sent this) */}
+                        {msg.direction === 'outbound' && msg.sentByName && msg.sentBy !== 'ai-auto-reply' && msg.sentBy !== 'ai-hybrid-reply' && msg.sentBy !== 'escalation-system' && (
+                          <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 mb-0.5">👤 {msg.sentByName}</p>
+                        )}
                         {msg.direction === 'inbound' && msg.metadata?.profileName && (
                           <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400 mb-0.5">
                             {msg.metadata.profileName}
