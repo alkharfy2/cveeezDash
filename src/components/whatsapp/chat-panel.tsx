@@ -2901,6 +2901,31 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
               conversationPhone={conversation.clientPhone.replace(/\+/g, '')}
               disabled={sending || windowExpired}
             />
+            <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
+            {/* #16 — Create task from this conversation (visible to all roles incl. admin) */}
+            <Button
+              variant="ghost"
+              size="icon"
+              className="shrink-0 h-8 w-8 rounded-full text-violet-600 hover:text-violet-700 hover:bg-violet-100 dark:hover:bg-violet-900/30"
+              onClick={() => {
+                const convoText = messages
+                  .slice(-60)
+                  .map(m => `${m.direction === 'inbound' ? 'العميل' : 'نحن'}: ${m.content?.text || m.content?.caption || m.content?.transcription || ''}`)
+                  .filter(l => l.split(': ')[1])
+                  .join('\n');
+                try {
+                  sessionStorage.setItem('cveeez_task_prefill', JSON.stringify({
+                    conversationText: convoText,
+                    clientName: conversation.clientName || '',
+                    clientPhone: conversation.clientPhone || '',
+                  }));
+                } catch { /* ignore quota */ }
+                window.location.href = '/dashboard/create-task?prefillFromChat=1';
+              }}
+              title="إنشاء مهمة من المحادثة"
+            >
+              <ClipboardList className="h-4 w-4" />
+            </Button>
           </div>
         </div>
 
