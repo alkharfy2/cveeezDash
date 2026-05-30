@@ -12,7 +12,16 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
   const headers = new Headers(init.headers || {});
   if (!headers.has('Authorization')) {
     try {
-      const user = getAuth().currentUser;
+      const auth = getAuth();
+      // currentUser is null for a moment right after page load until Firebase
+      // restores the persisted session. Without waiting, the first call (e.g.
+      // sending a message) goes out tokenless → 401 unauthorized. Wait once.
+      let user = auth.currentUser;
+      if (!user) {
+        user = await new Promise((resolve) => {
+          const unsub = auth.onAuthStateChanged((u) => { unsub(); resolve(u); });
+        });
+      }
       if (user) {
         const token = await user.getIdToken();
         headers.set('Authorization', `Bearer ${token}`);
