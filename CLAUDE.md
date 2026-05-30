@@ -3,8 +3,9 @@
 ## Commands
 - Build: `npx next build`
 - Typecheck: `npx tsc --noEmit`
-- Deploy: `vercel deploy --prod --yes`
-- After every change: typecheck first, then deploy
+- Deploy: push to `main` → Vercel auto-deploys (GitHub repo `alkharfy2/cveeezDash` is connected to Vercel project `cveeez-dashboard`, production branch = `main`)
+- After every change: typecheck first, then `git commit` + `git push origin main` (this triggers the production deploy)
+- Manual fallback only if Git deploy is unavailable: `vercel deploy --prod --yes`
 
 ## Stack
 Next.js 15, TypeScript strict, Firebase/Firestore, Vercel, WhatsApp Business API, Genkit AI (Gemini 2.5 Flash + Claude Haiku)
