@@ -145,6 +145,7 @@ export function ConversationList({
 }: ConversationListProps) {
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [activeStatus, setActiveStatus] = useState<string | null>(null);
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [newConvOpen, setNewConvOpen] = useState(false);
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -204,6 +205,9 @@ export function ConversationList({
     }
     if (activeStatus) {
       result = result.filter(c => c.status === activeStatus);
+    }
+    if (unreadOnly) {
+      result = result.filter(c => c.unreadCount > 0);
     }
     if (!deferredSearchQuery.trim()) return result;
     const q = deferredSearchQuery.toLowerCase();
@@ -417,10 +421,20 @@ export function ConversationList({
                 {st.label}
               </button>
             ))}
+            <button
+              onClick={() => setUnreadOnly(v => !v)}
+              className={cn(
+                'px-2 py-0.5 rounded text-[11px] transition-all',
+                unreadOnly ? 'bg-emerald-200 dark:bg-emerald-800 text-emerald-800 dark:text-emerald-200 font-medium' : 'text-muted-foreground hover:bg-slate-100 dark:hover:bg-slate-800'
+              )}
+            >
+              <span className="inline-block w-1.5 h-1.5 rounded-full me-1 bg-emerald-500" />
+              غير مقروء
+            </button>
           </div>
 
           {/* Tag Filter — wraps on mobile, scrolls on desktop if too many */}
-          <div className="flex gap-1 flex-wrap sm:flex-nowrap sm:overflow-x-auto scrollbar-hide">
+          <div className="flex gap-1 flex-wrap sm:flex-nowrap sm:overflow-x-auto min-w-0 pb-1">
             {[
               { id: 'vip', label: '⭐ VIP', color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300' },
               { id: 'urgent', label: '🔥 عاجل', color: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300' },
@@ -466,6 +480,7 @@ export function ConversationList({
                 onClick={() => onSelect(conv)}
                 className={cn(
                   'w-full flex items-start gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2.5 sm:py-3 text-start transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 group',
+                  (conv.tags?.includes('purchased') || conv.tags?.includes('completed')) && 'bg-sky-50 dark:bg-sky-900/20 hover:bg-sky-100 dark:hover:bg-sky-900/30',
                   selectedId === conv.id && 'bg-emerald-50 dark:bg-emerald-900/20 hover:bg-emerald-50 dark:hover:bg-emerald-900/20',
                   chConfig && `border-s-[3px] ${chConfig.borderColor}`
                 )}
@@ -546,7 +561,7 @@ export function ConversationList({
                         <BotOff className="h-3 w-3" />
                       </span>
                     )}
-                    {conv.hasPaymentScreenshot && (
+                    {(conv.hasPaymentScreenshot || conv.tags?.includes('purchased') || conv.tags?.includes('completed')) && (
                       <span className="flex items-center gap-0.5 text-[10px] text-green-600 dark:text-green-400" title={`إيصال دفع${conv.lastPaymentAmount ? ` — ${conv.lastPaymentAmount} ${conv.lastPaymentCurrency || 'EGP'}` : ''}`}>
                         <Banknote className="h-3 w-3" />
                         {conv.lastPaymentAmount && <span>{conv.lastPaymentAmount}</span>}
