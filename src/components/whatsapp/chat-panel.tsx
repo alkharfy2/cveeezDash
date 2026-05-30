@@ -49,7 +49,7 @@ import {
   Plus,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { collection, query, where, orderBy, onSnapshot, getDocs } from 'firebase/firestore';
+import { collection, query, where, orderBy, onSnapshot, getDocs, limitToLast } from 'firebase/firestore';
 import { useFirestore } from '@/firebase';
 import { ModeratorActivityHelpers } from '@/lib/activity-logger';
 import { setActiveConversation } from '@/lib/active-conversation-signal';
@@ -496,6 +496,10 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   const { toast } = useToast();
   const chConfig = CHANNELS[channel];
   const [messages, setMessages] = useState<MessageItem[]>([]);
+  // Phase 1 perf: only the most recent N messages are subscribed/rendered.
+  // "Load older" raises this in steps instead of loading the whole history.
+  const [messageLimit, setMessageLimit] = useState(40);
+  const loadingOlderRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -696,10 +700,13 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     }
 
     setLoading(true);
+    // limitToLast keeps the newest `messageLimit` docs in timestamp-asc order
+    // (oldest→newest for display) without ever loading the full history.
     const q = query(
       collection(firestore, chConfig.messagesCollection),
       where('conversationId', '==', conversation.id),
-      orderBy('timestamp', 'asc')
+      orderBy('timestamp', 'asc'),
+      limitToLast(messageLimit)
     );
 
     const unsubscribe = onSnapshot(
@@ -711,10 +718,14 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
           ...doc.data(),
         })) as MessageItem[];
 
-        // Check if there's a new inbound message — reload AI suggestion
-        const prevCount = messagesRef.current?.length ?? 0;
-        const hasNewInbound = msgs.length > prevCount &&
-          msgs[msgs.length - 1]?.direction === 'inbound';
+        // Check if there's a new inbound message — reload AI suggestion.
+        // Compare the last message id (not count): with limitToLast the window
+        // size is fixed, so an incoming message keeps length constant.
+        const prevLast = messagesRef.current[messagesRef.current.length - 1];
+        const newLast = msgs[msgs.length - 1];
+        const hasNewInbound = !!newLast &&
+          newLast.id !== prevLast?.id &&
+          newLast.direction === 'inbound';
         messagesRef.current = msgs;
 
         if (hasNewInbound && conversation) {
@@ -753,7 +764,18 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     );
 
     return () => unsubscribe();
-  }, [firestore, conversation?.id]);
+  }, [firestore, conversation?.id, messageLimit]);
+
+  // Reset the window back to the newest page whenever the conversation changes.
+  useEffect(() => {
+    setMessageLimit(40);
+  }, [conversation?.id]);
+
+  // Load an older page of messages (raises the subscription window).
+  const loadOlderMessages = useCallback(() => {
+    loadingOlderRef.current = true;
+    setMessageLimit((n) => n + 40);
+  }, []);
 
   // Mark as read when conversation changes
   useEffect(() => {
@@ -776,6 +798,11 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   }, []);
 
   useEffect(() => {
+    // After "load older", keep the scroll position instead of yanking to bottom.
+    if (loadingOlderRef.current) {
+      loadingOlderRef.current = false;
+      return;
+    }
     const timer = setTimeout(scrollToBottom, 100);
     return () => clearTimeout(timer);
   }, [messages, scrollToBottom]);
@@ -1612,6 +1639,38 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     setSending(false);
   };
 
+  // Map reactions onto their target messages (WhatsApp-style); the latest
+  // reaction per target wins. Empty emoji = reaction removed. Memoized so it
+  // only recomputes when the message list actually changes.
+  const reactionsByMsgId = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const m of messages) {
+      if (m.type === 'reaction' && m.content?.reactionMessageId) {
+        const emo = m.content.reactionEmoji || '';
+        if (emo) map[m.content.reactionMessageId] = emo;
+        else delete map[m.content.reactionMessageId];
+      }
+    }
+    return map;
+  }, [messages]);
+
+  // Group messages by date (reaction events excluded — they render as badges).
+  const groupedMessages = useMemo(() => {
+    const groups: { date: string; messages: MessageItem[] }[] = [];
+    let lastDate = '';
+    for (const msg of messages) {
+      if (msg.type === 'reaction') continue;
+      const d = formatDate(msg.timestamp);
+      if (d !== lastDate) {
+        groups.push({ date: d, messages: [msg] });
+        lastDate = d;
+      } else {
+        groups[groups.length - 1].messages.push(msg);
+      }
+    }
+    return groups;
+  }, [messages]);
+
   // Empty state
   if (!conversation) {
     return (
@@ -1623,31 +1682,6 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         <p className="text-sm">اختر محادثة للبدء</p>
       </div>
     );
-  }
-
-  // Map reactions onto their target messages (WhatsApp-style); the latest
-  // reaction per target wins. Empty emoji = reaction removed.
-  const reactionsByMsgId: Record<string, string> = {};
-  for (const m of messages) {
-    if (m.type === 'reaction' && m.content?.reactionMessageId) {
-      const emo = m.content.reactionEmoji || '';
-      if (emo) reactionsByMsgId[m.content.reactionMessageId] = emo;
-      else delete reactionsByMsgId[m.content.reactionMessageId];
-    }
-  }
-
-  // Group messages by date (reaction events excluded — they render as badges)
-  const groupedMessages: { date: string; messages: MessageItem[] }[] = [];
-  let lastDate = '';
-  for (const msg of messages) {
-    if (msg.type === 'reaction') continue;
-    const d = formatDate(msg.timestamp);
-    if (d !== lastDate) {
-      groupedMessages.push({ date: d, messages: [msg] });
-      lastDate = d;
-    } else {
-      groupedMessages[groupedMessages.length - 1].messages.push(msg);
-    }
   }
 
   return (
@@ -2522,6 +2556,19 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
           </div>
         ) : (
           <div className="p-3 space-y-1 overflow-x-hidden">
+            {messages.length >= messageLimit && (
+              <div className="flex justify-center py-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="text-xs text-muted-foreground"
+                  onClick={loadOlderMessages}
+                >
+                  <ChevronUp className="h-3.5 w-3.5 me-1" />
+                  تحميل رسائل أقدم
+                </Button>
+              </div>
+            )}
             {groupedMessages.map((group) => (
               <div key={group.date}>
                 {/* Date separator */}
