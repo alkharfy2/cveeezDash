@@ -2701,13 +2701,38 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                         >
                           <Reply className="h-3 w-3 text-slate-500" />
                         </button>
-                        <button
-                          onClick={() => handleReaction(msg, '👍')}
-                          className="hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full p-1 text-xs"
-                          title="إعجاب"
-                        >
-                          👍
-                        </button>
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <button
+                              className="hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full p-1 text-xs"
+                              title="تفاعل"
+                            >
+                              😊
+                            </button>
+                          </PopoverTrigger>
+                          <PopoverContent className="w-auto p-1" align="center">
+                            <div className="flex items-center gap-0.5">
+                              {['👍', '❤️', '😂', '😮', '😢', '🙏'].map((emo) => (
+                                <button
+                                  key={emo}
+                                  onClick={() => handleReaction(msg, emo)}
+                                  className="text-lg hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full p-1 leading-none"
+                                >
+                                  {emo}
+                                </button>
+                              ))}
+                            </div>
+                          </PopoverContent>
+                        </Popover>
+                        {msg.direction === 'outbound' && (
+                          <button
+                            onClick={() => { setReplyTo(msg); setText('تصحيح: '); setTimeout(() => inputRef.current?.focus(), 0); }}
+                            className="hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full p-1"
+                            title="إرسال تصحيح للعميل (رسالة جديدة — واتساب لا يسمح بتعديل المُرسَل)"
+                          >
+                            ✏️
+                          </button>
+                        )}
                         {msg.direction === 'outbound' && msg.content.text && (
                           <button
                             onClick={() => handleStar(msg)}
