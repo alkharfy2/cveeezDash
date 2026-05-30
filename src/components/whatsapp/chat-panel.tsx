@@ -2653,7 +2653,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                             <span className="font-medium text-emerald-600 dark:text-emerald-400">
                               {msg.content.replyToDirection === 'inbound' ? conversation.clientName : 'أنت'}
                             </span>
-                            <p className="truncate text-muted-foreground">{msg.content.replyToPreview || '...'}</p>
+                            <p className="truncate text-muted-foreground">{msg.content.replyToPreview || messages.find((m) => m.id === msg.content.replyToMessageId)?.content?.text || '...'}</p>
                           </div>
                         )}
                         <MessageContent msg={msg} />
