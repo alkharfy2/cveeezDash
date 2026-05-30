@@ -2921,6 +2921,32 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                 />
                 <span className="text-xs">مكتبة الميديا</span>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  // #16: build conversation text client-side (no extra reads), stash it,
+                  // and open create-task which auto-extracts data+package+payment into a
+                  // draft the moderator reviews & confirms.
+                  const convoText = messages
+                    .slice(-60)
+                    .map(m => `${m.direction === 'inbound' ? 'العميل' : 'نحن'}: ${m.content?.text || m.content?.caption || m.content?.transcription || ''}`)
+                    .filter(l => l.split(': ')[1])
+                    .join('\n');
+                  try {
+                    sessionStorage.setItem('cveeez_task_prefill', JSON.stringify({
+                      conversationText: convoText,
+                      clientName: conversation.clientName || '',
+                      clientPhone: conversation.clientPhone || '',
+                    }));
+                  } catch { /* ignore quota */ }
+                  setComposerToolsOpen(false);
+                  window.location.href = '/dashboard/create-task?prefillFromChat=1';
+                }}
+                className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-violet-50 dark:bg-violet-900/20"
+              >
+                <ClipboardList className="h-5 w-5 text-violet-600 dark:text-violet-400" />
+                <span className="text-xs">إنشاء مهمة</span>
+              </button>
             </div>
           </SheetContent>
         </Sheet>
