@@ -42,10 +42,21 @@ export interface ButtonProps
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant, size, asChild = false, ...props }, ref) => {
     const Comp = asChild ? Slot : "button"
+    // Accessibility: icon-only buttons have no visible text, so derive an
+    // accessible name from `title` when one isn't already provided. Scoped to
+    // size="icon" so text buttons keep their visible label as the a11y name.
+    const a11yProps =
+      size === "icon" &&
+      props.title &&
+      !props["aria-label"] &&
+      !props["aria-labelledby"]
+        ? { "aria-label": props.title }
+        : undefined
     return (
       <Comp
         className={cn(buttonVariants({ variant, size, className }))}
         ref={ref}
+        {...a11yProps}
         {...props}
       />
     )
