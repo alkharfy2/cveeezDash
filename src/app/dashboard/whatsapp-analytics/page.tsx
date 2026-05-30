@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '@/lib/api-client';
 
 import React, { useState, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
@@ -165,7 +166,7 @@ export default function WhatsAppAnalyticsPage() {
     if (params.start) searchParams.set('start', params.start);
     if (params.end) searchParams.set('end', params.end);
 
-    fetch(`/api/whatsapp/analytics?${searchParams.toString()}`)
+    apiFetch(`/api/whatsapp/analytics?${searchParams.toString()}`)
       .then(r => {
         if (!r.ok) throw new Error('API error');
         return r.json();

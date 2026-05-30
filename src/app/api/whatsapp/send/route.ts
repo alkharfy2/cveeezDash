@@ -11,11 +11,20 @@ import {
   sendCtaUrlButton,
 } from '@/lib/whatsapp-api';
 import { saveOutboundMessage, moveLeadToInConversation } from '@/lib/whatsapp-firestore';
+import { requireOperator } from '@/lib/api-auth';
+import { rateLimit } from '@/lib/rate-limiter';
 import type { WhatsAppMessageType } from '@/lib/types';
 
 // POST /api/whatsapp/send — Send a WhatsApp message from the dashboard
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
+
+    // Abuse guard: cap per-operator send rate (protects the WA number from bans / runaway loops).
+    const limited = rateLimit(`send:${op.uid}`, { maxRequests: 30, windowMs: 60_000 });
+    if (limited) return limited;
+
     const body = await request.json();
     const { to, type, content, sentBy, replyToMessageId, clientName } = body;
 
@@ -138,7 +147,7 @@ export async function POST(request: NextRequest) {
       type: msgType,
       content: content || {},
       waMessageId,
-      sentBy,
+      sentBy: op.uid,
       clientName,
     });
 

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireOperatorOrSecret } from "@/lib/api-auth";
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 
@@ -16,6 +17,8 @@ function getDb() {
 // GET — List scheduled messages
 export async function GET(request: NextRequest) {
   try {
+    const op = await requireOperatorOrSecret(request);
+    if (op instanceof NextResponse) return op;
     const db = getDb();
     const conversationId = request.nextUrl.searchParams.get('conversationId');
 
@@ -50,6 +53,8 @@ export async function GET(request: NextRequest) {
 // POST — Create a scheduled message
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperatorOrSecret(request);
+    if (op instanceof NextResponse) return op;
     const db = getDb();
     const body = await request.json();
     const { conversationId, to, type, content, scheduledAt, createdBy } = body;
@@ -92,6 +97,8 @@ export async function POST(request: NextRequest) {
 // DELETE — Cancel a scheduled message
 export async function DELETE(request: NextRequest) {
   try {
+    const op = await requireOperatorOrSecret(request);
+    if (op instanceof NextResponse) return op;
     const db = getDb();
     const body = await request.json();
     const { messageId } = body;

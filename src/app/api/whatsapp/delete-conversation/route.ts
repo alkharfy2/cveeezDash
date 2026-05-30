@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
+import { requireOperator } from '@/lib/api-auth';
 
 function getDb() {
   const apps = getApps();
@@ -26,6 +27,9 @@ function getDb() {
 // DELETE /api/whatsapp/delete-conversation — Delete a conversation and its messages
 export async function DELETE(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
+
     const { conversationId, channel } = await request.json();
 
     if (!conversationId) {

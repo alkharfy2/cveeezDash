@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from '@/lib/api-auth';
 import {
   starReply,
   unstarReplyByMessageId,
@@ -8,6 +9,9 @@ import {
 
 export async function GET(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
+
     const messageId = request.nextUrl.searchParams.get('messageId');
     const channel = request.nextUrl.searchParams.get('channel') || undefined;
 
@@ -28,6 +32,9 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
+
     const body = await request.json();
     const { conversationId, messageId, clientMessage, moderatorReply, channel } = body;
 
@@ -45,6 +52,9 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
+
     const messageId = request.nextUrl.searchParams.get('messageId');
     const channel = request.nextUrl.searchParams.get('channel');
     if (!messageId) {

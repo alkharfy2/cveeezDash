@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from '@/lib/api-auth';
 import { analyzeAndProcessPayment } from '@/lib/payment-analyzer';
 
 export const runtime = 'nodejs';
@@ -11,6 +12,9 @@ export const maxDuration = 60;
  */
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
+
     const body = await request.json();
     const { imageUrl, conversationId, messageId } = body;
 

@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useUser, useFirestore } from '@/firebase';
@@ -70,7 +71,7 @@ export default function WhatsAppInboxPage() {
     if (!userId || !ALLOWED_ROLES.includes(userRole || '')) return;
 
     const sendHeartbeat = () => {
-      fetch('/api/whatsapp/heartbeat', {
+      apiFetch('/api/whatsapp/heartbeat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId }),

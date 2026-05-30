@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { apiFetch } from "@/lib/api-client";
 
 interface AiStats {
   days: number;
@@ -97,7 +98,7 @@ export default function AiPerformancePage() {
         setError('لا توجد جلسة دخول');
         return;
       }
-      const res = await fetch(`/api/whatsapp/ai-stats?days=${days}`, {
+      const res = await apiFetch(`/api/whatsapp/ai-stats?days=${days}`, {
         headers: { Authorization: `Bearer ${idToken}` },
       });
       const data = await res.json();

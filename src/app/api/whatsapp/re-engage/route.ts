@@ -3,6 +3,7 @@ import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { sendTemplateMessage } from '@/lib/whatsapp-api';
 import { saveOutboundMessage } from '@/lib/whatsapp-firestore';
+import { requireOperatorOrSecret } from "@/lib/api-auth";
 
 function getDb() {
   const apps = getApps();
@@ -24,6 +25,8 @@ function getDb() {
 // GET: Fetch non-purchaser conversations grouped by day
 export async function GET(request: NextRequest) {
   try {
+    const op = await requireOperatorOrSecret(request);
+    if (op instanceof NextResponse) return op;
     const moderatorId = request.nextUrl.searchParams.get('moderatorId');
     const daysBack = parseInt(request.nextUrl.searchParams.get('daysBack') || '7');
     const role = request.nextUrl.searchParams.get('role') || 'moderator';
@@ -185,6 +188,8 @@ function buildComponents(templateComponents: any[], clientName: string, headerMe
 // POST: Send template to selected conversations
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperatorOrSecret(request);
+    if (op instanceof NextResponse) return op;
     const { conversationIds, templateName, languageCode, templateComponents, headerMediaUrl, sentBy, sentByName } = await request.json();
 
     if (!conversationIds?.length || !templateName || !sentBy) {

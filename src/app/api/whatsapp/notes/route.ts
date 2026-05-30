@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getConversationNotes, addConversationNote, deleteConversationNote } from '@/lib/whatsapp-firestore';
+import { requireOperator } from '@/lib/api-auth';
 
 const CONV_COLLECTIONS: Record<string, string> = {
   cveeez: 'whatsapp_conversations',
@@ -7,6 +8,8 @@ const CONV_COLLECTIONS: Record<string, string> = {
 };
 
 export async function GET(request: NextRequest) {
+  const op = await requireOperator(request);
+  if (op instanceof NextResponse) return op;
   const conversationId = request.nextUrl.searchParams.get('conversationId');
   if (!conversationId) {
     return NextResponse.json({ error: 'conversationId مطلوب' }, { status: 400 });
@@ -24,6 +27,8 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const { conversationId, text, createdBy, createdByName, channel } = await request.json();
     if (!conversationId || !text || !createdBy) {
       return NextResponse.json({ error: 'الحقول المطلوبة ناقصة' }, { status: 400 });
@@ -39,6 +44,8 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const { conversationId, noteId, channel } = await request.json();
     if (!conversationId || !noteId) {
       return NextResponse.json({ error: 'conversationId و noteId مطلوبان' }, { status: 400 });

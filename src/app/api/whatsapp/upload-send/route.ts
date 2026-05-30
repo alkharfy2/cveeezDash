@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from '@/lib/api-auth';
 import { uploadMedia, sendMediaByIdMessage } from '@/lib/whatsapp-api';
 import { saveOutboundMessage } from '@/lib/whatsapp-firestore';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
@@ -7,6 +8,8 @@ import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
 // POST /api/whatsapp/upload-send — Upload media to WhatsApp and send it
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const formData = await request.formData();
     const file = formData.get('file') as File | null;
     const to = formData.get('to') as string | null;

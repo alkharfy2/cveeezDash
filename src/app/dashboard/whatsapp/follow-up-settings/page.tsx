@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Card } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
 import { Loader2, Save, ArrowRight, Sparkles, Clock, MessageSquare } from 'lucide-react';
+import { apiFetch } from "@/lib/api-client";
 
 const ALLOWED_ROLES = ['admin', 'moderator_manager', 'team_leader'];
 
@@ -65,13 +66,13 @@ export default function FollowUpSettingsPage() {
     if (!allowed) return;
     (async () => {
       try {
-        const res = await fetch('/api/whatsapp/settings');
+        const res = await apiFetch('/api/whatsapp/settings');
         const data = await res.json();
         if (data.taskTemplates) setTaskTemplates(data.taskTemplates);
         if (data.window) setWindowSettings(data.window);
 
         // Lightweight stats from scheduled_messages collection
-        const statsRes = await fetch('/api/whatsapp/scheduled');
+        const statsRes = await apiFetch('/api/whatsapp/scheduled');
         const statsData = await statsRes.json();
         const pending = (statsData.messages || []).length;
         setStats({ sent7d: 0, pending });
@@ -86,7 +87,7 @@ export default function FollowUpSettingsPage() {
   const handleSave = async () => {
     setSaving(true);
     try {
-      const res = await fetch('/api/whatsapp/settings', {
+      const res = await apiFetch('/api/whatsapp/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ taskTemplates, window: windowSettings }),

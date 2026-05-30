@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { runConversationQc } from '@/ai/flows/conversation-qc';
+import { requireOperator } from '@/lib/api-auth';
 
 function getDb() {
   if (getApps().length === 0) {
@@ -29,6 +30,9 @@ function getDb() {
  */
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
+
     const body = await request.json();
     const { conversationId, batch, limit: batchLimit, channel } = body;
 

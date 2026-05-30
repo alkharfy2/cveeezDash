@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from '@/lib/api-auth';
 import { getClientForConversation, linkToClient } from '@/lib/whatsapp-firestore';
 
 const CONV_COLLECTIONS: Record<string, string> = {
@@ -9,6 +10,8 @@ const CONV_COLLECTIONS: Record<string, string> = {
 // GET /api/whatsapp/client-info?conversationId=xxx&channel=cveeez
 export async function GET(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const conversationId = request.nextUrl.searchParams.get('conversationId');
     if (!conversationId) {
       return NextResponse.json({ error: 'conversationId مطلوب' }, { status: 400 });
@@ -31,6 +34,8 @@ export async function GET(request: NextRequest) {
 // POST /api/whatsapp/client-info — Link conversation to client
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const body = await request.json();
     const { conversationId, clientId } = body;
 

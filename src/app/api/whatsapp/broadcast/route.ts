@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireOperatorOrSecret } from "@/lib/api-auth";
 import { sendTemplateMessage } from '@/lib/whatsapp-api';
 import { saveOutboundMessage } from '@/lib/whatsapp-firestore';
 import {
@@ -24,6 +25,8 @@ import { Timestamp } from 'firebase-admin/firestore';
 // GET /api/whatsapp/broadcast — list broadcasts or get single broadcast + recipients
 export async function GET(request: NextRequest) {
   try {
+    const op = await requireOperatorOrSecret(request);
+    if (op instanceof NextResponse) return op;
     const { searchParams } = new URL(request.url);
     const broadcastId = searchParams.get('id');
     const action = searchParams.get('action');
@@ -113,6 +116,8 @@ export async function GET(request: NextRequest) {
 // POST /api/whatsapp/broadcast — create or execute broadcast
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperatorOrSecret(request);
+    if (op instanceof NextResponse) return op;
     const body = await request.json();
     const { action } = body;
 
@@ -358,6 +363,8 @@ export async function POST(request: NextRequest) {
 // DELETE /api/whatsapp/broadcast — remove optout
 export async function DELETE(request: NextRequest) {
   try {
+    const op = await requireOperatorOrSecret(request);
+    if (op instanceof NextResponse) return op;
     const { searchParams } = new URL(request.url);
     const phone = searchParams.get('phone');
     if (!phone) {

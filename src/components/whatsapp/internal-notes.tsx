@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
@@ -34,7 +35,7 @@ export function InternalNotes({ conversationId, userId, userName, channel = 'cve
   const loadNotes = async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/whatsapp/notes?conversationId=${encodeURIComponent(conversationId)}&channel=${channel}`);
+      const res = await apiFetch(`/api/whatsapp/notes?conversationId=${encodeURIComponent(conversationId)}&channel=${channel}`);
       const data = await res.json();
       if (data.notes) setNotes(data.notes);
     } catch { /* ignore */ }
@@ -50,7 +51,7 @@ export function InternalNotes({ conversationId, userId, userName, channel = 'cve
     if (!newNote.trim()) return;
     setSaving(true);
     try {
-      await fetch('/api/whatsapp/notes', {
+      await apiFetch('/api/whatsapp/notes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -69,7 +70,7 @@ export function InternalNotes({ conversationId, userId, userName, channel = 'cve
 
   const handleDelete = async (noteId: string) => {
     try {
-      await fetch('/api/whatsapp/notes', {
+      await apiFetch('/api/whatsapp/notes', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ conversationId, noteId, channel }),

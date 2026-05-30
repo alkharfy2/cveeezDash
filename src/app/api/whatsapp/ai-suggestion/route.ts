@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from "@/lib/api-auth";
 import { getAiSuggestion } from '@/lib/whatsapp-firestore';
 
 // GET /api/whatsapp/ai-suggestion?conversationId=xxx — fetch pending AI suggestion
@@ -9,6 +10,8 @@ export async function GET(request: NextRequest) {
   }
 
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const suggestion = await getAiSuggestion(conversationId);
     return NextResponse.json({ suggestion });
   } catch (error) {

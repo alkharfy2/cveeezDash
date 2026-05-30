@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -49,7 +50,7 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
   // Load autoPolicySendEnabled setting from API
   useEffect(() => {
     if (open && !policySettingLoaded) {
-      fetch('/api/whatsapp/settings')
+      apiFetch('/api/whatsapp/settings')
         .then(r => r.json())
         .then(data => {
           if (data.autoPolicySendEnabled === false) {
@@ -99,7 +100,7 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
       if (sendPolicy && !policyAlreadySent) {
         try {
           const phoneDigits = clientPhone.replace(/\D/g, '');
-          await fetch('/api/whatsapp/send', {
+          await apiFetch('/api/whatsapp/send', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({

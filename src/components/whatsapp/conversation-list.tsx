@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '@/lib/api-client';
 
 import { useState, useMemo, useEffect, useDeferredValue } from 'react';
 import { Input } from '@/components/ui/input';
@@ -159,7 +160,7 @@ export function ConversationList({
   // Load quick replies when popover opens
   useEffect(() => {
     if (quickReplyTarget) {
-      fetch('/api/whatsapp/quick-replies')
+      apiFetch('/api/whatsapp/quick-replies')
         .then(r => r.json())
         .then(data => { if (data.replies) setQuickReplies(data.replies); })
         .catch(() => {});
@@ -178,7 +179,7 @@ export function ConversationList({
       if (onQuickReply) {
         onQuickReply(quickReplyTarget.id, phone, text);
       } else {
-        await fetch('/api/whatsapp/send', {
+        await apiFetch('/api/whatsapp/send', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect } from 'react';
 import { useUser } from '@/firebase';
@@ -95,7 +96,7 @@ export default function WhatsAppSettingsPage() {
   // Load settings
   useEffect(() => {
     if (userRole !== 'admin') return;
-    fetch('/api/whatsapp/settings')
+    apiFetch('/api/whatsapp/settings')
       .then((r) => r.json())
       .then((data) => {
         setAiEnabled(data.aiEnabled ?? false);
@@ -130,7 +131,7 @@ export default function WhatsAppSettingsPage() {
     setSettingsLoading(true);
     const body = { [key]: value };
     try {
-      await fetch('/api/whatsapp/settings', {
+      await apiFetch('/api/whatsapp/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -152,7 +153,7 @@ export default function WhatsAppSettingsPage() {
   const saveAiSchedule = async () => {
     setSettingsLoading(true);
     try {
-      await fetch('/api/whatsapp/settings', {
+      await apiFetch('/api/whatsapp/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -405,7 +406,7 @@ export default function WhatsAppSettingsPage() {
               setFollowUpEnabled(v);
               setSettingsLoading(true);
               try {
-                await fetch('/api/whatsapp/settings', {
+                await apiFetch('/api/whatsapp/settings', {
                   method: 'PATCH',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ followUp: { enabled: v } }),
@@ -481,7 +482,7 @@ export default function WhatsAppSettingsPage() {
               onClick={async () => {
                 setSettingsLoading(true);
                 try {
-                  await fetch('/api/whatsapp/settings', {
+                  await apiFetch('/api/whatsapp/settings', {
                     method: 'PATCH',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ followUp: { enabled: followUpEnabled, followUps } }),
@@ -575,7 +576,7 @@ export default function WhatsAppSettingsPage() {
               onClick={async () => {
                 setSettingsLoading(true);
                 try {
-                  await fetch('/api/whatsapp/settings', {
+                  await apiFetch('/api/whatsapp/settings', {
                     method: 'PATCH',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
@@ -620,7 +621,7 @@ export default function WhatsAppSettingsPage() {
           onClick={async () => {
             setSettingsLoading(true);
             try {
-              await fetch('/api/whatsapp/settings', {
+              await apiFetch('/api/whatsapp/settings', {
                 method: 'PATCH',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ customInstructions }),

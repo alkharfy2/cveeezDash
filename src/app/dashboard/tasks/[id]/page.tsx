@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
@@ -45,7 +46,7 @@ import { notifyTaskStatusChanged, notifyDeliveryUploaded } from '@/lib/notificat
 // approved Meta template mapped (e.g. to_review → cveeez_task_review).
 async function triggerTaskStatusTemplate(task: any, newStatus: string) {
   try {
-    await fetch('/api/whatsapp/task-trigger', {
+    await apiFetch('/api/whatsapp/task-trigger', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFirestore, Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
+import { requireOperator } from "@/lib/api-auth";
 
 function getDb() {
   if (getApps().length > 0) return getFirestore(getApps()[0]);
@@ -24,6 +25,8 @@ const COLLECTION = 'sales_whatsapp_conversations';
 // PATCH /api/whatsapp/conversations-sales — mark read, assign, toggle AI, update tags, etc.
 export async function PATCH(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const body = await request.json();
     const { conversationId, action } = body;
 

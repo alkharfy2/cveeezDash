@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from "@/lib/api-auth";
 import {
   getWhatsAppSettings,
   updateWhatsAppSettings,
@@ -13,8 +14,10 @@ import {
 } from '@/lib/whatsapp-firestore';
 
 // GET /api/whatsapp/settings — fetch AI + distribution + follow-up + window settings
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const [aiSettings, distSettings, followUpSettings, windowSettings, taskTemplateMap] = await Promise.all([
       getWhatsAppSettings(),
       getDistributionSettings(),
@@ -41,6 +44,8 @@ export async function GET() {
 // PATCH /api/whatsapp/settings — update AI + distribution settings
 export async function PATCH(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const body = await request.json();
     const { aiEnabled, autoSendEnabled, distributionEnabled, distributionMode, customInstructions } = body;
 

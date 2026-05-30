@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
+import { requireOperator } from '@/lib/api-auth';
 
 function getDb() {
   if (getApps().length > 0) return getFirestore(getApps()[0]);
@@ -24,6 +25,9 @@ const LEADS = 'sales_leads';
 
 // GET — Get lead linked to a sales conversation
 export async function GET(request: NextRequest) {
+  const op = await requireOperator(request);
+  if (op instanceof NextResponse) return op;
+
   const conversationId = request.nextUrl.searchParams.get('conversationId');
   if (!conversationId) {
     return NextResponse.json({ error: 'conversationId required' }, { status: 400 });
@@ -47,6 +51,9 @@ export async function GET(request: NextRequest) {
 // POST — Create lead for a sales conversation
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
+
     const body = await request.json();
     const { conversationId, clientName, clientPhone, assignedModerator, assignedModeratorName } = body;
 
@@ -90,6 +97,9 @@ export async function POST(request: NextRequest) {
 // PATCH — Update lead stage
 export async function PATCH(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
+
     const body = await request.json();
     const { leadId, stage, lostReason } = body;
 

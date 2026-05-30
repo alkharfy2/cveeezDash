@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from '@/lib/api-auth';
 import { getQuickReplies, saveQuickReplies } from '@/lib/whatsapp-firestore';
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const replies = await getQuickReplies();
     return NextResponse.json({ replies });
   } catch (error) {
@@ -13,6 +16,8 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const body = await request.json();
     const { replies } = body;
     if (!Array.isArray(replies)) {

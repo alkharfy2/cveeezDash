@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from '@/lib/api-auth';
 import {
   getLeadByConversation,
   createLeadFromWhatsApp,
@@ -13,6 +14,9 @@ export async function GET(request: NextRequest) {
   }
 
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
+
     const lead = await getLeadByConversation(conversationId);
     return NextResponse.json({ lead });
   } catch (error) {
@@ -24,6 +28,9 @@ export async function GET(request: NextRequest) {
 // POST — Create lead for a conversation
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
+
     const body = await request.json();
     const { conversationId, clientName, clientPhone, assignedModerator, assignedModeratorName } = body;
 
@@ -56,6 +63,9 @@ export async function POST(request: NextRequest) {
 // PATCH — Update lead stage
 export async function PATCH(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
+
     const body = await request.json();
     const { leadId, stage, lostReason } = body;
 

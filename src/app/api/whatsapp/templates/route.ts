@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { requireOperator } from '@/lib/api-auth';
 import { getMessageTemplates } from '@/lib/whatsapp-api';
 import { getSalesMessageTemplates } from '@/lib/whatsapp-sales-api';
 
@@ -6,6 +7,8 @@ import { getSalesMessageTemplates } from '@/lib/whatsapp-sales-api';
 // Optional query params: ?category=MARKETING to filter by category, ?channel=promptmaster for sales
 export async function GET(request: Request) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const { searchParams } = new URL(request.url);
     const category = searchParams.get('category');
     const channel = searchParams.get('channel');

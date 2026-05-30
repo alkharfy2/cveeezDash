@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireOperatorOrSecret } from "@/lib/api-auth";
 import { scheduleTaskStatusTemplate, cancelPendingTaskTemplates } from '@/lib/whatsapp/task-status-trigger';
 
 type TaskStatus = 'new' | 'in_progress' | 'submitted' | 'to_review' | 'done' | 'cancelled' | 'revision' | 'rejected';
@@ -7,6 +8,8 @@ const VALID_STATUSES: TaskStatus[] = ['new', 'in_progress', 'submitted', 'to_rev
 
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperatorOrSecret(request);
+    if (op instanceof NextResponse) return op;
     const body = await request.json();
     const { task, newStatus } = body as {
       task: { id: string; taskId?: string; clientName?: string; clientPhone?: string; clientWhatsapp?: string };

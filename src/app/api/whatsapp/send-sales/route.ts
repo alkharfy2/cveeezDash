@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from '@/lib/api-auth';
 import {
   salesSendTextMessage,
   salesSendTemplateMessage,
@@ -11,13 +12,22 @@ import {
   salesSendInteractiveList,
 } from '@/lib/whatsapp-sales-api';
 import { saveSalesOutboundMessage } from '@/lib/whatsapp-sales-firestore';
+import { rateLimit } from '@/lib/rate-limiter';
 import type { WhatsAppMessageType } from '@/lib/types';
 
 // POST /api/whatsapp/send-sales — Send a WhatsApp message from the sales channel
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
+
+    // Abuse guard: cap per-operator send rate.
+    const limited = rateLimit(`send-sales:${op.uid}`, { maxRequests: 30, windowMs: 60_000 });
+    if (limited) return limited;
+
     const body = await request.json();
-    const { to, type, content, sentBy, replyToMessageId, clientName } = body;
+    const { to, type, content, replyToMessageId, clientName } = body;
+    const sentBy = op.uid;
 
     if (!to || !type || !sentBy) {
       return NextResponse.json(

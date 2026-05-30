@@ -16,6 +16,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
+import { apiFetch } from '@/lib/api-client';
 import { useUser, useFirestore } from '@/firebase';
 import { doc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { ArrowLeft, Save, Loader2, MessageSquare, Lock, Check, AlertCircle } from 'lucide-react';
@@ -246,7 +247,7 @@ setSaving(true);
 
       // Fire WhatsApp follow-up trigger only if status actually changed
       if (status !== task.status) {
-        fetch('/api/whatsapp/task-trigger', {
+        apiFetch('/api/whatsapp/task-trigger', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

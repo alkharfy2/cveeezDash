@@ -1,17 +1,17 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { updateModeratorLastSeen } from '@/lib/whatsapp-firestore';
+import { NextResponse, NextRequest } from 'next/server';
+import { updateModeratorLastSeen } from '@/lib/whatsapp/distribution';
+import { requireOperator } from '@/lib/api-auth';
 
 export async function POST(request: NextRequest) {
   try {
-    const { userId } = await request.json();
-    if (!userId || typeof userId !== 'string') {
-      return NextResponse.json({ error: 'Missing userId' }, { status: 400 });
-    }
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
 
-    await updateModeratorLastSeen(userId);
-    return NextResponse.json({ ok: true });
-  } catch (error: any) {
-    console.error('Heartbeat error:', error);
-    return NextResponse.json({ error: 'Failed' }, { status: 500 });
+    // Identity comes from the verified token — never trust a client-supplied userId.
+    await updateModeratorLastSeen(op.uid);
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    console.error('heartbeat error:', error);
+    return NextResponse.json({ error: 'Failed to update heartbeat' }, { status: 500 });
   }
 }

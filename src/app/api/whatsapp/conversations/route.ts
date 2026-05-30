@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from "@/lib/api-auth";
 import { getConversations, markConversationRead, assignModerator, setConversationAiPaused, updateConversationTags, updateConversationStatus, addConversationNote, getConversation, getClientForConversation, sendFeedbackRequest } from '@/lib/whatsapp-firestore';
 import { sendPurchaseEvent, sendLeadEvent } from '@/lib/facebook-conversions';
 
 // GET /api/whatsapp/conversations — fetch conversation list
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const conversations = await getConversations({ limit: 100 });
     return NextResponse.json({ conversations });
   } catch (error) {
@@ -16,6 +19,8 @@ export async function GET() {
 // PATCH /api/whatsapp/conversations — mark read or assign moderator
 export async function PATCH(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const body = await request.json();
     const { conversationId, action, moderatorId, moderatorName } = body;
 
@@ -80,10 +85,24 @@ export async function PATCH(request: NextRequest) {
           const firstName = nameParts[0] || undefined;
           const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : undefined;
 
+          // Meta flags "0% valid prices" when Purchase value=0. Use the REAL sale
+          // amount from the `sales` collection (finalAmount) instead of the often-empty
+          // client.totalSpent. No composite index needed (sort the few rows in memory).
+          let purchaseValue = (client?.totalSpent as number) || 0;
+          try {
+            const { getFirestore: getFsSale } = await import('firebase-admin/firestore');
+            const salesSnap = await getFsSale().collection('sales').where('conversationId', '==', conversationId).get();
+            const sales = salesSnap.docs
+              .map(d => d.data() as { finalAmount?: number; createdAt?: { seconds?: number } })
+              .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+            const latestAmount = sales.find(s => typeof s.finalAmount === 'number' && (s.finalAmount as number) > 0)?.finalAmount;
+            if (typeof latestAmount === 'number' && latestAmount > 0) purchaseValue = latestAmount;
+          } catch { /* fall back to totalSpent */ }
+
           const capiResult = await sendPurchaseEvent({
             phone: conversation.clientPhone,
             ctwaClid: conversation.ctwaClid,
-            value: (client?.totalSpent as number) || 0,
+            value: purchaseValue,
             email: (client?.email as string) || undefined,
             firstName,
             lastName,

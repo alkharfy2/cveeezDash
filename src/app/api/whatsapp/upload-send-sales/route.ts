@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from "@/lib/api-auth";
 import { saveSalesOutboundMessage } from '@/lib/whatsapp-sales-firestore';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
@@ -71,6 +72,8 @@ async function sendSalesMediaById(
 // POST /api/whatsapp/upload-send-sales — Upload media & send via sales channel
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const formData = await request.formData();
     const file = formData.get('file') as File | null;
     const to = formData.get('to') as string | null;

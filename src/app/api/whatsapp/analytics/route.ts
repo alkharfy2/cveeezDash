@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getWhatsAppAnalytics } from '@/lib/whatsapp-firestore';
+import { requireOperator } from '@/lib/api-auth';
 
 // GET /api/whatsapp/analytics?start=2025-01-01&end=2025-01-31
 export async function GET(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
+
     const searchParams = request.nextUrl.searchParams;
     const startStr = searchParams.get('start');
     const endStr = searchParams.get('end');

@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
@@ -96,7 +97,7 @@ export function ClientInfoPanel({ conversationId, channel = 'cveeez' }: ClientIn
   useEffect(() => {
     if (!open || !conversationId) return;
     setLoading(true);
-    fetch(`/api/whatsapp/client-info?conversationId=${conversationId}&channel=${channel}`)
+    apiFetch(`/api/whatsapp/client-info?conversationId=${conversationId}&channel=${channel}`)
       .then(r => r.json())
       .then(data => {
         setClient(data.client || null);

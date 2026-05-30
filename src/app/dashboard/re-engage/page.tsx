@@ -42,6 +42,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
+import { apiFetch } from "@/lib/api-client";
 
 interface Conversation {
   id: string;
@@ -138,7 +139,7 @@ export default function ReEngagePage() {
         role: user.role,
         daysBack: '8',
       });
-      const res = await fetch(`/api/whatsapp/re-engage?${params}`);
+      const res = await apiFetch(`/api/whatsapp/re-engage?${params}`);
       const data = await res.json();
       setDays(data.days || []);
       setTotalCount(data.totalCount || 0);
@@ -193,7 +194,7 @@ export default function ReEngagePage() {
   const fetchTemplates = useCallback(async () => {
     setTemplatesLoading(true);
     try {
-      const res = await fetch('/api/whatsapp/templates?category=MARKETING');
+      const res = await apiFetch('/api/whatsapp/templates?category=MARKETING');
       const data = await res.json();
       setTemplates(data.templates || []);
     } catch {
@@ -223,7 +224,7 @@ export default function ReEngagePage() {
     setSending(true);
 
     try {
-      const res = await fetch('/api/whatsapp/re-engage', {
+      const res = await apiFetch('/api/whatsapp/re-engage', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

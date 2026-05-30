@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateSalesReply, getConversationContext } from '@/lib/claude-ai-service';
+import { requireOperator } from "@/lib/api-auth";
 
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const body = await request.json();
     const { conversationId, clientName } = body;
 

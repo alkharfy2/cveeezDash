@@ -1,10 +1,13 @@
 import { NextResponse } from 'next/server';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
+import { requireOperator } from "@/lib/api-auth";
 
 // GET /api/whatsapp/debug-media — Test media download + R2 upload flow
 // TEMPORARY: Remove after debugging
-export async function GET() {
+export async function GET(request: Request) {
+  const op = await requireOperator(request);
+  if (op instanceof NextResponse) return op;
   const results: Record<string, unknown> = {
     timestamp: new Date().toISOString(),
     envCheck: {},

@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
@@ -278,7 +279,7 @@ export function SalesChatPanel({ conversation, userId, userName, onBack }: Sales
         playNotificationSound();
         // Delay to allow webhook to generate AI suggestion
         setTimeout(() => {
-          fetch(`/api/whatsapp/sales-ai-suggestion?conversationId=${conversation.id}`)
+          apiFetch(`/api/whatsapp/sales-ai-suggestion?conversationId=${conversation.id}`)
             .then((r) => r.json())
             .then((data) => {
               if (data.suggestion) {
@@ -307,7 +308,7 @@ export function SalesChatPanel({ conversation, userId, userName, onBack }: Sales
   // Load initial AI suggestion
   useEffect(() => {
     if (!conversation?.id) return;
-    fetch(`/api/whatsapp/sales-ai-suggestion?conversationId=${conversation.id}`)
+    apiFetch(`/api/whatsapp/sales-ai-suggestion?conversationId=${conversation.id}`)
       .then((r) => r.json())
       .then((data) => {
         if (data.suggestion) {
@@ -358,7 +359,7 @@ export function SalesChatPanel({ conversation, userId, userName, onBack }: Sales
     const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
 
     try {
-      const res = await fetch('/api/whatsapp/send-sales', {
+      const res = await apiFetch('/api/whatsapp/send-sales', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -394,7 +395,7 @@ export function SalesChatPanel({ conversation, userId, userName, onBack }: Sales
     if (!conversation || aiLoading) return;
     setAiLoading(true);
     try {
-      const res = await fetch('/api/whatsapp/sales-ai-suggest', {
+      const res = await apiFetch('/api/whatsapp/sales-ai-suggest', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

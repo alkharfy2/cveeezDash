@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect, useCallback } from 'react';
 import { useUser } from '@/firebase';
@@ -79,7 +80,7 @@ export default function WhatsAppTestPage() {
   const fetchStatus = useCallback(async () => {
     setStatusLoading(true);
     try {
-      const res = await fetch('/api/whatsapp/status');
+      const res = await apiFetch('/api/whatsapp/status');
       const data = await res.json();
       setStatus(data);
     } catch {
@@ -138,7 +139,7 @@ export default function WhatsAppTestPage() {
             sentBy: (user as { uid?: string })?.uid || 'admin',
           };
 
-      const res = await fetch('/api/whatsapp/send', {
+      const res = await apiFetch('/api/whatsapp/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),

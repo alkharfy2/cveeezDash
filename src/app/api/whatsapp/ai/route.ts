@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from '@/lib/api-auth';
 import { extractClientInfo, generateAutoReply, summarizeConversation, translateMessage } from '@/ai/flows/whatsapp-ai';
 import { getConversationMessages } from '@/lib/whatsapp-firestore';
 
 // POST /api/whatsapp/ai — AI actions for WhatsApp
 export async function POST(request: NextRequest) {
   try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
     const body = await request.json();
     const { action, conversationId, clientName, existingClientInfo } = body;
 

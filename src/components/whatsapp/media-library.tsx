@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
@@ -82,7 +83,7 @@ export function MediaLibrary({ conversationPhone, disabled, onSent }: MediaLibra
     try {
       const token = await getToken();
       if (!token) { alert('يرجى تسجيل الدخول مرة أخرى'); return; }
-      const res = await fetch('/api/whatsapp/send-from-library', {
+      const res = await apiFetch('/api/whatsapp/send-from-library', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ mediaLibraryId: item.id, to: conversationPhone }),

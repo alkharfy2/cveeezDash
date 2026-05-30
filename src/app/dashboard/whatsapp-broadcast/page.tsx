@@ -40,6 +40,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import type { WhatsAppTemplate } from '@/lib/whatsapp-api';
+import { apiFetch } from "@/lib/api-client";
 
 const ALLOWED_ROLES = ['admin'];
 const VIEWER_ROLES = ['admin', 'team_leader', 'designer_manager', 'moderator_manager'];
@@ -158,7 +159,7 @@ export default function WhatsAppBroadcastPage() {
   // Fetch broadcasts
   const fetchBroadcasts = useCallback(async () => {
     try {
-      const res = await fetch('/api/whatsapp/broadcast');
+      const res = await apiFetch('/api/whatsapp/broadcast');
       const data = await res.json();
       setBroadcasts(data.broadcasts || []);
     } catch (err) {
@@ -178,7 +179,7 @@ export default function WhatsAppBroadcastPage() {
     setSelectedBroadcast(broadcastId);
     setDetailLoading(true);
     try {
-      const res = await fetch(`/api/whatsapp/broadcast?id=${broadcastId}`);
+      const res = await apiFetch(`/api/whatsapp/broadcast?id=${broadcastId}`);
       const data = await res.json();
       setDetailData(data);
     } catch (err) {
@@ -367,7 +368,7 @@ function CampaignWizard({ open, onClose, userId }: {
   const fetchPreview = useCallback(async () => {
     setPreviewLoading(true);
     try {
-      const res = await fetch(`/api/whatsapp/broadcast?action=preview&audienceType=${audienceType}`);
+      const res = await apiFetch(`/api/whatsapp/broadcast?action=preview&audienceType=${audienceType}`);
       const data = await res.json();
       if (res.ok && data.eligibleCount !== undefined) {
         setPreview(data);
@@ -393,7 +394,7 @@ function CampaignWizard({ open, onClose, userId }: {
     setTemplatesLoading(true);
     setTemplatesWarning(null);
     try {
-      const res = await fetch('/api/whatsapp/templates?category=MARKETING');
+      const res = await apiFetch('/api/whatsapp/templates?category=MARKETING');
       const data = await res.json();
       setTemplates(data.templates || []);
       if (data.warning) {
@@ -418,7 +419,7 @@ function CampaignWizard({ open, onClose, userId }: {
 
     try {
       // 1. Create the broadcast
-      const createRes = await fetch('/api/whatsapp/broadcast', {
+      const createRes = await apiFetch('/api/whatsapp/broadcast', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -443,7 +444,7 @@ function CampaignWizard({ open, onClose, userId }: {
       setCreatedBroadcastId(broadcastId);
 
       // 2. Send
-      const sendRes = await fetch('/api/whatsapp/broadcast', {
+      const sendRes = await apiFetch('/api/whatsapp/broadcast', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'send', broadcastId }),
@@ -780,7 +781,7 @@ function CampaignDetail({
   const handlePause = async () => {
     setPausing(true);
     try {
-      await fetch('/api/whatsapp/broadcast', {
+      await apiFetch('/api/whatsapp/broadcast', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'pause', broadcastId }),

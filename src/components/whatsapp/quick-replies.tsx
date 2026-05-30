@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
@@ -36,7 +37,7 @@ export function QuickReplies({ onSelect, onSend, disabled }: QuickRepliesProps) 
 
   useEffect(() => {
     if (open) {
-      fetch('/api/whatsapp/quick-replies')
+      apiFetch('/api/whatsapp/quick-replies')
         .then(r => r.json())
         .then(data => { if (data.replies) setReplies(data.replies); })
         .catch(() => {});
@@ -47,7 +48,7 @@ export function QuickReplies({ onSelect, onSend, disabled }: QuickRepliesProps) 
     setReplies(next);
     setSaving(true);
     try {
-      await fetch('/api/whatsapp/quick-replies', {
+      await apiFetch('/api/whatsapp/quick-replies', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ replies: next }),

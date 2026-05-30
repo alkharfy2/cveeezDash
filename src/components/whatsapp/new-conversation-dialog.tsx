@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
@@ -152,7 +153,7 @@ export function NewConversationDialog({
   useEffect(() => {
     if (!open) return;
     setTemplatesLoading(true);
-    fetch(`/api/whatsapp/templates?channel=${channel}`)
+    apiFetch(`/api/whatsapp/templates?channel=${channel}`)
       .then(r => r.json())
       .then(data => setTemplates(data.templates || []))
       .catch(() => setTemplates([]))

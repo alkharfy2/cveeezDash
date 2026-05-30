@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
@@ -96,7 +97,7 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
     if (!conversationId) return;
     setHintsLoading(true);
     try {
-      const res = await fetch('/api/whatsapp/copilot', {
+      const res = await apiFetch('/api/whatsapp/copilot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'hints', conversationId }),
@@ -115,7 +116,7 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
   // ─── Load Snippets (cheap static + small DB call) ───
   const loadSnippets = useCallback(async () => {
     try {
-      const res = await fetch('/api/whatsapp/copilot', {
+      const res = await apiFetch('/api/whatsapp/copilot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'snippets' }),
@@ -132,7 +133,7 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
   // ─── Custom-snippet management (admin add/edit/delete) ───
   const loadCustomSnips = useCallback(async () => {
     try {
-      const res = await fetch('/api/whatsapp/copilot', {
+      const res = await apiFetch('/api/whatsapp/copilot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'getCustomSnippets' }),
@@ -146,7 +147,7 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
     setCustomSnips(next);
     setSavingSnip(true);
     try {
-      await fetch('/api/whatsapp/copilot', {
+      await apiFetch('/api/whatsapp/copilot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'saveCustomSnippets', snippets: next }),
@@ -183,7 +184,7 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
     setVariantsLoading(true);
     setVariants([]);
     try {
-      const res = await fetch('/api/whatsapp/copilot', {
+      const res = await apiFetch('/api/whatsapp/copilot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'variants', conversationId, clientName }),

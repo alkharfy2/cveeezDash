@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
@@ -676,7 +677,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         .catch(() => {});
 
       // Load starred message IDs
-      fetch(`/api/whatsapp/starred-replies?channel=${channel}`)
+      apiFetch(`/api/whatsapp/starred-replies?channel=${channel}`)
         .then((r) => r.json())
         .then((data) => {
           if (data.replies) {
@@ -994,7 +995,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
 
     try {
       if (isStarred) {
-        await fetch(`/api/whatsapp/starred-replies?messageId=${encodeURIComponent(msg.id)}&channel=${channel}`, { method: 'DELETE' });
+        await apiFetch(`/api/whatsapp/starred-replies?messageId=${encodeURIComponent(msg.id)}&channel=${channel}`, { method: 'DELETE' });
         setStarredMessageIds(prev => { const next = new Set(prev); next.delete(msg.id); return next; });
       } else {
         // Find the preceding inbound message (the client message this is a reply to)
@@ -1018,7 +1019,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         }
         if (!clientMessage) clientMessage = '(رسالة العميل غير متوفرة)';
 
-        await fetch('/api/whatsapp/starred-replies', {
+        await apiFetch('/api/whatsapp/starred-replies', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1055,7 +1056,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         const isFirstReplyInConversation = !messagesRef.current.some(
           (m) => m.direction === 'outbound'
         );
-        const validateRes = await fetch('/api/whatsapp/copilot', {
+        const validateRes = await apiFetch('/api/whatsapp/copilot', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1182,7 +1183,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     setScheduleSending(true);
     try {
       const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
-      const res = await fetch('/api/whatsapp/scheduled', {
+      const res = await apiFetch('/api/whatsapp/scheduled', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1310,7 +1311,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     if (!confirm('هل أنت متأكد من حذف هذه المحادثة وجميع رسائلها؟')) return;
     setDeleteLoading(true);
     try {
-      const res = await fetch('/api/whatsapp/delete-conversation', {
+      const res = await apiFetch('/api/whatsapp/delete-conversation', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ conversationId: conversation.id, channel }),
@@ -2377,7 +2378,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                 const { getAuth } = await import('firebase/auth');
                 const token = await getAuth().currentUser?.getIdToken();
                 if (!token) { toast({ title: 'يرجى تسجيل الدخول', variant: 'destructive' }); return; }
-                const res = await fetch('/api/whatsapp/send-from-library', {
+                const res = await apiFetch('/api/whatsapp/send-from-library', {
                   method: 'POST',
                   headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
                   body: JSON.stringify({
@@ -2592,7 +2593,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                                     // find prior inbound message as the trigger
                                     const idx = messages.findIndex(m => m.id === msg.id);
                                     const prior = idx > 0 ? messages.slice(0, idx).reverse().find(m => m.direction === 'inbound') : null;
-                                    await fetch('/api/whatsapp/ai-rating', {
+                                    await apiFetch('/api/whatsapp/ai-rating', {
                                       method: 'POST',
                                       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
                                       body: JSON.stringify({
@@ -2621,7 +2622,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                                     if (!idToken) return;
                                     const idx = messages.findIndex(m => m.id === msg.id);
                                     const prior = idx > 0 ? messages.slice(0, idx).reverse().find(m => m.direction === 'inbound') : null;
-                                    await fetch('/api/whatsapp/ai-rating', {
+                                    await apiFetch('/api/whatsapp/ai-rating', {
                                       method: 'POST',
                                       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
                                       body: JSON.stringify({
