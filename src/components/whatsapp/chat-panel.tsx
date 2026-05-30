@@ -2689,6 +2689,18 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                           </div>
                         )}
                       </div>
+                      {/* Reaction badge (WhatsApp-style) — small pill overhanging the bubble's bottom corner */}
+                      {reactionsByMsgId[msg.id] && (
+                        <span
+                          className={cn(
+                            'absolute -bottom-2 z-20 flex items-center justify-center h-5 min-w-[20px] px-1 text-xs leading-none rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm',
+                            msg.direction === 'inbound' ? 'right-3' : 'left-3'
+                          )}
+                          title="تفاعل"
+                        >
+                          {reactionsByMsgId[msg.id]}
+                        </span>
+                      )}
                       {/* Reply & Reaction buttons — visible on hover */}
                       <div className={cn(
                         'opacity-0 group-hover/msg:opacity-100 transition-opacity absolute top-0 z-10 flex items-center gap-0.5 bg-white dark:bg-slate-800 rounded-full shadow-md px-1 py-0.5',
