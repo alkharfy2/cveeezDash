@@ -122,6 +122,8 @@ interface MessageItem {
     duration?: number;
     reactionEmoji?: string;
     buttonReplyTitle?: string;
+    buttonReplyDescription?: string;
+    transcription?: string;
     replyToMessageId?: string;
     replyToPreview?: string;
     replyToDirection?: string;
@@ -131,6 +133,7 @@ interface MessageItem {
   };
   status: string;
   sentBy?: string;
+  sentByName?: string;
   timestamp: { seconds: number };
   metadata?: {
     profileName?: string;
@@ -319,7 +322,8 @@ function MessageContent({ msg }: { msg: MessageItem }) {
       );
     case 'audio':
       return (
-        <div className="flex items-center gap-2 min-w-[200px]">
+        <div className="flex flex-col gap-1 min-w-[200px]">
+          <div className="flex items-center gap-2">
           {msg.content.mediaUrl ? (
             <div className="flex items-center gap-2 w-full">
               <audio src={msg.content.mediaUrl} controls className="w-full h-8" preload="metadata" />
@@ -339,6 +343,10 @@ function MessageContent({ msg }: { msg: MessageItem }) {
               <Mic className="h-4 w-4 shrink-0" />
               <span className="text-sm opacity-70">رسالة صوتية</span>
             </>
+          )}
+          </div>
+          {msg.content.transcription && (
+            <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words border-t border-border/40 pt-1 mt-0.5">📝 {msg.content.transcription}</p>
           )}
         </div>
       );
@@ -436,8 +444,13 @@ function MessageContent({ msg }: { msg: MessageItem }) {
           </div>
         );
       }
-      // Inbound interactive (client tapped a button/list row)
-      return <p className="text-sm">🔘 {msg.content.buttonReplyTitle || msg.content.text || 'رد تفاعلي'}</p>;
+      // Inbound interactive (client tapped a button/list row) — show the chosen option (+ description)
+      return (
+        <p className="text-sm">
+          🔘 <span className="font-medium">{msg.content.buttonReplyTitle || msg.content.text || 'رد تفاعلي'}</span>
+          {msg.content.buttonReplyDescription && <span className="text-muted-foreground"> — {msg.content.buttonReplyDescription}</span>}
+        </p>
+      );
     }
     case 'button':
       return (

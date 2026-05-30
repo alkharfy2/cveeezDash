@@ -16,6 +16,8 @@ export interface MessageContent {
   templateName?: string;
   buttonReplyId?: string;
   buttonReplyTitle?: string;
+  buttonReplyDescription?: string;
+  transcription?: string;
   reactionEmoji?: string;
   reactionMessageId?: string;
   replyToMessageId?: string;

@@ -78,6 +78,7 @@ export function parseMessageContent(msg: any): { type: WhatsAppMessageType; cont
     case 'interactive':
       content.buttonReplyId = msg.interactive?.button_reply?.id || msg.interactive?.list_reply?.id;
       content.buttonReplyTitle = msg.interactive?.button_reply?.title || msg.interactive?.list_reply?.title;
+      content.buttonReplyDescription = msg.interactive?.list_reply?.description;
       break;
     case 'sticker':
       content.mediaId = msg.sticker?.id;
