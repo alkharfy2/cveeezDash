@@ -18,14 +18,14 @@
 | **Phase 1 — الأداء** | ✅ **شُحنت** (حد الرسائل 40 + load-older + memoization) | `1c96220` |
 | **Phase 4 — الموبايل** | 🟡 **جزئي** (زر الرجوع للموبايل-ويب) | `047a4a9` |
 | **Phase 5 — a11y** | 🟡 **جزئي** (aria-label تلقائي لأزرار الأيقونات من الـ title) | `b0b3b04` |
-| **Phase 2 — تفكيك المونوليث** | 🟡 **بدأت** — submodule `chat-panel/` + استخراج types & helpers (الكود الخالص) | `66ef86e` |
+| **Phase 2 — تفكيك المونوليث** | 🟡 **مستمرة** — submodule `chat-panel/`: types + helpers + StatusIcon/MessageContent (الملف 3343 → 2950 سطر) | `66ef86e` + `178487a` |
 | **إصلاح .gitignore** | ✅ استرجاع أنماط حماية الأسرار (كانت اتشالت بالغلط في `b31dc97`) | `0e34773` |
-| Phase 2 — باقي التفكيك (StatusIcon/MessageContent + الهوكس/Composer/ChatHeader) | ⏳ متبقٍّ | — |
+| Phase 2 — باقي التفكيك (الهوكس/Composer/ChatHeader — متشابك مع 38 useState) | ⏳ متبقٍّ | — |
 | Phase 3 — تبسيط UX | ⏳ لم تبدأ | — |
 | Phase 4 — باقي الموبايل (tap targets, RTL) | ⏳ متبقٍّ | — |
 | Phase 5 — باقي a11y (aria-live للوارد، focus management) | ⏳ متبقٍّ | — |
 
-> **حالة Phase 2 (صريحة):** اتأسّس `src/components/whatsapp/chat-panel/` واستُخرج فيه الكود الخالص الآمن (الأنواع + الثوابت + الـ formatters) في `66ef86e` — اتبنى ونُشِر. حاولت بعدها استخراج `StatusIcon`+`MessageContent` (~270 سطر) بس أداة التحرير بتفشل على كتلة بالحجم ده مع نهايات أسطر CRLF؛ رجّعت الملف للأصل بالظبط (مُتحقَّق byte-identical، tsc أخضر) من غير أي ضرر. النقلة دي تجميلية بدون فايدة مباشرة للمستخدم فأجّلتها. باقي Phase 2 (الهوكس/Composer/ChatHeader) متشابك مع 38 `useState`/12 `useEffect` ويحتاج جلسة مركّزة + ضبط `core.autocrlf` أو تطبيع LF أولًا.
+> **حالة Phase 2 (صريحة):** الـ submodule `src/components/whatsapp/chat-panel/` فيه `types.ts` + `helpers.ts` (`66ef86e`) و`message-content.tsx` = StatusIcon + MessageContent (`178487a`). الملف من 3343 → 2950 سطر، كله كود خالص (صفر تغيير سلوك)، اتبنى ونُشِر. الطريقة اللي نجحت بعد محاولات: `git config core.autocrlf false`، وتقطيع بـ PowerShell يحترم CRLF (split/join على `\r\n` + `WriteAllText` UTF8 بدون BOM) — مش أداة Edit للكتلة الكبيرة، ومش تعديلات متداخلة في رسالة واحدة. **درس:** عند حذف imports بعد استخراج، تأكّد إن الأيقونة مش مستخدمة في باقي الملف (AlertCircle كان لسه مستخدم مرتين → رجّعته). باقي Phase 2 (الهوكس/Composer/ChatHeader) متشابك مع 38 `useState`/12 `useEffect` — جلسة مركّزة.
 
 > **تصحيح:** الكوبايلوت **متاح فعلًا على الموبايل** عبر زر عائم + Sheet (chat-panel.tsx:3412/3421). أهداف اللمس مؤجَّلة بعناية لـ Phase 2 (الهيدر مضغوط بقصد؛ تكبير أعمى يكسر التخطيط).
 
