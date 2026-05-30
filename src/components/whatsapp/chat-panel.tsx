@@ -121,6 +121,7 @@ interface MessageItem {
     address?: string;
     duration?: number;
     reactionEmoji?: string;
+    reactionMessageId?: string;
     buttonReplyTitle?: string;
     buttonReplyDescription?: string;
     transcription?: string;
@@ -1623,10 +1624,22 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     );
   }
 
-  // Group messages by date
+  // Map reactions onto their target messages (WhatsApp-style); the latest
+  // reaction per target wins. Empty emoji = reaction removed.
+  const reactionsByMsgId: Record<string, string> = {};
+  for (const m of messages) {
+    if (m.type === 'reaction' && m.content?.reactionMessageId) {
+      const emo = m.content.reactionEmoji || '';
+      if (emo) reactionsByMsgId[m.content.reactionMessageId] = emo;
+      else delete reactionsByMsgId[m.content.reactionMessageId];
+    }
+  }
+
+  // Group messages by date (reaction events excluded — they render as badges)
   const groupedMessages: { date: string; messages: MessageItem[] }[] = [];
   let lastDate = '';
   for (const msg of messages) {
+    if (msg.type === 'reaction') continue;
     const d = formatDate(msg.timestamp);
     if (d !== lastDate) {
       groupedMessages.push({ date: d, messages: [msg] });
