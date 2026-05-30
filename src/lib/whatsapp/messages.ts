@@ -121,7 +121,22 @@ export async function saveInboundMessage(webhookData: any): Promise<void> {
 
     await convRef.set(convData);
 
-    const clientId = await findClientByPhone(normalizePhone(from));
+    let clientId = await findClientByPhone(normalizePhone(from));
+    if (!clientId) {
+      // Auto-create a CRM client record on first inbound so every customer who
+      // messages us is saved (name + phone). Only for brand-new conversations
+      // with no existing client → at most one create, no extra reads. Dynamic
+      // import avoids a circular dependency (pipeline.ts imports from this file).
+      try {
+        const { createClientFromWhatsApp } = await import('./pipeline');
+        clientId = await createClientFromWhatsApp({
+          phone: normalizePhone(from),
+          name: profileName,
+        });
+      } catch (e) {
+        console.error('Auto-create client on first inbound failed (non-fatal):', e);
+      }
+    }
     if (clientId) {
       await convRef.update({ clientId });
     }
