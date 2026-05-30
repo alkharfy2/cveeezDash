@@ -21,6 +21,9 @@ migration-data/
 *-service-account.json
 *service-account*.json
 
+# Data exports (customer PII) — never commit
+*.xlsx
+
 # IDE / OS
 .vscode/
 .DS_Store
