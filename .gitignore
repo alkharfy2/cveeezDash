@@ -1,21 +1,20 @@
-.vercel
-.env
-.env.*
-node_modules
-.next
-tsconfig.tsbuildinfo
-next-env.d.ts
-build-output.txt
-deploy-debug.txt
-vapid-temp.txt
-cron-secret-temp.txt
-android/keystore.properties
-android/app/cveezy-release.keystore
-*.keystore
-*.jks
-KEYSTORE_BACKUP.md
+# See https://help.github.com/articles/ignoring-files/ for more information.
 
-# Firebase migration artifacts — service account keys + exported data
-migration-data/
-*-service-account.json
-*service-account*.json
+# dependencies
+/node_modules
+.env*
+.DS_Store
+
+# OS
+.DS_Store
+
+# build outputs
+.next
+.next/
+out/
+
+# IDE / cache
+.vscode/
+*.tsbuildinfo
+# Claude Code local settings (do not commit secrets)
+.claude/settings.local.json
