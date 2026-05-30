@@ -1,0 +1,76 @@
+// Shared types for the WhatsApp chat panel. Extracted verbatim from
+// chat-panel.tsx (Phase 2 decomposition) — no behavior change.
+import type { ConversationItem } from '../conversation-list';
+import type { WhatsAppChannel } from '@/lib/channel-config';
+
+export interface MessageItem {
+  id: string;
+  conversationId: string;
+  from: string;
+  to: string;
+  direction: 'inbound' | 'outbound';
+  type: string;
+  content: {
+    text?: string;
+    caption?: string;
+    fileName?: string;
+    templateName?: string;
+    mediaUrl?: string;
+    mimeType?: string;
+    latitude?: number;
+    longitude?: number;
+    locationName?: string;
+    address?: string;
+    duration?: number;
+    reactionEmoji?: string;
+    reactionMessageId?: string;
+    buttonReplyTitle?: string;
+    buttonReplyDescription?: string;
+    transcription?: string;
+    replyToMessageId?: string;
+    replyToPreview?: string;
+    replyToDirection?: string;
+    buttons?: string[];
+    listTemplate?: string;
+    sections?: Array<{ title: string; rows: Array<{ id: string; title: string; description?: string }> }>;
+  };
+  status: string;
+  sentBy?: string;
+  sentByName?: string;
+  timestamp: { seconds: number };
+  metadata?: {
+    profileName?: string;
+    errorCode?: number;
+    errorMessage?: string;
+  };
+}
+
+export interface ChatPanelProps {
+  conversation: ConversationItem | null;
+  userId: string;
+  onBack: () => void;
+  showBackButton: boolean;
+  channel?: WhatsAppChannel;
+}
+
+export interface AiSuggestion {
+  reply: string;
+  intent: string;
+  confidence: number;
+  suggestedAction?: string;
+}
+
+export interface ExtractedInfo {
+  name?: string;
+  jobTitle?: string;
+  education?: string;
+  experience?: string;
+  skills?: string;
+  country?: string;
+  email?: string;
+  linkedIn?: string;
+  requestedService?: string;
+  language?: string;
+  urgency?: string;
+  summary: string;
+}
