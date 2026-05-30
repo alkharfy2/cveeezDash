@@ -1,6 +1,7 @@
 'use server';
 
 import Anthropic from '@anthropic-ai/sdk';
+import { PAYMENT_BLOCK } from '@/lib/pricing-config';
 
 /**
  * Uses Claude Haiku for closing/objection stages — better at nuance + sales psychology than Gemini Flash.
@@ -23,6 +24,9 @@ const SYSTEM_PROMPT_BASE = `أنت مساعد مبيعات خبير لشركة C
 - Europass (تنسيق أوروبي): 500ج
 - تعديل سيرة موجودة (مش إنشاء من الصفر): 150ج
 - سيرة الخليج: 500ج — مزدوجة اللغة (عربي + إنجليزي في نفس الصفحة)، للسوق السعودي
+
+طرق الدفع الرسمية (ابعتها كما هي عند الإغلاق أو طلب الدفع — ممنوع اختراع أي رقم):
+${PAYMENT_BLOCK}
 
 قواعد بيع ذهبية:
 1. **HIGH→LOW Anchoring**: ابدأ بالباقة الأعلى الأول (450ج)، بعدين الأقل (250ج). الـ anchor العالي يخلي اللي بعده يبان أرخص.

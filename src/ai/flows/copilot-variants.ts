@@ -2,6 +2,7 @@
 
 import { ai } from '@/ai/genkit';
 import { z } from 'genkit';
+import { PAYMENT_BLOCK } from '@/lib/pricing-config';
 
 const VariantInputSchema = z.object({
   clientMessage: z.string().describe('The latest message from the client.'),
@@ -31,6 +32,9 @@ const SHARED_HEADER = `أنت مساعد مبيعات لشركة CVeeez المص
 - Europass (تنسيق أوروبي): 500ج
 - تعديل سيرة موجودة (مش إنشاء من الصفر): 150ج
 - سيرة الخليج: 500ج — مزدوجة اللغة (عربي + إنجليزي في نفس الصفحة)، للسوق السعودي
+
+طرق الدفع الرسمية (لو العميل جاهز يدفع ابعتها كما هي — ممنوع اختراع أي رقم):
+${PAYMENT_BLOCK}
 
 قواعد عامة:
 - اكتب بالعربي المصري العامي

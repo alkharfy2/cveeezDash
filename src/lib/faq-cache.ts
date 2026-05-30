@@ -6,6 +6,8 @@
  * Falls through to AI if no clear FAQ match.
  */
 
+import { PAYMENT_BLOCK } from './pricing-config';
+
 export interface FaqEntry {
   id: string;
   triggerKeywords: string[];
@@ -22,8 +24,8 @@ export const FAQ_BANK: FaqEntry[] = [
   },
   {
     id: 'payment_methods',
-    triggerKeywords: ['طرق الدفع', 'ازاي ادفع', 'هدفع ازاي', 'وسيلة الدفع', 'فودافون كاش', 'انستاباي', 'instapay', 'how to pay'],
-    reply: '💳 طرق الدفع المتاحة:\n• InstaPay\n• فودافون كاش\n• فوري\n• تحويل بنكي\n\nقول لنا هتدفع بإيه وهنبعتلك تفاصيل/رقم الدفع فوراً. بعد الدفع ابعت سكرين شوت من العملية وهنبدأ شغل CV حضرتك على طول.',
+    triggerKeywords: ['طرق الدفع', 'ازاي ادفع', 'هدفع ازاي', 'وسيلة الدفع', 'فودافون كاش', 'انستاباي', 'instapay', 'how to pay', 'رقم الدفع', 'ادفع فين', 'هحول', 'تحويل بنكي', 'فيزا', 'كاشير', 'حسابكم'],
+    reply: PAYMENT_BLOCK,
     category: 'payment',
   },
   {
