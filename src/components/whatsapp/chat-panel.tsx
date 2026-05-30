@@ -1924,11 +1924,25 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                     onClick={async () => {
                       const current = conversation?.tags || [];
                       const next = current.includes(tag.id) ? current.filter((t: string) => t !== tag.id) : [...current, tag.id];
-                      await fetch(chConfig.conversationsEndpoint, {
+                      const res = await fetch(chConfig.conversationsEndpoint, {
                         method: 'PATCH',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ conversationId: conversation?.id, action: 'updateTags', tags: next }),
-                      });
+                      }).catch(() => null);
+                      const result = res ? await res.json().catch(() => ({})) : {};
+                      if (!res || !res.ok) {
+                        toast({ title: 'فشل حفظ التصنيف ⚠️', description: 'تأكد من الاتصال وحاول مرة أخرى', variant: 'destructive' });
+                      } else if (result.capiEvent === 'Lead' && result.capiSent === true) {
+                        toast({ title: 'تم إرسال Lead event لفيسبوك 💳' });
+                      } else if (result.capiEvent === 'Purchase' && result.capiSent === true) {
+                        toast({ title: 'تم إرسال Purchase event كامل لفيسبوك ✅' });
+                      } else if (result.capiSent === false) {
+                        toast({
+                          title: 'تم حفظ التصنيف — لكن إرسال فيسبوك (Meta) فشل ❌',
+                          description: result.capiError || 'تأكد من صلاحية CAPI_ACCESS_TOKEN في إعدادات Vercel (قد يكون التوكن منتهي)',
+                          variant: 'destructive',
+                        });
+                      }
                     }}
                     className={cn('w-full text-right text-sm px-2 py-2 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2',
                       conversation?.tags?.includes(tag.id) && 'bg-slate-100 dark:bg-slate-800 font-medium'

@@ -64,7 +64,9 @@ export function validateAiReply(reply: string): GuardResult {
   }
 
   // 3. Length sanity check (AI hallucinating long irrelevant content)
-  if (reply.length > 1500) {
+  // Raised 1500 -> 2000: allow longer AI replies (rich package/pricing answers).
+  // Note: moderator-typed messages are NOT gated by this (separate path, up to WhatsApp's 4096 max).
+  if (reply.length > 2000) {
     return { ok: false, reason: 'reply_too_long' };
   }
 
