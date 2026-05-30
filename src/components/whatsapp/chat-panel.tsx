@@ -649,7 +649,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         } catch { /* ignore */ }
       })();
 
-      fetch(`${chConfig.aiSuggestionEndpoint}?conversationId=${conversation.id}`)
+      apiFetch(`${chConfig.aiSuggestionEndpoint}?conversationId=${conversation.id}`)
         .then((r) => r.json())
         .then((data) => {
           if (data.suggestion) {
@@ -666,7 +666,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         .catch(() => {});
 
       // Load lead status for this conversation
-      fetch(`${chConfig.leadStatusEndpoint}?conversationId=${conversation.id}`)
+      apiFetch(`${chConfig.leadStatusEndpoint}?conversationId=${conversation.id}`)
         .then((r) => r.json())
         .then((data) => {
           if (data.lead) {
@@ -725,7 +725,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
           setCopilotRefreshKey((k) => k + 1);
           // Delay to give webhook time to generate AI suggestion
           setTimeout(() => {
-            fetch(`${chConfig.aiSuggestionEndpoint}?conversationId=${conversation.id}`)
+            apiFetch(`${chConfig.aiSuggestionEndpoint}?conversationId=${conversation.id}`)
               .then((r) => r.json())
               .then((data) => {
                 if (data.suggestion) {
@@ -758,7 +758,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // Mark as read when conversation changes
   useEffect(() => {
     if (!conversation || conversation.unreadCount === 0) return;
-    fetch(chConfig.conversationsEndpoint, {
+    apiFetch(chConfig.conversationsEndpoint, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ conversationId: conversation.id, action: 'markRead' }),
@@ -868,7 +868,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     if (!conversation || leadLoading) return;
     setLeadLoading(true);
     try {
-      const res = await fetch(chConfig.leadStatusEndpoint, {
+      const res = await apiFetch(chConfig.leadStatusEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -897,7 +897,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     }
     setLeadLoading(true);
     try {
-      const res = await fetch(chConfig.leadStatusEndpoint, {
+      const res = await apiFetch(chConfig.leadStatusEndpoint, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ leadId, stage: newStage }),
@@ -916,7 +916,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     if (!leadId || leadLoading) return;
     setLeadLoading(true);
     try {
-      const res = await fetch(chConfig.leadStatusEndpoint, {
+      const res = await apiFetch(chConfig.leadStatusEndpoint, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ leadId, stage: 'lost', lostReason: lostReason || 'غير محدد' }),
@@ -955,7 +955,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     const lastInbound = [...messages].reverse().find(m => m.direction === 'inbound');
     if (!lastInbound) return;
     try {
-      await fetch(chConfig.sendEndpoint, {
+      await apiFetch(chConfig.sendEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -973,7 +973,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     if (!conversation) return;
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     try {
-      await fetch(chConfig.sendEndpoint, {
+      await apiFetch(chConfig.sendEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1106,7 +1106,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     })() : undefined;
 
     try {
-      const res = await fetch(chConfig.sendEndpoint, {
+      const res = await apiFetch(chConfig.sendEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1223,7 +1223,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     if (!conversation || aiLoading) return;
     setAiLoading(true);
     try {
-      const res = await fetch(chConfig.aiEndpoint, {
+      const res = await apiFetch(chConfig.aiEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1261,7 +1261,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     if (!conversation || extractLoading) return;
     setExtractLoading(true);
     try {
-      const res = await fetch(chConfig.aiEndpoint, {
+      const res = await apiFetch(chConfig.aiEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1286,7 +1286,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     if (!conversation || summaryLoading) return;
     setSummaryLoading(true);
     try {
-      const res = await fetch(chConfig.aiEndpoint, {
+      const res = await apiFetch(chConfig.aiEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1336,7 +1336,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     if (!conversation || transferFromAiLoading) return;
     setTransferFromAiLoading(true);
     try {
-      const res = await fetch(chConfig.conversationsEndpoint, {
+      const res = await apiFetch(chConfig.conversationsEndpoint, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1361,7 +1361,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   const handleTranslate = async (msgId: string, text: string) => {
     if (translations[msgId]) return; // already translated
     try {
-      const res = await fetch(chConfig.aiEndpoint, {
+      const res = await apiFetch(chConfig.aiEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1401,7 +1401,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     setPauseLoading(true);
     const newPaused = !aiPaused;
     try {
-      await fetch(chConfig.conversationsEndpoint, {
+      await apiFetch(chConfig.conversationsEndpoint, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1423,7 +1423,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     setSending(true);
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     try {
-      const res = await fetch(chConfig.sendEndpoint, {
+      const res = await apiFetch(chConfig.sendEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1447,7 +1447,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   const handleSendList = async (data: { header: string; body: string; footer: string; buttonText: string; sections: Array<{ title: string; rows: Array<{ id: string; title: string; description?: string }> }> }) => {
     if (!conversation || windowExpired) return;
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
-    await fetch(chConfig.sendEndpoint, {
+    await apiFetch(chConfig.sendEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1463,7 +1463,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   const handleSendCtaUrl = async (data: { text: string; buttonText: string; url: string; header?: string; footer?: string }) => {
     if (!conversation || windowExpired) return;
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
-    await fetch(chConfig.sendEndpoint, {
+    await apiFetch(chConfig.sendEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1486,7 +1486,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     formData.append('mediaType', 'audio');
     formData.append('sentBy', userId);
     try {
-      await fetch(chConfig.uploadEndpoint, { method: 'POST', body: formData });
+      await apiFetch(chConfig.uploadEndpoint, { method: 'POST', body: formData });
     } catch (error) {
       console.error('Voice send error:', error);
     }
@@ -1499,7 +1499,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     setSending(true);
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     try {
-      await fetch(chConfig.sendEndpoint, {
+      await apiFetch(chConfig.sendEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1521,7 +1521,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     setSending(true);
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     try {
-      await fetch(chConfig.sendEndpoint, {
+      await apiFetch(chConfig.sendEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1595,7 +1595,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
       formData.append('mediaType', mediaType);
       formData.append('sentBy', userId);
 
-      const res = await fetch(chConfig.uploadEndpoint, {
+      const res = await apiFetch(chConfig.uploadEndpoint, {
         method: 'POST',
         body: formData,
       });
@@ -1951,7 +1951,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                     onClick={async () => {
                       const current = conversation?.tags || [];
                       const next = current.includes(tag.id) ? current.filter((t: string) => t !== tag.id) : [...current, tag.id];
-                      const res = await fetch(chConfig.conversationsEndpoint, {
+                      const res = await apiFetch(chConfig.conversationsEndpoint, {
                         method: 'PATCH',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ conversationId: conversation?.id, action: 'updateTags', tags: next }),
@@ -2204,7 +2204,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                     onClick={async () => {
                       const current = conversation?.tags || [];
                       const next = current.includes(tag.id) ? current.filter((t: string) => t !== tag.id) : [...current, tag.id];
-                      const res = await fetch(chConfig.conversationsEndpoint, {
+                      const res = await apiFetch(chConfig.conversationsEndpoint, {
                         method: 'PATCH',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ conversationId: conversation?.id, action: 'updateTags', tags: next }),
@@ -2242,7 +2242,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             <Select
               value={conversation?.status || 'active'}
               onValueChange={async (val) => {
-                await fetch(chConfig.conversationsEndpoint, {
+                await apiFetch(chConfig.conversationsEndpoint, {
                   method: 'PATCH',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({ conversationId: conversation?.id, action: 'updateStatus', status: val }),
@@ -3327,7 +3327,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
               <Select
                 value={conversation?.status || 'active'}
                 onValueChange={async (val) => {
-                  await fetch(chConfig.conversationsEndpoint, {
+                  await apiFetch(chConfig.conversationsEndpoint, {
                     method: 'PATCH',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ conversationId: conversation?.id, action: 'updateStatus', status: val }),

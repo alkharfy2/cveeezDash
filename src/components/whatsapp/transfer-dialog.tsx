@@ -1,4 +1,5 @@
 'use client';
+import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect } from 'react';
 import {
@@ -66,7 +67,7 @@ export function TransferDialog({ conversationId, currentModeratorId, disabled, o
     const mod = moderators.find(m => m.id === selectedMod);
     try {
       const chConfig = CHANNELS[channel];
-      await fetch(chConfig.conversationsEndpoint, {
+      await apiFetch(chConfig.conversationsEndpoint, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

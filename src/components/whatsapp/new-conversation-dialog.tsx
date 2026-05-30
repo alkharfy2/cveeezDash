@@ -237,7 +237,7 @@ export function NewConversationDialog({
       // Build components using same approach as broadcast
       const components = buildSendComponents(template.components, params);
 
-      const res = await fetch(chConfig.sendEndpoint, {
+      const res = await apiFetch(chConfig.sendEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
