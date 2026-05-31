@@ -66,14 +66,18 @@ export async function GET(request: NextRequest) {
         checks.push({ check: 'إجمالي الأجهزة المسجّلة (كل المستخدمين)', ok: allDevices.data().count > 0, detail: `${allDevices.data().count} جهاز` });
       } catch { /* count() may need no index; ignore */ }
 
-      // 5) Optional real test send to the caller
+      // 5) Optional real test send to the caller. sendPushToUsers returns void and
+      // logs internally; we report that it was dispatched (check Vercel logs +
+      // your device for actual delivery). tokens.length>0 above is the real gate.
       if (request.nextUrl.searchParams.get('send') === '1') {
         const { sendPushToUsers } = await import('@/lib/push-fcm');
-        const result = await sendPushToUsers([{ uid: op.uid }], {
+        await sendPushToUsers({
+          userIds: [op.uid],
           title: '🔔 اختبار الإشعارات',
           body: 'لو وصلك ده يبقى الـ push شغّال تمام ✅',
+          event: 'task_assigned',
         });
-        checks.push({ check: 'إرسال إشعار تجريبي لك', ok: result.ok, detail: JSON.stringify(result) });
+        checks.push({ check: 'إرسال إشعار تجريبي لك', ok: tokens.length > 0, detail: tokens.length > 0 ? `تم الإرسال إلى ${tokens.length} جهاز — تابع جهازك وسجلّات Vercel` : 'لا توجد أجهزة لإرسال إليها' });
       }
     } catch (e) {
       checks.push({ check: 'قراءة أجهزة المستخدم', ok: false, detail: `❌ ${e instanceof Error ? e.message : e}` });
