@@ -218,7 +218,7 @@ export function ConversationList({
         c.clientPhone?.includes(q) ||
         c.lastMessage?.toLowerCase().includes(q)
     );
-  }, [conversations, deferredSearchQuery, activeTag, activeStatus]);
+  }, [conversations, deferredSearchQuery, activeTag, activeStatus, unreadOnly]);
 
   if (loading) {
     return (
@@ -242,7 +242,16 @@ export function ConversationList({
   }
 
   // Whether any filter is active (used to hint user that filters are applied when collapsed)
-  const hasActiveFilter = !!activeTag || !!activeStatus || (channelFilter && channelFilter !== 'all') || !!monthFilter;
+  const hasActiveFilter = !!activeTag || !!activeStatus || unreadOnly || (channelFilter && channelFilter !== 'all') || !!monthFilter;
+
+  // Reset every filter in one click (clears local + parent-owned filters).
+  const clearAllFilters = () => {
+    setActiveTag(null);
+    setActiveStatus(null);
+    setUnreadOnly(false);
+    onChannelFilterChange?.('all');
+    onMonthFilterChange?.(null);
+  };
 
   return (
     <div className="flex flex-col h-full">
