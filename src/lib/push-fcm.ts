@@ -1,6 +1,7 @@
 import { getFirestore } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
 import { getApps } from 'firebase-admin/app';
+import { getAdminApp } from './firebase-admin';
 import type { NotificationEvent, NotificationPrefs } from './notification-prefs';
 import { isEventEnabled } from './notification-prefs';
 
@@ -46,7 +47,17 @@ async function shouldNotifyUser(uid: string, event: NotificationEvent | undefine
 }
 
 export async function sendPushToUsers({ userIds, title, body, conversationId, link, event, includeAdmins }: PushOptions): Promise<void> {
-  if (getApps().length === 0) return;
+  // Previously this returned SILENTLY if Admin wasn't initialized — a leading
+  // cause of "push just stopped". Initialize it ourselves so a library caller
+  // (cron/webhook/server action) never needs to remember to bootstrap Admin.
+  if (getApps().length === 0) {
+    try {
+      getAdminApp();
+    } catch (initErr) {
+      console.error('[push-fcm] Firebase Admin init FAILED — check FIREBASE_SERVICE_ACCOUNT / FIREBASE_PRIVATE_KEY on Vercel:', initErr);
+      return;
+    }
+  }
 
   try {
     const db = getFirestore();
