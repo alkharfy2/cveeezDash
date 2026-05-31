@@ -119,6 +119,10 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesRef = useRef<MessageItem[]>([]);
+  // Which conversation messagesRef currently holds — lets the listener treat the
+  // first snapshot after a conversation switch as a baseline (no false "new
+  // inbound" sound/announcement). Load-older keeps the same id, so it's unaffected.
+  const messagesConvIdRef = useRef<string | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
 
   // AI state
@@ -332,13 +336,18 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
 
         // Check if there's a new inbound message — reload AI suggestion.
         // Compare the last message id (not count): with limitToLast the window
-        // size is fixed, so an incoming message keeps length constant.
+        // size is fixed, so an incoming message keeps length constant. Skip the
+        // FIRST snapshot after a conversation switch (baseline) so opening a chat
+        // whose last message is inbound doesn't fire a false sound/announcement.
+        const isNewConversation = messagesConvIdRef.current !== conversation.id;
         const prevLast = messagesRef.current[messagesRef.current.length - 1];
         const newLast = msgs[msgs.length - 1];
-        const hasNewInbound = !!newLast &&
+        const hasNewInbound = !isNewConversation &&
+          !!newLast &&
           newLast.id !== prevLast?.id &&
           newLast.direction === 'inbound';
         messagesRef.current = msgs;
+        messagesConvIdRef.current = conversation.id;
 
         if (hasNewInbound && conversation) {
           // Play notification sound
