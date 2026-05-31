@@ -1,4 +1,5 @@
-import { NextResponse } from 'next/server';
+import { NextResponse, type NextRequest } from 'next/server';
+import { requireOperator } from '@/lib/api-auth';
 
 export const runtime = 'nodejs';
 
@@ -10,7 +11,11 @@ const GRAPH = 'https://graph.facebook.com';
 // token, and verifies the Pixel ID + WhatsApp Dataset ID actually exist and are
 // reachable by the token. Returns a clear per-check report so you know whether
 // the problem is the TOKEN (expired/wrong) or the OBJECT ID (wrong pixel/dataset).
-export async function GET() {
+export async function GET(request: NextRequest) {
+  // Operator-gated: this discloses Meta env/token info and fires live Graph probes.
+  const op = await requireOperator(request);
+  if (op instanceof NextResponse) return op;
+
   const META_PIXEL_ID = process.env.META_PIXEL_ID;
   const CAPI_ACCESS_TOKEN = process.env.CAPI_ACCESS_TOKEN;
   const WHATSAPP_DATASET_ID = process.env.WHATSAPP_DATASET_ID;

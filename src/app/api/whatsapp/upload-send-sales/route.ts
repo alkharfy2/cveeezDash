@@ -79,11 +79,12 @@ export async function POST(request: NextRequest) {
     const to = formData.get('to') as string | null;
     const mediaType = formData.get('mediaType') as string | null;
     const caption = formData.get('caption') as string | null;
-    const sentBy = formData.get('sentBy') as string | null;
+    // Identity comes from the verified token — never trust a client-supplied sentBy.
+    const sentBy = op.uid;
 
-    if (!file || !to || !mediaType || !sentBy) {
+    if (!file || !to || !mediaType) {
       return NextResponse.json(
-        { error: 'الحقول المطلوبة: file, to, mediaType, sentBy' },
+        { error: 'الحقول المطلوبة: file, to, mediaType' },
         { status: 400 }
       );
     }
