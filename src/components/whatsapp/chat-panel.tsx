@@ -2481,12 +2481,12 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             <Button
               variant="ghost"
               size="icon"
-              className="shrink-0 h-8 w-8 rounded-full text-emerald-600 hover:bg-emerald-100 dark:hover:bg-emerald-900/30"
+              className="shrink-0 h-10 w-10 rounded-full text-emerald-600 hover:bg-emerald-100 dark:hover:bg-emerald-900/30"
               onClick={() => setComposerToolsOpen(true)}
               disabled={sending}
               title="المزيد من الأدوات"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-5 w-5" />
             </Button>
             <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
             {/* Emoji always quick-access on mobile */}
@@ -2494,12 +2494,12 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
               <Button
                 variant="ghost"
                 size="icon"
-                className="shrink-0 h-8 w-8 rounded-full text-amber-500 hover:text-amber-600 hover:bg-amber-100 dark:hover:bg-amber-900/30"
+                className="shrink-0 h-10 w-10 rounded-full text-amber-500 hover:text-amber-600 hover:bg-amber-100 dark:hover:bg-amber-900/30"
                 onClick={() => setShowEmojiPicker(!showEmojiPicker)}
                 disabled={sending || windowExpired}
                 title="إيموجي"
               >
-                <Smile className="h-4 w-4" />
+                <Smile className="h-5 w-5" />
               </Button>
               {showEmojiPicker && (
                 <div className="absolute bottom-full mb-2 end-0 z-50 max-w-[calc(100vw-1rem)]">
@@ -2511,12 +2511,12 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             <Button
               variant="ghost"
               size="icon"
-              className="shrink-0 h-8 w-8 rounded-full text-slate-500 hover:text-slate-600 hover:bg-slate-200 dark:hover:bg-slate-700"
+              className="shrink-0 h-10 w-10 rounded-full text-slate-500 hover:text-slate-600 hover:bg-slate-200 dark:hover:bg-slate-700"
               onClick={() => fileInputRef.current?.click()}
               disabled={sending || windowExpired}
               title="إرسال ملف / صورة / فيديو"
             >
-              <Paperclip className="h-4 w-4" />
+              <Paperclip className="h-5 w-5" />
             </Button>
           </div>
           {/* Desktop / tablet toolbar (sm+) */}
