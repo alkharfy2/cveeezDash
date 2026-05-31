@@ -16,13 +16,13 @@
 |---|---|---|
 | **Phase 0 — الأمان** | ✅ **شُحنت** | `f254222` + `b2f8e0a` (hotfix) + `efad5ce` (سباق توكن بارد) + `73883e7` (إصلاح توكن منتهي — retry على 401) |
 | **Phase 1 — الأداء** | ✅ **شُحنت** (حد الرسائل 40 + load-older + memoization) | `1c96220` |
-| **Phase 4 — الموبايل** | 🟡 **جزئي** (زر الرجوع للموبايل-ويب) | `047a4a9` |
+| **Phase 4 — الموبايل** | 🟡 **جزئي** (زر الرجوع للموبايل-ويب + تكبير أزرار شريط الإرسال للموبايل 40px) | `047a4a9` + `1c763df` |
 | **Phase 5 — a11y** | 🟡 **جزئي** (aria-label تلقائي للأيقونات + aria-live للرسائل الواردة) | `b0b3b04` + `5413f18` |
 | **Phase 2 — تفكيك المونوليث** | 🟡 **مستمرة** — submodule `chat-panel/`: types + helpers + StatusIcon/MessageContent (الملف 3343 → 2950 سطر) | `66ef86e` + `178487a` |
 | **إصلاح .gitignore** | ✅ استرجاع أنماط حماية الأسرار (كانت اتشالت بالغلط في `b31dc97`) | `0e34773` |
 | Phase 2 — باقي التفكيك (الهوكس/Composer/ChatHeader — متشابك مع 38 useState) | ⏳ متبقٍّ | — |
 | Phase 3 — تبسيط UX | ⏳ لم تبدأ | — |
-| Phase 4 — باقي الموبايل (tap targets, RTL) | ⏳ متبقٍّ | — |
+| Phase 4 — باقي الموبايل (RTL — شبه نظيف بالفعل؛ tap targets في الهيدر) | ⏳ متبقٍّ | — |
 | Phase 5 — باقي a11y (focus management عند التبديل) | ⏳ متبقٍّ | — |
 
 > **حالة Phase 2 (صريحة):** الـ submodule `src/components/whatsapp/chat-panel/` فيه `types.ts` + `helpers.ts` (`66ef86e`) و`message-content.tsx` = StatusIcon + MessageContent (`178487a`). الملف من 3343 → 2950 سطر، كله كود خالص (صفر تغيير سلوك)، اتبنى ونُشِر. الطريقة اللي نجحت بعد محاولات: `git config core.autocrlf false`، وتقطيع بـ PowerShell يحترم CRLF (split/join على `\r\n` + `WriteAllText` UTF8 بدون BOM) — مش أداة Edit للكتلة الكبيرة، ومش تعديلات متداخلة في رسالة واحدة. **درس:** عند حذف imports بعد استخراج، تأكّد إن الأيقونة مش مستخدمة في باقي الملف (AlertCircle كان لسه مستخدم مرتين → رجّعته). باقي Phase 2 (الهوكس/Composer/ChatHeader) متشابك مع 38 `useState`/12 `useEffect` — جلسة مركّزة.
