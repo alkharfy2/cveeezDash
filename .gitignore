@@ -24,6 +24,11 @@ migration-data/
 # Data exports (customer PII) — never commit
 *.xlsx
 
+# Android build artifacts + Firebase app config (contains API keys)
+*.apk
+*.aab
+android/app/google-services.json
+
 # IDE / OS
 .vscode/
 .DS_Store
