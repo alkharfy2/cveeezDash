@@ -33,13 +33,11 @@ export function scheduleMediaProcessing(msg: any, messageWamid: string, waId: st
           if (transcript) {
             const { getFirestore: getFsTr } = await import('firebase-admin/firestore');
             const dbTr = getFsTr();
-            const msgsSnap = await dbTr.collection('whatsapp_messages')
-              .where('waMessageId', '==', messageWamid)
-              .limit(1)
-              .get();
-            if (!msgsSnap.empty) {
-              await msgsSnap.docs[0].ref.update({ 'content.transcription': transcript });
-            }
+            // The inbound message doc is keyed BY the wamid (saveInboundMessage uses
+            // .doc(msg.id)) and has NO `waMessageId` field — so a where() query never
+            // matched and the transcript was silently dropped. Write directly by id.
+            await dbTr.collection('whatsapp_messages').doc(messageWamid)
+              .set({ content: { transcription: transcript } }, { merge: true });
             await dbTr.collection('whatsapp_conversations').doc(conversationId).update({
               lastMessage: `🎤 ${transcript.slice(0, 80)}`,
             });
