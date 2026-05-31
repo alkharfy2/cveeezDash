@@ -489,7 +489,10 @@ export function ConversationList({
                 key={conv.id + (conv.channel || '')}
                 onClick={() => onSelect(conv)}
                 className={cn(
-                  'w-full flex items-start gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2.5 sm:py-3 text-start transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 group',
+                  // Perf: browser skips layout/paint for off-screen rows
+                  // (near-virtualization, zero JS); intrinsic-size ~72px keeps the
+                  // scrollbar stable; falls back to normal where unsupported.
+                  'w-full flex items-start gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2.5 sm:py-3 text-start transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 group [content-visibility:auto] [contain-intrinsic-size:auto_72px]',
                   (conv.tags?.includes('purchased') || conv.tags?.includes('completed')) && 'bg-sky-50 dark:bg-sky-900/20 hover:bg-sky-100 dark:hover:bg-sky-900/30',
                   selectedId === conv.id && 'bg-emerald-50 dark:bg-emerald-900/20 hover:bg-emerald-50 dark:hover:bg-emerald-900/20',
                   chConfig && `border-s-[3px] ${chConfig.borderColor}`
