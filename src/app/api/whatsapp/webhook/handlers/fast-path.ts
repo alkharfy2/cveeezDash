@@ -39,6 +39,18 @@ export async function handleInboundFastPath(body: any, value: any): Promise<{ sk
     }
   }
 
+  // Shift check-in buttons (هدخل دلوقتي / إجازة النهاردة) — same dual shape.
+  if (typeof taskBtn === 'string' && (taskBtn.startsWith('shift_ready_') || taskBtn.startsWith('shift_off_'))) {
+    const senderWaId = value.contacts?.[0]?.wa_id || msg.from;
+    try {
+      const { handleShiftCheckinButton } = await import('@/lib/whatsapp/shift-checkin');
+      const handled = await handleShiftCheckinButton(taskBtn, senderWaId);
+      if (handled) return { skipAi: true };
+    } catch (e) {
+      console.error('[fast-path] shift checkin button failed:', e);
+    }
+  }
+
   // Feedback button replies
   if (msg.type === 'interactive') {
     const buttonId = msg.interactive?.button_reply?.id || '';

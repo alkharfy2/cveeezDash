@@ -76,6 +76,8 @@ export async function sendTeamAlert(opts: {
   phone?: string;
   bodyText: string;
   buttons?: TeamButton[];
+  /** Explicit closed-window template (own body params). Falls back to WHATSAPP_TASK_ALERT_TEMPLATE if omitted. */
+  template?: { name: string; lang?: string; bodyParams: string[] };
 }): Promise<TeamAlertResult> {
   const phoneE164 = safeNormalizePhone(opts.phone);
   if (!phoneE164) return { ok: false, path: 'skipped' };
@@ -91,9 +93,26 @@ export async function sendTeamAlert(opts: {
       return { ok: true, path: 'text' };
     }
 
-    // Window closed → utility-template fallback (only useful for buttoned designer
-    // alerts; configure WHATSAPP_TASK_ALERT_TEMPLATE = an approved template whose
-    // body has one {{1}} variable and two quick-reply buttons).
+    // Window closed → template fallback.
+    // (a) Explicit caller-supplied template with its own body params (e.g. shift check-in).
+    if (opts.template?.name) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const components: any[] = [
+        { type: 'body', parameters: opts.template.bodyParams.map((t) => ({ type: 'text', text: t })) },
+        ...(opts.buttons || []).slice(0, 3).map((b, i) => ({
+          type: 'button',
+          sub_type: 'quick_reply',
+          index: String(i),
+          parameters: [{ type: 'payload', payload: b.id }],
+        })),
+      ];
+      await sendTemplateMessage(to, opts.template.name, opts.template.lang || 'ar', components);
+      return { ok: true, path: 'template' };
+    }
+
+    // (b) Generic task template (single {{1}} body variable = bodyText).
+    // Configure WHATSAPP_TASK_ALERT_TEMPLATE = an approved template whose body has
+    // one {{1}} variable and two quick-reply buttons.
     const templateName = process.env.WHATSAPP_TASK_ALERT_TEMPLATE;
     if (opts.buttons?.length && templateName) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
