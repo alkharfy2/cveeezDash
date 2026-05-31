@@ -108,7 +108,10 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // Phase 1 perf: only the most recent N messages are subscribed/rendered.
   // "Load older" raises this in steps instead of loading the whole history.
   const [messageLimit, setMessageLimit] = useState(40);
-  const loadingOlderRef = useRef(false);
+  // Tracks the newest message id we've seen, so auto-scroll fires only when the
+  // bottom actually changes (new message / send / initial load) — not when older
+  // messages are prepended or a metadata-only snapshot repeats.
+  const lastMessageIdRef = useRef<string | null>(null);
   // a11y: short text announced to screen readers when a NEW inbound message
   // arrives (only the latest one, so SR users aren't spammed with the whole list).
   const [srAnnouncement, setSrAnnouncement] = useState('');
@@ -398,9 +401,9 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     setMessageLimit(40);
   }, [conversation?.id]);
 
-  // Load an older page of messages (raises the subscription window).
+  // Load an older page of messages (raises the subscription window). Older
+  // messages are prepended, so the newest id is unchanged → no auto-scroll.
   const loadOlderMessages = useCallback(() => {
-    loadingOlderRef.current = true;
     setMessageLimit((n) => n + 40);
   }, []);
 
@@ -424,12 +427,16 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     }
   }, []);
 
+  // Auto-scroll to bottom ONLY when the newest message changes (initial load, a
+  // new inbound, or our own send). Prepending older messages (load-older) or a
+  // metadata-only snapshot keeps the last id the same → no scroll, so the
+  // reader's position is preserved. Replaces a one-shot flag that the duplicate
+  // includeMetadataChanges snapshots could defeat and yank the view to bottom.
   useEffect(() => {
-    // After "load older", keep the scroll position instead of yanking to bottom.
-    if (loadingOlderRef.current) {
-      loadingOlderRef.current = false;
-      return;
-    }
+    const lastId = messages.length ? messages[messages.length - 1].id : null;
+    const lastChanged = lastId !== lastMessageIdRef.current;
+    lastMessageIdRef.current = lastId;
+    if (!lastChanged) return;
     const timer = setTimeout(scrollToBottom, 100);
     return () => clearTimeout(timer);
   }, [messages, scrollToBottom]);
