@@ -150,6 +150,9 @@ export function ConversationList({
   const [newConvOpen, setNewConvOpen] = useState(false);
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  // Operational tags (completed/bad_client/rated) are tucked behind a "more"
+  // toggle to cut first-use clutter; the 6 daily tags stay inline.
+  const [showMoreTags, setShowMoreTags] = useState(false);
   const isWeb = !Capacitor.isNativePlatform();
   const monthOptions = useMemo(() => getRecentMonthKeys(12), []);
   const [quickReplyTarget, setQuickReplyTarget] = useState<ConversationItem | null>(null);
@@ -445,28 +448,46 @@ export function ConversationList({
 
           {/* Tag Filter — wraps on mobile, scrolls on desktop if too many */}
           <div className="flex gap-1 flex-wrap sm:flex-nowrap sm:overflow-x-auto min-w-0 pb-1">
-            {[
-              { id: 'vip', label: '⭐ VIP', color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300' },
-              { id: 'urgent', label: '🔥 عاجل', color: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300' },
-              { id: 'sales', label: '💰 مبيعات', color: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300' },
-              { id: 'support', label: '🛟 دعم', color: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300' },
-              { id: 'inquiry', label: '❓ استفسار', color: 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300' },
-              { id: 'purchased', label: '💳 اشترى', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300' },
-              { id: 'completed', label: '✅ مكتملة', color: 'bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300' },
-              { id: 'bad_client', label: '❌ عميل خاطئ', color: 'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-300' },
-              { id: 'rated', label: '⭐ مقيّمة', color: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300' },
-            ].map(tag => (
-              <button
-                key={tag.id}
-                onClick={() => setActiveTag(activeTag === tag.id ? null : tag.id)}
-                className={cn(
-                  'px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap border transition-all shrink-0',
-                  activeTag === tag.id ? tag.color + ' border-current font-medium' : 'bg-transparent border-slate-200 dark:border-slate-700 text-muted-foreground hover:bg-slate-50 dark:hover:bg-slate-800'
-                )}
-              >
-                {tag.label}
-              </button>
-            ))}
+            {(() => {
+              const ALL_TAGS: { id: string; label: string; color: string; secondary?: boolean }[] = [
+                { id: 'vip', label: '⭐ VIP', color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300' },
+                { id: 'urgent', label: '🔥 عاجل', color: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300' },
+                { id: 'sales', label: '💰 مبيعات', color: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300' },
+                { id: 'support', label: '🛟 دعم', color: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300' },
+                { id: 'inquiry', label: '❓ استفسار', color: 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300' },
+                { id: 'purchased', label: '💳 اشترى', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300' },
+                // Operational — hidden behind "more" to cut first-use clutter.
+                { id: 'completed', label: '✅ مكتملة', color: 'bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300', secondary: true },
+                { id: 'bad_client', label: '❌ عميل خاطئ', color: 'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-300', secondary: true },
+                { id: 'rated', label: '⭐ مقيّمة', color: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300', secondary: true },
+              ];
+              // Show secondary tags when expanded, or when one is the active filter.
+              const moreVisible = showMoreTags || ALL_TAGS.some(t => t.secondary && t.id === activeTag);
+              const tags = moreVisible ? ALL_TAGS : ALL_TAGS.filter(t => !t.secondary);
+              return (
+                <>
+                  {tags.map(tag => (
+                    <button
+                      key={tag.id}
+                      onClick={() => setActiveTag(activeTag === tag.id ? null : tag.id)}
+                      className={cn(
+                        'px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap border transition-all shrink-0',
+                        activeTag === tag.id ? tag.color + ' border-current font-medium' : 'bg-transparent border-slate-200 dark:border-slate-700 text-muted-foreground hover:bg-slate-50 dark:hover:bg-slate-800'
+                      )}
+                    >
+                      {tag.label}
+                    </button>
+                  ))}
+                  <button
+                    onClick={() => setShowMoreTags(v => !v)}
+                    className="px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap border border-slate-200 dark:border-slate-700 text-muted-foreground hover:bg-slate-50 dark:hover:bg-slate-800 transition-all shrink-0"
+                    title={moreVisible ? 'إخفاء التصنيفات الإضافية' : 'عرض المزيد من التصنيفات'}
+                  >
+                    {moreVisible ? '▲ أقل' : '▾ المزيد'}
+                  </button>
+                </>
+              );
+            })()}
           </div>
         </div>
       </div>
