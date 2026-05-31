@@ -1,7 +1,7 @@
 'use client';
 import { apiFetch } from '@/lib/api-client';
 
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { LazyEmojiPicker } from './emoji-picker-lazy';
@@ -112,6 +112,10 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // bottom actually changes (new message / send / initial load) — not when older
   // messages are prepended or a metadata-only snapshot repeats.
   const lastMessageIdRef = useRef<string | null>(null);
+  // On "load older", capture the viewport's scrollHeight just before older
+  // messages are prepended, so we can restore the exact visual position after
+  // they render (otherwise the inserted-above content shifts the view down).
+  const pendingScrollRestoreRef = useRef<number | null>(null);
   // a11y: short text announced to screen readers when a NEW inbound message
   // arrives (only the latest one, so SR users aren't spammed with the whole list).
   const [srAnnouncement, setSrAnnouncement] = useState('');
@@ -402,10 +406,23 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   }, [conversation?.id]);
 
   // Load an older page of messages (raises the subscription window). Older
-  // messages are prepended, so the newest id is unchanged → no auto-scroll.
+  // messages are prepended, so the newest id is unchanged → no auto-scroll;
+  // we capture scrollHeight now and restore the position once they render.
   const loadOlderMessages = useCallback(() => {
+    const el = scrollRef.current?.querySelector('[data-radix-scroll-area-viewport]');
+    pendingScrollRestoreRef.current = el ? el.scrollHeight : null;
     setMessageLimit((n) => n + 40);
   }, []);
+
+  // After older messages render, pin the viewport: add the height that was
+  // inserted above so the reader stays on the same message instead of jumping.
+  useLayoutEffect(() => {
+    const saved = pendingScrollRestoreRef.current;
+    if (saved == null) return;
+    pendingScrollRestoreRef.current = null;
+    const el = scrollRef.current?.querySelector('[data-radix-scroll-area-viewport]');
+    if (el) el.scrollTop += el.scrollHeight - saved;
+  }, [messages]);
 
   // Mark as read when conversation changes
   useEffect(() => {
@@ -436,7 +453,9 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     const lastId = messages.length ? messages[messages.length - 1].id : null;
     const lastChanged = lastId !== lastMessageIdRef.current;
     lastMessageIdRef.current = lastId;
-    if (!lastChanged) return;
+    // Don't scroll to bottom during a load-older restore (the layout effect pins
+    // the position instead).
+    if (!lastChanged || pendingScrollRestoreRef.current != null) return;
     const timer = setTimeout(scrollToBottom, 100);
     return () => clearTimeout(timer);
   }, [messages, scrollToBottom]);
