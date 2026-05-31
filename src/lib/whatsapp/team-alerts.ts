@@ -14,6 +14,7 @@ import { getDb, stripPlus, Timestamp } from './db';
 import { safeNormalizePhone, samePhoneNumber } from '@/lib/phone';
 import { sendTextMessage, sendInteractiveButtons, sendTemplateMessage } from '@/lib/whatsapp-api';
 import { sendPushToUsers } from '@/lib/push-fcm';
+import { getShiftConfig, getCurrentShiftSlot, getOnShiftModerators } from '@/lib/shift-service';
 
 export interface TeamButton {
   id: string;
@@ -34,7 +35,7 @@ interface TeamUser {
   name: string;
 }
 
-async function getTeamUser(userId?: string): Promise<TeamUser | null> {
+export async function getTeamUser(userId?: string): Promise<TeamUser | null> {
   if (!userId) return null;
   try {
     const snap = await getDb().collection('users').doc(userId).get();
@@ -291,4 +292,55 @@ export async function handleDesignerTaskButton(payloadOrId: string, senderWaId?:
 
   if (senderWaId) await sendTeamAlert({ phone: senderWaId, bodyText: '📩 تم تسجيل رفضك وإبلاغ المشرف.' });
   return true;
+}
+
+// ====== Flow 4: designer submitted a task for review ======
+
+/**
+ * When a designer submits a task for review (status -> 'submitted'), alert the
+ * task's owner moderator AND the moderator(s) scheduled for the current shift.
+ * Recipients are deduped by uid then by normalized phone. WhatsApp via the
+ * window-aware sender + an FCM push safety net. Never throws.
+ */
+export async function sendTaskSentToReviewAlert(taskId: string): Promise<void> {
+  const snap = await getDb().collection('tasks').doc(taskId).get();
+  if (!snap.exists) return;
+  const task = snap.data()!;
+
+  // On-shift moderators scheduled for the current Cairo shift (best-effort).
+  let onShift: string[] = [];
+  try {
+    const config = await getShiftConfig();
+    const { day, shift } = getCurrentShiftSlot(config);
+    if (shift) onShift = await getOnShiftModerators(day, shift);
+  } catch (e) {
+    console.error('[task-review] shift lookup failed:', e);
+  }
+
+  // Recipients = task owner moderator + on-shift moderators, deduped by uid.
+  const uids = [...new Set([task.moderatorId, ...onShift].filter(Boolean))] as string[];
+  if (uids.length === 0) return;
+
+  const body = buildTaskDetails(task, taskId, '📩 المصمم أرسل مهمة للمراجعة');
+
+  // WhatsApp to each unique phone (deduped — owner moderator may also be on-shift).
+  const seenPhones = new Set<string>();
+  for (const uid of uids) {
+    const u = await getTeamUser(uid);
+    const phone = u?.phone;
+    const norm = safeNormalizePhone(phone);
+    if (norm && !seenPhones.has(norm)) {
+      seenPhones.add(norm);
+      await sendTeamAlert({ phone, bodyText: body });
+    }
+  }
+
+  // FCM safety net (covers closed window / no phone).
+  await sendPushToUsers({
+    userIds: uids,
+    title: '📩 مهمة في انتظار المراجعة',
+    body: `${task.clientName || 'مهمة'} — المصمم سلّم الشغل`,
+    event: 'task_status_changed',
+    link: `/dashboard/tasks/${taskId}`,
+  });
 }

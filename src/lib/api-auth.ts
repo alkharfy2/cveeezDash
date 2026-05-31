@@ -70,3 +70,50 @@ export async function requireOperatorOrSecret(request: Request): Promise<Operato
   }
   return requireOperator(request);
 }
+
+/**
+ * Like requireOperatorOrSecret, but ALSO accepts the designer assigned to the
+ * given task. Designers have role 'designer' (not an OPERATOR_ROLE), so the
+ * standard guards would 403 a designer's own valid token — needed for actions a
+ * designer legitimately triggers on their task (e.g. submit-to-review alert).
+ * Order: internal/cron secret → operator → the task's assigned designer.
+ */
+export async function requireTaskActorOrSecret(request: Request, taskId: string): Promise<Operator | NextResponse> {
+  const headerSecret =
+    request.headers.get('x-internal-auth') ||
+    (request.headers.get('authorization') || '').replace('Bearer ', '');
+  if (process.env.INTERNAL_API_SECRET && headerSecret === process.env.INTERNAL_API_SECRET) {
+    return { uid: 'system', role: 'admin', name: 'System' };
+  }
+  if (process.env.CRON_SECRET && headerSecret === process.env.CRON_SECRET) {
+    return { uid: 'system', role: 'admin', name: 'System' };
+  }
+
+  const authHeader = request.headers.get('authorization') || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+  if (!token) return retryableUnauthorized('unauthorized');
+
+  const decoded = await getAdminAuth().verifyIdToken(token).catch(() => null);
+  if (!decoded?.uid) return retryableUnauthorized('invalid_token');
+
+  const snap = await getAdminDb().collection('users').doc(decoded.uid).get();
+  const data = (snap.data() || {}) as { role?: string; name?: string };
+
+  // Operators are always allowed.
+  if (data.role && OPERATOR_ROLES.includes(data.role)) {
+    return { uid: decoded.uid, role: data.role, name: data.name || decoded.name || 'Unknown' };
+  }
+
+  // Otherwise, allow the designer assigned to this task.
+  try {
+    const taskSnap = await getAdminDb().collection('tasks').doc(taskId).get();
+    const designerId = taskSnap.data()?.designerId as string | undefined;
+    if (designerId && designerId === decoded.uid) {
+      return { uid: decoded.uid, role: data.role || 'designer', name: data.name || decoded.name || 'Designer' };
+    }
+  } catch {
+    /* fall through to forbidden */
+  }
+
+  return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+}

@@ -460,6 +460,7 @@ export default function TaskDetailsPage() {
     }
 
     setUpdating(true);
+    const previousStatus = task.status; // captured before the update — fire the review alert only on a real transition
     try {
       // تحديث الملفات وتغيير الحالة إلى "تم التسليم"
       await updateDoc(doc(firestore, 'tasks', task.id), {
@@ -472,6 +473,13 @@ export default function TaskDetailsPage() {
       setNewStatus('submitted');
 
       triggerTaskStatusTemplate(task, 'submitted');
+
+      // إشعار "مرسل للمراجعة": واتساب + FCM للمودريتور صاحب المهمة ومودريتورز الشيفت الحالي.
+      apiFetch('/api/whatsapp/task-review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskId: task.id, previousStatus }),
+      }).catch(() => {});
 
       // إرسال إشعار للمشرف بأن التسليم تم
       try {
