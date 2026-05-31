@@ -2167,6 +2167,12 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         </div>
       )}
 
+      {/* a11y: visually-hidden polite live region — screen readers announce new
+          inbound messages (text set by the messages listener on hasNewInbound). */}
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {srAnnouncement}
+      </div>
+
       {/* Messages */}
       <ScrollArea ref={scrollRef} className="flex-1 bg-[#efeae2] dark:bg-slate-900/80">
         {loading ? (
