@@ -109,6 +109,9 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // "Load older" raises this in steps instead of loading the whole history.
   const [messageLimit, setMessageLimit] = useState(40);
   const loadingOlderRef = useRef(false);
+  // a11y: short text announced to screen readers when a NEW inbound message
+  // arrives (only the latest one, so SR users aren't spammed with the whole list).
+  const [srAnnouncement, setSrAnnouncement] = useState('');
   const [loading, setLoading] = useState(false);
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
@@ -340,6 +343,12 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         if (hasNewInbound && conversation) {
           // Play notification sound
           playNotificationSound();
+          // a11y: announce the new message to screen readers (text preview, or
+          // a generic label for media). Cleared+reset so repeats are re-read.
+          const senderName = conversation.clientName || 'العميل';
+          const preview = newLast.content.text?.slice(0, 120) || 'رسالة جديدة';
+          setSrAnnouncement('');
+          setSrAnnouncement(`رسالة جديدة من ${senderName}: ${preview}`);
           setAiSuggestion(null);
           // Trigger Co-Pilot to refresh live hints (cheap call, no AI cost)
           setCopilotRefreshKey((k) => k + 1);
