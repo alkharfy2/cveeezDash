@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
+import { rateLimit } from '@/lib/rate-limiter';
 import { getConversationMessages } from '@/lib/whatsapp-firestore';
 import {
   generateWarmVariant,
@@ -139,6 +140,9 @@ export async function POST(request: NextRequest) {
   try {
     const op = await requireOperator(request);
     if (op instanceof NextResponse) return op;
+    // Cost guard: cap AI generation per operator (generous — won't hit normal use).
+    const limited = rateLimit(`copilot:${op.uid}`, { maxRequests: 60, windowMs: 60_000 });
+    if (limited) return limited;
     const body = await request.json();
     const { action, conversationId, clientName, draft, context } = body;
 
