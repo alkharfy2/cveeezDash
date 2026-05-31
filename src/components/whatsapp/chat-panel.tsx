@@ -1787,32 +1787,12 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             <Button
               variant="ghost"
               size="icon"
-              className="h-7 w-7"
-              onClick={handleExtractInfo}
-              disabled={extractLoading}
-              title="استخراج بيانات العميل"
-            >
-              {extractLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserSearch className="h-3.5 w-3.5" />}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
               className="h-7 w-7 text-purple-600 dark:text-purple-400"
               onClick={handleAiSuggest}
               disabled={aiLoading}
               title="اقتراح رد ذكي"
             >
               {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-indigo-500"
-              onClick={handleSummarize}
-              disabled={summaryLoading || !messages.length}
-              title="ملخص المحادثة"
-            >
-              {summaryLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
             </Button>
             <ClientInfoPanel conversationId={conversation.id} channel={channel} />
             <InternalNotes conversationId={conversation.id} userId={userId} channel={channel} />
