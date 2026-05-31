@@ -18,10 +18,14 @@ import { getAuth, type User } from 'firebase/auth';
 async function resolveUser(): Promise<User | null> {
   const auth = getAuth();
   if (auth.currentUser) return auth.currentUser;
-  // currentUser is null for a moment right after page load until Firebase
-  // restores the persisted session. Wait for it once before giving up.
+  // currentUser is null for a moment right after page load until Firebase restores
+  // the persisted session. Wait for the first auth-state callback — but bound the
+  // wait so a pathological never-fires case (e.g. blocked IndexedDB in private mode)
+  // can't hang the request forever; we then fall through to a tokenless fetch.
   await new Promise<void>((resolve) => {
-    const unsub = auth.onAuthStateChanged(() => { unsub(); resolve(); });
+    let unsub: (() => void) | undefined;
+    const timer = setTimeout(() => { unsub?.(); resolve(); }, 4000);
+    unsub = auth.onAuthStateChanged(() => { clearTimeout(timer); unsub?.(); resolve(); });
   });
   return auth.currentUser;
 }
@@ -62,9 +66,12 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
 
   const res = await fetch(input, await withAuthHeader(init, user, false));
 
-  // Stale/expired token → force a fresh one and retry exactly once.
-  // (Request bodies in this app are strings or FormData, both safe to re-send.)
-  if (res.status === 401) {
+  // Stale/expired token → force a fresh one and retry exactly once — but ONLY when
+  // the server explicitly marks the 401 as retryable (x-auth-retryable). Our auth
+  // guard sets that header and always runs BEFORE any side effect, so retrying it
+  // can never re-trigger a send. A bare 401 from anywhere else (edge/proxy/infra, or
+  // hypothetically after a successful send) is NOT retried → no duplicate messages.
+  if (res.status === 401 && res.headers.get('x-auth-retryable') === '1') {
     return fetch(input, await withAuthHeader(init, user, true));
   }
   return res;

@@ -11,6 +11,16 @@ export interface Operator {
   name: string;
 }
 
+// A 401 from these guards is emitted BEFORE any route side effect (the guard is
+// the first statement in every handler), so the client may safely retry it once
+// with a refreshed token. The `x-auth-retryable` marker tells apiFetch to retry
+// ONLY these — never a 401 that could have originated after a send, which would
+// risk delivering a duplicate WhatsApp message. A 403 (wrong role) is NOT marked:
+// refreshing the token cannot change the role.
+function retryableUnauthorized(error: string): NextResponse {
+  return NextResponse.json({ error }, { status: 401, headers: { 'x-auth-retryable': '1' } });
+}
+
 /**
  * Require a logged-in operator (admin / moderator / team_leader / moderator_manager).
  *
@@ -24,10 +34,10 @@ export interface Operator {
 export async function requireOperator(request: Request): Promise<Operator | NextResponse> {
   const authHeader = request.headers.get('authorization') || '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
-  if (!token) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  if (!token) return retryableUnauthorized('unauthorized');
 
   const decoded = await getAdminAuth().verifyIdToken(token).catch(() => null);
-  if (!decoded?.uid) return NextResponse.json({ error: 'invalid_token' }, { status: 401 });
+  if (!decoded?.uid) return retryableUnauthorized('invalid_token');
 
   const snap = await getAdminDb().collection('users').doc(decoded.uid).get();
   const data = (snap.data() || {}) as { role?: string; name?: string };
