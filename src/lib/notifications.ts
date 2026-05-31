@@ -153,6 +153,23 @@ export async function notifyTaskCreated(
     taskId,
     pushEvent: 'task_created',
   });
+
+  // Requirement 1: also send the designer a WhatsApp alert with the full task
+  // details + (تم الاستلام / رفض المهمة) buttons. The server route reads the task
+  // doc and resolves the designer's phone. Fire-and-forget with the operator's ID
+  // token (so no server secret reaches the browser); never blocks task creation.
+  try {
+    const idToken = await getAuth().currentUser?.getIdToken();
+    if (idToken) {
+      fetch('/api/whatsapp/task-assign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({ taskId }),
+      }).catch(() => {});
+    }
+  } catch {
+    /* non-fatal — in-app + FCM notifications above already fired */
+  }
 }
 
 /**

@@ -1,0 +1,294 @@
+// Server-only. WhatsApp task alerts to internal team members (designers / moderators).
+//
+// Window-aware delivery:
+//  - 24h customer-service window OPEN  → free-form message (interactive buttons or
+//    text). FREE on the Cloud API, no template, no Meta approval.
+//  - window CLOSED + buttons + WHATSAPP_TASK_ALERT_TEMPLATE configured → approved
+//    UTILITY template carrying the details in body {{1}} + dynamic quick-reply
+//    button payloads.
+//  - window CLOSED otherwise → skipped (callers also fall back to FCM push).
+//
+// Covers requirements: (1) on-assignment alert, (2) 12h-before-deadline reminder,
+// (4) تم الاستلام / رفض المهمة buttons + moderator notification on reject.
+import { getDb, stripPlus, Timestamp } from './db';
+import { safeNormalizePhone, samePhoneNumber } from '@/lib/phone';
+import { sendTextMessage, sendInteractiveButtons, sendTemplateMessage } from '@/lib/whatsapp-api';
+import { sendPushToUsers } from '@/lib/push-fcm';
+
+export interface TeamButton {
+  id: string;
+  title: string;
+}
+
+export interface TeamAlertResult {
+  ok: boolean;
+  path: 'buttons' | 'text' | 'template' | 'skipped';
+}
+
+const TZ = 'Africa/Cairo';
+
+// ====== User lookups ======
+
+interface TeamUser {
+  phone?: string;
+  name: string;
+}
+
+async function getTeamUser(userId?: string): Promise<TeamUser | null> {
+  if (!userId) return null;
+  try {
+    const snap = await getDb().collection('users').doc(userId).get();
+    if (!snap.exists) return null;
+    const d = snap.data() || {};
+    const phone = typeof d.phoneNumber === 'string' && d.phoneNumber ? d.phoneNumber : undefined;
+    return { phone, name: (d.name as string) || (d.email as string) || 'مستخدم' };
+  } catch {
+    return null;
+  }
+}
+
+// ====== 24h service-window detection ======
+
+/** True when the WhatsApp 24h customer-service window is currently open for this phone. */
+async function isWindowOpen(phoneE164: string): Promise<boolean> {
+  try {
+    const convId = stripPlus(phoneE164);
+    const snap = await getDb().collection('whatsapp_conversations').doc(convId).get();
+    if (!snap.exists) return false;
+    const d = snap.data() || {};
+    // serviceWindowExpiresAt is only refreshed by an INBOUND message, so it is a
+    // reliable signal (unlike lastMessageAt, which outbound sends also bump).
+    const expires = (d.serviceWindowExpiresAt as Timestamp | undefined)?.toMillis?.() ?? 0;
+    return d.isInServiceWindow === true && expires > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+// ====== Core sender ======
+
+/**
+ * Send a WhatsApp alert to a team member by their stored phone number.
+ * Never throws — returns a result describing which path was used.
+ */
+export async function sendTeamAlert(opts: {
+  phone?: string;
+  bodyText: string;
+  buttons?: TeamButton[];
+}): Promise<TeamAlertResult> {
+  const phoneE164 = safeNormalizePhone(opts.phone);
+  if (!phoneE164) return { ok: false, path: 'skipped' };
+  const to = stripPlus(phoneE164); // Meta accepts bare digits; matches existing sends.
+
+  try {
+    if (await isWindowOpen(phoneE164)) {
+      if (opts.buttons?.length) {
+        await sendInteractiveButtons(to, opts.bodyText, opts.buttons.slice(0, 3));
+        return { ok: true, path: 'buttons' };
+      }
+      await sendTextMessage(to, opts.bodyText);
+      return { ok: true, path: 'text' };
+    }
+
+    // Window closed → utility-template fallback (only useful for buttoned designer
+    // alerts; configure WHATSAPP_TASK_ALERT_TEMPLATE = an approved template whose
+    // body has one {{1}} variable and two quick-reply buttons).
+    const templateName = process.env.WHATSAPP_TASK_ALERT_TEMPLATE;
+    if (opts.buttons?.length && templateName) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const components: any[] = [
+        { type: 'body', parameters: [{ type: 'text', text: opts.bodyText }] },
+        ...opts.buttons.slice(0, 3).map((b, i) => ({
+          type: 'button',
+          sub_type: 'quick_reply',
+          index: String(i),
+          parameters: [{ type: 'payload', payload: b.id }],
+        })),
+      ];
+      await sendTemplateMessage(
+        to,
+        templateName,
+        process.env.WHATSAPP_TASK_ALERT_TEMPLATE_LANG || 'ar',
+        components
+      );
+      return { ok: true, path: 'template' };
+    }
+
+    console.warn(`[team-alert] window closed for ${to}; no template fallback — skipped`);
+    return { ok: false, path: 'skipped' };
+  } catch (err) {
+    console.error('[team-alert] send failed:', err instanceof Error ? err.message : err);
+    return { ok: false, path: 'skipped' };
+  }
+}
+
+// ====== Message formatting ======
+
+function fmtDate(ts?: Timestamp): string {
+  try {
+    if (!ts?.toDate) return '—';
+    return ts.toDate().toLocaleString('ar-EG', { timeZone: TZ, dateStyle: 'medium', timeStyle: 'short' });
+  } catch {
+    return '—';
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function shortId(task: any, fallbackId: string): string {
+  return `#${String(task.taskId || fallbackId).slice(-8)}`;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function buildTaskDetails(task: any, taskId: string, heading: string): string {
+  const services = Array.isArray(task.services)
+    ? task.services
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        .map((s: any) => `• ${s.type}${s.language ? ` (${s.language})` : ''}${s.deliveryTime ? ` — ${s.deliveryTime}` : ''}`)
+        .join('\n')
+    : '';
+  const priorityAr: Record<string, string> = { low: 'منخفضة', medium: 'متوسطة', high: 'عالية' };
+
+  const lines = [
+    heading,
+    '',
+    `👤 العميل: ${task.clientName || '—'}`,
+    `🆔 رقم المهمة: ${shortId(task, taskId)}`,
+    services ? `🧾 الخدمات:\n${services}` : '',
+    task.priority ? `⚡ الأولوية: ${priorityAr[task.priority] || task.priority}` : '',
+    `⏰ موعد التسليم: ${fmtDate(task.dueDate as Timestamp | undefined)}`,
+    typeof task.financialTotal === 'number' ? `💰 الإجمالي: ${task.financialTotal} جنيه` : '',
+    task.notes ? `📝 ملاحظات: ${task.notes}` : '',
+  ].filter(Boolean);
+
+  return lines.join('\n');
+}
+
+function taskButtons(taskId: string): TeamButton[] {
+  return [
+    { id: `task_ack_${taskId}`, title: 'تم الاستلام' },
+    { id: `task_reject_${taskId}`, title: 'رفض المهمة' },
+  ];
+}
+
+// ====== Flow 1: on-assignment alert (requirement 1) ======
+
+/** Notify the assigned designer on WhatsApp that a new task was created for them. */
+export async function sendTaskAssignedAlert(taskId: string): Promise<TeamAlertResult> {
+  const snap = await getDb().collection('tasks').doc(taskId).get();
+  if (!snap.exists) return { ok: false, path: 'skipped' };
+  const task = snap.data()!;
+
+  const designer = await getTeamUser(task.designerId);
+  if (!designer?.phone) return { ok: false, path: 'skipped' };
+
+  const body = buildTaskDetails(task, taskId, '🎨 تم تعيين مهمة جديدة لك');
+  return sendTeamAlert({ phone: designer.phone, bodyText: body, buttons: taskButtons(taskId) });
+}
+
+// ====== Flow 2: 12h-before-deadline reminder (requirement 2) ======
+
+/**
+ * Alert the designer (with buttons) and the moderator (info) that a not-started
+ * task is due within 12 hours. FCM push is sent too as a safety net for closed
+ * windows. The caller owns the dedup flag (designerDueSoonAlertAt).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function sendTaskDueSoonAlert(taskId: string, task: any): Promise<void> {
+  const [designer, moderator] = await Promise.all([
+    getTeamUser(task.designerId),
+    getTeamUser(task.moderatorId),
+  ]);
+
+  if (designer?.phone) {
+    const body = buildTaskDetails(task, taskId, '⏳ تبقّى أقل من 12 ساعة على تسليم مهمة لم تبدأ بعد');
+    await sendTeamAlert({ phone: designer.phone, bodyText: body, buttons: taskButtons(taskId) });
+  }
+
+  if (moderator?.phone) {
+    const heading = `⏳ تنبيه: مهمة المصمم ${designer?.name || ''} لم تبدأ ومتبقٍ أقل من 12 ساعة`;
+    const body = buildTaskDetails(task, taskId, heading);
+    await sendTeamAlert({ phone: moderator.phone, bodyText: body });
+  }
+
+  // Safety net — works even if the WhatsApp window is closed and no template is set.
+  await sendPushToUsers({
+    userIds: [task.designerId, task.moderatorId].filter(Boolean),
+    title: '⏳ مهمة قرب التسليم ولم تبدأ',
+    body: `${task.clientName || 'مهمة'} — متبقٍ أقل من 12 ساعة`,
+    event: 'task_overdue',
+    link: `/dashboard/tasks/${taskId}`,
+  });
+}
+
+// ====== Flow 3: designer button tap (requirement 4) ======
+
+/**
+ * Handle a designer tapping تم الاستلام / رفض المهمة (free-form button_reply id OR
+ * template quick-reply payload). Returns true when the id is a task button (so the
+ * webhook skips the client AI pipeline), false otherwise.
+ */
+export async function handleDesignerTaskButton(payloadOrId: string, senderWaId?: string): Promise<boolean> {
+  const m = payloadOrId.match(/^task_(ack|reject)_(.+)$/);
+  if (!m) return false;
+  const action = m[1] as 'ack' | 'reject';
+  const taskId = m[2];
+
+  const db = getDb();
+  const ref = db.collection('tasks').doc(taskId);
+  const snap = await ref.get();
+  if (!snap.exists) return true; // recognized button, nothing to act on
+  const task = snap.data()!;
+
+  // Buttons are only ever sent to the assigned designer — verify the sender.
+  const designer = await getTeamUser(task.designerId);
+  if (designer?.phone && senderWaId && !samePhoneNumber(designer.phone, senderWaId)) {
+    console.warn(`[task-button] sender ${senderWaId} is not the assigned designer for ${taskId}; ignoring`);
+    return true;
+  }
+
+  const now = Timestamp.now();
+
+  if (action === 'ack') {
+    await ref.update({ designerAckedAt: now, updatedAt: now });
+    if (senderWaId) await sendTeamAlert({ phone: senderWaId, bodyText: '✅ تم تسجيل استلامك للمهمة. بالتوفيق!' });
+    return true;
+  }
+
+  // reject → record + notify the moderator (WhatsApp + in-app + FCM)
+  await ref.update({ designerRejectedAt: now, updatedAt: now });
+
+  const moderator = await getTeamUser(task.moderatorId);
+  if (moderator?.phone) {
+    const body = buildTaskDetails(task, taskId, `🚫 المصمم ${designer?.name || ''} رفض المهمة`);
+    await sendTeamAlert({ phone: moderator.phone, bodyText: body });
+  }
+
+  if (task.moderatorId) {
+    try {
+      await db.collection('notifications').add({
+        userId: task.moderatorId,
+        title: '🚫 المصمم رفض المهمة',
+        message: `${designer?.name || 'المصمم'} رفض مهمة ${task.clientName || ''}`,
+        body: `رقم المهمة: ${shortId(task, taskId)}`,
+        link: `/dashboard/tasks/${taskId}`,
+        type: 'task',
+        taskId,
+        isRead: false,
+        createdAt: now,
+      });
+    } catch (e) {
+      console.error('[task-button] failed to write moderator notification:', e);
+    }
+    await sendPushToUsers({
+      userIds: [task.moderatorId],
+      title: '🚫 المصمم رفض المهمة',
+      body: `${designer?.name || 'المصمم'} رفض مهمة ${task.clientName || ''}`,
+      event: 'task_status_changed',
+      link: `/dashboard/tasks/${taskId}`,
+      includeAdmins: true,
+    });
+  }
+
+  if (senderWaId) await sendTeamAlert({ phone: senderWaId, bodyText: '📩 تم تسجيل رفضك وإبلاغ المشرف.' });
+  return true;
+}

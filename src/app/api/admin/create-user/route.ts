@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getApps, initializeApp, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { normalizePhoneNumberToE164 } from '@/lib/phone';
 
 function getAdminApp() {
   if (getApps().length > 0) return getApps()[0];
@@ -25,37 +26,6 @@ function getAdminApp() {
 }
 
 const VALID_ROLES = ['client', 'designer', 'moderator', 'admin', 'team_leader', 'designer_manager', 'moderator_manager'];
-
-function normalizePhoneNumberToE164(raw?: string): string | undefined {
-  if (!raw) return undefined;
-
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-
-  // Keep only digits and a single leading plus sign if present.
-  const hasPlusPrefix = trimmed.startsWith('+');
-  const digits = trimmed.replace(/\D/g, '');
-  if (!digits) return undefined;
-
-  let normalizedDigits = digits;
-
-  // Handle international prefix like 0020xxxxxxxxxx.
-  if (normalizedDigits.startsWith('00')) {
-    normalizedDigits = normalizedDigits.slice(2);
-  } else if (!hasPlusPrefix) {
-    // Default local Egyptian mobile format: 01xxxxxxxxx -> +20xxxxxxxxxx.
-    if (normalizedDigits.startsWith('0')) {
-      normalizedDigits = `20${normalizedDigits.slice(1)}`;
-    }
-  }
-
-  // E.164 allows up to 15 digits after + and at least 8 for practical validity.
-  if (normalizedDigits.length < 8 || normalizedDigits.length > 15) {
-    throw new Error('invalid-phone-number');
-  }
-
-  return `+${normalizedDigits}`;
-}
 
 export async function POST(request: NextRequest) {
   try {

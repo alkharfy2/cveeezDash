@@ -1,8 +1,8 @@
 import { saveInboundMessage, saveFeedbackRating } from '@/lib/whatsapp-firestore';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function handleInboundFastPath(body: any, value: any): Promise<void> {
-  if (!value.messages?.length) return;
+export async function handleInboundFastPath(body: any, value: any): Promise<{ skipAi?: boolean }> {
+  if (!value.messages?.length) return {};
 
   await saveInboundMessage(body);
 
@@ -20,6 +20,24 @@ export async function handleInboundFastPath(body: any, value: any): Promise<void
   }
 
   const msg = value.messages[0];
+
+  // Designer task buttons (تم الاستلام / رفض المهمة) — handles BOTH a free-form
+  // interactive button_reply id and a template quick-reply payload. A recognized
+  // tap is dispatched to the task handler and the client AI pipeline is skipped.
+  const taskBtn =
+    (msg.type === 'interactive' && msg.interactive?.button_reply?.id) ||
+    (msg.type === 'button' && msg.button?.payload) ||
+    '';
+  if (typeof taskBtn === 'string' && (taskBtn.startsWith('task_ack_') || taskBtn.startsWith('task_reject_'))) {
+    const senderWaId = value.contacts?.[0]?.wa_id || msg.from;
+    try {
+      const { handleDesignerTaskButton } = await import('@/lib/whatsapp/team-alerts');
+      const handled = await handleDesignerTaskButton(taskBtn, senderWaId);
+      if (handled) return { skipAi: true };
+    } catch (e) {
+      console.error('[fast-path] designer task button failed:', e);
+    }
+  }
 
   // Feedback button replies
   if (msg.type === 'interactive') {
@@ -124,6 +142,8 @@ export async function handleInboundFastPath(body: any, value: any): Promise<void
       }
     }
   }
+
+  return {};
 }
 
 /** Detect opt-out in a text message */

@@ -102,8 +102,9 @@ export async function POST(request: NextRequest) {
   }
 
   // FAST PATH: Save message + update conversation (before response)
+  let fastPathResult: { skipAi?: boolean } = {};
   try {
-    await handleInboundFastPath(body, value);
+    fastPathResult = (await handleInboundFastPath(body, value)) || {};
   } catch (saveError) {
     console.error('Error saving inbound message:', saveError);
     try {
@@ -131,7 +132,9 @@ export async function POST(request: NextRequest) {
   }
 
   // SLOW PATH: Media upload + AI processing (after response via after())
-  if (value.messages?.length) {
+  // Skip when the fast path already handled a designer task button (تم الاستلام /
+  // رفض المهمة) — that reply must NOT enter the client AI pipeline.
+  if (value.messages?.length && !fastPathResult.skipAi) {
     const msg = value.messages[0];
     const contact = value.contacts?.[0];
     const waId = contact?.wa_id || msg.from;
