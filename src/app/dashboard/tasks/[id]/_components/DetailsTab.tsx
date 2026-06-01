@@ -8,11 +8,12 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   User, Mail, Phone, MapPin, Briefcase, GraduationCap,
-  FileText, Clock, AlertCircle, Loader2, MessageCircle, Star, Send,
+  FileText, Clock, AlertCircle, Loader2, MessageCircle, Star, Send, FolderOpen,
 } from 'lucide-react';
 import { TimeTracker } from '@/components/dashboard/time-tracker';
 import { DeadlineBadge } from '@/components/tasks/deadline-badge';
 import { CompletenessRing } from '@/components/clients/completeness-ring';
+import { ClientDossierPanel } from './ClientDossierPanel';
 import { createNotification } from '@/lib/notifications';
 import { useFirestore } from '@/firebase';
 import { useToast } from '@/hooks/use-toast';
@@ -45,6 +46,7 @@ export function DetailsTab({
   const firestore = useFirestore();
   const { toast } = useToast();
   const [requesting, setRequesting] = useState(false);
+  const [showDossier, setShowDossier] = useState(false);
 
   const requestCompletion = async () => {
     if (!task?.moderatorId) {
@@ -76,10 +78,17 @@ export function DetailsTab({
       {/* بيانات العميل */}
       <Card>
         <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <User className="h-5 w-5" />
-            بيانات العميل
-          </CardTitle>
+          <div className="flex items-center justify-between gap-2">
+            <CardTitle className="flex items-center gap-2">
+              <User className="h-5 w-5" />
+              بيانات العميل
+            </CardTitle>
+            <Button size="sm" variant="outline" onClick={() => setShowDossier(true)} className="gap-1.5 whitespace-nowrap">
+              <FolderOpen className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">كل بيانات العميل</span>
+              <span className="sm:hidden">الملف</span>
+            </Button>
+          </div>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -445,6 +454,9 @@ export function DetailsTab({
           </CardContent>
         </Card>
       )}
+
+      {/* Consolidated client dossier (load-on-open) */}
+      <ClientDossierPanel task={task} open={showDossier} onOpenChange={setShowDossier} />
     </div>
   );
 }
