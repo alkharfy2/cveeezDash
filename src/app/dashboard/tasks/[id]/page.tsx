@@ -174,6 +174,8 @@ export default function TaskDetailsPage() {
   const [whatsappConvSearched, setWhatsappConvSearched] = useState(false);
   // Designer-scoped single-client conversation modal.
   const [showScopedConv, setShowScopedConv] = useState(false);
+  // Controlled tab so the "Generate CV" button can switch to the in-task writer.
+  const [activeTab, setActiveTab] = useState('details');
 
   // حالة مرفقات العميل للتعديل
   const [oldCvUrls, setOldCvUrls] = useState<string[]>([]);
@@ -951,6 +953,12 @@ export default function TaskDetailsPage() {
               {(user?.role === 'designer' || user?.role === 'moderator' || user?.role === 'admin') && (
                 <Button
                   onClick={() => {
+                    // Designers can't open the standalone /dashboard/cv-ai page (role-gated)
+                    // → switch to the in-task CV writer tab instead.
+                    if (user?.role === 'designer') {
+                      setActiveTab('cv-ai');
+                      return;
+                    }
                     const params = new URLSearchParams({
                       taskId: task.taskId,
                       taskDocId: task.id,
@@ -1035,7 +1043,7 @@ export default function TaskDetailsPage() {
       {/* Workflow Progress Bar */}
       <WorkflowProgressBar currentStatus={task.status} />
 
-      <Tabs defaultValue="details" className="w-full">
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
         <TabsList className="flex w-full overflow-x-auto gap-1.5 sm:gap-2 bg-slate-100 dark:bg-slate-900 p-1.5 sm:p-2 rounded-xl h-auto">
           <TabsTrigger value="details" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">التفاصيل</TabsTrigger>
           <TabsTrigger value="files" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">الملفات</TabsTrigger>

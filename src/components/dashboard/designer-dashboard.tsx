@@ -16,7 +16,7 @@ import KpiCard from "@/components/dashboard/kpi-card";
 import RecentTasks from "@/components/dashboard/recent-tasks";
 import DueSoonTasks from "@/components/dashboard/due-soon-tasks";
 import { PointsCard } from "@/components/dashboard/leaderboard";
-import { Wallet, History, CreditCard, Target, BriefcaseBusiness, Clock, CalendarCheck, CheckCircle, TrendingUp, PlusCircle, Palette, Trophy } from "lucide-react";
+import { Wallet, History, CreditCard, Target, BriefcaseBusiness, Clock, CalendarCheck, CheckCircle, TrendingUp, PlusCircle, Palette, Trophy, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useCollection, useFirestore } from "@/firebase";
 import { collection, query, where, Timestamp, doc, onSnapshot } from "firebase/firestore";
@@ -253,6 +253,14 @@ export default function DesignerDashboard({ user }: { user: User }) {
       .slice(0, 10);
   }, [designerTasks]);
 
+  // مهام تحتاج إعادة عمل (مرفوضة / مطلوب تعديل) — أولوية قصوى للمصمم
+  const reworkTasks = React.useMemo(() => {
+    if (!designerTasks) return [];
+    return designerTasks
+      .filter(t => t.status === 'revision' || t.status === 'rejected')
+      .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
+  }, [designerTasks]);
+
 
   if (tasksLoading || salariesLoading) {
     return <TaskSkeleton />;
@@ -272,6 +280,40 @@ export default function DesignerDashboard({ user }: { user: User }) {
           </Button>
         </Link>
       </div>
+
+      {/* مهام تحتاج إعادة عمل — أعلى أولوية للمصمم */}
+      {reworkTasks.length > 0 && (
+        <section className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 p-4">
+          <h2 className="text-base font-bold text-red-700 dark:text-red-400 flex items-center gap-2 mb-3">
+            <AlertTriangle className="h-5 w-5" />
+            مهام تحتاج إعادة عمل ({reworkTasks.length})
+          </h2>
+          <div className="flex flex-col gap-2">
+            {reworkTasks.slice(0, 5).map((task) => (
+              <Link
+                key={task.id}
+                href={`/dashboard/tasks/${task.id}`}
+                className="flex items-center justify-between rounded-lg bg-white dark:bg-slate-900 border border-red-100 dark:border-red-900/50 px-3 py-2 hover:shadow-sm transition-shadow"
+              >
+                <span className="font-medium">{task.clientName}</span>
+                <span className="text-xs font-medium text-red-600 dark:text-red-400">
+                  {task.status === 'rejected' ? 'مرفوض' : 'مطلوب تعديل'}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* طابور العمل أولاً (work-first) */}
+      <section className="grid grid-cols-1 gap-4 sm:gap-8 lg:grid-cols-2">
+        <div aria-labelledby="due-soon-title">
+            <DueSoonTasks tasks={dueSoonTasks as unknown as Task[]} />
+        </div>
+        <div aria-labelledby="recent-tasks-title">
+            <RecentTasks tasks={recentTasks as unknown as Task[]} />
+        </div>
+      </section>
 
       <section aria-labelledby="financials-title">
         <h2 id="financials-title" className="sr-only">Financials</h2>
@@ -321,15 +363,6 @@ export default function DesignerDashboard({ user }: { user: User }) {
           <KpiCard title={t('dashboard.todays_deliveries')} value={kpiCalculations.todayDeliveries} icon={CalendarCheck} />
           <KpiCard title={t('dashboard.done_last_7')} value={kpiCalculations.doneLast7Days} icon={CheckCircle} />
           <KpiCard title="Total Assigned" value={kpiCalculations.totalAssigned} icon={BriefcaseBusiness} />
-        </div>
-      </section>
-
-      <section className="grid grid-cols-1 gap-4 sm:gap-8 lg:grid-cols-2">
-        <div aria-labelledby="due-soon-title">
-            <DueSoonTasks tasks={dueSoonTasks as unknown as Task[]} />
-        </div>
-        <div aria-labelledby="recent-tasks-title">
-            <RecentTasks tasks={recentTasks as unknown as Task[]} />
         </div>
       </section>
 

@@ -329,6 +329,16 @@ export default function MyTasksPage() {
                     <span>{formatDate(task.dueDate)}</span>
                     <DeadlineBadge dueDate={task.dueDate} status={task.status} services={task.services} />
                     <CompletenessBadge services={task.services} data={task} />
+                    {task.autoQcResult && (
+                      <span className={cn(
+                        'inline-flex items-center gap-1 rounded-md text-[11px] px-1.5 py-0.5 font-medium',
+                        task.autoQcResult.passed
+                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
+                          : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
+                      )}>
+                        QC {task.autoQcResult.score}
+                      </span>
+                    )}
                   </div>
 
                   {task.services && task.services.length > 0 && (
