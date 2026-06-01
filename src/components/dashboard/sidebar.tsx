@@ -23,6 +23,7 @@ import {
   Activity, AlertTriangle, Megaphone, Sparkles, ShoppingCart,
   ChevronDown, RefreshCw, ClipboardCheck, Zap, SlidersHorizontal,
   ChevronsLeft, ChevronsRight, Bell, Calendar, Flame, FileSpreadsheet,
+  Trophy, Target,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -71,7 +72,16 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'create-task',  label: 'إنشاء مهمة',   icon: PlusCircle,       href: '/dashboard/create-task',    roles: MANAGEMENT },
       { id: 'tasks',        label: 'المهام',        icon: ListTodo,         href: '/dashboard/tasks',          roles: ALL },
       { id: 'my-tasks',     label: 'مهامي',         icon: CheckSquare,      href: '/dashboard/my-tasks',       roles: ['moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'] },
+      { id: 'calendar',     label: 'التقويم',       icon: Calendar,         href: '/dashboard/calendar',       roles: ['admin', 'moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'] },
       { id: 'cv-ai',        label: 'كاتب CV AI',    icon: Sparkles,         href: '/dashboard/cv-ai',          roles: MANAGEMENT },
+    ],
+  },
+  {
+    id: 'personal',
+    title: 'أدواتي',
+    items: [
+      { id: 'leaderboard', label: 'لوحة الصدارة', icon: Trophy, href: '/dashboard/leaderboard', roles: ['admin', 'designer', 'team_leader', 'designer_manager', 'moderator', 'moderator_manager'] },
+      { id: 'goals',       label: 'أهدافي',       icon: Target, href: '/dashboard/goals',       roles: ['admin', 'designer', 'team_leader', 'designer_manager', 'moderator', 'moderator_manager'] },
     ],
   },
   {

@@ -265,10 +265,10 @@ export default function DesignerDashboard({ user }: { user: User }) {
             <h1 className="font-headline text-2xl sm:text-3xl font-bold text-foreground">{t('dashboard.designer')}</h1>
             <p className="text-muted-foreground">{t('dashboard.welcome_back')}, {user?.name || 'Designer'}. {t('dashboard.performance_overview')}.</p>
         </div>
-        <Link href="/dashboard/tasks">
+        <Link href="/dashboard/my-tasks">
           <Button>
             <Palette />
-            <span>My Tasks</span>
+            <span>مهامي</span>
           </Button>
         </Link>
       </div>

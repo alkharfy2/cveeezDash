@@ -26,13 +26,14 @@ interface DetailsTabProps {
   getPriorityText: (p: string) => string;
   getPriorityColor: (p: string) => string;
   whatsappConvId?: string | null;
+  whatsappConvSearched?: boolean;
 }
 
 export function DetailsTab({
   task, designer, moderator, user,
   newStatus, setNewStatus, updating, canUpdateStatus,
   handleUpdateStatus, formatDate, getPriorityText, getPriorityColor,
-  whatsappConvId,
+  whatsappConvId, whatsappConvSearched,
 }: DetailsTabProps) {
   const router = useRouter();
   return (
@@ -130,7 +131,7 @@ export function DetailsTab({
                 ? (task.clientFeedback.rating >= 5 ? 'تقييم: ممتاز' : task.clientFeedback.rating >= 3 ? 'تقييم: جيد' : 'تقييم: ضعيف')
                 : 'لم يتم التقييم'}
             </Badge>
-            {whatsappConvId && (
+            {whatsappConvId ? (
               <Button
                 size="sm"
                 variant="outline"
@@ -140,7 +141,14 @@ export function DetailsTab({
                 <MessageCircle className="h-3.5 w-3.5" />
                 محادثة واتساب
               </Button>
-            )}
+            ) : whatsappConvSearched && (task.clientPhone || task.clientWhatsapp) ? (
+              <span title="لا توجد محادثة واتساب مرتبطة بهذا العميل">
+                <Button size="sm" variant="outline" disabled className="text-xs gap-1.5 text-muted-foreground">
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  لا توجد محادثة
+                </Button>
+              </span>
+            ) : null}
           </div>
 
           {task.clientSkillsList && task.clientSkillsList.length > 0 && (

@@ -167,6 +167,9 @@ export default function TaskDetailsPage() {
 
   // WhatsApp conversation ID for linking
   const [whatsappConvId, setWhatsappConvId] = useState<string | null>(null);
+  // True once we've actually queried for a conversation (so we can show a
+  // disabled "no conversation" button instead of silently hiding it).
+  const [whatsappConvSearched, setWhatsappConvSearched] = useState(false);
 
   // حالة مرفقات العميل للتعديل
   const [oldCvUrls, setOldCvUrls] = useState<string[]>([]);
@@ -267,11 +270,12 @@ export default function TaskDetailsPage() {
 
     const convRef = collection(firestore, 'whatsapp_conversations');
     const q = query(convRef, where('clientPhone', 'in', unique));
+    setWhatsappConvSearched(false);
     getDocs(q).then((snap) => {
-      if (!snap.empty) {
-        setWhatsappConvId(snap.docs[0].id);
-      }
-    }).catch(() => {});
+      setWhatsappConvId(!snap.empty ? snap.docs[0].id : null);
+    }).catch(() => {
+      setWhatsappConvId(null);
+    }).finally(() => setWhatsappConvSearched(true));
   }, [task?.clientPhone, task?.clientWhatsapp, firestore]);
 
   // تحديث حالة المهمة
@@ -921,15 +925,29 @@ export default function TaskDetailsPage() {
               )}
 
               {/* WhatsApp Conversation Link Button - visible to moderators and designers */}
-              {whatsappConvId && (user?.role === 'admin' || user?.role === 'moderator' || user?.role === 'designer' || user?.role === 'team_leader' || user?.role === 'designer_manager' || user?.role === 'moderator_manager') && (
-                <Button
-                  onClick={() => router.push(`/dashboard/whatsapp?conversation=${whatsappConvId}`)}
-                  className="bg-gradient-to-r from-green-600 to-green-700 hover:from-green-700 hover:to-green-800 text-white shadow-lg hover:shadow-xl transition-all"
-                >
-                  <MessageCircle className="h-4 w-4 mr-2" />
-                  <span className="hidden sm:inline">محادثة واتساب</span>
-                  <span className="sm:hidden">واتساب</span>
-                </Button>
+              {(user?.role === 'admin' || user?.role === 'moderator' || user?.role === 'designer' || user?.role === 'team_leader' || user?.role === 'designer_manager' || user?.role === 'moderator_manager') && (
+                whatsappConvId ? (
+                  <Button
+                    onClick={() => router.push(`/dashboard/whatsapp?conversation=${whatsappConvId}`)}
+                    className="bg-gradient-to-r from-green-600 to-green-700 hover:from-green-700 hover:to-green-800 text-white shadow-lg hover:shadow-xl transition-all"
+                  >
+                    <MessageCircle className="h-4 w-4 mr-2" />
+                    <span className="hidden sm:inline">محادثة واتساب</span>
+                    <span className="sm:hidden">واتساب</span>
+                  </Button>
+                ) : whatsappConvSearched && (task.clientPhone || task.clientWhatsapp) ? (
+                  <span title="لا توجد محادثة واتساب مرتبطة بهذا العميل">
+                    <Button
+                      disabled
+                      variant="outline"
+                      className="border-2 text-muted-foreground"
+                    >
+                      <MessageCircle className="h-4 w-4 mr-2" />
+                      <span className="hidden sm:inline">لا توجد محادثة</span>
+                      <span className="sm:hidden">واتساب</span>
+                    </Button>
+                  </span>
+                ) : null
               )}
 
               {canEdit && (
@@ -993,6 +1011,7 @@ export default function TaskDetailsPage() {
             getPriorityText={getPriorityText}
             getPriorityColor={getPriorityColor}
             whatsappConvId={whatsappConvId}
+            whatsappConvSearched={whatsappConvSearched}
           />
           {/* سجل الرفض */}
           {(task.rejectionCount > 0 || task.status === 'revision' || task.status === 'rejected') && (
