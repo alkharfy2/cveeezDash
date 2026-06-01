@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -7,10 +8,14 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   User, Mail, Phone, MapPin, Briefcase, GraduationCap,
-  FileText, Clock, AlertCircle, Loader2, MessageCircle, Star,
+  FileText, Clock, AlertCircle, Loader2, MessageCircle, Star, Send,
 } from 'lucide-react';
 import { TimeTracker } from '@/components/dashboard/time-tracker';
 import { DeadlineBadge } from '@/components/tasks/deadline-badge';
+import { CompletenessRing } from '@/components/clients/completeness-ring';
+import { createNotification } from '@/lib/notifications';
+import { useFirestore } from '@/firebase';
+import { useToast } from '@/hooks/use-toast';
 import type { Service, Experience } from '@/lib/types';
 
 interface DetailsTabProps {
@@ -37,6 +42,35 @@ export function DetailsTab({
   whatsappConvId, whatsappConvSearched,
 }: DetailsTabProps) {
   const router = useRouter();
+  const firestore = useFirestore();
+  const { toast } = useToast();
+  const [requesting, setRequesting] = useState(false);
+
+  const requestCompletion = async () => {
+    if (!task?.moderatorId) {
+      toast({ variant: 'destructive', title: 'تعذّر', description: 'لا يوجد مشرف مرتبط بالمهمة' });
+      return;
+    }
+    setRequesting(true);
+    try {
+      await createNotification({
+        firestore,
+        userId: task.moderatorId,
+        title: '📝 طلب إكمال بيانات عميل',
+        message: `المصمم يطلب إكمال بيانات العميل ${task.clientName || ''}`,
+        body: 'بعض الحقول المطلوبة لكتابة السيرة ناقصة.',
+        link: `/dashboard/tasks/${task.id}`,
+        type: 'task',
+        taskId: task.id,
+      });
+      toast({ title: 'تم الإرسال', description: 'تم إخطار المشرف بطلب إكمال البيانات' });
+    } catch (e: any) {
+      toast({ variant: 'destructive', title: 'فشل', description: e.message });
+    } finally {
+      setRequesting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* بيانات العميل */}
@@ -113,6 +147,23 @@ export function DetailsTab({
                   <p className="font-medium">{task.clientEducation}</p>
                 </div>
               </div>
+            )}
+          </div>
+
+          {/* Data completeness (designer-facing) */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t">
+            <CompletenessRing services={task.services} data={task} />
+            {user?.role === 'designer' && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={requestCompletion}
+                disabled={requesting}
+                className="gap-1.5 whitespace-nowrap"
+              >
+                {requesting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                اطلب من المشرف إكمال البيانات
+              </Button>
             )}
           </div>
 

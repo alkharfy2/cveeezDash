@@ -26,6 +26,7 @@ import {
 import { cn } from '@/lib/utils';
 import type { Task } from '@/lib/types';
 import { DeadlineBadge } from '@/components/tasks/deadline-badge';
+import { CompletenessBadge } from '@/components/clients/completeness-ring';
 import { getDeadlineUrgency } from '@/lib/sla';
 import Link from 'next/link';
 
@@ -327,6 +328,7 @@ export default function MyTasksPage() {
                     <Calendar className="h-4 w-4 text-muted-foreground" />
                     <span>{formatDate(task.dueDate)}</span>
                     <DeadlineBadge dueDate={task.dueDate} status={task.status} services={task.services} />
+                    <CompletenessBadge services={task.services} data={task} />
                   </div>
 
                   {task.services && task.services.length > 0 && (
