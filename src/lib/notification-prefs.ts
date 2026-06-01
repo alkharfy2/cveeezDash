@@ -9,6 +9,7 @@ export type NotificationEvent =
   | 'task_status_changed'
   | 'task_completed'
   | 'task_overdue'
+  | 'task_start_now'
   | 'task_transferred'
   | 'delivery_uploaded'
   | 'payment_updated'
@@ -29,6 +30,7 @@ export const EVENT_LABELS: Record<NotificationEvent, string> = {
   task_status_changed: 'تغيير حالة مهمة',
   task_completed: 'إكمال مهمة',
   task_overdue: 'مهمة متأخرة',
+  task_start_now: 'ابدأ المهمة الآن',
   task_transferred: 'تحويل مهمة',
   delivery_uploaded: 'رفع ملفات تسليم',
   payment_updated: 'تحديث دفع',

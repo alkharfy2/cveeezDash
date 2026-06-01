@@ -240,6 +240,55 @@ export async function sendTaskDueSoonAlert(taskId: string, task: any): Promise<v
   });
 }
 
+// ====== Flow 2b: "start now" reminder (in-app + WhatsApp + FCM) ======
+
+/**
+ * Tell the assigned designer to START the task now (deadline window is running
+ * out). Unlike the due-soon flow this writes an IN-APP notification (the bell)
+ * as the primary signal, with WhatsApp + FCM as extras. The caller owns the
+ * dedup flag (designerStartNowAlertAt).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function sendTaskStartNowAlert(taskId: string, task: any): Promise<void> {
+  const db = getDb();
+  const now = Timestamp.now();
+
+  // (1) In-app notification — the "internal" signal the bell renders.
+  if (task.designerId) {
+    try {
+      await db.collection('notifications').add({
+        userId: task.designerId,
+        title: '🚀 ابدأ المهمة الآن',
+        message: `اقترب موعد تسليم مهمة ${task.clientName || ''} — يُفضّل البدء الآن`,
+        body: `رقم المهمة: ${shortId(task, taskId)}`,
+        link: `/dashboard/tasks/${taskId}`,
+        type: 'task',
+        taskId,
+        isRead: false,
+        createdAt: now,
+      });
+    } catch (e) {
+      console.error('[task-start-now] failed to write designer notification:', e);
+    }
+  }
+
+  // (2) WhatsApp (window-aware) with ack/reject buttons.
+  const designer = await getTeamUser(task.designerId);
+  if (designer?.phone) {
+    const body = buildTaskDetails(task, taskId, '🚀 اقترب موعد التسليم — يُفضّل بدء المهمة الآن');
+    await sendTeamAlert({ phone: designer.phone, bodyText: body, buttons: taskButtons(taskId) });
+  }
+
+  // (3) FCM push safety net.
+  await sendPushToUsers({
+    userIds: [task.designerId].filter(Boolean),
+    title: '🚀 ابدأ المهمة الآن',
+    body: `${task.clientName || 'مهمة'} — اقترب موعد التسليم`,
+    event: 'task_start_now',
+    link: `/dashboard/tasks/${taskId}`,
+  });
+}
+
 // ====== Flow 3: designer button tap (requirement 4) ======
 
 /**

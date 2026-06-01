@@ -309,7 +309,8 @@ export interface Task {
   isDelayed?: boolean;
   // Designer WhatsApp task alerts (separate from the createdAt-based delayAlert* state machine).
   designerDueSoonAlertAt?: Timestamp; // dedup flag: 12h-before-deadline not-started reminder fired once
-  designerAckedAt?: Timestamp;        // designer tapped "تم الاستلام"
+  designerStartNowAlertAt?: Timestamp; // dedup flag: "start now" urgency reminder fired once
+  designerAckedAt?: Timestamp;        // designer tapped "تم الاستلام" / "بدأت العمل"
   designerRejectedAt?: Timestamp;     // designer tapped "رفض المهمة"
   feedbackSent?: boolean;
   clientFeedback?: {

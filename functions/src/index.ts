@@ -89,10 +89,13 @@ export const sendNotification = functions.firestore
 
 /**
  * Cloud Function: Check Overdue Tasks — 3-Level Delay Alerts
- * Runs every hour. Levels:
- *   warning  (18h): designer only
- *   urgent   (22h): designer + team_leader
- *   critical (24h): designer + team_leader + moderator, marks task "delayed"
+ * Runs every hour. Levels are based on the FRACTION of the promised delivery
+ * window elapsed (dueDate = taskDate + max(deliveryTime hours)), so a 3h task and
+ * a 72h task escalate fairly:
+ *   warning  (>=50% of window): designer only
+ *   urgent   (>=80% of window): designer + team_leader
+ *   critical (>=100%, overdue): designer + team_leader + moderator, marks "delayed"
+ * Falls back to createdAt+24h when dueDate is missing.
  * Duplicate prevention via task.delayAlertLevel field.
  */
 export const checkOverdueTasks = functions.pubsub
@@ -125,45 +128,67 @@ export const checkOverdueTasks = functions.pubsub
       for (const taskDoc of activeTasks.docs) {
         const task = taskDoc.data();
         const createdAtMs = task.createdAt?.toMillis?.() ?? 0;
-        if (!createdAtMs) continue;
+        const dueMs = task.dueDate?.toMillis?.() ?? 0;
 
-        const hoursElapsed = (nowMs - createdAtMs) / (1000 * 60 * 60);
+        // SLA window length (hours) from the requested services — same parser as
+        // create-task (dueDate = taskDate + max(deliveryTime hours)).
+        const slaHours = Array.isArray(task.services) && task.services.length
+          ? Math.max(...task.services.map((s: any) => {
+              const m = String(s?.deliveryTime ?? '').match(/\d+/);
+              return m ? parseInt(m[0], 10) : 24;
+            }))
+          : 24;
+
+        // Escalate by FRACTION of the promised delivery window (dueDate basis) so
+        // a 3h task and a 72h task are treated fairly. Fall back to createdAt+24h
+        // only when dueDate is missing.
+        let ratio: number;
+        if (dueMs) {
+          const windowMs = slaHours * 60 * 60 * 1000;
+          ratio = windowMs > 0 ? 1 - (dueMs - nowMs) / windowMs : 1;
+        } else if (createdAtMs) {
+          ratio = (nowMs - createdAtMs) / (24 * 60 * 60 * 1000);
+        } else {
+          continue;
+        }
+        const pct = Math.max(0, Math.round(ratio * 100));
+
         const currentLevel: string = task.delayAlertLevel || 'none';
         const taskLink = `/dashboard/tasks/${taskDoc.id}`;
         const taskLabel = `"${task.clientName}" #${(task.taskId || taskDoc.id).slice(-8)}`;
 
-        // Determine new level
+        // Determine new level: warning@50% urgent@80% critical@100% (overdue)
         let newLevel: string | null = null;
-        if (hoursElapsed >= 24 && currentLevel !== 'critical') {
+        if (ratio >= 1 && currentLevel !== 'critical') {
           newLevel = 'critical';
-        } else if (hoursElapsed >= 22 && currentLevel !== 'critical' && currentLevel !== 'urgent') {
+        } else if (ratio >= 0.8 && currentLevel !== 'critical' && currentLevel !== 'urgent') {
           newLevel = 'urgent';
-        } else if (hoursElapsed >= 18 && currentLevel === 'none') {
+        } else if (ratio >= 0.5 && currentLevel === 'none') {
           newLevel = 'warning';
         }
 
         if (!newLevel) continue;
 
-        // ── warning (18h): designer only ──
+        // ── warning (50% of window): designer only ──
         if (newLevel === 'warning') {
           promises.push(
             admin.firestore().collection('notifications').add({
               userId: task.designerId,
               title: '⏰ تنبيه تأخر — مهمة قاربت الموعد',
-              message: `المهمة ${taskLabel} مرت عليها ${Math.floor(hoursElapsed)} ساعة. يرجى الإسراع.`,
+              message: `المهمة ${taskLabel} استهلكت ${pct}% من وقت التسليم. يرجى الإسراع.`,
               link: taskLink, taskId: taskDoc.id,
               type: 'task', isRead: false, createdAt: now,
             })
           );
         }
 
-        // ── urgent (22h): designer + team_leaders ──
+        // ── urgent (80% of window): designer + team_leaders ──
         if (newLevel === 'urgent') {
           promises.push(
             admin.firestore().collection('notifications').add({
               userId: task.designerId,
               title: '🟠 تأخر عاجل!',
-              message: `المهمة ${taskLabel} تأخرت ${Math.floor(hoursElapsed)} ساعة — يجب التسليم فوراً!`,
+              message: `المهمة ${taskLabel} استهلكت ${pct}% من وقت التسليم — يجب التسليم قريباً!`,
               link: taskLink, taskId: taskDoc.id,
               type: 'task', isRead: false, createdAt: now,
             })
@@ -173,7 +198,7 @@ export const checkOverdueTasks = functions.pubsub
               admin.firestore().collection('notifications').add({
                 userId: lid,
                 title: '🟠 تأخر عاجل — تحتاج متابعة',
-                message: `المهمة ${taskLabel} مرت عليها ${Math.floor(hoursElapsed)} ساعة بدون تسليم.`,
+                message: `المهمة ${taskLabel} استهلكت ${pct}% من وقت التسليم بدون تسليم.`,
                 link: taskLink, taskId: taskDoc.id,
                 type: 'task', isRead: false, createdAt: now,
               })
@@ -181,7 +206,7 @@ export const checkOverdueTasks = functions.pubsub
           }
         }
 
-        // ── critical (24h): designer + team_leaders + moderator + mark delayed ──
+        // ── critical (deadline passed): designer + team_leaders + moderator + mark delayed ──
         if (newLevel === 'critical') {
           const recipients = [task.designerId, task.moderatorId, ...leaderIds];
           const uniqueRecipients = [...new Set(recipients.filter(Boolean))];
@@ -189,8 +214,8 @@ export const checkOverdueTasks = functions.pubsub
             promises.push(
               admin.firestore().collection('notifications').add({
                 userId: uid,
-                title: '🔴 تأخر حرج — مهمة تجاوزت 24 ساعة!',
-                message: `المهمة ${taskLabel} تأخرت ${Math.floor(hoursElapsed)} ساعة. تم تصنيفها "متأخرة".`,
+                title: '🔴 تأخر حرج — تجاوزت موعد التسليم!',
+                message: `المهمة ${taskLabel} تجاوزت موعد التسليم المتفق عليه. تم تصنيفها "متأخرة".`,
                 link: taskLink, taskId: taskDoc.id,
                 type: 'task', isRead: false, createdAt: now,
               })

@@ -36,6 +36,7 @@ import {
   Star,
   ThumbsUp,
   ThumbsDown,
+  Play,
 } from 'lucide-react';
 import { uploadMultipleFiles } from '@/lib/storage-service';
 import { STORAGE_FOLDERS } from '@/lib/r2';
@@ -346,6 +347,24 @@ export default function TaskDetailsPage() {
         title: 'فشل',
         description: error.message,
       });
+    } finally {
+      setUpdating(false);
+    }
+  };
+
+  // تسجيل بدء العمل على المهمة (يضبط designerAckedAt ويسكِت تنبيه "ابدأ الآن")
+  const handleAcknowledge = async () => {
+    if (!task || task.designerAckedAt) return;
+    setUpdating(true);
+    try {
+      const updates: any = { designerAckedAt: serverTimestamp(), updatedAt: serverTimestamp() };
+      if (task.status === 'new') updates.status = 'in_progress';
+      await updateDoc(doc(firestore, 'tasks', task.id), updates);
+      setTask({ ...task, ...updates, designerAckedAt: new Date(), status: updates.status || task.status });
+      if (updates.status) setNewStatus(updates.status);
+      toast({ title: 'تم', description: 'تم تسجيل بدء العمل على المهمة' });
+    } catch (error: any) {
+      toast({ variant: 'destructive', title: 'فشل', description: error.message });
     } finally {
       setUpdating(false);
     }
@@ -867,6 +886,24 @@ export default function TaskDetailsPage() {
 
             {/* Actions */}
             <div className="flex flex-wrap items-center gap-2">
+              {/* Designer: acknowledge / start the task (sets designerAckedAt, silences "start now") */}
+              {user?.uid === task.designerId && !task.designerAckedAt && task.status !== 'done' && task.status !== 'cancelled' && (
+                <Button
+                  onClick={handleAcknowledge}
+                  disabled={updating}
+                  className="bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white shadow-lg hover:shadow-xl transition-all"
+                >
+                  <Play className="h-4 w-4 mr-2" />
+                  <span className="hidden sm:inline">بدأت العمل</span>
+                  <span className="sm:hidden">بدأت</span>
+                </Button>
+              )}
+              {user?.uid === task.designerId && task.designerAckedAt && task.status !== 'done' && task.status !== 'cancelled' && (
+                <Badge className="bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-400 border-0 px-3 py-1.5">
+                  <Play className="h-3.5 w-3.5 mr-1" />
+                  قيد العمل
+                </Badge>
+              )}
               {(user?.role === 'admin' || user?.role === 'moderator' || user?.role === 'team_leader' || user?.role === 'designer_manager' || user?.role === 'moderator_manager') && (
                 <>
                   <Button
