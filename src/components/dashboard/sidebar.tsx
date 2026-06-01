@@ -80,6 +80,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     id: 'personal',
     title: 'أدواتي',
     items: [
+      { id: 'my-performance', label: 'أدائي', icon: Activity, href: '/dashboard/my-performance', roles: ['designer', 'team_leader', 'designer_manager'] },
       { id: 'leaderboard', label: 'لوحة الصدارة', icon: Trophy, href: '/dashboard/leaderboard', roles: ['admin', 'designer', 'team_leader', 'designer_manager', 'moderator', 'moderator_manager'] },
       { id: 'goals',       label: 'أهدافي',       icon: Target, href: '/dashboard/goals',       roles: ['admin', 'designer', 'team_leader', 'designer_manager', 'moderator', 'moderator_manager'] },
     ],
