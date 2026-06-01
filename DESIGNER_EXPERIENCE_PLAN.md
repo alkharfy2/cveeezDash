@@ -194,11 +194,11 @@
 ### 7.1 مداخل + محرّك نقاط
 - تسجيل `leaderboard`/`goals` تم في م0؛ هنا: محرّك منح نقاط تلقائي عند `status → done` (يفضّل Cloud Function في `functions/src/index.ts`) يكتب `totalPoints/currentMonthPoints/tasksCompleted/onTimeDeliveries` من `POINTS_CONFIG` (`src/lib/types/user.ts`) مع `ON_TIME_BONUS` (`completedAt` vs `dueDate`) و`PERFECT_RATING_BONUS` (`clientFeedback.rating`) وفتح `BADGES`.
 
-### 7.2 تحكّم إشعارات
-- أزرار inline (ابدأ/أجّل/تم) تكتب `designerAckedAt`/تلغي السلّم.
-- dedup عبر القنوات على `(taskId+rung)` + سقف 2–3 push/يوم + ساعات هدوء (11م–7ص) في `src/lib/push-fcm.ts` والكرونات.
+### 7.2 تحكّم إشعارات — ⏸️ مؤجّل (يحتاج موافقة)
+- زر «بدأت العمل» (المرحلة 1.4) يغطّي جزء «acknowledge» بالفعل ويسكِت تنبيه «ابدأ الآن».
+- المتبقّي (ساعات هدوء + سقف يومي + dedup عبر القنوات) يلمس `src/lib/push-fcm.ts` المشترك لكل المستخدمين والأحداث — تغيير واسع الأثر قد يكتم تنبيهات مهمة للأدمن/المشرفين. **مؤجّل حتى موافقة صريحة على السلوك** (مثلاً: ساعات الهدوء يجب ألا تكتم تصعيد الشيفت الحرج).
 
-**اختبار القبول:** نقاط/شارات تُمنح تلقائياً، والمصمم يتحكّم في الإشعارات دون إزعاج.
+**اختبار القبول:** نقاط/شارات تُمنح تلقائياً عند الإنجاز (✅ 7.1)؛ بند الإشعارات المتقدّم مؤجّل.
 
 ---
 
@@ -209,3 +209,26 @@
   - `firestore.rules` → `firebase deploy --only firestore:rules` (المرحلة 4.3 إن لزمت توسعة القواعد).
   - الكرونات الجديدة → تسجيل URL في cron-job.org بترويسة `Authorization: Bearer <CRON_SECRET>`.
 - **قبل كل دفع:** `npx tsc --noEmit` يجب أن يمرّ. الملفات الجديدة في `src/lib` يجب `git add` لها (تفادي مصيدة الملفات غير المتتبعة).
+
+---
+
+## ✅ حالة التنفيذ (تم النشر على Vercel)
+
+| المرحلة | الحالة | ملاحظة نشر إضافية |
+|---|---|---|
+| 0 — مكاسب سريعة | ✅ تم | — |
+| 1 — ديدلاين + ابدأ الآن + SLA | ✅ تم | (أ) سجّل `/api/cron/task-start-now` في cron-job.org (ب) `firebase deploy --only functions` لإصلاح `checkOverdueTasks` |
+| 2 — درجة الاكتمال | ✅ تم | — |
+| 3 — ملف العميل (Dossier) | ✅ تم | — |
+| 4 — محادثة مقيّدة للمصمم | ✅ تم | لا حاجة لتعديل `firestore.rules` (القراءة عبر admin SDK) |
+| 5 — لوحة موجّهة للعمل + روابط | ✅ تم | — |
+| 6 — صفحة «أدائي» | ✅ تم | — |
+| 7.1 — محرّك النقاط | ✅ تم (كود) | `firebase deploy --only functions` لتفعيل `awardPointsOnTaskDone` |
+| 7.2 — تحكّم إشعارات متقدّم | ⏸️ مؤجّل | يحتاج موافقة على سلوك ساعات الهدوء/السقف |
+
+### خطوات يدوية متبقية للمالك
+1. **تفعيل الكرون الجديد:** أضِف على cron-job.org مهمة كل ساعة على
+   `https://<domain>/api/cron/task-start-now` بترويسة `Authorization: Bearer <CRON_SECRET>`.
+2. **نشر دوال Firebase:** `cd functions && npm install && firebase deploy --only functions`
+   (لتفعيل: إصلاح SLA في `checkOverdueTasks` + محرّك النقاط `awardPointsOnTaskDone`).
+3. (اختياري) ضبط `WHATSAPP_TASK_ALERT_TEMPLATE` لإرسال تنبيهات «ابدأ الآن» عبر واتساب عند إغلاق نافذة الـ 24 ساعة.
