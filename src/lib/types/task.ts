@@ -313,6 +313,7 @@ export interface Task {
   designerAckedAt?: Timestamp;        // designer tapped "تم الاستلام" / "بدأت العمل"
   designerRejectedAt?: Timestamp;     // designer tapped "رفض المهمة"
   feedbackSent?: boolean;
+  pointsAwarded?: boolean; // dedup flag: gamification points granted once on completion
   clientFeedback?: {
     rating: number;
     comment?: string;

@@ -353,6 +353,89 @@ export const autoClientFeedback = functions.firestore
   });
 
 /**
+ * Cloud Function: Award Gamification Points on task completion.
+ * When a task transitions to "done", grant the designer points (base + on-time +
+ * perfect-rating bonuses), update level + badges, and stamp task.pointsAwarded to
+ * prevent double-award. Reads/writes users/{designerId}.points (the same shape the
+ * leaderboard renders). Idempotent via the pointsAwarded flag + a transaction.
+ */
+export const awardPointsOnTaskDone = functions.firestore
+  .document('tasks/{taskId}')
+  .onUpdate(async (change, context) => {
+    try {
+      const before = change.before.data();
+      const after = change.after.data();
+      if (before.status === after.status || after.status !== 'done') return null;
+      if (after.pointsAwarded) return null;
+      const designerId = after.designerId as string | undefined;
+      if (!designerId) return null;
+
+      // Stamp immediately so retries / the re-trigger from this very update no-op.
+      await change.after.ref.update({ pointsAwarded: true });
+
+      const onTime = after.completedAt?.toMillis && after.dueDate?.toMillis
+        ? after.completedAt.toMillis() <= after.dueDate.toMillis()
+        : false;
+      const rating = after.clientFeedback?.rating || 0;
+      const perfect = rating >= 5;
+
+      const POINTS = { TASK_COMPLETED: 10, ON_TIME_BONUS: 5, PERFECT_RATING_BONUS: 15 };
+      let earned = POINTS.TASK_COMPLETED;
+      if (onTime) earned += POINTS.ON_TIME_BONUS;
+      if (perfect) earned += POINTS.PERFECT_RATING_BONUS;
+
+      const userRef = admin.firestore().collection('users').doc(designerId);
+      await admin.firestore().runTransaction(async (tx) => {
+        const snap = await tx.get(userRef);
+        const p = (snap.data()?.points || {}) as Record<string, any>;
+
+        const totalPoints = (p.totalPoints || 0) + earned;
+        const currentMonthPoints = (p.currentMonthPoints || 0) + earned;
+        const tasksCompleted = (p.tasksCompleted || 0) + 1;
+        const onTimeDeliveries = (p.onTimeDeliveries || 0) + (onTime ? 1 : 0);
+        const perfectRatings = (p.perfectRatings || 0) + (perfect ? 1 : 0);
+
+        const level =
+          totalPoints >= 10000 ? 'master'
+          : totalPoints >= 4000 ? 'expert'
+          : totalPoints >= 1500 ? 'senior'
+          : totalPoints >= 500 ? 'mid'
+          : totalPoints >= 100 ? 'junior'
+          : 'beginner';
+
+        const badges = new Set<string>(Array.isArray(p.badges) ? p.badges : []);
+        if (tasksCompleted >= 1) badges.add('first_task');
+        if (tasksCompleted >= 50) badges.add('task_master_50');
+        if (tasksCompleted >= 100) badges.add('task_master_100');
+        if (tasksCompleted >= 500) badges.add('task_master_500');
+        if (onTimeDeliveries >= 10) badges.add('speed_demon');
+        if (perfectRatings >= 10) badges.add('perfectionist');
+
+        tx.set(userRef, {
+          points: {
+            ...p,
+            totalPoints,
+            currentMonthPoints,
+            tasksCompleted,
+            onTimeDeliveries,
+            perfectRatings,
+            level,
+            badges: Array.from(badges),
+            streak: p.streak || 0,
+            lastActivityDate: admin.firestore.Timestamp.now(),
+          },
+        }, { merge: true });
+      });
+
+      functions.logger.info(`Awarded ${earned} points to designer ${designerId} (task ${context.params.taskId})`);
+      return null;
+    } catch (error) {
+      functions.logger.error('Error in awardPointsOnTaskDone:', error);
+      return null;
+    }
+  });
+
+/**
  * Cloud Function: Clean Old Notifications (Scheduled)
  * Runs daily to delete read notifications older than 30 days
  */
