@@ -34,13 +34,14 @@ interface DetailsTabProps {
   getPriorityColor: (p: string) => string;
   whatsappConvId?: string | null;
   whatsappConvSearched?: boolean;
+  onOpenConversation?: () => void;
 }
 
 export function DetailsTab({
   task, designer, moderator, user,
   newStatus, setNewStatus, updating, canUpdateStatus,
   handleUpdateStatus, formatDate, getPriorityText, getPriorityColor,
-  whatsappConvId, whatsappConvSearched,
+  whatsappConvId, whatsappConvSearched, onOpenConversation,
 }: DetailsTabProps) {
   const router = useRouter();
   const firestore = useFirestore();
@@ -197,7 +198,7 @@ export function DetailsTab({
                 size="sm"
                 variant="outline"
                 className="text-xs gap-1.5 text-green-700 border-green-300 hover:bg-green-50"
-                onClick={() => router.push(`/dashboard/whatsapp?conversation=${whatsappConvId}`)}
+                onClick={() => (onOpenConversation ? onOpenConversation() : router.push(`/dashboard/whatsapp?conversation=${whatsappConvId}`))}
               >
                 <MessageCircle className="h-3.5 w-3.5" />
                 محادثة واتساب

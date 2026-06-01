@@ -1,0 +1,68 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { requireTaskActorOrSecret } from '@/lib/api-auth';
+import { getAdminDb } from '@/lib/firebase-admin';
+import { samePhoneNumber } from '@/lib/phone';
+
+// GET /api/whatsapp/task-messages?taskId=..&conversationId=..
+// Returns ONLY the messages of the WhatsApp conversation linked to a task, for
+// the task's assigned designer (or an operator). Reads via the admin SDK so we
+// don't have to open whatsapp_messages to designers in firestore.rules.
+export async function GET(request: NextRequest) {
+  const { searchParams } = new URL(request.url);
+  const taskId = searchParams.get('taskId') || '';
+  const conversationId = searchParams.get('conversationId') || '';
+  if (!taskId || !conversationId) {
+    return NextResponse.json({ error: 'taskId and conversationId required' }, { status: 400 });
+  }
+
+  const actor = await requireTaskActorOrSecret(request, taskId);
+  if (actor instanceof NextResponse) return actor;
+
+  const db = getAdminDb();
+  const [taskSnap, convSnap] = await Promise.all([
+    db.collection('tasks').doc(taskId).get(),
+    db.collection('whatsapp_conversations').doc(conversationId).get(),
+  ]);
+  if (!taskSnap.exists || !convSnap.exists) {
+    return NextResponse.json({ error: 'not_found' }, { status: 404 });
+  }
+
+  const task = taskSnap.data()!;
+  const conv = convSnap.data()!;
+
+  // The conversation must actually belong to this task's client.
+  const taskPhone = String(task.clientWhatsapp || task.clientPhone || '');
+  if (!samePhoneNumber(String(conv.clientPhone || conversationId), taskPhone)) {
+    return NextResponse.json({ error: 'conversation_mismatch' }, { status: 403 });
+  }
+
+  const msgsSnap = await db
+    .collection('whatsapp_messages')
+    .where('conversationId', '==', conversationId)
+    .orderBy('timestamp', 'asc')
+    .limit(100)
+    .get();
+
+  const messages = msgsSnap.docs.map((d) => {
+    const m = d.data();
+    return {
+      id: d.id,
+      direction: m.direction || 'inbound',
+      type: m.type || 'text',
+      text: m.content?.text || m.content?.caption || '',
+      mediaUrl: m.content?.mediaUrl || '',
+      timestamp: m.timestamp?.toMillis?.() ?? 0,
+      status: m.status || '',
+      sentByName: m.sentByName || '',
+    };
+  });
+
+  const expiresAt = conv.serviceWindowExpiresAt?.toMillis?.() ?? 0;
+  const windowOpen = conv.isInServiceWindow === true && expiresAt > Date.now();
+
+  return NextResponse.json({
+    messages,
+    window: { open: windowOpen, expiresAt },
+    clientName: conv.clientName || task.clientName || '',
+  });
+}

@@ -66,6 +66,7 @@ async function triggerTaskStatusTemplate(task: any, newStatus: string) {
   }
 }
 import { TaskTimeline } from '@/components/tasks/TaskTimeline';
+import { ScopedConversation } from '@/components/whatsapp/scoped-conversation';
 import { TaskComments } from '@/components/tasks/TaskComments';
 import { FilePreviewModal } from '@/components/tasks/FilePreviewModal';
 import { TransferTaskDialog } from '@/components/tasks/TransferTaskDialog';
@@ -171,6 +172,8 @@ export default function TaskDetailsPage() {
   // True once we've actually queried for a conversation (so we can show a
   // disabled "no conversation" button instead of silently hiding it).
   const [whatsappConvSearched, setWhatsappConvSearched] = useState(false);
+  // Designer-scoped single-client conversation modal.
+  const [showScopedConv, setShowScopedConv] = useState(false);
 
   // حالة مرفقات العميل للتعديل
   const [oldCvUrls, setOldCvUrls] = useState<string[]>([]);
@@ -367,6 +370,16 @@ export default function TaskDetailsPage() {
       toast({ variant: 'destructive', title: 'فشل', description: error.message });
     } finally {
       setUpdating(false);
+    }
+  };
+
+  // فتح المحادثة: المصمم يفتح نافذة مقيّدة بالعميل، باقي الأدوار يذهبون للـ inbox الكامل
+  const openConversation = () => {
+    if (!whatsappConvId) return;
+    if (user?.role === 'designer') {
+      setShowScopedConv(true);
+    } else {
+      router.push(`/dashboard/whatsapp?conversation=${whatsappConvId}`);
     }
   };
 
@@ -965,7 +978,7 @@ export default function TaskDetailsPage() {
               {(user?.role === 'admin' || user?.role === 'moderator' || user?.role === 'designer' || user?.role === 'team_leader' || user?.role === 'designer_manager' || user?.role === 'moderator_manager') && (
                 whatsappConvId ? (
                   <Button
-                    onClick={() => router.push(`/dashboard/whatsapp?conversation=${whatsappConvId}`)}
+                    onClick={openConversation}
                     className="bg-gradient-to-r from-green-600 to-green-700 hover:from-green-700 hover:to-green-800 text-white shadow-lg hover:shadow-xl transition-all"
                   >
                     <MessageCircle className="h-4 w-4 mr-2" />
@@ -1049,6 +1062,7 @@ export default function TaskDetailsPage() {
             getPriorityColor={getPriorityColor}
             whatsappConvId={whatsappConvId}
             whatsappConvSearched={whatsappConvSearched}
+            onOpenConversation={openConversation}
           />
           {/* سجل الرفض */}
           {(task.rejectionCount > 0 || task.status === 'revision' || task.status === 'rejected') && (
@@ -1162,6 +1176,17 @@ export default function TaskDetailsPage() {
           </div>
         </TabsContent>
       </Tabs>
+
+      {/* Designer-scoped single-client conversation */}
+      {whatsappConvId && (
+        <ScopedConversation
+          taskId={task.id}
+          conversationId={whatsappConvId}
+          clientName={task.clientName}
+          open={showScopedConv}
+          onOpenChange={setShowScopedConv}
+        />
+      )}
 
       {/* File Preview Modal */}
       <FilePreviewModal
