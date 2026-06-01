@@ -10,6 +10,7 @@ import {
   FileText, Clock, AlertCircle, Loader2, MessageCircle, Star,
 } from 'lucide-react';
 import { TimeTracker } from '@/components/dashboard/time-tracker';
+import { DeadlineBadge } from '@/components/tasks/deadline-badge';
 import type { Service, Experience } from '@/lib/types';
 
 interface DetailsTabProps {
@@ -337,9 +338,12 @@ export function DetailsTab({
             <span className="text-muted-foreground">تاريخ الإنشاء:</span>
             <span className="font-medium">{formatDate(task.createdAt)}</span>
           </div>
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-muted-foreground">موعد التسليم:</span>
-            <span className="font-medium">{formatDate(task.dueDate)}</span>
+            <div className="flex items-center gap-2">
+              <DeadlineBadge dueDate={task.dueDate} status={task.status} services={task.services} size="md" showNeutral />
+              <span className="font-medium">{formatDate(task.dueDate)}</span>
+            </div>
           </div>
           {task.completedAt && (
             <div className="flex items-center justify-between">

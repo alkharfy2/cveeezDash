@@ -7,6 +7,8 @@ import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 import { format } from 'date-fns'
 import Link from 'next/link'
+import { DeadlineBadge } from '@/components/tasks/deadline-badge'
+import { getDeadlineUrgency } from '@/lib/sla'
 
 const statusColors: Record<TaskStatus, string> = {
   new: "bg-teal-500",
@@ -43,14 +45,16 @@ export default function RecentTasks({ tasks }: { tasks: Task[] }) {
       <CardContent>
         {tasks.length > 0 ? (
           <div className="space-y-4">
-            {tasks.map((task) => (
+            {tasks.map((task) => {
+              const urgency = getDeadlineUrgency({ dueDate: task.dueDate, status: task.status, services: task.services });
+              return (
               <Link
                 key={task.id}
                 href={`/dashboard/tasks/${task.id}`}
                 className="flex items-center justify-between hover:bg-muted/50 p-2 -mx-2 rounded-lg transition-colors"
               >
                 <div className="flex items-start gap-4">
-                    <div className="w-1 h-10 bg-accent rounded-full mt-1"></div>
+                    <div className={cn('w-1 h-10 rounded-full mt-1 border-l-4', urgency.borderClass)}></div>
                     <div>
                         <p className="font-semibold">{task.clientName}</p>
                         <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -59,14 +63,16 @@ export default function RecentTasks({ tasks }: { tasks: Task[] }) {
                         </div>
                     </div>
                 </div>
-                <div className="text-right">
+                <div className="text-right flex flex-col items-end gap-1">
                     <p className="text-sm font-medium">{format(task.createdAt instanceof Date ? task.createdAt : task.createdAt.toDate(), "dd/MM/yyyy")}</p>
-                    <Badge className={cn("mt-1 text-white text-xs", statusColors[task.status] || 'bg-gray-400')}>
+                    <DeadlineBadge dueDate={task.dueDate} status={task.status} services={task.services} />
+                    <Badge className={cn("text-white text-xs", statusColors[task.status] || 'bg-gray-400')}>
                         {statusText[task.status] || task.status}
                     </Badge>
                 </div>
               </Link>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <div className="text-center text-muted-foreground py-10">

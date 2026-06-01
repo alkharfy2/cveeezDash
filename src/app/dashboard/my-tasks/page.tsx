@@ -25,6 +25,8 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { Task } from '@/lib/types';
+import { DeadlineBadge } from '@/components/tasks/deadline-badge';
+import { getDeadlineUrgency } from '@/lib/sla';
 import Link from 'next/link';
 
 // دالة للحصول على لون الحالة
@@ -283,9 +285,11 @@ export default function MyTasksPage() {
       ) : viewMode === 'grid' ? (
         // Grid View
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {paginatedTasks.map((task) => (
+          {paginatedTasks.map((task) => {
+            const urgency = getDeadlineUrgency({ dueDate: task.dueDate, status: task.status, services: task.services });
+            return (
             <Link key={task.id} href={`/dashboard/tasks/${task.id}`}>
-              <Card className="hover:shadow-lg transition-shadow cursor-pointer h-full">
+              <Card className={cn('hover:shadow-lg transition-shadow cursor-pointer h-full border-l-4', urgency.borderClass)}>
                 <CardHeader>
                   <div className="flex items-start justify-between">
                     <div className="flex-1">
@@ -319,9 +323,10 @@ export default function MyTasksPage() {
                     </div>
                   )}
 
-                  <div className="flex items-center gap-2 text-sm">
+                  <div className="flex items-center gap-2 text-sm flex-wrap">
                     <Calendar className="h-4 w-4 text-muted-foreground" />
                     <span>{formatDate(task.dueDate)}</span>
+                    <DeadlineBadge dueDate={task.dueDate} status={task.status} services={task.services} />
                   </div>
 
                   {task.services && task.services.length > 0 && (
@@ -344,7 +349,8 @@ export default function MyTasksPage() {
                 </CardContent>
               </Card>
             </Link>
-          ))}
+            );
+          })}
         </div>
       ) : (
         // Table View
@@ -392,7 +398,12 @@ export default function MyTasksPage() {
                           )}
                         </div>
                       </td>
-                      <td className="px-2 py-2 sm:px-4 sm:py-3 text-xs sm:text-sm">{formatDate(task.dueDate)}</td>
+                      <td className="px-2 py-2 sm:px-4 sm:py-3 text-xs sm:text-sm">
+                        <div className="flex flex-col gap-1">
+                          <span>{formatDate(task.dueDate)}</span>
+                          <DeadlineBadge dueDate={task.dueDate} status={task.status} services={task.services} />
+                        </div>
+                      </td>
                       <td className="px-2 py-2 sm:px-4 sm:py-3">
                         <Badge className={cn('text-white', getStatusColor(task.status))}>
                           {getStatusText(task.status)}
