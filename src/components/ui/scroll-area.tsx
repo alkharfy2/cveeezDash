@@ -14,7 +14,13 @@ const ScrollArea = React.forwardRef<
     className={cn("relative overflow-hidden", className)}
     {...props}
   >
-    <ScrollAreaPrimitive.Viewport className="h-full w-full rounded-[inherit]">
+    {/* `[&>div]:!block` overrides Radix's internal content wrapper, which defaults
+        to `display:table` (shrink-to-fit max-content). Without this, a single long
+        message lays out on one line and stretches the wrapper far past the viewport,
+        causing horizontal overflow (long-message chats had to be zoomed way out to
+        see right-aligned/outbound messages). Block makes children wrap to the viewport
+        width. No ScrollArea here scrolls horizontally, so this is safe app-wide. */}
+    <ScrollAreaPrimitive.Viewport className="h-full w-full rounded-[inherit] [&>div]:!block [&>div]:!min-w-full">
       {children}
     </ScrollAreaPrimitive.Viewport>
     <ScrollBar />
