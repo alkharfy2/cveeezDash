@@ -157,7 +157,7 @@ const AutoReplyOutputSchema = z.object({
   // Which engine produced this reply — observability for the AI dashboard so
   // silent degradation (Gemini down → Claude/canned) is measurable.
   aiProvider: z
-    .enum(['gemini', 'claude-fallback', 'deterministic'])
+    .enum(['gemini', 'zen-fallback', 'claude-fallback', 'deterministic'])
     .optional()
     .describe('Engine that generated the reply.'),
 });
@@ -182,6 +182,31 @@ export async function generateAutoReply(
       const { notifyAiFailure } = await import('@/lib/ai-failure-alert');
       await notifyAiFailure(error, { provider: 'gemini', stage: 'generateAutoReply' });
     } catch { /* alerting is best-effort */ }
+
+    // Waterfall (step 1 of fallback): try the OpenCode Zen model chain — paid
+    // models first, then free — so the bot keeps giving real answers the moment
+    // Gemini's quota is spent. Best-effort; falls through to Claude on failure.
+    try {
+      const { generateZenReply } = await import('@/lib/ai-fallback');
+      const zen = await generateZenReply({
+        system: buildFallbackSystemPrompt(input),
+        user: buildFallbackUserMessage(input),
+        maxTokens: 600,
+      });
+      if (zen?.text) {
+        console.warn(`[ai:fallback] recovered via Zen model ${zen.model}`);
+        return {
+          reply: zen.text,
+          intent: 'inquiry',
+          confidence: 0.6,
+          shouldAutoSend: true,
+          suggestedAction: 'none',
+          conversationStage: 'support',
+          emotionalTone: 'neutral',
+          aiProvider: 'zen-fallback' as const,
+        };
+      }
+    } catch { /* Zen fallback best-effort; fall through to Claude */ }
 
     // Resilience: before dropping to canned text, try Claude so the bot keeps
     // giving real answers during a Gemini outage.
@@ -317,6 +342,35 @@ function buildQuotaFallbackReply(input: AutoReplyInput): AutoReplyOutput {
     conversationStage: 'discovery',
     emotionalTone: 'neutral',
   };
+}
+
+// Compact system/user prompts for the Zen fallback chain (used when Gemini is
+// down). Plain-text reply only — no Genkit/structured output here.
+function buildFallbackSystemPrompt(input: AutoReplyInput): string {
+  return [
+    'أنت مساعد مبيعات ذكي لشركة CVeeez — شركة مصرية لكتابة السير الذاتية والخدمات المهنية.',
+    'ردّك = رسالة واتساب واحدة قصيرة وطبيعية (1-3 جمل) + سؤال إغلاق لو مناسب. ممنوع أي JSON أو تنسيق — نص الرسالة فقط.',
+    'قابِل لغة العميل بنفس اللغة واللهجة (مصري عامي / فصحى / English) ونفس مستوى الرسمية.',
+    '',
+    'الأسعار الرسمية (استخدمها كما هي — ممنوع اختراع أي رقم):',
+    '- CV ATS + Cover Letter: لغة واحدة 250ج · لغتين 450ج · لغة مختلفة 400ج · خبرات +10 سنين 500ج',
+    '- CV Standard بتصميم: لغة واحدة 200ج · لغتين 350ج · خبرات كبيرة 500ج',
+    '- بورتفوليو شخصي 1000ج · شركة 2000ج · لينكدإن شخصي 500ج · صفحة شركة 2000ج',
+    '- تنسيق 10 مواقع توظيف 700ج · Europass 500ج · نمط الخليج 500ج',
+    '- تعديل/تحسين سيرة موجودة بالفعل: 150ج',
+    '',
+    'لو العميل عبّر عن نية شراء واضحة (هبدأ/هدفع/ابعت رابط الدفع) أو طلب خدمة العملاء → طمنه إنك هتحوّله لمختص حالًا (ما تخترعش طريقة دفع).',
+    input.customInstructions ? `\nتعليمات إضافية من الإدارة:\n${input.customInstructions}` : '',
+  ].filter(Boolean).join('\n');
+}
+
+function buildFallbackUserMessage(input: AutoReplyInput): string {
+  const parts: string[] = [];
+  if (input.clientName) parts.push(`اسم العميل: ${input.clientName}`);
+  if (input.extractedInfo) parts.push(`معلومات مستخرجة سابقًا: ${input.extractedInfo}`);
+  if (input.conversationHistory) parts.push(`المحادثة السابقة:\n${input.conversationHistory}`);
+  parts.push(`آخر رسالة من العميل:\n${input.clientMessage}`);
+  return parts.join('\n\n');
 }
 
 const autoReplyPrompt = ai.definePrompt({

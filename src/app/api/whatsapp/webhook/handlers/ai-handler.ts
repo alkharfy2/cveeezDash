@@ -626,7 +626,8 @@ export function scheduleAiProcessing(
             // during the outage the fallback exists to survive.
             const meetsConfidence =
               replyResult.confidence >= confidenceThreshold ||
-              (replyResult.aiProvider === 'claude-fallback' && replyResult.shouldAutoSend === true);
+              ((replyResult.aiProvider === 'claude-fallback' || replyResult.aiProvider === 'zen-fallback') &&
+                replyResult.shouldAutoSend === true);
             const willAutoSend = isHybridMode
               ? (convIsAiAssigned && meetsConfidence)
               : (settings.autoSendEnabled && meetsConfidence);
