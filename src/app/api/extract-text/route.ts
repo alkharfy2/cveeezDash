@@ -2,9 +2,37 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ai } from '@/ai/genkit';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
 import mammoth from 'mammoth';
+import Groq from 'groq-sdk';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
+
+/** Groq Vision OCR (fallback for images when Gemini is down). */
+async function extractTextWithGroqVision(dataUrl: string, prompt: string): Promise<string | null> {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) return null;
+  try {
+    const groq = new Groq({ apiKey });
+    const completion = await groq.chat.completions.create({
+      model: 'meta-llama/llama-4-scout-17b-16e-instruct',
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: dataUrl } },
+          ],
+        },
+      ],
+      temperature: 0.1,
+      max_completion_tokens: 2048,
+    });
+    return (completion.choices[0]?.message?.content || '').trim() || null;
+  } catch (err) {
+    console.warn('[extract-text] Groq vision failed', err instanceof Error ? err.message : err);
+    return null;
+  }
+}
 
 /**
  * API endpoint لاستخراج النص من الملفات باستخدام Gemini AI
@@ -56,11 +84,7 @@ export async function POST(request: NextRequest) {
       const base64 = Buffer.from(arrayBuffer).toString('base64');
       const mimeType = file.type || 'application/pdf';
 
-      const result = await ai.generate({
-        model: 'googleai/gemini-2.0-flash',
-        prompt: [
-          {
-            text: `استخرج جميع النصوص من هذا المستند (PDF أو صورة).
+      const ocrPrompt = `استخرج جميع النصوص من هذا المستند (PDF أو صورة).
 
 قواعد مهمة:
 - استخرج كل النصوص الموجودة
@@ -68,21 +92,27 @@ export async function POST(request: NextRequest) {
 - لا تضف أي تعليقات أو شروحات
 - فقط النص المستخرج
 
-النص:`,
-          },
-          {
-            media: {
-              url: `data:${mimeType};base64,${base64}`,
-              contentType: mimeType,
-            },
-          },
-        ],
-        config: {
-          temperature: 0.1,
-        },
-      });
+النص:`;
 
-      extractedText = result.text || '';
+      // Primary: Gemini Vision. On failure (503/quota) fall back to Groq Vision
+      // for images (Groq can't take raw PDFs, so a PDF failure surfaces as-is).
+      try {
+        const result = await ai.generate({
+          model: 'googleai/gemini-2.0-flash',
+          prompt: [
+            { text: ocrPrompt },
+            { media: { url: `data:${mimeType};base64,${base64}`, contentType: mimeType } },
+          ],
+          config: { temperature: 0.1 },
+        });
+        extractedText = result.text || '';
+      } catch (gemErr) {
+        console.warn('[extract-text] Gemini failed; trying Groq vision:', gemErr instanceof Error ? gemErr.message : gemErr);
+        if (mimeType.startsWith('image/')) {
+          extractedText = (await extractTextWithGroqVision(`data:${mimeType};base64,${base64}`, ocrPrompt)) || '';
+        }
+        if (!extractedText) throw gemErr;
+      }
     } else {
       return NextResponse.json(
         { error: 'نوع الملف غير مدعوم. الأنواع المدعومة: PDF, Word, صور, ملفات نصية' },
