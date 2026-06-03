@@ -30,6 +30,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
 
+  // DISABLED by the zero-template follow-up policy: this cron re-engages clients OUTSIDE the
+  // 24h window via a paid Meta template. Re-engagement is now handled entirely by the smart
+  // follow-up engine with free-form text INSIDE the window only. Flip ENABLE_FOLLOWUP_NUDGES=true
+  // to restore the template path if ever needed.
+  if (process.env.ENABLE_FOLLOWUP_NUDGES !== 'true') {
+    return NextResponse.json({ ok: true, disabled: true, reason: 'zero_template_policy' });
+  }
+
   try {
     ensureAdmin();
     const db = getFirestore();

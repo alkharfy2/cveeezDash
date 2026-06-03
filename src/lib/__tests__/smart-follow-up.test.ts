@@ -13,6 +13,8 @@ import {
   inferStageFromIntent,
   inferStageFromMessages,
   generateFollowUpMessage,
+  classifyFollowUpSegment,
+  isQuietHour,
   type SmartFollowUpStage,
   type MessageContext,
 } from '../smart-follow-up-engine';
@@ -269,9 +271,14 @@ console.log('\n=== Business Rules Verification ===');
 // Test that each stage has exactly one follow-up (maxFollowUpsPerStage = 1)
 import { FOLLOW_UP_WINDOWS, MAX_PRE_SALE_FOLLOW_UPS, MAX_POST_SALE_FOLLOW_UPS, HISTORY_MAX_AGE_DAYS } from '../smart-follow-up-engine';
 
+const maxMap = Object.fromEntries(FOLLOW_UP_WINDOWS.map((w) => [w.stage, w.maxFollowUpsPerStage]));
 assert(
-  FOLLOW_UP_WINDOWS.every((w) => w.maxFollowUpsPerStage === 1),
-  'each stage allows max 1 follow-up'
+  maxMap['closing'] === 3 && maxMap['objection'] === 3 && maxMap['pricing'] === 3,
+  'sequenced stages (closing/objection/pricing) allow up to 3 touches'
+);
+assert(
+  maxMap['discovery'] === 1 && maxMap['post_sale'] === 1,
+  'discovery & post_sale are single-touch'
 );
 
 // Test per-stage inactivity windows match requirements
@@ -279,7 +286,7 @@ const windowMap = Object.fromEntries(FOLLOW_UP_WINDOWS.map((w) => [w.stage, w.in
 assert(windowMap['closing'] === 2, 'closing window = 2 hours');
 assert(windowMap['objection'] === 6, 'objection window = 6 hours');
 assert(windowMap['pricing'] === 12, 'pricing window = 12 hours');
-assert(windowMap['discovery'] === 24, 'discovery window = 24 hours');
+assert(windowMap['discovery'] === 18, 'discovery window = 18 hours (fits inside the 24h free window)');
 assert(windowMap['post_sale'] === 72, 'post_sale window = 72 hours');
 
 // Test that pre-sale cap accommodates multi-touchpoint sequencing (>= 3 stages × up to 3 touches each)
@@ -294,8 +301,8 @@ assert(HISTORY_MAX_AGE_DAYS === 30, 'history expires after 30 days');
 // This was the original bug: global cap of 3 would block post_sale
 // With per-category caps: max 3 pre-sale + max 1 post_sale = max 4 total
 assert(
-  MAX_PRE_SALE_FOLLOW_UPS + MAX_POST_SALE_FOLLOW_UPS === 4,
-  'total max follow-ups = 4 (3 pre-sale + 1 post-sale), not 3'
+  MAX_PRE_SALE_FOLLOW_UPS + MAX_POST_SALE_FOLLOW_UPS === 7,
+  'total max follow-ups = 7 (6 pre-sale + 1 post-sale)'
 );
 
 // Test stage priority in funnel detection
@@ -308,6 +315,27 @@ assert(
   inferSmartStage({ objection: 'ts', pricing_inquiry: 'ts' }) === 'objection',
   'objection takes priority over pricing_inquiry'
 );
+
+// ══════════════════════════════════════════════════════════════════
+// Segment Classification + Quiet Hours (in-window follow-up)
+// ══════════════════════════════════════════════════════════════════
+
+console.log('\n=== classifyFollowUpSegment ===');
+
+assert(classifyFollowUpSegment('discovery', {}, []) === 'cold_silent', 'discovery + no quote → cold_silent');
+assert(classifyFollowUpSegment('pricing', {}, []) === 'price_ghost', 'pricing + no quote → price_ghost');
+assert(classifyFollowUpSegment('closing', {}, []) === 'price_ghost', 'closing + no quote → price_ghost');
+assert(classifyFollowUpSegment('pricing', { hasReceivedQuote: true }, []) === 'details_no_buy', 'hasReceivedQuote → details_no_buy');
+assert(classifyFollowUpSegment('post_sale', {}, []) === 'post_sale', 'post_sale stage → post_sale');
+assert(classifyFollowUpSegment('discovery', {}, ['purchased']) === 'post_sale', 'purchased tag → post_sale');
+
+console.log('\n=== isQuietHour ===');
+
+assert(isQuietHour(3, 0, 10) === true, '3am is quiet (0–10)');
+assert(isQuietHour(11, 0, 10) === false, '11am is active (0–10)');
+assert(isQuietHour(10, 0, 10) === false, '10am exactly = active (exclusive end)');
+assert(isQuietHour(23, 22, 8) === true, 'overnight wrap: 11pm quiet (22→8)');
+assert(isQuietHour(12, 22, 8) === false, 'overnight wrap: noon active (22→8)');
 
 // ══════════════════════════════════════════════════════════════════
 // Results

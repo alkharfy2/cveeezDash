@@ -190,6 +190,49 @@ export async function updateWindowReopenSettings(settings: Partial<WindowReopenS
   await db.collection('whatsapp_settings').doc('window').set(settings, { merge: true });
 }
 
+// ====== Smart In-Window Follow-Up Settings ======
+// Drives the AI follow-up engine: free-form messages, in-window only (zero templates).
+
+export type SmartFollowUpSegmentKey = 'cold_silent' | 'details_no_buy' | 'price_ghost' | 'post_sale';
+
+export interface SmartFollowUpSettings {
+  enabled: boolean;
+  segments: Record<SmartFollowUpSegmentKey, boolean>;
+  quietHoursStart: number; // Cairo hour [0-23], inclusive — quiet period start
+  quietHoursEnd: number;   // Cairo hour [0-23], exclusive — no sends before this hour
+}
+
+export const DEFAULT_SMART_FOLLOW_UP_SETTINGS: SmartFollowUpSettings = {
+  enabled: true,
+  segments: { cold_silent: true, details_no_buy: true, price_ghost: true, post_sale: true },
+  quietHoursStart: 0,
+  quietHoursEnd: 10, // no follow-ups before 10:00 AM Cairo (business opens 10am)
+};
+
+export async function getSmartFollowUpSettings(): Promise<SmartFollowUpSettings> {
+  const db = getDb();
+  const snap = await db.collection('whatsapp_settings').doc('smart_follow_up').get();
+  if (!snap.exists) return DEFAULT_SMART_FOLLOW_UP_SETTINGS;
+  const data = snap.data()!;
+  const d = DEFAULT_SMART_FOLLOW_UP_SETTINGS;
+  return {
+    enabled: data.enabled ?? d.enabled,
+    segments: {
+      cold_silent: data.segments?.cold_silent ?? d.segments.cold_silent,
+      details_no_buy: data.segments?.details_no_buy ?? d.segments.details_no_buy,
+      price_ghost: data.segments?.price_ghost ?? d.segments.price_ghost,
+      post_sale: data.segments?.post_sale ?? d.segments.post_sale,
+    },
+    quietHoursStart: data.quietHoursStart ?? d.quietHoursStart,
+    quietHoursEnd: data.quietHoursEnd ?? d.quietHoursEnd,
+  };
+}
+
+export async function updateSmartFollowUpSettings(settings: Partial<SmartFollowUpSettings>): Promise<void> {
+  const db = getDb();
+  await db.collection('whatsapp_settings').doc('smart_follow_up').set(settings, { merge: true });
+}
+
 // ====== Task Status Template Map ======
 // Maps internal task statuses → approved Meta utility templates.
 // Sent automatically (with delay) when a task transitions into the status.

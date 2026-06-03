@@ -736,6 +736,19 @@ export function scheduleAiProcessing(
                 sentBy: aiSentBy,
               });
 
+              // QUOTE SIGNAL: if the auto-sent reply contains a price, flag that this lead
+              // has been quoted. The smart follow-up engine uses this to build the
+              // "got a price/details but didn't buy" segment (no such signal existed before).
+              try {
+                if (/\d{3,4}\s*(?:جنيه|ج\.م|ج|EGP)/i.test(finalReply)) {
+                  const { getFirestore: getFsQuote, Timestamp: TsQuote } = await import('firebase-admin/firestore');
+                  await getFsQuote().collection('whatsapp_conversations').doc(conversationId).set({
+                    hasReceivedQuote: true,
+                    quoteSentAt: TsQuote.now(),
+                  }, { merge: true });
+                }
+              } catch { /* non-fatal */ }
+
               // Attendance: log any moderators who were observing this conversation when AI replied.
               try {
                 const { getFirestore: getFsObs } = await import('firebase-admin/firestore');

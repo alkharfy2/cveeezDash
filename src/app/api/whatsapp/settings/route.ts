@@ -12,20 +12,22 @@ import {
   getTaskTemplateMap,
   updateTaskTemplateMap,
 } from '@/lib/whatsapp-firestore';
+import { getSmartFollowUpSettings, updateSmartFollowUpSettings } from '@/lib/whatsapp/settings';
 
 // GET /api/whatsapp/settings — fetch AI + distribution + follow-up + window settings
 export async function GET(request: Request) {
   try {
     const op = await requireOperator(request);
     if (op instanceof NextResponse) return op;
-    const [aiSettings, distSettings, followUpSettings, windowSettings, taskTemplateMap] = await Promise.all([
+    const [aiSettings, distSettings, followUpSettings, windowSettings, taskTemplateMap, smartFollowUp] = await Promise.all([
       getWhatsAppSettings(),
       getDistributionSettings(),
       getFollowUpSettings(),
       getWindowReopenSettings(),
       getTaskTemplateMap(),
+      getSmartFollowUpSettings(),
     ]);
-    return NextResponse.json({ ...aiSettings, ...distSettings, followUp: followUpSettings, window: windowSettings, taskTemplates: taskTemplateMap });
+    return NextResponse.json({ ...aiSettings, ...distSettings, followUp: followUpSettings, window: windowSettings, taskTemplates: taskTemplateMap, smartFollowUp });
   } catch (error) {
     console.error('Error fetching WhatsApp settings:', error);
     return NextResponse.json({
@@ -107,6 +109,16 @@ export async function PATCH(request: NextRequest) {
         ttUpdates.templates = body.taskTemplates.templates;
       }
       if (Object.keys(ttUpdates).length > 0) promises.push(updateTaskTemplateMap(ttUpdates));
+    }
+
+    // Smart in-window follow-up settings (free-form AI, zero templates)
+    if (body.smartFollowUp) {
+      const sfUpdates: Record<string, unknown> = {};
+      if (typeof body.smartFollowUp.enabled === 'boolean') sfUpdates.enabled = body.smartFollowUp.enabled;
+      if (body.smartFollowUp.segments && typeof body.smartFollowUp.segments === 'object') sfUpdates.segments = body.smartFollowUp.segments;
+      if (typeof body.smartFollowUp.quietHoursStart === 'number') sfUpdates.quietHoursStart = body.smartFollowUp.quietHoursStart;
+      if (typeof body.smartFollowUp.quietHoursEnd === 'number') sfUpdates.quietHoursEnd = body.smartFollowUp.quietHoursEnd;
+      if (Object.keys(sfUpdates).length > 0) promises.push(updateSmartFollowUpSettings(sfUpdates));
     }
 
     if (promises.length === 0) {

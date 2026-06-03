@@ -19,6 +19,8 @@
 
 import { getFirestore, Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { getApps } from 'firebase-admin/app';
+import type { FollowUpSegment } from '@/lib/follow-up-ai';
+import { getSmartFollowUpSettings, DEFAULT_SMART_FOLLOW_UP_SETTINGS, type SmartFollowUpSettings } from '@/lib/whatsapp/settings';
 
 // ══════════════════════════════════════════════════════════════════
 // Types
@@ -69,7 +71,9 @@ export const FOLLOW_UP_WINDOWS: SmartFollowUpWindow[] = [
   { stage: 'closing', inactivityHours: 2, maxFollowUpsPerStage: 3 },
   { stage: 'objection', inactivityHours: 6, maxFollowUpsPerStage: 3 },
   { stage: 'pricing', inactivityHours: 12, maxFollowUpsPerStage: 3 },
-  { stage: 'discovery', inactivityHours: 24, maxFollowUpsPerStage: 1 },
+  // discovery lowered 24h→18h so it still fires BEFORE the 24h free window closes
+  // (zero-template policy: a follow-up after the window closes would be skipped).
+  { stage: 'discovery', inactivityHours: 18, maxFollowUpsPerStage: 1 },
   { stage: 'post_sale', inactivityHours: 72, maxFollowUpsPerStage: 1 },
 ];
 
@@ -339,6 +343,50 @@ function profileBasedTip(profile: string, industry: string): string {
 }
 
 // ══════════════════════════════════════════════════════════════════
+// Segment Classification (the 3 product segments + post-sale)
+// ══════════════════════════════════════════════════════════════════
+
+/**
+ * Map a lead onto one of the 3 follow-up SEGMENTS (plus post_sale), which decides the
+ * AI message brief/offer. Distinct from `SmartFollowUpStage`, which controls TIMING.
+ *
+ *   cold_silent    → messaged once/twice, we replied, went silent (no pricing yet)
+ *   price_ghost    → asked about price / objected, then ghosted (no quote sent yet)
+ *   details_no_buy → we already sent them a price/details, they didn't buy (hasReceivedQuote)
+ *   post_sale      → already purchased
+ */
+export function classifyFollowUpSegment(
+  stage: SmartFollowUpStage,
+  conv: FirebaseFirestore.DocumentData,
+  tags: string[],
+): FollowUpSegment {
+  if (stage === 'post_sale' || tags.includes('purchased')) return 'post_sale';
+  // We already quoted them a price → "got the details but didn't buy".
+  if (conv.hasReceivedQuote === true) return 'details_no_buy';
+  // They engaged on price (asked / objected / near-close) but we have no quote-sent signal.
+  if (stage === 'pricing' || stage === 'objection' || stage === 'closing') return 'price_ghost';
+  // Otherwise: early discovery / one-message-and-silent.
+  return 'cold_silent';
+}
+
+/** Cairo-local hour [0-23] for a given epoch-ms timestamp. */
+function getCairoHour(nowMs: number): number {
+  const h = Number(
+    new Intl.DateTimeFormat('en-US', { timeZone: 'Africa/Cairo', hour: 'numeric', hour12: false }).format(new Date(nowMs)),
+  );
+  return Number.isFinite(h) ? h % 24 : 12;
+}
+
+/**
+ * Quiet-hours check (Cairo time). Supports an overnight wrap (start > end).
+ * Returns true when the given hour falls inside the quiet period (no follow-ups).
+ */
+export function isQuietHour(cairoHour: number, start: number, end: number): boolean {
+  if (start === end) return false;
+  return start < end ? cairoHour >= start && cairoHour < end : cairoHour >= start || cairoHour < end;
+}
+
+// ══════════════════════════════════════════════════════════════════
 // Core Engine
 // ══════════════════════════════════════════════════════════════════
 
@@ -361,6 +409,19 @@ export async function processSmartFollowUps(): Promise<SmartFollowUpResult> {
     details: [],
   };
 
+  // ═══ Engine settings: master switch + quiet hours (Cairo time) ═══
+  let settings: SmartFollowUpSettings = DEFAULT_SMART_FOLLOW_UP_SETTINGS;
+  try {
+    settings = await getSmartFollowUpSettings();
+  } catch { /* fall back to defaults */ }
+
+  if (!settings.enabled) {
+    return result; // engine disabled from the dashboard
+  }
+  if (isQuietHour(getCairoHour(now), settings.quietHoursStart, settings.quietHoursEnd)) {
+    return result; // quiet hours — don't message clients in the middle of the night
+  }
+
   try {
     // Query 1: Active conversations where client sent the last message (pre-sale follow-ups)
     const inboundSnap = await db.collection('whatsapp_conversations')
@@ -374,6 +435,15 @@ export async function processSmartFollowUps(): Promise<SmartFollowUpResult> {
       .where('status', '==', 'active')
       .where('tags', 'array-contains', 'purchased')
       .limit(100)
+      .get();
+
+    // Query 3: Active conversations where WE sent the last message and the client went silent.
+    // These are the in-window "silent ghost" segments (they got our reply/quote and never
+    // answered back) — the previous engine only looked at inbound-last and missed them entirely.
+    const outboundSnap = await db.collection('whatsapp_conversations')
+      .where('status', '==', 'active')
+      .where('lastMessageDirection', '==', 'outbound')
+      .limit(200)
       .get();
 
     // Merge and deduplicate
@@ -392,6 +462,12 @@ export async function processSmartFollowUps(): Promise<SmartFollowUpResult> {
         allDocs.push(doc);
       }
     }
+    for (const doc of outboundSnap.docs) {
+      if (!seenIds.has(doc.id)) {
+        seenIds.add(doc.id);
+        allDocs.push(doc);
+      }
+    }
 
     result.scanned = allDocs.length;
 
@@ -400,7 +476,7 @@ export async function processSmartFollowUps(): Promise<SmartFollowUpResult> {
       const conversationId = doc.id;
 
       try {
-        const action = await processConversationFollowUp(db, doc, conv, now);
+        const action = await processConversationFollowUp(db, doc, conv, now, settings);
 
         if (action.type === 'sent') {
           result.sent++;
@@ -433,6 +509,7 @@ async function processConversationFollowUp(
   doc: FirebaseFirestore.QueryDocumentSnapshot,
   conv: FirebaseFirestore.DocumentData,
   now: number,
+  settings: SmartFollowUpSettings,
 ): Promise<ProcessResult> {
   const conversationId = doc.id;
 
@@ -459,6 +536,17 @@ async function processConversationFollowUp(
   const phone = ((conv.clientPhone as string) || '').replace(/^\+/, '');
   if (!phone) {
     return { type: 'skipped', reason: 'no_phone' };
+  }
+
+  // 5. ZERO-TEMPLATE IN-WINDOW GATE
+  //    We only follow up while the free reply window is still OPEN, so every message is a
+  //    normal free-form text (no Meta template, no cost). Use the 24h service window, or the
+  //    72h CTWA Free-Entry-Point window for ad leads — whichever is later.
+  const serviceWindowExpiresAt = conv.serviceWindowExpiresAt?.toMillis?.() || 0;
+  const fepExpiresAt = conv.fepExpiresAt?.toMillis?.() || 0;
+  const windowOpenUntil = Math.max(serviceWindowExpiresAt, fepExpiresAt);
+  if (!windowOpenUntil || windowOpenUntil <= now) {
+    return { type: 'skipped', reason: 'window_closed' };
   }
 
   // ═══ Determine stage ═══
@@ -583,51 +671,55 @@ async function processConversationFollowUp(
   const touchpointNumber = sentTouchpointCount + 1;
   const tactic = nextTouch?.tactic;
 
-  const message = generateFollowUpMessage({
-    clientName: conv.clientName || '',
-    stage,
-    profile: conv.clientProfile || '',
-    industry: conv.clientIndustry || '',
-    sentiment: conv.lastEmotionalTone || '',
-    leadLevel: conv.leadLevel || '',
-    touchpoint: touchpointNumber,
-    tactic,
-  });
+  // Classify into one of the 3 product segments (+ post_sale) → picks the AI message brief.
+  const segment = classifyFollowUpSegment(stage, conv, tags);
 
-  // ═══ Send message ═══
-
-  const isInWindow = conv.isInServiceWindow !== false;
-
-  let waMessageId: string;
-
-  if (isInWindow) {
-    const { sendTextMessage } = await import('@/lib/whatsapp-api');
-    waMessageId = await sendTextMessage(phone, message);
-  } else {
-    const templateName = process.env.WHATSAPP_FOLLOWUP_TEMPLATE || '';
-    if (!templateName) {
-      return { type: 'skipped', reason: 'outside_window_no_template' };
-    }
-    try {
-      const { sendTemplateMessage } = await import('@/lib/whatsapp-api');
-      const clientName = conv.clientName || '';
-      const components = clientName
-        ? [{ type: 'body', parameters: [{ type: 'text', text: clientName.split(' ')[0] }] }]
-        : undefined;
-      waMessageId = await sendTemplateMessage(phone, templateName, 'ar', components);
-    } catch (templateErr) {
-      console.error(`[smart-follow-up] template send failed for ${conversationId}, skipping:`, templateErr);
-      return { type: 'skipped', reason: 'template_send_failed' };
-    }
+  // Respect per-segment on/off toggles from the dashboard.
+  if (!settings.segments[segment]) {
+    return { type: 'skipped', reason: `segment_disabled_${segment}` };
   }
+
+  // Live AI message tailored to the segment. Falls back to the rule-based template on any
+  // failure (no key / API error / guard block) so a follow-up is never dropped.
+  let message: string | null = null;
+  try {
+    const { generateFollowUpAiMessage } = await import('@/lib/follow-up-ai');
+    message = await generateFollowUpAiMessage(segment, {
+      clientName: conv.clientName || '',
+      industry: conv.clientIndustry || '',
+      profile: conv.clientProfile || '',
+      stage,
+      lastClientMessage: conv.lastMessage || '',
+    });
+  } catch { /* fall through to rule-based template */ }
+
+  if (!message) {
+    message = generateFollowUpMessage({
+      clientName: conv.clientName || '',
+      stage,
+      profile: conv.clientProfile || '',
+      industry: conv.clientIndustry || '',
+      sentiment: conv.lastEmotionalTone || '',
+      leadLevel: conv.leadLevel || '',
+      touchpoint: touchpointNumber,
+      tactic,
+    });
+  }
+
+  // ═══ Send message (zero-template policy) ═══
+  // We already gated to leads whose 24h/72h window is still open, so this is always a
+  // normal free-form text message — free, no Meta template, no approval needed.
+
+  const { sendTextMessage } = await import('@/lib/whatsapp-api');
+  const waMessageId = await sendTextMessage(phone, message);
 
   // ═══ Record outbound message ═══
 
   const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');
   await saveOutboundMessage({
     to: phone,
-    type: isInWindow ? 'text' : 'template',
-    content: isInWindow ? { text: message } : { templateName: process.env.WHATSAPP_FOLLOWUP_TEMPLATE || 'smart-follow-up' },
+    type: 'text',
+    content: { text: message },
     waMessageId,
     sentBy: 'smart-follow-up',
   });

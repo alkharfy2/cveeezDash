@@ -29,6 +29,22 @@ interface WindowSettings {
   proactiveBeforeCloseHours: number;
 }
 
+type SmartSegmentKey = 'cold_silent' | 'details_no_buy' | 'price_ghost' | 'post_sale';
+
+interface SmartFollowUpSettings {
+  enabled: boolean;
+  segments: Record<SmartSegmentKey, boolean>;
+  quietHoursStart: number;
+  quietHoursEnd: number;
+}
+
+const SEGMENT_LABELS: Record<SmartSegmentKey, { title: string; desc: string }> = {
+  cold_silent: { title: 'بعتت وسكتت', desc: 'بعت رسالة، رددنا، وسكت — رسالة دافئة ترجّع الحوار' },
+  details_no_buy: { title: 'أخدت تفاصيل ومشترتش', desc: 'وصله السعر/التفاصيل وما اشتراش — عرض فحص مجاني + يلا نبدأ' },
+  price_ghost: { title: 'سألت عن السعر وغابت', desc: 'سأل عن السعر واختفى — قيمة قبل سعر + عرض 20% معتمد' },
+  post_sale: { title: 'بعد البيع (متابعة)', desc: 'اشترى واستلم — اطمئنان + ترقية/خدمة إضافية' },
+};
+
 const STATUS_LABELS: Record<string, string> = {
   in_progress: 'قيد التنفيذ',
   to_review: 'قيد المراجعة',
@@ -57,6 +73,12 @@ export default function FollowUpSettingsPage() {
     windowCloseMaxRetries: 1,
     proactiveBeforeCloseHours: 2,
   });
+  const [smartFollowUp, setSmartFollowUp] = useState<SmartFollowUpSettings>({
+    enabled: true,
+    segments: { cold_silent: true, details_no_buy: true, price_ghost: true, post_sale: true },
+    quietHoursStart: 0,
+    quietHoursEnd: 10,
+  });
   const [stats, setStats] = useState<{ sent7d: number; pending: number } | null>(null);
 
   const userRole = (user as { role?: string })?.role;
@@ -70,6 +92,7 @@ export default function FollowUpSettingsPage() {
         const data = await res.json();
         if (data.taskTemplates) setTaskTemplates(data.taskTemplates);
         if (data.window) setWindowSettings(data.window);
+        if (data.smartFollowUp) setSmartFollowUp(data.smartFollowUp);
 
         // Lightweight stats from scheduled_messages collection
         const statsRes = await apiFetch('/api/whatsapp/scheduled');
@@ -90,7 +113,7 @@ export default function FollowUpSettingsPage() {
       const res = await apiFetch('/api/whatsapp/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ taskTemplates, window: windowSettings }),
+        body: JSON.stringify({ taskTemplates, window: windowSettings, smartFollowUp }),
       });
       if (!res.ok) throw new Error('فشل الحفظ');
       toast({ title: 'تم الحفظ', description: 'الإعدادات محفوظة' });
@@ -268,7 +291,77 @@ export default function FollowUpSettingsPage() {
         </div>
       </Card>
 
-      {/* Section 3: Stats */}
+      {/* Section 3: Smart in-window AI follow-up (zero templates) */}
+      <Card className="p-6 space-y-4">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold flex items-center gap-2">
+              <Sparkles className="h-5 w-5 text-emerald-600" />
+              المتابعة الذكية داخل النافذة (رسائل AI — بدون قوالب)
+            </h2>
+            <p className="text-sm text-muted-foreground mt-1">
+              الـAI بيبعت رسالة متابعة مخصّصة لكل شريحة، للعملاء اللي لسه جوّه نافذة الـ24 ساعة فقط — رسائل عادية مجانية، صفر قوالب.
+            </p>
+          </div>
+          <Switch
+            checked={smartFollowUp.enabled}
+            onCheckedChange={(v) => setSmartFollowUp({ ...smartFollowUp, enabled: v })}
+          />
+        </div>
+
+        <div className="space-y-3 pt-3 border-t">
+          <Label>الشرائح اللي نتابعها</Label>
+          {(Object.keys(SEGMENT_LABELS) as SmartSegmentKey[]).map((key) => (
+            <div key={key} className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-medium">{SEGMENT_LABELS[key].title}</div>
+                <div className="text-xs text-muted-foreground">{SEGMENT_LABELS[key].desc}</div>
+              </div>
+              <Switch
+                checked={smartFollowUp.segments[key]}
+                disabled={!smartFollowUp.enabled}
+                onCheckedChange={(v) =>
+                  setSmartFollowUp({ ...smartFollowUp, segments: { ...smartFollowUp.segments, [key]: v } })
+                }
+              />
+            </div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t">
+          <div className="space-y-2">
+            <Label>ساعات الهدوء — من (توقيت القاهرة)</Label>
+            <Input
+              type="number"
+              min={0}
+              max={23}
+              value={smartFollowUp.quietHoursStart}
+              onChange={(e) =>
+                setSmartFollowUp({ ...smartFollowUp, quietHoursStart: Math.min(23, Math.max(0, parseInt(e.target.value) || 0)) })
+              }
+              disabled={!smartFollowUp.enabled}
+            />
+          </div>
+          <div className="space-y-2">
+            <Label>إلى (مفيش رسايل قبل الساعة دي)</Label>
+            <Input
+              type="number"
+              min={0}
+              max={23}
+              value={smartFollowUp.quietHoursEnd}
+              onChange={(e) =>
+                setSmartFollowUp({ ...smartFollowUp, quietHoursEnd: Math.min(23, Math.max(0, parseInt(e.target.value) || 0)) })
+              }
+              disabled={!smartFollowUp.enabled}
+            />
+          </div>
+          <p className="text-xs text-muted-foreground sm:col-span-2">
+            مثال: من 0 إلى 10 = مفيش رسايل من منتصف الليل لحد 10 صباحًا. لازم الكرون يشتغل كل ساعة (عبر cron-job.org) عشان نلحق العملاء قبل ما النافذة تقفل.
+          </p>
+        </div>
+      </Card>
+
+      {/* Section 4: Stats */}
       {stats && (
         <Card className="p-6">
           <h2 className="text-lg font-semibold mb-3">حالة النظام</h2>
