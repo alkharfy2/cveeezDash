@@ -337,7 +337,7 @@ const STATIC_SNIPPETS: CopilotSnippet[] = [
   {
     id: 'pricing_anchor',
     label: '💰 عرض الباقات',
-    text: 'الباقة الكاملة (CV + Cover Letter + LinkedIn): 450ج، أو لو هتبدأ بـ CV واحدة: 250ج. تحب نبدأ بإيه؟',
+    text: 'الباقة الشاملة (ATS + Standard + LinkedIn): 750ج، أو باقة ATS + Cover Letter + LinkedIn: 650ج، أو لو هتبدأ بـ ATS لوحدها: 250ج. تحب نبدأ بإيه؟',
     category: 'pricing',
   },
   {
@@ -442,7 +442,7 @@ export function validateModeratorMessage(
   if (!guard.ok) {
     blocking = true;
     if (guard.reason === 'price_out_of_range' && guard.flaggedPrice) {
-      warnings.push(`⚠️ السعر اللي كتبته (${guard.flaggedPrice}ج) خارج النطاق المسموح (100-2000ج)`);
+      warnings.push(`⚠️ السعر اللي كتبته (${guard.flaggedPrice}ج) خارج النطاق المسموح (100-4500ج)`);
     } else if (guard.reason === 'forbidden_claim' && guard.flaggedPhrase) {
       warnings.push(`🚫 ممنوع تذكر: "${guard.flaggedPhrase}" — وعد مش مضمون`);
     } else if (guard.reason === 'reply_too_long') {

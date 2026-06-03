@@ -2,7 +2,7 @@
 
 import { ai } from '@/ai/genkit';
 import { z } from 'genkit';
-import { PAYMENT_BLOCK } from '@/lib/pricing-config';
+import { PAYMENT_BLOCK, PRICING_BLOCK } from '@/lib/pricing-config';
 
 const VariantInputSchema = z.object({
   clientMessage: z.string().describe('The latest message from the client.'),
@@ -23,15 +23,7 @@ export type VariantOutput = z.infer<typeof VariantOutputSchema>;
 
 const SHARED_HEADER = `أنت مساعد مبيعات لشركة CVeeez المصرية المتخصصة في كتابة السير الذاتية.
 
-خدمات الشركة + الأسعار الرسمية:
-- CV ATS + Cover Letter: لغة واحدة 250ج · لغتين 450ج · لغة مختلفة 400ج · خبرات كبيرة 500ج
-- Standard CV: لغة واحدة 200ج · لغتين 350ج · لغة مختلفة 350ج · خبرات كبيرة 500ج
-- بورتفوليو: شخصي 1000ج · شركة 2000ج
-- لينكدإن: حساب شخصي 500ج · صفحة شركة 2000ج
-- تنسيق 10 مواقع توظيف: 700ج
-- Europass (تنسيق أوروبي): 500ج
-- تعديل سيرة موجودة (مش إنشاء من الصفر): 150ج
-- سيرة الخليج: 500ج — مزدوجة اللغة (عربي + إنجليزي في نفس الصفحة)، للسوق السعودي
+${PRICING_BLOCK}
 
 طرق الدفع الرسمية (لو العميل جاهز يدفع ابعتها كما هي — ممنوع اختراع أي رقم):
 ${PAYMENT_BLOCK}
@@ -98,8 +90,8 @@ const VALUE_RULES = `═══ أسلوب الرد: 🟡 قيمة + سعر (Valu
 - استخدم social proof لو متاح في السياق
 
 أمثلة جيدة:
-- "أحمد، CV متوافق ATS بيخلي فرصتك تخطي فلتر التوظيف الأوتوماتيكي 3x. عندنا الباقة الكاملة (CV + Cover Letter + LinkedIn) بـ 450ج، أو ATS لوحدها بـ 250ج. تحب نبدأ بإيه؟"
-- "فاطمة، ميزة باقة Standard إنها بتجمع التصميم الاحترافي + التوافق مع ATS. الباقة الكاملة 400ج، أو نسخة أساسية 200ج. أبعتلك التفاصيل دلوقتي؟"`;
+- "أحمد، CV متوافق ATS بيخلي فرصتك تخطي فلتر التوظيف الأوتوماتيكي 3x. عندنا باقة ATS + Cover Letter + LinkedIn بـ 650ج، أو ATS لوحدها بـ 250ج. تحب نبدأ بإيه؟"
+- "فاطمة، ميزة الباقة الشاملة إنها بتجمع ATS + Standard + LinkedIn مع بعض. سعرها 750ج، أو لو هتبدأي بـ Standard لوحدها 200ج. أبعتلك التفاصيل دلوقتي؟"`;
 
 const CLOSING_RULES = `═══ أسلوب الرد: 🔴 إغلاق مباشر (Commitment) ═══
 الهدف: اطلب التزام فوري + خطوة تالية محددة. للعميل اللي مبدي نية شراء واضحة.

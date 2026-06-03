@@ -65,16 +65,16 @@ const SEED_TEMPLATES: Array<Omit<ListTemplate, 'id' | 'createdBy' | 'createdByNa
       {
         title: '⭐ الباقات الموصى بها',
         rows: [
-          { id: 'pkg_premium', title: 'الكاملة — 600ج', description: 'CV + Cover Letter + LinkedIn + تنسيق 10 مواقع توظيف' },
-          { id: 'pkg_pro', title: '⭐ Pro — 400ج', description: 'CV احترافي + Cover Letter + LinkedIn (الأكثر طلباً)' },
+          { id: 'pkg_integrated', title: 'المتكاملة — 1000ج', description: 'ATS + LinkedIn + تنسيق 10 مواقع توظيف' },
+          { id: 'pkg_shamla', title: '⭐ الشاملة — 750ج', description: 'ATS + Standard + LinkedIn (الأكثر طلباً)' },
           { id: 'pkg_basic', title: 'الأساسية — 250ج', description: 'CV احترافي بنمط ATS — للبداية السريعة' },
         ],
       },
       {
-        title: 'تعديلات سريعة',
+        title: 'خدمات إضافية',
         rows: [
-          { id: 'pkg_edit', title: 'تعديل CV — 100ج', description: 'تحسين سيرة موجودة عندك' },
-          { id: 'pkg_translate', title: 'ترجمة — 150ج', description: 'CV من عربي لإنجليزي أو العكس' },
+          { id: 'pkg_edit', title: 'تعديل CV — 150ج', description: 'تحسين سيرة موجودة عندك' },
+          { id: 'pkg_gulf', title: 'Gulf CV — 500ج', description: 'سيرة مزدوجة اللغة (عربي + إنجليزي في نفس الصفحة)' },
         ],
       },
     ],
@@ -91,9 +91,9 @@ const SEED_TEMPLATES: Array<Omit<ListTemplate, 'id' | 'createdBy' | 'createdByNa
       {
         title: 'خيارات التسليم',
         rows: [
-          { id: 'speed_normal', title: 'عادي — 3 أيام', description: 'بدون رسوم إضافية' },
-          { id: 'speed_express', title: '⚡ مستعجل — 24 ساعة', description: '+50ج فقط' },
-          { id: 'speed_urgent', title: '🚀 فوري — 6 ساعات', description: '+100ج (نفس اليوم)' },
+          { id: 'speed_normal', title: 'عادي — 24 ساعة', description: 'بدون رسوم إضافية' },
+          { id: 'speed_express', title: '⚡ مستعجل — 12 ساعة', description: '+350ج' },
+          { id: 'speed_urgent', title: '🚀 فوري — 3 ساعات', description: '+400ج (نفس اليوم)' },
         ],
       },
     ],

@@ -3,18 +3,27 @@
  * Prevents AI from inventing prices, made-up services, or unsafe claims.
  */
 
-// Allowed price ranges per service — official 2026 list (matches the prompt).
+// Allowed price ranges per service — official 2026 list (matches PRICING_BLOCK in pricing-config.ts).
 // Ranges span the language/experience variants.
 const ALLOWED_PRICE_RANGES = [
   { service: 'ATS', min: 250, max: 500 },
   { service: 'Standard', min: 200, max: 500 },
   { service: 'LinkedIn', min: 500, max: 2000 },
-  { service: 'Portfolio', min: 1000, max: 2000 },
+  { service: 'Portfolio PDF', min: 1000, max: 2000 },
+  { service: 'Portfolio Landing Page', min: 1500, max: 2500 },
   { service: '10 job sites', min: 700, max: 700 },
   // Additional services — official 2026 flat prices.
   { service: 'Europass', min: 500, max: 500 },
   { service: 'CV edit', min: 150, max: 150 },
   { service: 'Gulf CV', min: 500, max: 500 }, // dual-language (AR+EN), Saudi market
+  // Bundles (الباقات التوفيرية).
+  { service: 'Bundle', min: 350, max: 1000 },
+  // Flagship 30-day job-application service.
+  { service: 'وظيفتك علينا', min: 2500, max: 3500 },
+  // Rush delivery add-on (on top of base).
+  { service: 'Rush add-on', min: 350, max: 400 },
+  // Temporary 20%-off special offers (sale prices; originals shown as strikethrough reach 4500).
+  { service: 'Special offer', min: 600, max: 3600 },
 ];
 
 const PRICE_REGEX = /(\d{2,5})\s*(?:جنيه|ج\.م|EGP|egp|ج\b|le)/gi;
@@ -27,7 +36,10 @@ const FORBIDDEN_PHRASES = [
 ];
 
 const ABSOLUTE_MIN_PRICE = 100;
-const ABSOLUTE_MAX_PRICE = 2000; // raised from 600: official prices reach 2000 (Portfolio/LinkedIn Company)
+// Raised 2000 -> 4500: official guide now includes "وظيفتك علينا" Premium (3500) and the
+// Company Branding offer (3600, original price 4500 shown as strikethrough). Below this the
+// AI was silently blocked from ever quoting the flagship/high-tier packages.
+const ABSOLUTE_MAX_PRICE = 4500;
 
 export interface GuardResult {
   ok: boolean;

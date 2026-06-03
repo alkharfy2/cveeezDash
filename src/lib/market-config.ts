@@ -132,7 +132,12 @@ export function formatPriceRange(range: ServicePriceRange, market: Market): stri
 
 /**
  * Build a market-aware pricing block for AI prompts.
- * Drop-in replacement for the static pricing list inside whatsapp-ai.ts.
+ *
+ * @deprecated For the live EG market the canonical price knowledge is `PRICING_BLOCK`
+ * in `src/lib/pricing-config.ts` (includes bundles, Landing Page, rush, "وظيفتك علينا",
+ * and the 20% offers). This helper only covers the base per-service ranges and must NOT
+ * be wired into the live prompts as-is — it would drop those packages. Keep only for the
+ * future multi-market (SA) experiment.
  */
 export function buildPricingBlock(market: Market = 'EG'): string {
   const cfg = MARKET_CONFIG[market];

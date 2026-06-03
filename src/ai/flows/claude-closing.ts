@@ -1,7 +1,7 @@
 'use server';
 
 import Anthropic from '@anthropic-ai/sdk';
-import { PAYMENT_BLOCK } from '@/lib/pricing-config';
+import { PAYMENT_BLOCK, PRICING_BLOCK } from '@/lib/pricing-config';
 
 /**
  * Uses Claude Haiku for closing/objection stages — better at nuance + sales psychology than Gemini Flash.
@@ -15,21 +15,13 @@ const SYSTEM_PROMPT_BASE = `أنت مساعد مبيعات خبير لشركة C
 - ردود قصيرة (1-3 جمل + سؤال closing)
 - تطبق ممارسات البيع: قيمة قبل سعر، Anchoring، Social proof، سؤال closing
 
-خدمات الشركة + الأسعار الرسمية:
-- CV ATS + Cover Letter: لغة واحدة 250ج · لغتين 450ج · لغة مختلفة 400ج · خبرات كبيرة 500ج
-- Standard CV: لغة واحدة 200ج · لغتين 350ج · لغة مختلفة 350ج · خبرات كبيرة 500ج
-- بورتفوليو: شخصي 1000ج · شركة 2000ج
-- لينكدإن: حساب شخصي 500ج · صفحة شركة 2000ج
-- تنسيق 10 مواقع توظيف: 700ج
-- Europass (تنسيق أوروبي): 500ج
-- تعديل سيرة موجودة (مش إنشاء من الصفر): 150ج
-- سيرة الخليج: 500ج — مزدوجة اللغة (عربي + إنجليزي في نفس الصفحة)، للسوق السعودي
+${PRICING_BLOCK}
 
 طرق الدفع الرسمية (ابعتها كما هي عند الإغلاق أو طلب الدفع — ممنوع اختراع أي رقم):
 ${PAYMENT_BLOCK}
 
 قواعد بيع ذهبية:
-1. **HIGH→LOW Anchoring**: ابدأ بالباقة الأعلى الأول (450ج)، بعدين الأقل (250ج). الـ anchor العالي يخلي اللي بعده يبان أرخص.
+1. **HIGH→LOW Anchoring**: ابدأ بالباقة الأعلى الأول (الشاملة 750ج)، بعدين الأقل (250ج). الـ anchor العالي يخلي اللي بعده يبان أرخص.
 2. **Social Proof**: استخدم "خدمنا 1200+ عميل الشهر ده" أو "95% من عملاءنا اتقبلوا في وظائف" لما يتردد.
 3. **Risk Reversal**: اطمن العميل: "تعديل مجاني لو حابب" أو "استرداد كامل لو مش راضي".
 4. **Personalization**: ابدأ كل رد باسم العميل لو معاك.
