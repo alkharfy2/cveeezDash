@@ -69,15 +69,47 @@ ${conversation}
 
 أرجع JSON فقط:`;
 
-    const result = await model.generateContent(prompt);
-    const response = await result.response;
-    let text = response.text();
+    // Primary: Gemini. On failure (503 overload, quota, etc.) fall through to
+    // the OpenCode Zen waterfall so a transient Gemini blip doesn't kill the
+    // extraction — same helper the WhatsApp bot uses.
+    let text: string | null = null;
+    let provider = 'gemini';
+    try {
+      const result = await model.generateContent(prompt);
+      text = (await result.response).text();
+    } catch (gemErr) {
+      console.warn('[analyze-conversation] Gemini failed; trying Zen fallback:', gemErr instanceof Error ? gemErr.message : gemErr);
+      const { generateZenReply } = await import('@/lib/ai-fallback');
+      const zen = await generateZenReply({
+        system: 'You extract structured data from a conversation and output ONLY valid JSON — no markdown fences, no commentary.',
+        user: prompt,
+        maxTokens: 2000,
+        temperature: 0.3,
+      });
+      if (zen?.text) { text = zen.text; provider = `zen:${zen.model}`; }
+    }
+
+    if (!text) {
+      return NextResponse.json(
+        { error: 'تعذّر تحليل المحادثة حاليًا — كل محركات الذكاء الاصطناعي مشغولة. حاول بعد لحظات.' },
+        { status: 503 }
+      );
+    }
 
     // تنظيف النص من markdown code blocks
     text = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
 
     try {
-      const parsedData = JSON.parse(text);
+      let parsedData;
+      try {
+        parsedData = JSON.parse(text);
+      } catch {
+        // Some fallback models wrap JSON in prose — grab the first {...} block.
+        const s = text.indexOf('{');
+        const e = text.lastIndexOf('}');
+        if (s < 0 || e <= s) throw new Error('no JSON object in AI output');
+        parsedData = JSON.parse(text.slice(s, e + 1));
+      }
 
       // التحقق من صحة البيانات
       const validatedData = {
@@ -100,6 +132,7 @@ ${conversation}
       return NextResponse.json({
         success: true,
         data: validatedData,
+        provider,
       });
     } catch (parseError) {
       console.error('JSON Parse Error:', parseError);
