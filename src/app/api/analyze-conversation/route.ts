@@ -78,15 +78,16 @@ ${conversation}
       const result = await model.generateContent(prompt);
       text = (await result.response).text();
     } catch (gemErr) {
-      console.warn('[analyze-conversation] Gemini failed; trying Zen fallback:', gemErr instanceof Error ? gemErr.message : gemErr);
-      const { generateZenReply } = await import('@/lib/ai-fallback');
-      const zen = await generateZenReply({
-        system: 'You extract structured data from a conversation and output ONLY valid JSON — no markdown fences, no commentary.',
-        user: prompt,
-        maxTokens: 2000,
-        temperature: 0.3,
-      });
-      if (zen?.text) { text = zen.text; provider = `zen:${zen.model}`; }
+      console.warn('[analyze-conversation] Gemini failed; trying Groq → Zen fallbacks:', gemErr instanceof Error ? gemErr.message : gemErr);
+      const { generateGroqReply, generateZenReply } = await import('@/lib/ai-fallback');
+      const extractSystem = 'You extract structured data from a conversation and output ONLY valid JSON — no markdown fences, no commentary.';
+      // Groq first (reliable + generous limits); JSON mode guarantees parseable output.
+      const groq = await generateGroqReply({ system: extractSystem, user: prompt, maxTokens: 2000, temperature: 0.2, json: true });
+      if (groq?.text) { text = groq.text; provider = `groq:${groq.model}`; }
+      else {
+        const zen = await generateZenReply({ system: extractSystem, user: prompt, maxTokens: 2000, temperature: 0.3 });
+        if (zen?.text) { text = zen.text; provider = `zen:${zen.model}`; }
+      }
     }
 
     if (!text) {

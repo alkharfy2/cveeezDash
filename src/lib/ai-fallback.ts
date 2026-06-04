@@ -105,3 +105,73 @@ export async function generateZenReply(opts: {
 
   return null;
 }
+
+// ── Groq fallback (OpenAI-compatible) ───────────────────────────────────────
+// Fast, generous free limits — the most reliable fallback when Gemini is rate
+// limited and the Zen chain is exhausted. Uses GROQ_API_KEY (no-ops without it).
+const GROQ_BASE = 'https://api.groq.com/openai/v1';
+const GROQ_MODELS = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
+
+export interface GroqReply {
+  text: string;
+  model: string;
+}
+
+/**
+ * Try the Groq model chain and return the first clean reply, or null if the key
+ * is missing or every model fails. Never throws. Pass `json: true` to force a
+ * valid JSON object (for structured extraction — the prompt must mention JSON).
+ */
+export async function generateGroqReply(opts: {
+  system: string;
+  user: string;
+  maxTokens?: number;
+  temperature?: number;
+  json?: boolean;
+  timeoutMs?: number;
+}): Promise<GroqReply | null> {
+  const apiKey = process.env.GROQ_API_KEY?.trim();
+  if (!apiKey) return null;
+
+  const { system, user, maxTokens = 800, temperature = 0.4, json = false, timeoutMs = 20000 } = opts;
+  const messages = [
+    { role: 'system', content: system },
+    { role: 'user', content: user },
+  ];
+
+  for (const model of GROQ_MODELS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${GROQ_BASE}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          max_tokens: maxTokens,
+          temperature,
+          ...(json ? { response_format: { type: 'json_object' } } : {}),
+        }),
+        signal: controller.signal,
+      });
+      if (!res.ok) continue; // 429 rate limit / 5xx → next model
+
+      const data = await res.json();
+      const raw = data?.choices?.[0]?.message?.content;
+      if (typeof raw !== 'string') continue;
+
+      const text = stripThinking(raw);
+      if (text) return { text, model };
+    } catch {
+      continue;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return null;
+}

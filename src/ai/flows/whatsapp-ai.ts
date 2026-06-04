@@ -157,7 +157,7 @@ const AutoReplyOutputSchema = z.object({
   // Which engine produced this reply — observability for the AI dashboard so
   // silent degradation (Gemini down → Claude/canned) is measurable.
   aiProvider: z
-    .enum(['gemini', 'zen-fallback', 'claude-fallback', 'deterministic'])
+    .enum(['gemini', 'zen-fallback', 'groq-fallback', 'claude-fallback', 'deterministic'])
     .optional()
     .describe('Engine that generated the reply.'),
 });
@@ -206,7 +206,32 @@ export async function generateAutoReply(
           aiProvider: 'zen-fallback' as const,
         };
       }
-    } catch { /* Zen fallback best-effort; fall through to Claude */ }
+    } catch { /* Zen fallback best-effort; fall through to Groq */ }
+
+    // Waterfall (step 2 of fallback): Groq — fast + generous limits, the most
+    // reliable recovery when Gemini is rate-limited and the Zen chain is exhausted.
+    try {
+      const { generateGroqReply } = await import('@/lib/ai-fallback');
+      const groq = await generateGroqReply({
+        system: buildFallbackSystemPrompt(input),
+        user: buildFallbackUserMessage(input),
+        maxTokens: 600,
+        temperature: 0.5,
+      });
+      if (groq?.text) {
+        console.warn(`[ai:fallback] recovered via Groq model ${groq.model}`);
+        return {
+          reply: groq.text,
+          intent: 'inquiry',
+          confidence: 0.6,
+          shouldAutoSend: true,
+          suggestedAction: 'none',
+          conversationStage: 'support',
+          emotionalTone: 'neutral',
+          aiProvider: 'groq-fallback' as const,
+        };
+      }
+    } catch { /* Groq fallback best-effort; fall through to Claude */ }
 
     // Resilience: before dropping to canned text, try Claude so the bot keeps
     // giving real answers during a Gemini outage.

@@ -324,7 +324,7 @@ export default function AiPerformancePage() {
                     <HealthRow
                       label="نسبة الردود البديلة (fallback)"
                       status={stats.providerStats.fallbackPct <= 5 ? 'good' : stats.providerStats.fallbackPct <= 20 ? 'warn' : 'bad'}
-                      detail={`${stats.providerStats.fallbackPct}% (Gemini ${stats.providerStats.byProvider.gemini || 0} · Zen ${stats.providerStats.byProvider['zen-fallback'] || 0} · Claude ${stats.providerStats.byProvider['claude-fallback'] || 0} · ثابت ${stats.providerStats.byProvider.deterministic || 0})`}
+                      detail={`${stats.providerStats.fallbackPct}% (Gemini ${stats.providerStats.byProvider.gemini || 0} · Zen ${stats.providerStats.byProvider['zen-fallback'] || 0} · Groq ${stats.providerStats.byProvider['groq-fallback'] || 0} · Claude ${stats.providerStats.byProvider['claude-fallback'] || 0} · ثابت ${stats.providerStats.byProvider.deterministic || 0})`}
                     />
                     <HealthRow
                       label="متوسط ثقة الـ AI"
