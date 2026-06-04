@@ -1,7 +1,7 @@
 import { getDb, normalizePhone, Timestamp } from './db';
 import { findClientByPhone } from './conversations';
 import { saveOutboundMessage } from './messages';
-import { getFollowUpSettings, getWindowReopenSettings } from './settings';
+import { getWindowReopenSettings } from './settings';
 import type { WhatsAppMessageType } from '../types';
 
 // ====== Client & Lead Creation ======
@@ -145,123 +145,14 @@ export async function moveLeadToInConversation(conversationId: string): Promise<
 
 export async function processAutoFollowUps(): Promise<{ sent: number; errors: number }> {
   const db = getDb();
-  const settings = await getFollowUpSettings();
-
-  if (!settings.enabled || !settings.followUps.length) {
-    return { sent: 0, errors: 0 };
-  }
 
   let sent = 0;
   let errors = 0;
-  const now = Date.now();
 
-  // Part 1: Follow up on leads in "thinking" stage
-  try {
-    const leadSnap = await db.collection('leads').where('stage', '==', 'thinking').get();
-    const processedConversationIds = new Set<string>();
-
-    for (const doc of leadSnap.docs) {
-      const lead = doc.data();
-      const conversationId = lead.whatsappConversationId;
-      if (!conversationId) continue;
-
-      processedConversationIds.add(conversationId);
-
-      const stageEnteredAt = lead.lastContactDate?.toMillis?.() || lead.updatedAt?.toMillis?.() || 0;
-      if (!stageEnteredAt) continue;
-
-      const hoursSinceEntry = (now - stageEnteredAt) / (1000 * 60 * 60);
-      const followUpsSent = lead.autoFollowUpsSent || 0;
-      if (followUpsSent >= settings.followUps.length) continue;
-
-      const nextFollowUp = settings.followUps[followUpsSent];
-      if (hoursSinceEntry < nextFollowUp.delayHours) continue;
-
-      const lastSentAt = lead.lastAutoFollowUpAt?.toMillis?.() || 0;
-      if (lastSentAt && (now - lastSentAt) < 3600000) continue;
-
-      try {
-        const { sendTextMessage } = await import('@/lib/whatsapp-api');
-        const phone = lead.clientPhone?.replace(/[^0-9]/g, '') || conversationId;
-        const waMessageId = await sendTextMessage(phone, nextFollowUp.message);
-
-        await saveOutboundMessage({
-          to: phone,
-          type: 'text' as WhatsAppMessageType,
-          content: { text: nextFollowUp.message },
-          waMessageId,
-          sentBy: 'auto-follow-up',
-        });
-
-        await doc.ref.update({
-          autoFollowUpsSent: followUpsSent + 1,
-          lastAutoFollowUpAt: Timestamp.now(),
-          updatedAt: Timestamp.now(),
-        });
-
-        sent++;
-      } catch (err) {
-        console.error(`Follow-up error for lead ${doc.id}:`, err);
-        errors++;
-      }
-    }
-  } catch (leadErr) {
-    console.error('Lead follow-up scan error:', leadErr);
-  }
-
-  // Part 2: Follow up on conversations where client is waiting
-  try {
-    const convSnap = await db.collection('whatsapp_conversations')
-      .where('status', '==', 'active')
-      .where('lastMessageDirection', '==', 'inbound')
-      .get();
-
-    for (const doc of convSnap.docs) {
-      const conv = doc.data();
-      const conversationId = doc.id;
-      if (conv.leadId) continue;
-
-      const lastMsgAt = conv.lastMessageAt?.toMillis?.() || 0;
-      if (!lastMsgAt) continue;
-
-      const hoursSinceLastMsg = (now - lastMsgAt) / (1000 * 60 * 60);
-      const followUpsSent = conv.autoFollowUpsSent || 0;
-      if (followUpsSent >= settings.followUps.length) continue;
-
-      const nextFollowUp = settings.followUps[followUpsSent];
-      if (hoursSinceLastMsg < nextFollowUp.delayHours) continue;
-
-      const lastSentAt = conv.lastAutoFollowUpAt?.toMillis?.() || 0;
-      if (lastSentAt && (now - lastSentAt) < 3600000) continue;
-
-      try {
-        const { sendTextMessage } = await import('@/lib/whatsapp-api');
-        const phone = conv.clientPhone?.replace(/[^0-9]/g, '') || conversationId;
-        const waMessageId = await sendTextMessage(phone, nextFollowUp.message);
-
-        await saveOutboundMessage({
-          to: phone,
-          type: 'text' as WhatsAppMessageType,
-          content: { text: nextFollowUp.message },
-          waMessageId,
-          sentBy: 'auto-follow-up',
-        });
-
-        await doc.ref.update({
-          autoFollowUpsSent: followUpsSent + 1,
-          lastAutoFollowUpAt: Timestamp.now(),
-          updatedAt: Timestamp.now(),
-        });
-
-        sent++;
-      } catch (err) {
-        console.error(`Follow-up error for conversation ${conversationId}:`, err);
-        errors++;
-      }
-    }
-  } catch (convErr) {
-    console.error('Conversation follow-up scan error:', convErr);
-  }
+  // NOTE: the OLD static auto-follow-up senders (admin-configured messages to "thinking"
+  // leads and to inbound-last conversations) were REMOVED — they duplicated the AI smart
+  // follow-up engine (src/lib/smart-follow-up-engine.ts), which now owns all follow-ups.
+  // This function now only keeps the conversation window healthy and drains scheduled sends.
 
   // Part 3: Proactive window reopen — fires before the 24h service window
   // (or 72h FEP window for CTWA leads) closes, so we keep the channel open

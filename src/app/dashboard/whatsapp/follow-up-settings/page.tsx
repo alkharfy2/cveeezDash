@@ -45,6 +45,14 @@ const SEGMENT_LABELS: Record<SmartSegmentKey, { title: string; desc: string }> =
   post_sale: { title: 'بعد البيع (متابعة)', desc: 'اشترى واستلم — اطمئنان + ترقية/خدمة إضافية' },
 };
 
+interface FollowUpStats {
+  messagesSent: number;
+  peopleFollowedUp: number;
+  peopleReplied: number;
+  peopleNoReply: number;
+  awaiting: Array<{ id: string; clientName: string; clientPhone: string; segment: string; sentAt: number | null }>;
+}
+
 const STATUS_LABELS: Record<string, string> = {
   in_progress: 'قيد التنفيذ',
   to_review: 'قيد المراجعة',
@@ -80,6 +88,7 @@ export default function FollowUpSettingsPage() {
     quietHoursEnd: 10,
   });
   const [stats, setStats] = useState<{ sent7d: number; pending: number } | null>(null);
+  const [fuStats, setFuStats] = useState<FollowUpStats | null>(null);
 
   const userRole = (user as { role?: string })?.role;
   const allowed = !userLoading && user && ALLOWED_ROLES.includes(userRole || '');
@@ -99,6 +108,12 @@ export default function FollowUpSettingsPage() {
         const statsData = await statsRes.json();
         const pending = (statsData.messages || []).length;
         setStats({ sent7d: 0, pending });
+
+        // Follow-up performance dashboard
+        try {
+          const fuRes = await apiFetch('/api/whatsapp/follow-up-stats');
+          if (fuRes.ok) setFuStats(await fuRes.json());
+        } catch { /* ignore — dashboard is best-effort */ }
       } catch (err) {
         console.error('Failed to load settings:', err);
       } finally {
@@ -360,6 +375,55 @@ export default function FollowUpSettingsPage() {
           </p>
         </div>
       </Card>
+
+      {/* Follow-up performance dashboard */}
+      {fuStats && (
+        <Card className="p-6 space-y-4">
+          <h2 className="text-lg font-semibold flex items-center gap-2">
+            <MessageSquare className="h-5 w-5 text-emerald-600" />
+            داش بورد المتابعة
+          </h2>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-3 bg-muted rounded-lg text-center">
+              <p className="text-2xl font-bold">{fuStats.messagesSent}</p>
+              <p className="text-xs text-muted-foreground">رسائل متابعة اتبعتت</p>
+            </div>
+            <div className="p-3 bg-blue-50 dark:bg-blue-950/30 rounded-lg text-center">
+              <p className="text-2xl font-bold text-blue-600">{fuStats.peopleFollowedUp}</p>
+              <p className="text-xs text-muted-foreground">عملاء اتبعتلهم</p>
+            </div>
+            <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 rounded-lg text-center">
+              <p className="text-2xl font-bold text-emerald-600">{fuStats.peopleReplied}</p>
+              <p className="text-xs text-muted-foreground">ردّوا ✅</p>
+            </div>
+            <div className="p-3 bg-amber-50 dark:bg-amber-950/30 rounded-lg text-center">
+              <p className="text-2xl font-bold text-amber-600">{fuStats.peopleNoReply}</p>
+              <p className="text-xs text-muted-foreground">مردّوش ❌</p>
+            </div>
+          </div>
+          {fuStats.peopleFollowedUp > 0 && (
+            <p className="text-xs text-muted-foreground">
+              نسبة الرد: {Math.round((fuStats.peopleReplied / fuStats.peopleFollowedUp) * 100)}%
+            </p>
+          )}
+
+          {fuStats.awaiting.length > 0 && (
+            <div className="space-y-2 pt-3 border-t">
+              <Label>اتبعتلهم متابعة ولسه مردّوش ({fuStats.awaiting.length})</Label>
+              <div className="space-y-1.5 max-h-64 overflow-auto">
+                {fuStats.awaiting.map((a) => (
+                  <div key={a.id} className="flex items-center justify-between gap-2 text-sm p-2 bg-muted/50 rounded">
+                    <span className="font-medium truncate">{a.clientName || a.clientPhone}</span>
+                    <span className="text-xs text-muted-foreground shrink-0">
+                      {a.segment ? SEGMENT_LABELS[a.segment as SmartSegmentKey]?.title || a.segment : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </Card>
+      )}
 
       {/* Section 4: Stats */}
       {stats && (

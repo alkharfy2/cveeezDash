@@ -733,14 +733,34 @@ async function processConversationFollowUp(
     messagePreview: message.substring(0, 80) + (message.length > 80 ? '...' : ''),
   };
 
+  const alreadyCounted = conv.followUpEverSent === true;
+
   await doc.ref.update({
     smartFollowUpCount: FieldValue.increment(1),
     lastSmartFollowUpAt: Timestamp.now(),
     smartFollowUpHistory: FieldValue.arrayUnion(historyEntry),
+    // Tracking for the follow-up stats dashboard:
+    followUpEverSent: true,
+    followUpAwaitingReply: true, // cleared when the client replies (see messages.ts)
+    lastFollowUpSentAt: Timestamp.now(),
+    lastFollowUpSegment: segment,
+    tags: FieldValue.arrayUnion('followed_up_no_reply'),
     updatedAt: Timestamp.now(),
   });
 
-  console.log(`[smart-follow-up] sent ${stage} follow-up to ${conversationId} (${conv.clientName || phone})`);
+  // Global counters for the stats dashboard (cheap: one merge-write per send).
+  try {
+    await db.collection('whatsapp_stats').doc('follow_up').set(
+      {
+        messagesSent: FieldValue.increment(1),
+        peopleFollowedUp: FieldValue.increment(alreadyCounted ? 0 : 1),
+        updatedAt: Timestamp.now(),
+      },
+      { merge: true },
+    );
+  } catch { /* non-fatal */ }
+
+  console.log(`[smart-follow-up] sent ${stage}/${segment} follow-up to ${conversationId} (${conv.clientName || phone})`);
 
   return { type: 'sent' };
 }

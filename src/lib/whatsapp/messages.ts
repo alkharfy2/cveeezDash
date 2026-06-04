@@ -87,6 +87,25 @@ export async function saveInboundMessage(webhookData: any): Promise<void> {
       convUpdate.entryPoint = 'ctwa';
       convUpdate.ctwaClid = referral.ctwa_clid;
     }
+
+    // FOLLOW-UP REPLY TRACKING: if this client was awaiting a reply to a smart follow-up,
+    // mark it replied — clears the "followed-up & no-reply" tag and feeds the stats dashboard.
+    const prevConv = convSnap.data() || {};
+    if (prevConv.followUpAwaitingReply === true) {
+      convUpdate.followUpAwaitingReply = false;
+      convUpdate.followUpRepliedAt = now;
+      convUpdate.tags = FieldValue.arrayRemove('followed_up_no_reply');
+      if (prevConv.followUpReplied !== true) {
+        convUpdate.followUpReplied = true;
+        try {
+          await db.collection('whatsapp_stats').doc('follow_up').set(
+            { peopleReplied: FieldValue.increment(1), updatedAt: now },
+            { merge: true },
+          );
+        } catch { /* non-fatal */ }
+      }
+    }
+
     await convRef.update(convUpdate);
   } else {
     const convData: Record<string, unknown> = {
