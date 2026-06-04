@@ -32,7 +32,9 @@ async function transcribeWithGemini(arrayBuffer: ArrayBuffer, mimeType: string):
 
 /** Groq Whisper transcription (fallback). Returns trimmed text or null. */
 async function transcribeWithGroq(arrayBuffer: ArrayBuffer, mimeType: string): Promise<string | null> {
-  const apiKey = process.env.GROQ_API_KEY;
+  // .trim() defends against a trailing newline/space in the stored env var, which would
+  // otherwise corrupt the Authorization header and 401 every request.
+  const apiKey = process.env.GROQ_API_KEY?.trim();
   if (!apiKey) return null;
   try {
     const groq = new Groq({ apiKey });
