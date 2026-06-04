@@ -3,6 +3,8 @@
 import React, { useMemo } from 'react';
 import { useFirestore, useCollection } from '@/firebase';
 import { collection, query, where, Timestamp } from 'firebase/firestore';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { statusLabelKey } from '@/lib/status-labels';
 import type { Task, User } from '@/lib/types';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -39,6 +41,7 @@ function DashboardSkeleton() {
 
 export default function ClientDashboard({ user }: { user: User }) {
   const firestore = useFirestore();
+  const { t } = useLanguage();
 
   // جلب مهام العميل
   const tasksQuery = useMemo(() => {
@@ -105,17 +108,7 @@ export default function ClientDashboard({ user }: { user: User }) {
     return colors[status] || 'bg-gray-100 text-gray-800';
   };
 
-  const getStatusText = (status: string) => {
-    const texts: Record<string, string> = {
-      new: 'جديد',
-      in_progress: 'قيد التنفيذ',
-      submitted: 'تم التسليم',
-      to_review: 'قيد المراجعة',
-      done: 'مكتمل',
-      cancelled: 'ملغي',
-    };
-    return texts[status] || status;
-  };
+  const getStatusText = (status: string) => t(statusLabelKey(status));
 
   const getStatusIcon = (status: string) => {
     switch (status) {
@@ -144,9 +137,9 @@ export default function ClientDashboard({ user }: { user: User }) {
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-headline font-bold">لوحة تحكم العميل</h1>
+          <h1 className="text-2xl sm:text-3xl font-headline font-bold">{t('dashboard.client')}</h1>
           <p className="text-muted-foreground">
-            مرحباً {user?.name}. تابع حالة مهامك وطلباتك.
+            {t('common.welcome')} {user?.name}. {t('dashboard.client_subtitle')}
           </p>
         </div>
       </div>
@@ -157,7 +150,7 @@ export default function ClientDashboard({ user }: { user: User }) {
           <CardContent className="p-3 sm:p-4 md:p-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm font-medium text-muted-foreground">إجمالي الطلبات</p>
+                <p className="text-sm font-medium text-muted-foreground">{t('dashboard.total_orders')}</p>
                 <p className="text-2xl sm:text-3xl font-bold mt-2">{statistics.totalTasks}</p>
               </div>
               <div className="p-3 rounded-full bg-emerald-100 text-emerald-800">
@@ -171,7 +164,7 @@ export default function ClientDashboard({ user }: { user: User }) {
           <CardContent className="p-3 sm:p-4 md:p-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm font-medium text-muted-foreground">قيد التنفيذ</p>
+                <p className="text-sm font-medium text-muted-foreground">{t('tasks.in_progress')}</p>
                 <p className="text-2xl sm:text-3xl font-bold mt-2">{statistics.inProgress}</p>
               </div>
               <div className="p-3 rounded-full bg-yellow-100 text-yellow-800">
@@ -185,7 +178,7 @@ export default function ClientDashboard({ user }: { user: User }) {
           <CardContent className="p-3 sm:p-4 md:p-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm font-medium text-muted-foreground">مكتمل</p>
+                <p className="text-sm font-medium text-muted-foreground">{t('tasks.done')}</p>
                 <p className="text-2xl sm:text-3xl font-bold mt-2">{statistics.completed}</p>
               </div>
               <div className="p-3 rounded-full bg-green-100 text-green-800">
@@ -199,9 +192,9 @@ export default function ClientDashboard({ user }: { user: User }) {
           <CardContent className="p-3 sm:p-4 md:p-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm font-medium text-muted-foreground">إجمالي المدفوع</p>
+                <p className="text-sm font-medium text-muted-foreground">{t('dashboard.total_paid')}</p>
                 <p className="text-2xl font-bold mt-2">
-                  {statistics.totalSpent.toLocaleString()} جنيه
+                  {statistics.totalSpent.toLocaleString()} {t('common.egp')}
                 </p>
               </div>
               <div className="p-3 rounded-full bg-green-100 text-green-800">
@@ -217,7 +210,7 @@ export default function ClientDashboard({ user }: { user: User }) {
         <Card className="bg-gradient-to-br from-emerald-50 to-teal-50">
           <CardContent className="p-4 sm:p-8 text-center">
             <FileText className="h-16 w-16 mx-auto mb-4 text-emerald-600" />
-            <h2 className="text-2xl font-bold mb-2">مرحباً بك في Cveeez!</h2>
+            <h2 className="text-2xl font-bold mb-2">{t('dashboard.welcome_to_cveeez')}</h2>
             <p className="text-muted-foreground mb-4">
               لم تقم بإنشاء أي طلبات بعد. تواصل معنا لإنشاء سيرتك الذاتية الاحترافية.
             </p>

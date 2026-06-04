@@ -3,6 +3,8 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { useFirestore, useCollection } from '@/firebase';
 import { collection, query, where, Timestamp, doc, onSnapshot } from 'firebase/firestore';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { statusLabelKey } from '@/lib/status-labels';
 import type { Task, User as UserType } from '@/lib/types';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -46,6 +48,7 @@ function DashboardSkeleton() {
 
 export default function TeamLeaderDashboard({ user }: { user: UserType }) {
   const firestore = useFirestore();
+  const { t } = useLanguage();
 
   // State للرواتب المحفوظة
   const [currentMonthSalary, setCurrentMonthSalary] = useState<number | null>(null);
@@ -237,23 +240,12 @@ export default function TeamLeaderDashboard({ user }: { user: UserType }) {
     return colors[status] || 'bg-gray-100 text-gray-800';
   };
 
-  const getStatusText = (status: string) => {
-    const texts: Record<string, string> = {
-      new: 'جديد',
-      in_progress: 'قيد التنفيذ',
-      submitted: 'تم التسليم',
-      to_review: 'قيد المراجعة',
-      done: 'مكتمل',
-      cancelled: 'ملغي',
-    };
-    return texts[status] || status;
-  };
+  const getStatusText = (status: string) => t(statusLabelKey(status));
 
   if (tasksLoading || designersLoading || salariesLoading) {
     return <DashboardSkeleton />;
   }
 
-  const managerTypeLabel = isDesignerManager ? 'مدير المصممين' : 'مدير المودريتور';
   const teamRoleLabel = isDesignerManager ? 'مصمم' : 'مودريتور';
 
   return (
@@ -261,15 +253,15 @@ export default function TeamLeaderDashboard({ user }: { user: UserType }) {
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-headline font-bold">لوحة تحكم {managerTypeLabel}</h1>
+          <h1 className="text-2xl sm:text-3xl font-headline font-bold">{isDesignerManager ? t('dashboard.designer_manager') : t('dashboard.moderator_manager')}</h1>
           <p className="text-muted-foreground">
-            مرحباً {user?.name}. تابع أداء فريقك ومهامهم.
+            {t('common.welcome')} {user?.name}. {t('dashboard.team_subtitle')}
           </p>
         </div>
         <Link href="/dashboard/tasks">
           <Button>
             <FileText className="h-4 w-4 ml-2" />
-            جميع المهام
+            {t('tasks.all')}
           </Button>
         </Link>
       </div>
@@ -294,7 +286,7 @@ export default function TeamLeaderDashboard({ user }: { user: UserType }) {
           <CardContent className="p-3 sm:p-4 md:p-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm font-medium text-muted-foreground">قيد التنفيذ</p>
+                <p className="text-sm font-medium text-muted-foreground">{t('tasks.in_progress')}</p>
                 <p className="text-2xl sm:text-3xl font-bold mt-2">{statistics.inProgress}</p>
               </div>
               <div className="p-3 rounded-full bg-yellow-100 text-yellow-800">

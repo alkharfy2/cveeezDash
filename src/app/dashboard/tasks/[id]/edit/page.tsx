@@ -21,7 +21,7 @@ import { useUser, useFirestore } from '@/firebase';
 import { doc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { ArrowLeft, Save, Loader2, MessageSquare, Lock, Check, AlertCircle } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
-import { getAvailableSmsPayments, linkSmsPaymentToTask, formatSmsPaymentForDropdown } from '@/lib/sms-matching-service';
+import { getAvailableSmsPayments, linkSmsPaymentToTask, unlinkSmsPaymentFromTask, formatSmsPaymentForDropdown } from '@/lib/sms-matching-service';
 import type { SmsPayment } from '@/lib/types';
 
 const STATUS_OPTIONS = [
@@ -68,6 +68,7 @@ export default function EditTaskPage() {
   const [originalLinkedSmsId, setOriginalLinkedSmsId] = useState<string | null>(null);
   const [originalLinkedSmsId2, setOriginalLinkedSmsId2] = useState<string | null>(null);
   const [smsPaymentsLoading, setSmsPaymentsLoading] = useState(false);
+  const [unlinkingSms, setUnlinkingSms] = useState(false);
 
   // Load available SMS payments
   const loadAvailableSmsPayments = useCallback(async () => {
@@ -87,6 +88,33 @@ export default function EditTaskPage() {
   useEffect(() => {
     loadAvailableSmsPayments();
   }, [loadAvailableSmsPayments]);
+
+  // إلغاء ربط رسالة دفع (أدمن فقط) — يحرّر الرسالة ويعيد تفعيل الاختيار
+  const handleUnlinkSms = useCallback(async (paymentId: string, slot: 1 | 2) => {
+    if (!task?.id) return;
+    setUnlinkingSms(true);
+    try {
+      const result = await unlinkSmsPaymentFromTask(paymentId, task.id);
+      if (!result.success) {
+        toast({ variant: 'destructive', title: 'فشل', description: result.error || 'تعذّر إلغاء الربط' });
+        return;
+      }
+      if (slot === 1) {
+        setOriginalLinkedSmsId(null);
+        setSelectedSmsPaymentId('');
+      } else {
+        setOriginalLinkedSmsId2(null);
+        setSelectedSmsPaymentId2('');
+      }
+      await loadAvailableSmsPayments();
+      toast({ title: 'تم ✅', description: 'تم إلغاء ربط رسالة الدفع — بقت متاحة من جديد' });
+    } catch (error) {
+      console.error('Error unlinking SMS payment:', error);
+      toast({ variant: 'destructive', title: 'فشل', description: 'تعذّر إلغاء الربط' });
+    } finally {
+      setUnlinkingSms(false);
+    }
+  }, [task, toast, loadAvailableSmsPayments]);
 
   // Load task data
   useEffect(() => {
@@ -263,28 +291,38 @@ setSaving(true);
         }).catch((err) => console.error('Task trigger failed:', err));
       }
 
-      // ربط رسائل SMS بالمهمة (إذا تم اختيار رسالة جديدة)
-      try {
-        if (selectedSmsPaymentId && !originalLinkedSmsId) {
-          await linkSmsPaymentToTask(
-            firestore,
-            selectedSmsPaymentId,
-            task.id,
-            clientName,
-            false
-          );
+      // ربط رسائل SMS بالمهمة (إذا تم اختيار رسالة جديدة) — عبر السيرفر يضمن التفرّد
+      let alreadyLinkedEdit = false;
+      const linkPatchEdit: Record<string, unknown> = {};
+
+      if (selectedSmsPaymentId && !originalLinkedSmsId) {
+        try {
+          await linkSmsPaymentToTask(selectedSmsPaymentId, task.id, clientName, false);
+        } catch (smsError: unknown) {
+          console.error('Error linking SMS payment 1:', smsError);
+          if (smsError instanceof Error && smsError.message === 'PAYMENT_ALREADY_LINKED') alreadyLinkedEdit = true;
+          linkPatchEdit.linkedSmsPaymentId = null;
+          linkPatchEdit.hasUnlinkedPayment = (parseFloat(financialPaid) || 0) > 0;
         }
-        if (selectedSmsPaymentId2 && !originalLinkedSmsId2) {
-          await linkSmsPaymentToTask(
-            firestore,
-            selectedSmsPaymentId2,
-            task.id,
-            clientName,
-            false
-          );
+      }
+      if (selectedSmsPaymentId2 && !originalLinkedSmsId2) {
+        try {
+          await linkSmsPaymentToTask(selectedSmsPaymentId2, task.id, clientName, false);
+        } catch (smsError: unknown) {
+          console.error('Error linking SMS payment 2:', smsError);
+          if (smsError instanceof Error && smsError.message === 'PAYMENT_ALREADY_LINKED') alreadyLinkedEdit = true;
+          linkPatchEdit.linkedSmsPaymentId2 = null;
         }
-      } catch (smsError) {
-        console.error('Error linking SMS payments:', smsError);
+      }
+      if (Object.keys(linkPatchEdit).length > 0) {
+        await updateDoc(doc(firestore, 'tasks', task.id), linkPatchEdit).catch(() => {});
+        if (alreadyLinkedEdit) {
+          toast({
+            variant: 'destructive',
+            title: 'تنبيه',
+            description: 'رسالة الدفع دي مربوطة بمهمة تانية ❌ — اتحفظ التعديل من غير ربط الدفع.',
+          });
+        }
       }
 
       toast({
@@ -602,6 +640,18 @@ setSaving(true);
                   <span className="text-sm text-emerald-700 dark:text-emerald-300">
                     ✅ مربوطة برسالة SMS (ID: {originalLinkedSmsId.slice(-8)})
                   </span>
+                  {isAdmin && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="mr-auto text-red-600 hover:text-red-700 hover:bg-red-50"
+                      disabled={unlinkingSms}
+                      onClick={() => handleUnlinkSms(originalLinkedSmsId, 1)}
+                    >
+                      {unlinkingSms ? <Loader2 className="h-4 w-4 animate-spin" /> : 'إلغاء الربط'}
+                    </Button>
+                  )}
                 </div>
               ) : (
                 // غير مربوطة - يمكن الاختيار
@@ -659,6 +709,18 @@ setSaving(true);
                   <span className="text-sm text-emerald-700 dark:text-emerald-300">
                     ✅ مربوطة برسالة SMS (ID: {originalLinkedSmsId2.slice(-8)})
                   </span>
+                  {isAdmin && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="mr-auto text-red-600 hover:text-red-700 hover:bg-red-50"
+                      disabled={unlinkingSms}
+                      onClick={() => handleUnlinkSms(originalLinkedSmsId2, 2)}
+                    >
+                      {unlinkingSms ? <Loader2 className="h-4 w-4 animate-spin" /> : 'إلغاء الربط'}
+                    </Button>
+                  )}
                 </div>
               ) : (
                 // غير مربوطة - يمكن الاختيار

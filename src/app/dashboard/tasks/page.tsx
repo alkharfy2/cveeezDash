@@ -136,6 +136,7 @@ export default function MyTasksPage() {
   const [statusFilter, setStatusFilter] = useState<string[]>([]);
   const [priorityFilter, setPriorityFilter] = useState<TaskPriority[]>([]);
   const [paymentFilter, setPaymentFilter] = useState<PaymentStatus[]>([]);
+  const [unlinkedOnly, setUnlinkedOnly] = useState(false);
   const [designerFilter, setDesignerFilter] = useState<string>('all');
   const [moderatorFilter, setModeratorFilter] = useState<string>('all');
   const [feedbackFilter, setFeedbackFilter] = useState<string>('all');
@@ -156,6 +157,11 @@ export default function MyTasksPage() {
     const q = clientIdParam || clientPhoneParam || clientEmailParam || clientNameParam;
     if (q) {
       setSearchQuery(q);
+      setCurrentPage(1);
+    }
+    // تنبيه لوحة التحكم: عرض المهام المدفوعة غير المربوطة برسالة دفع فقط
+    if (searchParams?.get('unlinked') === '1') {
+      setUnlinkedOnly(true);
       setCurrentPage(1);
     }
   }, [searchParams]);
@@ -242,6 +248,11 @@ export default function MyTasksPage() {
       filtered = filtered.filter((task) => paymentFilter.includes((task.paymentStatus as PaymentStatus) || 'unpaid'));
     }
 
+    // المهام بمبلغ مدفوع غير مربوطة برسالة دفع
+    if (unlinkedOnly) {
+      filtered = filtered.filter((task) => (Number(task.financialPaid) || 0) > 0 && !task.linkedSmsPaymentId);
+    }
+
     if (designerFilter !== "all") {
       filtered = filtered.filter((task) => task.designerId === designerFilter);
     }
@@ -311,6 +322,7 @@ export default function MyTasksPage() {
     statusFilter,
     priorityFilter,
     paymentFilter,
+    unlinkedOnly,
     designerFilter,
     moderatorFilter,
     feedbackFilter,
@@ -397,6 +409,7 @@ export default function MyTasksPage() {
           statusFilter.length > 0 ||
           priorityFilter.length > 0 ||
           paymentFilter.length > 0 ||
+          unlinkedOnly ||
           designerFilter !== 'all' ||
           moderatorFilter !== 'all' ||
           feedbackFilter !== 'all' ||
@@ -406,7 +419,7 @@ export default function MyTasksPage() {
           createdFrom ||
           createdTo
       ),
-    [searchQuery, statusFilter, priorityFilter, paymentFilter, designerFilter, moderatorFilter, feedbackFilter, jobTitleFilter, dateFrom, dateTo, createdFrom, createdTo]
+    [searchQuery, statusFilter, priorityFilter, paymentFilter, unlinkedOnly, designerFilter, moderatorFilter, feedbackFilter, jobTitleFilter, dateFrom, dateTo, createdFrom, createdTo]
   );
 
   if (loading || usersLoading) {
@@ -431,6 +444,21 @@ export default function MyTasksPage() {
         <h1 className="text-2xl sm:text-3xl font-headline font-bold">المهام</h1>
         <p className="text-sm sm:text-base text-muted-foreground">إدارة ومتابعة جميع المهام مع فلاتر وفرز أسرع.</p>
       </div>
+
+      {/* تنبيه: عرض المهام غير المربوطة برسالة دفع فقط */}
+      {unlinkedOnly && (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 px-3 py-2">
+          <span className="text-sm text-red-700 dark:text-red-300">
+            ⚠️ عرض المهام بمبلغ مدفوع غير مربوطة برسالة دفع فقط
+          </span>
+          <button
+            onClick={() => setUnlinkedOnly(false)}
+            className="text-xs text-red-700 dark:text-red-300 underline hover:text-red-900 whitespace-nowrap"
+          >
+            عرض كل المهام
+          </button>
+        </div>
+      )}
 
       {/* Stats */}
       <div className="stats-grid">

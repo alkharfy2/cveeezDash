@@ -4,6 +4,8 @@ import React, { useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useFirestore, useCollection } from '@/firebase';
 import { collection, query, where, Timestamp } from 'firebase/firestore';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { statusLabelKey } from '@/lib/status-labels';
 import type { Task, User as UserType, Invoice, Client, Lead } from '@/lib/types';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -142,6 +144,7 @@ const MONTHLY_TASK_TARGET = 500;
 
 export default function AdminDashboard({ user }: { user: UserType }) {
   const firestore = useFirestore();
+  const { t } = useLanguage();
   const [adSpend, setAdSpend] = useState<number>(0);
 
   // جلب جميع المستخدمين
@@ -446,30 +449,9 @@ export default function AdminDashboard({ user }: { user: UserType }) {
     return colors[status] || 'bg-gray-100 text-gray-800';
   };
 
-  const getStatusText = (status: string) => {
-    const texts: Record<string, string> = {
-      new: 'جديد',
-      in_progress: 'قيد التنفيذ',
-      submitted: 'تم التسليم',
-      to_review: 'قيد المراجعة',
-      done: 'مكتمل',
-      cancelled: 'ملغي',
-    };
-    return texts[status] || status;
-  };
+  const getStatusText = (status: string) => t(statusLabelKey(status));
 
-  const getRoleText = (role: string) => {
-    const texts: Record<string, string> = {
-      admin: 'مدير',
-      moderator: 'مشرف',
-      designer: 'مصمم',
-      client: 'عميل',
-      team_leader: 'قائد فريق',
-      designer_manager: 'مدير المصممين',
-      moderator_manager: 'مدير المودريتور',
-    };
-    return texts[role] || role;
-  };
+  const getRoleText = (role: string) => t(`role.${role}`);
 
   const getRoleColor = (role: string) => {
     const colors: Record<string, string> = {
@@ -493,16 +475,35 @@ export default function AdminDashboard({ user }: { user: UserType }) {
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-headline font-bold">لوحة تحكم المدير</h1>
-          <p className="text-sm sm:text-base text-muted-foreground">مرحباً {user?.name}. نظرة شاملة على النظام.</p>
+          <h1 className="text-2xl sm:text-3xl font-headline font-bold">{t('dashboard.admin')}</h1>
+          <p className="text-sm sm:text-base text-muted-foreground">{t('common.welcome')} {user?.name}. {t('dashboard.system_overview')}</p>
         </div>
         <Link href="/dashboard/users" className="w-full sm:w-auto">
           <Button className="w-full sm:w-auto">
             <Settings className="h-4 w-4 mr-2" />
-            إدارة المستخدمين
+            {t('users.title')}
           </Button>
         </Link>
       </div>
+
+      {/* تنبيه: مهام بمبلغ مدفوع غير مربوطة برسالة دفع (كل النظام) */}
+      {(() => {
+        const unlinked = (tasks || []).filter((tk) => (Number(tk.financialPaid) || 0) > 0 && !tk.linkedSmsPaymentId).length;
+        if (!unlinked) return null;
+        return (
+          <Link href="/dashboard/tasks?unlinked=1" className="block">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 px-4 py-3 hover:bg-red-100 dark:hover:bg-red-950/50 transition-colors">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-5 w-5 text-red-600 shrink-0" />
+                <span className="text-sm font-medium text-red-800 dark:text-red-300">
+                  {unlinked} {t('dashboard.unlinked_payments')} — {t('dashboard.unlinked_payments_alert')}
+                </span>
+              </div>
+              <span className="text-xs text-red-700 dark:text-red-300 underline whitespace-nowrap">{t('common.view')}</span>
+            </div>
+          </Link>
+        );
+      })()}
 
       {/* ═══ Revenue Forecasting Widgets ═══ */}
       {forecastData && (
@@ -716,7 +717,7 @@ export default function AdminDashboard({ user }: { user: UserType }) {
             <div className="flex items-center gap-2">
               <FileText className="h-4 w-4 text-teal-600" />
               <div>
-                <p className="text-xs text-muted-foreground">جديد</p>
+                <p className="text-xs text-muted-foreground">{t('tasks.new')}</p>
                 <p className="text-lg sm:text-xl font-bold">{statistics.newTasks}</p>
               </div>
             </div>
@@ -727,7 +728,7 @@ export default function AdminDashboard({ user }: { user: UserType }) {
             <div className="flex items-center gap-2">
               <Clock className="h-4 w-4 text-yellow-600" />
               <div>
-                <p className="text-xs text-muted-foreground">قيد التنفيذ</p>
+                <p className="text-xs text-muted-foreground">{t('tasks.in_progress')}</p>
                 <p className="text-lg sm:text-xl font-bold">{statistics.inProgressTasks}</p>
               </div>
             </div>
@@ -738,7 +739,7 @@ export default function AdminDashboard({ user }: { user: UserType }) {
             <div className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4 text-red-600" />
               <div>
-                <p className="text-xs text-muted-foreground">متأخر</p>
+                <p className="text-xs text-muted-foreground">{t('tasks.overdue')}</p>
                 <p className="text-xl font-bold">{statistics.overdueTasks}</p>
               </div>
             </div>

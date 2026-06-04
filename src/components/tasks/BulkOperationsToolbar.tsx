@@ -23,6 +23,7 @@ import {
   MoreHorizontal,
 } from 'lucide-react';
 import { BulkOperationsHook } from '@/hooks/use-bulk-operations';
+import { useLanguage } from '@/contexts/LanguageContext';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -104,6 +105,7 @@ export function BulkOperationsToolbar({
   tasks = [],
   designers = [],
 }: BulkOperationsToolbarProps) {
+  const { t } = useLanguage();
   const [selectedStatus, setSelectedStatus] = useState<string>('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showArchiveConfirm, setShowArchiveConfirm] = useState(false);
@@ -253,12 +255,12 @@ export function BulkOperationsToolbar({
                   <SelectValue placeholder="تغيير الحالة" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="new">جديد</SelectItem>
-                  <SelectItem value="in_progress">قيد التنفيذ</SelectItem>
-                  <SelectItem value="submitted">تم التسليم</SelectItem>
-                  <SelectItem value="to_review">قيد المراجعة</SelectItem>
-                  <SelectItem value="done">مكتمل</SelectItem>
-                  <SelectItem value="cancelled">ملغي</SelectItem>
+                  <SelectItem value="new">{t('tasks.new')}</SelectItem>
+                  <SelectItem value="in_progress">{t('tasks.in_progress')}</SelectItem>
+                  <SelectItem value="submitted">{t('tasks.submitted')}</SelectItem>
+                  <SelectItem value="to_review">{t('tasks.to_review')}</SelectItem>
+                  <SelectItem value="done">{t('tasks.done')}</SelectItem>
+                  <SelectItem value="cancelled">{t('tasks.cancelled')}</SelectItem>
                 </SelectContent>
               </Select>
 

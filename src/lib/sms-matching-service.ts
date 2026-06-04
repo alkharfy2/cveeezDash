@@ -9,13 +9,12 @@ import {
   where,
   orderBy,
   getDocs,
-  doc,
-  updateDoc,
   Timestamp,
   Firestore,
   limit,
 } from 'firebase/firestore';
 import type { SmsPayment } from './types';
+import { apiFetch } from './api-client';
 
 /**
  * جلب رسائل الدفع المتاحة (غير مطابقة) خلال الـ 48 ساعة الأخيرة
@@ -222,52 +221,48 @@ export async function findMatchingPayments(
 }
 
 /**
- * ربط رسالة دفع بمهمة
+ * ربط رسالة دفع بمهمة (عبر السيرفر — يضمن التفرّد ذرّيًا)
+ *
+ * يكتب على sms_payments من خلال Admin SDK داخل transaction، فبيشتغل للمودريتور
+ * (اللي مايقدرش يكتب على المجموعة من الـ client) وبيمنع ربط نفس الرسالة بمهمتين.
+ * بيرمي Error('PAYMENT_ALREADY_LINKED') لو الرسالة مربوطة بمهمة تانية.
  */
 export async function linkSmsPaymentToTask(
-  db: Firestore,
   paymentId: string,
   taskId: string,
   clientName: string,
   fromScreenshot: boolean = false
 ): Promise<void> {
-  const paymentRef = doc(db, 'sms_payments', paymentId);
-  
-  await updateDoc(paymentRef, {
-    isMatched: true,
-    matchedTaskId: taskId,
-    matchedAt: Timestamp.now(),
-    matchedClientName: clientName,
-    matchedFromScreenshot: fromScreenshot,
+  const res = await apiFetch('/api/tasks/link-payment', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paymentId, taskId, clientName, fromScreenshot }),
   });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data?.error || 'LINK_FAILED');
+  }
 }
 
 /**
- * إلغاء ربط رسالة دفع من مهمة (للأدمن فقط)
+ * إلغاء ربط رسالة دفع من مهمة (للأدمن فقط — يُفرض السيرفر-سايد)
  */
 export async function unlinkSmsPaymentFromTask(
-  db: Firestore,
   paymentId: string,
-  userRole: string
+  taskId: string
 ): Promise<{ success: boolean; error?: string }> {
-  // التحقق من صلاحية الأدمن
-  if (userRole !== 'admin') {
-    return {
-      success: false,
-      error: 'فقط الأدمن يمكنه إلغاء ربط رسائل الدفع',
-    };
-  }
-
-  const paymentRef = doc(db, 'sms_payments', paymentId);
-  
-  await updateDoc(paymentRef, {
-    isMatched: false,
-    matchedTaskId: null,
-    matchedAt: null,
-    matchedClientName: null,
-    matchedFromScreenshot: null,
+  const res = await apiFetch('/api/tasks/unlink-payment', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ paymentId, taskId }),
   });
-
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    if (data?.error === 'forbidden') {
+      return { success: false, error: 'فقط الأدمن يمكنه إلغاء ربط رسائل الدفع' };
+    }
+    return { success: false, error: data?.error || 'UNLINK_FAILED' };
+  }
   return { success: true };
 }
 

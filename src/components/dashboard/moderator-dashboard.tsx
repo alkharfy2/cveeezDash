@@ -16,8 +16,10 @@ import KpiCard from "@/components/dashboard/kpi-card";
 import RecentTasks from "@/components/dashboard/recent-tasks";
 import DueSoonTasks from "@/components/dashboard/due-soon-tasks";
 import { PointsCard } from "@/components/dashboard/leaderboard";
-import { Wallet, History, CreditCard, Target, BriefcaseBusiness, Clock, CalendarCheck, CheckCircle, TrendingUp, PlusCircle, Trophy } from "lucide-react";
+import { Wallet, History, CreditCard, Target, BriefcaseBusiness, Clock, CalendarCheck, CheckCircle, TrendingUp, PlusCircle, Trophy, AlertTriangle } from "lucide-react";
+import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { useCollection, useFirestore } from "@/firebase";
 import { collection, query, where, Timestamp, doc, onSnapshot } from "firebase/firestore";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -67,6 +69,7 @@ function TaskSkeleton() {
 
 export default function ModeratorDashboard({ user }: { user: User }) {
   const firestore = useFirestore();
+  const { t } = useLanguage();
 
   // State للرواتب المحفوظة من collection salaries
   const [currentMonthSalary, setCurrentMonthSalary] = useState<number | null>(null);
@@ -210,7 +213,7 @@ export default function ModeratorDashboard({ user }: { user: User }) {
   }, [moderatorTasks, currentMonthSalary, previousMonthSalary, user]);
 
   const kpiCalculations = React.useMemo(() => {
-    if (!moderatorTasks) return { openForReview: 0, overdue: 0, todayDeliveries: 0, doneLast7Days: 0, paidLast7Days: 0 };
+    if (!moderatorTasks) return { openForReview: 0, overdue: 0, todayDeliveries: 0, doneLast7Days: 0, paidLast7Days: 0, unlinkedPayments: 0 };
     const now = new Date();
     const sevenDaysAgo = subDays(now, 7);
     const startOfToday = startOfDay(now);
@@ -219,12 +222,15 @@ export default function ModeratorDashboard({ user }: { user: User }) {
     const overdue = moderatorTasks.filter(t => !['done', 'cancelled'].includes(t.status) && isBefore(new Date(t.dueDate), now)).length;
     const todayDeliveries = moderatorTasks.filter(t => t.completedAt && isSameDay(new Date(t.completedAt), startOfToday)).length;
     const doneLast7Days = moderatorTasks.filter(t => t.completedAt && isAfter(new Date(t.completedAt), sevenDaysAgo)).length;
-    
+
     const paidLast7Days = moderatorTasks
       .filter(t => t.completedAt && isAfter(new Date(t.completedAt), sevenDaysAgo) && t.status === 'done')
       .reduce((sum, task) => sum + task.financialPaid, 0);
 
-    return { openForReview, overdue, todayDeliveries, doneLast7Days, paidLast7Days };
+    // مهام بمبلغ مدفوع غير مربوطة برسالة دفع (يُحسب من المصدر لا من العلامة المخزّنة)
+    const unlinkedPayments = moderatorTasks.filter(t => (Number(t.financialPaid) || 0) > 0 && !t.linkedSmsPaymentId).length;
+
+    return { openForReview, overdue, todayDeliveries, doneLast7Days, paidLast7Days, unlinkedPayments };
   }, [moderatorTasks]);
 
   const dueSoonTasks = React.useMemo(() => {
@@ -251,41 +257,41 @@ export default function ModeratorDashboard({ user }: { user: User }) {
     <div className="flex flex-col gap-4 sm:gap-8">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-            <h1 className="font-headline text-2xl sm:text-3xl font-bold text-foreground">Moderator Dashboard</h1>
-            <p className="text-muted-foreground">Welcome back, {user?.name || 'Moderator'}. Here's your performance overview.</p>
+            <h1 className="font-headline text-2xl sm:text-3xl font-bold text-foreground">{t('dashboard.moderator')}</h1>
+            <p className="text-muted-foreground">{t('dashboard.welcome_back')}, {user?.name || 'Moderator'}. {t('dashboard.performance_overview')}.</p>
         </div>
         <Button>
           <PlusCircle />
-          <span>Create Task</span>
+          <span>{t('nav.create_task')}</span>
         </Button>
       </div>
 
       <section aria-labelledby="financials-title">
-        <h2 id="financials-title" className="sr-only">Financials</h2>
+        <h2 id="financials-title" className="sr-only">{t('dashboard.financials')}</h2>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
           <FinancialCard
-            title="Net Earnings (Current Month)"
+            title={t('dashboard.net_earnings_current')}
             value={financialCalculations.currentMonthNet}
             icon={Wallet}
             color="bg-emerald-100 text-emerald-800"
             isCurrency
           />
           <FinancialCard
-            title="Net Earnings (Previous Month)"
+            title={t('dashboard.net_earnings_previous')}
             value={financialCalculations.previousMonthNet}
             icon={History}
             color="bg-teal-100 text-teal-800"
             isCurrency
           />
-          <FinancialCard 
-            title="Total Paid (Current Month)"
+          <FinancialCard
+            title={t('dashboard.total_paid_current')}
             value={financialCalculations.currentMonthTotalPaid}
             icon={CreditCard}
             color="bg-cyan-100 text-cyan-800"
             isCurrency
           />
-          <FinancialCard 
-            title="Monthly Target"
+          <FinancialCard
+            title={t('dashboard.monthly_target')}
             value={financialCalculations.targetProgress}
             icon={Target}
             color="bg-orange-100 text-orange-800"
@@ -297,13 +303,21 @@ export default function ModeratorDashboard({ user }: { user: User }) {
       </section>
 
       <section aria-labelledby="kpis-title">
-        <h2 id="kpis-title" className="sr-only">Key Performance Indicators</h2>
-        <div className="grid grid-cols-2 gap-2 sm:gap-3 md:gap-4 sm:grid-cols-3 lg:grid-cols-5">
-          <KpiCard title="Open for Review" value={kpiCalculations.openForReview} icon={BriefcaseBusiness} />
-          <KpiCard title="Overdue" value={kpiCalculations.overdue} icon={Clock} isCritical={kpiCalculations.overdue > 0} />
-          <KpiCard title="Today's Deliveries" value={kpiCalculations.todayDeliveries} icon={CalendarCheck} />
-          <KpiCard title="Done Last 7 Days" value={kpiCalculations.doneLast7Days} icon={CheckCircle} />
-          <KpiCard title="Paid Last 7 Days" value={`EGP ${kpiCalculations.paidLast7Days.toLocaleString()}`} icon={TrendingUp} />
+        <h2 id="kpis-title" className="sr-only">{t('dashboard.kpis')}</h2>
+        <div className="grid grid-cols-2 gap-2 sm:gap-3 md:gap-4 sm:grid-cols-3 lg:grid-cols-6">
+          <KpiCard title={t('dashboard.open_for_review')} value={kpiCalculations.openForReview} icon={BriefcaseBusiness} />
+          <KpiCard title={t('dashboard.overdue')} value={kpiCalculations.overdue} icon={Clock} isCritical={kpiCalculations.overdue > 0} />
+          <KpiCard title={t('dashboard.todays_deliveries')} value={kpiCalculations.todayDeliveries} icon={CalendarCheck} />
+          <KpiCard title={t('dashboard.done_last_7')} value={kpiCalculations.doneLast7Days} icon={CheckCircle} />
+          <KpiCard title={t('dashboard.paid_last_7')} value={`EGP ${kpiCalculations.paidLast7Days.toLocaleString()}`} icon={TrendingUp} />
+          <Link href="/dashboard/tasks?unlinked=1" className="block">
+            <KpiCard
+              title={t('dashboard.unlinked_payments')}
+              value={kpiCalculations.unlinkedPayments}
+              icon={AlertTriangle}
+              isCritical={kpiCalculations.unlinkedPayments > 0}
+            />
+          </Link>
         </div>
       </section>
       
@@ -320,7 +334,7 @@ export default function ModeratorDashboard({ user }: { user: User }) {
       <section aria-labelledby="points-title">
         <h2 id="points-title" className="text-xl font-bold mb-4 flex items-center gap-2">
           <Trophy className="h-5 w-5 text-yellow-500" />
-          نقاطك ومستواك
+          {t('dashboard.your_points')}
         </h2>
         <PointsCard user={user} />
       </section>

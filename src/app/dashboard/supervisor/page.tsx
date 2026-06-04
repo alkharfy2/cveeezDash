@@ -276,6 +276,18 @@ export default function SupervisorDashboardPage() {
       });
     }
 
+    // مهام بمبلغ مدفوع غير مربوطة برسالة دفع (كل النظام)
+    const unlinkedPaid = tasks.filter(t => (Number(t.financialPaid) || 0) > 0 && !t.linkedSmsPaymentId).length;
+    if (unlinkedPaid > 0) {
+      list.push({
+        type: 'warning',
+        title: `${unlinkedPaid} مهمة بدون رسالة دفع مربوطة`,
+        message: 'مهام بمبلغ مدفوع لكن غير مربوطة برسالة دفع — راجِعها',
+        link: '/dashboard/tasks?unlinked=1',
+        linkText: 'عرض المهام',
+      });
+    }
+
     // عملاء في "يفكر" أكتر من 48 ساعة بدون متابعة
     const staleThinking = leads.filter(l => {
       if (l.stage !== 'thinking') return false;

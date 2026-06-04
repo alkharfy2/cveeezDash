@@ -10,7 +10,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useToast } from '@/hooks/use-toast';
 import { useRouter } from 'next/navigation';
 import { useUser, useFirestore } from '@/firebase';
-import { collection, addDoc, serverTimestamp, query, where, getDocs, orderBy } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp, query, where, getDocs, orderBy, doc, updateDoc } from 'firebase/firestore';
 import { Save, Loader2, Megaphone, AlertCircle, Zap } from 'lucide-react';
 import { uploadMultipleFiles } from '@/lib/storage-service';
 import { STORAGE_FOLDERS } from '@/lib/r2';
@@ -665,32 +665,42 @@ export default function CreateTaskPage() {
         // لا نوقف العملية إذا فشلت الإشعارات
       }
 
-      // ربط رسائل SMS بالمهمة
-      try {
-        const fromScreenshot = autoMatchedPayment !== null;
-        
-        if (selectedSmsPaymentId) {
-          await linkSmsPaymentToTask(
-            firestore,
-            selectedSmsPaymentId,
-            docRef.id,
-            clientName,
-            fromScreenshot
-          );
+      // ربط رسائل SMS بالمهمة (عبر السيرفر — يضمن عدم ربط نفس الرسالة بمهمتين)
+      const fromScreenshot = autoMatchedPayment !== null;
+      let alreadyLinked = false;
+      const linkPatch: Record<string, unknown> = {};
+
+      if (selectedSmsPaymentId) {
+        try {
+          await linkSmsPaymentToTask(selectedSmsPaymentId, docRef.id, clientName, fromScreenshot);
+        } catch (smsError: unknown) {
+          console.error('Error linking SMS payment 1:', smsError);
+          if (smsError instanceof Error && smsError.message === 'PAYMENT_ALREADY_LINKED') alreadyLinked = true;
+          // الربط فشل → نصحّح بيانات المهمة فلا تدّعي إنها مربوطة
+          linkPatch.linkedSmsPaymentId = null;
+          linkPatch.hasUnlinkedPayment = parseFloat(financialPaid) > 0;
         }
-        
-        if (selectedSmsPaymentId2) {
-          await linkSmsPaymentToTask(
-            firestore,
-            selectedSmsPaymentId2,
-            docRef.id,
-            clientName,
-            false
-          );
+      }
+
+      if (selectedSmsPaymentId2) {
+        try {
+          await linkSmsPaymentToTask(selectedSmsPaymentId2, docRef.id, clientName, false);
+        } catch (smsError: unknown) {
+          console.error('Error linking SMS payment 2:', smsError);
+          if (smsError instanceof Error && smsError.message === 'PAYMENT_ALREADY_LINKED') alreadyLinked = true;
+          linkPatch.linkedSmsPaymentId2 = null;
         }
-      } catch (smsError) {
-        console.error('Error linking SMS payments:', smsError);
-        // لا نوقف العملية إذا فشل الربط
+      }
+
+      if (Object.keys(linkPatch).length > 0) {
+        await updateDoc(doc(firestore, 'tasks', docRef.id), linkPatch).catch(() => {});
+        if (alreadyLinked) {
+          toast({
+            variant: 'destructive',
+            title: 'تنبيه',
+            description: 'رسالة الدفع دي مربوطة بمهمة تانية ❌ — اتحفظت المهمة من غير ربط الدفع.',
+          });
+        }
       }
 
       toast({ title: 'نجح!', description: 'تم حفظ المهمة بنجاح ✅' });
