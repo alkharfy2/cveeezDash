@@ -80,7 +80,6 @@ export async function saveInboundMessage(webhookData: any): Promise<void> {
       serviceWindowExpiresAt: Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000),
       status: 'active',
       updatedAt: now,
-      windowReopenAttempts: 0,
     };
     if (isCtwa && fepExpiry) {
       convUpdate.fepExpiresAt = fepExpiry;

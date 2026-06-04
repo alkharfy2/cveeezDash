@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card } from '@/components/ui/card';
 import { useToast } from '@/hooks/use-toast';
-import { Loader2, Save, ArrowRight, Sparkles, Clock, MessageSquare } from 'lucide-react';
+import { Loader2, Save, ArrowRight, Sparkles, MessageSquare } from 'lucide-react';
 import { apiFetch } from "@/lib/api-client";
 
 const ALLOWED_ROLES = ['admin', 'moderator_manager', 'team_leader'];
@@ -19,14 +19,6 @@ interface TaskTemplates {
   delayMinutes: number;
   language: string;
   templates: { in_progress?: string; to_review?: string; submitted?: string; done?: string; revision?: string };
-}
-
-interface WindowSettings {
-  autoTemplateOnWindowClose: boolean;
-  windowCloseTemplateName: string;
-  windowCloseTemplateLanguage: string;
-  windowCloseMaxRetries: number;
-  proactiveBeforeCloseHours: number;
 }
 
 type SmartSegmentKey = 'cold_silent' | 'details_no_buy' | 'price_ghost' | 'post_sale';
@@ -74,13 +66,6 @@ export default function FollowUpSettingsPage() {
     language: 'ar',
     templates: { to_review: 'cveeez_task_review', submitted: 'cveeez_task_delivered' },
   });
-  const [windowSettings, setWindowSettings] = useState<WindowSettings>({
-    autoTemplateOnWindowClose: true,
-    windowCloseTemplateName: 'cveeez_returning_client',
-    windowCloseTemplateLanguage: 'ar',
-    windowCloseMaxRetries: 1,
-    proactiveBeforeCloseHours: 2,
-  });
   const [smartFollowUp, setSmartFollowUp] = useState<SmartFollowUpSettings>({
     enabled: true,
     segments: { cold_silent: true, details_no_buy: true, price_ghost: true, post_sale: true },
@@ -100,7 +85,6 @@ export default function FollowUpSettingsPage() {
         const res = await apiFetch('/api/whatsapp/settings');
         const data = await res.json();
         if (data.taskTemplates) setTaskTemplates(data.taskTemplates);
-        if (data.window) setWindowSettings(data.window);
         if (data.smartFollowUp) setSmartFollowUp(data.smartFollowUp);
 
         // Lightweight stats from scheduled_messages collection
@@ -128,7 +112,7 @@ export default function FollowUpSettingsPage() {
       const res = await apiFetch('/api/whatsapp/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ taskTemplates, window: windowSettings, smartFollowUp }),
+        body: JSON.stringify({ taskTemplates, smartFollowUp }),
       });
       if (!res.ok) throw new Error('فشل الحفظ');
       toast({ title: 'تم الحفظ', description: 'الإعدادات محفوظة' });
@@ -240,69 +224,6 @@ export default function FollowUpSettingsPage() {
               />
             </div>
           ))}
-        </div>
-      </Card>
-
-      {/* Section 2: Proactive Window Reopen */}
-      <Card className="p-6 space-y-4">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-semibold flex items-center gap-2">
-              <Clock className="h-5 w-5 text-purple-600" />
-              إعادة فتح نافذة المحادثة (استباقي)
-            </h2>
-            <p className="text-sm text-muted-foreground mt-1">
-              يبعت قالب قبل انتهاء الـ24 ساعة بـ{windowSettings.proactiveBeforeCloseHours} ساعات للحفاظ على نافذة الرد المجانية
-            </p>
-          </div>
-          <Switch
-            checked={windowSettings.autoTemplateOnWindowClose}
-            onCheckedChange={(v) => setWindowSettings({ ...windowSettings, autoTemplateOnWindowClose: v })}
-          />
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="space-y-2">
-            <Label>قبل الإغلاق بـ (ساعات)</Label>
-            <Input
-              type="number"
-              min={1}
-              max={12}
-              value={windowSettings.proactiveBeforeCloseHours}
-              onChange={(e) => setWindowSettings({ ...windowSettings, proactiveBeforeCloseHours: parseInt(e.target.value) || 2 })}
-              disabled={!windowSettings.autoTemplateOnWindowClose}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label>أقصى محاولات لكل عميل</Label>
-            <Input
-              type="number"
-              min={1}
-              max={5}
-              value={windowSettings.windowCloseMaxRetries}
-              onChange={(e) => setWindowSettings({ ...windowSettings, windowCloseMaxRetries: parseInt(e.target.value) || 1 })}
-              disabled={!windowSettings.autoTemplateOnWindowClose}
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="space-y-2">
-            <Label>اسم القالب</Label>
-            <Input
-              value={windowSettings.windowCloseTemplateName}
-              onChange={(e) => setWindowSettings({ ...windowSettings, windowCloseTemplateName: e.target.value })}
-              disabled={!windowSettings.autoTemplateOnWindowClose}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label>اللغة</Label>
-            <Input
-              value={windowSettings.windowCloseTemplateLanguage}
-              onChange={(e) => setWindowSettings({ ...windowSettings, windowCloseTemplateLanguage: e.target.value })}
-              disabled={!windowSettings.autoTemplateOnWindowClose}
-            />
-          </div>
         </div>
       </Card>
 

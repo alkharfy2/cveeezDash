@@ -4,7 +4,7 @@ import { apiFetch } from '@/lib/api-client';
 import { useState, useEffect } from 'react';
 import { useUser } from '@/firebase';
 import { useRouter } from 'next/navigation';
-import { Loader2, Sparkles, Users, Clock, Plus, Trash2, ArrowRight, Timer } from 'lucide-react';
+import { Loader2, Sparkles, Users, Clock, Plus, Trash2, ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
@@ -79,13 +79,6 @@ export default function WhatsAppSettingsPage() {
     { delayHours: 96, message: '' },
   ]);
 
-  // Window reopen settings
-  const [windowAutoTemplate, setWindowAutoTemplate] = useState(false);
-  const [windowTemplateName, setWindowTemplateName] = useState('hello_world');
-  const [windowTemplateLanguage, setWindowTemplateLanguage] = useState('en_US');
-  const [windowMaxRetries, setWindowMaxRetries] = useState(1);
-  const [windowDelayMinutes, setWindowDelayMinutes] = useState(30);
-
   // Auth guard
   useEffect(() => {
     if (!userLoading && (!user || userRole !== 'admin')) {
@@ -114,13 +107,6 @@ export default function WhatsAppSettingsPage() {
         if (data.followUp) {
           setFollowUpEnabled(data.followUp.enabled ?? false);
           if (data.followUp.followUps?.length) setFollowUps(data.followUp.followUps);
-        }
-        if (data.window) {
-          setWindowAutoTemplate(data.window.autoTemplateOnWindowClose ?? false);
-          setWindowTemplateName(data.window.windowCloseTemplateName ?? 'hello_world');
-          setWindowTemplateLanguage(data.window.windowCloseTemplateLanguage ?? 'en_US');
-          setWindowMaxRetries(data.window.windowCloseMaxRetries ?? 1);
-          setWindowDelayMinutes(data.window.windowCloseDelayMinutes ?? 30);
         }
       })
       .catch(console.error)
@@ -494,106 +480,6 @@ export default function WhatsAppSettingsPage() {
               }}
             >
               حفظ إعدادات المتابعة
-            </Button>
-          </div>
-        )}
-      </div>
-
-      {/* Window Reopen Settings Card */}
-      <div className="bg-white dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-5">
-        <div className="flex items-center gap-2">
-          <Timer className="h-5 w-5 text-orange-500" />
-          <h2 className="font-semibold text-base">إعادة فتح النافذة (Template تلقائي)</h2>
-        </div>
-
-        <div className="flex items-center justify-between py-3 border-b border-slate-100 dark:border-slate-800">
-          <div>
-            <p className="text-sm font-medium">تفعيل الإرسال التلقائي</p>
-            <p className="text-xs text-muted-foreground">إرسال Template عند إغلاق نافذة الـ 24 ساعة</p>
-          </div>
-          <Switch
-            checked={windowAutoTemplate}
-            onCheckedChange={(v) => {
-              setWindowAutoTemplate(v);
-            }}
-            disabled={settingsLoading}
-          />
-        </div>
-
-        {windowAutoTemplate && (
-          <div className="space-y-4">
-            <div>
-              <label className="text-xs font-medium">اسم القالب (Template Name)</label>
-              <Input
-                value={windowTemplateName}
-                onChange={e => setWindowTemplateName(e.target.value)}
-                placeholder="hello_world"
-                dir="ltr"
-                className="h-8 text-sm mt-1"
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs font-medium">لغة القالب</label>
-                <Select value={windowTemplateLanguage} onValueChange={setWindowTemplateLanguage}>
-                  <SelectTrigger className="h-8 text-sm mt-1">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="en_US">English</SelectItem>
-                    <SelectItem value="ar">العربية</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <label className="text-xs font-medium">أقصى عدد محاولات</label>
-                <Input
-                  type="number"
-                  min={1}
-                  max={3}
-                  value={windowMaxRetries}
-                  onChange={e => setWindowMaxRetries(Number(e.target.value) || 1)}
-                  className="h-8 text-sm mt-1"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="text-xs font-medium">تأخير بعد إغلاق النافذة (بالدقائق)</label>
-              <Input
-                type="number"
-                min={5}
-                max={120}
-                value={windowDelayMinutes}
-                onChange={e => setWindowDelayMinutes(Number(e.target.value) || 30)}
-                className="h-8 text-sm mt-1"
-              />
-              <p className="text-[10px] text-muted-foreground mt-1">يُفضل 30 دقيقة لإعطاء فرصة للعميل يرد</p>
-            </div>
-            <Button
-              size="sm"
-              className="w-full h-9 text-sm"
-              disabled={settingsLoading}
-              onClick={async () => {
-                setSettingsLoading(true);
-                try {
-                  await apiFetch('/api/whatsapp/settings', {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      window: {
-                        autoTemplateOnWindowClose: windowAutoTemplate,
-                        windowCloseTemplateName: windowTemplateName,
-                        windowCloseTemplateLanguage: windowTemplateLanguage,
-                        windowCloseMaxRetries: windowMaxRetries,
-                        windowCloseDelayMinutes: windowDelayMinutes,
-                      },
-                    }),
-                  });
-                } catch (e) { console.error(e); }
-                setSettingsLoading(false);
-              }}
-            >
-              حفظ إعدادات إعادة فتح النافذة
             </Button>
           </div>
         )}

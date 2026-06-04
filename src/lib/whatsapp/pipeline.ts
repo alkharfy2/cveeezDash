@@ -1,7 +1,6 @@
 import { getDb, normalizePhone, Timestamp } from './db';
 import { findClientByPhone } from './conversations';
 import { saveOutboundMessage } from './messages';
-import { getWindowReopenSettings } from './settings';
 import type { WhatsAppMessageType } from '../types';
 
 // ====== Client & Lead Creation ======
@@ -154,81 +153,7 @@ export async function processAutoFollowUps(): Promise<{ sent: number; errors: nu
   // follow-up engine (src/lib/smart-follow-up-engine.ts), which now owns all follow-ups.
   // This function now only keeps the conversation window healthy and drains scheduled sends.
 
-  // Part 3: Proactive window reopen — fires before the 24h service window
-  // (or 72h FEP window for CTWA leads) closes, so we keep the channel open
-  // for free-form follow-up. Skips conversations already handled by the
-  // task-status trigger (those already have a recent outbound template).
-  try {
-    const windowSettings = await getWindowReopenSettings();
-    if (windowSettings.autoTemplateOnWindowClose && windowSettings.windowCloseTemplateName) {
-      const now2 = Date.now();
-      const proactiveMs = windowSettings.proactiveBeforeCloseHours * 60 * 60 * 1000;
-      const horizon = Timestamp.fromMillis(now2 + proactiveMs);
-      const nowTs = Timestamp.fromMillis(now2);
-
-      // Conversations whose service window expires within the next N hours.
-      // We trigger here (proactive) — keeps a free template send while the
-      // window is still open instead of waiting for it to close.
-      const windowClosingSnap = await db.collection('whatsapp_conversations')
-        .where('status', '==', 'active')
-        .where('serviceWindowExpiresAt', '>=', nowTs)
-        .where('serviceWindowExpiresAt', '<=', horizon)
-        .limit(50)
-        .get();
-
-      for (const doc of windowClosingSnap.docs) {
-        const conv = doc.data();
-        const conversationId = doc.id;
-
-        if (conv.lastMessageDirection !== 'inbound') continue;
-        if (conv.status === 'resolved') continue;
-        const tags = conv.tags || [];
-        if (tags.includes('purchased') || tags.includes('lost') || tags.includes('bad_client')) continue;
-
-        const attempts = conv.windowReopenAttempts || 0;
-        if (attempts >= windowSettings.windowCloseMaxRetries) continue;
-
-        // Skip if a task-status template was already sent in the last 30 min
-        // (avoid double-templating the same conversation).
-        const recentOutboundSnap = await db.collection('whatsapp_messages')
-          .where('conversationId', '==', conversationId)
-          .where('direction', '==', 'outbound')
-          .where('type', '==', 'template')
-          .where('timestamp', '>=', Timestamp.fromMillis(now2 - 30 * 60 * 1000))
-          .limit(1)
-          .get();
-        if (!recentOutboundSnap.empty) continue;
-
-        try {
-          const { sendTemplateMessage } = await import('@/lib/whatsapp-api');
-          const phone = conv.clientPhone?.replace(/[^0-9]/g, '') || conversationId;
-          const waMessageId = await sendTemplateMessage(
-            phone,
-            windowSettings.windowCloseTemplateName,
-            windowSettings.windowCloseTemplateLanguage
-          );
-
-          await saveOutboundMessage({
-            to: phone,
-            type: 'template' as WhatsAppMessageType,
-            content: { templateName: windowSettings.windowCloseTemplateName },
-            waMessageId,
-            sentBy: 'auto-window-reopen',
-          });
-
-          await doc.ref.update({ windowReopenAttempts: attempts + 1, updatedAt: Timestamp.now() });
-          sent++;
-        } catch (err) {
-          console.error(`Window reopen error for ${conversationId}:`, err);
-          errors++;
-        }
-      }
-    }
-  } catch (windowErr) {
-    console.error('Window reopen scan error:', windowErr);
-  }
-
-  // Part 4: Process scheduled messages
+  // Part 4: Process scheduled messages (task-status templates etc.)
   try {
     const nowScheduled = Timestamp.now();
     const scheduledSnap = await db.collection('scheduled_messages')

@@ -150,46 +150,6 @@ export async function updateFollowUpSettings(settings: Partial<FollowUpSettings>
   await db.collection('whatsapp_settings').doc('follow_up').set(settings, { merge: true });
 }
 
-// ====== Window Reopen Settings ======
-
-export interface WindowReopenSettings {
-  autoTemplateOnWindowClose: boolean;
-  windowCloseTemplateName: string;
-  windowCloseTemplateLanguage: string;
-  windowCloseMaxRetries: number;
-  windowCloseDelayMinutes: number;
-  proactiveBeforeCloseHours: number;
-}
-
-const DEFAULT_WINDOW_REOPEN_SETTINGS: WindowReopenSettings = {
-  autoTemplateOnWindowClose: true,
-  windowCloseTemplateName: 'cveeez_returning_client',
-  windowCloseTemplateLanguage: 'ar',
-  windowCloseMaxRetries: 1,
-  windowCloseDelayMinutes: 30,
-  proactiveBeforeCloseHours: 2,
-};
-
-export async function getWindowReopenSettings(): Promise<WindowReopenSettings> {
-  const db = getDb();
-  const snap = await db.collection('whatsapp_settings').doc('window').get();
-  if (!snap.exists) return DEFAULT_WINDOW_REOPEN_SETTINGS;
-  const data = snap.data()!;
-  return {
-    autoTemplateOnWindowClose: data.autoTemplateOnWindowClose ?? true,
-    windowCloseTemplateName: data.windowCloseTemplateName ?? 'cveeez_returning_client',
-    windowCloseTemplateLanguage: data.windowCloseTemplateLanguage ?? 'ar',
-    windowCloseMaxRetries: data.windowCloseMaxRetries ?? 1,
-    windowCloseDelayMinutes: data.windowCloseDelayMinutes ?? 30,
-    proactiveBeforeCloseHours: data.proactiveBeforeCloseHours ?? 2,
-  };
-}
-
-export async function updateWindowReopenSettings(settings: Partial<WindowReopenSettings>): Promise<void> {
-  const db = getDb();
-  await db.collection('whatsapp_settings').doc('window').set(settings, { merge: true });
-}
-
 // ====== Smart In-Window Follow-Up Settings ======
 // Drives the AI follow-up engine: free-form messages, in-window only (zero templates).
 
