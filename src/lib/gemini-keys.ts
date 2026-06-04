@@ -9,17 +9,20 @@
  * `vercel env add` over stdin).
  */
 export function getGeminiKeys(): string[] {
-  const raw = [
-    process.env.GEMINI_API_KEY,
-    process.env.GEMINI_API_KEY_2,
-    process.env.GEMINI_API_KEY_3,
-    process.env.GOOGLE_GENAI_API_KEY,
-    process.env.GOOGLE_API_KEY,
-  ];
+  // Dynamically collect EVERY configured Gemini key: GEMINI_API_KEY, GEMINI_API_KEY_2,
+  // GEMINI_API_KEY_3, … (any N) plus the Google aliases. Adding a new key in Vercel
+  // (e.g. GEMINI_API_KEY_4) joins the pool automatically — no code change needed.
+  const isGeminiKeyName = (name: string) =>
+    name === 'GEMINI_API_KEY' ||
+    /^GEMINI_API_KEY_\d+$/.test(name) ||
+    name === 'GOOGLE_GENAI_API_KEY' ||
+    name === 'GOOGLE_API_KEY';
+
   const seen = new Set<string>();
   const keys: string[] = [];
-  for (const k of raw) {
-    const key = k?.trim();
+  for (const name of Object.keys(process.env).sort()) {
+    if (!isGeminiKeyName(name)) continue;
+    const key = process.env[name]?.trim();
     if (key && !seen.has(key)) {
       seen.add(key);
       keys.push(key);
