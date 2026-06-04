@@ -57,8 +57,11 @@ async function transcribeWithGroq(arrayBuffer: ArrayBuffer, mimeType: string): P
 
 /**
  * Transcribe an audio file (Arabic/English) to text.
- * Primary: Gemini. Fallback: Groq Whisper — so a Gemini outage/quota doesn't
- * leave WhatsApp voice notes unreadable. Returns null only if both fail.
+ * Primary: Groq Whisper-large-v3 — purpose-built for transcription and far more accurate on
+ * WhatsApp's OGG/Opus Egyptian-Arabic voice notes than multimodal Gemini, which frequently
+ * returns garbled phonetic fragments on Opus (and since that garbage is non-empty text, the
+ * old Gemini-first order accepted it and never reached Whisper). Fallback: Gemini, so a Groq
+ * outage/quota doesn't leave voice notes unreadable. Returns null only if both fail.
  */
 export async function transcribeAudio(audioUrl: string, mimeType: string = 'audio/ogg'): Promise<string | null> {
   // Download the audio once, then try each engine on the same bytes.
@@ -75,14 +78,17 @@ export async function transcribeAudio(audioUrl: string, mimeType: string = 'audi
     return null;
   }
 
-  // Primary: Gemini.
+  // Primary: Groq Whisper-large-v3 (best for Opus + Egyptian Arabic).
+  const whisperText = await transcribeWithGroq(arrayBuffer, mimeType);
+  if (whisperText) return whisperText;
+
+  // Fallback: Gemini multimodal.
   try {
     const text = await transcribeWithGemini(arrayBuffer, mimeType);
     if (text) return text;
   } catch (err) {
-    console.warn('[transcribe] Gemini failed; trying Groq Whisper', err instanceof Error ? err.message : err);
+    console.warn('[transcribe] Gemini fallback failed', err instanceof Error ? err.message : err);
   }
 
-  // Fallback: Groq Whisper.
-  return await transcribeWithGroq(arrayBuffer, mimeType);
+  return null;
 }
