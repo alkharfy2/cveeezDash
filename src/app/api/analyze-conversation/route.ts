@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
-
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY || '');
+import { getGeminiKey } from '@/lib/gemini-keys';
 
 export async function POST(request: NextRequest) {
   const limited = rateLimit(getClientIp(request), { maxRequests: 10, windowMs: 60_000 });
@@ -18,7 +17,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Use Gemini 2.5 Flash - the latest available model
+    // Use Gemini 2.5 Flash — rotate across the key pool to spread rate limits.
+    const genAI = new GoogleGenerativeAI(getGeminiKey());
     const model = genAI.getGenerativeModel({
       model: 'gemini-2.5-flash',
       generationConfig: {

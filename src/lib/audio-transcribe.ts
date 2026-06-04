@@ -1,15 +1,11 @@
 import { GoogleGenerativeAI, type GenerativeModel } from '@google/generative-ai';
 import Groq, { toFile } from 'groq-sdk';
-
-let cachedModel: GenerativeModel | null = null;
+import { getGeminiKey } from '@/lib/gemini-keys';
 
 function getModel(): GenerativeModel | null {
-  if (cachedModel) return cachedModel;
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY;
+  const apiKey = getGeminiKey(); // rotate across the key pool
   if (!apiKey) return null;
-  const genAI = new GoogleGenerativeAI(apiKey);
-  cachedModel = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' });
-  return cachedModel;
+  return new GoogleGenerativeAI(apiKey).getGenerativeModel({ model: 'gemini-2.5-flash' });
 }
 
 const TRANSCRIBE_PROMPT = `هذا ملف صوتي من رسالة واتساب. اكتب نص ما يقوله المتحدث بالضبط (transcription) باللغة الأصلية (عادة عربي عامي مصري).
