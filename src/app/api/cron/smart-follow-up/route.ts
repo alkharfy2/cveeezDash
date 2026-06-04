@@ -47,11 +47,24 @@ export async function GET(request: NextRequest) {
     ensureAdmin();
     const result = await processSmartFollowUps();
 
-    console.log(`[smart-follow-up] completed: scanned=${result.scanned} sent=${result.sent} skipped=${result.skipped} errors=${result.errors}`);
+    // Aggregate skip reasons so a manual/test run instantly shows WHY nothing was sent
+    // (e.g. not_enough_inactivity / window_closed / no_detectable_stage / quiet_hours).
+    const skipReasons: Record<string, number> = {};
+    for (const d of result.details) {
+      if (d.action === 'skipped' && d.reason) skipReasons[d.reason] = (skipReasons[d.reason] || 0) + 1;
+    }
+    const sentTo = result.details.filter((d) => d.action === 'sent').map((d) => d.conversationId).slice(0, 20);
+
+    console.log(`[smart-follow-up] completed: scanned=${result.scanned} sent=${result.sent} skipped=${result.skipped} errors=${result.errors} reasons=${JSON.stringify(skipReasons)}`);
 
     return NextResponse.json({
       success: true,
-      ...result,
+      scanned: result.scanned,
+      sent: result.sent,
+      skipped: result.skipped,
+      errors: result.errors,
+      skipReasons,
+      sentTo,
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
