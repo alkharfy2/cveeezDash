@@ -171,13 +171,9 @@ service cloud.firestore {
 
     // Salaries collection (Monthly payroll data)
     match /salaries/{salaryId} {
-      // القراءة: الأدمن يمكنه قراءة الكل، والمصممين والمودريتورز يمكنهم القراءة لجلب رواتبهم
-      allow read: if isAuthenticated() && (
-        isAdmin() ||
-        isDesigner() ||
-        isModerator() ||
-        isTeamLeader()
-      );
+      // القراءة: الأدمن فقط — كل مستند هو كشف رواتب الشركة كامل لشهر.
+      // الموظفون يقرأون راتبهم من مرآة المستخدم (users/{uid}) مش من هنا، فالقفل ده آمن.
+      allow read: if isAdmin();
 
       // الإنشاء: الأدمن فقط
       allow create: if isAdmin();
