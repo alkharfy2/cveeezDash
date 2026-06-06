@@ -1,10 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
+import { requireOperator } from '@/lib/api-auth';
 
 const FACEBOOK_API_VERSION = 'v24.0';
 const FACEBOOK_GRAPH_URL = 'https://graph.facebook.com';
 
 export async function GET(request: NextRequest) {
+  // مصروف الإعلان بيانات مالية حساسة — لازم مستخدم مصرّح (مش متاح بدون توكن)
+  const op = await requireOperator(request);
+  if (op instanceof NextResponse) return op;
+
   const limited = rateLimit(getClientIp(request), { maxRequests: 30, windowMs: 60_000 });
   if (limited) return limited;
 

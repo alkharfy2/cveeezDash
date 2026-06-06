@@ -776,10 +776,12 @@ export default function TaskDetailsPage() {
     try {
       const newPaidAmount = task.financialPaid + secondPaymentAmount;
       const newRemainingAmount = task.financialTotal - newPaidAmount;
+      const newPaymentStatus = newRemainingAmount <= 0 ? 'paid' : 'partial';
 
       await updateDoc(doc(firestore, 'tasks', task.id), {
         financialPaid: newPaidAmount,
         financialRemaining: newRemainingAmount,
+        paymentStatus: newPaymentStatus,
         payment2Urls,
         paymentMethod2: secondPaymentMethod || task.paymentMethod,
         updatedAt: serverTimestamp(),
@@ -789,6 +791,7 @@ export default function TaskDetailsPage() {
         ...task,
         financialPaid: newPaidAmount,
         financialRemaining: newRemainingAmount,
+        paymentStatus: newPaymentStatus,
         payment2Urls,
         paymentMethod2: secondPaymentMethod || task.paymentMethod,
       });

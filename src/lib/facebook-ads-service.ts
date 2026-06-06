@@ -6,6 +6,7 @@
  */
 
 import type { FacebookAdSpend } from './types';
+import { apiFetch } from './api-client';
 
 /**
  * Check if Facebook API is configured
@@ -31,7 +32,7 @@ export async function getAdSpendByDateRange(
     url.searchParams.append('start_date', startDate);
     url.searchParams.append('end_date', endDate);
 
-    const response = await fetch(url.toString());
+    const response = await apiFetch(url.toString());
     const data = await response.json();
 
     if (data.error) {

@@ -286,6 +286,7 @@ export interface Task {
   linkedSmsPaymentId?: string;
   linkedSmsPaymentId2?: string;
   hasUnlinkedPayment?: boolean;
+  appliedPaymentMessageIds?: string[]; // رسائل واتساب اللي اتطبّقت دفعاتها (idempotency لمنع الازدواج)
   paymentVerified?: boolean;
   paymentVerificationStatus?: 'pending' | 'matched' | 'mismatched' | 'approved';
   extractedPaymentAmount?: number;

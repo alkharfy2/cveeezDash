@@ -318,30 +318,48 @@ export async function analyzeAndProcessPayment(params: {
           });
         }
 
-        // 7. Auto-update task financialPaid when amount matches
+        // 7. Auto-update task financialPaid when amount matches — idempotent + atomic
+        //    نمنع تطبيق نفس رسالة الدفع مرتين (إعادة إرسال webhook أو قراءة يدوية مكررة لنفس الصورة)
+        let appliedNow = false; // اتطبّقت الدفعة فعلاً في هذه المرة؟ (للتسجيل الدقيق في step 8)
         if (matchedTask?.amountMatch && paymentData.amount && paymentData.confidence !== 'low') {
           try {
+            const amount = paymentData.amount;
             const taskRef = db.collection('tasks').doc(matchedTask.taskId);
-            const taskSnap = await taskRef.get();
-            const taskData = taskSnap.data();
-            if (taskData) {
-              const currentPaid = (taskData.financialPaid as number) || 0;
-              const total = (taskData.financialTotal as number) || 0;
-              const newPaid = currentPaid + paymentData.amount;
+
+            const applyResult = await db.runTransaction(async (tx) => {
+              const snap = await tx.get(taskRef);
+              const data = snap.data();
+              if (!data) return { status: 'no-task' as const };
+
+              const appliedIds: string[] = Array.isArray(data.appliedPaymentMessageIds) ? data.appliedPaymentMessageIds : [];
+              if (messageId && appliedIds.includes(messageId)) {
+                return { status: 'duplicate' as const };
+              }
+
+              const currentPaid = (data.financialPaid as number) || 0;
+              const total = (data.financialTotal as number) || 0;
+              const newPaid = currentPaid + amount;
               const newRemaining = Math.max(0, total - newPaid);
               const newPaymentStatus = newRemaining <= 0 ? 'paid' : 'partial';
 
-              await taskRef.update({
+              tx.update(taskRef, {
                 financialPaid: newPaid,
                 financialRemaining: newRemaining,
                 paymentStatus: newPaymentStatus,
                 lastPaymentAt: now,
-                lastPaymentAmount: paymentData.amount,
+                lastPaymentAmount: amount,
                 lastPaymentMethod: paymentData.paymentMethod || null,
                 lastPaymentSource: 'whatsapp-auto',
+                appliedPaymentMessageIds: messageId ? [...appliedIds, messageId] : appliedIds,
                 updatedAt: now,
               });
+              return { status: 'applied' as const, newPaymentStatus };
+            });
 
+            if (applyResult.status === 'duplicate') {
+              console.log(`Payment message ${messageId} already applied to task ${matchedTask.taskDisplayId} — skipped (idempotent)`);
+            } else if (applyResult.status === 'applied') {
+              appliedNow = true;
               // Notify admin about auto-applied payment
               const adminUsers = await db.collection('users')
                 .where('role', '==', 'admin')
@@ -352,7 +370,7 @@ export async function analyzeAndProcessPayment(params: {
                 await db.collection('notifications').add({
                   userId: adminDoc.id,
                   title: '💰 تم تطبيق دفعة تلقائياً',
-                  message: `تم تحديث التاسك ${matchedTask.taskDisplayId} — المبلغ: ${paymentData.amount} ${paymentData.currency} | الحالة: ${newPaymentStatus === 'paid' ? 'مدفوع بالكامل' : 'مدفوع جزئياً'} | العميل: ${matchedTask.clientName}`,
+                  message: `تم تحديث التاسك ${matchedTask.taskDisplayId} — المبلغ: ${amount} ${paymentData.currency} | الحالة: ${applyResult.newPaymentStatus === 'paid' ? 'مدفوع بالكامل' : 'مدفوع جزئياً'} | العميل: ${matchedTask.clientName}`,
                   type: 'payment',
                   link: `/dashboard/tasks?taskId=${matchedTask.taskId}`,
                   isRead: false,
@@ -360,7 +378,7 @@ export async function analyzeAndProcessPayment(params: {
                 });
               }
 
-              console.log(`Auto-applied payment ${paymentData.amount} to task ${matchedTask.taskDisplayId} — new status: ${newPaymentStatus}`);
+              console.log(`Auto-applied payment ${amount} to task ${matchedTask.taskDisplayId} — new status: ${applyResult.newPaymentStatus}`);
             }
           } catch (taskUpdateErr) {
             console.error('Failed to auto-update task payment:', taskUpdateErr);
@@ -385,7 +403,7 @@ export async function analyzeAndProcessPayment(params: {
             matchedTaskId: matchedTask?.taskId || null,
             matchedTaskDisplayId: matchedTask?.taskDisplayId || null,
             amountMatch: matchedTask?.amountMatch || false,
-            autoApplied: matchedTask?.amountMatch || false,
+            autoApplied: appliedNow,
             status: matchedTask?.amountMatch ? 'matched' : 'pending',
             createdAt: now,
             updatedAt: now,

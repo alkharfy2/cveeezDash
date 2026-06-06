@@ -261,6 +261,8 @@ setSaving(true);
         updateData.financialTotal = total;
         updateData.financialPaid = paid;
         updateData.financialRemaining = remaining;
+        // إعادة حساب حالة الدفع مع المبالغ (زي create-task) عشان المستحقات/الفواتير تفضل صح
+        updateData.paymentStatus = remaining <= 0 ? 'paid' : (paid > 0 ? 'partial' : 'unpaid');
       }
 
       // Update task in Firebase
