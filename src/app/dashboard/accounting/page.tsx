@@ -25,7 +25,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useUser, useFirestore } from '@/firebase';
-import { collection, query, where, doc, setDoc, getDoc, updateDoc, deleteField, Timestamp } from 'firebase/firestore';
+import { collection, query, where, doc, setDoc, getDoc, updateDoc, deleteField, addDoc, Timestamp } from 'firebase/firestore';
 import { useCollection } from '@/firebase/firestore/use-collection';
 import type { Task, User as UserType, MonthlySalary, UserPayout, ManagerPayout, SalaryAdjustment } from '@/lib/types';
 import {
@@ -127,9 +127,15 @@ export default function AccountingPage() {
   // التحقق من الصلاحيات - المدير فقط
   const hasAccess = user?.role === 'admin';
 
+  // اللقطة المحفوظة للشهر (تُعرض كما هي للشهور القديمة/المُعتمَدة)
+  const [savedSnapshot, setSavedSnapshot] = useState<MonthlySalary | null>(null);
+
   // 🔒 الشهور قبل يونيو 2026 مقفولة بنظامها القديم (للقراءة فقط) — مفيش تطبيق بأثر رجعي
   const isPastMonth = (selectedYear * 12 + selectedMonth) < NEW_MODEL_FROM_YM;
-  const isReadOnly = isPastMonth;
+  const monthKey = `${selectedYear}-${selectedMonth.toString().padStart(2, '0')}`;
+  // شهر مُعتمَد (مجمّد): للنظام الجديد بعد الضغط على "اعتماد الشهر" — يُعرض من اللقطة ومقفول.
+  const isFinalized = !isPastMonth && savedSnapshot?.id === monthKey && savedSnapshot?.finalized === true;
+  const isReadOnly = isPastMonth || isFinalized;
   // قيم النموذج حسب الشهر (قديم للماضي / جديد للحالي والقادم)
   const designerPct = isPastMonth ? OLD_DESIGNER_PERCENTAGE : DEFAULT_DESIGNER_PERCENTAGE;
   const moderatorPct = isPastMonth ? OLD_MODERATOR_PERCENTAGE : DEFAULT_MODERATOR_PERCENTAGE;
@@ -139,8 +145,6 @@ export default function AccountingPage() {
   // النظام الجديد: توزيع الإعلان بنسبة إيراد كل تاسك (أعدل). القديم: بالتساوي على المهام.
   const adByRevenue = !isPastMonth;
 
-  // اللقطة المحفوظة للشهر (تُعرض كما هي للشهور القديمة)
-  const [savedSnapshot, setSavedSnapshot] = useState<MonthlySalary | null>(null);
   // لوحة المدفوعات المتأخرة مطوية افتراضياً (تقليل الزحمة + توفير قراءات Firestore)
   const [showReminders, setShowReminders] = useState(false);
   // سحب مصروف الإعلان من فيسبوك
@@ -225,7 +229,7 @@ export default function AccountingPage() {
 
   // ✅ مصاريف إضافية (النظام الجديد فقط، بدون ضريبة) تتوزع على الكل زي الإعلان
   const additionalCostsNum = useMemo(() => {
-    return isPastMonth ? 0 : (parseFloat(additionalCosts) || 0);
+    return isPastMonth ? 0 : Math.max(0, parseFloat(additionalCosts) || 0); // لا تسمح بقيمة سالبة
   }, [isPastMonth, additionalCosts]);
 
   // ✅ مجمّع التكاليف = الإعلان (شامل الضريبة) + المصاريف الإضافية
@@ -279,9 +283,9 @@ export default function AccountingPage() {
       // ✅ صافي ربح المصمم = إيراداته - نصيبه من التكاليف
       const netProfit = Math.max(0, totalRevenue - adCost);
 
-      // استخدام النسبة المخصصة إذا وجدت، وإلا النسبة الافتراضية حسب النموذج (جديد 30% / قديم 25%)
-      const percentage = designer.customPercentage ?? designerPct;
-      const isCustomPercentage = designer.customPercentage !== undefined && designer.customPercentage !== null;
+      // النسبة المخصصة للنظام الجديد فقط؛ الشهور القديمة تستخدم الافتراضي القديم (مش بأثر رجعي)
+      const percentage = isPastMonth ? designerPct : (designer.customPercentage ?? designerPct);
+      const isCustomPercentage = !isPastMonth && designer.customPercentage !== undefined && designer.customPercentage !== null;
 
       // ✅ راتب النسبة = صافي الربح × النسبة — في شهر الخسارة = صفر (النظام الجديد فقط)
       const pctSalary = (zeroOnLoss && isLoss) ? 0 : netProfit * (percentage / 100);
@@ -298,7 +302,7 @@ export default function AccountingPage() {
       });
       const ratingUnits = Math.floor(ratingExcellent / 10) - Math.floor(ratingNegative / 10);
       const ratingBonus = (adByRevenue && !isLoss) ? netProfit * (ratingUnits / 100) : 0;
-      const salary = pctSalary + ratingBonus;
+      const salary = Math.max(0, pctSalary + ratingBonus); // خصم التقييم ما يخليش الراتب سالب
 
       const payout: UserPayout = {
         userId: designer.uid,
@@ -352,9 +356,9 @@ export default function AccountingPage() {
       // ✅ صافي ربح المودريتور = إيراداته - نصيبه من التكاليف
       const netProfit = Math.max(0, totalRevenue - adCost);
 
-      // استخدام النسبة المخصصة إذا وجدت، وإلا النسبة الافتراضية حسب النموذج (جديد 20% / قديم 15%)
-      const percentage = moderator.customPercentage ?? moderatorPct;
-      const isCustomPercentage = moderator.customPercentage !== undefined && moderator.customPercentage !== null;
+      // النسبة المخصصة للنظام الجديد فقط؛ الشهور القديمة تستخدم الافتراضي القديم (مش بأثر رجعي)
+      const percentage = isPastMonth ? moderatorPct : (moderator.customPercentage ?? moderatorPct);
+      const isCustomPercentage = !isPastMonth && moderator.customPercentage !== undefined && moderator.customPercentage !== null;
 
       // ✅ راتب النسبة = صافي الربح × النسبة — في شهر الخسارة = صفر (النظام الجديد فقط)
       const pctSalary = (zeroOnLoss && isLoss) ? 0 : netProfit * (percentage / 100);
@@ -371,7 +375,7 @@ export default function AccountingPage() {
       });
       const ratingUnits = Math.floor(ratingExcellent / 10) - Math.floor(ratingNegative / 10);
       const ratingBonus = (adByRevenue && !isLoss) ? netProfit * (ratingUnits / 100) : 0;
-      const salary = pctSalary + ratingBonus;
+      const salary = Math.max(0, pctSalary + ratingBonus); // خصم التقييم ما يخليش الراتب سالب
 
       const payout: UserPayout = {
         userId: moderator.uid,
@@ -396,8 +400,9 @@ export default function AccountingPage() {
   // ✅ مصفوفات العرض: للشهور القديمة نعرض اللقطة المحفوظة كما هي (إن وجدت)، وإلا حساب حي بالنظام القديم.
   // المديرون يظهرون فقط من اللقطة المحفوظة (النظام الجديد بلا رواتب مديرين).
   // نتأكد إن اللقطة بتاعة الشهر المختار نفسه (نتفادى عرض لقطة شهر سابق لحظة تبديل الشهر).
-  const currentSalaryId = `${selectedYear}-${selectedMonth.toString().padStart(2, '0')}`;
-  const useSnapshot = isPastMonth && savedSnapshot?.id === currentSalaryId;
+  const currentSalaryId = monthKey;
+  // نعرض اللقطة المحفوظة للشهور المؤرشفة (قديمة) أو الشهور المُعتمَدة (مجمّدة)
+  const useSnapshot = savedSnapshot?.id === currentSalaryId && (isPastMonth || savedSnapshot?.finalized === true);
 
   // ✅ الخصومات/الإضافات اليدوية تُطبَّق عند العرض على الأساس (لقطة محفوظة أو حساب حي) —
   // فلا تُخزَّن مدمجة في اللقطة (نتفادى الحساب المزدوج)، وتظهر صح في الأرشيف من خريطة adjustments المحفوظة.
@@ -482,8 +487,8 @@ export default function AccountingPage() {
     if (isReadOnly) return; // الشهور القديمة مقفولة
     // نلتقط القيمة ومعرّف الشهر قبل أي await (عшان لو الشهر اتغيّر بعدها نفضل نحفظ للشهر الصح)
     const value = overrideValue ?? advertisingCost;
-    const adCost = parseFloat(value);
-    if (isNaN(adCost) || adCost < 0) return; // لا رقم صالح → لا نحفظ
+    const adCost = value.trim() === '' ? 0 : parseFloat(value); // الفاضي = صفر (عشان المسح يتحفظ)
+    if (isNaN(adCost) || adCost < 0) return; // رقم غير صالح فقط
     const salaryId = `${selectedYear}-${selectedMonth.toString().padStart(2, '0')}`;
     const year = selectedYear;
     const month = selectedMonth;
@@ -520,7 +525,7 @@ export default function AccountingPage() {
     if (!firestore || !user) return;
     if (isReadOnly) return;
     const value = additionalCosts;
-    const addCost = parseFloat(value);
+    const addCost = value.trim() === '' ? 0 : parseFloat(value); // الفاضي = صفر (عشان المسح يتحفظ)
     if (isNaN(addCost) || addCost < 0) return;
     const salaryId = `${selectedYear}-${selectedMonth.toString().padStart(2, '0')}`;
     const year = selectedYear;
@@ -560,6 +565,47 @@ export default function AccountingPage() {
     setAdjValue(existing != null ? existing.value.toString() : '');
   };
 
+  // كتابة الراتب النهائي في مرآة المستخدم (users/{uid}.salaries.{id}) فور أي تعديل — للوحة الموظف.
+  // غير قاتل: لو فشل ما يوقفش العملية.
+  const writeUserSalaryMirror = async (p: UserPayout) => {
+    if (!firestore) return;
+    const salaryId = `${selectedYear}-${selectedMonth.toString().padStart(2, '0')}`;
+    try {
+      await setDoc(doc(firestore, 'users', p.userId), {
+        salaries: { [salaryId]: {
+          salary: p.salary,
+          netProfit: p.netProfit,
+          totalRevenue: p.totalRevenue,
+          advertisingCost: p.advertisingCost,
+          percentage: p.percentage,
+          updatedAt: Timestamp.now(),
+        } },
+      }, { merge: true });
+    } catch (e) {
+      console.error('Failed to sync user salary mirror:', e);
+    }
+  };
+
+  // سجل تدقيق append-only لأي تعديل مالي. غير قاتل (يحتاج rules منشورة عشان يكتب فعلاً).
+  const logSalaryAudit = async (action: string, targetUid: string, before: unknown, after: unknown) => {
+    if (!firestore || !user) return;
+    const salaryId = `${selectedYear}-${selectedMonth.toString().padStart(2, '0')}`;
+    const actor = user as { uid: string; name?: string; email?: string };
+    try {
+      await addDoc(collection(firestore, 'salaries', salaryId, 'auditLog'), {
+        actorUid: actor.uid,
+        actorName: actor.name || actor.email || actor.uid,
+        action,
+        targetUid,
+        before: before ?? null,
+        after: after ?? null,
+        createdAt: Timestamp.now(),
+      });
+    } catch (e) {
+      console.error('Audit log write failed (are rules deployed?):', e);
+    }
+  };
+
   // حفظ خصم/إضافة موظف في مستند الشهر (موجب = إضافة، سالب = خصم)
   const handleSaveAdjustment = async () => {
     if (!firestore || !editingAdjustment || isReadOnly) return;
@@ -581,7 +627,12 @@ export default function AccountingPage() {
         { id: salaryId, year: selectedYear, month: selectedMonth, adjustments: { [editingAdjustment.userId]: newAdj }, updatedAt: Timestamp.now() },
         { merge: true }
       );
+      const prevAdj = adjustments[editingAdjustment.userId] ?? null;
       setAdjustments(prev => ({ ...prev, [editingAdjustment.userId]: newAdj }));
+      // مزامنة فورية لمرآة الموظف + سجل تدقيق
+      const basePayout = [...designerPayouts, ...moderatorPayouts].find(p => p.userId === editingAdjustment.userId);
+      if (basePayout) await writeUserSalaryMirror(applyAdjustment(basePayout, newAdj));
+      await logSalaryAudit('adjustment_set', editingAdjustment.userId, prevAdj, newAdj);
       toast({ title: 'تم الحفظ', description: `${value >= 0 ? 'إضافة' : 'خصم'} على راتب ${editingAdjustment.userName}` });
       setEditingAdjustment(null);
     } catch (error) {
@@ -598,6 +649,7 @@ export default function AccountingPage() {
     setSavingAdjustment(true);
     try {
       const salaryId = `${selectedYear}-${selectedMonth.toString().padStart(2, '0')}`;
+      const prevAdj = adjustments[editingAdjustment.userId] ?? null;
       await updateDoc(doc(firestore, 'salaries', salaryId), {
         [`adjustments.${editingAdjustment.userId}`]: deleteField(),
       });
@@ -606,6 +658,10 @@ export default function AccountingPage() {
         delete next[editingAdjustment.userId];
         return next;
       });
+      // مزامنة فورية: المرآة ترجع للراتب الأساسي (بدون تعديل) + سجل تدقيق
+      const basePayout = [...designerPayouts, ...moderatorPayouts].find(p => p.userId === editingAdjustment.userId);
+      if (basePayout) await writeUserSalaryMirror(basePayout);
+      await logSalaryAudit('adjustment_removed', editingAdjustment.userId, prevAdj, null);
       toast({ title: 'تم الإلغاء', description: `تم إلغاء التعديل لـ ${editingAdjustment.userName}` });
       setEditingAdjustment(null);
     } catch (error) {
@@ -619,12 +675,20 @@ export default function AccountingPage() {
   // سحب مصروف إعلان الشهر المحدد من فيسبوك تلقائياً
   const handleFetchFbSpend = async () => {
     if (isReadOnly) return;
+    // نلتقط الشهر المستهدف قبل الـ await عشان نتأكد بعدها إن الأدمن ما غيّرش الشهر
+    const targetYear = selectedYear;
+    const targetMonth = selectedMonth;
     setFetchingFb(true);
     try {
       const fmt = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-      const start = new Date(selectedYear, selectedMonth - 1, 1);
-      const end = new Date(selectedYear, selectedMonth, 0); // آخر يوم في الشهر
+      const start = new Date(targetYear, targetMonth - 1, 1);
+      const end = new Date(targetYear, targetMonth, 0); // آخر يوم في الشهر
       const result = await getAdSpendByDateRange(fmt(start), fmt(end));
+      // لو الأدمن غيّر الشهر أثناء الجلب → نتجاهل النتيجة عشان ما نكتبش على شهر غلط
+      if (selectedYear !== targetYear || selectedMonth !== targetMonth) {
+        toast({ title: 'تم التجاهل', description: 'تغيّر الشهر أثناء الجلب من فيسبوك', variant: 'destructive' });
+        return;
+      }
       if (result) {
         const v = Math.round(result.spend).toString();
         setAdvertisingCost(v);
@@ -641,15 +705,15 @@ export default function AccountingPage() {
     }
   };
 
-  // حفظ البيانات
-  const handleSave = async () => {
+  // حفظ البيانات (finalize=true يعتمد الشهر ويجمّده)
+  const handleSave = async (finalize = false) => {
     if (!firestore || !user) return;
     if (isReadOnly) {
-      toast({ title: 'شهر مقفول', description: 'الشهور قبل يونيو 2026 للأرشيف فقط ولا يمكن تعديلها', variant: 'destructive' });
+      toast({ title: 'شهر مقفول', description: 'الشهر مؤرشف أو مُعتمَد — اعمل "إعادة فتح" أولاً للتعديل', variant: 'destructive' });
       return;
     }
 
-    const adCost = parseFloat(advertisingCost);
+    const adCost = advertisingCost.trim() === '' ? 0 : parseFloat(advertisingCost); // الفاضي = صفر
     if (isNaN(adCost) || adCost < 0) {
       toast({
         title: 'خطأ',
@@ -687,12 +751,14 @@ export default function AccountingPage() {
         createdAt: Timestamp.now(),
         updatedAt: Timestamp.now(),
         createdBy: user.uid,
+        ...(finalize ? { finalized: true, finalizedAt: Timestamp.now(), finalizedBy: user.uid } : {}),
       };
 
       // الأهم: حفظ مستند الشهر (مصدر بيانات الصفحة + تكلفة الإعلان)
       const salaryRef = doc(firestore, 'salaries', salaryId);
       await setDoc(salaryRef, salaryData);
       savedAdCostRef.current = advertisingCost;
+      setSavedSnapshot(salaryData); // عشان حالة الاعتماد/القفل تنعكس فوراً
 
       // حفظ الراتب أيضاً في document كل مستخدم (احتياطي) — مقاوم للأخطاء:
       // setDoc + merge ما يكسرش لو مستند المستخدم ناقص، و allSettled عشان فشل موظف واحد
@@ -721,11 +787,12 @@ export default function AccountingPage() {
       );
 
       const failed = results.filter(r => r.status === 'rejected').length;
+      await logSalaryAudit(finalize ? 'month_finalized' : 'snapshot_saved', 'all', null, { advertisingCost: adCost, additionalCosts: additionalCostsNum });
       toast({
-        title: 'تم الحفظ',
-        description: failed > 0
-          ? `تم حفظ الرواتب وتكلفة الإعلان، لكن تعذّر تحديث ${failed} موظف`
-          : 'تم حفظ بيانات الرواتب بنجاح',
+        title: finalize ? 'تم الاعتماد ✅' : 'تم الحفظ',
+        description: finalize
+          ? 'تم اعتماد الشهر وتجميده — اضغط "إعادة فتح" لو محتاج تعدّل'
+          : (failed > 0 ? `تم حفظ الرواتب وتكلفة الإعلان، لكن تعذّر تحديث ${failed} موظف` : 'تم حفظ بيانات الرواتب بنجاح'),
       });
     } catch (error) {
       console.error('Error saving salary data:', error);
@@ -739,9 +806,26 @@ export default function AccountingPage() {
     }
   };
 
+  // إعادة فتح شهر مُعتمَد (يرفع التجميد فيرجع قابل للتعديل)
+  const handleReopen = async () => {
+    if (!firestore || !user || !isFinalized) return;
+    setSaving(true);
+    try {
+      await setDoc(doc(firestore, 'salaries', monthKey), { finalized: false, updatedAt: Timestamp.now() }, { merge: true });
+      setSavedSnapshot(prev => (prev ? { ...prev, finalized: false } : prev));
+      await logSalaryAudit('month_reopened', 'all', { finalized: true }, { finalized: false });
+      toast({ title: 'تم إعادة الفتح', description: 'الشهر بقى قابل للتعديل تاني' });
+    } catch (error) {
+      console.error('Error reopening month:', error);
+      toast({ title: 'خطأ', description: 'تعذّر إعادة فتح الشهر', variant: 'destructive' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   // حفظ النسبة المخصصة للمستخدم
   const handleSavePercentage = async () => {
-    if (!firestore || !editingPercentage) return;
+    if (!firestore || !editingPercentage || isReadOnly) return;
 
     const percentage = parseFloat(newPercentage);
     if (isNaN(percentage) || percentage < 0 || percentage > 100) {
@@ -759,6 +843,16 @@ export default function AccountingPage() {
       await updateDoc(userRef, {
         customPercentage: percentage,
       });
+
+      // مزامنة فورية لمرآة الموظف بالنسبة الجديدة + سجل تدقيق
+      const basePayout = [...designerPayouts, ...moderatorPayouts].find(p => p.userId === editingPercentage.userId);
+      if (basePayout) {
+        // نفس منطق الباني: شهر الخسارة = صفر، وإلا (صافي×النسبة + مكافأة التقييم) بحد أدنى صفر
+        const newPctSalary = isLoss ? 0 : Math.max(0, basePayout.netProfit * (percentage / 100) + (basePayout.ratingBonus ?? 0));
+        const recomputed: UserPayout = { ...basePayout, percentage, salary: newPctSalary, baseSalary: undefined, adjustmentAmount: undefined, adjustmentMode: undefined, adjustmentValue: undefined };
+        await writeUserSalaryMirror(applyAdjustment(recomputed, adjustments[editingPercentage.userId]));
+      }
+      await logSalaryAudit('percentage_set', editingPercentage.userId, { percentage: editingPercentage.currentPercentage }, { percentage });
 
       toast({
         title: 'تم الحفظ',
@@ -780,7 +874,7 @@ export default function AccountingPage() {
 
   // إعادة تعيين النسبة للافتراضية
   const handleResetPercentage = async () => {
-    if (!firestore || !editingPercentage) return;
+    if (!firestore || !editingPercentage || isReadOnly) return;
 
     setSavingPercentage(true);
     try {
@@ -788,6 +882,16 @@ export default function AccountingPage() {
       await updateDoc(userRef, {
         customPercentage: null,
       });
+
+      // مزامنة فورية لمرآة الموظف بالنسبة الافتراضية + سجل تدقيق
+      const def = editingPercentage.defaultPercentage;
+      const basePayout = [...designerPayouts, ...moderatorPayouts].find(p => p.userId === editingPercentage.userId);
+      if (basePayout) {
+        const newPctSalary = isLoss ? 0 : Math.max(0, basePayout.netProfit * (def / 100) + (basePayout.ratingBonus ?? 0));
+        const recomputed: UserPayout = { ...basePayout, percentage: def, salary: newPctSalary, baseSalary: undefined, adjustmentAmount: undefined, adjustmentMode: undefined, adjustmentValue: undefined };
+        await writeUserSalaryMirror(applyAdjustment(recomputed, adjustments[editingPercentage.userId]));
+      }
+      await logSalaryAudit('percentage_reset', editingPercentage.userId, { percentage: editingPercentage.currentPercentage }, { percentage: def });
 
       toast({
         title: 'تم إعادة التعيين',
@@ -884,10 +988,12 @@ export default function AccountingPage() {
   const revenueWithoutModerator = filteredTasks.filter(t => !t.moderatorId).reduce((sum, t) => sum + (t.financialPaid || 0), 0);
 
   // ✅ نسبة الرواتب من صافي إيراد الشغل المتعيّن (المفروض ~50%: 30% مصممين + 20% مودريتورات).
-  // نستخدم الرواتب الأساسية (قبل الخصم/الإضافة) عشان التعديلات اليدوية ما تلخبطش مؤشر صحة النموذج.
+  // نقيس على نسبة النموذج الصافية فقط: نستثني التعديل اليدوي (نستخدم baseSalary)
+  // ونستثني مكافأة التقييم (ratingBonus) عشان المكافآت ما تطلّعش تحذير "خارج الهدف" بالغلط.
+  const basePctSalary = (p: UserPayout) => (p.baseSalary ?? p.salary) - (p.ratingBonus ?? 0);
   const baseTotalSalaries =
-    displayDesignerPayouts.reduce((sum, p) => sum + (p.baseSalary ?? p.salary), 0) +
-    displayModeratorPayouts.reduce((sum, p) => sum + (p.baseSalary ?? p.salary), 0);
+    displayDesignerPayouts.reduce((sum, p) => sum + basePctSalary(p), 0) +
+    displayModeratorPayouts.reduce((sum, p) => sum + basePctSalary(p), 0);
   const salaryPercentage = assignedNetRevenue > 0 ? (baseTotalSalaries / assignedNetRevenue) * 100 : 0;
 
   return (
@@ -898,13 +1004,23 @@ export default function AccountingPage() {
         <p className="text-muted-foreground">إدارة رواتب الموظفين وتكاليف الإعلانات والمدفوعات المتأخرة</p>
       </div>
 
-      {/* 🔒 بانر الأرشيف للشهور القديمة */}
+      {/* 🔒 بانر القفل: أرشيف (شهر قديم) أو معتمَد (مجمّد) */}
       {isReadOnly && (
-        <div className="flex items-center gap-2 p-3 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg">
-          <span className="text-lg">🔒</span>
-          <p className="text-sm text-slate-700 dark:text-slate-200">
-            <span className="font-semibold">شهر مؤرشف (للقراءة فقط).</span> الشهور قبل يونيو 2026 متعرضة بنظامها القديم زي ما اتحفظت — مفيش تعديل أو حفظ هنا.
+        <div className="flex items-center justify-between gap-2 p-3 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg">
+          <p className="text-sm text-slate-700 dark:text-slate-200 flex items-center gap-2">
+            <span className="text-lg">🔒</span>
+            {isFinalized ? (
+              <span><span className="font-semibold">شهر مُعتمَد (مجمّد).</span> الأرقام متجمّدة زي ما اتحفظت ومش بتتغير لو اتعدّلت مهمة. اضغط "إعادة فتح" عشان تعدّل.</span>
+            ) : (
+              <span><span className="font-semibold">شهر مؤرشف (للقراءة فقط).</span> الشهور قبل يونيو 2026 متعرضة بنظامها القديم زي ما اتحفظت — مفيش تعديل هنا.</span>
+            )}
           </p>
+          {isFinalized && (
+            <Button variant="outline" size="sm" onClick={handleReopen} disabled={saving} className="shrink-0 gap-1">
+              <RotateCcw className="h-4 w-4" />
+              إعادة فتح
+            </Button>
+          )}
         </div>
       )}
 
@@ -1031,12 +1147,27 @@ export default function AccountingPage() {
               </p>
             </div>
 
-            {/* زر الحفظ */}
-            <div className="flex items-end">
-              <Button onClick={handleSave} disabled={saving || isReadOnly} className="w-full">
+            {/* أزرار الحفظ والاعتماد */}
+            <div className="flex items-end gap-2">
+              <Button onClick={() => handleSave(false)} disabled={saving || isReadOnly} className="flex-1">
                 <Save className="h-4 w-4 mr-2" />
                 {saving ? 'جاري الحفظ...' : isReadOnly ? 'مقفول' : 'حفظ'}
               </Button>
+              {!isReadOnly && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    if (window.confirm('اعتماد الشهر هيجمّد أرقامه ويمنع التعديل لحد ما تعمل "إعادة فتح". متأكد؟')) {
+                      handleSave(true);
+                    }
+                  }}
+                  disabled={saving}
+                  title="اعتماد وتجميد الشهر"
+                  className="shrink-0"
+                >
+                  اعتماد الشهر
+                </Button>
+              )}
             </div>
           </div>
 

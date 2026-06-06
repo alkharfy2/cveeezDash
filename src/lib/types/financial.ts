@@ -80,6 +80,9 @@ export interface MonthlySalary {
   createdAt: Timestamp;
   updatedAt: Timestamp;
   createdBy: string;
+  finalized?: boolean;      // شهر مُعتمَد (مجمّد) — يُعرض من اللقطة ومقفول للتعديل
+  finalizedAt?: Timestamp;
+  finalizedBy?: string;
 }
 
 export type InvoiceStatus = 'draft' | 'sent' | 'paid' | 'cancelled';

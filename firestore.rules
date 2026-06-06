@@ -183,6 +183,13 @@ service cloud.firestore {
 
       // الحذف: الأدمن فقط
       allow delete: if isAdmin();
+
+      // سجل تدقيق append-only لتعديلات المرتبات (DAT-6) — يُنشأ فقط، ممنوع التعديل/الحذف
+      match /auditLog/{logId} {
+        allow read: if isAdmin();
+        allow create: if isAdmin();
+        allow update, delete: if false;
+      }
     }
 
     // Invoices collection
