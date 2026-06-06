@@ -375,7 +375,7 @@ export const generateSalaryStatementHTML = (
   const tasksCount = tasks.length;
 
   return `
-    <div dir="rtl" style="font-family: 'Segoe UI', Tahoma, Arial, sans-serif; padding: 24px; background: white; max-width: 900px; margin: 0 auto;">
+    <div dir="rtl" style="font-family: 'Segoe UI', Tahoma, Arial, sans-serif; padding: 24px; background: white; color: #1f2937; max-width: 900px; margin: 0 auto;">
       <!-- Header -->
       <div style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: white; padding: 22px; border-radius: 15px;">
         <div style="display: flex; justify-content: space-between; align-items: center;">
@@ -432,10 +432,10 @@ export const generateSalaryStatementHTML = (
         <tbody>
           ${tasks.map((task, i) => `
             <tr style="background: ${i % 2 === 0 ? '#f9fafb' : '#ffffff'};">
-              <td style="padding: 9px 8px; text-align: center; border: 1px solid #e5e7eb;">${i + 1}</td>
-              <td style="padding: 9px 8px; text-align: center; border: 1px solid #e5e7eb;">${task.taskId || task.id}</td>
-              <td style="padding: 9px 8px; text-align: right; border: 1px solid #e5e7eb;">${task.clientName || '-'}</td>
-              <td style="padding: 9px 8px; text-align: right; border: 1px solid #e5e7eb;">${(task.services || []).map(s => s.type).join('، ') || '-'}</td>
+              <td style="padding: 9px 8px; text-align: center; border: 1px solid #e5e7eb; color: #374151;">${i + 1}</td>
+              <td style="padding: 9px 8px; text-align: center; border: 1px solid #e5e7eb; color: #374151;">${task.taskId || task.id}</td>
+              <td style="padding: 9px 8px; text-align: right; border: 1px solid #e5e7eb; color: #1f2937;">${task.clientName || '-'}</td>
+              <td style="padding: 9px 8px; text-align: right; border: 1px solid #e5e7eb; color: #374151;">${(task.services || []).map(s => s.type).join('، ') || '-'}</td>
               <td style="padding: 9px 8px; text-align: center; border: 1px solid #e5e7eb; color: #059669; font-weight: bold;">${(task.financialPaid || 0).toLocaleString('ar-EG')}</td>
             </tr>
           `).join('')}
