@@ -57,10 +57,7 @@ import {
 } from 'date-fns';
 import { ar } from 'date-fns/locale';
 import { toDate } from '@/lib/date-utils';
-import {
-  getAdSpendByDateRange,
-  isFacebookAPIConfigured,
-} from '@/lib/facebook-ads-service';
+import { getAdSpendByDateRange } from '@/lib/facebook-ads-service';
 
 function PageSkeleton() {
   return (
@@ -126,13 +123,8 @@ export default function DailyProfitsPage() {
     }
   }, [dateRangeType, customStartDate, customEndDate]);
 
-  // جلب مصروفات الإعلان من Facebook
+  // جلب مصروفات الإعلان من Facebook (الـ route بيتعامل مع غياب الإعداد بأمان)
   const fetchFacebookAdSpend = useCallback(async () => {
-    if (!isFacebookAPIConfigured()) {
-      setFbError('Facebook API غير مُعد. يرجى إضافة credentials.');
-      return;
-    }
-
     setLoadingAdSpend(true);
     setFbError(null);
 
@@ -145,7 +137,7 @@ export default function DailyProfitsPage() {
       if (result) {
         setFbAdSpend(result.spend);
       } else {
-        setFbError('فشل في جلب بيانات الإعلان من Facebook');
+        setFbError('فشل في جلب بيانات الإعلان من Facebook — استخدم الإدخال اليدوي');
       }
     } catch (error) {
       console.error('Error fetching FB ad spend:', error);
@@ -157,7 +149,7 @@ export default function DailyProfitsPage() {
 
   // جلب مصروفات الإعلان عند تغيير النطاق
   useEffect(() => {
-    if (hasAccess && isFacebookAPIConfigured()) {
+    if (hasAccess) {
       fetchFacebookAdSpend();
     }
   }, [hasAccess, dateRange, fetchFacebookAdSpend]);
@@ -393,7 +385,7 @@ export default function DailyProfitsPage() {
                   variant="outline"
                   size="icon"
                   onClick={fetchFacebookAdSpend}
-                  disabled={loadingAdSpend || !isFacebookAPIConfigured()}
+                  disabled={loadingAdSpend}
                 >
                   <RefreshCw
                     className={`h-4 w-4 ${loadingAdSpend ? 'animate-spin' : ''}`}
@@ -403,12 +395,7 @@ export default function DailyProfitsPage() {
               {fbError && (
                 <p className="text-xs text-amber-600 flex items-center gap-1">
                   <AlertCircle className="h-3 w-3" />
-                  استخدم الإدخال اليدوي (Facebook API قيد الإعداد)
-                </p>
-              )}
-              {!isFacebookAPIConfigured() && (
-                <p className="text-xs text-amber-600">
-                  Facebook API غير مُعد. استخدم الإدخال اليدوي.
+                  {fbError}
                 </p>
               )}
             </div>
