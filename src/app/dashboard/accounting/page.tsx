@@ -48,7 +48,7 @@ import { toDate } from '@/lib/date-utils';
 import { useToast } from '@/hooks/use-toast';
 import { PaymentRemindersPanel } from '@/components/payments/PaymentRemindersPanel';
 import { downloadPDFFromHTML, generateSalaryStatementHTML } from '@/lib/pdf-export-v2';
-import { getAdSpendByDateRange, isFacebookAPIConfigured } from '@/lib/facebook-ads-service';
+import { getAdSpendByDateRange } from '@/lib/facebook-ads-service';
 
 const DailyProfitsContent = dynamic(
   () => import('@/app/dashboard/daily-profits/page'),
@@ -618,10 +618,6 @@ export default function AccountingPage() {
   // سحب مصروف إعلان الشهر المحدد من فيسبوك تلقائياً
   const handleFetchFbSpend = async () => {
     if (isReadOnly) return;
-    if (!isFacebookAPIConfigured()) {
-      toast({ title: 'فيسبوك غير مُعد', description: 'استخدم الإدخال اليدوي لتكلفة الإعلان', variant: 'destructive' });
-      return;
-    }
     setFetchingFb(true);
     try {
       const fmt = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
