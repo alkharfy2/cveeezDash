@@ -164,28 +164,23 @@ const AutoReplyOutputSchema = z.object({
 
 export type AutoReplyOutput = z.infer<typeof AutoReplyOutputSchema>;
 
-export async function generateAutoReply(
-  input: AutoReplyInput
-): Promise<AutoReplyOutput> {
-  try {
-    const out = await autoReplyFlow(input);
-    return { ...out, aiProvider: 'gemini' as const };
-  } catch (error) {
-    if (isAiQuotaError(error)) {
-      console.warn('[ai:fallback] Gemini quota/rate limit reached; using safe deterministic fallback');
-    } else {
-      console.warn('[ai:fallback] Gemini/Genkit reply generation failed; using safe deterministic fallback', error);
-    }
-    // Surface the failure (throttled admin alert + health log) instead of
-    // letting it die silently. Never throws / never blocks the fallback.
-    try {
-      const { notifyAiFailure } = await import('@/lib/ai-failure-alert');
-      await notifyAiFailure(error, { provider: 'gemini', stage: 'generateAutoReply' });
-    } catch { /* alerting is best-effort */ }
+// Circuit breaker: when Gemini hits a quota/rate-limit, skip calling it for a short
+// window so subsequent messages go straight to the (free) fallback chain instead of
+// re-attempting a failing primary on every inbound message during a sustained outage.
+// Module-level → shared per serverless instance.
+let geminiCooldownUntil = 0;
+const GEMINI_COOLDOWN_MS = 5 * 60_000;
 
-    // Waterfall (step 1 of fallback): try the OpenCode Zen model chain — paid
-    // models first, then free — so the bot keeps giving real answers the moment
-    // Gemini's quota is spent. Best-effort; falls through to Claude on failure.
+/**
+ * Fallback waterfall used when the Gemini primary is unavailable.
+ * @param input  the reply input
+ * @param full   true for a genuine quota/outage (run the full Zen→Groq→Claude chain);
+ *               false for a transient/one-off error (try only Groq, then deterministic)
+ *               so a single blip doesn't fan out to ~10 provider attempts + a paid Claude call.
+ */
+async function runFallbackChain(input: AutoReplyInput, full: boolean): Promise<AutoReplyOutput> {
+  // Step 1 (outage only): OpenCode Zen model chain — paid models first, then free.
+  if (full) {
     try {
       const { generateZenReply } = await import('@/lib/ai-fallback');
       const zen = await generateZenReply({
@@ -207,34 +202,35 @@ export async function generateAutoReply(
         };
       }
     } catch { /* Zen fallback best-effort; fall through to Groq */ }
+  }
 
-    // Waterfall (step 2 of fallback): Groq — fast + generous limits, the most
-    // reliable recovery when Gemini is rate-limited and the Zen chain is exhausted.
-    try {
-      const { generateGroqReply } = await import('@/lib/ai-fallback');
-      const groq = await generateGroqReply({
-        system: buildFallbackSystemPrompt(input),
-        user: buildFallbackUserMessage(input),
-        maxTokens: 600,
-        temperature: 0.5,
-      });
-      if (groq?.text) {
-        console.warn(`[ai:fallback] recovered via Groq model ${groq.model}`);
-        return {
-          reply: groq.text,
-          intent: 'inquiry',
-          confidence: 0.6,
-          shouldAutoSend: true,
-          suggestedAction: 'none',
-          conversationStage: 'support',
-          emotionalTone: 'neutral',
-          aiProvider: 'groq-fallback' as const,
-        };
-      }
-    } catch { /* Groq fallback best-effort; fall through to Claude */ }
+  // Step 2 (always): Groq — fast, free-tier, the most reliable recovery.
+  try {
+    const { generateGroqReply } = await import('@/lib/ai-fallback');
+    const groq = await generateGroqReply({
+      system: buildFallbackSystemPrompt(input),
+      user: buildFallbackUserMessage(input),
+      maxTokens: 600,
+      temperature: 0.5,
+    });
+    if (groq?.text) {
+      console.warn(`[ai:fallback] recovered via Groq model ${groq.model}`);
+      return {
+        reply: groq.text,
+        intent: 'inquiry',
+        confidence: 0.6,
+        shouldAutoSend: true,
+        suggestedAction: 'none',
+        conversationStage: 'support',
+        emotionalTone: 'neutral',
+        aiProvider: 'groq-fallback' as const,
+      };
+    }
+  } catch { /* Groq fallback best-effort; fall through */ }
 
-    // Resilience: before dropping to canned text, try Claude so the bot keeps
-    // giving real answers during a Gemini outage.
+  // Step 3 (outage only): Claude (PAID) — last resort before canned text, so we don't
+  // pay for it on routine transient errors.
+  if (full) {
     try {
       const { generateClaudeFallbackReply } = await import('@/ai/flows/claude-closing');
       const cf = await generateClaudeFallbackReply({
@@ -257,8 +253,42 @@ export async function generateAutoReply(
         };
       }
     } catch { /* Claude fallback best-effort; fall through to deterministic */ }
+  }
 
-    return { ...buildQuotaFallbackReply(input), aiProvider: 'deterministic' as const };
+  return { ...buildQuotaFallbackReply(input), aiProvider: 'deterministic' as const };
+}
+
+export async function generateAutoReply(
+  input: AutoReplyInput
+): Promise<AutoReplyOutput> {
+  // Skip the primary entirely while a quota cooldown is active — go straight to the
+  // free fallback chain so we don't re-pay a failing Gemini on every message.
+  if (Date.now() < geminiCooldownUntil) {
+    console.warn('[ai:fallback] Gemini in cooldown; using fallback chain directly');
+    return runFallbackChain(input, true);
+  }
+
+  try {
+    const out = await autoReplyFlow(input);
+    return { ...out, aiProvider: 'gemini' as const };
+  } catch (error) {
+    const quota = isAiQuotaError(error);
+    if (quota) {
+      geminiCooldownUntil = Date.now() + GEMINI_COOLDOWN_MS;
+      console.warn('[ai:fallback] Gemini quota/rate limit reached; entering cooldown + fallback chain');
+    } else {
+      console.warn('[ai:fallback] Gemini/Genkit reply generation failed; using lightweight fallback', error);
+    }
+
+    // Surface the failure (throttled admin alert + health log) instead of
+    // letting it die silently. Never throws / never blocks the fallback.
+    try {
+      const { notifyAiFailure } = await import('@/lib/ai-failure-alert');
+      await notifyAiFailure(error, { provider: 'gemini', stage: 'generateAutoReply' });
+    } catch { /* alerting is best-effort */ }
+
+    // Full chain only on a genuine quota outage; transient errors get the cheap path.
+    return runFallbackChain(input, quota);
   }
 }
 
@@ -397,6 +427,9 @@ const autoReplyPrompt = ai.definePrompt({
   name: 'autoReplyPrompt',
   input: { schema: AutoReplyInputSchema },
   output: { schema: AutoReplyOutputSchema },
+  // Cap output tokens — replies are 1-3 sentences + small metadata; 1024 is generous
+  // headroom that still prevents pathological long generations from inflating cost.
+  config: { maxOutputTokens: 1024 },
   prompt: `أنت مساعد مبيعات ذكي لشركة CVeeez — شركة مصرية متخصصة في كتابة السير الذاتية والخدمات المهنية.
 
 أسلوبك:

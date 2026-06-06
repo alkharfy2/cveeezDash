@@ -2,11 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { rateLimit } from '@/lib/rate-limiter';
 import { getConversationMessages } from '@/lib/whatsapp-firestore';
-import {
-  generateWarmVariant,
-  generateValueVariant,
-  generateClosingVariant,
-} from '@/ai/flows/copilot-variants';
+import { generateAllVariants } from '@/ai/flows/copilot-variants';
 import {
   computeLiveHints,
   getQuickSnippets,
@@ -165,51 +161,50 @@ export async function POST(request: NextRequest) {
           );
         }
 
-        const settledResults = await Promise.allSettled([
-          generateWarmVariant(input),
-          generateValueVariant(input),
-          generateClosingVariant(input),
-        ]);
-
-        const styles: ('warm' | 'value' | 'closing')[] = ['warm', 'value', 'closing'];
-        const variants: CopilotVariant[] = [];
-        const errors: string[] = [];
-
-        settledResults.forEach((result, i) => {
-          const style = styles[i];
-          const meta = VARIANT_META[style];
-          if (result.status === 'fulfilled' && result.value?.reply) {
-            variants.push({
-              style,
-              label: meta.label,
-              emoji: meta.emoji,
-              description: meta.description,
-              reply: result.value.reply,
-            });
-          } else {
-            const err = result.status === 'rejected'
-              ? (result.reason instanceof Error ? result.reason.message : String(result.reason))
-              : 'empty_reply';
-            errors.push(`${style}: ${err}`);
-            console.warn(`[copilot] ${style} variant failed:`, err);
-          }
-        });
-
-        if (variants.length === 0) {
-          const isQuota = errors.some((e) => /RESOURCE_EXHAUSTED|429|quota|rate-limit|rate limit/i.test(e));
+        // Single Gemini call returns all 3 styles — sends the large pricing header +
+        // enriched context ONCE instead of 3x (was 3 separate calls per click).
+        let out: { warm: string; value: string; closing: string };
+        try {
+          out = await generateAllVariants(input);
+        } catch (genErr) {
+          const errText = genErr instanceof Error ? `${genErr.name}: ${genErr.message}` : String(genErr);
+          const isQuota = /RESOURCE_EXHAUSTED|429|Too Many Requests|quota|rate-limit|rate limit/i.test(errText);
+          console.warn('[copilot] variants generation failed:', errText);
           return NextResponse.json(
             {
               error: isQuota
                 ? 'خدمة AI وصلت للحد المؤقت. جرّب بعد دقيقة.'
                 : 'تعذر توليد الردود حاليًا.',
               code: isQuota ? 'ai_quota_exhausted' : 'ai_failed',
-              details: errors.join(' | '),
+              details: errText,
             },
             { status: isQuota ? 429 : 500 }
           );
         }
 
-        return NextResponse.json({ success: true, data: { variants, errors: errors.length ? errors : undefined } });
+        const styles: ('warm' | 'value' | 'closing')[] = ['warm', 'value', 'closing'];
+        const variants: CopilotVariant[] = [];
+        for (const style of styles) {
+          const reply = out[style]?.trim();
+          if (!reply) continue;
+          const meta = VARIANT_META[style];
+          variants.push({
+            style,
+            label: meta.label,
+            emoji: meta.emoji,
+            description: meta.description,
+            reply,
+          });
+        }
+
+        if (variants.length === 0) {
+          return NextResponse.json(
+            { error: 'تعذر توليد الردود حاليًا.', code: 'ai_failed' },
+            { status: 500 }
+          );
+        }
+
+        return NextResponse.json({ success: true, data: { variants } });
       }
 
       case 'hints': {

@@ -410,11 +410,13 @@ export function scheduleAiProcessing(
             let conversationHistory = '';
             try {
               const { getConversationMessages } = await import('@/lib/whatsapp-firestore');
-              const msgs = await getConversationMessages(conversationId, 20);
+              // 12 recent turns is enough context for a reply; 20 inflated input tokens.
+              const msgs = await getConversationMessages(conversationId, 12);
               conversationHistory = msgs.map((m: Record<string, unknown>) => {
                 const dir = m.direction === 'inbound' ? 'العميل' : 'CVeeez';
                 const content = m.content as { text?: string } | undefined;
-                return `${dir}: ${content?.text || '[ملف/صورة]'}`;
+                // Cap per-message text so a pasted CV / long message can't bloat the prompt.
+                return `${dir}: ${(content?.text || '[ملف/صورة]').slice(0, 500)}`;
               }).join('\n');
             } catch { /* ignore */ }
 
@@ -550,6 +552,19 @@ export function scheduleAiProcessing(
               }
             } catch (pErr) { console.warn('[profile] detection failed', pErr); }
 
+            // Cost guard: the Gemini reply path has no token budget (unlike the Claude
+            // path), so cap the two variable blocks to keep input tokens bounded on
+            // long/heavy conversations. Keep the most-recent history and the
+            // highest-priority examples (which are prepended first).
+            const HISTORY_CHAR_BUDGET = 4000;
+            const EXAMPLES_CHAR_BUDGET = 5000;
+            if (conversationHistory.length > HISTORY_CHAR_BUDGET) {
+              conversationHistory = conversationHistory.slice(-HISTORY_CHAR_BUDGET);
+            }
+            if (starredExamples.length > EXAMPLES_CHAR_BUDGET) {
+              starredExamples = starredExamples.slice(0, EXAMPLES_CHAR_BUDGET);
+            }
+
             let replyResult = await generateAutoReply({
               clientMessage: messageText,
               clientName: contact?.profile?.name || undefined,
@@ -559,9 +574,25 @@ export function scheduleAiProcessing(
               socialProof: socialProofLine,
             });
 
-            // TIERED MODEL: Use Claude Haiku for high-leverage stages (closing/objection/pricing)
-            const highLeverageStages = ['closing', 'objection', 'pricing', 'complaint'];
-            if (replyResult.conversationStage && highLeverageStages.includes(replyResult.conversationStage)) {
+            // TIERED MODEL: upgrade to Claude Haiku ONLY for high-leverage stages where
+            // Gemini's reply is actually weak. Claude is ~5x the per-token cost, so paying
+            // for a 2nd full generation on EVERY pricing/closing message (the most common
+            // sales messages) was the single biggest credit drain. Gating on confidence
+            // means strong Gemini replies are sent as-is; Claude is reserved for the hard
+            // cases (low confidence or a ready-to-buy moment). Kill-switch: set
+            // ENABLE_TIERED_CLAUDE=false to disable the 2nd call entirely without redeploy.
+            // ('complaint' removed — not a value in conversationStage enum, so it was dead.)
+            const tieredClaudeEnabled = process.env.ENABLE_TIERED_CLAUDE !== 'false';
+            const highLeverageStages = ['closing', 'objection', 'pricing'];
+            const claudeWorthIt =
+              replyResult.confidence < 0.75 || replyResult.emotionalTone === 'ready_to_buy';
+            if (
+              tieredClaudeEnabled &&
+              replyResult.aiProvider === 'gemini' &&
+              replyResult.conversationStage &&
+              highLeverageStages.includes(replyResult.conversationStage) &&
+              claudeWorthIt
+            ) {
               try {
                 const { generateClaudeReply } = await import('@/ai/flows/claude-closing');
                 const claudeOut = await generateClaudeReply({
@@ -570,11 +601,11 @@ export function scheduleAiProcessing(
                   conversationHistory: conversationHistory || undefined,
                   customInstructions: settings.customInstructions || undefined,
                   starredExamples: starredExamples || undefined,
-                  stage: replyResult.conversationStage as 'closing' | 'objection' | 'pricing' | 'complaint',
+                  stage: replyResult.conversationStage as 'closing' | 'objection' | 'pricing',
                 });
                 if (claudeOut?.reply) {
                   replyResult = { ...replyResult, reply: claudeOut.reply };
-                  console.log(`[tiered-model] used Claude Haiku for stage=${replyResult.conversationStage}`);
+                  console.log(`[tiered-model] used Claude Haiku for stage=${replyResult.conversationStage} (conf=${replyResult.confidence})`);
                 }
               } catch (claudeErr) {
                 console.warn('[tiered-model] Claude fallback to Gemini:', claudeErr);

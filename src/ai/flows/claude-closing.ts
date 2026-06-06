@@ -232,7 +232,17 @@ function getClaudeCreateParams(prompt: string) {
   return {
     model: MODEL_NAME,
     max_tokens: CLAUDE_MAX_OUTPUT_TOKENS,
-    system: SYSTEM_PROMPT_BASE,
+    // Prompt caching: the system block (persona + full pricing/payment rules ~1.5-2k
+    // tokens) is identical on every call, so mark it ephemeral. After the first call
+    // within the 5-min TTL it is billed at ~10% (cache read) instead of full input
+    // price. Verify via logClaudeUsage → cacheReadInputTokens > 0.
+    system: [
+      {
+        type: 'text' as const,
+        text: SYSTEM_PROMPT_BASE,
+        cache_control: { type: 'ephemeral' as const },
+      },
+    ],
     messages: [{ role: 'user' as const, content: prompt }],
   };
 }

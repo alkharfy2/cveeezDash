@@ -165,3 +165,49 @@ export async function generateValueVariant(input: VariantInput): Promise<Variant
 export async function generateClosingVariant(input: VariantInput): Promise<VariantOutput> {
   return closingFlow(input);
 }
+
+// ── Combined variant generation ──────────────────────────────────────────────
+// The 3 styles above used to fire as 3 separate Gemini calls per Co-Pilot click,
+// each re-sending the SAME large header (full pricing+payment ~2k tokens) and the
+// SAME enriched context (20-msg history + examples + RAG + profile). That tripled
+// the input-token cost for one suggestion request. This single call sends the
+// header + context ONCE and returns all three styles, cutting input tokens ~66%.
+const AllVariantsOutputSchema = z.object({
+  warm: z.string().describe('الرد الدافئ (Discovery) حسب قواعد الأسلوب الدافئ'),
+  value: z.string().describe('الرد بالقيمة + السعر حسب قواعد أسلوب القيمة'),
+  closing: z.string().describe('رد الإغلاق المباشر حسب قواعد أسلوب الإغلاق'),
+});
+
+export type AllVariantsOutput = z.infer<typeof AllVariantsOutputSchema>;
+
+const allVariantsPrompt = ai.definePrompt({
+  name: 'copilotAllVariants',
+  input: { schema: VariantInputSchema },
+  output: { schema: AllVariantsOutputSchema },
+  prompt: `${SHARED_HEADER}
+
+${WARM_RULES}
+
+${VALUE_RULES}
+
+${CLOSING_RULES}
+
+${SHARED_CONTEXT_TEMPLATE}
+
+اكتب ثلاث ردود مختلفة لنفس آخر رسالة من العميل، كل واحد يلتزم بقواعد أسلوبه:
+- warm: الرد الدافئ (Discovery) — طبّق قواعد "🟢 دافئ"
+- value: الرد بالقيمة + السعر — طبّق قواعد "🟡 قيمة + سعر"
+- closing: رد الإغلاق المباشر — طبّق قواعد "🔴 إغلاق مباشر"`,
+});
+
+const allVariantsFlow = ai.defineFlow(
+  { name: 'copilotAllVariantsFlow', inputSchema: VariantInputSchema, outputSchema: AllVariantsOutputSchema },
+  async (input) => {
+    const { output } = await allVariantsPrompt(input);
+    return output!;
+  }
+);
+
+export async function generateAllVariants(input: VariantInput): Promise<AllVariantsOutput> {
+  return allVariantsFlow(input);
+}
