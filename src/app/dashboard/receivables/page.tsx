@@ -1,0 +1,241 @@
+'use client';
+
+import React, { useMemo, useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Button } from '@/components/ui/button';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { useUser, useFirestore } from '@/firebase';
+import { collection, query, where } from 'firebase/firestore';
+import { useCollection } from '@/firebase/firestore/use-collection';
+import type { Task } from '@/lib/types';
+import { toDate } from '@/lib/date-utils';
+import { AlertTriangle, DollarSign, Clock, Users } from 'lucide-react';
+
+function PageSkeleton() {
+  return (
+    <div className="space-y-6">
+      <Skeleton className="h-12 w-full" />
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+        <Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-28" />
+        <Skeleton className="h-28" /><Skeleton className="h-28" />
+      </div>
+      <Skeleton className="h-96" />
+    </div>
+  );
+}
+
+type Bucket = '0-30' | '31-60' | '61-90' | '90+';
+
+interface ReceivableRow {
+  taskId: string;
+  docId: string;
+  clientName: string;
+  clientPhone: string;
+  total: number;
+  paid: number;
+  remaining: number;
+  ageDays: number;
+  bucket: Bucket;
+}
+
+const BUCKET_LABEL: Record<Bucket, string> = {
+  '0-30': '0–30 يوم',
+  '31-60': '31–60 يوم',
+  '61-90': '61–90 يوم',
+  '90+': '+90 يوم (دين معدوم)',
+};
+
+export default function ReceivablesPage() {
+  const { user, loading: userLoading } = useUser();
+  const firestore = useFirestore();
+  const router = useRouter();
+
+  const [bucketFilter, setBucketFilter] = useState<Bucket | 'all'>('all');
+
+  const hasAccess = user?.role === 'admin';
+
+  // المهام اللي لسه عليها مبلغ متبقي (غير المدفوعة بالكامل)
+  const tasksQuery = useMemo(() => {
+    if (!firestore || !hasAccess) return null;
+    return query(
+      collection(firestore, 'tasks'),
+      where('paymentStatus', 'in', ['unpaid', 'partial'])
+    );
+  }, [firestore, hasAccess]);
+
+  const { data: tasks, loading: tasksLoading } = useCollection<Task>(tasksQuery);
+
+  const rows = useMemo<ReceivableRow[]>(() => {
+    if (!tasks) return [];
+    const now = new Date();
+    return tasks
+      .map(t => {
+        const total = t.financialTotal || 0;
+        const paid = t.financialPaid || 0;
+        const remaining = t.financialRemaining != null ? t.financialRemaining : Math.max(0, total - paid);
+        const dateSrc = t.taskDate || t.createdAt;
+        const ageDays = dateSrc ? Math.max(0, Math.floor((now.getTime() - toDate(dateSrc).getTime()) / 86400000)) : 0;
+        const bucket: Bucket = ageDays > 90 ? '90+' : ageDays > 60 ? '61-90' : ageDays > 30 ? '31-60' : '0-30';
+        return {
+          taskId: t.taskId || t.id,
+          docId: t.id,
+          clientName: t.clientName || '-',
+          clientPhone: t.clientPhone || '-',
+          total,
+          paid,
+          remaining,
+          ageDays,
+          bucket,
+        };
+      })
+      .filter(r => r.remaining > 0)
+      .sort((a, b) => b.ageDays - a.ageDays);
+  }, [tasks]);
+
+  const summary = useMemo(() => {
+    const acc = {
+      total: 0,
+      count: rows.length,
+      buckets: { '0-30': 0, '31-60': 0, '61-90': 0, '90+': 0 } as Record<Bucket, number>,
+    };
+    rows.forEach(r => {
+      acc.total += r.remaining;
+      acc.buckets[r.bucket] += r.remaining;
+    });
+    return acc;
+  }, [rows]);
+
+  const filteredRows = useMemo(
+    () => (bucketFilter === 'all' ? rows : rows.filter(r => r.bucket === bucketFilter)),
+    [rows, bucketFilter]
+  );
+
+  useEffect(() => {
+    if (!userLoading && user && !hasAccess) {
+      router.push('/dashboard');
+    }
+  }, [userLoading, user, hasAccess, router]);
+
+  if (userLoading || tasksLoading) return <PageSkeleton />;
+  if (!user || !hasAccess) return <PageSkeleton />;
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl sm:text-3xl font-headline font-bold">المستحقات والديون</h1>
+        <p className="text-muted-foreground">المبالغ المتبقية على العملاء حسب عمر الدين — الرواتب بتتحسب على المحصّل فعلاً مش على ده</p>
+      </div>
+
+      {/* ملخص */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center gap-2">
+              <DollarSign className="h-5 w-5 text-emerald-600" />
+              <div>
+                <p className="text-xs text-muted-foreground">إجمالي المستحقات</p>
+                <p className="text-lg font-bold text-emerald-700">{Math.round(summary.total).toLocaleString()} جنيه</p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center gap-2">
+              <Users className="h-5 w-5 text-blue-600" />
+              <div>
+                <p className="text-xs text-muted-foreground">عدد المهام</p>
+                <p className="text-lg font-bold">{summary.count}</p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+        {(['0-30', '31-60', '61-90', '90+'] as Bucket[]).map(b => (
+          <Card
+            key={b}
+            className={`cursor-pointer transition-shadow hover:shadow-md ${bucketFilter === b ? 'ring-2 ring-primary' : ''} ${b === '90+' ? 'border-red-300 dark:border-red-800' : ''}`}
+            onClick={() => setBucketFilter(prev => (prev === b ? 'all' : b))}
+          >
+            <CardContent className="p-4">
+              <div className="flex items-center gap-2">
+                {b === '90+' ? <AlertTriangle className="h-5 w-5 text-red-600" /> : <Clock className="h-5 w-5 text-amber-600" />}
+                <div>
+                  <p className="text-xs text-muted-foreground">{BUCKET_LABEL[b]}</p>
+                  <p className={`text-lg font-bold ${b === '90+' ? 'text-red-600' : 'text-amber-700'}`}>
+                    {Math.round(summary.buckets[b]).toLocaleString()} جنيه
+                  </p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+
+      {/* الجدول */}
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between">
+            <CardTitle>
+              {bucketFilter === 'all' ? 'كل المستحقات' : BUCKET_LABEL[bucketFilter]} ({filteredRows.length})
+            </CardTitle>
+            {bucketFilter !== 'all' && (
+              <Button variant="outline" size="sm" onClick={() => setBucketFilter('all')}>عرض الكل</Button>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent>
+          {filteredRows.length === 0 ? (
+            <div className="text-center py-10 text-muted-foreground">
+              <DollarSign className="h-12 w-12 mx-auto mb-3 opacity-50" />
+              <p>لا توجد مستحقات في هذه الفئة 🎉</p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>رقم المهمة</TableHead>
+                    <TableHead>العميل</TableHead>
+                    <TableHead className="text-center">الهاتف</TableHead>
+                    <TableHead className="text-center">الإجمالي</TableHead>
+                    <TableHead className="text-center">المدفوع</TableHead>
+                    <TableHead className="text-center">المتبقي</TableHead>
+                    <TableHead className="text-center">العمر</TableHead>
+                    <TableHead className="text-center">الفئة</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredRows.map(r => (
+                    <TableRow key={r.docId} className={r.bucket === '90+' ? 'bg-red-50/60 dark:bg-red-950/20' : ''}>
+                      <TableCell className="font-medium">{r.taskId}</TableCell>
+                      <TableCell>{r.clientName}</TableCell>
+                      <TableCell className="text-center" dir="ltr">{r.clientPhone}</TableCell>
+                      <TableCell className="text-center">{Math.round(r.total).toLocaleString()}</TableCell>
+                      <TableCell className="text-center text-emerald-600">{Math.round(r.paid).toLocaleString()}</TableCell>
+                      <TableCell className="text-center font-bold text-red-600">{Math.round(r.remaining).toLocaleString()}</TableCell>
+                      <TableCell className="text-center">{r.ageDays} يوم</TableCell>
+                      <TableCell className="text-center">
+                        <span className={`text-xs px-2 py-0.5 rounded ${r.bucket === '90+' ? 'bg-red-100 text-red-700' : r.bucket === '61-90' ? 'bg-orange-100 text-orange-700' : 'bg-amber-100 text-amber-700'}`}>
+                          {BUCKET_LABEL[r.bucket]}
+                        </span>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

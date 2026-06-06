@@ -119,6 +119,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     visibleToRoles: NON_DESIGNER,
     items: [
       { id: 'accounting',            label: 'sidebar.accounting',   icon: Calculator,        href: '/dashboard/accounting',              roles: ['admin'] },
+      { id: 'receivables',           label: 'sidebar.receivables',  icon: AlertTriangle,     href: '/dashboard/receivables',             roles: ['admin'] },
       { id: 'payment-verification',  label: 'sidebar.payment_verification', icon: ClipboardCheck,    href: '/dashboard/payment-verification',    roles: ['admin', 'moderator'] },
       { id: 'invoices',              label: 'sidebar.invoices',            icon: FileText,          href: '/dashboard/invoices',                roles: ALL },
     ],
