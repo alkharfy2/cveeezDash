@@ -41,11 +41,13 @@ import {
   RotateCcw,
   FileText,
   Bell,
+  RefreshCw,
 } from 'lucide-react';
 import { toDate } from '@/lib/date-utils';
 import { useToast } from '@/hooks/use-toast';
 import { PaymentRemindersPanel } from '@/components/payments/PaymentRemindersPanel';
 import { downloadPDFFromHTML, generateSalaryStatementHTML } from '@/lib/pdf-export-v2';
+import { getAdSpendByDateRange, isFacebookAPIConfigured } from '@/lib/facebook-ads-service';
 
 const DailyProfitsContent = dynamic(
   () => import('@/app/dashboard/daily-profits/page'),
@@ -124,6 +126,8 @@ export default function AccountingPage() {
   const [savedSnapshot, setSavedSnapshot] = useState<MonthlySalary | null>(null);
   // لوحة المدفوعات المتأخرة مطوية افتراضياً (تقليل الزحمة + توفير قراءات Firestore)
   const [showReminders, setShowReminders] = useState(false);
+  // سحب مصروف الإعلان من فيسبوك
+  const [fetchingFb, setFetchingFb] = useState(false);
 
   // جلب مهام الشهر المحدد فقط (بدل تحميل كل المهام ~1900 doc كل مرة).
   // createdAt مخزّن كـ Timestamp، فنطاق الشهر يقلّل القراءات ~95%.
@@ -394,11 +398,11 @@ export default function AccountingPage() {
   }, [firestore, hasAccess, selectedYear, selectedMonth]);
 
   // ✅ حفظ خفيف ومستقل لتكلفة الإعلان (merge → لا يمسّ بيانات الرواتب ولا يتأثر بأي مستخدم ناقص بياناته)
-  const handleSaveAdCost = async (silent = false) => {
+  const handleSaveAdCost = async (silent = false, overrideValue?: string) => {
     if (!firestore || !user) return;
     if (isReadOnly) return; // الشهور القديمة مقفولة
-    // نلتقط القيمة ومعرّف الشهر قبل أي await (عشان لو الشهر اتغيّر بعدها نفضل نحفظ للشهر الصح)
-    const value = advertisingCost;
+    // نلتقط القيمة ومعرّف الشهر قبل أي await (عшان لو الشهر اتغيّر بعدها نفضل نحفظ للشهر الصح)
+    const value = overrideValue ?? advertisingCost;
     const adCost = parseFloat(value);
     if (isNaN(adCost) || adCost < 0) return; // لا رقم صالح → لا نحفظ
     const salaryId = `${selectedYear}-${selectedMonth.toString().padStart(2, '0')}`;
@@ -429,6 +433,35 @@ export default function AccountingPage() {
   const handleAdCostBlur = () => {
     if (advertisingCost !== savedAdCostRef.current) {
       handleSaveAdCost(false);
+    }
+  };
+
+  // سحب مصروف إعلان الشهر المحدد من فيسبوك تلقائياً
+  const handleFetchFbSpend = async () => {
+    if (isReadOnly) return;
+    if (!isFacebookAPIConfigured()) {
+      toast({ title: 'فيسبوك غير مُعد', description: 'استخدم الإدخال اليدوي لتكلفة الإعلان', variant: 'destructive' });
+      return;
+    }
+    setFetchingFb(true);
+    try {
+      const fmt = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const start = new Date(selectedYear, selectedMonth - 1, 1);
+      const end = new Date(selectedYear, selectedMonth, 0); // آخر يوم في الشهر
+      const result = await getAdSpendByDateRange(fmt(start), fmt(end));
+      if (result) {
+        const v = Math.round(result.spend).toString();
+        setAdvertisingCost(v);
+        await handleSaveAdCost(true, v);
+        toast({ title: 'تم الجلب', description: `مصروف فيسبوك للشهر: ${Math.round(result.spend).toLocaleString()} جنيه` });
+      } else {
+        toast({ title: 'تعذّر الجلب', description: 'فشل جلب مصروف فيسبوك — استخدم الإدخال اليدوي', variant: 'destructive' });
+      }
+    } catch (error) {
+      console.error('Error fetching FB ad spend:', error);
+      toast({ title: 'خطأ', description: 'حدث خطأ أثناء جلب مصروف فيسبوك', variant: 'destructive' });
+    } finally {
+      setFetchingFb(false);
     }
   };
 
@@ -767,18 +800,33 @@ export default function AccountingPage() {
             {/* تكلفة الإعلان */}
             <div>
               <Label>تكلفة الإعلان (جنيه)</Label>
-              <Input
-                type="number"
-                placeholder="50000"
-                value={advertisingCost}
-                onChange={(e) => setAdvertisingCost(e.target.value)}
-                onBlur={handleAdCostBlur}
-                disabled={savingAdCost || isReadOnly}
-                min="0"
-                step="100"
-              />
+              <div className="flex items-center gap-2">
+                <Input
+                  type="number"
+                  placeholder="50000"
+                  value={advertisingCost}
+                  onChange={(e) => setAdvertisingCost(e.target.value)}
+                  onBlur={handleAdCostBlur}
+                  disabled={savingAdCost || isReadOnly}
+                  min="0"
+                  step="100"
+                />
+                {!isReadOnly && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    onClick={handleFetchFbSpend}
+                    disabled={fetchingFb}
+                    title="اسحب مصروف الإعلان من فيسبوك"
+                    className="shrink-0"
+                  >
+                    <RefreshCw className={`h-4 w-4 ${fetchingFb ? 'animate-spin' : ''}`} />
+                  </Button>
+                )}
+              </div>
               <p className="text-[11px] text-muted-foreground mt-1">
-                {isReadOnly ? 'شهر مؤرشف — للقراءة فقط' : savingAdCost ? 'جارٍ حفظ التكلفة...' : 'بتتحفظ تلقائياً أول ما تخرج من الحقل'}
+                {isReadOnly ? 'شهر مؤرشف — للقراءة فقط' : savingAdCost ? 'جارٍ حفظ التكلفة...' : fetchingFb ? 'جارٍ السحب من فيسبوك...' : 'بتتحفظ تلقائياً • أو اسحبها من فيسبوك 🔄'}
               </p>
             </div>
 
