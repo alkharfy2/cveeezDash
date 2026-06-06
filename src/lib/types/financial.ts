@@ -44,10 +44,13 @@ export interface UserPayout {
   percentage: number;
   defaultPercentage: number;
   isCustomPercentage: boolean;
-  baseSalary?: number; // الراتب قبل الخصم/الإضافة
-  adjustmentAmount?: number; // قيمة التعديل بالجنيه (موجب/سالب)
+  baseSalary?: number; // الراتب قبل الخصم/الإضافة اليدوية
+  adjustmentAmount?: number; // قيمة التعديل اليدوي بالجنيه (موجب/سالب)
   adjustmentMode?: 'amount' | 'percent';
   adjustmentValue?: number; // القيمة المدخلة (مبلغ أو نسبة)
+  ratingBonus?: number; // مكافأة/خصم التقييمات بالجنيه (مدمجة في salary)
+  ratingExcellent?: number; // عدد التقييمات الممتازة في الشهر
+  ratingNegative?: number; // عدد التقييمات السلبية في الشهر
 }
 
 export interface ManagerPayout {

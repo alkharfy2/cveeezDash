@@ -282,8 +282,22 @@ export default function AccountingPage() {
       const percentage = designer.customPercentage ?? designerPct;
       const isCustomPercentage = designer.customPercentage !== undefined && designer.customPercentage !== null;
 
-      // ✅ الراتب = صافي الربح × النسبة — في شهر الخسارة الرواتب = صفر (النظام الجديد فقط)
-      const salary = (zeroOnLoss && isLoss) ? 0 : netProfit * (percentage / 100);
+      // ✅ راتب النسبة = صافي الربح × النسبة — في شهر الخسارة = صفر (النظام الجديد فقط)
+      const pctSalary = (zeroOnLoss && isLoss) ? 0 : netProfit * (percentage / 100);
+
+      // ✅ مكافأة/خصم التقييمات (النظام الجديد فقط): +1% من صافي الربح لكل 10 ممتاز، -1% لكل 10 سلبي
+      let ratingExcellent = 0;
+      let ratingNegative = 0;
+      designerTasks.forEach(t => {
+        const r = t.clientFeedback?.rating;
+        if (typeof r === 'number') {
+          if (r >= 5) ratingExcellent++;
+          else if (r <= 2) ratingNegative++;
+        }
+      });
+      const ratingUnits = Math.floor(ratingExcellent / 10) - Math.floor(ratingNegative / 10);
+      const ratingBonus = (adByRevenue && !isLoss) ? netProfit * (ratingUnits / 100) : 0;
+      const salary = pctSalary + ratingBonus;
 
       const payout: UserPayout = {
         userId: designer.uid,
@@ -296,6 +310,9 @@ export default function AccountingPage() {
         percentage,
         defaultPercentage: designerPct,
         isCustomPercentage,
+        ratingBonus,
+        ratingExcellent,
+        ratingNegative,
       };
 
       return payout;
@@ -338,8 +355,22 @@ export default function AccountingPage() {
       const percentage = moderator.customPercentage ?? moderatorPct;
       const isCustomPercentage = moderator.customPercentage !== undefined && moderator.customPercentage !== null;
 
-      // ✅ الراتب = صافي الربح × النسبة — في شهر الخسارة الرواتب = صفر (النظام الجديد فقط)
-      const salary = (zeroOnLoss && isLoss) ? 0 : netProfit * (percentage / 100);
+      // ✅ راتب النسبة = صافي الربح × النسبة — في شهر الخسارة = صفر (النظام الجديد فقط)
+      const pctSalary = (zeroOnLoss && isLoss) ? 0 : netProfit * (percentage / 100);
+
+      // ✅ مكافأة/خصم التقييمات (النظام الجديد فقط): +1% من صافي الربح لكل 10 ممتاز، -1% لكل 10 سلبي
+      let ratingExcellent = 0;
+      let ratingNegative = 0;
+      moderatorTasks.forEach(t => {
+        const r = t.clientFeedback?.rating;
+        if (typeof r === 'number') {
+          if (r >= 5) ratingExcellent++;
+          else if (r <= 2) ratingNegative++;
+        }
+      });
+      const ratingUnits = Math.floor(ratingExcellent / 10) - Math.floor(ratingNegative / 10);
+      const ratingBonus = (adByRevenue && !isLoss) ? netProfit * (ratingUnits / 100) : 0;
+      const salary = pctSalary + ratingBonus;
 
       const payout: UserPayout = {
         userId: moderator.uid,
@@ -352,6 +383,9 @@ export default function AccountingPage() {
         percentage,
         defaultPercentage: moderatorPct,
         isCustomPercentage,
+        ratingBonus,
+        ratingExcellent,
+        ratingNegative,
       };
 
       return payout;
@@ -1255,6 +1289,11 @@ export default function AccountingPage() {
                                 <span className="text-orange-600"> ← {payout.defaultPercentage}%</span>
                               )}
                             </p>
+                            {payout.ratingBonus ? (
+                              <p className={`text-[11px] ${payout.ratingBonus >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                                مكافأة تقييم {payout.ratingBonus >= 0 ? '+' : '-'}{Math.abs(Math.round(payout.ratingBonus)).toLocaleString()} ({payout.ratingExcellent || 0}★/{payout.ratingNegative || 0}👎)
+                              </p>
+                            ) : null}
                             {payout.adjustmentAmount ? (
                               <p className={`text-[11px] ${payout.adjustmentAmount >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
                                 {payout.adjustmentAmount >= 0 ? '+' : '-'}{Math.abs(Math.round(payout.adjustmentAmount)).toLocaleString()}
@@ -1393,6 +1432,11 @@ export default function AccountingPage() {
                                 <span className="text-orange-600"> ← {payout.defaultPercentage}%</span>
                               )}
                             </p>
+                            {payout.ratingBonus ? (
+                              <p className={`text-[11px] ${payout.ratingBonus >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                                مكافأة تقييم {payout.ratingBonus >= 0 ? '+' : '-'}{Math.abs(Math.round(payout.ratingBonus)).toLocaleString()} ({payout.ratingExcellent || 0}★/{payout.ratingNegative || 0}👎)
+                              </p>
+                            ) : null}
                             {payout.adjustmentAmount ? (
                               <p className={`text-[11px] ${payout.adjustmentAmount >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
                                 {payout.adjustmentAmount >= 0 ? '+' : '-'}{Math.abs(Math.round(payout.adjustmentAmount)).toLocaleString()}
