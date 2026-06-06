@@ -56,6 +56,7 @@ export interface MonthlySalary {
   year: number;
   month: number;
   advertisingCost: number;
+  additionalCosts?: number; // مصاريف إضافية تتوزع على الكل (النظام الجديد، بدون ضريبة)
   totalServices: number;
   costPerService?: number; // deprecated: محسوبة سابقاً ولم تعد تُستخدم في معادلة الراتب
   designerPayouts: { [userId: string]: UserPayout };

@@ -90,11 +90,13 @@ export default function AccountingPage() {
   const [selectedYear, setSelectedYear] = useState<number>(currentYear);
   const [selectedMonth, setSelectedMonth] = useState<number>(currentMonth);
   const [advertisingCost, setAdvertisingCost] = useState<string>('');
+  const [additionalCosts, setAdditionalCosts] = useState<string>('');
   const [saving, setSaving] = useState(false);
   const [savingAdCost, setSavingAdCost] = useState(false);
   const [loadingSalaryData, setLoadingSalaryData] = useState(false);
-  // آخر قيمة محفوظة لتكلفة الإعلان (لتفادي الحفظ المكرر عند الخروج من الحقل)
+  // آخر قيمة محفوظة لتكلفة الإعلان/المصاريف الإضافية (لتفادي الحفظ المكرر عند الخروج من الحقل)
   const savedAdCostRef = useRef<string>('');
+  const savedAdditionalRef = useRef<string>('');
   
   // حالة تعديل النسبة المخصصة
   const [editingPercentage, setEditingPercentage] = useState<{
@@ -198,19 +200,29 @@ export default function AccountingPage() {
     return totalAdCost * (1 + vatRate);
   }, [totalAdCost, vatRate]);
 
-  // ✅ صافي إيرادات الشركة = إجمالي الإيرادات - تكلفة الإعلان شاملة الضريبة (ممكن يكون سالب = خسارة)
-  const netRevenue = useMemo(() => {
-    return totalMonthRevenue - totalAdCostWithVat;
-  }, [totalMonthRevenue, totalAdCostWithVat]);
+  // ✅ مصاريف إضافية (النظام الجديد فقط، بدون ضريبة) تتوزع على الكل زي الإعلان
+  const additionalCostsNum = useMemo(() => {
+    return isPastMonth ? 0 : (parseFloat(additionalCosts) || 0);
+  }, [isPastMonth, additionalCosts]);
 
-  // هل الشهر خسران؟ (تكلفة الإعلان أكبر من الإيراد)
+  // ✅ مجمّع التكاليف = الإعلان (شامل الضريبة) + المصاريف الإضافية
+  const totalCostPool = useMemo(() => {
+    return totalAdCostWithVat + additionalCostsNum;
+  }, [totalAdCostWithVat, additionalCostsNum]);
+
+  // ✅ صافي إيرادات الشركة = إجمالي الإيرادات - مجمّع التكاليف (ممكن يكون سالب = خسارة)
+  const netRevenue = useMemo(() => {
+    return totalMonthRevenue - totalCostPool;
+  }, [totalMonthRevenue, totalCostPool]);
+
+  // هل الشهر خسران؟ (التكاليف أكبر من الإيراد)
   const isLoss = netRevenue < 0;
 
-  // ✅ تكلفة الإعلان للمهمة الواحدة = تكلفة الإعلان شاملة الضريبة / عدد المهام
+  // ✅ تكلفة الواحدة (للنظام القديم بالتساوي) = مجمّع التكاليف / عدد المهام
   const adCostPerTask = useMemo(() => {
     if (totalTasks === 0) return 0;
-    return totalAdCostWithVat / totalTasks;
-  }, [totalAdCostWithVat, totalTasks]);
+    return totalCostPool / totalTasks;
+  }, [totalCostPool, totalTasks]);
 
   // حساب رواتب المصممين
   // ✅ الطريقة الصحيحة: نصيب المصمم من الإعلان = عدد مهامه × تكلفة الإعلان للمهمة
@@ -236,12 +248,12 @@ export default function AccountingPage() {
         return sum + (task.financialPaid || 0);
       }, 0);
 
-      // ✅ نصيب المصمم من الإعلان: النظام الجديد بنسبة إيراده، القديم بعدد مهامه (بالتساوي)
+      // ✅ نصيب المصمم من التكاليف: النظام الجديد بنسبة إيراده، القديم بعدد مهامه (بالتساوي)
       const adCost = adByRevenue
-        ? (totalMonthRevenue > 0 ? totalAdCostWithVat * (totalRevenue / totalMonthRevenue) : 0)
+        ? (totalMonthRevenue > 0 ? totalCostPool * (totalRevenue / totalMonthRevenue) : 0)
         : tasksCount * adCostPerTask;
 
-      // ✅ صافي ربح المصمم = إيراداته - نصيبه من تكلفة الإعلان
+      // ✅ صافي ربح المصمم = إيراداته - نصيبه من التكاليف
       const netProfit = Math.max(0, totalRevenue - adCost);
 
       // استخدام النسبة المخصصة إذا وجدت، وإلا النسبة الافتراضية حسب النموذج (جديد 30% / قديم 25%)
@@ -266,7 +278,7 @@ export default function AccountingPage() {
 
       return payout;
     }).sort((a, b) => b.salary - a.salary);
-  }, [users, filteredTasks, adCostPerTask, isLoss, designerPct, zeroOnLoss, adByRevenue, totalAdCostWithVat, totalMonthRevenue]);
+  }, [users, filteredTasks, adCostPerTask, isLoss, designerPct, zeroOnLoss, adByRevenue, totalCostPool, totalMonthRevenue]);
 
   // حساب رواتب المودريتورات
   // ✅ نفس الطريقة: نصيب المودريتور من الإعلان = عدد مهامه × تكلفة الإعلان للمهمة
@@ -292,12 +304,12 @@ export default function AccountingPage() {
         return sum + (task.financialPaid || 0);
       }, 0);
 
-      // ✅ نصيب المودريتور من الإعلان: النظام الجديد بنسبة إيراده، القديم بعدد مهامه (بالتساوي)
+      // ✅ نصيب المودريتور من التكاليف: النظام الجديد بنسبة إيراده، القديم بعدد مهامه (بالتساوي)
       const adCost = adByRevenue
-        ? (totalMonthRevenue > 0 ? totalAdCostWithVat * (totalRevenue / totalMonthRevenue) : 0)
+        ? (totalMonthRevenue > 0 ? totalCostPool * (totalRevenue / totalMonthRevenue) : 0)
         : tasksCount * adCostPerTask;
 
-      // ✅ صافي ربح المودريتور = إيراداته - نصيبه من تكلفة الإعلان
+      // ✅ صافي ربح المودريتور = إيراداته - نصيبه من التكاليف
       const netProfit = Math.max(0, totalRevenue - adCost);
 
       // استخدام النسبة المخصصة إذا وجدت، وإلا النسبة الافتراضية حسب النموذج (جديد 20% / قديم 15%)
@@ -322,7 +334,7 @@ export default function AccountingPage() {
 
       return payout;
     }).sort((a, b) => b.salary - a.salary);
-  }, [users, filteredTasks, adCostPerTask, isLoss, moderatorPct, zeroOnLoss, adByRevenue, totalAdCostWithVat, totalMonthRevenue]);
+  }, [users, filteredTasks, adCostPerTask, isLoss, moderatorPct, zeroOnLoss, adByRevenue, totalCostPool, totalMonthRevenue]);
 
   // ✅ مصفوفات العرض: للشهور القديمة نعرض اللقطة المحفوظة كما هي (إن وجدت)، وإلا حساب حي بالنظام القديم.
   // المديرون يظهرون فقط من اللقطة المحفوظة (النظام الجديد بلا رواتب مديرين).
@@ -360,10 +372,10 @@ export default function AccountingPage() {
   // النظام الجديد: نصيب الإعلان بنسبة الإيراد. القديم: بالتساوي على المهام.
   const assignedNetRevenue = useMemo(() => {
     const assignedAdCost = adByRevenue
-      ? (totalMonthRevenue > 0 ? totalAdCostWithVat * (assignedRevenue / totalMonthRevenue) : 0)
+      ? (totalMonthRevenue > 0 ? totalCostPool * (assignedRevenue / totalMonthRevenue) : 0)
       : assignedTasks.length * adCostPerTask;
     return assignedRevenue - assignedAdCost;
-  }, [assignedRevenue, assignedTasks.length, adCostPerTask, adByRevenue, totalAdCostWithVat, totalMonthRevenue]);
+  }, [assignedRevenue, assignedTasks.length, adCostPerTask, adByRevenue, totalCostPool, totalMonthRevenue]);
 
   // جلب بيانات الراتب المحفوظة إذا وجدت
   useEffect(() => {
@@ -381,10 +393,15 @@ export default function AccountingPage() {
           const loaded = (data.advertisingCost ?? 0).toString();
           setAdvertisingCost(loaded);
           savedAdCostRef.current = loaded;
+          const loadedAdd = data.additionalCosts != null ? data.additionalCosts.toString() : '';
+          setAdditionalCosts(loadedAdd);
+          savedAdditionalRef.current = loadedAdd;
           setSavedSnapshot(data);
         } else {
           setAdvertisingCost('');
           savedAdCostRef.current = '';
+          setAdditionalCosts('');
+          savedAdditionalRef.current = '';
           setSavedSnapshot(null);
         }
       } catch (error) {
@@ -433,6 +450,43 @@ export default function AccountingPage() {
   const handleAdCostBlur = () => {
     if (advertisingCost !== savedAdCostRef.current) {
       handleSaveAdCost(false);
+    }
+  };
+
+  // ✅ حفظ خفيف ومستقل للمصاريف الإضافية (merge)
+  const handleSaveAdditional = async (silent = false) => {
+    if (!firestore || !user) return;
+    if (isReadOnly) return;
+    const value = additionalCosts;
+    const addCost = parseFloat(value);
+    if (isNaN(addCost) || addCost < 0) return;
+    const salaryId = `${selectedYear}-${selectedMonth.toString().padStart(2, '0')}`;
+    const year = selectedYear;
+    const month = selectedMonth;
+    const prevSaved = savedAdditionalRef.current;
+    savedAdditionalRef.current = value;
+    setSavingAdCost(true);
+    try {
+      await setDoc(
+        doc(firestore, 'salaries', salaryId),
+        { id: salaryId, year, month, additionalCosts: addCost, updatedAt: Timestamp.now() },
+        { merge: true }
+      );
+      if (!silent) {
+        toast({ title: 'تم الحفظ', description: 'تم حفظ المصاريف الإضافية' });
+      }
+    } catch (error) {
+      console.error('Error saving additional costs:', error);
+      savedAdditionalRef.current = prevSaved;
+      toast({ title: 'خطأ', description: 'تعذّر حفظ المصاريف الإضافية', variant: 'destructive' });
+    } finally {
+      setSavingAdCost(false);
+    }
+  };
+
+  const handleAdditionalBlur = () => {
+    if (additionalCosts !== savedAdditionalRef.current) {
+      handleSaveAdditional(false);
     }
   };
 
@@ -503,6 +557,7 @@ export default function AccountingPage() {
         year: selectedYear,
         month: selectedMonth,
         advertisingCost: adCost,
+        additionalCosts: additionalCostsNum,
         totalServices,
         designerPayouts: designerPayoutsObj,
         moderatorPayouts: moderatorPayoutsObj,
@@ -756,13 +811,13 @@ export default function AccountingPage() {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
             {/* اختيار السنة */}
             <div>
               <Label>السنة</Label>
               <Select
                 value={selectedYear.toString()}
-                onValueChange={(v) => { handleAdCostBlur(); setSelectedYear(parseInt(v)); }}
+                onValueChange={(v) => { handleAdCostBlur(); handleAdditionalBlur(); setSelectedYear(parseInt(v)); }}
               >
                 <SelectTrigger>
                   <SelectValue />
@@ -782,7 +837,7 @@ export default function AccountingPage() {
               <Label>الشهر</Label>
               <Select
                 value={selectedMonth.toString()}
-                onValueChange={(v) => { handleAdCostBlur(); setSelectedMonth(parseInt(v)); }}
+                onValueChange={(v) => { handleAdCostBlur(); handleAdditionalBlur(); setSelectedMonth(parseInt(v)); }}
               >
                 <SelectTrigger>
                   <SelectValue />
@@ -830,6 +885,24 @@ export default function AccountingPage() {
               </p>
             </div>
 
+            {/* مصاريف إضافية */}
+            <div>
+              <Label>مصاريف إضافية (جنيه)</Label>
+              <Input
+                type="number"
+                placeholder="0"
+                value={additionalCosts}
+                onChange={(e) => setAdditionalCosts(e.target.value)}
+                onBlur={handleAdditionalBlur}
+                disabled={savingAdCost || isReadOnly}
+                min="0"
+                step="100"
+              />
+              <p className="text-[11px] text-muted-foreground mt-1">
+                {isReadOnly ? 'شهر مؤرشف' : 'مصاريف بتتوزع على الكل (بدون ضريبة)'}
+              </p>
+            </div>
+
             {/* زر الحفظ */}
             <div className="flex items-end">
               <Button onClick={handleSave} disabled={saving || isReadOnly} className="w-full">
@@ -866,6 +939,17 @@ export default function AccountingPage() {
                 </p>
               </div>
             </div>
+            {additionalCostsNum > 0 && (
+              <div className="flex items-center gap-2">
+                <TrendingDown className="h-4 w-4 sm:h-5 sm:w-5 text-orange-600" />
+                <div>
+                  <p className="text-xs sm:text-sm text-muted-foreground">مصاريف إضافية</p>
+                  <p className="text-base sm:text-lg font-bold text-orange-600">
+                    {Math.round(additionalCostsNum).toLocaleString()} جنيه
+                  </p>
+                </div>
+              </div>
+            )}
             <div className="flex items-center gap-2">
               {isLoss
                 ? <TrendingDown className="h-4 w-4 sm:h-5 sm:w-5 text-red-600" />
