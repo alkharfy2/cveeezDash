@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -81,7 +81,10 @@ export default function AccountingPage() {
   const [selectedMonth, setSelectedMonth] = useState<number>(currentMonth);
   const [advertisingCost, setAdvertisingCost] = useState<string>('');
   const [saving, setSaving] = useState(false);
+  const [savingAdCost, setSavingAdCost] = useState(false);
   const [loadingSalaryData, setLoadingSalaryData] = useState(false);
+  // آخر قيمة محفوظة لتكلفة الإعلان (لتفادي الحفظ المكرر عند الخروج من الحقل)
+  const savedAdCostRef = useRef<string>('');
   
   // حالة تعديل النسبة المخصصة
   const [editingPercentage, setEditingPercentage] = useState<{
@@ -219,7 +222,7 @@ export default function AccountingPage() {
 
       const payout: UserPayout = {
         userId: designer.uid,
-        userName: designer.name,
+        userName: designer.name || 'بدون اسم',
         servicesCount,
         totalRevenue,
         advertisingCost: adCost,
@@ -273,7 +276,7 @@ export default function AccountingPage() {
 
       const payout: UserPayout = {
         userId: moderator.uid,
-        userName: moderator.name,
+        userName: moderator.name || 'بدون اسم',
         servicesCount,
         totalRevenue,
         advertisingCost: adCost,
@@ -326,9 +329,12 @@ export default function AccountingPage() {
 
         if (salaryDoc.exists()) {
           const data = salaryDoc.data() as MonthlySalary;
-          setAdvertisingCost(data.advertisingCost.toString());
+          const loaded = (data.advertisingCost ?? 0).toString();
+          setAdvertisingCost(loaded);
+          savedAdCostRef.current = loaded;
         } else {
           setAdvertisingCost('');
+          savedAdCostRef.current = '';
         }
       } catch (error) {
         console.error('Error loading salary data:', error);
@@ -339,6 +345,44 @@ export default function AccountingPage() {
 
     loadSalaryData();
   }, [firestore, hasAccess, selectedYear, selectedMonth]);
+
+  // ✅ حفظ خفيف ومستقل لتكلفة الإعلان (merge → لا يمسّ بيانات الرواتب ولا يتأثر بأي مستخدم ناقص بياناته)
+  const handleSaveAdCost = async (silent = false) => {
+    if (!firestore || !user) return;
+    // نلتقط القيمة ومعرّف الشهر قبل أي await (عشان لو الشهر اتغيّر بعدها نفضل نحفظ للشهر الصح)
+    const value = advertisingCost;
+    const adCost = parseFloat(value);
+    if (isNaN(adCost) || adCost < 0) return; // لا رقم صالح → لا نحفظ
+    const salaryId = `${selectedYear}-${selectedMonth.toString().padStart(2, '0')}`;
+    const year = selectedYear;
+    const month = selectedMonth;
+    const prevSaved = savedAdCostRef.current;
+    savedAdCostRef.current = value; // تفاؤلياً: نمنع الحفظ المكرر فوراً وقبل الـ await (يتفادى السباق مع تحميل شهر جديد)
+    setSavingAdCost(true);
+    try {
+      await setDoc(
+        doc(firestore, 'salaries', salaryId),
+        { id: salaryId, year, month, advertisingCost: adCost, updatedAt: Timestamp.now() },
+        { merge: true }
+      );
+      if (!silent) {
+        toast({ title: 'تم الحفظ', description: 'تم حفظ تكلفة الإعلان لهذا الشهر' });
+      }
+    } catch (error) {
+      console.error('Error saving ad cost:', error);
+      savedAdCostRef.current = prevSaved; // فشل → اسمح بإعادة المحاولة
+      toast({ title: 'خطأ', description: 'تعذّر حفظ تكلفة الإعلان', variant: 'destructive' });
+    } finally {
+      setSavingAdCost(false);
+    }
+  };
+
+  // حفظ تكلفة الإعلان تلقائياً عند الخروج من الحقل (لو اتغيّرت)
+  const handleAdCostBlur = () => {
+    if (advertisingCost !== savedAdCostRef.current) {
+      handleSaveAdCost(false);
+    }
+  };
 
   // حفظ البيانات
   const handleSave = async () => {
@@ -382,51 +426,42 @@ export default function AccountingPage() {
         createdBy: user.uid,
       };
 
+      // الأهم: حفظ مستند الشهر (مصدر بيانات الصفحة + تكلفة الإعلان)
       const salaryRef = doc(firestore, 'salaries', salaryId);
       await setDoc(salaryRef, salaryData);
+      savedAdCostRef.current = advertisingCost;
 
-      // حفظ الراتب أيضاً في document كل مستخدم (احتياطي)
-      const updatePromises: Promise<void>[] = [];
-      
-      // حفظ رواتب المصممين
-      designerPayouts.forEach(payout => {
-        const userRef = doc(firestore, 'users', payout.userId);
-        updatePromises.push(
-          updateDoc(userRef, {
-            [`salaries.${salaryId}`]: {
-              salary: payout.salary,
-              netProfit: payout.netProfit,
-              totalRevenue: payout.totalRevenue,
-              advertisingCost: payout.advertisingCost,
-              percentage: payout.percentage,
-              updatedAt: Timestamp.now(),
-            }
-          })
-        );
-      });
-      
-      // حفظ رواتب المودريتورات
-      moderatorPayouts.forEach(payout => {
-        const userRef = doc(firestore, 'users', payout.userId);
-        updatePromises.push(
-          updateDoc(userRef, {
-            [`salaries.${salaryId}`]: {
-              salary: payout.salary,
-              netProfit: payout.netProfit,
-              totalRevenue: payout.totalRevenue,
-              advertisingCost: payout.advertisingCost,
-              percentage: payout.percentage,
-              updatedAt: Timestamp.now(),
-            }
-          })
-        );
-      });
+      // حفظ الراتب أيضاً في document كل مستخدم (احتياطي) — مقاوم للأخطاء:
+      // setDoc + merge ما يكسرش لو مستند المستخدم ناقص، و allSettled عشان فشل موظف واحد
+      // ما يلغيش الحفظ كله ولا يطلّع رسالة خطأ خاطئة.
+      const allPayouts = [...designerPayouts, ...moderatorPayouts];
+      const results = await Promise.allSettled(
+        allPayouts.map(payout =>
+          setDoc(
+            doc(firestore, 'users', payout.userId),
+            {
+              salaries: {
+                [salaryId]: {
+                  salary: payout.salary,
+                  netProfit: payout.netProfit,
+                  totalRevenue: payout.totalRevenue,
+                  advertisingCost: payout.advertisingCost,
+                  percentage: payout.percentage,
+                  updatedAt: Timestamp.now(),
+                },
+              },
+            },
+            { merge: true }
+          )
+        )
+      );
 
-      await Promise.all(updatePromises);
-
+      const failed = results.filter(r => r.status === 'rejected').length;
       toast({
         title: 'تم الحفظ',
-        description: 'تم حفظ بيانات الرواتب بنجاح',
+        description: failed > 0
+          ? `تم حفظ الرواتب وتكلفة الإعلان، لكن تعذّر تحديث ${failed} موظف`
+          : 'تم حفظ بيانات الرواتب بنجاح',
       });
     } catch (error) {
       console.error('Error saving salary data:', error);
@@ -605,7 +640,7 @@ export default function AccountingPage() {
               <Label>السنة</Label>
               <Select
                 value={selectedYear.toString()}
-                onValueChange={(v) => setSelectedYear(parseInt(v))}
+                onValueChange={(v) => { handleAdCostBlur(); setSelectedYear(parseInt(v)); }}
               >
                 <SelectTrigger>
                   <SelectValue />
@@ -625,7 +660,7 @@ export default function AccountingPage() {
               <Label>الشهر</Label>
               <Select
                 value={selectedMonth.toString()}
-                onValueChange={(v) => setSelectedMonth(parseInt(v))}
+                onValueChange={(v) => { handleAdCostBlur(); setSelectedMonth(parseInt(v)); }}
               >
                 <SelectTrigger>
                   <SelectValue />
@@ -648,9 +683,14 @@ export default function AccountingPage() {
                 placeholder="50000"
                 value={advertisingCost}
                 onChange={(e) => setAdvertisingCost(e.target.value)}
+                onBlur={handleAdCostBlur}
+                disabled={savingAdCost}
                 min="0"
                 step="100"
               />
+              <p className="text-[11px] text-muted-foreground mt-1">
+                {savingAdCost ? 'جارٍ حفظ التكلفة...' : 'بتتحفظ تلقائياً أول ما تخرج من الحقل'}
+              </p>
             </div>
 
             {/* زر الحفظ */}
