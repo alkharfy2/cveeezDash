@@ -27,33 +27,37 @@ import {
 import { useUser, useFirestore } from '@/firebase';
 import { collection, query, where, doc, setDoc, getDoc, updateDoc, Timestamp } from 'firebase/firestore';
 import { useCollection } from '@/firebase/firestore/use-collection';
-import type { Task, User as UserType, MonthlySalary, UserPayout, ManagerPayout } from '@/lib/types';
+import type { Task, User as UserType, MonthlySalary, UserPayout } from '@/lib/types';
 import {
   Calculator,
   DollarSign,
   Users,
   Save,
   TrendingUp,
+  TrendingDown,
   AlertCircle,
   Settings2,
   Percent,
   RotateCcw,
-  Crown,
+  FileText,
 } from 'lucide-react';
 import { toDate } from '@/lib/date-utils';
 import { useToast } from '@/hooks/use-toast';
 import { PaymentRemindersPanel } from '@/components/payments/PaymentRemindersPanel';
+import { downloadPDFFromHTML, generateSalaryStatementHTML } from '@/lib/pdf-export-v2';
 
 const DailyProfitsContent = dynamic(
   () => import('@/app/dashboard/daily-profits/page'),
   { loading: () => <div className="flex items-center justify-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" /></div> }
 );
 
-// النسب الافتراضية
-const DEFAULT_DESIGNER_PERCENTAGE = 25;
-const DEFAULT_MODERATOR_PERCENTAGE = 15;
-const DEFAULT_DESIGNER_MANAGER_PERCENTAGE = 10;
-const DEFAULT_MODERATOR_MANAGER_PERCENTAGE = 10;
+// النسب الافتراضية: المصمم 30% + المودريتور 20% من صافي الربح (الباقي 50% للمالك)
+const DEFAULT_DESIGNER_PERCENTAGE = 30;
+const DEFAULT_MODERATOR_PERCENTAGE = 20;
+// نسبة الرواتب المستهدفة من صافي الإيرادات (30% + 20%)
+const TARGET_SALARY_PERCENTAGE = 50;
+// ضريبة القيمة المضافة على تكلفة الإعلان
+const VAT_RATE = 0.18;
 
 function PageSkeleton() {
   return (
@@ -85,7 +89,7 @@ export default function AccountingPage() {
     userName: string;
     currentPercentage: number;
     defaultPercentage: number;
-    role: 'designer' | 'moderator' | 'designer_manager' | 'moderator_manager';
+    role: 'designer' | 'moderator';
   } | null>(null);
   const [newPercentage, setNewPercentage] = useState<string>('');
   const [savingPercentage, setSavingPercentage] = useState(false);
@@ -152,27 +156,29 @@ export default function AccountingPage() {
     return filteredTasks.reduce((sum, task) => sum + (task.financialPaid || 0), 0);
   }, [filteredTasks]);
 
-  // حساب تكلفة الخدمة الواحدة = إجمالي الإيرادات / عدد الخدمات
-  const costPerService = useMemo(() => {
-    if (totalServices === 0 || totalMonthRevenue === 0) return 0;
-    return totalMonthRevenue / totalServices;
-  }, [totalMonthRevenue, totalServices]);
-
-  // حساب تكلفة الإعلان الكلية
+  // حساب تكلفة الإعلان الكلية (المبلغ الخام اللي بيدخله المستخدم)
   const totalAdCost = useMemo(() => {
     return parseFloat(advertisingCost) || 0;
   }, [advertisingCost]);
 
-  // حساب صافي الإيرادات الكلي = إجمالي الإيرادات - تكلفة الإعلانات
-  const totalNetRevenue = useMemo(() => {
-    return Math.max(0, totalMonthRevenue - totalAdCost);
-  }, [totalMonthRevenue, totalAdCost]);
+  // ✅ تكلفة الإعلان شاملة 18% ضريبة قيمة مضافة
+  const totalAdCostWithVat = useMemo(() => {
+    return totalAdCost * (1 + VAT_RATE);
+  }, [totalAdCost]);
 
-  // ✅ تكلفة الإعلان للمهمة الواحدة = تكلفة الإعلان الكلية / عدد المهام
+  // ✅ صافي إيرادات الشركة = إجمالي الإيرادات - تكلفة الإعلان شاملة الضريبة (ممكن يكون سالب = خسارة)
+  const netRevenue = useMemo(() => {
+    return totalMonthRevenue - totalAdCostWithVat;
+  }, [totalMonthRevenue, totalAdCostWithVat]);
+
+  // هل الشهر خسران؟ (تكلفة الإعلان أكبر من الإيراد)
+  const isLoss = netRevenue < 0;
+
+  // ✅ تكلفة الإعلان للمهمة الواحدة = تكلفة الإعلان شاملة الضريبة / عدد المهام
   const adCostPerTask = useMemo(() => {
     if (totalTasks === 0) return 0;
-    return totalAdCost / totalTasks;
-  }, [totalAdCost, totalTasks]);
+    return totalAdCostWithVat / totalTasks;
+  }, [totalAdCostWithVat, totalTasks]);
 
   // حساب رواتب المصممين
   // ✅ الطريقة الصحيحة: نصيب المصمم من الإعلان = عدد مهامه × تكلفة الإعلان للمهمة
@@ -198,7 +204,7 @@ export default function AccountingPage() {
         return sum + (task.financialPaid || 0);
       }, 0);
 
-      // ✅ تكلفة الإعلان للمصمم = عدد مهامه × تكلفة الإعلان للمهمة الواحدة
+      // ✅ تكلفة الإعلان للمصمم = عدد مهامه × تكلفة الإعلان للمهمة (شاملة الضريبة)
       const adCost = tasksCount * adCostPerTask;
 
       // ✅ صافي ربح المصمم = إيراداته - نصيبه من تكلفة الإعلان
@@ -207,9 +213,9 @@ export default function AccountingPage() {
       // استخدام النسبة المخصصة إذا وجدت، وإلا استخدام النسبة الافتراضية (30%)
       const percentage = designer.customPercentage ?? DEFAULT_DESIGNER_PERCENTAGE;
       const isCustomPercentage = designer.customPercentage !== undefined && designer.customPercentage !== null;
-      
-      // ✅ الراتب = صافي الربح × النسبة (30%)
-      const salary = netProfit * (percentage / 100);
+
+      // ✅ الراتب = صافي الربح × النسبة (30%) — في شهر الخسارة الرواتب = صفر
+      const salary = isLoss ? 0 : netProfit * (percentage / 100);
 
       const payout: UserPayout = {
         userId: designer.uid,
@@ -226,7 +232,7 @@ export default function AccountingPage() {
 
       return payout;
     }).sort((a, b) => b.salary - a.salary);
-  }, [users, filteredTasks, adCostPerTask]);
+  }, [users, filteredTasks, adCostPerTask, isLoss]);
 
   // حساب رواتب المودريتورات
   // ✅ نفس الطريقة: نصيب المودريتور من الإعلان = عدد مهامه × تكلفة الإعلان للمهمة
@@ -252,7 +258,7 @@ export default function AccountingPage() {
         return sum + (task.financialPaid || 0);
       }, 0);
 
-      // ✅ تكلفة الإعلان للمودريتور = عدد مهامه × تكلفة الإعلان للمهمة الواحدة
+      // ✅ تكلفة الإعلان للمودريتور = عدد مهامه × تكلفة الإعلان للمهمة (شاملة الضريبة)
       const adCost = tasksCount * adCostPerTask;
 
       // ✅ صافي ربح المودريتور = إيراداته - نصيبه من تكلفة الإعلان
@@ -261,9 +267,9 @@ export default function AccountingPage() {
       // استخدام النسبة المخصصة إذا وجدت، وإلا استخدام النسبة الافتراضية (20%)
       const percentage = moderator.customPercentage ?? DEFAULT_MODERATOR_PERCENTAGE;
       const isCustomPercentage = moderator.customPercentage !== undefined && moderator.customPercentage !== null;
-      
-      // ✅ الراتب = صافي الربح × النسبة (20%)
-      const salary = netProfit * (percentage / 100);
+
+      // ✅ الراتب = صافي الربح × النسبة (20%) — في شهر الخسارة الرواتب = صفر
+      const salary = isLoss ? 0 : netProfit * (percentage / 100);
 
       const payout: UserPayout = {
         userId: moderator.uid,
@@ -280,50 +286,32 @@ export default function AccountingPage() {
 
       return payout;
     }).sort((a, b) => b.salary - a.salary);
-  }, [users, filteredTasks, adCostPerTask]);
+  }, [users, filteredTasks, adCostPerTask, isLoss]);
 
-  // حساب إجمالي رواتب المصممين (لحساب راتب مدير المصممين)
+  // حساب إجمالي رواتب المصممين
   const totalDesignerSalaries = useMemo(() => {
     return designerPayouts.reduce((sum, p) => sum + p.salary, 0);
   }, [designerPayouts]);
 
-  // حساب إجمالي رواتب المودريتورات (لحساب راتب مدير المودريتور)
+  // حساب إجمالي رواتب المودريتورات
   const totalModeratorSalaries = useMemo(() => {
     return moderatorPayouts.reduce((sum, p) => sum + p.salary, 0);
   }, [moderatorPayouts]);
 
-  // حساب رواتب المديرين (مدير المصممين + مدير المودريتور)
-  const managerPayouts = useMemo(() => {
-    if (!users) return [];
+  // ✅ النسبة تتحسب على الشغل المتعيّن فقط.
+  // المهام بدون مصمم ومودريتور تشيل إيرادها ونصيبها من الإعلان من قاعدة حساب النسبة.
+  const assignedTasks = useMemo(() => {
+    return filteredTasks.filter(t => t.designerId || t.moderatorId);
+  }, [filteredTasks]);
 
-    const teamLeaders = users.filter(u => u.role === 'designer_manager' || u.role === 'moderator_manager');
+  const assignedRevenue = useMemo(() => {
+    return assignedTasks.reduce((sum, t) => sum + (t.financialPaid || 0), 0);
+  }, [assignedTasks]);
 
-    return teamLeaders.map(manager => {
-      const isDesignerManager = manager.role === 'designer_manager';
-      const teamTotalSalaries = isDesignerManager ? totalDesignerSalaries : totalModeratorSalaries;
-      const defaultPercentage = isDesignerManager ? DEFAULT_DESIGNER_MANAGER_PERCENTAGE : DEFAULT_MODERATOR_MANAGER_PERCENTAGE;
-      const percentage = manager.customPercentage ?? defaultPercentage;
-      const isCustomPercentage = manager.customPercentage !== undefined && manager.customPercentage !== null;
-      const salary = teamTotalSalaries * (percentage / 100);
-      const teamMembersCount = isDesignerManager 
-        ? designerPayouts.length 
-        : moderatorPayouts.length;
-
-      const payout: ManagerPayout = {
-        userId: manager.uid,
-        userName: manager.name,
-        managerType: manager.role as 'designer_manager' | 'moderator_manager',
-        teamTotalNetProfit: teamTotalSalaries,
-        salary,
-        percentage,
-        defaultPercentage,
-        isCustomPercentage,
-        teamMembersCount,
-      };
-
-      return payout;
-    }).sort((a, b) => b.salary - a.salary);
-  }, [users, totalDesignerSalaries, totalModeratorSalaries, designerPayouts.length, moderatorPayouts.length]);
+  // صافي إيراد الشغل المتعيّن = إيراده - نصيبه من الإعلان (شامل الضريبة)
+  const assignedNetRevenue = useMemo(() => {
+    return assignedRevenue - (assignedTasks.length * adCostPerTask);
+  }, [assignedRevenue, assignedTasks.length, adCostPerTask]);
 
   // جلب بيانات الراتب المحفوظة إذا وجدت
   useEffect(() => {
@@ -381,22 +369,14 @@ export default function AccountingPage() {
         moderatorPayoutsObj[payout.userId] = payout;
       });
 
-      // تحويل رواتب المديرين
-      const managerPayoutsObj: { [key: string]: ManagerPayout } = {};
-      managerPayouts.forEach(payout => {
-        managerPayoutsObj[payout.userId] = payout;
-      });
-
       const salaryData: MonthlySalary = {
         id: salaryId,
         year: selectedYear,
         month: selectedMonth,
         advertisingCost: adCost,
         totalServices,
-        costPerService,
         designerPayouts: designerPayoutsObj,
         moderatorPayouts: moderatorPayoutsObj,
-        managerPayouts: managerPayoutsObj,
         createdAt: Timestamp.now(),
         updatedAt: Timestamp.now(),
         createdBy: user.uid,
@@ -442,22 +422,6 @@ export default function AccountingPage() {
         );
       });
 
-      // حفظ رواتب المديرين
-      managerPayouts.forEach(payout => {
-        const userRef = doc(firestore, 'users', payout.userId);
-        updatePromises.push(
-          updateDoc(userRef, {
-            [`salaries.${salaryId}`]: {
-              salary: payout.salary,
-              teamTotalNetProfit: payout.teamTotalNetProfit,
-              managerType: payout.managerType,
-              percentage: payout.percentage,
-              updatedAt: Timestamp.now(),
-            }
-          })
-        );
-      });
-      
       await Promise.all(updatePromises);
 
       toast({
@@ -578,12 +542,36 @@ export default function AccountingPage() {
     { value: 12, label: 'ديسمبر' },
   ];
 
-  const totalManagerSalaries = managerPayouts.reduce((sum, p) => sum + p.salary, 0);
-  const totalSalaries = totalDesignerSalaries + totalModeratorSalaries + totalManagerSalaries;
+  const totalSalaries = totalDesignerSalaries + totalModeratorSalaries;
 
-  // حساب صافي الإيرادات = إجمالي الإيرادات - تكلفة الإعلانات
-  const adCost = parseFloat(advertisingCost) || 0;
-  const netRevenue = totalMonthRevenue - adCost;
+  // تحميل كشف راتب موظف (PDF) بمهامه واحدة واحدة
+  const handleDownloadSalaryPDF = async (payout: UserPayout, role: 'designer' | 'moderator') => {
+    try {
+      const personTasks = filteredTasks
+        .filter(t => (role === 'designer' ? t.designerId : t.moderatorId) === payout.userId)
+        .sort((a, b) => (b.financialPaid || 0) - (a.financialPaid || 0));
+      const monthLabel = months.find(m => m.value === selectedMonth)?.label || '';
+      const html = generateSalaryStatementHTML(
+        {
+          userName: payout.userName,
+          roleLabel: role === 'designer' ? 'مصمم' : 'مودريتور',
+          percentage: payout.percentage,
+          totalRevenue: payout.totalRevenue,
+          advertisingCost: payout.advertisingCost,
+          netProfit: payout.netProfit,
+          salary: payout.salary,
+          servicesCount: payout.servicesCount,
+        },
+        personTasks,
+        { monthLabel, year: selectedYear }
+      );
+      const safeName = (payout.userName || 'employee').replace(/[\\/:*?"<>|]/g, '_');
+      await downloadPDFFromHTML(html, `راتب-${safeName}-${monthLabel}-${selectedYear}`);
+    } catch (error) {
+      console.error('Error generating salary PDF:', error);
+      toast({ title: 'خطأ', description: 'حدث خطأ أثناء إنشاء ملف الـ PDF', variant: 'destructive' });
+    }
+  };
 
   // حساب المهام بدون مصمم أو مودريتور
   const tasksWithoutDesigner = filteredTasks.filter(t => !t.designerId).length;
@@ -591,8 +579,8 @@ export default function AccountingPage() {
   const revenueWithoutDesigner = filteredTasks.filter(t => !t.designerId).reduce((sum, t) => sum + (t.financialPaid || 0), 0);
   const revenueWithoutModerator = filteredTasks.filter(t => !t.moderatorId).reduce((sum, t) => sum + (t.financialPaid || 0), 0);
 
-  // النسبة المئوية للرواتب من صافي الإيرادات (يجب أن تكون 60%: 25% مصممين + 15% مودريتورات + 10% مدير مصممين + 10% مدير مودريتور)
-  const salaryPercentage = netRevenue > 0 ? (totalSalaries / netRevenue) * 100 : 0;
+  // ✅ نسبة الرواتب من صافي إيراد الشغل المتعيّن (المفروض ~50%: 30% مصممين + 20% مودريتورات)
+  const salaryPercentage = assignedNetRevenue > 0 ? (totalSalaries / assignedNetRevenue) * 100 : 0;
 
   return (
     <div className="space-y-6">
@@ -675,7 +663,7 @@ export default function AccountingPage() {
           </div>
 
           {/* معلومات إضافية */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 sm:gap-3 mt-4 pt-4 border-t">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 sm:gap-3 mt-4 pt-4 border-t">
             <div className="flex items-center gap-2">
               <Calculator className="h-4 w-4 sm:h-5 sm:w-5 text-blue-600" />
               <div>
@@ -693,11 +681,22 @@ export default function AccountingPage() {
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <DollarSign className="h-4 w-4 sm:h-5 sm:w-5 text-green-700" />
+              <TrendingDown className="h-4 w-4 sm:h-5 sm:w-5 text-red-600" />
               <div>
-                <p className="text-xs sm:text-sm text-muted-foreground">صافي الإيرادات</p>
-                <p className="text-base sm:text-lg font-bold text-green-700">
-                  {Math.round(netRevenue).toLocaleString()} جنيه
+                <p className="text-xs sm:text-sm text-muted-foreground">الإعلان (شامل 18% ضريبة)</p>
+                <p className="text-base sm:text-lg font-bold text-red-600">
+                  {Math.round(totalAdCostWithVat).toLocaleString()} جنيه
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {isLoss
+                ? <TrendingDown className="h-4 w-4 sm:h-5 sm:w-5 text-red-600" />
+                : <DollarSign className="h-4 w-4 sm:h-5 sm:w-5 text-green-700" />}
+              <div>
+                <p className="text-xs sm:text-sm text-muted-foreground">{isLoss ? 'صافي الخسارة' : 'صافي الإيرادات'}</p>
+                <p className={`text-base sm:text-lg font-bold ${isLoss ? 'text-red-600' : 'text-green-700'}`}>
+                  {isLoss ? '-' : ''}{Math.abs(Math.round(netRevenue)).toLocaleString()} جنيه
                 </p>
               </div>
             </div>
@@ -712,12 +711,12 @@ export default function AccountingPage() {
             </div>
             <div className="flex items-center gap-2">
               <div className={`h-4 w-4 sm:h-5 sm:w-5 rounded-full ${
-                Math.abs(salaryPercentage - 60) < 1 ? 'bg-green-600' : 'bg-orange-600'
+                Math.abs(salaryPercentage - TARGET_SALARY_PERCENTAGE) < 1 ? 'bg-green-600' : 'bg-orange-600'
               }`} />
               <div>
                 <p className="text-xs sm:text-sm text-muted-foreground">نسبة الرواتب</p>
                 <p className={`text-base sm:text-lg font-bold ${
-                  Math.abs(salaryPercentage - 60) < 1 ? 'text-green-600' : 'text-orange-600'
+                  Math.abs(salaryPercentage - TARGET_SALARY_PERCENTAGE) < 1 ? 'text-green-600' : 'text-orange-600'
                 }`}>
                   {salaryPercentage.toFixed(1)}%
                 </p>
@@ -735,25 +734,40 @@ export default function AccountingPage() {
             </div>
           )}
 
-          {/* تحذير إذا كانت نسبة الرواتب ليست 60% */}
-          {netRevenue > 0 && Math.abs(salaryPercentage - 60) > 1 && (
+          {/* تحذير شهر الخسارة */}
+          {isLoss && (
+            <div className="flex items-center gap-2 mt-4 p-3 bg-red-50 border border-red-200 rounded-lg">
+              <TrendingDown className="h-5 w-5 text-red-600 flex-shrink-0" />
+              <div className="flex-1">
+                <p className="text-sm font-semibold text-red-800">
+                  ⚠️ شهر خسارة: تكلفة الإعلان (شاملة الضريبة) أكبر من الإيراد
+                </p>
+                <p className="text-xs text-red-700 mt-1">
+                  صافي الخسارة: {Math.abs(Math.round(netRevenue)).toLocaleString()} جنيه — تم تصفير كل الرواتب لهذا الشهر.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* تحذير إذا كانت نسبة الرواتب ليست 50% */}
+          {!isLoss && assignedNetRevenue > 0 && Math.abs(salaryPercentage - TARGET_SALARY_PERCENTAGE) > 1 && (
             <div className="flex items-center gap-2 mt-4 p-3 bg-orange-50 border border-orange-200 rounded-lg">
               <AlertCircle className="h-5 w-5 text-orange-600 flex-shrink-0" />
               <div className="flex-1">
                 <p className="text-sm font-semibold text-orange-800">
-                  تنبيه: نسبة الرواتب {salaryPercentage.toFixed(1)}% من صافي الإيرادات
+                  تنبيه: نسبة الرواتب {salaryPercentage.toFixed(1)}% من صافي إيراد الشغل المتعيّن
                 </p>
                 <p className="text-xs text-orange-700 mt-1">
-                  المفروض تكون 60% بالضبط (25% مصممين + 15% مودريتورات + 10% مدير مصممين + 10% مدير مودريتور)
+                  المفروض تكون {TARGET_SALARY_PERCENTAGE}% (30% مصممين + 20% مودريتورات)
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2 text-xs text-orange-700">
                   <div>
                     <p>• إجمالي الإيرادات: {Math.round(totalMonthRevenue).toLocaleString()} جنيه</p>
-                    <p>• تكلفة الإعلانات: {Math.round(adCost).toLocaleString()} جنيه</p>
-                    <p>• صافي الإيرادات: {Math.round(netRevenue).toLocaleString()} جنيه</p>
-                    <p>• الرواتب المتوقعة (60%): {Math.round(netRevenue * 0.6).toLocaleString()} جنيه</p>
+                    <p>• تكلفة الإعلان (شامل الضريبة): {Math.round(totalAdCostWithVat).toLocaleString()} جنيه</p>
+                    <p>• صافي إيراد الشغل المتعيّن: {Math.round(assignedNetRevenue).toLocaleString()} جنيه</p>
+                    <p>• الرواتب المتوقعة ({TARGET_SALARY_PERCENTAGE}%): {Math.round(assignedNetRevenue * (TARGET_SALARY_PERCENTAGE / 100)).toLocaleString()} جنيه</p>
                     <p>• الرواتب الفعلية: {Math.round(totalSalaries).toLocaleString()} جنيه</p>
-                    <p className="font-bold">• الفرق: {Math.round(Math.abs(netRevenue * 0.6 - totalSalaries)).toLocaleString()} جنيه</p>
+                    <p className="font-bold">• الفرق: {Math.round(Math.abs(assignedNetRevenue * (TARGET_SALARY_PERCENTAGE / 100) - totalSalaries)).toLocaleString()} جنيه</p>
                   </div>
                   {(tasksWithoutDesigner > 0 || tasksWithoutModerator > 0) && (
                     <div className="bg-red-50 p-2 rounded border border-red-200">
@@ -776,15 +790,12 @@ export default function AccountingPage() {
 
       {/* التبويبات */}
       <Tabs defaultValue="designers" className="space-y-4">
-        <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4">
+        <TabsList className="grid w-full grid-cols-3">
           <TabsTrigger value="designers">
             المصممين ({designerPayouts.length})
           </TabsTrigger>
           <TabsTrigger value="moderators">
             المودريتورات ({moderatorPayouts.length})
-          </TabsTrigger>
-          <TabsTrigger value="managers">
-            المديرين ({managerPayouts.length})
           </TabsTrigger>
           <TabsTrigger value="daily-profits">
             الأرباح اليومية
@@ -832,6 +843,15 @@ export default function AccountingPage() {
                           </div>
                         </div>
                         <div className="flex items-center gap-3">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleDownloadSalaryPDF(payout, 'designer')}
+                            className="text-muted-foreground hover:text-foreground"
+                            title="تحميل كشف الراتب PDF"
+                          >
+                            <FileText className="h-4 w-4" />
+                          </Button>
                           <Button
                             variant="ghost"
                             size="sm"
@@ -945,6 +965,15 @@ export default function AccountingPage() {
                           <Button
                             variant="ghost"
                             size="sm"
+                            onClick={() => handleDownloadSalaryPDF(payout, 'moderator')}
+                            className="text-muted-foreground hover:text-foreground"
+                            title="تحميل كشف الراتب PDF"
+                          >
+                            <FileText className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
                             onClick={() => {
                               setEditingPercentage({
                                 userId: payout.userId,
@@ -1011,114 +1040,6 @@ export default function AccountingPage() {
           </Card>
         </TabsContent>
 
-        {/* تاب المديرين */}
-        <TabsContent value="managers">
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <CardTitle className="flex items-center gap-2">
-                  <Crown className="h-5 w-5 text-amber-600" />
-                  رواتب المديرين
-                </CardTitle>
-                <div className="text-sm text-muted-foreground">
-                  إجمالي: <span className="font-bold text-foreground">
-                    {Math.round(totalManagerSalaries).toLocaleString()} جنيه
-                  </span>
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent>
-              {managerPayouts.length === 0 ? (
-                <div className="text-center py-8 text-muted-foreground">
-                  <Crown className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                  <p>لا يوجد مديرين معينين</p>
-                  <p className="text-xs mt-2">يجب إضافة مستخدم بدور "مدير المصممين" أو "مدير المودريتور" من صفحة المستخدمين</p>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {managerPayouts.map((payout) => (
-                    <div key={payout.userId} className="border rounded-lg p-4 hover:shadow-md transition-shadow">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-                        <div className="flex items-center gap-3">
-                          <div className={`w-10 h-10 rounded-full flex items-center justify-center text-white font-bold shrink-0 ${
-                            payout.managerType === 'designer_manager' 
-                              ? 'bg-gradient-to-br from-indigo-500 to-purple-600' 
-                              : 'bg-gradient-to-br from-amber-500 to-orange-600'
-                          }`}>
-                            {payout.userName?.charAt(0) || 'M'}
-                          </div>
-                          <div>
-                            <p className="font-bold">{payout.userName}</p>
-                            <div className="flex items-center gap-1">
-                              <p className="text-xs text-muted-foreground">
-                                {payout.managerType === 'designer_manager' ? 'مدير المصممين' : 'مدير المودريتور'}
-                              </p>
-                              {payout.isCustomPercentage && (
-                                <span className="text-xs bg-orange-100 text-orange-700 px-1.5 py-0.5 rounded">
-                                  نسبة مخصصة
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => {
-                              setEditingPercentage({
-                                userId: payout.userId,
-                                userName: payout.userName,
-                                currentPercentage: payout.percentage,
-                                defaultPercentage: payout.defaultPercentage,
-                                role: payout.managerType,
-                              });
-                              setNewPercentage(payout.percentage.toString());
-                            }}
-                            className="text-muted-foreground hover:text-foreground"
-                          >
-                            <Settings2 className="h-4 w-4" />
-                          </Button>
-                          <div className="text-right">
-                            <p className="text-2xl font-bold text-green-600">
-                              {Math.round(payout.salary).toLocaleString()} جنيه
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                              الراتب ({payout.percentage}%)
-                              {payout.isCustomPercentage && payout.percentage !== payout.defaultPercentage && (
-                                <span className="text-orange-600"> ← {payout.defaultPercentage}%</span>
-                              )}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs sm:text-sm">
-                        <div className="bg-blue-50 p-2 rounded text-center">
-                          <p className="font-bold text-blue-700">{payout.teamMembersCount}</p>
-                          <p className="text-xs text-muted-foreground">عدد أعضاء الفريق</p>
-                        </div>
-                        <div className="bg-purple-50 p-2 rounded text-center">
-                          <p className="font-bold text-purple-700">
-                            {Math.round(payout.teamTotalNetProfit).toLocaleString()}
-                          </p>
-                          <p className="text-xs text-muted-foreground">إجمالي رواتب الفريق</p>
-                        </div>
-                        <div className={`p-2 rounded text-center ${payout.isCustomPercentage ? 'bg-orange-50' : 'bg-emerald-50'}`}>
-                          <p className={`font-bold ${payout.isCustomPercentage ? 'text-orange-700' : 'text-emerald-700'}`}>
-                            {payout.percentage}%
-                          </p>
-                          <p className="text-xs text-muted-foreground">نسبة</p>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
-
         {/* تاب الأرباح اليومية */}
         <TabsContent value="daily-profits">
           <DailyProfitsContent />
@@ -1137,7 +1058,7 @@ export default function AccountingPage() {
               تعديل نسبة الراتب لـ <span className="font-bold">{editingPercentage?.userName}</span>
               <br />
               <span className="text-xs">
-                الدور: {editingPercentage?.role === 'designer' ? 'مصمم' : editingPercentage?.role === 'moderator' ? 'مودريتور' : editingPercentage?.role === 'designer_manager' ? 'مدير المصممين' : 'مدير المودريتور'} | 
+                الدور: {editingPercentage?.role === 'designer' ? 'مصمم' : 'مودريتور'} | 
                 النسبة الافتراضية: {editingPercentage?.defaultPercentage}%
               </span>
             </DialogDescription>

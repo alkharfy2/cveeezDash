@@ -57,7 +57,7 @@ export interface MonthlySalary {
   month: number;
   advertisingCost: number;
   totalServices: number;
-  costPerService: number;
+  costPerService?: number; // deprecated: محسوبة سابقاً ولم تعد تُستخدم في معادلة الراتب
   designerPayouts: { [userId: string]: UserPayout };
   moderatorPayouts: { [userId: string]: UserPayout };
   managerPayouts?: { [userId: string]: ManagerPayout };

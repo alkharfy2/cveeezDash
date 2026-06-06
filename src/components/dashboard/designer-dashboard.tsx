@@ -26,8 +26,8 @@ import { useLanguage } from "@/contexts/LanguageContext";
 
 const MONTHLY_TARGET = 15000; // Designer monthly target
 
-// النسبة الافتراضية للمصمم
-const DEFAULT_DESIGNER_PERCENTAGE = 25;
+// النسبة الافتراضية للمصمم (30% من صافي الربح)
+const DEFAULT_DESIGNER_PERCENTAGE = 30;
 
 function TaskSkeleton() {
   return (
@@ -319,7 +319,7 @@ export default function DesignerDashboard({ user }: { user: User }) {
         <h2 id="financials-title" className="sr-only">Financials</h2>
         {financialCalculations.isEstimate && (
           <div className="mb-4 p-3 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800 rounded-lg text-amber-800 dark:text-amber-200 text-sm">
-            ⚠️ الأرقام المعروضة تقديرية. سيتم تحديثها عند حفظ بيانات المحاسبة من الإدارة.
+            ⚠️ الأرقام دي تقديرية <strong>قبل خصم تكلفة الإعلان</strong> — الراتب الفعلي بيكون أقل، وبيتحدّث عند اعتماد المحاسبة من الإدارة.
           </div>
         )}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">

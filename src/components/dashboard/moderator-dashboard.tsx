@@ -26,8 +26,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 const MONTHLY_TARGET = 10000;
 
-// النسبة الافتراضية للمودريتور
-const DEFAULT_MODERATOR_PERCENTAGE = 15;
+// النسبة الافتراضية للمودريتور (20% من صافي الربح)
+const DEFAULT_MODERATOR_PERCENTAGE = 20;
 
 function TaskSkeleton() {
   return (
@@ -268,6 +268,11 @@ export default function ModeratorDashboard({ user }: { user: User }) {
 
       <section aria-labelledby="financials-title">
         <h2 id="financials-title" className="sr-only">{t('dashboard.financials')}</h2>
+        {financialCalculations.isEstimate && (
+          <div className="mb-4 p-3 bg-amber-50 dark:bg-amber-950 border border-amber-200 dark:border-amber-800 rounded-lg text-amber-800 dark:text-amber-200 text-sm">
+            ⚠️ الأرقام دي تقديرية <strong>قبل خصم تكلفة الإعلان</strong> — الراتب الفعلي بيكون أقل، وبيتحدّث عند اعتماد المحاسبة من الإدارة.
+          </div>
+        )}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
           <FinancialCard
             title={t('dashboard.net_earnings_current')}

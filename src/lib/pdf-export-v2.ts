@@ -355,6 +355,106 @@ export const generateTaskInvoiceHTML = (
   `;
 };
 
+// Generate HTML for an employee's monthly Salary Statement (per-task breakdown)
+export const generateSalaryStatementHTML = (
+  payout: {
+    userName: string;
+    roleLabel: string; // 'مصمم' | 'مودريتور'
+    percentage: number;
+    totalRevenue: number;
+    advertisingCost: number; // نصيبه من الإعلان شامل الضريبة
+    netProfit: number;
+    salary: number;
+    servicesCount: number;
+  },
+  tasks: Task[],
+  options: { monthLabel: string; year: number }
+): string => {
+  const { monthLabel, year } = options;
+  const today = new Date().toLocaleDateString('ar-EG');
+  const tasksCount = tasks.length;
+
+  return `
+    <div dir="rtl" style="font-family: 'Segoe UI', Tahoma, Arial, sans-serif; padding: 24px; background: white; max-width: 900px; margin: 0 auto;">
+      <!-- Header -->
+      <div style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: white; padding: 22px; border-radius: 15px;">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <div>
+            <h1 style="margin: 0; font-size: 26px;">Cveezy</h1>
+            <p style="margin: 6px 0 0 0; opacity: 0.9; font-size: 14px;">كشف راتب — ${monthLabel} ${year}</p>
+          </div>
+          <div style="text-align: left;">
+            <p style="margin: 0; font-size: 18px; font-weight: bold;">${payout.userName}</p>
+            <p style="margin: 5px 0 0 0; font-size: 13px; opacity: 0.9;">${payout.roleLabel} · النسبة ${payout.percentage}%</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Salary Summary -->
+      <div style="display: flex; gap: 12px; margin: 22px 0; flex-wrap: wrap;">
+        <div style="flex: 1; min-width: 140px; background: #f0fdf4; padding: 16px; border-radius: 10px; text-align: center;">
+          <div style="font-size: 22px; font-weight: bold; color: #166534;">${payout.totalRevenue.toLocaleString('ar-EG')}</div>
+          <div style="color: #15803d; font-size: 13px;">إجمالي المهام (مدفوع)</div>
+        </div>
+        <div style="flex: 1; min-width: 140px; background: #fef2f2; padding: 16px; border-radius: 10px; text-align: center;">
+          <div style="font-size: 22px; font-weight: bold; color: #dc2626;">- ${Math.round(payout.advertisingCost).toLocaleString('ar-EG')}</div>
+          <div style="color: #b91c1c; font-size: 13px;">نصيبه من الإعلان (شامل 18% ضريبة)</div>
+        </div>
+        <div style="flex: 1; min-width: 140px; background: #faf5ff; padding: 16px; border-radius: 10px; text-align: center;">
+          <div style="font-size: 22px; font-weight: bold; color: #7c3aed;">${Math.round(payout.netProfit).toLocaleString('ar-EG')}</div>
+          <div style="color: #6d28d9; font-size: 13px;">صافي الربح</div>
+        </div>
+        <div style="flex: 1; min-width: 140px; background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%); padding: 16px; border-radius: 10px; text-align: center;">
+          <div style="font-size: 24px; font-weight: bold; color: #059669;">${Math.round(payout.salary).toLocaleString('ar-EG')} ج.م</div>
+          <div style="color: #047857; font-size: 13px;">صافي الراتب (${payout.percentage}%)</div>
+        </div>
+      </div>
+
+      <!-- Formula -->
+      <div style="background: #f8fafc; padding: 14px 18px; border-radius: 10px; margin-bottom: 22px; border-right: 4px solid #10b981; color: #334155; font-size: 14px;">
+        طريقة الحساب: (إجمالي المهام ${payout.totalRevenue.toLocaleString('ar-EG')} − الإعلان شامل الضريبة ${Math.round(payout.advertisingCost).toLocaleString('ar-EG')}) × ${payout.percentage}% =
+        <strong style="color: #059669;">${Math.round(payout.salary).toLocaleString('ar-EG')} ج.م</strong>
+        &nbsp;·&nbsp; عدد المهام: ${tasksCount} &nbsp;·&nbsp; عدد الخدمات: ${payout.servicesCount}
+      </div>
+
+      <!-- Tasks Table -->
+      <h3 style="color: #334155; font-size: 17px; margin: 0 0 12px 0;">📋 تفاصيل المهام</h3>
+      <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
+        <thead>
+          <tr style="background: #10b981; color: white;">
+            <th style="padding: 10px 8px; text-align: center; border: 1px solid #059669;">#</th>
+            <th style="padding: 10px 8px; text-align: center; border: 1px solid #059669;">رقم المهمة</th>
+            <th style="padding: 10px 8px; text-align: right; border: 1px solid #059669;">العميل</th>
+            <th style="padding: 10px 8px; text-align: right; border: 1px solid #059669;">الخدمات</th>
+            <th style="padding: 10px 8px; text-align: center; border: 1px solid #059669;">إجمالي المهمة</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${tasks.map((task, i) => `
+            <tr style="background: ${i % 2 === 0 ? '#f9fafb' : '#ffffff'};">
+              <td style="padding: 9px 8px; text-align: center; border: 1px solid #e5e7eb;">${i + 1}</td>
+              <td style="padding: 9px 8px; text-align: center; border: 1px solid #e5e7eb;">${task.taskId || task.id}</td>
+              <td style="padding: 9px 8px; text-align: right; border: 1px solid #e5e7eb;">${task.clientName || '-'}</td>
+              <td style="padding: 9px 8px; text-align: right; border: 1px solid #e5e7eb;">${(task.services || []).map(s => s.type).join('، ') || '-'}</td>
+              <td style="padding: 9px 8px; text-align: center; border: 1px solid #e5e7eb; color: #059669; font-weight: bold;">${(task.financialPaid || 0).toLocaleString('ar-EG')}</td>
+            </tr>
+          `).join('')}
+          <tr style="background: #ecfdf5; font-weight: bold;">
+            <td colspan="4" style="padding: 11px 8px; text-align: left; border: 1px solid #d1fae5; color: #166534;">الإجمالي</td>
+            <td style="padding: 11px 8px; text-align: center; border: 1px solid #d1fae5; color: #166534;">${payout.totalRevenue.toLocaleString('ar-EG')}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <!-- Footer -->
+      <div style="margin-top: 26px; text-align: center; color: #9ca3af; font-size: 12px; border-top: 1px solid #e5e7eb; padding-top: 15px;">
+        <p style="margin: 4px 0;">تاريخ الإصدار: ${today}</p>
+        <p style="margin: 4px 0;">Cveezy - نظام إدارة السير الذاتية</p>
+      </div>
+    </div>
+  `;
+};
+
 // Download PDF from HTML
 export const downloadPDFFromHTML = async (
   html: string,
