@@ -25,9 +25,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useUser, useFirestore } from '@/firebase';
-import { collection, query, where, doc, setDoc, getDoc, updateDoc, Timestamp } from 'firebase/firestore';
+import { collection, query, where, doc, setDoc, getDoc, updateDoc, deleteField, Timestamp } from 'firebase/firestore';
 import { useCollection } from '@/firebase/firestore/use-collection';
-import type { Task, User as UserType, MonthlySalary, UserPayout, ManagerPayout } from '@/lib/types';
+import type { Task, User as UserType, MonthlySalary, UserPayout, ManagerPayout, SalaryAdjustment } from '@/lib/types';
 import {
   Calculator,
   DollarSign,
@@ -42,6 +42,7 @@ import {
   FileText,
   Bell,
   RefreshCw,
+  Wallet,
 } from 'lucide-react';
 import { toDate } from '@/lib/date-utils';
 import { useToast } from '@/hooks/use-toast';
@@ -68,6 +69,20 @@ const OLD_MODERATOR_PERCENTAGE = 15;
 const OLD_TARGET_SALARY_PERCENTAGE = 60;
 // تاريخ بداية تطبيق النظام الجديد (سنة*12 + شهر) = يونيو 2026
 const NEW_MODEL_FROM_YM = 2026 * 12 + 6;
+
+// تطبيق الخصم/الإضافة اليدوية على راتب موظف
+function applyAdjustment(p: UserPayout, adj?: SalaryAdjustment): UserPayout {
+  if (!adj || !adj.value) return p;
+  const adjustmentAmount = adj.mode === 'percent' ? p.salary * (adj.value / 100) : adj.value;
+  return {
+    ...p,
+    baseSalary: p.salary,
+    salary: p.salary + adjustmentAmount,
+    adjustmentAmount,
+    adjustmentMode: adj.mode,
+    adjustmentValue: adj.value,
+  };
+}
 
 function PageSkeleton() {
   return (
@@ -130,6 +145,13 @@ export default function AccountingPage() {
   const [showReminders, setShowReminders] = useState(false);
   // سحب مصروف الإعلان من فيسبوك
   const [fetchingFb, setFetchingFb] = useState(false);
+  // خصومات/إضافات يدوية لكل موظف (لهذا الشهر) — تُحفظ في مستند الشهر
+  const [adjustments, setAdjustments] = useState<{ [userId: string]: SalaryAdjustment }>({});
+  // نافذة تعديل الخصم/الإضافة
+  const [editingAdjustment, setEditingAdjustment] = useState<{ userId: string; userName: string } | null>(null);
+  const [adjMode, setAdjMode] = useState<'amount' | 'percent'>('amount');
+  const [adjValue, setAdjValue] = useState<string>('');
+  const [savingAdjustment, setSavingAdjustment] = useState(false);
 
   // جلب مهام الشهر المحدد فقط (بدل تحميل كل المهام ~1900 doc كل مرة).
   // createdAt مخزّن كـ Timestamp، فنطاق الشهر يقلّل القراءات ~95%.
@@ -341,14 +363,17 @@ export default function AccountingPage() {
   // نتأكد إن اللقطة بتاعة الشهر المختار نفسه (نتفادى عرض لقطة شهر سابق لحظة تبديل الشهر).
   const currentSalaryId = `${selectedYear}-${selectedMonth.toString().padStart(2, '0')}`;
   const useSnapshot = isPastMonth && savedSnapshot?.id === currentSalaryId;
+
+  // ✅ الخصومات/الإضافات اليدوية تُطبَّق عند العرض على الأساس (لقطة محفوظة أو حساب حي) —
+  // فلا تُخزَّن مدمجة في اللقطة (نتفادى الحساب المزدوج)، وتظهر صح في الأرشيف من خريطة adjustments المحفوظة.
   const displayDesignerPayouts = useMemo(() => {
-    if (useSnapshot) return Object.values(savedSnapshot!.designerPayouts || {}).sort((a, b) => b.salary - a.salary);
-    return designerPayouts;
-  }, [useSnapshot, savedSnapshot, designerPayouts]);
+    const base = useSnapshot ? Object.values(savedSnapshot!.designerPayouts || {}) : designerPayouts;
+    return base.map(p => applyAdjustment(p, adjustments[p.userId])).sort((a, b) => b.salary - a.salary);
+  }, [useSnapshot, savedSnapshot, designerPayouts, adjustments]);
   const displayModeratorPayouts = useMemo(() => {
-    if (useSnapshot) return Object.values(savedSnapshot!.moderatorPayouts || {}).sort((a, b) => b.salary - a.salary);
-    return moderatorPayouts;
-  }, [useSnapshot, savedSnapshot, moderatorPayouts]);
+    const base = useSnapshot ? Object.values(savedSnapshot!.moderatorPayouts || {}) : moderatorPayouts;
+    return base.map(p => applyAdjustment(p, adjustments[p.userId])).sort((a, b) => b.salary - a.salary);
+  }, [useSnapshot, savedSnapshot, moderatorPayouts, adjustments]);
   const displayManagerPayouts = useMemo(() => {
     if (useSnapshot) return Object.values(savedSnapshot!.managerPayouts || {}).sort((a, b) => b.salary - a.salary);
     return [] as ManagerPayout[];
@@ -396,12 +421,14 @@ export default function AccountingPage() {
           const loadedAdd = data.additionalCosts != null ? data.additionalCosts.toString() : '';
           setAdditionalCosts(loadedAdd);
           savedAdditionalRef.current = loadedAdd;
+          setAdjustments(data.adjustments || {});
           setSavedSnapshot(data);
         } else {
           setAdvertisingCost('');
           savedAdCostRef.current = '';
           setAdditionalCosts('');
           savedAdditionalRef.current = '';
+          setAdjustments({});
           setSavedSnapshot(null);
         }
       } catch (error) {
@@ -490,6 +517,70 @@ export default function AccountingPage() {
     }
   };
 
+  // فتح نافذة الخصم/الإضافة لموظف (مع تعبئة القيمة الحالية إن وجدت)
+  const openAdjustmentDialog = (userId: string, userName: string) => {
+    const existing = adjustments[userId];
+    setEditingAdjustment({ userId, userName });
+    setAdjMode(existing?.mode || 'amount');
+    setAdjValue(existing != null ? existing.value.toString() : '');
+  };
+
+  // حفظ خصم/إضافة موظف في مستند الشهر (موجب = إضافة، سالب = خصم)
+  const handleSaveAdjustment = async () => {
+    if (!firestore || !editingAdjustment || isReadOnly) return;
+    const value = parseFloat(adjValue);
+    if (isNaN(value)) {
+      toast({ title: 'خطأ', description: 'أدخل قيمة صحيحة (موجبة للإضافة، سالبة للخصم)', variant: 'destructive' });
+      return;
+    }
+    if (adjMode === 'percent' && (value < -100 || value > 100)) {
+      toast({ title: 'خطأ', description: 'النسبة لازم تكون بين -100 و 100', variant: 'destructive' });
+      return;
+    }
+    setSavingAdjustment(true);
+    try {
+      const salaryId = `${selectedYear}-${selectedMonth.toString().padStart(2, '0')}`;
+      const newAdj: SalaryAdjustment = { mode: adjMode, value };
+      await setDoc(
+        doc(firestore, 'salaries', salaryId),
+        { id: salaryId, year: selectedYear, month: selectedMonth, adjustments: { [editingAdjustment.userId]: newAdj }, updatedAt: Timestamp.now() },
+        { merge: true }
+      );
+      setAdjustments(prev => ({ ...prev, [editingAdjustment.userId]: newAdj }));
+      toast({ title: 'تم الحفظ', description: `${value >= 0 ? 'إضافة' : 'خصم'} على راتب ${editingAdjustment.userName}` });
+      setEditingAdjustment(null);
+    } catch (error) {
+      console.error('Error saving adjustment:', error);
+      toast({ title: 'خطأ', description: 'تعذّر حفظ التعديل', variant: 'destructive' });
+    } finally {
+      setSavingAdjustment(false);
+    }
+  };
+
+  // إلغاء خصم/إضافة موظف
+  const handleRemoveAdjustment = async () => {
+    if (!firestore || !editingAdjustment || isReadOnly) return;
+    setSavingAdjustment(true);
+    try {
+      const salaryId = `${selectedYear}-${selectedMonth.toString().padStart(2, '0')}`;
+      await updateDoc(doc(firestore, 'salaries', salaryId), {
+        [`adjustments.${editingAdjustment.userId}`]: deleteField(),
+      });
+      setAdjustments(prev => {
+        const next = { ...prev };
+        delete next[editingAdjustment.userId];
+        return next;
+      });
+      toast({ title: 'تم الإلغاء', description: `تم إلغاء التعديل لـ ${editingAdjustment.userName}` });
+      setEditingAdjustment(null);
+    } catch (error) {
+      console.error('Error removing adjustment:', error);
+      toast({ title: 'خطأ', description: 'تعذّر إلغاء التعديل', variant: 'destructive' });
+    } finally {
+      setSavingAdjustment(false);
+    }
+  };
+
   // سحب مصروف إعلان الشهر المحدد من فيسبوك تلقائياً
   const handleFetchFbSpend = async () => {
     if (isReadOnly) return;
@@ -541,7 +632,7 @@ export default function AccountingPage() {
     try {
       const salaryId = `${selectedYear}-${selectedMonth.toString().padStart(2, '0')}`;
 
-      // تحويل المصفوفات إلى كائنات
+      // نحفظ الرواتب الأساسية (قبل التعديل) في اللقطة — التعديلات تُطبَّق عند العرض من خريطة adjustments
       const designerPayoutsObj: { [key: string]: UserPayout } = {};
       designerPayouts.forEach(payout => {
         designerPayoutsObj[payout.userId] = payout;
@@ -558,6 +649,7 @@ export default function AccountingPage() {
         month: selectedMonth,
         advertisingCost: adCost,
         additionalCosts: additionalCostsNum,
+        adjustments,
         totalServices,
         designerPayouts: designerPayoutsObj,
         moderatorPayouts: moderatorPayoutsObj,
@@ -574,7 +666,8 @@ export default function AccountingPage() {
       // حفظ الراتب أيضاً في document كل مستخدم (احتياطي) — مقاوم للأخطاء:
       // setDoc + merge ما يكسرش لو مستند المستخدم ناقص، و allSettled عشان فشل موظف واحد
       // ما يلغيش الحفظ كله ولا يطلّع رسالة خطأ خاطئة.
-      const allPayouts = [...designerPayouts, ...moderatorPayouts];
+      // المرآة في مستند كل مستخدم تحمل الراتب النهائي (بعد التعديل) عشان لوحة الموظف
+      const allPayouts = [...displayDesignerPayouts, ...displayModeratorPayouts];
       const results = await Promise.allSettled(
         allPayouts.map(payout =>
           setDoc(
@@ -759,8 +852,12 @@ export default function AccountingPage() {
   const revenueWithoutDesigner = filteredTasks.filter(t => !t.designerId).reduce((sum, t) => sum + (t.financialPaid || 0), 0);
   const revenueWithoutModerator = filteredTasks.filter(t => !t.moderatorId).reduce((sum, t) => sum + (t.financialPaid || 0), 0);
 
-  // ✅ نسبة الرواتب من صافي إيراد الشغل المتعيّن (المفروض ~50%: 30% مصممين + 20% مودريتورات)
-  const salaryPercentage = assignedNetRevenue > 0 ? (totalSalaries / assignedNetRevenue) * 100 : 0;
+  // ✅ نسبة الرواتب من صافي إيراد الشغل المتعيّن (المفروض ~50%: 30% مصممين + 20% مودريتورات).
+  // نستخدم الرواتب الأساسية (قبل الخصم/الإضافة) عشان التعديلات اليدوية ما تلخبطش مؤشر صحة النموذج.
+  const baseTotalSalaries =
+    displayDesignerPayouts.reduce((sum, p) => sum + (p.baseSalary ?? p.salary), 0) +
+    displayModeratorPayouts.reduce((sum, p) => sum + (p.baseSalary ?? p.salary), 0);
+  const salaryPercentage = assignedNetRevenue > 0 ? (baseTotalSalaries / assignedNetRevenue) * 100 : 0;
 
   return (
     <div className="space-y-6">
@@ -1137,6 +1234,17 @@ export default function AccountingPage() {
                               <Settings2 className="h-4 w-4" />
                             </Button>
                           )}
+                          {!isReadOnly && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => openAdjustmentDialog(payout.userId, payout.userName)}
+                              className="text-muted-foreground hover:text-foreground"
+                              title="خصم / إضافة"
+                            >
+                              <Wallet className="h-4 w-4" />
+                            </Button>
+                          )}
                           <div className="text-right">
                             <p className="text-2xl font-bold text-green-600">
                               {Math.round(payout.salary).toLocaleString()} جنيه
@@ -1147,6 +1255,12 @@ export default function AccountingPage() {
                                 <span className="text-orange-600"> ← {payout.defaultPercentage}%</span>
                               )}
                             </p>
+                            {payout.adjustmentAmount ? (
+                              <p className={`text-[11px] ${payout.adjustmentAmount >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                                {payout.adjustmentAmount >= 0 ? '+' : '-'}{Math.abs(Math.round(payout.adjustmentAmount)).toLocaleString()}
+                                {payout.adjustmentMode === 'percent' ? ` (${payout.adjustmentValue}%)` : ''} • الأساس {Math.round(payout.baseSalary || 0).toLocaleString()}
+                              </p>
+                            ) : null}
                           </div>
                         </div>
                       </div>
@@ -1258,6 +1372,17 @@ export default function AccountingPage() {
                               <Settings2 className="h-4 w-4" />
                             </Button>
                           )}
+                          {!isReadOnly && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => openAdjustmentDialog(payout.userId, payout.userName)}
+                              className="text-muted-foreground hover:text-foreground"
+                              title="خصم / إضافة"
+                            >
+                              <Wallet className="h-4 w-4" />
+                            </Button>
+                          )}
                           <div className="text-right">
                             <p className="text-2xl font-bold text-green-600">
                               {Math.round(payout.salary).toLocaleString()} جنيه
@@ -1268,6 +1393,12 @@ export default function AccountingPage() {
                                 <span className="text-orange-600"> ← {payout.defaultPercentage}%</span>
                               )}
                             </p>
+                            {payout.adjustmentAmount ? (
+                              <p className={`text-[11px] ${payout.adjustmentAmount >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                                {payout.adjustmentAmount >= 0 ? '+' : '-'}{Math.abs(Math.round(payout.adjustmentAmount)).toLocaleString()}
+                                {payout.adjustmentMode === 'percent' ? ` (${payout.adjustmentValue}%)` : ''} • الأساس {Math.round(payout.baseSalary || 0).toLocaleString()}
+                              </p>
+                            ) : null}
                           </div>
                         </div>
                       </div>
@@ -1416,6 +1547,72 @@ export default function AccountingPage() {
             )}
             <Button onClick={handleSavePercentage} disabled={savingPercentage}>
               {savingPercentage ? 'جاري الحفظ...' : 'حفظ النسبة'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* نافذة الخصم / الإضافة */}
+      <Dialog open={!!editingAdjustment} onOpenChange={(open) => !open && setEditingAdjustment(null)}>
+        <DialogContent className="sm:max-w-[425px]">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Wallet className="h-5 w-5" />
+              خصم / إضافة على الراتب
+            </DialogTitle>
+            <DialogDescription>
+              لـ <span className="font-bold">{editingAdjustment?.userName}</span> — لشهر {selectedMonth}/{selectedYear}
+              <br />
+              <span className="text-xs">قيمة موجبة = إضافة (مكافأة) • قيمة سالبة = خصم</span>
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 py-4">
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant={adjMode === 'amount' ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => setAdjMode('amount')}
+                className="flex-1"
+              >
+                مبلغ (جنيه)
+              </Button>
+              <Button
+                type="button"
+                variant={adjMode === 'percent' ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => setAdjMode('percent')}
+                className="flex-1"
+              >
+                نسبة (%)
+              </Button>
+            </div>
+            <div className="flex items-center gap-2">
+              <Input
+                type="number"
+                step={adjMode === 'percent' ? '0.5' : '50'}
+                placeholder={adjMode === 'percent' ? 'مثال: -10 أو 5' : 'مثال: -200 أو 500'}
+                value={adjValue}
+                onChange={(e) => setAdjValue(e.target.value)}
+                className="flex-1"
+              />
+              <span className="text-lg font-bold">{adjMode === 'percent' ? '%' : 'ج'}</span>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {adjMode === 'percent'
+                ? 'النسبة بتتحسب من راتبه الأساسي للشهر ده.'
+                : 'المبلغ بيتضاف/يتخصم من راتبه النهائي.'}
+            </p>
+          </div>
+          <DialogFooter className="flex gap-2 sm:gap-0">
+            {editingAdjustment && adjustments[editingAdjustment.userId] && (
+              <Button variant="outline" onClick={handleRemoveAdjustment} disabled={savingAdjustment} className="flex items-center gap-1">
+                <RotateCcw className="h-4 w-4" />
+                إلغاء التعديل
+              </Button>
+            )}
+            <Button onClick={handleSaveAdjustment} disabled={savingAdjustment}>
+              {savingAdjustment ? 'جاري الحفظ...' : 'حفظ'}
             </Button>
           </DialogFooter>
         </DialogContent>

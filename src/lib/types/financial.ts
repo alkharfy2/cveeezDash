@@ -26,6 +26,13 @@ export interface PaymentVerificationLog {
   updatedAt: Timestamp;
 }
 
+// خصم/إضافة يدوية على راتب موظف لشهر معيّن (موجب = إضافة، سالب = خصم)
+export interface SalaryAdjustment {
+  mode: 'amount' | 'percent';
+  value: number;
+  note?: string;
+}
+
 export interface UserPayout {
   userId: string;
   userName: string;
@@ -33,10 +40,14 @@ export interface UserPayout {
   totalRevenue: number;
   advertisingCost: number;
   netProfit: number;
-  salary: number;
+  salary: number; // الراتب النهائي (بعد الخصم/الإضافة)
   percentage: number;
   defaultPercentage: number;
   isCustomPercentage: boolean;
+  baseSalary?: number; // الراتب قبل الخصم/الإضافة
+  adjustmentAmount?: number; // قيمة التعديل بالجنيه (موجب/سالب)
+  adjustmentMode?: 'amount' | 'percent';
+  adjustmentValue?: number; // القيمة المدخلة (مبلغ أو نسبة)
 }
 
 export interface ManagerPayout {
@@ -57,6 +68,7 @@ export interface MonthlySalary {
   month: number;
   advertisingCost: number;
   additionalCosts?: number; // مصاريف إضافية تتوزع على الكل (النظام الجديد، بدون ضريبة)
+  adjustments?: { [userId: string]: SalaryAdjustment }; // خصومات/إضافات يدوية لكل موظف
   totalServices: number;
   costPerService?: number; // deprecated: محسوبة سابقاً ولم تعد تُستخدم في معادلة الراتب
   designerPayouts: { [userId: string]: UserPayout };
