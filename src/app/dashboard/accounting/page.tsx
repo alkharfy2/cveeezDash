@@ -40,6 +40,7 @@ import {
   Percent,
   RotateCcw,
   FileText,
+  Bell,
 } from 'lucide-react';
 import { toDate } from '@/lib/date-utils';
 import { useToast } from '@/hooks/use-toast';
@@ -119,6 +120,8 @@ export default function AccountingPage() {
 
   // اللقطة المحفوظة للشهر (تُعرض كما هي للشهور القديمة)
   const [savedSnapshot, setSavedSnapshot] = useState<MonthlySalary | null>(null);
+  // لوحة المدفوعات المتأخرة مطوية افتراضياً (تقليل الزحمة + توفير قراءات Firestore)
+  const [showReminders, setShowReminders] = useState(false);
 
   // جلب مهام الشهر المحدد فقط (بدل تحميل كل المهام ~1900 doc كل مرة).
   // createdAt مخزّن كـ Timestamp، فنطاق الشهر يقلّل القراءات ~95%.
@@ -589,13 +592,18 @@ export default function AccountingPage() {
     }
   }, [userLoading, user, hasAccess, router]);
 
-  if (userLoading || tasksLoading || usersLoading || loadingSalaryData) {
+  // السكيليتون الكامل أول تحميل فقط (users يُحمَّل مرة واحدة ويبقى عبر تغيير الشهور).
+  // تغيير الشهر يعرض مؤشر تحديث خفيف بدل إعادة بناء الصفحة كاملة.
+  if (userLoading || usersLoading) {
     return <PageSkeleton />;
   }
 
   if (!user || !hasAccess) {
     return <PageSkeleton />;
   }
+
+  // جارٍ تحديث بيانات الشهر (مهام/راتب محفوظ) بدون سكيليتون كامل
+  const isRefreshing = tasksLoading || loadingSalaryData;
 
   // قائمة السنوات (5 سنوات سابقة + الحالية + سنة مقبلة)
   const years = Array.from({ length: 7 }, (_, i) => currentYear - 5 + i);
@@ -674,13 +682,35 @@ export default function AccountingPage() {
         </div>
       )}
 
-      {/* لوحة تذكيرات الدفع */}
-      <PaymentRemindersPanel />
+      {/* لوحة تذكيرات الدفع (مطوية افتراضياً) */}
+      <div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setShowReminders(v => !v)}
+          className="gap-2"
+        >
+          <Bell className="h-4 w-4" />
+          {showReminders ? 'إخفاء المدفوعات المتأخرة' : 'عرض المدفوعات المتأخرة'}
+        </Button>
+        {showReminders && (
+          <div className="mt-4">
+            <PaymentRemindersPanel />
+          </div>
+        )}
+      </div>
 
       {/* الفلاتر وتكلفة الإعلان */}
       <Card>
         <CardHeader>
-          <CardTitle>إعدادات الشهر</CardTitle>
+          <CardTitle className="flex items-center gap-2">
+            إعدادات الشهر
+            {isRefreshing && (
+              <span className="text-xs font-normal text-muted-foreground flex items-center gap-1">
+                <RotateCcw className="h-3 w-3 animate-spin" /> جارٍ تحديث الشهر…
+              </span>
+            )}
+          </CardTitle>
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
@@ -752,7 +782,7 @@ export default function AccountingPage() {
           </div>
 
           {/* معلومات إضافية */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 sm:gap-3 mt-4 pt-4 border-t">
+          <div className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 sm:gap-3 mt-4 pt-4 border-t transition-opacity ${isRefreshing ? 'opacity-50' : ''}`}>
             <div className="flex items-center gap-2">
               <Calculator className="h-4 w-4 sm:h-5 sm:w-5 text-blue-600" />
               <div>
@@ -878,7 +908,7 @@ export default function AccountingPage() {
       </Card>
 
       {/* التبويبات */}
-      <Tabs defaultValue="designers" className="space-y-4">
+      <Tabs defaultValue="designers" className={`space-y-4 transition-opacity ${isRefreshing ? 'opacity-50' : ''}`}>
         <TabsList className={`grid w-full ${displayManagerPayouts.length > 0 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
           <TabsTrigger value="designers">
             المصممين ({displayDesignerPayouts.length})
