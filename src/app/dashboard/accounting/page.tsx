@@ -117,6 +117,8 @@ export default function AccountingPage() {
   const targetPct = isPastMonth ? OLD_TARGET_SALARY_PERCENTAGE : TARGET_SALARY_PERCENTAGE;
   const vatRate = isPastMonth ? 0 : VAT_RATE; // النظام القديم بدون ضريبة على الإعلان
   const zeroOnLoss = !isPastMonth; // تصفير الرواتب في شهر الخسارة = النظام الجديد فقط
+  // النظام الجديد: توزيع الإعلان بنسبة إيراد كل تاسك (أعدل). القديم: بالتساوي على المهام.
+  const adByRevenue = !isPastMonth;
 
   // اللقطة المحفوظة للشهر (تُعرض كما هي للشهور القديمة)
   const [savedSnapshot, setSavedSnapshot] = useState<MonthlySalary | null>(null);
@@ -230,8 +232,10 @@ export default function AccountingPage() {
         return sum + (task.financialPaid || 0);
       }, 0);
 
-      // ✅ تكلفة الإعلان للمصمم = عدد مهامه × تكلفة الإعلان للمهمة (شاملة الضريبة)
-      const adCost = tasksCount * adCostPerTask;
+      // ✅ نصيب المصمم من الإعلان: النظام الجديد بنسبة إيراده، القديم بعدد مهامه (بالتساوي)
+      const adCost = adByRevenue
+        ? (totalMonthRevenue > 0 ? totalAdCostWithVat * (totalRevenue / totalMonthRevenue) : 0)
+        : tasksCount * adCostPerTask;
 
       // ✅ صافي ربح المصمم = إيراداته - نصيبه من تكلفة الإعلان
       const netProfit = Math.max(0, totalRevenue - adCost);
@@ -258,7 +262,7 @@ export default function AccountingPage() {
 
       return payout;
     }).sort((a, b) => b.salary - a.salary);
-  }, [users, filteredTasks, adCostPerTask, isLoss, designerPct, zeroOnLoss]);
+  }, [users, filteredTasks, adCostPerTask, isLoss, designerPct, zeroOnLoss, adByRevenue, totalAdCostWithVat, totalMonthRevenue]);
 
   // حساب رواتب المودريتورات
   // ✅ نفس الطريقة: نصيب المودريتور من الإعلان = عدد مهامه × تكلفة الإعلان للمهمة
@@ -284,8 +288,10 @@ export default function AccountingPage() {
         return sum + (task.financialPaid || 0);
       }, 0);
 
-      // ✅ تكلفة الإعلان للمودريتور = عدد مهامه × تكلفة الإعلان للمهمة (شاملة الضريبة)
-      const adCost = tasksCount * adCostPerTask;
+      // ✅ نصيب المودريتور من الإعلان: النظام الجديد بنسبة إيراده، القديم بعدد مهامه (بالتساوي)
+      const adCost = adByRevenue
+        ? (totalMonthRevenue > 0 ? totalAdCostWithVat * (totalRevenue / totalMonthRevenue) : 0)
+        : tasksCount * adCostPerTask;
 
       // ✅ صافي ربح المودريتور = إيراداته - نصيبه من تكلفة الإعلان
       const netProfit = Math.max(0, totalRevenue - adCost);
@@ -312,7 +318,7 @@ export default function AccountingPage() {
 
       return payout;
     }).sort((a, b) => b.salary - a.salary);
-  }, [users, filteredTasks, adCostPerTask, isLoss, moderatorPct, zeroOnLoss]);
+  }, [users, filteredTasks, adCostPerTask, isLoss, moderatorPct, zeroOnLoss, adByRevenue, totalAdCostWithVat, totalMonthRevenue]);
 
   // ✅ مصفوفات العرض: للشهور القديمة نعرض اللقطة المحفوظة كما هي (إن وجدت)، وإلا حساب حي بالنظام القديم.
   // المديرون يظهرون فقط من اللقطة المحفوظة (النظام الجديد بلا رواتب مديرين).
@@ -347,9 +353,13 @@ export default function AccountingPage() {
   }, [assignedTasks]);
 
   // صافي إيراد الشغل المتعيّن = إيراده - نصيبه من الإعلان (شامل الضريبة)
+  // النظام الجديد: نصيب الإعلان بنسبة الإيراد. القديم: بالتساوي على المهام.
   const assignedNetRevenue = useMemo(() => {
-    return assignedRevenue - (assignedTasks.length * adCostPerTask);
-  }, [assignedRevenue, assignedTasks.length, adCostPerTask]);
+    const assignedAdCost = adByRevenue
+      ? (totalMonthRevenue > 0 ? totalAdCostWithVat * (assignedRevenue / totalMonthRevenue) : 0)
+      : assignedTasks.length * adCostPerTask;
+    return assignedRevenue - assignedAdCost;
+  }, [assignedRevenue, assignedTasks.length, adCostPerTask, adByRevenue, totalAdCostWithVat, totalMonthRevenue]);
 
   // جلب بيانات الراتب المحفوظة إذا وجدت
   useEffect(() => {
