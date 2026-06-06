@@ -29,7 +29,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { useUser, useFirestore } from '@/firebase';
-import { collection, query } from 'firebase/firestore';
+import { collection, query, where, Timestamp } from 'firebase/firestore';
 import { useCollection } from '@/firebase/firestore/use-collection';
 import type { Task, PaymentBreakdown } from '@/lib/types';
 import {
@@ -93,14 +93,6 @@ export default function DailyProfitsPage() {
   // التحقق من الصلاحيات - المدير فقط
   const hasAccess = user?.role === 'admin';
 
-  // جلب جميع المهام
-  const tasksQuery = useMemo(() => {
-    if (!firestore) return null;
-    return query(collection(firestore, 'tasks'));
-  }, [firestore]);
-
-  const { data: allTasks, loading: tasksLoading } = useCollection<Task>(tasksQuery);
-
   // حساب نطاق التاريخ
   const dateRange = useMemo(() => {
     const now = new Date();
@@ -122,6 +114,19 @@ export default function DailyProfitsPage() {
         };
     }
   }, [dateRangeType, customStartDate, customEndDate]);
+
+  // جلب مهام الفترة المحددة فقط (نطاق createdAt) بدل تحميل المجموعة كلها — يقلّل قراءات Firestore بشدة.
+  // نفلتر بـ createdAt (زي صفحة المحاسبة) فالخادم والعميل متطابقين ومفيش مهام بتتفلتر بالغلط.
+  const tasksQuery = useMemo(() => {
+    if (!firestore || !dateRange) return null;
+    return query(
+      collection(firestore, 'tasks'),
+      where('createdAt', '>=', Timestamp.fromDate(dateRange.start)),
+      where('createdAt', '<=', Timestamp.fromDate(dateRange.end)),
+    );
+  }, [firestore, dateRange]);
+
+  const { data: allTasks, loading: tasksLoading } = useCollection<Task>(tasksQuery);
 
   // جلب مصروفات الإعلان من Facebook (الـ route بيتعامل مع غياب الإعداد بأمان)
   const fetchFacebookAdSpend = useCallback(async () => {
@@ -162,10 +167,9 @@ export default function DailyProfitsPage() {
       // فقط المهام التي تم الدفع فيها
       if (!task.financialPaid || task.financialPaid === 0) return false;
 
-      const paymentDateSource = task.taskDate || task.createdAt;
-      if (!paymentDateSource) return false;
+      if (!task.createdAt) return false;
 
-      const taskDate = toDate(paymentDateSource);
+      const taskDate = toDate(task.createdAt);
       return isWithinInterval(taskDate, { start: dateRange.start, end: dateRange.end });
     });
   }, [allTasks, dateRange]);
@@ -644,6 +648,9 @@ export default function DailyProfitsPage() {
       <Card className="bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-900 dark:to-slate-800">
         <CardHeader>
           <CardTitle>ملخص الحسابات</CardTitle>
+          <p className="text-xs text-muted-foreground mt-1">
+            ملاحظة: ده صافي بعد مصروف الإعلان بس. صفحة المحاسبة ممكن تخصم "مصاريف إضافية" كمان، فالأرقام هناك ممكن تختلف.
+          </p>
         </CardHeader>
         <CardContent>
           <div className="space-y-3">

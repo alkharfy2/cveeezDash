@@ -3,7 +3,6 @@ config();
 
 // Active AI flows
 import '@/ai/flows/summarize-client-experience.ts';
-import '@/ai/flows/calculate-moderator-earnings.ts';
 import '@/ai/flows/unified-cv-writer.ts';
 import '@/ai/flows/auto-qc.ts';
 import '@/ai/flows/visual-qc.ts';

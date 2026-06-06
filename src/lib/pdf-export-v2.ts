@@ -171,13 +171,15 @@ export const generateFinancialReportHTML = (
     totalRevenue: number;
     totalPaid: number;
     totalRemaining: number;
-    adminShare: number;
-    moderatorShare: number;
-    designerShare: number;
+    adminShare?: number;
+    moderatorShare?: number;
+    designerShare?: number;
     tasksByStatus: Record<string, number>;
   },
   options: { title?: string; period?: string } = {}
 ): string => {
+  // توزيع الأرباح يظهر فقط لو اتبعتت الحصص (مش محسوبة بمعادلة تقديرية مضللة)
+  const hasProfitSplit = data.adminShare != null && data.moderatorShare != null && data.designerShare != null;
   const { title = 'التقرير المالي', period } = options;
   const today = new Date().toLocaleDateString('ar-EG');
 
@@ -210,24 +212,26 @@ export const generateFinancialReportHTML = (
         </div>
       </div>
 
+      ${hasProfitSplit ? `
       <!-- Profit Distribution -->
       <div style="background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%); padding: 25px; border-radius: 15px; margin-bottom: 25px;">
         <h3 style="color: #b45309; margin: 0 0 20px 0; font-size: 20px;">📊 توزيع الأرباح</h3>
         <div style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 15px;">
           <div style="text-align: center; flex: 1;">
-            <div style="font-size: 22px; font-weight: bold; color: #92400e;">${formatCurrency(data.adminShare)}</div>
+            <div style="font-size: 22px; font-weight: bold; color: #92400e;">${formatCurrency(data.adminShare as number)}</div>
             <div style="color: #a16207; font-size: 14px;">حصة الإدارة (50%)</div>
           </div>
           <div style="text-align: center; flex: 1;">
-            <div style="font-size: 22px; font-weight: bold; color: #0891b2;">${formatCurrency(data.moderatorShare)}</div>
+            <div style="font-size: 22px; font-weight: bold; color: #0891b2;">${formatCurrency(data.moderatorShare as number)}</div>
             <div style="color: #0e7490; font-size: 14px;">حصة المشرف (20%)</div>
           </div>
           <div style="text-align: center; flex: 1;">
-            <div style="font-size: 22px; font-weight: bold; color: #7c3aed;">${formatCurrency(data.designerShare)}</div>
+            <div style="font-size: 22px; font-weight: bold; color: #7c3aed;">${formatCurrency(data.designerShare as number)}</div>
             <div style="color: #6d28d9; font-size: 14px;">حصة المصمم (30%)</div>
           </div>
         </div>
       </div>
+      ` : ''}
 
       <!-- Tasks by Status -->
       <div style="background: #f8fafc; padding: 25px; border-radius: 15px;">

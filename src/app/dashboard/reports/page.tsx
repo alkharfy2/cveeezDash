@@ -213,29 +213,14 @@ export default function ReportsPage() {
     if (!users || !filteredTasks || user?.role !== 'admin') return [];
 
     const moderators = users.filter(u => u.role === 'moderator');
-    
-    // تكلفة الإعلان الافتراضية (20% من الإيرادات)
-    const DEFAULT_AD_COST_PERCENTAGE = 0.20;
 
     return moderators.map(moderator => {
       const moderatorTasks = filteredTasks.filter(t => t.moderatorId === moderator.uid);
       const completed = moderatorTasks.filter(t => t.status === 'done').length;
+      // المفوتر (الإجمالي) والمُحصّل (المدفوع فعلاً). مفيش حساب "عمولة" هنا —
+      // مصدر الحقيقة لرواتب/عمولات المودريتور هو صفحة المحاسبة (تجنّب أرقام متضاربة).
       const totalRevenue = moderatorTasks.reduce((sum, t) => sum + (t.financialTotal || 0), 0);
-      const totalPaid = moderatorTasks.filter(t => t.status === 'done')
-        .reduce((sum, t) => sum + (t.financialPaid || 0), 0);
-
-      // حساب العمولة الصحيحة:
-      // صافي الربح = المدفوع - (تكلفة الإعلان × 1.18)
-      // العمولة = صافي الربح × 20%
-      const commission = moderatorTasks
-        .filter(t => t.status === 'done')
-        .reduce((sum, t) => {
-          const paid = t.financialPaid || 0;
-          const adCost = paid * DEFAULT_AD_COST_PERCENTAGE;
-          const adCostWithVAT = adCost * 1.18;
-          const netProfit = Math.max(0, paid - adCostWithVAT);
-          return sum + (netProfit * 0.20);
-        }, 0);
+      const totalPaid = moderatorTasks.reduce((sum, t) => sum + (t.financialPaid || 0), 0);
 
       return {
         moderator,
@@ -243,7 +228,6 @@ export default function ReportsPage() {
         completed,
         totalRevenue,
         totalPaid,
-        commission,
       };
     }).sort((a, b) => b.totalTasks - a.totalTasks);
   }, [users, filteredTasks, user?.role]);
@@ -260,8 +244,8 @@ export default function ReportsPage() {
       ['المهام الملغاة', generalStats.cancelledTasks],
       ['المهام المتأخرة', generalStats.overdueTasks],
       ['معدل الإنجاز', `${generalStats.completionRate}%`],
-      ['إجمالي الإيرادات', `${generalStats.totalRevenue} جنيه`],
-      ['إجمالي المدفوع', `${generalStats.totalPaid} جنيه`],
+      ['إجمالي مفوتر', `${generalStats.totalRevenue} جنيه`],
+      ['إجمالي المُحصّل (المدفوع)', `${generalStats.totalPaid} جنيه`],
       ['إجمالي المتبقي', `${generalStats.totalRemaining} جنيه`],
     ];
 
@@ -330,9 +314,8 @@ export default function ReportsPage() {
               totalRevenue: generalStats.totalRevenue,
               totalPaid: generalStats.totalPaid,
               totalRemaining: generalStats.totalRemaining,
-              adminShare: Math.round((generalStats.totalPaid - (generalStats.totalPaid * 0.18)) * 0.5),
-              moderatorShare: Math.round((generalStats.totalPaid - (generalStats.totalPaid * 0.18)) * 0.2),
-              designerShare: Math.round((generalStats.totalPaid - (generalStats.totalPaid * 0.18)) * 0.3),
+              // مفيش توزيع أرباح هنا: صفحة التقارير ملهاش بيانات إعلان حقيقية،
+              // فالتوزيع الصح بيظهر في المحاسبة/الأرباح اليومية بس (تجنّب أرقام مضللة).
               tasksByStatus: {
                 new: filteredTasks.filter(t => t.status === 'new').length,
                 in_progress: filteredTasks.filter(t => t.status === 'in_progress').length,
@@ -416,7 +399,7 @@ export default function ReportsPage() {
           <CardContent className="p-4 sm:p-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm font-medium text-muted-foreground">إجمالي الإيرادات</p>
+                <p className="text-sm font-medium text-muted-foreground">إجمالي مفوتر</p>
                 <p className="text-2xl font-bold mt-2">
                   {generalStats?.totalRevenue.toLocaleString() || 0} جنيه
                 </p>
@@ -531,7 +514,7 @@ export default function ReportsPage() {
                       </div>
 
                       <div className="mt-3 text-sm">
-                        <span className="text-muted-foreground">إجمالي الإيرادات: </span>
+                        <span className="text-muted-foreground">إجمالي مفوتر: </span>
                         <span className="font-bold">{stat.totalRevenue.toLocaleString()} جنيه</span>
                       </div>
                     </div>
@@ -583,13 +566,13 @@ export default function ReportsPage() {
                           <p className="text-lg font-bold text-purple-700">
                             {stat.totalRevenue.toLocaleString()}
                           </p>
-                          <p className="text-xs text-muted-foreground">إيرادات</p>
+                          <p className="text-xs text-muted-foreground">مفوتر</p>
                         </div>
                         <div className="text-center p-2 bg-emerald-50 rounded">
                           <p className="text-lg font-bold text-emerald-700">
-                            {Math.round(stat.commission).toLocaleString()}
+                            {Math.round(stat.totalPaid).toLocaleString()}
                           </p>
-                          <p className="text-xs text-muted-foreground">عمولة</p>
+                          <p className="text-xs text-muted-foreground">المُحصّل</p>
                         </div>
                       </div>
                     </div>

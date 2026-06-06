@@ -28,9 +28,9 @@ interface ExportPDFButtonProps {
     totalRevenue: number;
     totalPaid: number;
     totalRemaining: number;
-    adminShare: number;
-    moderatorShare: number;
-    designerShare: number;
+    adminShare?: number;
+    moderatorShare?: number;
+    designerShare?: number;
     tasksByStatus: Record<string, number>;
   };
   clients?: Array<{

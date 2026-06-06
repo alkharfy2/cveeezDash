@@ -171,7 +171,8 @@ export default function AccountingPage() {
   // جلب جميع المستخدمين
   const usersQuery = useMemo(() => {
     if (!firestore || !hasAccess) return null;
-    return query(collection(firestore, 'users'));
+    // الموظفون فقط (مصممين/مودريتورات) — نتجنّب تحميل كل المستخدمين (شامل العملاء)
+    return query(collection(firestore, 'users'), where('role', 'in', ['designer', 'moderator']));
   }, [firestore, hasAccess]);
 
   const { data: users, loading: usersLoading } = useCollection<UserType>(usersQuery);
