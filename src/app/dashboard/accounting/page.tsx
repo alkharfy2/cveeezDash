@@ -43,6 +43,8 @@ import {
   Bell,
   RefreshCw,
   Wallet,
+  PiggyBank,
+  FileDown,
 } from 'lucide-react';
 import { toDate } from '@/lib/date-utils';
 import { useToast } from '@/hooks/use-toast';
@@ -573,10 +575,10 @@ export default function AccountingPage() {
     try {
       await setDoc(doc(firestore, 'users', p.userId), {
         salaries: { [salaryId]: {
-          salary: p.salary,
-          netProfit: p.netProfit,
-          totalRevenue: p.totalRevenue,
-          advertisingCost: p.advertisingCost,
+          salary: Math.round(p.salary), // رقم صحيح عشان لوحة الموظف تطابق المحاسبة
+          netProfit: Math.round(p.netProfit),
+          totalRevenue: Math.round(p.totalRevenue),
+          advertisingCost: Math.round(p.advertisingCost),
           percentage: p.percentage,
           updatedAt: Timestamp.now(),
         } },
@@ -772,10 +774,10 @@ export default function AccountingPage() {
             {
               salaries: {
                 [salaryId]: {
-                  salary: payout.salary,
-                  netProfit: payout.netProfit,
-                  totalRevenue: payout.totalRevenue,
-                  advertisingCost: payout.advertisingCost,
+                  salary: Math.round(payout.salary),
+                  netProfit: Math.round(payout.netProfit),
+                  totalRevenue: Math.round(payout.totalRevenue),
+                  advertisingCost: Math.round(payout.advertisingCost),
                   percentage: payout.percentage,
                   updatedAt: Timestamp.now(),
                 },
@@ -996,12 +998,58 @@ export default function AccountingPage() {
     displayModeratorPayouts.reduce((sum, p) => sum + basePctSalary(p), 0);
   const salaryPercentage = assignedNetRevenue > 0 ? (baseTotalSalaries / assignedNetRevenue) * 100 : 0;
 
+  // ✅ ربح المالك = صافي الإيرادات − إجمالي الرواتب النهائية (بعد التعديلات)
+  const ownerProfit = netRevenue - totalSalaries;
+
+  // ✅ تصدير كشف مرتبات الشهر كامل (CSV بترميز UTF-8 للعربي)
+  const handleExportPayroll = () => {
+    const monthLabel = months.find(m => m.value === selectedMonth)?.label || '';
+    const r = (n: number | undefined) => Math.round(n || 0);
+    const esc = (v: string | number) => {
+      const s = String(v ?? '');
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const header = ['الاسم', 'الدور', 'الخدمات', 'إجمالي (مدفوع)', 'نصيب التكاليف', 'صافي الربح', 'النسبة %', 'الراتب الأساسي', 'مكافأة التقييم', 'تعديل يدوي', 'الراتب النهائي'];
+    const body: (string | number)[][] = [];
+    const addRow = (p: UserPayout, role: string) => {
+      const base = p.baseSalary ?? p.salary;
+      const pctOnly = base - (p.ratingBonus ?? 0);
+      body.push([p.userName, role, p.servicesCount, r(p.totalRevenue), r(p.advertisingCost), r(p.netProfit), p.percentage, r(pctOnly), r(p.ratingBonus), r(p.adjustmentAmount), r(p.salary)]);
+    };
+    displayDesignerPayouts.forEach(p => addRow(p, 'مصمم'));
+    displayModeratorPayouts.forEach(p => addRow(p, 'مودريتور'));
+    body.push(['الإجمالي', '', '', '', '', '', '', '', '', '', r(totalSalaries)]);
+    const meta: (string | number)[][] = [
+      ['الشهر', `${monthLabel} ${selectedYear}`],
+      ['تكلفة الإعلان (شامل الضريبة)', r(totalAdCostWithVat)],
+      ['مصاريف إضافية', r(additionalCostsNum)],
+      ['صافي الإيرادات', r(netRevenue)],
+      ['ربح المالك', r(ownerProfit)],
+      ['نسبة الرواتب %', salaryPercentage.toFixed(1)],
+      [],
+    ];
+    const BOM = '﻿';
+    const csv = BOM + [...meta, header, ...body].map(row => row.map(esc).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `مرتبات-${monthLabel}-${selectedYear}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+  };
+
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-headline font-bold">الحسابات والرواتب</h1>
-        <p className="text-muted-foreground">إدارة رواتب الموظفين وتكاليف الإعلانات والمدفوعات المتأخرة</p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-headline font-bold">الحسابات والرواتب</h1>
+          <p className="text-muted-foreground">إدارة رواتب الموظفين وتكاليف الإعلانات والمدفوعات المتأخرة</p>
+        </div>
+        <Button variant="outline" onClick={handleExportPayroll} className="gap-2 shrink-0">
+          <FileDown className="h-4 w-4" />
+          تصدير كشف المرتبات (Excel)
+        </Button>
       </div>
 
       {/* 🔒 بانر القفل: أرشيف (شهر قديم) أو معتمَد (مجمّد) */}
@@ -1172,7 +1220,7 @@ export default function AccountingPage() {
           </div>
 
           {/* معلومات إضافية */}
-          <div className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2 sm:gap-3 mt-4 pt-4 border-t transition-opacity ${isRefreshing ? 'opacity-50' : ''}`}>
+          <div className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-8 gap-2 sm:gap-3 mt-4 pt-4 border-t transition-opacity ${isRefreshing ? 'opacity-50' : ''}`}>
             <div className="flex items-center gap-2">
               <Calculator className="h-4 w-4 sm:h-5 sm:w-5 text-blue-600" />
               <div>
@@ -1226,6 +1274,15 @@ export default function AccountingPage() {
                 <p className="text-xs sm:text-sm text-muted-foreground">إجمالي الرواتب</p>
                 <p className="text-base sm:text-lg font-bold">
                   {Math.round(totalSalaries).toLocaleString()} جنيه
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <PiggyBank className={`h-4 w-4 sm:h-5 sm:w-5 ${ownerProfit >= 0 ? 'text-emerald-700' : 'text-red-600'}`} />
+              <div>
+                <p className="text-xs sm:text-sm text-muted-foreground">{ownerProfit >= 0 ? 'ربح المالك' : 'خسارة المالك'}</p>
+                <p className={`text-base sm:text-lg font-bold ${ownerProfit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                  {ownerProfit < 0 ? '-' : ''}{Math.abs(Math.round(ownerProfit)).toLocaleString()} جنيه
                 </p>
               </div>
             </div>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -14,11 +14,10 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { useUser, useFirestore } from '@/firebase';
-import { collection, query, where } from 'firebase/firestore';
-import { useCollection } from '@/firebase/firestore/use-collection';
+import { collection, query, where, getDocs } from 'firebase/firestore';
 import type { Task } from '@/lib/types';
 import { toDate } from '@/lib/date-utils';
-import { AlertTriangle, DollarSign, Clock, Users } from 'lucide-react';
+import { AlertTriangle, DollarSign, Clock, Users, RefreshCw } from 'lucide-react';
 
 function PageSkeleton() {
   return (
@@ -63,16 +62,29 @@ export default function ReceivablesPage() {
 
   const hasAccess = user?.role === 'admin';
 
-  // المهام اللي لسه عليها مبلغ متبقي (غير المدفوعة بالكامل)
-  const tasksQuery = useMemo(() => {
-    if (!firestore || !hasAccess) return null;
-    return query(
-      collection(firestore, 'tasks'),
-      where('paymentStatus', 'in', ['unpaid', 'partial'])
-    );
+  // المهام اللي لسه عليها مبلغ متبقي (غير المدفوعة بالكامل).
+  // قراءة لقطة واحدة (مش listener حي) — المستحقات مش بتحتاج تحديث لحظي، فبنوفّر قراءات.
+  const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [tasksLoading, setTasksLoading] = useState(true);
+
+  const loadTasks = useCallback(async () => {
+    if (!firestore || !hasAccess) { setTasksLoading(false); return; }
+    setTasksLoading(true);
+    try {
+      const snap = await getDocs(query(
+        collection(firestore, 'tasks'),
+        where('paymentStatus', 'in', ['unpaid', 'partial'])
+      ));
+      setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() } as Task)));
+    } catch (e) {
+      console.error('Error loading receivables:', e);
+      setTasks([]);
+    } finally {
+      setTasksLoading(false);
+    }
   }, [firestore, hasAccess]);
 
-  const { data: tasks, loading: tasksLoading } = useCollection<Task>(tasksQuery);
+  useEffect(() => { loadTasks(); }, [loadTasks]);
 
   const rows = useMemo<ReceivableRow[]>(() => {
     if (!tasks) return [];
@@ -130,9 +142,15 @@ export default function ReceivablesPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-headline font-bold">المستحقات والديون</h1>
-        <p className="text-muted-foreground">المبالغ المتبقية على العملاء حسب عمر الدين — الرواتب بتتحسب على المحصّل فعلاً مش على ده</p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-headline font-bold">المستحقات والديون</h1>
+          <p className="text-muted-foreground">المبالغ المتبقية على العملاء حسب عمر الدين — الرواتب بتتحسب على المحصّل فعلاً مش على ده</p>
+        </div>
+        <Button variant="outline" size="sm" onClick={loadTasks} disabled={tasksLoading} className="gap-2 shrink-0">
+          <RefreshCw className={`h-4 w-4 ${tasksLoading ? 'animate-spin' : ''}`} />
+          تحديث
+        </Button>
       </div>
 
       {/* ملخص */}
