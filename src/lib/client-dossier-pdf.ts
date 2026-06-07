@@ -156,9 +156,10 @@ function buildDossierHtml(task: Task, embedded: Map<string, string>, attachments
   const linkBlocks: string[] = [];
   for (const a of attachments) {
     const data = embedded.get(a.url);
+    const urlLine = `<div data-pdf-link="${esc(a.url)}" style="margin-top:3px;font-size:11px;color:#2563eb;text-decoration:underline;word-break:break-all;direction:ltr;text-align:right;">${esc(a.url)}</div>`;
     if (data) {
       imgBlocks.push(
-        `<div style="margin:8px 0;"><div style="font-size:12px;color:#6b7280;margin-bottom:3px;">${esc(a.label)} <span style="color:#2563eb;">(اضغط للفتح)</span></div><img src="${data}" data-pdf-link="${esc(a.url)}" style="max-width:100%;max-height:520px;border:1px solid #e5e7eb;border-radius:8px;display:block;" /></div>`
+        `<div style="margin:8px 0;"><div style="font-size:12px;color:#6b7280;margin-bottom:3px;">${esc(a.label)} <span style="color:#2563eb;">(اضغط للفتح)</span></div><img src="${data}" data-pdf-link="${esc(a.url)}" style="max-width:100%;max-height:520px;border:1px solid #e5e7eb;border-radius:8px;display:block;" />${urlLine}</div>`
       );
     } else {
       const name = (() => {
@@ -169,7 +170,7 @@ function buildDossierHtml(task: Task, embedded: Map<string, string>, attachments
         }
       })();
       linkBlocks.push(
-        `<div style="margin:5px 0;color:#374151;">📎 ${esc(a.label)}: <span data-pdf-link="${esc(a.url)}" style="color:#2563eb;text-decoration:underline;">${esc(name)}</span></div>`
+        `<div style="margin:8px 0;color:#374151;">📎 ${esc(a.label)}: <span style="font-weight:600;">${esc(name)}</span>${urlLine}</div>`
       );
     }
   }
