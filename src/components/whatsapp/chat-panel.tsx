@@ -994,6 +994,8 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   const handleDownloadConversation = async () => {
     if (!firestore || !conversation || downloadLoading) return;
     setDownloadLoading(true);
+    // One persistent toast we keep updating with live progress.
+    const progress = toast({ title: 'تحميل المحادثة', description: 'جاري جلب الرسائل…', duration: 1000000 });
     try {
       const q = query(
         collection(firestore, chConfig.messagesCollection),
@@ -1003,6 +1005,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
       const snap = await getDocs(q);
       const all = snap.docs.map((d) => ({ id: d.id, ...d.data() })) as MessageItem[];
       if (!all.length) {
+        progress.dismiss();
         toast({ title: 'لا توجد رسائل', description: 'هذه المحادثة لا تحتوي على رسائل للتحميل.' });
         return;
       }
@@ -1012,10 +1015,19 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         messages: all,
         channelLabel: chConfig.label,
         brandColor: chConfig.color,
+        onProgress: (p) => {
+          const label =
+            p.stage === 'images'
+              ? `جاري تجهيز الصور… (${p.done}/${p.total})`
+              : `جاري الرسم… (${p.done}/${p.total})`;
+          progress.update({ id: progress.id, title: 'تحميل المحادثة', description: label });
+        },
       });
+      progress.dismiss();
       toast({ title: 'تم تحميل المحادثة', description: `تم تصدير ${all.length} رسالة كملف PDF.` });
     } catch (error) {
       console.error('Download conversation error:', error);
+      progress.dismiss();
       toast({ title: 'تعذّر تحميل المحادثة', description: 'حدث خطأ أثناء إنشاء الملف. حاول مرة أخرى.', variant: 'destructive' });
     } finally {
       setDownloadLoading(false);

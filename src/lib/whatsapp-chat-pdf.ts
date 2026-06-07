@@ -5,6 +5,10 @@
 //
 // Heavy deps (jspdf/html2canvas) live here so the chat panel can lazy-import this
 // module on first click instead of bundling them up front.
+//
+// Speed: messages are grouped into ~page-sized chunks (few html2canvas calls),
+// chunks are rasterized with bounded parallelism, then placed into the PDF in
+// order. Progress is streamed back via `onProgress` for a live indicator.
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 import { apiFetch } from '@/lib/api-client';
@@ -43,11 +47,18 @@ export interface ChatPdfConversation {
   clientPhone?: string;
 }
 
+export interface ChatPdfProgress {
+  stage: 'images' | 'render';
+  done: number;
+  total: number;
+}
+
 export interface DownloadConversationPdfOptions {
   conversation: ChatPdfConversation;
   messages: ChatPdfMessage[];
   channelLabel: string;
   brandColor?: string;
+  onProgress?: (p: ChatPdfProgress) => void;
 }
 
 // ---- text helpers ----------------------------------------------------------
@@ -106,26 +117,38 @@ async function toDataUrl(url: string): Promise<string | null> {
   }
 }
 
+function hasEmbeddableImage(m: ChatPdfMessage): boolean {
+  return (m.type === 'image' || m.type === 'sticker' || m.type === 'template') && !!m.content.mediaUrl;
+}
+
 /** Fetch every embeddable image once (deduped, small concurrency) → data URLs. */
-async function embedImages(messages: ChatPdfMessage[]): Promise<Map<string, string>> {
+async function embedImages(
+  messages: ChatPdfMessage[],
+  onProgress?: (p: ChatPdfProgress) => void
+): Promise<Map<string, string>> {
   const urls = new Set<string>();
   for (const m of messages) {
-    if ((m.type === 'image' || m.type === 'sticker' || m.type === 'template') && m.content.mediaUrl) {
-      urls.add(m.content.mediaUrl);
-    }
+    if (hasEmbeddableImage(m)) urls.add(m.content.mediaUrl as string);
   }
   const list = [...urls];
   const map = new Map<string, string>();
+  const total = list.length;
+  if (total === 0) return map;
+
+  let done = 0;
+  onProgress?.({ stage: 'images', done: 0, total });
   let i = 0;
   const worker = async () => {
     while (i < list.length) {
       const url = list[i++];
       const data = await toDataUrl(url);
       if (data) map.set(url, data);
+      done++;
+      onProgress?.({ stage: 'images', done, total });
     }
   };
-  const CONCURRENCY = 4;
-  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, list.length) }, worker));
+  const CONCURRENCY = 5;
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, total) }, worker));
   return map;
 }
 
@@ -232,104 +255,88 @@ function headerHtml(conv: ChatPdfConversation, channelLabel: string, count: numb
     </div>`;
 }
 
-// ---- main ------------------------------------------------------------------
+// ---- chunking --------------------------------------------------------------
 
 const PAGE_BG = '#efeae2'; // WhatsApp-like wallpaper
+const RENDER_WIDTH = 760; // px the off-screen blocks are laid out at
+const CHUNK_TARGET_PX = 950; // ~one A4 page worth of content at RENDER_WIDTH
 
-interface Chunk {
-  html: string;
+/** Rough rendered height of a message, used only to decide chunk boundaries. */
+function estimateHeight(m: ChatPdfMessage, hasImg: boolean): number {
+  const c = m.content || {};
+  let h = 52; // sender label + time + padding + bubble margins
+  const text = c.text || c.caption || '';
+  if (text) h += Math.ceil(text.length / 42) * 24 + 6;
+  if (hasImg) h += 300;
+  if (c.transcription) h += Math.ceil(c.transcription.length / 42) * 18 + 16;
+  if (c.sections?.length) {
+    h += c.sections.reduce((a, s) => a + 24 + (s.rows?.length || 0) * 20, 0);
+  }
+  return h;
 }
 
-/** Split the transcript into render chunks small enough to fit ~one A4 page. */
-function buildChunks(messages: ChatPdfMessage[], imgMap: Map<string, string>, clientName?: string): Chunk[] {
-  const chunks: Chunk[] = [];
+/** Group messages (with date separators) into ~page-sized HTML chunks. */
+function buildChunks(messages: ChatPdfMessage[], imgMap: Map<string, string>, clientName?: string): string[] {
+  const chunks: string[] = [];
   let cur: string[] = [];
-  let count = 0;
+  let curH = 0;
   const flush = () => {
     if (cur.length) {
-      chunks.push({ html: cur.join('') });
+      chunks.push(cur.join(''));
       cur = [];
-      count = 0;
+      curH = 0;
     }
   };
 
   let lastDay = '';
   for (const m of messages) {
     const dk = dayKey(m.timestamp);
-    if (dk && dk !== lastDay) {
+    const newDay = !!dk && dk !== lastDay;
+    const hasImg = hasEmbeddableImage(m) && !!imgMap.get(m.content.mediaUrl as string);
+    const mh = estimateHeight(m, hasImg) + (newDay ? 40 : 0);
+
+    if (cur.length && curH + mh > CHUNK_TARGET_PX) flush();
+    if (newDay) {
       cur.push(dateSepHtml(fmtDate(m.timestamp)));
       lastDay = dk;
     }
-    const heavy =
-      (m.type === 'image' || m.type === 'sticker' || m.type === 'template') &&
-      !!(m.content.mediaUrl && imgMap.get(m.content.mediaUrl));
     cur.push(bubbleHtml(m, imgMap, clientName));
-    count++;
-    // Flush after an embedded image (tall) or every ~12 bubbles so no chunk
-    // overflows a page; the placer still slices anything taller as a fallback.
-    if (heavy || count >= 12) flush();
+    curH += mh;
   }
   flush();
   return chunks;
 }
 
+// ---- main ------------------------------------------------------------------
+
+interface RenderedPage {
+  data: string; // JPEG data URL
+  w: number;
+  h: number;
+}
+
 export async function downloadConversationPdf(opts: DownloadConversationPdfOptions): Promise<void> {
-  const { conversation, messages, channelLabel } = opts;
+  const { conversation, messages, channelLabel, onProgress } = opts;
   const brand = opts.brandColor || '#10b981';
 
-  const imgMap = await embedImages(messages);
+  const imgMap = await embedImages(messages, onProgress);
   const chunks = buildChunks(messages, imgMap, conversation.clientName);
+  const blocks = [headerHtml(conversation, channelLabel, messages.length, brand), ...chunks];
 
   // Off-screen render host.
-  const WIDTH = 760;
   const host = document.createElement('div');
-  host.style.cssText = `position:fixed;left:-10000px;top:0;width:${WIDTH}px;background:${PAGE_BG};direction:rtl;font-family:'Segoe UI',Tahoma,Arial,sans-serif;`;
+  host.style.cssText = `position:fixed;left:-10000px;top:0;width:${RENDER_WIDTH}px;background:${PAGE_BG};direction:rtl;font-family:'Segoe UI',Tahoma,Arial,sans-serif;`;
   document.body.appendChild(host);
 
-  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-  const pageW = pdf.internal.pageSize.getWidth();
-  const pageH = pdf.internal.pageSize.getHeight();
-  const margin = 8;
-  const contentW = pageW - margin * 2;
-  const contentH = pageH - margin * 2;
-  const state = { cursorY: margin };
-
-  const placeCanvas = (canvas: HTMLCanvasElement) => {
-    const imgW = contentW;
-    const imgH = (canvas.height * imgW) / canvas.width;
-    const imgData = canvas.toDataURL('image/jpeg', 0.82);
-
-    if (imgH <= contentH) {
-      if (state.cursorY + imgH > margin + contentH + 0.01) {
-        pdf.addPage();
-        state.cursorY = margin;
-      }
-      pdf.addImage(imgData, 'JPEG', margin, state.cursorY, imgW, imgH);
-      state.cursorY += imgH + 1;
-    } else {
-      // Taller than a page → slice across pages (negative-offset windows).
-      if (state.cursorY > margin) {
-        pdf.addPage();
-        state.cursorY = margin;
-      }
-      pdf.addImage(imgData, 'JPEG', margin, margin, imgW, imgH);
-      let remaining = imgH - contentH;
-      while (remaining > 0) {
-        pdf.addPage();
-        pdf.addImage(imgData, 'JPEG', margin, margin - (imgH - remaining), imgW, imgH);
-        remaining -= contentH;
-      }
-      state.cursorY = margin + contentH + 1; // next chunk starts on a fresh page
-    }
-  };
-
-  const renderBlock = async (innerHtml: string) => {
+  // Rasterize one block → JPEG data URL (immediately, so the canvas can be GC'd
+  // and we don't hold dozens of full-size canvases in memory at once).
+  const renderToPage = async (innerHtml: string): Promise<RenderedPage> => {
     const block = document.createElement('div');
-    block.style.cssText = `padding:12px 14px;background:${PAGE_BG};`;
+    block.style.cssText = `width:${RENDER_WIDTH}px;box-sizing:border-box;padding:12px 14px;background:${PAGE_BG};`;
     block.innerHTML = innerHtml;
     host.appendChild(block);
     try {
-      // Make sure embedded images are decoded before rasterizing, otherwise a
+      // Ensure embedded images are decoded before rasterizing, otherwise a
       // racing capture can drop them. data: URLs resolve fast but not always sync.
       await Promise.all(
         Array.from(block.querySelectorAll('img')).map((img) =>
@@ -346,26 +353,81 @@ export async function downloadConversationPdf(opts: DownloadConversationPdfOptio
         backgroundColor: PAGE_BG,
         useCORS: true,
         logging: false,
+        width: RENDER_WIDTH,
+        windowWidth: RENDER_WIDTH,
       });
-      placeCanvas(canvas);
+      return { data: canvas.toDataURL('image/jpeg', 0.82), w: canvas.width, h: canvas.height };
     } finally {
       host.removeChild(block);
     }
   };
 
   try {
-    await renderBlock(headerHtml(conversation, channelLabel, messages.length, brand));
-    for (const chunk of chunks) {
-      await renderBlock(chunk.html);
+    // Render blocks with bounded parallelism, preserving order in `pages`.
+    const pages: (RenderedPage | null)[] = new Array(blocks.length).fill(null);
+    const total = blocks.length;
+    let done = 0;
+    onProgress?.({ stage: 'render', done: 0, total });
+
+    let next = 0;
+    const worker = async () => {
+      while (next < blocks.length) {
+        const idx = next++;
+        pages[idx] = await renderToPage(blocks[idx]);
+        done++;
+        onProgress?.({ stage: 'render', done, total });
+      }
+    };
+    const RENDER_CONCURRENCY = 3;
+    await Promise.all(Array.from({ length: Math.min(RENDER_CONCURRENCY, blocks.length) }, worker));
+
+    // Lay the rendered pages into the PDF in order.
+    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const pageW = pdf.internal.pageSize.getWidth();
+    const pageH = pdf.internal.pageSize.getHeight();
+    const margin = 8;
+    const contentW = pageW - margin * 2;
+    const contentH = pageH - margin * 2;
+    let cursorY = margin;
+
+    const placePage = (pg: RenderedPage) => {
+      const imgW = contentW;
+      const imgH = (pg.h * imgW) / pg.w;
+      if (imgH <= contentH) {
+        if (cursorY + imgH > margin + contentH + 0.01) {
+          pdf.addPage();
+          cursorY = margin;
+        }
+        pdf.addImage(pg.data, 'JPEG', margin, cursorY, imgW, imgH);
+        cursorY += imgH + 1;
+      } else {
+        // Taller than a page → slice across pages (negative-offset windows).
+        if (cursorY > margin) {
+          pdf.addPage();
+          cursorY = margin;
+        }
+        pdf.addImage(pg.data, 'JPEG', margin, margin, imgW, imgH);
+        let remaining = imgH - contentH;
+        while (remaining > 0) {
+          pdf.addPage();
+          pdf.addImage(pg.data, 'JPEG', margin, margin - (imgH - remaining), imgW, imgH);
+          remaining -= contentH;
+        }
+        cursorY = margin + contentH + 1; // next chunk starts on a fresh page
+      }
+    };
+
+    for (const pg of pages) {
+      if (pg) placePage(pg);
     }
 
     // Page numbers (latin digits → default font is fine).
-    const total = pdf.getNumberOfPages();
-    for (let p = 1; p <= total; p++) {
+    const totalPages = pdf.getNumberOfPages();
+    for (let p = 1; p <= totalPages; p++) {
       pdf.setPage(p);
       pdf.setFontSize(8);
       pdf.setTextColor(150);
-      pdf.text(`${p} / ${total}`, pageW / 2, pageH - 3, { align: 'center' });
+      pdf.text(`${p} / ${totalPages}`, pageW / 2, pageH - 3, { align: 'center' });
     }
 
     const rawName = conversation.clientName || conversation.clientPhone || 'محادثة';
