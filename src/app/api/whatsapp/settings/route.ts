@@ -103,6 +103,8 @@ export async function PATCH(request: NextRequest) {
       if (body.smartFollowUp.segments && typeof body.smartFollowUp.segments === 'object') sfUpdates.segments = body.smartFollowUp.segments;
       if (typeof body.smartFollowUp.quietHoursStart === 'number') sfUpdates.quietHoursStart = body.smartFollowUp.quietHoursStart;
       if (typeof body.smartFollowUp.quietHoursEnd === 'number') sfUpdates.quietHoursEnd = body.smartFollowUp.quietHoursEnd;
+      if (typeof body.smartFollowUp.followUpWhileEscalated === 'boolean') sfUpdates.followUpWhileEscalated = body.smartFollowUp.followUpWhileEscalated;
+      if (typeof body.smartFollowUp.followUpWithoutStage === 'boolean') sfUpdates.followUpWithoutStage = body.smartFollowUp.followUpWithoutStage;
       if (Object.keys(sfUpdates).length > 0) promises.push(updateSmartFollowUpSettings(sfUpdates));
     }
 

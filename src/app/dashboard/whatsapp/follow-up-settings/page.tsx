@@ -28,6 +28,8 @@ interface SmartFollowUpSettings {
   segments: Record<SmartSegmentKey, boolean>;
   quietHoursStart: number;
   quietHoursEnd: number;
+  followUpWhileEscalated: boolean;
+  followUpWithoutStage: boolean;
 }
 
 const SEGMENT_LABELS: Record<SmartSegmentKey, { title: string; desc: string }> = {
@@ -60,6 +62,7 @@ const SKIP_REASON_LABELS: Record<string, string> = {
   not_enough_inactivity: 'لسه بدري على المتابعة',
   no_detectable_stage: 'مفيش مرحلة واضحة للعميل',
   escalated: 'محوّلة لموظف بشري',
+  escalated_sensitive: 'تصعيد حسّاس (شكوى/دفع) — متخطّى للأمان',
   has_skip_tag: 'متعلّمة (مكتملة/خسرانة/سبام)',
   resolved: 'المحادثة مقفولة',
   no_phone: 'مفيش رقم تليفون',
@@ -102,6 +105,8 @@ export default function FollowUpSettingsPage() {
     segments: { cold_silent: true, details_no_buy: true, price_ghost: true, post_sale: true },
     quietHoursStart: 0,
     quietHoursEnd: 10,
+    followUpWhileEscalated: true,
+    followUpWithoutStage: true,
   });
   const [stats, setStats] = useState<{ sent7d: number; pending: number } | null>(null);
   const [fuStats, setFuStats] = useState<FollowUpStats | null>(null);
@@ -293,6 +298,36 @@ export default function FollowUpSettingsPage() {
               />
             </div>
           ))}
+        </div>
+
+        <div className="space-y-3 pt-3 border-t">
+          <Label>حالات إضافية نتابعها</Label>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-medium">حتى لو محوّلة لموظف بشري</div>
+              <div className="text-xs text-muted-foreground">
+                نتابع برده لو الموظف نفسه سكت — بنوقف الإرسال أوتوماتيك لو في رد حديث منه. (الشكاوى ومشاكل الدفع متخطّاة دايمًا للأمان)
+              </div>
+            </div>
+            <Switch
+              checked={smartFollowUp.followUpWhileEscalated}
+              disabled={!smartFollowUp.enabled}
+              onCheckedChange={(v) => setSmartFollowUp({ ...smartFollowUp, followUpWhileEscalated: v })}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-medium">حتى لو مفيش مرحلة واضحة</div>
+              <div className="text-xs text-muted-foreground">
+                العملاء اللي لسه ما اتصنّفوش — بنبعتلهم رسالة ترحيب لطيفة ترجّع الحوار بدل ما نتجاهلهم.
+              </div>
+            </div>
+            <Switch
+              checked={smartFollowUp.followUpWithoutStage}
+              disabled={!smartFollowUp.enabled}
+              onCheckedChange={(v) => setSmartFollowUp({ ...smartFollowUp, followUpWithoutStage: v })}
+            />
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t">

@@ -160,6 +160,13 @@ export interface SmartFollowUpSettings {
   segments: Record<SmartFollowUpSegmentKey, boolean>;
   quietHoursStart: number; // Cairo hour [0-23], inclusive — quiet period start
   quietHoursEnd: number;   // Cairo hour [0-23], exclusive — no sends before this hour
+  /**
+   * Follow up conversations that were escalated to a human too (safety net for when the human
+   * also goes silent). Sensitive escalations (complaint / payment issue) are ALWAYS skipped.
+   */
+  followUpWhileEscalated: boolean;
+  /** Follow up leads with no detectable funnel stage (falls back to the gentle discovery nudge). */
+  followUpWithoutStage: boolean;
 }
 
 export const DEFAULT_SMART_FOLLOW_UP_SETTINGS: SmartFollowUpSettings = {
@@ -167,6 +174,8 @@ export const DEFAULT_SMART_FOLLOW_UP_SETTINGS: SmartFollowUpSettings = {
   segments: { cold_silent: true, details_no_buy: true, price_ghost: true, post_sale: true },
   quietHoursStart: 0,
   quietHoursEnd: 10, // no follow-ups before 10:00 AM Cairo (business opens 10am)
+  followUpWhileEscalated: true,
+  followUpWithoutStage: true,
 };
 
 export async function getSmartFollowUpSettings(): Promise<SmartFollowUpSettings> {
@@ -185,6 +194,8 @@ export async function getSmartFollowUpSettings(): Promise<SmartFollowUpSettings>
     },
     quietHoursStart: data.quietHoursStart ?? d.quietHoursStart,
     quietHoursEnd: data.quietHoursEnd ?? d.quietHoursEnd,
+    followUpWhileEscalated: data.followUpWhileEscalated ?? d.followUpWhileEscalated,
+    followUpWithoutStage: data.followUpWithoutStage ?? d.followUpWithoutStage,
   };
 }
 

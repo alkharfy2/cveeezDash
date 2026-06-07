@@ -583,9 +583,18 @@ async function processConversationFollowUp(
     return { type: 'skipped', reason: 'has_skip_tag' };
   }
 
-  // 2. Skip if escalated (human handling)
+  // 2. Escalated (human handling). By default we STILL follow up — the human may have gone
+  //    silent too, and the inactivity window below means we never step on an ACTIVE human chat
+  //    (a recent human reply resets lastMessageAt → not_enough_inactivity). But ALWAYS skip
+  //    sensitive escalations where an automated sales nudge would be harmful.
   if (conv.escalated === true) {
-    return { type: 'skipped', reason: 'escalated' };
+    if (!settings.followUpWhileEscalated) {
+      return { type: 'skipped', reason: 'escalated' };
+    }
+    const SENSITIVE_ESCALATIONS = ['negative_sentiment', 'payment_issue', 'complaint'];
+    if (SENSITIVE_ESCALATIONS.includes((conv.escalationReason as string) || '')) {
+      return { type: 'skipped', reason: 'escalated_sensitive' };
+    }
   }
 
   // 3. Skip if conversation is resolved
@@ -634,9 +643,14 @@ async function processConversationFollowUp(
     stage = 'post_sale';
   }
 
-  // If still no stage, skip
+  // If still no stage: by default fall back to the gentle 'discovery' nudge (cold_silent
+  // segment — low pressure, just re-opens the conversation) so unknown leads still get one
+  // touch. Toggle off to skip them instead.
   if (!stage) {
-    return { type: 'skipped', reason: 'no_detectable_stage' };
+    if (!settings.followUpWithoutStage) {
+      return { type: 'skipped', reason: 'no_detectable_stage' };
+    }
+    stage = 'discovery';
   }
 
   // ═══ Expire old follow-up history entries (older than HISTORY_MAX_AGE_DAYS) ═══
