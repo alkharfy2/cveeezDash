@@ -39,6 +39,7 @@ import {
   Trash2,
   MoreVertical,
   Plus,
+  Download,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { collection, query, where, orderBy, onSnapshot, getDocs, limitToLast } from 'firebase/firestore';
@@ -179,6 +180,8 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     nextAction: string;
   } | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
+  // "Download conversation" → fetches the full history once and builds a PDF
+  const [downloadLoading, setDownloadLoading] = useState(false);
 
   // Translation state
   const [translations, setTranslations] = useState<Record<string, string>>({});
@@ -983,6 +986,40 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
       console.error('AI summarize error:', error);
     }
     setSummaryLoading(false);
+  };
+
+  // Download the FULL conversation as a tidy WhatsApp-style PDF. Unlike the live
+  // view (which only subscribes to the newest window), this reads the entire
+  // history once via getDocs, then renders it client-side.
+  const handleDownloadConversation = async () => {
+    if (!firestore || !conversation || downloadLoading) return;
+    setDownloadLoading(true);
+    try {
+      const q = query(
+        collection(firestore, chConfig.messagesCollection),
+        where('conversationId', '==', conversation.id),
+        orderBy('timestamp', 'asc')
+      );
+      const snap = await getDocs(q);
+      const all = snap.docs.map((d) => ({ id: d.id, ...d.data() })) as MessageItem[];
+      if (!all.length) {
+        toast({ title: 'لا توجد رسائل', description: 'هذه المحادثة لا تحتوي على رسائل للتحميل.' });
+        return;
+      }
+      const { downloadConversationPdf } = await import('@/lib/whatsapp-chat-pdf');
+      await downloadConversationPdf({
+        conversation,
+        messages: all,
+        channelLabel: chConfig.label,
+        brandColor: chConfig.color,
+      });
+      toast({ title: 'تم تحميل المحادثة', description: `تم تصدير ${all.length} رسالة كملف PDF.` });
+    } catch (error) {
+      console.error('Download conversation error:', error);
+      toast({ title: 'تعذّر تحميل المحادثة', description: 'حدث خطأ أثناء إنشاء الملف. حاول مرة أخرى.', variant: 'destructive' });
+    } finally {
+      setDownloadLoading(false);
+    }
   };
 
   // Delete conversation
@@ -1832,6 +1869,16 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
               title="ملخص المحادثة"
             >
               {summaryLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-teal-600 dark:text-teal-400"
+              onClick={handleDownloadConversation}
+              disabled={downloadLoading}
+              title="تحميل المحادثة كاملة (PDF)"
+            >
+              {downloadLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
             </Button>
             <ClientInfoPanel conversationId={conversation.id} channel={channel} />
             <InternalNotes conversationId={conversation.id} userId={userId} channel={channel} />
@@ -2922,6 +2969,15 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             >
               {summaryLoading ? <Loader2 className="h-5 w-5 animate-spin text-indigo-500" /> : <FileText className="h-5 w-5 text-indigo-500" />}
               <span className="text-sm font-medium flex-1">ملخص المحادثة</span>
+            </button>
+            {/* Download conversation (PDF) */}
+            <button
+              onClick={() => { setMoreOpen(false); handleDownloadConversation(); }}
+              disabled={downloadLoading}
+              className="w-full flex items-center gap-3 px-3 py-3 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 text-right"
+            >
+              {downloadLoading ? <Loader2 className="h-5 w-5 animate-spin text-teal-600" /> : <Download className="h-5 w-5 text-teal-600" />}
+              <span className="text-sm font-medium flex-1">تحميل المحادثة (PDF)</span>
             </button>
             {/* Extract info */}
             <button
