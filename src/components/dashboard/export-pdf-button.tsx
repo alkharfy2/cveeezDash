@@ -314,13 +314,14 @@ export function ExportTaskPDFButton({
   const handleExport = async () => {
     setExporting(true);
     try {
-      const { generateTaskInvoiceHTML, downloadPDFFromHTML } = await import('@/lib/pdf-export-v2');
-      const html = generateTaskInvoiceHTML(task, designer, moderator);
-      await downloadPDFFromHTML(html, `task-${task.taskId || task.id}`);
-      
+      // Full client dossier (all CV-relevant fields + requested service +
+      // embedded attachment images) — ready to feed to an AI to write the CV.
+      const { downloadClientDossierPdf } = await import('@/lib/client-dossier-pdf');
+      await downloadClientDossierPdf(task, { designer, moderator });
+
       toast({
         title: 'تم التصدير ✅',
-        description: 'تم تحميل تفاصيل المهمة بنجاح',
+        description: 'تم تحميل ملف بيانات العميل بنجاح',
       });
     } catch (error) {
       console.error('Export error:', error);
@@ -335,7 +336,13 @@ export function ExportTaskPDFButton({
   };
 
   return (
-    <Button variant={variant} size={size} onClick={handleExport} disabled={exporting}>
+    <Button
+      variant={variant}
+      size={size}
+      onClick={handleExport}
+      disabled={exporting}
+      title="تحميل ملف بيانات العميل (PDF) لإنشاء السيرة الذاتية"
+    >
       {exporting ? (
         <Loader2 className="h-4 w-4 animate-spin" />
       ) : (
