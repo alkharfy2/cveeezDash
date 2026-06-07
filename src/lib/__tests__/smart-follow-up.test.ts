@@ -345,6 +345,17 @@ assert(isQuietHour(10, 0, 10) === false, '10am exactly = active (exclusive end)'
 assert(isQuietHour(23, 22, 8) === true, 'overnight wrap: 11pm quiet (22→8)');
 assert(isQuietHour(12, 22, 8) === false, 'overnight wrap: noon active (22→8)');
 
+console.log('\n=== firstNameForGreeting ===');
+import { firstNameForGreeting } from '../smart-follow-up-engine';
+
+assert(firstNameForGreeting('عبدالله محمد') === 'عبدالله', 'Arabic full name → first name');
+assert(firstNameForGreeting('Ahmed Ali') === 'Ahmed', 'capitalized latin name → first name');
+assert(firstNameForGreeting('Mohamed') === 'Mohamed', 'short capitalized name kept');
+assert(firstNameForGreeting('abdallahnasr') === '', 'long lowercase handle → skipped');
+assert(firstNameForGreeting('zakim3775') === '', 'name with digits → skipped');
+assert(firstNameForGreeting('') === '', 'empty → empty');
+assert(firstNameForGreeting('   ') === '', 'whitespace → empty');
+
 // ══════════════════════════════════════════════════════════════════
 // Results
 // ══════════════════════════════════════════════════════════════════

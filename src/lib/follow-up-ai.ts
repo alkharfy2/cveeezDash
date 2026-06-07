@@ -15,6 +15,7 @@ import { z, type Genkit } from 'genkit';
 import { makeRotatingGeminiOp } from '@/ai/gemini-rotation';
 import { PRICING_BLOCK_COMPACT } from './pricing-config';
 import { validateAiReply } from './hallucination-guard';
+import { firstNameForGreeting } from './smart-follow-up-engine';
 
 export type FollowUpSegment = 'cold_silent' | 'details_no_buy' | 'price_ghost' | 'post_sale';
 
@@ -107,7 +108,7 @@ export async function generateFollowUpAiMessage(
   try {
     const res = await runFollowUp({
       brief: SEGMENT_BRIEF[segment],
-      clientName: ctx.clientName ? ctx.clientName.split(' ')[0] : undefined,
+      clientName: firstNameForGreeting(ctx.clientName) || undefined,
       industry: ctx.industry || undefined,
       profile: ctx.profile || undefined,
       lastClientMessage: ctx.lastClientMessage ? ctx.lastClientMessage.slice(0, 200) : undefined,

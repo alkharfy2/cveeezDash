@@ -54,6 +54,16 @@ interface FollowUpStats {
     skipReasons: Record<string, number>;
     ranAt: number | null;
   } | null;
+  bySegment?: Array<{ segment: string; sent: number; replied: number; replyRate: number }>;
+}
+
+interface DryRunResult {
+  scanned: number;
+  wouldSend: number;
+  skipped: number;
+  errors: number;
+  shortCircuit: string | null;
+  skipReasons: Record<string, number>;
 }
 
 // Human-readable Arabic labels for the engine's skip reasons (shown in the diagnostics card).
@@ -110,6 +120,8 @@ export default function FollowUpSettingsPage() {
   });
   const [stats, setStats] = useState<{ sent7d: number; pending: number } | null>(null);
   const [fuStats, setFuStats] = useState<FollowUpStats | null>(null);
+  const [dryRun, setDryRun] = useState<DryRunResult | null>(null);
+  const [dryRunLoading, setDryRunLoading] = useState(false);
 
   const userRole = (user as { role?: string })?.role;
   const allowed = !userLoading && user && ALLOWED_ROLES.includes(userRole || '');
@@ -156,6 +168,20 @@ export default function FollowUpSettingsPage() {
       toast({ variant: 'destructive', title: 'خطأ', description: err instanceof Error ? err.message : 'فشل الحفظ' });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleDryRun = async () => {
+    setDryRunLoading(true);
+    setDryRun(null);
+    try {
+      const res = await apiFetch('/api/whatsapp/follow-up-dry-run');
+      if (!res.ok) throw new Error('فشل الفحص');
+      setDryRun(await res.json());
+    } catch (err: unknown) {
+      toast({ variant: 'destructive', title: 'خطأ', description: err instanceof Error ? err.message : 'فشل الفحص' });
+    } finally {
+      setDryRunLoading(false);
     }
   };
 
@@ -393,6 +419,55 @@ export default function FollowUpSettingsPage() {
               نسبة الرد: {Math.round((fuStats.peopleReplied / fuStats.peopleFollowedUp) * 100)}%
             </p>
           )}
+
+          {/* Per-segment reply rate — which offer closes more */}
+          {fuStats.bySegment && fuStats.bySegment.length > 0 && (
+            <div className="space-y-2 pt-3 border-t">
+              <Label>نسبة الرد لكل شريحة</Label>
+              <div className="space-y-1.5">
+                {fuStats.bySegment.map((s) => (
+                  <div key={s.segment} className="flex items-center justify-between gap-2 text-sm p-2 bg-muted/50 rounded">
+                    <span className="font-medium truncate">
+                      {SEGMENT_LABELS[s.segment as SmartSegmentKey]?.title || s.segment}
+                    </span>
+                    <span className="text-xs text-muted-foreground shrink-0">
+                      {s.replied}/{s.sent} · <span className="font-semibold text-foreground">{s.replyRate}%</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Run a live diagnostic on demand (no curl / secret needed) */}
+          <div className="space-y-2 pt-3 border-t">
+            <div className="flex items-center justify-between gap-2">
+              <Label>فحص فوري — مين هيتبعتله دلوقتي ومين لأ</Label>
+              <Button size="sm" variant="outline" onClick={handleDryRun} disabled={dryRunLoading}>
+                {dryRunLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'افحص الآن'}
+              </Button>
+            </div>
+            {dryRun && (
+              <div className="space-y-2">
+                <p className="text-xs text-muted-foreground">
+                  فحص {dryRun.scanned} محادثة · هيتبعت لـ <span className="font-semibold text-emerald-600">{dryRun.wouldSend}</span> · اتخطّى {dryRun.skipped}
+                  {dryRun.errors > 0 ? ` · أخطاء ${dryRun.errors}` : ''}
+                </p>
+                {Object.keys(dryRun.skipReasons).length > 0 && (
+                  <div className="space-y-1">
+                    {Object.entries(dryRun.skipReasons)
+                      .sort((a, b) => b[1] - a[1])
+                      .map(([reason, count]) => (
+                        <div key={reason} className="flex items-center justify-between gap-2 text-xs p-1.5 bg-muted/50 rounded">
+                          <span className="truncate">{SKIP_REASON_LABELS[reason] || reason}</span>
+                          <span className="font-semibold shrink-0">{count}</span>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
 
           {/* Diagnostics: why did the last cron run send (or not)? */}
           {fuStats.lastRun && (

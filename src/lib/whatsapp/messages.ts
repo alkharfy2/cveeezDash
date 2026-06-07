@@ -94,11 +94,21 @@ export async function saveInboundMessage(webhookData: any): Promise<void> {
       convUpdate.followUpAwaitingReply = false;
       convUpdate.followUpRepliedAt = now;
       convUpdate.tags = FieldValue.arrayRemove('followed_up_no_reply');
+      // CLEAN SEQUENCE STOP: the lead re-engaged → hand the live conversation back to the AI /
+      // human and reset the cold follow-up sequence. Without this, after they go quiet again the
+      // engine would RESUME mid-sequence (e.g. fire a "last-chance" offer at someone who just
+      // replied). Cleared history = if they truly ghost again, a fresh gentle nudge starts over.
+      convUpdate.smartFollowUpHistory = [];
       if (prevConv.followUpReplied !== true) {
         convUpdate.followUpReplied = true;
+        const repliedSeg = prevConv.lastFollowUpSegment as string | undefined;
         try {
           await db.collection('whatsapp_stats').doc('follow_up').set(
-            { peopleReplied: FieldValue.increment(1), updatedAt: now },
+            {
+              peopleReplied: FieldValue.increment(1),
+              ...(repliedSeg ? { segmentsReplied: { [repliedSeg]: FieldValue.increment(1) } } : {}),
+              updatedAt: now,
+            },
             { merge: true },
           );
         } catch { /* non-fatal */ }
@@ -275,6 +285,22 @@ export async function saveOutboundMessage(data: {
       updateData.firstResponseAt = now;
       if (convData?.firstMessageAt) {
         updateData.responseTimeSeconds = Math.round((Date.now() - convData.firstMessageAt.toMillis()) / 1000);
+      }
+    }
+
+    // QUOTE SIGNAL: any human/bot reply (NOT the follow-up engine itself) that contains a price
+    // flags the lead as "quoted" so the smart follow-up engine targets them as `details_no_buy`
+    // (got the price, didn't buy) instead of `cold_silent`. Previously only the bot's own
+    // auto-sent prices set this, so leads a HUMAN moderator quoted were mis-segmented.
+    if (
+      data.type === 'text' &&
+      data.sentBy !== 'smart-follow-up' &&
+      !convData?.hasReceivedQuote
+    ) {
+      const outText = (data.content as { text?: string })?.text || '';
+      if (/[\d٠-٩]{3,4}\s*(?:جنيه|ج\.?م|ج|EGP)/i.test(outText)) {
+        updateData.hasReceivedQuote = true;
+        updateData.quoteSentAt = now;
       }
     }
 

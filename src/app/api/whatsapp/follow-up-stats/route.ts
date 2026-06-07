@@ -27,9 +27,21 @@ export async function GET(request: Request) {
       convs.where('followUpAwaitingReply', '==', true).limit(30).get(),
     ]);
 
-    const messagesSent = (statsDoc.data()?.messagesSent as number) || 0;
+    const statsData = statsDoc.data() || {};
+    const messagesSent = (statsData.messagesSent as number) || 0;
     const peopleFollowedUp = followedUpAgg.data().count;
     const peopleReplied = repliedAgg.data().count;
+
+    // Per-segment reply rate — which message/offer actually gets replies (approximate:
+    // sent counts messages, replied counts people, but the ratio is a solid steer for copy).
+    const segSent = (statsData.segmentsSent as Record<string, number>) || {};
+    const segReplied = (statsData.segmentsReplied as Record<string, number>) || {};
+    const segmentKeys = Array.from(new Set([...Object.keys(segSent), ...Object.keys(segReplied)]));
+    const bySegment = segmentKeys.map((key) => {
+      const sent = segSent[key] || 0;
+      const replied = segReplied[key] || 0;
+      return { segment: key, sent, replied, replyRate: sent > 0 ? Math.round((replied / sent) * 100) : 0 };
+    }).sort((a, b) => b.sent - a.sent);
 
     // Last cron-run snapshot — shows WHY the engine sent (or didn't) on its most recent run.
     const lr = lastRunDoc.data();
@@ -65,6 +77,7 @@ export async function GET(request: Request) {
       peopleNoReply: Math.max(0, peopleFollowedUp - peopleReplied),
       awaiting,
       lastRun,
+      bySegment,
     });
   } catch (err) {
     console.error('[follow-up-stats] error', err);
@@ -75,6 +88,7 @@ export async function GET(request: Request) {
       peopleNoReply: 0,
       awaiting: [],
       lastRun: null,
+      bySegment: [],
     });
   }
 }

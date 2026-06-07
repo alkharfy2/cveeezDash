@@ -302,8 +302,23 @@ function getSequencedMessage(ctx: MessageContext, tactic: FollowUpTactic): strin
   return null;
 }
 
+/**
+ * Return a first name SAFE to greet with, or '' when the stored name is really a username/handle
+ * (e.g. "abdallahnasr", "zakim3775") — greeting "يا abdallahnasr" looks robotic. Heuristics:
+ *  - has a digit / underscore / dot  → handle
+ *  - a long all-lowercase latin run  → concatenated handle (no real first name is "abdallahnasr")
+ * Real names (Arabic, or capitalized latin like "Mohamed") pass through (first token only).
+ */
+export function firstNameForGreeting(name?: string): string {
+  const first = (name || '').trim().split(/\s+/)[0] || '';
+  if (!first) return '';
+  if (/[0-9_.]/.test(first)) return '';
+  if (/^[a-z]{10,}$/.test(first)) return '';
+  return first;
+}
+
 function personalizeRawMessage(template: string, ctx: MessageContext): string {
-  const name = ctx.clientName ? ctx.clientName.split(' ')[0] : '';
+  const name = firstNameForGreeting(ctx.clientName);
   return template.replace(/{name}/g, name || 'هلا').trim();
 }
 
@@ -349,7 +364,8 @@ function getTemplatesForStage(stage: SmartFollowUpStage, profile?: string, indus
 }
 
 function personalizeTemplates(templates: StageTemplates, ctx: MessageContext): { default: string; urgent?: string; reassurance?: string } {
-  const name = ctx.clientName ? `يا ${ctx.clientName.split(' ')[0]}` : 'أهلاً';
+  const greetName = firstNameForGreeting(ctx.clientName);
+  const name = greetName ? `يا ${greetName}` : 'أهلاً';
   const profileTip = profileBasedTip(ctx.profile, ctx.industry);
 
   const result = {
@@ -877,6 +893,8 @@ async function processConversationFollowUp(
       {
         messagesSent: FieldValue.increment(1),
         peopleFollowedUp: FieldValue.increment(alreadyCounted ? 0 : 1),
+        // Per-segment sent counter → powers the per-segment reply-rate on the dashboard.
+        segmentsSent: { [segment]: FieldValue.increment(1) },
         updatedAt: Timestamp.now(),
       },
       { merge: true },
