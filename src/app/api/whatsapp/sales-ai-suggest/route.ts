@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { generateSalesReply, getConversationContext } from '@/lib/claude-ai-service';
+import { generateSalesReply, getConversationContext } from '@/lib/sales-ai-service';
 import { requireOperator } from "@/lib/api-auth";
 import { rateLimit } from '@/lib/rate-limiter';
 

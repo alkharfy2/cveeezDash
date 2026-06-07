@@ -227,33 +227,7 @@ async function runFallbackChain(input: AutoReplyInput, full: boolean): Promise<A
     }
   } catch { /* Groq fallback best-effort; fall through */ }
 
-  // Step 3 (outage only): Claude (PAID) — last resort before canned text, so we don't
-  // pay for it on routine transient errors.
-  if (full) {
-    try {
-      const { generateClaudeFallbackReply } = await import('@/ai/flows/claude-closing');
-      const cf = await generateClaudeFallbackReply({
-        clientMessage: input.clientMessage,
-        conversationHistory: input.conversationHistory,
-        clientName: input.clientName,
-        customInstructions: input.customInstructions,
-      });
-      if (cf?.reply) {
-        console.warn('[ai:fallback] recovered via Claude fallback');
-        return {
-          reply: cf.reply,
-          intent: 'inquiry',
-          confidence: 0.6,
-          shouldAutoSend: true,
-          suggestedAction: 'none',
-          conversationStage: 'support',
-          emotionalTone: 'neutral',
-          aiProvider: 'claude-fallback' as const,
-        };
-      }
-    } catch { /* Claude fallback best-effort; fall through to deterministic */ }
-  }
-
+  // (Claude fallback removed — Gemini key/model rotation + Zen + Groq cover outages.)
   return { ...buildQuotaFallbackReply(input), aiProvider: 'deterministic' as const };
 }
 

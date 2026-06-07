@@ -7,7 +7,7 @@ import {
   saveSalesAiSuggestion,
 } from '@/lib/whatsapp-sales-firestore';
 import { salesSendTextMessage, salesMarkMessageAsRead } from '@/lib/whatsapp-sales-api';
-import { generateSalesReply, getConversationContext } from '@/lib/claude-ai-service';
+import { generateSalesReply, getConversationContext } from '@/lib/sales-ai-service';
 import { saveSalesOutboundMessage } from '@/lib/whatsapp-sales-firestore';
 
 // GET /api/whatsapp/webhook-sales — Webhook Verification (Meta sends this once)

@@ -1,19 +1,16 @@
-// AI health probe — live-pings Gemini + Claude with a 1-token prompt so an
-// outage (like the GCP-project key break) is detectable in seconds instead
-// of "after a customer complains". Also surfaces recent ai_health_events.
+// AI health probe — live-pings the text providers (Gemini + Zen + Groq) with a tiny
+// prompt so an outage is detectable in seconds instead of "after a customer complains".
+// Also surfaces recent ai_health_events.
 //
-// GET /api/whatsapp/ai-health  → { ok, gemini:{ok,ms,error?}, claude:{...}, recentFailures }
+// GET /api/whatsapp/ai-health  → { ok, gemini, zen, groq, zenModels, recentFailures }
 
 import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import Anthropic from '@anthropic-ai/sdk';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
-
-const CLAUDE_MODEL = 'claude-haiku-4-5-20251001';
 
 function ensureAdmin() {
   if (getApps().length > 0) return;
@@ -62,23 +59,6 @@ async function probeGemini(): Promise<{ ok: boolean; ms: number; error?: string;
   return { ok: false, ms: Date.now() - t0, error: lastErr };
 }
 
-async function probeClaude(): Promise<{ ok: boolean; ms: number; error?: string }> {
-  const key = process.env.ANTHROPIC_API_KEY;
-  const t0 = Date.now();
-  if (!key) return { ok: false, ms: 0, error: 'ANTHROPIC_API_KEY missing' };
-  try {
-    const client = new Anthropic({ apiKey: key });
-    await client.messages.create({
-      model: CLAUDE_MODEL,
-      max_tokens: 5,
-      messages: [{ role: 'user', content: 'Reply with: OK' }],
-    });
-    return { ok: true, ms: Date.now() - t0 };
-  } catch (e) {
-    return { ok: false, ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) };
-  }
-}
-
 // Probe the text-fallback providers using the SAME code the reply path uses, so this
 // verifies they actually answer (not just that a key is set).
 async function probeGroq(): Promise<{ ok: boolean; ms: number; error?: string; model?: string }> {
@@ -118,7 +98,7 @@ export async function GET(req: NextRequest) {
     !process.env.CRON_SECRET ||
     req.headers.get('authorization') === `Bearer ${process.env.CRON_SECRET}`;
 
-  const [gemini, claude, groq, zen] = await Promise.all([probeGemini(), probeClaude(), probeGroq(), probeZen()]);
+  const [gemini, groq, zen] = await Promise.all([probeGemini(), probeGroq(), probeZen()]);
 
   // Models the Zen account actually exposes (discovered live) — diagnostic for the
   // self-healing fallback, and shows whether the catalog is reachable at all.
@@ -147,12 +127,11 @@ export async function GET(req: NextRequest) {
   } catch { /* event log is best-effort */ }
 
   // Service is up if ANY text provider can answer (the reply path falls over Gemini→Zen→Groq).
-  const ok = gemini.ok || groq.ok || zen.ok || claude.ok;
+  const ok = gemini.ok || groq.ok || zen.ok;
   const healthyProviders = [
     gemini.ok && 'gemini',
     zen.ok && 'zen',
     groq.ok && 'groq',
-    claude.ok && 'claude',
   ].filter(Boolean);
 
   if (!authed) {
@@ -164,7 +143,6 @@ export async function GET(req: NextRequest) {
         gemini: { ok: gemini.ok },
         zen: { ok: zen.ok, model: zen.model },
         groq: { ok: groq.ok },
-        claude: { ok: claude.ok },
         zenModels,
       },
       { status: ok ? 200 : 503 },
@@ -172,7 +150,7 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.json(
-    { ok, healthyProviders, gemini, zen, groq, claude, zenModels, recentFailures },
+    { ok, healthyProviders, gemini, zen, groq, zenModels, recentFailures },
     { status: ok ? 200 : 503 },
   );
 }

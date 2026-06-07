@@ -1,13 +1,10 @@
-// Claude AI Service for PromptMaster Sales
-// Uses Anthropic Claude Haiku 4.5 for smart sales responses
+// Sales AI Service for PromptMaster Sales.
+// Uses Gemini (with full per-key + model failover via makeRotatingGeminiOp) and a
+// Groq plain-text fallback. (Migrated off Anthropic Claude — no balance.)
 
-import Anthropic from '@anthropic-ai/sdk';
-
-const getClient = () => {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) throw new Error('ANTHROPIC_API_KEY not configured');
-  return new Anthropic({ apiKey });
-};
+import { z, type Genkit } from 'genkit';
+import { makeRotatingGeminiOp } from '@/ai/gemini-rotation';
+import { generateGroqReply } from '@/lib/ai-fallback';
 
 const SALES_SYSTEM_PROMPT = `أنت مساعد مبيعات ذكي لـ PromptMaster — أول كتاب تفاعلي عربي لاحتراف الذكاء الاصطناعي.
 الموقع: prompt-mr.com
@@ -37,7 +34,7 @@ const SALES_SYSTEM_PROMPT = `أنت مساعد مبيعات ذكي لـ PromptMa
 - gamification كامل (streaks + نقاط + leaderboard + 60+ إنجاز)
 - ضمان استرداد 30 يوم بدون شروط
 - أول فصلين مجانيين بدون حتى حساب
-- 10 فصول + 45 تمرين + ChatGPT + Claude + Midjourney + RAG + وكلاء AI
+- 10 فصول + 45 تمرين + أدوات الذكاء الاصطناعي + RAG + وكلاء AI
 - أرخص من أي كورس على Udemy
 
 💳 الدفع: فودافون كاش أو أي محفظة إلكترونية عبر Kashier Payment Solutions
@@ -60,91 +57,93 @@ export interface SalesAIResponse {
   suggestedAction?: 'none' | 'create_sale' | 'suggest_package' | 'send_link' | 'escalate';
 }
 
+const SalesInputSchema = z.object({
+  clientMessage: z.string(),
+  conversationHistory: z.string().optional(),
+  clientName: z.string().optional(),
+  customInstructions: z.string().optional(),
+});
+type SalesInput = z.infer<typeof SalesInputSchema>;
+
+const SalesOutputSchema = z.object({
+  reply: z.string().describe('الرد على العميل بالعامية المصرية، 2-4 جمل قصيرة'),
+  intent: z.enum(['greeting', 'inquiry', 'pricing', 'buying', 'objection', 'closing', 'support', 'other']),
+  confidence: z.number().min(0).max(1).describe('ثقة التصنيف 0-1'),
+  suggestedAction: z.enum(['none', 'create_sale', 'suggest_package', 'send_link', 'escalate']),
+});
+
+function defineSalesFlow(aiInstance: Genkit, idx: number) {
+  const prompt = aiInstance.definePrompt({
+    name: `salesReply_${idx}`,
+    input: { schema: SalesInputSchema },
+    output: { schema: SalesOutputSchema },
+    config: { maxOutputTokens: 700 },
+    prompt: `${SALES_SYSTEM_PROMPT}
+
+{{#if customInstructions}}📝 تعليمات إضافية من المسؤول:
+{{{customInstructions}}}
+{{/if}}
+{{#if conversationHistory}}سياق المحادثة السابقة:
+{{{conversationHistory}}}
+{{/if}}
+{{#if clientName}}اسم العميل: {{{clientName}}}
+{{/if}}
+رسالة العميل الآن:
+{{{clientMessage}}}
+
+ردّ على العميل بشكل طبيعي ومقنع، وحدّد intent وconfidence وsuggestedAction.`,
+  });
+  const flow = aiInstance.defineFlow(
+    { name: `salesReplyFlow_${idx}`, inputSchema: SalesInputSchema, outputSchema: SalesOutputSchema },
+    async (input) => {
+      const { output } = await prompt(input);
+      return output!;
+    },
+  );
+  return (input: SalesInput) => flow(input);
+}
+
+// Per-key + model-fallback rotating runner (Gemini flash → lite across every key).
+const runSalesReply = makeRotatingGeminiOp(defineSalesFlow, 'salesReply');
+
 export async function generateSalesReply(
   clientMessage: string,
   conversationHistory?: string,
   clientName?: string,
-  customInstructions?: string
+  customInstructions?: string,
 ): Promise<SalesAIResponse> {
-  const client = getClient();
+  const input: SalesInput = { clientMessage, conversationHistory, clientName, customInstructions };
 
-  let systemPrompt = SALES_SYSTEM_PROMPT;
-  if (customInstructions) {
-    systemPrompt += `\n\n📝 تعليمات إضافية من المسؤول:\n${customInstructions}`;
+  try {
+    const out = await runSalesReply(input);
+    return {
+      reply: out.reply,
+      intent: out.intent,
+      confidence: Math.min(1, Math.max(0, out.confidence)),
+      shouldAutoSend: out.confidence >= 0.85 && ['greeting', 'inquiry', 'pricing'].includes(out.intent),
+      suggestedAction: out.suggestedAction,
+    };
+  } catch {
+    // Every Gemini key/model exhausted → Groq plain-text fallback so sales still replies.
+    try {
+      const sys = customInstructions ? `${SALES_SYSTEM_PROMPT}\n\n📝 تعليمات إضافية:\n${customInstructions}` : SALES_SYSTEM_PROMPT;
+      const user =
+        (conversationHistory ? `سياق:\n${conversationHistory}\n\n` : '') +
+        (clientName ? `اسم العميل: ${clientName}\n` : '') +
+        `رسالة العميل:\n${clientMessage}`;
+      const groq = await generateGroqReply({ system: sys, user, maxTokens: 600, temperature: 0.5 });
+      if (groq?.text) {
+        return { reply: groq.text.trim(), intent: 'other', confidence: 0.6, shouldAutoSend: false, suggestedAction: 'none' };
+      }
+    } catch { /* fall through */ }
+    return { reply: 'عذراً، حصل مشكلة مؤقتة. جرب تاني بعد دقيقة.', intent: 'other', confidence: 0, shouldAutoSend: false, suggestedAction: 'none' };
   }
-
-  const userMessage = buildUserMessage(clientMessage, conversationHistory, clientName);
-
-  const response = await client.messages.create({
-    model: 'claude-haiku-4-5-20251001',
-    max_tokens: 500,
-    system: systemPrompt,
-    messages: [
-      { role: 'user', content: userMessage },
-    ],
-  });
-
-  const textContent = response.content.find(c => c.type === 'text');
-  const rawReply = textContent?.text || 'عذراً، حصل مشكلة. جرب تاني.';
-
-  // Parse structured response
-  return parseAIResponse(rawReply);
 }
 
-function buildUserMessage(
-  clientMessage: string,
-  conversationHistory?: string,
-  clientName?: string
-): string {
-  let msg = '';
-
-  if (conversationHistory) {
-    msg += `سياق المحادثة السابقة:\n${conversationHistory}\n\n`;
-  }
-
-  if (clientName) {
-    msg += `اسم العميل: ${clientName}\n`;
-  }
-
-  msg += `رسالة العميل الآن:\n${clientMessage}\n\n`;
-  msg += `رد على العميل بشكل طبيعي ومقنع. بعد الرد، في سطر جديد اكتب:
-[INTENT: greeting|inquiry|pricing|buying|objection|closing|support|other]
-[CONFIDENCE: 0.0-1.0]
-[ACTION: none|create_sale|suggest_package|send_link|escalate]`;
-
-  return msg;
-}
-
-function parseAIResponse(rawReply: string): SalesAIResponse {
-  // Extract metadata from response
-  const intentMatch = rawReply.match(/\[INTENT:\s*([\w]+)\]/i);
-  const confidenceMatch = rawReply.match(/\[CONFIDENCE:\s*([\d.]+)\]/i);
-  const actionMatch = rawReply.match(/\[ACTION:\s*([\w]+)\]/i);
-
-  // Clean reply — remove metadata lines
-  const reply = rawReply
-    .replace(/\[INTENT:.*?\]/gi, '')
-    .replace(/\[CONFIDENCE:.*?\]/gi, '')
-    .replace(/\[ACTION:.*?\]/gi, '')
-    .trim();
-
-  const intent = (intentMatch?.[1] || 'other') as SalesAIResponse['intent'];
-  const confidence = confidenceMatch ? parseFloat(confidenceMatch[1]) : 0.7;
-  const suggestedAction = (actionMatch?.[1] || 'none') as SalesAIResponse['suggestedAction'];
-
-  return {
-    reply,
-    intent,
-    confidence: Math.min(1, Math.max(0, confidence)),
-    shouldAutoSend: confidence >= 0.85 && ['greeting', 'inquiry', 'pricing'].includes(intent),
-    suggestedAction,
-  };
-}
-
-// Get recent conversation history for context
+// Get recent conversation history for context (no AI provider — pure Firestore).
 export async function getConversationContext(
   conversationId: string,
-  limit: number = 20
+  limit: number = 20,
 ): Promise<string> {
   const { getApps } = await import('firebase-admin/app');
   const { getFirestore } = await import('firebase-admin/firestore');
@@ -163,7 +162,7 @@ export async function getConversationContext(
 
   const history = messages.docs
     .reverse()
-    .map(doc => {
+    .map((doc) => {
       const d = doc.data();
       const direction = d.direction === 'inbound' ? 'العميل' : 'أنت';
       const text = d.content?.text || d.content?.caption || getMessagePreview(d.type, d.content);

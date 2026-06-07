@@ -574,43 +574,7 @@ export function scheduleAiProcessing(
               socialProof: socialProofLine,
             });
 
-            // TIERED MODEL: upgrade to Claude Haiku ONLY for high-leverage stages where
-            // Gemini's reply is actually weak. Claude is ~5x the per-token cost, so paying
-            // for a 2nd full generation on EVERY pricing/closing message (the most common
-            // sales messages) was the single biggest credit drain. Gating on confidence
-            // means strong Gemini replies are sent as-is; Claude is reserved for the hard
-            // cases (low confidence or a ready-to-buy moment). Kill-switch: set
-            // ENABLE_TIERED_CLAUDE=false to disable the 2nd call entirely without redeploy.
-            // ('complaint' removed — not a value in conversationStage enum, so it was dead.)
-            const tieredClaudeEnabled = process.env.ENABLE_TIERED_CLAUDE !== 'false';
-            const highLeverageStages = ['closing', 'objection', 'pricing'];
-            const claudeWorthIt =
-              replyResult.confidence < 0.75 || replyResult.emotionalTone === 'ready_to_buy';
-            if (
-              tieredClaudeEnabled &&
-              replyResult.aiProvider === 'gemini' &&
-              replyResult.conversationStage &&
-              highLeverageStages.includes(replyResult.conversationStage) &&
-              claudeWorthIt
-            ) {
-              try {
-                const { generateClaudeReply } = await import('@/ai/flows/claude-closing');
-                const claudeOut = await generateClaudeReply({
-                  clientMessage: messageText,
-                  clientName: contact?.profile?.name || undefined,
-                  conversationHistory: conversationHistory || undefined,
-                  customInstructions: settings.customInstructions || undefined,
-                  starredExamples: starredExamples || undefined,
-                  stage: replyResult.conversationStage as 'closing' | 'objection' | 'pricing',
-                });
-                if (claudeOut?.reply) {
-                  replyResult = { ...replyResult, reply: claudeOut.reply };
-                  console.log(`[tiered-model] used Claude Haiku for stage=${replyResult.conversationStage} (conf=${replyResult.confidence})`);
-                }
-              } catch (claudeErr) {
-                console.warn('[tiered-model] Claude fallback to Gemini:', claudeErr);
-              }
-            }
+            // (Claude tiered-closing model removed — Gemini handles all stages now.)
 
             // PERSONALIZED CONFIRMATION (Phase 10.2): on commitment, ensure reply has name + industry
             try {

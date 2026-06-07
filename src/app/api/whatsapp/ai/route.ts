@@ -156,36 +156,7 @@ export async function POST(request: NextRequest) {
           socialProof,
         });
 
-        // TIERED MODEL: route high-leverage stages to Claude (matches webhook behavior).
-        // Gated on confidence so we don't pay for a 2nd (Claude, ~5x cost) generation
-        // when Gemini's reply is already strong. Kill-switch: ENABLE_TIERED_CLAUDE=false.
-        const tieredClaudeEnabled = process.env.ENABLE_TIERED_CLAUDE !== 'false';
-        const highLeverageStages = ['pricing', 'objection', 'closing'] as const;
-        type HighLeverageStage = typeof highLeverageStages[number];
-        const claudeWorthIt =
-          result.confidence < 0.75 || result.emotionalTone === 'ready_to_buy';
-        if (
-          tieredClaudeEnabled &&
-          result.aiProvider === 'gemini' &&
-          result.conversationStage &&
-          (highLeverageStages as readonly string[]).includes(result.conversationStage) &&
-          claudeWorthIt
-        ) {
-          try {
-            const { generateClaudeReply } = await import('@/ai/flows/claude-closing');
-            const claudeOut = await generateClaudeReply({
-              clientMessage: lastMessage,
-              clientName: clientName || undefined,
-              conversationHistory: formattedMessages || undefined,
-              customInstructions,
-              starredExamples: starredExamples || undefined,
-              stage: result.conversationStage as HighLeverageStage,
-            });
-            if (claudeOut?.reply) {
-              result = { ...result, reply: claudeOut.reply };
-            }
-          } catch { /* fall back to Gemini result */ }
-        }
+        // (Claude tiered-closing model removed — Gemini handles all stages now.)
 
         // Phase 10.2 — Personalized Confirmation on commitment moments
         try {

@@ -529,7 +529,7 @@ export function SalesChatPanel({ conversation, userId, userName, onBack }: Sales
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5 mb-1">
                 <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                  Claude AI
+                  اقتراح AI
                 </span>
                 <Badge variant="outline" className="text-[9px] h-3.5 px-1">
                   {aiSuggestion.intent}
@@ -590,7 +590,7 @@ export function SalesChatPanel({ conversation, userId, userName, onBack }: Sales
             className="h-9 w-9 shrink-0 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
             onClick={handleAiSuggest}
             disabled={aiLoading}
-            title="اقتراح Claude AI"
+            title="اقتراح AI"
           >
             {aiLoading ? (
               <Loader2 className="h-4 w-4 animate-spin" />
