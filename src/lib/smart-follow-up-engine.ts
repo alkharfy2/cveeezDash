@@ -641,6 +641,12 @@ async function processConversationFollowUp(
     return { type: 'skipped', reason: 'has_skip_tag' };
   }
 
+  // 1b. Skip if the lead explicitly opted out ("stop"/"إلغاء"). They asked us not to message —
+  //     never send a follow-up to someone who unsubscribed (set in the webhook opt-out handler).
+  if (conv.optedOut === true) {
+    return { type: 'skipped', reason: 'opted_out' };
+  }
+
   // 2. Escalated (human handling). By default we STILL follow up — the human may have gone
   //    silent too, and the inactivity window below means we never step on an ACTIVE human chat
   //    (a recent human reply resets lastMessageAt → not_enough_inactivity). But ALWAYS skip

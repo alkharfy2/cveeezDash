@@ -112,6 +112,21 @@ export async function handleInboundFastPath(body: any, value: any): Promise<{ sk
         }
         await addOptout(waId, clientName, 'reply');
 
+        // Also suppress SMART FOLLOW-UPS for this lead — addOptout only covers broadcasts. The
+        // opt-out itself is an inbound message that reopens the 24h window, so without this flag
+        // the follow-up engine would nudge someone who literally just said "stop". The engine
+        // skips conv.optedOut === true.
+        try {
+          const { getFirestore: getFsOO, Timestamp: TsOO } = await import('firebase-admin/firestore');
+          const { getApps: getAppsOO } = await import('firebase-admin/app');
+          if (getAppsOO().length > 0) {
+            await getFsOO().collection('whatsapp_conversations').doc(waId.replace('+', '')).set(
+              { optedOut: true, optedOutAt: TsOO.now(), followUpAwaitingReply: false },
+              { merge: true },
+            );
+          }
+        } catch { /* non-fatal */ }
+
         try {
           const { findRecentBroadcastByPhone, incrementBroadcastStat: incStat } = await import('@/lib/broadcast-service');
           const broadcast = await findRecentBroadcastByPhone(waId);

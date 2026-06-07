@@ -73,6 +73,7 @@ const SKIP_REASON_LABELS: Record<string, string> = {
   no_detectable_stage: 'مفيش مرحلة واضحة للعميل',
   escalated: 'محوّلة لموظف بشري',
   escalated_sensitive: 'تصعيد حسّاس (شكوى/دفع) — متخطّى للأمان',
+  opted_out: 'ألغى الاشتراك (طلب الإيقاف)',
   has_skip_tag: 'متعلّمة (مكتملة/خسرانة/سبام)',
   resolved: 'المحادثة مقفولة',
   no_phone: 'مفيش رقم تليفون',
