@@ -1077,9 +1077,17 @@ export function scheduleAiProcessing(
           const existingClassification = convClsData?.clientClassification;
           const classifiedAt = convClsData?.classifiedAt?.toMillis?.() || 0;
           const lastMsgAt = convClsData?.lastMessageAt?.toMillis?.() || Date.now();
-          // Classify if: 3+ messages AND (never classified OR 5+ new messages since last classification)
+          // Classify once at 3+ messages, then RE-classify only every 10th new message
+          // (was every 5th) — and never re-run once a client is already flagged 'urgent'
+          // (the top state already notified the moderator). This roughly halves the
+          // recurring classifyClient (Gemini) calls, which fire on every active
+          // conversation regardless of whether the AI replied.
           const messagesChangedSince = classifiedAt ? (lastMsgAt - classifiedAt > 0) : true;
-          const shouldClassify = msgCount >= 3 && (!existingClassification || (msgCount % 5 === 0 && messagesChangedSince));
+          const alreadyTopFlagged = existingClassification === 'urgent';
+          const shouldClassify =
+            msgCount >= 3 &&
+            !alreadyTopFlagged &&
+            (!existingClassification || (msgCount % 10 === 0 && messagesChangedSince));
           if (shouldClassify) {
             // Fetch recent messages for context
             let classifyHistory = '';
