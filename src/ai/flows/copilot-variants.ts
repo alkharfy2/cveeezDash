@@ -1,7 +1,8 @@
 'use server';
 
 import { ai } from '@/ai/genkit';
-import { z } from 'genkit';
+import { z, type Genkit } from 'genkit';
+import { makeRotatingGeminiOp } from '@/ai/gemini-rotation';
 import { PAYMENT_BLOCK, PRICING_BLOCK } from '@/lib/pricing-config';
 
 const VariantInputSchema = z.object({
@@ -180,11 +181,12 @@ const AllVariantsOutputSchema = z.object({
 
 export type AllVariantsOutput = z.infer<typeof AllVariantsOutputSchema>;
 
-const allVariantsPrompt = ai.definePrompt({
-  name: 'copilotAllVariants',
-  input: { schema: VariantInputSchema },
-  output: { schema: AllVariantsOutputSchema },
-  prompt: `${SHARED_HEADER}
+function defineAllVariantsFlow(aiInstance: Genkit, idx: number) {
+  const prompt = aiInstance.definePrompt({
+    name: `copilotAllVariants_${idx}`,
+    input: { schema: VariantInputSchema },
+    output: { schema: AllVariantsOutputSchema },
+    prompt: `${SHARED_HEADER}
 
 ${WARM_RULES}
 
@@ -198,16 +200,21 @@ ${SHARED_CONTEXT_TEMPLATE}
 - warm: الرد الدافئ (Discovery) — طبّق قواعد "🟢 دافئ"
 - value: الرد بالقيمة + السعر — طبّق قواعد "🟡 قيمة + سعر"
 - closing: رد الإغلاق المباشر — طبّق قواعد "🔴 إغلاق مباشر"`,
-});
+  });
+  const flow = aiInstance.defineFlow(
+    { name: `copilotAllVariantsFlow_${idx}`, inputSchema: VariantInputSchema, outputSchema: AllVariantsOutputSchema },
+    async (input) => {
+      const { output } = await prompt(input);
+      return output!;
+    }
+  );
+  return (input: VariantInput) => flow(input);
+}
 
-const allVariantsFlow = ai.defineFlow(
-  { name: 'copilotAllVariantsFlow', inputSchema: VariantInputSchema, outputSchema: AllVariantsOutputSchema },
-  async (input) => {
-    const { output } = await allVariantsPrompt(input);
-    return output!;
-  }
-);
+// Per-key + model-fallback rotating runner so a 503/quota on the primary model
+// doesn't fail the suggestion — it tries every key, then the lite fallback model.
+const runAllVariants = makeRotatingGeminiOp(defineAllVariantsFlow, 'copilotVariants');
 
 export async function generateAllVariants(input: VariantInput): Promise<AllVariantsOutput> {
-  return allVariantsFlow(input);
+  return runAllVariants(input);
 }

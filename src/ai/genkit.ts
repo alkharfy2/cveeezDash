@@ -10,28 +10,42 @@ if (!geminiApiKey) {
   console.warn('Warning: GOOGLE_GENAI_API_KEY or GEMINI_API_KEY environment variable is not set. AI features will not work.');
 }
 
+function normModel(m: string): string {
+  return m.startsWith('googleai/') ? m : `googleai/${m}`;
+}
+
+// Models the AI flows use, in priority order. The PRIMARY gives best quality; the
+// FALLBACK (lite) is tried when the primary is overloaded (503 "high demand") or
+// quota-exhausted — it has SEPARATE free-tier quota and far fewer 503s, so replies
+// keep working instead of failing. Both overridable via env (GEMINI_MODEL /
+// GEMINI_FALLBACK_MODEL) with NO code change.
+export const PRIMARY_GEMINI_MODEL = normModel(process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash');
+export const FALLBACK_GEMINI_MODEL = normModel(process.env.GEMINI_FALLBACK_MODEL?.trim() || 'gemini-2.5-flash-lite');
+export const GEMINI_MODELS = PRIMARY_GEMINI_MODEL === FALLBACK_GEMINI_MODEL
+  ? [PRIMARY_GEMINI_MODEL]
+  : [PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL];
+
 export const ai = genkit({
   plugins: [googleAI({ apiKey: geminiApiKey })],
-  model: 'googleai/gemini-2.5-flash',
+  model: PRIMARY_GEMINI_MODEL,
 });
 
-// One Genkit instance per configured Gemini key. The high-volume auto-reply path
-// rotates through these for true per-key FAILOVER: when one key is exhausted /
-// rate-limited it advances to the NEXT key (same Gemini quality) before dropping to
-// other providers — so the multi-key pool actually multiplies effective quota
-// instead of one random key per instance carrying all traffic.
+// One Genkit instance per (key, model) — cached. Lets the rotation try every key on
+// the primary model, then every key on the fallback model: true per-key FAILOVER
+// (multiplying effective quota) PLUS a model fallback when the primary is overloaded.
 const poolCache = new Map<string, Genkit>();
-export function getGeminiAiPool(): Genkit[] {
+export function getGeminiAiPool(model: string = PRIMARY_GEMINI_MODEL): Genkit[] {
   const keys = getGeminiKeys();
-  if (keys.length === 0) return [ai];
-  return keys.map((key) => {
-    let inst = poolCache.get(key);
+  const list = keys.length === 0 ? [geminiApiKey] : keys;
+  return list.map((key) => {
+    const ck = `${key}::${model}`;
+    let inst = poolCache.get(ck);
     if (!inst) {
       inst = genkit({
         plugins: [googleAI({ apiKey: key })],
-        model: 'googleai/gemini-2.5-flash',
+        model,
       });
-      poolCache.set(key, inst);
+      poolCache.set(ck, inst);
     }
     return inst;
   });

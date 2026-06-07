@@ -89,7 +89,8 @@ async function analyzeWithGemini(dataUrl: string): Promise<string> {
   if (!base64Match) throw new Error('Invalid image format for Gemini');
 
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
+    // gemini-2.0-flash has a free-tier limit of 0 (always 429); 2.5-flash-lite works on free tier.
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${apiKey}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

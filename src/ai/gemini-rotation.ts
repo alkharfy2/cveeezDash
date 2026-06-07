@@ -1,12 +1,14 @@
 import { type Genkit } from 'genkit';
-import { getGeminiAiPool } from '@/ai/genkit';
+import { getGeminiAiPool, GEMINI_MODELS } from '@/ai/genkit';
 
-// Shared per-KEY circuit breaker across ALL Gemini operations (auto-reply, extract,
-// summarize, classify). Indexed by the deterministic pool position, so once a key
-// 429s in ANY flow every flow skips it for the cooldown window — no flow re-hammers
-// an exhausted key.
-const keyCooldownUntil: number[] = [];
-const GEMINI_COOLDOWN_MS = 5 * 60_000;
+// Shared circuit breakers across ALL Gemini operations (auto-reply, extract,
+// summarize, classify, copilot). Per-KEY cooldown (quota/bad key) is indexed by
+// `model#idx`; per-MODEL cooldown handles 503 overload (which is model-global, not
+// key-specific) so we don't re-probe an overloaded model on every request.
+const keyCooldownUntil = new Map<string, number>();
+const modelCooldownUntil = new Map<string, number>();
+const KEY_COOLDOWN_MS = 5 * 60_000;
+const MODEL_OVERLOAD_COOLDOWN_MS = 90_000;
 let rrCounter = 0; // round-robin start so load spreads across keys
 
 function errText(error: unknown): string {
@@ -19,61 +21,76 @@ export function isGeminiQuotaError(error: unknown): boolean {
   return /RESOURCE_EXHAUSTED|429|Too Many Requests|quota|rate-limit|rate limit/i.test(errText(error));
 }
 
-/**
- * A key-level error means "this specific key can't serve the request right now, try
- * the next key" — covers both quota/rate-limit AND an invalid/expired/forbidden key
- * (e.g. a freshly-added key that's wrong). We skip to the next key on these instead of
- * failing the whole request, so one bad key never degrades replies.
- */
-function isGeminiKeyError(error: unknown): boolean {
-  if (isGeminiQuotaError(error)) return true;
+// 503 / model overloaded — temporary capacity issue, model-GLOBAL (every key sees it),
+// so the fix is to switch MODEL, not key.
+function isGeminiOverloaded(error: unknown): boolean {
+  return /\b503\b|UNAVAILABLE|overloaded|high demand|temporarily/i.test(errText(error));
+}
+
+// Invalid / expired / forbidden key — skip THIS key, try the next one.
+function isInvalidKeyError(error: unknown): boolean {
   return /API_KEY_INVALID|API key not valid|API key expired|expired|PERMISSION_DENIED|permission denied|\b401\b|\b403\b|invalid authentication|unregistered|API key not found/i.test(
     errText(error),
   );
 }
 
 /**
- * Build one flow per configured Gemini key (via `define`) and return a runner that
- * rotates across all keys with per-key failover + cooldown:
- *  - quota/rate-limit on a key → cool it down 5 min and advance to the NEXT key
- *    (same Gemini quality), so the multi-key pool actually multiplies effective quota;
- *  - a non-quota (transient/parse) error → throw immediately so the caller's own
- *    try/catch handles it (and doesn't burn the remaining keys on a one-off blip);
- *  - all keys exhausted/cooling → throw the last quota error.
- * The flows are built once, at module load.
+ * Build one flow per (model, key) via `define` and return a runner that:
+ *  - tries the PRIMARY model across all keys (rotating start, per-key cooldown on
+ *    quota / bad key so each key's separate quota is used);
+ *  - on a 503 overload (model-global) cools that model down briefly and switches to
+ *    the FALLBACK model (which has separate quota + far fewer 503s);
+ *  - on a genuine non-recoverable error (schema/network) throws to the caller.
+ * Net: the reply only fails after EVERY key on EVERY model is exhausted — so adding
+ * keys or the lite fallback keeps replies working.
  */
 export function makeRotatingGeminiOp<I, O>(
   define: (ai: Genkit, idx: number) => (input: I) => Promise<O>,
   label: string,
 ): (input: I) => Promise<O> {
-  const flows = getGeminiAiPool().map((ai, i) => define(ai, i));
+  const perModel = GEMINI_MODELS.map((model) => ({
+    model,
+    flows: getGeminiAiPool(model).map((aiInstance, i) => define(aiInstance, i)),
+  }));
 
   return async (input: I): Promise<O> => {
-    const n = flows.length;
-    if (n === 0) throw new Error(`${label}: no Gemini keys configured`);
+    let lastError: unknown = new Error(`${label}: all Gemini models/keys exhausted`);
 
-    const now = Date.now();
-    const start = rrCounter++ % n;
-    let lastError: unknown = new Error(`${label}: all Gemini keys exhausted`);
+    for (const { model, flows } of perModel) {
+      const n = flows.length;
+      if (n === 0) continue;
+      if ((modelCooldownUntil.get(model) || 0) > Date.now()) continue; // model overloaded recently
 
-    for (let i = 0; i < n; i++) {
-      const idx = (start + i) % n;
-      if ((keyCooldownUntil[idx] || 0) > now) continue; // skip a cooling-down key
+      const start = rrCounter++ % n;
+      for (let i = 0; i < n; i++) {
+        const idx = (start + i) % n;
+        const ck = `${model}#${idx}`;
+        if ((keyCooldownUntil.get(ck) || 0) > Date.now()) continue; // key cooling down
 
-      try {
-        return await flows[idx](input);
-      } catch (error) {
-        lastError = error;
-        if (isGeminiKeyError(error)) {
-          keyCooldownUntil[idx] = Date.now() + GEMINI_COOLDOWN_MS;
-          const why = isGeminiQuotaError(error) ? 'quota/rate limit' : 'invalid/forbidden key';
-          console.warn(`[ai:gemini] ${label} key #${idx} ${why} — trying next key`);
-          continue; // advance to the next Gemini key
+        try {
+          return await flows[idx](input);
+        } catch (error) {
+          lastError = error;
+
+          if (isGeminiOverloaded(error)) {
+            modelCooldownUntil.set(model, Date.now() + MODEL_OVERLOAD_COOLDOWN_MS);
+            console.warn(`[ai:gemini] ${label} model ${model} overloaded (503) — switching to fallback model`);
+            break; // model-global: stop trying keys, move to the next model
+          }
+
+          if (isGeminiQuotaError(error) || isInvalidKeyError(error)) {
+            keyCooldownUntil.set(ck, Date.now() + KEY_COOLDOWN_MS);
+            const why = isGeminiQuotaError(error) ? 'quota/rate limit' : 'invalid/forbidden key';
+            console.warn(`[ai:gemini] ${label} ${model} key #${idx} ${why} — trying next key`);
+            continue; // advance to the next key (separate quota)
+          }
+
+          throw error; // genuine non-recoverable error → let the caller decide
         }
-        throw error; // genuine non-key error (transient/parse) → let the caller decide
       }
+      // this model exhausted → fall through to the next model
     }
 
-    throw lastError; // every key exhausted / cooling down
+    throw lastError; // every key on every model is exhausted/cooling
   };
 }
