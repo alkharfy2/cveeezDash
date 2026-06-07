@@ -1,7 +1,7 @@
 'use server';
 
-import { ai } from '@/ai/genkit';
-import { z } from 'genkit';
+import { z, type Genkit } from 'genkit';
+import { makeRotatingGeminiOp } from '@/ai/gemini-rotation';
 
 // ====== Classify Client (Hot/Warm/Cold/Urgent) ======
 
@@ -40,11 +40,12 @@ export type ClassifyClientOutput = z.infer<typeof ClassifyClientOutputSchema>;
 export async function classifyClient(
   input: ClassifyClientInput
 ): Promise<ClassifyClientOutput> {
-  return classifyClientFlow(input);
+  return runClassifyClient(input);
 }
 
-const classifyClientPrompt = ai.definePrompt({
-  name: 'classifyClientPrompt',
+function defineClassifyClientFlow(aiInstance: Genkit, idx: number) {
+  const prompt = aiInstance.definePrompt({
+  name: `classifyClientPrompt_${idx}`,
   input: { schema: ClassifyClientInputSchema },
   output: { schema: ClassifyClientOutputSchema },
   prompt: `أنت محلل مبيعات خبير لشركة CVeeez المتخصصة في كتابة السير الذاتية والخدمات المهنية في مصر.
@@ -75,16 +76,20 @@ const classifyClientPrompt = ai.definePrompt({
 {{{conversationHistory}}}
 
 صنّف العميل مع السبب والثقة.`,
-});
+  });
+  const flow = aiInstance.defineFlow(
+    {
+      name: `classifyClientFlow_${idx}`,
+      inputSchema: ClassifyClientInputSchema,
+      outputSchema: ClassifyClientOutputSchema,
+    },
+    async (input) => {
+      const { output } = await prompt(input);
+      return output!;
+    }
+  );
+  return (input: ClassifyClientInput) => flow(input);
+}
 
-const classifyClientFlow = ai.defineFlow(
-  {
-    name: 'classifyClientFlow',
-    inputSchema: ClassifyClientInputSchema,
-    outputSchema: ClassifyClientOutputSchema,
-  },
-  async (input) => {
-    const { output } = await classifyClientPrompt(input);
-    return output!;
-  }
-);
+// Per-key rotating runner (failover across all Gemini keys).
+const runClassifyClient = makeRotatingGeminiOp(defineClassifyClientFlow, 'classifyClient');

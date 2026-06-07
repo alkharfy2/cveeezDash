@@ -1,7 +1,8 @@
 'use server';
 
-import { ai, getGeminiAiPool } from '@/ai/genkit';
+import { ai } from '@/ai/genkit';
 import { z, type Genkit } from 'genkit';
+import { makeRotatingGeminiOp } from '@/ai/gemini-rotation';
 import { PAYMENT_BLOCK, PRICING_BLOCK, PRICING_BLOCK_COMPACT } from '@/lib/pricing-config';
 
 // ====== Extract Client Info from WhatsApp messages ======
@@ -48,11 +49,12 @@ export type ExtractClientInfoOutput = z.infer<typeof ExtractClientInfoOutputSche
 export async function extractClientInfo(
   input: ExtractClientInfoInput
 ): Promise<ExtractClientInfoOutput> {
-  return extractClientInfoFlow(input);
+  return runExtractClientInfo(input);
 }
 
-const extractClientInfoPrompt = ai.definePrompt({
-  name: 'extractClientInfoPrompt',
+function defineExtractClientInfoFlow(aiInstance: Genkit, idx: number) {
+  const prompt = aiInstance.definePrompt({
+  name: `extractClientInfoPrompt_${idx}`,
   input: { schema: ExtractClientInfoInputSchema },
   output: { schema: ExtractClientInfoOutputSchema },
   prompt: `أنت مساعد ذكي لشركة CVeeez المتخصصة في كتابة السير الذاتية والخدمات المهنية في مصر.
@@ -79,19 +81,23 @@ const extractClientInfoPrompt = ai.definePrompt({
 
 استخرج كل المعلومات المتاحة. لو معلومة مش موجودة، اتركها فاضية.
 اكتب الملخص بالعربي.`,
-});
+  });
+  const flow = aiInstance.defineFlow(
+    {
+      name: `extractClientInfoFlow_${idx}`,
+      inputSchema: ExtractClientInfoInputSchema,
+      outputSchema: ExtractClientInfoOutputSchema,
+    },
+    async (input) => {
+      const { output } = await prompt(input);
+      return output!;
+    }
+  );
+  return (input: ExtractClientInfoInput) => flow(input);
+}
 
-const extractClientInfoFlow = ai.defineFlow(
-  {
-    name: 'extractClientInfoFlow',
-    inputSchema: ExtractClientInfoInputSchema,
-    outputSchema: ExtractClientInfoOutputSchema,
-  },
-  async (input) => {
-    const { output } = await extractClientInfoPrompt(input);
-    return output!;
-  }
-);
+// Per-key rotating runner (failover across all Gemini keys).
+const runExtractClientInfo = makeRotatingGeminiOp(defineExtractClientInfoFlow, 'extractClientInfo');
 
 // ====== Generate Auto-Reply ======
 
@@ -163,14 +169,6 @@ const AutoReplyOutputSchema = z.object({
 });
 
 export type AutoReplyOutput = z.infer<typeof AutoReplyOutputSchema>;
-
-// Per-KEY circuit breaker: when a specific Gemini key hits a quota/rate-limit, mark
-// only THAT key as cooling down so the next request tries the other keys instead of
-// re-hammering an exhausted one. When every key is cooling down we drop to the
-// provider fallback chain. Module-level → shared per serverless instance.
-const keyCooldownUntil: number[] = [];
-const GEMINI_COOLDOWN_MS = 5 * 60_000;
-let rrCounter = 0; // round-robin start so load spreads across keys
 
 /**
  * Fallback waterfall used when the Gemini primary is unavailable.
@@ -262,57 +260,27 @@ async function runFallbackChain(input: AutoReplyInput, full: boolean): Promise<A
 export async function generateAutoReply(
   input: AutoReplyInput
 ): Promise<AutoReplyOutput> {
-  const flows = autoReplyFlows;
-  const n = flows.length;
-
-  // No Gemini keys configured → straight to the provider fallback chain.
-  if (n === 0) return runFallbackChain(input, true);
-
-  const now = Date.now();
-  const start = rrCounter++ % n;
-  let sawQuota = false;
-  let lastError: unknown = null;
-
-  // Try each Gemini key in turn (rotating start). A key that's cooling down from a
-  // recent quota error is skipped. Quota on one key → advance to the NEXT key (same
-  // Gemini quality). A non-quota (transient/parse) error stops here and uses the
-  // lightweight fallback rather than burning the remaining keys on a one-off blip.
-  for (let i = 0; i < n; i++) {
-    const idx = (start + i) % n;
-    if ((keyCooldownUntil[idx] || 0) > now) { sawQuota = true; continue; }
-
-    try {
-      const out = await flows[idx](input);
-      return { ...out, aiProvider: 'gemini' as const };
-    } catch (error) {
-      lastError = error;
-      if (isAiQuotaError(error)) {
-        keyCooldownUntil[idx] = Date.now() + GEMINI_COOLDOWN_MS;
-        sawQuota = true;
-        console.warn(`[ai:gemini] key #${idx} quota/rate limit — cooling down, trying next key`);
-        continue; // advance to the next Gemini key
-      }
-      // Non-quota failure (transient / schema-parse): don't burn the other keys.
-      console.warn('[ai:gemini] non-quota failure; using lightweight fallback', error);
-      try {
-        const { notifyAiFailure } = await import('@/lib/ai-failure-alert');
-        await notifyAiFailure(error, { provider: 'gemini', stage: 'generateAutoReply' });
-      } catch { /* alerting is best-effort */ }
-      return runFallbackChain(input, false);
-    }
-  }
-
-  // Every Gemini key is exhausted / cooling down → provider fallback chain (Zen→Groq→…).
-  console.warn('[ai:fallback] all Gemini keys exhausted/cooling; using provider fallback chain');
+  // Try the reply across ALL Gemini keys (per-key failover + cooldown). Only when
+  // every key is exhausted/cooling (or on a non-quota error) do we drop to the
+  // provider fallback chain — so the multi-key pool fully extends Gemini quota first.
   try {
-    const { notifyAiFailure } = await import('@/lib/ai-failure-alert');
-    await notifyAiFailure(lastError ?? new Error('all Gemini keys exhausted'), {
-      provider: 'gemini',
-      stage: 'generateAutoReply',
-    });
-  } catch { /* alerting is best-effort */ }
-
-  return runFallbackChain(input, sawQuota);
+    const out = await runAutoReplyPool(input);
+    return { ...out, aiProvider: 'gemini' as const };
+  } catch (error) {
+    // quota === true means every Gemini key was exhausted → run the full provider
+    // chain; a non-quota error → cheap fallback that doesn't fan out to all providers.
+    const quota = isAiQuotaError(error);
+    if (quota) {
+      console.warn('[ai:fallback] all Gemini keys exhausted/cooling; using provider fallback chain');
+    } else {
+      console.warn('[ai:fallback] Gemini reply generation failed (non-quota); using lightweight fallback', error);
+    }
+    try {
+      const { notifyAiFailure } = await import('@/lib/ai-failure-alert');
+      await notifyAiFailure(error, { provider: 'gemini', stage: 'generateAutoReply' });
+    } catch { /* alerting is best-effort */ }
+    return runFallbackChain(input, quota);
+  }
 }
 
 function isAiQuotaError(error: unknown): boolean {
@@ -612,7 +580,7 @@ function defineAutoReplyFlow(aiInstance: Genkit, idx: number) {
     config: { maxOutputTokens: 1024 },
     prompt: AUTO_REPLY_PROMPT_TEMPLATE,
   });
-  return aiInstance.defineFlow(
+  const flow = aiInstance.defineFlow(
     {
       name: `autoReplyFlow_${idx}`,
       inputSchema: AutoReplyInputSchema,
@@ -623,10 +591,11 @@ function defineAutoReplyFlow(aiInstance: Genkit, idx: number) {
       return output!;
     }
   );
+  return (input: AutoReplyInput) => flow(input);
 }
 
-// One flow per configured Gemini key (built once at module load).
-const autoReplyFlows = getGeminiAiPool().map((inst, i) => defineAutoReplyFlow(inst, i));
+// Per-key rotating runner: tries the reply across every Gemini key with failover.
+const runAutoReplyPool = makeRotatingGeminiOp(defineAutoReplyFlow, 'autoReply');
 
 // ====== Summarize Conversation ======
 
@@ -644,11 +613,14 @@ const SummarizeOutputSchema = z.object({
 
 export type SummarizeOutput = z.infer<typeof SummarizeOutputSchema>;
 
-const summarizePrompt = ai.definePrompt({
-  name: 'summarizeConversationPrompt',
-  input: { schema: SummarizeInputSchema },
-  output: { schema: SummarizeOutputSchema },
-  prompt: `أنت مساعد ذكي لشركة CVeeez لكتابة السير الذاتية.
+type SummarizeInput = z.infer<typeof SummarizeInputSchema>;
+
+function defineSummarizeFlow(aiInstance: Genkit, idx: number) {
+  const prompt = aiInstance.definePrompt({
+    name: `summarizeConversationPrompt_${idx}`,
+    input: { schema: SummarizeInputSchema },
+    output: { schema: SummarizeOutputSchema },
+    prompt: `أنت مساعد ذكي لشركة CVeeez لكتابة السير الذاتية.
 
 لخص المحادثة التالية:
 {{#if clientName}}العميل: {{clientName}}{{/if}}
@@ -663,21 +635,24 @@ const summarizePrompt = ai.definePrompt({
 4. الإجراء المطلوب القادم من فريق خدمة العملاء
 
 رد بالعربي. ركز على المعلومات المهمة لفريق خدمة العملاء.`,
-});
+  });
+  const flow = aiInstance.defineFlow(
+    { name: `summarizeConversation_${idx}`, inputSchema: SummarizeInputSchema, outputSchema: SummarizeOutputSchema },
+    async (input) => {
+      const { output } = await prompt(input);
+      return output!;
+    }
+  );
+  return (input: SummarizeInput) => flow(input);
+}
 
-const summarizeFlow = ai.defineFlow(
-  { name: 'summarizeConversation', inputSchema: SummarizeInputSchema, outputSchema: SummarizeOutputSchema },
-  async (input) => {
-    const { output } = await summarizePrompt(input);
-    return output!;
-  }
-);
+const runSummarize = makeRotatingGeminiOp(defineSummarizeFlow, 'summarizeConversation');
 
 export async function summarizeConversation(
   messages: string,
   clientName?: string
 ): Promise<z.infer<typeof SummarizeOutputSchema>> {
-  return summarizeFlow({ messages, clientName });
+  return runSummarize({ messages, clientName });
 }
 
 // ====== Translate Message ======
