@@ -98,7 +98,8 @@ export async function POST(request: NextRequest) {
       // for images (Groq can't take raw PDFs, so a PDF failure surfaces as-is).
       try {
         const result = await ai.generate({
-          model: 'googleai/gemini-2.0-flash',
+          // gemini-2.0-flash free-tier limit is 0 (always 429); 2.5-flash-lite works + supports vision.
+          model: 'googleai/gemini-2.5-flash-lite',
           prompt: [
             { text: ocrPrompt },
             { media: { url: `data:${mimeType};base64,${base64}`, contentType: mimeType } },

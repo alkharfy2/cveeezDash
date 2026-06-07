@@ -103,7 +103,8 @@ async function analyzeWithGemini(imageUrl: string): Promise<string> {
   const base64Data = base64Match[2];
 
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`,
+    // gemini-2.0-flash free-tier limit is 0 (always 429); 2.5-flash-lite works + supports vision.
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${apiKey}`,
     {
       method: 'POST',
       headers: {
