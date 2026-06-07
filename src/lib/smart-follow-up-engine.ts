@@ -133,6 +133,14 @@ export const MAX_POST_SALE_FOLLOW_UPS = 1;
 export const HISTORY_MAX_AGE_DAYS = 30;
 
 /**
+ * Max real sends per cron run. Each send now does a live Gemini call (~0.6-1s) + WhatsApp send
+ * + Firestore writes, and the route's maxDuration is 60s — so an unbounded batch (e.g. a 100+
+ * backlog) would time out mid-run. Capping smooths delivery across the hourly runs (the rest are
+ * picked up next hour) and avoids a giant one-shot burst. dryRun ignores this (counts everything).
+ */
+export const MAX_SENDS_PER_RUN = 40;
+
+/**
  * Cost guard: only READ conversations whose last activity is within this many days. Anything
  * older CANNOT be in-window (max free window = 72h CTWA FEP; service window = 24h), so reading
  * it is pure wasted Firestore cost — it would always be skipped as `window_closed`. 4 days = the
@@ -309,7 +317,7 @@ function getTemplatesForStage(stage: SmartFollowUpStage, profile?: string, indus
   switch (stage) {
     case 'closing':
       return {
-        default: `{name}، لسه مستنيك تبدأ معانا! 🚀 خلينا نجهزلك السيديهه اللي هتفرق معاك.`,
+        default: `{name}، جاهزين نبدأ سيرتك الذاتية دلوقتي — رد بكلمة "نبدأ" وأبعتلك خطوات الدفع والتفاصيل فوراً 🚀`,
         urgent: `{name}، فيه مكان محجوز ليك — تبدأ النهارده ولا بكرة؟ 🔥`,
         reassurance: `{name}، أي سؤال عندك أنا هنا — مش هتلتزم بحاجة غير ما تكون متأكد ١٠٠٪ 🛡️`,
       };
@@ -327,15 +335,15 @@ function getTemplatesForStage(stage: SmartFollowUpStage, profile?: string, indus
       };
     case 'discovery':
       return {
-        default: `{name}، لسة هنا لو محتاج مساعدة في السيديهه! أي مجال بتشتغل فيه وهنظبطلك اللي تحتاجه 👋`,
+        default: `{name}، نقدر نظبطلك CV متوافق مع أنظمة الـ ATS يبدأ من ٢٥٠ج + Cover Letter مجاني. بتشتغل في أي مجال عشان أبعتلك نموذج مناسب؟ 👋`,
         urgent: `{name}، كل يوم بيعدّي = فرصة شغل بتنقص. خلينا نجهزلك CV متوافق ATS النهارده ⚡`,
         reassurance: `{name}، مش عايزك تتعب في البحث — أنا هنا أساعدك لو فيه أي سؤال 😊`,
       };
     case 'post_sale':
       return {
-        default: `{name}، وصلت السيديهه كويس؟ لو محتاج أي تعديل أو عندك سؤال، أنا هنا! 😊`,
+        default: `{name}، وصلتك سيرتك الذاتية كويس؟ التعديل الأول مجاني، ولو حابب نقوّي لينكدإن بـ٥٠٠ج كمان أنا تحت أمرك 😊`,
         urgent: `{name}، حابب نتأكد إن كل حاجة تمام — لو محتاج تعديل، التعديل الأول مجاناً ✨`,
-        reassurance: `{name}، لو فيه أي مشكلة في السيديهه ابعتلي فوراً — هنظبطها زي ما تحب 💯`,
+        reassurance: `{name}، لو فيه أي مشكلة في سيرتك الذاتية ابعتلي فوراً — هنظبطها زي ما تحب 💯`,
       };
   }
 }
@@ -530,6 +538,13 @@ export async function processSmartFollowUps(opts: ProcessFollowUpOptions = {}): 
     result.scanned = allDocs.length;
 
     for (const doc of allDocs) {
+      // Per-run send cap (real runs only) — stay under the 60s maxDuration and smooth the
+      // backlog across hourly runs instead of one giant burst.
+      if (!dryRun && result.sent >= MAX_SENDS_PER_RUN) {
+        console.log(`[smart-follow-up] hit per-run send cap (${MAX_SENDS_PER_RUN}) — remaining leads deferred to next run`);
+        break;
+      }
+
       const conv = doc.data();
       const conversationId = doc.id;
 

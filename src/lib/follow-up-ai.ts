@@ -5,8 +5,14 @@
  * right offer pulled from the official price guide. Returns null on any failure (no key, API
  * error, or a reply that fails the hallucination guard) so the caller falls back to the
  * rule-based template — the follow-up is never dropped and never sends a bad price.
+ *
+ * Engine: Gemini (the provider the account actually has quota for), with full multi-key
+ * rotation via makeRotatingGeminiOp — the SAME path as the main WhatsApp auto-reply. (The old
+ * implementation used Claude Haiku only, which silently failed on the $0 Anthropic balance and
+ * fell back to the rule-based template on EVERY message.)
  */
-import Anthropic from '@anthropic-ai/sdk';
+import { z, type Genkit } from 'genkit';
+import { makeRotatingGeminiOp } from '@/ai/gemini-rotation';
 import { PRICING_BLOCK_COMPACT } from './pricing-config';
 import { validateAiReply } from './hallucination-guard';
 
@@ -39,50 +45,75 @@ const SEGMENT_BRIEF: Record<FollowUpSegment, string> = {
     'هدفك: تطمئن عليه وتعرض ترقية/خدمة إضافية بلطف (LinkedIn 500ج، Portfolio، أو باقة وظيفتك علينا). اقفل بسؤال خفيف.',
 };
 
-const SYSTEM_PROMPT = `أنت كاتب رسائل متابعة (follow-up) لشركة CVeeez المصرية لكتابة السير الذاتية.
-بتكتب رسالة واتساب واحدة قصيرة جداً (جملة لجملتين، ≤40 كلمة) بالعربي المصري العامي، ودودة وطبيعية، تشجّع العميل يكمل من غير ضغط أو إلحاح.
-ابدأ باسم العميل لو متاح. استخدم emoji واحد كحد أقصى. اقفل بسؤال واحد بسيط.
-ممنوع تخترع أي سعر — استخدم الأسعار دي فقط كما هي:
+const FollowUpInputSchema = z.object({
+  brief: z.string().describe('الموقف والهدف والعرض المناسب للشريحة'),
+  clientName: z.string().optional().describe('الاسم الأول للعميل لو متاح'),
+  industry: z.string().optional().describe('مجال العميل لو معروف'),
+  profile: z.string().optional().describe('نوع العميل (طالب/خريج/خبرة...)'),
+  lastClientMessage: z.string().optional().describe('آخر رسالة من العميل لو متاحة'),
+});
+type FollowUpInput = z.infer<typeof FollowUpInputSchema>;
+
+const FollowUpOutputSchema = z.object({
+  message: z.string().describe('نص رسالة المتابعة فقط — بدون أي مقدمات أو علامات اقتباس'),
+});
+
+function defineFollowUpFlow(aiInstance: Genkit, idx: number) {
+  const prompt = aiInstance.definePrompt({
+    name: `followUpMessage_${idx}`,
+    input: { schema: FollowUpInputSchema },
+    output: { schema: FollowUpOutputSchema },
+    config: { maxOutputTokens: 300 },
+    prompt: `أنت كاتب رسائل متابعة (follow-up) لشركة CVeeez المصرية لكتابة السير الذاتية.
+بتكتب رسالة واتساب واحدة قصيرة جداً (جملة لجملتين، ≤40 كلمة) بالعربي المصري العامي الصحيح، ودودة وطبيعية، تشجّع العميل يكمل من غير ضغط أو إلحاح.
+
+قواعد إلزامية:
+- ابدأ باسم العميل لو متاح.
+- لازم تكون الرسالة فيها عرض أو قيمة واضحة (سعر/خصم/نموذج/فحص مجاني) — مش مجرد "لو محتاج حاجة احنا موجودين".
+- استخدم emoji واحد كحد أقصى، واقفل بسؤال واحد بسيط.
+- عربي سليم بدون أي أخطاء إملائية. اكتب "السيرة الذاتية" أو "الـ CV" — وممنوع نهائياً تكتب كلمة "السيديهه".
+- ممنوع تخترع أي سعر — استخدم الأسعار دي فقط كما هي:
 ${PRICING_BLOCK_COMPACT}
-ممنوع أي وعود مضمونة (وظيفة مضمونة / قبول مؤكد). اكتب نص الرسالة فقط، من غير أي مقدمات أو علامات اقتباس أو شرح.`;
+- ممنوع أي وعود مضمونة (وظيفة مضمونة / قبول مؤكد).
 
-const MODEL_NAME = 'claude-haiku-4-5-20251001';
+الموقف والهدف لهذه الرسالة:
+{{{brief}}}
 
-let cachedClient: Anthropic | null = null;
-function getClient(): Anthropic | null {
-  if (cachedClient) return cachedClient;
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) return null;
-  cachedClient = new Anthropic({ apiKey });
-  return cachedClient;
+{{#if clientName}}اسم العميل: {{clientName}}{{/if}}
+{{#if industry}}مجاله: {{industry}}{{/if}}
+{{#if profile}}نوعه: {{profile}}{{/if}}
+{{#if lastClientMessage}}آخر رسالة منه: {{{lastClientMessage}}}{{/if}}
+
+اكتب نص الرسالة فقط في الحقل message.`,
+  });
+
+  const flow = aiInstance.defineFlow(
+    { name: `followUpMessageFlow_${idx}`, inputSchema: FollowUpInputSchema, outputSchema: FollowUpOutputSchema },
+    async (input: FollowUpInput) => {
+      const { output } = await prompt(input);
+      return output!;
+    },
+  );
+  return (input: FollowUpInput) => flow(input);
 }
+
+// Per-key rotating runner — tries every Gemini key/model with failover (same as auto-reply).
+const runFollowUp = makeRotatingGeminiOp(defineFollowUpFlow, 'followUpMessage');
 
 export async function generateFollowUpAiMessage(
   segment: FollowUpSegment,
   ctx: FollowUpAiContext,
 ): Promise<string | null> {
-  const client = getClient();
-  if (!client) return null;
-
   try {
-    const parts = [SEGMENT_BRIEF[segment]];
-    if (ctx.clientName) parts.push(`اسم العميل: ${ctx.clientName.split(' ')[0]}`);
-    if (ctx.industry) parts.push(`مجاله: ${ctx.industry}`);
-    if (ctx.profile) parts.push(`نوعه: ${ctx.profile}`);
-    if (ctx.lastClientMessage) parts.push(`آخر رسالة منه: ${ctx.lastClientMessage.slice(0, 200)}`);
-    parts.push('اكتب رسالة المتابعة دلوقتي.');
-
-    const res = await client.messages.create({
-      model: MODEL_NAME,
-      max_tokens: 220,
-      system: SYSTEM_PROMPT,
-      messages: [{ role: 'user', content: parts.join('\n') }],
+    const res = await runFollowUp({
+      brief: SEGMENT_BRIEF[segment],
+      clientName: ctx.clientName ? ctx.clientName.split(' ')[0] : undefined,
+      industry: ctx.industry || undefined,
+      profile: ctx.profile || undefined,
+      lastClientMessage: ctx.lastClientMessage ? ctx.lastClientMessage.slice(0, 200) : undefined,
     });
 
-    const text = res.content
-      .filter((b) => b.type === 'text')
-      .map((b) => (b as { text: string }).text)
-      .join('\n')
+    const text = (res?.message || '')
       .trim()
       .replace(/^["'«»]+|["'«»]+$/g, '')
       .trim();
