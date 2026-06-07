@@ -1,7 +1,7 @@
 'use server';
 
-import { ai } from '@/ai/genkit';
-import { z } from 'genkit';
+import { ai, getGeminiAiPool } from '@/ai/genkit';
+import { z, type Genkit } from 'genkit';
 import { PAYMENT_BLOCK, PRICING_BLOCK, PRICING_BLOCK_COMPACT } from '@/lib/pricing-config';
 
 // ====== Extract Client Info from WhatsApp messages ======
@@ -164,12 +164,13 @@ const AutoReplyOutputSchema = z.object({
 
 export type AutoReplyOutput = z.infer<typeof AutoReplyOutputSchema>;
 
-// Circuit breaker: when Gemini hits a quota/rate-limit, skip calling it for a short
-// window so subsequent messages go straight to the (free) fallback chain instead of
-// re-attempting a failing primary on every inbound message during a sustained outage.
-// Module-level → shared per serverless instance.
-let geminiCooldownUntil = 0;
+// Per-KEY circuit breaker: when a specific Gemini key hits a quota/rate-limit, mark
+// only THAT key as cooling down so the next request tries the other keys instead of
+// re-hammering an exhausted one. When every key is cooling down we drop to the
+// provider fallback chain. Module-level → shared per serverless instance.
+const keyCooldownUntil: number[] = [];
 const GEMINI_COOLDOWN_MS = 5 * 60_000;
+let rrCounter = 0; // round-robin start so load spreads across keys
 
 /**
  * Fallback waterfall used when the Gemini primary is unavailable.
@@ -261,35 +262,57 @@ async function runFallbackChain(input: AutoReplyInput, full: boolean): Promise<A
 export async function generateAutoReply(
   input: AutoReplyInput
 ): Promise<AutoReplyOutput> {
-  // Skip the primary entirely while a quota cooldown is active — go straight to the
-  // free fallback chain so we don't re-pay a failing Gemini on every message.
-  if (Date.now() < geminiCooldownUntil) {
-    console.warn('[ai:fallback] Gemini in cooldown; using fallback chain directly');
-    return runFallbackChain(input, true);
-  }
+  const flows = autoReplyFlows;
+  const n = flows.length;
 
-  try {
-    const out = await autoReplyFlow(input);
-    return { ...out, aiProvider: 'gemini' as const };
-  } catch (error) {
-    const quota = isAiQuotaError(error);
-    if (quota) {
-      geminiCooldownUntil = Date.now() + GEMINI_COOLDOWN_MS;
-      console.warn('[ai:fallback] Gemini quota/rate limit reached; entering cooldown + fallback chain');
-    } else {
-      console.warn('[ai:fallback] Gemini/Genkit reply generation failed; using lightweight fallback', error);
-    }
+  // No Gemini keys configured → straight to the provider fallback chain.
+  if (n === 0) return runFallbackChain(input, true);
 
-    // Surface the failure (throttled admin alert + health log) instead of
-    // letting it die silently. Never throws / never blocks the fallback.
+  const now = Date.now();
+  const start = rrCounter++ % n;
+  let sawQuota = false;
+  let lastError: unknown = null;
+
+  // Try each Gemini key in turn (rotating start). A key that's cooling down from a
+  // recent quota error is skipped. Quota on one key → advance to the NEXT key (same
+  // Gemini quality). A non-quota (transient/parse) error stops here and uses the
+  // lightweight fallback rather than burning the remaining keys on a one-off blip.
+  for (let i = 0; i < n; i++) {
+    const idx = (start + i) % n;
+    if ((keyCooldownUntil[idx] || 0) > now) { sawQuota = true; continue; }
+
     try {
-      const { notifyAiFailure } = await import('@/lib/ai-failure-alert');
-      await notifyAiFailure(error, { provider: 'gemini', stage: 'generateAutoReply' });
-    } catch { /* alerting is best-effort */ }
-
-    // Full chain only on a genuine quota outage; transient errors get the cheap path.
-    return runFallbackChain(input, quota);
+      const out = await flows[idx](input);
+      return { ...out, aiProvider: 'gemini' as const };
+    } catch (error) {
+      lastError = error;
+      if (isAiQuotaError(error)) {
+        keyCooldownUntil[idx] = Date.now() + GEMINI_COOLDOWN_MS;
+        sawQuota = true;
+        console.warn(`[ai:gemini] key #${idx} quota/rate limit — cooling down, trying next key`);
+        continue; // advance to the next Gemini key
+      }
+      // Non-quota failure (transient / schema-parse): don't burn the other keys.
+      console.warn('[ai:gemini] non-quota failure; using lightweight fallback', error);
+      try {
+        const { notifyAiFailure } = await import('@/lib/ai-failure-alert');
+        await notifyAiFailure(error, { provider: 'gemini', stage: 'generateAutoReply' });
+      } catch { /* alerting is best-effort */ }
+      return runFallbackChain(input, false);
+    }
   }
+
+  // Every Gemini key is exhausted / cooling down → provider fallback chain (Zen→Groq→…).
+  console.warn('[ai:fallback] all Gemini keys exhausted/cooling; using provider fallback chain');
+  try {
+    const { notifyAiFailure } = await import('@/lib/ai-failure-alert');
+    await notifyAiFailure(lastError ?? new Error('all Gemini keys exhausted'), {
+      provider: 'gemini',
+      stage: 'generateAutoReply',
+    });
+  } catch { /* alerting is best-effort */ }
+
+  return runFallbackChain(input, sawQuota);
 }
 
 function isAiQuotaError(error: unknown): boolean {
@@ -423,14 +446,7 @@ function buildFallbackUserMessage(input: AutoReplyInput): string {
   return parts.join('\n\n');
 }
 
-const autoReplyPrompt = ai.definePrompt({
-  name: 'autoReplyPrompt',
-  input: { schema: AutoReplyInputSchema },
-  output: { schema: AutoReplyOutputSchema },
-  // Cap output tokens — replies are 1-3 sentences + small metadata; 1024 is generous
-  // headroom that still prevents pathological long generations from inflating cost.
-  config: { maxOutputTokens: 1024 },
-  prompt: `أنت مساعد مبيعات ذكي لشركة CVeeez — شركة مصرية متخصصة في كتابة السير الذاتية والخدمات المهنية.
+const AUTO_REPLY_PROMPT_TEMPLATE = `أنت مساعد مبيعات ذكي لشركة CVeeez — شركة مصرية متخصصة في كتابة السير الذاتية والخدمات المهنية.
 
 أسلوبك:
 - ودود ومحترف وطبيعي (زي ما إنسان يتكلم)
@@ -581,20 +597,36 @@ curious | hesitant | urgent | frustrated | ready_to_buy | neutral
 آخر رسالة من العميل:
 {{{clientMessage}}}
 
-اكتب الرد المقترح.`,
-});
+اكتب الرد المقترح.`;
 
-const autoReplyFlow = ai.defineFlow(
-  {
-    name: 'autoReplyFlow',
-    inputSchema: AutoReplyInputSchema,
-    outputSchema: AutoReplyOutputSchema,
-  },
-  async (input) => {
-    const { output } = await autoReplyPrompt(input);
-    return output!;
-  }
-);
+// Build one auto-reply flow per Gemini key so an exhausted/rate-limited key rotates
+// to the NEXT key (same Gemini quality) before dropping to other providers — this is
+// what makes the multi-key pool actually extend effective Gemini quota.
+function defineAutoReplyFlow(aiInstance: Genkit, idx: number) {
+  const prompt = aiInstance.definePrompt({
+    name: `autoReplyPrompt_${idx}`,
+    input: { schema: AutoReplyInputSchema },
+    output: { schema: AutoReplyOutputSchema },
+    // Cap output tokens — replies are 1-3 sentences + small metadata; 1024 is generous
+    // headroom that still prevents pathological long generations from inflating cost.
+    config: { maxOutputTokens: 1024 },
+    prompt: AUTO_REPLY_PROMPT_TEMPLATE,
+  });
+  return aiInstance.defineFlow(
+    {
+      name: `autoReplyFlow_${idx}`,
+      inputSchema: AutoReplyInputSchema,
+      outputSchema: AutoReplyOutputSchema,
+    },
+    async (input) => {
+      const { output } = await prompt(input);
+      return output!;
+    }
+  );
+}
+
+// One flow per configured Gemini key (built once at module load).
+const autoReplyFlows = getGeminiAiPool().map((inst, i) => defineAutoReplyFlow(inst, i));
 
 // ====== Summarize Conversation ======
 
