@@ -132,6 +132,15 @@ export const MAX_PRE_SALE_FOLLOW_UPS = 6;  // bumped to allow sequencing across 
 export const MAX_POST_SALE_FOLLOW_UPS = 1;
 export const HISTORY_MAX_AGE_DAYS = 30;
 
+/**
+ * Cost guard: only READ conversations whose last activity is within this many days. Anything
+ * older CANNOT be in-window (max free window = 72h CTWA FEP; service window = 24h), so reading
+ * it is pure wasted Firestore cost — it would always be skipped as `window_closed`. 4 days = the
+ * 72h ceiling + a 24h safety buffer, so we never drop a followable lead. Lower it to save more
+ * reads, raise it to be more conservative.
+ */
+export const READ_LOOKBACK_DAYS = 4;
+
 const SKIP_TAGS = ['completed', 'bad_client', 'lost', 'spam'];
 
 // ══════════════════════════════════════════════════════════════════
@@ -453,15 +462,26 @@ export async function processSmartFollowUps(opts: ProcessFollowUpOptions = {}): 
     return result; // quiet hours — don't message clients in the middle of the night
   }
 
+  // Cost guard: never read leads older than the max possible in-window age (see READ_LOOKBACK_DAYS).
+  // This stops us paying Firestore reads for the long tail of week-old dead leads that would only
+  // ever be skipped as `window_closed`. Uses the existing (status, lastMessageDirection,
+  // lastMessageAt) composite index; orderBy desc keeps the most-recent (most followable) leads
+  // when the result is capped by limit().
+  const recentCutoff = Timestamp.fromMillis(now - READ_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
+
   try {
     // Query 1: Active conversations where client sent the last message (pre-sale follow-ups)
     const inboundSnap = await db.collection('whatsapp_conversations')
       .where('status', '==', 'active')
       .where('lastMessageDirection', '==', 'inbound')
+      .where('lastMessageAt', '>=', recentCutoff)
+      .orderBy('lastMessageAt', 'desc')
       .limit(200)
       .get();
 
-    // Query 2: Purchased conversations for post_sale follow-ups (business may have sent last message)
+    // Query 2: Purchased conversations for post_sale follow-ups (business may have sent last
+    // message). Small set (purchased + still active), left without the recency cutoff to avoid a
+    // new composite index — the in-window gate below still filters them.
     const purchasedSnap = await db.collection('whatsapp_conversations')
       .where('status', '==', 'active')
       .where('tags', 'array-contains', 'purchased')
@@ -474,6 +494,8 @@ export async function processSmartFollowUps(opts: ProcessFollowUpOptions = {}): 
     const outboundSnap = await db.collection('whatsapp_conversations')
       .where('status', '==', 'active')
       .where('lastMessageDirection', '==', 'outbound')
+      .where('lastMessageAt', '>=', recentCutoff)
+      .orderBy('lastMessageAt', 'desc')
       .limit(200)
       .get();
 
