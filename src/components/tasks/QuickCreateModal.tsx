@@ -21,7 +21,7 @@ import {
 } from '@/components/ui/select';
 import { Loader2, Zap, ExternalLink } from 'lucide-react';
 import { useFirebaseApp, useUser } from '@/firebase';
-import { getFirestore, collection, addDoc, serverTimestamp, query, where, orderBy, getDocs } from 'firebase/firestore';
+import { getFirestore, collection, addDoc, serverTimestamp } from 'firebase/firestore';
 import { upsertClient, updateClientStats } from '@/lib/clients-service';
 import { notifyTaskCreated } from '@/lib/notifications';
 import { calculateSmartAssignment } from '@/lib/task-assignment';
@@ -68,7 +68,6 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
   // Internal state
   const [loading, setLoading] = useState(false);
   const [saveAndOpen, setSaveAndOpen] = useState(false);
-  const [defaultCampaign, setDefaultCampaign] = useState<{ id: string; name: string } | null>(null);
 
   // Reset form when modal opens
   useEffect(() => {
@@ -82,28 +81,6 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
       setSaveAndOpen(false);
     }
   }, [open, prefill]);
-
-  // Fetch default campaign (first active one)
-  useEffect(() => {
-    if (!open) return;
-    const fetchCampaign = async () => {
-      try {
-        const q = query(
-          collection(firestore, 'campaigns'),
-          where('isActive', '==', true),
-          orderBy('name', 'asc')
-        );
-        const snap = await getDocs(q);
-        if (!snap.empty) {
-          const doc = snap.docs[0];
-          setDefaultCampaign({ id: doc.id, name: doc.data().name });
-        }
-      } catch (err) {
-        console.error('Error fetching campaigns:', err);
-      }
-    };
-    fetchCampaign();
-  }, [open, firestore]);
 
   const handleSave = useCallback(async (openAfterSave: boolean) => {
     // Validation
@@ -170,7 +147,6 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
       const clientId = await upsertClient(firestore, {
         name: clientName.trim(),
         phone: clientPhone.trim(),
-        campaignId: defaultCampaign?.id,
       });
 
       // Due date: 24 hours from now (default)
@@ -181,8 +157,9 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
       // Build task data
       const taskData = {
         taskId,
-        campaignId: defaultCampaign?.id || '',
-        campaignName: defaultCampaign?.name || '',
+        // الحملة تُسنَد تلقائياً من المحادثة المرتبطة — لم تعد تُختار يدوياً
+        campaignId: '',
+        campaignName: '',
         clientId,
         clientName: clientName.trim(),
         clientJobTitle: null,
@@ -284,7 +261,7 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
       setLoading(false);
       setSaveAndOpen(false);
     }
-  }, [clientName, clientPhone, serviceType, financialTotal, convLink, defaultCampaign, firestore, user, toast, router, onOpenChange]);
+  }, [clientName, clientPhone, serviceType, financialTotal, convLink, firestore, user, toast, router, onOpenChange]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

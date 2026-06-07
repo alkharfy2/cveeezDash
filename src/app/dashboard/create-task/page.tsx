@@ -10,11 +10,11 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useToast } from '@/hooks/use-toast';
 import { useRouter } from 'next/navigation';
 import { useUser, useFirestore } from '@/firebase';
-import { collection, addDoc, serverTimestamp, query, where, getDocs, orderBy, doc, updateDoc } from 'firebase/firestore';
-import { Save, Loader2, Megaphone, AlertCircle, Zap, MessageCircle } from 'lucide-react';
+import { collection, addDoc, serverTimestamp, query, where, getDocs, doc, updateDoc } from 'firebase/firestore';
+import { Save, Loader2, AlertCircle, Zap, MessageCircle } from 'lucide-react';
 import { uploadMultipleFiles } from '@/lib/storage-service';
 import { STORAGE_FOLDERS } from '@/lib/r2';
-import type { Experience, Service, Campaign, SmsPayment } from '@/lib/types';
+import type { Experience, Service, SmsPayment } from '@/lib/types';
 import { notifyTaskCreated } from '@/lib/notifications';
 import { AIConversationDialog } from '@/components/tasks/AIConversationDialog';
 import { upsertClient, updateClientStats } from '@/lib/clients-service';
@@ -64,11 +64,6 @@ export default function CreateTaskPage() {
   const [clientLinkedIn, setClientLinkedIn] = useState('');
   const [clientCountry, setClientCountry] = useState('');
   const [clientBirthYear, setClientBirthYear] = useState('');
-
-  // الحملة الإعلانية
-  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
-  const [selectedCampaignId, setSelectedCampaignId] = useState('');
-  const [selectedCampaign, setSelectedCampaignData] = useState<Campaign | null>(null);
 
   // 2. الخدمات
   const [services, setServices] = useState<Service[]>([]);
@@ -146,20 +141,6 @@ export default function CreateTaskPage() {
           ...doc.data(),
         }));
         setModerators(moderatorsData);
-
-        // تحميل الحملات النشطة فقط
-        const campaignsQuery = query(
-          collection(firestore, 'campaigns'),
-          orderBy('name', 'asc')
-        );
-        const campaignsSnap = await getDocs(campaignsQuery);
-        const campaignsData = (campaignsSnap.docs
-          .map((doc) => ({
-            id: doc.id,
-            ...doc.data(),
-          })) as Campaign[])
-          .filter((c) => c.isActive === true);
-        setCampaigns(campaignsData);
       } catch (error) {
         console.error('Error loading users:', error);
       }
@@ -172,17 +153,6 @@ export default function CreateTaskPage() {
   useEffect(() => {
     loadAvailableSmsPayments();
   }, [loadAvailableSmsPayments]);
-
-  // معالج اختيار الحملة
-  const handleCampaignChange = (campaignId: string) => {
-    setSelectedCampaignId(campaignId);
-    const campaign = campaigns.find(c => c.id === campaignId);
-    setSelectedCampaignData(campaign || null);
-    // تحديد مصدر الواتساب تلقائياً من الحملة
-    if (campaign) {
-      setWhatsappSource(campaign.whatsappSource);
-    }
-  };
 
   // دالة رفع الملفات
   const handleFileUpload = async (files: File[], folder: string) => {
@@ -437,10 +407,6 @@ export default function CreateTaskPage() {
   // حفظ المهمة
   const handleSave = async () => {
     // التحقق من الحقول المطلوبة
-    if (!selectedCampaignId) {
-      toast({ variant: 'destructive', title: 'خطأ', description: 'يجب اختيار الحملة الإعلانية' });
-      return;
-    }
     if (!clientName.trim()) {
       toast({ variant: 'destructive', title: 'خطأ', description: 'الاسم الكامل مطلوب' });
       return;
@@ -593,7 +559,6 @@ export default function CreateTaskPage() {
           linkedIn: clientLinkedIn || undefined,
           country: clientCountry || undefined,
           birthYear: clientBirthYear ? parseInt(clientBirthYear) : undefined,
-          campaignId: selectedCampaignId || undefined,
         });
       }
 
@@ -610,9 +575,9 @@ export default function CreateTaskPage() {
       // تحضير بيانات المهمة
       const taskData = {
         taskId,
-        // الحملة الإعلانية
-        campaignId: selectedCampaignId,
-        campaignName: selectedCampaign?.name || '',
+        // الحملة تُسنَد تلقائياً من المحادثة المرتبطة (عبر نظام الإسناد) — لم تعد تُختار يدوياً
+        campaignId: '',
+        campaignName: '',
         clientId, // Reference to client
         clientName,
         clientJobTitle: clientJobTitle || null,
@@ -813,52 +778,6 @@ export default function CreateTaskPage() {
             <AIConversationDialog onDataExtracted={handleDataExtracted} />
           </div>
         </div>
-
-        {/* الحملة الإعلانية - إجباري */}
-        <Card className="border-2 border-purple-200 dark:border-purple-800 shadow-xl rounded-2xl overflow-hidden">
-          <CardHeader className="bg-gradient-to-r from-purple-50 to-pink-50 dark:from-purple-950/30 dark:to-pink-950/30 border-b-2 border-purple-200 dark:border-purple-900">
-            <CardTitle className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-3">
-              <div className="p-2 bg-gradient-to-br from-purple-500 to-pink-600 rounded-xl shadow-lg">
-                <Megaphone className="h-5 w-5 text-white" />
-              </div>
-              الحملة الإعلانية *
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4 pt-6">
-            <div>
-              <Label htmlFor="campaign">اختر الحملة الإعلانية *</Label>
-              <Select value={selectedCampaignId} onValueChange={handleCampaignChange}>
-                <SelectTrigger className={!selectedCampaignId ? 'border-red-300' : ''}>
-                  <SelectValue placeholder="اختر الحملة..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {campaigns.length === 0 ? (
-                    <SelectItem value="no-campaigns" disabled>
-                      لا توجد حملات نشطة
-                    </SelectItem>
-                  ) : (
-                    campaigns.map((campaign) => (
-                      <SelectItem key={campaign.id} value={campaign.id}>
-                        {campaign.name}
-                      </SelectItem>
-                    ))
-                  )}
-                </SelectContent>
-              </Select>
-            </div>
-            
-            {/* عرض الرسالة الترحيبية للحملة المختارة */}
-            {selectedCampaign && (
-              <Alert className="bg-purple-50 dark:bg-purple-950/30 border-purple-200 dark:border-purple-800">
-                <AlertCircle className="h-4 w-4 text-purple-600" />
-                <AlertDescription className="text-purple-800 dark:text-purple-200">
-                  <strong>الرسالة الترحيبية:</strong>
-                  <p className="mt-1 whitespace-pre-wrap">{selectedCampaign.welcomeMessage}</p>
-                </AlertDescription>
-              </Alert>
-            )}
-          </CardContent>
-        </Card>
 
         {/* ربط المحادثة - إجباري إلا لو رقم خارجي */}
         <Card className="border-2 border-green-200 dark:border-green-800 shadow-xl rounded-2xl overflow-hidden">

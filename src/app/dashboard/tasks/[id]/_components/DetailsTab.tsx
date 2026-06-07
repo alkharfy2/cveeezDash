@@ -193,6 +193,17 @@ export function DetailsTab({
                 ? (task.clientFeedback.rating >= 5 ? 'تقييم: ممتاز' : task.clientFeedback.rating >= 3 ? 'تقييم: جيد' : 'تقييم: ضعيف')
                 : 'لم يتم التقييم'}
             </Badge>
+            {task.isExternalTask ? (
+              <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100 gap-1">
+                <Phone className="h-3.5 w-3.5" />
+                رقم خارجي
+              </Badge>
+            ) : whatsappConvId ? (
+              <Badge className="bg-green-100 text-green-800 hover:bg-green-100 gap-1">
+                <MessageCircle className="h-3.5 w-3.5" />
+                مربوطة بمحادثة
+              </Badge>
+            ) : null}
             {whatsappConvId ? (
               <Button
                 size="sm"
@@ -203,7 +214,7 @@ export function DetailsTab({
                 <MessageCircle className="h-3.5 w-3.5" />
                 محادثة واتساب
               </Button>
-            ) : whatsappConvSearched && (task.clientPhone || task.clientWhatsapp) ? (
+            ) : !task.isExternalTask && whatsappConvSearched && (task.clientPhone || task.clientWhatsapp) ? (
               <span title="لا توجد محادثة واتساب مرتبطة بهذا العميل">
                 <Button size="sm" variant="outline" disabled className="text-xs gap-1.5 text-muted-foreground">
                   <MessageCircle className="h-3.5 w-3.5" />
