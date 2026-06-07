@@ -285,9 +285,17 @@ assert(
 const windowMap = Object.fromEntries(FOLLOW_UP_WINDOWS.map((w) => [w.stage, w.inactivityHours]));
 assert(windowMap['closing'] === 2, 'closing window = 2 hours');
 assert(windowMap['objection'] === 6, 'objection window = 6 hours');
-assert(windowMap['pricing'] === 12, 'pricing window = 12 hours');
-assert(windowMap['discovery'] === 18, 'discovery window = 18 hours (fits inside the 24h free window)');
-assert(windowMap['post_sale'] === 72, 'post_sale window = 72 hours');
+assert(windowMap['pricing'] === 6, 'pricing window = 6 hours');
+assert(windowMap['discovery'] === 10, 'discovery window = 10 hours (wide slot before the 24h free window closes)');
+assert(windowMap['post_sale'] === 20, 'post_sale window = 20 hours (day-after check-in, in-window)');
+
+// All sequenced touches MUST fit inside the 24h free-reply window (else they never fire in-window)
+import { SEQUENCE_TOUCHES } from '../smart-follow-up-engine';
+for (const [stage, touches] of Object.entries(SEQUENCE_TOUCHES)) {
+  let cumulative = 0;
+  for (const t of touches!) cumulative += t.delayHoursFromPrev;
+  assert(cumulative <= 24, `${stage} sequence completes within the 24h window (cumulative=${cumulative}h)`);
+}
 
 // Test that pre-sale cap accommodates multi-touchpoint sequencing (>= 3 stages × up to 3 touches each)
 // and post-sale cap is 1

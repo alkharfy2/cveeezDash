@@ -43,7 +43,38 @@ interface FollowUpStats {
   peopleReplied: number;
   peopleNoReply: number;
   awaiting: Array<{ id: string; clientName: string; clientPhone: string; segment: string; sentAt: number | null }>;
+  lastRun?: {
+    scanned: number;
+    sent: number;
+    skipped: number;
+    errors: number;
+    shortCircuit: string | null;
+    skipReasons: Record<string, number>;
+    ranAt: number | null;
+  } | null;
 }
+
+// Human-readable Arabic labels for the engine's skip reasons (shown in the diagnostics card).
+const SKIP_REASON_LABELS: Record<string, string> = {
+  window_closed: 'النافذة قفلت (سكت أكتر من 24 ساعة)',
+  not_enough_inactivity: 'لسه بدري على المتابعة',
+  no_detectable_stage: 'مفيش مرحلة واضحة للعميل',
+  escalated: 'محوّلة لموظف بشري',
+  has_skip_tag: 'متعلّمة (مكتملة/خسرانة/سبام)',
+  resolved: 'المحادثة مقفولة',
+  no_phone: 'مفيش رقم تليفون',
+  throttled_1h: 'اتبعتت متابعة من أقل من ساعة',
+  max_pre_sale_follow_ups: 'وصل الحد الأقصى للمتابعات',
+  max_post_sale_follow_ups: 'وصل الحد الأقصى لمتابعات ما بعد البيع',
+  not_enough_time_since_purchase: 'لسه بدري بعد الشراء',
+  no_lastMessageAt: 'مفيش وقت لآخر رسالة',
+};
+
+const SHORT_CIRCUIT_LABELS: Record<string, string> = {
+  quiet_hours: 'ساعات هدوء — مفيش إرسال دلوقتي',
+  disabled: 'النظام متوقف من الإعدادات',
+  not_initialized: 'مشكلة في الاتصال بقاعدة البيانات',
+};
 
 const STATUS_LABELS: Record<string, string> = {
   in_progress: 'قيد التنفيذ',
@@ -326,6 +357,42 @@ export default function FollowUpSettingsPage() {
             <p className="text-xs text-muted-foreground">
               نسبة الرد: {Math.round((fuStats.peopleReplied / fuStats.peopleFollowedUp) * 100)}%
             </p>
+          )}
+
+          {/* Diagnostics: why did the last cron run send (or not)? */}
+          {fuStats.lastRun && (
+            <div className="space-y-2 pt-3 border-t">
+              <div className="flex items-center justify-between gap-2">
+                <Label>آخر فحص للمتابعة الذكية</Label>
+                {fuStats.lastRun.ranAt && (
+                  <span className="text-xs text-muted-foreground">
+                    {new Date(fuStats.lastRun.ranAt).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo', dateStyle: 'short', timeStyle: 'short' })}
+                  </span>
+                )}
+              </div>
+              {fuStats.lastRun.shortCircuit ? (
+                <p className="text-sm text-amber-600">
+                  ⚠️ {SHORT_CIRCUIT_LABELS[fuStats.lastRun.shortCircuit] || fuStats.lastRun.shortCircuit}
+                </p>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  فحص {fuStats.lastRun.scanned} محادثة · بعت {fuStats.lastRun.sent} · تخطّى {fuStats.lastRun.skipped}
+                  {fuStats.lastRun.errors > 0 ? ` · أخطاء ${fuStats.lastRun.errors}` : ''}
+                </p>
+              )}
+              {Object.keys(fuStats.lastRun.skipReasons).length > 0 && (
+                <div className="space-y-1">
+                  {Object.entries(fuStats.lastRun.skipReasons)
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([reason, count]) => (
+                      <div key={reason} className="flex items-center justify-between gap-2 text-xs p-1.5 bg-muted/50 rounded">
+                        <span className="truncate">{SKIP_REASON_LABELS[reason] || reason}</span>
+                        <span className="font-semibold shrink-0">{count}</span>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
           )}
 
           {fuStats.awaiting.length > 0 && (

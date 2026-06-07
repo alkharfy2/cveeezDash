@@ -19,8 +19,9 @@ export async function GET(request: Request) {
     const db = getAdminDb();
     const convs = db.collection('whatsapp_conversations');
 
-    const [statsDoc, followedUpAgg, repliedAgg, awaitingSnap] = await Promise.all([
+    const [statsDoc, lastRunDoc, followedUpAgg, repliedAgg, awaitingSnap] = await Promise.all([
       db.collection('whatsapp_stats').doc('follow_up').get(),
+      db.collection('whatsapp_stats').doc('follow_up_last_run').get(),
       convs.where('followUpEverSent', '==', true).count().get(),
       convs.where('followUpReplied', '==', true).count().get(),
       convs.where('followUpAwaitingReply', '==', true).limit(30).get(),
@@ -29,6 +30,20 @@ export async function GET(request: Request) {
     const messagesSent = (statsDoc.data()?.messagesSent as number) || 0;
     const peopleFollowedUp = followedUpAgg.data().count;
     const peopleReplied = repliedAgg.data().count;
+
+    // Last cron-run snapshot — shows WHY the engine sent (or didn't) on its most recent run.
+    const lr = lastRunDoc.data();
+    const lastRun = lr
+      ? {
+          scanned: (lr.scanned as number) ?? 0,
+          sent: (lr.sent as number) ?? 0,
+          skipped: (lr.skipped as number) ?? 0,
+          errors: (lr.errors as number) ?? 0,
+          shortCircuit: (lr.shortCircuit as string) ?? null,
+          skipReasons: (lr.skipReasons as Record<string, number>) ?? {},
+          ranAt: lr.ranAt?.toMillis?.() ?? null,
+        }
+      : null;
 
     const awaiting = awaitingSnap.docs
       .map((d) => {
@@ -49,6 +64,7 @@ export async function GET(request: Request) {
       peopleReplied,
       peopleNoReply: Math.max(0, peopleFollowedUp - peopleReplied),
       awaiting,
+      lastRun,
     });
   } catch (err) {
     console.error('[follow-up-stats] error', err);
@@ -58,6 +74,7 @@ export async function GET(request: Request) {
       peopleReplied: 0,
       peopleNoReply: 0,
       awaiting: [],
+      lastRun: null,
     });
   }
 }

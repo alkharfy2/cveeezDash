@@ -56,11 +56,28 @@ export interface SmartFollowUpResult {
   sent: number;
   skipped: number;
   errors: number;
+  /**
+   * Set when the engine returned EARLY without scanning any conversation, so a run that does
+   * nothing isn't mistaken for "no eligible leads". 'quiet_hours' = inside the Cairo quiet
+   * window; 'disabled' = master toggle off; 'not_initialized' = no Firebase app.
+   */
+  shortCircuit?: 'quiet_hours' | 'disabled' | 'not_initialized' | null;
   details: Array<{
     conversationId: string;
     action: 'sent' | 'skipped' | 'error';
     reason?: string;
   }>;
+}
+
+export interface ProcessFollowUpOptions {
+  /**
+   * Diagnostic mode: scan + classify exactly like a real run but DON'T send anything and
+   * DON'T write to Firestore, and IGNORE quiet hours. Lets you see the true skip-reason
+   * funnel at any time (even 3am) without touching clients. Counts what WOULD be sent.
+   */
+  dryRun?: boolean;
+  /** Bypass the quiet-hours gate only (implied by dryRun). */
+  ignoreQuietHours?: boolean;
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -70,11 +87,14 @@ export interface SmartFollowUpResult {
 export const FOLLOW_UP_WINDOWS: SmartFollowUpWindow[] = [
   { stage: 'closing', inactivityHours: 2, maxFollowUpsPerStage: 3 },
   { stage: 'objection', inactivityHours: 6, maxFollowUpsPerStage: 3 },
-  { stage: 'pricing', inactivityHours: 12, maxFollowUpsPerStage: 3 },
-  // discovery lowered 24h→18h so it still fires BEFORE the 24h free window closes
-  // (zero-template policy: a follow-up after the window closes would be skipped).
-  { stage: 'discovery', inactivityHours: 18, maxFollowUpsPerStage: 1 },
-  { stage: 'post_sale', inactivityHours: 72, maxFollowUpsPerStage: 1 },
+  { stage: 'pricing', inactivityHours: 6, maxFollowUpsPerStage: 3 },
+  // discovery lowered 18h→10h so it fires with a WIDE slot before the 24h free window
+  // closes (zero-template policy: a follow-up after the window closes is skipped). The old
+  // 18h gave only a 6h slot (18→24h) — most of it landed in quiet hours and missed.
+  { stage: 'discovery', inactivityHours: 10, maxFollowUpsPerStage: 1 },
+  // post_sale lowered 72h→20h so a day-after check-in can fire while the window is still
+  // open. 72h is impossible in-window (the 24h reply window closes long before then).
+  { stage: 'post_sale', inactivityHours: 20, maxFollowUpsPerStage: 1 },
 ];
 
 /**
@@ -83,24 +103,28 @@ export const FOLLOW_UP_WINDOWS: SmartFollowUpWindow[] = [
  *
  * Stages not listed here fall back to a single touchpoint (legacy behavior).
  */
+// IMPORTANT: every cumulative touch MUST land inside the 24h free-reply window, otherwise the
+// zero-template in-window gate skips it forever. The old sequences put T2/T3 at 24h–168h (1–7
+// days) which could NEVER fire in-window — only T1 ever sent. These are compressed so all three
+// touches complete within ~21h, leaving a ~3h buffer before the window closes.
 export const SEQUENCE_TOUCHES: Partial<Record<SmartFollowUpStage, Array<{
   tactic: FollowUpTactic;
   delayHoursFromPrev: number;
 }>>> = {
   closing: [
-    { tactic: 'reminder', delayHoursFromPrev: 2 },        // T1 = 2h after last inbound
-    { tactic: 'value_sample', delayHoursFromPrev: 22 },    // T2 ≈ 24h total
-    { tactic: 'final_offer', delayHoursFromPrev: 48 },     // T3 ≈ 72h total
+    { tactic: 'reminder', delayHoursFromPrev: 2 },        // T1 ≈ 2h after last message
+    { tactic: 'value_sample', delayHoursFromPrev: 6 },     // T2 ≈ 8h total
+    { tactic: 'final_offer', delayHoursFromPrev: 10 },     // T3 ≈ 18h total
   ],
   pricing: [
-    { tactic: 'value_sample', delayHoursFromPrev: 12 },    // T1 = 12h with sample CV
-    { tactic: 'reminder', delayHoursFromPrev: 60 },        // T2 ≈ 3 days total
-    { tactic: 'final_offer', delayHoursFromPrev: 96 },     // T3 ≈ 7 days total
+    { tactic: 'value_sample', delayHoursFromPrev: 6 },     // T1 ≈ 6h with sample CV
+    { tactic: 'reminder', delayHoursFromPrev: 7 },         // T2 ≈ 13h total
+    { tactic: 'final_offer', delayHoursFromPrev: 8 },      // T3 ≈ 21h total
   ],
   objection: [
-    { tactic: 'value_sample', delayHoursFromPrev: 6 },     // T1 = 6h, share testimonial
-    { tactic: 'reminder', delayHoursFromPrev: 18 },        // T2 ≈ 24h
-    { tactic: 'final_offer', delayHoursFromPrev: 72 },     // T3 ≈ 4 days
+    { tactic: 'value_sample', delayHoursFromPrev: 6 },     // T1 ≈ 6h, share testimonial
+    { tactic: 'reminder', delayHoursFromPrev: 7 },         // T2 ≈ 13h total
+    { tactic: 'final_offer', delayHoursFromPrev: 8 },      // T3 ≈ 21h total
   ],
 };
 
@@ -394,9 +418,12 @@ export function isQuietHour(cairoHour: number, start: number, end: number): bool
  * Main entry point: scans conversations and sends stage-aware personalized follow-ups.
  * Designed to run as a Vercel Cron job every 2 hours.
  */
-export async function processSmartFollowUps(): Promise<SmartFollowUpResult> {
+export async function processSmartFollowUps(opts: ProcessFollowUpOptions = {}): Promise<SmartFollowUpResult> {
+  const dryRun = opts.dryRun === true;
+  const ignoreQuietHours = dryRun || opts.ignoreQuietHours === true;
+
   if (getApps().length === 0) {
-    return { scanned: 0, sent: 0, skipped: 0, errors: 0, details: [] };
+    return { scanned: 0, sent: 0, skipped: 0, errors: 0, shortCircuit: 'not_initialized', details: [] };
   }
 
   const db = getFirestore();
@@ -416,9 +443,13 @@ export async function processSmartFollowUps(): Promise<SmartFollowUpResult> {
   } catch { /* fall back to defaults */ }
 
   if (!settings.enabled) {
+    result.shortCircuit = 'disabled';
+    await recordLastRun(db, result, dryRun);
     return result; // engine disabled from the dashboard
   }
-  if (isQuietHour(getCairoHour(now), settings.quietHoursStart, settings.quietHoursEnd)) {
+  if (!ignoreQuietHours && isQuietHour(getCairoHour(now), settings.quietHoursStart, settings.quietHoursEnd)) {
+    result.shortCircuit = 'quiet_hours';
+    await recordLastRun(db, result, dryRun);
     return result; // quiet hours — don't message clients in the middle of the night
   }
 
@@ -476,7 +507,7 @@ export async function processSmartFollowUps(): Promise<SmartFollowUpResult> {
       const conversationId = doc.id;
 
       try {
-        const action = await processConversationFollowUp(db, doc, conv, now, settings);
+        const action = await processConversationFollowUp(db, doc, conv, now, settings, dryRun);
 
         if (action.type === 'sent') {
           result.sent++;
@@ -496,6 +527,7 @@ export async function processSmartFollowUps(): Promise<SmartFollowUpResult> {
     result.errors++;
   }
 
+  await recordLastRun(db, result, dryRun);
   return result;
 }
 
@@ -504,12 +536,41 @@ interface ProcessResult {
   reason?: string;
 }
 
+/**
+ * Persist a snapshot of the last cron run so the dashboard can show WHY nothing was sent
+ * (e.g. quiet_hours / window_closed / no_detectable_stage). One full-replace write per run —
+ * cheap. Skipped entirely in dryRun mode so diagnostics never pollute the real record.
+ */
+async function recordLastRun(
+  db: FirebaseFirestore.Firestore,
+  result: SmartFollowUpResult,
+  dryRun: boolean,
+): Promise<void> {
+  if (dryRun) return;
+  const skipReasons: Record<string, number> = {};
+  for (const d of result.details) {
+    if (d.action === 'skipped' && d.reason) skipReasons[d.reason] = (skipReasons[d.reason] || 0) + 1;
+  }
+  try {
+    await db.collection('whatsapp_stats').doc('follow_up_last_run').set({
+      scanned: result.scanned,
+      sent: result.sent,
+      skipped: result.skipped,
+      errors: result.errors,
+      shortCircuit: result.shortCircuit || null,
+      skipReasons,
+      ranAt: Timestamp.now(),
+    });
+  } catch { /* non-fatal — diagnostics only */ }
+}
+
 async function processConversationFollowUp(
   db: FirebaseFirestore.Firestore,
   doc: FirebaseFirestore.QueryDocumentSnapshot,
   conv: FirebaseFirestore.DocumentData,
   now: number,
   settings: SmartFollowUpSettings,
+  dryRun: boolean = false,
 ): Promise<ProcessResult> {
   const conversationId = doc.id;
 
@@ -677,6 +738,12 @@ async function processConversationFollowUp(
   // Respect per-segment on/off toggles from the dashboard.
   if (!settings.segments[segment]) {
     return { type: 'skipped', reason: `segment_disabled_${segment}` };
+  }
+
+  // Diagnostic dry-run: we've cleared every gate, so this lead WOULD get a follow-up. Stop
+  // here — don't spend AI credits, don't send, don't write. Counts toward `sent` in the tally.
+  if (dryRun) {
+    return { type: 'sent' };
   }
 
   // Live AI message tailored to the segment. Falls back to the rule-based template on any

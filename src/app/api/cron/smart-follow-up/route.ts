@@ -45,7 +45,11 @@ export async function GET(request: NextRequest) {
 
   try {
     ensureAdmin();
-    const result = await processSmartFollowUps();
+
+    // ?dryRun=1 → scan + classify but DON'T send and IGNORE quiet hours. Lets you see the real
+    // skip-reason funnel at any time (even during quiet hours) without messaging clients.
+    const dryRun = request.nextUrl.searchParams.get('dryRun') === '1';
+    const result = await processSmartFollowUps({ dryRun });
 
     // Aggregate skip reasons so a manual/test run instantly shows WHY nothing was sent
     // (e.g. not_enough_inactivity / window_closed / no_detectable_stage / quiet_hours).
@@ -55,10 +59,12 @@ export async function GET(request: NextRequest) {
     }
     const sentTo = result.details.filter((d) => d.action === 'sent').map((d) => d.conversationId).slice(0, 20);
 
-    console.log(`[smart-follow-up] completed: scanned=${result.scanned} sent=${result.sent} skipped=${result.skipped} errors=${result.errors} reasons=${JSON.stringify(skipReasons)}`);
+    console.log(`[smart-follow-up] completed: dryRun=${dryRun} shortCircuit=${result.shortCircuit || 'none'} scanned=${result.scanned} sent=${result.sent} skipped=${result.skipped} errors=${result.errors} reasons=${JSON.stringify(skipReasons)}`);
 
     return NextResponse.json({
       success: true,
+      dryRun,
+      shortCircuit: result.shortCircuit || null,
       scanned: result.scanned,
       sent: result.sent,
       skipped: result.skipped,
