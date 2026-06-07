@@ -464,20 +464,31 @@ export async function processSmartFollowUps(opts: ProcessFollowUpOptions = {}): 
 
   // Cost guard: never read leads older than the max possible in-window age (see READ_LOOKBACK_DAYS).
   // This stops us paying Firestore reads for the long tail of week-old dead leads that would only
-  // ever be skipped as `window_closed`. Uses the existing (status, lastMessageDirection,
-  // lastMessageAt) composite index; orderBy desc keeps the most-recent (most followable) leads
-  // when the result is capped by limit().
+  // ever be skipped as `window_closed`.
+  //
+  // We apply the recency cutoff with a `lastMessageAt >= cutoff` range filter (NO orderBy — that
+  // would need a DESC composite index that isn't deployed). The range filter alone is served by
+  // the existing (status, lastMessageDirection, lastMessageAt ASC) index. If even that index is
+  // missing on a given environment the query throws, so each query is isolated in its own
+  // try/catch and FALLS BACK to the original equality-only query — the engine never breaks,
+  // it just reads a bit more.
   const recentCutoff = Timestamp.fromMillis(now - READ_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
+
+  const fetchRecent = async (direction: 'inbound' | 'outbound') => {
+    const base = db.collection('whatsapp_conversations')
+      .where('status', '==', 'active')
+      .where('lastMessageDirection', '==', direction);
+    try {
+      return await base.where('lastMessageAt', '>=', recentCutoff).limit(200).get();
+    } catch (err) {
+      console.warn(`[smart-follow-up] recency-filtered ${direction} query failed (missing index?) — falling back to full scan:`, err);
+      return await base.limit(200).get();
+    }
+  };
 
   try {
     // Query 1: Active conversations where client sent the last message (pre-sale follow-ups)
-    const inboundSnap = await db.collection('whatsapp_conversations')
-      .where('status', '==', 'active')
-      .where('lastMessageDirection', '==', 'inbound')
-      .where('lastMessageAt', '>=', recentCutoff)
-      .orderBy('lastMessageAt', 'desc')
-      .limit(200)
-      .get();
+    const inboundSnap = await fetchRecent('inbound');
 
     // Query 2: Purchased conversations for post_sale follow-ups (business may have sent last
     // message). Small set (purchased + still active), left without the recency cutoff to avoid a
@@ -491,13 +502,7 @@ export async function processSmartFollowUps(opts: ProcessFollowUpOptions = {}): 
     // Query 3: Active conversations where WE sent the last message and the client went silent.
     // These are the in-window "silent ghost" segments (they got our reply/quote and never
     // answered back) — the previous engine only looked at inbound-last and missed them entirely.
-    const outboundSnap = await db.collection('whatsapp_conversations')
-      .where('status', '==', 'active')
-      .where('lastMessageDirection', '==', 'outbound')
-      .where('lastMessageAt', '>=', recentCutoff)
-      .orderBy('lastMessageAt', 'desc')
-      .limit(200)
-      .get();
+    const outboundSnap = await fetchRecent('outbound');
 
     // Merge and deduplicate
     const seenIds = new Set<string>();
