@@ -29,32 +29,37 @@ function ensureAdmin() {
   }
 }
 
-async function probeGemini(): Promise<{ ok: boolean; ms: number; error?: string }> {
+async function probeGemini(): Promise<{ ok: boolean; ms: number; error?: string; model?: string }> {
   const key = process.env.GOOGLE_GENAI_API_KEY || process.env.GEMINI_API_KEY || '';
   const t0 = Date.now();
   if (!key) return { ok: false, ms: 0, error: 'GEMINI_API_KEY missing' };
-  try {
-    const ctrl = new AbortController();
-    const to = setTimeout(() => ctrl.abort(), 12_000);
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with: OK' }] }] }),
-        signal: ctrl.signal,
-      },
-    );
-    clearTimeout(to);
-    const ms = Date.now() - t0;
-    if (!res.ok) {
+  // Mirror the reply path: gemini-2.5-flash flaps with 503 "high demand", so the real
+  // service stays up via the lite fallback. Report healthy if EITHER model answers, so
+  // a transient primary 503 doesn't raise a false "Gemini down" alarm.
+  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  let lastErr = '';
+  for (const model of models) {
+    try {
+      const ctrl = new AbortController();
+      const to = setTimeout(() => ctrl.abort(), 12_000);
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply with: OK' }] }] }),
+          signal: ctrl.signal,
+        },
+      );
+      clearTimeout(to);
+      if (res.ok) return { ok: true, ms: Date.now() - t0, model };
       const body = await res.text();
-      return { ok: false, ms, error: `HTTP ${res.status}: ${body.slice(0, 160)}` };
+      lastErr = `${model} → HTTP ${res.status}: ${body.slice(0, 120)}`;
+    } catch (e) {
+      lastErr = `${model} → ${e instanceof Error ? e.message : String(e)}`;
     }
-    return { ok: true, ms };
-  } catch (e) {
-    return { ok: false, ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) };
   }
+  return { ok: false, ms: Date.now() - t0, error: lastErr };
 }
 
 async function probeClaude(): Promise<{ ok: boolean; ms: number; error?: string }> {
