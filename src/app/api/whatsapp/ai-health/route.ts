@@ -120,6 +120,14 @@ export async function GET(req: NextRequest) {
 
   const [gemini, claude, groq, zen] = await Promise.all([probeGemini(), probeClaude(), probeGroq(), probeZen()]);
 
+  // Models the Zen account actually exposes (discovered live) — diagnostic for the
+  // self-healing fallback, and shows whether the catalog is reachable at all.
+  let zenModels: string[] = [];
+  try {
+    const { listZenModels } = await import('@/lib/ai-fallback');
+    zenModels = await listZenModels();
+  } catch { /* best-effort */ }
+
   let recentFailures: { severity: string; provider: string; message: string; at: string }[] = [];
   try {
     ensureAdmin();
@@ -154,16 +162,17 @@ export async function GET(req: NextRequest) {
         ok,
         healthyProviders,
         gemini: { ok: gemini.ok },
-        zen: { ok: zen.ok },
+        zen: { ok: zen.ok, model: zen.model },
         groq: { ok: groq.ok },
         claude: { ok: claude.ok },
+        zenModels,
       },
       { status: ok ? 200 : 503 },
     );
   }
 
   return NextResponse.json(
-    { ok, healthyProviders, gemini, zen, groq, claude, recentFailures },
+    { ok, healthyProviders, gemini, zen, groq, claude, zenModels, recentFailures },
     { status: ok ? 200 : 503 },
   );
 }

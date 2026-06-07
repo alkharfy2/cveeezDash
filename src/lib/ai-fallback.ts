@@ -27,13 +27,54 @@ const DEFAULT_ZEN_MODELS = [
   'mimo-v2.5-free',
 ];
 
-function zenModels(): string[] {
+// Discover the models THIS Zen account can actually use, from the OpenAI-compatible
+// /models endpoint. Hardcoded model ids go stale on renames (the old list silently
+// failed every call); discovery self-heals. Cached for 10 min.
+let zenModelCache: { ids: string[]; at: number } | null = null;
+const ZEN_MODELS_TTL_MS = 10 * 60_000;
+
+async function discoverZenModels(apiKey: string): Promise<string[]> {
+  if (zenModelCache && Date.now() - zenModelCache.at < ZEN_MODELS_TTL_MS) return zenModelCache.ids;
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const res = await fetch(`${ZEN_BASE}/models`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return [];
+    const data = await res.json();
+    const ids: string[] = Array.isArray(data?.data)
+      ? data.data
+          .map((m: { id?: unknown }) => m?.id)
+          .filter((x: unknown): x is string => typeof x === 'string')
+      : [];
+    // Prefer free / no-balance models first so we still get a reply at $0 balance.
+    ids.sort((a, b) => Number(b.includes('free')) - Number(a.includes('free')));
+    if (ids.length) zenModelCache = { ids, at: Date.now() };
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+// Model list to try, in priority: explicit env override → live-discovered → hardcoded.
+async function resolveZenModels(apiKey: string): Promise<string[]> {
   const override = process.env.ZEN_FALLBACK_MODELS;
   if (override) {
     const list = override.split(',').map((s) => s.trim()).filter(Boolean);
     if (list.length) return list;
   }
-  return DEFAULT_ZEN_MODELS;
+  const discovered = await discoverZenModels(apiKey);
+  return discovered.length ? discovered : DEFAULT_ZEN_MODELS;
+}
+
+// Exported so the AI-health probe can show which models the account actually exposes.
+export async function listZenModels(): Promise<string[]> {
+  const apiKey = process.env.OPENCODE_ZEN_API_KEY?.trim();
+  if (!apiKey) return [];
+  return discoverZenModels(apiKey);
 }
 
 // Some Zen models (MiniMax, other reasoning models) wrap their chain-of-thought
@@ -72,7 +113,9 @@ export async function generateZenReply(opts: {
     { role: 'user', content: user },
   ];
 
-  for (const model of zenModels()) {
+  const models = await resolveZenModels(apiKey);
+  // Cap attempts so a long catalog can't blow the latency budget; failures skip fast.
+  for (const model of models.slice(0, 8)) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
