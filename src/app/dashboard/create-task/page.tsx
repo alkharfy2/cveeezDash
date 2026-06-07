@@ -11,7 +11,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useRouter } from 'next/navigation';
 import { useUser, useFirestore } from '@/firebase';
 import { collection, addDoc, serverTimestamp, query, where, getDocs, orderBy, doc, updateDoc } from 'firebase/firestore';
-import { Save, Loader2, Megaphone, AlertCircle, Zap } from 'lucide-react';
+import { Save, Loader2, Megaphone, AlertCircle, Zap, MessageCircle } from 'lucide-react';
 import { uploadMultipleFiles } from '@/lib/storage-service';
 import { STORAGE_FOLDERS } from '@/lib/r2';
 import type { Experience, Service, Campaign, SmsPayment } from '@/lib/types';
@@ -24,6 +24,8 @@ import { extractText } from '@/lib/text-extractor';
 import { checkDataCompleteness, formatMissingFieldsMessage } from '@/lib/data-completeness';
 import { ClientCard, ServicesCard, FinancialCard, AttachmentsCard } from './_components';
 import { SmartAssignment } from '@/components/tasks/SmartAssignment';
+import { ConversationLinkField, EMPTY_CONVERSATION_LINK, type ConversationLinkValue } from '@/components/tasks/ConversationLinkField';
+import { findConversationByPhone } from '@/lib/conversation-link';
 import { useQuickCreate } from '@/contexts/QuickCreateContext';
 
 export default function CreateTaskPage() {
@@ -91,6 +93,9 @@ export default function CreateTaskPage() {
   // 6. ملاحظات
   const [notes, setNotes] = useState('');
   const [conversation, setConversation] = useState('');
+
+  // ربط المهمة بمحادثة واتساب (إجباري إلا لو رقم خارجي)
+  const [convLink, setConvLink] = useState<ConversationLinkValue>(EMPTY_CONVERSATION_LINK);
 
   // 7. ربط رسائل الدفع SMS
   const [availableSmsPayments, setAvailableSmsPayments] = useState<SmsPayment[]>([]);
@@ -527,6 +532,33 @@ export default function CreateTaskPage() {
       }
     }
 
+    // بوابة ربط المحادثة: لازم محادثة (اختيار يدوي أو تطابق تلقائي بالرقم) أو رقم خارجي
+    const isExternalTask = convLink.mode === 'external';
+    let linkedConversationId: string | null = null;
+    let conversationLinkSource: 'manual' | 'auto' | null = null;
+    if (!isExternalTask) {
+      if (convLink.conversationId) {
+        linkedConversationId = convLink.conversationId;
+        conversationLinkSource = 'manual';
+      } else {
+        const match =
+          (await findConversationByPhone(firestore, clientPhone)) ||
+          (clientWhatsapp ? await findConversationByPhone(firestore, clientWhatsapp) : null);
+        if (match) {
+          linkedConversationId = match.id;
+          conversationLinkSource = 'auto';
+        }
+      }
+      if (!linkedConversationId) {
+        toast({
+          variant: 'destructive',
+          title: 'مطلوب ربط محادثة',
+          description: 'اختر محادثة العميل من القائمة، أو حدّد «رقم خارجي» لو المهمة مش من الإنبوكس.',
+        });
+        return;
+      }
+    }
+
     setLoading(true);
 
     try {
@@ -617,6 +649,10 @@ export default function CreateTaskPage() {
         deliveryUrls: [],
         notes,
         conversation,
+        // ربط المحادثة
+        conversationId: linkedConversationId,
+        conversationLinkSource,
+        isExternalTask,
         deliveryLink: '',
         taskDate: new Date(taskDate),
         dueDate,
@@ -821,6 +857,27 @@ export default function CreateTaskPage() {
                 </AlertDescription>
               </Alert>
             )}
+          </CardContent>
+        </Card>
+
+        {/* ربط المحادثة - إجباري إلا لو رقم خارجي */}
+        <Card className="border-2 border-green-200 dark:border-green-800 shadow-xl rounded-2xl overflow-hidden">
+          <CardHeader className="bg-gradient-to-r from-green-50 to-emerald-50 dark:from-green-950/30 dark:to-emerald-950/30 border-b-2 border-green-200 dark:border-green-900">
+            <CardTitle className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-3">
+              <div className="p-2 bg-gradient-to-br from-green-500 to-emerald-600 rounded-xl shadow-lg">
+                <MessageCircle className="h-5 w-5 text-white" />
+              </div>
+              ربط المحادثة *
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-6">
+            <ConversationLinkField
+              firestore={firestore}
+              value={convLink}
+              onChange={setConvLink}
+              clientPhone={clientPhone}
+              disabled={loading}
+            />
           </CardContent>
         </Card>
 

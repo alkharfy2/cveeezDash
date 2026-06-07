@@ -255,8 +255,21 @@ export default function TaskDetailsPage() {
     loadTask();
   }, [params.id, firestore, toast, router]);
 
-  // البحث عن محادثة واتساب مرتبطة بالعميل عبر رقم الهاتف
+  // البحث عن محادثة واتساب مرتبطة بالعميل
   useEffect(() => {
+    // 1) لو المهمة متربطة صراحةً بمحادثة (وقت الإنشاء) استخدمها مباشرة
+    if (task?.conversationId) {
+      setWhatsappConvId(String(task.conversationId));
+      setWhatsappConvSearched(true);
+      return;
+    }
+    // 2) مهمة من رقم خارجي → لا توجد محادثة إنبوكس
+    if (task?.isExternalTask) {
+      setWhatsappConvId(null);
+      setWhatsappConvSearched(true);
+      return;
+    }
+    // 3) المهام القديمة بدون ربط → fallback بالبحث عبر رقم الهاتف
     if (!task?.clientPhone && !task?.clientWhatsapp) return;
     const phone = (task.clientPhone || task.clientWhatsapp || '').replace(/[^0-9]/g, '');
     if (!phone) return;
@@ -282,7 +295,7 @@ export default function TaskDetailsPage() {
     }).catch(() => {
       setWhatsappConvId(null);
     }).finally(() => setWhatsappConvSearched(true));
-  }, [task?.clientPhone, task?.clientWhatsapp, firestore]);
+  }, [task?.conversationId, task?.isExternalTask, task?.clientPhone, task?.clientWhatsapp, firestore]);
 
   // تحديث حالة المهمة
   const handleUpdateStatus = async () => {

@@ -30,6 +30,8 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import type { ServiceType } from '@/lib/types';
 import type { QuickCreatePrefill } from '@/contexts/QuickCreateContext';
+import { ConversationLinkField, EMPTY_CONVERSATION_LINK, type ConversationLinkValue } from '@/components/tasks/ConversationLinkField';
+import { findConversationByPhone } from '@/lib/conversation-link';
 
 // أنواع الخدمات
 const SERVICE_TYPES: ServiceType[] = [
@@ -61,6 +63,7 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
   const [clientPhone, setClientPhone] = useState('');
   const [serviceType, setServiceType] = useState<ServiceType>('سيرة ذاتية (ATS)');
   const [financialTotal, setFinancialTotal] = useState('');
+  const [convLink, setConvLink] = useState<ConversationLinkValue>(EMPTY_CONVERSATION_LINK);
 
   // Internal state
   const [loading, setLoading] = useState(false);
@@ -74,6 +77,7 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
       setClientPhone(prefill?.clientPhone || '');
       setServiceType((prefill?.serviceType as ServiceType) || 'سيرة ذاتية (ATS)');
       setFinancialTotal(prefill?.expectedAmount ? String(prefill.expectedAmount) : '');
+      setConvLink(EMPTY_CONVERSATION_LINK);
       setLoading(false);
       setSaveAndOpen(false);
     }
@@ -114,6 +118,31 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
     if (!financialTotal || parseFloat(financialTotal) <= 0) {
       toast({ variant: 'destructive', title: 'المبلغ الإجمالي مطلوب' });
       return;
+    }
+
+    // بوابة ربط المحادثة: لازم محادثة (يدوي أو تطابق تلقائي) أو رقم خارجي
+    const isExternalTask = convLink.mode === 'external';
+    let linkedConversationId: string | null = null;
+    let conversationLinkSource: 'manual' | 'auto' | null = null;
+    if (!isExternalTask) {
+      if (convLink.conversationId) {
+        linkedConversationId = convLink.conversationId;
+        conversationLinkSource = 'manual';
+      } else {
+        const match = await findConversationByPhone(firestore, clientPhone);
+        if (match) {
+          linkedConversationId = match.id;
+          conversationLinkSource = 'auto';
+        }
+      }
+      if (!linkedConversationId) {
+        toast({
+          variant: 'destructive',
+          title: 'مطلوب ربط محادثة',
+          description: 'اختر محادثة العميل، أو حدّد «رقم خارجي» لو المهمة مش من الإنبوكس.',
+        });
+        return;
+      }
     }
 
     setLoading(true);
@@ -194,6 +223,9 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
         deliveryUrls: [],
         notes: '',
         conversation: '',
+        conversationId: linkedConversationId,
+        conversationLinkSource,
+        isExternalTask,
         deliveryLink: '',
         taskDate: now,
         dueDate,
@@ -252,7 +284,7 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
       setLoading(false);
       setSaveAndOpen(false);
     }
-  }, [clientName, clientPhone, serviceType, financialTotal, defaultCampaign, firestore, user, toast, router, onOpenChange]);
+  }, [clientName, clientPhone, serviceType, financialTotal, convLink, defaultCampaign, firestore, user, toast, router, onOpenChange]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -291,6 +323,18 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
               placeholder="01XXXXXXXXX"
               disabled={loading}
               dir="ltr"
+            />
+          </div>
+
+          {/* Conversation link */}
+          <div className="space-y-2">
+            <Label>ربط المحادثة <span className="text-red-500">*</span></Label>
+            <ConversationLinkField
+              firestore={firestore}
+              value={convLink}
+              onChange={setConvLink}
+              clientPhone={clientPhone}
+              disabled={loading}
             />
           </div>
 

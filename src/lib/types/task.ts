@@ -275,6 +275,10 @@ export interface Task {
   cvGeneratedAt?: Timestamp;
   notes?: string;
   conversation?: string;
+  // الربط بمحادثة واتساب: مُعرّف محادثة الإنبوكس (= رقم العميل digits-only) أو رقم خارجي
+  conversationId?: string | null;
+  conversationLinkSource?: 'manual' | 'auto' | null;
+  isExternalTask?: boolean;
   deliveryLink?: string;
   taskDate: Timestamp;
   createdAt: Timestamp;
