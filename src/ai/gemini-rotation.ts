@@ -9,11 +9,27 @@ const keyCooldownUntil: number[] = [];
 const GEMINI_COOLDOWN_MS = 5 * 60_000;
 let rrCounter = 0; // round-robin start so load spreads across keys
 
-export function isGeminiQuotaError(error: unknown): boolean {
-  const text = error instanceof Error
+function errText(error: unknown): string {
+  return error instanceof Error
     ? `${error.name} ${error.message} ${error.stack || ''}`
     : String(error);
-  return /RESOURCE_EXHAUSTED|429|Too Many Requests|quota|rate-limit|rate limit/i.test(text);
+}
+
+export function isGeminiQuotaError(error: unknown): boolean {
+  return /RESOURCE_EXHAUSTED|429|Too Many Requests|quota|rate-limit|rate limit/i.test(errText(error));
+}
+
+/**
+ * A key-level error means "this specific key can't serve the request right now, try
+ * the next key" — covers both quota/rate-limit AND an invalid/expired/forbidden key
+ * (e.g. a freshly-added key that's wrong). We skip to the next key on these instead of
+ * failing the whole request, so one bad key never degrades replies.
+ */
+function isGeminiKeyError(error: unknown): boolean {
+  if (isGeminiQuotaError(error)) return true;
+  return /API_KEY_INVALID|API key not valid|API key expired|expired|PERMISSION_DENIED|permission denied|\b401\b|\b403\b|invalid authentication|unregistered|API key not found/i.test(
+    errText(error),
+  );
 }
 
 /**
@@ -48,12 +64,13 @@ export function makeRotatingGeminiOp<I, O>(
         return await flows[idx](input);
       } catch (error) {
         lastError = error;
-        if (isGeminiQuotaError(error)) {
+        if (isGeminiKeyError(error)) {
           keyCooldownUntil[idx] = Date.now() + GEMINI_COOLDOWN_MS;
-          console.warn(`[ai:gemini] ${label} key #${idx} quota/rate limit — trying next key`);
+          const why = isGeminiQuotaError(error) ? 'quota/rate limit' : 'invalid/forbidden key';
+          console.warn(`[ai:gemini] ${label} key #${idx} ${why} — trying next key`);
           continue; // advance to the next Gemini key
         }
-        throw error; // non-quota → let the caller decide
+        throw error; // genuine non-key error (transient/parse) → let the caller decide
       }
     }
 
