@@ -158,7 +158,7 @@ function buildDossierHtml(task: Task, embedded: Map<string, string>, attachments
     const data = embedded.get(a.url);
     if (data) {
       imgBlocks.push(
-        `<div style="margin:8px 0;"><div style="font-size:12px;color:#6b7280;margin-bottom:3px;">${esc(a.label)}</div><img src="${data}" style="max-width:100%;max-height:520px;border:1px solid #e5e7eb;border-radius:8px;display:block;" /></div>`
+        `<div style="margin:8px 0;"><div style="font-size:12px;color:#6b7280;margin-bottom:3px;">${esc(a.label)} <span style="color:#2563eb;">(اضغط للفتح)</span></div><img src="${data}" data-pdf-link="${esc(a.url)}" style="max-width:100%;max-height:520px;border:1px solid #e5e7eb;border-radius:8px;display:block;" /></div>`
       );
     } else {
       const name = (() => {
@@ -168,7 +168,9 @@ function buildDossierHtml(task: Task, embedded: Map<string, string>, attachments
           return a.url.split('/').pop() || 'ملف';
         }
       })();
-      linkBlocks.push(`<div style="margin:3px 0;color:#374151;">📎 ${esc(a.label)}: ${esc(name)}</div>`);
+      linkBlocks.push(
+        `<div style="margin:5px 0;color:#374151;">📎 ${esc(a.label)}: <span data-pdf-link="${esc(a.url)}" style="color:#2563eb;text-decoration:underline;">${esc(name)}</span></div>`
+      );
     }
   }
   const attachmentsHtml = imgBlocks.join('') + (linkBlocks.length ? `<div style="margin-top:8px;">${linkBlocks.join('')}</div>` : '');
@@ -239,6 +241,30 @@ async function renderAndSave(rootHtml: string, filename: string): Promise<void> 
       pdf.addPage();
       pdf.addImage(data, 'JPEG', 10, position, imgW, imgH);
       heightLeft -= pageH - 20;
+    }
+
+    // Overlay real clickable link annotations over attachment filenames/images.
+    // The page is a rasterized image, so an <a> wouldn't be clickable — instead
+    // map each marked element's on-screen box to its page + mm coordinates and
+    // drop a jsPDF link rect there (opens the original R2 file).
+    const linkEls = Array.from(element.querySelectorAll<HTMLElement>('[data-pdf-link]'));
+    if (linkEls.length) {
+      const elRect = element.getBoundingClientRect();
+      const mmPerPx = imgW / element.scrollWidth; // scale cancels (imgW is mm)
+      const perPage = pageH - 20;
+      const pageCount = pdf.getNumberOfPages();
+      for (const el of linkEls) {
+        const url = el.getAttribute('data-pdf-link');
+        if (!url) continue;
+        const r = el.getBoundingClientRect();
+        const topMm = (r.top - elRect.top) * mmPerPx;
+        const pageIndex = Math.floor(topMm / perPage);
+        if (pageIndex < 0 || pageIndex >= pageCount) continue;
+        const yOnPage = 10 + (topMm - pageIndex * perPage);
+        const xMm = 10 + (r.left - elRect.left) * mmPerPx;
+        pdf.setPage(pageIndex + 1);
+        pdf.link(xMm, yOnPage, r.width * mmPerPx, r.height * mmPerPx, { url });
+      }
     }
 
     pdf.save(`${filename}.pdf`);
