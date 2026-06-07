@@ -79,6 +79,36 @@ async function probeClaude(): Promise<{ ok: boolean; ms: number; error?: string 
   }
 }
 
+// Probe the text-fallback providers using the SAME code the reply path uses, so this
+// verifies they actually answer (not just that a key is set).
+async function probeGroq(): Promise<{ ok: boolean; ms: number; error?: string; model?: string }> {
+  const t0 = Date.now();
+  if (!process.env.GROQ_API_KEY) return { ok: false, ms: 0, error: 'GROQ_API_KEY missing' };
+  try {
+    const { generateGroqReply } = await import('@/lib/ai-fallback');
+    const r = await generateGroqReply({ system: 'You are a health probe.', user: 'Reply with: OK', maxTokens: 5, timeoutMs: 12_000 });
+    return r?.text
+      ? { ok: true, ms: Date.now() - t0, model: r.model }
+      : { ok: false, ms: Date.now() - t0, error: 'no reply (all Groq models failed)' };
+  } catch (e) {
+    return { ok: false, ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+async function probeZen(): Promise<{ ok: boolean; ms: number; error?: string; model?: string }> {
+  const t0 = Date.now();
+  if (!process.env.OPENCODE_ZEN_API_KEY) return { ok: false, ms: 0, error: 'OPENCODE_ZEN_API_KEY missing' };
+  try {
+    const { generateZenReply } = await import('@/lib/ai-fallback');
+    const r = await generateZenReply({ system: 'You are a health probe.', user: 'Reply with: OK', maxTokens: 5, timeoutMs: 12_000 });
+    return r?.text
+      ? { ok: true, ms: Date.now() - t0, model: r.model }
+      : { ok: false, ms: Date.now() - t0, error: 'no reply (all Zen models failed / $0 balance)' };
+  } catch (e) {
+    return { ok: false, ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 export async function GET(req: NextRequest) {
   // Detailed upstream error bodies (which can carry project/billing/key
   // diagnostics) are only returned to an authenticated caller. Anonymous
@@ -88,7 +118,7 @@ export async function GET(req: NextRequest) {
     !process.env.CRON_SECRET ||
     req.headers.get('authorization') === `Bearer ${process.env.CRON_SECRET}`;
 
-  const [gemini, claude] = await Promise.all([probeGemini(), probeClaude()]);
+  const [gemini, claude, groq, zen] = await Promise.all([probeGemini(), probeClaude(), probeGroq(), probeZen()]);
 
   let recentFailures: { severity: string; provider: string; message: string; at: string }[] = [];
   try {
@@ -108,19 +138,32 @@ export async function GET(req: NextRequest) {
     }
   } catch { /* event log is best-effort */ }
 
-  const ok = gemini.ok || claude.ok; // service degraded-but-up if at least one works
-  const healthyProviders = [gemini.ok && 'gemini', claude.ok && 'claude'].filter(Boolean);
+  // Service is up if ANY text provider can answer (the reply path falls over Gemini→Zen→Groq).
+  const ok = gemini.ok || groq.ok || zen.ok || claude.ok;
+  const healthyProviders = [
+    gemini.ok && 'gemini',
+    zen.ok && 'zen',
+    groq.ok && 'groq',
+    claude.ok && 'claude',
+  ].filter(Boolean);
 
   if (!authed) {
     // Minimal status only — no raw upstream error strings, no event log.
     return NextResponse.json(
-      { ok, healthyProviders, gemini: { ok: gemini.ok }, claude: { ok: claude.ok } },
+      {
+        ok,
+        healthyProviders,
+        gemini: { ok: gemini.ok },
+        zen: { ok: zen.ok },
+        groq: { ok: groq.ok },
+        claude: { ok: claude.ok },
+      },
       { status: ok ? 200 : 503 },
     );
   }
 
   return NextResponse.json(
-    { ok, healthyProviders, gemini, claude, recentFailures },
+    { ok, healthyProviders, gemini, zen, groq, claude, recentFailures },
     { status: ok ? 200 : 503 },
   );
 }
