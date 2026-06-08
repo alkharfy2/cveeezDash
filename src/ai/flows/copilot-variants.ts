@@ -3,6 +3,7 @@
 import { ai } from '@/ai/genkit';
 import { z, type Genkit } from 'genkit';
 import { makeRotatingGeminiOp } from '@/ai/gemini-rotation';
+import { generateGroqReply } from '@/lib/ai-fallback';
 import { PAYMENT_BLOCK, PRICING_BLOCK } from '@/lib/pricing-config';
 
 const VariantInputSchema = z.object({
@@ -215,6 +216,72 @@ ${SHARED_CONTEXT_TEMPLATE}
 // doesn't fail the suggestion — it tries every key, then the lite fallback model.
 const runAllVariants = makeRotatingGeminiOp(defineAllVariantsFlow, 'copilotVariants');
 
+// ── Free Groq fallback ───────────────────────────────────────────────────────
+// When EVERY Gemini key is out of quota (billing depleted → 429 RESOURCE_EXHAUSTED)
+// the rotating runner throws and Co-Pilot used to die. Groq has generous free
+// limits, so we re-issue the same 3-style request through it (JSON mode) and keep
+// suggestions working at $0. Reuses the shared `generateGroqReply` helper.
+
+// Plain-text render of the Handlebars context template (no Genkit on the Groq path).
+function renderContext(input: VariantInput): string {
+  const parts: string[] = [];
+  if (input.clientName) parts.push(`اسم العميل: ${input.clientName}`);
+  if (input.extractedInfo) parts.push(`بيانات مستخرجة:\n${input.extractedInfo}`);
+  if (input.socialProof) parts.push(`Social Proof جاهز: ${input.socialProof}`);
+  if (input.customInstructions)
+    parts.push(`=== تعليمات الإدارة ===\n${input.customInstructions}\n=== نهاية ===`);
+  if (input.starredExamples)
+    parts.push(`=== أمثلة من ردود ناجحة ===\n${input.starredExamples}\n=== نهاية ===`);
+  if (input.conversationHistory)
+    parts.push(`=== المحادثة السابقة ===\n${input.conversationHistory}\n=== نهاية ===`);
+  parts.push(`آخر رسالة من العميل:\n${input.clientMessage}`);
+  return parts.join('\n');
+}
+
+const GROQ_SYSTEM = `${SHARED_HEADER}
+
+${WARM_RULES}
+
+${VALUE_RULES}
+
+${CLOSING_RULES}
+
+أرجع ردك حصراً كـ JSON object بالشكل: {"warm": "...", "value": "...", "closing": "..."} بدون أي نص قبله أو بعده.
+- warm: الرد الدافئ (Discovery) — طبّق قواعد "🟢 دافئ"
+- value: الرد بالقيمة + السعر — طبّق قواعد "🟡 قيمة + سعر"
+- closing: رد الإغلاق المباشر — طبّق قواعد "🔴 إغلاق مباشر"`;
+
+async function generateAllVariantsViaGroq(input: VariantInput): Promise<AllVariantsOutput | null> {
+  const reply = await generateGroqReply({
+    system: GROQ_SYSTEM,
+    user: renderContext(input),
+    json: true,
+    maxTokens: 1000,
+    temperature: 0.6,
+  });
+  if (!reply) return null;
+  try {
+    const parsed = JSON.parse(reply.text) as Record<string, unknown>;
+    const out = {
+      warm: String(parsed.warm ?? ''),
+      value: String(parsed.value ?? ''),
+      closing: String(parsed.closing ?? ''),
+    };
+    if (!out.warm && !out.value && !out.closing) return null;
+    return AllVariantsOutputSchema.parse(out);
+  } catch {
+    return null;
+  }
+}
+
 export async function generateAllVariants(input: VariantInput): Promise<AllVariantsOutput> {
-  return runAllVariants(input);
+  try {
+    return await runAllVariants(input);
+  } catch (err) {
+    // Every Gemini key failed (quota/down) → fall through to free Groq.
+    const groq = await generateAllVariantsViaGroq(input);
+    if (groq) return groq;
+    // Both engines failed → rethrow so the route maps quota errors to 429.
+    throw err;
+  }
 }
