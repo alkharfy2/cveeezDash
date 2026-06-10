@@ -4,88 +4,12 @@ import * as admin from 'firebase-admin';
 // Initialize Firebase Admin
 admin.initializeApp();
 
-/**
- * Cloud Function: Send Push Notification
- * Triggered when a new notification document is created in Firestore
- */
-export const sendNotification = functions.firestore
-  .document('notifications/{notificationId}')
-  .onCreate(async (snapshot, context) => {
-    try {
-      const notification = snapshot.data();
-      const userId = notification.userId;
-
-      functions.logger.info('Processing notification for user:', userId);
-
-      // Get user's FCM token from Firestore
-      const userDoc = await admin.firestore()
-        .collection('users')
-        .where('uid', '==', userId)
-        .limit(1)
-        .get();
-
-      if (userDoc.empty) {
-        functions.logger.warn('User not found:', userId);
-        return null;
-      }
-
-      const userData = userDoc.docs[0].data();
-      const fcmToken = userData?.fcmToken;
-
-      if (!fcmToken) {
-        functions.logger.info('No FCM token for user:', userId);
-        return null;
-      }
-
-      // Prepare the message
-      const message: admin.messaging.Message = {
-        notification: {
-          title: notification.title || 'إشعار جديد',
-          body: notification.message || notification.body || '',
-        },
-        data: {
-          link: notification.link || '/dashboard/notifications',
-          type: notification.type || 'general',
-          taskId: notification.taskId || '',
-          notificationId: snapshot.id,
-        },
-        token: fcmToken,
-        android: {
-          notification: {
-            icon: 'notification_icon',
-            color: '#673AB7',
-            clickAction: 'FLUTTER_NOTIFICATION_CLICK',
-          },
-        },
-        apns: {
-          payload: {
-            aps: {
-              badge: 1,
-              sound: 'default',
-            },
-          },
-        },
-        webpush: {
-          notification: {
-            icon: '/icon-192.png',
-            badge: '/badge-72.png',
-          },
-          fcmOptions: {
-            link: notification.link || '/dashboard/notifications',
-          },
-        },
-      };
-
-      // Send the message
-      const response = await admin.messaging().send(message);
-      functions.logger.info('Successfully sent message:', response);
-
-      return response;
-    } catch (error) {
-      functions.logger.error('Error sending notification:', error);
-      return null;
-    }
-  });
+// NOTE: the old `sendNotification` trigger (push on every notifications-doc
+// create) was removed on purpose. FCM pushes are sent by the Next.js API
+// (/api/notifications/push → src/lib/push-fcm.ts) which reads the multi-device
+// users/{uid}/devices subcollection and respects per-user notification prefs.
+// This trigger read the legacy users.fcmToken field — redeploying it would
+// double-push for any user that still carries the legacy field.
 
 /**
  * Cloud Function: Check Overdue Tasks — 3-Level Delay Alerts

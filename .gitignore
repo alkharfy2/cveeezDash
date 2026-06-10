@@ -35,3 +35,6 @@ android/app/google-services.json
 
 # Claude Code local settings (do not commit secrets)
 .claude/settings.local.json
+
+# Cloud Functions build output
+functions/lib/
