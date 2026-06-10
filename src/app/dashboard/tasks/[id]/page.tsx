@@ -20,7 +20,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { useUser, useFirestore } from '@/firebase';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { doc, getDoc, updateDoc, deleteDoc, serverTimestamp, collection, query, where, getDocs } from 'firebase/firestore';
+import { doc, getDoc, updateDoc, deleteDoc, serverTimestamp, collection, query, where, getDocs, getCountFromServer, Timestamp } from 'firebase/firestore';
 import {
   ArrowLeft,
   FileText,
@@ -37,6 +37,7 @@ import {
   ThumbsUp,
   ThumbsDown,
   Play,
+  Flame,
 } from 'lucide-react';
 import { uploadMultipleFiles } from '@/lib/storage-service';
 import { STORAGE_FOLDERS } from '@/lib/r2';
@@ -176,6 +177,10 @@ export default function TaskDetailsPage() {
   const [showScopedConv, setShowScopedConv] = useState(false);
   // Controlled tab so the "Generate CV" button can switch to the in-task writer.
   const [activeTab, setActiveTab] = useState('details');
+  // عدد التعليقات الجديدة منذ آخر فتح لتاب «التعليقات» (lastSeen في localStorage)
+  const [unreadComments, setUnreadComments] = useState(0);
+  // زر «استعجال» — المودريتور ينبه المصمم إن العميل بيستعجل
+  const [rushing, setRushing] = useState(false);
 
   // حالة مرفقات العميل للتعديل
   const [oldCvUrls, setOldCvUrls] = useState<string[]>([]);
@@ -297,6 +302,57 @@ export default function TaskDetailsPage() {
     }).finally(() => setWhatsappConvSearched(true));
   }, [task?.conversationId, task?.isExternalTask, task?.clientPhone, task?.clientWhatsapp, firestore]);
 
+  // Badge التعليقات الغير مقروءة: count query واحدة (قراءة واحدة تقريباً) عند فتح
+  // الصفحة، باستخدام آخر وقت مشاهدة محفوظ محلياً لكل مستخدم/مهمة.
+  useEffect(() => {
+    if (!task?.id || !user?.uid || !firestore) return;
+    const key = `task_comments_seen_${task.id}_${user.uid}`;
+    const lastSeen = Number(localStorage.getItem(key) || 0);
+    const base = collection(firestore, 'taskComments');
+    const q =
+      lastSeen > 0
+        ? query(base, where('taskId', '==', task.id), where('createdAt', '>', Timestamp.fromMillis(lastSeen)))
+        : query(base, where('taskId', '==', task.id));
+    getCountFromServer(q)
+      .then((snap) => setUnreadComments(snap.data().count))
+      .catch(() => setUnreadComments(0));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [task?.id, user?.uid, firestore]);
+
+  // فتح تاب التعليقات = اعتبار الكل مقروء
+  useEffect(() => {
+    if (activeTab !== 'comments' || !task?.id || !user?.uid) return;
+    localStorage.setItem(`task_comments_seen_${task.id}_${user.uid}`, String(Date.now()));
+    setUnreadComments(0);
+  }, [activeTab, task?.id, user?.uid]);
+
+  // «استعجال» — إشعار واتساب + جرس + FCM للمصمم إن العميل بيستعجل (cooldown 5 دقايق)
+  const handleRush = async () => {
+    if (!task?.id || rushing) return;
+    setRushing(true);
+    try {
+      const res = await apiFetch('/api/whatsapp/task-rush', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskId: task.id }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (d?.cooldown) {
+        toast({ title: '⏳ استنى شوية', description: 'تم إرسال استعجال لنفس المهمة من قريب — جرّب بعد 5 دقايق' });
+      } else if (d?.ok) {
+        toast({ title: '🔥 تم الإرسال', description: 'وصل للمصمم تنبيه استعجال على الواتساب' });
+      } else if (res.ok) {
+        toast({ title: 'تم التنبيه', description: 'وصل إشعار داخلي للمصمم (واتساب متعذر — النافذة مقفولة أو لا يوجد رقم)' });
+      } else {
+        toast({ variant: 'destructive', title: 'فشل', description: d?.error || 'تعذر إرسال الاستعجال' });
+      }
+    } catch (e: any) {
+      toast({ variant: 'destructive', title: 'فشل', description: e?.message || 'خطأ في الشبكة' });
+    } finally {
+      setRushing(false);
+    }
+  };
+
   // تحديث حالة المهمة
   const handleUpdateStatus = async () => {
     if (!task || newStatus === task.status) return;
@@ -329,6 +385,7 @@ export default function TaskDetailsPage() {
     }
 
     setUpdating(true);
+    const previousStatus = task.status; // قبل التحديث — لإطلاق إشعار المراجعة عند الانتقال الفعلي فقط
     try {
       await updateDoc(doc(firestore, 'tasks', task.id), {
         status: newStatus,
@@ -337,6 +394,16 @@ export default function TaskDetailsPage() {
       });
 
       setTask({ ...task, status: newStatus });
+
+      // التحويل لـ"تم التسليم" من القائمة = نفس إشعار "مرسل للمراجعة" (واتساب + FCM
+      // للمودريتور صاحب المهمة + مودريتورز الشيفت) اللي بيطلع من زر رفع التسليم.
+      if (newStatus === 'submitted' && previousStatus !== 'submitted') {
+        apiFetch('/api/whatsapp/task-review', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ taskId: task.id, previousStatus }),
+        }).catch(() => {});
+      }
 
       // إرسال إشعار بتحديث الحالة
       try {
@@ -937,6 +1004,22 @@ export default function TaskDetailsPage() {
               )}
               {(user?.role === 'admin' || user?.role === 'moderator' || user?.role === 'team_leader' || user?.role === 'designer_manager' || user?.role === 'moderator_manager') && (
                 <>
+                  {task.designerId && task.status !== 'done' && task.status !== 'cancelled' && (
+                    <Button
+                      onClick={handleRush}
+                      disabled={rushing}
+                      className="bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 text-white shadow-lg hover:shadow-xl transition-all"
+                      title="إرسال تنبيه استعجال للمصمم (العميل بيستعجل)"
+                    >
+                      {rushing ? (
+                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      ) : (
+                        <Flame className="h-4 w-4 mr-2" />
+                      )}
+                      <span className="hidden sm:inline">استعجال</span>
+                      <span className="sm:hidden">🔥</span>
+                    </Button>
+                  )}
                   <Button
                     onClick={() => setShowTransferDialog(true)}
                     className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white shadow-lg hover:shadow-xl transition-all"
@@ -1066,7 +1149,14 @@ export default function TaskDetailsPage() {
           <TabsTrigger value="delivery-qc" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">التسليم والجودة</TabsTrigger>
           <TabsTrigger value="financial" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">المالية</TabsTrigger>
           <TabsTrigger value="cv-ai" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">كاتب CV</TabsTrigger>
-          <TabsTrigger value="comments" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">التعليقات</TabsTrigger>
+          <TabsTrigger value="comments" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">
+            التعليقات
+            {unreadComments > 0 && (
+              <span className="ms-1.5 inline-flex items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold h-[18px] min-w-[18px] px-1 leading-none">
+                {unreadComments > 99 ? '99+' : unreadComments}
+              </span>
+            )}
+          </TabsTrigger>
         </TabsList>
 
         {/* Tab 1: التفاصيل + Timeline */}
@@ -1189,6 +1279,8 @@ export default function TaskDetailsPage() {
             taskDisplayId={task.taskId}
             clientName={task.clientName}
             designerId={task.designerId}
+            moderatorId={task.moderatorId}
+            conversationId={whatsappConvId}
           />
           {/* Client feedback merged here */}
           <div className="border-t pt-4 sm:pt-6">

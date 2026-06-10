@@ -10,9 +10,15 @@
 //
 // Covers requirements: (1) on-assignment alert, (2) 12h-before-deadline reminder,
 // (4) تم الاستلام / رفض المهمة buttons + moderator notification on reject.
-import { getDb, stripPlus, Timestamp } from './db';
+import { getDb, stripPlus, Timestamp, FieldValue } from './db';
 import { safeNormalizePhone, samePhoneNumber } from '@/lib/phone';
-import { sendTextMessage, sendInteractiveButtons, sendTemplateMessage } from '@/lib/whatsapp-api';
+import {
+  sendTextMessage,
+  sendInteractiveButtons,
+  sendTemplateMessage,
+  sendImageMessage,
+  sendDocumentMessage,
+} from '@/lib/whatsapp-api';
 import { sendPushToUsers } from '@/lib/push-fcm';
 import { getShiftConfig, getCurrentShiftSlot, getOnShiftModerators } from '@/lib/shift-service';
 
@@ -23,7 +29,7 @@ export interface TeamButton {
 
 export interface TeamAlertResult {
   ok: boolean;
-  path: 'buttons' | 'text' | 'template' | 'skipped';
+  path: 'buttons' | 'text' | 'template' | 'skipped' | 'queued';
 }
 
 const TZ = 'Africa/Cairo';
@@ -152,6 +158,33 @@ function fmtDate(ts?: Timestamp): string {
     return '—';
   }
 }
+
+/** Human-readable Arabic "time left until the deadline" (or how long it's overdue). */
+function fmtRemaining(due?: Timestamp): string {
+  try {
+    if (!due?.toMillis) return '—';
+    const diff = due.toMillis() - Date.now();
+    if (diff <= 0) {
+      const overH = Math.floor(Math.abs(diff) / 3_600_000);
+      const overD = Math.floor(overH / 24);
+      if (overD >= 1) return `⚠️ تجاوز الموعد بـ ${overD} يوم`;
+      if (overH >= 1) return `⚠️ تجاوز الموعد بـ ${overH} ساعة`;
+      return '⚠️ تجاوز موعد التسليم';
+    }
+    const totalMin = Math.floor(diff / 60_000);
+    const days = Math.floor(totalMin / 1440);
+    const hours = Math.floor((totalMin % 1440) / 60);
+    const mins = totalMin % 60;
+    if (days >= 1) return `${days} يوم${hours ? ` و${hours} ساعة` : ''}`;
+    if (hours >= 1) return `${hours} ساعة${mins ? ` و${mins} دقيقة` : ''}`;
+    return `${mins} دقيقة`;
+  } catch {
+    return '—';
+  }
+}
+
+// Absolute base URL so the WhatsApp link is tappable on the designer's phone.
+const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://cveeez-dashboard.vercel.app').replace(/\/$/, '');
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function shortId(task: any, fallbackId: string): string {
@@ -411,4 +444,227 @@ export async function sendTaskSentToReviewAlert(taskId: string): Promise<void> {
     event: 'task_status_changed',
     link: `/dashboard/tasks/${taskId}`,
   });
+}
+
+// ====== Flow 5: comment added on a task ======
+
+export interface CommentAlertAttachment {
+  url: string;
+  name?: string;
+  type?: string; // 'image' | 'file'
+}
+
+const COMMENT_ALERT_THROTTLE_MS = 120_000; // digest window: 2 minutes
+const MAX_FORWARDED_MEDIA = 3;
+
+/**
+ * Alert a team member (the assigned designer, or the moderator when the designer
+ * is the one commenting) on WhatsApp that a comment was added to their task.
+ *
+ * - Body: direct tappable task link + commenter + comment text + time remaining
+ *   + client name + task number, as one tidy card.
+ * - Digest throttle: alerts to the same recipient within 2 minutes are queued
+ *   (bell notifications still fire per comment) and ride along with the NEXT
+ *   alert as «+N تعليقات» lines — one WhatsApp message instead of three.
+ * - Image attachments are forwarded as REAL WhatsApp images (and docs as
+ *   documents) when the 24h window is open, so the designer sees the client's
+ *   screenshot right in the chat.
+ * - FCM safety net for closed windows / missing phone. Never throws.
+ */
+export async function sendTaskCommentAlert(
+  taskId: string,
+  opts: {
+    commentText?: string;
+    commenterName?: string;
+    source?: 'client' | 'internal';
+    attachmentCount?: number;
+    /** Who gets the alert. Default: the assigned designer. */
+    recipient?: 'designer' | 'moderator';
+    /** Comment attachments — images get forwarded into the WhatsApp chat. */
+    attachments?: CommentAlertAttachment[];
+  },
+): Promise<TeamAlertResult> {
+  const db = getDb();
+  const snap = await db.collection('tasks').doc(taskId).get();
+  if (!snap.exists) return { ok: false, path: 'skipped' };
+  const task = snap.data()!;
+
+  const recipientId: string | undefined =
+    opts.recipient === 'moderator' ? task.moderatorId : task.designerId;
+  if (!recipientId) return { ok: false, path: 'skipped' };
+
+  const fromClient = opts.source === 'client';
+  const author = fromClient ? 'العميل' : (opts.commenterName || 'المشرف');
+  const fullText = (opts.commentText || '').trim();
+  const text = fullText.length > 400 ? `${fullText.slice(0, 400)}…` : fullText;
+
+  // ---- Digest throttle (per task + recipient) ----
+  const stateRef = db.collection('taskCommentAlertState').doc(`${taskId}_${recipientId}`);
+  const now = Date.now();
+  let pendingLines: string[] = [];
+  try {
+    const stateSnap = await stateRef.get();
+    const lastSentAt = (stateSnap.data()?.lastSentAt as number) || 0;
+    const pending = stateSnap.data()?.pending;
+    pendingLines = Array.isArray(pending) ? pending.filter((p) => typeof p === 'string') : [];
+    if (now - lastSentAt < COMMENT_ALERT_THROTTLE_MS) {
+      // Too soon — queue this one to ride along with the next alert. The in-app
+      // bell (written by the caller) already covers immediacy.
+      await stateRef.set(
+        { pending: FieldValue.arrayUnion(`${author}: «${text.slice(0, 150)}»`), updatedAt: now },
+        { merge: true },
+      );
+      return { ok: true, path: 'queued' };
+    }
+  } catch {
+    pendingLines = [];
+  }
+
+  const totalNew = pendingLines.length + 1;
+  const heading = fromClient
+    ? '💬 تعليق جديد من العميل على مهمتك'
+    : totalNew > 1
+      ? `💬 ${totalNew} تعليقات جديدة على مهمتك`
+      : '💬 تعليق جديد على مهمتك';
+  const link = `${APP_URL}/dashboard/tasks/${taskId}`;
+  const attachLine =
+    opts.attachmentCount && opts.attachmentCount > 0 ? `📎 مرفقات: ${opts.attachmentCount} ملف` : '';
+
+  const commentBlock =
+    totalNew > 1
+      ? [...pendingLines.map((l) => `• ${l}`), text ? `• ${author}: «${text}»` : ''].filter(Boolean).join('\n')
+      : text
+        ? `✍️ بواسطة: ${author}\n💬 التعليق:\n«${text}»`
+        : `✍️ بواسطة: ${author}`;
+
+  const body = [
+    heading,
+    '',
+    `👤 العميل: ${task.clientName || '—'}`,
+    `🆔 رقم المهمة: ${shortId(task, taskId)}`,
+    commentBlock,
+    attachLine,
+    `⏳ المتبقي على التسليم: ${fmtRemaining(task.dueDate as Timestamp | undefined)}`,
+    '',
+    `🔗 افتح المهمة مباشرة:\n${link}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  // WhatsApp (window-aware). No buttons → the URL renders as a tappable link.
+  const recipient = await getTeamUser(recipientId);
+  const result = await sendTeamAlert({ phone: recipient?.phone, bodyText: body });
+
+  // Mark sent + clear the queue (even if WhatsApp was skipped, FCM below fires —
+  // resetting prevents an ever-growing pending list).
+  try {
+    await stateRef.set({ lastSentAt: now, pending: [], updatedAt: now });
+  } catch {
+    /* non-fatal */
+  }
+
+  // Forward attachments as real media — only on the free-form path (open window).
+  if (result.path === 'text' && opts.attachments?.length && recipient?.phone) {
+    const phoneE164 = safeNormalizePhone(recipient.phone);
+    if (phoneE164) {
+      const to = stripPlus(phoneE164);
+      const media = opts.attachments.slice(0, MAX_FORWARDED_MEDIA);
+      for (const att of media) {
+        try {
+          if (att.type === 'image' || /\.(png|jpe?g|webp)(\?|$)/i.test(att.url)) {
+            await sendImageMessage(to, att.url, `📎 مرفق تعليق — ${task.clientName || ''}`.trim());
+          } else {
+            await sendDocumentMessage(to, att.url, att.name || 'مرفق', `📎 مرفق تعليق — ${task.clientName || ''}`.trim());
+          }
+        } catch (e) {
+          console.error('[comment-alert] media forward failed:', e instanceof Error ? e.message : e);
+        }
+      }
+    }
+  }
+
+  // FCM safety net — works even when the 24h window is closed / no phone on file.
+  await sendPushToUsers({
+    userIds: [recipientId],
+    title: fromClient ? '💬 تعليق جديد من العميل' : heading,
+    body: `${task.clientName || 'مهمة'}${text ? ` — ${text.slice(0, 80)}` : ''}`,
+    event: 'task_status_changed',
+    link: `/dashboard/tasks/${taskId}`,
+  });
+
+  return result;
+}
+
+// ====== Flow 6: "client is rushing" nudge (moderator → designer) ======
+
+const RUSH_COOLDOWN_MS = 5 * 60_000;
+
+/**
+ * One-tap "العميل بيستعجل" nudge from the moderator to the assigned designer:
+ * WhatsApp card (with task link + time remaining) + in-app bell + FCM. A 5-minute
+ * per-task cooldown stops accidental double-taps from spamming the designer.
+ */
+export async function sendTaskRushAlert(
+  taskId: string,
+  byName?: string,
+): Promise<TeamAlertResult & { cooldown?: boolean }> {
+  const db = getDb();
+  const ref = db.collection('tasks').doc(taskId);
+  const snap = await ref.get();
+  if (!snap.exists) return { ok: false, path: 'skipped' };
+  const task = snap.data()!;
+  if (!task.designerId) return { ok: false, path: 'skipped' };
+
+  const last = (task.lastRushAlertAt as Timestamp | undefined)?.toMillis?.() ?? 0;
+  if (Date.now() - last < RUSH_COOLDOWN_MS) {
+    return { ok: false, path: 'skipped', cooldown: true };
+  }
+
+  const now = Timestamp.now();
+  const link = `${APP_URL}/dashboard/tasks/${taskId}`;
+  const body = [
+    '🔥 العميل بيستعجل على المهمة دي',
+    '',
+    `👤 العميل: ${task.clientName || '—'}`,
+    `🆔 رقم المهمة: ${shortId(task, taskId)}`,
+    byName ? `📣 تنبيه من: ${byName}` : '',
+    `⏳ المتبقي على التسليم: ${fmtRemaining(task.dueDate as Timestamp | undefined)}`,
+    '',
+    'يُرجى إعطاؤها أولوية الآن 🙏',
+    `🔗 افتح المهمة مباشرة:\n${link}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const designer = await getTeamUser(task.designerId);
+  const result = await sendTeamAlert({ phone: designer?.phone, bodyText: body });
+
+  // In-app bell.
+  try {
+    await db.collection('notifications').add({
+      userId: task.designerId,
+      title: '🔥 العميل بيستعجل',
+      message: `العميل بيستعجل على مهمة ${task.clientName || ''} — أولوية الآن`,
+      body: `رقم المهمة: ${shortId(task, taskId)}`,
+      link: `/dashboard/tasks/${taskId}`,
+      type: 'task',
+      taskId,
+      isRead: false,
+      createdAt: now,
+    });
+  } catch (e) {
+    console.error('[task-rush] failed to write designer notification:', e);
+  }
+
+  // FCM push.
+  await sendPushToUsers({
+    userIds: [task.designerId],
+    title: '🔥 العميل بيستعجل',
+    body: `${task.clientName || 'مهمة'} — مطلوب أولوية الآن`,
+    event: 'task_status_changed',
+    link: `/dashboard/tasks/${taskId}`,
+  });
+
+  await ref.update({ lastRushAlertAt: now });
+  return result;
 }

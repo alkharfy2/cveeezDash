@@ -38,6 +38,7 @@ export const STORAGE_FOLDERS = {
   PAYMENT_2: 'payment_2',
   DELIVERY: 'delivery',
   CV: 'cv',
+  COMMENTS: 'comments',
 } as const;
 
 export type StorageFolder = typeof STORAGE_FOLDERS[keyof typeof STORAGE_FOLDERS];

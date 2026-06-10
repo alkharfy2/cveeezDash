@@ -156,10 +156,13 @@ service cloud.firestore {
       // الإنشاء: أي مستخدم مصادق يمكنه إضافة تعليق
       allow create: if isAuthenticated();
 
-      // التحديث: صاحب التعليق أو الأدمن
+      // التحديث: صاحب التعليق أو الأدمن — أو أي مستخدم مصادق إذا اقتصر
+      // التعديل على حقول التفاعل/الحل (👍 ✅ / تم الحل) دون المساس بالنص
       allow update: if isAuthenticated() && (
         resource.data.userId == request.auth.uid ||
-        isAdmin()
+        isAdmin() ||
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['reactions', 'resolved', 'resolvedBy', 'resolvedByName', 'resolvedAt'])
       );
 
       // الحذف: صاحب التعليق أو الأدمن

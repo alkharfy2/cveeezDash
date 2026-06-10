@@ -36,21 +36,24 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'conversation_mismatch' }, { status: 403 });
   }
 
+  // desc + reverse = the LAST 100 messages (asc+limit would return the FIRST 100
+  // and silently hide recent messages in long conversations).
   const msgsSnap = await db
     .collection('whatsapp_messages')
     .where('conversationId', '==', conversationId)
-    .orderBy('timestamp', 'asc')
+    .orderBy('timestamp', 'desc')
     .limit(100)
     .get();
 
-  const messages = msgsSnap.docs.map((d) => {
+  const messages = msgsSnap.docs.reverse().map((d) => {
     const m = d.data();
     return {
       id: d.id,
       direction: m.direction || 'inbound',
       type: m.type || 'text',
       text: m.content?.text || m.content?.caption || '',
-      mediaUrl: m.content?.mediaUrl || '',
+      // storedMediaUrl is our permanent R2 copy; Meta's mediaUrl expires.
+      mediaUrl: m.content?.storedMediaUrl || m.content?.mediaUrl || '',
       timestamp: m.timestamp?.toMillis?.() ?? 0,
       status: m.status || '',
       sentByName: m.sentByName || '',

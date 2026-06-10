@@ -286,7 +286,14 @@ export async function notifyTaskOverdue(
 }
 
 /**
- * Notify when a comment is added to a task
+ * Notify when a comment is added to a task.
+ *
+ * Sends the assigned designer:
+ *  1) the in-app bell notification (Firestore), and
+ *  2) a WhatsApp alert carrying a direct link to the task + the commenter, the
+ *     comment text, the time remaining, the client name and the task number
+ *     (window-aware, with an FCM safety net) — handled server-side by
+ *     /api/whatsapp/task-comment.
  */
 export async function notifyCommentAdded(
   firestore: Firestore,
@@ -294,20 +301,55 @@ export async function notifyCommentAdded(
   taskDisplayId: string,
   clientName: string,
   commenterName: string,
-  designerId: string
+  recipientId: string,
+  opts?: {
+    commentText?: string;
+    source?: 'client' | 'internal';
+    attachmentCount?: number;
+    /** Who the recipient is on the task — drives the WhatsApp routing. */
+    recipientRole?: 'designer' | 'moderator';
+    attachments?: { url: string; name?: string; type?: string }[];
+  }
 ): Promise<void> {
-  // إرسال إشعار للمصمم المسؤول عن المهمة
-  if (designerId) {
-    await createNotification({
-      firestore,
-      userId: designerId,
-      title: 'تعليق جديد على المهمة',
-      message: `${commenterName} أضاف تعليق على مهمة ${clientName}`,
-      body: `رقم المهمة: #${taskDisplayId.slice(-8)}`,
-      link: `/dashboard/tasks/${taskId}`,
-      type: 'task',
-      taskId,
-    });
+  if (!recipientId) return;
+
+  // (1) In-app bell notification for the recipient.
+  await createNotification({
+    firestore,
+    userId: recipientId,
+    title: opts?.source === 'client' ? 'تعليق جديد من العميل' : 'تعليق جديد على المهمة',
+    message:
+      opts?.source === 'client'
+        ? `تعليق من العميل على مهمة ${clientName}`
+        : `${commenterName} أضاف تعليق على مهمة ${clientName}`,
+    body: `رقم المهمة: #${taskDisplayId.slice(-8)}`,
+    link: `/dashboard/tasks/${taskId}`,
+    type: 'task',
+    taskId,
+  });
+
+  // (2) WhatsApp alert (fire-and-forget with the commenter's ID token; the route
+  // accepts operators AND the task's assigned designer). Includes the attachment
+  // URLs so images can be forwarded into the chat. Never blocks the comment.
+  try {
+    const idToken = await getAuth().currentUser?.getIdToken();
+    if (idToken) {
+      fetch('/api/whatsapp/task-comment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({
+          taskId,
+          commentText: opts?.commentText || '',
+          commenterName,
+          source: opts?.source || 'internal',
+          recipient: opts?.recipientRole || 'designer',
+          attachmentCount: opts?.attachmentCount || 0,
+          attachments: opts?.attachments || [],
+        }),
+      }).catch(() => {});
+    }
+  } catch {
+    /* non-fatal — the in-app notification above already fired */
   }
 }
 
