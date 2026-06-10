@@ -10,6 +10,7 @@ import { Loader2, Sparkles, Settings2, Zap } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ConversationList, type ConversationItem } from '@/components/whatsapp/conversation-list';
 import { ChatPanel } from '@/components/whatsapp/chat-panel';
+import { JumpToConversation } from '@/components/whatsapp/jump-to-conversation';
 import { Button } from '@/components/ui/button';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
 import Link from 'next/link';
@@ -68,6 +69,7 @@ export default function WhatsAppInboxPage() {
   const [selectedConv, setSelectedConv] = useState<ConversationItem | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileShowChat, setMobileShowChat] = useState(false);
+  const [jumpOpen, setJumpOpen] = useState(false);
   const [channelFilter, setChannelFilter] = useState<'all' | WhatsAppChannel>('all');
   // Month filter (web only — null = all/recent, "YYYY-MM" = specific month)
   const [monthFilter, setMonthFilter] = useState<string | null>(null);
@@ -150,6 +152,19 @@ export default function WhatsAppInboxPage() {
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, [mobileShowChat]);
+
+  // Ctrl/Cmd+K → open the jump-to-conversation palette (only for inbox roles).
+  useEffect(() => {
+    if (!ALLOWED_ROLES.includes(userRole || '')) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        setJumpOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [userRole]);
 
   // Keep ref in sync with selected conversation. Stored as "id|channel" because
   // conversation doc IDs are bare phone numbers in BOTH collections — a client
@@ -580,6 +595,14 @@ export default function WhatsAppInboxPage() {
         />
       </div>
       </div>
+
+      {/* Ctrl/Cmd+K jump-to-conversation palette */}
+      <JumpToConversation
+        open={jumpOpen}
+        onOpenChange={setJumpOpen}
+        conversations={allConversations}
+        onSelect={handleSelectConversation}
+      />
     </div>
   );
 }

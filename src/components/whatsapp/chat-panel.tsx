@@ -2039,7 +2039,14 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             >
               {downloadLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
             </Button>
-            <ClientInfoPanel conversationId={conversation.id} channel={channel} />
+            <ClientInfoPanel
+              conversationId={conversation.id}
+              channel={channel}
+              linkedTaskId={linkedTaskId}
+              qcScore={convQc?.score ?? null}
+              source={conversation.source}
+              fromAd={!!conversation.ctwaClid}
+            />
             <InternalNotes conversationId={conversation.id} userId={userId} channel={channel} />
             <TransferDialog
               conversationId={conversation.id}
@@ -3224,7 +3231,14 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
 
             {/* Components with their own dialogs — render their trigger buttons inline as items */}
             <div className="flex items-center gap-3 px-3 py-2 rounded-lg">
-              <ClientInfoPanel conversationId={conversation.id} channel={channel} />
+              <ClientInfoPanel
+                conversationId={conversation.id}
+                channel={channel}
+                linkedTaskId={linkedTaskId}
+                qcScore={convQc?.score ?? null}
+                source={conversation.source}
+                fromAd={!!conversation.ctwaClid}
+              />
               <span className="text-sm font-medium">معلومات العميل</span>
             </div>
             <div className="flex items-center gap-3 px-3 py-2 rounded-lg">

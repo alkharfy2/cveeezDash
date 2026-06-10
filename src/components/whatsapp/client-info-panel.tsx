@@ -24,6 +24,9 @@ import {
   Link2,
   ExternalLink,
   Loader2,
+  ClipboardList,
+  ShieldCheck,
+  Megaphone,
 } from 'lucide-react';
 
 import { type WhatsAppChannel } from '@/lib/channel-config';
@@ -64,6 +67,12 @@ interface ConversationData {
 interface ClientInfoPanelProps {
   conversationId: string | null;
   channel?: WhatsAppChannel;
+  /** Consolidated "info drawer" extras passed from ChatPanel (it already holds
+   *  these), so the moderator sees everything in one place. */
+  linkedTaskId?: string | null;
+  qcScore?: number | null;
+  source?: string;
+  fromAd?: boolean;
 }
 
 function formatDate(ts: { _seconds: number } | undefined): string {
@@ -87,7 +96,7 @@ function getStageBadge(stage: string): { label: string; className: string } {
   return stages[stage] || { label: stage, className: 'bg-gray-100 text-gray-700' };
 }
 
-export function ClientInfoPanel({ conversationId, channel = 'cveeez' }: ClientInfoPanelProps) {
+export function ClientInfoPanel({ conversationId, channel = 'cveeez', linkedTaskId, qcScore, source, fromAd }: ClientInfoPanelProps) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [client, setClient] = useState<ClientData | null>(null);
@@ -137,6 +146,35 @@ export function ClientInfoPanel({ conversationId, channel = 'cveeez' }: ClientIn
           </div>
         ) : (
           <div className="space-y-4 mt-4">
+            {/* Quick links — task, QC, campaign (passed from ChatPanel) */}
+            {(linkedTaskId || (qcScore != null) || fromAd || source) && (
+              <div className="border rounded-lg p-3 bg-card space-y-2">
+                {linkedTaskId && (
+                  <a
+                    href={`/dashboard/tasks/${linkedTaskId}`}
+                    className="flex items-center gap-2 text-sm text-violet-600 dark:text-violet-400 hover:underline"
+                  >
+                    <ClipboardList className="h-4 w-4 shrink-0" />
+                    <span>المهمة المرتبطة</span>
+                    <ExternalLink className="h-3 w-3 shrink-0 opacity-60" />
+                  </a>
+                )}
+                {qcScore != null && (
+                  <div className="flex items-center gap-2 text-sm">
+                    <ShieldCheck className={`h-4 w-4 shrink-0 ${qcScore >= 5 ? 'text-green-600' : qcScore >= 3 ? 'text-amber-600' : 'text-red-600'}`} />
+                    <span className="text-muted-foreground">تقييم الجودة (QC):</span>
+                    <span className="font-medium">{qcScore}/6</span>
+                  </div>
+                )}
+                {(fromAd || source) && (
+                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Megaphone className="h-4 w-4 shrink-0" />
+                    <span>{fromAd ? 'وصل عبر إعلان (CTWA)' : `المصدر: ${source === 'whatsapp' ? 'واتساب' : source}`}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Client Card */}
             {client ? (
               <div className="border rounded-lg p-4 bg-card">

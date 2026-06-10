@@ -248,6 +248,22 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
     loadSnippets();
   }, [loadSnippets]);
 
+  // Alt+1/2/3 load the matching generated variant into the composer for editing.
+  // Alt (not a bare digit) so it never collides with typing in the message box.
+  useEffect(() => {
+    if (collapsed || variants.length === 0) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      const n = parseInt(e.key, 10);
+      if (n >= 1 && n <= variants.length) {
+        e.preventDefault();
+        onUseReply(variants[n - 1].reply);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [collapsed, variants, onUseReply]);
+
   if (!conversationId) return null;
 
   return (
@@ -440,7 +456,7 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
           {/* 3 Variants */}
           {variants.length > 0 && (
             <div className="grid gap-2 pt-1">
-              {variants.map((v) => {
+              {variants.map((v, vi) => {
                 const styles = VARIANT_STYLES[v.style];
                 return (
                   <div
@@ -457,6 +473,9 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
                         <span className="text-xs font-semibold">{v.label}</span>
                         <span className="text-[10px] opacity-70">— {v.description}</span>
                       </div>
+                      <kbd className="text-[9px] px-1 py-0.5 rounded bg-black/5 dark:bg-white/10 text-muted-foreground shrink-0" title="اختصار: Alt + الرقم لتحميل الرد">
+                        Alt+{vi + 1}
+                      </kbd>
                     </div>
                     <p className="text-sm leading-relaxed text-foreground/90 whitespace-pre-wrap">
                       {v.reply}
