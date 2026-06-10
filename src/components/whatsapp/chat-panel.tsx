@@ -163,6 +163,9 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   const emojiPickerRef = useRef<HTMLDivElement>(null);
   const emojiPickerMobileRef = useRef<HTMLDivElement>(null);
 
+  // Quick replies loaded once for the inline "/shortcut" expander in the composer.
+  const [quickReplyList, setQuickReplyList] = useState<{ id: string; title: string; text: string; shortcut: string }[]>([]);
+
   // Bottom sheet for "more" actions
   const [moreOpen, setMoreOpen] = useState(false);
   // Bottom sheet for composer tools on mobile
@@ -583,6 +586,30 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     el.style.height = Math.min(el.scrollHeight, 120) + 'px';
   }, [text]);
 
+  // Load quick replies once for the inline "/shortcut" composer expander.
+  useEffect(() => {
+    let cancelled = false;
+    apiFetch('/api/whatsapp/quick-replies')
+      .then((r) => r.json())
+      .then((data) => { if (!cancelled && data.replies) setQuickReplyList(data.replies); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  // When the composer holds a single "/token", surface matching quick replies.
+  // Matches by shortcut first, then title — capped to keep the strip compact.
+  const slashMatches = useMemo(() => {
+    const m = /^\/(\S*)$/.exec(text);
+    if (!m) return [];
+    const q = m[1].toLowerCase();
+    return quickReplyList
+      .filter((r) =>
+        r.shortcut?.toLowerCase().includes(q) ||
+        r.title?.toLowerCase().includes(q)
+      )
+      .slice(0, 5);
+  }, [text, quickReplyList]);
+
   // Search: auto-scroll to active result
   useEffect(() => {
     if (searchResults.length > 0 && searchResults[searchIndex]) {
@@ -969,6 +996,20 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // When the "/shortcut" suggestion strip is open, Enter inserts the top match
+    // (expanding the quick reply) and Escape dismisses it — neither sends.
+    if (slashMatches.length > 0) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        setText(slashMatches[0].text);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setText('');
+        return;
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSend();
@@ -1341,12 +1382,9 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   };
 
   // Upload and send file
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  // Core upload path — shared by the file input, drag-&-drop, and paste-image.
+  const uploadAndSendFile = async (file: File) => {
     if (!file || !conversation || sending || windowExpired) return;
-    
-    // Reset file input
-    if (fileInputRef.current) fileInputRef.current.value = '';
 
     // Determine media type
     let mediaType: string;
@@ -1415,6 +1453,28 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     setSending(false);
   };
 
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (fileInputRef.current) fileInputRef.current.value = ''; // allow re-picking the same file
+    if (file) uploadAndSendFile(file);
+  };
+
+  // Drag-&-drop and clipboard-paste of files/images onto the chat.
+  const [dragActive, setDragActive] = useState(false);
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragActive(false);
+    if (sending || windowExpired) return;
+    const file = e.dataTransfer.files?.[0];
+    if (file) uploadAndSendFile(file);
+  };
+  const handlePaste = (e: React.ClipboardEvent) => {
+    if (sending || windowExpired) return;
+    const file = Array.from(e.clipboardData.files || [])[0];
+    // Only intercept real files (pasted images/screenshots); plain text falls through.
+    if (file) { e.preventDefault(); uploadAndSendFile(file); }
+  };
+
   // Map reactions onto their target messages (WhatsApp-style); the latest
   // reaction per target wins. Empty emoji = reaction removed. Memoized so it
   // only recomputes when the message list actually changes.
@@ -1461,7 +1521,20 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   }
 
   return (
-    <div className="flex flex-col h-full">
+    <div
+      className="flex flex-col h-full relative"
+      onDragOver={(e) => { if (e.dataTransfer.types.includes('Files') && !windowExpired) { e.preventDefault(); setDragActive(true); } }}
+      onDragLeave={(e) => { if (e.currentTarget === e.target) setDragActive(false); }}
+      onDrop={handleDrop}
+    >
+      {/* Drag-to-upload overlay */}
+      {dragActive && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-emerald-500/10 border-2 border-dashed border-emerald-500 rounded-lg pointer-events-none">
+          <div className="bg-white dark:bg-slate-900 px-4 py-2 rounded-full shadow text-sm font-medium text-emerald-700 dark:text-emerald-300">
+            أفلت الملف هنا لإرساله 📎
+          </div>
+        </div>
+      )}
       {/* Header */}
       <div className="wa-chat-header px-2 sm:px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 shrink-0 md:space-y-1">
         {/* Row 1 — Mobile compact: Back + Avatar + Name(+phone) + Lead chip + Kebab — single row */}
@@ -2847,11 +2920,33 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
           onChange={handleFileUpload}
           className="hidden"
         />
+        {/* "/shortcut" quick-reply suggestions — type "/" then a shortcut/title;
+            Enter or click expands the reply into the composer. */}
+        {slashMatches.length > 0 && (
+          <div className="px-2 sm:px-3 pb-1">
+            <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm overflow-hidden max-h-48 overflow-y-auto">
+              {slashMatches.map((qr, i) => (
+                <button
+                  key={qr.id}
+                  type="button"
+                  onClick={() => { setText(qr.text); inputRef.current?.focus(); }}
+                  className="w-full flex items-start gap-2 px-3 py-1.5 text-start hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                >
+                  <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5">
+                    {qr.shortcut ? `/${qr.shortcut}` : qr.title}
+                    {i === 0 && <span className="ms-1 text-[9px] text-muted-foreground">⏎</span>}
+                  </span>
+                  <span className="text-[11px] text-muted-foreground truncate flex-1">{qr.text}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {/* Input row */}
         <div className="wa-composer flex items-end gap-1.5 sm:gap-2 px-2 sm:px-3 pb-2 pt-1">
           <textarea
             ref={inputRef}
-            placeholder={windowExpired ? "النافذة مغلقة — استخدم قالب Template ↑" : "اكتب رسالة..."}
+            placeholder={windowExpired ? "النافذة مغلقة — استخدم قالب Template ↑" : "اكتب رسالة... (أو /اختصار)"}
             value={text}
             onChange={(e) => {
               setText(e.target.value);
@@ -2867,6 +2962,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
               }
             }}
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
             disabled={sending || windowExpired}
             rows={1}
             className="flex-1 resize-none rounded-full border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-4 py-2 text-base sm:text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-0 disabled:cursor-not-allowed disabled:opacity-50 max-h-[120px] min-h-[40px]"
