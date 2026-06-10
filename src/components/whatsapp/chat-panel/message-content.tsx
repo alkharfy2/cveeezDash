@@ -1,7 +1,7 @@
 'use client';
 // Presentational message renderers extracted verbatim from chat-panel.tsx
 // (Phase 2 decomposition) — no behavior change.
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Check,
   CheckCheck,
@@ -36,6 +36,15 @@ export function StatusIcon({ status }: { status: string }) {
 export function MessageContent({ msg }: { msg: MessageItem }) {
   const [lightboxOpen, setLightboxOpen] = useState(false);
 
+  // Close the image lightbox on Escape (it's a bespoke overlay, not a Radix
+  // Dialog, so it had no keyboard close).
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setLightboxOpen(false); };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [lightboxOpen]);
+
   switch (msg.type) {
     case 'image':
       return (
@@ -50,6 +59,9 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
               />
               {lightboxOpen && (
                 <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="عرض الصورة"
                   className="fixed inset-0 z-[100] bg-black/80 flex items-center justify-center p-4"
                   onClick={() => setLightboxOpen(false)}
                 >

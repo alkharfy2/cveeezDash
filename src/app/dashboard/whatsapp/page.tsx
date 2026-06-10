@@ -28,6 +28,22 @@ function getStartOfYesterdayTimestamp(): Timestamp {
   return Timestamp.fromDate(yesterday);
 }
 
+// Cheap signature of the fields the chat panel actually renders from the
+// conversation doc. Used to skip setSelectedConv (and the resulting re-render
+// of the ~3000-line ChatPanel) when a snapshot carries no relevant change.
+function convSignature(c: ConversationItem): string {
+  const x = c as unknown as Record<string, unknown>;
+  return [
+    c.lastMessageAt?.seconds ?? 0,
+    (x.unreadCount as number) ?? 0,
+    (x.status as string) ?? '',
+    (x.aiPaused as boolean) ?? false,
+    (x.assignedModeratorId as string) ?? '',
+    (x.serviceWindowExpiresAt as { seconds?: number } | undefined)?.seconds ?? 0,
+    ((x.tags as string[]) ?? []).join(','),
+  ].join('|');
+}
+
 function getMonthRange(monthKey: string): { start: Timestamp; end: Timestamp } {
   // monthKey format: "YYYY-MM" e.g. "2026-04"
   const [yearStr, monthStr] = monthKey.split('-');
@@ -61,6 +77,9 @@ export default function WhatsAppInboxPage() {
   const [activeModerators, setActiveModerators] = useState<{ id: string; name: string }[]>([]);
   const [selectedModeratorId, setSelectedModeratorId] = useState<string | null>(null);
   const selectedConvRef = useRef<string | null>(null);
+  // Signature of the currently-displayed selected conversation — lets the
+  // snapshot handlers skip no-op setSelectedConv calls.
+  const selectedSigRef = useRef<string | null>(null);
   const pendingNewConvRef = useRef<{ id: string; channel: WhatsAppChannel } | null>(null);
 
   const userRole = (user as { role?: string })?.role;
@@ -139,7 +158,8 @@ export default function WhatsAppInboxPage() {
   // channel (wrong send endpoint + wrong messages collection).
   useEffect(() => {
     selectedConvRef.current = selectedConv ? `${selectedConv.id}|${selectedConv.channel || 'cveeez'}` : null;
-  }, [selectedConv?.id, selectedConv?.channel]);
+    selectedSigRef.current = selectedConv ? convSignature(selectedConv) : null;
+  }, [selectedConv]);
 
   // Auth guard
   useEffect(() => {
@@ -233,7 +253,11 @@ export default function WhatsAppInboxPage() {
         const [cid, cch] = currentKey.split('|');
         if (cch === 'cveeez') {
           const updated = convs.find((c) => c.id === cid);
-          if (updated) setSelectedConv(updated);
+          // Skip if nothing the chat panel renders actually changed.
+          if (updated && convSignature(updated) !== selectedSigRef.current) {
+            selectedSigRef.current = convSignature(updated);
+            setSelectedConv(updated);
+          }
         }
       }
 
@@ -249,9 +273,11 @@ export default function WhatsAppInboxPage() {
       }
     };
 
+    // No includeMetadataChanges: we never read snapshot.metadata, and enabling
+    // it doubled every local write into a pending + acknowledged snapshot, each
+    // remapping ~1000 docs and re-rendering the list for no visible change.
     const unsubRecent = onSnapshot(
       recentQ,
-      { includeMetadataChanges: true },
       (snapshot) => {
         recentConvsCache = snapshot.docs.map((doc) => ({
           id: doc.id,
@@ -347,7 +373,10 @@ export default function WhatsAppInboxPage() {
         const [cid, cch] = currentKey.split('|');
         if (cch === 'promptmaster') {
           const updated = convs.find((c) => c.id === cid);
-          if (updated) setSelectedConv(updated);
+          if (updated && convSignature(updated) !== selectedSigRef.current) {
+            selectedSigRef.current = convSignature(updated);
+            setSelectedConv(updated);
+          }
         }
       }
 
@@ -364,7 +393,6 @@ export default function WhatsAppInboxPage() {
 
     const unsubRecent = onSnapshot(
       recentQ,
-      { includeMetadataChanges: true },
       (snapshot) => {
         recentSalesCache = snapshot.docs.map((doc) => ({
           id: doc.id,

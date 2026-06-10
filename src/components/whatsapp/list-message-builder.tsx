@@ -269,7 +269,7 @@ export function ListMessageBuilder({ onSend, disabled }: ListMessageBuilderProps
         </DialogHeader>
 
         {view === 'browse' && (
-          <ScrollArea className="flex-1 -mx-6 px-6">
+          <ScrollArea className="flex-1 min-h-0 -mx-6 px-6">
             {loading ? (
               <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin" /></div>
             ) : templates.length === 0 ? (
@@ -336,9 +336,13 @@ export function ListMessageBuilder({ onSend, disabled }: ListMessageBuilderProps
         )}
 
         {view === 'edit' && (
-          <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-3 overflow-hidden">
-            {/* Editor */}
-            <ScrollArea className="h-[55vh] pr-2">
+          // On mobile the two panes stack (grid-cols-1); letting the whole
+          // container scroll keeps the live-preview reachable. On md+ each pane
+          // gets its own fixed-height scroll.
+          <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 gap-3 overflow-y-auto md:overflow-hidden">
+            {/* Editor — plain overflow div (md only) to avoid Radix ScrollArea's
+                max-h trap; on mobile it flows into the scrolling container. */}
+            <div className="md:h-[55vh] md:overflow-y-auto md:pr-2 overscroll-contain">
               <div className="space-y-2.5">
                 <div>
                   <Label className="text-xs">اسم النموذج (داخلي للإدارة)</Label>
@@ -418,10 +422,10 @@ export function ListMessageBuilder({ onSend, disabled }: ListMessageBuilderProps
                   مفعّل (يرسله الـ AI تلقائياً عند المطابقة)
                 </label>
               </div>
-            </ScrollArea>
+            </div>
 
             {/* Live preview */}
-            <div className="bg-emerald-50 dark:bg-emerald-950/30 rounded-lg p-3 overflow-y-auto h-[55vh]">
+            <div className="bg-emerald-50 dark:bg-emerald-950/30 rounded-lg p-3 md:overflow-y-auto md:h-[55vh]">
               <p className="text-[10px] text-emerald-700 dark:text-emerald-300 mb-2 font-medium">📱 معاينة الواتساب</p>
               <div className="bg-white dark:bg-slate-900 rounded-lg shadow-sm border border-slate-200 dark:border-slate-700 overflow-hidden">
                 {form.header && (

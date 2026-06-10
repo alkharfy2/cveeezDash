@@ -573,6 +573,16 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [showEmojiPicker]);
 
+  // Auto-grow the composer for ANY text change, including programmatic inserts
+  // (Co-Pilot "تعديل", quick replies, emoji). The onChange handler only fires on
+  // typing, so inserted multi-line drafts used to stay crammed in the 40px box.
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight, 120) + 'px';
+  }, [text]);
+
   // Search: auto-scroll to active result
   useEffect(() => {
     if (searchResults.length > 0 && searchResults[searchIndex]) {
@@ -1457,7 +1467,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         {/* Row 1 — Mobile compact: Back + Avatar + Name(+phone) + Lead chip + Kebab — single row */}
         <div className="flex md:hidden items-center gap-1.5">
           {showBackButton && (
-            <Button variant="ghost" size="icon" className="shrink-0 h-8 w-8 -ms-1" onClick={onBack}>
+            <Button variant="ghost" size="icon" className="shrink-0 h-8 w-8 -ms-1" onClick={onBack} title="رجوع" aria-label="رجوع لقائمة المحادثات">
               <ArrowRight className="h-4 w-4" />
             </Button>
           )}
@@ -1582,7 +1592,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         {/* Row 1 — Desktop: Back + Avatar + Name + Lead */}
         <div className="hidden md:flex items-center gap-2">
           {showBackButton && (
-            <Button variant="ghost" size="icon" className="shrink-0 h-8 w-8" onClick={onBack}>
+            <Button variant="ghost" size="icon" className="shrink-0 h-8 w-8" onClick={onBack} title="رجوع" aria-label="رجوع لقائمة المحادثات">
               <ArrowRight className="h-4 w-4" />
             </Button>
           )}

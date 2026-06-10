@@ -4,7 +4,6 @@ import { apiFetch } from '@/lib/api-client';
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { StickyNote, Trash2, Loader2 } from 'lucide-react';
 import { type WhatsAppChannel } from '@/lib/channel-config';
@@ -91,12 +90,12 @@ export function InternalNotes({ conversationId, userId, userName, channel = 'cve
           <StickyNote className="h-3.5 w-3.5" />
         </Button>
       </SheetTrigger>
-      <SheetContent side="left" className="w-80 sm:w-96">
-        <SheetHeader>
+      <SheetContent side="left" className="w-80 sm:w-96 flex flex-col">
+        <SheetHeader className="shrink-0">
           <SheetTitle>📝 ملاحظات داخلية</SheetTitle>
         </SheetHeader>
-        <div className="mt-4 space-y-3">
-          <div className="space-y-2">
+        <div className="mt-4 flex flex-col flex-1 min-h-0 gap-3">
+          <div className="space-y-2 shrink-0">
             <Textarea
               placeholder="أكتب ملاحظة للفريق..."
               value={newNote}
@@ -114,7 +113,10 @@ export function InternalNotes({ conversationId, userId, userName, channel = 'cve
               إضافة ملاحظة
             </Button>
           </div>
-          <ScrollArea className="h-[calc(100vh-200px)]">
+          {/* flex-1 + min-h-0 so the list always fills the remaining height and
+              scrolls — the old h-[calc(100vh-200px)] magic number pushed the
+              bottom of long note lists off-screen. */}
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
             {loading ? (
               <div className="flex justify-center py-8">
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -141,7 +143,7 @@ export function InternalNotes({ conversationId, userId, userName, channel = 'cve
                 ))}
               </div>
             )}
-          </ScrollArea>
+          </div>
         </div>
       </SheetContent>
     </Sheet>

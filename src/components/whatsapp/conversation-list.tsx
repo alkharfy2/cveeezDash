@@ -274,16 +274,23 @@ export function ConversationList({
     );
   }
 
-  // Whether any filter is active (used to hint user that filters are applied when collapsed)
-  const hasActiveFilter = !!activeTag || !!activeStatus || unreadOnly || (channelFilter && channelFilter !== 'all') || !!monthFilter;
+  // Whether any filter is active (used to hint user that filters are applied when
+  // collapsed). Includes the parent-owned mineOnly + moderator filters, which were
+  // silently filtering the list with no "filters active" indicator.
+  const hasActiveFilter = !!activeTag || !!activeStatus || unreadOnly ||
+    (channelFilter && channelFilter !== 'all') || !!monthFilter ||
+    mineOnly || !!selectedModeratorId;
 
   // Reset every filter in one click (clears local + parent-owned filters).
   const clearAllFilters = () => {
     setActiveTag(null);
     setActiveStatus(null);
     setUnreadOnly(false);
+    setShowMoreTags(false);
     onChannelFilterChange?.('all');
     onMonthFilterChange?.(null);
+    onMineOnlyChange?.(false);
+    onSelectedModeratorChange?.(null);
   };
 
   return (
@@ -411,6 +418,7 @@ export function ConversationList({
           {/* My conversations toggle — moderators only (parent gates by passing the handler) */}
           {onMineOnlyChange && (
             <button
+              aria-pressed={mineOnly}
               onClick={() => onMineOnlyChange(!mineOnly)}
               className={cn(
                 'px-2 py-0.5 rounded text-[11px] transition-all border w-fit',
@@ -454,6 +462,7 @@ export function ConversationList({
             ] as const).map(st => (
               <button
                 key={st.id || 'all'}
+                aria-pressed={activeStatus === st.id}
                 onClick={() => setActiveStatus(activeStatus === st.id ? null : st.id)}
                 className={cn(
                   'px-2 py-0.5 rounded text-[11px] transition-all',
@@ -465,6 +474,7 @@ export function ConversationList({
               </button>
             ))}
             <button
+              aria-pressed={unreadOnly}
               onClick={() => setUnreadOnly(v => !v)}
               className={cn(
                 'px-2 py-0.5 rounded text-[11px] transition-all',
@@ -476,8 +486,9 @@ export function ConversationList({
             </button>
           </div>
 
-          {/* Tag Filter — wraps on mobile, scrolls on desktop if too many */}
-          <div className="flex gap-1 flex-wrap sm:flex-nowrap sm:overflow-x-auto min-w-0 pb-1">
+          {/* Tag Filter — wraps on all sizes (was sm:flex-nowrap + overflow-x-auto,
+              which clipped the trailing "المزيد" toggle off-screen in RTL). */}
+          <div className="flex gap-1 flex-wrap min-w-0">
             {(() => {
               const ALL_TAGS: { id: string; label: string; color: string; secondary?: boolean }[] = [
                 { id: 'vip', label: '⭐ VIP', color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300' },
@@ -499,6 +510,7 @@ export function ConversationList({
                   {tags.map(tag => (
                     <button
                       key={tag.id}
+                      aria-pressed={activeTag === tag.id}
                       onClick={() => setActiveTag(activeTag === tag.id ? null : tag.id)}
                       className={cn(
                         'px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap border transition-all shrink-0',
@@ -525,25 +537,40 @@ export function ConversationList({
       {/* Conversation list */}
       <ScrollArea className="flex-1 [&>div>div]:!block">
         {filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
+          <div className="flex flex-col items-center justify-center py-12 text-muted-foreground px-4 text-center">
             <MessageSquare className="h-10 w-10 mb-2 opacity-40" />
             <p className="text-sm">
-              {searchQuery ? 'لا توجد نتائج' : 'لا توجد محادثات'}
+              {searchQuery ? 'لا توجد نتائج'
+                : hasActiveFilter ? 'لا توجد محادثات مطابقة للفلاتر'
+                : 'لا توجد محادثات'}
             </p>
+            {hasActiveFilter && !searchQuery && (
+              <Button variant="outline" size="sm" className="mt-3 h-7 text-xs" onClick={clearAllFilters}>
+                <X className="h-3 w-3 me-1" /> مسح كل الفلاتر
+              </Button>
+            )}
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800/50">
             {filtered.map((conv) => {
               const chConfig = conv.channel ? CHANNELS[conv.channel] : null;
               return (
-              <button
+              <div
                 key={conv.id + (conv.channel || '')}
+                role="button"
+                tabIndex={0}
+                aria-current={selectedId === conv.id && (!selectedChannel || selectedChannel === conv.channel) ? 'true' : undefined}
                 onClick={() => onSelect(conv)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(conv); }
+                }}
                 className={cn(
+                  // role=button div (not <button>) so the quick-reply trigger
+                  // button below is valid HTML (no button-in-button) and reachable.
                   // Perf: browser skips layout/paint for off-screen rows
                   // (near-virtualization, zero JS); intrinsic-size ~72px keeps the
                   // scrollbar stable; falls back to normal where unsupported.
-                  'w-full flex items-start gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2.5 sm:py-3 text-start transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 group [content-visibility:auto] [contain-intrinsic-size:auto_72px]',
+                  'w-full flex items-start gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2.5 sm:py-3 text-start cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 group [content-visibility:auto] [contain-intrinsic-size:auto_72px]',
                   (conv.tags?.includes('purchased') || conv.tags?.includes('completed')) && 'bg-sky-50 dark:bg-sky-900/20 hover:bg-sky-100 dark:hover:bg-sky-900/30',
                   selectedId === conv.id && (!selectedChannel || selectedChannel === conv.channel) && 'bg-emerald-50 dark:bg-emerald-900/20 hover:bg-emerald-50 dark:hover:bg-emerald-900/20',
                   chConfig && `border-s-[3px] ${chConfig.borderColor}`
@@ -590,6 +617,7 @@ export function ConversationList({
                       {conv.unreadCount > 0 && (
                         <Badge
                           variant="default"
+                          aria-label={`${conv.unreadCount} رسائل غير مقروءة`}
                           className="bg-emerald-500 text-white h-5 min-w-[20px] rounded-full flex items-center justify-center text-[11px] font-bold px-1.5"
                         >
                           {conv.unreadCount}
@@ -659,7 +687,7 @@ export function ConversationList({
                     ? conv.serviceWindowExpiresAt.seconds * 1000 <= Date.now()
                     : true;
                   return (
-                    <div className="hidden md:block shrink-0 self-center opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="hidden md:block shrink-0 self-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
                       <Popover
                         open={quickReplyTarget?.id === conv.id && quickReplyTarget?.channel === conv.channel}
                         onOpenChange={(open) => {
@@ -720,7 +748,7 @@ export function ConversationList({
                     </div>
                   );
                 })()}
-              </button>
+              </div>
               );
             })}
           </div>

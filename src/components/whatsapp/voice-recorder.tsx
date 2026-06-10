@@ -102,31 +102,32 @@ export function VoiceRecorder({ onSend, disabled }: VoiceRecorderProps) {
 
   if (recording) {
     return (
-      <div className="flex items-center gap-2 bg-red-50 dark:bg-red-900/20 rounded-full px-3 py-1 animate-in fade-in">
+      <div className="flex items-center gap-1 bg-red-50 dark:bg-red-900/20 rounded-full px-2 py-0.5 animate-in fade-in">
         <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
         <span className="text-xs font-mono text-red-600 dark:text-red-400 min-w-[40px]">{formatDuration(duration)}</span>
-        <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500" onClick={cancelRecording} title="إلغاء">
-          <Trash2 className="h-3.5 w-3.5" />
+        <Button variant="ghost" size="icon" className="h-10 w-10 text-red-500" onClick={cancelRecording} title="إلغاء" aria-label="إلغاء التسجيل">
+          <Trash2 className="h-4 w-4" />
         </Button>
-        <Button variant="ghost" size="icon" className="h-7 w-7 text-red-600" onClick={stopRecording} title="وقف التسجيل">
-          <Square className="h-3.5 w-3.5" />
+        <Button variant="ghost" size="icon" className="h-10 w-10 text-red-600" onClick={stopRecording} title="وقف التسجيل" aria-label="وقف التسجيل">
+          <Square className="h-4 w-4" />
         </Button>
       </div>
     );
   }
 
   return (
-    <div className={cn("flex items-center gap-2 bg-emerald-50 dark:bg-emerald-900/20 rounded-full px-3 py-1 animate-in fade-in")}>
+    <div className={cn("flex items-center gap-1 bg-emerald-50 dark:bg-emerald-900/20 rounded-full px-2 py-0.5 animate-in fade-in")}>
       <span className="text-xs text-emerald-600 dark:text-emerald-400">{formatDuration(duration)}</span>
-      <Button variant="ghost" size="icon" className="h-7 w-7 text-red-400" onClick={cancelRecording} title="حذف">
-        <Trash2 className="h-3.5 w-3.5" />
+      <Button variant="ghost" size="icon" className="h-10 w-10 text-red-400" onClick={cancelRecording} title="حذف" aria-label="حذف التسجيل">
+        <Trash2 className="h-4 w-4" />
       </Button>
       <Button
         size="icon"
-        className="h-8 w-8 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white"
+        className="h-10 w-10 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white"
         onClick={handleSend}
         disabled={sending}
         title="إرسال"
+        aria-label="إرسال الرسالة الصوتية"
       >
         {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
       </Button>
