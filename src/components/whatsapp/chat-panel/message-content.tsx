@@ -45,7 +45,7 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
               <img
                 src={msg.content.mediaUrl}
                 alt=""
-                className="rounded-md max-w-[240px] cursor-pointer hover:opacity-90 transition-opacity"
+                className="rounded-md max-w-[240px] max-h-[280px] object-contain cursor-pointer hover:opacity-90 transition-opacity"
                 onClick={() => setLightboxOpen(true)}
               />
               {lightboxOpen && (
@@ -100,7 +100,7 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
               <video
                 src={msg.content.mediaUrl}
                 controls
-                className="rounded-md max-w-[280px]"
+                className="rounded-md max-w-[280px] max-h-[280px]"
                 preload="metadata"
               />
               <a
@@ -202,7 +202,7 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
           <Badge variant="outline" className="text-[10px] mb-1">قالب</Badge>
           <p className="font-medium text-xs opacity-70 mb-1">{msg.content.templateName}</p>
           {msg.content.mediaUrl && (
-            <img src={msg.content.mediaUrl} alt="" className="max-w-[200px] rounded-lg mb-1" />
+            <img src={msg.content.mediaUrl} alt="" className="max-w-[200px] max-h-[220px] object-contain rounded-lg mb-1" />
           )}
           {msg.content.text && (
             <p className="whitespace-pre-wrap break-words">{msg.content.text}</p>

@@ -14,7 +14,6 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { ArrowRightLeft, Loader2 } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { useFirestore } from '@/firebase';
@@ -107,7 +106,8 @@ export function TransferDialog({ conversationId, currentModeratorId, disabled, o
               <div className="flex justify-center py-4"><Loader2 className="h-4 w-4 animate-spin" /></div>
             ) : (
               <RadioGroup value={selectedMod} onValueChange={setSelectedMod}>
-                <ScrollArea className="max-h-40">
+                {/* Plain overflow div — Radix ScrollArea doesn't scroll with max-h on root */}
+                <div className="max-h-52 overflow-y-auto overscroll-contain">
                   {moderators.map(mod => (
                     <label key={mod.id} className="flex items-center gap-2 p-2 rounded hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer text-sm">
                       <RadioGroupItem value={mod.id} />
@@ -120,7 +120,7 @@ export function TransferDialog({ conversationId, currentModeratorId, disabled, o
                   {moderators.length === 0 && !loading && (
                     <p className="text-xs text-muted-foreground text-center py-4">لا يوجد مسؤولو خدمة عملاء آخرون</p>
                   )}
-                </ScrollArea>
+                </div>
               </RadioGroup>
             )}
           </div>

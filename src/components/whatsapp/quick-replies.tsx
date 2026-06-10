@@ -5,7 +5,6 @@ import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { MessageSquareText, Search, Send, Pencil, Trash2, Plus, Check, X, Loader2 } from 'lucide-react';
 
@@ -175,7 +174,9 @@ export function QuickReplies({ onSelect, onSend, disabled }: QuickRepliesProps) 
           </div>
         )}
 
-        <ScrollArea className="max-h-60">
+        {/* Plain overflow div (NOT Radix ScrollArea): its viewport is h-full which
+            can't resolve against a max-h root, so scrolling silently breaks. */}
+        <div className="max-h-[min(55vh,420px)] overflow-y-auto overscroll-contain">
           {filtered.length === 0 ? (
             <p className="text-xs text-muted-foreground text-center py-4">لا توجد ردود</p>
           ) : (
@@ -221,7 +222,7 @@ export function QuickReplies({ onSelect, onSend, disabled }: QuickRepliesProps) 
               ))}
             </div>
           )}
-        </ScrollArea>
+        </div>
       </PopoverContent>
     </Popover>
   );

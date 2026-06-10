@@ -83,14 +83,27 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
   const [savingSnip, setSavingSnip] = useState(false);
   const [customSnips, setCustomSnips] = useState<CopilotSnippet[]>([]);
   const [snipDraft, setSnipDraft] = useState<CopilotSnippet | null>(null);
-  // Default collapsed on mobile (<md, 768px) to save vertical space — unless caller forces expanded
+  // Default collapsed everywhere to give the messages area maximum height
+  // (the header bar keeps showing the hints-count badge). The user's last
+  // manual open/close choice is remembered per browser via localStorage —
+  // unless the caller forces expanded (e.g. inside an intentionally-opened Sheet).
   const [collapsed, setCollapsed] = useState(() => {
     if (defaultExpanded) return false;
     if (typeof window !== 'undefined') {
-      return window.matchMedia('(max-width: 767px)').matches;
+      try {
+        const stored = window.localStorage.getItem('wa_copilot_collapsed');
+        if (stored !== null) return stored === '1';
+      } catch { /* private mode */ }
     }
-    return false;
+    return true;
   });
+  const toggleCollapsed = () => {
+    setCollapsed((c) => {
+      const next = !c;
+      try { window.localStorage.setItem('wa_copilot_collapsed', next ? '1' : '0'); } catch { /* private mode */ }
+      return next;
+    });
+  };
 
   // ─── Load Live Hints (cheap, runs on conv change + refresh) ───
   const loadHints = useCallback(async () => {
@@ -243,7 +256,7 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
               variant="ghost"
               size="sm"
               className="h-6 px-2 text-[11px] text-purple-700 dark:text-purple-300"
-              onClick={() => setCollapsed((c) => !c)}
+              onClick={toggleCollapsed}
             >
               {collapsed ? 'فتح' : 'طي'}
             </Button>

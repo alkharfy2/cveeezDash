@@ -754,6 +754,15 @@ button, a[role="button"], [role="button"] {
    WhatsApp inbox — mobile responsiveness helpers
    ===================================================== */
 
+/* Desktop: reclaim the dashboard <main> padding on the WhatsApp inbox page so the
+   chat viewport gets the height (main normally has md:p-6 lg:p-8 = up to 64px lost).
+   The shell's md:h-[calc(100vh-5.5rem)] assumes header 4rem + 0.75rem top/bottom. */
+@media (min-width: 768px) {
+  main:has(.whatsapp-chat-shell) {
+    padding: 0.75rem !important;
+  }
+}
+
 /* Auto resizable textarea fix for mobile */
 .wa-composer textarea {
   font-size: 16px; /* prevents iOS auto-zoom on focus */

@@ -449,12 +449,12 @@ export default function WhatsAppInboxPage() {
 
   return (
     <div className={cn(
-      'whatsapp-chat-shell flex flex-col md:h-[calc(100vh-6rem)]',
-      mobileShowChat ? 'h-[100dvh]' : 'h-[calc(100dvh-8rem)] md:h-[calc(100vh-6rem)]'
+      'whatsapp-chat-shell flex flex-col md:h-[calc(100vh-5.5rem)]',
+      mobileShowChat ? 'h-[100dvh]' : 'h-[calc(100dvh-8rem)] md:h-[calc(100vh-5.5rem)]'
     )}>
       {/* Header with settings link (admin only) — hidden on mobile when chat is open */}
       {userRole === 'admin' && !mobileShowChat && (
-        <div className="flex items-center justify-between px-2 sm:px-3 py-1.5 sm:py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-t-lg shrink-0">
+        <div className="flex items-center justify-between px-2 sm:px-3 py-1 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-t-lg shrink-0">
           <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <Sparkles className="h-4 w-4 text-purple-500 shrink-0" />
             <span className="text-xs sm:text-sm font-medium truncate">واتساب CVeeez</span>

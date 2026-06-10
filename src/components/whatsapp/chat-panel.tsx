@@ -215,6 +215,17 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   const [guardPendingText, setGuardPendingText] = useState<string | null>(null);
   // Bumped to force-refresh Co-Pilot hints when a new inbound message arrives
   const [copilotRefreshKey, setCopilotRefreshKey] = useState(0);
+  // Mount the inline Co-Pilot only on >=md screens. The previous `hidden md:block`
+  // wrapper CSS-hid it on mobile but still mounted it, so its hints/snippets API
+  // calls fired on every conversation switch on phones for an invisible panel.
+  const [isDesktop, setIsDesktop] = useState(false);
+  useEffect(() => {
+    const mql = window.matchMedia('(min-width: 768px)');
+    const onChange = () => setIsDesktop(mql.matches);
+    onChange();
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
 
   // Compute real service window status from serviceWindowExpiresAt
   const windowExpired = useMemo(() => {
@@ -1389,7 +1400,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   return (
     <div className="flex flex-col h-full">
       {/* Header */}
-      <div className="wa-chat-header px-2 sm:px-3 py-1.5 sm:py-2 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 shrink-0 md:space-y-1.5">
+      <div className="wa-chat-header px-2 sm:px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 shrink-0 md:space-y-1">
         {/* Row 1 — Mobile compact: Back + Avatar + Name(+phone) + Lead chip + Kebab — single row */}
         <div className="flex md:hidden items-center gap-1.5">
           {showBackButton && (
@@ -2054,7 +2065,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
       />
 
       {/* Co-Pilot Panel — desktop only (inline). On mobile it's accessed via a floating pill below. */}
-      {conversation && (
+      {conversation && isDesktop && (
         <div className="hidden md:block">
           <CopilotPanel
             conversationId={conversation.id}
@@ -2575,7 +2586,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
           </div>
         )}
         {/* Floating toolbar — desktop / tablet (sm+) shows full bar; mobile shows compact + plus button */}
-        <div className="wa-composer-toolbar flex items-center justify-center gap-1 px-2 sm:px-3 pt-2 pb-1">
+        <div className="wa-composer-toolbar flex items-center justify-center gap-1 px-2 sm:px-3 pt-1 pb-0.5">
           {/* Mobile compact toolbar (xs only) */}
           <div className="flex sm:hidden items-center gap-0.5 bg-slate-100 dark:bg-slate-800 rounded-full px-1.5 py-0.5 shadow-sm">
             <Button
@@ -2774,7 +2785,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
           className="hidden"
         />
         {/* Input row */}
-        <div className="wa-composer flex items-end gap-1.5 sm:gap-2 px-2 sm:px-3 pb-3 pt-1">
+        <div className="wa-composer flex items-end gap-1.5 sm:gap-2 px-2 sm:px-3 pb-2 pt-1">
           <textarea
             ref={inputRef}
             placeholder={windowExpired ? "النافذة مغلقة — استخدم قالب Template ↑" : "اكتب رسالة..."}

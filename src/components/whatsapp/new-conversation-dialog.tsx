@@ -4,7 +4,6 @@ import { apiFetch } from '@/lib/api-client';
 import { useState, useEffect, useCallback } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Input } from '@/components/ui/input';
 import {
   Dialog,
@@ -439,7 +438,8 @@ export function NewConversationDialog({
                   />
                 </div>
 
-                <ScrollArea className="max-h-[250px] border rounded-md">
+                {/* Plain overflow div — Radix ScrollArea doesn't scroll with max-h on root */}
+                <div className="max-h-[250px] overflow-y-auto overscroll-contain border rounded-md">
                   {templatesLoading ? (
                     <div className="flex items-center justify-center py-8">
                       <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
@@ -488,7 +488,7 @@ export function NewConversationDialog({
                       ))}
                     </div>
                   )}
-                </ScrollArea>
+                </div>
               </>
             )}
           </div>
