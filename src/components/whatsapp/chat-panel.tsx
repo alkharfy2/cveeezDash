@@ -132,6 +132,13 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // inbound" sound/announcement). Load-older keeps the same id, so it's unaffected.
   const messagesConvIdRef = useRef<string | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  // Delayed AI-suggestion fetch after a new inbound message — tracked so a
+  // conversation switch can cancel it instead of leaking the old suggestion.
+  const aiSuggestTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Synchronous re-entrancy guard for handleSend: `sending` state updates async,
+  // so a double Enter (or key auto-repeat) during the Mistake-Guard validate
+  // round-trip used to send the same message twice.
+  const sendingRef = useRef(false);
 
   // AI state
   const [aiSuggestion, setAiSuggestion] = useState<AiSuggestion | null>(null);
@@ -149,7 +156,12 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   const [lostDialogOpen, setLostDialogOpen] = useState(false);
   const [lostReason, setLostReason] = useState('');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  // Two refs: the emoji button+popup exists twice in the DOM (mobile `sm:hidden`
+  // toolbar and desktop `hidden sm:flex` toolbar). Sharing one ref left it
+  // pointing at the desktop node only, so on mobile every tap INSIDE the visible
+  // picker counted as "outside" and closed it before the emoji could be picked.
   const emojiPickerRef = useRef<HTMLDivElement>(null);
+  const emojiPickerMobileRef = useRef<HTMLDivElement>(null);
 
   // Bottom sheet for "more" actions
   const [moreOpen, setMoreOpen] = useState(false);
@@ -267,11 +279,31 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     setAiPaused(conversation?.aiPaused ?? false);
     setLeadId(null);
     setLeadStage(null);
+    // The component is never remounted on switch (no key prop), so everything
+    // conversation-scoped must be reset here or it leaks to the next client:
+    // a quoted reply / pending Mistake-Guard draft / typed draft could be sent
+    // to the wrong person, and the QC badge + search results would lie.
+    setReplyTo(null);
+    setGuardWarnings([]);
+    setGuardBlocking(false);
+    setGuardPendingText(null);
+    setConvQc(null);
+    setConvQcOpen(false);
+    setSearchOpen(false);
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchIndex(0);
+    setText('');
+    if (inputRef.current) inputRef.current.style.height = 'auto';
 
     // Clear or set the active-conversation signal for the heartbeat.
     setActiveConversation(conversation?.id || null);
 
-    // Auto-load pending AI suggestion from Firestore
+    // Auto-load pending AI suggestion from Firestore.
+    // `cancelled` guards the async responses: rapid A→B switching could resolve
+    // A's suggestion/lead AFTER B's, showing A's reply under B and — worse —
+    // pointing leadId at the wrong lead so stage changes PATCH the wrong doc.
+    let cancelled = false;
     if (conversation?.id) {
       // Log conversation_opened for attendance/engagement tracking.
       // Fire-and-forget; we don't want to block the UI.
@@ -293,6 +325,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
       apiFetch(`${chConfig.aiSuggestionEndpoint}?conversationId=${conversation.id}`)
         .then((r) => r.json())
         .then((data) => {
+          if (cancelled) return;
           if (data.suggestion) {
             setAiSuggestion({
               reply: data.suggestion.suggestedReply,
@@ -310,6 +343,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
       apiFetch(`${chConfig.leadStatusEndpoint}?conversationId=${conversation.id}`)
         .then((r) => r.json())
         .then((data) => {
+          if (cancelled) return;
           if (data.lead) {
             setLeadId(data.lead.id);
             setLeadStage(data.lead.stage);
@@ -321,12 +355,14 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
       apiFetch(`/api/whatsapp/starred-replies?channel=${channel}`)
         .then((r) => r.json())
         .then((data) => {
+          if (cancelled) return;
           if (data.replies) {
             setStarredMessageIds(new Set(data.replies.map((r: { messageId: string }) => r.messageId)));
           }
         })
         .catch(() => {});
     }
+    return () => { cancelled = true; };
   }, [conversation?.id, channel]);
 
   // Real-time messages listener
@@ -382,11 +418,18 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
           setAiSuggestion(null);
           // Trigger Co-Pilot to refresh live hints (cheap call, no AI cost)
           setCopilotRefreshKey((k) => k + 1);
-          // Delay to give webhook time to generate AI suggestion
-          setTimeout(() => {
-            apiFetch(`${chConfig.aiSuggestionEndpoint}?conversationId=${conversation.id}`)
+          // Delay to give webhook time to generate AI suggestion. The timer is
+          // tracked + cleared on cleanup, and the response is dropped if the
+          // moderator switched conversations meanwhile — otherwise the PREVIOUS
+          // conversation's suggestion appears under the new client.
+          const convIdAtSchedule = conversation.id;
+          if (aiSuggestTimerRef.current) clearTimeout(aiSuggestTimerRef.current);
+          aiSuggestTimerRef.current = setTimeout(() => {
+            aiSuggestTimerRef.current = null;
+            apiFetch(`${chConfig.aiSuggestionEndpoint}?conversationId=${convIdAtSchedule}`)
               .then((r) => r.json())
               .then((data) => {
+                if (messagesConvIdRef.current !== convIdAtSchedule) return;
                 if (data.suggestion) {
                   setAiSuggestion({
                     reply: data.suggestion.suggestedReply,
@@ -411,7 +454,13 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
       }
     );
 
-    return () => unsubscribe();
+    return () => {
+      unsubscribe();
+      if (aiSuggestTimerRef.current) {
+        clearTimeout(aiSuggestTimerRef.current);
+        aiSuggestTimerRef.current = null;
+      }
+    };
   }, [firestore, conversation?.id, messageLimit]);
 
   // Reset the window back to the newest page whenever the conversation changes.
@@ -513,7 +562,10 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // Click outside to close emoji picker
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
-      if (emojiPickerRef.current && !emojiPickerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const insideDesktop = emojiPickerRef.current?.contains(target);
+      const insideMobile = emojiPickerMobileRef.current?.contains(target);
+      if (!insideDesktop && !insideMobile) {
         setShowEmojiPicker(false);
       }
     };
@@ -692,23 +744,17 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         await apiFetch(`/api/whatsapp/starred-replies?messageId=${encodeURIComponent(msg.id)}&channel=${channel}`, { method: 'DELETE' });
         setStarredMessageIds(prev => { const next = new Set(prev); next.delete(msg.id); return next; });
       } else {
-        // Find the preceding inbound message (the client message this is a reply to)
+        // Find the preceding inbound message (the client message this reply
+        // answered). Messages are ordered oldest→newest (orderBy timestamp asc),
+        // so scan BACKWARD from the starred reply — the old forward-first scan
+        // paired replies with the client's NEXT message, corrupting the AI
+        // few-shot training pairs.
         const msgIndex = messages.findIndex(m => m.id === msg.id);
         let clientMessage = '';
-        for (let i = msgIndex + 1; i < messages.length; i++) {
+        for (let i = msgIndex - 1; i >= 0; i--) {
           if (messages[i].direction === 'inbound' && messages[i].content.text) {
             clientMessage = messages[i].content.text!;
             break;
-          }
-        }
-        // Messages are newest-first in state, so search backwards
-        if (!clientMessage) {
-          // Try searching forward (messages might be oldest-first)
-          for (let i = msgIndex - 1; i >= 0; i--) {
-            if (messages[i].direction === 'inbound' && messages[i].content.text) {
-              clientMessage = messages[i].content.text!;
-              break;
-            }
           }
         }
         if (!clientMessage) clientMessage = '(رسالة العميل غير متوفرة)';
@@ -734,8 +780,13 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // Send message — runs Co-Pilot Mistake Guard before actually sending
   const handleSend = async (overrideText?: string, options?: { bypassGuard?: boolean }) => {
     const trimmed = (overrideText || text).trim();
-    if (!trimmed || !conversation || sending) return;
+    // sendingRef blocks re-entry synchronously: setSending(true) only happens
+    // after the awaited validate round-trip, during which a second Enter press
+    // used to pass the `sending` check and double-send the message.
+    if (!trimmed || !conversation || sending || sendingRef.current) return;
+    sendingRef.current = true;
     if (windowExpired) {
+      sendingRef.current = false;
       toast({
         variant: 'destructive',
         title: 'النافذة مغلقة',
@@ -770,6 +821,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             setGuardWarnings(validation.warnings);
             setGuardBlocking(!!validation.blocking);
             setGuardPendingText(trimmed);
+            sendingRef.current = false;
             return; // wait for user to confirm or edit
           }
         }
@@ -862,6 +914,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
       console.error('Send error:', error);
     }
     setSending(false);
+    sendingRef.current = false;
     // Re-focus after sending is done and textarea is re-enabled
     requestAnimationFrame(() => inputRef.current?.focus());
   };
@@ -2601,7 +2654,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             </Button>
             <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
             {/* Emoji always quick-access on mobile */}
-            <div className="relative" ref={emojiPickerRef}>
+            <div className="relative" ref={emojiPickerMobileRef}>
               <Button
                 variant="ghost"
                 size="icon"

@@ -132,10 +132,14 @@ export default function WhatsAppInboxPage() {
     return () => window.removeEventListener('popstate', onPop);
   }, [mobileShowChat]);
 
-  // Keep ref in sync with selected conversation
+  // Keep ref in sync with selected conversation. Stored as "id|channel" because
+  // conversation doc IDs are bare phone numbers in BOTH collections — a client
+  // who messaged both numbers yields two docs with the SAME id, and matching by
+  // id alone let either listener silently flip the open chat to the other
+  // channel (wrong send endpoint + wrong messages collection).
   useEffect(() => {
-    selectedConvRef.current = selectedConv?.id ?? null;
-  }, [selectedConv?.id]);
+    selectedConvRef.current = selectedConv ? `${selectedConv.id}|${selectedConv.channel || 'cveeez'}` : null;
+  }, [selectedConv?.id, selectedConv?.channel]);
 
   // Auth guard
   useEffect(() => {
@@ -204,22 +208,33 @@ export default function WhatsAppInboxPage() {
       const seen = new Set<string>();
       const convs = allConvs.filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
 
-      // Auto-select conversation from URL query param (e.g., from follow-up page)
+      // Auto-select conversation from URL query param (e.g., from follow-up page).
+      // Only consume the pending id when the target is actually found — the first
+      // snapshot is often a stale cache snapshot that doesn't include it yet — and
+      // stop waiting once the user manually opened another conversation.
       if (pendingConversationId.current) {
-        const target = convs.find((c) => c.id === pendingConversationId.current);
-        if (target) {
-          setSelectedConv(target);
-          setMobileShowChat(true);
+        if (selectedConvRef.current) {
+          pendingConversationId.current = null;
+        } else {
+          const target = convs.find((c) => c.id === pendingConversationId.current);
+          if (target) {
+            setSelectedConv(target);
+            setMobileShowChat(true);
+            pendingConversationId.current = null;
+            return;
+          }
         }
-        pendingConversationId.current = null;
-        return;
       }
 
-      // Update selected conversation data via ref (avoids stale closure)
-      const currentId = selectedConvRef.current;
-      if (currentId) {
-        const updated = convs.find((c) => c.id === currentId);
-        if (updated) setSelectedConv(updated);
+      // Update selected conversation data via ref (avoids stale closure).
+      // Match id AND channel — same phone may exist in both collections.
+      const currentKey = selectedConvRef.current;
+      if (currentKey) {
+        const [cid, cch] = currentKey.split('|');
+        if (cch === 'cveeez') {
+          const updated = convs.find((c) => c.id === cid);
+          if (updated) setSelectedConv(updated);
+        }
       }
 
       // Auto-select new conversation created via NewConversationDialog
@@ -228,7 +243,7 @@ export default function WhatsAppInboxPage() {
         if (target) {
           setSelectedConv(target);
           setMobileShowChat(true);
-          selectedConvRef.current = target.id;
+          selectedConvRef.current = `${target.id}|cveeez`;
           pendingNewConvRef.current = null;
         }
       }
@@ -314,10 +329,26 @@ export default function WhatsAppInboxPage() {
       const seen = new Set<string>();
       const convs = allConvs.filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
 
-      const currentId = selectedConvRef.current;
-      if (currentId) {
-        const updated = convs.find((c) => c.id === currentId);
-        if (updated) setSelectedConv(updated);
+      // Deep link (?conversation=) may target a sales conversation too — e.g.
+      // quality-check notifications link to sales ids. Same consume-only-when-found
+      // rule as the cveeez handler.
+      if (pendingConversationId.current && !selectedConvRef.current) {
+        const target = convs.find((c) => c.id === pendingConversationId.current);
+        if (target) {
+          setSelectedConv(target);
+          setMobileShowChat(true);
+          pendingConversationId.current = null;
+        }
+      }
+
+      // Match id AND channel — same phone may exist in both collections.
+      const currentKey = selectedConvRef.current;
+      if (currentKey) {
+        const [cid, cch] = currentKey.split('|');
+        if (cch === 'promptmaster') {
+          const updated = convs.find((c) => c.id === cid);
+          if (updated) setSelectedConv(updated);
+        }
       }
 
       if (pendingNewConvRef.current?.channel === 'promptmaster') {
@@ -325,7 +356,7 @@ export default function WhatsAppInboxPage() {
         if (target) {
           setSelectedConv(target);
           setMobileShowChat(true);
-          selectedConvRef.current = target.id;
+          selectedConvRef.current = `${target.id}|promptmaster`;
           pendingNewConvRef.current = null;
         }
       }
@@ -419,7 +450,7 @@ export default function WhatsAppInboxPage() {
     if (existing) {
       setSelectedConv(existing);
       setMobileShowChat(true);
-      selectedConvRef.current = existing.id;
+      selectedConvRef.current = `${existing.id}|${existing.channel || 'cveeez'}`;
       pendingNewConvRef.current = null;
     }
   };
@@ -486,6 +517,7 @@ export default function WhatsAppInboxPage() {
           conversations={allConversations}
           loading={convsLoading && salesConvsLoading}
           selectedId={selectedConv?.id ?? null}
+          selectedChannel={selectedConv?.channel ?? null}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           onSelect={handleSelectConversation}

@@ -1,7 +1,7 @@
 'use client';
 import { apiFetch } from '@/lib/api-client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Sparkles, Loader2, Send, Pencil, RefreshCw, X, Lightbulb, Zap, Plus } from 'lucide-react';
@@ -105,9 +105,21 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
     });
   };
 
+  // The panel instance survives conversation switches (no key prop upstream), so
+  // variants/hints generated for client A must be cleared when B opens — one
+  // click on a stale «إرسال» used to send A's tailored reply to B. The ref also
+  // lets in-flight responses detect they're stale and drop themselves.
+  const convIdRef = useRef(conversationId);
+  useEffect(() => {
+    convIdRef.current = conversationId;
+    setVariants([]);
+    setHints([]);
+  }, [conversationId]);
+
   // ─── Load Live Hints (cheap, runs on conv change + refresh) ───
   const loadHints = useCallback(async () => {
     if (!conversationId) return;
+    const requestConvId = conversationId;
     setHintsLoading(true);
     try {
       const res = await apiFetch('/api/whatsapp/copilot', {
@@ -116,6 +128,7 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
         body: JSON.stringify({ action: 'hints', conversationId }),
       });
       const data = await res.json();
+      if (convIdRef.current !== requestConvId) return; // stale — conversation switched
       if (res.ok && data.success) {
         setHints(data.data.hints || []);
       }
@@ -194,6 +207,7 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
   // ─── Generate 3 Variants (expensive, only on demand) ───
   const loadVariants = useCallback(async () => {
     if (!conversationId) return;
+    const requestConvId = conversationId;
     setVariantsLoading(true);
     setVariants([]);
     try {
@@ -203,6 +217,7 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
         body: JSON.stringify({ action: 'variants', conversationId, clientName }),
       });
       const data = await res.json();
+      if (convIdRef.current !== requestConvId) return; // stale — conversation switched
       if (res.ok && data.success) {
         setVariants(data.data.variants || []);
         if (data.data.errors) {

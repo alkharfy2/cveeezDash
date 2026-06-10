@@ -54,6 +54,9 @@ interface ConversationListProps {
   conversations: ConversationItem[];
   loading: boolean;
   selectedId: string | null;
+  /** Channel of the selected conversation — doc IDs are bare phone numbers in BOTH
+   *  collections, so id alone is ambiguous when a client messaged both numbers. */
+  selectedChannel?: WhatsAppChannel | null;
   searchQuery: string;
   onSearchChange: (query: string) => void;
   onSelect: (conversation: ConversationItem) => void;
@@ -105,6 +108,21 @@ function getInitials(name: string, phone: string): string {
   return phone.slice(-2);
 }
 
+// One source of truth for the per-row tag mini-chips. The old inline ternary
+// defaulted everything unknown to '❓' — the inquiry emoji — so purchased/
+// completed/rated clients were visually mislabeled as inquiries.
+const TAG_EMOJI: Record<string, string> = {
+  vip: '⭐',
+  urgent: '🔥',
+  sales: '💰',
+  support: '🛟',
+  inquiry: '❓',
+  purchased: '💳',
+  completed: '✅',
+  bad_client: '❌',
+  rated: '⭐',
+};
+
 function formatTime(ts: { seconds: number } | null): string {
   if (!ts?.seconds) return '';
   const date = new Date(ts.seconds * 1000);
@@ -120,6 +138,9 @@ function formatTime(ts: { seconds: number } | null): string {
   if (isYesterday) {
     return 'أمس';
   }
+  if (date.getFullYear() !== now.getFullYear()) {
+    return date.toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' });
+  }
   return date.toLocaleDateString('ar-EG', { month: 'short', day: 'numeric' });
 }
 
@@ -127,6 +148,7 @@ export function ConversationList({
   conversations,
   loading,
   selectedId,
+  selectedChannel = null,
   searchQuery,
   monthFilter = null,
   onMonthFilterChange,
@@ -182,7 +204,11 @@ export function ConversationList({
       if (onQuickReply) {
         onQuickReply(quickReplyTarget.id, phone, text);
       } else {
-        await apiFetch('/api/whatsapp/send', {
+        // Route by the conversation's channel — a hard-coded /api/whatsapp/send
+        // used to push PromptMaster replies out through the CVeeez number and
+        // create a phantom conversation doc in whatsapp_conversations.
+        const endpoint = CHANNELS[quickReplyTarget.channel || 'cveeez'].sendEndpoint;
+        await apiFetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -215,10 +241,14 @@ export function ConversationList({
     }
     if (!deferredSearchQuery.trim()) return result;
     const q = deferredSearchQuery.toLowerCase();
+    // Phones copied from contact cards come with spaces/dashes ("+20 101 234 5678")
+    // which never match the stored "+201012345678" — compare digits-only too.
+    const qDigits = q.replace(/\D/g, '');
     return result.filter(
       (c) =>
         c.clientName?.toLowerCase().includes(q) ||
         c.clientPhone?.includes(q) ||
+        (qDigits.length >= 4 && c.clientPhone?.replace(/\D/g, '').includes(qDigits)) ||
         c.lastMessage?.toLowerCase().includes(q)
     );
   }, [conversations, deferredSearchQuery, activeTag, activeStatus, unreadOnly]);
@@ -515,7 +545,7 @@ export function ConversationList({
                   // scrollbar stable; falls back to normal where unsupported.
                   'w-full flex items-start gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2.5 sm:py-3 text-start transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 group [content-visibility:auto] [contain-intrinsic-size:auto_72px]',
                   (conv.tags?.includes('purchased') || conv.tags?.includes('completed')) && 'bg-sky-50 dark:bg-sky-900/20 hover:bg-sky-100 dark:hover:bg-sky-900/30',
-                  selectedId === conv.id && 'bg-emerald-50 dark:bg-emerald-900/20 hover:bg-emerald-50 dark:hover:bg-emerald-900/20',
+                  selectedId === conv.id && (!selectedChannel || selectedChannel === conv.channel) && 'bg-emerald-50 dark:bg-emerald-900/20 hover:bg-emerald-50 dark:hover:bg-emerald-900/20',
                   chConfig && `border-s-[3px] ${chConfig.borderColor}`
                 )}
               >
@@ -604,8 +634,8 @@ export function ConversationList({
                     {conv.tags && conv.tags.length > 0 && (
                       <div className="flex gap-0.5">
                         {conv.tags.slice(0, 3).map(t => (
-                          <span key={t} className="text-[8px] px-1 rounded bg-slate-100 dark:bg-slate-800">
-                            {t === 'vip' ? '⭐' : t === 'urgent' ? '🔥' : t === 'sales' ? '💰' : t === 'support' ? '🛟' : '❓'}
+                          <span key={t} className="text-[8px] px-1 rounded bg-slate-100 dark:bg-slate-800" title={t}>
+                            {TAG_EMOJI[t] || '🏷️'}
                           </span>
                         ))}
                       </div>
@@ -631,7 +661,7 @@ export function ConversationList({
                   return (
                     <div className="hidden md:block shrink-0 self-center opacity-0 group-hover:opacity-100 transition-opacity">
                       <Popover
-                        open={quickReplyTarget?.id === conv.id}
+                        open={quickReplyTarget?.id === conv.id && quickReplyTarget?.channel === conv.channel}
                         onOpenChange={(open) => {
                           if (open) setQuickReplyTarget(conv);
                           else { setQuickReplyTarget(null); setQuickReplyText(''); }
