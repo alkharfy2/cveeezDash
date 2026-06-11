@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { runVisualQc } from '@/ai/flows/visual-qc';
+import { isGeminiQuotaError } from '@/ai/gemini-rotation';
 
 export async function POST(request: NextRequest) {
   try {
@@ -26,6 +27,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ result, error: null });
   } catch (err) {
     console.error('Visual-QC error:', err);
+    // Every Gemini key + the lite model are out of quota — give a clear, actionable
+    // Arabic message instead of the raw English RESOURCE_EXHAUSTED dump.
+    if (isGeminiQuotaError(err)) {
+      return NextResponse.json(
+        { error: 'تم استهلاك حصة فحص الـ AI مؤقتاً (Gemini). من فضلك جرّب الفحص تاني بعد دقيقة أو دقيقتين.' },
+        { status: 429 }
+      );
+    }
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'حدث خطأ أثناء فحص الجودة البصري' },
       { status: 500 }

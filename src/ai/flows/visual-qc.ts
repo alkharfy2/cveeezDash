@@ -5,8 +5,8 @@
  * Uses Gemini 2.5 Flash via Genkit multimodal input.
  */
 
-import { ai } from '@/ai/genkit';
-import { z } from 'genkit';
+import { z, type Genkit } from 'genkit';
+import { makeRotatingGeminiOp } from '@/ai/gemini-rotation';
 
 // ==================== SCHEMAS ====================
 
@@ -139,6 +139,42 @@ interface VisualQcInput {
   clientPhone?: string;
 }
 
+// Multimodal payload sent to Gemini for each attempt.
+interface VisualQcPayload {
+  contentType: string;
+  dataUrl: string;
+  promptText: string;
+}
+
+// Run the multimodal QC generate on ONE (key, model) Gemini instance.
+function defineVisualQcOp(aiInstance: Genkit, _idx: number) {
+  return async (payload: VisualQcPayload): Promise<VisualQcOutput> => {
+    const result = await aiInstance.generate({
+      // model is bound to the instance (flash → lite across the pool), so we
+      // don't hardcode it here — that's what lets the rotation fall back to the
+      // lite model (separate free-tier quota) when flash is RESOURCE_EXHAUSTED.
+      prompt: [
+        { media: { contentType: payload.contentType, url: payload.dataUrl } },
+        { text: payload.promptText },
+      ],
+      output: { schema: VisualQcOutputSchema },
+      config: { temperature: 0.2 }, // Low temperature for consistent QC results
+    });
+    if (!result.output) {
+      throw new Error('AI did not return structured output');
+    }
+    return result.output;
+  };
+}
+
+// Same per-key + model failover the rest of the app uses: tries every Gemini key
+// on gemini-2.5-flash, then every key on gemini-2.5-flash-lite (separate quota).
+// Fixes the 429 RESOURCE_EXHAUSTED that killed QC when the single flash key ran out.
+const runVisualQcRotating = makeRotatingGeminiOp<VisualQcPayload, VisualQcOutput>(
+  defineVisualQcOp,
+  'visualQc',
+);
+
 export async function runVisualQc(input: VisualQcInput): Promise<VisualQcOutput> {
   // Fetch the file and convert to base64 (R2 CDN has Content-Disposition: attachment)
   const response = await fetch(input.fileUrl);
@@ -162,24 +198,9 @@ export async function runVisualQc(input: VisualQcInput): Promise<VisualQcOutput>
     .replaceAll('{{clientEmail}}', input.clientEmail || 'غير متوفر')
     .replaceAll('{{clientPhone}}', input.clientPhone || 'غير متوفر');
 
-  // Send to Gemini with Vision (multimodal)
-  const result = await ai.generate({
-    model: 'googleai/gemini-2.5-flash',
-    prompt: [
-      { media: { contentType, url: dataUrl } },
-      { text: promptText },
-    ],
-    output: { schema: VisualQcOutputSchema },
-    config: {
-      temperature: 0.2,  // Low temperature for consistent QC results
-    },
-  });
-
-  if (!result.output) {
-    throw new Error('AI did not return structured output');
-  }
-
-  const output = result.output;
+  // Send to Gemini with Vision (multimodal) — across every key + the lite model
+  // fallback, so an exhausted flash quota no longer fails the whole check.
+  const output = await runVisualQcRotating({ contentType, dataUrl, promptText });
 
   // Clamp individual scores to 0-100 (safety net)
   const clamp = (v: number) => Math.round(Math.max(0, Math.min(100, v)));
