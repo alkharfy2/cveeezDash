@@ -127,7 +127,7 @@ export function FilesTab({
           <div className="space-y-3">
             <h4 className="font-semibold text-sm sm:text-base">CV قديم</h4>
             {canEditClientAttachments && (
-              <FileUpload label="" description="ارفع ملفات CV القديمة" value={oldCvUrls} onChange={setOldCvUrls} onUpload={handleOldCvUpload} multiple accept=".pdf,.doc,.docx,image/*" />
+              <FileUpload label="" description="ارفع ملفات CV القديمة" value={oldCvUrls} onChange={setOldCvUrls} onUpload={handleOldCvUpload} multiple accept=".pdf,.doc,.docx,image/*" showPreview={false} />
             )}
             <FileGrid urls={oldCvUrls} onPreview={handlePreviewFile} onDelete={canEditClientAttachments ? (i) => handleDeleteAttachment('oldCv', i) : undefined} canEdit={canEditClientAttachments} updating={updating} label="ملف" />
           </div>
@@ -136,7 +136,7 @@ export function FilesTab({
           <div className="space-y-3">
             <h4 className="font-semibold text-sm sm:text-base">الشهادات</h4>
             {canEditClientAttachments && (
-              <FileUpload label="" description="ارفع ملفات الشهادات" value={certificatesUrls} onChange={setCertificatesUrls} onUpload={handleCertificatesUpload} multiple accept=".pdf,.doc,.docx,image/*" />
+              <FileUpload label="" description="ارفع ملفات الشهادات" value={certificatesUrls} onChange={setCertificatesUrls} onUpload={handleCertificatesUpload} multiple accept=".pdf,.doc,.docx,image/*" showPreview={false} />
             )}
             <FileGrid urls={certificatesUrls} onPreview={handlePreviewFile} onDelete={canEditClientAttachments ? (i) => handleDeleteAttachment('certificates', i) : undefined} canEdit={canEditClientAttachments} updating={updating} label="شهادة" />
           </div>
@@ -145,7 +145,7 @@ export function FilesTab({
           <div className="space-y-3">
             <h4 className="font-semibold text-sm sm:text-base">الصور</h4>
             {canEditClientAttachments && (
-              <FileUpload label="" description="ارفع صور العميل" value={imagesUrls} onChange={setImagesUrls} onUpload={handleImagesUpload} multiple accept="image/*" />
+              <FileUpload label="" description="ارفع صور العميل" value={imagesUrls} onChange={setImagesUrls} onUpload={handleImagesUpload} multiple accept="image/*" showPreview={false} />
             )}
             <ImageGrid urls={imagesUrls} onPreview={handlePreviewFile} onDelete={canEditClientAttachments ? (i) => handleDeleteAttachment('images', i) : undefined} canEdit={canEditClientAttachments} updating={updating} />
           </div>
@@ -154,7 +154,7 @@ export function FilesTab({
           <div className="space-y-3">
             <h4 className="font-semibold text-sm sm:text-base">إيصال الدفعة الأولى</h4>
             {canEditClientAttachments && (
-              <FileUpload label="" description="ارفع إيصال الدفعة الأولى" value={payment1Urls} onChange={setPayment1Urls} onUpload={handlePayment1Upload} multiple accept="image/*,.pdf" />
+              <FileUpload label="" description="ارفع إيصال الدفعة الأولى" value={payment1Urls} onChange={setPayment1Urls} onUpload={handlePayment1Upload} multiple accept="image/*,.pdf" showPreview={false} />
             )}
             <FileGrid urls={payment1Urls} onPreview={handlePreviewFile} onDelete={canEditClientAttachments ? (i) => handleDeleteAttachment('payment1', i) : undefined} canEdit={canEditClientAttachments} updating={updating} label="إيصال" />
           </div>
@@ -163,7 +163,7 @@ export function FilesTab({
           <div className="space-y-3">
             <h4 className="font-semibold text-sm sm:text-base">إيصال الدفعة الثانية</h4>
             {canEditClientAttachments && (
-              <FileUpload label="" description="ارفع إيصال الدفعة الثانية" value={payment2Urls} onChange={setPayment2Urls} onUpload={handlePayment2Upload} multiple accept="image/*,.pdf" />
+              <FileUpload label="" description="ارفع إيصال الدفعة الثانية" value={payment2Urls} onChange={setPayment2Urls} onUpload={handlePayment2Upload} multiple accept="image/*,.pdf" showPreview={false} />
             )}
             <FileGrid urls={payment2Urls} onPreview={handlePreviewFile} onDelete={canEditClientAttachments ? (i) => handleDeleteAttachment('payment2', i) : undefined} canEdit={canEditClientAttachments} updating={updating} label="إيصال" />
           </div>

@@ -52,6 +52,12 @@ export interface FileUploadProps {
    * أنواع الملفات المقبولة
    */
   accept?: string;
+
+  /**
+   * إظهار شبكة معاينة الملفات المرفوعة داخل المكوّن.
+   * اجعلها false لو الأب بيعرض الملفات بنفسه (يمنع تكرار العرض).
+   */
+  showPreview?: boolean;
 }
 
 export function FileUpload({
@@ -64,6 +70,7 @@ export function FileUpload({
   disabled = false,
   maxFiles,
   accept = 'image/png,image/jpeg,image/jpg,image/webp,image/heic,application/pdf',
+  showPreview = true,
 }: FileUploadProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
@@ -82,20 +89,16 @@ export function FileUpload({
 
     setUploading(true);
     setProgress(0);
+    setCurrentFile(files.length === 1 ? files[0].name : `${files.length} ملفات`);
 
     try {
-      // رفع الملفات مع تتبع التقدم
-      const urls: string[] = [];
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        setCurrentFile(file.name);
-        setProgress(((i + 1) / files.length) * 100);
+      // رفع كل الملفات دفعة واحدة — uploadMultipleFiles يتولّى التكرار داخلياً.
+      // (تجنّب استدعاء onUpload لكل ملف على حدة كان بيسبب stale closure ويفقد ملفات)
+      setProgress(40);
+      const urls = await onUpload(files);
+      setProgress(100);
 
-        const result = await onUpload([file]);
-        urls.push(...result);
-      }
-
-      // إضافة الـ URLs الجديدة
+      // إضافة الـ URLs الجديدة — idempotent مع أي حفظ تلقائي داخل onUpload نفسها
       onChange?.([...value, ...urls]);
     } catch (error) {
       console.error('Upload error:', error);
@@ -183,7 +186,7 @@ export function FileUpload({
       )}
 
       {/* Uploaded Files */}
-      {value.length > 0 && (
+      {showPreview && value.length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
           {value.map((url, index) => (
             <Card
@@ -230,7 +233,7 @@ export function FileUpload({
       )}
 
       {/* Empty State */}
-      {value.length === 0 && !uploading && (
+      {showPreview && value.length === 0 && !uploading && (
         <Card className="p-4 sm:p-8 border-dashed">
           <div className="flex flex-col items-center justify-center text-center">
             <ImageIcon className="h-12 w-12 text-muted-foreground mb-3" />

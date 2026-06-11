@@ -917,8 +917,8 @@ export default function TaskDetailsPage() {
   // الأدمن فقط يستطيع الحذف
   const canDelete = user?.role === 'admin';
   const canUpdateStatus = user?.uid === task.designerId || user?.uid === task.moderatorId || user?.role === 'admin';
-  // المصمم فقط يستطيع رفع ملفات التسليم
-  const canUploadDelivery = user?.uid === task.designerId;
+  // المصمم صاحب المهمة + الأدمن يستطيعون رفع ملفات التسليم
+  const canUploadDelivery = user?.uid === task.designerId || user?.role === 'admin';
   // الجميع ما عدا المصمم يستطيع تعديل مرفقات العميل
   const canEditClientAttachments = user?.role !== 'designer';
   // المشرف، المدير، والقائد يستطيعون إضافة الدفعة الثانية
