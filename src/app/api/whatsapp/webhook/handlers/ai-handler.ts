@@ -615,13 +615,13 @@ export function scheduleAiProcessing(
             const confidenceThreshold = isHybridMode
               ? (distSettings.hybridAiConfidenceThreshold || 0.5)
               : 0.5;
-            // Claude-fallback replies are the Gemini-outage safety net: honor
+            // Fallback-provider replies are the Gemini-outage safety net: honor
             // their own shouldAutoSend even if it sits below a high custom
             // confidence threshold, otherwise the bot goes silent precisely
             // during the outage the fallback exists to survive.
             const meetsConfidence =
               replyResult.confidence >= confidenceThreshold ||
-              ((replyResult.aiProvider === 'claude-fallback' || replyResult.aiProvider === 'zen-fallback' || replyResult.aiProvider === 'groq-fallback') &&
+              ((replyResult.aiProvider === 'nvidia-fallback' || replyResult.aiProvider === 'zen-fallback' || replyResult.aiProvider === 'groq-fallback') &&
                 replyResult.shouldAutoSend === true);
             const willAutoSend = isHybridMode
               ? (convIsAiAssigned && meetsConfidence)

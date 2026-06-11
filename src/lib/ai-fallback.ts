@@ -218,3 +218,70 @@ export async function generateGroqReply(opts: {
 
   return null;
 }
+
+// ── NVIDIA NIM fallback (OpenAI-compatible) ──────────────────────────────────
+// Another independent recovery provider (integrate.api.nvidia.com). Uses
+// NVIDIA_API_KEY (no-ops without it). Override model(s) via NVIDIA_MODEL (CSV).
+const NVIDIA_BASE = 'https://integrate.api.nvidia.com/v1';
+const NVIDIA_DEFAULT_MODELS = ['qwen/qwen3.5-122b-a10b'];
+
+function nvidiaModels(): string[] {
+  const override = process.env.NVIDIA_MODEL;
+  if (override) {
+    const list = override.split(',').map((s) => s.trim()).filter(Boolean);
+    if (list.length) return list;
+  }
+  return NVIDIA_DEFAULT_MODELS;
+}
+
+export interface NvidiaReply {
+  text: string;
+  model: string;
+}
+
+export async function generateNvidiaReply(opts: {
+  system: string;
+  user: string;
+  maxTokens?: number;
+  temperature?: number;
+  timeoutMs?: number;
+}): Promise<NvidiaReply | null> {
+  const apiKey = process.env.NVIDIA_API_KEY?.trim();
+  if (!apiKey) return null;
+
+  const { system, user, maxTokens = 600, temperature = 0.6, timeoutMs = 20000 } = opts;
+  const messages = [
+    { role: 'system', content: system },
+    { role: 'user', content: user },
+  ];
+
+  for (const model of nvidiaModels()) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${NVIDIA_BASE}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature, top_p: 0.95 }),
+        signal: controller.signal,
+      });
+      if (!res.ok) continue;
+
+      const data = await res.json();
+      const raw = data?.choices?.[0]?.message?.content;
+      if (typeof raw !== 'string') continue;
+
+      const text = stripThinking(raw);
+      if (text) return { text, model };
+    } catch {
+      continue;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return null;
+}

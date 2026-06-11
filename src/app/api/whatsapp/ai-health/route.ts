@@ -89,6 +89,20 @@ async function probeZen(): Promise<{ ok: boolean; ms: number; error?: string; mo
   }
 }
 
+async function probeNvidia(): Promise<{ ok: boolean; ms: number; error?: string; model?: string }> {
+  const t0 = Date.now();
+  if (!process.env.NVIDIA_API_KEY) return { ok: false, ms: 0, error: 'NVIDIA_API_KEY missing' };
+  try {
+    const { generateNvidiaReply } = await import('@/lib/ai-fallback');
+    const r = await generateNvidiaReply({ system: 'You are a health probe.', user: 'Reply with: OK', maxTokens: 5, timeoutMs: 12_000 });
+    return r?.text
+      ? { ok: true, ms: Date.now() - t0, model: r.model }
+      : { ok: false, ms: Date.now() - t0, error: 'no reply (NVIDIA model failed)' };
+  } catch (e) {
+    return { ok: false, ms: Date.now() - t0, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 export async function GET(req: NextRequest) {
   // Detailed upstream error bodies (which can carry project/billing/key
   // diagnostics) are only returned to an authenticated caller. Anonymous
@@ -98,7 +112,7 @@ export async function GET(req: NextRequest) {
     !process.env.CRON_SECRET ||
     req.headers.get('authorization') === `Bearer ${process.env.CRON_SECRET}`;
 
-  const [gemini, groq, zen] = await Promise.all([probeGemini(), probeGroq(), probeZen()]);
+  const [gemini, groq, zen, nvidia] = await Promise.all([probeGemini(), probeGroq(), probeZen(), probeNvidia()]);
 
   // Models the Zen account actually exposes (discovered live) — diagnostic for the
   // self-healing fallback, and shows whether the catalog is reachable at all.
@@ -126,12 +140,13 @@ export async function GET(req: NextRequest) {
     }
   } catch { /* event log is best-effort */ }
 
-  // Service is up if ANY text provider can answer (the reply path falls over Gemini→Zen→Groq).
-  const ok = gemini.ok || groq.ok || zen.ok;
+  // Service is up if ANY text provider can answer (reply path: Gemini→Zen→Groq→NVIDIA).
+  const ok = gemini.ok || groq.ok || zen.ok || nvidia.ok;
   const healthyProviders = [
     gemini.ok && 'gemini',
     zen.ok && 'zen',
     groq.ok && 'groq',
+    nvidia.ok && 'nvidia',
   ].filter(Boolean);
 
   if (!authed) {
@@ -143,6 +158,7 @@ export async function GET(req: NextRequest) {
         gemini: { ok: gemini.ok },
         zen: { ok: zen.ok, model: zen.model },
         groq: { ok: groq.ok },
+        nvidia: { ok: nvidia.ok, model: nvidia.model },
         zenModels,
       },
       { status: ok ? 200 : 503 },
@@ -150,7 +166,7 @@ export async function GET(req: NextRequest) {
   }
 
   return NextResponse.json(
-    { ok, healthyProviders, gemini, zen, groq, zenModels, recentFailures },
+    { ok, healthyProviders, gemini, zen, groq, nvidia, zenModels, recentFailures },
     { status: ok ? 200 : 503 },
   );
 }

@@ -161,9 +161,9 @@ const AutoReplyOutputSchema = z.object({
     .optional()
     .describe('Emotional tone detected from the client message.'),
   // Which engine produced this reply — observability for the AI dashboard so
-  // silent degradation (Gemini down → Claude/canned) is measurable.
+  // silent degradation (Gemini down → fallback/canned) is measurable.
   aiProvider: z
-    .enum(['gemini', 'zen-fallback', 'groq-fallback', 'claude-fallback', 'deterministic'])
+    .enum(['gemini', 'zen-fallback', 'groq-fallback', 'nvidia-fallback', 'deterministic'])
     .optional()
     .describe('Engine that generated the reply.'),
 });
@@ -227,7 +227,30 @@ async function runFallbackChain(input: AutoReplyInput, full: boolean): Promise<A
     }
   } catch { /* Groq fallback best-effort; fall through */ }
 
-  // (Claude fallback removed — Gemini key/model rotation + Zen + Groq cover outages.)
+  // Step 3 (always): NVIDIA NIM — another independent recovery provider before canned text.
+  try {
+    const { generateNvidiaReply } = await import('@/lib/ai-fallback');
+    const nv = await generateNvidiaReply({
+      system: buildFallbackSystemPrompt(input),
+      user: buildFallbackUserMessage(input),
+      maxTokens: 600,
+      temperature: 0.5,
+    });
+    if (nv?.text) {
+      console.warn(`[ai:fallback] recovered via NVIDIA model ${nv.model}`);
+      return {
+        reply: nv.text,
+        intent: 'inquiry',
+        confidence: 0.6,
+        shouldAutoSend: true,
+        suggestedAction: 'none',
+        conversationStage: 'support',
+        emotionalTone: 'neutral',
+        aiProvider: 'nvidia-fallback' as const,
+      };
+    }
+  } catch { /* NVIDIA best-effort; fall through to deterministic */ }
+
   return { ...buildQuotaFallbackReply(input), aiProvider: 'deterministic' as const };
 }
 
