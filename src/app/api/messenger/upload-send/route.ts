@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
 import { sendMessengerAttachmentSmart, type MessengerAttachmentType } from '@/lib/messenger-api';
+import { isSendpulseConfigured, resolveSpContactId, sendSpImage, sendSpFile } from '@/lib/messenger/sendpulse';
 import { saveOutboundMessengerMessage } from '@/lib/messenger/save-message';
 import { requireOperator } from '@/lib/api-auth';
 import { rateLimit } from '@/lib/rate-limiter';
@@ -56,7 +57,17 @@ export async function POST(request: NextRequest) {
     );
 
     const publicUrl = `${R2_PUBLIC_URL}/${key}`;
-    const messageId = await sendMessengerAttachmentSmart(to, publicUrl, mapping.att);
+
+    // Prefer the SendPulse bridge (works for real customers pre-review).
+    let messageId: string;
+    const spContactId = isSendpulseConfigured() ? await resolveSpContactId(to).catch(() => null) : null;
+    if (spContactId) {
+      if (mapping.att === 'image') await sendSpImage(spContactId, publicUrl);
+      else await sendSpFile(spContactId, publicUrl);
+      messageId = `sp_out_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
+    } else {
+      messageId = await sendMessengerAttachmentSmart(to, publicUrl, mapping.att);
+    }
 
     await saveOutboundMessengerMessage({
       to,

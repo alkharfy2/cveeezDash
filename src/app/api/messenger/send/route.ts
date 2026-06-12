@@ -1,10 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 import {
   sendMessengerTextSmart,
   sendMessengerAttachmentSmart,
   sendMessengerTypingOn,
   isOutsideWindowError,
 } from '@/lib/messenger-api';
+import {
+  isSendpulseConfigured,
+  resolveSpContactId,
+  sendSpText,
+  sendSpImage,
+  sendSpTyping,
+} from '@/lib/messenger/sendpulse';
 import { saveOutboundMessengerMessage } from '@/lib/messenger/save-message';
 import { requireOperator } from '@/lib/api-auth';
 import { rateLimit } from '@/lib/rate-limiter';
@@ -32,9 +40,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'معرّف المستلم (PSID) غير صالح' }, { status: 400 });
     }
 
+    // SendPulse bridge: while our own app awaits pages_messaging review, sends
+    // to real customers only work through SendPulse's approved app. Resolve the
+    // SendPulse contact id for this PSID; when available, prefer that path.
+    const spContactId = isSendpulseConfigured() && type !== 'reaction'
+      ? await resolveSpContactId(to).catch(() => null)
+      : null;
+
     // Best-effort typing indicator — no DB record, return early.
     if (type === 'typing') {
-      try { await sendMessengerTypingOn(to); } catch { /* best-effort */ }
+      try {
+        if (spContactId) await sendSpTyping(spContactId);
+        else await sendMessengerTypingOn(to);
+      } catch { /* best-effort */ }
       return NextResponse.json({ success: true });
     }
     // Message reactions aren't supported on Messenger in phase 1 — no-op so the
@@ -51,19 +69,30 @@ export async function POST(request: NextRequest) {
         if (!content?.text) {
           return NextResponse.json({ error: 'نص الرسالة مطلوب' }, { status: 400 });
         }
-        messageId = await sendMessengerTextSmart(to, content.text);
+        if (spContactId) {
+          await sendSpText(spContactId, content.text);
+          messageId = `sp_out_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
+        } else {
+          messageId = await sendMessengerTextSmart(to, content.text);
+        }
         break;
 
       case 'image':
         if (!content?.imageUrl) {
           return NextResponse.json({ error: 'رابط الصورة مطلوب' }, { status: 400 });
         }
-        messageId = await sendMessengerAttachmentSmart(to, content.imageUrl, 'image');
+        if (spContactId) {
+          await sendSpImage(spContactId, content.imageUrl);
+          messageId = `sp_out_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
+        } else {
+          messageId = await sendMessengerAttachmentSmart(to, content.imageUrl, 'image');
+        }
         // Messenger sends the image as a standalone attachment — deliver any
         // caption as a follow-up text bubble.
         if (content.caption) {
           try {
-            await sendMessengerTextSmart(to, content.caption);
+            if (spContactId) await sendSpText(spContactId, content.caption);
+            else await sendMessengerTextSmart(to, content.caption);
           } catch { /* non-fatal */ }
         }
         break;
