@@ -671,6 +671,14 @@ service cloud.firestore {
       // الإنشاء والتعديل عبر Admin SDK فقط (webhook + send routes)
     }
 
+    // Messenger AI Suggestions (اقتراحات الذكاء الاصطناعي للماسنجر)
+    match /messenger_ai_suggestions/{suggestionId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || isModerator() || isTeamLeader()
+      );
+      // الإنشاء والتعديل عبر Admin SDK فقط (webhook + ai routes)
+    }
+
     // Sales AI Suggestions (اقتراحات Claude AI للمبيعات)
     match /sales_ai_suggestions/{suggestionId} {
       allow read: if isAuthenticated() && (

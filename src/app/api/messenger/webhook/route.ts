@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { after } from 'next/server';
 import crypto from 'crypto';
 import { saveInboundMessengerMessage } from '@/lib/messenger/save-message';
 
@@ -88,6 +89,19 @@ export async function POST(request: NextRequest) {
         });
       } catch (err) {
         console.error('Messenger inbound save failed:', err);
+      }
+
+      // Co-Pilot: draft an AI suggestion for this inbound text message (after the
+      // 200 response, non-blocking). Suggestion-only — never auto-sends.
+      if (msg.text) {
+        after(async () => {
+          try {
+            const { generateAndSaveMessengerSuggestion } = await import('@/lib/messenger/ai-suggestion');
+            await generateAndSaveMessengerSuggestion(psid, mid);
+          } catch (e) {
+            console.error('Messenger suggestion scheduling failed (non-fatal):', e);
+          }
+        });
       }
     }
   }

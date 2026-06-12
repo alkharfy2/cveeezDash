@@ -84,13 +84,13 @@ export const CHANNELS: Record<WhatsAppChannel, ChannelConfig> = {
     conversationsCollection: 'messenger_conversations',
     messagesCollection: 'messenger_messages',
     sendEndpoint: '/api/messenger/send',
-    // AI/lead endpoints reuse the WhatsApp read-only routes — they return empty for
-    // a PSID id (no AI auto-reply on Messenger in phase 1) and never write or
-    // generate, so opening a Messenger chat costs no AI credits.
-    aiEndpoint: '/api/whatsapp/ai',
-    aiSuggestionEndpoint: '/api/whatsapp/ai-suggestion',
+    // AI = Co-Pilot suggestion-only (drafts a reply for the moderator to review;
+    // never auto-sends). Generated on inbound by the Messenger webhook.
+    aiEndpoint: '/api/messenger/ai',
+    aiSuggestionEndpoint: '/api/messenger/ai-suggestion',
     uploadEndpoint: '/api/messenger/upload-send',
     conversationsEndpoint: '/api/messenger/conversations',
+    // leadStatus reuses the WhatsApp read-only route — returns empty for a PSID.
     leadStatusEndpoint: '/api/whatsapp/lead-status',
     enableTasks: false,
     enableRegisterSale: false,
