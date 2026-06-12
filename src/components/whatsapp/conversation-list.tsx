@@ -348,6 +348,7 @@ export function ConversationList({
                 { id: 'all' as const, label: 'الكل', color: '' },
                 { id: 'cveeez' as const, label: '🔵 سيفيز', color: 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border-blue-300' },
                 { id: 'promptmaster' as const, label: '🟠 برومبت', color: 'bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-300 border-orange-300' },
+                { id: 'messenger' as const, label: '🟣 ماسنجر', color: 'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 border-purple-300' },
               ]).map(ch => (
                 <button
                   key={ch.id}

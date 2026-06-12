@@ -1,7 +1,7 @@
 // Channel configuration for unified WhatsApp inbox
 // Cveeez (CV line) + PromptMaster (Sales line)
 
-export type WhatsAppChannel = 'cveeez' | 'promptmaster';
+export type WhatsAppChannel = 'cveeez' | 'promptmaster' | 'messenger';
 
 export interface ChannelConfig {
   id: WhatsAppChannel;
@@ -70,6 +70,30 @@ export const CHANNELS: Record<WhatsAppChannel, ChannelConfig> = {
     leadStatusEndpoint: '/api/whatsapp/lead-status-sales',
     enableTasks: true,
     enableRegisterSale: true,
+  },
+  messenger: {
+    id: 'messenger',
+    label: 'ماسنجر',
+    labelEn: 'Messenger',
+    color: '#8B5CF6',
+    bgColor: 'bg-purple-50 dark:bg-purple-950/30',
+    borderColor: 'border-purple-400',
+    badgeClass: 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300',
+    textColor: 'text-purple-600 dark:text-purple-400',
+    bubbleColor: 'bg-purple-500',
+    conversationsCollection: 'messenger_conversations',
+    messagesCollection: 'messenger_messages',
+    sendEndpoint: '/api/messenger/send',
+    // AI/lead endpoints reuse the WhatsApp read-only routes — they return empty for
+    // a PSID id (no AI auto-reply on Messenger in phase 1) and never write or
+    // generate, so opening a Messenger chat costs no AI credits.
+    aiEndpoint: '/api/whatsapp/ai',
+    aiSuggestionEndpoint: '/api/whatsapp/ai-suggestion',
+    uploadEndpoint: '/api/messenger/upload-send',
+    conversationsEndpoint: '/api/messenger/conversations',
+    leadStatusEndpoint: '/api/whatsapp/lead-status',
+    enableTasks: false,
+    enableRegisterSale: false,
   },
 };
 

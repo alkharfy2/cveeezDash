@@ -1,0 +1,88 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { sendMessengerText, sendMessengerImage, sendMessengerTypingOn } from '@/lib/messenger-api';
+import { saveOutboundMessengerMessage } from '@/lib/messenger/save-message';
+import { requireOperator } from '@/lib/api-auth';
+import { rateLimit } from '@/lib/rate-limiter';
+import type { WhatsAppMessageType } from '@/lib/types';
+
+// PSIDs are long numeric strings (no '+', not a phone number).
+const PSID_REGEX = /^\d{6,25}$/;
+
+// POST /api/messenger/send — Send a Messenger reply from the dashboard
+export async function POST(request: NextRequest) {
+  try {
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
+
+    const limited = rateLimit(`messenger-send:${op.uid}`, { maxRequests: 30, windowMs: 60_000 });
+    if (limited) return limited;
+
+    const body = await request.json();
+    const { to, type, content, clientName } = body;
+
+    if (!to || !type) {
+      return NextResponse.json({ error: 'الحقول المطلوبة: to, type' }, { status: 400 });
+    }
+    if (!PSID_REGEX.test(String(to))) {
+      return NextResponse.json({ error: 'معرّف المستلم (PSID) غير صالح' }, { status: 400 });
+    }
+
+    // Best-effort typing indicator — no DB record, return early.
+    if (type === 'typing') {
+      try { await sendMessengerTypingOn(to); } catch { /* best-effort */ }
+      return NextResponse.json({ success: true });
+    }
+    // Message reactions aren't supported on Messenger in phase 1 — no-op so the
+    // UI doesn't surface an error.
+    if (type === 'reaction') {
+      return NextResponse.json({ success: true, skipped: true });
+    }
+
+    let messageId: string;
+    const msgType: WhatsAppMessageType = type;
+
+    switch (type) {
+      case 'text':
+        if (!content?.text) {
+          return NextResponse.json({ error: 'نص الرسالة مطلوب' }, { status: 400 });
+        }
+        messageId = await sendMessengerText(to, content.text);
+        break;
+
+      case 'image':
+        if (!content?.imageUrl) {
+          return NextResponse.json({ error: 'رابط الصورة مطلوب' }, { status: 400 });
+        }
+        messageId = await sendMessengerImage(to, content.imageUrl);
+        // Messenger sends the image as a standalone attachment — deliver any
+        // caption as a follow-up text bubble.
+        if (content.caption) {
+          try {
+            await sendMessengerText(to, content.caption);
+          } catch { /* non-fatal */ }
+        }
+        break;
+
+      default:
+        return NextResponse.json(
+          { error: `نوع الرسالة غير مدعوم على ماسنجر: ${type}` },
+          { status: 400 }
+        );
+    }
+
+    await saveOutboundMessengerMessage({
+      to,
+      type: msgType,
+      content: content || {},
+      messageId,
+      sentBy: op.uid,
+      clientName,
+    });
+
+    return NextResponse.json({ success: true, messageId });
+  } catch (error) {
+    console.error('Messenger send error:', error);
+    const message = error instanceof Error ? error.message : 'خطأ غير معروف';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

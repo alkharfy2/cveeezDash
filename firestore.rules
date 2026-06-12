@@ -651,6 +651,26 @@ service cloud.firestore {
       // التعديل عبر Admin SDK (webhook status updates)
     }
 
+    // ═══════════════════════════════════════════════
+    // Messenger Collections (Facebook Messenger inbox)
+    // ═══════════════════════════════════════════════
+
+    // Messenger Conversations (محادثات ماسنجر) — keyed on PSID.
+    match /messenger_conversations/{conversationId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || isModerator() || isTeamLeader()
+      );
+      // الكتابة عبر Admin SDK فقط (webhook + /api/messenger/*)
+    }
+
+    // Messenger Messages (رسائل ماسنجر)
+    match /messenger_messages/{messageId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || isModerator() || isTeamLeader()
+      );
+      // الإنشاء والتعديل عبر Admin SDK فقط (webhook + send routes)
+    }
+
     // Sales AI Suggestions (اقتراحات Claude AI للمبيعات)
     match /sales_ai_suggestions/{suggestionId} {
       allow read: if isAuthenticated() && (

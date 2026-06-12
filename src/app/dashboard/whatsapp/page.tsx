@@ -64,8 +64,10 @@ export default function WhatsAppInboxPage() {
 
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [salesConversations, setSalesConversations] = useState<ConversationItem[]>([]);
+  const [messengerConversations, setMessengerConversations] = useState<ConversationItem[]>([]);
   const [convsLoading, setConvsLoading] = useState(true);
   const [salesConvsLoading, setSalesConvsLoading] = useState(true);
+  const [messengerConvsLoading, setMessengerConvsLoading] = useState(true);
   const [selectedConv, setSelectedConv] = useState<ConversationItem | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileShowChat, setMobileShowChat] = useState(false);
@@ -451,9 +453,71 @@ export default function WhatsAppInboxPage() {
     };
   }, [firestore, monthFilter]);
 
-  // Merge and sort conversations from both channels
+  // Real-time conversations listener (Messenger) — keyed on PSID, not phone.
+  useEffect(() => {
+    if (!firestore) return;
+    const isApp = Capacitor.isNativePlatform();
+
+    const baseRef = collection(firestore, 'messenger_conversations');
+    let recentQ;
+    if (isApp) {
+      recentQ = query(baseRef, where('lastMessageAt', '>=', getStartOfYesterdayTimestamp()), orderBy('lastMessageAt', 'desc'), limit(150));
+    } else if (monthFilter) {
+      const { start, end } = getMonthRange(monthFilter);
+      recentQ = query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(2000));
+    } else {
+      recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(1000));
+    }
+
+    const handleMessengerSnapshot = (convs: ConversationItem[]) => {
+      // Deep link (?conversation=) may target a messenger conversation too.
+      if (pendingConversationId.current && !selectedConvRef.current) {
+        const target = convs.find((c) => c.id === pendingConversationId.current);
+        if (target) {
+          setSelectedConv(target);
+          setMobileShowChat(true);
+          pendingConversationId.current = null;
+        }
+      }
+
+      // Keep the open conversation's data fresh (match id AND channel).
+      const currentKey = selectedConvRef.current;
+      if (currentKey) {
+        const [cid, cch] = currentKey.split('|');
+        if (cch === 'messenger') {
+          const updated = convs.find((c) => c.id === cid);
+          if (updated && convSignature(updated) !== selectedSigRef.current) {
+            selectedSigRef.current = convSignature(updated);
+            setSelectedConv(updated);
+          }
+        }
+      }
+    };
+
+    const unsub = onSnapshot(
+      recentQ,
+      (snapshot) => {
+        const convs = snapshot.docs.map((doc) => ({
+          id: doc.id,
+          ...doc.data(),
+          channel: 'messenger' as const,
+        })) as ConversationItem[];
+        setMessengerConversations(convs);
+        setMessengerConvsLoading(false);
+        handleMessengerSnapshot(convs);
+      },
+      (error) => {
+        console.error('Error listening to messenger conversations:', error);
+        setMessengerConvsLoading(false);
+      }
+    );
+
+    return () => unsub();
+  }, [firestore, monthFilter]);
+
+  // Merge and sort conversations from all channels
   const allConversations = useMemo(() => {
-    let merged = [...conversations, ...salesConversations];
+    let merged = [...conversations, ...salesConversations, ...messengerConversations];
     merged.sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
     if (channelFilter !== 'all') {
       merged = merged.filter(c => c.channel === channelFilter);
@@ -474,7 +538,7 @@ export default function WhatsAppInboxPage() {
       );
     }
     return merged;
-  }, [conversations, salesConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId]);
+  }, [conversations, salesConversations, messengerConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId]);
 
   const handleSelectConversation = (conv: ConversationItem) => {
     setSelectedConv(conv);
@@ -558,7 +622,7 @@ export default function WhatsAppInboxPage() {
       >
         <ConversationList
           conversations={allConversations}
-          loading={convsLoading && salesConvsLoading}
+          loading={convsLoading && salesConvsLoading && messengerConvsLoading}
           selectedId={selectedConv?.id ?? null}
           selectedChannel={selectedConv?.channel ?? null}
           searchQuery={searchQuery}
