@@ -22,8 +22,10 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useUser, useFirestore } from '@/firebase';
-import { collection, query, orderBy, where, Timestamp } from 'firebase/firestore';
+import { collection, query, orderBy, where, Timestamp, QueryConstraint } from 'firebase/firestore';
 import { useCollection } from '@/firebase/firestore/use-collection';
+import { Calendar as DayCalendar } from '@/components/ui/calendar';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import {
   Search,
   MessageSquare,
@@ -127,6 +129,7 @@ export default function SmsPaymentsPage() {
   // States
   const [searchQuery, setSearchQuery] = useState('');
   const [dateFilter, setDateFilter] = useState<string>('all');
+  const [specificDay, setSpecificDay] = useState<Date | undefined>(undefined);
   const [matchFilter, setMatchFilter] = useState<string>('all');
   const [walletFilter, setWalletFilter] = useState<string>('all');
   const [currentPage, setCurrentPage] = useState(1);
@@ -148,42 +151,75 @@ export default function SmsPaymentsPage() {
   const isModerator = user?.role === 'moderator';
   const canAccess = isAdmin || isModerator;
 
-  // حساب تاريخ البداية حسب الفلتر
-  const getStartDate = () => {
+  // حساب نطاق التاريخ [start, end) حسب الفلتر — يدعم النهارده/امبارح/اول امبارح + يوم محدد
+  const getDateRange = (): { start: Date | null; end: Date | null } => {
     const now = new Date();
+    const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+    const today = startOfDay(now);
     switch (dateFilter) {
       case 'today':
-        return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        return { start: today, end: null };
+      case 'yesterday':
+        return { start: addDays(today, -1), end: today };
+      case 'dayBefore':
+        return { start: addDays(today, -2), end: addDays(today, -1) };
       case 'week':
-        return new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+        return { start: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000), end: null };
       case 'month':
-        return new Date(now.getFullYear(), now.getMonth(), 1);
+        return { start: new Date(now.getFullYear(), now.getMonth(), 1), end: null };
+      case 'specific':
+        if (specificDay) {
+          const s = startOfDay(specificDay);
+          return { start: s, end: addDays(s, 1) };
+        }
+        return { start: null, end: null };
       default:
-        return null;
+        return { start: null, end: null };
     }
   };
 
   // جلب رسائل المدفوعات
   const paymentsQuery = useMemo(() => {
     if (!db || !canAccess) return null;
-    
-    const startDate = getStartDate();
-    
-    if (startDate) {
-      return query(
-        collection(db, 'sms_payments'),
-        where('receivedAt', '>=', Timestamp.fromDate(startDate)),
-        orderBy('receivedAt', 'desc')
-      );
-    }
-    
-    return query(
-      collection(db, 'sms_payments'),
-      orderBy('receivedAt', 'desc')
-    );
-  }, [db, isAdmin, dateFilter]);
+
+    const { start, end } = getDateRange();
+    const constraints: QueryConstraint[] = [];
+    if (start) constraints.push(where('receivedAt', '>=', Timestamp.fromDate(start)));
+    if (end) constraints.push(where('receivedAt', '<', Timestamp.fromDate(end)));
+    constraints.push(orderBy('receivedAt', 'desc'));
+
+    return query(collection(db, 'sms_payments'), ...constraints);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [db, canAccess, dateFilter, specificDay]);
 
   const { data: allPayments, loading: paymentsLoading } = useCollection<SmsPayment>(paymentsQuery);
+
+  // إجمالي آخر 3 أيام (النهارده + امبارح + اول امبارح) — استعلام مستقل عن فلتر الفترة
+  // عشان الكارت يفضل دقيق دايماً مهما اتغيّر الفلتر. مقيّد بـ3 أيام فيظل قليل القراءات.
+  const last3Query = useMemo(() => {
+    if (!db || !canAccess) return null;
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 2);
+    return query(
+      collection(db, 'sms_payments'),
+      where('receivedAt', '>=', Timestamp.fromDate(start)),
+      orderBy('receivedAt', 'desc'),
+    );
+  }, [db, canAccess]);
+
+  const { data: last3Payments } = useCollection<SmsPayment>(last3Query);
+
+  const last3Stats = useMemo(() => {
+    const list = last3Payments || [];
+    let messages = 0;
+    let amount = 0;
+    for (const p of list) {
+      messages++;
+      if (p.extractedAmount) amount += p.extractedAmount;
+    }
+    return { messages, amount };
+  }, [last3Payments]);
 
   // فلترة البيانات
   const filteredPayments = useMemo(() => {
@@ -393,7 +429,7 @@ export default function SmsPaymentsPage() {
 
       {/* Stats Cards */}
       {stats && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           <Card>
             <CardContent className="p-4">
               <div className="flex items-center gap-3">
@@ -446,6 +482,23 @@ export default function SmsPaymentsPage() {
           <Card>
             <CardContent className="p-4">
               <div className="flex items-center gap-3">
+                <div className="p-2 rounded-lg bg-indigo-100 dark:bg-indigo-900/30">
+                  <Calendar className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+                </div>
+                <div>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">آخر 3 أيام</p>
+                  <p className="text-xl font-bold text-slate-900 dark:text-white">
+                    {last3Stats.messages} رسالة
+                  </p>
+                  <p className="text-xs text-emerald-600">{formatCurrency(last3Stats.amount)}</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="p-4">
+              <div className="flex items-center gap-3">
                 <div className="p-2 rounded-lg bg-purple-100 dark:bg-purple-900/30">
                   <CheckCircle className="w-5 h-5 text-purple-600 dark:text-purple-400" />
                 </div>
@@ -479,18 +532,56 @@ export default function SmsPaymentsPage() {
             </div>
 
             {/* Date Filter */}
-            <Select value={dateFilter} onValueChange={setDateFilter}>
+            <Select value={dateFilter} onValueChange={(v) => { setDateFilter(v); setCurrentPage(1); }}>
               <SelectTrigger className="w-full sm:w-[160px]">
                 <Calendar className="w-4 h-4 ml-2" />
                 <SelectValue placeholder="الفترة" />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">كل الوقت</SelectItem>
-                <SelectItem value="today">اليوم</SelectItem>
+                <SelectItem value="today">النهارده</SelectItem>
+                <SelectItem value="yesterday">امبارح</SelectItem>
+                <SelectItem value="dayBefore">اول امبارح</SelectItem>
                 <SelectItem value="week">هذا الأسبوع</SelectItem>
                 <SelectItem value="month">هذا الشهر</SelectItem>
+                {specificDay && (
+                  <SelectItem value="specific">{specificDay.toLocaleDateString('ar-EG')}</SelectItem>
+                )}
               </SelectContent>
             </Select>
+
+            {/* Specific-day picker */}
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="outline"
+                  className={cn(
+                    'w-full sm:w-auto gap-2 justify-start',
+                    dateFilter === 'specific' && 'border-emerald-500 text-emerald-600',
+                  )}
+                >
+                  <Calendar className="w-4 h-4" />
+                  {dateFilter === 'specific' && specificDay
+                    ? specificDay.toLocaleDateString('ar-EG')
+                    : 'يوم محدد'}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-auto p-0" align="end">
+                <DayCalendar
+                  mode="single"
+                  selected={specificDay}
+                  onSelect={(d) => {
+                    if (d) {
+                      setSpecificDay(d);
+                      setDateFilter('specific');
+                      setCurrentPage(1);
+                    }
+                  }}
+                  disabled={(d) => d > new Date()}
+                  initialFocus
+                />
+              </PopoverContent>
+            </Popover>
 
             {/* Match Filter */}
             <Select value={matchFilter} onValueChange={setMatchFilter}>
