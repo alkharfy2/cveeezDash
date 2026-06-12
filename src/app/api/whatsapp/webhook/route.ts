@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { after } from 'next/server';
 import crypto from 'crypto';
 import { handleInboundFastPath } from './handlers/fast-path';
+import { isOptOutMessage } from '@/lib/whatsapp/opt-out';
 import { handleStatusUpdates } from './handlers/status-handler';
 import { scheduleMediaProcessing } from './handlers/media-handler';
 import { scheduleAiProcessing } from './handlers/ai-handler';
@@ -156,12 +157,10 @@ export async function POST(request: NextRequest) {
     const profileName = contact?.profile?.name || '';
     const messageWamid = msg.id;
 
-    // Determine if opt-out was handled in fast path so AI skips this message
-    const OPT_OUT_KW = ['إلغاء', 'الغاء', 'ألغاء', 'وقف', 'أوقف', 'stop', 'unsubscribe', 'مش عايز', 'الغي', 'ألغي', 'إلغي'];
-    const fastText = (msg.text?.body || '').trim().toLowerCase();
-    const handledOptOut = msg.type === 'text' && OPT_OUT_KW.some(kw =>
-      fastText === kw.toLowerCase() || fastText.split(/\s+/).includes(kw.toLowerCase())
-    );
+    // Determine if opt-out was handled in fast path so AI skips this message.
+    // Uses the SAME strict detector as fast-path (single source of truth) so the
+    // AI only skips genuine opt-outs, not normal messages containing "إلغاء"/"وقف".
+    const handledOptOut = msg.type === 'text' && isOptOutMessage(msg.text?.body || '');
 
     scheduleMediaProcessing(msg, messageWamid, waId, conversationId);
     scheduleAiProcessing(msg, contact, waId, conversationId, messageText, profileName, handledOptOut);

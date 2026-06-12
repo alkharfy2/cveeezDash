@@ -88,13 +88,12 @@ export async function handleInboundFastPath(body: any, value: any): Promise<{ sk
     const waId = contact?.wa_id || msg.from;
     const feedbackConvId = waId?.replace('+', '');
 
-    // Opt-out detection
-    const OPT_OUT_KEYWORDS = ['إلغاء', 'الغاء', 'ألغاء', 'وقف', 'أوقف', 'stop', 'unsubscribe', 'مش عايز', 'الغي', 'ألغي', 'إلغي'];
-    const normalizedText = textBody.trim().toLowerCase();
-    const isOptOut = OPT_OUT_KEYWORDS.some(kw => {
-      const kwLower = kw.toLowerCase();
-      return normalizedText === kwLower || normalizedText.split(/\s+/).includes(kwLower);
-    });
+    // Opt-out detection — strict, shared with the webhook route (see isOptOutMessage).
+    // Only fires when the message is unambiguously an opt-out (a bare keyword as the
+    // whole message, or an explicit phrase), so conversational use of "إلغاء"/"وقف"
+    // inside a sentence no longer wrongly unsubscribes the client + sends a cancel msg.
+    const { isOptOutMessage } = await import('@/lib/whatsapp/opt-out');
+    const isOptOut = isOptOutMessage(textBody);
     if (isOptOut && waId) {
       try {
         const { addOptout } = await import('@/lib/broadcast-service');
