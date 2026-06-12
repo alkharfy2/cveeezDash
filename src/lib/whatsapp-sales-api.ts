@@ -1,6 +1,8 @@
 // WhatsApp Cloud API Service — Sales Channel (PromptMaster)
 // Separate from the main Cveeez WhatsApp API to avoid any interference
 
+import { fetchMetaWithRetry } from './meta-retry';
+
 const getApiBase = () =>
   `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || 'v22.0'}`;
 const getSalesPhoneNumberId = () => process.env.SALES_WHATSAPP_PHONE_NUMBER_ID!;
@@ -26,17 +28,13 @@ async function callSalesWhatsAppApi(
     options.body = JSON.stringify(body);
   }
 
-  const response = await fetch(url, options);
-  const data = await response.json();
+  const result = await fetchMetaWithRetry(() => fetch(url, options), 'Sales WhatsApp API');
 
-  if (!response.ok) {
-    const errMsg = data.error?.message || 'Unknown API error';
-    const errCode = data.error?.code || response.status;
-    console.error(`[Sales WhatsApp API] Error [${errCode}]: ${errMsg}`);
-    throw new Error(`فشل في التواصل مع WhatsApp API (Sales): ${errMsg} (code: ${errCode})`);
+  if (!result.ok) {
+    throw new Error(`فشل في التواصل مع WhatsApp API (Sales): ${result.errMsg} (code: ${result.errCode})`);
   }
 
-  return data;
+  return result.data;
 }
 
 // ====== إرسال رسائل ======

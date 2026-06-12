@@ -3,6 +3,7 @@ import { requireOperator } from "@/lib/api-auth";
 import { saveSalesOutboundMessage } from '@/lib/whatsapp-sales-firestore';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
+import { fetchMetaWithRetry } from '@/lib/meta-retry';
 
 const getApiBase = () =>
   `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || 'v22.0'}`;
@@ -11,25 +12,23 @@ const getSalesAccessToken = () => process.env.SALES_WHATSAPP_ACCESS_TOKEN!;
 
 // Upload media to WhatsApp (sales channel)
 async function uploadSalesMedia(buffer: Buffer, mimeType: string, fileName: string): Promise<string> {
-  const formData = new FormData();
-  formData.append('messaging_product', 'whatsapp');
-  formData.append('file', new Blob([new Uint8Array(buffer)], { type: mimeType }), fileName);
-  formData.append('type', mimeType);
-
-  const response = await fetch(
-    `${getApiBase()}/${getSalesPhoneNumberId()}/media`,
-    {
+  const result = await fetchMetaWithRetry(() => {
+    // FormData bodies can't be replayed across attempts — rebuild per request.
+    const formData = new FormData();
+    formData.append('messaging_product', 'whatsapp');
+    formData.append('file', new Blob([new Uint8Array(buffer)], { type: mimeType }), fileName);
+    formData.append('type', mimeType);
+    return fetch(`${getApiBase()}/${getSalesPhoneNumberId()}/media`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${getSalesAccessToken()}` },
       body: formData,
-    }
-  );
+    });
+  }, 'Sales WhatsApp media upload');
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(`فشل رفع الملف: ${data.error?.message || 'خطأ غير معروف'}`);
+  if (!result.ok) {
+    throw new Error(`فشل رفع الملف: ${result.errMsg}`);
   }
-  return data.id;
+  return result.data.id;
 }
 
 // Send media by ID (sales channel)
@@ -44,9 +43,8 @@ async function sendSalesMediaById(
   if (opts?.caption) mediaObj.caption = opts.caption;
   if (opts?.filename && mediaType === 'document') mediaObj.filename = opts.filename;
 
-  const response = await fetch(
-    `${getApiBase()}/${getSalesPhoneNumberId()}/messages`,
-    {
+  const result = await fetchMetaWithRetry(() =>
+    fetch(`${getApiBase()}/${getSalesPhoneNumberId()}/messages`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${getSalesAccessToken()}`,
@@ -59,14 +57,12 @@ async function sendSalesMediaById(
         type: mediaType,
         [mediaType]: mediaObj,
       }),
-    }
-  );
+    }), 'Sales WhatsApp media send');
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(`فشل إرسال الملف: ${data.error?.message || 'خطأ غير معروف'}`);
+  if (!result.ok) {
+    throw new Error(`فشل إرسال الملف: ${result.errMsg}`);
   }
-  return data.messages?.[0]?.id || '';
+  return result.data.messages?.[0]?.id || '';
 }
 
 // POST /api/whatsapp/upload-send-sales — Upload media & send via sales channel

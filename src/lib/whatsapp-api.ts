@@ -1,20 +1,12 @@
 // WhatsApp Cloud API Service — Server-side only
 // Handles sending messages and media operations via Meta Graph API
 
+import { fetchMetaWithRetry } from './meta-retry';
+
 const getApiBase = () =>
   `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || 'v22.0'}`;
 const getPhoneNumberId = () => process.env.WHATSAPP_PHONE_NUMBER_ID!;
 const getAccessToken = () => process.env.WHATSAPP_ACCESS_TOKEN!;
-
-interface WhatsAppApiError {
-  error: {
-    message: string;
-    type: string;
-    code: number;
-    error_subcode?: number;
-    fbtrace_id?: string;
-  };
-}
 
 async function callWhatsAppApi(
   endpoint: string,
@@ -36,19 +28,13 @@ async function callWhatsAppApi(
     options.body = JSON.stringify(body);
   }
 
-  const response = await fetch(url, options);
-  const data = await response.json();
+  const result = await fetchMetaWithRetry(() => fetch(url, options), 'WhatsApp API');
 
-  if (!response.ok) {
-    const apiError = data as WhatsAppApiError;
-    const errMsg = apiError.error?.message || 'Unknown API error';
-    const errCode = apiError.error?.code || response.status;
-    const fbtrace = apiError.error?.fbtrace_id || '';
-    console.error(`WhatsApp API Error [${errCode}]: ${errMsg} (fbtrace: ${fbtrace})`);
-    throw new Error(`فشل في التواصل مع WhatsApp API: ${errMsg} (code: ${errCode})`);
+  if (!result.ok) {
+    throw new Error(`فشل في التواصل مع WhatsApp API: ${result.errMsg} (code: ${result.errCode})`);
   }
 
-  return data;
+  return result.data;
 }
 
 // ====== إرسال رسائل ======
@@ -268,24 +254,26 @@ export async function uploadMedia(
   fileName: string
 ): Promise<string> {
   const url = `${getApiBase()}/${getPhoneNumberId()}/media`;
-  const formData = new FormData();
-  formData.append('messaging_product', 'whatsapp');
-  formData.append('type', mimeType);
-  formData.append('file', new Blob([new Uint8Array(fileBuffer)], { type: mimeType }), fileName);
 
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${getAccessToken()}`,
-    },
-    body: formData,
-  });
+  const result = await fetchMetaWithRetry(() => {
+    // FormData bodies can't be replayed across attempts — rebuild per request.
+    const formData = new FormData();
+    formData.append('messaging_product', 'whatsapp');
+    formData.append('type', mimeType);
+    formData.append('file', new Blob([new Uint8Array(fileBuffer)], { type: mimeType }), fileName);
+    return fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${getAccessToken()}`,
+      },
+      body: formData,
+    });
+  }, 'WhatsApp media upload');
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(`فشل رفع الملف: ${data.error?.message || response.status}`);
+  if (!result.ok) {
+    throw new Error(`فشل رفع الملف: ${result.errMsg}`);
   }
-  return data.id;
+  return result.data.id;
 }
 
 export async function sendMediaByIdMessage(
@@ -309,16 +297,25 @@ export async function sendMediaByIdMessage(
 }
 
 export async function downloadMedia(mediaUrl: string): Promise<Buffer> {
-  const response = await fetch(mediaUrl, {
-    headers: { Authorization: `Bearer ${getAccessToken()}` },
-  });
-
-  if (!response.ok) {
-    throw new Error(`فشل تحميل الملف: ${response.status} ${response.statusText}`);
+  // Binary download — small inline retry for transient network/5xx failures.
+  let lastErr = '';
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const response = await fetch(mediaUrl, {
+        headers: { Authorization: `Bearer ${getAccessToken()}` },
+      });
+      if (response.ok) {
+        const arrayBuffer = await response.arrayBuffer();
+        return Buffer.from(arrayBuffer);
+      }
+      lastErr = `${response.status} ${response.statusText}`;
+      if (response.status < 500) break;
+    } catch (err) {
+      lastErr = err instanceof Error ? err.message : String(err);
+    }
+    if (attempt === 1) await new Promise((r) => setTimeout(r, 750));
   }
-
-  const arrayBuffer = await response.arrayBuffer();
-  return Buffer.from(arrayBuffer);
+  throw new Error(`فشل تحميل الملف: ${lastErr}`);
 }
 
 // ====== Templates ======
