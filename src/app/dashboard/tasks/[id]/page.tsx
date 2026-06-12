@@ -387,11 +387,32 @@ export default function TaskDetailsPage() {
     setUpdating(true);
     const previousStatus = task.status; // قبل التحديث — لإطلاق إشعار المراجعة عند الانتقال الفعلي فقط
     try {
-      await updateDoc(doc(firestore, 'tasks', task.id), {
-        status: newStatus,
-        updatedAt: serverTimestamp(),
-        ...(newStatus === 'done' ? { completedAt: serverTimestamp() } : {}),
-      });
+      // انتقالات التسليم (submitted/to_review/done) لازم تعدّي على بوابة الدفع (سيرفر) —
+      // القواعد بتمنعها من الكلاينت. الحالات الأخرى عادية من الكلاينت.
+      const DELIVERED_STATUSES = ['submitted', 'to_review', 'done'];
+      if (DELIVERED_STATUSES.includes(newStatus)) {
+        const gateRes = await apiFetch('/api/tasks/deliver', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ taskId: task.id, status: newStatus }),
+        });
+        const gateData = await gateRes.json().catch(() => ({}));
+        if (gateRes.status === 402) {
+          setNewStatus(task.status); // ارجع القائمة لحالتها الحقيقية (الانتقال اترفض)
+          toast({
+            variant: 'destructive',
+            title: '🔒 الدفع غير مكتمل',
+            description: 'مينفعش تحويل المهمة لحالة تسليم قبل تحصيل قيمة الدفع المطلوبة.',
+          });
+          return;
+        }
+        if (!gateRes.ok) throw new Error(gateData?.error || 'تعذّر تحديث الحالة');
+      } else {
+        await updateDoc(doc(firestore, 'tasks', task.id), {
+          status: newStatus,
+          updatedAt: serverTimestamp(),
+        });
+      }
 
       setTask({ ...task, status: newStatus });
 
@@ -580,12 +601,23 @@ export default function TaskDetailsPage() {
     setUpdating(true);
     const previousStatus = task.status; // captured before the update — fire the review alert only on a real transition
     try {
-      // تحديث الملفات وتغيير الحالة إلى "تم التسليم"
-      await updateDoc(doc(firestore, 'tasks', task.id), {
-        deliveryUrls,
-        status: 'submitted',
-        updatedAt: serverTimestamp(),
+      // التسليم عبر بوابة السيرفر: تتحقق من الدفع وتكتب الحقول المحجوزة (deliveryUrls/status)
+      // بالـ Admin SDK. قواعد Firestore بتمنع كتابتها مباشرة من الكلاينت.
+      const gateRes = await apiFetch('/api/tasks/deliver', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskId: task.id, deliveryUrls, status: 'submitted' }),
       });
+      const gateData = await gateRes.json().catch(() => ({}));
+      if (gateRes.status === 402) {
+        toast({
+          variant: 'destructive',
+          title: '🔒 الدفع غير مكتمل',
+          description: 'مينفعش تسليم المهمة قبل تحصيل قيمة الدفع المطلوبة.',
+        });
+        return;
+      }
+      if (!gateRes.ok) throw new Error(gateData?.error || 'تعذّر حفظ التسليم');
 
       setTask({ ...task, deliveryUrls, status: 'submitted' });
       setNewStatus('submitted');
@@ -854,18 +886,28 @@ export default function TaskDetailsPage() {
 
     setUpdating(true);
     try {
-      const newPaidAmount = task.financialPaid + secondPaymentAmount;
-      const newRemainingAmount = task.financialTotal - newPaidAmount;
-      const newPaymentStatus = newRemainingAmount <= 0 ? 'paid' : 'partial';
-
-      await updateDoc(doc(firestore, 'tasks', task.id), {
-        financialPaid: newPaidAmount,
-        financialRemaining: newRemainingAmount,
-        paymentStatus: newPaymentStatus,
-        payment2Urls,
-        paymentMethod2: secondPaymentMethod || task.paymentMethod,
-        updatedAt: serverTimestamp(),
+      // تسجيل الدفعة عبر السيرفر (الحقول المالية محجوزة من الكلاينت بالقواعد)
+      const payRes = await apiFetch('/api/tasks/add-payment', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          taskId: task.id,
+          amount: secondPaymentAmount,
+          method: secondPaymentMethod || task.paymentMethod,
+          receiptUrls: payment2Urls,
+        }),
       });
+      const payData = await payRes.json().catch(() => ({}));
+      if (!payRes.ok) {
+        throw new Error(
+          payData?.error === 'AMOUNT_EXCEEDS_REMAINING'
+            ? 'المبلغ أكبر من المتبقي'
+            : payData?.error || 'تعذّر إضافة الدفعة',
+        );
+      }
+      const newPaidAmount = payData.financialPaid;
+      const newRemainingAmount = payData.financialRemaining;
+      const newPaymentStatus = payData.paymentStatus;
 
       setTask({
         ...task,

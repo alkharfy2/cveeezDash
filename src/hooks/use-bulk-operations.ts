@@ -4,6 +4,7 @@ import { useState, useCallback } from 'react';
 import { useFirestore, useUser } from '@/firebase';
 import { doc, updateDoc, deleteDoc, writeBatch, serverTimestamp, addDoc, collection as firestoreCollection, Timestamp } from 'firebase/firestore';
 import { useToast } from './use-toast';
+import { apiFetch } from '@/lib/api-client';
 
 export interface BulkOperationsHook {
   selectedIds: Set<string>;
@@ -94,25 +95,67 @@ export function useBulkOperations(collection: string = 'tasks'): BulkOperationsH
       setIsProcessing(true);
 
       try {
-        const batch = writeBatch(firestore);
         const ids = Array.from(selectedIds);
+        const statusLabels: Record<string, string> = {
+          new: 'جديد', in_progress: 'قيد التنفيذ', submitted: 'تم التسليم',
+          to_review: 'قيد المراجعة', done: 'مكتمل', cancelled: 'ملغي',
+        };
+        const DELIVERED_STATUSES = ['submitted', 'to_review', 'done'];
 
+        // انتقالات التسليم لتاسكات لازم تعدّي على بوابة الدفع لكل مهمة (سيرفر) —
+        // القواعد بتمنع الكتابة المباشرة، والبوابة بترفض غير المدفوع (402).
+        if (collection === 'tasks' && DELIVERED_STATUSES.includes(status)) {
+          const results = await Promise.all(
+            ids.map(async (id) => {
+              try {
+                const res = await apiFetch('/api/tasks/deliver', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ taskId: id, status }),
+                });
+                return { id, ok: res.ok, code: res.status };
+              } catch {
+                return { id, ok: false, code: 0 };
+              }
+            })
+          );
+          const okCount = results.filter((r) => r.ok).length;
+          const blocked = results.filter((r) => r.code === 402).length;
+          const failed = results.length - okCount;
+
+          if (okCount > 0) {
+            await logBulkActivity(`تغيير الحالة إلى "${statusLabels[status] || status}"`, okCount);
+          }
+          if (failed === 0) {
+            toast({ title: 'تم بنجاح ✅', description: `تم تحديث ${okCount} مهمة` });
+          } else {
+            const otherFailed = failed - blocked;
+            toast({
+              variant: 'destructive',
+              title: blocked > 0 ? '🔒 بعض المهام غير مدفوعة' : 'تحديث جزئي',
+              description:
+                `تم ${okCount}` +
+                (blocked ? ` — محجوب للدفع: ${blocked}` : '') +
+                (otherFailed ? ` — فشل: ${otherFailed}` : ''),
+            });
+          }
+
+          setSelectedIds(new Set());
+          setIsSelecting(false);
+          return failed === 0;
+        }
+
+        // الحالات العادية (new/in_progress/cancelled أو مجموعات أخرى) — batch زي ما هي.
+        const batch = writeBatch(firestore);
         ids.forEach((id) => {
           const docRef = doc(firestore, collection, id);
           batch.update(docRef, {
             status,
             updatedAt: serverTimestamp(),
-            ...(status === 'done' ? { completedAt: serverTimestamp() } : {}),
           });
         });
 
         await batch.commit();
-
-        // Log activity
-        const statusLabels: Record<string, string> = {
-          new: 'جديد', in_progress: 'قيد التنفيذ', submitted: 'تم التسليم',
-          to_review: 'قيد المراجعة', done: 'مكتمل', cancelled: 'ملغي',
-        };
         await logBulkActivity(`تغيير الحالة إلى "${statusLabels[status] || status}"`, ids.length);
 
         toast({
@@ -137,7 +180,7 @@ export function useBulkOperations(collection: string = 'tasks'): BulkOperationsH
         setIsProcessing(false);
       }
     },
-    [firestore, selectedIds, collection, toast]
+    [firestore, selectedIds, collection, toast, logBulkActivity]
   );
 
   // Bulk delete

@@ -244,7 +244,8 @@ setSaving(true);
         notes: notes.trim() || null,
         financialCurrency,
         updatedAt: serverTimestamp(),
-        ...(status === 'done' && !task.completedAt ? { completedAt: serverTimestamp() } : {}),
+        // completedAt محجوز للبوابة (الـ deliver route بيضبطه عند الدخول لـ done) —
+        // متبعتوش من الكلاينت عشان قواعد Firestore بتمنعه.
       };
 
       // إضافة ربط SMS إذا تم اختيار رسالة جديدة (ولم تكن مربوطة من قبل)
@@ -263,6 +264,30 @@ setSaving(true);
         updateData.financialRemaining = remaining;
         // إعادة حساب حالة الدفع مع المبالغ (زي create-task) عشان المستحقات/الفواتير تفضل صح
         updateData.paymentStatus = remaining <= 0 ? 'paid' : (paid > 0 ? 'partial' : 'unpaid');
+      }
+
+      // انتقال حالة التسليم (submitted/to_review/done) لازم يعدّي على بوابة الدفع (سيرفر) —
+      // قواعد Firestore بتمنعه من الكلاينت. نبعته للبوابة لوحده ونشيله من updateData.
+      const DELIVERED_STATUSES = ['submitted', 'to_review', 'done'];
+      if (DELIVERED_STATUSES.includes(status) && status !== task.status) {
+        const gateRes = await apiFetch('/api/tasks/deliver', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ taskId: task.id, status }),
+        });
+        const gateData = await gateRes.json().catch(() => ({}));
+        if (gateRes.status === 402) {
+          toast({
+            variant: 'destructive',
+            title: '🔒 الدفع غير مكتمل',
+            description: 'مينفعش تحويل المهمة لحالة تسليم قبل تحصيل قيمة الدفع المطلوبة.',
+          });
+          setSaving(false);
+          return;
+        }
+        if (!gateRes.ok) throw new Error(gateData?.error || 'تعذّر تحديث الحالة');
+        delete updateData.status;
+        delete updateData.completedAt;
       }
 
       // Update task in Firebase

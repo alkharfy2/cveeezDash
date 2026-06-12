@@ -98,6 +98,40 @@ service cloud.firestore {
 
     // Tasks collection
     match /tasks/{taskId} {
+      // ── Delivery + payment-gate integrity ──────────────────────────────
+      // Delivering a task — writing `deliveryUrls`/`completedAt`, or moving
+      // `status` into submitted/to_review/done — is allowed ONLY through the
+      // Admin-SDK route /api/tasks/deliver, which enforces "no delivery before
+      // payment". So those transitions are denied to EVERY client identity
+      // (admin included) — a direct updateDoc cannot bypass the gate. Financial
+      // fields are also locked from designers (the delivery actor) so the gate's
+      // paid-amount input cannot be forged client-side.
+      function taskChangedKeys() {
+        return request.resource.data.diff(resource.data).affectedKeys();
+      }
+      function touchesDeliveryFields() {
+        return taskChangedKeys().hasAny(['deliveryUrls', 'deliveryLink', 'cvUrls', 'completedAt']);
+      }
+      function movesIntoDeliveredStatus() {
+        return request.resource.data.status != resource.data.status &&
+          (request.resource.data.status in ['submitted', 'to_review', 'done']);
+      }
+      // Financial fields drive the delivery gate, so they are locked from every
+      // non-admin client. Moderators record payments via /api/tasks/add-payment
+      // (Admin SDK); admins may edit them directly (edit page).
+      function touchesFinancials() {
+        return taskChangedKeys().hasAny(['financialPaid', 'financialTotal', 'financialRemaining', 'paymentStatus']);
+      }
+      // On CREATE a task must be born undelivered (not a delivered status, no
+      // delivery artifacts) so creation cannot sidestep the update-time gate.
+      function createBornUndelivered() {
+        return (request.resource.data.status == 'new' || request.resource.data.status == 'in_progress') &&
+          request.resource.data.get('deliveryUrls', []).size() == 0 &&
+          request.resource.data.get('deliveryLink', '') == '' &&
+          request.resource.data.get('cvUrls', []).size() == 0 &&
+          !('completedAt' in request.resource.data);
+      }
+
       // القراءة: الأدمن، المشرف، المصمم، أو العميل المعين
       allow read: if isAuthenticated() && (
         isAdmin() ||
@@ -108,20 +142,28 @@ service cloud.firestore {
         resource.data.clientId == request.auth.uid
       );
 
-      // الإنشاء: الأدمن أو المشرف أو قائد الفريق
-      allow create: if isAuthenticated() && (
-        isAdmin() ||
-        isModerator() ||
-        isTeamLeader()
-      );
+      // الإنشاء: الأدمن أو المشرف أو قائد الفريق — ومولودة بحالة غير مُسلَّمة
+      allow create: if isAuthenticated()
+        && (
+          isAdmin() ||
+          isModerator() ||
+          isTeamLeader()
+        )
+        && createBornUndelivered();
 
-      // التحديث: الأدمن، المشرف المسؤول، المصمم المعين
-      allow update: if isAuthenticated() && (
-        isAdmin() ||
-        resource.data.moderatorId == request.auth.uid ||
-        resource.data.designerId == request.auth.uid ||
-        isTeamLeader()
-      );
+      // التحديث: الأدمن، المشرف المسؤول، المصمم المعين، قائد الفريق — لكن حقول/
+      // انتقالات التسليم محجوزة لمسار السيرفر (البوابة) للجميع حتى الأدمن، والحقول
+      // المالية للأدمن فقط (الباقي عبر /api/tasks/add-payment بالـ Admin SDK).
+      allow update: if isAuthenticated()
+        && (
+          isAdmin() ||
+          resource.data.moderatorId == request.auth.uid ||
+          resource.data.designerId == request.auth.uid ||
+          isTeamLeader()
+        )
+        && !touchesDeliveryFields()
+        && !movesIntoDeliveredStatus()
+        && (isAdmin() || !touchesFinancials());
 
       // الحذف: الأدمن فقط
       allow delete: if isAdmin();
