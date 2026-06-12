@@ -36,30 +36,62 @@ async function callMessengerSend(body: Record<string, unknown>): Promise<string>
   return result.data?.message_id || '';
 }
 
-export async function sendMessengerText(psid: string, text: string): Promise<string> {
-  return callMessengerSend({
-    recipient: { id: psid },
-    messaging_type: 'RESPONSE',
-    message: { text },
-  });
+// RESPONSE = the standard 24h window. Pass tag='HUMAN_AGENT' to use the 7-day
+// human-agent window for conversations that fell outside 24h.
+function buildMessaging(tag?: string): Record<string, unknown> {
+  return tag ? { messaging_type: 'MESSAGE_TAG', tag } : { messaging_type: 'RESPONSE' };
 }
 
-export async function sendMessengerImage(psid: string, imageUrl: string): Promise<string> {
-  return sendMessengerAttachment(psid, imageUrl, 'image');
+export async function sendMessengerText(psid: string, text: string, tag?: string): Promise<string> {
+  return callMessengerSend({ recipient: { id: psid }, ...buildMessaging(tag), message: { text } });
+}
+
+export async function sendMessengerImage(psid: string, imageUrl: string, tag?: string): Promise<string> {
+  return sendMessengerAttachment(psid, imageUrl, 'image', tag);
 }
 
 export async function sendMessengerAttachment(
   psid: string,
   url: string,
-  type: MessengerAttachmentType
+  type: MessengerAttachmentType,
+  tag?: string
 ): Promise<string> {
   return callMessengerSend({
     recipient: { id: psid },
-    messaging_type: 'RESPONSE',
-    message: {
-      attachment: { type, payload: { url, is_reusable: true } },
-    },
+    ...buildMessaging(tag),
+    message: { attachment: { type, payload: { url, is_reusable: true } } },
   });
+}
+
+// Messenger blocks free-form sends outside 24h of the customer's last message
+// (errors #551 / #10). For human-moderator replies, retry once as a Human Agent
+// — Meta allows this up to 7 days after the last customer message.
+export function isOutsideWindowError(msg: string): boolean {
+  return /\(code:\s*551\)|\(code:\s*10\)|isn't available|outside .*window/i.test(msg);
+}
+
+export async function sendMessengerTextSmart(psid: string, text: string): Promise<string> {
+  try {
+    return await sendMessengerText(psid, text);
+  } catch (e) {
+    const m = e instanceof Error ? e.message : String(e);
+    if (isOutsideWindowError(m)) return sendMessengerText(psid, text, 'HUMAN_AGENT');
+    throw e;
+  }
+}
+
+export async function sendMessengerAttachmentSmart(
+  psid: string,
+  url: string,
+  type: MessengerAttachmentType
+): Promise<string> {
+  try {
+    return await sendMessengerAttachment(psid, url, type);
+  } catch (e) {
+    const m = e instanceof Error ? e.message : String(e);
+    if (isOutsideWindowError(m)) return sendMessengerAttachment(psid, url, type, 'HUMAN_AGENT');
+    throw e;
+  }
 }
 
 // Best-effort typing indicator (sender_action). Mirrors WhatsApp's typing UX.

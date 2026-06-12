@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
-import { sendMessengerAttachment, type MessengerAttachmentType } from '@/lib/messenger-api';
+import { sendMessengerAttachmentSmart, type MessengerAttachmentType } from '@/lib/messenger-api';
 import { saveOutboundMessengerMessage } from '@/lib/messenger/save-message';
 import { requireOperator } from '@/lib/api-auth';
 import { rateLimit } from '@/lib/rate-limiter';
@@ -56,7 +56,7 @@ export async function POST(request: NextRequest) {
     );
 
     const publicUrl = `${R2_PUBLIC_URL}/${key}`;
-    const messageId = await sendMessengerAttachment(to, publicUrl, mapping.att);
+    const messageId = await sendMessengerAttachmentSmart(to, publicUrl, mapping.att);
 
     await saveOutboundMessengerMessage({
       to,

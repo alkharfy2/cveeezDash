@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { sendMessengerText, sendMessengerImage, sendMessengerTypingOn } from '@/lib/messenger-api';
+import {
+  sendMessengerTextSmart,
+  sendMessengerAttachmentSmart,
+  sendMessengerTypingOn,
+  isOutsideWindowError,
+} from '@/lib/messenger-api';
 import { saveOutboundMessengerMessage } from '@/lib/messenger/save-message';
 import { requireOperator } from '@/lib/api-auth';
 import { rateLimit } from '@/lib/rate-limiter';
@@ -46,19 +51,19 @@ export async function POST(request: NextRequest) {
         if (!content?.text) {
           return NextResponse.json({ error: 'نص الرسالة مطلوب' }, { status: 400 });
         }
-        messageId = await sendMessengerText(to, content.text);
+        messageId = await sendMessengerTextSmart(to, content.text);
         break;
 
       case 'image':
         if (!content?.imageUrl) {
           return NextResponse.json({ error: 'رابط الصورة مطلوب' }, { status: 400 });
         }
-        messageId = await sendMessengerImage(to, content.imageUrl);
+        messageId = await sendMessengerAttachmentSmart(to, content.imageUrl, 'image');
         // Messenger sends the image as a standalone attachment — deliver any
         // caption as a follow-up text bubble.
         if (content.caption) {
           try {
-            await sendMessengerText(to, content.caption);
+            await sendMessengerTextSmart(to, content.caption);
           } catch { /* non-fatal */ }
         }
         break;
@@ -83,6 +88,17 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error('Messenger send error:', error);
     const message = error instanceof Error ? error.message : 'خطأ غير معروف';
+    // Still blocked after the Human-Agent retry → the customer is outside the
+    // 7-day window (or unreachable). Explain it instead of a raw Meta code.
+    if (isOutsideWindowError(message)) {
+      return NextResponse.json(
+        {
+          error: 'العميل خارج نافذة الرد المسموح بيها على ماسنجر (آخر رسالة منه بقالها أكتر من المسموح). محتاج العميل يبعتلك رسالة جديدة الأول عشان تقدر ترد.',
+          code: 'messenger_outside_window',
+        },
+        { status: 422 }
+      );
+    }
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
