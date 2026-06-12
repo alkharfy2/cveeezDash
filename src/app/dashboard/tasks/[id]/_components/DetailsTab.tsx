@@ -12,12 +12,20 @@ import {
 } from 'lucide-react';
 import { TimeTracker } from '@/components/dashboard/time-tracker';
 import { DeadlineBadge } from '@/components/tasks/deadline-badge';
+import { effectiveDueMs } from '@/lib/sla';
 import { CompletenessRing } from '@/components/clients/completeness-ring';
 import { ClientDossierPanel } from './ClientDossierPanel';
 import { createNotification } from '@/lib/notifications';
 import { useFirestore } from '@/firebase';
 import { useToast } from '@/hooks/use-toast';
 import type { Service, Experience } from '@/lib/types';
+
+/** Deadline shown to the user — LinkedIn tasks use the real 10-day window (derived
+ *  from taskDate), so a pre-fix stored dueDate doesn't display the wrong date. */
+function linkedInAwareDue(task: any) {
+  const ms = effectiveDueMs({ dueDate: task?.dueDate, taskDate: task?.taskDate, services: task?.services });
+  return ms != null ? new Date(ms) : task?.dueDate;
+}
 
 interface DetailsTabProps {
   task: any;
@@ -413,8 +421,8 @@ export function DetailsTab({
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-muted-foreground">موعد التسليم:</span>
             <div className="flex items-center gap-2">
-              <DeadlineBadge dueDate={task.dueDate} status={task.status} services={task.services} size="md" showNeutral />
-              <span className="font-medium">{formatDate(task.dueDate)}</span>
+              <DeadlineBadge dueDate={task.dueDate} taskDate={task.taskDate} status={task.status} services={task.services} size="md" showNeutral />
+              <span className="font-medium">{formatDate(linkedInAwareDue(task))}</span>
             </div>
           </div>
           {task.completedAt && (

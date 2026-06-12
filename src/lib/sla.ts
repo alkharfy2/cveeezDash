@@ -33,6 +33,38 @@ export interface DeadlineUrgency {
 
 const HOUR_MS = 60 * 60 * 1000;
 
+/**
+ * LinkedIn-profile services are fulfilled over a fixed 10-day window. The
+ * delivery-time dropdown only goes up to 72h, so without this override a
+ * LinkedIn task would be flagged "متأخرة" after a couple of days and the delay
+ * alerts would fire far too early. When a task contains ANY LinkedIn service the
+ * whole SLA window becomes 10 days, so day-8 reads as "متبقٍ يومان" and the
+ * overdue/escalation logic only triggers after the real 10-day deadline.
+ */
+export const LINKEDIN_SLA_HOURS = 240; // 10 days
+
+/** True when a service is a LinkedIn-profile service (tolerant of spelling variants). */
+export function isLinkedInService(service?: { type?: string } | null): boolean {
+  const t = String(service?.type ?? '').toLowerCase();
+  return t.includes('linkedin') || t.includes('لينكد');
+}
+
+/** True when any of the task's services is a LinkedIn-profile service. */
+export function servicesIncludeLinkedIn(services?: Service[] | null): boolean {
+  return Array.isArray(services) && services.some((s) => isLinkedInService(s));
+}
+
+/**
+ * SLA window length (hours) for a task's services: a fixed 10 days for any
+ * LinkedIn-profile service, otherwise the max delivery-time across services.
+ * This is the single source of truth — task creation derives `dueDate` from it
+ * and the urgency/escalation logic sizes its window with it.
+ */
+export function effectiveSlaHours(services?: Service[] | null): number {
+  if (servicesIncludeLinkedIn(services)) return LINKEDIN_SLA_HOURS;
+  return parseDeliveryHours(services);
+}
+
 /** ms → "2ي 3س" / "4س 20د" / "35د" / "<1د". */
 export function formatRemaining(ms: number): string {
   const abs = Math.abs(ms);
@@ -65,6 +97,21 @@ function toMs(value: any): number | null {
   return Number.isNaN(d) ? null : d;
 }
 
+/**
+ * Effective deadline (ms) for a task. For LinkedIn-profile services the real
+ * deadline is `taskDate + 10 days`; the stored `dueDate` may pre-date this fix
+ * (capped at the 72h dropdown max), so when `taskDate` is available we derive the
+ * deadline from it. Falls back to the stored `dueDate` otherwise. This keeps the
+ * UI/alerts correct for existing LinkedIn tasks even before the backfill runs.
+ */
+export function effectiveDueMs(input: { dueDate?: any; taskDate?: any; services?: Service[] | null }): number | null {
+  if (servicesIncludeLinkedIn(input.services)) {
+    const startMs = toMs(input.taskDate);
+    if (startMs != null) return startMs + LINKEDIN_SLA_HOURS * HOUR_MS;
+  }
+  return toMs(input.dueDate);
+}
+
 const STYLES: Record<UrgencyBucket, Pick<DeadlineUrgency, 'colorClass' | 'borderClass' | 'icon'>> = {
   safe:     { colorClass: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400', borderClass: 'border-l-emerald-500', icon: 'shield' },
   warning:  { colorClass: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',         borderClass: 'border-l-amber-500',   icon: 'clock' },
@@ -75,14 +122,17 @@ const STYLES: Record<UrgencyBucket, Pick<DeadlineUrgency, 'colorClass' | 'border
 
 export interface UrgencyInput {
   dueDate: any;
+  /** Task start time — used to derive the real LinkedIn deadline (taskDate + 10d). */
+  taskDate?: any;
   status?: string;
   services?: Service[] | null;
   completedAt?: any;
   now?: number;
 }
 
-export function getDeadlineUrgency({ dueDate, status, services, now }: UrgencyInput): DeadlineUrgency {
-  const slaHours = parseDeliveryHours(services);
+export function getDeadlineUrgency({ dueDate, taskDate, status, services, now }: UrgencyInput): DeadlineUrgency {
+  // LinkedIn services widen the window to 10 days (see effectiveSlaHours).
+  const slaHours = effectiveSlaHours(services);
   const base = (bucket: UrgencyBucket, label: string, remaining: string, msRemaining: number, ratioElapsed: number): DeadlineUrgency => ({
     bucket, label, remaining, msRemaining, ratioElapsed, slaHours, ...STYLES[bucket],
   });
@@ -92,7 +142,7 @@ export function getDeadlineUrgency({ dueDate, status, services, now }: UrgencyIn
     return base('neutral', status === 'done' ? 'مكتملة' : 'ملغاة', '', 0, 1);
   }
 
-  const dueMs = toMs(dueDate);
+  const dueMs = effectiveDueMs({ dueDate, taskDate, services });
   if (dueMs == null) return base('neutral', 'بدون موعد', '', 0, 0);
 
   const current = now ?? Date.now();

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { sendTaskDueSoonAlert } from '@/lib/whatsapp/team-alerts';
+import { effectiveDueMs } from '@/lib/sla';
 
 // Requirement 2: alert the designer + moderator when a NOT-STARTED task (status
 // 'new') is due within 12 hours. Triggered hourly by an external scheduler
@@ -45,7 +46,9 @@ export async function GET(req: NextRequest) {
       const task = doc.data();
       if (task.designerDueSoonAlertAt) continue; // already alerted once
 
-      const due = (task.dueDate as Timestamp | undefined)?.toMillis?.();
+      // LinkedIn tasks use the real 10-day deadline (derived from taskDate), not
+      // the stored dueDate which the delivery dropdown caps at 72h.
+      const due = effectiveDueMs({ dueDate: task.dueDate, taskDate: task.taskDate, services: task.services });
       if (!due) continue;
 
       const remaining = due - now;

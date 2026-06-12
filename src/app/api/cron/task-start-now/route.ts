@@ -45,7 +45,7 @@ export async function GET(req: NextRequest) {
       if (task.designerStartNowAlertAt) continue; // already nudged once
       if (task.designerAckedAt) continue; // designer already started/acknowledged
 
-      const urgency = getDeadlineUrgency({ dueDate: task.dueDate, status: task.status, services: task.services });
+      const urgency = getDeadlineUrgency({ dueDate: task.dueDate, taskDate: task.taskDate, status: task.status, services: task.services });
       if (urgency.bucket !== 'critical') continue; // only the "start now" zone (not yet overdue)
 
       try {

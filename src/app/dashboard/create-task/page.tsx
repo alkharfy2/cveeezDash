@@ -27,6 +27,7 @@ import { SmartAssignment } from '@/components/tasks/SmartAssignment';
 import { ConversationLinkField, EMPTY_CONVERSATION_LINK, type ConversationLinkValue } from '@/components/tasks/ConversationLinkField';
 import { findConversationByPhone } from '@/lib/conversation-link';
 import { useQuickCreate } from '@/contexts/QuickCreateContext';
+import { effectiveSlaHours } from '@/lib/sla';
 
 export default function CreateTaskPage() {
   const { user } = useUser();
@@ -528,15 +529,10 @@ export default function CreateTaskPage() {
     setLoading(true);
 
     try {
-      // حساب موعد التسليم
-      const maxDeliveryHours = Math.max(
-        ...services.map((s) => {
-          const match = s.deliveryTime.match(/\d+/);
-          return match ? parseInt(match[0]) : 24;
-        })
-      );
+      // حساب موعد التسليم — نافذة الـ SLA: 10 أيام لخدمة لينكدإن، وإلا أقصى وقت تسليم بين الخدمات
+      const slaHours = effectiveSlaHours(services);
       const dueDate = new Date(taskDate);
-      dueDate.setHours(dueDate.getHours() + maxDeliveryHours);
+      dueDate.setHours(dueDate.getHours() + slaHours);
 
       // إنشاء أو تحديث العميل
       let clientId = selectedClient?.id;

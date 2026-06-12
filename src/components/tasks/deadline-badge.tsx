@@ -15,6 +15,8 @@ const ICONS = {
 
 interface DeadlineBadgeProps {
   dueDate: any;
+  /** Task start time — lets LinkedIn tasks use the real 10-day deadline. */
+  taskDate?: any;
   status?: string;
   services?: Service[] | null;
   /** Show even when the task is done/cancelled/has no due date. */
@@ -27,8 +29,8 @@ interface DeadlineBadgeProps {
  * Color-coded deadline pill (green→amber→red) with an icon + Arabic countdown.
  * Color is always paired with an icon and text (WCAG 1.4.1 — not color alone).
  */
-export function DeadlineBadge({ dueDate, status, services, showNeutral = false, className, size = 'sm' }: DeadlineBadgeProps) {
-  const u: DeadlineUrgency = getDeadlineUrgency({ dueDate, status, services });
+export function DeadlineBadge({ dueDate, taskDate, status, services, showNeutral = false, className, size = 'sm' }: DeadlineBadgeProps) {
+  const u: DeadlineUrgency = getDeadlineUrgency({ dueDate, taskDate, status, services });
   if (u.bucket === 'neutral' && !showNeutral) return null;
 
   const Icon = ICONS[u.icon];

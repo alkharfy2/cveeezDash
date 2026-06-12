@@ -21,6 +21,7 @@ import {
 } from '@/lib/whatsapp-api';
 import { sendPushToUsers } from '@/lib/push-fcm';
 import { getShiftConfig, getCurrentShiftSlot, getOnShiftModerators } from '@/lib/shift-service';
+import { effectiveDueMs } from '@/lib/sla';
 
 export interface TeamButton {
   id: string;
@@ -150,20 +151,29 @@ export async function sendTeamAlert(opts: {
 
 // ====== Message formatting ======
 
-function fmtDate(ts?: Timestamp): string {
+function fmtDate(ts?: Timestamp | Date): string {
   try {
-    if (!ts?.toDate) return '—';
-    return ts.toDate().toLocaleString('ar-EG', { timeZone: TZ, dateStyle: 'medium', timeStyle: 'short' });
+    const date = ts instanceof Date ? ts : ts?.toDate?.();
+    if (!date) return '—';
+    return date.toLocaleString('ar-EG', { timeZone: TZ, dateStyle: 'medium', timeStyle: 'short' });
   } catch {
     return '—';
   }
 }
 
+/** Effective deadline as a Date — LinkedIn tasks use taskDate + 10 days. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function effectiveDue(task: any): Date | undefined {
+  const ms = effectiveDueMs({ dueDate: task?.dueDate, taskDate: task?.taskDate, services: task?.services });
+  return ms != null ? new Date(ms) : undefined;
+}
+
 /** Human-readable Arabic "time left until the deadline" (or how long it's overdue). */
-function fmtRemaining(due?: Timestamp): string {
+function fmtRemaining(due?: Timestamp | Date): string {
   try {
-    if (!due?.toMillis) return '—';
-    const diff = due.toMillis() - Date.now();
+    const dueMs = due instanceof Date ? due.getTime() : due?.toMillis?.();
+    if (dueMs == null) return '—';
+    const diff = dueMs - Date.now();
     if (diff <= 0) {
       const overH = Math.floor(Math.abs(diff) / 3_600_000);
       const overD = Math.floor(overH / 24);
@@ -208,7 +218,7 @@ function buildTaskDetails(task: any, taskId: string, heading: string): string {
     `🆔 رقم المهمة: ${shortId(task, taskId)}`,
     services ? `🧾 الخدمات:\n${services}` : '',
     task.priority ? `⚡ الأولوية: ${priorityAr[task.priority] || task.priority}` : '',
-    `⏰ موعد التسليم: ${fmtDate(task.dueDate as Timestamp | undefined)}`,
+    `⏰ موعد التسليم: ${fmtDate(effectiveDue(task))}`,
     typeof task.financialTotal === 'number' ? `💰 الإجمالي: ${task.financialTotal} جنيه` : '',
     task.notes ? `📝 ملاحظات: ${task.notes}` : '',
   ].filter(Boolean);
@@ -544,7 +554,7 @@ export async function sendTaskCommentAlert(
     `🆔 رقم المهمة: ${shortId(task, taskId)}`,
     commentBlock,
     attachLine,
-    `⏳ المتبقي على التسليم: ${fmtRemaining(task.dueDate as Timestamp | undefined)}`,
+    `⏳ المتبقي على التسليم: ${fmtRemaining(effectiveDue(task))}`,
     '',
     `🔗 افتح المهمة مباشرة:\n${link}`,
   ]
@@ -628,7 +638,7 @@ export async function sendTaskRushAlert(
     `👤 العميل: ${task.clientName || '—'}`,
     `🆔 رقم المهمة: ${shortId(task, taskId)}`,
     byName ? `📣 تنبيه من: ${byName}` : '',
-    `⏳ المتبقي على التسليم: ${fmtRemaining(task.dueDate as Timestamp | undefined)}`,
+    `⏳ المتبقي على التسليم: ${fmtRemaining(effectiveDue(task))}`,
     '',
     'يُرجى إعطاؤها أولوية الآن 🙏',
     `🔗 افتح المهمة مباشرة:\n${link}`,

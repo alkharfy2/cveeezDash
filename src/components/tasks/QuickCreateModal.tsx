@@ -28,10 +28,11 @@ import { calculateSmartAssignment } from '@/lib/task-assignment';
 import { useToast } from '@/hooks/use-toast';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import type { ServiceType } from '@/lib/types';
+import type { ServiceType, DeliveryTimeType } from '@/lib/types';
 import type { QuickCreatePrefill } from '@/contexts/QuickCreateContext';
 import { ConversationLinkField, EMPTY_CONVERSATION_LINK, type ConversationLinkValue } from '@/components/tasks/ConversationLinkField';
 import { findConversationByPhone } from '@/lib/conversation-link';
+import { effectiveSlaHours } from '@/lib/sla';
 
 // أنواع الخدمات
 const SERVICE_TYPES: ServiceType[] = [
@@ -43,6 +44,16 @@ const SERVICE_TYPES: ServiceType[] = [
   'تنسيق وتجهيز 10 مواقع توظيف',
   'تعديل/تحسين السيرة',
   'سيرة ذاتية بنمط الخليج',
+];
+
+// مواعيد التسليم — يختار المودريتور المدة المناسبة لكل مهمة (تتحكم في بدء تنبيهات التأخر)
+const DELIVERY_TIMES: DeliveryTimeType[] = [
+  '3 ساعات',
+  '6 ساعات',
+  '12 ساعة',
+  '24 ساعة',
+  '48 ساعة',
+  '72 ساعة',
 ];
 
 interface QuickCreateModalProps {
@@ -62,6 +73,7 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
   const [clientName, setClientName] = useState('');
   const [clientPhone, setClientPhone] = useState('');
   const [serviceType, setServiceType] = useState<ServiceType>('سيرة ذاتية (ATS)');
+  const [deliveryTime, setDeliveryTime] = useState<DeliveryTimeType>('24 ساعة');
   const [financialTotal, setFinancialTotal] = useState('');
   const [convLink, setConvLink] = useState<ConversationLinkValue>(EMPTY_CONVERSATION_LINK);
 
@@ -75,6 +87,7 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
       setClientName(prefill?.clientName || '');
       setClientPhone(prefill?.clientPhone || '');
       setServiceType((prefill?.serviceType as ServiceType) || 'سيرة ذاتية (ATS)');
+      setDeliveryTime('24 ساعة');
       setFinancialTotal(prefill?.expectedAmount ? String(prefill.expectedAmount) : '');
       setConvLink(EMPTY_CONVERSATION_LINK);
       setLoading(false);
@@ -149,10 +162,11 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
         phone: clientPhone.trim(),
       });
 
-      // Due date: 24 hours from now (default)
+      // موعد التسليم: نافذة الـ SLA حسب المدة المختارة — و10 أيام تلقائياً لخدمة لينكدإن
       const now = new Date();
+      const slaHours = effectiveSlaHours([{ type: serviceType, language: 'عربي', deliveryTime }]);
       const dueDate = new Date(now);
-      dueDate.setHours(dueDate.getHours() + 24);
+      dueDate.setHours(dueDate.getHours() + slaHours);
 
       // Build task data
       const taskData = {
@@ -178,7 +192,7 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
         services: [{
           type: serviceType,
           language: 'عربي' as const,
-          deliveryTime: '24 ساعة' as const,
+          deliveryTime,
           notes: '',
         }],
         designerId,
@@ -261,7 +275,7 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
       setLoading(false);
       setSaveAndOpen(false);
     }
-  }, [clientName, clientPhone, serviceType, financialTotal, convLink, firestore, user, toast, router, onOpenChange]);
+  }, [clientName, clientPhone, serviceType, deliveryTime, financialTotal, convLink, firestore, user, toast, router, onOpenChange]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -328,6 +342,26 @@ export function QuickCreateModal({ open, onOpenChange, prefill }: QuickCreateMod
                 ))}
               </SelectContent>
             </Select>
+          </div>
+
+          {/* Delivery Time — يتحكم في موعد التسليم وبدء تنبيهات التأخر */}
+          <div className="space-y-2">
+            <Label>وقت التسليم</Label>
+            <Select value={deliveryTime} onValueChange={(v) => setDeliveryTime(v as DeliveryTimeType)} disabled={loading}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {DELIVERY_TIMES.map((time) => (
+                  <SelectItem key={time} value={time}>{time}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {serviceType === 'تحسين بروفايل لينكدإن' && (
+              <p className="text-xs text-muted-foreground">
+                خدمة لينكدإن مدتها 10 أيام تلقائياً — تنبيهات التأخر تبدأ قبل الموعد بيومين.
+              </p>
+            )}
           </div>
 
           {/* Financial Total */}

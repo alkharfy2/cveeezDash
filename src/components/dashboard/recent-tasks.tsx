@@ -46,7 +46,7 @@ export default function RecentTasks({ tasks }: { tasks: Task[] }) {
         {tasks.length > 0 ? (
           <div className="space-y-4">
             {tasks.map((task) => {
-              const urgency = getDeadlineUrgency({ dueDate: task.dueDate, status: task.status, services: task.services });
+              const urgency = getDeadlineUrgency({ dueDate: task.dueDate, taskDate: task.taskDate, status: task.status, services: task.services });
               return (
               <Link
                 key={task.id}
@@ -65,7 +65,7 @@ export default function RecentTasks({ tasks }: { tasks: Task[] }) {
                 </div>
                 <div className="text-right flex flex-col items-end gap-1">
                     <p className="text-sm font-medium">{format(task.createdAt instanceof Date ? task.createdAt : task.createdAt.toDate(), "dd/MM/yyyy")}</p>
-                    <DeadlineBadge dueDate={task.dueDate} status={task.status} services={task.services} />
+                    <DeadlineBadge dueDate={task.dueDate} taskDate={task.taskDate} status={task.status} services={task.services} />
                     <Badge className={cn("text-white text-xs", statusColors[task.status] || 'bg-gray-400')}>
                         {statusText[task.status] || task.status}
                     </Badge>

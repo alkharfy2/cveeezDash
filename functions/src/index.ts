@@ -52,16 +52,31 @@ export const checkOverdueTasks = functions.pubsub
       for (const taskDoc of activeTasks.docs) {
         const task = taskDoc.data();
         const createdAtMs = task.createdAt?.toMillis?.() ?? 0;
-        const dueMs = task.dueDate?.toMillis?.() ?? 0;
 
-        // SLA window length (hours) from the requested services — same parser as
-        // create-task (dueDate = taskDate + max(deliveryTime hours)).
-        const slaHours = Array.isArray(task.services) && task.services.length
-          ? Math.max(...task.services.map((s: any) => {
-              const m = String(s?.deliveryTime ?? '').match(/\d+/);
-              return m ? parseInt(m[0], 10) : 24;
-            }))
-          : 24;
+        // LinkedIn-profile services are fulfilled over a fixed 10-day window (the
+        // delivery-time dropdown caps at 72h). Detect them and widen the SLA so
+        // escalation fires by FRACTION of 10 days (warning@5d, urgent@8d = "2 days
+        // before", critical@10d) instead of within the first couple of days.
+        const hasLinkedIn = Array.isArray(task.services)
+          && task.services.some((s: any) => /linkedin|لينكد/i.test(String(s?.type ?? '')));
+
+        // SLA window length (hours): 10 days for LinkedIn, else max delivery-time.
+        const slaHours = hasLinkedIn
+          ? 240
+          : (Array.isArray(task.services) && task.services.length
+              ? Math.max(...task.services.map((s: any) => {
+                  const m = String(s?.deliveryTime ?? '').match(/\d+/);
+                  return m ? parseInt(m[0], 10) : 24;
+                }))
+              : 24);
+
+        // For LinkedIn, derive the real deadline from taskDate so escalation is
+        // correct even for tasks created before the 10-day fix (their stored
+        // dueDate may still be the old +72h value).
+        const taskDateMs = task.taskDate?.toMillis?.() ?? 0;
+        const dueMs = hasLinkedIn && taskDateMs
+          ? taskDateMs + slaHours * 60 * 60 * 1000
+          : (task.dueDate?.toMillis?.() ?? 0);
 
         // Escalate by FRACTION of the promised delivery window (dueDate basis) so
         // a 3h task and a 72h task are treated fairly. Fall back to createdAt+24h
