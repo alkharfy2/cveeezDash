@@ -46,9 +46,11 @@ import {
   Trash2,
   Edit,
   AlertTriangle,
+  Megaphone,
 } from 'lucide-react';
 import type { SmsPayment } from '@/lib/types';
 import { cn } from '@/lib/utils';
+import { getAdSpendByDateRange, isFacebookAPIConfigured } from '@/lib/facebook-ads-service';
 import { useToast } from '@/hooks/use-toast';
 import {
   Dialog,
@@ -195,31 +197,82 @@ export default function SmsPaymentsPage() {
 
   const { data: allPayments, loading: paymentsLoading } = useCollection<SmsPayment>(paymentsQuery);
 
-  // إجمالي آخر 3 أيام (النهارده + امبارح + اول امبارح) — استعلام مستقل عن فلتر الفترة
-  // عشان الكارت يفضل دقيق دايماً مهما اتغيّر الفلتر. مقيّد بـ3 أيام فيظل قليل القراءات.
-  const last3Query = useMemo(() => {
+  // ملخّصات النوافذ الثابتة (اليوم/آخر 3 أيام/الأسبوع/الشهر) — استعلام واحد مستقل عن
+  // فلتر الفترة يغطّي أوسع نافذة، ونشتق منه كل المجاميع كلاينت-سايد (أقل قراءات).
+  const summaryQuery = useMemo(() => {
     if (!db || !canAccess) return null;
     const now = new Date();
-    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 2);
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const weekStart = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+    const lower = monthStart < weekStart ? monthStart : weekStart;
     return query(
       collection(db, 'sms_payments'),
-      where('receivedAt', '>=', Timestamp.fromDate(start)),
+      where('receivedAt', '>=', Timestamp.fromDate(lower)),
       orderBy('receivedAt', 'desc'),
     );
   }, [db, canAccess]);
 
-  const { data: last3Payments } = useCollection<SmsPayment>(last3Query);
+  const { data: summaryPayments } = useCollection<SmsPayment>(summaryQuery);
 
-  const last3Stats = useMemo(() => {
-    const list = last3Payments || [];
-    let messages = 0;
-    let amount = 0;
+  const windowStats = useMemo(() => {
+    const list = summaryPayments || [];
+    const now = new Date();
+    const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const start3 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 2).getTime();
+    const startWeek = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+    const startMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const acc = {
+      today: { messages: 0, amount: 0 },
+      last3: { messages: 0, amount: 0 },
+      week: { messages: 0, amount: 0 },
+      month: { messages: 0, amount: 0 },
+    };
     for (const p of list) {
-      messages++;
-      if (p.extractedAmount) amount += p.extractedAmount;
+      const t = p.receivedAt?.toDate?.()?.getTime();
+      if (t == null) continue;
+      const amt = p.extractedAmount || 0;
+      if (t >= startMonth) { acc.month.messages++; acc.month.amount += amt; }
+      if (t >= startWeek) { acc.week.messages++; acc.week.amount += amt; }
+      if (t >= start3) { acc.last3.messages++; acc.last3.amount += amt; }
+      if (t >= startToday) { acc.today.messages++; acc.today.amount += amt; }
     }
-    return { messages, amount };
-  }, [last3Payments]);
+    return acc;
+  }, [summaryPayments]);
+
+  // مصاريف إعلانات فيسبوك للفترة المحددة — تتغيّر مع الفلتر (اليوم/3 أيام/أسبوع/شهر/يوم محدد)
+  const [adSpend, setAdSpend] = useState<number | null>(null);
+  const [adSpendLoading, setAdSpendLoading] = useState(false);
+
+  const periodLabel = useMemo(() => {
+    switch (dateFilter) {
+      case 'today': return 'النهارده';
+      case 'yesterday': return 'امبارح';
+      case 'dayBefore': return 'اول امبارح';
+      case 'week': return 'آخر أسبوع';
+      case 'month': return 'هذا الشهر';
+      case 'specific': return specificDay ? specificDay.toLocaleDateString('ar-EG') : 'يوم محدد';
+      default: return 'هذا الشهر';
+    }
+  }, [dateFilter, specificDay]);
+
+  useEffect(() => {
+    if (!canAccess || !isFacebookAPIConfigured()) { setAdSpend(null); return; }
+    const { start, end } = getDateRange();
+    const now = new Date();
+    const ymd = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    // «كل الوقت» (بدون start) → نعرض مصاريف الشهر الحالي كافتراضي معقول.
+    const since = start ?? new Date(now.getFullYear(), now.getMonth(), 1);
+    const until = end ? new Date(end.getTime() - 1) : now; // end حصري (بداية اليوم التالي)
+    let cancelled = false;
+    setAdSpendLoading(true);
+    getAdSpendByDateRange(ymd(since), ymd(until))
+      .then((res) => { if (!cancelled) setAdSpend(res?.spend ?? null); })
+      .catch(() => { if (!cancelled) setAdSpend(null); })
+      .finally(() => { if (!cancelled) setAdSpendLoading(false); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canAccess, dateFilter, specificDay]);
 
   // فلترة البيانات
   const filteredPayments = useMemo(() => {
@@ -252,44 +305,23 @@ export default function SmsPaymentsPage() {
     });
   }, [allPayments, searchQuery, matchFilter, walletFilter]);
 
-  // حساب الإحصائيات
+  // إحصائيات الفترة المحددة (من القائمة المفلترة بالتاريخ)
   const stats = useMemo(() => {
     if (!allPayments) return null;
-    
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    
-    let totalMessages = allPayments.length;
+
     let totalAmount = 0;
     let matchedCount = 0;
-    let todayMessages = 0;
-    let todayAmount = 0;
-
-    allPayments.forEach(payment => {
-      if (payment.extractedAmount) {
-        totalAmount += payment.extractedAmount;
-      }
-      
-      if (payment.isMatched) {
-        matchedCount++;
-      }
-
-      const receivedAt = payment.receivedAt?.toDate?.();
-      if (receivedAt && receivedAt >= todayStart) {
-        todayMessages++;
-        if (payment.extractedAmount) {
-          todayAmount += payment.extractedAmount;
-        }
-      }
-    });
+    for (const payment of allPayments) {
+      if (payment.extractedAmount) totalAmount += payment.extractedAmount;
+      if (payment.isMatched) matchedCount++;
+    }
+    const totalMessages = allPayments.length;
 
     return {
       totalMessages,
       totalAmount,
       matchedCount,
       unmatchedCount: totalMessages - matchedCount,
-      todayMessages,
-      todayAmount,
     };
   }, [allPayments]);
 
@@ -429,7 +461,8 @@ export default function SmsPaymentsPage() {
 
       {/* Stats Cards */}
       {stats && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          {/* صف 1 — الفترة المحددة + مصاريف الإعلان + المطابقة */}
           <Card>
             <CardContent className="p-4">
               <div className="flex items-center gap-3">
@@ -437,10 +470,9 @@ export default function SmsPaymentsPage() {
                   <MessageSquare className="w-5 h-5 text-blue-600 dark:text-blue-400" />
                 </div>
                 <div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">إجمالي الرسائل</p>
-                  <p className="text-xl font-bold text-slate-900 dark:text-white">
-                    {stats.totalMessages}
-                  </p>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">رسائل الفترة</p>
+                  <p className="text-xl font-bold text-slate-900 dark:text-white">{stats.totalMessages}</p>
+                  <p className="text-[11px] text-slate-400">{periodLabel}</p>
                 </div>
               </div>
             </CardContent>
@@ -453,10 +485,11 @@ export default function SmsPaymentsPage() {
                   <DollarSign className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
                 </div>
                 <div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">إجمالي المبالغ</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">إجمالي الفترة</p>
                   <p className="text-xl font-bold text-slate-900 dark:text-white">
                     {formatCurrency(stats.totalAmount)}
                   </p>
+                  <p className="text-[11px] text-slate-400">{periodLabel}</p>
                 </div>
               </div>
             </CardContent>
@@ -465,32 +498,15 @@ export default function SmsPaymentsPage() {
           <Card>
             <CardContent className="p-4">
               <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-amber-100 dark:bg-amber-900/30">
-                  <TrendingUp className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+                <div className="p-2 rounded-lg bg-rose-100 dark:bg-rose-900/30">
+                  <Megaphone className="w-5 h-5 text-rose-600 dark:text-rose-400" />
                 </div>
                 <div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">اليوم</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">مصاريف الإعلان</p>
                   <p className="text-xl font-bold text-slate-900 dark:text-white">
-                    {stats.todayMessages} رسالة
+                    {adSpendLoading ? '…' : adSpend == null ? '—' : formatCurrency(adSpend)}
                   </p>
-                  <p className="text-xs text-emerald-600">{formatCurrency(stats.todayAmount)}</p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardContent className="p-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-indigo-100 dark:bg-indigo-900/30">
-                  <Calendar className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-                </div>
-                <div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">آخر 3 أيام</p>
-                  <p className="text-xl font-bold text-slate-900 dark:text-white">
-                    {last3Stats.messages} رسالة
-                  </p>
-                  <p className="text-xs text-emerald-600">{formatCurrency(last3Stats.amount)}</p>
+                  <p className="text-[11px] text-slate-400">{periodLabel}</p>
                 </div>
               </div>
             </CardContent>
@@ -509,6 +525,67 @@ export default function SmsPaymentsPage() {
                     <span className="text-slate-400">/</span>
                     <span className="text-xl font-bold text-amber-600">{stats.unmatchedCount}</span>
                   </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* صف 2 — مجاميع نوافذ ثابتة (مستقلة عن الفلتر) */}
+          <Card>
+            <CardContent className="p-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-lg bg-amber-100 dark:bg-amber-900/30">
+                  <TrendingUp className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+                </div>
+                <div>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">النهارده</p>
+                  <p className="text-xl font-bold text-slate-900 dark:text-white">{windowStats.today.messages} رسالة</p>
+                  <p className="text-xs text-emerald-600">{formatCurrency(windowStats.today.amount)}</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="p-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-lg bg-indigo-100 dark:bg-indigo-900/30">
+                  <Calendar className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+                </div>
+                <div>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">آخر 3 أيام</p>
+                  <p className="text-xl font-bold text-slate-900 dark:text-white">{windowStats.last3.messages} رسالة</p>
+                  <p className="text-xs text-emerald-600">{formatCurrency(windowStats.last3.amount)}</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="p-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-lg bg-cyan-100 dark:bg-cyan-900/30">
+                  <Calendar className="w-5 h-5 text-cyan-600 dark:text-cyan-400" />
+                </div>
+                <div>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">آخر أسبوع</p>
+                  <p className="text-xl font-bold text-slate-900 dark:text-white">{windowStats.week.messages} رسالة</p>
+                  <p className="text-xs text-emerald-600">{formatCurrency(windowStats.week.amount)}</p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="p-4">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-lg bg-teal-100 dark:bg-teal-900/30">
+                  <Calendar className="w-5 h-5 text-teal-600 dark:text-teal-400" />
+                </div>
+                <div>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">هذا الشهر</p>
+                  <p className="text-xl font-bold text-slate-900 dark:text-white">{windowStats.month.messages} رسالة</p>
+                  <p className="text-xs text-emerald-600">{formatCurrency(windowStats.month.amount)}</p>
                 </div>
               </div>
             </CardContent>
