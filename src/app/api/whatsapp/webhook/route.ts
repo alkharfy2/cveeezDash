@@ -190,6 +190,15 @@ export async function POST(request: NextRequest) {
     } catch (err) {
       console.error('Opportunistic scheduled-message drain failed:', err);
     }
+    // Piggyback: poll the Messenger inbox (self-throttled to every 3 min).
+    // Needed while pages_messaging is on Standard Access — Meta withholds
+    // public `messages` webhooks until App Review approves Advanced Access.
+    try {
+      const { pollMessengerInbox } = await import('@/lib/messenger/poll-import');
+      await pollMessengerInbox();
+    } catch (err) {
+      console.error('Messenger inbox poll failed (non-fatal):', err);
+    }
   });
 
   // Piggyback: on every inbound message, check shift coverage / late logins.
