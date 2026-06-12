@@ -67,7 +67,7 @@ export async function saveInboundMessengerMessage(params: {
   await msgRef.set({
     conversationId: psid,
     from: psid,
-    to: params.pageId || process.env.MESSENGER_PAGE_ID || '',
+    to: params.pageId || (process.env.MESSENGER_PAGE_ID || '').trim(),
     direction: 'inbound' as const,
     type,
     content: stripUndefined(content),
@@ -132,7 +132,7 @@ export async function saveOutboundMessengerMessage(data: {
 
   await db.collection(MSG_COLLECTION).doc(data.messageId).set({
     conversationId: psid,
-    from: process.env.MESSENGER_PAGE_ID || '',
+    from: (process.env.MESSENGER_PAGE_ID || '').trim(),
     to: psid,
     direction: 'outbound' as const,
     type: data.type,

@@ -9,7 +9,7 @@ export async function GET(request: NextRequest) {
   const token = searchParams.get('hub.verify_token');
   const challenge = searchParams.get('hub.challenge');
 
-  if (mode === 'subscribe' && token === process.env.MESSENGER_VERIFY_TOKEN) {
+  if (mode === 'subscribe' && token === (process.env.MESSENGER_VERIFY_TOKEN || '').trim()) {
     console.log('Messenger Webhook verified successfully');
     return new NextResponse(challenge, { status: 200 });
   }

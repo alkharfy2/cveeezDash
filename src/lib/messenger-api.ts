@@ -7,7 +7,7 @@ import { fetchMetaWithRetry } from './meta-retry';
 
 const getApiBase = () =>
   `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || 'v22.0'}`;
-const getPageId = () => process.env.MESSENGER_PAGE_ID!;
+const getPageId = () => (process.env.MESSENGER_PAGE_ID || '').trim();
 const getPageToken = () => (process.env.MESSENGER_PAGE_ACCESS_TOKEN || '').trim();
 
 // Messenger attachment types (image/video/audio/file). We map our internal
