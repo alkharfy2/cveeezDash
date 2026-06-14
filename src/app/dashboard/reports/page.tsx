@@ -418,8 +418,6 @@ export default function ReportsPage() {
             tone="good"
             value={<span className="text-lg truncate block">{performers.topDesigner.name}</span>}
             sub={<span className="text-xs text-muted-foreground">{performers.topDesigner.done} مهمة مكتملة</span>}
-            href="/dashboard/designer-performance"
-            hrefLabel="أداء المصممين"
           />
         )}
 
@@ -449,9 +447,6 @@ export default function ReportsPage() {
                 <p className="text-xs text-muted-foreground">{performers.needDesigner.od} مهمة متأخرة الشهر ده</p>
               </div>
             </div>
-            <Link href="/dashboard/designer-performance" className="text-xs text-primary hover:underline inline-flex items-center gap-1 shrink-0">
-              التفاصيل <ArrowLeft className="h-3 w-3" />
-            </Link>
           </CardContent>
         </Card>
       )}
@@ -468,7 +463,6 @@ export default function ReportsPage() {
                 { href: '/dashboard/accounting', label: 'المحاسبة والرواتب', icon: DollarSign },
                 { href: '/dashboard/daily-profits', label: 'الأرباح اليومية', icon: TrendingUp },
                 { href: '/dashboard/receivables', label: 'المستحقات والديون', icon: Receipt },
-                { href: '/dashboard/designer-performance', label: 'أداء المصممين', icon: Trophy },
                 { href: '/dashboard/moderator-performance', label: 'أداء الموديريتور', icon: Award },
                 { href: '/dashboard/supervisor', label: 'لوحة المتابعة', icon: AlertTriangle },
                 { href: '/dashboard/users', label: 'المستخدمين', icon: Wallet },

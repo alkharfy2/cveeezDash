@@ -252,7 +252,7 @@ export default function SupervisorDashboardPage() {
           type: 'error',
           title: `${d.name} — ${d.rejRate}% نسبة رفض هذا الأسبوع`,
           message: `نسبة الرفض مرتفعة وتحتاج متابعة`,
-          link: '/dashboard/designer-performance',
+          link: '/dashboard/reports',
           linkText: 'عرض المصمم',
         });
       }
@@ -314,7 +314,7 @@ export default function SupervisorDashboardPage() {
         type: 'success',
         title: `${bestDesigner.name} — أفضل أداء اليوم`,
         message: `${bestDesigner.todayCompleted} تاسكات مكتملة بدون رفض`,
-        link: '/dashboard/designer-performance',
+        link: '/dashboard/reports',
         linkText: 'عرض المصمم',
       });
     }
