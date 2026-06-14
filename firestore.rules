@@ -287,53 +287,6 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Goals collection (الأهداف)
-    match /goals/{goalId} {
-      // القراءة: صاحب الهدف أو الأدمن
-      allow read: if isAuthenticated() && (
-        resource.data.userId == request.auth.uid ||
-        isAdmin()
-      );
-
-      // الإنشاء: المصمم أو المشرف أو الأدمن
-      allow create: if isAuthenticated() && (
-        isAdmin() ||
-        isModerator() ||
-        isDesigner()
-      );
-
-      // التحديث: صاحب الهدف أو الأدمن
-      allow update: if isAuthenticated() && (
-        resource.data.userId == request.auth.uid ||
-        isAdmin()
-      );
-
-      // الحذف: الأدمن فقط
-      allow delete: if isAdmin();
-    }
-
-    // Rewards collection (المكافآت)
-    match /rewards/{rewardId} {
-      // القراءة: صاحب المكافأة أو الأدمن
-      allow read: if isAuthenticated() && (
-        resource.data.userId == request.auth.uid ||
-        isAdmin()
-      );
-
-      // الإنشاء: المصمم أو المشرف أو الأدمن
-      allow create: if isAuthenticated() && (
-        isAdmin() ||
-        isModerator() ||
-        isDesigner()
-      );
-
-      // التحديث: الأدمن فقط
-      allow update: if isAdmin();
-
-      // الحذف: الأدمن فقط
-      allow delete: if isAdmin();
-    }
-
     // Message Templates collection (قوالب الرسائل)
     match /messageTemplates/{templateId} {
       // القراءة: المشرف أو الأدمن
