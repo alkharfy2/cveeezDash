@@ -7,6 +7,7 @@ import type {
   BroadcastOptoutSource,
   BroadcastAudienceType,
   BroadcastCustomFilter,
+  BroadcastConversationSegment,
 } from './types';
 
 // ====== Firebase Admin Initialization (reuse existing app) ======
@@ -61,11 +62,45 @@ const BROADCASTS_COLLECTION = 'broadcasts';
 const RECIPIENTS_SUBCOLLECTION = 'broadcast_recipients';
 const OPTOUTS_COLLECTION = 'broadcast_optouts';
 const CLIENTS_COLLECTION = 'clients';
+const CONVERSATIONS_COLLECTION = 'whatsapp_conversations';
 
 const COST_PER_MESSAGE_EGP = 0.85;
 
 // Days to exclude recently-messaged clients
 const RECENT_MESSAGE_DAYS = 14;
+
+// ====== Non-buyer conversation segments (re-engagement / win-back) ======
+// These power audienceSource = 'conversations'. They target whatsapp_conversations
+// (people who chatted but did NOT buy) — NOT the clients collection. See
+// WHATSAPP_CAMPAIGNS_REVAMP_PLAN.md §4.
+
+// MUST stay in sync with smart-follow-up-engine.ts so the campaigns path and the AI
+// follow-up engine never disagree on what counts as "skip" or "AI-owned".
+const CONV_SKIP_TAGS = ['completed', 'bad_client', 'lost', 'spam'];
+const AI_LOOKBACK_DAYS = 4;            // engine's READ_LOOKBACK_DAYS — in-window leads newer than this are the engine's territory
+const CONVERSATION_SCAN_LIMIT = 2000;  // Firestore read-cost guard (project is cost-sensitive)
+
+export interface ConversationSegmentDef {
+  key: BroadcastConversationSegment;
+  /** Default recency window (days) for the lastMessageAt query. */
+  recencyDays: number;
+  /** went_cold uses a bounded range [now-coldMaxDays, now-coldMinDays]. */
+  coldMinDays?: number;
+  coldMaxDays?: number;
+}
+
+export const CONVERSATION_SEGMENTS: Record<BroadcastConversationSegment, ConversationSegmentDef> = {
+  still_thinking:        { key: 'still_thinking',        recencyDays: 30 },
+  price_ghost:           { key: 'price_ghost',           recencyDays: 30 },
+  ai_never_messaged:     { key: 'ai_never_messaged',     recencyDays: 30 },
+  hot_ready_to_buy:      { key: 'hot_ready_to_buy',      recencyDays: 14 },
+  went_cold:             { key: 'went_cold',             recencyDays: 90, coldMinDays: 7, coldMaxDays: 90 },
+  never_engaged_one_msg: { key: 'never_engaged_one_msg', recencyDays: 14 },
+};
+
+export function isConversationSegment(v: string): v is BroadcastConversationSegment {
+  return Object.prototype.hasOwnProperty.call(CONVERSATION_SEGMENTS, v);
+}
 
 // ====== Broadcast CRUD ======
 
@@ -248,6 +283,127 @@ export async function getTargetClients(
   }
 
   return filtered;
+}
+
+// A non-buyer conversation, normalized for broadcasting.
+export interface ConversationTarget {
+  id: string;            // conversationId
+  name: string;
+  phone: string;         // normalized (201xxxxxxxxx)
+  lastMessageAtMs: number;
+  windowOpenUntilMs: number; // max(serviceWindow, fep)
+  inWindow: boolean;     // true → free-form deliverable now (AI engine territory)
+  aiOwned: boolean;      // true → smart-follow-up engine handles this lead; campaigns must not send
+}
+
+function toMs(v: unknown): number {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const t = v as any;
+  if (!t) return 0;
+  if (typeof t.toMillis === 'function') return t.toMillis();
+  if (typeof t._seconds === 'number') return t._seconds * 1000;
+  if (typeof t.seconds === 'number') return t.seconds * 1000;
+  return 0;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function hasFunnelStage(conv: any, ...stages: string[]): boolean {
+  const fs = conv.funnelStages;
+  if (!fs || typeof fs !== 'object') return false;
+  return stages.some((s) => fs[s] != null);
+}
+
+// Segment-specific predicate (base exclusions are applied separately).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function matchesSegment(segment: BroadcastConversationSegment, conv: any): boolean {
+  switch (segment) {
+    case 'still_thinking':
+      return conv.hasReceivedQuote === true;
+    case 'price_ghost':
+      return conv.hasReceivedQuote !== true &&
+        (hasFunnelStage(conv, 'pricing_inquiry', 'objection') || conv.latestAiIntent === 'pricing');
+    case 'ai_never_messaged':
+      return (!Array.isArray(conv.smartFollowUpHistory) || conv.smartFollowUpHistory.length === 0) &&
+        !conv.lastSmartFollowUpAt && conv.followUpAwaitingReply !== true;
+    case 'hot_ready_to_buy':
+      return conv.leadLevel === 'hot' || conv.leadLevel === 'on_fire' || conv.lastEmotionalTone === 'ready_to_buy';
+    case 'went_cold':
+      return (conv.messageCount || 0) >= 2; // recency bounded by the query range
+    case 'never_engaged_one_msg':
+      return (conv.messageCount || 0) <= 3 && conv.hasReceivedQuote !== true &&
+        !hasFunnelStage(conv, 'pricing_inquiry', 'objection', 'commitment');
+    default:
+      return false;
+  }
+}
+
+/**
+ * Fetch non-buyer conversations for a behavioral segment.
+ * Returns ALL matched targets (with window/AI flags); the caller decides which to send to.
+ * Base exclusions applied here: valid phone, not purchased, no skip tag, not opted-out (on the
+ * conversation doc — broadcast_optouts is excluded by the caller via getOptouts()).
+ */
+export async function getTargetConversations(
+  segment: BroadcastConversationSegment,
+  opts?: { recencyDays?: number }
+): Promise<ConversationTarget[]> {
+  const db_ = getDb();
+  const def = CONVERSATION_SEGMENTS[segment];
+  if (!def) return [];
+
+  const now = Date.now();
+  const dayMs = 24 * 60 * 60 * 1000;
+
+  let q: FirebaseFirestore.Query = db_.collection(CONVERSATIONS_COLLECTION);
+  if (segment === 'went_cold') {
+    const oldCutoff = Timestamp.fromMillis(now - (def.coldMaxDays || 90) * dayMs);
+    const recentCutoff = Timestamp.fromMillis(now - (def.coldMinDays || 7) * dayMs);
+    q = q.where('lastMessageAt', '>=', oldCutoff).where('lastMessageAt', '<=', recentCutoff);
+  } else {
+    const days = opts?.recencyDays || def.recencyDays;
+    const cutoff = Timestamp.fromMillis(now - days * dayMs);
+    q = q.where('lastMessageAt', '>=', cutoff);
+  }
+  q = q.orderBy('lastMessageAt', 'desc').limit(CONVERSATION_SCAN_LIMIT);
+
+  const snap = await q.get();
+  const targets: ConversationTarget[] = [];
+
+  for (const doc of snap.docs) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const conv = { id: doc.id, ...(doc.data() as any) };
+
+    // Base exclusions
+    const phone = normalizePhone(conv.clientPhone || conv.phone || '');
+    if (phone.length < 10) continue;
+    if (conv.optedOut === true) continue;
+    const tags: string[] = Array.isArray(conv.tags) ? conv.tags : [];
+    if (tags.includes('purchased') || hasFunnelStage(conv, 'purchased')) continue;
+    if (tags.some((t) => CONV_SKIP_TAGS.includes(t))) continue;
+
+    if (!matchesSegment(segment, conv)) continue;
+
+    const lastMessageAtMs = toMs(conv.lastMessageAt);
+    const windowOpenUntilMs = Math.max(toMs(conv.serviceWindowExpiresAt), toMs(conv.fepExpiresAt));
+    const inWindow = windowOpenUntilMs > now;
+    // AI-territory guard: the smart-follow-up engine owns in-window leads it can still serve
+    // (newer than its lookback) or any lead it's currently awaiting a reply from.
+    const aiOwned =
+      conv.followUpAwaitingReply === true ||
+      (inWindow && lastMessageAtMs >= now - AI_LOOKBACK_DAYS * dayMs);
+
+    targets.push({
+      id: conv.id,
+      name: conv.clientName || 'بدون اسم',
+      phone,
+      lastMessageAtMs,
+      windowOpenUntilMs,
+      inWindow,
+      aiOwned,
+    });
+  }
+
+  return targets;
 }
 
 export async function getOptouts(): Promise<Set<string>> {

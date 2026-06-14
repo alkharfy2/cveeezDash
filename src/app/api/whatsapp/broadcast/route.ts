@@ -9,6 +9,8 @@ import {
   updateBroadcast,
   updateBroadcastStatus,
   getTargetClients,
+  getTargetConversations,
+  isConversationSegment,
   getOptouts,
   getRecentlyMessagedPhones,
   saveRecipientsBatched,
@@ -20,6 +22,7 @@ import {
   getAllOptouts,
   removeOptout,
 } from '@/lib/broadcast-service';
+import type { BroadcastConversationSegment } from '@/lib/types';
 import { Timestamp } from 'firebase-admin/firestore';
 
 // GET /api/whatsapp/broadcast — list broadcasts or get single broadcast + recipients
@@ -40,8 +43,52 @@ export async function GET(request: NextRequest) {
     // Preview audience count
     if (action === 'preview') {
       const audienceType = searchParams.get('audienceType') as string;
+      const source = searchParams.get('source');
+      const recencyDaysStr = searchParams.get('recencyDays');
       const customFilterStr = searchParams.get('customFilter');
       const customFilter = customFilterStr ? JSON.parse(customFilterStr) : undefined;
+
+      // Non-buyer conversation segments (re-engagement / win-back)
+      if (source === 'conversations' || isConversationSegment(audienceType)) {
+        try {
+          const recencyDays = recencyDaysStr ? parseInt(recencyDaysStr, 10) : undefined;
+          const targets = await getTargetConversations(
+            audienceType as BroadcastConversationSegment,
+            recencyDays ? { recencyDays } : undefined
+          );
+          const optouts = await getOptouts();
+          const recentlyMessaged = await getRecentlyMessagedPhones();
+
+          let aiExcluded = 0;       // handled by the AI smart-follow-up engine (in-window)
+          let optedOutExcluded = 0;
+          let recentExcluded = 0;
+          let eligible = 0;         // out-of-window, sendable via marketing template
+
+          for (const t of targets) {
+            if (optouts.has(t.phone)) { optedOutExcluded++; continue; }
+            if (t.inWindow || t.aiOwned) { aiExcluded++; continue; }
+            if (recentlyMessaged.has(t.phone)) { recentExcluded++; continue; }
+            eligible++;
+          }
+
+          return NextResponse.json({
+            audienceSource: 'conversations',
+            totalClients: targets.length,
+            eligibleCount: eligible,
+            excludedOptout: optedOutExcluded,
+            excludedRecent: recentExcluded,
+            excludedInWindowAi: aiExcluded,
+            estimatedCost: estimateCost(eligible),
+          });
+        } catch (err) {
+          console.error('conversation preview error:', err);
+          return NextResponse.json({
+            audienceSource: 'conversations',
+            totalClients: 0, eligibleCount: 0, excludedOptout: 0,
+            excludedRecent: 0, excludedInWindowAi: 0, estimatedCost: 0,
+          });
+        }
+      }
 
       let clients;
       try {
@@ -141,21 +188,34 @@ export async function POST(request: NextRequest) {
         createdBy,
       });
 
-      // Fetch and save recipients
-      const clients = await getTargetClients(targetAudience.type, targetAudience.customFilter);
+      // Fetch and save recipients — from conversations (non-buyers) or clients (buyers)
       const optouts = await getOptouts();
       const recentlyMessaged = await getRecentlyMessagedPhones();
 
-      const eligible = clients
-        .filter(c => {
-          const phone = normalizePhoneForWA((c.phone || c.whatsapp || ''));
-          return phone.length >= 10 && !optouts.has(phone) && !recentlyMessaged.has(phone);
-        })
-        .map(c => ({
-          clientId: c.id,
-          clientName: c.name || 'بدون اسم',
-          clientPhone: normalizePhoneForWA((c.phone || c.whatsapp || '')),
-        }));
+      let eligible: Array<{ clientId: string; clientName: string; clientPhone: string }>;
+
+      if (targetAudience.source === 'conversations' || isConversationSegment(targetAudience.type)) {
+        // Non-buyer segment: send marketing template ONLY to out-of-window, non-AI-owned leads.
+        const targets = await getTargetConversations(
+          targetAudience.type as BroadcastConversationSegment,
+          targetAudience.recencyDays ? { recencyDays: targetAudience.recencyDays } : undefined
+        );
+        eligible = targets
+          .filter(t => !t.inWindow && !t.aiOwned && !optouts.has(t.phone) && !recentlyMessaged.has(t.phone))
+          .map(t => ({ clientId: t.id, clientName: t.name, clientPhone: t.phone }));
+      } else {
+        const clients = await getTargetClients(targetAudience.type, targetAudience.customFilter);
+        eligible = clients
+          .filter(c => {
+            const phone = normalizePhoneForWA((c.phone || c.whatsapp || ''));
+            return phone.length >= 10 && !optouts.has(phone) && !recentlyMessaged.has(phone);
+          })
+          .map(c => ({
+            clientId: c.id,
+            clientName: c.name || 'بدون اسم',
+            clientPhone: normalizePhoneForWA((c.phone || c.whatsapp || '')),
+          }));
+      }
 
       if (eligible.length === 0) {
         return NextResponse.json(

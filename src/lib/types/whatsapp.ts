@@ -111,9 +111,20 @@ export interface WhatsAppConversation {
   responseTimeSeconds?: number;
   source?: 'facebook_ad' | 'direct' | 'website' | 'referral' | 'unknown';
   serviceWindowExpiresAt?: Timestamp;
+  fepExpiresAt?: Timestamp; // CTWA free-entry-point (72h) window
   isInServiceWindow: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+  // Non-buyer targeting signals (written at runtime by funnel/lead/sentiment/opt-out pipelines)
+  tags?: string[];
+  funnelStages?: Record<string, Timestamp>;
+  hasReceivedQuote?: boolean;
+  latestAiIntent?: string;
+  leadLevel?: 'cold' | 'warm' | 'hot' | 'on_fire';
+  leadScore?: number;
+  lastEmotionalTone?: 'curious' | 'hesitant' | 'urgent' | 'frustrated' | 'ready_to_buy' | 'neutral';
+  optedOut?: boolean;
+  followUpAwaitingReply?: boolean;
   // Smart follow-up fields
   smartFollowUpCount?: number;
   lastSmartFollowUpAt?: Timestamp;
@@ -137,10 +148,26 @@ export interface WhatsAppConversation {
 
 // WhatsApp Broadcast Types
 export type BroadcastStatus = 'draft' | 'scheduled' | 'sending' | 'paused' | 'completed' | 'failed';
+
+// Where the audience comes from:
+//  - 'clients'       → existing buyers (clients collection): retention / cross-sell
+//  - 'conversations' → non-buyers (whatsapp_conversations): re-engagement / win-back
+export type BroadcastAudienceSource = 'clients' | 'conversations';
+
+// Behavioral non-buyer segments (source = 'conversations'). See WHATSAPP_CAMPAIGNS_REVAMP_PLAN.md §4.
+export type BroadcastConversationSegment =
+  | 'still_thinking'        // got a quote, didn't buy
+  | 'price_ghost'           // asked price / objected, no quote, went silent
+  | 'ai_never_messaged'     // AI follow-up never reached them
+  | 'hot_ready_to_buy'      // hot / on_fire / ready_to_buy, not bought
+  | 'went_cold'             // engaged then silent 7-90 days
+  | 'never_engaged_one_msg';// one/two messages then silence
+
 export type BroadcastAudienceType =
   | 'all_clients' | 'recent_24hours' | 'recent_week' | 'recent_month' | 'recent_3months'
   | 'vip_only' | 'ats_only' | 'linkedin_only' | 'standard_cv_only' | 'europass_only'
-  | 'gulf_cv_only' | 'portfolio_only' | 'job_applications_only' | 'cv_edit_only' | 'custom';
+  | 'gulf_cv_only' | 'portfolio_only' | 'job_applications_only' | 'cv_edit_only' | 'custom'
+  | BroadcastConversationSegment;
 export type BroadcastRecipientStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'replied' | 'failed';
 export type BroadcastOptoutSource = 'reply' | 'manual';
 
@@ -153,6 +180,10 @@ export interface BroadcastCustomFilter {
 
 export interface BroadcastTargetAudience {
   type: BroadcastAudienceType;
+  // Defaults to 'clients' for backwards compatibility with existing broadcasts.
+  source?: BroadcastAudienceSource;
+  // For conversation segments: overrides the segment's default recency window (days).
+  recencyDays?: number;
   customFilter?: BroadcastCustomFilter;
 }
 

@@ -45,7 +45,17 @@ import { apiFetch } from "@/lib/api-client";
 const ALLOWED_ROLES = ['admin'];
 const VIEWER_ROLES = ['admin', 'team_leader', 'designer_manager', 'moderator_manager'];
 
-type AudienceType = 
+type AudienceSource = 'clients' | 'conversations';
+
+type ConversationSegment =
+  | 'still_thinking'
+  | 'price_ghost'
+  | 'ai_never_messaged'
+  | 'hot_ready_to_buy'
+  | 'went_cold'
+  | 'never_engaged_one_msg';
+
+type AudienceType =
   | 'all_clients'
   | 'recent_24hours'
   | 'recent_week'
@@ -60,7 +70,18 @@ type AudienceType =
   | 'portfolio_only'
   | 'job_applications_only'
   | 'cv_edit_only'
-  | 'custom';
+  | 'custom'
+  | ConversationSegment;
+
+// Non-buyer segments (audience source = conversations). See WHATSAPP_CAMPAIGNS_REVAMP_PLAN.md §4.
+const CONVERSATION_SEGMENTS: { key: ConversationSegment; label: string; desc: string }[] = [
+  { key: 'still_thinking',        label: 'لسه بيفكر (واقف على السعر)', desc: 'وصله السعر/التفاصيل وما اشتراش — أقوى شريحة استرجاع' },
+  { key: 'price_ghost',           label: 'سأل عن السعر واختفى',        desc: 'سأل عن السعر أو اعترض، ما وصلوش عرض، واختفى' },
+  { key: 'ai_never_messaged',     label: 'الذكاء الاصطناعي مكلّمهوش',  desc: 'المتابعة التلقائية ملحقتش تبعتلهم أي رسالة' },
+  { key: 'hot_ready_to_buy',      label: 'جاهز للشراء 🔥',             desc: 'مهتم جداً دلوقتي (hot / on fire) — يُفضّل تحويله لموظف' },
+  { key: 'went_cold',             label: 'بَرَد / اختفى',              desc: 'اتكلم قبل كده وسكت من 7 لـ 90 يوم — استرجاع كلاسيكي' },
+  { key: 'never_engaged_one_msg', label: 'رسالة واحدة وسكت',          desc: 'بعت رسالة أو اتنين وسكت — أقل اهتمام بس أكبر عدد' },
+];
 
 interface BroadcastItem {
   id: string;
@@ -98,14 +119,26 @@ interface PreviewData {
   excludedOptout: number;
   excludedRecent: number;
   estimatedCost: number;
+  excludedInWindowAi?: number; // non-buyer segments: in-window leads handled by the AI engine
+  audienceSource?: AudienceSource;
 }
 
 const AUDIENCE_LABELS: Record<string, string> = {
   all_clients: 'كل العملاء السابقين',
+  recent_24hours: 'عملاء آخر 24 ساعة',
+  recent_week: 'عملاء آخر أسبوع',
+  recent_month: 'عملاء آخر شهر',
   recent_3months: 'عملاء آخر 3 شهور',
   vip_only: 'عملاء VIP فقط',
   ats_only: 'عملاء ATS فقط',
   custom: 'فلتر مخصص',
+  // Non-buyer segments
+  still_thinking: 'لسه بيفكر',
+  price_ghost: 'سأل عن السعر واختفى',
+  ai_never_messaged: 'الـAI مكلّمهوش',
+  hot_ready_to_buy: 'جاهز للشراء 🔥',
+  went_cold: 'بَرَد / اختفى',
+  never_engaged_one_msg: 'رسالة واحدة وسكت',
 };
 
 const STATUS_CONFIG: Record<string, { label: string; variant: 'default' | 'secondary' | 'destructive' | 'outline'; className?: string }> = {
@@ -216,7 +249,7 @@ export default function WhatsAppBroadcastPage() {
             <Megaphone className="h-6 w-6" />
             حملات واتساب
           </h1>
-          <p className="text-muted-foreground mt-1">إرسال رسائل جماعية للعملاء السابقين</p>
+          <p className="text-muted-foreground mt-1">حملات للعملاء السابقين والمحادثات اللي لسه مشترتش — استهداف بفلاتر سلوكية حقيقية</p>
         </div>
         {isAdmin && (
           <Button onClick={() => setShowWizard(true)} size="lg">
@@ -352,9 +385,17 @@ function CampaignWizard({ open, onClose, userId }: {
 }) {
   const [step, setStep] = useState(1);
   const [name, setName] = useState('');
+  const [audienceSource, setAudienceSource] = useState<AudienceSource>('clients');
   const [audienceType, setAudienceType] = useState<AudienceType>('all_clients');
   const [preview, setPreview] = useState<PreviewData | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+
+  // Switch audience source → reset to that source's default audience
+  const handleSourceChange = (src: AudienceSource) => {
+    setAudienceSource(src);
+    setAudienceType(src === 'conversations' ? 'still_thinking' : 'all_clients');
+    setPreview(null);
+  };
 
   const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(false);
@@ -368,7 +409,9 @@ function CampaignWizard({ open, onClose, userId }: {
   const fetchPreview = useCallback(async () => {
     setPreviewLoading(true);
     try {
-      const res = await apiFetch(`/api/whatsapp/broadcast?action=preview&audienceType=${audienceType}`);
+      const params = new URLSearchParams({ action: 'preview', audienceType });
+      if (audienceSource === 'conversations') params.set('source', 'conversations');
+      const res = await apiFetch(`/api/whatsapp/broadcast?${params.toString()}`);
       const data = await res.json();
       if (res.ok && data.eligibleCount !== undefined) {
         setPreview(data);
@@ -381,7 +424,7 @@ function CampaignWizard({ open, onClose, userId }: {
     } finally {
       setPreviewLoading(false);
     }
-  }, [audienceType]);
+  }, [audienceType, audienceSource]);
 
   useEffect(() => {
     if (step === 1) fetchPreview();
@@ -428,7 +471,7 @@ function CampaignWizard({ open, onClose, userId }: {
           templateName: selectedTemplate.name,
           templateLanguage: selectedTemplate.language,
           templateComponents: selectedTemplate.components,
-          targetAudience: { type: audienceType },
+          targetAudience: { type: audienceType, source: audienceSource },
           createdBy: userId,
         }),
       });
@@ -513,35 +556,79 @@ function CampaignWizard({ open, onClose, userId }: {
               />
             </div>
 
+            {/* Audience source: existing buyers vs non-buyer conversations */}
             <div>
-              <Label>اختر الجمهور</Label>
+              <Label>نوع الجمهور</Label>
+              <div className="grid grid-cols-2 gap-2 mt-1">
+                <button
+                  type="button"
+                  onClick={() => handleSourceChange('clients')}
+                  className={`rounded-lg border p-3 text-right transition-colors ${
+                    audienceSource === 'clients'
+                      ? 'border-primary bg-primary/5 ring-1 ring-primary/30'
+                      : 'hover:bg-muted/50'
+                  }`}
+                >
+                  <p className="font-medium text-sm flex items-center gap-1.5"><Users className="h-4 w-4" /> عملاء سابقين</p>
+                  <p className="text-xs text-muted-foreground mt-1">ناس اشترت قبل كده (استرجاع / بيع إضافي)</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSourceChange('conversations')}
+                  className={`rounded-lg border p-3 text-right transition-colors ${
+                    audienceSource === 'conversations'
+                      ? 'border-primary bg-primary/5 ring-1 ring-primary/30'
+                      : 'hover:bg-muted/50'
+                  }`}
+                >
+                  <p className="font-medium text-sm flex items-center gap-1.5"><MessageCircle className="h-4 w-4" /> محادثات لسه مشترتش</p>
+                  <p className="text-xs text-muted-foreground mt-1">ناس كلّمتنا وما اشترتش — استهداف سلوكي حقيقي</p>
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <Label>{audienceSource === 'conversations' ? 'اختر الشريحة' : 'اختر الجمهور'}</Label>
               <Select value={audienceType} onValueChange={(v) => setAudienceType(v as AudienceType)}>
                 <SelectTrigger className="mt-1">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all_clients">كل العملاء</SelectItem>
-                  
-                  <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">حسب الفترة</div>
-                  <SelectItem value="recent_24hours">عملاء آخر 24 ساعة</SelectItem>
-                  <SelectItem value="recent_week">عملاء آخر أسبوع</SelectItem>
-                  <SelectItem value="recent_month">عملاء آخر شهر</SelectItem>
-                  <SelectItem value="recent_3months">عملاء آخر 3 شهور</SelectItem>
-                  
-                  <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">حسب المستوى</div>
-                  <SelectItem value="vip_only">عملاء VIP فقط</SelectItem>
-                  
-                  <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">حسب الخدمة</div>
-                  <SelectItem value="ats_only">سيرة ذاتية ATS</SelectItem>
-                  <SelectItem value="standard_cv_only">سيرة ذاتية Standard</SelectItem>
-                  <SelectItem value="linkedin_only">تحسين بروفايل لينكدإن</SelectItem>
-                  <SelectItem value="europass_only">سيرة ذاتية Europass</SelectItem>
-                  <SelectItem value="gulf_cv_only">سيرة ذاتية بنمط الخليج</SelectItem>
-                  <SelectItem value="portfolio_only">بورتفوليو أعمال</SelectItem>
-                  <SelectItem value="job_applications_only">تنسيق وتجهيز 10 مواقع توظيف</SelectItem>
-                  <SelectItem value="cv_edit_only">تعديل/تحسين السيرة</SelectItem>
+                  {audienceSource === 'conversations' ? (
+                    CONVERSATION_SEGMENTS.map((s) => (
+                      <SelectItem key={s.key} value={s.key}>{s.label}</SelectItem>
+                    ))
+                  ) : (
+                    <>
+                      <SelectItem value="all_clients">كل العملاء</SelectItem>
+
+                      <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">حسب الفترة</div>
+                      <SelectItem value="recent_24hours">عملاء آخر 24 ساعة</SelectItem>
+                      <SelectItem value="recent_week">عملاء آخر أسبوع</SelectItem>
+                      <SelectItem value="recent_month">عملاء آخر شهر</SelectItem>
+                      <SelectItem value="recent_3months">عملاء آخر 3 شهور</SelectItem>
+
+                      <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">حسب المستوى</div>
+                      <SelectItem value="vip_only">عملاء VIP فقط</SelectItem>
+
+                      <div className="px-2 py-1.5 text-xs font-medium text-muted-foreground">حسب الخدمة</div>
+                      <SelectItem value="ats_only">سيرة ذاتية ATS</SelectItem>
+                      <SelectItem value="standard_cv_only">سيرة ذاتية Standard</SelectItem>
+                      <SelectItem value="linkedin_only">تحسين بروفايل لينكدإن</SelectItem>
+                      <SelectItem value="europass_only">سيرة ذاتية Europass</SelectItem>
+                      <SelectItem value="gulf_cv_only">سيرة ذاتية بنمط الخليج</SelectItem>
+                      <SelectItem value="portfolio_only">بورتفوليو أعمال</SelectItem>
+                      <SelectItem value="job_applications_only">تنسيق وتجهيز 10 مواقع توظيف</SelectItem>
+                      <SelectItem value="cv_edit_only">تعديل/تحسين السيرة</SelectItem>
+                    </>
+                  )}
                 </SelectContent>
               </Select>
+              {audienceSource === 'conversations' && (
+                <p className="text-xs text-muted-foreground mt-1.5">
+                  {CONVERSATION_SEGMENTS.find((s) => s.key === audienceType)?.desc}
+                </p>
+              )}
             </div>
 
             {previewLoading ? (
@@ -549,10 +636,19 @@ function CampaignWizard({ open, onClose, userId }: {
             ) : preview && (
               <Card className="bg-muted/50">
                 <CardContent className="p-4 space-y-1 text-sm">
-                  <p>👥 العدد المتوقع: <strong>{preview.eligibleCount}</strong> عميل</p>
+                  <p>👥 هيتبعتلهم القالب: <strong>{preview.eligibleCount}</strong> {audienceSource === 'conversations' ? 'محادثة' : 'عميل'}</p>
                   <p>💰 التكلفة المتوقعة: <strong>~{(preview.estimatedCost || 0).toFixed(0)}</strong> جنيه</p>
+                  {audienceSource === 'conversations' && (preview.excludedInWindowAi ?? 0) > 0 && (
+                    <p className="text-blue-600">🤖 {preview.excludedInWindowAi} لسه جوّه نافذة الـ24 ساعة — المتابعة التلقائية بتكلّمهم (مستبعدين)</p>
+                  )}
+                  {preview.excludedRecent > 0 && (
+                    <p className="text-yellow-600">⏳ {preview.excludedRecent} اتبعتلهم حملة قريّب (آخر 14 يوم) — مستبعدين</p>
+                  )}
                   {preview.excludedOptout > 0 && (
-                    <p className="text-yellow-600">⚠️ مستبعدين: {preview.excludedOptout} (إلغاء اشتراك أو أُرسل لهم مؤخراً)</p>
+                    <p className="text-yellow-600">🚫 {preview.excludedOptout} ألغوا الاشتراك — مستبعدين</p>
+                  )}
+                  {audienceSource === 'conversations' && preview.eligibleCount === 0 && (
+                    <p className="text-muted-foreground pt-1">مفيش محادثات مؤهلة للإرسال في الشريحة دي حالياً.</p>
                   )}
                 </CardContent>
               </Card>
