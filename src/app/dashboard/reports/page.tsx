@@ -1,636 +1,495 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
-import dynamic from 'next/dynamic';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { collection, getDocs, query } from 'firebase/firestore';
+import { useUser, useFirestore } from '@/firebase';
+import type { Task, User as UserType } from '@/lib/types';
+import { getAdSpendByDateRange } from '@/lib/facebook-ads-service';
+import { toDate } from '@/lib/date-utils';
+import { startOfMonth, endOfMonth, subMonths, isWithinInterval, format } from 'date-fns';
+import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import { useUser, useFirestore } from '@/firebase';
-import { collection, query, where } from 'firebase/firestore';
-import { useCollection } from '@/firebase/firestore/use-collection';
-import type { Task, User as UserType, Notification, Invoice } from '@/lib/types';
-import {
-  BarChart3,
-  TrendingUp,
-  DollarSign,
-  Users,
-  FileText,
-  Clock,
-  CheckCircle,
-  AlertTriangle,
-  Download,
-  Calendar,
-} from 'lucide-react';
-import { format, startOfMonth, endOfMonth, startOfYear, endOfYear, isWithinInterval, subMonths } from 'date-fns';
-import { ar } from 'date-fns/locale';
-import { toDate } from '@/lib/date-utils';
-const TasksStatusChart = dynamic(() => import('@/components/charts/TasksStatusChart').then(m => m.TasksStatusChart), { ssr: false });
-const MonthlyRevenueChart = dynamic(() => import('@/components/charts/MonthlyRevenueChart').then(m => m.MonthlyRevenueChart), { ssr: false });
-const DesignersPerformanceChart = dynamic(() => import('@/components/charts/DesignersPerformanceChart').then(m => m.DesignersPerformanceChart), { ssr: false });
 import { ExportPDFButton } from '@/components/dashboard/export-pdf-button';
+import {
+  TrendingUp,
+  TrendingDown,
+  Wallet,
+  DollarSign,
+  Megaphone,
+  AlertTriangle,
+  Receipt,
+  Award,
+  ArrowLeft,
+  Download,
+  RefreshCw,
+  Percent,
+  Trophy,
+} from 'lucide-react';
+
+// ملخص تنفيذي: شاشة قرار واحدة تقرا من المصادر الموثوقة (مش بتعيد حساب الربح).
+// صافي الربح = المُحصّل − (مصروف الإعلان × 1.18) — نفس معادلة صفحة الأرباح اليومية.
+// التفصيل الكامل يفضل في: المحاسبة / الأرباح اليومية / المستحقات / صفحات الأداء.
+
+const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
+const fmtEGP = (n: number) => `${fmt(n)} جنيه`;
+
+function deltaPct(curr: number, prev: number): number | null {
+  if (!prev || prev === 0) return null;
+  return Math.round(((curr - prev) / Math.abs(prev)) * 100);
+}
+
+function DeltaPill({ curr, prev, goodWhenUp = true }: { curr: number; prev: number; goodWhenUp?: boolean }) {
+  const d = deltaPct(curr, prev);
+  if (d === null) return <span className="text-xs text-muted-foreground">— مقارنة</span>;
+  const up = d >= 0;
+  const good = goodWhenUp ? up : !up;
+  const Icon = up ? TrendingUp : TrendingDown;
+  return (
+    <span className={`inline-flex items-center gap-1 text-xs font-medium ${good ? 'text-emerald-600' : 'text-red-600'}`}>
+      <Icon className="h-3.5 w-3.5" />
+      {up ? '+' : ''}{d}% <span className="text-muted-foreground font-normal">عن الشهر اللي فات</span>
+    </span>
+  );
+}
+
+function KpiCard({
+  title, value, sub, icon: Icon, tone = 'default', href, hrefLabel,
+}: {
+  title: string;
+  value: React.ReactNode;
+  sub?: React.ReactNode;
+  icon: React.ElementType;
+  tone?: 'default' | 'good' | 'warn' | 'bad';
+  href?: string;
+  hrefLabel?: string;
+}) {
+  const toneRing: Record<string, string> = {
+    default: '',
+    good: 'border-emerald-200 dark:border-emerald-900',
+    warn: 'border-amber-200 dark:border-amber-900',
+    bad: 'border-red-200 dark:border-red-900',
+  };
+  const toneIcon: Record<string, string> = {
+    default: 'text-primary bg-primary/10',
+    good: 'text-emerald-600 bg-emerald-100 dark:bg-emerald-900/30',
+    warn: 'text-amber-600 bg-amber-100 dark:bg-amber-900/30',
+    bad: 'text-red-600 bg-red-100 dark:bg-red-900/30',
+  };
+  return (
+    <Card className={toneRing[tone]}>
+      <CardContent className="p-4 sm:p-5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-muted-foreground">{title}</p>
+            <p className="text-2xl font-bold mt-1.5">{value}</p>
+            {sub && <div className="mt-1.5">{sub}</div>}
+          </div>
+          <div className={`p-2.5 rounded-full shrink-0 ${toneIcon[tone]}`}>
+            <Icon className="h-5 w-5" />
+          </div>
+        </div>
+        {href && (
+          <Link href={href} className="mt-3 inline-flex items-center gap-1 text-xs text-primary hover:underline">
+            {hrefLabel || 'التفاصيل'} <ArrowLeft className="h-3 w-3" />
+          </Link>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
 
 function PageSkeleton() {
   return (
     <div className="space-y-6">
-      <Skeleton className="h-12 w-full" />
-      <Skeleton className="h-96" />
+      <Skeleton className="h-12 w-72" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {[...Array(8)].map((_, i) => <Skeleton key={i} className="h-32" />)}
+      </div>
     </div>
   );
 }
-
-type DateRange = 'this_month' | 'last_month' | 'this_year' | 'all_time';
 
 export default function ReportsPage() {
   const { user, loading: userLoading } = useUser();
   const firestore = useFirestore();
   const router = useRouter();
 
-  const [dateRange, setDateRange] = useState<DateRange>('this_month');
-
-  // التحقق من الصلاحيات - استخدام user.role مباشرة
-  // السماح لجميع المستخدمين المسجلين بالدخول - سيتم تصفية البيانات حسب الدور
+  const role = user?.role;
+  const isManager = role === 'admin' || role === 'team_leader';
   const hasAccess = !!user;
 
-  // جلب جميع المهام
-  const tasksQuery = useMemo(() => {
-    if (!firestore) return null;
-    return query(collection(firestore, 'tasks'));
-  }, [firestore]);
+  const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [users, setUsers] = useState<UserType[]>([]);
+  const [adThis, setAdThis] = useState<number | null>(null);
+  const [adPrev, setAdPrev] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
 
-  const { data: allTasks, loading: tasksLoading } = useCollection<Task>(tasksQuery);
+  const load = useCallback(async () => {
+    if (!firestore || !user) return;
+    setLoading(true);
+    try {
+      // قراءة لقطة واحدة (مش listener حي) — التقرير مش محتاج تحديث لحظي.
+      const tSnap = await getDocs(query(collection(firestore, 'tasks')));
+      setTasks(tSnap.docs.map(d => ({ id: d.id, ...d.data() } as Task)));
 
-  // جلب جميع المستخدمين - فقط للأدمن
-  const usersQuery = useMemo(() => {
-    if (!firestore || user?.role !== 'admin') return null;
-    return query(collection(firestore, 'users'));
-  }, [firestore, user?.role]);
+      if (role === 'admin' || role === 'team_leader') {
+        const uSnap = await getDocs(query(collection(firestore, 'users')));
+        setUsers(uSnap.docs.map(d => ({ id: d.id, ...d.data() } as UserType)));
 
-  const { data: users, loading: usersLoading } = useCollection<UserType>(usersQuery);
-
-  // جلب جميع الفواتير
-  const invoicesQuery = useMemo(() => {
-    if (!firestore) return null;
-    return query(collection(firestore, 'invoices'));
-  }, [firestore]);
-
-  const { data: invoices, loading: invoicesLoading } = useCollection<Invoice>(invoicesQuery);
-
-  // تحديد نطاق التاريخ
-  const getDateInterval = (range: DateRange) => {
-    const now = new Date();
-    switch (range) {
-      case 'this_month':
-        return { start: startOfMonth(now), end: endOfMonth(now) };
-      case 'last_month':
-        const lastMonth = subMonths(now, 1);
-        return { start: startOfMonth(lastMonth), end: endOfMonth(lastMonth) };
-      case 'this_year':
-        return { start: startOfYear(now), end: endOfYear(now) };
-      case 'all_time':
-        return null;
+        // مصروف الإعلان — best effort (لو فيسبوك مش متصل أو مفيش صلاحية بيرجّع null)
+        const now = new Date();
+        const f = (d: Date) => format(d, 'yyyy-MM-dd');
+        try {
+          const r = await getAdSpendByDateRange(f(startOfMonth(now)), f(endOfMonth(now)));
+          setAdThis(r?.spend ?? null);
+        } catch { setAdThis(null); }
+        try {
+          const lm = subMonths(now, 1);
+          const r = await getAdSpendByDateRange(f(startOfMonth(lm)), f(endOfMonth(lm)));
+          setAdPrev(r?.spend ?? null);
+        } catch { setAdPrev(null); }
+      }
+    } catch (e) {
+      console.error('reports load error:', e);
+      setTasks([]);
+    } finally {
+      setLoading(false);
     }
+  }, [firestore, user, role]);
+
+  useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (!userLoading && user && !hasAccess) router.push('/dashboard');
+  }, [userLoading, user, hasAccess, router]);
+
+  const now = new Date();
+  const thisInt = { start: startOfMonth(now), end: endOfMonth(now) };
+  const prevInt = { start: startOfMonth(subMonths(now, 1)), end: endOfMonth(subMonths(now, 1)) };
+
+  // المهام حسب الدور (المصمم/الموديريتور يشوف بتاعه بس)
+  const scopedTasks = useMemo(() => {
+    if (!tasks) return [];
+    if (role === 'designer') return tasks.filter(t => t.designerId === user?.uid);
+    if (role === 'moderator') return tasks.filter(t => t.moderatorId === user?.uid);
+    return tasks;
+  }, [tasks, role, user?.uid]);
+
+  const inMonth = (t: Task, int: { start: Date; end: Date }) => {
+    const ds = t.taskDate || t.createdAt;
+    if (!ds) return false;
+    return isWithinInterval(toDate(ds), int);
   };
 
-  // تصفية المهام حسب النطاق الزمني والدور
-  const filteredTasks = useMemo(() => {
-    if (!allTasks) return [];
+  const fin = useMemo(() => {
+    const thisTasks = scopedTasks.filter(t => inMonth(t, thisInt));
+    const prevTasks = scopedTasks.filter(t => inMonth(t, prevInt));
+    const collected = (arr: Task[]) => arr.reduce((s, t) => s + (t.financialPaid || 0), 0);
+    const invoiced = (arr: Task[]) => arr.reduce((s, t) => s + (t.financialTotal || 0), 0);
 
-    // تصفية حسب الدور
-    let roleTasks = allTasks;
-    if (user?.role === 'designer') {
-      // المصمم يرى مهامه فقط
-      roleTasks = allTasks.filter(task => task.designerId === user.uid);
-    } else if (user?.role === 'moderator') {
-      // المشرف يرى مهامه فقط
-      roleTasks = allTasks.filter(task => task.moderatorId === user.uid);
+    const collThis = collected(thisTasks);
+    const collPrev = collected(prevTasks);
+    const invThis = invoiced(thisTasks);
+
+    const adThisVAT = adThis != null ? adThis * 1.18 : null;
+    const adPrevVAT = adPrev != null ? adPrev * 1.18 : null;
+    const netThis = adThisVAT != null ? collThis - adThisVAT : null;
+    const netPrev = adPrevVAT != null ? collPrev - adPrevVAT : null;
+    const roi = adThisVAT != null && adThisVAT > 0 ? collThis / adThisVAT : null;
+    const cashPct = invThis > 0 ? Math.round((collThis / invThis) * 100) : 0;
+
+    return { thisTasks, collThis, collPrev, invThis, adThisVAT, netThis, netPrev, roi, cashPct };
+  }, [scopedTasks, adThis, adPrev]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // المستحقات (كل المبالغ المتبقية، مش الشهر ده بس)
+  const recv = useMemo(() => {
+    let total = 0, bad = 0, count = 0;
+    for (const t of scopedTasks) {
+      if (t.status === 'cancelled') continue;
+      const totalv = t.financialTotal || 0;
+      const paid = t.financialPaid || 0;
+      const rem = t.financialRemaining != null ? t.financialRemaining : Math.max(0, totalv - paid);
+      if (rem <= 0) continue;
+      total += rem;
+      count++;
+      const ds = t.taskDate || t.createdAt;
+      const age = ds ? Math.floor((Date.now() - toDate(ds).getTime()) / 86400000) : 0;
+      if (age > 90) bad += rem;
     }
-    // الأدمن يرى كل المهام
+    return { total, bad, count };
+  }, [scopedTasks]);
 
-    const interval = getDateInterval(dateRange);
-    if (!interval) return roleTasks;
+  // المهام المتأخرة (الاختناق الحالي)
+  const overdue = useMemo(() => scopedTasks.filter(t => {
+    if (['done', 'cancelled'].includes(t.status)) return false;
+    if (!t.dueDate) return false;
+    return toDate(t.dueDate) < new Date();
+  }).length, [scopedTasks]);
 
-    return roleTasks.filter(task => {
-      const createdAt = toDate(task.createdAt);
-      return isWithinInterval(createdAt, interval);
-    });
-  }, [allTasks, dateRange, user]);
-
-  // الإحصائيات العامة
-  const generalStats = useMemo(() => {
-    if (!filteredTasks) return null;
-
-    const totalTasks = filteredTasks.length;
-    const completedTasks = filteredTasks.filter(t => t.status === 'done').length;
-    const inProgressTasks = filteredTasks.filter(t =>
-      ['new', 'in_progress', 'submitted', 'to_review'].includes(t.status)
-    ).length;
-    const cancelledTasks = filteredTasks.filter(t => t.status === 'cancelled').length;
-    const overdueTasks = filteredTasks.filter(t => {
-      if (['done', 'cancelled'].includes(t.status)) return false;
-      const dueDate = toDate(t.dueDate);
-      return dueDate < new Date();
-    }).length;
-
-    const totalRevenue = filteredTasks.reduce((sum, t) => sum + (t.financialTotal || 0), 0);
-    const totalPaid = filteredTasks.reduce((sum, t) => sum + (t.financialPaid || 0), 0);
-    const totalRemaining = filteredTasks.reduce((sum, t) => sum + (t.financialRemaining || 0), 0);
-
-    const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
-
-    return {
-      totalTasks,
-      completedTasks,
-      inProgressTasks,
-      cancelledTasks,
-      overdueTasks,
-      totalRevenue,
-      totalPaid,
-      totalRemaining,
-      completionRate,
-    };
-  }, [filteredTasks]);
-
-  // إحصائيات المستخدمين - فقط للأدمن
-  const userStats = useMemo(() => {
-    if (!users || user?.role !== 'admin') return null;
-
-    return {
-      total: users.length,
-      admins: users.filter(u => u.role === 'admin').length,
-      moderators: users.filter(u => u.role === 'moderator').length,
-      designers: users.filter(u => u.role === 'designer').length,
-      clients: users.filter(u => u.role === 'client').length,
-      teamLeaders: users.filter(u => u.role === 'team_leader' || u.role === 'designer_manager' || u.role === 'moderator_manager').length,
-      active: users.filter(u => u.isActive !== false).length,
-    };
-  }, [users, user?.role]);
-
-  // أداء المصممين - فقط للأدمن
-  const designerPerformance = useMemo(() => {
-    if (!users || !filteredTasks || user?.role !== 'admin') return [];
-
+  // أحسن/أسوأ أداء الشهر ده (للمدير فقط) — سطر واحد + لينك للتفصيل
+  const performers = useMemo(() => {
+    if (!isManager || !tasks) return null;
+    const monthTasks = tasks.filter(t => inMonth(t, thisInt));
     const designers = users.filter(u => u.role === 'designer');
-
-    return designers.map(designer => {
-      const designerTasks = filteredTasks.filter(t => t.designerId === designer.uid);
-      const completed = designerTasks.filter(t => t.status === 'done').length;
-      const inProgress = designerTasks.filter(t =>
-        ['new', 'in_progress', 'submitted', 'to_review'].includes(t.status)
-      ).length;
-      const overdue = designerTasks.filter(t => {
-        if (['done', 'cancelled'].includes(t.status)) return false;
-        const dueDate = toDate(t.dueDate);
-        return dueDate < new Date();
-      }).length;
-
-      const totalRevenue = designerTasks.reduce((sum, t) => sum + (t.financialTotal || 0), 0);
-
-      return {
-        designer,
-        totalTasks: designerTasks.length,
-        completed,
-        inProgress,
-        overdue,
-        totalRevenue,
-        completionRate: designerTasks.length > 0
-          ? Math.round((completed / designerTasks.length) * 100)
-          : 0,
-      };
-    }).sort((a, b) => b.totalTasks - a.totalTasks);
-  }, [users, filteredTasks, user?.role]);
-
-  // أداء المشرفين - فقط للأدمن
-  const moderatorPerformance = useMemo(() => {
-    if (!users || !filteredTasks || user?.role !== 'admin') return [];
-
     const moderators = users.filter(u => u.role === 'moderator');
 
-    return moderators.map(moderator => {
-      const moderatorTasks = filteredTasks.filter(t => t.moderatorId === moderator.uid);
-      const completed = moderatorTasks.filter(t => t.status === 'done').length;
-      // المفوتر (الإجمالي) والمُحصّل (المدفوع فعلاً). مفيش حساب "عمولة" هنا —
-      // مصدر الحقيقة لرواتب/عمولات المودريتور هو صفحة المحاسبة (تجنّب أرقام متضاربة).
-      const totalRevenue = moderatorTasks.reduce((sum, t) => sum + (t.financialTotal || 0), 0);
-      const totalPaid = moderatorTasks.reduce((sum, t) => sum + (t.financialPaid || 0), 0);
+    const dStats = designers.map(d => {
+      const dt = monthTasks.filter(t => t.designerId === d.uid);
+      const done = dt.filter(t => t.status === 'done').length;
+      const od = dt.filter(t => !['done', 'cancelled'].includes(t.status) && t.dueDate && toDate(t.dueDate) < new Date()).length;
+      return { name: d.name || 'مصمم', done, od, total: dt.length };
+    }).filter(s => s.total > 0);
 
-      return {
-        moderator,
-        totalTasks: moderatorTasks.length,
-        completed,
-        totalRevenue,
-        totalPaid,
-      };
-    }).sort((a, b) => b.totalTasks - a.totalTasks);
-  }, [users, filteredTasks, user?.role]);
+    const mStats = moderators.map(mo => {
+      const mt = monthTasks.filter(t => t.moderatorId === mo.uid);
+      const coll = mt.reduce((s, t) => s + (t.financialPaid || 0), 0);
+      return { name: mo.name || 'موديريتور', coll, total: mt.length };
+    }).filter(s => s.total > 0);
 
-  // تصدير إلى CSV
+    const topDesigner = [...dStats].sort((a, b) => b.done - a.done)[0] || null;
+    const needDesignerCand = [...dStats].sort((a, b) => b.od - a.od)[0] || null;
+    const topModerator = [...mStats].sort((a, b) => b.coll - a.coll)[0] || null;
+
+    return {
+      topDesigner,
+      needDesigner: needDesignerCand && needDesignerCand.od > 0 ? needDesignerCand : null,
+      topModerator,
+    };
+  }, [isManager, tasks, users]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const exportToCSV = () => {
-    if (!generalStats) return;
-
-    const headers = ['المؤشر', 'القيمة'];
-    const rows = [
-      ['إجمالي المهام', generalStats.totalTasks],
-      ['المهام المكتملة', generalStats.completedTasks],
-      ['قيد التنفيذ', generalStats.inProgressTasks],
-      ['المهام الملغاة', generalStats.cancelledTasks],
-      ['المهام المتأخرة', generalStats.overdueTasks],
-      ['معدل الإنجاز', `${generalStats.completionRate}%`],
-      ['إجمالي مفوتر', `${generalStats.totalRevenue} جنيه`],
-      ['إجمالي المُحصّل (المدفوع)', `${generalStats.totalPaid} جنيه`],
-      ['إجمالي المتبقي', `${generalStats.totalRemaining} جنيه`],
+    const rows: (string | number)[][] = [
+      ['المؤشر', 'القيمة'],
+      ['المُحصّل (الشهر)', fmtEGP(fin.collThis)],
+      ['المُحصّل (الشهر اللي فات)', fmtEGP(fin.collPrev)],
+      ['المفوتر (الشهر)', fmtEGP(fin.invThis)],
+      ['نسبة التحصيل', `${fin.cashPct}%`],
     ];
-
-    const csv = [headers, ...rows].map(row => row.join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    if (isManager) {
+      rows.push(
+        ['مصروف الإعلان شامل الضريبة', fin.adThisVAT != null ? fmtEGP(fin.adThisVAT) : 'غير متاح'],
+        ['صافي الربح (الشهر)', fin.netThis != null ? fmtEGP(fin.netThis) : 'غير متاح'],
+        ['عائد الإعلان ROI', fin.roi != null ? `${fin.roi.toFixed(1)}x` : 'غير متاح'],
+      );
+    }
+    rows.push(
+      ['إجمالي المستحقات', fmtEGP(recv.total)],
+      ['ديون متعثرة (90+ يوم)', fmtEGP(recv.bad)],
+      ['مهام متأخرة', overdue],
+    );
+    const csv = rows.map(r => r.join(',')).join('\n');
+    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `report_${dateRange}_${new Date().toISOString().split('T')[0]}.csv`;
+    link.download = `executive_summary_${new Date().toISOString().split('T')[0]}.csv`;
     link.click();
   };
 
-  // إعادة التوجيه إذا لم يكن لديه صلاحية
-  useEffect(() => {
-    if (!userLoading && !tasksLoading && !usersLoading && user && !hasAccess) {
-      router.push('/dashboard');
-    }
-  }, [userLoading, tasksLoading, usersLoading, user, hasAccess, router]);
+  if (userLoading || loading) return <PageSkeleton />;
+  if (!user || !hasAccess) return <PageSkeleton />;
 
-  if (userLoading || tasksLoading || usersLoading) {
-    return <PageSkeleton />;
-  }
+  const title = isManager ? 'الملخص التنفيذي' : 'تقاريري';
+  const subtitle = isManager
+    ? 'أهم أرقام القرار في مكان واحد — الشهر ده مقارنةً بالشهر اللي فات'
+    : 'أرقامك للشهر الحالي';
 
-  if (!user || !hasAccess) {
-    return <PageSkeleton />;
-  }
-
-  // العنوان الديناميكي حسب الدور
-  const getPageTitle = () => {
-    if (user?.role === 'designer') {
-      return { title: 'تقاريري الشخصية', subtitle: 'إحصائيات أدائك ومهامك' };
-    } else if (user?.role === 'moderator') {
-      return { title: 'تقارير الفريق', subtitle: 'إحصائيات المهام التي تشرف عليها' };
-    }
-    return { title: 'التقارير والإحصائيات', subtitle: 'تقارير شاملة عن أداء النظام' };
-  };
-
-  const pageTitle = getPageTitle();
+  const netTone = fin.netThis == null ? 'default' : fin.netThis >= 0 ? 'good' : 'bad';
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl md:text-3xl font-headline font-bold">{pageTitle.title}</h1>
-          <p className="text-muted-foreground text-sm">{pageTitle.subtitle}</p>
+          <h1 className="text-xl sm:text-2xl md:text-3xl font-headline font-bold">{title}</h1>
+          <p className="text-muted-foreground text-sm">{subtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Select value={dateRange} onValueChange={(v: DateRange) => setDateRange(v)}>
-            <SelectTrigger className="w-full sm:w-48">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="this_month">هذا الشهر</SelectItem>
-              <SelectItem value="last_month">الشهر الماضي</SelectItem>
-              <SelectItem value="this_year">هذا العام</SelectItem>
-              <SelectItem value="all_time">كل الأوقات</SelectItem>
-            </SelectContent>
-          </Select>
-          <Button variant="outline" onClick={exportToCSV}>
-            <Download className="h-4 w-4 mr-2" />
-            تصدير CSV
+          <Button variant="outline" size="sm" onClick={load} className="gap-2">
+            <RefreshCw className="h-4 w-4" /> تحديث
           </Button>
-          <ExportPDFButton 
-            tasks={filteredTasks}
-            financialData={generalStats ? {
-              totalRevenue: generalStats.totalRevenue,
-              totalPaid: generalStats.totalPaid,
-              totalRemaining: generalStats.totalRemaining,
-              // مفيش توزيع أرباح هنا: صفحة التقارير ملهاش بيانات إعلان حقيقية،
-              // فالتوزيع الصح بيظهر في المحاسبة/الأرباح اليومية بس (تجنّب أرقام مضللة).
+          <Button variant="outline" size="sm" onClick={exportToCSV} className="gap-2">
+            <Download className="h-4 w-4" /> CSV
+          </Button>
+          <ExportPDFButton
+            tasks={fin.thisTasks}
+            financialData={{
+              totalRevenue: fin.invThis,
+              totalPaid: fin.collThis,
+              totalRemaining: recv.total,
               tasksByStatus: {
-                new: filteredTasks.filter(t => t.status === 'new').length,
-                in_progress: filteredTasks.filter(t => t.status === 'in_progress').length,
-                submitted: filteredTasks.filter(t => t.status === 'submitted').length,
-                to_review: filteredTasks.filter(t => t.status === 'to_review').length,
-                done: filteredTasks.filter(t => t.status === 'done').length,
-                cancelled: filteredTasks.filter(t => t.status === 'cancelled').length,
+                new: fin.thisTasks.filter(t => t.status === 'new').length,
+                in_progress: fin.thisTasks.filter(t => t.status === 'in_progress').length,
+                submitted: fin.thisTasks.filter(t => t.status === 'submitted').length,
+                to_review: fin.thisTasks.filter(t => t.status === 'to_review').length,
+                done: fin.thisTasks.filter(t => t.status === 'done').length,
+                cancelled: fin.thisTasks.filter(t => t.status === 'cancelled').length,
               },
-            } : undefined}
+            }}
           />
         </div>
       </div>
 
-      {/* الإحصائيات الرئيسية */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
-        <Card>
-          <CardContent className="p-4 sm:p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">إجمالي المهام</p>
-                <p className="text-2xl sm:text-3xl font-bold mt-2">{generalStats?.totalTasks || 0}</p>
-              </div>
-              <div className="p-3 rounded-full bg-blue-100 text-blue-800">
-                <FileText className="h-6 w-6" />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-4 sm:p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">مكتمل</p>
-                <p className="text-2xl sm:text-3xl font-bold mt-2">{generalStats?.completedTasks || 0}</p>
-                <p className="text-xs text-green-600 mt-1">
-                  {generalStats?.completionRate || 0}% معدل الإنجاز
-                </p>
-              </div>
-              <div className="p-3 rounded-full bg-green-100 text-green-800">
-                <CheckCircle className="h-6 w-6" />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-4 sm:p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">قيد التنفيذ</p>
-                <p className="text-2xl sm:text-3xl font-bold mt-2">{generalStats?.inProgressTasks || 0}</p>
-              </div>
-              <div className="p-3 rounded-full bg-yellow-100 text-yellow-800">
-                <Clock className="h-6 w-6" />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-4 sm:p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">متأخر</p>
-                <p className="text-2xl sm:text-3xl font-bold mt-2 text-red-600">
-                  {generalStats?.overdueTasks || 0}
-                </p>
-              </div>
-              <div className="p-3 rounded-full bg-red-100 text-red-800">
-                <AlertTriangle className="h-6 w-6" />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* الإيرادات */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
-        <Card>
-          <CardContent className="p-4 sm:p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">إجمالي مفوتر</p>
-                <p className="text-2xl font-bold mt-2">
-                  {generalStats?.totalRevenue.toLocaleString() || 0} جنيه
-                </p>
-              </div>
-              <DollarSign className="h-8 w-8 text-green-600" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-4 sm:p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">المدفوع</p>
-                <p className="text-2xl font-bold mt-2 text-green-600">
-                  {generalStats?.totalPaid.toLocaleString() || 0} جنيه
-                </p>
-              </div>
-              <CheckCircle className="h-8 w-8 text-green-600" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-4 sm:p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-muted-foreground">المتبقي</p>
-                <p className="text-2xl font-bold mt-2 text-orange-600">
-                  {generalStats?.totalRemaining.toLocaleString() || 0} جنيه
-                </p>
-              </div>
-              <Clock className="h-8 w-8 text-orange-600" />
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* الرسوم البيانية */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <TasksStatusChart tasks={filteredTasks || []} />
-        <MonthlyRevenueChart tasks={filteredTasks || []} invoices={invoices || []} months={6} />
-      </div>
-
-      {user?.role === 'admin' && users && (
-        <div className="grid grid-cols-1 gap-6">
-          <DesignersPerformanceChart
-            tasks={filteredTasks || []}
-            designers={(users || []).filter((u) => u.role === 'designer')}
+      {/* الصف المالي */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {isManager && (
+          <KpiCard
+            title="صافي الربح (الشهر)"
+            tone={netTone}
+            icon={fin.netThis != null && fin.netThis < 0 ? TrendingDown : TrendingUp}
+            value={fin.netThis != null ? fmtEGP(fin.netThis) : '—'}
+            sub={
+              fin.netThis != null && fin.netPrev != null
+                ? <DeltaPill curr={fin.netThis} prev={fin.netPrev} />
+                : <span className="text-xs text-amber-600">تقديري — فعّل فيسبوك للدقة</span>
+            }
+            href="/dashboard/daily-profits"
+            hrefLabel="تفصيل الأرباح"
           />
-        </div>
-      )}
+        )}
 
-      {/* التبويبات - تظهر فقط للمدير والمشرف */}
-      {user?.role === 'admin' && (
-        <Tabs defaultValue="designers" className="space-y-4">
-          <TabsList>
-            <TabsTrigger value="designers">أداء المصممين</TabsTrigger>
-            <TabsTrigger value="moderators">أداء المشرفين</TabsTrigger>
-            <TabsTrigger value="users">المستخدمين</TabsTrigger>
-          </TabsList>
+        <KpiCard
+          title="المُحصّل (الشهر)"
+          icon={Wallet}
+          tone="good"
+          value={fmtEGP(fin.collThis)}
+          sub={<DeltaPill curr={fin.collThis} prev={fin.collPrev} />}
+          href={isManager ? '/dashboard/accounting' : undefined}
+          hrefLabel="المحاسبة"
+        />
 
-        {/* أداء المصممين */}
-        <TabsContent value="designers">
-          <Card>
-            <CardHeader>
-              <CardTitle>تقرير أداء المصممين</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {designerPerformance.length === 0 ? (
-                <div className="text-center py-8 text-muted-foreground">
-                  <Users className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                  <p>لا توجد بيانات</p>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {designerPerformance.map((stat) => (
-                    <div key={stat.designer.id} className="border rounded-lg p-4">
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-500 to-blue-600 flex items-center justify-center text-white font-bold">
-                            {stat.designer.name?.charAt(0) || 'D'}
-                          </div>
-                          <div>
-                            <p className="font-bold">{stat.designer.name}</p>
-                            <p className="text-xs text-muted-foreground">{stat.designer.email}</p>
-                          </div>
-                        </div>
-                      </div>
+        {isManager && (
+          <KpiCard
+            title="عائد الإعلان (ROI)"
+            icon={Megaphone}
+            value={fin.roi != null ? `${fin.roi.toFixed(1)}x` : '—'}
+            sub={
+              fin.adThisVAT != null
+                ? <span className="text-xs text-muted-foreground">إعلان: {fmtEGP(fin.adThisVAT)} شامل الضريبة</span>
+                : <span className="text-xs text-amber-600">مصروف الإعلان غير متاح</span>
+            }
+            href="/dashboard/daily-profits"
+            hrefLabel="تفصيل"
+          />
+        )}
 
-                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 sm:gap-3">
-                        <div className="text-center p-2 bg-blue-50 rounded">
-                          <p className="text-lg font-bold text-blue-700">{stat.totalTasks}</p>
-                          <p className="text-xs text-muted-foreground">إجمالي</p>
-                        </div>
-                        <div className="text-center p-2 bg-green-50 rounded">
-                          <p className="text-lg font-bold text-green-700">{stat.completed}</p>
-                          <p className="text-xs text-muted-foreground">مكتمل</p>
-                        </div>
-                        <div className="text-center p-2 bg-yellow-50 rounded">
-                          <p className="text-lg font-bold text-yellow-700">{stat.inProgress}</p>
-                          <p className="text-xs text-muted-foreground">نشط</p>
-                        </div>
-                        <div className="text-center p-2 bg-red-50 rounded">
-                          <p className="text-lg font-bold text-red-700">{stat.overdue}</p>
-                          <p className="text-xs text-muted-foreground">متأخر</p>
-                        </div>
-                        <div className="text-center p-2 bg-purple-50 rounded">
-                          <p className="text-lg font-bold text-purple-700">{stat.completionRate}%</p>
-                          <p className="text-xs text-muted-foreground">إنجاز</p>
-                        </div>
-                      </div>
+        <KpiCard
+          title="نسبة التحصيل"
+          icon={Percent}
+          tone={fin.cashPct >= 70 ? 'good' : 'warn'}
+          value={`${fin.cashPct}%`}
+          sub={<span className="text-xs text-muted-foreground">محصّل {fmt(fin.collThis)} من {fmt(fin.invThis)} مفوتر</span>}
+        />
+      </div>
 
-                      <div className="mt-3 text-sm">
-                        <span className="text-muted-foreground">إجمالي مفوتر: </span>
-                        <span className="font-bold">{stat.totalRevenue.toLocaleString()} جنيه</span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
+      {/* الصف التشغيلي / النقدي */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <KpiCard
+          title="إجمالي المستحقات"
+          icon={Receipt}
+          tone={recv.bad > 0 ? 'warn' : 'default'}
+          value={fmtEGP(recv.total)}
+          sub={
+            <span className="text-xs">
+              <span className="text-muted-foreground">{recv.count} مهمة</span>
+              {recv.bad > 0 && <span className="text-red-600 font-medium"> · متعثر 90+: {fmtEGP(recv.bad)}</span>}
+            </span>
+          }
+          href="/dashboard/receivables"
+          hrefLabel="المستحقات"
+        />
 
-        {/* أداء المشرفين */}
-        <TabsContent value="moderators">
-          <Card>
-            <CardHeader>
-              <CardTitle>تقرير أداء المشرفين</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {moderatorPerformance.length === 0 ? (
-                <div className="text-center py-8 text-muted-foreground">
-                  <Users className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                  <p>لا توجد بيانات</p>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {moderatorPerformance.map((stat) => (
-                    <div key={stat.moderator.id} className="border rounded-lg p-4">
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-orange-500 to-red-600 flex items-center justify-center text-white font-bold">
-                            {stat.moderator.name?.charAt(0) || 'M'}
-                          </div>
-                          <div>
-                            <p className="font-bold">{stat.moderator.name}</p>
-                            <p className="text-xs text-muted-foreground">{stat.moderator.email}</p>
-                          </div>
-                        </div>
-                      </div>
+        <KpiCard
+          title="مهام متأخرة (اختناق)"
+          icon={AlertTriangle}
+          tone={overdue > 0 ? 'bad' : 'good'}
+          value={overdue}
+          sub={<span className="text-xs text-muted-foreground">عدّت موعد التسليم ولسه مفتوحة</span>}
+          href="/dashboard/supervisor"
+          hrefLabel="المتابعة"
+        />
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
-                        <div className="text-center p-2 bg-blue-50 rounded">
-                          <p className="text-lg font-bold text-blue-700">{stat.totalTasks}</p>
-                          <p className="text-xs text-muted-foreground">إجمالي المهام</p>
-                        </div>
-                        <div className="text-center p-2 bg-green-50 rounded">
-                          <p className="text-lg font-bold text-green-700">{stat.completed}</p>
-                          <p className="text-xs text-muted-foreground">مكتمل</p>
-                        </div>
-                        <div className="text-center p-2 bg-purple-50 rounded">
-                          <p className="text-lg font-bold text-purple-700">
-                            {stat.totalRevenue.toLocaleString()}
-                          </p>
-                          <p className="text-xs text-muted-foreground">مفوتر</p>
-                        </div>
-                        <div className="text-center p-2 bg-emerald-50 rounded">
-                          <p className="text-lg font-bold text-emerald-700">
-                            {Math.round(stat.totalPaid).toLocaleString()}
-                          </p>
-                          <p className="text-xs text-muted-foreground">المُحصّل</p>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </TabsContent>
+        {isManager && performers?.topDesigner && (
+          <KpiCard
+            title="أفضل مصمم (الشهر)"
+            icon={Trophy}
+            tone="good"
+            value={<span className="text-lg truncate block">{performers.topDesigner.name}</span>}
+            sub={<span className="text-xs text-muted-foreground">{performers.topDesigner.done} مهمة مكتملة</span>}
+            href="/dashboard/designer-performance"
+            hrefLabel="أداء المصممين"
+          />
+        )}
 
-        {/* المستخدمين */}
-        <TabsContent value="users">
-          <Card>
-            <CardHeader>
-              <CardTitle>إحصائيات المستخدمين</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-                <div className="text-center p-4 bg-gray-50 rounded-lg">
-                  <p className="text-2xl sm:text-3xl font-bold">{userStats?.total || 0}</p>
-                  <p className="text-sm text-muted-foreground mt-1">إجمالي المستخدمين</p>
-                </div>
-                <div className="text-center p-4 bg-red-50 rounded-lg">
-                  <p className="text-2xl sm:text-3xl font-bold text-red-700">{userStats?.admins || 0}</p>
-                  <p className="text-sm text-muted-foreground mt-1">مدراء</p>
-                </div>
-                <div className="text-center p-4 bg-blue-50 rounded-lg">
-                  <p className="text-2xl sm:text-3xl font-bold text-blue-700">{userStats?.moderators || 0}</p>
-                  <p className="text-sm text-muted-foreground mt-1">مشرفين</p>
-                </div>
-                <div className="text-center p-4 bg-purple-50 rounded-lg">
-                  <p className="text-2xl sm:text-3xl font-bold text-purple-700">{userStats?.designers || 0}</p>
-                  <p className="text-sm text-muted-foreground mt-1">مصممين</p>
-                </div>
-                <div className="text-center p-4 bg-green-50 rounded-lg">
-                  <p className="text-2xl sm:text-3xl font-bold text-green-700">{userStats?.clients || 0}</p>
-                  <p className="text-sm text-muted-foreground mt-1">عملاء</p>
-                </div>
-                <div className="text-center p-4 bg-orange-50 rounded-lg">
-                  <p className="text-2xl sm:text-3xl font-bold text-orange-700">{userStats?.teamLeaders || 0}</p>
-                  <p className="text-sm text-muted-foreground mt-1">قادة فرق / مديرين</p>
-                </div>
-                <div className="text-center p-4 bg-emerald-50 rounded-lg">
-                  <p className="text-2xl sm:text-3xl font-bold text-emerald-700">{userStats?.active || 0}</p>
-                  <p className="text-sm text-muted-foreground mt-1">نشط</p>
-                </div>
-                <div className="text-center p-4 bg-gray-50 rounded-lg">
-                  <p className="text-2xl sm:text-3xl font-bold text-gray-700">
-                    {(userStats?.total || 0) - (userStats?.active || 0)}
-                  </p>
-                  <p className="text-sm text-muted-foreground mt-1">معطل</p>
-                </div>
+        {isManager && performers?.topModerator && (
+          <KpiCard
+            title="أفضل موديريتور (الشهر)"
+            icon={Award}
+            tone="good"
+            value={<span className="text-lg truncate block">{performers.topModerator.name}</span>}
+            sub={<span className="text-xs text-muted-foreground">حصّل {fmtEGP(performers.topModerator.coll)}</span>}
+            href="/dashboard/moderator-performance"
+            hrefLabel="أداء الموديريتور"
+          />
+        )}
+      </div>
+
+      {/* تنبيه: مصمم محتاج متابعة */}
+      {isManager && performers?.needDesigner && (
+        <Card className="border-amber-200 dark:border-amber-900 bg-amber-50/60 dark:bg-amber-950/20">
+          <CardContent className="p-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-600 shrink-0">
+                <AlertTriangle className="h-5 w-5" />
               </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-      </Tabs>
+              <div>
+                <p className="font-medium text-sm">محتاج متابعة: {performers.needDesigner.name}</p>
+                <p className="text-xs text-muted-foreground">{performers.needDesigner.od} مهمة متأخرة الشهر ده</p>
+              </div>
+            </div>
+            <Link href="/dashboard/designer-performance" className="text-xs text-primary hover:underline inline-flex items-center gap-1 shrink-0">
+              التفاصيل <ArrowLeft className="h-3 w-3" />
+            </Link>
+          </CardContent>
+        </Card>
       )}
+
+      {/* روابط التقارير التفصيلية (بدل التبويبات المكررة) */}
+      {isManager && (
+        <Card>
+          <CardContent className="p-4">
+            <p className="text-sm font-medium mb-3 flex items-center gap-2">
+              <TrendingUp className="h-4 w-4 text-muted-foreground" /> تقارير تفصيلية
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+              {[
+                { href: '/dashboard/accounting', label: 'المحاسبة والرواتب', icon: DollarSign },
+                { href: '/dashboard/daily-profits', label: 'الأرباح اليومية', icon: TrendingUp },
+                { href: '/dashboard/receivables', label: 'المستحقات والديون', icon: Receipt },
+                { href: '/dashboard/designer-performance', label: 'أداء المصممين', icon: Trophy },
+                { href: '/dashboard/moderator-performance', label: 'أداء الموديريتور', icon: Award },
+                { href: '/dashboard/supervisor', label: 'لوحة المتابعة', icon: AlertTriangle },
+                { href: '/dashboard/users', label: 'المستخدمين', icon: Wallet },
+              ].map(l => (
+                <Link
+                  key={l.href}
+                  href={l.href}
+                  className="flex items-center gap-2 p-3 rounded-lg border hover:bg-muted/50 transition-colors text-sm"
+                >
+                  <l.icon className="h-4 w-4 text-muted-foreground shrink-0" />
+                  <span className="truncate">{l.label}</span>
+                </Link>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      <p className="text-xs text-muted-foreground text-center pt-2">
+        صافي الربح = المُحصّل − (مصروف الإعلان × 1.18). الأرقام التفصيلية والمعتمدة في صفحات المحاسبة والأرباح اليومية.
+      </p>
     </div>
   );
 }
