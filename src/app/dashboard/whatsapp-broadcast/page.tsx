@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -38,6 +39,7 @@ import {
   XCircle,
   AlertTriangle,
   RefreshCw,
+  Flame,
 } from 'lucide-react';
 import type { WhatsAppTemplate } from '@/lib/whatsapp-api';
 import { apiFetch } from "@/lib/api-client";
@@ -397,6 +399,9 @@ function CampaignWizard({ open, onClose, userId }: {
     setPreview(null);
   };
 
+  // Hot/ready-to-buy = hand off to a human (Queue page), never bulk-sent.
+  const isHandoff = audienceSource === 'conversations' && audienceType === 'hot_ready_to_buy';
+
   const [templates, setTemplates] = useState<WhatsAppTemplate[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<WhatsAppTemplate | null>(null);
@@ -633,6 +638,19 @@ function CampaignWizard({ open, onClose, userId }: {
 
             {previewLoading ? (
               <Skeleton className="h-20 w-full" />
+            ) : preview && isHandoff ? (
+              /* Hot / ready-to-buy → hand off to a human via the Queue page (no bulk send) */
+              <Card className="bg-orange-50 dark:bg-orange-950/20 border-orange-200 dark:border-orange-800">
+                <CardContent className="p-4 space-y-2 text-sm">
+                  <p className="font-medium text-orange-700 dark:text-orange-400 flex items-center gap-1.5">
+                    <Flame className="h-4 w-4" /> {preview.totalClients} عميل جاهز للشراء دلوقتي
+                  </p>
+                  <p className="text-muted-foreground">
+                    دي شريحة <strong>تحويل لموظف</strong> — مش بث جماعي. أقوى فرصة بيع بتتقفل بموظف بشري،
+                    والـAI بيتابعهم برضه جوّه النافذة. حوّلهم من صفحة الطابور.
+                  </p>
+                </CardContent>
+              </Card>
             ) : preview && (
               <Card className="bg-muted/50">
                 <CardContent className="p-4 space-y-1 text-sm">
@@ -655,13 +673,22 @@ function CampaignWizard({ open, onClose, userId }: {
             )}
 
             <div className="flex justify-end">
-              <Button
-                onClick={() => setStep(2)}
-                disabled={!name.trim() || !preview || preview.eligibleCount === 0}
-              >
-                التالي
-                <ArrowLeft className="h-4 w-4 mr-2" />
-              </Button>
+              {isHandoff ? (
+                <Button asChild className="bg-orange-600 hover:bg-orange-700">
+                  <Link href="/dashboard/whatsapp/queue">
+                    افتح صفحة الطابور (حوّل لموظف)
+                    <ArrowLeft className="h-4 w-4 mr-2" />
+                  </Link>
+                </Button>
+              ) : (
+                <Button
+                  onClick={() => setStep(2)}
+                  disabled={!name.trim() || !preview || preview.eligibleCount === 0}
+                >
+                  التالي
+                  <ArrowLeft className="h-4 w-4 mr-2" />
+                </Button>
+              )}
             </div>
           </div>
         )}

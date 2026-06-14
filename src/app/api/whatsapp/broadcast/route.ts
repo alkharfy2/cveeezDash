@@ -11,6 +11,7 @@ import {
   getTargetClients,
   getTargetConversations,
   isConversationSegment,
+  isHandoffOnlySegment,
   getOptouts,
   getRecentlyMessagedPhones,
   saveRecipientsBatched,
@@ -175,6 +176,14 @@ export async function POST(request: NextRequest) {
       if (!name || !templateName || !templateLanguage || !targetAudience?.type || !createdBy) {
         return NextResponse.json(
           { error: 'جميع الحقول مطلوبة: name, templateName, templateLanguage, targetAudience, createdBy' },
+          { status: 400 }
+        );
+      }
+
+      // Handoff-only segments (hot/ready-to-buy) are routed to a human via the Queue page, not bulk-sent.
+      if (isHandoffOnlySegment(targetAudience.type)) {
+        return NextResponse.json(
+          { error: 'الشريحة دي للتحويل لموظف من صفحة الطابور — مش بتتبعت كحملة جماعية' },
           { status: 400 }
         );
       }

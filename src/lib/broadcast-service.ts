@@ -64,7 +64,8 @@ const OPTOUTS_COLLECTION = 'broadcast_optouts';
 const CLIENTS_COLLECTION = 'clients';
 const CONVERSATIONS_COLLECTION = 'whatsapp_conversations';
 
-const COST_PER_MESSAGE_EGP = 0.85;
+// Egypt marketing-template per-message price (Meta per-message pricing, 2026). Owner-confirmed.
+const COST_PER_MESSAGE_EGP = 3.18;
 
 // Days to exclude recently-messaged clients
 const RECENT_MESSAGE_DAYS = 14;
@@ -87,19 +88,26 @@ export interface ConversationSegmentDef {
   /** went_cold uses a bounded range [now-coldMaxDays, now-coldMinDays]. */
   coldMinDays?: number;
   coldMaxDays?: number;
+  /** Handoff-only: never bulk-send; route to a human (Queue page). Owner decision for hot leads. */
+  handoffOnly?: boolean;
 }
 
 export const CONVERSATION_SEGMENTS: Record<BroadcastConversationSegment, ConversationSegmentDef> = {
   still_thinking:        { key: 'still_thinking',        recencyDays: 30 },
   price_ghost:           { key: 'price_ghost',           recencyDays: 30 },
   ai_never_messaged:     { key: 'ai_never_messaged',     recencyDays: 30 },
-  hot_ready_to_buy:      { key: 'hot_ready_to_buy',      recencyDays: 14 },
+  hot_ready_to_buy:      { key: 'hot_ready_to_buy',      recencyDays: 14, handoffOnly: true },
   went_cold:             { key: 'went_cold',             recencyDays: 90, coldMinDays: 7, coldMaxDays: 90 },
   never_engaged_one_msg: { key: 'never_engaged_one_msg', recencyDays: 14 },
 };
 
 export function isConversationSegment(v: string): v is BroadcastConversationSegment {
   return Object.prototype.hasOwnProperty.call(CONVERSATION_SEGMENTS, v);
+}
+
+// Hot/ready-to-buy leads are handed to a human via the Queue page, never bulk-messaged.
+export function isHandoffOnlySegment(v: string): boolean {
+  return isConversationSegment(v) && CONVERSATION_SEGMENTS[v].handoffOnly === true;
 }
 
 // ====== Broadcast CRUD ======

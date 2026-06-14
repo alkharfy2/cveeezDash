@@ -122,12 +122,16 @@ No new Firestore composite index needed (single `lastMessageAt` range + JS post�
   `preview`. Wizard shows segment counts + window split. Lets owner validate sizes on real data.
 - **Phase 1 — out‑of‑window win‑back (templates):** enable sending for the out‑of‑window
   segments via the existing template path (opt‑out + freq‑cap + batching + auto‑pause). = re‑engage, segment‑driven.
-- **Phase 2 — free‑text in‑window (free):** `sendMode=free_text` branch + free‑text editor for
-  in‑window segments, AI guard on, per‑recipient window re‑check at send. Zero cost.
-- **Phase 3 — hot‑lead handoff list** + optional read‑only view of AI automation coverage.
-- **Phase 4 — analytics & safety:** per‑segment reply‑rate, recommended daily ceiling/warm‑up, overlap report.
+- **Phase 2 — ~~free‑text in‑window~~ — DROPPED (owner decision Jun‑14):** the AI smart‑follow‑up
+  engine **already** sends free messages inside the 24h window. Building free‑text in‑window
+  campaigns would duplicate it (same mistake as re‑engage). The AI engine stays the sole owner of
+  in‑window messaging; campaigns only do out‑of‑window templates + handoff.
+- **Phase 3 — hot‑lead handoff (DONE via existing Queue page):** `hot_ready_to_buy` is handoff‑only —
+  the wizard links to `/dashboard/whatsapp/queue` (which already ranks leads by temperature) instead
+  of bulk‑sending. Server blocks create for handoff‑only segments.
+- **Phase 4 — analytics & safety (future):** per‑segment reply‑rate, recommended daily ceiling/warm‑up, overlap report.
 
-**Phases 0 + 1 are being built together** (they share the same pipeline and 1 delivers a complete, usable feature).
+**Phases 0 + 1 + hot‑handoff shipped together** (commit `8042a7c` + follow‑up). Phase 2 cancelled.
 
 ---
 
@@ -141,11 +145,11 @@ No new Firestore composite index needed (single `lastMessageAt` range + JS post�
 
 ---
 
-## 9. Open decisions (defaults chosen — change anytime)
+## 9. Decisions (owner‑confirmed Jun‑14‑2026)
 
-1. **Cost constant**: keep `0.85`? or set to the 2026 Egypt marketing rate `~3.18`? *(Default: left at 0.85, flagged. Awaiting owner’s real BSP rate.)*
-2. **hot_ready_to_buy**: default = **handoff list** (no bulk send) — recommended. *(Adjustable.)*
-3. **Recency windows**: still_thinking/price_ghost = 2–30d, went_cold = 7–90d, never_engaged = ≤14d. *(Defaults; surfaced in UI.)*
-4. **Frequency cap**: keep 14‑day exclusion (vs web’s 1–2/week). *(Default: 14d.)*
-5. **Free‑text role** (P2): admin only, or open to `moderator_manager` (free + low risk).
-6. **`/dashboard/campaigns`**: leave as‑is (recommended) vs relabel to “قوالب المهام”.
+1. ✅ **Cost constant** → `COST_PER_MESSAGE_EGP = 3.18` (Egypt marketing rate, 2026). **DONE.**
+2. ✅ **hot_ready_to_buy** → **handoff to a human via Queue page**, never bulk‑sent. **DONE.**
+3. ✅ **Phase 2 (free‑text in‑window)** → **dropped** (AI engine already does in‑window free messages). **DONE.**
+4. **Recency windows** (defaults, adjustable): still_thinking/price_ghost/ai_never_messaged = 30d, went_cold = 7–90d, never_engaged = ≤14d.
+5. **Frequency cap**: keep 14‑day exclusion. *(Default — revisit vs web’s 1–2/week if needed.)*
+6. **`/dashboard/campaigns`**: left as‑is (task‑welcome config, unrelated).
