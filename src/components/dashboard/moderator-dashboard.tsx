@@ -15,8 +15,7 @@ import FinancialCard from "@/components/dashboard/financial-card";
 import KpiCard from "@/components/dashboard/kpi-card";
 import RecentTasks from "@/components/dashboard/recent-tasks";
 import DueSoonTasks from "@/components/dashboard/due-soon-tasks";
-import { PointsCard } from "@/components/dashboard/leaderboard";
-import { Wallet, History, CreditCard, Target, BriefcaseBusiness, Clock, CalendarCheck, CheckCircle, TrendingUp, PlusCircle, Trophy, AlertTriangle } from "lucide-react";
+import { Wallet, History, CreditCard, Target, BriefcaseBusiness, Clock, CalendarCheck, CheckCircle, TrendingUp, PlusCircle, AlertTriangle } from "lucide-react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { useLanguage } from "@/contexts/LanguageContext";
@@ -333,15 +332,6 @@ export default function ModeratorDashboard({ user }: { user: User }) {
         <div aria-labelledby="recent-tasks-title">
             <RecentTasks tasks={recentTasks as unknown as Task[]} />
         </div>
-      </section>
-
-      {/* بطاقة النقاط والمستوى */}
-      <section aria-labelledby="points-title">
-        <h2 id="points-title" className="text-xl font-bold mb-4 flex items-center gap-2">
-          <Trophy className="h-5 w-5 text-yellow-500" />
-          {t('dashboard.your_points')}
-        </h2>
-        <PointsCard user={user} />
       </section>
     </div>
   );

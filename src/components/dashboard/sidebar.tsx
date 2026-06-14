@@ -23,7 +23,6 @@ import {
   Activity, AlertTriangle, Megaphone, Sparkles, ShoppingCart,
   ChevronDown, RefreshCw, ClipboardCheck, Zap, SlidersHorizontal,
   ChevronsLeft, ChevronsRight, Bell, Calendar, Flame, FileSpreadsheet,
-  Trophy,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -82,7 +81,6 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     title: 'sidebar.personal',
     items: [
       { id: 'my-performance', label: 'sidebar.my_performance', icon: Activity, href: '/dashboard/my-performance', roles: ['designer', 'team_leader', 'designer_manager'] },
-      { id: 'leaderboard', label: 'sidebar.leaderboard', icon: Trophy, href: '/dashboard/leaderboard', roles: ['admin', 'designer', 'team_leader', 'designer_manager', 'moderator', 'moderator_manager'] },
     ],
   },
   {

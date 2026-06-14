@@ -15,8 +15,7 @@ import FinancialCard from "@/components/dashboard/financial-card";
 import KpiCard from "@/components/dashboard/kpi-card";
 import RecentTasks from "@/components/dashboard/recent-tasks";
 import DueSoonTasks from "@/components/dashboard/due-soon-tasks";
-import { PointsCard } from "@/components/dashboard/leaderboard";
-import { Wallet, History, CreditCard, Target, BriefcaseBusiness, Clock, CalendarCheck, CheckCircle, TrendingUp, PlusCircle, Palette, Trophy, AlertTriangle } from "lucide-react";
+import { Wallet, History, CreditCard, Target, BriefcaseBusiness, Clock, CalendarCheck, CheckCircle, TrendingUp, PlusCircle, Palette, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useCollection, useFirestore } from "@/firebase";
 import { collection, query, where, Timestamp, doc, onSnapshot } from "firebase/firestore";
@@ -364,15 +363,6 @@ export default function DesignerDashboard({ user }: { user: User }) {
           <KpiCard title={t('dashboard.done_last_7')} value={kpiCalculations.doneLast7Days} icon={CheckCircle} />
           <KpiCard title="Total Assigned" value={kpiCalculations.totalAssigned} icon={BriefcaseBusiness} />
         </div>
-      </section>
-
-      {/* بطاقة النقاط والمستوى */}
-      <section aria-labelledby="points-title">
-        <h2 id="points-title" className="text-xl font-bold mb-4 flex items-center gap-2">
-          <Trophy className="h-5 w-5 text-yellow-500" />
-          نقاطك ومستواك
-        </h2>
-        <PointsCard user={user} />
       </section>
     </div>
   );
