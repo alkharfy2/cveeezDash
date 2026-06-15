@@ -1,5 +1,6 @@
 import { hashPhone } from './facebook-conversions';
 import { getDb } from './whatsapp/db';
+import { safeNormalizePhone } from './phone';
 
 const FACEBOOK_GRAPH_URL = 'https://graph.facebook.com';
 const FACEBOOK_API_VERSION = 'v25.0';
@@ -297,20 +298,40 @@ export async function syncPurchaseValueAudience(): Promise<{
   reason?: string;
 }> {
   const db = getDb();
-  const salesSnap = await db.collection('sales').get();
 
-  // Sum purchase value per phone (lifetime value).
+  // Lifetime value per customer, keyed by a normalized phone so the same person
+  // isn't duplicated across sources/formats. Primary source = `clients.totalSpent`
+  // (authoritative LTV — most purchases are recorded there via the "completed"
+  // flow, NOT as `sales` rows). Supplement with aggregated `sales` to catch any
+  // buyer who has sale rows but no totalSpent yet. Take the max, never sum across
+  // sources (totalSpent already includes sales).
   const valueByPhone = new Map<string, number>();
+  const setMax = (rawPhone: string | undefined, val: number) => {
+    if (!rawPhone || !(val > 0)) return;
+    const key = safeNormalizePhone(rawPhone) || rawPhone;
+    valueByPhone.set(key, Math.max(valueByPhone.get(key) || 0, val));
+  };
+
+  const clientsSnap = await db.collection('clients').get();
+  clientsSnap.forEach(doc => {
+    const d = doc.data() as { phone?: string; totalSpent?: number };
+    if (typeof d.totalSpent === 'number') setMax(d.phone, d.totalSpent);
+  });
+
+  const salesSnap = await db.collection('sales').get();
+  const saleSum = new Map<string, number>();
   salesSnap.forEach(doc => {
     const d = doc.data() as { clientPhone?: string; finalAmount?: number };
     if (d.clientPhone && typeof d.finalAmount === 'number' && d.finalAmount > 0) {
-      valueByPhone.set(d.clientPhone, (valueByPhone.get(d.clientPhone) || 0) + d.finalAmount);
+      const key = safeNormalizePhone(d.clientPhone) || d.clientPhone;
+      saleSum.set(key, (saleSum.get(key) || 0) + d.finalAmount);
     }
   });
+  saleSum.forEach((val, key) => setMax(key, val));
 
   const rows = Array.from(valueByPhone.entries()).map(([phone, value]) => ({ phone, value }));
   if (rows.length === 0) {
-    return { synced: 0, audienceId: null, candidates: 0, reason: 'no-qualifying-sales' };
+    return { synced: 0, audienceId: null, candidates: 0, reason: 'no-qualifying-buyers' };
   }
 
   const audienceId = await findOrCreateAudience(VALUE_AUDIENCE_NAME, VALUE_AUDIENCE_DESCRIPTION);
