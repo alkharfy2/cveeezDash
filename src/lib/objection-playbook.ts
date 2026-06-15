@@ -20,9 +20,8 @@ export const OBJECTION_PLAYBOOK: ObjectionEntry[] = [
     triggerKeywords: ['غالي', 'مكلف', 'كتير', 'متطوي', 'مرتفع', 'موش رخيص', 'ميزانية'],
     category: 'price',
     recommendedReply:
-      'افهم وجهة نظرك. بس فكّر معايا — لو السيرة دي ساعدتك تلاقي وظيفة براتب أعلى ٥٠٠-١٠٠٠ جنيه/شهر، يبقى ٢٥٠ جنيه دلوقتي = استثمار يرجع في أسبوع. هنبدأ النهاردة ولا الصبح؟',
-    rationale: 'Reframes price as investment with concrete ROI math + closing question',
-    conversionImpact: '+18% on price objections',
+      'افهم حضرتك تماماً. الأسعار ثابتة يا فندم لأننا بنظبط الـ CV على مجالك بالظبط ونعلّي الـ ATS score، وفيه تعديلات مجانية لحد ما حضرتك ترضى 100%. ولو حابب، متاح تدفع 50% دلوقتي و50% بعد ما تستلم وتراجع 🩵',
+    rationale: 'Calm value framing + holds price politely + lowers risk with 50/50 split (the real winning move) instead of ROI-guilt math and an assumptive close',
   },
   {
     id: 'discount_request',
@@ -58,8 +57,8 @@ export const OBJECTION_PLAYBOOK: ObjectionEntry[] = [
     triggerKeywords: ['مقارنة', 'فيه مكان تاني', 'حد تاني', 'شركة تانية', 'بقارن'],
     category: 'comparison',
     recommendedReply:
-      'كويس إنك بتقارن — ده قرار ذكي. اللي بيميّزنا: ضمان تعديل مجاني + CV متوافق ١٠٠٪ مع ATS + خدمنا ١٢٠٠+ عميل الشهر ده. تحب نشوف عينة من شغلنا؟',
-    rationale: 'Validates comparison + shows differentiators + offers proof',
+      'كويس إنك بتقارن يا فندم 👍 اللي بيميّزنا إننا بنظبط الـ CV على كلمات مجالك المفتاحية عشان يعدّي فلتر الـ ATS، وفيه تعديلات مجانية لحد ما حضرتك ترضى 100% وضمان استرداد. تحب أبعتلك نموذج من شغلنا في مجالك؟',
+    rationale: 'Validates comparison + real differentiators (ATS keywords, unlimited free edits, refund) + offers a concrete sample — no fabricated client counts',
   },
 
   // ═══ Trust / doubt ═══
@@ -68,8 +67,8 @@ export const OBJECTION_PLAYBOOK: ObjectionEntry[] = [
     triggerKeywords: ['موثوق', 'حقيقي', 'مش نصب', 'تاكد', 'فعلاً', 'صحيح'],
     category: 'trust',
     recommendedReply:
-      'نسيب الشغل يتكلم 🌟 خدمنا ١٢٠٠+ عميل الشهر اللي فات وفي ضمان استرداد كامل لو مش راضي. تحب أبعتلك تقييمات حقيقية من عملاءنا؟',
-    rationale: 'Social proof + risk reversal + concrete proof offer',
+      'نسيب الشغل يتكلم 🌟 فيه ضمان استرداد كامل لو مش راضي، وتعديلات مجانية لحد ما حضرتك ترضى. تحب أبعتلك نماذج وتقييمات حقيقية من عملائنا؟',
+    rationale: 'Risk reversal + real proof offer (samples + actual reviews) — no fabricated client counts',
   },
 
   // ═══ Commitment ═══
@@ -78,8 +77,8 @@ export const OBJECTION_PLAYBOOK: ObjectionEntry[] = [
     triggerKeywords: ['ممكن لاحقًا', 'لما الراتب', 'لما أحتاج', 'أكيد قريب'],
     category: 'commitment',
     recommendedReply:
-      'تمام. عشان لما تحتاجها تكون جاهزة فوراً — تحب أحتفظلك بسعر اليوم لمدة أسبوع؟ كده تختار وقت يناسبك من غير ما السعر يتغيّر.',
-    rationale: 'Soft commitment with anchored price + low pressure',
+      'تمام يا فندم، خد وقتك. أنا موجود في أي وقت تحب نبدأ، وهتلاقي نفس الخدمة والسعر مستنيينك 🩵',
+    rationale: 'Patient, no fake time-limited price hold — the real winners simply wait without pressure',
   },
 
   // ═══ Smart Egyptian-market handlers (Phase 2) ═══
@@ -112,9 +111,8 @@ export const OBJECTION_PLAYBOOK: ObjectionEntry[] = [
     triggerKeywords: ['خمسات', 'كافيل', 'فايفر', 'في ناس بـ', 'في ناس عاملة', 'بـ٥٠', 'ب٥٠ جنيه', 'بـ١٠٠ جنيه', 'بمية جنيه', 'في حد عمل', 'فيه ناس'],
     category: 'comparison',
     recommendedReply:
-      'صح، فعلاً فيه ناس بأسعار أقل. الفرق الحقيقي إن CV الـ ATS محتاج keywords محددة لمجالك بالظبط — لو الكلمات دي مش موجودة، الـ recruiter ما هيشوف الـ CV أصلاً (٧٥٪ من الـ CVs بتتفلتر آلياً). إحنا بنبحثلك keywords مجالك ونظبطها بإيد كاتب متخصص. تحب أبعتلك مقارنة بين CV عادي و CV-ATS من نفس مجالك؟',
-    rationale: 'Acknowledges (no defensiveness) → educates on real ATS filter problem → differentiates by specialization → offers concrete proof. Egyptian buyers respect honesty over salesmanship',
-    conversionImpact: '+18% vs defensive replies',
+      'صح فعلاً فيه ناس بأسعار أقل يا فندم. الفرق إن الـ ATS محتاج keywords مظبوطة لمجالك بالظبط — ولو الكلمات دي مش موجودة، ممكن الـ recruiter ما يشوفش الـ CV أصلاً. إحنا بنحلل مجالك ونظبط الكلمات دي بإيد كاتب متخصص. تحب أبعتلك نموذج من مجالك؟',
+    rationale: 'Acknowledges (no defensiveness) → educates on the real ATS filter problem → differentiates by specialization → offers a concrete sample. No fabricated percentage.',
   },
 ];
 

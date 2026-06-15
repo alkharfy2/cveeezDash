@@ -21,10 +21,14 @@ interface SalesStats {
 let cached: { data: SalesStats; at: number } | null = null;
 const CACHE_MS = 15 * 60 * 1000; // 15 min — real-time-ish without hammering Firestore
 
+// Honest defaults: when the DB is unavailable we emit NO social proof rather than a
+// fabricated number. Every figure shown to a client must trace back to a live count or
+// a real review (see pickSocialProofLine). The old fallback (1200 clients/month, 95%
+// hired, 4.8/500) was unverifiable and read as pushy — removed.
 const FALLBACK: SalesStats = {
-  clientsThisMonth: 1200,
-  successfulCvs: 95,
-  averageRating: 4.8,
+  clientsThisMonth: 0,
+  successfulCvs: 0,
+  averageRating: 0,
   todayDeliveries: 0,
   todayPaidCount: 0,
   recentFiveStarReview: null,
@@ -99,7 +103,8 @@ export async function getSalesStats(): Promise<SalesStats> {
     }
 
     const data: SalesStats = {
-      clientsThisMonth: Math.max(monthSnap?.size || 0, FALLBACK.clientsThisMonth),
+      // Real count only — no flooring to a fabricated minimum.
+      clientsThisMonth: monthSnap?.size || 0,
       successfulCvs: FALLBACK.successfulCvs,
       averageRating: FALLBACK.averageRating,
       todayDeliveries: todayCompletedSnap?.size || 0,
@@ -116,36 +121,38 @@ export async function getSalesStats(): Promise<SalesStats> {
 }
 
 /**
- * Returns a randomized social-proof line for variety, biased toward real-time signals when fresh.
+ * Returns a REAL-ONLY social-proof line (or '' when there is no verifiable signal).
+ *
+ * Every line here is backed by a live count or an actual review. We deliberately do
+ * NOT fabricate percentages ("95% got hired") or inflate monthly numbers — the real
+ * winning moderators never quote stats, and an unverifiable claim reads as pushy and
+ * erodes the exact trust this soft-sell approach depends on. When nothing real is
+ * available, we send no social proof at all.
  */
 export function pickSocialProofLine(stats: SalesStats): string {
-  const realTimeOptions: string[] = [];
+  const options: string[] = [];
 
   if (stats.todayDeliveries > 0) {
-    realTimeOptions.push(`✅ تم تسليم ${stats.todayDeliveries} ${stats.todayDeliveries === 1 ? 'سيرة' : 'سيرة'} اليوم`);
+    options.push(`✅ سلّمنا ${stats.todayDeliveries} سيرة ذاتية النهاردة`);
   }
   if (stats.todayPaidCount > 0) {
-    realTimeOptions.push(`💼 ${stats.todayPaidCount} عميل بدأ معانا اليوم`);
+    options.push(`💼 ${stats.todayPaidCount} عميل بدأ معانا النهاردة`);
   }
   if (stats.recentFiveStarReview) {
     const rev = stats.recentFiveStarReview;
     const timeText = rev.hoursAgo === 1 ? 'قبل ساعة' : rev.hoursAgo < 6 ? `قبل ${rev.hoursAgo} ساعات` : 'النهاردة';
-    realTimeOptions.push(`⭐⭐⭐⭐⭐ آخر تقييم من ${rev.clientFirstName} ${timeText}`);
+    options.push(`⭐⭐⭐⭐⭐ آخر تقييم من ${rev.clientFirstName} ${timeText}`);
   }
   if (stats.hourLast >= 5) {
-    realTimeOptions.push(`🔥 ${stats.hourLast}+ شخص بيكلمنا في آخر ساعة`);
+    options.push(`🔥 ${stats.hourLast}+ شخص بيكلمنا في آخر ساعة`);
+  }
+  // Steady-state: ONLY the real monthly purchased count, and only when it is a
+  // meaningful verified number. No fabricated percentages or "+500 reviews".
+  if (stats.clientsThisMonth >= 20) {
+    options.push(`خدمنا ${stats.clientsThisMonth}+ عميل الشهر ده`);
   }
 
-  // Steady-state fallbacks
-  const steadyOptions = [
-    `${stats.clientsThisMonth}+ عميل خدمناهم الشهر ده`,
-    `${stats.successfulCvs}% من عملاءنا اتقبلوا في وظائف`,
-    `تقييم ${stats.averageRating}/5 من +500 عميل`,
-  ];
-
-  // Prefer real-time when available (70% chance)
-  if (realTimeOptions.length > 0 && Math.random() < 0.7) {
-    return realTimeOptions[Math.floor(Math.random() * realTimeOptions.length)];
-  }
-  return steadyOptions[Math.floor(Math.random() * steadyOptions.length)];
+  if (options.length === 0) return ''; // no real signal → no social proof
+  // Vary the line so the same proof isn't repeated every reply.
+  return options[Math.floor(Math.random() * options.length)];
 }

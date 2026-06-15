@@ -36,10 +36,13 @@ export function ensurePersonalizedConfirmation(
   if (!firstName) return aiReply; // can't personalize without a name
 
   const hasName = aiReply.includes(firstName);
-  const hasCelebration = /🎉|🚀|✨|💼|تمام يا|جاهزين|مبروك|ممتاز يا/.test(aiReply);
+  // "Personalized" = warm + names the client. We intentionally do NOT force party
+  // emojis (🎉) — the real winning moderators confirm calmly ("تمام يا [الاسم]، جاهزين
+  // نبدأ"), and an artificial celebration reads as botty/pushy.
+  const hasWarmConfirm = /جاهزين|تمام يا|هبعتلك|في انتظار|نبدأ معاك/.test(aiReply);
 
-  // Reply is already well-personalized
-  if (hasName && hasCelebration) return aiReply;
+  // Reply already names the client and confirms warmly — leave it as the model wrote it.
+  if (hasName && hasWarmConfirm) return aiReply;
 
   const industry = ctx.clientIndustry?.trim();
   const job = ctx.jobTitle?.trim();
@@ -50,11 +53,11 @@ export function ensurePersonalizedConfirmation(
     ? `\nالباقة المقترحة: ${ctx.recommendedPackage}.`
     : '';
 
-  const opener = `تمام يا ${firstName}! 🎉 جاهزين نبدأ معاك${fieldPart}.${packagePart}\n\n`;
+  const opener = `تمام يا ${firstName}، جاهزين نبدأ معاك${fieldPart}.${packagePart}\n\n`;
 
-  // If the AI reply already has the name (but no celebration), just add celebration prefix
+  // Reply already has the name — keep it; just ensure it stays calm and warm.
   if (hasName) {
-    return `🎉 ${aiReply}`;
+    return aiReply;
   }
 
   return opener + aiReply;
