@@ -58,9 +58,13 @@ export async function POST(request: NextRequest) {
       }
 
       case 'backfill-ad-hierarchy': {
-        // One-off: re-resolve ad set + ad name for old CTWA conversations.
+        // Paginated: re-resolve ad set + ad name for old CTWA conversations.
+        // Chain with startAfter=lastId until done=true to cover everything.
         const { backfillAdHierarchy } = await import('@/lib/whatsapp/campaign-write');
-        const result = await backfillAdHierarchy(typeof body.maxDocs === 'number' ? body.maxDocs : 1000);
+        const result = await backfillAdHierarchy({
+          maxDocs: typeof body.maxDocs === 'number' ? body.maxDocs : 250,
+          startAfter: typeof body.startAfter === 'string' ? body.startAfter : undefined,
+        });
         return NextResponse.json(result);
       }
 

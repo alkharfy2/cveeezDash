@@ -2,6 +2,7 @@
 // Runs in the webhook's after() (post-response) so it never delays the 200.
 // Idempotent and fully guarded — attribution must never break the webhook.
 
+import { FieldPath } from 'firebase-admin/firestore';
 import { getDb, normalizePhone } from './db';
 import { findClientByPhone } from './conversations';
 import { resolveAdToCampaign } from '../campaign-attribution';
@@ -109,19 +110,38 @@ export async function propagateCampaignFromConversation(conversationId: string):
  * onto their client + tasks + Airtable. Idempotent — skips convs that already
  * have an adsetId, and ones whose ad can't be resolved (e.g. deleted ad).
  */
-export async function backfillAdHierarchy(maxDocs = 1000): Promise<{ scanned: number; resolved: number; updated: number }> {
+export async function backfillAdHierarchy(
+  opts: { maxDocs?: number; startAfter?: string } = {},
+): Promise<{ scanned: number; resolved: number; updated: number; lastId: string | null; done: boolean }> {
   const db = getDb();
+  const maxDocs = opts.maxDocs ?? 250;
+  // Stable cursor pagination by document id so repeated calls cover EVERY CTWA
+  // conversation (pass startAfter=lastId until done=true).
+  let q = db.collection('whatsapp_conversations')
+    .where('entryPoint', '==', 'ctwa')
+    .orderBy(FieldPath.documentId())
+    .limit(maxDocs);
+  if (opts.startAfter) q = q.startAfter(opts.startAfter);
+  const snap = await q.get();
+
   let scanned = 0, resolved = 0, updated = 0;
-  const snap = await db.collection('whatsapp_conversations').where('entryPoint', '==', 'ctwa').limit(maxDocs).get();
+  let lastId: string | null = null;
   for (const doc of snap.docs) {
+    lastId = doc.id;
     try {
       scanned++;
-      const campaign = doc.data().campaign as { adId?: string; adsetId?: string } | undefined;
+      const campaign = doc.data().campaign as { adId?: string; adsetId?: string; campaignId?: string } | undefined;
       const adId = campaign?.adId || (doc.data().referral?.sourceId as string | undefined);
       if (!adId) continue;
       if (campaign?.adsetId) continue; // already has the full hierarchy
       const info = await resolveAdToCampaign(adId);
       if (!info) continue;
+      const gotFull = !!info.adsetId;
+      const hadNoCampaign = !campaign?.campaignId;
+      // Update only when there's genuinely new info: a freshly-available full
+      // hierarchy, OR a conv that had no campaign at all (deleted-ad convs that
+      // already have campaign-only are left untouched → fast).
+      if (!gotFull && !hadNoCampaign) continue;
       resolved++;
       const full = {
         adId: info.adId,
@@ -136,5 +156,5 @@ export async function backfillAdHierarchy(maxDocs = 1000): Promise<{ scanned: nu
       updated++;
     } catch { /* per-doc failure is non-fatal */ }
   }
-  return { scanned, resolved, updated };
+  return { scanned, resolved, updated, lastId, done: snap.size < maxDocs };
 }

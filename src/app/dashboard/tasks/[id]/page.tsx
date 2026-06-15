@@ -38,6 +38,7 @@ import {
   ThumbsDown,
   Play,
   Flame,
+  Megaphone,
 } from 'lucide-react';
 import { uploadMultipleFiles } from '@/lib/storage-service';
 import { STORAGE_FOLDERS } from '@/lib/r2';
@@ -996,6 +997,20 @@ export default function TaskDetailsPage() {
                     <FileText className="h-3.5 w-3.5" />
                     <span className="font-medium">#{task.taskId.slice(-8)}</span>
                   </div>
+                  {/* Ad source — campaign → ad set → ad (CTWA attribution) */}
+                  {task.campaign?.campaignName && (
+                    <div
+                      className="inline-flex items-center gap-1.5 bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-400 px-3 py-1.5 rounded-lg text-xs font-medium"
+                      title={`الحملة: ${task.campaign.campaignName}${task.campaign.adsetName ? `\nالمجموعة: ${task.campaign.adsetName}` : ''}${task.campaign.adName ? `\nالإعلان: ${task.campaign.adName}` : ''}`}
+                    >
+                      <Megaphone className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate max-w-[260px]">
+                        {task.campaign.campaignName}
+                        {task.campaign.adsetName ? ` • ${task.campaign.adsetName}` : ''}
+                        {task.campaign.adName ? ` • ${task.campaign.adName}` : ''}
+                      </span>
+                    </div>
+                  )}
                   {/* Client Feedback Rating Badge */}
                   {task.clientFeedback?.rating && (
                     <div className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium ${
