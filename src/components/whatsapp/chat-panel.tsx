@@ -57,7 +57,7 @@ const ListMessageBuilder = dynamic(() => import('./list-message-builder').then((
 const CtaUrlButton = dynamic(() => import('./cta-url-button').then((m) => m.CtaUrlButton), { ssr: false });
 const TransferDialog = dynamic(() => import('./transfer-dialog').then((m) => m.TransferDialog), { ssr: false });
 const VoiceRecorder = dynamic(() => import('./voice-recorder').then((m) => m.VoiceRecorder), { ssr: false });
-const CopilotPanel = dynamic(() => import('./copilot-panel').then((m) => m.CopilotPanel), { ssr: false });
+const CopilotSuggestButton = dynamic(() => import('./copilot-panel').then((m) => m.CopilotSuggestButton), { ssr: false });
 const MistakeGuardBanner = dynamic(() => import('./copilot-panel').then((m) => m.MistakeGuardBanner), { ssr: false });
 import {
   Popover,
@@ -171,7 +171,6 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // Bottom sheet for composer tools on mobile
   const [composerToolsOpen, setComposerToolsOpen] = useState(false);
   // Bottom sheet for Co-Pilot on mobile (replaces inline panel — saves screen space)
-  const [copilotOpen, setCopilotOpen] = useState(false);
   // Search & Quote Reply state
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -228,19 +227,6 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   const [guardWarnings, setGuardWarnings] = useState<string[]>([]);
   const [guardBlocking, setGuardBlocking] = useState(false);
   const [guardPendingText, setGuardPendingText] = useState<string | null>(null);
-  // Bumped to force-refresh Co-Pilot hints when a new inbound message arrives
-  const [copilotRefreshKey, setCopilotRefreshKey] = useState(0);
-  // Mount the inline Co-Pilot only on >=md screens. The previous `hidden md:block`
-  // wrapper CSS-hid it on mobile but still mounted it, so its hints/snippets API
-  // calls fired on every conversation switch on phones for an invisible panel.
-  const [isDesktop, setIsDesktop] = useState(false);
-  useEffect(() => {
-    const mql = window.matchMedia('(min-width: 768px)');
-    const onChange = () => setIsDesktop(mql.matches);
-    onChange();
-    mql.addEventListener('change', onChange);
-    return () => mql.removeEventListener('change', onChange);
-  }, []);
 
   // Compute real service window status from serviceWindowExpiresAt
   const windowExpired = useMemo(() => {
@@ -419,8 +405,6 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
           setSrAnnouncement('');
           setSrAnnouncement(`رسالة جديدة من ${senderName}: ${preview}`);
           setAiSuggestion(null);
-          // Trigger Co-Pilot to refresh live hints (cheap call, no AI cost)
-          setCopilotRefreshKey((k) => k + 1);
           // Delay to give webhook time to generate AI suggestion. The timer is
           // tracked + cleared on cleanup, and the response is dropped if the
           // moderator switched conversations meanwhile — otherwise the PREVIOUS
@@ -1634,6 +1618,14 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
               </Button>
             )}
           </div>
+          {/* Suggest reply (✨) */}
+          <CopilotSuggestButton
+            conversationId={conversation.id}
+            clientName={conversation.clientName || undefined}
+            onUseReply={(t) => { setText(t); inputRef.current?.focus(); }}
+            onSendReply={(t) => handleSend(t)}
+            compact
+          />
           {/* AI toggle */}
           <Button
             variant="ghost"
@@ -1697,6 +1689,12 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
               <span dir="ltr" className="truncate">{conversation.clientPhone}</span>
             </div>
           </div>
+          <CopilotSuggestButton
+            conversationId={conversation.id}
+            clientName={conversation.clientName || undefined}
+            onUseReply={(t) => { setText(t); inputRef.current?.focus(); }}
+            onSendReply={(t) => handleSend(t)}
+          />
           <div className="shrink-0">
             {leadStage ? (
               <DropdownMenu>
@@ -2206,22 +2204,6 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
           setGuardPendingText(null);
         }}
       />
-
-      {/* Co-Pilot Panel — desktop only (inline). On mobile it's accessed via a floating pill below. */}
-      {conversation && isDesktop && (
-        <div className="hidden md:block">
-          <CopilotPanel
-            conversationId={conversation.id}
-            clientName={conversation.clientName || undefined}
-            refreshKey={copilotRefreshKey}
-            onUseReply={(t) => {
-              setText(t);
-              inputRef.current?.focus();
-            }}
-            onSendReply={(t) => handleSend(t)}
-          />
-        </div>
-      )}
 
       {/* AI Suggestion Bar */}
       {aiSuggestion && (
@@ -3318,47 +3300,6 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         </SheetContent>
       </Sheet>
 
-      {/* Mobile-only: Floating Co-Pilot pill (bottom-end of messages area, above composer) */}
-      <button
-        onClick={() => setCopilotOpen(true)}
-        className="md:hidden fixed z-30 bottom-24 end-3 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-purple-600 to-fuchsia-600 text-white text-xs font-medium shadow-lg active:scale-95 transition-transform"
-        title="Co-Pilot — اقتراحات ذكية"
-      >
-        <Sparkles className="h-3.5 w-3.5" />
-        <span>Co-Pilot</span>
-      </button>
-
-      {/* Mobile-only: Co-Pilot Bottom Sheet */}
-      <Sheet open={copilotOpen} onOpenChange={setCopilotOpen}>
-        <SheetContent side="bottom" className="h-[85dvh] max-h-[85dvh] overflow-y-auto rounded-t-2xl p-0 md:hidden flex flex-col">
-          <SheetHeader className="px-3 pt-3 pb-2 shrink-0 border-b border-slate-200 dark:border-slate-800">
-            <SheetTitle className="text-right flex items-center gap-1.5">
-              <Sparkles className="h-4 w-4 text-purple-600" />
-              Co-Pilot — اقتراحات ذكية
-            </SheetTitle>
-          </SheetHeader>
-          <div className="flex-1 overflow-y-auto">
-            {conversation && (
-              <CopilotPanel
-                conversationId={conversation.id}
-                clientName={conversation.clientName || undefined}
-                refreshKey={copilotRefreshKey}
-                defaultExpanded
-                hideHeader
-                onUseReply={(t) => {
-                  setText(t);
-                  setCopilotOpen(false);
-                  inputRef.current?.focus();
-                }}
-                onSendReply={(t) => {
-                  handleSend(t);
-                  setCopilotOpen(false);
-                }}
-              />
-            )}
-          </div>
-        </SheetContent>
-      </Sheet>
     </div>
   );
 }
