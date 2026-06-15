@@ -120,16 +120,20 @@ export async function getSalesStats(): Promise<SalesStats> {
   }
 }
 
+// Owner decision (Jun 2026): NO social proof at all in client-facing replies — not
+// even real live counts. The real winning moderators never quote stats; we trust the
+// work quality + refund guarantee + unlimited free edits to speak for themselves.
+// Flip this to true to re-enable the real-only logic below.
+const ENABLE_SOCIAL_PROOF = false;
+
 /**
- * Returns a REAL-ONLY social-proof line (or '' when there is no verifiable signal).
+ * Returns a REAL-ONLY social-proof line (or '' when disabled / no verifiable signal).
  *
- * Every line here is backed by a live count or an actual review. We deliberately do
- * NOT fabricate percentages ("95% got hired") or inflate monthly numbers — the real
- * winning moderators never quote stats, and an unverifiable claim reads as pushy and
- * erodes the exact trust this soft-sell approach depends on. When nothing real is
- * available, we send no social proof at all.
+ * Every line here is backed by a live count or an actual review — we never fabricate
+ * percentages or inflate monthly numbers. Currently disabled per owner decision.
  */
 export function pickSocialProofLine(stats: SalesStats): string {
+  if (!ENABLE_SOCIAL_PROOF) return '';
   const options: string[] = [];
 
   if (stats.todayDeliveries > 0) {

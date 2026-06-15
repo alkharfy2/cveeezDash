@@ -82,7 +82,15 @@
 
 ---
 
-## 5. خطوات النشر
+## 5. قرارات المالك (15 يونيو 2026)
 
-كله Code-only — مفيش migration ولا rules. النشر: `git push origin main` → Vercel auto-deploy.
-(لسه متعملش push — في انتظار قرار المالك، شوف الأسئلة المفتوحة في تقرير الـ chat.)
+1. **النشر:** انزّل دلوقتي → تم الـ push للـ main → Vercel auto-deploy.
+2. **Social proof:** بلاش خالص — حتى الأرقام الحقيقية. (`ENABLE_SOCIAL_PROOF = false` في `sales-stats.ts`، والـ `getSalesStats` read اتشال من `ai-handler.ts` لتوفير قراءة Firestore لكل رسالة. البرومبت بيمنع أي رقم/نسبة.)
+3. **الديبوزيت:** 50/50 دايماً (قبل/بعد) كأداة طمأنة أساسية — متطبّق.
+4. **الخصومات:** الـ AI يحوّل للإدارة لأي طلب خصم (مش بيخصم من نفسه) — متطبّق.
+
+> ملاحظة: عرض **نماذج/تقييمات حقيقية** من media library (trust-engine) لسه شغّال — ده إثبات حقيقي بملف فعلي، مش رقم مخترع.
+
+## 6. خطوات النشر
+
+كله Code-only — مفيش migration ولا rules. النشر تم عبر `git push origin main` → Vercel auto-deploy.

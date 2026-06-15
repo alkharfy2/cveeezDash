@@ -483,13 +483,11 @@ export function scheduleAiProcessing(
               console.warn('RAG retrieval failed (non-fatal):', ragErr);
             }
 
-            // Build live social-proof line (real stats — refreshed hourly)
-            let socialProofLine: string | undefined;
-            try {
-              const { getSalesStats, pickSocialProofLine } = await import('@/lib/sales-stats');
-              const stats = await getSalesStats();
-              socialProofLine = pickSocialProofLine(stats);
-            } catch { /* non-fatal */ }
+            // Social proof is disabled per owner decision (Jun 2026) — no fabricated or
+            // even real stats in client replies. Skip the stats read entirely (saves a
+            // Firestore read per inbound). Re-enable ENABLE_SOCIAL_PROOF in sales-stats.ts
+            // and restore the getSalesStats() call here to bring it back.
+            const socialProofLine: string | undefined = undefined;
 
             // Cross-conversation memory — recognize returning clients
             try {
