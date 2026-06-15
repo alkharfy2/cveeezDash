@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
 import { sendPurchaseEvent, sendLeadEvent } from '@/lib/facebook-conversions';
 import { sendConversationPurchase } from '@/lib/whatsapp/purchase-capi';
-import { syncPurchasedClientsAudience, syncPurchaseValueAudience } from '@/lib/facebook-audiences';
+import { syncPurchasedClientsAudience, syncPurchaseValueAudience, getAudienceDiagnostic } from '@/lib/facebook-audiences';
 
 export async function POST(request: NextRequest) {
   const limited = rateLimit(getClientIp(request), { maxRequests: 10, windowMs: 60_000 });
@@ -55,6 +55,12 @@ export async function POST(request: NextRequest) {
       case 'sync-audience': {
         const result = await syncPurchasedClientsAudience();
         return NextResponse.json(result);
+      }
+
+      case 'audience-diagnostic': {
+        const id = (body.audienceId as string) || '120247251945020484';
+        const info = await getAudienceDiagnostic(id);
+        return NextResponse.json(info);
       }
 
       case 'sync-value-audience': {
