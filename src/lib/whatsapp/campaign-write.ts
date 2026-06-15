@@ -172,30 +172,36 @@ export async function backfillAdHierarchy(
  * re-syncing to Airtable. Direct query of tasks-with-campaign (≈ tens of rows),
  * so it's fast and doesn't touch the thousands of conversations.
  */
-export async function backfillTaskAdHierarchy(): Promise<{ scanned: number; updated: number; skippedDeleted: number }> {
+export async function backfillTaskAdHierarchy(): Promise<{ scanned: number; updated: number; synced: number; skippedDeleted: number }> {
   const db = getDb();
   const { syncToAirtable } = await import('../airtable/sync');
   const snap = await db.collection('tasks').where('campaign.campaignId', '!=', null).limit(2000).get();
-  let scanned = 0, updated = 0, skippedDeleted = 0;
+  let scanned = 0, updated = 0, synced = 0, skippedDeleted = 0;
   for (const t of snap.docs) {
     try {
       scanned++;
-      const c = t.data().campaign as { adId?: string; adsetId?: string } | undefined;
-      if (!c?.adId || c.adsetId) continue; // no ad id, or already full
-      const info = await resolveAdToCampaign(c.adId);
-      if (!info?.adsetId) { skippedDeleted++; continue; } // deleted ad → keep campaign-only
-      const full = {
-        adId: info.adId,
-        adName: info.adName ?? null,
-        adsetId: info.adsetId,
-        adsetName: info.adsetName ?? null,
-        campaignId: info.campaignId,
-        campaignName: info.campaignName,
-      };
-      await t.ref.set({ campaign: full }, { merge: true });
-      syncToAirtable('tasks', t.id, { ...t.data(), campaign: full } as Record<string, unknown>).catch(() => {});
-      updated++;
+      const c = t.data().campaign as { adId?: string; adsetId?: string; campaignId?: string } | undefined;
+      if (!c?.campaignId) continue;
+      let campaign: Record<string, unknown> = c as Record<string, unknown>;
+      // Upgrade campaign-only tasks to the full hierarchy when their ad resolves.
+      if (!c.adsetId && c.adId) {
+        const info = await resolveAdToCampaign(c.adId);
+        if (info?.adsetId) {
+          campaign = {
+            adId: info.adId, adName: info.adName ?? null,
+            adsetId: info.adsetId, adsetName: info.adsetName ?? null,
+            campaignId: info.campaignId, campaignName: info.campaignName,
+          };
+          await t.ref.set({ campaign }, { merge: true });
+          updated++;
+        } else { skippedDeleted++; }
+      }
+      // ALWAYS re-sync (awaited): a serverless backfill freezes after returning,
+      // so fire-and-forget syncs get cut off. Awaiting sequentially also avoids
+      // bursting Airtable's rate limit, and re-syncs rows a prior run missed.
+      await syncToAirtable('tasks', t.id, { ...t.data(), campaign } as Record<string, unknown>).catch(() => {});
+      synced++;
     } catch { /* per-doc non-fatal */ }
   }
-  return { scanned, updated, skippedDeleted };
+  return { scanned, updated, synced, skippedDeleted };
 }
