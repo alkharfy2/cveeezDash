@@ -69,6 +69,12 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(result);
       }
 
+      case 'sale-value-diagnostic': {
+        const { diagnoseSaleValue } = await import('@/lib/whatsapp/purchase-capi');
+        const info = await diagnoseSaleValue(String(body.conversationId || ''));
+        return NextResponse.json(info);
+      }
+
       case 'backfill-task-ad-hierarchy': {
         const { backfillTaskAdHierarchy } = await import('@/lib/whatsapp/campaign-write');
         const result = await backfillTaskAdHierarchy();

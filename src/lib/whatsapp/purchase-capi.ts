@@ -2,6 +2,35 @@ import { getDb } from './db';
 import { getClientForConversation } from './analytics';
 import { sendPurchaseEvent, type ConversionResult } from '../facebook-conversions';
 
+/** Diagnostic: why does a "completed" conversation skip the Purchase? Shows the
+ *  sales rows + their finalAmount + the client's totalSpent for a conversation. */
+export async function diagnoseSaleValue(conversationId: string): Promise<Record<string, unknown>> {
+  const data = await getClientForConversation(conversationId);
+  const conversation = data?.conversation as Record<string, unknown> | undefined;
+  const client = data?.client as Record<string, unknown> | null;
+  const out: Record<string, unknown> = {
+    conversationId,
+    convFound: !!conversation,
+    clientPhone: conversation?.clientPhone ?? null,
+    ctwaClid: conversation?.ctwaClid ?? null,
+    status: conversation?.status ?? null,
+    tags: conversation?.tags ?? null,
+    clientId: client?.id ?? null,
+    clientTotalSpent: client?.totalSpent ?? null,
+  };
+  try {
+    const snap = await getDb().collection('sales').where('conversationId', '==', conversationId).get();
+    out.salesCount = snap.size;
+    out.sales = snap.docs.map(d => {
+      const s = d.data() as { finalAmount?: number; packageId?: string; paymentStatus?: string; createdAt?: { seconds?: number } };
+      return { id: d.id, finalAmount: s.finalAmount ?? null, packageId: s.packageId ?? null, paymentStatus: s.paymentStatus ?? null, createdAt: s.createdAt?.seconds ?? null };
+    });
+  } catch (e) {
+    out.salesError = e instanceof Error ? e.message : 'query failed';
+  }
+  return out;
+}
+
 export interface ConversationPurchaseOverrides {
   value?: number;       // explicit sale amount (register-sale passes finalAmount)
   eventId?: string;     // explicit dedup id (sale_<docId>)
