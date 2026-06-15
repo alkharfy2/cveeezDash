@@ -68,15 +68,19 @@ export async function propagateCampaignFromConversation(conversationId: string):
     const clientId = conv.clientId || (await findClientByPhone(normalizePhone(phone)));
     const { syncToAirtable } = await import('../airtable/sync');
 
+    // True when the stored campaign differs from the resolved one in ANY of the
+    // hierarchy fields — so a campaign-only record gets UPGRADED to the full
+    // hierarchy (ad set + ad), not just left when campaignId already matches.
+    const campDiffers = (cur: { campaignId?: string; adsetId?: string; adName?: string } | undefined) =>
+      cur?.campaignId !== campaign.campaignId || cur?.adsetId !== campaign.adsetId || cur?.adName !== campaign.adName;
+
     if (clientId) {
       const cRef = db.collection('clients').doc(clientId);
       const cSnap = await cRef.get();
-      if (cSnap.exists && cSnap.data()?.campaign?.campaignId !== campaign.campaignId) {
-        await cRef.set({ campaign }, { merge: true });
-      }
       if (cSnap.exists) {
-        const data = { ...cSnap.data(), campaign };
-        syncToAirtable('clients', clientId, data as Record<string, unknown>).catch(() => {});
+        if (campDiffers(cSnap.data()?.campaign)) await cRef.set({ campaign }, { merge: true });
+        // Always sync with the full campaign so Airtable Campaign/Ad Set/Ad fill.
+        syncToAirtable('clients', clientId, { ...cSnap.data(), campaign } as Record<string, unknown>).catch(() => {});
       }
     }
 
@@ -91,11 +95,9 @@ export async function propagateCampaignFromConversation(conversationId: string):
       for (const t of tasksSnap.docs) {
         if (seenTask.has(t.id)) continue;
         seenTask.add(t.id);
-        if (t.data().campaign?.campaignId === campaign.campaignId) {
-          syncToAirtable('tasks', t.id, t.data() as Record<string, unknown>).catch(() => {});
-          continue;
-        }
-        await t.ref.set({ campaign }, { merge: true });
+        if (campDiffers(t.data().campaign)) await t.ref.set({ campaign }, { merge: true });
+        // Always sync with the FULL campaign so Airtable Ad Set/Ad get populated
+        // (the old code re-synced stale task data when campaignId already matched).
         syncToAirtable('tasks', t.id, { ...t.data(), campaign } as Record<string, unknown>).catch(() => {});
       }
     }
@@ -111,7 +113,7 @@ export async function propagateCampaignFromConversation(conversationId: string):
  * have an adsetId, and ones whose ad can't be resolved (e.g. deleted ad).
  */
 export async function backfillAdHierarchy(
-  opts: { maxDocs?: number; startAfter?: string } = {},
+  opts: { maxDocs?: number; startAfter?: string; repropagate?: boolean } = {},
 ): Promise<{ scanned: number; resolved: number; updated: number; lastId: string | null; done: boolean }> {
   const db = getDb();
   const maxDocs = opts.maxDocs ?? 250;
@@ -133,7 +135,12 @@ export async function backfillAdHierarchy(
       const campaign = doc.data().campaign as { adId?: string; adsetId?: string; campaignId?: string } | undefined;
       const adId = campaign?.adId || (doc.data().referral?.sourceId as string | undefined);
       if (!adId) continue;
-      if (campaign?.adsetId) continue; // already has the full hierarchy
+      if (campaign?.adsetId) {
+        // Already resolved. Re-propagate (no Graph call) only when asked, to push
+        // the full hierarchy onto existing client/tasks/Airtable retroactively.
+        if (opts.repropagate) { await propagateCampaignFromConversation(doc.id); updated++; }
+        continue;
+      }
       const info = await resolveAdToCampaign(adId);
       if (!info) continue;
       const gotFull = !!info.adsetId;

@@ -64,6 +64,7 @@ export async function POST(request: NextRequest) {
         const result = await backfillAdHierarchy({
           maxDocs: typeof body.maxDocs === 'number' ? body.maxDocs : 250,
           startAfter: typeof body.startAfter === 'string' ? body.startAfter : undefined,
+          repropagate: body.repropagate === true,
         });
         return NextResponse.json(result);
       }
