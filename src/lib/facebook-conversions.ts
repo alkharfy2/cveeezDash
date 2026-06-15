@@ -204,17 +204,29 @@ export async function sendPurchaseEvent(params: PurchaseEventParams): Promise<Co
     customData.content_type = 'product';
   }
 
-  return sendConversionEvent({
-    eventName: 'Purchase',
-    eventTime: params.eventTime && params.eventTime > 0 ? params.eventTime : Math.floor(Date.now() / 1000),
-    eventId: params.eventId || generateEventId(),
-    userData,
-    customData,
-    actionSource: useWhatsAppCapi ? 'business_messaging' : 'other',
-    messagingChannel: useWhatsAppCapi ? 'whatsapp' : undefined,
-    ctwaClid: params.ctwaClid,
-    whatsappBusinessAccountId: useWhatsAppCapi ? WABA_ID : undefined,
-  });
+  const eventTime = params.eventTime && params.eventTime > 0 ? params.eventTime : Math.floor(Date.now() / 1000);
+  const eventId = params.eventId || generateEventId();
+  const baseEvent = { eventName: 'Purchase', eventTime, eventId, userData, customData };
+
+  // CTWA-attributed sales try the WhatsApp business_messaging dataset first (keeps
+  // the ad → conversion attribution). But if WHATSAPP_DATASET_ID points at a
+  // dataset the CAPI token can't post events to (e.g. a generic "New CRM" dataset
+  // → Graph "(object) does not exist / missing permissions / does not support this
+  // operation"), DON'T lose the sale: fall back to a standard Purchase on the
+  // pixel. Same event_id ⇒ Meta dedupes, so no double-count even if both land.
+  if (useWhatsAppCapi) {
+    const bm = await sendConversionEvent({
+      ...baseEvent,
+      actionSource: 'business_messaging',
+      messagingChannel: 'whatsapp',
+      ctwaClid: params.ctwaClid,
+      whatsappBusinessAccountId: WABA_ID,
+    });
+    if (bm.success) return bm;
+    console.warn('Facebook CAPI: business_messaging dataset failed, falling back to pixel:', bm.messages);
+  }
+
+  return sendConversionEvent({ ...baseEvent, actionSource: 'other' });
 }
 
 interface LeadEventParams {
