@@ -103,10 +103,14 @@ export async function sendConversionEvent(params: ConversionEventParams): Promis
     eventData.messaging_channel = params.messagingChannel;
   }
 
-  // Determine endpoint: Dataset for WhatsApp CAPI, Pixel for standard
-  const WHATSAPP_DATASET_ID = process.env.WHATSAPP_DATASET_ID;
-  const useDataset = params.actionSource === 'business_messaging' && WHATSAPP_DATASET_ID;
-  const endpointId = useDataset ? WHATSAPP_DATASET_ID : META_PIXEL_ID;
+  // All events (web + CTWA business_messaging) post to the CAPI pixel. Verified:
+  // the CAPI_ACCESS_TOKEN is a dataset-scoped token that can ONLY post to
+  // META_PIXEL_ID, and that pixel ACCEPTS business_messaging events. The old
+  // WHATSAPP_DATASET_ID pointed at a generic "New CRM" dataset the token had no
+  // permission on → "(#100) object does not exist / does not support this
+  // operation". A truly separate WhatsApp dataset would need its own WABA-linked
+  // dataset AND its own token (not the case here), so we always use the pixel.
+  const endpointId = META_PIXEL_ID;
 
   try {
     const response = await fetch(
@@ -178,10 +182,10 @@ export async function sendPurchaseEvent(params: PurchaseEventParams): Promise<Co
   const value = Math.round(numericValue * 100) / 100;
 
   const WABA_ID = process.env.WHATSAPP_BUSINESS_ACCOUNT_ID;
-  const hasDataset = !!process.env.WHATSAPP_DATASET_ID;
 
-  // Use business_messaging only if we have ctwa_clid + WABA + Dataset
-  const useWhatsAppCapi = params.ctwaClid && WABA_ID && hasDataset;
+  // CTWA-attributed sale → use action_source business_messaging (posted to the
+  // CAPI pixel) when we have the ad click id + WABA. No separate dataset needed.
+  const useWhatsAppCapi = params.ctwaClid && WABA_ID;
 
   // Build enriched user data
   const userData: { phone?: string; email?: string; country?: string; firstName?: string; lastName?: string; externalId?: string; birthYear?: string } = {

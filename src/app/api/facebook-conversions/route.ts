@@ -3,7 +3,6 @@ import { rateLimit, getClientIp } from '@/lib/rate-limiter';
 import { sendPurchaseEvent, sendLeadEvent } from '@/lib/facebook-conversions';
 import { sendConversationPurchase } from '@/lib/whatsapp/purchase-capi';
 import { syncPurchasedClientsAudience, syncPurchaseValueAudience } from '@/lib/facebook-audiences';
-import { ctwaDatasetDiagnostic } from '@/lib/ctwa-diag';
 
 export async function POST(request: NextRequest) {
   const limited = rateLimit(getClientIp(request), { maxRequests: 10, windowMs: 60_000 });
@@ -56,16 +55,6 @@ export async function POST(request: NextRequest) {
       case 'sync-audience': {
         const result = await syncPurchasedClientsAudience();
         return NextResponse.json(result);
-      }
-
-      case 'ctwa-dataset-diagnostic': {
-        const info = await ctwaDatasetDiagnostic({
-          businessId: body.businessId,
-          testDatasetId: body.testDatasetId,
-          doTestPost: body.doTestPost === true,
-          testEventCode: body.testEventCode,
-        });
-        return NextResponse.json(info);
       }
 
       case 'sync-value-audience': {
