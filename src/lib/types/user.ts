@@ -14,6 +14,10 @@ export interface User {
   fcmToken?: string;
   fcmTokenUpdatedAt?: Date;
   customPercentage?: number;
+  // نوع الراتب: 'percentage' (افتراضي = نسبة من صافي الربح) أو 'fixed' (مرتب ثابت شهري).
+  // الموظف ذو المرتب الثابت (مثل سارة ناصر) يتقاضى fixedSalary بغضّ النظر عن النسبة/الخسارة.
+  salaryType?: 'percentage' | 'fixed';
+  fixedSalary?: number; // المرتب الثابت الشهري (يُستخدم فقط عندما salaryType === 'fixed')
   managerType?: 'designer_manager' | 'moderator_manager';
   serviceExpertise?: string[];
   isTrainee?: boolean;

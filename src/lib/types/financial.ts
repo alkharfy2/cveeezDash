@@ -51,6 +51,24 @@ export interface UserPayout {
   ratingBonus?: number; // مكافأة/خصم التقييمات بالجنيه (مدمجة في salary)
   ratingExcellent?: number; // عدد التقييمات الممتازة في الشهر
   ratingNegative?: number; // عدد التقييمات السلبية في الشهر
+  isFixedSalary?: boolean; // موظف بمرتب ثابت (لا نسبة) — salary = المرتب الثابت
+}
+
+// سلفة/جزاء/مكافأة لموظف لشهر معيّن. مستقلة عن adjustment اليدوي الواحد في مستند الشهر:
+// دي بنود متعدّدة (كل سلفة/جزاء سطر) تُخزَّن في collection 'payroll_entries' ويديرها الأدمن.
+//   bonus = إضافة (+) — advance (سلفة) و penalty (جزاء) = خصم (−).
+export type PayrollEntryType = 'advance' | 'penalty' | 'bonus';
+
+export interface PayrollEntry {
+  id: string;
+  userId: string;
+  monthKey: string; // 'YYYY-MM'
+  type: PayrollEntryType;
+  amount: number; // قيمة موجبة دائماً؛ النوع يحدد علامة التأثير على الراتب
+  reason?: string;
+  createdAt: Timestamp;
+  createdBy: string;
+  createdByName?: string;
 }
 
 export interface ManagerPayout {
@@ -185,6 +203,15 @@ export interface SmsPayment {
   matchedClientName?: string;
   matchedFromScreenshot?: boolean;
   notes?: string;
+  // Auto-matcher signals + outcome (Phase 2)
+  reference?: string | null;       // الرقم المرجعي/رقم العملية — مفتاح منع الازدواج + المطابقة
+  payerPhone?: string | null;      // رقم الدافع (فودافون) — أقوى إشارة هوية
+  provider?: 'vodafone' | 'instapay' | 'bank' | 'other';
+  matchStatus?: 'unmatched' | 'claimed' | 'confirmed';
+  matchConfidence?: number | null;
+  matchReasons?: string[] | null;
+  claimedTaskId?: string | null;    // تاسك مرشّح بانتظار موافقة بشرية (isMatched يفضل false)
+  claimedClientName?: string | null;
 }
 
 export interface SmsPaymentsStats {

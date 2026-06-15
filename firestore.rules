@@ -253,6 +253,14 @@ service cloud.firestore {
       }
     }
 
+    // Payroll entries (سلف/جزاءات/مكافآت) — بنود متعددة لكل موظف لكل شهر.
+    // الأدمن يدير الكل؛ الموظف يقرأ بنوده هو فقط (دفاع متعدّد الطبقات). صفحة "نسبتك الان"
+    // الأساسية تقرأ عبر /api/my-earnings بالـ Admin SDK مع تأمين الهوية من التوكن.
+    match /payroll_entries/{entryId} {
+      allow read: if isAuthenticated() && (isAdmin() || resource.data.userId == request.auth.uid);
+      allow create, update, delete: if isAdmin();
+    }
+
     // Invoices collection
     match /invoices/{invoiceId} {
       // القراءة: الأدمن، المشرف، قائد الفريق، أو العميل المعني

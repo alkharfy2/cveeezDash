@@ -459,6 +459,166 @@ export const generateSalaryStatementHTML = (
   `;
 };
 
+// Generate HTML for an employee's full monthly Earnings Statement ("نسبتك الان").
+// Richer than generateSalaryStatementHTML: ad share, rating bonus, manual adjustment,
+// سلف/جزاءات line items, today's income, month-over-month, and a per-task table.
+export interface EarningsStatementData {
+  userName: string;
+  roleLabel: string; // 'مصمم' | 'مودريتور'
+  monthLabel: string;
+  isFixedSalary: boolean;
+  isOfficial: boolean; // اعتمدها المدير أم تقديرية
+  current: {
+    totalRevenue: number;
+    advertisingCost: number;
+    netProfit: number;
+    percentage: number;
+    baseSalary: number;
+    ratingBonus: number;
+    adjustmentAmount: number;
+    entriesNet: number;
+    finalSalary: number;
+    servicesCount: number;
+    tasksCount: number;
+  };
+  today: { revenue: number; estimatedShare: number | null };
+  previous: { monthLabel: string; salary: number } | null;
+  momDeltaPct: number | null;
+  entries: Array<{ type: 'advance' | 'penalty' | 'bonus'; amount: number; reason: string }>;
+  perTask: Array<{ taskId: string; clientName: string; services: string[]; paid: number }>;
+}
+
+export const generateEarningsStatementHTML = (d: EarningsStatementData): string => {
+  const today = new Date().toLocaleDateString('ar-EG');
+  const n = (v: number) => Math.round(v).toLocaleString('ar-EG');
+  const c = d.current;
+  const entryLabel = (t: string) => (t === 'bonus' ? 'مكافأة' : t === 'advance' ? 'سلفة' : 'جزاء');
+  const momUp = (d.momDeltaPct ?? 0) >= 0;
+
+  return `
+    <div dir="rtl" style="font-family: 'Segoe UI', Tahoma, Arial, sans-serif; padding: 24px; background: white; color: #1f2937; max-width: 900px; margin: 0 auto;">
+      <!-- Header -->
+      <div style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: white; padding: 22px; border-radius: 15px;">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <div>
+            <h1 style="margin: 0; font-size: 26px;">Cveezy</h1>
+            <p style="margin: 6px 0 0 0; opacity: 0.9; font-size: 14px;">نسبتك الان — كشف ${d.monthLabel}</p>
+          </div>
+          <div style="text-align: left;">
+            <p style="margin: 0; font-size: 18px; font-weight: bold;">${d.userName}</p>
+            <p style="margin: 5px 0 0 0; font-size: 13px; opacity: 0.9;">${d.roleLabel} · ${d.isFixedSalary ? 'مرتب ثابت' : `النسبة ${c.percentage}%`}</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Status badge -->
+      <div style="margin: 14px 0; text-align: center;">
+        <span style="display:inline-block; padding:5px 14px; border-radius:999px; font-size:12px; font-weight:bold; ${d.isOfficial ? 'background:#dcfce7; color:#166534;' : 'background:#fef3c7; color:#92400e;'}">
+          ${d.isOfficial ? '✓ معتمد من الإدارة' : '⏳ تقديري — يتحدّث عند اعتماد المحاسبة'}
+        </span>
+      </div>
+
+      <!-- Summary cards -->
+      <div style="display: flex; gap: 12px; margin: 16px 0; flex-wrap: wrap;">
+        <div style="flex: 1; min-width: 140px; background: #f0fdf4; padding: 16px; border-radius: 10px; text-align: center;">
+          <div style="font-size: 22px; font-weight: bold; color: #166534;">${n(c.totalRevenue)}</div>
+          <div style="color: #15803d; font-size: 13px;">إجمالي شغلك (مدفوع)</div>
+        </div>
+        <div style="flex: 1; min-width: 140px; background: #fef2f2; padding: 16px; border-radius: 10px; text-align: center;">
+          <div style="font-size: 22px; font-weight: bold; color: #dc2626;">- ${n(c.advertisingCost)}</div>
+          <div style="color: #b91c1c; font-size: 13px;">نصيبك من الإعلان (شامل 18% ضريبة)</div>
+        </div>
+        <div style="flex: 1; min-width: 140px; background: #faf5ff; padding: 16px; border-radius: 10px; text-align: center;">
+          <div style="font-size: 22px; font-weight: bold; color: #7c3aed;">${n(c.netProfit)}</div>
+          <div style="color: #6d28d9; font-size: 13px;">صافي الربح</div>
+        </div>
+        <div style="flex: 1; min-width: 150px; background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%); padding: 16px; border-radius: 10px; text-align: center;">
+          <div style="font-size: 24px; font-weight: bold; color: #059669;">${n(c.finalSalary)} ج.م</div>
+          <div style="color: #047857; font-size: 13px;">صافي راتبك</div>
+        </div>
+      </div>
+
+      <!-- Breakdown of the final figure -->
+      <div style="background: #f8fafc; padding: 14px 18px; border-radius: 10px; margin-bottom: 16px; border-right: 4px solid #10b981; color: #334155; font-size: 14px;">
+        <div style="display:flex; justify-content:space-between; padding:3px 0;"><span>${d.isFixedSalary ? 'المرتب الثابت' : `راتب النسبة (${c.percentage}%)`}</span><strong>${n(c.baseSalary)} ج</strong></div>
+        ${c.ratingBonus ? `<div style="display:flex; justify-content:space-between; padding:3px 0; color:${c.ratingBonus >= 0 ? '#059669' : '#dc2626'};"><span>مكافأة التقييمات</span><strong>${c.ratingBonus >= 0 ? '+' : '-'}${n(Math.abs(c.ratingBonus))} ج</strong></div>` : ''}
+        ${c.adjustmentAmount ? `<div style="display:flex; justify-content:space-between; padding:3px 0; color:${c.adjustmentAmount >= 0 ? '#059669' : '#dc2626'};"><span>تعديل يدوي</span><strong>${c.adjustmentAmount >= 0 ? '+' : '-'}${n(Math.abs(c.adjustmentAmount))} ج</strong></div>` : ''}
+        ${c.entriesNet ? `<div style="display:flex; justify-content:space-between; padding:3px 0; color:${c.entriesNet >= 0 ? '#059669' : '#dc2626'};"><span>السلف / الجزاءات / المكافآت</span><strong>${c.entriesNet >= 0 ? '+' : '-'}${n(Math.abs(c.entriesNet))} ج</strong></div>` : ''}
+        <div style="display:flex; justify-content:space-between; padding:7px 0 0 0; margin-top:5px; border-top:1px dashed #cbd5e1; font-size:15px;"><span style="font-weight:bold;">الصافي النهائي</span><strong style="color:#059669;">${n(c.finalSalary)} ج.م</strong></div>
+      </div>
+
+      <!-- Today + MoM -->
+      <div style="display:flex; gap:12px; margin-bottom:16px; flex-wrap:wrap;">
+        <div style="flex:1; min-width:200px; background:#eff6ff; padding:14px; border-radius:10px;">
+          <div style="color:#1e40af; font-size:13px; margin-bottom:4px;">دخلك النهارده</div>
+          <div style="font-size:20px; font-weight:bold; color:#1d4ed8;">${n(d.today.revenue)} ج</div>
+          ${d.today.estimatedShare != null ? `<div style="font-size:12px; color:#3b82f6;">نصيبك التقديري ≈ ${n(d.today.estimatedShare)} ج</div>` : ''}
+        </div>
+        <div style="flex:1; min-width:200px; background:#f8fafc; padding:14px; border-radius:10px;">
+          <div style="color:#64748b; font-size:13px; margin-bottom:4px;">مقارنة بالشهر السابق</div>
+          ${d.previous
+            ? `<div style="font-size:16px; font-weight:bold; color:${momUp ? '#059669' : '#dc2626'};">${momUp ? '▲' : '▼'} ${d.momDeltaPct != null ? Math.abs(d.momDeltaPct).toFixed(0) : 0}%</div>
+               <div style="font-size:12px; color:#64748b;">${d.previous.monthLabel}: ${n(d.previous.salary)} ج</div>`
+            : `<div style="font-size:13px; color:#94a3b8;">لا توجد بيانات للشهر السابق</div>`}
+        </div>
+      </div>
+
+      ${d.entries.length ? `
+      <!-- Entries table -->
+      <h3 style="color: #334155; font-size: 16px; margin: 0 0 10px 0;">💸 السلف / الجزاءات / المكافآت</h3>
+      <table style="width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom:18px;">
+        <thead><tr style="background:#f1f5f9; color:#334155;">
+          <th style="padding:8px; text-align:right; border:1px solid #e2e8f0;">النوع</th>
+          <th style="padding:8px; text-align:right; border:1px solid #e2e8f0;">السبب</th>
+          <th style="padding:8px; text-align:center; border:1px solid #e2e8f0;">المبلغ</th>
+        </tr></thead>
+        <tbody>
+          ${d.entries.map(e => `
+            <tr>
+              <td style="padding:7px 8px; text-align:right; border:1px solid #e5e7eb;">${entryLabel(e.type)}</td>
+              <td style="padding:7px 8px; text-align:right; border:1px solid #e5e7eb; color:#64748b;">${e.reason || '—'}</td>
+              <td style="padding:7px 8px; text-align:center; border:1px solid #e5e7eb; font-weight:bold; color:${e.type === 'bonus' ? '#059669' : '#dc2626'};">${e.type === 'bonus' ? '+' : '-'}${n(e.amount)}</td>
+            </tr>`).join('')}
+        </tbody>
+      </table>` : ''}
+
+      <!-- Tasks Table -->
+      <h3 style="color: #334155; font-size: 16px; margin: 0 0 10px 0;">📋 تفاصيل شغلك (${c.tasksCount} مهمة · ${c.servicesCount} خدمة)</h3>
+      <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
+        <thead>
+          <tr style="background: #10b981; color: white;">
+            <th style="padding: 9px 8px; text-align: center; border: 1px solid #059669;">#</th>
+            <th style="padding: 9px 8px; text-align: center; border: 1px solid #059669;">رقم المهمة</th>
+            <th style="padding: 9px 8px; text-align: right; border: 1px solid #059669;">العميل</th>
+            <th style="padding: 9px 8px; text-align: right; border: 1px solid #059669;">الخدمات</th>
+            <th style="padding: 9px 8px; text-align: center; border: 1px solid #059669;">مدفوع</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${d.perTask.map((t, i) => `
+            <tr style="background: ${i % 2 === 0 ? '#f9fafb' : '#ffffff'};">
+              <td style="padding: 8px; text-align: center; border: 1px solid #e5e7eb; color: #374151;">${i + 1}</td>
+              <td style="padding: 8px; text-align: center; border: 1px solid #e5e7eb; color: #374151;">${t.taskId}</td>
+              <td style="padding: 8px; text-align: right; border: 1px solid #e5e7eb; color: #1f2937;">${t.clientName}</td>
+              <td style="padding: 8px; text-align: right; border: 1px solid #e5e7eb; color: #374151;">${(t.services || []).join('، ') || '—'}</td>
+              <td style="padding: 8px; text-align: center; border: 1px solid #e5e7eb; color: #059669; font-weight: bold;">${n(t.paid)}</td>
+            </tr>`).join('')}
+          <tr style="background: #ecfdf5; font-weight: bold;">
+            <td colspan="4" style="padding: 10px 8px; text-align: left; border: 1px solid #d1fae5; color: #166534;">إجمالي شغلك</td>
+            <td style="padding: 10px 8px; text-align: center; border: 1px solid #d1fae5; color: #166534;">${n(c.totalRevenue)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <!-- Footer -->
+      <div style="margin-top: 24px; text-align: center; color: #9ca3af; font-size: 12px; border-top: 1px solid #e5e7eb; padding-top: 14px;">
+        <p style="margin: 4px 0;">تاريخ الإصدار: ${today}</p>
+        <p style="margin: 4px 0;">Cveezy — كشف خاص بك، سرّي.</p>
+      </div>
+    </div>
+  `;
+};
+
 // Download PDF from HTML
 export const downloadPDFFromHTML = async (
   html: string,

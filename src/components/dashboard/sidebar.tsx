@@ -22,7 +22,7 @@ import {
   Moon, Sun, Monitor, MessageSquareText, MessageCircle,
   Activity, AlertTriangle, Megaphone, Sparkles, ShoppingCart,
   ChevronDown, RefreshCw, ClipboardCheck, Zap, SlidersHorizontal,
-  ChevronsLeft, ChevronsRight, Bell, Calendar, Flame, FileSpreadsheet,
+  ChevronsLeft, ChevronsRight, Bell, Calendar, Flame, FileSpreadsheet, Wallet,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -81,6 +81,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     id: 'personal',
     title: 'sidebar.personal',
     items: [
+      { id: 'my-earnings', label: 'sidebar.my_earnings', icon: Wallet, href: '/dashboard/my-earnings', roles: ['designer', 'moderator'] },
       { id: 'my-performance', label: 'sidebar.my_performance', icon: Activity, href: '/dashboard/my-performance', roles: ['designer', 'team_leader', 'designer_manager'] },
     ],
   },
