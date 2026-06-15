@@ -154,6 +154,9 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   const [leadStage, setLeadStage] = useState<string | null>(null);
   const [leadLoading, setLeadLoading] = useState(false);
   const [lostDialogOpen, setLostDialogOpen] = useState(false);
+  // Auto-opened register-sale dialog when the lead stage is set to "تم البيع"
+  // (so the moderator enters the amount → the Purchase actually fires).
+  const [saleDialogOpen, setSaleDialogOpen] = useState(false);
   const [lostReason, setLostReason] = useState('');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   // Two refs: the emoji button+popup exists twice in the DOM (mobile `sm:hidden`
@@ -661,6 +664,12 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     if (newStage === 'lost') {
       setLostDialogOpen(true);
       return;
+    }
+    if (newStage === 'sold') {
+      // "تم البيع" is just a stage with no amount field — auto-open the sale
+      // dialog so the amount gets recorded (which fires the Purchase to Meta).
+      // The stage itself is still saved below.
+      setSaleDialogOpen(true);
     }
     setLeadLoading(true);
     try {
@@ -2063,6 +2072,8 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                 userId={userId}
                 userName={conversation.assignedModeratorName || 'مشرف'}
                 policySentAt={conversation.policySentAt}
+                open={saleDialogOpen}
+                onOpenChange={setSaleDialogOpen}
               />
             )}
             {/* Transfer from AI button — only visible when conversation is AI-assigned */}

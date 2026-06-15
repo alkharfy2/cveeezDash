@@ -33,10 +33,16 @@ interface RegisterSaleDialogProps {
   userId: string;
   userName: string;
   policySentAt?: { seconds: number } | null;
+  /** Optional controlled open — lets the parent auto-open it (e.g. when the lead
+   *  stage is set to "تم البيع"). Falls back to internal state + the 🛒 trigger. */
+  open?: boolean;
+  onOpenChange?: (v: boolean) => void;
 }
 
-export function RegisterSaleDialog({ clientName, clientPhone, conversationId, userId, userName, policySentAt }: RegisterSaleDialogProps) {
-  const [open, setOpen] = useState(false);
+export function RegisterSaleDialog({ clientName, clientPhone, conversationId, userId, userName, policySentAt, open: controlledOpen, onOpenChange }: RegisterSaleDialogProps) {
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (v: boolean) => { if (onOpenChange) onOpenChange(v); else setInternalOpen(v); };
   const [loading, setLoading] = useState(false);
   const [packageId, setPackageId] = useState<string>('');
   const [promoCode, setPromoCode] = useState('');
