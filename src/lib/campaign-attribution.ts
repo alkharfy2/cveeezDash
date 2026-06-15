@@ -9,6 +9,9 @@
 
 export interface CampaignInfo {
   adId: string;
+  adName?: string;     // the ad's name in Ads Manager
+  adsetId?: string;    // the ad set (المجموعة الإعلانية)
+  adsetName?: string;
   campaignId: string;
   campaignName: string;
 }
@@ -29,6 +32,39 @@ export async function resolveAdToCampaign(adId: string | null | undefined): Prom
   if (!adId) return null;
   if (cache.has(adId)) return cache.get(adId) ?? null;
 
+  // 1. Graph API first → the FULL hierarchy (ad name → ad set → campaign), so each
+  //    client carries exactly which campaign, ad set, and ad they came from.
+  const token = process.env.FACEBOOK_ACCESS_TOKEN;
+  if (token) {
+    try {
+      const url = `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(adId)}` +
+        `?fields=name,adset{id,name},campaign{id,name}&access_token=${encodeURIComponent(token)}`;
+      const res = await fetch(url);
+      const json = await res.json();
+      if (res.ok && !json.error && json.campaign?.id) {
+        const info: CampaignInfo = {
+          adId,
+          adName: json.name ? String(json.name) : undefined,
+          adsetId: json.adset?.id ? String(json.adset.id) : undefined,
+          adsetName: json.adset?.name ? String(json.adset.name) : undefined,
+          campaignId: String(json.campaign.id),
+          campaignName: String(json.campaign.name || json.campaign.id),
+        };
+        cache.set(adId, info);
+        return info;
+      }
+      if ((!res.ok || json.error) && !tokenWarned) {
+        console.warn(`[campaign-attribution] Graph API error (${res.status}) — ${json.error?.message || 'unknown'}`);
+        tokenWarned = true;
+      }
+    } catch (e) {
+      if (!tokenWarned) { console.warn('[campaign-attribution] resolve failed:', e instanceof Error ? e.message : e); tokenWarned = true; }
+    }
+  } else if (!tokenWarned) {
+    console.warn('[campaign-attribution] FACEBOOK_ACCESS_TOKEN missing — using SEED map only'); tokenWarned = true;
+  }
+
+  // 2. SEED_MAP fallback (campaign-only; keeps working when the token is bad).
   const seed = SEED_MAP[adId];
   if (seed) {
     const info: CampaignInfo = { adId, ...seed };
@@ -36,34 +72,6 @@ export async function resolveAdToCampaign(adId: string | null | undefined): Prom
     return info;
   }
 
-  const token = process.env.FACEBOOK_ACCESS_TOKEN;
-  if (!token) {
-    if (!tokenWarned) { console.warn('[campaign-attribution] FACEBOOK_ACCESS_TOKEN missing — new ads cannot be resolved'); tokenWarned = true; }
-    cache.set(adId, null);
-    return null;
-  }
-
-  try {
-    const url = `https://graph.facebook.com/${GRAPH_VERSION}/${encodeURIComponent(adId)}` +
-      `?fields=campaign{id,name}&access_token=${encodeURIComponent(token)}`;
-    const res = await fetch(url);
-    const json = await res.json();
-    if (!res.ok || json.error) {
-      if (!tokenWarned) {
-        console.warn(`[campaign-attribution] Graph API error (${res.status}) — ${json.error?.message || 'unknown'}`);
-        tokenWarned = true;
-      }
-      cache.set(adId, null); // negative-cache so we don't hammer a bad token
-      return null;
-    }
-    const c = json.campaign;
-    if (!c?.id) { cache.set(adId, null); return null; }
-    const info: CampaignInfo = { adId, campaignId: String(c.id), campaignName: String(c.name || c.id) };
-    cache.set(adId, info);
-    return info;
-  } catch (e) {
-    console.warn('[campaign-attribution] resolve failed:', e instanceof Error ? e.message : e);
-    cache.set(adId, null);
-    return null;
-  }
+  cache.set(adId, null);
+  return null;
 }

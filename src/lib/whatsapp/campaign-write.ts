@@ -27,6 +27,9 @@ export async function attributeCampaign(
 
     const campaign = {
       adId: info.adId,
+      adName: info.adName ?? null,
+      adsetId: info.adsetId ?? null,
+      adsetName: info.adsetName ?? null,
       campaignId: info.campaignId,
       campaignName: info.campaignName,
     };
