@@ -157,6 +157,85 @@ export async function removeUsersFromAudience(
   }
 }
 
+/** Upload hashed phone + plain purchase value (LTV) — the source data a
+ *  VALUE-BASED lookalike needs. Phone is hashed; LTV is sent in the clear. */
+export async function addUsersWithValueToAudience(
+  audienceId: string,
+  rows: { phone: string; value: number }[]
+): Promise<AddUsersResult> {
+  const accessToken = process.env.FACEBOOK_ACCESS_TOKEN;
+  if (!accessToken || rows.length === 0) {
+    return { numReceived: 0 };
+  }
+
+  let totalReceived = 0;
+  const BATCH_SIZE = 10000;
+  for (let i = 0; i < rows.length; i += BATCH_SIZE) {
+    const batch = rows.slice(i, i + BATCH_SIZE);
+    const hashedData = batch.map(r => [hashPhone(r.phone), String(Math.round(r.value * 100) / 100)]);
+
+    try {
+      const response = await fetch(
+        `${FACEBOOK_GRAPH_URL}/${FACEBOOK_API_VERSION}/${audienceId}/users`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            payload: { schema: ['PHONE', 'LTV'], data: hashedData },
+            customer_consent: true,
+          }),
+        }
+      );
+
+      const result = await response.json();
+      if (!response.ok || result.error) {
+        console.error('Facebook add users (value) error:', result.error || result);
+        continue;
+      }
+      totalReceived += result.num_received || batch.length;
+    } catch (error) {
+      console.error('Facebook add users (value) request failed:', error);
+    }
+  }
+
+  return { numReceived: totalReceived };
+}
+
+/** Find a custom audience by exact name, creating it if absent. */
+async function findOrCreateAudience(name: string, description: string): Promise<string | null> {
+  const accessToken = process.env.FACEBOOK_ACCESS_TOKEN;
+  const adAccountId = process.env.FACEBOOK_AD_ACCOUNT_ID;
+  if (!accessToken || !adAccountId) {
+    console.error('Facebook Audiences: Missing credentials');
+    return null;
+  }
+
+  let audienceId: string | null = null;
+  try {
+    const searchResponse = await fetch(
+      `${FACEBOOK_GRAPH_URL}/${FACEBOOK_API_VERSION}/${adAccountId}/customaudiences?fields=id,name&access_token=${accessToken}`
+    );
+    const searchResult = await searchResponse.json();
+    if (searchResult.data) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const existing = searchResult.data.find((a: any) => a.name === name);
+      if (existing) audienceId = existing.id;
+    }
+  } catch {
+    // Will create new if search fails
+  }
+
+  if (!audienceId) {
+    const created = await createCustomAudience(name, description);
+    if (!created) return null;
+    audienceId = created.id;
+  }
+  return audienceId;
+}
+
 const AUDIENCE_NAME = 'CVeeez Purchased Customers';
 const AUDIENCE_DESCRIPTION = 'عملاء حصلوا على tag purchased في واتساب CVeeez';
 
@@ -189,47 +268,58 @@ export async function syncPurchasedClientsAudience(): Promise<{
     return { synced: 0, audienceId: null };
   }
 
-  // 2. Find or create Custom Audience
-  const accessToken = process.env.FACEBOOK_ACCESS_TOKEN;
-  const adAccountId = process.env.FACEBOOK_AD_ACCOUNT_ID;
-
-  if (!accessToken || !adAccountId) {
-    console.error('Facebook Audiences: Missing credentials for sync');
+  // 2. Find or create Custom Audience, 3. Upload phones
+  const audienceId = await findOrCreateAudience(AUDIENCE_NAME, AUDIENCE_DESCRIPTION);
+  if (!audienceId) {
     return { synced: 0, audienceId: null };
   }
 
-  // Try to find existing audience by name
-  let audienceId: string | null = null;
-
-  try {
-    const searchResponse = await fetch(
-      `${FACEBOOK_GRAPH_URL}/${FACEBOOK_API_VERSION}/${adAccountId}/customaudiences?fields=id,name&access_token=${accessToken}`
-    );
-    const searchResult = await searchResponse.json();
-
-    if (searchResult.data) {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const existing = searchResult.data.find((a: any) => a.name === AUDIENCE_NAME);
-      if (existing) audienceId = existing.id;
-    }
-  } catch {
-    // Will create new if search fails
-  }
-
-  // Create if not found
-  if (!audienceId) {
-    const created = await createCustomAudience(AUDIENCE_NAME, AUDIENCE_DESCRIPTION);
-    if (!created) {
-      return { synced: 0, audienceId: null };
-    }
-    audienceId = created.id;
-  }
-
-  // 3. Upload phones
   const result = await addUsersToAudience(audienceId, phones);
+  return { synced: result.numReceived, audienceId };
+}
 
-  return {
-    synced: result.numReceived,
-    audienceId,
-  };
+const VALUE_AUDIENCE_NAME = 'CVeeez Purchasers (Value)';
+const VALUE_AUDIENCE_DESCRIPTION = 'مشترو CVeeez مع إجمالي قيمة الشراء — مصدر lookalike قائم على القيمة';
+
+/**
+ * Build/refresh a phone + lifetime-value custom audience from the `sales`
+ * collection. This is the source you then turn into a VALUE-BASED lookalike in
+ * Ads Manager so Meta finds people similar to your HIGHEST-value buyers.
+ */
+export async function syncPurchaseValueAudience(): Promise<{
+  synced: number;
+  audienceId: string | null;
+}> {
+  const { getApps } = await import('firebase-admin/app');
+  const { getFirestore } = await import('firebase-admin/firestore');
+
+  if (getApps().length === 0) {
+    console.error('Firebase Admin not initialized');
+    return { synced: 0, audienceId: null };
+  }
+
+  const db = getFirestore();
+  const salesSnap = await db.collection('sales').get();
+
+  // Sum purchase value per phone (lifetime value).
+  const valueByPhone = new Map<string, number>();
+  salesSnap.forEach(doc => {
+    const d = doc.data() as { clientPhone?: string; finalAmount?: number };
+    if (d.clientPhone && typeof d.finalAmount === 'number' && d.finalAmount > 0) {
+      valueByPhone.set(d.clientPhone, (valueByPhone.get(d.clientPhone) || 0) + d.finalAmount);
+    }
+  });
+
+  const rows = Array.from(valueByPhone.entries()).map(([phone, value]) => ({ phone, value }));
+  if (rows.length === 0) {
+    return { synced: 0, audienceId: null };
+  }
+
+  const audienceId = await findOrCreateAudience(VALUE_AUDIENCE_NAME, VALUE_AUDIENCE_DESCRIPTION);
+  if (!audienceId) {
+    return { synced: 0, audienceId: null };
+  }
+
+  const result = await addUsersWithValueToAudience(audienceId, rows);
+  return { synced: result.numReceived, audienceId };
 }

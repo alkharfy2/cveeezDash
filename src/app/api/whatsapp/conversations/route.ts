@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from "@/lib/api-auth";
 import { getConversations, markConversationRead, assignModerator, setConversationAiPaused, updateConversationTags, updateConversationStatus, addConversationNote, getConversation, getClientForConversation, sendFeedbackRequest } from '@/lib/whatsapp-firestore';
-import { sendPurchaseEvent, sendLeadEvent } from '@/lib/facebook-conversions';
+import { sendLeadEvent } from '@/lib/facebook-conversions';
+import { sendConversationPurchase } from '@/lib/whatsapp/purchase-capi';
 
 // GET /api/whatsapp/conversations — fetch conversation list
 export async function GET(request: Request) {
@@ -74,41 +75,12 @@ export async function PATCH(request: NextRequest) {
         }
 
         if (isCompletedNew && conversation?.clientPhone) {
-          // "completed" → Send full Purchase event with all client data
+          // "completed" → Send ONE enriched, ad-attributed Purchase. Shared helper
+          // pulls client data + ctwaClid + the real sale amount, and derives a
+          // deterministic event_id (sale_<docId>) so this merges with the manual
+          // register-sale Purchase instead of double-counting. value=0 is skipped.
           capiEvent = 'Purchase';
-          const clientData = await getClientForConversation(conversationId);
-          const client = clientData?.client as Record<string, unknown> | null;
-
-          // Split name into first/last
-          const fullName = (client?.name as string) || '';
-          const nameParts = fullName.trim().split(/\s+/);
-          const firstName = nameParts[0] || undefined;
-          const lastName = nameParts.length > 1 ? nameParts.slice(1).join(' ') : undefined;
-
-          // Meta flags "0% valid prices" when Purchase value=0. Use the REAL sale
-          // amount from the `sales` collection (finalAmount) instead of the often-empty
-          // client.totalSpent. No composite index needed (sort the few rows in memory).
-          let purchaseValue = (client?.totalSpent as number) || 0;
-          try {
-            const { getFirestore: getFsSale } = await import('firebase-admin/firestore');
-            const salesSnap = await getFsSale().collection('sales').where('conversationId', '==', conversationId).get();
-            const sales = salesSnap.docs
-              .map(d => d.data() as { finalAmount?: number; createdAt?: { seconds?: number } })
-              .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-            const latestAmount = sales.find(s => typeof s.finalAmount === 'number' && (s.finalAmount as number) > 0)?.finalAmount;
-            if (typeof latestAmount === 'number' && latestAmount > 0) purchaseValue = latestAmount;
-          } catch { /* fall back to totalSpent */ }
-
-          const capiResult = await sendPurchaseEvent({
-            phone: conversation.clientPhone,
-            ctwaClid: conversation.ctwaClid,
-            value: purchaseValue,
-            email: (client?.email as string) || undefined,
-            firstName,
-            lastName,
-            externalId: (client?.id as string) || undefined,
-            birthYear: (client?.birthYear as number) || undefined,
-          });
+          const capiResult = await sendConversationPurchase(conversationId);
           capiSent = capiResult.success;
           if (!capiResult.success && capiResult.messages?.length) {
             capiError = capiResult.messages.join('; ');

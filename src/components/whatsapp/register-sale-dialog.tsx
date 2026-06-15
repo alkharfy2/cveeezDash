@@ -77,7 +77,7 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
     setLoading(true);
     try {
       const now = Timestamp.now();
-      await addDoc(collection(firestore, 'sales'), {
+      const saleRef = await addDoc(collection(firestore, 'sales'), {
         clientName,
         clientPhone,
         conversationId,
@@ -119,7 +119,9 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
           toast({ variant: 'destructive', title: 'تنبيه', description: 'تم تسجيل البيع لكن فشل إرسال سياسة التسليم' });
         }
       }
-      // Send Facebook CAPI Purchase event
+      // Send Facebook CAPI Purchase event. Pass conversationId so the server
+      // enriches it (client data + ad ctwa_clid) and uses a deterministic
+      // event_id (sale_<docId>) → dedupes with the later "completed" tag event.
       try {
         const phoneDigits = clientPhone.replace(/\D/g, '');
         await fetch('/api/facebook-conversions', {
@@ -128,8 +130,12 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
           body: JSON.stringify({
             action: 'purchase',
             phone: phoneDigits,
+            conversationId,
             value: finalAmount,
             currency: 'EGP',
+            eventId: `sale_${saleRef.id}`,
+            contentName: selectedPkg?.name || packageId,
+            contentIds: [packageId],
           }),
         });
       } catch (capiErr) {

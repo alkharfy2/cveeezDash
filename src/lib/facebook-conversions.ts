@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { safeNormalizePhone } from './phone';
 
 const FACEBOOK_GRAPH_URL = 'https://graph.facebook.com';
 const FACEBOOK_API_VERSION = 'v25.0';
@@ -11,8 +12,13 @@ export function hashData(value: string): string {
 }
 
 export function hashPhone(phone: string): string {
-  // Remove all non-digit characters, ensure it starts with country code
-  const digits = phone.replace(/\D/g, '');
+  // Normalize to the country-code form Facebook expects (Egyptian
+  // 01xxxxxxxxx → 201xxxxxxxxx, also handles +20…, 0020…) BEFORE hashing.
+  // Without this the SHA-256 won't match Facebook's normalized number and
+  // Event Match Quality collapses. Reuses the single source of truth in phone.ts
+  // (per CLAUDE.md: never duplicate helpers). Meta wants digits only — drop the "+".
+  const e164 = safeNormalizePhone(phone);
+  const digits = e164 ? e164.replace(/^\+/, '') : phone.replace(/\D/g, '');
   return crypto.createHash('sha256').update(digits).digest('hex');
 }
 
@@ -35,6 +41,8 @@ interface ConversionEventParams {
     value?: number;
     currency?: string;
     content_name?: string;
+    content_ids?: string[];
+    content_type?: string;
   };
   actionSource: string;
   messagingChannel?: string;
@@ -42,7 +50,7 @@ interface ConversionEventParams {
   whatsappBusinessAccountId?: string;
 }
 
-interface ConversionResult {
+export interface ConversionResult {
   success: boolean;
   eventsReceived?: number;
   messages?: string[];
@@ -142,18 +150,33 @@ export async function sendConversionEvent(params: ConversionEventParams): Promis
 // ═══ Convenience Wrappers ═══
 
 interface PurchaseEventParams {
-  phone: string;       // Raw phone (will be hashed)
+  phone: string;        // Raw phone (will be hashed)
   value?: number;
   currency?: string;
   ctwaClid?: string;
-  email?: string;      // Raw email (will be hashed)
-  firstName?: string;  // Raw first name (will be hashed)
-  lastName?: string;   // Raw last name (will be hashed)
-  externalId?: string; // Raw external ID (will be hashed)
-  birthYear?: number;  // Birth year (will be hashed)
+  email?: string;       // Raw email (will be hashed)
+  firstName?: string;   // Raw first name (will be hashed)
+  lastName?: string;    // Raw last name (will be hashed)
+  externalId?: string;  // Raw external ID (will be hashed)
+  birthYear?: number;   // Birth year (will be hashed)
+  eventId?: string;     // Deterministic id (e.g. sale doc id) so the manual
+                        // register-sale + "completed" paths dedupe to ONE purchase.
+  eventTime?: number;   // Unix seconds of the ACTUAL purchase (else now)
+  contentName?: string; // Package name → richer signal
+  contentIds?: string[];// Package id(s)
 }
 
 export async function sendPurchaseEvent(params: PurchaseEventParams): Promise<ConversionResult> {
+  // Guard: never emit a Purchase without a real, positive value. value=0 is
+  // exactly what Meta flags as "missing/invalid price" and it poisons ROAS +
+  // value-based optimization. Sanitize to a clean 2-decimal number.
+  const numericValue = Number(params.value);
+  if (!Number.isFinite(numericValue) || numericValue <= 0) {
+    console.warn('Facebook CAPI: Purchase skipped — missing/invalid value:', params.value);
+    return { success: false, messages: ['Purchase skipped: missing or invalid value'] };
+  }
+  const value = Math.round(numericValue * 100) / 100;
+
   const WABA_ID = process.env.WHATSAPP_BUSINESS_ACCOUNT_ID;
   const hasDataset = !!process.env.WHATSAPP_DATASET_ID;
 
@@ -171,15 +194,22 @@ export async function sendPurchaseEvent(params: PurchaseEventParams): Promise<Co
   if (params.externalId) userData.externalId = hashData(params.externalId);
   if (params.birthYear) userData.birthYear = hashData(String(params.birthYear));
 
+  const customData: NonNullable<ConversionEventParams['customData']> = {
+    value,
+    currency: (params.currency || 'EGP').toUpperCase(),
+  };
+  if (params.contentName) customData.content_name = params.contentName;
+  if (params.contentIds && params.contentIds.length) {
+    customData.content_ids = params.contentIds;
+    customData.content_type = 'product';
+  }
+
   return sendConversionEvent({
     eventName: 'Purchase',
-    eventTime: Math.floor(Date.now() / 1000),
-    eventId: generateEventId(),
+    eventTime: params.eventTime && params.eventTime > 0 ? params.eventTime : Math.floor(Date.now() / 1000),
+    eventId: params.eventId || generateEventId(),
     userData,
-    customData: {
-      value: params.value ?? 0,
-      currency: params.currency || 'EGP',
-    },
+    customData,
     actionSource: useWhatsAppCapi ? 'business_messaging' : 'other',
     messagingChannel: useWhatsAppCapi ? 'whatsapp' : undefined,
     ctwaClid: params.ctwaClid,

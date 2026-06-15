@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
 import { sendPurchaseEvent, sendLeadEvent } from '@/lib/facebook-conversions';
-import { syncPurchasedClientsAudience } from '@/lib/facebook-audiences';
+import { sendConversationPurchase } from '@/lib/whatsapp/purchase-capi';
+import { syncPurchasedClientsAudience, syncPurchaseValueAudience } from '@/lib/facebook-audiences';
 
 export async function POST(request: NextRequest) {
   const limited = rateLimit(getClientIp(request), { maxRequests: 10, windowMs: 60_000 });
@@ -17,11 +18,28 @@ export async function POST(request: NextRequest) {
 
     switch (action) {
       case 'purchase': {
-        const { phone, value, currency, ctwaClid } = body;
+        const {
+          phone, value, currency, ctwaClid, eventId, eventTime,
+          email, firstName, lastName, externalId, contentName, contentIds,
+          conversationId,
+        } = body;
+
+        // Preferred path: enrich + attribute server-side from the conversation,
+        // and dedupe with the "completed" tag flow via the shared sale event_id.
+        if (conversationId) {
+          const result = await sendConversationPurchase(conversationId, {
+            value, eventId, eventTime, contentName, contentIds,
+          });
+          return NextResponse.json(result);
+        }
+
         if (!phone) {
           return NextResponse.json({ error: 'phone مطلوب' }, { status: 400 });
         }
-        const result = await sendPurchaseEvent({ phone, value, currency, ctwaClid });
+        const result = await sendPurchaseEvent({
+          phone, value, currency, ctwaClid, eventId, eventTime,
+          email, firstName, lastName, externalId, contentName, contentIds,
+        });
         return NextResponse.json(result);
       }
 
@@ -36,6 +54,13 @@ export async function POST(request: NextRequest) {
 
       case 'sync-audience': {
         const result = await syncPurchasedClientsAudience();
+        return NextResponse.json(result);
+      }
+
+      case 'sync-value-audience': {
+        // Phone+LTV custom audience → source for a VALUE-BASED lookalike that
+        // targets people similar to the HIGHEST-value buyers, not just any buyer.
+        const result = await syncPurchaseValueAudience();
         return NextResponse.json(result);
       }
 
