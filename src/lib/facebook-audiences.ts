@@ -163,27 +163,6 @@ export async function removeUsersFromAudience(
   }
 }
 
-/** Diagnostic: which ad account does our code use, and which ad account actually
- *  OWNS the audience? (account_ids are not secrets.) Helps spot a mismatch where
- *  the audience lives under a different account than the one whose ToS was accepted. */
-export async function getAudienceDiagnostic(audienceId: string): Promise<Record<string, unknown>> {
-  const token = process.env.FACEBOOK_ACCESS_TOKEN;
-  const out: Record<string, unknown> = {
-    envAdAccount: process.env.FACEBOOK_AD_ACCOUNT_ID || null,
-    envPublicAdAccount: process.env.NEXT_PUBLIC_FACEBOOK_AD_ACCOUNT_ID || null,
-  };
-  if (!token) { out.error = 'FACEBOOK_ACCESS_TOKEN missing'; return out; }
-  try {
-    const r = await fetch(
-      `${FACEBOOK_GRAPH_URL}/${FACEBOOK_API_VERSION}/${audienceId}?fields=id,name,account_id,subtype,data_source,customer_file_source,operation_status,approximate_count_lower_bound&access_token=${encodeURIComponent(token)}`
-    );
-    out.audience = await r.json();
-  } catch (e) {
-    out.audienceError = e instanceof Error ? e.message : 'request failed';
-  }
-  return out;
-}
-
 /** Find a custom audience by exact name, creating it if absent. */
 async function findOrCreateAudience(name: string, description: string): Promise<string | null> {
   const accessToken = process.env.FACEBOOK_ACCESS_TOKEN;
