@@ -94,3 +94,26 @@
 ## 6. خطوات النشر
 
 كله Code-only — مفيش migration ولا rules. النشر تم عبر `git push origin main` → Vercel auto-deploy.
+
+---
+
+## 7. تحقّق البحث على الإنترنت (15 يونيو 2026)
+
+اتعمل **12 بحث على الإنترنت** بيغطّي كل قرار، مع تركيز على إيجاد أي دليل **يتعارض** مع التنفيذ. النتيجة: **صفر تعارض** — كل قرار اتأكد من مصادر مستقلة.
+
+| القرار المنفَّذ | الدليل الخارجي | الحكم |
+|---|---|---|
+| إزالة التكتيكات الضاغطة (anchoring/loss-aversion) | الأسلوب الاستشاري يتفوّق على الضغط بـ **+47% close و +73% احتفاظ**؛ الضغط يولّد "reactance" بيقتل الصفقة | ✅ |
+| منع الندرة المصطنعة | الـ urgency المزيّف يدمّر الثقة؛ اللي "اتجبروا" يطلبوا استرداد أكتر | ✅ |
+| إزالة HIGH→LOW anchoring لمنتج 250ج | anchor عالي على منتج رخيص يرفع الشك ويقتل المصداقية (سبنا الـ tiers الصادقة) | ✅ |
+| تعطيل الـ social proof المفبرك بالكامل | **"bad social proof is worse than no social proof at all"**؛ 72% يثقوا في تقييمات العملاء أكتر من كلام الشركة | ✅ |
+| إبقاء trust-engine (نماذج/تقييمات حقيقية) | استخدم عملاء حقيقيين + before/after؛ video testimonials ترفع التحويل 80% | ✅ |
+| 50/50 ديبوزيت كطمأنة | الدفع الجزئي يقلّل الخطر النفسي ويرفع تحويل أول مرة | ✅ |
+| الخصم يتحوّل للإدارة + اشرح القيمة | اعتراض السعر = اعتراض قيمة؛ "عدّل النطاق مش السعر"، "قول السعر واسكت" | ✅ |
+| رسائل قصيرة + سؤال واحد | واتساب: هدف واحد لكل رسالة، رسائل قصيرة، اسم العميل، رد سريع | ✅ |
+| النبرة المهذبة + الثقة (سوق مصر) | الثقة محورية في e-commerce المصري؛ نقاط الألم = خدمة بطيئة ومعلومات ناقصة | ✅ |
+| تسعير CV بالقيمة + bundles | "سعّر بالقيمة مش الوقت"؛ باقات متدرّجة؛ سعرنا (~5$) أرخص بكتير من السوق العالمي ($100–750) | ✅ |
+
+**الخلاصة:** البحث الخارجي أكّد التنفيذ بالكامل. الـ nuance الوحيد (الـ anchoring مش وحش دايماً) متوافق مع التنفيذ — اتشال الـ anchoring المفبرك بس واتسابت الـ tiers الصادقة. أقوى تأكيد: قرار تعطيل الـ social proof المفبرك مدعوم حرفياً بمبدأ "bad social proof is worse than none."
+
+**مصادر مختارة:** prospeo.io/s/high-pressure-sales · paramountals.com (consultative vs high-pressure) · close.com/blog/high-pressure-sales-tactics · megbrunson.com/artificial-urgency · chargebee.com (price anchor trap) · wisecoda.com (social proof paradox) · wisernotify.com (social proof statistics) · activecampaign.com (loss aversion when it works) · flowcart.ai (whatsapp conversational marketing) · ryviu.com (partial payments vs deposits) · thesalesblog.com (price objections without discounting) · salesgrowth.com (gap selling) · vocal.media (selling resume writing services) · researchgate.net (Egyptian consumers online trust studies).
