@@ -164,13 +164,14 @@ export async function removeUsersFromAudience(
 export async function addUsersWithValueToAudience(
   audienceId: string,
   rows: { phone: string; value: number }[]
-): Promise<AddUsersResult> {
+): Promise<{ numReceived: number; error?: string }> {
   const accessToken = process.env.FACEBOOK_ACCESS_TOKEN;
   if (!accessToken || rows.length === 0) {
     return { numReceived: 0 };
   }
 
   let totalReceived = 0;
+  let lastError: string | undefined;
   const BATCH_SIZE = 10000;
   for (let i = 0; i < rows.length; i += BATCH_SIZE) {
     const batch = rows.slice(i, i + BATCH_SIZE);
@@ -194,16 +195,18 @@ export async function addUsersWithValueToAudience(
 
       const result = await response.json();
       if (!response.ok || result.error) {
+        lastError = result.error?.message || `HTTP ${response.status}`;
         console.error('Facebook add users (value) error:', result.error || result);
         continue;
       }
       totalReceived += result.num_received || batch.length;
     } catch (error) {
+      lastError = error instanceof Error ? error.message : 'network error';
       console.error('Facebook add users (value) request failed:', error);
     }
   }
 
-  return { numReceived: totalReceived };
+  return { numReceived: totalReceived, error: totalReceived === 0 ? lastError : undefined };
 }
 
 /** Find a custom audience by exact name, creating it if absent. */
@@ -340,5 +343,10 @@ export async function syncPurchaseValueAudience(): Promise<{
   }
 
   const result = await addUsersWithValueToAudience(audienceId, rows);
-  return { synced: result.numReceived, audienceId, candidates: rows.length };
+  return {
+    synced: result.numReceived,
+    audienceId,
+    candidates: rows.length,
+    reason: result.error ? `upload-error: ${result.error}` : undefined,
+  };
 }
