@@ -57,6 +57,13 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(result);
       }
 
+      case 'backfill-ad-hierarchy': {
+        // One-off: re-resolve ad set + ad name for old CTWA conversations.
+        const { backfillAdHierarchy } = await import('@/lib/whatsapp/campaign-write');
+        const result = await backfillAdHierarchy(typeof body.maxDocs === 'number' ? body.maxDocs : 1000);
+        return NextResponse.json(result);
+      }
+
       case 'sync-value-audience': {
         // Phone+LTV custom audience → source for a VALUE-BASED lookalike that
         // targets people similar to the HIGHEST-value buyers, not just any buyer.

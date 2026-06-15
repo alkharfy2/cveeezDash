@@ -102,3 +102,39 @@ export async function propagateCampaignFromConversation(conversationId: string):
     console.warn('[campaign-write] propagate failed (non-fatal):', e instanceof Error ? e.message : e);
   }
 }
+
+/**
+ * One-off backfill: re-resolve the FULL ad hierarchy (ad set + ad name) for
+ * CTWA conversations that were attributed before we captured it, and propagate
+ * onto their client + tasks + Airtable. Idempotent — skips convs that already
+ * have an adsetId, and ones whose ad can't be resolved (e.g. deleted ad).
+ */
+export async function backfillAdHierarchy(maxDocs = 1000): Promise<{ scanned: number; resolved: number; updated: number }> {
+  const db = getDb();
+  let scanned = 0, resolved = 0, updated = 0;
+  const snap = await db.collection('whatsapp_conversations').where('entryPoint', '==', 'ctwa').limit(maxDocs).get();
+  for (const doc of snap.docs) {
+    try {
+      scanned++;
+      const campaign = doc.data().campaign as { adId?: string; adsetId?: string } | undefined;
+      const adId = campaign?.adId || (doc.data().referral?.sourceId as string | undefined);
+      if (!adId) continue;
+      if (campaign?.adsetId) continue; // already has the full hierarchy
+      const info = await resolveAdToCampaign(adId);
+      if (!info) continue;
+      resolved++;
+      const full = {
+        adId: info.adId,
+        adName: info.adName ?? null,
+        adsetId: info.adsetId ?? null,
+        adsetName: info.adsetName ?? null,
+        campaignId: info.campaignId,
+        campaignName: info.campaignName,
+      };
+      await doc.ref.set({ campaign: full }, { merge: true });
+      await propagateCampaignFromConversation(doc.id); // → client + tasks + Airtable
+      updated++;
+    } catch { /* per-doc failure is non-fatal */ }
+  }
+  return { scanned, resolved, updated };
+}

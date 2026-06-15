@@ -72,6 +72,8 @@ export const TABLES: TableDef[] = [
       { name: 'paymentVerified', type: 'checkbox', options: { icon: 'check', color: 'greenBright' } },
       { name: 'paymentVerificationStatus', type: 'singleLineText' },
       { name: 'paymentVerifiedAt', type: 'date', options: isoDate },
+      { name: 'Ad Set', type: 'singleLineText' },
+      { name: 'Ad', type: 'singleLineText' },
       RAW,
     ],
     views: [
@@ -99,6 +101,8 @@ export const TABLES: TableDef[] = [
       { name: 'totalSpent', type: 'number', options: { precision: 2 } },
       { name: 'tasksCount', type: 'number', options: { precision: 0 } },
       { name: 'createdAt', type: 'date', options: isoDate },
+      { name: 'Ad Set', type: 'singleLineText' },
+      { name: 'Ad', type: 'singleLineText' },
       RAW,
     ],
     views: [{ name: 'All Clients' }],

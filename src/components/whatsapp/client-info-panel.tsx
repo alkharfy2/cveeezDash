@@ -62,6 +62,22 @@ interface ConversationData {
   messageCount?: number;
   assignedModeratorName?: string;
   createdAt?: { _seconds: number };
+  // CTWA ad attribution (full hierarchy) + the clicked ad's referral text.
+  campaign?: {
+    adId?: string;
+    adName?: string | null;
+    adsetId?: string | null;
+    adsetName?: string | null;
+    campaignId?: string;
+    campaignName?: string;
+  };
+  referral?: {
+    sourceUrl?: string | null;
+    headline?: string | null;
+    body?: string | null;
+    sourceId?: string | null;
+    sourceType?: string | null;
+  };
 }
 
 interface ClientInfoPanelProps {
@@ -172,6 +188,40 @@ export function ClientInfoPanel({ conversationId, channel = 'cveeez', linkedTask
                     <span>{fromAd ? 'وصل عبر إعلان (CTWA)' : `المصدر: ${source === 'whatsapp' ? 'واتساب' : source}`}</span>
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Ad source — full hierarchy (campaign → ad set → ad) for CTWA leads */}
+            {conversation?.campaign?.campaignName && (
+              <div className="border rounded-lg p-3 bg-card space-y-2">
+                <div className="flex items-center gap-2 text-sm font-medium text-amber-600 dark:text-amber-400">
+                  <Megaphone className="h-4 w-4 shrink-0" />
+                  <span>مصدر الإعلان</span>
+                </div>
+                <div className="space-y-1 text-[13px]">
+                  <div className="flex items-start gap-2">
+                    <span className="text-muted-foreground shrink-0 w-16">الحملة:</span>
+                    <span className="font-medium break-words">{conversation.campaign.campaignName}</span>
+                  </div>
+                  {conversation.campaign.adsetName && (
+                    <div className="flex items-start gap-2">
+                      <span className="text-muted-foreground shrink-0 w-16">المجموعة:</span>
+                      <span className="font-medium break-words">{conversation.campaign.adsetName}</span>
+                    </div>
+                  )}
+                  {conversation.campaign.adName && (
+                    <div className="flex items-start gap-2">
+                      <span className="text-muted-foreground shrink-0 w-16">الإعلان:</span>
+                      <span className="font-medium break-words">{conversation.campaign.adName}</span>
+                    </div>
+                  )}
+                  {conversation.referral?.headline && (
+                    <div className="flex items-start gap-2">
+                      <span className="text-muted-foreground shrink-0 w-16">العنوان:</span>
+                      <span className="text-foreground/80 break-words">{conversation.referral.headline}</span>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

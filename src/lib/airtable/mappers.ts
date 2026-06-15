@@ -57,6 +57,8 @@ const mappers: Record<string, Mapper> = {
     // Ad-campaign attribution (propagated from the CTWA conversation).
     Campaign: str(d.campaign?.campaignName),
     campaignId: str(d.campaign?.campaignId),
+    'Ad Set': str(d.campaign?.adsetName),
+    Ad: str(d.campaign?.adName),
     // Files: the final deliverable + payment proof as in-grid attachments,
     // plus the payment-verification trio.
     'Delivery Files': attach(d.deliveryUrls),
@@ -78,6 +80,8 @@ const mappers: Record<string, Mapper> = {
     // Ad-campaign attribution (from CTWA referral resolution).
     Campaign: str(d.campaign?.campaignName),
     campaignId: str(d.campaign?.campaignId),
+    'Ad Set': str(d.campaign?.adsetName),
+    Ad: str(d.campaign?.adName),
   }),
   leads: (d) => ({
     name: str(d.name),
