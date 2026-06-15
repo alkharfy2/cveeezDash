@@ -3,6 +3,8 @@
 // boundaries and clock labels must be pinned to Africa/Cairo to stay correct
 // for everyone. All functions are pure and run on both server and client.
 
+import type { DayOfWeek } from './shift-types';
+
 export const BUSINESS_TZ = 'Africa/Cairo';
 
 /**
@@ -49,4 +51,33 @@ export function businessYmd(ms: number = Date.now()): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: BUSINESS_TZ, year: 'numeric', month: '2-digit', day: '2-digit',
   }).format(new Date(ms));
+}
+
+/** Epoch ms for 00:00 Cairo of a given "YYYY-MM-DD" calendar date. */
+export function businessStartOfDayMsForYmd(ymd: string): number {
+  const [y, m, d] = ymd.split('-').map(Number);
+  // Noon UTC is always inside the same Cairo calendar date, so this resolves to
+  // that date's Cairo midnight regardless of the ±2/3h offset.
+  return businessStartOfDayMs(Date.UTC(y, m - 1, d, 12));
+}
+
+/** Cairo weekday ('sunday'…'saturday') for the calendar day containing `ms`. */
+export function businessWeekday(ms: number): DayOfWeek {
+  return new Intl.DateTimeFormat('en-US', { timeZone: BUSINESS_TZ, weekday: 'long' })
+    .format(new Date(ms)).toLowerCase() as DayOfWeek;
+}
+
+/** Inclusive list of "YYYY-MM-DD" Cairo dates from `fromYmd` to `toYmd`. */
+export function businessYmdRange(fromYmd: string, toYmd: string): string[] {
+  const out: string[] = [];
+  const cur = new Date(`${fromYmd}T00:00:00Z`);
+  const last = new Date(`${toYmd}T00:00:00Z`);
+  // Guard against an inverted or pathologically large range.
+  let guard = 0;
+  while (cur.getTime() <= last.getTime() && guard < 400) {
+    out.push(cur.toISOString().slice(0, 10));
+    cur.setUTCDate(cur.getUTCDate() + 1);
+    guard += 1;
+  }
+  return out;
 }

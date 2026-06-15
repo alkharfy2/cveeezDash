@@ -94,7 +94,6 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'reports',              label: 'nav.reports',             icon: BarChart3,         href: '/dashboard/reports',                roles: ['admin', 'team_leader'] },
       { id: 'designer-capacity',    label: 'sidebar.designer_capacity',         icon: SlidersHorizontal, href: '/dashboard/designer-capacity',      roles: ['admin', 'team_leader', 'designer_manager'] },
       { id: 'moderator-performance', label: 'sidebar.moderator_performance',      icon: UserCheck,         href: '/dashboard/moderator-performance',  roles: ['admin', 'team_leader', 'moderator_manager'] },
-      { id: 'moderators-attendance', label: 'sidebar.moderators_attendance',  icon: Calendar,         href: '/dashboard/moderators-attendance',  roles: ['admin', 'team_leader', 'moderator_manager'] },
       { id: 'supervisor',              label: 'sidebar.supervisor',         icon: Users,             href: '/dashboard/supervisor',             roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
       { id: 'rejection-tracker',    label: 'sidebar.rejection_tracker',         icon: AlertTriangle,     href: '/dashboard/rejection-tracker',      roles: ['admin', 'team_leader', 'moderator'] },
       { id: 'clients',              label: 'sidebar.clients',              icon: User,              href: '/dashboard/clients',                roles: ['admin', 'team_leader', 'designer_manager', 'moderator_manager'] },

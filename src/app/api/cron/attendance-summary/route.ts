@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
-import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { getFirestore } from 'firebase-admin/firestore';
 import { sendPushToUsers } from '@/lib/push-fcm';
 import { getShiftConfig } from '@/lib/shift-service';
-import { computeDailyAttendance, type ActivityRow } from '@/lib/attendance-compute';
-import type { WeekSchedule } from '@/lib/shift-types';
+import { buildDayRoster, type ModeratorRef, type DayPosition } from '@/lib/attendance-daily';
+import { writeDailySnapshot } from '@/lib/attendance-snapshot';
+import { businessYmd, businessStartOfDayMsForYmd, businessWeekday } from '@/lib/tz';
+import type { ActivityRow } from '@/lib/attendance-compute';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -28,11 +30,23 @@ function ensureAdmin() {
   });
 }
 
+const TRACKED_ROLES = new Set(['moderator', 'team_leader', 'moderator_manager']);
 const LOW_ADHERENCE_THRESHOLD = 70;
+const HOUR_MS = 3_600_000;
+
+function tsToMs(ts: unknown): number {
+  if (!ts) return 0;
+  const t = ts as { toMillis?: () => number; seconds?: number; _seconds?: number };
+  if (typeof t.toMillis === 'function') return t.toMillis();
+  if (typeof t.seconds === 'number') return t.seconds * 1000;
+  if (typeof t._seconds === 'number') return t._seconds * 1000;
+  return 0;
+}
 
 /**
- * Daily summary push for admins: lists moderators with adherence < 70%
- * for the previous calendar day. Runs once a day.
+ * Once a day: freeze yesterday's attendance roster into attendance_daily/{date}
+ * (durable archive) and push admins a summary of moderators below 70% adherence.
+ * Uses the timezone-correct roster builder (Cairo day boundaries).
  */
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get('authorization');
@@ -45,70 +59,52 @@ export async function GET(req: NextRequest) {
     const db = getFirestore();
     const config = await getShiftConfig();
 
-    // Look at yesterday (server's "today minus 1")
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayEnd = new Date(today.getTime() - 1);
+    // Yesterday in Cairo: 1ms before today's Cairo start.
+    const todayStartMs = businessStartOfDayMsForYmd(businessYmd());
+    const yesterdayYmd = businessYmd(todayStartMs - 1);
+    const dayStartMs = businessStartOfDayMsForYmd(yesterdayYmd);
+    const position: DayPosition = { dayStartMs, weekday: businessWeekday(dayStartMs + 12 * HOUR_MS) };
 
-    const usersSnap = await db.collection('users')
-      .where('isActive', '==', true)
-      .get();
-    const moderators: { uid: string; name: string; schedule?: WeekSchedule }[] = [];
+    const usersSnap = await db.collection('users').where('isActive', '==', true).get();
+    const moderators: ModeratorRef[] = [];
     usersSnap.forEach((d) => {
-      const data = d.data() as { uid?: string; name?: string; email?: string; role?: string; shiftSchedule?: WeekSchedule };
-      if (data.role === 'moderator' || data.role === 'team_leader' || data.role === 'moderator_manager') {
-        moderators.push({
-          uid: data.uid || d.id,
-          name: data.name || data.email || 'مشرف',
-          schedule: data.shiftSchedule,
-        });
+      const data = d.data() as { uid?: string; name?: string; email?: string; role?: string; shiftSchedule?: ModeratorRef['shiftSchedule'] };
+      if (data.role && TRACKED_ROLES.has(data.role)) {
+        moderators.push({ uid: data.uid || d.id, name: data.name || data.email || 'مشرف', role: data.role, shiftSchedule: data.shiftSchedule });
       }
     });
     if (moderators.length === 0) {
       return NextResponse.json({ ok: true, reason: 'no-moderators' });
     }
 
-    const actsSnap = await db.collection('activities')
-      .where('createdAt', '>=', Timestamp.fromDate(yesterday))
-      .where('createdAt', '<=', Timestamp.fromDate(yesterdayEnd))
-      .where('entityType', '==', 'conversation')
-      .get();
+    const since = new Date(dayStartMs);
+    const until = new Date(dayStartMs + 24 * HOUR_MS);
+    let actsSnap;
+    try {
+      actsSnap = await db.collection('activities')
+        .where('entityType', '==', 'conversation')
+        .where('createdAt', '>=', since).where('createdAt', '<', until).get();
+    } catch {
+      actsSnap = await db.collection('activities')
+        .where('createdAt', '>=', since).where('createdAt', '<', until).get();
+    }
     const activities: ActivityRow[] = [];
     actsSnap.forEach((d) => {
-      const data = d.data() as { type?: string; userId?: string; createdAt?: { toMillis?: () => number } };
-      if (!data.userId || !data.type || !data.createdAt?.toMillis) return;
-      activities.push({
-        type: data.type,
-        userId: data.userId,
-        createdAtMs: data.createdAt.toMillis(),
-        entityType: 'conversation',
-      });
+      const data = d.data() as { type?: string; userId?: string; entityType?: string; createdAt?: unknown };
+      if (!data.userId || !data.type || data.entityType !== 'conversation') return;
+      const ms = tsToMs(data.createdAt);
+      if (ms > 0) activities.push({ type: data.type, userId: data.userId, createdAtMs: ms, entityType: 'conversation' });
     });
 
-    const lowAdherence: { name: string; percent: number }[] = [];
-    for (const m of moderators) {
-      const day = computeDailyAttendance({
-        uid: m.uid,
-        date: yesterday,
-        activities,
-        config,
-        schedule: m.schedule,
-      });
-      const scheduledShifts = day.shifts.filter((s) => s.scheduled);
-      if (scheduledShifts.length === 0) continue;
-      const scheduledMin = scheduledShifts.reduce((s, x) => s + x.scheduledMinutes, 0);
-      const activeMin = scheduledShifts.reduce((s, x) => s + x.activeMinutes, 0);
-      if (scheduledMin === 0) continue;
-      const percent = Math.min(100, Math.round((activeMin / scheduledMin) * 100));
-      if (percent < LOW_ADHERENCE_THRESHOLD) {
-        lowAdherence.push({ name: m.name, percent });
-      }
-    }
+    const roster = buildDayRoster({ moderators, activities, config, position });
+    await writeDailySnapshot(yesterdayYmd, roster);
+
+    const lowAdherence = roster
+      .filter((r) => r.scheduledMinutes > 0 && r.adherence < LOW_ADHERENCE_THRESHOLD)
+      .map((r) => ({ name: r.name, percent: r.adherence }));
 
     if (lowAdherence.length === 0) {
-      return NextResponse.json({ ok: true, lowAdherenceCount: 0 });
+      return NextResponse.json({ ok: true, date: yesterdayYmd, archived: roster.length, lowAdherenceCount: 0 });
     }
 
     const top = lowAdherence
@@ -124,7 +120,7 @@ export async function GET(req: NextRequest) {
       includeAdmins: true,
     });
 
-    return NextResponse.json({ ok: true, lowAdherenceCount: lowAdherence.length });
+    return NextResponse.json({ ok: true, date: yesterdayYmd, archived: roster.length, lowAdherenceCount: lowAdherence.length });
   } catch (err) {
     console.error('[attendance-summary] error', err);
     return NextResponse.json({ error: String(err) }, { status: 500 });

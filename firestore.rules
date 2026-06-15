@@ -526,6 +526,14 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    // Daily attendance archive (أرشيف الحضور اليومي) — one doc per Cairo day,
+    // written by the Admin SDK (cron + write-through + admin override). Read by
+    // any authenticated staff member so the attendance history is visible to all.
+    match /attendance_daily/{date} {
+      allow read: if isAuthenticated();
+      allow write: if false; // Admin SDK only (/api/moderators/attendance*)
+    }
+
     // Moderator Presence (تتبع تواجد المودريتورز)
     match /moderator_presence/{uid} {
       // القراءة: الأدمن وقائد الفريق + المودريتور نفسه يقرأ صفحته الشخصية
