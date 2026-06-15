@@ -163,6 +163,33 @@ export async function removeUsersFromAudience(
   }
 }
 
+/** Diagnostic: returns the FACEBOOK_ACCESS_TOKEN's granted scopes (NOT the token
+ *  itself) so we can confirm whether `ads_management` is present — required to
+ *  upload members to a custom audience (add-users returns #3 capability without it). */
+export async function getFacebookTokenInfo(): Promise<Record<string, unknown>> {
+  const token = process.env.FACEBOOK_ACCESS_TOKEN;
+  if (!token) return { error: 'FACEBOOK_ACCESS_TOKEN missing' };
+  try {
+    const r = await fetch(
+      `${FACEBOOK_GRAPH_URL}/${FACEBOOK_API_VERSION}/debug_token?input_token=${encodeURIComponent(token)}&access_token=${encodeURIComponent(token)}`
+    );
+    const j = await r.json();
+    const d = (j.data || j) as Record<string, unknown>;
+    return {
+      is_valid: d.is_valid,
+      type: d.type,
+      app_id: d.app_id,
+      application: d.application,
+      scopes: d.scopes,
+      granular_scopes: d.granular_scopes,
+      expires_at: d.expires_at,
+      error: (j.error as { message?: string })?.message,
+    };
+  } catch (e) {
+    return { error: e instanceof Error ? e.message : 'request failed' };
+  }
+}
+
 /** Find a custom audience by exact name, creating it if absent. */
 async function findOrCreateAudience(name: string, description: string): Promise<string | null> {
   const accessToken = process.env.FACEBOOK_ACCESS_TOKEN;
