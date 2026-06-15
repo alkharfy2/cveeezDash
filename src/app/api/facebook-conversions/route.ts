@@ -69,6 +69,12 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(result);
       }
 
+      case 'backfill-task-ad-hierarchy': {
+        const { backfillTaskAdHierarchy } = await import('@/lib/whatsapp/campaign-write');
+        const result = await backfillTaskAdHierarchy();
+        return NextResponse.json(result);
+      }
+
       case 'sync-value-audience': {
         // Phone+LTV custom audience → source for a VALUE-BASED lookalike that
         // targets people similar to the HIGHEST-value buyers, not just any buyer.

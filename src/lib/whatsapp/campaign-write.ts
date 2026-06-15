@@ -165,3 +165,37 @@ export async function backfillAdHierarchy(
   }
   return { scanned, resolved, updated, lastId, done: snap.size < maxDocs };
 }
+
+/**
+ * Targeted backfill: upgrade TASKS that already carry a (campaign-only) campaign
+ * to the full hierarchy (ad set + ad), re-resolving from their stored adId and
+ * re-syncing to Airtable. Direct query of tasks-with-campaign (≈ tens of rows),
+ * so it's fast and doesn't touch the thousands of conversations.
+ */
+export async function backfillTaskAdHierarchy(): Promise<{ scanned: number; updated: number; skippedDeleted: number }> {
+  const db = getDb();
+  const { syncToAirtable } = await import('../airtable/sync');
+  const snap = await db.collection('tasks').where('campaign.campaignId', '!=', null).limit(2000).get();
+  let scanned = 0, updated = 0, skippedDeleted = 0;
+  for (const t of snap.docs) {
+    try {
+      scanned++;
+      const c = t.data().campaign as { adId?: string; adsetId?: string } | undefined;
+      if (!c?.adId || c.adsetId) continue; // no ad id, or already full
+      const info = await resolveAdToCampaign(c.adId);
+      if (!info?.adsetId) { skippedDeleted++; continue; } // deleted ad → keep campaign-only
+      const full = {
+        adId: info.adId,
+        adName: info.adName ?? null,
+        adsetId: info.adsetId,
+        adsetName: info.adsetName ?? null,
+        campaignId: info.campaignId,
+        campaignName: info.campaignName,
+      };
+      await t.ref.set({ campaign: full }, { merge: true });
+      syncToAirtable('tasks', t.id, { ...t.data(), campaign: full } as Record<string, unknown>).catch(() => {});
+      updated++;
+    } catch { /* per-doc non-fatal */ }
+  }
+  return { scanned, updated, skippedDeleted };
+}
