@@ -1,4 +1,5 @@
 import { hashPhone } from './facebook-conversions';
+import { getDb } from './whatsapp/db';
 
 const FACEBOOK_GRAPH_URL = 'https://graph.facebook.com';
 const FACEBOOK_API_VERSION = 'v25.0';
@@ -285,20 +286,17 @@ const VALUE_AUDIENCE_DESCRIPTION = 'مشترو CVeeez مع إجمالي قيمة
  * Build/refresh a phone + lifetime-value custom audience from the `sales`
  * collection. This is the source you then turn into a VALUE-BASED lookalike in
  * Ads Manager so Meta finds people similar to your HIGHEST-value buyers.
+ *
+ * Uses the app's getDb() (which lazily initializes Firebase Admin) so a cold,
+ * direct call to the endpoint still works — the raw getApps() check used to bail.
  */
 export async function syncPurchaseValueAudience(): Promise<{
   synced: number;
   audienceId: string | null;
+  candidates?: number;
+  reason?: string;
 }> {
-  const { getApps } = await import('firebase-admin/app');
-  const { getFirestore } = await import('firebase-admin/firestore');
-
-  if (getApps().length === 0) {
-    console.error('Firebase Admin not initialized');
-    return { synced: 0, audienceId: null };
-  }
-
-  const db = getFirestore();
+  const db = getDb();
   const salesSnap = await db.collection('sales').get();
 
   // Sum purchase value per phone (lifetime value).
@@ -312,14 +310,14 @@ export async function syncPurchaseValueAudience(): Promise<{
 
   const rows = Array.from(valueByPhone.entries()).map(([phone, value]) => ({ phone, value }));
   if (rows.length === 0) {
-    return { synced: 0, audienceId: null };
+    return { synced: 0, audienceId: null, candidates: 0, reason: 'no-qualifying-sales' };
   }
 
   const audienceId = await findOrCreateAudience(VALUE_AUDIENCE_NAME, VALUE_AUDIENCE_DESCRIPTION);
   if (!audienceId) {
-    return { synced: 0, audienceId: null };
+    return { synced: 0, audienceId: null, candidates: rows.length, reason: 'audience-create-failed' };
   }
 
   const result = await addUsersWithValueToAudience(audienceId, rows);
-  return { synced: result.numReceived, audienceId };
+  return { synced: result.numReceived, audienceId, candidates: rows.length };
 }
