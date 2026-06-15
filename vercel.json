@@ -23,6 +23,10 @@
     {
       "path": "/api/cron/airtable-reconcile",
       "schedule": "15 3 * * *"
+    },
+    {
+      "path": "/api/cron/moderator-daily-rollup",
+      "schedule": "30 2 * * *"
     }
   ]
 }

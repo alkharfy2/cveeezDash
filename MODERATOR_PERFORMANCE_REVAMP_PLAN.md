@@ -1,6 +1,6 @@
 # Moderator Performance — Comparison & Analytics Revamp
 
-**Status:** Phase 0+1 in progress. **Date:** 2026-06-15.
+**Status:** ✅ ALL phases (0–6) shipped. **Date:** 2026-06-15.
 **Owner decisions (confirmed):** cost = team-accurate + per-moderator estimate (flagged تقديري); excellent = rating 5/'ممتاز', coverage = rated ÷ all conversations; late = reply > **30 min**; feature ALL metric groups in top cards.
 
 ---
@@ -46,10 +46,12 @@ Turn `/dashboard/moderator-performance` into a powerful **comparison + analytics
 - **Phase 0 (foundation):** `/api/moderator-performance` endpoint (all ready metrics + messages + ratings, server-side, date-scoped). *(this commit)*
 - **Phase 1 (comparison core):** rebuild page — multi-select + ALL, period tabs + custom range, KPI cards (all metrics), comparison table, stable colors, ranking bar + trend line, team cost cards (client-side ad spend). *(this commit)*
 - **Phase 2 (DONE — this commit):** ratings stacked bar (ممتاز/جيد/ضعيف/بدون) + cost-vs-revenue dual-axis (daily, via new `daily=1` / `time_increment=1` on /api/facebook-ads + `getAdSpendDailyByDateRange`) + "vs الفترة السابقة" Switch with delta badges on team KPI cards.
-- **Phase 3:** per-moderator drill modal + response-time distribution (median + p90).
-- **Phase 4:** export (PDF of view + per-chart PNG + CSV).
-- **Phase 5:** small-multiples auto-switch for >5 moderators / ALL.
-- **Phase 6 (scale):** nightly `moderator_daily_stats` rollup cron + (sentBy,timestamp) index → cheap custom ranges; add `time_increment=1` to facebook-ads route for a daily spend series.
+- **Phase 3 (DONE):** click any table row → per-moderator drill `Dialog` (stat strip, ratings chips, response-time **distribution histogram** + median & **p90**, daily msgs+revenue ComposedChart). All derived from already-loaded endpoint data (no extra fetch). Endpoint now returns `p90ResponseSec`, `respCount`, `respBuckets[6]`.
+- **Phase 4 (DONE):** export — **PDF of the whole view** (`createPDFFromElement` via dynamic import, landscape) + **per-chart PNG** (html2canvas dynamic import, download icon on each chart) + CSV (already). Theme is Tailwind v3 HSL (no oklch) so html2canvas screenshots are safe.
+- **Phase 5 (DONE):** when >5 moderators selected (or ALL with >5), the overlaid trend auto-switches to a **small-multiples grid** (one mini line per moderator + gray dashed team-average reference). Overlaid view (≤5) also gains the gray team-avg line.
+- **Phase 6 (DONE — scale):** nightly **`moderator_daily_stats` rollup** cron (`/api/cron/moderator-daily-rollup`, daily `30 2 * * *` in vercel.json) writes one compact UTC-day doc via the shared aggregator `src/lib/server/moderator-stats.ts`. Endpoint gains opt-in `?rollup=1` (page sends it for **custom ranges > 31 days**) that rebuilds the range from those tiny docs instead of re-scanning `whatsapp_messages` — with **auto-fallback to live** if any past day lacks a rollup (so it's correct from day one, cheap once the cron has run). Today is always live-aggregated and merged. Rollup-mode percentiles are bucket-approximate (UI shows a "بيانات مجمّعة" badge). Rollup docs are Admin-SDK read/write → **no firestore.rules / index needed**. No `(sentBy,timestamp)` index added — the rollup makes it unnecessary (docs read by id).
+
+**Owner step (P6 activation):** the daily Vercel cron auto-runs after deploy (auth via `CRON_SECRET`). To seed history immediately, hit `GET /api/cron/moderator-daily-rollup?days=60` once with `Authorization: Bearer $CRON_SECRET`.
 
 ## 7. Risks
 - `whatsapp_messages` scan cost → date-scoped + range cap now, rollup cron later.

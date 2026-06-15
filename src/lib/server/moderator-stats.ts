@@ -1,0 +1,424 @@
+// Shared (Admin SDK) moderator-performance aggregation.
+//
+// One source of truth used by THREE callers so their numbers always agree:
+//  1) GET /api/moderator-performance        → live full-range aggregation (exact percentiles)
+//  2) GET /api/cron/moderator-daily-rollup   → aggregates ONE day, serializes it to
+//     `moderator_daily_stats/{YYYY-MM-DD}` (the scale path — see P6 in the plan)
+//  3) the rollup read-path inside (1)        → re-builds a long range from those daily
+//     docs instead of re-scanning whatsapp_messages (the biggest collection).
+//
+// Owner-confirmed semantics (MODERATOR_PERFORMANCE_REVAMP_PLAN.md): late reply = >30min;
+// excellent rating = 5 / 'ممتاز'; coverage = rated ÷ conversations. Day buckets are UTC
+// (matches dayKey) so a daily rollup lines up exactly with a live single-day query.
+
+import { Firestore, Timestamp } from 'firebase-admin/firestore';
+
+export const LATE_THRESHOLD_SEC = 30 * 60; // 30 minutes
+export const UPSELL_THRESHOLD = 250;       // ATS base-price proxy
+
+// Response-time histogram bucket upper bounds (seconds); last bucket is open (>60m).
+// Order is fixed and mirrored on the client drill modal.
+const BUCKET_BOUNDS = [60, 300, 900, 1800, 3600];           // <1m,1-5m,5-15m,15-30m,30-60m,>60m
+const BUCKET_MIDS = [30, 180, 600, 1350, 2700, 5400];       // representative seconds per bucket
+
+export interface DailyCell { msgs: number; revenue: number; tasks: number; converted: number; }
+
+// Serializable per-moderator stats for ONE day — exactly what a rollup doc stores per uid.
+export interface ModDayStats {
+  uid: string;
+  name: string;
+  tasks: number;
+  revenue: number;
+  buyers: number;
+  upsellTasks: number;
+  pipeline: number;
+  converted: number;
+  conversations: number;
+  activeConvs: number;
+  msgsReplied: number;
+  lateCount: number;
+  respCount: number;
+  respBuckets: number[]; // length 6
+  ratingExcellent: number;
+  ratingGood: number;
+  ratingPoor: number;
+  ratingTotal: number;
+}
+
+// In-memory aggregate: ModDayStats + raw response times (kept only in the live path so
+// median/p90 are exact; empty after a rollup merge → percentiles come from buckets).
+interface ModAgg extends ModDayStats { responseTimes: number[]; }
+
+export interface ModRow {
+  uid: string; name: string;
+  tasks: number; revenue: number; avgTaskValue: number; buyers: number;
+  upsellingRate: number; pipeline: number; converted: number; conversionRate: number;
+  medianResponseSec: number; p90ResponseSec: number; respCount: number; respBuckets: number[];
+  lateCount: number; lateRate: number;
+  conversations: number; activeConvs: number; msgsReplied: number;
+  ratingExcellent: number; ratingGood: number; ratingPoor: number; noRating: number;
+  ratingTotal: number; ratingCoverage: number;
+}
+
+export interface ModeratorResponse {
+  range: { start: number; end: number };
+  moderators: ModRow[];
+  team: {
+    tasks: number; revenue: number; buyers: number; converted: number; pipeline: number;
+    msgsReplied: number; ratingExcellent: number; ratingTotal: number; conversations: number;
+    activeModerators: number;
+  };
+  daily: Array<{ date: string; mods: Record<string, DailyCell> }>;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function toMs(v: any): number {
+  if (!v) return 0;
+  if (typeof v.toMillis === 'function') return v.toMillis();
+  if (typeof v._seconds === 'number') return v._seconds * 1000;
+  if (typeof v.seconds === 'number') return v.seconds * 1000;
+  if (v instanceof Date) return v.getTime();
+  return 0;
+}
+
+function dayKey(ms: number): string {
+  return new Date(ms).toISOString().split('T')[0];
+}
+
+function medianFromArray(arr: number[]): number {
+  if (arr.length === 0) return 0;
+  const s = [...arr].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : Math.round((s[mid - 1] + s[mid]) / 2);
+}
+
+function percentileFromArray(arr: number[], p: number): number {
+  if (arr.length === 0) return 0;
+  const s = [...arr].sort((a, b) => a - b);
+  const idx = Math.min(s.length - 1, Math.max(0, Math.ceil((p / 100) * s.length) - 1));
+  return Math.round(s[idx]);
+}
+
+function bucketsFromArray(arr: number[]): number[] {
+  const b = [0, 0, 0, 0, 0, 0];
+  for (const rt of arr) {
+    let i = BUCKET_BOUNDS.findIndex(bound => rt < bound);
+    if (i === -1) i = 5;
+    b[i]++;
+  }
+  return b;
+}
+
+// Approximate percentile from a 6-bucket histogram (used only in rollup mode, where raw
+// response times aren't retained). Returns the representative mid of the crossing bucket.
+function percentileFromBuckets(buckets: number[], p: number): number {
+  const total = buckets.reduce((s, x) => s + x, 0);
+  if (total === 0) return 0;
+  const target = (p / 100) * total;
+  let cum = 0;
+  for (let i = 0; i < buckets.length; i++) {
+    cum += buckets[i];
+    if (cum >= target) return BUCKET_MIDS[i];
+  }
+  return BUCKET_MIDS[BUCKET_MIDS.length - 1];
+}
+
+function emptyAgg(uid: string, name: string): ModAgg {
+  return {
+    uid, name,
+    tasks: 0, revenue: 0, buyers: 0, upsellTasks: 0, pipeline: 0, converted: 0,
+    conversations: 0, activeConvs: 0, msgsReplied: 0,
+    lateCount: 0, respCount: 0, respBuckets: [0, 0, 0, 0, 0, 0],
+    ratingExcellent: 0, ratingGood: 0, ratingPoor: 0, ratingTotal: 0,
+    responseTimes: [],
+  };
+}
+
+// Load the active moderators into a fresh aggregate map (seeded with zeros) so every
+// active moderator appears even with no activity in the range — matches the live view.
+export async function loadActiveModerators(db: Firestore): Promise<Map<string, ModAgg>> {
+  const modSnap = await db.collection('users')
+    .where('role', '==', 'moderator')
+    .where('isActive', '==', true)
+    .get();
+  const mods = new Map<string, ModAgg>();
+  for (const d of modSnap.docs) {
+    const data = d.data();
+    const uid = (data.uid as string) || d.id;
+    mods.set(uid, emptyAgg(uid, (data.name as string) || (data.email as string) || uid));
+  }
+  return mods;
+}
+
+interface RawAggregation {
+  rawByUid: Map<string, ModAgg>;
+  daily: Record<string, Record<string, DailyCell>>;
+}
+
+// Core scan — identical to the original endpoint logic, parameterised by [startMs, endMs].
+export async function aggregateRaw(db: Firestore, startMs: number, endMs: number): Promise<RawAggregation> {
+  const startTs = Timestamp.fromMillis(startMs);
+  const endTs = Timestamp.fromMillis(endMs);
+
+  const mods = await loadActiveModerators(db);
+  const modUids = new Set(mods.keys());
+
+  const daily: Record<string, Record<string, DailyCell>> = {};
+  const touchDaily = (dateKey: string, uid: string) => {
+    if (!daily[dateKey]) daily[dateKey] = {};
+    if (!daily[dateKey][uid]) daily[dateKey][uid] = { msgs: 0, revenue: 0, tasks: 0, converted: 0 };
+    return daily[dateKey][uid];
+  };
+
+  // 2) Tasks
+  const tasksSnap = await db.collection('tasks')
+    .where('createdAt', '>=', startTs).where('createdAt', '<=', endTs).get();
+  for (const d of tasksSnap.docs) {
+    const t = d.data();
+    const uid = (t.moderatorId as string) || (t.createdBy as string);
+    const agg = uid ? mods.get(uid) : undefined;
+    if (!agg) continue;
+    const total = Number(t.financialTotal) || 0;
+    const paid = Number(t.financialPaid) || 0;
+    agg.tasks++;
+    agg.revenue += total;
+    if (total > UPSELL_THRESHOLD) agg.upsellTasks++;
+    if (t.status === 'done' && paid > 0) agg.buyers++;
+    const cell = touchDaily(dayKey(toMs(t.createdAt)), uid);
+    cell.tasks++;
+    cell.revenue += total;
+  }
+
+  // 3) Leads
+  const leadsSnap = await db.collection('leads')
+    .where('createdAt', '>=', startTs).where('createdAt', '<=', endTs).get()
+    .catch(() => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] }));
+  for (const d of leadsSnap.docs) {
+    const l = d.data();
+    const uid = l.assignedModerator as string;
+    const agg = uid ? mods.get(uid) : undefined;
+    if (!agg) continue;
+    agg.pipeline++;
+    if (l.stage === 'sold') {
+      agg.converted++;
+      touchDaily(dayKey(toMs(l.createdAt)), uid).converted++;
+    }
+  }
+
+  // 4) Conversations (response time / late / active)
+  const convSnap = await db.collection('whatsapp_conversations')
+    .where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<=', endTs).get()
+    .catch(() => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] }));
+  for (const d of convSnap.docs) {
+    const c = d.data();
+    const uid = c.assignedModerator as string;
+    const agg = uid ? mods.get(uid) : undefined;
+    if (!agg) continue;
+    agg.conversations++;
+    if (c.status === 'active') agg.activeConvs++;
+    const rt = Number(c.responseTimeSeconds) || 0;
+    if (rt > 0) {
+      agg.responseTimes.push(rt);
+      if (rt > LATE_THRESHOLD_SEC) agg.lateCount++;
+    }
+  }
+
+  // 5) Outbound messages -> per-moderator reply count (AI senders excluded: not mod uids).
+  const msgSnap = await db.collection('whatsapp_messages')
+    .where('timestamp', '>=', startTs).where('timestamp', '<=', endTs).get()
+    .catch(() => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] }));
+  for (const d of msgSnap.docs) {
+    const m = d.data();
+    if (m.direction !== 'outbound') continue;
+    const uid = m.sentBy as string;
+    if (!uid || !modUids.has(uid)) continue;
+    const agg = mods.get(uid)!;
+    agg.msgsReplied++;
+    touchDaily(dayKey(toMs(m.timestamp)), uid).msgs++;
+  }
+
+  // 6) Feedback ratings
+  const fbSnap = await db.collection('whatsapp_feedback')
+    .where('createdAt', '>=', startTs).where('createdAt', '<=', endTs).get()
+    .catch(() => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] }));
+  for (const d of fbSnap.docs) {
+    const f = d.data();
+    const uid = f.assignedModerator as string;
+    const agg = uid ? mods.get(uid) : undefined;
+    if (!agg) continue;
+    agg.ratingTotal++;
+    const rating = Number(f.rating) || 0;
+    const label = (f.ratingLabel as string) || '';
+    if (rating >= 5 || label === 'ممتاز') agg.ratingExcellent++;
+    else if (label === 'ضعيف' || (rating > 0 && rating <= 2)) agg.ratingPoor++;
+    else agg.ratingGood++;
+  }
+
+  return { rawByUid: mods, daily };
+}
+
+// Build the client-facing response from raw aggregates. `bucketPercentiles` = derive
+// median/p90 from histogram buckets (rollup mode, where raw times aren't kept).
+export function buildResponse(
+  rawByUid: Map<string, ModAgg>,
+  daily: Record<string, Record<string, DailyCell>>,
+  range: { start: number; end: number },
+  opts: { bucketPercentiles?: boolean } = {}
+): ModeratorResponse {
+  const moderators: ModRow[] = Array.from(rawByUid.values()).map(a => {
+    const hasArray = a.responseTimes.length > 0;
+    const buckets = hasArray ? bucketsFromArray(a.responseTimes) : a.respBuckets;
+    const respCount = hasArray ? a.responseTimes.length : a.respCount;
+    const useBuckets = opts.bucketPercentiles || !hasArray;
+    const medianResponseSec = useBuckets ? percentileFromBuckets(buckets, 50) : medianFromArray(a.responseTimes);
+    const p90ResponseSec = useBuckets ? percentileFromBuckets(buckets, 90) : percentileFromArray(a.responseTimes, 90);
+    return {
+      uid: a.uid,
+      name: a.name,
+      tasks: a.tasks,
+      revenue: a.revenue,
+      avgTaskValue: a.tasks > 0 ? Math.round(a.revenue / a.tasks) : 0,
+      buyers: a.buyers,
+      upsellingRate: a.tasks > 0 ? Math.round((a.upsellTasks / a.tasks) * 100) : 0,
+      pipeline: a.pipeline,
+      converted: a.converted,
+      conversionRate: a.pipeline > 0 ? Math.round((a.converted / a.pipeline) * 100) : 0,
+      medianResponseSec,
+      p90ResponseSec,
+      respCount,
+      respBuckets: buckets,
+      lateCount: a.lateCount,
+      lateRate: respCount > 0 ? Math.round((a.lateCount / respCount) * 100) : 0,
+      conversations: a.conversations,
+      activeConvs: a.activeConvs,
+      msgsReplied: a.msgsReplied,
+      ratingExcellent: a.ratingExcellent,
+      ratingGood: a.ratingGood,
+      ratingPoor: a.ratingPoor,
+      noRating: Math.max(0, a.conversations - a.ratingTotal),
+      ratingTotal: a.ratingTotal,
+      ratingCoverage: a.conversations > 0 ? Math.round((a.ratingTotal / a.conversations) * 100) : 0,
+    };
+  }).sort((x, y) => y.revenue - x.revenue);
+
+  const team = {
+    tasks: moderators.reduce((s, m) => s + m.tasks, 0),
+    revenue: moderators.reduce((s, m) => s + m.revenue, 0),
+    buyers: moderators.reduce((s, m) => s + m.buyers, 0),
+    converted: moderators.reduce((s, m) => s + m.converted, 0),
+    pipeline: moderators.reduce((s, m) => s + m.pipeline, 0),
+    msgsReplied: moderators.reduce((s, m) => s + m.msgsReplied, 0),
+    ratingExcellent: moderators.reduce((s, m) => s + m.ratingExcellent, 0),
+    ratingTotal: moderators.reduce((s, m) => s + m.ratingTotal, 0),
+    conversations: moderators.reduce((s, m) => s + m.conversations, 0),
+    activeModerators: moderators.length,
+  };
+
+  const dailySeries = Object.keys(daily).sort().map(date => ({ date, mods: daily[date] }));
+  return { range, moderators, team, daily: dailySeries };
+}
+
+// Convenience: full live aggregation + response (used by the endpoint's default path).
+export async function aggregateModeratorRange(db: Firestore, startMs: number, endMs: number): Promise<ModeratorResponse> {
+  const { rawByUid, daily } = await aggregateRaw(db, startMs, endMs);
+  return buildResponse(rawByUid, daily, { start: startMs, end: endMs });
+}
+
+// ── Rollup serialization (P6) ────────────────────────────────────────────────
+
+// Shape of a `moderator_daily_stats/{YYYY-MM-DD}` document.
+export interface DailyRollupDoc {
+  date: string;
+  generatedAt: number;
+  mods: Record<string, ModDayStats>;
+  cells: Record<string, DailyCell>; // per-uid daily cell for the trend series
+}
+
+function serializeDay(agg: ModAgg): ModDayStats {
+  return {
+    uid: agg.uid,
+    name: agg.name,
+    tasks: agg.tasks,
+    revenue: agg.revenue,
+    buyers: agg.buyers,
+    upsellTasks: agg.upsellTasks,
+    pipeline: agg.pipeline,
+    converted: agg.converted,
+    conversations: agg.conversations,
+    activeConvs: agg.activeConvs,
+    msgsReplied: agg.msgsReplied,
+    lateCount: agg.lateCount,
+    respCount: agg.responseTimes.length,
+    respBuckets: bucketsFromArray(agg.responseTimes),
+    ratingExcellent: agg.ratingExcellent,
+    ratingGood: agg.ratingGood,
+    ratingPoor: agg.ratingPoor,
+    ratingTotal: agg.ratingTotal,
+  };
+}
+
+// Aggregate exactly ONE UTC day and return a serializable rollup doc (cron write path).
+export async function buildDailyRollup(db: Firestore, date: string, nowMs: number): Promise<DailyRollupDoc> {
+  const startMs = Date.parse(`${date}T00:00:00.000Z`);
+  const endMs = startMs + 86400000 - 1;
+  const { rawByUid, daily } = await aggregateRaw(db, startMs, endMs);
+  const mods: Record<string, ModDayStats> = {};
+  for (const agg of rawByUid.values()) {
+    // store only moderators with any activity that day (keeps docs small);
+    // zero-activity mods are zero-filled at read time from the users list.
+    const s = serializeDay(agg);
+    const active = s.tasks || s.pipeline || s.conversations || s.msgsReplied || s.ratingTotal;
+    if (active) mods[agg.uid] = s;
+  }
+  return { date, generatedAt: nowMs, mods, cells: daily[date] || {} };
+}
+
+// Merge a set of daily rollup docs (+ optional live "today" raw) into a response.
+// Percentiles are bucket-approximate here (long-range scale view) — documented in the UI.
+export function buildResponseFromRollups(
+  seed: Map<string, ModAgg>,
+  docs: DailyRollupDoc[],
+  todayRaw: RawAggregation | null,
+  range: { start: number; end: number }
+): ModeratorResponse {
+  const merged = seed; // seeded from active moderators (zeros)
+  const daily: Record<string, Record<string, DailyCell>> = {};
+
+  const addDay = (mods: Record<string, ModDayStats>, cells: Record<string, DailyCell>, date: string) => {
+    for (const [uid, s] of Object.entries(mods)) {
+      let agg = merged.get(uid);
+      if (!agg) { agg = emptyAgg(uid, s.name); merged.set(uid, agg); }
+      agg.tasks += s.tasks; agg.revenue += s.revenue; agg.buyers += s.buyers;
+      agg.upsellTasks += s.upsellTasks; agg.pipeline += s.pipeline; agg.converted += s.converted;
+      agg.conversations += s.conversations; agg.activeConvs += s.activeConvs;
+      agg.msgsReplied += s.msgsReplied; agg.lateCount += s.lateCount; agg.respCount += s.respCount;
+      for (let i = 0; i < 6; i++) agg.respBuckets[i] += (s.respBuckets[i] || 0);
+      agg.ratingExcellent += s.ratingExcellent; agg.ratingGood += s.ratingGood;
+      agg.ratingPoor += s.ratingPoor; agg.ratingTotal += s.ratingTotal;
+    }
+    if (cells && Object.keys(cells).length) daily[date] = { ...cells };
+  };
+
+  for (const doc of docs) addDay(doc.mods, doc.cells, doc.date);
+
+  // Fold today's live raw in as a bucketed day (so the range can end "today").
+  if (todayRaw) {
+    for (const agg of todayRaw.rawByUid.values()) {
+      const s = serializeDay(agg);
+      const active = s.tasks || s.pipeline || s.conversations || s.msgsReplied || s.ratingTotal;
+      if (!active) continue;
+      let m = merged.get(agg.uid);
+      if (!m) { m = emptyAgg(agg.uid, agg.name); merged.set(agg.uid, m); }
+      m.tasks += s.tasks; m.revenue += s.revenue; m.buyers += s.buyers;
+      m.upsellTasks += s.upsellTasks; m.pipeline += s.pipeline; m.converted += s.converted;
+      m.conversations += s.conversations; m.activeConvs += s.activeConvs;
+      m.msgsReplied += s.msgsReplied; m.lateCount += s.lateCount; m.respCount += s.respCount;
+      for (let i = 0; i < 6; i++) m.respBuckets[i] += (s.respBuckets[i] || 0);
+      m.ratingExcellent += s.ratingExcellent; m.ratingGood += s.ratingGood;
+      m.ratingPoor += s.ratingPoor; m.ratingTotal += s.ratingTotal;
+    }
+    for (const [date, cells] of Object.entries(todayRaw.daily)) daily[date] = { ...(daily[date] || {}), ...cells };
+  }
+
+  return buildResponse(merged, daily, range, { bucketPercentiles: true });
+}

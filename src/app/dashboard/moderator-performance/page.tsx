@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -22,8 +22,12 @@ import {
 import {
   UserCheck, MessageSquare, DollarSign, Clock, TrendingUp, Star, Users,
   Download, RefreshCw, ChevronDown, AlertTriangle, ShoppingBag,
+  FileDown, ImageDown, Eye, Gauge, Database,
 } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
+import {
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
+} from '@/components/ui/dialog';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
 import { getAdSpendDailyByDateRange } from '@/lib/facebook-ads-service';
@@ -37,6 +41,7 @@ const MOD_COLORS = [
   '#14b8a6', '#e11d48',
 ];
 const TEAM_COLOR = '#9ca3af';
+const RESP_BUCKET_LABELS = ['<1د', '1-5د', '5-15د', '15-30د', '30-60د', '>60د'];
 
 type Period = 'today' | 'this_week' | 'this_month' | 'custom';
 type RankMetric = 'msgsReplied' | 'converted' | 'revenue' | 'conversionRate' | 'upsellingRate';
@@ -46,7 +51,8 @@ interface ModRow {
   uid: string; name: string;
   tasks: number; revenue: number; avgTaskValue: number; buyers: number;
   upsellingRate: number; pipeline: number; converted: number; conversionRate: number;
-  medianResponseSec: number; lateCount: number; lateRate: number;
+  medianResponseSec: number; p90ResponseSec: number; respCount: number; respBuckets: number[];
+  lateCount: number; lateRate: number;
   conversations: number; activeConvs: number; msgsReplied: number;
   ratingExcellent: number; ratingGood: number; ratingPoor: number; noRating: number;
   ratingTotal: number; ratingCoverage: number;
@@ -60,6 +66,7 @@ interface ApiData {
     activeModerators: number;
   };
   daily: Array<{ date: string; mods: Record<string, { msgs: number; revenue: number; tasks: number; converted: number }> }>;
+  source?: 'live' | 'rollup';
 }
 
 const fmtTime = (s: number) => s <= 0 ? '—' : s < 60 ? `${s} ث` : s < 3600 ? `${Math.round(s / 60)} د` : `${(s / 3600).toFixed(1)} س`;
@@ -129,6 +136,16 @@ export default function ModeratorPerformancePage() {
   const [error, setError] = useState<string | null>(null);
   const [rankMetric, setRankMetric] = useState<RankMetric>('msgsReplied');
   const [trendMetric, setTrendMetric] = useState<TrendMetric>('msgs');
+  const [drillUid, setDrillUid] = useState<string | null>(null);
+  const [source, setSource] = useState<'live' | 'rollup' | null>(null);
+  const [exporting, setExporting] = useState(false);
+
+  // refs for export (P4): whole view → PDF, each chart → PNG
+  const viewRef = useRef<HTMLDivElement>(null);
+  const rankRef = useRef<HTMLDivElement>(null);
+  const trendRef = useRef<HTMLDivElement>(null);
+  const ratingsRef = useRef<HTMLDivElement>(null);
+  const costRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { if (user && !hasAccess) router.push('/dashboard'); }, [user, hasAccess, router]);
 
@@ -138,10 +155,15 @@ export default function ModeratorPerformancePage() {
     if (!hasAccess) return;
     setLoading(true); setError(null);
     try {
-      const res = await apiFetch(`/api/moderator-performance?start=${start.toISOString()}&end=${end.toISOString()}`);
+      // Scale path (P6): for long custom ranges, ask the server to rebuild from the
+      // nightly rollups (whatsapp_messages is the biggest collection). The endpoint
+      // falls back to a live scan automatically if rollups don't fully cover the range.
+      const rangeDays = (end.getTime() - start.getTime()) / 86400000;
+      const useRollup = period === 'custom' && rangeDays > 31;
+      const res = await apiFetch(`/api/moderator-performance?start=${start.toISOString()}&end=${end.toISOString()}${useRollup ? '&rollup=1' : ''}`);
       const json = await res.json();
-      if (!res.ok) { setError(json.error || 'فشل التحميل'); setData(null); }
-      else setData(json);
+      if (!res.ok) { setError(json.error || 'فشل التحميل'); setData(null); setSource(null); }
+      else { setData(json); setSource(json.source ?? null); }
 
       // ad spend with daily breakdown (client-side; best-effort)
       const f = (d: Date) => format(d, 'yyyy-MM-dd');
@@ -171,7 +193,7 @@ export default function ModeratorPerformancePage() {
     } finally {
       setLoading(false);
     }
-  }, [hasAccess, start, end, compare]);
+  }, [hasAccess, start, end, compare, period]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -215,10 +237,13 @@ export default function ModeratorPerformancePage() {
     const uids = visibleMods.map(m => m.uid);
     return data.daily.map(d => {
       const row: Record<string, number | string> = { date: d.date.slice(5) };
-      for (const uid of uids) row[uid] = d.mods[uid]?.[trendMetric] ?? 0;
+      let sum = 0;
+      for (const uid of uids) { const v = d.mods[uid]?.[trendMetric] ?? 0; row[uid] = v; sum += v; }
+      row.__avg = uids.length ? Math.round(sum / uids.length) : 0; // gray team-average reference
       return row;
     });
   }, [data, visibleMods, trendMetric]);
+  const smallMultiples = visibleMods.length > 5; // P5: overlaid lines unreadable beyond ~5
 
   const ratingsData = useMemo(() => visibleMods.map(m => ({
     name: m.name.split(' ')[0],
@@ -232,6 +257,50 @@ export default function ModeratorPerformancePage() {
       return { date: d.date.slice(5), revenue: Math.round(rev), spend: Math.round((dailySpend[d.date] ?? 0) * 1.18) };
     });
   }, [data, dailySpend]);
+
+  // ── P3 drill-modal data (derived from already-loaded endpoint data — no extra fetch) ──
+  const drillMod = useMemo(
+    () => (drillUid ? allMods.find(m => m.uid === drillUid) ?? null : null),
+    [drillUid, allMods]
+  );
+  const drillDaily = useMemo(() => {
+    if (!data || !drillUid) return [];
+    return data.daily.map(d => ({
+      date: d.date.slice(5),
+      msgs: d.mods[drillUid]?.msgs ?? 0,
+      revenue: Math.round(d.mods[drillUid]?.revenue ?? 0),
+    }));
+  }, [data, drillUid]);
+  const drillBuckets = useMemo(
+    () => (drillMod?.respBuckets || []).map((c, i) => ({ label: RESP_BUCKET_LABELS[i], count: c })),
+    [drillMod]
+  );
+
+  // ── P4 export ──
+  const fileStamp = () => new Date().toISOString().split('T')[0];
+  const exportPdf = async () => {
+    if (!viewRef.current) return;
+    setExporting(true);
+    try {
+      const { createPDFFromElement } = await import('@/lib/pdf-export-v2');
+      await createPDFFromElement(viewRef.current, `moderator_performance_${fileStamp()}`, { orientation: 'landscape' });
+    } catch (e) {
+      console.error('PDF export failed', e);
+    } finally { setExporting(false); }
+  };
+  const exportPng = async (el: HTMLElement | null, name: string) => {
+    if (!el) return;
+    try {
+      const html2canvas = (await import('html2canvas')).default;
+      const canvas = await html2canvas(el, { scale: 2, useCORS: true, backgroundColor: '#ffffff', logging: false });
+      const a = document.createElement('a');
+      a.href = canvas.toDataURL('image/png');
+      a.download = `${name}_${fileStamp()}.png`;
+      a.click();
+    } catch (e) {
+      console.error('PNG export failed', e);
+    }
+  };
 
   const exportCSV = () => {
     const head = ['المودريتور', 'رسائل مردودة', 'تكلفة الرسالة', 'محادثات', 'متوسط الرد', 'متأخر %', 'تحويل %', 'محوّلين', 'اشتروا', 'إيراد', 'Upselling %', 'ممتاز', 'تغطية %'];
@@ -266,12 +335,20 @@ export default function ModeratorPerformancePage() {
               <UserCheck className="h-6 w-6 text-teal-600" /> أداء المودريتور
             </h1>
             <p className="text-muted-foreground text-sm mt-1">مقارنة وتحليل أداء فريق المبيعات — اختر مودريتور أو أكتر وأي فترة</p>
+            {source === 'rollup' && (
+              <Badge variant="outline" className="mt-1.5 gap-1 text-[10px] text-sky-600 border-sky-300">
+                <Database className="h-3 w-3" /> بيانات مجمّعة — الوسيط/زمن الرد تقريبي للفترات الطويلة
+              </Badge>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" onClick={load} disabled={loading} className="gap-2">
               <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} /> تحديث
             </Button>
-            <Button variant="outline" size="sm" onClick={exportCSV} className="gap-2">
+            <Button variant="outline" size="sm" onClick={exportPdf} disabled={exporting || !data} className="gap-2">
+              <FileDown className={cn('h-4 w-4', exporting && 'animate-pulse')} /> PDF
+            </Button>
+            <Button variant="outline" size="sm" onClick={exportCSV} disabled={!data} className="gap-2">
               <Download className="h-4 w-4" /> CSV
             </Button>
           </div>
@@ -348,7 +425,7 @@ export default function ModeratorPerformancePage() {
           {[...Array(8)].map((_, i) => <Skeleton key={i} className="h-28" />)}
         </div>
       ) : data && (
-        <>
+        <div ref={viewRef} className="space-y-6">
           {/* KPI cards (team) */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <Kpi title="رسائل مردود عليها" icon={MessageSquare} value={fmtNum(team!.msgsReplied)}
@@ -379,7 +456,10 @@ export default function ModeratorPerformancePage() {
           {/* Comparison table */}
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
-              <CardTitle className="text-lg">جدول المقارنة التفصيلي</CardTitle>
+              <div>
+                <CardTitle className="text-lg">جدول المقارنة التفصيلي</CardTitle>
+                <CardDescription>اضغط على أي صف لعرض تفاصيل المودريتور</CardDescription>
+              </div>
               <Badge variant="outline">{visibleMods.length} مودريتور</Badge>
             </CardHeader>
             <CardContent>
@@ -402,11 +482,12 @@ export default function ModeratorPerformancePage() {
                   </TableHeader>
                   <TableBody>
                     {visibleMods.map(m => (
-                      <TableRow key={m.uid}>
+                      <TableRow key={m.uid} onClick={() => setDrillUid(m.uid)} className="cursor-pointer hover:bg-muted/50">
                         <TableCell className="font-medium">
                           <span className="inline-flex items-center gap-2">
                             <span className="h-2.5 w-2.5 rounded-full" style={{ background: colorByUid[m.uid] }} />
                             {m.name}
+                            <Eye className="h-3.5 w-3.5 text-muted-foreground/60" />
                           </span>
                         </TableCell>
                         <TableCell className="text-center font-medium">{m.msgsReplied}</TableCell>
@@ -439,20 +520,26 @@ export default function ModeratorPerformancePage() {
           {/* Charts */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Ranking bar */}
+            <div ref={rankRef}>
             <Card>
               <CardHeader className="flex flex-row items-center justify-between gap-2">
                 <div>
                   <CardTitle className="text-base">ترتيب المودريتور</CardTitle>
                   <CardDescription>حسب المؤشر المختار</CardDescription>
                 </div>
-                <Select value={rankMetric} onValueChange={v => setRankMetric(v as RankMetric)}>
-                  <SelectTrigger className="w-40 h-8 text-xs"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {(Object.keys(rankMetricLabel) as RankMetric[]).map(k => (
-                      <SelectItem key={k} value={k}>{rankMetricLabel[k]}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <div className="flex items-center gap-1">
+                  <Select value={rankMetric} onValueChange={v => setRankMetric(v as RankMetric)}>
+                    <SelectTrigger className="w-40 h-8 text-xs"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {(Object.keys(rankMetricLabel) as RankMetric[]).map(k => (
+                        <SelectItem key={k} value={k}>{rankMetricLabel[k]}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button variant="ghost" size="icon" className="h-8 w-8" title="تصدير صورة" onClick={() => exportPng(rankRef.current, 'ranking')}>
+                    <ImageDown className="h-4 w-4" />
+                  </Button>
+                </div>
               </CardHeader>
               <CardContent>
                 <ResponsiveContainer width="100%" height={Math.max(260, rankData.length * 38)}>
@@ -468,47 +555,84 @@ export default function ModeratorPerformancePage() {
                 </ResponsiveContainer>
               </CardContent>
             </Card>
+            </div>
 
-            {/* Trend line */}
+            {/* Trend line / small-multiples (P5) */}
+            <div ref={trendRef}>
             <Card>
               <CardHeader className="flex flex-row items-center justify-between gap-2">
                 <div>
                   <CardTitle className="text-base">الاتجاه عبر الوقت</CardTitle>
-                  <CardDescription>كل مودريتور بلونه</CardDescription>
+                  <CardDescription>{smallMultiples ? 'رسم مصغّر لكل مودريتور · الرمادي = متوسط الفريق' : 'كل مودريتور بلونه · الرمادي = متوسط الفريق'}</CardDescription>
                 </div>
-                <Select value={trendMetric} onValueChange={v => setTrendMetric(v as TrendMetric)}>
-                  <SelectTrigger className="w-32 h-8 text-xs"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {(Object.keys(trendMetricLabel) as TrendMetric[]).map(k => (
-                      <SelectItem key={k} value={k}>{trendMetricLabel[k]}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <div className="flex items-center gap-1">
+                  <Select value={trendMetric} onValueChange={v => setTrendMetric(v as TrendMetric)}>
+                    <SelectTrigger className="w-32 h-8 text-xs"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {(Object.keys(trendMetricLabel) as TrendMetric[]).map(k => (
+                        <SelectItem key={k} value={k}>{trendMetricLabel[k]}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button variant="ghost" size="icon" className="h-8 w-8" title="تصدير صورة" onClick={() => exportPng(trendRef.current, 'trend')}>
+                    <ImageDown className="h-4 w-4" />
+                  </Button>
+                </div>
               </CardHeader>
               <CardContent>
-                <ResponsiveContainer width="100%" height={300}>
-                  <LineChart data={trendData} margin={{ left: 0, right: 10 }}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                    <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
-                    <Tooltip />
-                    {visibleMods.length <= 6 && <Legend />}
+                {smallMultiples ? (
+                  <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
                     {visibleMods.map(m => (
-                      <Line key={m.uid} type="monotone" dataKey={m.uid} name={m.name.split(' ')[0]}
-                        stroke={colorByUid[m.uid]} dot={false} strokeWidth={2} />
+                      <div key={m.uid} className="border rounded-lg p-2">
+                        <div className="flex items-center gap-1.5 mb-1">
+                          <span className="h-2 w-2 rounded-full shrink-0" style={{ background: colorByUid[m.uid] }} />
+                          <span className="text-xs font-medium truncate">{m.name.split(' ')[0]}</span>
+                        </div>
+                        <ResponsiveContainer width="100%" height={110}>
+                          <LineChart data={trendData} margin={{ left: -22, right: 4, top: 4, bottom: 0 }}>
+                            <XAxis dataKey="date" tick={{ fontSize: 8 }} interval="preserveStartEnd" />
+                            <YAxis tick={{ fontSize: 8 }} allowDecimals={false} width={26} />
+                            <Tooltip />
+                            <Line type="monotone" dataKey="__avg" stroke={TEAM_COLOR} strokeDasharray="3 3" dot={false} strokeWidth={1.5} />
+                            <Line type="monotone" dataKey={m.uid} stroke={colorByUid[m.uid]} dot={false} strokeWidth={2} />
+                          </LineChart>
+                        </ResponsiveContainer>
+                      </div>
                     ))}
-                  </LineChart>
-                </ResponsiveContainer>
+                  </div>
+                ) : (
+                  <ResponsiveContainer width="100%" height={300}>
+                    <LineChart data={trendData} margin={{ left: 0, right: 10 }}>
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                      <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
+                      <Tooltip />
+                      <Legend />
+                      <Line type="monotone" dataKey="__avg" name="متوسط الفريق" stroke={TEAM_COLOR} strokeDasharray="4 4" dot={false} strokeWidth={1.5} />
+                      {visibleMods.map(m => (
+                        <Line key={m.uid} type="monotone" dataKey={m.uid} name={m.name.split(' ')[0]}
+                          stroke={colorByUid[m.uid]} dot={false} strokeWidth={2} />
+                      ))}
+                    </LineChart>
+                  </ResponsiveContainer>
+                )}
               </CardContent>
             </Card>
+            </div>
           </div>
 
           {/* Ratings distribution + Cost vs revenue */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div ref={ratingsRef}>
             <Card>
-              <CardHeader>
-                <CardTitle className="text-base">توزيع التقييمات لكل مودريتور</CardTitle>
-                <CardDescription>ممتاز / جيد / ضعيف / بدون تقييم</CardDescription>
+              <CardHeader className="flex flex-row items-start justify-between gap-2">
+                <div>
+                  <CardTitle className="text-base">توزيع التقييمات لكل مودريتور</CardTitle>
+                  <CardDescription>ممتاز / جيد / ضعيف / بدون تقييم</CardDescription>
+                </div>
+                <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" title="تصدير صورة" onClick={() => exportPng(ratingsRef.current, 'ratings')}>
+                  <ImageDown className="h-4 w-4" />
+                </Button>
               </CardHeader>
               <CardContent>
                 <ResponsiveContainer width="100%" height={Math.max(260, ratingsData.length * 38)}>
@@ -526,11 +650,18 @@ export default function ModeratorPerformancePage() {
                 </ResponsiveContainer>
               </CardContent>
             </Card>
+            </div>
 
+            <div ref={costRef}>
             <Card>
-              <CardHeader>
-                <CardTitle className="text-base">التكلفة مقابل الإيراد (يومي)</CardTitle>
-                <CardDescription>الأعمدة = الإيراد · الخط = مصروف الإعلان شامل الضريبة</CardDescription>
+              <CardHeader className="flex flex-row items-start justify-between gap-2">
+                <div>
+                  <CardTitle className="text-base">التكلفة مقابل الإيراد (يومي)</CardTitle>
+                  <CardDescription>الأعمدة = الإيراد · الخط = مصروف الإعلان شامل الضريبة</CardDescription>
+                </div>
+                <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" title="تصدير صورة" onClick={() => exportPng(costRef.current, 'cost-vs-revenue')}>
+                  <ImageDown className="h-4 w-4" />
+                </Button>
               </CardHeader>
               <CardContent>
                 <ResponsiveContainer width="100%" height={300}>
@@ -550,13 +681,92 @@ export default function ModeratorPerformancePage() {
                 )}
               </CardContent>
             </Card>
+            </div>
           </div>
 
           <p className="text-xs text-muted-foreground text-center">
             التكلفة لكل مودريتور تقديرية (مصروف الإعلان على مستوى الحساب كله، موزّع حسب عدد الرسائل) — التكلفة على مستوى الفريق دقيقة. التقييم ممتاز = 5/'ممتاز'، والتأخير = رد بعد 30 دقيقة.
           </p>
-        </>
+        </div>
       )}
+
+      {/* ── P3: per-moderator drill modal ── */}
+      <Dialog open={!!drillUid} onOpenChange={(o) => { if (!o) setDrillUid(null); }}>
+        <DialogContent className="w-[95vw] max-w-3xl max-h-[90vh] overflow-y-auto">
+          {drillMod && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <span className="h-3 w-3 rounded-full" style={{ background: colorByUid[drillMod.uid] }} />
+                  {drillMod.name}
+                </DialogTitle>
+                <DialogDescription>تفاصيل أداء المودريتور خلال الفترة المختارة</DialogDescription>
+              </DialogHeader>
+
+              {/* stat strip */}
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                {[
+                  { l: 'رسائل', v: fmtNum(drillMod.msgsReplied) },
+                  { l: 'وسيط الرد', v: fmtTime(drillMod.medianResponseSec) },
+                  { l: 'p90 الرد', v: fmtTime(drillMod.p90ResponseSec) },
+                  { l: 'متأخر', v: `${drillMod.lateRate}%` },
+                  { l: 'تحويل', v: `${drillMod.conversionRate}%` },
+                  { l: 'اشتروا', v: fmtNum(drillMod.buyers) },
+                  { l: 'إيراد', v: fmtNum(drillMod.revenue) },
+                  { l: 'تغطية تقييم', v: `${drillMod.ratingCoverage}%` },
+                ].map((s, i) => (
+                  <div key={i} className="rounded-lg border p-2 text-center">
+                    <p className="text-[11px] text-muted-foreground">{s.l}</p>
+                    <p className="text-sm font-bold mt-0.5">{s.v}</p>
+                  </div>
+                ))}
+              </div>
+
+              {/* ratings chips */}
+              <div className="flex flex-wrap gap-2">
+                <Badge variant="outline" className="text-emerald-600 border-emerald-300">ممتاز {drillMod.ratingExcellent}</Badge>
+                <Badge variant="outline" className="text-blue-600 border-blue-300">جيد {drillMod.ratingGood}</Badge>
+                <Badge variant="outline" className="text-red-600 border-red-300">ضعيف {drillMod.ratingPoor}</Badge>
+                <Badge variant="outline" className="text-muted-foreground">بدون {drillMod.noRating}</Badge>
+              </div>
+
+              {/* response-time distribution */}
+              <div>
+                <p className="text-sm font-medium mb-1 flex items-center gap-1.5">
+                  <Gauge className="h-4 w-4 text-teal-600" /> توزيع زمن الرد
+                  <span className="text-xs text-muted-foreground font-normal">({drillMod.respCount} رد · وسيط {fmtTime(drillMod.medianResponseSec)} · p90 {fmtTime(drillMod.p90ResponseSec)})</span>
+                </p>
+                <ResponsiveContainer width="100%" height={180}>
+                  <BarChart data={drillBuckets} margin={{ left: 0, right: 10 }}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                    <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
+                    <Tooltip />
+                    <Bar dataKey="count" name="عدد الردود" fill={colorByUid[drillMod.uid]} radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+
+              {/* daily breakdown for this moderator */}
+              <div>
+                <p className="text-sm font-medium mb-1">النشاط اليومي (رسائل + إيراد)</p>
+                <ResponsiveContainer width="100%" height={200}>
+                  <ComposedChart data={drillDaily} margin={{ left: 0, right: 10 }}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="date" tick={{ fontSize: 10 }} />
+                    <YAxis yAxisId="left" tick={{ fontSize: 10 }} allowDecimals={false} />
+                    <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 10 }} />
+                    <Tooltip />
+                    <Legend />
+                    <Bar yAxisId="left" dataKey="msgs" name="رسائل" fill={colorByUid[drillMod.uid]} radius={[3, 3, 0, 0]} />
+                    <Line yAxisId="right" type="monotone" dataKey="revenue" name="إيراد" stroke="#10b981" dot={false} strokeWidth={2} />
+                  </ComposedChart>
+                </ResponsiveContainer>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
