@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 
 interface CopilotVariant {
-  style: 'warm' | 'value' | 'closing';
+  style: 'reply';
   label: string;
   emoji: string;
   description: string;
@@ -53,20 +53,10 @@ const HINT_LEVEL_STYLES: Record<CopilotHint['level'], string> = {
 };
 
 const VARIANT_STYLES: Record<CopilotVariant['style'], { border: string; bg: string; button: string }> = {
-  warm: {
-    border: 'border-emerald-200 dark:border-emerald-800/60',
-    bg: 'bg-emerald-50/50 dark:bg-emerald-900/10',
-    button: 'bg-emerald-600 hover:bg-emerald-700',
-  },
-  value: {
-    border: 'border-amber-200 dark:border-amber-800/60',
-    bg: 'bg-amber-50/50 dark:bg-amber-900/10',
-    button: 'bg-amber-600 hover:bg-amber-700',
-  },
-  closing: {
-    border: 'border-rose-200 dark:border-rose-800/60',
-    bg: 'bg-rose-50/50 dark:bg-rose-900/10',
-    button: 'bg-rose-600 hover:bg-rose-700',
+  reply: {
+    border: 'border-purple-200 dark:border-purple-800/60',
+    bg: 'bg-purple-50/50 dark:bg-purple-900/10',
+    button: 'bg-purple-600 hover:bg-purple-700',
   },
 };
 
@@ -334,7 +324,7 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
               ) : (
                 <Zap className="h-3 w-3" />
               )}
-              {variants.length > 0 ? 'تجديد الردود' : 'اقترح ٣ ردود'}
+              {variants.length > 0 ? 'تجديد الرد' : 'اقترح رد'}
             </Button>
             <Button
               size="sm"
@@ -453,7 +443,7 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
             </div>
           )}
 
-          {/* 3 Variants */}
+          {/* Suggested reply */}
           {variants.length > 0 && (
             <div className="grid gap-2 pt-1">
               {variants.map((v, vi) => {
@@ -508,7 +498,7 @@ export function CopilotPanel({ conversationId, clientName, onUseReply, onSendRep
           {variantsLoading && variants.length === 0 && (
             <div className="flex items-center justify-center gap-2 py-3 text-xs text-purple-700 dark:text-purple-300">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>جاري توليد ٣ ردود مختلفة (دافئ / قيمة / إغلاق)...</span>
+              <span>جاري توليد الرد المقترح...</span>
             </div>
           )}
         </div>

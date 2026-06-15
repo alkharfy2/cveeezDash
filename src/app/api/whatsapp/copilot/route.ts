@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { rateLimit } from '@/lib/rate-limiter';
 import { getConversationMessages } from '@/lib/whatsapp-firestore';
-import { generateAllVariants } from '@/ai/flows/copilot-variants';
+import { generateAutoReply } from '@/ai/flows/whatsapp-ai';
 import {
   computeLiveHints,
   getQuickSnippets,
@@ -161,20 +161,24 @@ export async function POST(request: NextRequest) {
           );
         }
 
-        // Single Gemini call returns all 3 styles — sends the large pricing header +
-        // enriched context ONCE instead of 3x (was 3 separate calls per click).
-        let out: { warm: string; value: string; closing: string };
+        // ONE context-aware reply from the SAME low-pressure engine the auto-webhook
+        // uses (generateAutoReply) — so the suggestion matches exactly what the AI
+        // would send, and inherits its full fallback chain (Gemini → Zen → Groq →
+        // NVIDIA → deterministic). Replaces the old 3-style warm/value/closing menu,
+        // which forced a "closing/value" variant even when the moment called for calm.
+        let reply: string;
         try {
-          out = await generateAllVariants(input);
+          const out = await generateAutoReply(input);
+          reply = (out.reply || '').trim();
         } catch (genErr) {
           const errText = genErr instanceof Error ? `${genErr.name}: ${genErr.message}` : String(genErr);
           const isQuota = /RESOURCE_EXHAUSTED|429|Too Many Requests|quota|rate-limit|rate limit/i.test(errText);
-          console.warn('[copilot] variants generation failed:', errText);
+          console.warn('[copilot] reply generation failed:', errText);
           return NextResponse.json(
             {
               error: isQuota
                 ? 'خدمة AI وصلت للحد المؤقت. جرّب بعد دقيقة.'
-                : 'تعذر توليد الردود حاليًا.',
+                : 'تعذر توليد الرد حاليًا.',
               code: isQuota ? 'ai_quota_exhausted' : 'ai_failed',
               details: errText,
             },
@@ -182,27 +186,20 @@ export async function POST(request: NextRequest) {
           );
         }
 
-        const styles: ('warm' | 'value' | 'closing')[] = ['warm', 'value', 'closing'];
-        const variants: CopilotVariant[] = [];
-        for (const style of styles) {
-          const reply = out[style]?.trim();
-          if (!reply) continue;
-          const meta = VARIANT_META[style];
-          variants.push({
-            style,
-            label: meta.label,
-            emoji: meta.emoji,
-            description: meta.description,
-            reply,
-          });
-        }
-
-        if (variants.length === 0) {
+        if (!reply) {
           return NextResponse.json(
-            { error: 'تعذر توليد الردود حاليًا.', code: 'ai_failed' },
+            { error: 'تعذر توليد الرد حاليًا.', code: 'ai_failed' },
             { status: 500 }
           );
         }
+
+        const variants: CopilotVariant[] = [{
+          style: 'reply',
+          label: VARIANT_META.reply.label,
+          emoji: VARIANT_META.reply.emoji,
+          description: VARIANT_META.reply.description,
+          reply,
+        }];
 
         return NextResponse.json({ success: true, data: { variants } });
       }

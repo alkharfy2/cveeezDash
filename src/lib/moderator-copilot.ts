@@ -2,7 +2,8 @@
  * Moderator Co-Pilot — Real-time AI assistance for human moderators.
  *
  * Provides:
- *   1. Three reply variants (warm/value/closing) for moderator to choose from
+ *   1. ONE suggested reply (from the same low-pressure generateAutoReply engine the
+ *      auto-webhook uses) for the moderator to review/edit/send
  *   2. Live hints (lead score, signals, alerts) derived from conversation state
  *   3. Quick snippets (top successful replies + objection-playbook entries)
  *   4. Mistake guard (validates moderator-typed message before send)
@@ -15,7 +16,10 @@ import { OBJECTION_PLAYBOOK } from '@/lib/objection-playbook';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
 
-export type VariantStyle = 'warm' | 'value' | 'closing';
+// Single suggestion now (was warm/value/closing). One context-aware reply that picks
+// the right move for the moment — matching how the real winning moderators talk — is
+// less likely to nudge toward a pushy "closing/value" variant than a 3-style menu.
+export type VariantStyle = 'reply';
 
 export interface CopilotVariant {
   style: VariantStyle;
@@ -52,20 +56,10 @@ export interface ModeratorMessageValidation {
 // ─── 1. Variants ───────────────────────────────────────────────────────────
 
 export const VARIANT_META: Record<VariantStyle, { label: string; emoji: string; description: string }> = {
-  warm: {
-    label: 'دافئ',
-    emoji: '🟢',
-    description: 'سؤال تشخيصي بدون ضغط — للعميل الجديد أو المتردد',
-  },
-  value: {
-    label: 'قيمة + سعر',
-    emoji: '🟡',
-    description: 'اعرض الفايدة + السعر — للعميل المهتم اللي بيسأل',
-  },
-  closing: {
-    label: 'إغلاق',
-    emoji: '🔴',
-    description: 'اطلب التزام مباشر — للعميل اللي قال "هبدأ" أو ساخن جداً',
+  reply: {
+    label: 'الرد المقترح',
+    emoji: '💬',
+    description: 'مقترح حسب سياق المحادثة — راجعه وعدّله قبل الإرسال',
   },
 };
 
@@ -177,7 +171,7 @@ function deriveHintsFromContext(ctx: HintsContext): CopilotHint[] {
       icon: '🔥',
       title: 'عميل ساخن جداً — رد فوراً',
       detail: `Lead score: ${ctx.leadScore ?? '?'}/100`,
-      suggestedAction: 'استخدم رد الإغلاق المباشر',
+      suggestedAction: 'اعرض السعر المناسب + خطوة الدفع بهدوء',
     });
   } else if (ctx.leadLevel === 'hot') {
     hints.push({
@@ -284,7 +278,7 @@ function deriveHintsFromContext(ctx: HintsContext): CopilotHint[] {
       level: 'info',
       icon: '😟',
       title: 'العميل متردد',
-      suggestedAction: 'اعرض social proof + ضمان استرداد',
+      suggestedAction: 'طمّنه بضمان الاسترداد + التعديلات المجانية + نموذج من مجاله، واعرض دفع 50/50',
     });
   } else if (ctx.emotionalTone === 'frustrated') {
     hints.push({
@@ -329,21 +323,21 @@ const STATIC_SNIPPETS: CopilotSnippet[] = [
     category: 'trust',
   },
   {
-    id: 'social_proof_1200',
-    label: '👥 Social Proof',
-    text: 'خدمنا أكتر من 1200 عميل الشهر اللي فات، 95% منهم اتقبلوا في وظائف. هنبعتلك تقييمات حقيقية لو حابب.',
+    id: 'real_proof',
+    label: '🌟 إثبات حقيقي',
+    text: 'نسيب الشغل يتكلم 🌟 فيه ضمان استرداد كامل وتعديلات مجانية لحد ما حضرتك ترضى. تحب أبعتلك نماذج وتقييمات حقيقية من عملائنا؟',
     category: 'trust',
   },
   {
-    id: 'pricing_anchor',
-    label: '💰 عرض الباقات',
-    text: 'الباقة الشاملة (ATS + Standard + LinkedIn): 750ج، أو باقة ATS + Cover Letter + LinkedIn: 650ج، أو لو هتبدأ بـ ATS لوحدها: 250ج. تحب نبدأ بإيه؟',
+    id: 'pricing_options',
+    label: '💰 الباقات والأسعار',
+    text: 'CV Ats 250 ج + Cover letter مجاني. ولو حابب تجمّع خدمات: ATS + LinkedIn 650، أو الباقة الشاملة (ATS + Standard + LinkedIn) 750. تحب نبدأ بإيه؟',
     category: 'pricing',
   },
   {
     id: 'closing_today',
-    label: '✅ إغلاق فوري',
-    text: 'تمام، جاهزين نبدأ النهارده. ابعتلي بياناتك الأساسية + الوظيفة المستهدفة، وهبعتلك رابط الدفع فوراً.',
+    label: '✅ نبدأ الشغل',
+    text: 'تمام، نبدأ الشغل أول ما يتم الدفع. ابعتلي بياناتك الأساسية + الوظيفة المستهدفة، وفي انتظار اسكرين الدفع عشان نبدأ.',
     category: 'closing',
   },
   {
