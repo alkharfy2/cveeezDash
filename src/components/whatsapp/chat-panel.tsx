@@ -1845,7 +1845,11 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                       } else if (result.capiEvent === 'Purchase' && result.capiSent === true) {
                         toast({ title: 'تم إرسال Purchase event كامل لفيسبوك ✅' });
                       } else if (result.capiSent === false) {
-                        toast({
+                        const skipped = typeof result.capiError === 'string' && /skip|value/i.test(result.capiError);
+                        toast(skipped ? {
+                          title: 'تم حفظ التصنيف ✅',
+                          description: 'مفيش مبلغ بيع مسجّل للمحادثة — فما اتبعتش عملية شراء لفيسبوك. سجّل البيع (المبلغ) عشان يتبعت ويتحسب في الإعلانات.',
+                        } : {
                           title: 'تم حفظ التصنيف — لكن إرسال فيسبوك (Meta) فشل ❌',
                           description: result.capiError || 'تأكد من صلاحية CAPI_ACCESS_TOKEN في إعدادات Vercel (قد يكون التوكن منتهي)',
                           variant: 'destructive',
@@ -2120,7 +2124,11 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                       } else if (result.capiEvent === 'Purchase' && result.capiSent === true) {
                         toast({ title: 'تم إرسال Purchase event كامل لفيسبوك ✅' });
                       } else if (result.capiSent === false) {
-                        toast({
+                        const skipped = typeof result.capiError === 'string' && /skip|value/i.test(result.capiError);
+                        toast(skipped ? {
+                          title: 'تم حفظ الحالة ✅',
+                          description: 'مفيش مبلغ بيع مسجّل للمحادثة — فما اتبعتش عملية شراء لفيسبوك. سجّل البيع (المبلغ) عشان يتبعت ويتحسب في الإعلانات.',
+                        } : {
                           title: 'تم حفظ الـ tag — لكن إرسال فيسبوك فشل',
                           description: result.capiError || 'تأكد من صلاحية CAPI_ACCESS_TOKEN في إعدادات Vercel',
                           variant: 'destructive',
