@@ -159,56 +159,6 @@ export async function removeUsersFromAudience(
   }
 }
 
-/** Upload hashed phone + plain purchase value (LTV) — the source data a
- *  VALUE-BASED lookalike needs. Phone is hashed; LTV is sent in the clear. */
-export async function addUsersWithValueToAudience(
-  audienceId: string,
-  rows: { phone: string; value: number }[]
-): Promise<{ numReceived: number; error?: string }> {
-  const accessToken = process.env.FACEBOOK_ACCESS_TOKEN;
-  if (!accessToken || rows.length === 0) {
-    return { numReceived: 0 };
-  }
-
-  let totalReceived = 0;
-  let lastError: string | undefined;
-  const BATCH_SIZE = 10000;
-  for (let i = 0; i < rows.length; i += BATCH_SIZE) {
-    const batch = rows.slice(i, i + BATCH_SIZE);
-    const hashedData = batch.map(r => [hashPhone(r.phone), String(Math.round(r.value * 100) / 100)]);
-
-    try {
-      const response = await fetch(
-        `${FACEBOOK_GRAPH_URL}/${FACEBOOK_API_VERSION}/${audienceId}/users`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${accessToken}`,
-          },
-          body: JSON.stringify({
-            payload: { schema: ['PHONE', 'LTV'], data: hashedData },
-            customer_consent: true,
-          }),
-        }
-      );
-
-      const result = await response.json();
-      if (!response.ok || result.error) {
-        lastError = result.error?.message || `HTTP ${response.status}`;
-        console.error('Facebook add users (value) error:', result.error || result);
-        continue;
-      }
-      totalReceived += result.num_received || batch.length;
-    } catch (error) {
-      lastError = error instanceof Error ? error.message : 'network error';
-      console.error('Facebook add users (value) request failed:', error);
-    }
-  }
-
-  return { numReceived: totalReceived, error: totalReceived === 0 ? lastError : undefined };
-}
-
 /** Find a custom audience by exact name, creating it if absent. */
 async function findOrCreateAudience(name: string, description: string): Promise<string | null> {
   const accessToken = process.env.FACEBOOK_ACCESS_TOKEN;
@@ -287,12 +237,16 @@ const VALUE_AUDIENCE_NAME = 'CVeeez Purchasers (Value)';
 const VALUE_AUDIENCE_DESCRIPTION = 'مشترو CVeeez مع إجمالي قيمة الشراء — مصدر lookalike قائم على القيمة';
 
 /**
- * Build/refresh a phone + lifetime-value custom audience from the `sales`
- * collection. This is the source you then turn into a VALUE-BASED lookalike in
- * Ads Manager so Meta finds people similar to your HIGHEST-value buyers.
+ * Build/refresh a custom audience of CONFIRMED BUYERS (clients with totalSpent>0,
+ * 1900+), the seed for a lookalike that finds "people similar to your buyers".
  *
- * Uses the app's getDb() (which lazily initializes Firebase Admin) so a cold,
- * direct call to the endpoint still works — the raw getApps() check used to bail.
+ * Note: we upload PHONE only. Meta's /users endpoint rejects "LTV" in the schema
+ * (#100 Raw PII type invalid), so true per-user value can't be sent this way — to
+ * make it a VALUE-BASED lookalike (weighted toward your HIGHEST-value buyers),
+ * upload a phone+value CSV via Ads Manager, whose UI handles the value format.
+ *
+ * Uses the app's getDb() (lazily initializes Firebase Admin) so a cold, direct
+ * call to the endpoint still works — the raw getApps() check used to bail.
  */
 export async function syncPurchaseValueAudience(): Promise<{
   synced: number;
@@ -342,11 +296,8 @@ export async function syncPurchaseValueAudience(): Promise<{
     return { synced: 0, audienceId: null, candidates: rows.length, reason: 'audience-create-failed' };
   }
 
-  const result = await addUsersWithValueToAudience(audienceId, rows);
-  return {
-    synced: result.numReceived,
-    audienceId,
-    candidates: rows.length,
-    reason: result.error ? `upload-error: ${result.error}` : undefined,
-  };
+  // PHONE-only upload (reliable). rows already filtered to payers (value>0).
+  const phones = rows.map(r => r.phone);
+  const result = await addUsersToAudience(audienceId, phones);
+  return { synced: result.numReceived, audienceId, candidates: rows.length };
 }
