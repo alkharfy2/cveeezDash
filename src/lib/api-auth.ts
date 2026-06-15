@@ -5,6 +5,11 @@ import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
 
 export const OPERATOR_ROLES = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
 
+// Every internal staff role (operators + designers + designer_manager). Used by
+// read-only routes that any logged-in team member may call, e.g. the live
+// moderators board.
+export const STAFF_ROLES = ['admin', 'moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'];
+
 export interface Operator {
   uid: string;
   role: string;
@@ -42,6 +47,31 @@ export async function requireOperator(request: Request): Promise<Operator | Next
   const snap = await getAdminDb().collection('users').doc(decoded.uid).get();
   const data = (snap.data() || {}) as { role?: string; name?: string };
   if (!data.role || !OPERATOR_ROLES.includes(data.role)) {
+    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  }
+
+  return {
+    uid: decoded.uid,
+    role: data.role,
+    name: data.name || decoded.name || 'Unknown',
+  };
+}
+
+/**
+ * Require any logged-in internal staff member (incl. designers). For read-only
+ * routes that the whole team may view, like the live moderators board.
+ */
+export async function requireStaff(request: Request): Promise<Operator | NextResponse> {
+  const authHeader = request.headers.get('authorization') || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+  if (!token) return retryableUnauthorized('unauthorized');
+
+  const decoded = await getAdminAuth().verifyIdToken(token).catch(() => null);
+  if (!decoded?.uid) return retryableUnauthorized('invalid_token');
+
+  const snap = await getAdminDb().collection('users').doc(decoded.uid).get();
+  const data = (snap.data() || {}) as { role?: string; name?: string };
+  if (!data.role || !STAFF_ROLES.includes(data.role)) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
 

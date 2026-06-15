@@ -96,6 +96,20 @@ service cloud.firestore {
       }
     }
 
+    // Activity log (سجل النشاط) — feeds the moderators-live board, the
+    // attendance report and the dashboard activity feed. Any authenticated
+    // staff member appends their own events (login, conversation_opened,
+    // moderator_reply_sent, …); the server (Admin SDK) bypasses these rules.
+    match /activities/{activityId} {
+      // القراءة: أي مستخدم مصادق (لوحة المودريتورز مرئية للكل)
+      allow read: if isAuthenticated();
+      // الإنشاء: أي مستخدم مصادق (نفس نمط notifications/taskComments — سجل داخلي)
+      allow create: if isAuthenticated();
+      // لا تعديل من الكلاينت؛ الحذف للأدمن فقط
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
     // Tasks collection
     match /tasks/{taskId} {
       // ── Delivery + payment-gate integrity ──────────────────────────────
