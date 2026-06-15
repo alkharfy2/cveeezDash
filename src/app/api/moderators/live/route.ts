@@ -25,6 +25,7 @@ let usersCache: { at: number; list: TrackedUser[] } | null = null;
 const USERS_TTL_MS = 5 * 60_000;
 
 let snapshotCache: { at: number; payload: unknown } | null = null;
+let inflightSnapshot: Promise<unknown> | null = null;
 const SNAPSHOT_TTL_MS = 15_000;
 
 function tsToMs(ts: unknown): number {
@@ -64,13 +65,21 @@ async function loadTrackedUsers(): Promise<TrackedUser[]> {
  */
 async function loadTodayActivities(db: ReturnType<typeof getAdminDb>, dayStart: number) {
   const since = new Date(dayStart);
+  // Explicit upper bound so a clock-skewed (future-dated) activity can't leak
+  // into today's stats. In practice `now < until` anyway, so this rarely
+  // excludes anything — it just makes "today" exact.
+  const until = new Date(dayStart + 24 * 60 * 60_000);
   try {
     return await db.collection('activities')
       .where('entityType', '==', 'conversation')
       .where('createdAt', '>=', since)
+      .where('createdAt', '<', until)
       .get();
   } catch {
-    return db.collection('activities').where('createdAt', '>=', since).get();
+    return await db.collection('activities')
+      .where('createdAt', '>=', since)
+      .where('createdAt', '<', until)
+      .get();
   }
 }
 
@@ -122,15 +131,27 @@ async function buildSnapshot() {
   return { rows, dayStartMs: dayStart, generatedAt: Date.now() };
 }
 
+/**
+ * Returns a fresh-enough snapshot, coalescing concurrent cache-misses onto a
+ * single in-flight build so a burst of viewers can't each trigger their own
+ * (expensive) Firestore reads.
+ */
+async function getSnapshot(): Promise<unknown> {
+  if (snapshotCache && Date.now() - snapshotCache.at < SNAPSHOT_TTL_MS) return snapshotCache.payload;
+  if (inflightSnapshot) return inflightSnapshot;
+  inflightSnapshot = buildSnapshot()
+    .then((payload) => { snapshotCache = { at: Date.now(), payload }; return payload; })
+    .finally(() => { inflightSnapshot = null; });
+  return inflightSnapshot;
+}
+
 export async function GET(request: Request) {
   const staff = await requireStaff(request);
   if (staff instanceof NextResponse) return staff;
 
   try {
-    if (!snapshotCache || Date.now() - snapshotCache.at >= SNAPSHOT_TTL_MS) {
-      snapshotCache = { at: Date.now(), payload: await buildSnapshot() };
-    }
-    return NextResponse.json({ ok: true, ...(snapshotCache.payload as object) });
+    const payload = await getSnapshot();
+    return NextResponse.json({ ok: true, ...(payload as object) });
   } catch (err) {
     console.error('[moderators/live] error', err);
     return NextResponse.json({ error: String(err) }, { status: 500 });

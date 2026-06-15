@@ -110,7 +110,9 @@ export function computeModeratorDay(activities: SessionActivity[]): ModeratorDay
     activeMinutes: sessions.reduce((s, x) => s + x.durationMin, 0),
     replies: acts.filter((a) => a.type === 'moderator_reply_sent').length,
     conversationsOpened: acts.filter((a) => a.type === 'conversation_opened').length,
-    aiObserved: acts.filter((a) => a.type === 'ai_reply_observed').length,
+    // Both AI-engagement types (observed + moderator-intervened) count here so
+    // every ENGAGEMENT_TYPES event lands in exactly one named bucket.
+    aiObserved: acts.filter((a) => a.type === 'ai_reply_observed' || a.type === 'ai_reply_intervened').length,
     distinctClients: dayClients.size,
     totalEvents: acts.length,
     sessions,

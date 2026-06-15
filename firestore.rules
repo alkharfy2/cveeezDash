@@ -103,8 +103,10 @@ service cloud.firestore {
     match /activities/{activityId} {
       // القراءة: أي مستخدم مصادق (لوحة المودريتورز مرئية للكل)
       allow read: if isAuthenticated();
-      // الإنشاء: أي مستخدم مصادق (نفس نمط notifications/taskComments — سجل داخلي)
-      allow create: if isAuthenticated();
+      // الإنشاء: الموظفون فقط — العميل (role='client') ممنوع يزوّر أحداث نشاط
+      // تغذّي الحضور/الرواتب. read واحد على users (مثل قواعد tasks/clients).
+      allow create: if isAuthenticated() &&
+        getUserRole() in ['admin', 'moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'];
       // لا تعديل من الكلاينت؛ الحذف للأدمن فقط
       allow update: if false;
       allow delete: if isAdmin();
