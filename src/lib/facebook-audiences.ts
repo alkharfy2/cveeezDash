@@ -55,6 +55,7 @@ export async function createCustomAudience(
 
 interface AddUsersResult {
   numReceived: number;
+  error?: string;
 }
 
 export async function addUsersToAudience(
@@ -73,6 +74,7 @@ export async function addUsersToAudience(
   }
 
   let totalReceived = 0;
+  let lastError: string | undefined;
 
   // Batch: 10,000 max per request
   const BATCH_SIZE = 10000;
@@ -102,17 +104,19 @@ export async function addUsersToAudience(
       const result = await response.json();
 
       if (!response.ok || result.error) {
+        lastError = result.error?.message || `HTTP ${response.status}`;
         console.error('Facebook add users error:', result.error || result);
         continue;
       }
 
       totalReceived += result.num_received || batch.length;
     } catch (error) {
+      lastError = error instanceof Error ? error.message : 'network error';
       console.error('Facebook add users request failed:', error);
     }
   }
 
-  return { numReceived: totalReceived };
+  return { numReceived: totalReceived, error: totalReceived === 0 ? lastError : undefined };
 }
 
 export async function removeUsersFromAudience(
@@ -299,5 +303,10 @@ export async function syncPurchaseValueAudience(): Promise<{
   // PHONE-only upload (reliable). rows already filtered to payers (value>0).
   const phones = rows.map(r => r.phone);
   const result = await addUsersToAudience(audienceId, phones);
-  return { synced: result.numReceived, audienceId, candidates: rows.length };
+  return {
+    synced: result.numReceived,
+    audienceId,
+    candidates: rows.length,
+    reason: result.error ? `upload-error: ${result.error}` : undefined,
+  };
 }
