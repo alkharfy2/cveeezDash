@@ -16,6 +16,7 @@ export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
   const startDate = searchParams.get('start_date');
   const endDate = searchParams.get('end_date');
+  const wantDaily = searchParams.get('daily') === '1';
 
   const accessToken = process.env.FACEBOOK_ACCESS_TOKEN;
   const adAccountId = process.env.FACEBOOK_AD_ACCOUNT_ID;
@@ -44,6 +45,9 @@ export async function GET(request: NextRequest) {
       url.searchParams.append('date_preset', 'today');
     }
 
+    // Daily breakdown (one insight row per day) for cost-vs-revenue trends.
+    if (wantDaily) url.searchParams.append('time_increment', '1');
+
     const response = await fetch(url.toString());
     const data = await response.json();
 
@@ -63,6 +67,26 @@ export async function GET(request: NextRequest) {
         impressions: 0,
         clicks: 0,
         accountId: adAccountId.replace('act_', ''),
+        ...(wantDaily ? { daily: [] } : {}),
+      });
+    }
+
+    // Daily mode: sum across the per-day rows + return the series.
+    if (wantDaily) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const rows = data.data as any[];
+      const daily = rows.map(r => ({
+        date: r.date_start as string,
+        spend: parseFloat(r.spend) || 0,
+      }));
+      const totalSpend = daily.reduce((s, d) => s + d.spend, 0);
+      return NextResponse.json({
+        date: startDate || daily[0]?.date,
+        spend: totalSpend,
+        impressions: rows.reduce((s, r) => s + (parseInt(r.impressions) || 0), 0),
+        clicks: rows.reduce((s, r) => s + (parseInt(r.clicks) || 0), 0),
+        accountId: rows[0]?.account_id || adAccountId.replace('act_', ''),
+        daily,
       });
     }
 

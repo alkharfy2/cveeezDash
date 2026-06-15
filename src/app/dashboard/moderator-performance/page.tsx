@@ -16,16 +16,17 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
 import {
-  BarChart, Bar, Cell, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
+  BarChart, Bar, Cell, LineChart, Line, ComposedChart, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
   ResponsiveContainer,
 } from 'recharts';
 import {
   UserCheck, MessageSquare, DollarSign, Clock, TrendingUp, Star, Users,
   Download, RefreshCw, ChevronDown, AlertTriangle, ShoppingBag,
 } from 'lucide-react';
+import { Switch } from '@/components/ui/switch';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
-import { getAdSpendByDateRange } from '@/lib/facebook-ads-service';
+import { getAdSpendDailyByDateRange } from '@/lib/facebook-ads-service';
 import { cn } from '@/lib/utils';
 import { format, startOfWeek, startOfMonth } from 'date-fns';
 
@@ -47,7 +48,8 @@ interface ModRow {
   upsellingRate: number; pipeline: number; converted: number; conversionRate: number;
   medianResponseSec: number; lateCount: number; lateRate: number;
   conversations: number; activeConvs: number; msgsReplied: number;
-  ratingExcellent: number; ratingTotal: number; ratingCoverage: number;
+  ratingExcellent: number; ratingGood: number; ratingPoor: number; noRating: number;
+  ratingTotal: number; ratingCoverage: number;
 }
 interface ApiData {
   range: { start: number; end: number };
@@ -75,9 +77,17 @@ function rangeFor(period: Period, custom: { from: string; to: string }): { start
   return { start: s, end: e };
 }
 
-function Kpi({ title, value, sub, icon: Icon, tone = 'default', estimate }: {
+function Delta({ curr, prev, goodWhenUp = true }: { curr: number; prev?: number; goodWhenUp?: boolean }) {
+  if (prev == null) return null;
+  if (prev === 0) return curr > 0 ? <span className="text-[10px] font-medium text-emerald-600">جديد</span> : null;
+  const d = Math.round(((curr - prev) / Math.abs(prev)) * 100);
+  const up = d >= 0; const good = goodWhenUp ? up : !up;
+  return <span className={cn('text-[11px] font-bold', good ? 'text-emerald-600' : 'text-red-600')}>{up ? '▲' : '▼'} {Math.abs(d)}%</span>;
+}
+
+function Kpi({ title, value, sub, icon: Icon, tone = 'default', estimate, delta }: {
   title: string; value: React.ReactNode; sub?: React.ReactNode; icon: React.ElementType;
-  tone?: 'default' | 'good' | 'warn' | 'bad'; estimate?: boolean;
+  tone?: 'default' | 'good' | 'warn' | 'bad'; estimate?: boolean; delta?: React.ReactNode;
 }) {
   const ic: Record<string, string> = {
     default: 'text-primary bg-primary/10', good: 'text-emerald-600 bg-emerald-100 dark:bg-emerald-900/30',
@@ -92,7 +102,7 @@ function Kpi({ title, value, sub, icon: Icon, tone = 'default', estimate }: {
               {title}
               {estimate && <Badge variant="outline" className="text-[9px] h-4 px-1 text-amber-600 border-amber-400">تقديري</Badge>}
             </p>
-            <p className="text-xl sm:text-2xl font-bold mt-1.5">{value}</p>
+            <p className="text-xl sm:text-2xl font-bold mt-1.5 flex items-center gap-2 flex-wrap">{value} {delta}</p>
             {sub && <div className="mt-1 text-xs text-muted-foreground">{sub}</div>}
           </div>
           <div className={cn('p-2.5 rounded-xl shrink-0', ic[tone])}><Icon className="h-5 w-5" /></div>
@@ -111,7 +121,10 @@ export default function ModeratorPerformancePage() {
   const [custom, setCustom] = useState({ from: '', to: '' });
   const [selected, setSelected] = useState<Set<string>>(new Set()); // empty = all
   const [data, setData] = useState<ApiData | null>(null);
+  const [prevData, setPrevData] = useState<ApiData | null>(null);
   const [adSpend, setAdSpend] = useState<number | null>(null);
+  const [dailySpend, setDailySpend] = useState<Record<string, number>>({});
+  const [compare, setCompare] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [rankMetric, setRankMetric] = useState<RankMetric>('msgsReplied');
@@ -129,18 +142,36 @@ export default function ModeratorPerformancePage() {
       const json = await res.json();
       if (!res.ok) { setError(json.error || 'فشل التحميل'); setData(null); }
       else setData(json);
-      // ad spend (client-side; best-effort)
+
+      // ad spend with daily breakdown (client-side; best-effort)
+      const f = (d: Date) => format(d, 'yyyy-MM-dd');
       try {
-        const f = (d: Date) => format(d, 'yyyy-MM-dd');
-        const ad = await getAdSpendByDateRange(f(start), f(end));
-        setAdSpend(ad?.spend ?? null);
-      } catch { setAdSpend(null); }
+        const ad = await getAdSpendDailyByDateRange(f(start), f(end));
+        setAdSpend(ad?.total ?? null);
+        const map: Record<string, number> = {};
+        (ad?.daily || []).forEach(d => { map[d.date] = d.spend; });
+        setDailySpend(map);
+      } catch { setAdSpend(null); setDailySpend({}); }
+
+      // previous equal-length period (for delta comparison)
+      if (compare) {
+        try {
+          const len = end.getTime() - start.getTime();
+          const pEnd = new Date(start.getTime() - 1);
+          const pStart = new Date(start.getTime() - len);
+          const pres = await apiFetch(`/api/moderator-performance?start=${pStart.toISOString()}&end=${pEnd.toISOString()}`);
+          const pjson = await pres.json();
+          setPrevData(pres.ok ? pjson : null);
+        } catch { setPrevData(null); }
+      } else {
+        setPrevData(null);
+      }
     } catch (e) {
       setError(String(e)); setData(null);
     } finally {
       setLoading(false);
     }
-  }, [hasAccess, start, end]);
+  }, [hasAccess, start, end, compare]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -188,6 +219,19 @@ export default function ModeratorPerformancePage() {
       return row;
     });
   }, [data, visibleMods, trendMetric]);
+
+  const ratingsData = useMemo(() => visibleMods.map(m => ({
+    name: m.name.split(' ')[0],
+    'ممتاز': m.ratingExcellent, 'جيد': m.ratingGood, 'ضعيف': m.ratingPoor, 'بدون تقييم': m.noRating,
+  })), [visibleMods]);
+
+  const costRevData = useMemo(() => {
+    if (!data) return [];
+    return data.daily.map(d => {
+      const rev = Object.values(d.mods).reduce((s, x) => s + (x.revenue || 0), 0);
+      return { date: d.date.slice(5), revenue: Math.round(rev), spend: Math.round((dailySpend[d.date] ?? 0) * 1.18) };
+    });
+  }, [data, dailySpend]);
 
   const exportCSV = () => {
     const head = ['المودريتور', 'رسائل مردودة', 'تكلفة الرسالة', 'محادثات', 'متوسط الرد', 'متأخر %', 'تحويل %', 'محوّلين', 'اشتروا', 'إيراد', 'Upselling %', 'ممتاز', 'تغطية %'];
@@ -283,6 +327,11 @@ export default function ModeratorPerformancePage() {
                 className="h-9 rounded-md border bg-background px-2 text-sm" />
             </div>
           )}
+
+          <label className="flex items-center gap-2 text-sm cursor-pointer select-none mr-auto">
+            <Switch checked={compare} onCheckedChange={setCompare} />
+            <span className="text-muted-foreground">مقارنة بالفترة السابقة</span>
+          </label>
         </div>
       </div>
 
@@ -303,6 +352,7 @@ export default function ModeratorPerformancePage() {
           {/* KPI cards (team) */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <Kpi title="رسائل مردود عليها" icon={MessageSquare} value={fmtNum(team!.msgsReplied)}
+              delta={prevData ? <Delta curr={team!.msgsReplied} prev={prevData.team.msgsReplied} /> : undefined}
               sub={`${team!.activeModerators} مودريتور نشط`} />
             <Kpi title="متوسط تكلفة الرسالة" icon={DollarSign} estimate tone="warn"
               value={blendedCostPerMsg != null ? `${blendedCostPerMsg.toFixed(2)} ج` : '—'}
@@ -313,10 +363,13 @@ export default function ModeratorPerformancePage() {
             <Kpi title="متوسط سرعة الرد" icon={Clock} tone={teamMedianResp > 1800 ? 'bad' : 'good'}
               value={fmtTime(teamMedianResp)} sub="الوسيط (median)" />
             <Kpi title="نسبة التحويل" icon={TrendingUp} tone={teamConvRate >= 15 ? 'good' : 'warn'}
+              delta={prevData ? <Delta curr={team!.converted} prev={prevData.team.converted} /> : undefined}
               value={`${teamConvRate}%`} sub={`${team!.converted} من ${team!.pipeline}`} />
             <Kpi title="عملاء اشتروا" icon={ShoppingBag} tone="good"
+              delta={prevData ? <Delta curr={team!.buyers} prev={prevData.team.buyers} /> : undefined}
               value={fmtNum(team!.buyers)} sub={`إيراد ${fmtNum(team!.revenue)} ج`} />
             <Kpi title="تقييمات ممتاز" icon={Star} tone="good"
+              delta={prevData ? <Delta curr={team!.ratingExcellent} prev={prevData.team.ratingExcellent} /> : undefined}
               value={fmtNum(team!.ratingExcellent)} sub={`تغطية ${teamCoverage}% (${team!.ratingTotal} تقييم)`} />
             <Kpi title="بدون تقييم" icon={Star} tone="warn"
               value={fmtNum(Math.max(0, team!.conversations - team!.ratingTotal))}
@@ -446,6 +499,55 @@ export default function ModeratorPerformancePage() {
                     ))}
                   </LineChart>
                 </ResponsiveContainer>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Ratings distribution + Cost vs revenue */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">توزيع التقييمات لكل مودريتور</CardTitle>
+                <CardDescription>ممتاز / جيد / ضعيف / بدون تقييم</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <ResponsiveContainer width="100%" height={Math.max(260, ratingsData.length * 38)}>
+                  <BarChart data={ratingsData} layout="vertical" margin={{ left: 10, right: 20 }}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis type="number" tick={{ fontSize: 12 }} allowDecimals={false} />
+                    <YAxis dataKey="name" type="category" tick={{ fontSize: 12 }} width={90} />
+                    <Tooltip />
+                    <Legend />
+                    <Bar dataKey="ممتاز" stackId="r" fill="#10b981" />
+                    <Bar dataKey="جيد" stackId="r" fill="#3b82f6" />
+                    <Bar dataKey="ضعيف" stackId="r" fill="#ef4444" />
+                    <Bar dataKey="بدون تقييم" stackId="r" fill="#9ca3af" />
+                  </BarChart>
+                </ResponsiveContainer>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">التكلفة مقابل الإيراد (يومي)</CardTitle>
+                <CardDescription>الأعمدة = الإيراد · الخط = مصروف الإعلان شامل الضريبة</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <ResponsiveContainer width="100%" height={300}>
+                  <ComposedChart data={costRevData} margin={{ left: 0, right: 10 }}>
+                    <CartesianGrid strokeDasharray="3 3" />
+                    <XAxis dataKey="date" tick={{ fontSize: 11 }} />
+                    <YAxis yAxisId="left" tick={{ fontSize: 11 }} />
+                    <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11 }} />
+                    <Tooltip />
+                    <Legend />
+                    <Bar yAxisId="left" dataKey="revenue" name="الإيراد" fill="#10b981" radius={[4, 4, 0, 0]} />
+                    <Line yAxisId="right" type="monotone" dataKey="spend" name="مصروف الإعلان" stroke="#ef4444" dot={false} strokeWidth={2} />
+                  </ComposedChart>
+                </ResponsiveContainer>
+                {Object.keys(dailySpend).length === 0 && (
+                  <p className="text-xs text-muted-foreground text-center mt-2">مصروف الإعلان اليومي غير متاح — الأعمدة تعرض الإيراد فقط</p>
+                )}
               </CardContent>
             </Card>
           </div>

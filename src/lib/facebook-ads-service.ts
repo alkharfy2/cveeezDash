@@ -48,6 +48,33 @@ export async function getAdSpendByDateRange(
 }
 
 /**
+ * Fetch ad spend with a per-day breakdown (time_increment=1) for trend charts.
+ * @returns { total, daily: [{date, spend}] } | null
+ */
+export async function getAdSpendDailyByDateRange(
+  startDate: string,
+  endDate: string
+): Promise<{ total: number; daily: Array<{ date: string; spend: number }> } | null> {
+  try {
+    const url = new URL('/api/facebook-ads', window.location.origin);
+    url.searchParams.append('start_date', startDate);
+    url.searchParams.append('end_date', endDate);
+    url.searchParams.append('daily', '1');
+
+    const response = await apiFetch(url.toString());
+    const data = await response.json();
+    if (data.error) {
+      console.error('Facebook API Error:', data.error);
+      return null;
+    }
+    return { total: data.spend || 0, daily: Array.isArray(data.daily) ? data.daily : [] };
+  } catch (error) {
+    console.error('Error fetching daily Facebook ad spend:', error);
+    return null;
+  }
+}
+
+/**
  * Get today's ad spend
  */
 export async function getAdSpendToday(): Promise<FacebookAdSpend | null> {

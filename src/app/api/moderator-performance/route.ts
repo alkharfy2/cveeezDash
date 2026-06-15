@@ -63,6 +63,8 @@ interface ModAgg {
   activeConvs: number;
   msgsReplied: number;
   ratingExcellent: number;
+  ratingGood: number;
+  ratingPoor: number;
   ratingTotal: number;
 }
 
@@ -110,7 +112,7 @@ export async function GET(request: NextRequest) {
         tasks: 0, revenue: 0, buyers: 0, upsellTasks: 0,
         pipeline: 0, converted: 0,
         responseTimes: [], lateCount: 0, conversations: 0, activeConvs: 0,
-        msgsReplied: 0, ratingExcellent: 0, ratingTotal: 0,
+        msgsReplied: 0, ratingExcellent: 0, ratingGood: 0, ratingPoor: 0, ratingTotal: 0,
       });
     }
     const modUids = new Set(mods.keys());
@@ -211,6 +213,8 @@ export async function GET(request: NextRequest) {
       const rating = Number(f.rating) || 0;
       const label = (f.ratingLabel as string) || '';
       if (rating >= 5 || label === 'ممتاز') agg.ratingExcellent++;
+      else if (label === 'ضعيف' || (rating > 0 && rating <= 2)) agg.ratingPoor++;
+      else agg.ratingGood++; // جيد (3-4 / 'جيد' / unlabeled rated)
     }
 
     // Build response
@@ -235,6 +239,9 @@ export async function GET(request: NextRequest) {
         activeConvs: a.activeConvs,
         msgsReplied: a.msgsReplied,
         ratingExcellent: a.ratingExcellent,
+        ratingGood: a.ratingGood,
+        ratingPoor: a.ratingPoor,
+        noRating: Math.max(0, a.conversations - a.ratingTotal),
         ratingTotal: a.ratingTotal,
         ratingCoverage: a.conversations > 0 ? Math.round((a.ratingTotal / a.conversations) * 100) : 0,
       };

@@ -45,7 +45,7 @@ Turn `/dashboard/moderator-performance` into a powerful **comparison + analytics
 ## 6. Phased rollout
 - **Phase 0 (foundation):** `/api/moderator-performance` endpoint (all ready metrics + messages + ratings, server-side, date-scoped). *(this commit)*
 - **Phase 1 (comparison core):** rebuild page — multi-select + ALL, period tabs + custom range, KPI cards (all metrics), comparison table, stable colors, ranking bar + trend line, team cost cards (client-side ad spend). *(this commit)*
-- **Phase 2:** ratings 100%-stacked chart + cost-vs-revenue dual-axis + "vs previous period" delta badges.
+- **Phase 2 (DONE — this commit):** ratings stacked bar (ممتاز/جيد/ضعيف/بدون) + cost-vs-revenue dual-axis (daily, via new `daily=1` / `time_increment=1` on /api/facebook-ads + `getAdSpendDailyByDateRange`) + "vs الفترة السابقة" Switch with delta badges on team KPI cards.
 - **Phase 3:** per-moderator drill modal + response-time distribution (median + p90).
 - **Phase 4:** export (PDF of view + per-chart PNG + CSV).
 - **Phase 5:** small-multiples auto-switch for >5 moderators / ALL.
