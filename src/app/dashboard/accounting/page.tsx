@@ -60,6 +60,7 @@ import {
   type MonthAggregates,
 } from '@/lib/payroll';
 import { toDate } from '@/lib/date-utils';
+import { businessYmd, businessStartOfDayMsForYmd } from '@/lib/tz';
 import { useToast } from '@/hooks/use-toast';
 import { PaymentRemindersPanel } from '@/components/payments/PaymentRemindersPanel';
 import { downloadPDFFromHTML, generateSalaryStatementHTML } from '@/lib/pdf-export-v2';
@@ -87,8 +88,10 @@ export default function AccountingPage() {
   const router = useRouter();
   const { toast } = useToast();
 
-  const currentYear = new Date().getFullYear();
-  const currentMonth = new Date().getMonth() + 1;
+  // الشهر الافتراضي بتوقيت القاهرة (يطابق /api/my-earnings بدل توقيت متصفّح الأدمن)
+  const [defaultY, defaultM] = businessYmd().split('-').map(Number);
+  const currentYear = defaultY;
+  const currentMonth = defaultM;
 
   const [selectedYear, setSelectedYear] = useState<number>(currentYear);
   const [selectedMonth, setSelectedMonth] = useState<number>(currentMonth);
@@ -152,8 +155,11 @@ export default function AccountingPage() {
   // createdAt مخزّن كـ Timestamp، فنطاق الشهر يقلّل القراءات ~95%.
   const tasksQuery = useMemo(() => {
     if (!firestore) return null;
-    const start = Timestamp.fromDate(new Date(selectedYear, selectedMonth - 1, 1));
-    const end = Timestamp.fromDate(new Date(selectedYear, selectedMonth, 1));
+    // حدود الشهر بتوقيت القاهرة (يطابق /api/my-earnings) — مش توقيت متصفّح الأدمن.
+    const nextY = selectedMonth === 12 ? selectedYear + 1 : selectedYear;
+    const nextM = selectedMonth === 12 ? 1 : selectedMonth + 1;
+    const start = Timestamp.fromMillis(businessStartOfDayMsForYmd(`${selectedYear}-${String(selectedMonth).padStart(2, '0')}-01`));
+    const end = Timestamp.fromMillis(businessStartOfDayMsForYmd(`${nextY}-${String(nextM).padStart(2, '0')}-01`));
     return query(
       collection(firestore, 'tasks'),
       where('createdAt', '>=', start),
@@ -193,14 +199,12 @@ export default function AccountingPage() {
     if (!allTasks) return [];
 
     return allTasks.filter(task => {
-      // فقط المهام التي تم الدفع فيها
-      if (!task.financialPaid || task.financialPaid === 0) return false;
+      // فقط المهام المدفوعة (والقيم الموجبة فقط — يطابق /api/my-earnings الذي يستبعد <= 0)
+      if (!task.financialPaid || task.financialPaid <= 0) return false;
 
-      const createdAt = toDate(task.createdAt);
-      return (
-        createdAt.getFullYear() === selectedYear &&
-        createdAt.getMonth() + 1 === selectedMonth
-      );
+      // عضوية الشهر بتوقيت القاهرة (يطابق الـ API) بدل getters المتصفّح المحلية
+      const [ty, tm] = businessYmd(toDate(task.createdAt).getTime()).split('-').map(Number);
+      return ty === selectedYear && tm === selectedMonth;
     });
   }, [allTasks, selectedYear, selectedMonth]);
 
@@ -332,18 +336,27 @@ export default function AccountingPage() {
     return filteredTasks.filter(t => t.designerId || t.moderatorId);
   }, [filteredTasks]);
 
-  const assignedRevenue = useMemo(() => {
-    return assignedTasks.reduce((sum, t) => sum + (t.financialPaid || 0), 0);
-  }, [assignedTasks]);
-
-  // صافي إيراد الشغل المتعيّن = إيراده - نصيبه من الإعلان (شامل الضريبة)
-  // النظام الجديد: نصيب الإعلان بنسبة الإيراد. القديم: بالتساوي على المهام.
-  const assignedNetRevenue = useMemo(() => {
-    const assignedAdCost = adByRevenue
-      ? (totalMonthRevenue > 0 ? totalCostPool * (assignedRevenue / totalMonthRevenue) : 0)
-      : assignedTasks.length * adCostPerTask;
-    return assignedRevenue - assignedAdCost;
-  }, [assignedRevenue, assignedTasks.length, adCostPerTask, adByRevenue, totalCostPool, totalMonthRevenue]);
+  // ✅ نسبة الرواتب (المفروض ~50%) بتتقاس على صافي إيراد الشغل المتعيّن، مع استثناء شغل
+  // أصحاب المرتب الثابت من المقام (زي ما هم مستثنون من البسط) عشان وجود مرتب ثابت ما
+  // يخفّضش النسبة ويطلّع تحذير "خارج الهدف" بالغلط. النظام الجديد: نصيب الإعلان بنسبة الإيراد.
+  const fixedUserIds = useMemo(
+    () => new Set((users || []).filter(u => u.salaryType === 'fixed').map(u => u.uid)),
+    [users]
+  );
+  const metricAssignedTasks = useMemo(
+    () => assignedTasks.filter(t =>
+      (t.designerId && !fixedUserIds.has(t.designerId)) ||
+      (t.moderatorId && !fixedUserIds.has(t.moderatorId))
+    ),
+    [assignedTasks, fixedUserIds]
+  );
+  const metricAssignedNetRevenue = useMemo(() => {
+    const rev = metricAssignedTasks.reduce((sum, t) => sum + (t.financialPaid || 0), 0);
+    const adCost = adByRevenue
+      ? (totalMonthRevenue > 0 ? totalCostPool * (rev / totalMonthRevenue) : 0)
+      : metricAssignedTasks.length * adCostPerTask;
+    return rev - adCost;
+  }, [metricAssignedTasks, adByRevenue, totalCostPool, totalMonthRevenue, adCostPerTask]);
 
   // جلب بيانات الراتب المحفوظة إذا وجدت
   useEffect(() => {
@@ -977,6 +990,10 @@ export default function AccountingPage() {
           netProfit: payout.netProfit,
           salary: payout.salary,
           servicesCount: payout.servicesCount,
+          isFixedSalary: payout.isFixedSalary,
+          ratingBonus: payout.ratingBonus,
+          adjustmentAmount: payout.adjustmentAmount,
+          entriesNet: computeEntriesNet(entriesByUser[payout.userId] || []),
         },
         personTasks,
         { monthLabel, year: selectedYear }
@@ -1003,10 +1020,16 @@ export default function AccountingPage() {
   const baseTotalSalaries = [...metricDesignerBase, ...metricModeratorBase]
     .filter(p => !p.isFixedSalary)
     .reduce((sum, p) => sum + ((p.baseSalary ?? p.salary) - (p.ratingBonus ?? 0)), 0);
-  const salaryPercentage = assignedNetRevenue > 0 ? (baseTotalSalaries / assignedNetRevenue) * 100 : 0;
+  // المقام مستثنى منه شغل أصحاب المرتب الثابت (زي البسط) عشان النسبة تبقى متّسقة
+  const salaryPercentage = metricAssignedNetRevenue > 0 ? (baseTotalSalaries / metricAssignedNetRevenue) * 100 : 0;
 
-  // ✅ ربح المالك = صافي الإيرادات − إجمالي الرواتب النهائية (بعد التعديلات)
-  const ownerProfit = netRevenue - totalSalaries;
+  // ✅ ربح المالك = صافي الإيرادات − إجمالي الرواتب النهائية.
+  // السلفة (advance) فلوس اتدفعت للموظف مقدّماً (مش ربح للمالك)، وهي اتخصمت من totalSalaries
+  // عبر applyEntries، فنرجّعها هنا حتى لا يرتفع ربح المالك بقيمة السلف. (المكافأة/الجزاء صح تلقائياً.)
+  const totalAdvances = (payrollEntries || [])
+    .filter(e => e.type === 'advance')
+    .reduce((sum, e) => sum + (e.amount || 0), 0);
+  const ownerProfit = netRevenue - (totalSalaries + totalAdvances);
 
   // ✅ تصدير كشف مرتبات الشهر كامل (CSV بترميز UTF-8 للعربي)
   const handleExportPayroll = () => {
@@ -1016,16 +1039,19 @@ export default function AccountingPage() {
       const s = String(v ?? '');
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
-    const header = ['الاسم', 'الدور', 'الخدمات', 'إجمالي (مدفوع)', 'نصيب التكاليف', 'صافي الربح', 'النسبة %', 'الراتب الأساسي', 'مكافأة التقييم', 'تعديل يدوي', 'الراتب النهائي'];
+    const header = ['الاسم', 'الدور', 'الخدمات', 'إجمالي (مدفوع)', 'نصيب التكاليف', 'صافي الربح', 'النسبة %', 'الراتب الأساسي', 'مكافأة التقييم', 'تعديل يدوي', 'سلف/جزاءات (صافي)', 'الراتب النهائي'];
     const body: (string | number)[][] = [];
     const addRow = (p: UserPayout, role: string) => {
-      const base = p.baseSalary ?? p.salary;
-      const pctOnly = base - (p.ratingBonus ?? 0);
-      body.push([p.userName, role, p.servicesCount, r(p.totalRevenue), r(p.advertisingCost), r(p.netProfit), p.percentage, r(pctOnly), r(p.ratingBonus), r(p.adjustmentAmount), r(p.salary)]);
+      const entriesNet = computeEntriesNet(entriesByUser[p.userId] || []);
+      // baseSalary موجودة فقط لو فيه تعديل يدوي؛ غير كده نشتق الأساس بطرح التعديل + السلف من النهائي.
+      const preAdjust = p.baseSalary ?? (p.salary - (p.adjustmentAmount || 0) - entriesNet);
+      const pctOnly = preAdjust - (p.ratingBonus ?? 0);
+      // الآن: pctOnly + مكافأة + تعديل + سلف/جزاءات = الراتب النهائي
+      body.push([p.userName, role, p.servicesCount, r(p.totalRevenue), r(p.advertisingCost), r(p.netProfit), p.isFixedSalary ? 'ثابت' : p.percentage, r(pctOnly), r(p.ratingBonus), r(p.adjustmentAmount), r(entriesNet), r(p.salary)]);
     };
     displayDesignerPayouts.forEach(p => addRow(p, 'مصمم'));
     displayModeratorPayouts.forEach(p => addRow(p, 'مودريتور'));
-    body.push(['الإجمالي', '', '', '', '', '', '', '', '', '', r(totalSalaries)]);
+    body.push(['الإجمالي', '', '', '', '', '', '', '', '', '', '', r(totalSalaries)]);
     const meta: (string | number)[][] = [
       ['الشهر', `${monthLabel} ${selectedYear}`],
       ['تكلفة الإعلان (شامل الضريبة)', r(totalAdCostWithVat)],
@@ -1334,7 +1360,7 @@ export default function AccountingPage() {
           )}
 
           {/* تحذير إذا كانت نسبة الرواتب ليست 50% */}
-          {!isLoss && !isReadOnly && assignedNetRevenue > 0 && Math.abs(salaryPercentage - targetPct) > 1 && (
+          {!isLoss && !isReadOnly && metricAssignedNetRevenue > 0 && Math.abs(salaryPercentage - targetPct) > 1 && (
             <div className="flex items-center gap-2 mt-4 p-3 bg-orange-50 border border-orange-200 rounded-lg">
               <AlertCircle className="h-5 w-5 text-orange-600 flex-shrink-0" />
               <div className="flex-1">
@@ -1348,10 +1374,10 @@ export default function AccountingPage() {
                   <div>
                     <p>• إجمالي الإيرادات: {Math.round(totalMonthRevenue).toLocaleString()} جنيه</p>
                     <p>• تكلفة الإعلان (شامل الضريبة): {Math.round(totalAdCostWithVat).toLocaleString()} جنيه</p>
-                    <p>• صافي إيراد الشغل المتعيّن: {Math.round(assignedNetRevenue).toLocaleString()} جنيه</p>
-                    <p>• الرواتب المتوقعة ({targetPct}%): {Math.round(assignedNetRevenue * (targetPct / 100)).toLocaleString()} جنيه</p>
-                    <p>• الرواتب الفعلية: {Math.round(totalSalaries).toLocaleString()} جنيه</p>
-                    <p className="font-bold">• الفرق: {Math.round(Math.abs(assignedNetRevenue * (targetPct / 100) - totalSalaries)).toLocaleString()} جنيه</p>
+                    <p>• صافي إيراد الشغل المتعيّن: {Math.round(metricAssignedNetRevenue).toLocaleString()} جنيه</p>
+                    <p>• الرواتب المتوقعة ({targetPct}%): {Math.round(metricAssignedNetRevenue * (targetPct / 100)).toLocaleString()} جنيه</p>
+                    <p>• رواتب النسبة الفعلية: {Math.round(baseTotalSalaries).toLocaleString()} جنيه</p>
+                    <p className="font-bold">• الفرق: {Math.round(Math.abs(metricAssignedNetRevenue * (targetPct / 100) - baseTotalSalaries)).toLocaleString()} جنيه</p>
                   </div>
                   {(tasksWithoutDesigner > 0 || tasksWithoutModerator > 0) && (
                     <div className="bg-red-50 p-2 rounded border border-red-200">

@@ -19,9 +19,11 @@ export const maxDuration = 30;
 const AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 
 // أي حقل من حقول المهمة نستخدمه لتحديد "شغل الموظف" حسب دوره.
+// النظام الجديد بيدفع نسبة/ثابت للمصممين والمودريتورز فقط — المدراء/قادة الفريق مالهومش راتب
+// هنا (صفحة المحاسبة كمان مبتحسبش لهم)، فبيرجعوا غير مؤهّلين.
 function joinKeyForRole(role: string): 'designerId' | 'moderatorId' | null {
-  if (role === 'designer' || role === 'designer_manager') return 'designerId';
-  if (role === 'moderator' || role === 'moderator_manager' || role === 'team_leader') return 'moderatorId';
+  if (role === 'designer') return 'designerId';
+  if (role === 'moderator') return 'moderatorId';
   return null;
 }
 
@@ -83,6 +85,8 @@ export async function GET(request: NextRequest) {
       additionalCosts?: number;
       adjustments?: Record<string, SalaryAdjustment>;
       finalized?: boolean;
+      designerPayouts?: Record<string, UserPayout>;
+      moderatorPayouts?: Record<string, UserPayout>;
     }) : null;
 
     // كل مهام الشهر المدفوعة (للمقام: إجمالي الإيراد) + مهام الموظف
@@ -111,18 +115,11 @@ export async function GET(request: NextRequest) {
     const totalMonthRevenue = allPaid.reduce((s, t) => s + t.paid, 0);
     const totalTasks = allPaid.length;
 
-    // تكلفة الإعلان: المحفوظة من الأدمن أولاً؛ لو الشهر لسه مفتوح/مش متحفوظ → fallback من فيسبوك.
-    let adCostRaw = 0;
-    let adSource: 'saved' | 'facebook' | 'none' = 'none';
-    if (salaryData && typeof salaryData.advertisingCost === 'number') {
-      adCostRaw = salaryData.advertisingCost;
-      adSource = 'saved';
-    } else {
-      const { getAdSpendForRange } = await import('@/lib/server/facebook-ad-spend');
-      const monthEndYmd = businessYmd(nextStartMs - 1); // آخر يوم في الشهر بتوقيت القاهرة
-      const fb = await getAdSpendForRange(`${monthKey}-01`, monthEndYmd);
-      if (fb != null) { adCostRaw = fb; adSource = 'facebook'; }
-    }
+    // تكلفة الإعلان = اللي الأدمن حافظها بالضبط (غياب الحقل = 0، يطابق صفحة المحاسبة `advertisingCost ?? 0`).
+    // مفيش fallback من فيسبوك: عشان رقم الموظف يساوي رقم المدير في كل الحالات — الشهر المفتوح يبدأ
+    // بصفر إعلان (ومكتوب "تقديري") لحد ما الأدمن يدخّل التكلفة (يدوي أو بزر السحب من فيسبوك في المحاسبة).
+    const adCostRaw = salaryData ? (Number(salaryData.advertisingCost) || 0) : 0;
+    const adSource: 'saved' | 'none' = salaryData ? 'saved' : 'none';
     const additionalCosts = Math.max(0, salaryData?.additionalCosts || 0);
     const totalCostPool = adCostRaw * (1 + model.vatRate) + additionalCosts;
     const isLoss = totalMonthRevenue - totalCostPool < 0;
@@ -130,8 +127,13 @@ export async function GET(request: NextRequest) {
 
     const agg: MonthAggregates = { totalMonthRevenue, totalCostPool, adCostPerTask, isLoss, model };
 
-    // الأساس (نسبة أو مرتب ثابت) — نفس معادلة المحاسبة
-    const base = buildUserPayout({
+    // لو الشهر مُعتمَد (مجمّد) نستخدم الأساس المحفوظ من اللقطة — نفس ما تعمله صفحة المحاسبة بالضبط
+    // (useSnapshot)، فلا يتغيّر رقم الموظف "المعتمد" لو اتعدّلت مهمة بعد الاعتماد. وإلا نحسبه حيًّا.
+    // التعديل اليدوي + السلف/الجزاءات بيتطبّقوا فوق الأساس في الحالتين.
+    const frozenBase = salaryData?.finalized === true
+      ? (role === 'designer' ? salaryData.designerPayouts?.[uid] : salaryData.moderatorPayouts?.[uid])
+      : undefined;
+    const base: UserPayout = frozenBase ?? buildUserPayout({
       userId: uid,
       userName: userData.name || op.name,
       role,
@@ -206,7 +208,9 @@ export async function GET(request: NextRequest) {
         advertisingCost: Math.round(base.advertisingCost),
         netProfit: Math.round(base.netProfit),
         percentage: base.percentage,
-        baseSalary: Math.round(base.salary),
+        // راتب النسبة فقط (بدون مكافأة التقييم) — عشان بنود الكشف تجمع للصافي بالظبط
+        // (المكافأة بتظهر سطر منفصل). للمرتب الثابت المكافأة = 0 فالقيمة = المرتب الثابت.
+        baseSalary: Math.round(base.salary - (base.ratingBonus || 0)),
         ratingBonus: Math.round(base.ratingBonus || 0),
         ratingExcellent: base.ratingExcellent || 0,
         ratingNegative: base.ratingNegative || 0,
@@ -230,6 +234,6 @@ export async function GET(request: NextRequest) {
     });
   } catch (error) {
     console.error('my-earnings error:', error);
-    return NextResponse.json({ error: String(error) }, { status: 500 });
+    return NextResponse.json({ error: 'internal_error' }, { status: 500 });
   }
 }

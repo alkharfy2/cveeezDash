@@ -368,8 +368,12 @@ export const generateSalaryStatementHTML = (
     totalRevenue: number;
     advertisingCost: number; // نصيبه من الإعلان شامل الضريبة
     netProfit: number;
-    salary: number;
+    salary: number; // الراتب النهائي (بعد المكافأة + التعديل + السلف/الجزاءات)
     servicesCount: number;
+    isFixedSalary?: boolean;
+    ratingBonus?: number;     // مدمجة في salary
+    adjustmentAmount?: number; // مدمجة في salary
+    entriesNet?: number;       // صافي السلف/الجزاءات، مدمج في salary
   },
   tasks: Task[],
   options: { monthLabel: string; year: number }
@@ -377,6 +381,12 @@ export const generateSalaryStatementHTML = (
   const { monthLabel, year } = options;
   const today = new Date().toLocaleDateString('ar-EG');
   const tasksCount = tasks.length;
+  const ratingBonus = payout.ratingBonus || 0;
+  const adjustmentAmount = payout.adjustmentAmount || 0;
+  const entriesNet = payout.entriesNet || 0;
+  // راتب النسبة/الثابت الصافي = النهائي ناقص كل الإضافات المدمجة فيه (يضمن تطابق البنود مع الإجمالي)
+  const baseOnly = payout.salary - ratingBonus - adjustmentAmount - entriesNet;
+  const fmtSigned = (v: number) => `${v >= 0 ? '+' : '-'} ${Math.round(Math.abs(v)).toLocaleString('ar-EG')}`;
 
   return `
     <div dir="rtl" style="font-family: 'Segoe UI', Tahoma, Arial, sans-serif; padding: 24px; background: white; color: #1f2937; max-width: 900px; margin: 0 auto;">
@@ -410,15 +420,26 @@ export const generateSalaryStatementHTML = (
         </div>
         <div style="flex: 1; min-width: 140px; background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%); padding: 16px; border-radius: 10px; text-align: center;">
           <div style="font-size: 24px; font-weight: bold; color: #059669;">${Math.round(payout.salary).toLocaleString('ar-EG')} ج.م</div>
-          <div style="color: #047857; font-size: 13px;">صافي الراتب (${payout.percentage}%)</div>
+          <div style="color: #047857; font-size: 13px;">صافي الراتب${payout.isFixedSalary ? ' (ثابت)' : ` (${payout.percentage}%)`}</div>
         </div>
       </div>
 
-      <!-- Formula -->
+      <!-- Breakdown (يجمع للصافي النهائي بالظبط) -->
       <div style="background: #f8fafc; padding: 14px 18px; border-radius: 10px; margin-bottom: 22px; border-right: 4px solid #10b981; color: #334155; font-size: 14px;">
-        طريقة الحساب: (إجمالي المهام ${payout.totalRevenue.toLocaleString('ar-EG')} − الإعلان شامل الضريبة ${Math.round(payout.advertisingCost).toLocaleString('ar-EG')}) × ${payout.percentage}% =
-        <strong style="color: #059669;">${Math.round(payout.salary).toLocaleString('ar-EG')} ج.م</strong>
-        &nbsp;·&nbsp; عدد المهام: ${tasksCount} &nbsp;·&nbsp; عدد الخدمات: ${payout.servicesCount}
+        <div style="display:flex; justify-content:space-between; padding:3px 0;">
+          <span>${payout.isFixedSalary ? 'المرتب الثابت' : `راتب النسبة (${payout.percentage}%)`}</span>
+          <strong>${Math.round(baseOnly).toLocaleString('ar-EG')} ج</strong>
+        </div>
+        ${ratingBonus ? `<div style="display:flex; justify-content:space-between; padding:3px 0; color:${ratingBonus >= 0 ? '#059669' : '#dc2626'};"><span>مكافأة التقييمات</span><strong>${fmtSigned(ratingBonus)} ج</strong></div>` : ''}
+        ${adjustmentAmount ? `<div style="display:flex; justify-content:space-between; padding:3px 0; color:${adjustmentAmount >= 0 ? '#059669' : '#dc2626'};"><span>تعديل يدوي</span><strong>${fmtSigned(adjustmentAmount)} ج</strong></div>` : ''}
+        ${entriesNet ? `<div style="display:flex; justify-content:space-between; padding:3px 0; color:${entriesNet >= 0 ? '#059669' : '#dc2626'};"><span>السلف / الجزاءات / المكافآت</span><strong>${fmtSigned(entriesNet)} ج</strong></div>` : ''}
+        <div style="display:flex; justify-content:space-between; padding:7px 0 0 0; margin-top:5px; border-top:1px dashed #cbd5e1; font-size:15px;">
+          <span style="font-weight:bold;">صافي الراتب</span>
+          <strong style="color:#059669;">${Math.round(payout.salary).toLocaleString('ar-EG')} ج.م</strong>
+        </div>
+        <div style="margin-top:8px; font-size:12px; color:#64748b;">
+          ${payout.isFixedSalary ? 'مرتب ثابت شهري' : `الأساس = (إجمالي المهام ${payout.totalRevenue.toLocaleString('ar-EG')} − الإعلان شامل الضريبة ${Math.round(payout.advertisingCost).toLocaleString('ar-EG')}) × ${payout.percentage}%`} &nbsp;·&nbsp; عدد المهام: ${tasksCount} &nbsp;·&nbsp; عدد الخدمات: ${payout.servicesCount}
+        </div>
       </div>
 
       <!-- Tasks Table -->
