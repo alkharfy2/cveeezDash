@@ -48,7 +48,10 @@ export const CHANNELS: Record<WhatsAppChannel, ChannelConfig> = {
     conversationsEndpoint: '/api/whatsapp/conversations',
     leadStatusEndpoint: '/api/whatsapp/lead-status',
     enableTasks: true,
-    enableRegisterSale: false,
+    // Enabled: the CV packages (200/250/450) ARE Cveeez's products, and the
+    // CAPI Purchase value comes from the `sales` record this dialog creates.
+    // Was off → no 🛒 → no sale amount → every Purchase skipped for missing value.
+    enableRegisterSale: true,
   },
   promptmaster: {
     id: 'promptmaster',
