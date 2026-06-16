@@ -1023,13 +1023,18 @@ export default function AccountingPage() {
   // المقام مستثنى منه شغل أصحاب المرتب الثابت (زي البسط) عشان النسبة تبقى متّسقة
   const salaryPercentage = metricAssignedNetRevenue > 0 ? (baseTotalSalaries / metricAssignedNetRevenue) * 100 : 0;
 
-  // ✅ ربح المالك = صافي الإيرادات − إجمالي الرواتب النهائية.
-  // السلفة (advance) فلوس اتدفعت للموظف مقدّماً (مش ربح للمالك)، وهي اتخصمت من totalSalaries
-  // عبر applyEntries، فنرجّعها هنا حتى لا يرتفع ربح المالك بقيمة السلف. (المكافأة/الجزاء صح تلقائياً.)
-  const totalAdvances = (payrollEntries || [])
-    .filter(e => e.type === 'advance')
-    .reduce((sum, e) => sum + (e.amount || 0), 0);
-  const ownerProfit = netRevenue - (totalSalaries + totalAdvances);
+  // ✅ ربح المالك = صافي الإيرادات − مصروف الرواتب المكتسب.
+  // مصروف الرواتب هنا = الأساس + التعديل اليدوي + المكافأة − الجزاء، **بدون** أثر السلفة:
+  // السلفة قرض بيتسدّد مش مصروف، فما بتأثرش على ربح المالك سواء كانت أقل أو أكبر من الراتب
+  // (نحسبه بنفس دوال العرض على الأساس مع استبعاد بنود السلفة فقط — يتفادى مشاكل التقصيف عند صفر).
+  const ownerSalaryExpense =
+    [...metricDesignerBase, ...metricModeratorBase].reduce((sum, p) =>
+      sum + applyEntries(
+        applyAdjustment(p, adjustments[p.userId]),
+        (entriesByUser[p.userId] || []).filter(e => e.type !== 'advance')
+      ).salary, 0)
+    + totalManagerSalaries; // رواتب المديرين (لقطات قديمة فقط) كما هي
+  const ownerProfit = netRevenue - ownerSalaryExpense;
 
   // ✅ تصدير كشف مرتبات الشهر كامل (CSV بترميز UTF-8 للعربي)
   const handleExportPayroll = () => {
@@ -1043,10 +1048,9 @@ export default function AccountingPage() {
     const body: (string | number)[][] = [];
     const addRow = (p: UserPayout, role: string) => {
       const entriesNet = computeEntriesNet(entriesByUser[p.userId] || []);
-      // baseSalary موجودة فقط لو فيه تعديل يدوي؛ غير كده نشتق الأساس بطرح التعديل + السلف من النهائي.
-      const preAdjust = p.baseSalary ?? (p.salary - (p.adjustmentAmount || 0) - entriesNet);
-      const pctOnly = preAdjust - (p.ratingBonus ?? 0);
-      // الآن: pctOnly + مكافأة + تعديل + سلف/جزاءات = الراتب النهائي
+      // نشتق الأساس من الراتب النهائي (top-down زي الـ PDF) عشان البنود تجمع للنهائي دايماً —
+      // حتى لو التقصيف على صفر خلّى الأساس سالباً: pctOnly + مكافأة + تعديل + سلف/جزاءات = النهائي.
+      const pctOnly = p.salary - (p.ratingBonus ?? 0) - (p.adjustmentAmount || 0) - entriesNet;
       body.push([p.userName, role, p.servicesCount, r(p.totalRevenue), r(p.advertisingCost), r(p.netProfit), p.isFixedSalary ? 'ثابت' : p.percentage, r(pctOnly), r(p.ratingBonus), r(p.adjustmentAmount), r(entriesNet), r(p.salary)]);
     };
     displayDesignerPayouts.forEach(p => addRow(p, 'مصمم'));
