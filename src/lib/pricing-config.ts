@@ -81,6 +81,57 @@ export const PRICING_BLOCK = `خدمات CVeeez والأسعار الرسمية 
 📌 سياسات مهمة: تعديلات مجانية غير محدودة لحد ما العميل يرضى 100% · إضافتان مجانيتان أول شهر · أي خصم مخصص فوق الـ20% لازم موافقة الإدارة الأول — قول "خليني أراجع مع الإدارة وأرد عليك حالاً" ومتأكدش على خصم من نفسك.`;
 
 /**
+ * Structured catalog for the "تسجيل البيع" dialog (single source of truth for the
+ * sellable items + prices, mirroring PRICING_BLOCK above). ids are stable — they
+ * are stored on the `sales` record, so never rename an existing id.
+ */
+export interface SalePackage { id: string; name: string; price: number; group: string }
+export const SALE_PACKAGES: SalePackage[] = [
+  // 📄 السيرة الذاتية
+  { id: 'ats_1lang', name: 'ATS CV + Cover Letter — لغة واحدة', price: 250, group: 'السيرة الذاتية' },
+  { id: 'ats_2lang', name: 'ATS CV + Cover Letter — لغتين', price: 450, group: 'السيرة الذاتية' },
+  { id: 'ats_difflang', name: 'ATS CV — لغة مختلفة', price: 400, group: 'السيرة الذاتية' },
+  { id: 'ats_senior', name: 'ATS CV — خبرات كبيرة (+10 صفحات)', price: 500, group: 'السيرة الذاتية' },
+  { id: 'std_1lang', name: 'Standard CV — لغة واحدة', price: 200, group: 'السيرة الذاتية' },
+  { id: 'std_2lang', name: 'Standard CV — لغتين', price: 350, group: 'السيرة الذاتية' },
+  { id: 'std_difflang', name: 'Standard CV — لغة مختلفة', price: 350, group: 'السيرة الذاتية' },
+  { id: 'std_senior', name: 'Standard CV — خبرات كبيرة', price: 500, group: 'السيرة الذاتية' },
+  { id: 'cv_edit', name: 'تعديل/تحسين سيرة موجودة', price: 150, group: 'السيرة الذاتية' },
+  { id: 'europass', name: 'Europass (تنسيق أوروبي + Cover Letter)', price: 500, group: 'السيرة الذاتية' },
+  { id: 'gulf_cv', name: 'Gulf CV (مزدوجة اللغة — الخليج)', price: 500, group: 'السيرة الذاتية' },
+  // 🌐 Portfolio
+  { id: 'portfolio_pdf_indiv', name: 'Portfolio PDF — أفراد', price: 1000, group: 'Portfolio' },
+  { id: 'portfolio_pdf_company', name: 'Portfolio PDF — شركات', price: 2000, group: 'Portfolio' },
+  { id: 'landing_indiv', name: 'Landing Page — أفراد (+دومين سنة)', price: 1500, group: 'Portfolio' },
+  { id: 'landing_company', name: 'Landing Page — شركات', price: 2500, group: 'Portfolio' },
+  // 💼 LinkedIn ومواقع التوظيف
+  { id: 'linkedin_personal', name: 'LinkedIn — حساب شخصي', price: 500, group: 'LinkedIn' },
+  { id: 'linkedin_company', name: 'LinkedIn — صفحة شركة', price: 2000, group: 'LinkedIn' },
+  { id: 'job_sites_10', name: 'تجهيز 10 مواقع توظيف', price: 700, group: 'LinkedIn' },
+  // 📦 الباقات التوفيرية
+  { id: 'pkg_ats_cover_li_1', name: 'باقة: ATS + Cover + LinkedIn — لغة', price: 650, group: 'الباقات' },
+  { id: 'pkg_ats_cover_li_2', name: 'باقة: ATS + Cover + LinkedIn — لغتين', price: 800, group: 'الباقات' },
+  { id: 'pkg_ats_std', name: 'باقة: ATS + Standard CV', price: 350, group: 'الباقات' },
+  { id: 'pkg_shamela', name: 'الباقة الشاملة (ATS + Standard + LinkedIn) ⭐', price: 750, group: 'الباقات' },
+  { id: 'pkg_motakamela', name: 'الباقة المتكاملة (ATS + LinkedIn + 10 مواقع)', price: 1000, group: 'الباقات' },
+  // 🎯 وظيفتك علينا
+  { id: 'job_for_you_basic', name: 'وظيفتك علينا — Basic', price: 2500, group: 'وظيفتك علينا' },
+  { id: 'job_for_you_premium', name: 'وظيفتك علينا — Premium', price: 3500, group: 'وظيفتك علينا' },
+  // 🔥 عروض الخصم 20%
+  { id: 'offer_career_starter', name: 'عرض: Career Starter (ATS لغة + LinkedIn)', price: 600, group: 'عروض الخصم' },
+  { id: 'offer_bilingual_pro', name: 'عرض: Bilingual Pro', price: 1040, group: 'عروض الخصم' },
+  { id: 'offer_gulf_career', name: 'عرض: Gulf Career', price: 1000, group: 'عروض الخصم' },
+  { id: 'offer_portfolio_master', name: 'عرض: Portfolio Master', price: 1800, group: 'عروض الخصم' },
+  { id: 'offer_job_hunter_pro', name: 'عرض: Job Hunter Pro', price: 1320, group: 'عروض الخصم' },
+  { id: 'offer_executive', name: 'عرض: Executive Package', price: 1600, group: 'عروض الخصم' },
+  { id: 'offer_company_branding', name: 'عرض: Company Branding', price: 3600, group: 'عروض الخصم' },
+  // Legacy ids kept so old `sales` rows still resolve a name.
+  { id: 'basic', name: 'الأساسية — Standard CV (لغة واحدة)', price: 200, group: 'قديمة' },
+  { id: 'advanced', name: 'المتقدمة — ATS + Cover Letter (لغة واحدة)', price: 250, group: 'قديمة' },
+  { id: 'vip', name: 'VIP — ATS + Cover Letter (لغتين)', price: 450, group: 'قديمة' },
+];
+
+/**
  * Compact pricing reference for low-budget fallback prompts (e.g. Zen fallback)
  * where the full block is too large. Keep the high-frequency items only.
  */

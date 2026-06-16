@@ -11,16 +11,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ShoppingCart, Loader2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { collection, addDoc, Timestamp, doc, updateDoc } from 'firebase/firestore';
+import { Timestamp, doc, updateDoc } from 'firebase/firestore';
 import { useFirestore } from '@/firebase';
 import { DELIVERY_POLICY_MESSAGE } from '@/lib/policy-templates';
-
-const PACKAGES = [
-  // ids kept stable (stored in `sales.packageId` — historical records depend on them).
-  { id: 'basic', name: 'الأساسية — Standard CV (لغة واحدة)', price: 200 },
-  { id: 'advanced', name: 'المتقدمة — ATS + Cover Letter (لغة واحدة)', price: 250 },
-  { id: 'vip', name: 'VIP — ATS + Cover Letter (لغتين)', price: 450 },
-] as const;
+import { SALE_PACKAGES } from '@/lib/pricing-config';
 
 const PROMO_CODES: Record<string, number> = {
   'AI56': 20,
@@ -70,7 +64,7 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
   const { toast } = useToast();
   const firestore = useFirestore();
 
-  const selectedPkg = PACKAGES.find(p => p.id === packageId);
+  const selectedPkg = SALE_PACKAGES.find(p => p.id === packageId);
   const discount = PROMO_CODES[promoCode.toUpperCase()] || 0;
   const originalPrice = selectedPkg?.price || 0;
   const finalAmount = Math.max(0, originalPrice - discount);
@@ -82,26 +76,33 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
     }
     setLoading(true);
     try {
-      const now = Timestamp.now();
-      const saleRef = await addDoc(collection(firestore, 'sales'), {
-        clientName,
-        clientPhone,
-        conversationId,
-        packageId,
-        packageName: selectedPkg?.name || packageId,
-        originalPrice,
-        promoCode: promoCode.toUpperCase() || null,
-        discount: discount || 0,
-        finalAmount,
-        currency: 'EGP',
-        paymentStatus,
-        paymentMethod: paymentMethod || null,
-        notes: notes || null,
-        createdBy: userId,
-        createdByName: userName,
-        createdAt: now,
-        updatedAt: now,
+      // Create the sale + fire the CAPI Purchase server-side (Admin SDK). The
+      // client can't write `sales` directly (Firestore rules) — that was the
+      // "فشل تسجيل البيع" cause.
+      const res = await apiFetch('/api/whatsapp/register-sale', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientName,
+          clientPhone,
+          conversationId,
+          packageId,
+          packageName: selectedPkg?.name || packageId,
+          originalPrice,
+          promoCode: promoCode.toUpperCase() || null,
+          discount: discount || 0,
+          finalAmount,
+          currency: 'EGP',
+          paymentStatus,
+          paymentMethod: paymentMethod || null,
+          notes: notes || null,
+          createdBy: userId,
+          createdByName: userName,
+        }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error || 'فشل تسجيل البيع');
+
       // Send delivery policy message if checkbox is checked and not already sent
       if (sendPolicy && !policyAlreadySent) {
         try {
@@ -124,28 +125,6 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
           console.error('Error sending delivery policy:', policyErr);
           toast({ variant: 'destructive', title: 'تنبيه', description: 'تم تسجيل البيع لكن فشل إرسال سياسة التسليم' });
         }
-      }
-      // Send Facebook CAPI Purchase event. Pass conversationId so the server
-      // enriches it (client data + ad ctwa_clid) and uses a deterministic
-      // event_id (sale_<docId>) → dedupes with the later "completed" tag event.
-      try {
-        const phoneDigits = clientPhone.replace(/\D/g, '');
-        await fetch('/api/facebook-conversions', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'purchase',
-            phone: phoneDigits,
-            conversationId,
-            value: finalAmount,
-            currency: 'EGP',
-            eventId: `sale_${saleRef.id}`,
-            contentName: selectedPkg?.name || packageId,
-            contentIds: [packageId],
-          }),
-        });
-      } catch (capiErr) {
-        console.error('CAPI purchase event error:', capiErr);
       }
       toast({ title: 'تم تسجيل البيع', description: `${selectedPkg?.name} - ${finalAmount} ج.م${sendPolicy ? ' + تم إرسال سياسة التسليم' : ''}` });
       setOpen(false);
@@ -202,7 +181,7 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
                 <SelectValue placeholder="اختر الباقة" />
               </SelectTrigger>
               <SelectContent>
-                {PACKAGES.map(pkg => (
+                {SALE_PACKAGES.map(pkg => (
                   <SelectItem key={pkg.id} value={pkg.id}>
                     {pkg.name} — {pkg.price} ج.م
                   </SelectItem>
