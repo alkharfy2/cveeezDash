@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -29,6 +29,14 @@ export function FilePreviewModal({
   initialIndex = 0,
 }: FilePreviewModalProps) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
+
+  // المكوّن يبقى mounted والأب بيغيّر isOpen/initialIndex فقط،
+  // فلازم نزامن currentIndex مع initialIndex عند كل فتح (وإلا بيفضل ثابت على أول ملف).
+  useEffect(() => {
+    if (isOpen) {
+      setCurrentIndex(initialIndex);
+    }
+  }, [isOpen, initialIndex]);
 
   if (files.length === 0) return null;
 
