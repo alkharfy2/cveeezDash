@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -49,7 +49,6 @@ export default function EditUserPage() {
     email: '',
     phoneNumber: '',
     role: 'client' as 'admin' | 'moderator' | 'designer' | 'client' | 'team_leader' | 'designer_manager' | 'moderator_manager',
-    isActive: true,
     serviceExpertise: [] as string[],
     isTrainee: false,
     maxDailyTasks: 5,
@@ -81,7 +80,6 @@ export default function EditUserPage() {
           email: userData.email || '',
           phoneNumber: userData.phoneNumber || '',
           role: userData.role || 'client',
-          isActive: userData.isActive !== false,
           serviceExpertise: userData.serviceExpertise || [],
           isTrainee: userData.isTrainee === true,
           maxDailyTasks: userData.maxDailyTasks ?? 5,
@@ -124,7 +122,6 @@ export default function EditUserPage() {
         email: formData.email,
         phoneNumber: formData.phoneNumber,
         role: formData.role,
-        isActive: formData.isActive,
         serviceExpertise: formData.serviceExpertise,
         isTrainee: formData.isTrainee,
         maxDailyTasks: formData.maxDailyTasks,
@@ -255,23 +252,28 @@ export default function EditUserPage() {
               </Select>
             </div>
 
-            {/* الحالة */}
+            {/* الحالة (للعرض فقط — تُدار من قائمة المستخدمين) */}
             <div className="space-y-2">
-              <Label htmlFor="isActive">الحالة *</Label>
-              <Select
-                value={formData.isActive ? 'active' : 'inactive'}
-                onValueChange={(value) =>
-                  setFormData({ ...formData, isActive: value === 'active' })
-                }
-              >
-                <SelectTrigger id="isActive">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="active">نشط</SelectItem>
-                  <SelectItem value="inactive">معطل</SelectItem>
-                </SelectContent>
-              </Select>
+              <Label>الحالة</Label>
+              <div className="flex items-center justify-between rounded-lg border p-3">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
+                    user.isActive !== false
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                      : 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      user.isActive !== false ? 'bg-emerald-500' : 'bg-rose-500'
+                    }`}
+                  />
+                  {user.isActive !== false ? 'نشط' : 'معطل'}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  التفعيل/التعطيل يتم من قائمة المستخدمين (يقفل الدخول بالكامل)
+                </span>
+              </div>
             </div>
 
             {/* Smart Assignment Fields - للمصممين فقط */}

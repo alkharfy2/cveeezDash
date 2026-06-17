@@ -31,7 +31,6 @@ export default function AddUserPage() {
     password: '',
     confirmPassword: '',
     role: 'client' as 'admin' | 'moderator' | 'designer' | 'client' | 'team_leader' | 'designer_manager' | 'moderator_manager',
-    isActive: true,
   });
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -225,25 +224,6 @@ export default function AddUserPage() {
               />
             </div>
 
-            {/* الحالة */}
-            <div className="space-y-2">
-              <Label htmlFor="isActive">الحالة *</Label>
-              <Select
-                value={formData.isActive ? 'active' : 'inactive'}
-                onValueChange={(value) =>
-                  setFormData({ ...formData, isActive: value === 'active' })
-                }
-              >
-                <SelectTrigger id="isActive">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="active">نشط</SelectItem>
-                  <SelectItem value="inactive">معطل</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
             {/* Action Buttons */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 sm:gap-4 pt-4">
               <Button type="submit" disabled={loading} className="flex-1 min-h-[44px]">
@@ -270,9 +250,9 @@ export default function AddUserPage() {
       </form>
 
       {/* ملاحظة */}
-      <Card className="border-green-200 bg-green-50">
+      <Card className="border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950/30">
         <CardContent className="p-4">
-          <p className="text-sm text-green-800">
+          <p className="text-sm text-green-800 dark:text-green-300">
             <strong>ملاحظة:</strong> يتم إنشاء حساب المستخدم في Firebase Authentication و Firestore معاً.
             المستخدم الجديد يقدر يسجل دخول فوراً بالبريد الإلكتروني وكلمة المرور.
           </p>
