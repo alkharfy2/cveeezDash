@@ -4,20 +4,6 @@ import { rateLimit, getClientIp } from '@/lib/rate-limiter';
 import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
 
 /**
- * الأنواع المدعومة للملفات
- */
-const ALLOWED_TYPES = [
-  'image/png',
-  'image/jpeg',
-  'image/jpg',
-  'image/webp',
-  'image/heic',
-  'application/pdf',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-];
-
-/**
  * الحد الأقصى لحجم الملف (15 ميجابايت)
  */
 const MAX_FILE_SIZE = 15 * 1024 * 1024;
@@ -39,13 +25,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // التحقق من النوع
-    if (!ALLOWED_TYPES.includes(file.type)) {
-      return NextResponse.json(
-        { error: 'نوع الملف غير مدعوم. الأنواع المسموحة: PNG, JPG, WEBP, HEIC, PDF, DOC, DOCX' },
-        { status: 400 }
-      );
-    }
+    // نقبل أي نوع ملف (المستخدمون موظّفون موثوقون والملفات للتسليم/المرفقات)،
+    // مع الاكتفاء بحد الحجم كحماية.
 
     // التحقق من الحجم
     if (file.size > MAX_FILE_SIZE) {

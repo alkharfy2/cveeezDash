@@ -37,6 +37,7 @@ export function DeliveryTab({
               value={deliveryUrls}
               onChange={setDeliveryUrls}
               onUpload={handleDeliveryUpload}
+              accept=""
               multiple
             />
             <Button onClick={handleSaveDelivery} disabled={updating || deliveryUrls.length === 0} className="w-full">
