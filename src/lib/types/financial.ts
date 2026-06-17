@@ -206,7 +206,7 @@ export interface SmsPayment {
   // Auto-matcher signals + outcome (Phase 2)
   reference?: string | null;       // الرقم المرجعي/رقم العملية — مفتاح منع الازدواج + المطابقة
   payerPhone?: string | null;      // رقم الدافع (فودافون) — أقوى إشارة هوية
-  provider?: 'vodafone' | 'instapay' | 'bank' | 'other';
+  provider?: 'vodafone' | 'instapay' | 'bank' | 'kashier' | 'other';
   matchStatus?: 'unmatched' | 'claimed' | 'confirmed';
   matchConfidence?: number | null;
   matchReasons?: string[] | null;

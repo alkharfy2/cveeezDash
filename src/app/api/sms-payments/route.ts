@@ -3,6 +3,8 @@ import { initializeApp, getApps, cert, App, ServiceAccount } from 'firebase-admi
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { KNOWN_WALLET_NUMBERS, WALLET_NUMBERS_LIST } from '@/lib/constants';
+import { extractReference, extractPayerPhone, detectProvider } from '@/lib/payment-sms-parse';
+import { runAutoMatch } from '@/lib/server/payment-matcher';
 
 // تهيئة Firebase Admin
 let app: App | undefined;
@@ -259,6 +261,111 @@ function extractSenderName(message: string): string | null {
   return null;
 }
 
+interface SmsInput { sender?: string; message: string; timestamp?: string; sim?: string }
+interface SmsResult {
+  duplicate?: boolean;
+  id: string;
+  extractedAmount: number | null;
+  currency: string;
+  receiverNumber: string | null;
+  matchDecision?: string;
+}
+
+/**
+ * المعالجة الموحّدة لرسالة دفع واردة (يستخدمها POST و GET) — استخراج الإشارات،
+ * منع التكرار (بالرقم المرجعي أولاً ثم نص الرسالة)، الحفظ، ثم المطابقة التلقائية
+ * (خلف مفتاح AUTO_MATCH_ENABLED). لا ترمي أبداً داخل مسار الاستقبال.
+ */
+async function processIncomingSms(
+  database: ReturnType<typeof getFirestore>,
+  input: SmsInput,
+): Promise<SmsResult> {
+  const { sender, message, timestamp, sim } = input;
+
+  const extractedAmount = extractAmount(message);
+  const currency = extractCurrency(message);
+  const receiverNumber = extractReceiverNumber(message, sim);
+  const senderName = extractSenderName(message);
+  const reference = extractReference(message);
+  const payerPhone = extractPayerPhone(message);
+  const provider = detectProvider(sender, message);
+
+  let messageTimestamp: Date = timestamp ? new Date(timestamp) : new Date();
+  if (isNaN(messageTimestamp.getTime())) messageTimestamp = new Date();
+
+  // منع التكرار: نفضّل الرقم المرجعي الثابت (idempotent)، وإلا نص الرسالة خلال 5 دقايق.
+  try {
+    if (reference) {
+      const refDup = await database.collection('sms_payments').where('reference', '==', reference).limit(1).get();
+      if (!refDup.empty) {
+        return { duplicate: true, id: refDup.docs[0].id, extractedAmount, currency, receiverNumber };
+      }
+    } else {
+      const dup = await database.collection('sms_payments')
+        .where('message', '==', message)
+        .orderBy('receivedAt', 'desc')
+        .limit(1)
+        .get();
+      if (!dup.empty) {
+        const last = dup.docs[0].data();
+        const lastAt = last.receivedAt?.toDate?.() || new Date(0);
+        if (lastAt > new Date(Date.now() - 5 * 60 * 1000)) {
+          return { duplicate: true, id: dup.docs[0].id, extractedAmount, currency, receiverNumber };
+        }
+      }
+    }
+  } catch (e) {
+    console.log('Duplicate check failed, continuing...', e);
+  }
+
+  const receivedAt = Timestamp.now();
+  const smsPaymentData = {
+    sender: sender || 'Unknown',
+    message,
+    extractedAmount,
+    currency,
+    timestamp: Timestamp.fromDate(messageTimestamp),
+    receivedAt,
+    sim: sim || null,
+    receiverNumber,
+    senderName: senderName || null,
+    reference: reference || null,
+    payerPhone: payerPhone || null,
+    provider,
+    isMatched: false,
+    matchStatus: 'unmatched',
+    matchedTaskId: null,
+    matchedAt: null,
+    matchedClientName: null,
+    matchedFromScreenshot: null,
+    matchConfidence: null,
+    matchReasons: null,
+    claimedTaskId: null,
+    claimedClientName: null,
+    notes: null,
+  };
+
+  const docRef = await database.collection('sms_payments').add(smsPaymentData);
+
+  let matchDecision: string | undefined;
+  if (process.env.AUTO_MATCH_ENABLED === 'true' && extractedAmount) {
+    try {
+      const res = await runAutoMatch(database, docRef.id, {
+        extractedAmount,
+        payerPhone: payerPhone || null,
+        senderName: senderName || null,
+        reference: reference || null,
+        receivedAt,
+      });
+      matchDecision = res.decision;
+    } catch (e) {
+      console.error('[sms auto-match] failed:', e);
+    }
+  }
+
+  return { id: docRef.id, extractedAmount, currency, receiverNumber, matchDecision };
+}
+
 /**
  * POST - استقبال رسالة SMS جديدة من SMS Forwarder
  */
@@ -300,81 +407,21 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // استخراج المبلغ والعملة ورقم المحفظة واسم المرسل (POST)
-    const extractedAmount = extractAmount(message);
-    const currency = extractCurrency(message);
-    const receiverNumber = extractReceiverNumber(message, sim);
-    const senderName = extractSenderName(message);
+    const result = await processIncomingSms(db, { sender, message, timestamp, sim });
 
-    // تحويل timestamp
-    let messageTimestamp: Date;
-    if (timestamp) {
-      // SMS Forwarder يرسل timestamp بصيغ مختلفة
-      messageTimestamp = new Date(timestamp);
-      if (isNaN(messageTimestamp.getTime())) {
-        messageTimestamp = new Date();
-      }
-    } else {
-      messageTimestamp = new Date();
+    if (result.duplicate) {
+      return NextResponse.json({ success: true, id: result.id, message: 'Duplicate message ignored', duplicate: true });
     }
 
-    // التحقق من عدم وجود رسالة مكررة (نفس الرسالة بالضبط)
-    try {
-      const duplicateCheck = await db.collection('sms_payments')
-        .where('message', '==', message)
-        .orderBy('receivedAt', 'desc')
-        .limit(1)
-        .get();
-
-      if (!duplicateCheck.empty) {
-        const lastMessage = duplicateCheck.docs[0].data();
-        const lastReceivedAt = lastMessage.receivedAt?.toDate?.() || new Date(0);
-        const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-        
-        if (lastReceivedAt > fiveMinutesAgo) {
-          console.log('Duplicate SMS detected (POST), skipping...');
-          return NextResponse.json({
-            success: true,
-            id: duplicateCheck.docs[0].id,
-            message: 'Duplicate message ignored',
-            duplicate: true,
-          });
-        }
-      }
-    } catch (dupError) {
-      // إذا فشل التحقق من التكرار، نستمر في الحفظ
-      console.log('Duplicate check failed, continuing...', dupError);
-    }
-
-    // حفظ في Firestore
-    const smsPaymentData = {
-      sender: sender || 'Unknown',
-      message: message,
-      extractedAmount: extractedAmount,
-      currency: currency,
-      timestamp: Timestamp.fromDate(messageTimestamp),
-      receivedAt: Timestamp.now(),
-      sim: sim || null,
-      receiverNumber: receiverNumber,
-      senderName: senderName || null, // الاسم الكامل للمرسل
-      isMatched: false,
-      matchedTaskId: null,
-      matchedAt: null,
-      matchedClientName: null,
-      matchedFromScreenshot: null,
-      notes: null,
-    };
-
-    const docRef = await db.collection('sms_payments').add(smsPaymentData);
-
-    console.log(`SMS Payment saved: ${docRef.id}, Amount: ${extractedAmount} ${currency}, Receiver: ${receiverNumber}, Sender: ${senderName}`);
+    console.log(`SMS Payment saved: ${result.id}, Amount: ${result.extractedAmount} ${result.currency}, Receiver: ${result.receiverNumber}, Match: ${result.matchDecision || 'off'}`);
 
     return NextResponse.json({
       success: true,
-      id: docRef.id,
-      extractedAmount: extractedAmount,
-      currency: currency,
-      receiverNumber: receiverNumber,
+      id: result.id,
+      extractedAmount: result.extractedAmount,
+      currency: result.currency,
+      receiverNumber: result.receiverNumber,
+      match: result.matchDecision,
     });
 
   } catch (error) {
@@ -499,80 +546,21 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // استخراج المبلغ والعملة ورقم المحفظة واسم المرسل (GET)
-    const extractedAmount = extractAmount(message);
-    const currency = extractCurrency(message);
-    const receiverNumber = extractReceiverNumber(message, sim);
-    const senderName = extractSenderName(message);
+    const result = await processIncomingSms(db, { sender, message, timestamp, sim });
 
-    // تحويل timestamp
-    let messageTimestamp: Date;
-    if (timestamp) {
-      messageTimestamp = new Date(timestamp);
-      if (isNaN(messageTimestamp.getTime())) {
-        messageTimestamp = new Date();
-      }
-    } else {
-      messageTimestamp = new Date();
+    if (result.duplicate) {
+      return NextResponse.json({ success: true, id: result.id, message: 'Duplicate message ignored', duplicate: true });
     }
 
-    // التحقق من عدم وجود رسالة مكررة (نفس الرسالة بالضبط)
-    try {
-      const duplicateCheck = await db.collection('sms_payments')
-        .where('message', '==', message)
-        .orderBy('receivedAt', 'desc')
-        .limit(1)
-        .get();
-
-      if (!duplicateCheck.empty) {
-        const lastMessage = duplicateCheck.docs[0].data();
-        const lastReceivedAt = lastMessage.receivedAt?.toDate?.() || new Date(0);
-        const fiveMinutesAgo = new Date(Date.now() - 5 * 60 * 1000);
-        
-        if (lastReceivedAt > fiveMinutesAgo) {
-          console.log('Duplicate SMS detected (GET), skipping...');
-          return NextResponse.json({
-            success: true,
-            id: duplicateCheck.docs[0].id,
-            message: 'Duplicate message ignored',
-            duplicate: true,
-          });
-        }
-      }
-    } catch (dupError) {
-      // إذا فشل التحقق من التكرار، نستمر في الحفظ
-      console.log('Duplicate check failed, continuing...', dupError);
-    }
-
-    // حفظ في Firestore
-    const smsPaymentData = {
-      sender: sender,
-      message: message,
-      extractedAmount: extractedAmount,
-      currency: currency,
-      timestamp: Timestamp.fromDate(messageTimestamp),
-      receivedAt: Timestamp.now(),
-      sim: sim || null,
-      receiverNumber: receiverNumber,
-      senderName: senderName || null, // الاسم الكامل للمرسل
-      isMatched: false,
-      matchedTaskId: null,
-      matchedAt: null,
-      matchedClientName: null,
-      matchedFromScreenshot: null,
-      notes: null,
-    };
-
-    const docRef = await db.collection('sms_payments').add(smsPaymentData);
-
-    console.log(`SMS Payment saved: ${docRef.id}, Amount: ${extractedAmount} ${currency}, Receiver: ${receiverNumber}, Sender: ${senderName}`);
+    console.log(`SMS Payment saved: ${result.id}, Amount: ${result.extractedAmount} ${result.currency}, Receiver: ${result.receiverNumber}, Match: ${result.matchDecision || 'off'}`);
 
     return NextResponse.json({
       success: true,
-      id: docRef.id,
-      extractedAmount: extractedAmount,
-      currency: currency,
-      receiverNumber: receiverNumber,
+      id: result.id,
+      extractedAmount: result.extractedAmount,
+      currency: result.currency,
+      receiverNumber: result.receiverNumber,
+      match: result.matchDecision,
     });
 
   } catch (error) {

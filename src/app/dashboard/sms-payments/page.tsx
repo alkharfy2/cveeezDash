@@ -450,7 +450,7 @@ export default function SmsPaymentsPage() {
             رسائل المدفوعات
           </h1>
           <p className="text-slate-600 dark:text-slate-400 mt-1">
-            رسائل SMS المستلمة من البنوك والمحافظ الإلكترونية
+            رسائل SMS من البنوك والمحافظ + مدفوعات Kashier أونلاين
           </p>
         </div>
         <Button variant="outline" className="gap-2">
