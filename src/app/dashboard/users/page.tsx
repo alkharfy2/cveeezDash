@@ -23,7 +23,8 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useUser, useFirestore } from '@/firebase';
-import { collection, query, where, updateDoc, doc, deleteDoc } from 'firebase/firestore';
+import { collection, query, where, deleteDoc, doc } from 'firebase/firestore';
+import { apiFetch } from '@/lib/api-client';
 import { useCollection } from '@/firebase/firestore/use-collection';
 import {
   Search,
@@ -163,16 +164,29 @@ export default function UsersPage() {
   };
 
   const handleToggleActive = async (userId: string, currentStatus: boolean) => {
-    if (!firestore || !isAdmin) return;
+    if (!isAdmin) return;
 
+    const nextActive = !currentStatus;
     try {
-      await updateDoc(doc(firestore, 'users', userId), {
-        isActive: !currentStatus,
+      // Server route (Admin SDK): updates Firestore isActive AND disables/enables
+      // the Firebase Auth account, so deactivating blocks login at the root.
+      const res = await apiFetch('/api/admin/set-user-active', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uid: userId, isActive: nextActive }),
       });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.message || data.error || 'فشل تحديث حالة المستخدم');
+      }
 
       toast({
         title: 'تم التحديث',
-        description: `تم ${!currentStatus ? 'تفعيل' : 'تعطيل'} المستخدم بنجاح`,
+        description:
+          data.authUpdated === false
+            ? `تم ${nextActive ? 'تفعيل' : 'تعطيل'} المستخدم، لكن تعذّر تحديث حساب الدخول — برجاء إعادة المحاولة.`
+            : `تم ${nextActive ? 'تفعيل' : 'تعطيل'} المستخدم بنجاح`,
+        variant: data.authUpdated === false ? 'destructive' : 'default',
       });
     } catch (error: any) {
       toast({
