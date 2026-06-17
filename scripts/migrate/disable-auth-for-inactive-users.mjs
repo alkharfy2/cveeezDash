@@ -43,30 +43,47 @@ let failed = 0;
 for (const docSnap of snap.docs) {
   const uid = docSnap.id;
   const name = docSnap.data()?.name || docSnap.data()?.email || uid;
+
+  // Probe current state. Only a genuine "user-not-found" means there's nothing to
+  // disable; any OTHER getUser error (e.g. "Invalid user info response" on a record
+  // corrupted by a malformed phone) must NOT stop us — we still try to disable.
+  let accountExists = true;
+  let already = false;
   try {
     const user = await auth.getUser(uid);
-    if (user.disabled) {
-      alreadyDisabled++;
-      console.log(`  • already disabled: ${name} (${uid})`);
-      continue;
+    already = user.disabled;
+  } catch (err) {
+    if (err?.code === 'auth/user-not-found') {
+      accountExists = false;
+    } else {
+      console.log(`  … getUser warning for ${name} (${uid}): ${err?.message || err} — will still try to disable`);
     }
-    if (dryRun) {
-      console.log(`  → would disable: ${name} (${uid})`);
-      disabled++;
-      continue;
-    }
+  }
+
+  if (!accountExists) {
+    missing++;
+    console.log(`  ⚠ no Auth account: ${name} (${uid}) — Firestore-only, skipped`);
+    continue;
+  }
+  if (already) {
+    alreadyDisabled++;
+    console.log(`  • already disabled: ${name} (${uid})`);
+    continue;
+  }
+  if (dryRun) {
+    disabled++;
+    console.log(`  → would disable: ${name} (${uid})`);
+    continue;
+  }
+
+  try {
     await auth.updateUser(uid, { disabled: true });
     await auth.revokeRefreshTokens(uid);
     disabled++;
     console.log(`  ✓ disabled: ${name} (${uid})`);
   } catch (err) {
-    if (err?.code === 'auth/user-not-found') {
-      missing++;
-      console.log(`  ⚠ no Auth account: ${name} (${uid}) — Firestore-only, skipped`);
-    } else {
-      failed++;
-      console.log(`  ✗ failed: ${name} (${uid}) — ${err?.message || err}`);
-    }
+    failed++;
+    console.log(`  ✗ failed to disable: ${name} (${uid}) — ${err?.message || err}`);
   }
 }
 
