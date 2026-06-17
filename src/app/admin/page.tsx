@@ -53,15 +53,15 @@ export default function AdminCreateUserPage() {
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState('');
 
-  // Auth guard: redirect non-admin users
+  // Auth guard: redirect non-admin or deactivated users
   React.useEffect(() => {
-    if (!authLoading && (!currentUser || currentUser.role !== 'admin')) {
+    if (!authLoading && (!currentUser || currentUser.role !== 'admin' || currentUser.isActive === false)) {
       router.replace('/login');
     }
   }, [currentUser, authLoading, router]);
 
   // Show nothing while checking auth
-  if (authLoading || !currentUser || currentUser.role !== 'admin') {
+  if (authLoading || !currentUser || currentUser.role !== 'admin' || currentUser.isActive === false) {
     return null;
   }
 

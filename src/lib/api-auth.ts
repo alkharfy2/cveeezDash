@@ -45,7 +45,10 @@ export async function requireOperator(request: Request): Promise<Operator | Next
   if (!decoded?.uid) return retryableUnauthorized('invalid_token');
 
   const snap = await getAdminDb().collection('users').doc(decoded.uid).get();
-  const data = (snap.data() || {}) as { role?: string; name?: string };
+  const data = (snap.data() || {}) as { role?: string; name?: string; isActive?: boolean };
+  if (data.isActive === false) {
+    return NextResponse.json({ error: 'account_disabled' }, { status: 403 });
+  }
   if (!data.role || !OPERATOR_ROLES.includes(data.role)) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
@@ -70,7 +73,10 @@ export async function requireStaff(request: Request): Promise<Operator | NextRes
   if (!decoded?.uid) return retryableUnauthorized('invalid_token');
 
   const snap = await getAdminDb().collection('users').doc(decoded.uid).get();
-  const data = (snap.data() || {}) as { role?: string; name?: string };
+  const data = (snap.data() || {}) as { role?: string; name?: string; isActive?: boolean };
+  if (data.isActive === false) {
+    return NextResponse.json({ error: 'account_disabled' }, { status: 403 });
+  }
   if (!data.role || !STAFF_ROLES.includes(data.role)) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
@@ -127,7 +133,11 @@ export async function requireTaskActorOrSecret(request: Request, taskId: string)
   if (!decoded?.uid) return retryableUnauthorized('invalid_token');
 
   const snap = await getAdminDb().collection('users').doc(decoded.uid).get();
-  const data = (snap.data() || {}) as { role?: string; name?: string };
+  const data = (snap.data() || {}) as { role?: string; name?: string; isActive?: boolean };
+
+  if (data.isActive === false) {
+    return NextResponse.json({ error: 'account_disabled' }, { status: 403 });
+  }
 
   // Operators are always allowed.
   if (data.role && OPERATOR_ROLES.includes(data.role)) {

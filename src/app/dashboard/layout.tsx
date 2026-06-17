@@ -13,6 +13,7 @@ import { useEffect } from "react";
 import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import { QuickCreateProvider } from "@/contexts/QuickCreateContext";
 import { usePresenceHeartbeat } from "@/hooks/use-presence-heartbeat";
+import { AccountDisabledScreen } from "@/components/auth/account-disabled";
 
 function DashboardContent({
   children,
@@ -76,6 +77,14 @@ function DashboardContent({
             <div className="text-2xl">Loading...</div>
         </div>
     )
+  }
+
+  // Account deactivated by an admin → block all dashboard access entirely.
+  // `isActive` streams live from Firestore (useUser onSnapshot), so flipping the
+  // toggle locks the user out instantly, even mid-session. Only an explicit
+  // `false` blocks — undefined (cached/offline fallback) stays open.
+  if ((user as { isActive?: boolean }).isActive === false) {
+    return <AccountDisabledScreen />;
   }
 
   return (

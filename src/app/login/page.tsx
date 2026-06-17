@@ -9,23 +9,29 @@ import { Lock, Mail } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import React from "react";
-import { getAuth, signInWithEmailAndPassword, setPersistence, indexedDBLocalPersistence, browserLocalPersistence, onAuthStateChanged } from "firebase/auth";
+import { getAuth, signInWithEmailAndPassword, setPersistence, indexedDBLocalPersistence, browserLocalPersistence, onAuthStateChanged, signOut } from "firebase/auth";
+import { doc, getDoc } from "firebase/firestore";
 import { Capacitor } from "@capacitor/core";
-import { useFirebaseApp } from "@/firebase";
+import { useFirebaseApp, useFirestore } from "@/firebase";
 
 export default function LoginPage() {
   const app = useFirebaseApp();
   const auth = getAuth(app);
+  const firestore = useFirestore();
   const router = useRouter();
   const { toast } = useToast();
   const [email, setEmail] = React.useState('');
   const [password, setPassword] = React.useState('');
   const [loading, setLoading] = React.useState(false);
+  // True while handleLogin is running, so the auto-redirect below doesn't bounce
+  // a user to /dashboard before we've checked isActive (avoids a flash for
+  // deactivated accounts).
+  const signingInRef = React.useRef(false);
 
   // If user is already signed in (e.g., bridge restored their session), go to dashboard
   React.useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (user) router.replace('/dashboard');
+      if (user && !signingInRef.current) router.replace('/dashboard');
     });
     return () => unsubscribe();
   }, [auth, router]);
@@ -33,6 +39,7 @@ export default function LoginPage() {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
+    signingInRef.current = true;
     try {
       // JS SDK FIRST — this is what useUser/Firestore depends on. MUST succeed before navigating.
       try {
@@ -40,7 +47,25 @@ export default function LoginPage() {
       } catch {
         await setPersistence(auth, browserLocalPersistence).catch(() => {});
       }
-      await signInWithEmailAndPassword(auth, email, password);
+      const cred = await signInWithEmailAndPassword(auth, email, password);
+
+      // Block deactivated accounts before going any further — never save
+      // credentials or navigate for a user the admin has turned off. If the
+      // check itself fails (e.g. offline), the dashboard layout gate catches it.
+      try {
+        const snap = await getDoc(doc(firestore, 'users', cred.user.uid));
+        if (snap.exists() && snap.data()?.isActive === false) {
+          await signOut(auth);
+          toast({
+            variant: "destructive",
+            title: "الحساب معطّل",
+            description: "تم تعطيل هذا الحساب من قِبل المدير. برجاء التواصل مع المدير.",
+          });
+          return;
+        }
+      } catch {
+        /* check failed — let the dashboard layout enforce the block */
+      }
 
       // Native plugin (best-effort — for native session restoration on app restart)
       if (Capacitor.isNativePlatform()) {
@@ -68,6 +93,7 @@ export default function LoginPage() {
       });
     } finally {
       setLoading(false);
+      signingInRef.current = false;
     }
   };
 
