@@ -86,10 +86,22 @@ export default function LoginPage() {
       }
       router.push('/dashboard');
     } catch (error: any) {
+      // Map Firebase auth errors to clear Arabic messages instead of raw codes.
+      const code: string = error?.code || '';
+      const isDisabled = code === 'auth/user-disabled';
+      const messages: Record<string, string> = {
+        'auth/user-disabled': 'تم تعطيل هذا الحساب من قِبل المدير. برجاء التواصل مع المدير.',
+        'auth/invalid-credential': 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
+        'auth/wrong-password': 'البريد الإلكتروني أو كلمة المرور غير صحيحة.',
+        'auth/user-not-found': 'لا يوجد حساب بهذا البريد الإلكتروني.',
+        'auth/invalid-email': 'صيغة البريد الإلكتروني غير صحيحة.',
+        'auth/too-many-requests': 'محاولات كثيرة جدًا. برجاء المحاولة بعد قليل.',
+        'auth/network-request-failed': 'تعذّر الاتصال بالخادم. تحقّق من الإنترنت وحاول مجددًا.',
+      };
       toast({
         variant: "destructive",
-        title: "Login Failed",
-        description: error.message,
+        title: isDisabled ? "الحساب معطّل" : "فشل تسجيل الدخول",
+        description: messages[code] || 'تعذّر تسجيل الدخول. برجاء المحاولة مرة أخرى.',
       });
     } finally {
       setLoading(false);
