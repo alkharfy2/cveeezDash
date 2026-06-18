@@ -4,7 +4,6 @@ import { useState, useEffect } from 'react';
 import { apiFetch } from '@/lib/api-client';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { ScrollArea } from '@/components/ui/scroll-area';
 import { Input } from '@/components/ui/input';
 import {
   Dialog,
@@ -167,7 +166,7 @@ export function TemplateSendPicker({ onSendTemplate, disabled, channel }: Templa
           />
         </div>
 
-        <ScrollArea className="flex-1 min-h-0 max-h-[60dvh]">
+        <div className="flex-1 min-h-0 overflow-y-auto max-h-[60dvh] pe-1">
           {loading ? (
             <div className="flex items-center justify-center py-10">
               <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -281,7 +280,7 @@ export function TemplateSendPicker({ onSendTemplate, disabled, channel }: Templa
               })}
             </div>
           )}
-        </ScrollArea>
+        </div>
       </DialogContent>
     </Dialog>
   );
