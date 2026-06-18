@@ -144,9 +144,11 @@ export interface WhatsAppConversation {
   classifiedAt?: Timestamp;
   clientProfile?: string;
   clientIndustry?: string;
-  // A/B experiment (AI-only selling test) — see src/lib/whatsapp/ab-experiment.ts
+  // A/B experiments — see src/lib/whatsapp/ab-experiment.ts
   experimentBucket?: 'ai_only' | 'control';
   experimentAssignedAt?: Timestamp;
+  priceStrategyBucket?: 'packages' | 'budget';
+  priceStrategyAssignedAt?: Timestamp;
 }
 
 // WhatsApp Broadcast Types

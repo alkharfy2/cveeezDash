@@ -3,16 +3,16 @@ import { requireOperator } from '@/lib/api-auth';
 import { getDb } from '@/lib/whatsapp/db';
 
 // GET /api/whatsapp/experiment-stats
-// Paid-conversion comparison for the "AI-only selling" A/B test:
-// for each bucket (ai_only vs control) → total conversations, how many converted
-// (have at least one PAID sale), conversion rate, and revenue. Read-only.
+// Paid-conversion comparison for the WhatsApp A/B experiments. Read-only.
+// - AI-only split:      experimentBucket = ai_only | control
+// - Price-strategy split: priceStrategyBucket = packages | budget
 export async function GET(request: NextRequest) {
   const op = await requireOperator(request);
   if (op instanceof NextResponse) return op;
   try {
     const db = getDb();
 
-    // conversationId → total paid revenue (a conversation counts as "converted" if present here).
+    // conversationId → total paid revenue (a conversation "converted" if present here).
     const paidByConv = new Map<string, number>();
     const salesSnap = await db.collection('sales').where('paymentStatus', '==', 'paid').get();
     salesSnap.forEach((d) => {
@@ -22,11 +22,8 @@ export async function GET(request: NextRequest) {
       paidByConv.set(cid, (paidByConv.get(cid) || 0) + (Number(s.finalAmount) || 0));
     });
 
-    async function bucketStats(bucket: 'ai_only' | 'control') {
-      const snap = await db
-        .collection('whatsapp_conversations')
-        .where('experimentBucket', '==', bucket)
-        .get();
+    async function bucketStats(field: string, value: string) {
+      const snap = await db.collection('whatsapp_conversations').where(field, '==', value).get();
       let total = 0;
       let converted = 0;
       let revenue = 0;
@@ -39,7 +36,7 @@ export async function GET(request: NextRequest) {
         }
       });
       return {
-        bucket,
+        bucket: value,
         total,
         converted,
         conversionRate: total > 0 ? converted / total : 0,
@@ -48,8 +45,19 @@ export async function GET(request: NextRequest) {
       };
     }
 
-    const [aiOnly, control] = await Promise.all([bucketStats('ai_only'), bucketStats('control')]);
-    return NextResponse.json({ aiOnly, control, generatedAt: new Date().toISOString() });
+    const [aiOnly, control, packages, budget] = await Promise.all([
+      bucketStats('experimentBucket', 'ai_only'),
+      bucketStats('experimentBucket', 'control'),
+      bucketStats('priceStrategyBucket', 'packages'),
+      bucketStats('priceStrategyBucket', 'budget'),
+    ]);
+
+    return NextResponse.json({
+      aiOnly,
+      control,
+      priceStrategy: { packages, budget },
+      generatedAt: new Date().toISOString(),
+    });
   } catch (e) {
     console.error('experiment-stats error:', e);
     return NextResponse.json({ error: 'فشل حساب إحصائيات التجربة' }, { status: 500 });

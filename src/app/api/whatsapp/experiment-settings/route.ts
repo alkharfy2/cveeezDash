@@ -25,6 +25,10 @@ export async function PATCH(request: NextRequest) {
     if (typeof body.bucketSizePct === 'number' && Number.isFinite(body.bucketSizePct)) {
       updates.bucketSizePct = Math.min(100, Math.max(0, Math.round(body.bucketSizePct)));
     }
+    if (typeof body.priceStrategyEnabled === 'boolean') updates.priceStrategyEnabled = body.priceStrategyEnabled;
+    if (typeof body.priceStrategyBucketSizePct === 'number' && Number.isFinite(body.priceStrategyBucketSizePct)) {
+      updates.priceStrategyBucketSizePct = Math.min(100, Math.max(0, Math.round(body.priceStrategyBucketSizePct)));
+    }
     if (Object.keys(updates).length === 0) {
       return NextResponse.json({ error: 'لا توجد إعدادات للتحديث' }, { status: 400 });
     }

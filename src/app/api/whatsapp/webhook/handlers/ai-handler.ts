@@ -80,8 +80,9 @@ export function scheduleAiProcessing(
 
       // Smart Distribution — auto-assign new conversations
       let assignedToAi = false;
-      // A/B experiment bucket (AI-only selling test) — undefined unless the experiment is enabled.
+      // A/B experiment buckets — undefined unless the relevant experiment is enabled.
       let experimentBucket: string | undefined;
+      let priceStrategyBucket: string | undefined;
       if (conversationId) {
         try {
           const { getFirestore } = await import('firebase-admin/firestore');
@@ -91,17 +92,27 @@ export function scheduleAiProcessing(
             const convSnap = await db.collection('whatsapp_conversations').doc(conversationId).get();
             const convData = convSnap.data();
             experimentBucket = convData?.experimentBucket as string | undefined;
+            priceStrategyBucket = convData?.priceStrategyBucket as string | undefined;
             if (convData && !convData.assignedModerator && (convData.messageCount || 0) <= 1) {
-              // A/B EXPERIMENT (AI-only selling test) — inert unless enabled in whatsapp_settings/ab_experiments.
-              if (!experimentBucket) {
+              // A/B EXPERIMENTS — inert unless enabled in whatsapp_settings/ab_experiments.
+              if (!experimentBucket || !priceStrategyBucket) {
                 try {
-                  const { getAbExperimentSettings, assignExperimentBucket } = await import('@/lib/whatsapp/ab-experiment');
+                  const { getAbExperimentSettings, assignExperimentBucket, assignPriceStrategyBucket } = await import('@/lib/whatsapp/ab-experiment');
                   const exp = await getAbExperimentSettings();
-                  if (exp.aiOnlyEnabled) {
+                  const { Timestamp: TsExp } = await import('firebase-admin/firestore');
+                  const expUpdates: Record<string, unknown> = {};
+                  if (!experimentBucket && exp.aiOnlyEnabled) {
                     experimentBucket = assignExperimentBucket(waId, exp.bucketSizePct);
-                    const { Timestamp: TsExp } = await import('firebase-admin/firestore');
-                    await db.collection('whatsapp_conversations').doc(conversationId).set(
-                      { experimentBucket, experimentAssignedAt: TsExp.now() }, { merge: true });
+                    expUpdates.experimentBucket = experimentBucket;
+                    expUpdates.experimentAssignedAt = TsExp.now();
+                  }
+                  if (!priceStrategyBucket && exp.priceStrategyEnabled) {
+                    priceStrategyBucket = assignPriceStrategyBucket(waId, exp.priceStrategyBucketSizePct);
+                    expUpdates.priceStrategyBucket = priceStrategyBucket;
+                    expUpdates.priceStrategyAssignedAt = TsExp.now();
+                  }
+                  if (Object.keys(expUpdates).length) {
+                    await db.collection('whatsapp_conversations').doc(conversationId).set(expUpdates, { merge: true });
                   }
                 } catch (expErr) { console.error('[experiment] bucket assign failed (non-fatal):', expErr); }
               }
@@ -592,11 +603,19 @@ export function scheduleAiProcessing(
               starredExamples = starredExamples.slice(0, EXAMPLES_CHAR_BUDGET);
             }
 
+            // Price-strategy experiment directive (inert unless this conversation is bucketed).
+            let priceStrategyInstructions = settings.customInstructions || '';
+            if (priceStrategyBucket === 'packages') {
+              priceStrategyInstructions = `${priceStrategyInstructions}\n\n🧪 توجيه عرض السعر: ابدأ بمنيو باقات التوظيف بترتيب anchor-down (من الأغلى للأرخص) ورشّح الأنسب لمرحلة العميل — متبدأش بأرخص سعر.`.trim();
+            } else if (priceStrategyBucket === 'budget') {
+              priceStrategyInstructions = `${priceStrategyInstructions}\n\n🧪 توجيه عرض السعر: ابدأ بأبسط باقة ATS + Cover Letter بـ250 جنيه كمدخل اقتصادي، واعرض الأغلى بس لو العميل طلب أكتر.`.trim();
+            }
+
             let replyResult = await generateAutoReply({
               clientMessage: messageText,
               clientName: contact?.profile?.name || undefined,
               conversationHistory: conversationHistory || undefined,
-              customInstructions: settings.customInstructions || undefined,
+              customInstructions: priceStrategyInstructions || undefined,
               starredExamples: starredExamples || undefined,
               socialProof: socialProofLine,
             });
