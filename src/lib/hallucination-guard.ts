@@ -18,8 +18,8 @@ const ALLOWED_PRICE_RANGES = [
   { service: 'Gulf CV', min: 500, max: 500 }, // dual-language (AR+EN), Saudi market
   // Bundles (الباقات التوفيرية).
   { service: 'Bundle', min: 350, max: 1000 },
-  // Flagship 30-day job-application service.
-  { service: 'وظيفتك علينا', min: 2500, max: 3500 },
+  // Career packages (الانطلاق/المتكاملة/البريميوم) — replaced "وظيفتك علينا".
+  { service: 'باقات التوظيف', min: 560, max: 1490 },
   // Rush delivery add-on (on top of base).
   { service: 'Rush add-on', min: 350, max: 400 },
   // Temporary 20%-off special offers (sale prices; originals shown as strikethrough reach 4500).

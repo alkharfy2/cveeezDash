@@ -43,7 +43,7 @@ const SEGMENT_BRIEF: Record<FollowUpSegment, string> = {
     'اقفل بسؤال إغلاق.',
   post_sale:
     'الموقف: العميل اشترى واستلم خدمته. ' +
-    'هدفك: تطمئن عليه وتعرض ترقية/خدمة إضافية بلطف (LinkedIn 500ج، Portfolio، أو باقة وظيفتك علينا). اقفل بسؤال خفيف.',
+    'هدفك: تطمئن عليه وتعرض ترقية/خدمة إضافية بلطف (LinkedIn 500ج، Portfolio، أو باقة من باقات التوظيف). اقفل بسؤال خفيف.',
 };
 
 const FollowUpInputSchema = z.object({

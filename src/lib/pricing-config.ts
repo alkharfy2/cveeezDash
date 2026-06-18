@@ -62,8 +62,10 @@ export const PRICING_BLOCK = `خدمات CVeeez والأسعار الرسمية 
 - الباقة الشاملة (ATS + Standard + LinkedIn) 750 ⭐ الأكثر طلباً
 - الباقة المتكاملة (ATS + LinkedIn + 10 مواقع توظيف) 1000
 
-🎯 باقة "وظيفتك علينا" (بحث وظيفي شامل 30 يوم + تقديم نيابة عن العميل على 10+ منصات + ضمان استرداد لو مفيش مقابلة):
-- Basic 2500 · Premium (+LinkedIn +ATS CV +متابعة مكثفة) 3500
+🎯 باقات التوظيف (الأكثر طلباً — اعرضها كمنيو بترتيب anchor-down من الأغلى للأرخص، ورشّح الأنسب لمرحلة العميل):
+- 🔴 الباقة البريميوم 1490 (وكانت 2500): CV عربي + إنجليزي (ATS) + Cover Letter + تطوير كامل لبروفايل لينكدإن + متابعة — للخبرات الكبيرة والشركات الكبيرة وفرص الخليج
+- 🟡 الباقة المتكاملة 890: نفس محتوى باقة الانطلاق + مراجعة احترافية + تعديلين — للخبرة المتوسطة
+- 🟢 باقة الانطلاق 560: CV عربي + إنجليزي (ATS) + Cover Letter + ملف تنفيذي لتطوير لينكدإن — للخريج الجديد وبداية المشوار
 
 ⚡ تسليم مستعجل (لـ ATS / Standard CV فقط، سعر إضافي فوق سعر الخدمة): خلال 3 ساعات +400 · خلال 12 ساعة +350
 
@@ -76,7 +78,7 @@ export const PRICING_BLOCK = `خدمات CVeeez والأسعار الرسمية 
 - Executive Package (ATS خبرات كبيرة + LinkedIn + Portfolio PDF) 1600 بدل 2000
 - Company Branding (LinkedIn Company Page + Company Landing Page) 3600 بدل 4500
 
-⏱️ مواعيد التسليم: CV عادي 24 ساعة (خبرات كبيرة 48) · Europass/Gulf/تعديل 24 ساعة · Portfolio PDF 3 أيام عمل · Landing Page 5-7 أيام · LinkedIn 10 أيام · 10 مواقع 5-7 أيام · وظيفتك علينا 30 يوم. التسليم يبدأ من لحظة استلام البيانات كاملة + الدفع.
+⏱️ مواعيد التسليم: CV عادي 24 ساعة (خبرات كبيرة 48) · Europass/Gulf/تعديل 24 ساعة · Portfolio PDF 3 أيام عمل · Landing Page 5-7 أيام · LinkedIn 10 أيام · 10 مواقع 5-7 أيام · باقات التوظيف حسب مكوّناتها (CV 24 ساعة + لينكدإن لحد 10 أيام). التسليم يبدأ من لحظة استلام البيانات كاملة + الدفع.
 
 📌 سياسات مهمة: تعديلات مجانية غير محدودة لحد ما العميل يرضى 100% · إضافتان مجانيتان أول شهر · أي خصم مخصص فوق الـ20% لازم موافقة الإدارة الأول — قول "خليني أراجع مع الإدارة وأرد عليك حالاً" ومتأكدش على خصم من نفسك.`;
 
@@ -114,9 +116,10 @@ export const SALE_PACKAGES: SalePackage[] = [
   { id: 'pkg_ats_std', name: 'باقة: ATS + Standard CV', price: 350, group: 'الباقات' },
   { id: 'pkg_shamela', name: 'الباقة الشاملة (ATS + Standard + LinkedIn) ⭐', price: 750, group: 'الباقات' },
   { id: 'pkg_motakamela', name: 'الباقة المتكاملة (ATS + LinkedIn + 10 مواقع)', price: 1000, group: 'الباقات' },
-  // 🎯 وظيفتك علينا
-  { id: 'job_for_you_basic', name: 'وظيفتك علينا — Basic', price: 2500, group: 'وظيفتك علينا' },
-  { id: 'job_for_you_premium', name: 'وظيفتك علينا — Premium', price: 3500, group: 'وظيفتك علينا' },
+  // 🎯 باقات التوظيف (تستبدل "وظيفتك علينا")
+  { id: 'career_launch', name: 'باقة الانطلاق (ATS لغتين + Cover + ملف لينكدإن)', price: 560, group: 'باقات التوظيف' },
+  { id: 'career_integrated', name: 'الباقة المتكاملة (الانطلاق + مراجعة + تعديلين)', price: 890, group: 'باقات التوظيف' },
+  { id: 'career_premium', name: 'الباقة البريميوم (ATS لغتين + Cover + لينكدإن كامل + متابعة)', price: 1490, group: 'باقات التوظيف' },
   // 🔥 عروض الخصم 20%
   { id: 'offer_career_starter', name: 'عرض: Career Starter (ATS لغة + LinkedIn)', price: 600, group: 'عروض الخصم' },
   { id: 'offer_bilingual_pro', name: 'عرض: Bilingual Pro', price: 1040, group: 'عروض الخصم' },
@@ -126,6 +129,8 @@ export const SALE_PACKAGES: SalePackage[] = [
   { id: 'offer_executive', name: 'عرض: Executive Package', price: 1600, group: 'عروض الخصم' },
   { id: 'offer_company_branding', name: 'عرض: Company Branding', price: 3600, group: 'عروض الخصم' },
   // Legacy ids kept so old `sales` rows still resolve a name.
+  { id: 'job_for_you_basic', name: 'وظيفتك علينا — Basic (قديمة)', price: 2500, group: 'قديمة' },
+  { id: 'job_for_you_premium', name: 'وظيفتك علينا — Premium (قديمة)', price: 3500, group: 'قديمة' },
   { id: 'basic', name: 'الأساسية — Standard CV (لغة واحدة)', price: 200, group: 'قديمة' },
   { id: 'advanced', name: 'المتقدمة — ATS + Cover Letter (لغة واحدة)', price: 250, group: 'قديمة' },
   { id: 'vip', name: 'VIP — ATS + Cover Letter (لغتين)', price: 450, group: 'قديمة' },
@@ -141,13 +146,13 @@ export const PRICING_BLOCK_COMPACT = `أسعار CVeeez 2026 الرسمية (ب�
 - Portfolio: PDF أفراد 1000/شركة 2000 · Landing Page أفراد 1500/شركة 2500 (اسأل الأول: PDF ولا Landing Page؟)
 - LinkedIn 500 · صفحة شركة 2000 · 10 مواقع توظيف 700 · Europass 500 · Gulf CV 500
 - باقات: الشاملة (ATS+Standard+LinkedIn) 750 · المتكاملة (+10 مواقع) 1000 · ATS+LinkedIn لغة 650/لغتين 800
-- وظيفتك علينا (بحث وظيفي 30 يوم): Basic 2500 · Premium 3500
+- باقات التوظيف (anchor-down من الأغلى): البريميوم 1490 (كانت 2500) · المتكاملة 890 · الانطلاق 560
 - تسليم مستعجل (ATS/Standard): 3 ساعات +400 · 12 ساعة +350
 - عروض 20% معتمدة: Career Starter 600 · Gulf Career 1000 · Job Hunter Pro 1320 · Executive 1600
 - أي خصم إضافي فوق 20% لازم موافقة الإدارة — متأكدش من نفسك.`;
 
 /**
- * Highest legitimate single quote in the official guide (Premium "وظيفتك علينا" = 3500,
- * Company Branding offer = 3600). The hallucination guard upper bound must be >= this.
+ * Highest legitimate single quote in the official guide (Company Branding offer = 3600).
+ * The hallucination guard upper bound must be >= this.
  */
 export const OFFICIAL_MAX_PRICE = 3600;

@@ -37,7 +37,7 @@ export const FAQ_BANK: FaqEntry[] = [
   {
     id: 'services_list',
     triggerKeywords: ['ايه الخدمات', 'بتعملوا ايه', 'الخدمات المتاحة', 'انتم بتعملوا ايه', 'what services'],
-    reply: '🎯 خدماتنا:\n• سيرة ذاتية ATS + Cover Letter (مفضلة)\n• سيرة Standard بتصميم احترافي\n• Portfolio (PDF أو Landing Page بدومين سنة)\n• LinkedIn شخصي/شركة + تنسيق 10 مواقع توظيف\n• Europass و Gulf CV (مزدوجة اللغة)\n• باقات توفيرية + باقة "وظيفتك علينا" (بحث وظيفي 30 يوم)\n\nأي واحدة بتهمك حضرتك؟',
+    reply: '🎯 خدماتنا:\n• سيرة ذاتية ATS + Cover Letter (مفضلة)\n• سيرة Standard بتصميم احترافي\n• Portfolio (PDF أو Landing Page بدومين سنة)\n• LinkedIn شخصي/شركة + تنسيق 10 مواقع توظيف\n• Europass و Gulf CV (مزدوجة اللغة)\n• باقات توفيرية + باقات التوظيف (CV عربي+إنجليزي + Cover Letter + لينكدإن) تبدأ من 560 ج\n\nأي واحدة بتهمك حضرتك؟',
     category: 'services',
   },
   {
