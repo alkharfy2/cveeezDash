@@ -45,6 +45,9 @@ export async function POST(request: NextRequest) {
     // Fire the CAPI Purchase (deduped by sale id) when there's a real amount.
     let capiSent = false;
     const value = Number(finalAmount) || 0;
+    if (value <= 0) {
+      console.warn(`[register-sale] sale ${ref.id} created with finalAmount=${finalAmount} (<= 0) — راجع الباقة/المبلغ`);
+    }
     if (value > 0) {
       try {
         const r = await sendConversationPurchase(conversationId, {
@@ -54,7 +57,10 @@ export async function POST(request: NextRequest) {
           contentIds: [packageId],
         });
         capiSent = r.success;
-      } catch { /* non-fatal — the sale is still saved */ }
+      } catch (capiErr) {
+        // Non-fatal — the sale is already saved; log so CAPI failures aren't invisible.
+        console.error(`[register-sale] CAPI Purchase failed for sale ${ref.id}:`, capiErr instanceof Error ? capiErr.message : capiErr);
+      }
     }
 
     return NextResponse.json({ saleId: ref.id, capiSent });

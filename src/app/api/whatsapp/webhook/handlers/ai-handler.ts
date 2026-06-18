@@ -302,7 +302,12 @@ export function scheduleAiProcessing(
               console.log(`[ai-skip] conversation ${conversationId} escalated to human — AI silent`);
               return; // exit AI processing entirely
             }
-          } catch { /* if check fails, proceed normally */ }
+          } catch (escReadErr) {
+            // Fail-safe: if we can't confirm the escalation state, stay silent rather than
+            // risk the AI replying over a human who already took the conversation.
+            console.error(`[ai-skip] escalation check failed for ${conversationId}; staying silent (fail-safe):`, escReadErr instanceof Error ? escReadErr.message : escReadErr);
+            return;
+          }
 
           // Re-read conversation to get latest assignment after possible changes above
           let convIsAiAssigned = assignedToAi;
@@ -444,8 +449,11 @@ export function scheduleAiProcessing(
               const recentMsgs = await getMsgsForBurst(conversationId, 5);
               const latestInbound = recentMsgs.find((m: Record<string, unknown>) => m.direction === 'inbound');
               const latestText = ((latestInbound?.content as { text?: string } | undefined)?.text) as string | undefined;
-              void latestText;
-            } catch { /* ignore */ }
+              if (latestText && latestText.trim() && latestText !== messageText) {
+                console.log(`[ai-debounce] burst: replying to latest message for ${conversationId}`);
+                messageText = latestText;
+              }
+            } catch (burstErr) { console.warn('[ai-debounce] burst latest-message fetch failed (using original):', burstErr instanceof Error ? burstErr.message : burstErr); }
             // Get conversation history for context
             let conversationHistory = '';
             try {
