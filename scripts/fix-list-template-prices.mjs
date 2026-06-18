@@ -48,7 +48,7 @@ const UPDATES = {
     {
       title: '⭐ الباقات الموصى بها',
       rows: [
-        { id: 'pkg_integrated', title: 'المتكاملة — 1000ج', description: 'ATS + LinkedIn + تنسيق 10 مواقع توظيف' },
+        { id: 'pkg_integrated', title: 'VIP — 980ج', description: 'ATS ع+إن + Cover + Standard + LinkedIn + كارد أونلاين' },
         { id: 'pkg_shamla', title: '⭐ الشاملة — 750ج', description: 'ATS + Standard + LinkedIn (الأكثر طلباً)' },
         { id: 'pkg_basic', title: 'الأساسية — 250ج', description: 'CV احترافي بنمط ATS — للبداية السريعة' },
       ],
