@@ -182,12 +182,19 @@ export default function WhatsAppSettingsPage() {
           <Sparkles className="h-6 w-6 text-purple-500" />
           <h1 className="text-xl font-bold">إعدادات واتساب</h1>
         </div>
-        <Link href="/dashboard/whatsapp">
-          <Button variant="outline" size="sm" className="gap-2">
-            <ArrowRight className="h-4 w-4" />
-            العودة للمحادثات
-          </Button>
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link href="/dashboard/whatsapp/experiment">
+            <Button variant="outline" size="sm" className="gap-2">
+              🧪 تجربة الـAI
+            </Button>
+          </Link>
+          <Link href="/dashboard/whatsapp">
+            <Button variant="outline" size="sm" className="gap-2">
+              <ArrowRight className="h-4 w-4" />
+              العودة للمحادثات
+            </Button>
+          </Link>
+        </div>
       </div>
 
       {/* AI Settings Card */}
