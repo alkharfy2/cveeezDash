@@ -40,6 +40,7 @@ import {
   MoreVertical,
   Plus,
   Download,
+  Link2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { collection, query, where, orderBy, onSnapshot, getDocs, limitToLast } from 'firebase/firestore';
@@ -94,6 +95,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
 const RegisterSaleDialog = dynamic(() => import('@/components/whatsapp/register-sale-dialog').then((m) => m.RegisterSaleDialog), { ssr: false });
+const TaskLinkDialog = dynamic(() => import('@/components/whatsapp/TaskLinkDialog').then((m) => m.TaskLinkDialog), { ssr: false });
 
 import type { MessageItem, ChatPanelProps, AiSuggestion, ExtractedInfo } from './chat-panel/types';
 import { LEAD_STAGE_CONFIG, LOST_REASONS, formatMessageTime, formatDate } from './chat-panel/helpers';
@@ -205,6 +207,8 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
 
   // Linked task state
   const [linkedTaskId, setLinkedTaskId] = useState<string | null>(null);
+  // "ربط بمهمة موجودة" picker dialog
+  const [taskLinkOpen, setTaskLinkOpen] = useState(false);
 
   // Conversation QC state
   const [convQc, setConvQc] = useState<{
@@ -518,36 +522,57 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     if (conversation) inputRef.current?.focus();
   }, [conversation?.id]);
 
-  // Look up linked task by phone number (only for channels with tasks enabled)
+  // Look up the task linked to THIS conversation (only for channels with tasks enabled).
+  // Precedence: a task EXPLICITLY linked to this conversation (task.conversationId ==
+  // conversation.id, set via the "ربط بمهمة موجودة" picker or at task creation) wins
+  // over a phone-based guess — otherwise a manual link could be shadowed by a different
+  // task that happens to share the phone. Mirrors tasks/[id] page precedence.
   useEffect(() => {
     setLinkedTaskId(null);
     if (!chConfig.enableTasks) return;
-    if (!conversation?.clientPhone) return;
-    const phone = conversation.clientPhone.replace(/[^0-9]/g, '');
-    if (!phone) return;
-    const variations: string[] = [phone, `+${phone}`];
-    if (phone.startsWith('0')) variations.push(phone.substring(1));
-    const stripped = phone.startsWith('0') ? phone.substring(1) : phone;
-    if (!stripped.startsWith('20')) { variations.push(`20${stripped}`, `+20${stripped}`); }
-    if (phone.length > 10) {
-      const local = phone.substring(phone.length - 10);
-      variations.push(local, `0${local}`);
-    }
-    const unique = [...new Set(variations)].slice(0, 10);
+    const convId = conversation?.id;
+    if (!conversation?.clientPhone && !convId) return;
+    let alive = true;
     const tasksRef = collection(firestore, 'tasks');
-    const q = query(tasksRef, where('clientPhone', 'in', unique));
-    getDocs(q).then((snap) => {
-      if (!snap.empty) {
-        setLinkedTaskId(snap.docs[0].id);
-      } else {
-        // Try clientWhatsapp field
-        const q2 = query(tasksRef, where('clientWhatsapp', 'in', unique));
-        getDocs(q2).then((snap2) => {
-          if (!snap2.empty) setLinkedTaskId(snap2.docs[0].id);
-        }).catch(() => {});
+
+    const phoneFallback = () => {
+      if (!alive || !conversation?.clientPhone) return;
+      const phone = conversation.clientPhone.replace(/[^0-9]/g, '');
+      if (!phone) return;
+      const variations: string[] = [phone, `+${phone}`];
+      if (phone.startsWith('0')) variations.push(phone.substring(1));
+      const stripped = phone.startsWith('0') ? phone.substring(1) : phone;
+      if (!stripped.startsWith('20')) { variations.push(`20${stripped}`, `+20${stripped}`); }
+      if (phone.length > 10) {
+        const local = phone.substring(phone.length - 10);
+        variations.push(local, `0${local}`);
       }
-    }).catch(() => {});
-  }, [conversation?.clientPhone, firestore, chConfig.enableTasks]);
+      const unique = [...new Set(variations)].slice(0, 10);
+      getDocs(query(tasksRef, where('clientPhone', 'in', unique))).then((snap) => {
+        if (!alive) return;
+        if (!snap.empty) {
+          setLinkedTaskId(snap.docs[0].id);
+        } else {
+          // Try clientWhatsapp field
+          getDocs(query(tasksRef, where('clientWhatsapp', 'in', unique))).then((snap2) => {
+            if (alive && !snap2.empty) setLinkedTaskId(snap2.docs[0].id);
+          }).catch(() => {});
+        }
+      }).catch(() => {});
+    };
+
+    if (convId) {
+      getDocs(query(tasksRef, where('conversationId', '==', convId))).then((snap) => {
+        if (!alive) return;
+        if (!snap.empty) { setLinkedTaskId(snap.docs[0].id); return; }
+        phoneFallback();
+      }).catch(() => { phoneFallback(); });
+    } else {
+      phoneFallback();
+    }
+
+    return () => { alive = false; };
+  }, [conversation?.id, conversation?.clientPhone, firestore, chConfig.enableTasks]);
 
   // Click outside to close emoji picker
   useEffect(() => {
@@ -1627,6 +1652,20 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
               </Button>
             )}
           </div>
+          {/* ربط المحادثة بمهمة موجودة */}
+          {chConfig.enableTasks && (
+            <div className="shrink-0">
+              <Button
+                variant="outline"
+                size="icon"
+                className="h-6 w-6 text-violet-600 dark:text-violet-400 border-violet-200 dark:border-violet-800 bg-violet-50 dark:bg-violet-900/20"
+                onClick={() => setTaskLinkOpen(true)}
+                title="ربط بمهمة موجودة"
+              >
+                <Link2 className="h-3 w-3" />
+              </Button>
+            </div>
+          )}
           {/* Suggest reply (✨) */}
           <CopilotSuggestButton
             conversationId={conversation.id}
@@ -1757,6 +1796,21 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
               </Button>
             )}
           </div>
+          {/* ربط المحادثة بمهمة موجودة */}
+          {chConfig.enableTasks && (
+            <div className="shrink-0">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs gap-1 text-violet-600 dark:text-violet-400 border-violet-200 dark:border-violet-800 bg-violet-50 dark:bg-violet-900/20"
+                onClick={() => setTaskLinkOpen(true)}
+                title="ربط المحادثة بمهمة موجودة"
+              >
+                <Link2 className="h-3 w-3" />
+                ربط مهمة
+              </Button>
+            </div>
+          )}
         </div>
 
         {/* Row 2 — Mobile (HIDDEN now, kept for reference; we collapsed everything into row 1 + sheet) */}
@@ -3077,6 +3131,18 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* ربط المحادثة بمهمة موجودة */}
+      {chConfig.enableTasks && conversation && taskLinkOpen && (
+        <TaskLinkDialog
+          open={taskLinkOpen}
+          onOpenChange={setTaskLinkOpen}
+          firestore={firestore}
+          conversationId={conversation.id}
+          clientPhone={conversation.clientPhone}
+          onLinked={(id) => setLinkedTaskId(id)}
+        />
+      )}
 
       {/* Conversation QC Details Dialog */}
       <Dialog open={convQcOpen} onOpenChange={setConvQcOpen}>
