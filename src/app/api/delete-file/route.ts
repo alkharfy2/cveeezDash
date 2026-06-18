@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { DeleteObjectCommand, ListObjectsV2Command, DeleteObjectsCommand } from '@aws-sdk/client-s3';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
+import { requireStaff } from '@/lib/api-auth';
 import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
 
 /**
@@ -9,6 +10,9 @@ import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
 export async function POST(request: NextRequest) {
   const limited = rateLimit(getClientIp(request), { maxRequests: 20, windowMs: 60_000 });
   if (limited) return limited;
+
+  const op = await requireStaff(request);
+  if (op instanceof NextResponse) return op;
 
   try {
     const body = await request.json();

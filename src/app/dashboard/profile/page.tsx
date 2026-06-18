@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import { apiFetch } from '@/lib/api-client';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -175,7 +176,7 @@ export default function ProfilePage() {
       formData.append('file', file);
       formData.append('userId', currentUser.uid);
 
-      const res = await fetch('/api/profile-upload', { method: 'POST', body: formData });
+      const res = await apiFetch('/api/profile-upload', { method: 'POST', body: formData });
       const data = await res.json();
 
       if (!res.ok) throw new Error(data.error || 'فشل رفع الصورة');

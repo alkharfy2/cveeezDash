@@ -5,6 +5,8 @@
 // نعيد تصدير StorageFolder من r2 للتوافقية
 export type { StorageFolder } from './r2';
 
+import { apiFetch } from './api-client';
+
 /**
  * نتيجة رفع ملف
  */
@@ -33,7 +35,7 @@ export async function uploadFile(
     formData.append('taskId', taskId);
     formData.append('folder', folder);
 
-    const response = await fetch('/api/upload', {
+    const response = await apiFetch('/api/upload', {
       method: 'POST',
       body: formData,
     });
@@ -102,7 +104,7 @@ export async function uploadMultipleFiles(
  */
 export async function deleteFile(fileUrl: string): Promise<boolean> {
   try {
-    const response = await fetch('/api/delete-file', {
+    const response = await apiFetch('/api/delete-file', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ fileUrl }),
@@ -129,7 +131,7 @@ export async function deleteFile(fileUrl: string): Promise<boolean> {
  */
 export async function deleteTaskFiles(taskId: string): Promise<boolean> {
   try {
-    const response = await fetch('/api/delete-file', {
+    const response = await apiFetch('/api/delete-file', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ taskId }),

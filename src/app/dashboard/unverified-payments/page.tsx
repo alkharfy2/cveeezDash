@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { apiFetch } from '@/lib/api-client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -413,7 +414,7 @@ export default function UnverifiedPaymentsPage() {
       formData.append('month', selectedMonth);
 
       // استخراج المعاملات من PDF
-      const parseResponse = await fetch('/api/parse-bank-statement', {
+      const parseResponse = await apiFetch('/api/parse-bank-statement', {
         method: 'POST',
         body: formData,
       });

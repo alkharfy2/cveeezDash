@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
+import { requireOperator } from '@/lib/api-auth';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -28,6 +29,9 @@ interface ParseResult {
 export async function POST(request: NextRequest) {
   const limited = rateLimit(getClientIp(request), { maxRequests: 10, windowMs: 60_000 });
   if (limited) return limited;
+
+  const op = await requireOperator(request);
+  if (op instanceof NextResponse) return op;
 
   try {
     const contentType = request.headers.get('content-type') || '';

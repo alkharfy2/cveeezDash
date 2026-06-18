@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
+import { requireStaff } from '@/lib/api-auth';
 import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
 
 const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB
 
 export async function POST(request: NextRequest) {
+  const op = await requireStaff(request);
+  if (op instanceof NextResponse) return op;
+
   try {
     const formData = await request.formData();
     const file = formData.get('file') as File | null;
@@ -13,6 +17,11 @@ export async function POST(request: NextRequest) {
 
     if (!file || !userId) {
       return NextResponse.json({ error: 'الملف ومعرف المستخدم مطلوبان' }, { status: 400 });
+    }
+
+    // Only upload your own profile photo (or admin uploading for anyone).
+    if (op.uid !== userId && op.role !== 'admin') {
+      return NextResponse.json({ error: 'forbidden' }, { status: 403 });
     }
 
     if (!ALLOWED_TYPES.includes(file.type)) {

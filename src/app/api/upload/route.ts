@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
+import { requireStaff } from '@/lib/api-auth';
 import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
 
 /**
@@ -11,6 +12,9 @@ const MAX_FILE_SIZE = 15 * 1024 * 1024;
 export async function POST(request: NextRequest) {
   const limited = rateLimit(getClientIp(request), { maxRequests: 20, windowMs: 60_000 });
   if (limited) return limited;
+
+  const op = await requireStaff(request);
+  if (op instanceof NextResponse) return op;
 
   try {
     const formData = await request.formData();

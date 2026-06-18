@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ai } from '@/ai/genkit';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
+import { requireStaff } from '@/lib/api-auth';
 import mammoth from 'mammoth';
 import Groq from 'groq-sdk';
 
@@ -40,6 +41,9 @@ async function extractTextWithGroqVision(dataUrl: string, prompt: string): Promi
 export async function POST(request: NextRequest) {
   const limited = rateLimit(getClientIp(request), { maxRequests: 10, windowMs: 60_000 });
   if (limited) return limited;
+
+  const op = await requireStaff(request);
+  if (op instanceof NextResponse) return op;
 
   try {
     const formData = await request.formData();

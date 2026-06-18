@@ -1,3 +1,5 @@
+import { apiFetch } from './api-client';
+
 /**
  * استخراج النص من ملف PDF أو صورة باستخدام API endpoint
  * يستخدم Gemini Vision AI على السيرفر
@@ -6,7 +8,7 @@ export async function extractTextFromPDF(file: File): Promise<string> {
   const formData = new FormData();
   formData.append('file', file);
 
-  const response = await fetch('/api/extract-text', {
+  const response = await apiFetch('/api/extract-text', {
     method: 'POST',
     body: formData,
   });
