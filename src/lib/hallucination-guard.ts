@@ -41,6 +41,14 @@ const ABSOLUTE_MIN_PRICE = 100;
 // AI was silently blocked from ever quoting the flagship/high-tier packages.
 const ABSOLUTE_MAX_PRICE = 4500;
 
+// Official payment wallet / InstaPay phone numbers — the ONLY phone numbers allowed to
+// appear in an AI reply. Any OTHER Egyptian mobile (e.g. a wrong number pasted into custom
+// instructions, a starred example, or echoed from chat history) gets the reply BLOCKED and
+// routed to a moderator instead of being sent to the client.
+const ALLOWED_PAYMENT_PHONES = ['01029010778', '01065236963'];
+// Egyptian mobile: 010/011/012/015 + 8 digits, tolerant of spaces/dashes between digits.
+const EG_MOBILE_REGEX = /0[\s-]*1[\s-]*[0125](?:[\s-]*\d){8}/g;
+
 export interface GuardResult {
   ok: boolean;
   reason?: string;
@@ -75,7 +83,16 @@ export function validateAiReply(reply: string): GuardResult {
     }
   }
 
-  // 3. Length sanity check (AI hallucinating long irrelevant content)
+  // 3. Payment phone numbers — only the official wallet/InstaPay numbers may appear.
+  // Blocks wrong/hallucinated payment numbers regardless of their source.
+  for (const m of reply.matchAll(EG_MOBILE_REGEX)) {
+    const digits = m[0].replace(/\D/g, '');
+    if (digits.length === 11 && !ALLOWED_PAYMENT_PHONES.includes(digits)) {
+      return { ok: false, reason: 'unknown_payment_number', flaggedPhrase: digits };
+    }
+  }
+
+  // 4. Length sanity check (AI hallucinating long irrelevant content)
   // Raised 1500 -> 2000: allow longer AI replies (rich package/pricing answers).
   // Note: moderator-typed messages are NOT gated by this (separate path, up to WhatsApp's 4096 max).
   if (reply.length > 2000) {
