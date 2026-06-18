@@ -90,6 +90,7 @@ export function TemplateSendPicker({ onSendTemplate, disabled, channel }: Templa
   const [search, setSearch] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState<Template | null>(null);
   const [paramValues, setParamValues] = useState<string[]>([]);
+  const [warning, setWarning] = useState<string>('');
 
   useEffect(() => {
     if (!open) return;
@@ -99,6 +100,7 @@ export function TemplateSendPicker({ onSendTemplate, disabled, channel }: Templa
       .then(r => r.json())
       .then(data => {
         setTemplates(data.templates || []);
+        setWarning(data.warning || '');
       })
       .catch(console.error)
       .finally(() => setLoading(false));
@@ -219,8 +221,8 @@ export function TemplateSendPicker({ onSendTemplate, disabled, channel }: Templa
               </Button>
             </div>
           ) : filtered.length === 0 ? (
-            <div className="text-center py-10 text-muted-foreground text-sm">
-              {search ? 'لا توجد قوالب مطابقة' : 'لا توجد قوالب معتمدة'}
+            <div className="text-center py-10 text-muted-foreground text-sm px-4 leading-relaxed">
+              {search ? 'لا توجد قوالب مطابقة' : (warning || 'لا توجد قوالب معتمدة')}
             </div>
           ) : (
             <div className="space-y-2 p-1">

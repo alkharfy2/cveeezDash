@@ -13,6 +13,11 @@ export async function GET(request: Request) {
     const category = searchParams.get('category');
     const channel = searchParams.get('channel');
 
+    const diagnostic = {
+      hasWaba: !!process.env.WHATSAPP_BUSINESS_ACCOUNT_ID,
+      hasToken: !!process.env.WHATSAPP_ACCESS_TOKEN,
+    };
+
     let templates;
     try {
       templates = channel === 'promptmaster'
@@ -24,12 +29,26 @@ export async function GET(request: Request) {
       return NextResponse.json({
         templates: [],
         warning: apiErr instanceof Error ? apiErr.message : 'فشل في جلب Templates من Meta',
+        diagnostic,
       });
     }
 
     let filtered = templates.filter(t => t.status === 'APPROVED');
     if (category) {
       filtered = filtered.filter(t => t.category === category);
+    }
+
+    // Surface WHY the list is empty (succeeded but nothing usable) so it's not a silent "no templates".
+    if (filtered.length === 0) {
+      const byStatus: Record<string, number> = {};
+      for (const t of templates) byStatus[t.status] = (byStatus[t.status] || 0) + 1;
+      return NextResponse.json({
+        templates: [],
+        warning: templates.length === 0
+          ? 'Meta رجّعت صفر قوالب — تأكد من WHATSAPP_BUSINESS_ACCOUNT_ID وأن التوكن له صلاحية whatsapp_business_management.'
+          : `فيه ${templates.length} قالب على Meta بس مفيش حاجة معتمدة (APPROVED). الحالات: ${JSON.stringify(byStatus)}`,
+        diagnostic: { ...diagnostic, totalFromMeta: templates.length, byStatus },
+      });
     }
 
     return NextResponse.json({ templates: filtered });
