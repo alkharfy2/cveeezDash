@@ -60,10 +60,10 @@ export const PRICING_BLOCK = `خدمات CVeeez والأسعار الرسمية 
 - ATS + Cover Letter + LinkedIn: لغة واحدة 650 · لغتين 800
 - ATS + Standard CV: 350
 - الباقة الشاملة (ATS + Standard + LinkedIn) 750 ⭐ الأكثر طلباً
-- الباقة المتكاملة (ATS + LinkedIn + 10 مواقع توظيف) 1000
+- باقة VIP (ATS عربي + ATS إنجليزي + Cover Letter عربي + إنجليزي + Standard إنجليزي + LinkedIn + كارد أونلاين) 980 (بدل 1200)
 
 🎯 باقات التوظيف (الأكثر طلباً — اعرضها كمنيو بترتيب anchor-down من الأغلى للأرخص، ورشّح الأنسب لمرحلة العميل):
-- 🔴 الباقة البريميوم 1490 (وكانت 2500): CV عربي + إنجليزي (ATS) + Cover Letter + تطوير كامل لبروفايل لينكدإن + متابعة — للخبرات الكبيرة والشركات الكبيرة وفرص الخليج
+- 🔴 الباقة البريميوم 1490 (وكانت 2500): CV عربي + إنجليزي (ATS) + Cover Letter + تطوير كامل لبروفايل لينكدإن + 10 مواقع توظيف + Portfolio + متابعة — للخبرات الكبيرة والشركات الكبيرة وفرص الخليج
 - 🟡 الباقة المتكاملة 890: نفس محتوى باقة الانطلاق + مراجعة احترافية + تعديلين — للخبرة المتوسطة
 - 🟢 باقة الانطلاق 560: CV عربي + إنجليزي (ATS) + Cover Letter + ملف تنفيذي لتطوير لينكدإن — للخريج الجديد وبداية المشوار
 
@@ -115,11 +115,11 @@ export const SALE_PACKAGES: SalePackage[] = [
   { id: 'pkg_ats_cover_li_2', name: 'باقة: ATS + Cover + LinkedIn — لغتين', price: 800, group: 'الباقات' },
   { id: 'pkg_ats_std', name: 'باقة: ATS + Standard CV', price: 350, group: 'الباقات' },
   { id: 'pkg_shamela', name: 'الباقة الشاملة (ATS + Standard + LinkedIn) ⭐', price: 750, group: 'الباقات' },
-  { id: 'pkg_motakamela', name: 'الباقة المتكاملة (ATS + LinkedIn + 10 مواقع)', price: 1000, group: 'الباقات' },
+  { id: 'pkg_motakamela', name: 'VIP (ATS ع+إن + Cover ع+إن + Standard إن + LinkedIn + كارد أونلاين)', price: 980, group: 'الباقات' },
   // 🎯 باقات التوظيف (تستبدل "وظيفتك علينا")
   { id: 'career_launch', name: 'باقة الانطلاق (ATS لغتين + Cover + ملف لينكدإن)', price: 560, group: 'باقات التوظيف' },
   { id: 'career_integrated', name: 'الباقة المتكاملة (الانطلاق + مراجعة + تعديلين)', price: 890, group: 'باقات التوظيف' },
-  { id: 'career_premium', name: 'الباقة البريميوم (ATS لغتين + Cover + لينكدإن كامل + متابعة)', price: 1490, group: 'باقات التوظيف' },
+  { id: 'career_premium', name: 'الباقة البريميوم (ATS لغتين + Cover + لينكدإن كامل + 10 مواقع + Portfolio + متابعة)', price: 1490, group: 'باقات التوظيف' },
   // 🔥 عروض الخصم 20%
   { id: 'offer_career_starter', name: 'عرض: Career Starter (ATS لغة + LinkedIn)', price: 600, group: 'عروض الخصم' },
   { id: 'offer_bilingual_pro', name: 'عرض: Bilingual Pro', price: 1040, group: 'عروض الخصم' },
@@ -145,7 +145,7 @@ export const PRICING_BLOCK_COMPACT = `أسعار CVeeez 2026 الرسمية (ب�
 - Standard CV: لغة 200 · لغتين 350 · خبرات كبيرة 500 · تعديل سيرة موجودة 150
 - Portfolio: PDF أفراد 1000/شركة 2000 · Landing Page أفراد 1500/شركة 2500 (اسأل الأول: PDF ولا Landing Page؟)
 - LinkedIn 500 · صفحة شركة 2000 · 10 مواقع توظيف 700 · Europass 500 · Gulf CV 500
-- باقات: الشاملة (ATS+Standard+LinkedIn) 750 · المتكاملة (+10 مواقع) 1000 · ATS+LinkedIn لغة 650/لغتين 800
+- باقات: الشاملة (ATS+Standard+LinkedIn) 750 · VIP (ATS ع+إن + Cover ع+إن + Standard إن + LinkedIn + كارد) 980 · ATS+LinkedIn لغة 650/لغتين 800
 - باقات التوظيف (anchor-down من الأغلى): البريميوم 1490 (كانت 2500) · المتكاملة 890 · الانطلاق 560
 - تسليم مستعجل (ATS/Standard): 3 ساعات +400 · 12 ساعة +350
 - عروض 20% معتمدة: Career Starter 600 · Gulf Career 1000 · Job Hunter Pro 1320 · Executive 1600
