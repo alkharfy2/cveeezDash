@@ -53,7 +53,7 @@ export async function checkAndAlertCoverage(): Promise<{ alerted: boolean; reaso
 
   const db = getFirestore();
   const now = Date.now();
-  const presSnap = await db.collection('moderator_presence').get();
+  const presSnap = await db.collection('moderator_presence').limit(500).get();
   const onlineScheduledUids: string[] = [];
   presSnap.forEach((d) => {
     const data = d.data();
@@ -115,7 +115,7 @@ export async function checkAndAlertLateLogins(): Promise<{ alerted: number }> {
   if (scheduled.length === 0) return { alerted: 0 };
 
   const db = getFirestore();
-  const usersSnap = await db.collection('users').where('role', '==', 'moderator').get();
+  const usersSnap = await db.collection('users').where('role', '==', 'moderator').limit(500).get();
   const userMap = new Map<string, { name: string }>();
   usersSnap.forEach((d) => {
     userMap.set((d.data().uid as string) || d.id, { name: (d.data().name as string) || (d.data().email as string) || 'مشرف' });

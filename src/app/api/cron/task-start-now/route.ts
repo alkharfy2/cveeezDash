@@ -37,7 +37,7 @@ export async function GET(req: NextRequest) {
     const db = getFirestore();
 
     // Only active (not delivered/done/cancelled) tasks. Window + dedup filtered in JS.
-    const snap = await db.collection('tasks').where('status', 'in', ['new', 'in_progress']).get();
+    const snap = await db.collection('tasks').where('status', 'in', ['new', 'in_progress']).limit(1000).get();
 
     let alerted = 0;
     for (const doc of snap.docs) {

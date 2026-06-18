@@ -268,8 +268,9 @@ export async function getTargetClients(
     // If array-contains with object doesn't work, fall back to getting all tasks
     // and filtering client-side
     if (tasksSnap.empty) {
-      // Fallback: get tasks and filter by service type in each service object
-      const allTasksSnap = await db_.collection('tasks').get();
+      // Fallback: get tasks and filter by service type in each service object.
+      // Defensive cap so a missing composite index can't trigger a full-collection scan.
+      const allTasksSnap = await db_.collection('tasks').limit(5000).get();
       const clientIdsWithService = new Set<string>();
       allTasksSnap.docs.forEach(doc => {
         const data = doc.data();

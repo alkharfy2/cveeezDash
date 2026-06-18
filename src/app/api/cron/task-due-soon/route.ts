@@ -39,7 +39,7 @@ export async function GET(req: NextRequest) {
 
     // Only NOT-STARTED tasks. The dueDate window + dedup flag are filtered in JS
     // (small result set, no composite index needed).
-    const snap = await db.collection('tasks').where('status', '==', 'new').get();
+    const snap = await db.collection('tasks').where('status', '==', 'new').limit(1000).get();
 
     let alerted = 0;
     for (const doc of snap.docs) {
