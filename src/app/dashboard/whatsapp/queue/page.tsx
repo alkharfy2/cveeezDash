@@ -29,6 +29,7 @@ interface QueueConversation {
   clientIndustry?: string;
   assignedModeratorName?: string;
   assignedToAi?: boolean;
+  experimentBucket?: 'ai_only' | 'control';
   escalated?: boolean;
   status?: string;
   tags?: string[];
@@ -143,6 +144,7 @@ export default function LeadTriagePage() {
             clientIndustry: data.clientIndustry as string | undefined,
             assignedModeratorName: data.assignedModeratorName as string | undefined,
             assignedToAi: data.assignedToAi as boolean | undefined,
+            experimentBucket: data.experimentBucket as 'ai_only' | 'control' | undefined,
             escalated: data.escalated as boolean | undefined,
             status: data.status as string | undefined,
             tags: (data.tags as string[] | undefined) || [],
@@ -295,6 +297,11 @@ export default function LeadTriagePage() {
                         {conv.assignedToAi && (
                           <Badge variant="outline" className="h-4 text-[10px] border-purple-500 text-purple-700 dark:text-purple-300">
                             AI
+                          </Badge>
+                        )}
+                        {conv.experimentBucket === 'ai_only' && (
+                          <Badge variant="outline" className="h-4 text-[10px] border-amber-500 text-amber-700 dark:text-amber-300">
+                            🧪 تجربة AI — متتدخلش
                           </Badge>
                         )}
                         {conv.clientProfile && PROFILE_LABELS[conv.clientProfile] && (

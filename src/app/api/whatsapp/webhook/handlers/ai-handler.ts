@@ -80,6 +80,8 @@ export function scheduleAiProcessing(
 
       // Smart Distribution — auto-assign new conversations
       let assignedToAi = false;
+      // A/B experiment bucket (AI-only selling test) — undefined unless the experiment is enabled.
+      let experimentBucket: string | undefined;
       if (conversationId) {
         try {
           const { getFirestore } = await import('firebase-admin/firestore');
@@ -88,8 +90,31 @@ export function scheduleAiProcessing(
             const db = getFirestore();
             const convSnap = await db.collection('whatsapp_conversations').doc(conversationId).get();
             const convData = convSnap.data();
+            experimentBucket = convData?.experimentBucket as string | undefined;
             if (convData && !convData.assignedModerator && (convData.messageCount || 0) <= 1) {
-              const assigned = await autoAssignConversation(conversationId);
+              // A/B EXPERIMENT (AI-only selling test) — inert unless enabled in whatsapp_settings/ab_experiments.
+              if (!experimentBucket) {
+                try {
+                  const { getAbExperimentSettings, assignExperimentBucket } = await import('@/lib/whatsapp/ab-experiment');
+                  const exp = await getAbExperimentSettings();
+                  if (exp.aiOnlyEnabled) {
+                    experimentBucket = assignExperimentBucket(waId, exp.bucketSizePct);
+                    const { Timestamp: TsExp } = await import('firebase-admin/firestore');
+                    await db.collection('whatsapp_conversations').doc(conversationId).set(
+                      { experimentBucket, experimentAssignedAt: TsExp.now() }, { merge: true });
+                  }
+                } catch (expErr) { console.error('[experiment] bucket assign failed (non-fatal):', expErr); }
+              }
+              let assigned: { id: string; name: string; isAi?: boolean } | null;
+              if (experimentBucket === 'ai_only') {
+                // Soft lock: AI owns the conversation end-to-end; safety escalations still hand off to a human.
+                await db.collection('whatsapp_conversations').doc(conversationId).set(
+                  { assignedToAi: true, assignedModerator: 'AI', assignedModeratorName: 'AI (تجربة)' }, { merge: true });
+                assigned = { id: 'AI', name: 'AI (تجربة)', isAi: true };
+                console.log(`[experiment] ${conversationId} → ai_only (AI owns conversation)`);
+              } else {
+                assigned = await autoAssignConversation(conversationId);
+              }
               if (assigned) {
                 console.log(`Auto-assigned conversation ${conversationId} to ${assigned.name}${assigned.isAi ? ' (AI)' : ''}`);
                 assignedToAi = !!assigned.isAi;
@@ -286,9 +311,13 @@ export function scheduleAiProcessing(
           const scheduleAllowsAi = isAiAllowedBySchedule(distSettings);
 
           // Should AI process this message?
-          const shouldAiProcess = isHybridMode
-            ? (settings.aiEnabled && convIsAiAssigned && !aiPausedForConv && scheduleAllowsAi)  // Hybrid: must be AI-enabled + assigned to AI + not paused + in schedule
-            : (settings.aiEnabled && !aiPausedForConv && scheduleAllowsAi);  // Normal: follow global setting + schedule
+          // AI-only experiment bucket: the AI drives end-to-end (still respects global aiEnabled + schedule + pause).
+          const isAiOnlyExperiment = experimentBucket === 'ai_only';
+          const shouldAiProcess = isAiOnlyExperiment
+            ? (settings.aiEnabled && !aiPausedForConv && scheduleAllowsAi)
+            : isHybridMode
+              ? (settings.aiEnabled && convIsAiAssigned && !aiPausedForConv && scheduleAllowsAi)  // Hybrid: must be AI-enabled + assigned to AI + not paused + in schedule
+              : (settings.aiEnabled && !aiPausedForConv && scheduleAllowsAi);  // Normal: follow global setting + schedule
 
           if (shouldAiProcess) {
             // SAFETY 1: Toxicity filter — angry clients get immediate human handoff (no AI)
@@ -621,9 +650,11 @@ export function scheduleAiProcessing(
               replyResult.confidence >= confidenceThreshold ||
               ((replyResult.aiProvider === 'nvidia-fallback' || replyResult.aiProvider === 'zen-fallback' || replyResult.aiProvider === 'groq-fallback') &&
                 replyResult.shouldAutoSend === true);
-            const willAutoSend = isHybridMode
-              ? (convIsAiAssigned && meetsConfidence)
-              : (settings.autoSendEnabled && meetsConfidence);
+            const willAutoSend = isAiOnlyExperiment
+              ? meetsConfidence  // experiment: AI auto-sends regardless of global autoSend (confidence gate stays as a safety floor)
+              : isHybridMode
+                ? (convIsAiAssigned && meetsConfidence)
+                : (settings.autoSendEnabled && meetsConfidence);
             const aiSentBy = isHybridMode ? 'ai-hybrid-reply' : 'ai-auto-reply';
 
             // MEDIA LIBRARY SUGGESTION: if client asked for sample/template, find a matching image
