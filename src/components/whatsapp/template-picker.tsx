@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { apiFetch } from '@/lib/api-client';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -96,7 +97,7 @@ export function TemplateSendPicker({ onSendTemplate, disabled, channel }: Templa
     if (!open) return;
     setLoading(true);
     const url = channel ? `/api/whatsapp/templates?channel=${channel}` : '/api/whatsapp/templates';
-    fetch(url)
+    apiFetch(url)
       .then(r => r.json())
       .then(data => {
         setTemplates(data.templates || []);
