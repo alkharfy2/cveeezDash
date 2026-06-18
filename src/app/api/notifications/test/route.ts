@@ -46,21 +46,14 @@ export async function GET(req: NextRequest) {
     const prefsDoc = await db.collection('users').doc(uid).collection('prefs').doc('notifications').get();
     const prefs = prefsDoc.exists ? prefsDoc.data() : null;
 
-    // Get admin users and their devices
-    const adminSnap = await db.collection('users').where('role', '==', 'admin').get();
-    const adminInfo: { uid: string; name: string; deviceCount: number }[] = [];
-    for (const adminDoc of adminSnap.docs) {
-      const adminUid = (adminDoc.data()?.uid as string) || adminDoc.id;
-      const adminDevices = await db.collection('users').doc(adminUid).collection('devices').get();
-      adminInfo.push({ uid: adminUid, name: adminDoc.data()?.name || '', deviceCount: adminDevices.size });
-    }
+    // (Removed: admin-user enumeration leaked every admin's identity + device count
+    // to any authenticated caller. This diagnostic only needs the caller's own devices.)
 
     return NextResponse.json({
       uid,
       deviceCount: devices.length,
       devices: devices.map((d) => ({ id: d.id, platform: d.platform, tokenTail: d.fcmToken?.slice(-10) })),
       prefs,
-      admins: adminInfo,
     });
   } catch (err) {
     return NextResponse.json({ error: String(err) }, { status: 500 });

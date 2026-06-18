@@ -9,7 +9,6 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Image as ImageIcon, Search, Plus, Loader2, Trash2, Send, X, FileText } from 'lucide-react';
 import { useUser } from '@/firebase/auth/use-user';
-import { getAuth } from 'firebase/auth';
 
 interface MediaItem {
   id: string;
@@ -45,19 +44,10 @@ export function MediaLibrary({ conversationPhone, disabled, onSent }: MediaLibra
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const getToken = async () => {
-    const auth = getAuth();
-    return auth.currentUser ? auth.currentUser.getIdToken() : null;
-  };
-
   const refresh = async () => {
     setLoading(true);
     try {
-      const token = await getToken();
-      if (!token) return;
-      const res = await fetch('/api/media-library', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await apiFetch('/api/media-library');
       const data = await res.json();
       if (Array.isArray(data.items)) setItems(data.items);
     } catch (err) {
@@ -81,11 +71,9 @@ export function MediaLibrary({ conversationPhone, disabled, onSent }: MediaLibra
     if (sendingId) return;
     setSendingId(item.id);
     try {
-      const token = await getToken();
-      if (!token) { alert('يرجى تسجيل الدخول مرة أخرى'); return; }
       const res = await apiFetch('/api/whatsapp/send-from-library', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mediaLibraryId: item.id, to: conversationPhone }),
       });
       const data = await res.json();
@@ -105,11 +93,8 @@ export function MediaLibrary({ conversationPhone, disabled, onSent }: MediaLibra
     if (!confirm(`حذف "${item.name}"؟`)) return;
     setDeletingId(item.id);
     try {
-      const token = await getToken();
-      if (!token) return;
-      const res = await fetch(`/api/media-library?id=${encodeURIComponent(item.id)}`, {
+      const res = await apiFetch(`/api/media-library?id=${encodeURIComponent(item.id)}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
       });
       const data = await res.json();
       if (!res.ok) {
@@ -148,16 +133,13 @@ export function MediaLibrary({ conversationPhone, disabled, onSent }: MediaLibra
     if (!uploadFile || !uploadName.trim()) return;
     setUploading(true);
     try {
-      const token = await getToken();
-      if (!token) { alert('يرجى تسجيل الدخول مرة أخرى'); return; }
       const compressed = await compressImage(uploadFile);
       const fd = new FormData();
       fd.append('file', compressed, uploadFile.name);
       fd.append('name', uploadName.trim());
       fd.append('tags', uploadTags.trim());
-      const res = await fetch('/api/media-library/upload', {
+      const res = await apiFetch('/api/media-library/upload', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
         body: fd,
       });
       const data = await res.json();

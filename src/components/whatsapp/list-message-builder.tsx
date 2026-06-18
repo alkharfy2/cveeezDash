@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from '@/components/ui/dialog';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { List, Plus, Trash2, Loader2, Pencil, Save, FileText, Sparkles } from 'lucide-react';
-import { getAuth } from 'firebase/auth';
+import { apiFetch } from '@/lib/api-client';
 import { useUser } from '@/firebase/auth/use-user';
 
 interface Row { id: string; title: string; description: string; }
@@ -70,11 +70,8 @@ export function ListMessageBuilder({ onSend, disabled }: ListMessageBuilderProps
   const handleSeed = async () => {
     setSeeding(true);
     try {
-      const token = await getToken();
-      if (!token) return;
-      const res = await fetch('/api/list-templates/seed', {
+      const res = await apiFetch('/api/list-templates/seed', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
       });
       const data = await res.json();
       if (!res.ok) {
@@ -106,17 +103,10 @@ export function ListMessageBuilder({ onSend, disabled }: ListMessageBuilderProps
       s.rows.every((r) => r.id.trim() && r.title.trim() && r.title.length <= 24 && (r.description || '').length <= 72)
     );
 
-  const getToken = async () => {
-    const auth = getAuth();
-    return auth.currentUser ? auth.currentUser.getIdToken() : null;
-  };
-
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const token = await getToken();
-      if (!token) return;
-      const res = await fetch('/api/list-templates', { headers: { Authorization: `Bearer ${token}` } });
+      const res = await apiFetch('/api/list-templates');
       const data = await res.json();
       if (Array.isArray(data.items)) setTemplates(data.items);
     } catch (err) {
@@ -152,12 +142,10 @@ export function ListMessageBuilder({ onSend, disabled }: ListMessageBuilderProps
   const handleSave = async () => {
     setSavingId(form.id || 'new');
     try {
-      const token = await getToken();
-      if (!token) { alert('يرجى تسجيل الدخول مرة أخرى'); return; }
       const method = form.id ? 'PATCH' : 'POST';
-      const res = await fetch('/api/list-templates', {
+      const res = await apiFetch('/api/list-templates', {
         method,
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(form),
       });
       const data = await res.json();
@@ -176,11 +164,8 @@ export function ListMessageBuilder({ onSend, disabled }: ListMessageBuilderProps
   const handleDelete = async (id: string) => {
     if (!confirm('حذف هذا النموذج؟')) return;
     try {
-      const token = await getToken();
-      if (!token) return;
-      const res = await fetch(`/api/list-templates?id=${encodeURIComponent(id)}`, {
+      const res = await apiFetch(`/api/list-templates?id=${encodeURIComponent(id)}`, {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
       });
       const data = await res.json();
       if (!res.ok) {
