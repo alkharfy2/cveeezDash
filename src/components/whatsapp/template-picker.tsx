@@ -100,7 +100,11 @@ export function TemplateSendPicker({ onSendTemplate, disabled, channel }: Templa
       .then(r => r.json())
       .then(data => {
         setTemplates(data.templates || []);
-        setWarning(data.warning || '');
+        let msg = data.warning || data.error || '';
+        if (data.diagnostic && data.diagnostic.hasWaba === false) {
+          msg += (msg ? ' ' : '') + '⚠️ WHATSAPP_BUSINESS_ACCOUNT_ID مش متظبط على السيرفر.';
+        }
+        setWarning(msg);
       })
       .catch(console.error)
       .finally(() => setLoading(false));
