@@ -471,7 +471,9 @@ export function scheduleAiProcessing(
               console.log(`[ai-debounce] newer message took over for ${conversationId} — abandoning this run`);
               return; // a newer message will trigger its own AI run
             }
-            await clearPendingReply(conversationId);
+            // NOTE: the pending stamp is intentionally NOT cleared here. It is re-checked again right
+            // before the send (FINAL PRE-SEND GUARD) to close the burst double-send race where a
+            // sibling run marks AFTER this point, then cleared only once the reply is actually sent.
             // Re-fetch latest message text in case of burst (use the most recent inbound)
             try {
               const { getConversationMessages: getMsgsForBurst } = await import('@/lib/whatsapp-firestore');
@@ -863,6 +865,38 @@ export function scheduleAiProcessing(
                 return;
               }
 
+              // FINAL PRE-SEND GUARD — re-validate at the latest possible moment. The escalation/
+              // pause/opt-out state was read BEFORE the 18s debounce wait, and a sibling burst run may
+              // have become the latest since our earlier check. Re-read fresh conversation state +
+              // re-screen the (possibly burst-swapped) message so we never reply over a human who
+              // took/paused/escalated the chat during the wait, reply to a customer who just opted
+              // out, auto-reply to a toxic message, or double-send.
+              try {
+                const { getFirestore: getFsFinal } = await import('firebase-admin/firestore');
+                const fresh = (await getFsFinal().collection('whatsapp_conversations').doc(conversationId).get()).data() || {};
+                if ((fresh.escalated === true && fresh.assignedToAi !== true) || fresh.aiPaused === true || fresh.optedOut === true) {
+                  console.log(`[ai-skip] state changed during debounce for ${conversationId} (escalated/paused/optedOut) — AI silent`);
+                  return;
+                }
+              } catch (frErr) {
+                console.error(`[ai-skip] final state re-read failed for ${conversationId}; staying silent (fail-safe):`, frErr instanceof Error ? frErr.message : frErr);
+                return;
+              }
+              try {
+                const { isOptOutMessage } = await import('@/lib/whatsapp/opt-out');
+                if (isOptOutMessage(messageText)) { console.log(`[ai-skip] final opt-out check for ${conversationId} — AI silent`); return; }
+                const { detectToxicity } = await import('@/lib/toxicity-filter');
+                const finalTox = detectToxicity(messageText);
+                if (finalTox.isToxic && finalTox.suggestedAction !== 'continue') {
+                  console.log(`[ai-skip] final toxicity check for ${conversationId} — not auto-replying`);
+                  return;
+                }
+              } catch { /* non-fatal */ }
+              if (!(await isStillLatestPending(conversationId, myStamp))) {
+                console.log(`[ai-debounce] a newer run took over before send for ${conversationId} — abandoning`);
+                return;
+              }
+
               // Prepend AI disclosure on first AI message in this conversation
               let finalReply = replyResult.reply;
               try {
@@ -909,6 +943,9 @@ export function scheduleAiProcessing(
                 waMessageId,
                 sentBy: aiSentBy,
               });
+
+              // Release the debounce lock now that the reply has actually been sent.
+              await clearPendingReply(conversationId);
 
               // QUOTE SIGNAL: if the auto-sent reply contains a price, flag that this lead
               // has been quoted. The smart follow-up engine uses this to build the

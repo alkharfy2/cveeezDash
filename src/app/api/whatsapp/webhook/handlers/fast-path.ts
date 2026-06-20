@@ -4,7 +4,15 @@ import { saveInboundMessage, saveFeedbackRating } from '@/lib/whatsapp-firestore
 export async function handleInboundFastPath(body: any, value: any): Promise<{ skipAi?: boolean }> {
   if (!value.messages?.length) return {};
 
-  await saveInboundMessage(body);
+  const isNewInbound = await saveInboundMessage(body);
+  if (!isNewInbound) {
+    // Duplicate webhook redelivery (Meta resends the SAME wamid until it receives our 200). The
+    // inbound was already stored + already processed on the first delivery, and the AI send path is
+    // NOT idempotent — re-running it would double-send a reply. Skip AI AND all side effects
+    // (broadcast counting, button handlers) so a redelivery is a true no-op.
+    console.log('[fast-path] duplicate inbound webhook (same wamid) — skipping AI + side effects');
+    return { skipAi: true };
+  }
 
   // Track broadcast replies — increment 'replied' stat
   const inMsg = value.messages[0];

@@ -3,14 +3,17 @@ import { getMessagePreview, mimeToExtension, stripUndefined, parseMessageContent
 import { findClientByPhone } from './conversations';
 import type { WhatsAppMessageType, WhatsAppMessageStatus } from '../types';
 
+// Returns true if a NEW inbound message was saved, false if it was a no-op/duplicate (already
+// stored). Callers use the duplicate signal to skip AI processing — Meta redelivers the SAME wamid
+// when it doesn't get our 200 in time, and the AI send path is not otherwise idempotent.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function saveInboundMessage(webhookData: any): Promise<void> {
+export async function saveInboundMessage(webhookData: any): Promise<boolean> {
   const db = getDb();
   const entry = webhookData.entry?.[0];
   const change = entry?.changes?.[0];
   const value = change?.value;
 
-  if (!value?.messages?.length) return;
+  if (!value?.messages?.length) return false;
 
   const msg = value.messages[0];
   const contact = value.contacts?.[0];
@@ -20,12 +23,12 @@ export async function saveInboundMessage(webhookData: any): Promise<void> {
   const referral = msg.referral || value.referral || null;
 
   const messageId = msg.id;
-  if (!messageId) return;
+  if (!messageId) return false;
 
-  // Idempotency: check if message already exists
+  // Idempotency: check if message already exists (Meta redelivery → same wamid)
   const msgRef = db.collection('whatsapp_messages').doc(messageId);
   const existing = await msgRef.get();
-  if (existing.exists) return;
+  if (existing.exists) return false;
 
   const { type, content } = parseMessageContent(msg);
 
@@ -169,6 +172,7 @@ export async function saveInboundMessage(webhookData: any): Promise<void> {
       await convRef.update({ clientId });
     }
   }
+  return true;
 }
 
 /**

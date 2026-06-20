@@ -26,10 +26,18 @@ const ALLOWED_PRICE_RANGES = [
   { service: 'Special offer', min: 600, max: 3600 },
 ];
 
-const PRICE_REGEX = /(\d{2,5})\s*(?:جنيه|ج\.م|EGP|egp|ج\b|le)/gi;
+// Bare "ج" is the commonest EGP shorthand ("7000ج"). The old `ج\b` could NEVER match (\b is an
+// ASCII word boundary and ج is not an ASCII word char), so prices like "7000ج" slipped the guard.
+// Use a lookahead "not followed by another Arabic letter" so a standalone ج matches but the ج that
+// starts جنيه/جميل/جديد doesn't (جنيه is already its own alternative, tried first).
+const PRICE_REGEX = /(\d{2,5})\s*(?:جنيه|ج\.م|EGP|egp|le|ج(?![؀-ۿ]))/gi;
 const FORBIDDEN_PHRASES = [
   'مضمون 100%', // Cannot guarantee outcomes
   'وظيفة مضمونة',
+  'وظيفتك مضمونة',
+  'قبول مضمون',
+  'القبول مضمون',
+  'مضمون القبول',
   'مؤكد القبول',
   'guaranteed job',
   'وظيفة فورية',
@@ -46,8 +54,10 @@ const ABSOLUTE_MAX_PRICE = 4500;
 // instructions, a starred example, or echoed from chat history) gets the reply BLOCKED and
 // routed to a moderator instead of being sent to the client.
 const ALLOWED_PAYMENT_PHONES = ['01029010778', '01065236963'];
-// Egyptian mobile: 010/011/012/015 + 8 digits, tolerant of spaces/dashes/dots between digits.
-const EG_MOBILE_REGEX = /0[\s.\-]*1[\s.\-]*[0125](?:[\s.\-]*\d){8}/g;
+// Egyptian mobile: 010/011/012/015 + 8 digits, tolerant of spaces/dashes between digits.
+// (Dots were dropped as a separator — they let a dotted DATE RANGE like "2026.01.05 - 2026.02.10"
+// collapse into a false 11-digit "payment number" and wrongly block legit replies.)
+const EG_MOBILE_REGEX = /0[\s-]*1[\s-]*[0125](?:[\s-]*\d){8}/g;
 
 // Normalize Arabic-Indic (٠-٩) and Extended Arabic-Indic/Persian (۰-۹) digits to ASCII so a wrong
 // wallet number written in Arabic numerals (e.g. ٠١٥٥٠٣٦٣٧٣٨) can't slip past the ASCII-only
@@ -74,8 +84,13 @@ export function validateAiReply(reply: string): GuardResult {
     return { ok: false, reason: 'empty_reply' };
   }
 
+  // Normalize Arabic-Indic digits (٠-٩→0-9) and the Arabic percent (٪→%) ONCE, then run every
+  // content check against the normalized text. Otherwise a hallucinated price/claim written in
+  // Arabic numerals ("٩٩٩٩ جنيه", "مضمون ١٠٠٪") bypasses the ASCII-only regexes entirely.
+  const asciiReply = toAsciiDigits(reply).replace(/٪/g, '%');
+
   // 1. Check forbidden absolute claims
-  const lower = reply.toLowerCase();
+  const lower = asciiReply.toLowerCase();
   for (const phrase of FORBIDDEN_PHRASES) {
     if (lower.includes(phrase.toLowerCase())) {
       return { ok: false, reason: 'forbidden_claim', flaggedPhrase: phrase };
@@ -83,7 +98,7 @@ export function validateAiReply(reply: string): GuardResult {
   }
 
   // 2. Check prices are within reasonable range
-  const matches = [...reply.matchAll(PRICE_REGEX)];
+  const matches = [...asciiReply.matchAll(PRICE_REGEX)];
   for (const m of matches) {
     const price = parseInt(m[1], 10);
     if (isNaN(price)) continue;
@@ -93,10 +108,9 @@ export function validateAiReply(reply: string): GuardResult {
   }
 
   // 3. Payment phone numbers — only the official wallet/InstaPay numbers may appear.
-  // Blocks wrong/hallucinated payment numbers regardless of their source. Normalize Arabic-Indic
-  // digits first so a wrong number typed as ٠١٠… can't bypass the ASCII-digit regex.
-  const replyAsciiDigits = toAsciiDigits(reply);
-  for (const m of replyAsciiDigits.matchAll(EG_MOBILE_REGEX)) {
+  // Blocks wrong/hallucinated payment numbers regardless of their source (uses the same
+  // Arabic-Indic-normalized text so a wrong number typed as ٠١٠… can't bypass the ASCII regex).
+  for (const m of asciiReply.matchAll(EG_MOBILE_REGEX)) {
     const digits = m[0].replace(/\D/g, '');
     if (digits.length === 11 && !ALLOWED_PAYMENT_PHONES.includes(digits)) {
       return { ok: false, reason: 'unknown_payment_number', flaggedPhrase: digits };
