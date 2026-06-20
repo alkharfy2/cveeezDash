@@ -89,20 +89,20 @@ export async function handleInboundFastPath(body: any, value: any): Promise<{ sk
     }
   }
 
-  // Text messages: opt-out + text feedback
-  if (msg.type === 'text') {
-    const textBody = (msg.text?.body || '').trim();
+  // Opt-out can arrive typed OR as a tapped interactive button/list ("إلغاء الاشتراك" quick reply),
+  // so resolve the candidate from EITHER shape and record it regardless of message type. (It used to
+  // be gated on msg.type==='text', so a customer who TAPPED unsubscribe was never actually
+  // unsubscribed and got no confirmation.)
+  {
+    const optOutCandidate = (msg.type === 'text'
+      ? (msg.text?.body || '')
+      : (msg.interactive?.button_reply?.title || msg.interactive?.list_reply?.title || '')).trim();
     const contact = value.contacts?.[0];
     const waId = contact?.wa_id || msg.from;
-    const feedbackConvId = waId?.replace('+', '');
-
-    // Opt-out detection — strict, shared with the webhook route (see isOptOutMessage).
-    // Only fires when the message is unambiguously an opt-out (a bare keyword as the
-    // whole message, or an explicit phrase), so conversational use of "إلغاء"/"وقف"
-    // inside a sentence no longer wrongly unsubscribes the client + sends a cancel msg.
+    // Strict detector shared with the webhook route — only an unambiguous opt-out (bare keyword as
+    // the whole message, or an explicit phrase) fires, so "إلغاء"/"وقف" inside a sentence is safe.
     const { isOptOutMessage } = await import('@/lib/whatsapp/opt-out');
-    const isOptOut = isOptOutMessage(textBody);
-    if (isOptOut && waId) {
+    if (optOutCandidate && isOptOutMessage(optOutCandidate) && waId) {
       try {
         const { addOptout } = await import('@/lib/broadcast-service');
         const { findClientByPhone } = await import('@/lib/whatsapp-firestore');
@@ -149,8 +149,14 @@ export async function handleInboundFastPath(body: any, value: any): Promise<{ sk
         console.error('Error processing opt-out:', optOutError);
       }
     }
+  }
 
-    // Text-based feedback replies (Plan B fallback)
+  // Text-based feedback replies (Plan B fallback) — typed replies only
+  if (msg.type === 'text') {
+    const textBody = (msg.text?.body || '').trim();
+    const contact = value.contacts?.[0];
+    const waId = contact?.wa_id || msg.from;
+    const feedbackConvId = waId?.replace('+', '');
     const textFeedbackMap: Record<string, { rating: number; label: string }> = {
       'ممتاز': { rating: 5, label: 'ممتاز' },
       'جيد': { rating: 3, label: 'جيد' },

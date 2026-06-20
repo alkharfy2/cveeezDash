@@ -952,6 +952,13 @@ export function scheduleAiProcessing(
                   console.log(`[ai-skip] final toxicity check for ${conversationId} — not auto-replying`);
                   return;
                 }
+                const { detectAndRedactPii } = await import('@/lib/pii-protection');
+                if (detectAndRedactPii(messageText).hasPii) {
+                  // The burst-swapped message carries card/national-ID PII — don't auto-reply to it.
+                  // Its own webhook run runs the full PII escalation (safe message + createEscalation).
+                  console.log(`[ai-skip] final PII check for ${conversationId} — not auto-replying`);
+                  return;
+                }
               } catch { /* non-fatal */ }
               if (!(await isStillLatestPending(conversationId, myStamp))) {
                 console.log(`[ai-debounce] a newer run took over before send for ${conversationId} — abandoning`);
