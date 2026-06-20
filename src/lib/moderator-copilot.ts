@@ -441,6 +441,8 @@ export function validateModeratorMessage(
       warnings.push(`🚫 ممنوع تذكر: "${guard.flaggedPhrase}" — وعد مش مضمون`);
     } else if (guard.reason === 'reply_too_long') {
       warnings.push('⚠️ الرسالة طويلة جداً — اقصرها لأقل من 1500 حرف');
+    } else if (guard.reason === 'unknown_payment_number' && guard.flaggedPhrase) {
+      warnings.push(`🚫 الرقم ${guard.flaggedPhrase} مش رقم محفظة رسمي — أرقام الدفع المعتمدة: 01029010778 / 01065236963`);
     }
   }
 

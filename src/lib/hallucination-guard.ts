@@ -46,8 +46,8 @@ const ABSOLUTE_MAX_PRICE = 4500;
 // instructions, a starred example, or echoed from chat history) gets the reply BLOCKED and
 // routed to a moderator instead of being sent to the client.
 const ALLOWED_PAYMENT_PHONES = ['01029010778', '01065236963'];
-// Egyptian mobile: 010/011/012/015 + 8 digits, tolerant of spaces/dashes between digits.
-const EG_MOBILE_REGEX = /0[\s-]*1[\s-]*[0125](?:[\s-]*\d){8}/g;
+// Egyptian mobile: 010/011/012/015 + 8 digits, tolerant of spaces/dashes/dots between digits.
+const EG_MOBILE_REGEX = /0[\s.\-]*1[\s.\-]*[0125](?:[\s.\-]*\d){8}/g;
 
 // Normalize Arabic-Indic (٠-٩) and Extended Arabic-Indic/Persian (۰-۹) digits to ASCII so a wrong
 // wallet number written in Arabic numerals (e.g. ٠١٥٥٠٣٦٣٧٣٨) can't slip past the ASCII-only

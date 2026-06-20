@@ -319,8 +319,14 @@ export function scheduleAiProcessing(
           try {
             const { getFirestore: getFsEsc } = await import('firebase-admin/firestore');
             const dbEscCheck = getFsEsc();
-            const convEscCheck = await dbEscCheck.collection('whatsapp_conversations').doc(conversationId).get();
-            const convEscData = convEscCheck.data();
+            // One retry on a transient read blip before resorting to the silence fail-safe below —
+            // a single Firestore hiccup shouldn't silently drop the customer's message.
+            let convEscData: Record<string, unknown> | undefined;
+            try {
+              convEscData = (await dbEscCheck.collection('whatsapp_conversations').doc(conversationId).get()).data();
+            } catch {
+              convEscData = (await dbEscCheck.collection('whatsapp_conversations').doc(conversationId).get()).data();
+            }
             if (convEscData?.escalated === true && convEscData?.assignedToAi !== true) {
               console.log(`[ai-skip] conversation ${conversationId} escalated to human — AI silent`);
               return; // exit AI processing entirely
@@ -499,13 +505,16 @@ export function scheduleAiProcessing(
                 return `${dir}: ${(content?.text || '[ملف/صورة]').slice(0, 500)}`;
               }).join('\n');
               // Last thing WE sent — used below to break repeat loops + defer to an active human.
-              const SYSTEM_SENDERS = ['escalation-system', 'payment-system', 'smart-follow-up', 'cross-sell', 'broadcast', 'system'];
+              // Every non-human, non-AI automated sender. AI replies all start with 'ai' (caught
+              // below); humans use a Firebase uid. The `endsWith('-system')` catch-all future-proofs
+              // any new *-system sender so a benign system message isn't misread as a human takeover.
+              const SYSTEM_SENDERS = ['escalation-system', 'payment-system', 'smart-follow-up', 'cross-sell', 'broadcast', 'system', 'feedback-system', 'optout-system', 'safety-toxicity', 'safety-pii', 'scheduled'];
               for (let i = msgs.length - 1; i >= 0; i--) {
                 const mm = msgs[i] as Record<string, unknown>;
                 if (mm.direction !== 'inbound') {
                   lastOutboundText = ((mm.content as { text?: string } | undefined)?.text) || '';
                   const sb = String(mm.sentBy || '');
-                  lastOutboundByHuman = !!sb && !sb.startsWith('ai') && !SYSTEM_SENDERS.includes(sb);
+                  lastOutboundByHuman = !!sb && !sb.startsWith('ai') && !sb.endsWith('-system') && !SYSTEM_SENDERS.includes(sb);
                   const ts = mm.timestamp as { toMillis?: () => number } | undefined;
                   lastOutboundAt = (typeof ts?.toMillis === 'function' ? ts.toMillis() : 0) || 0;
                   break;
@@ -805,10 +814,12 @@ export function scheduleAiProcessing(
 
               // SAFETY 3b: Repeat-loop guard — if the AI is about to send (near-)exactly what it
               // already sent last time, it's stuck in a loop (parroting the same line without
-              // answering the question). Don't repeat — hand off to a human instead.
+              // answering the question). Don't repeat — hand off to a human instead. Only treat
+              // SUBSTANTIAL repeats as loops (>=20 normalized chars): short confirmations like
+              // "تمام"/"اوكي"/"تحت أمرك" are legitimately repeatable and shouldn't trigger a handoff.
               const normForLoop = (s: string) => (s || '').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
               const replyNorm = normForLoop(replyResult.reply);
-              if (lastOutboundText && replyNorm.length > 0 && replyNorm === normForLoop(lastOutboundText)) {
+              if (lastOutboundText && replyNorm.length >= 20 && replyNorm === normForLoop(lastOutboundText)) {
                 console.warn(`[safety:loop] AI about to repeat its last reply for ${conversationId} — handing off instead of looping`);
                 await saveAiSuggestion(conversationId, msg.id, {
                   suggestedReply: replyResult.reply,
