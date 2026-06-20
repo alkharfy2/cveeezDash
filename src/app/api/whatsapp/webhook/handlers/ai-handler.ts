@@ -102,7 +102,15 @@ export function scheduleAiProcessing(
               try {
                 const { getAbExperimentSettings: getExpNow } = await import('@/lib/whatsapp/ab-experiment');
                 const expNow = await getExpNow();
-                if (experimentBucket === 'ai_only' && !expNow.aiOnlyEnabled) experimentBucket = undefined;
+                if (experimentBucket === 'ai_only' && !expNow.aiOnlyEnabled) {
+                  experimentBucket = undefined;
+                  // Persist the hand-back: clear the ai_only ownership stamped on the doc, otherwise
+                  // assignedToAi:true / assignedModerator:'AI' keep the AI owning the chat end-to-end
+                  // FOREVER even after the experiment is switched off. Cleared → it shows as a normal
+                  // pending conversation a human can pick up.
+                  await db.collection('whatsapp_conversations').doc(conversationId).set(
+                    { assignedToAi: false, assignedModerator: null, assignedModeratorName: null }, { merge: true });
+                }
                 if (priceStrategyBucket && !expNow.priceStrategyEnabled) priceStrategyBucket = undefined;
               } catch { /* on read failure, leave buckets as stored */ }
             }
@@ -218,12 +226,20 @@ export function scheduleAiProcessing(
             const { getFirestore: getFs } = await import('firebase-admin/firestore');
             const { Timestamp: Ts } = await import('firebase-admin/firestore');
             const dbEsc = getFs();
-            // Clear AI assignment so findBestModerator picks a human
+            // LOCK the AI out immediately and UNCONDITIONALLY — a customer who asked for a human must
+            // not keep getting AI replies even if NO moderator is online right now. The AI gate below
+            // keys off `escalated === true`; `escalatedAt` lets it auto-resume later if nobody ever
+            // services the chat (so an escalation can't freeze the AI on the conversation forever).
             await dbEsc.collection('whatsapp_conversations').doc(conversationId).update({
               assignedToAi: false,
               assignedModerator: null,
               assignedModeratorName: null,
+              escalated: true,
+              escalationReason: 'customer_request',
+              escalatedAt: Ts.now(),
             });
+            assignedToAi = false;
+            experimentBucket = undefined; // exit the ai_only soft-lock for this request too
             // Re-assign to a real moderator
             const { findBestModerator: findMod } = await import('@/lib/whatsapp-firestore');
             // Temporarily force non-hybrid to get a human
@@ -251,35 +267,21 @@ export function scheduleAiProcessing(
               }
               return findMod();
             })();
+            const { sendTextMessage: sendEscMsg } = await import('@/lib/whatsapp-api');
+            const { saveOutboundMessage: saveEscMsg } = await import('@/lib/whatsapp-firestore');
+            const { sendPushToUsers } = await import('@/lib/push-fcm');
             if (humanMod && !humanMod.isAi) {
               const { assignModerator: assignMod } = await import('@/lib/whatsapp-firestore');
               await assignMod(conversationId, humanMod.id, humanMod.name);
-              assignedToAi = false;
-              // Mark the conversation escalated so the AI-processing gate below (and every future
-              // message) stays silent. CRITICAL for ai_only — and Normal mode — whose gates don't
-              // check assignment, so without this the AI would reply RIGHT OVER the human we just
-              // transferred to (and keep replying). The escalation lock at the top of AI processing
-              // keys off `escalated === true`.
-              await dbEsc.collection('whatsapp_conversations').doc(conversationId).update({
-                escalated: true,
-                escalationReason: 'customer_request',
-              });
-              experimentBucket = undefined; // exit the ai_only soft-lock for this request too
 
               // Send transfer message to client
-              const { sendTextMessage: sendEscMsg } = await import('@/lib/whatsapp-api');
-              const { saveOutboundMessage: saveEscMsg } = await import('@/lib/whatsapp-firestore');
               const escText = 'تم تحويلك لخدمة العملاء 🙌 هيردوا عليك في أقرب وقت!';
               const escId = await sendEscMsg(waId, escText);
               await saveEscMsg({
-                to: waId,
-                type: 'text',
-                content: { text: escText },
-                waMessageId: escId,
-                sentBy: 'escalation-system',
+                to: waId, type: 'text', content: { text: escText }, waMessageId: escId, sentBy: 'escalation-system',
               });
 
-              // In-app + FCM push for the human moderator
+              // In-app + FCM push for the assigned human moderator
               try {
                 await dbEsc.collection('notifications').add({
                   userId: humanMod.id,
@@ -290,7 +292,6 @@ export function scheduleAiProcessing(
                   read: false,
                   createdAt: Ts.now(),
                 });
-                const { sendPushToUsers } = await import('@/lib/push-fcm');
                 await sendPushToUsers({
                   userIds: [humanMod.id],
                   title: '🙋 طلب تحويل من AI',
@@ -302,6 +303,27 @@ export function scheduleAiProcessing(
               } catch { /* non-fatal */ }
 
               console.log(`Escalation: transferred ${conversationId} from AI to ${humanMod.name}`);
+            } else {
+              // No moderator online — still acknowledge the customer + alert admins so someone picks
+              // it up. The AI stays locked out (escalated:true above) until a human handles it or the
+              // 24h auto-resume window elapses; we must NOT let the AI keep selling to someone who
+              // explicitly asked for a human.
+              const escText = 'تمام، هوصّلك بخدمة العملاء في أقرب وقت 🙌';
+              const escId = await sendEscMsg(waId, escText);
+              await saveEscMsg({
+                to: waId, type: 'text', content: { text: escText }, waMessageId: escId, sentBy: 'escalation-system',
+              });
+              try {
+                await sendPushToUsers({
+                  userIds: [],
+                  title: '🙋 عميل طلب موظف (مفيش حد أونلاين)',
+                  body: `${profileName || waId}: محتاج إنسان — مفيش مشرف متاح دلوقتي`,
+                  conversationId,
+                  event: 'whatsapp_escalation',
+                  includeAdmins: true,
+                });
+              } catch { /* non-fatal */ }
+              console.log(`Escalation: ${conversationId} flagged, NO moderator online — acked + admins alerted`);
             }
           }
         } catch (escKeyErr) {
@@ -328,8 +350,23 @@ export function scheduleAiProcessing(
               convEscData = (await dbEscCheck.collection('whatsapp_conversations').doc(conversationId).get()).data();
             }
             if (convEscData?.escalated === true && convEscData?.assignedToAi !== true) {
-              console.log(`[ai-skip] conversation ${conversationId} escalated to human — AI silent`);
-              return; // exit AI processing entirely
+              // Auto-resume safety: nothing else in the codebase ever clears `escalated`, so without
+              // this an escalated conversation would silence the AI FOREVER. If no human serviced it
+              // within the window, let the AI re-engage rather than leave a returning customer in
+              // permanent silence. (An actively-handling human is still protected by the 6h handoff
+              // guard 3c, which keys off a recent human reply.)
+              const escAtMs = (() => {
+                const t = convEscData.escalatedAt as { toMillis?: () => number } | undefined;
+                return typeof t?.toMillis === 'function' ? t.toMillis() : 0;
+              })();
+              const ESCALATION_AUTO_RESUME_MS = 24 * 60 * 60 * 1000; // 24h — tune as needed
+              if (escAtMs && Date.now() - escAtMs > ESCALATION_AUTO_RESUME_MS) {
+                console.log(`[ai] stale escalation (>24h) for ${conversationId} — auto-resuming AI`);
+                try { await dbEscCheck.collection('whatsapp_conversations').doc(conversationId).update({ escalated: false }); } catch { /* non-fatal */ }
+              } else {
+                console.log(`[ai-skip] conversation ${conversationId} escalated to human — AI silent`);
+                return; // exit AI processing entirely
+              }
             }
           } catch (escReadErr) {
             // Fail-safe: if we can't confirm the escalation state, stay silent rather than

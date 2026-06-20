@@ -37,22 +37,32 @@ const DEFAULTS: AbExperimentSettings = {
 const clampPct = (v: unknown, fallback: number) =>
   typeof v === 'number' && Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : fallback;
 
+// Short in-process memo: the webhook reads these settings on EVERY message of every bucketed
+// conversation (kill-switch honor), so an uncached .get() per message is a real read-cost regression.
+// A 60s TTL keeps a flipped kill-switch responsive while collapsing per-message reads within a warm
+// serverless instance. updateAbExperimentSettings() invalidates it so a PATCH takes effect at once.
+let _settingsCache: { v: AbExperimentSettings; at: number } | null = null;
+const SETTINGS_TTL_MS = 60_000;
+
 export async function getAbExperimentSettings(): Promise<AbExperimentSettings> {
+  if (_settingsCache && Date.now() - _settingsCache.at < SETTINGS_TTL_MS) return _settingsCache.v;
   const db = getDb();
   const snap = await db.collection('whatsapp_settings').doc('ab_experiments').get();
-  if (!snap.exists) return DEFAULTS;
-  const data = snap.data()!;
-  return {
+  const data = snap.exists ? snap.data()! : {};
+  const v: AbExperimentSettings = {
     aiOnlyEnabled: data.aiOnlyEnabled ?? DEFAULTS.aiOnlyEnabled,
     bucketSizePct: clampPct(data.bucketSizePct, DEFAULTS.bucketSizePct),
     priceStrategyEnabled: data.priceStrategyEnabled ?? DEFAULTS.priceStrategyEnabled,
     priceStrategyBucketSizePct: clampPct(data.priceStrategyBucketSizePct, DEFAULTS.priceStrategyBucketSizePct),
   };
+  _settingsCache = { v, at: Date.now() };
+  return v;
 }
 
 export async function updateAbExperimentSettings(settings: Partial<AbExperimentSettings>): Promise<void> {
   const db = getDb();
   await db.collection('whatsapp_settings').doc('ab_experiments').set(settings, { merge: true });
+  _settingsCache = null; // invalidate so the next read reflects the change immediately
 }
 
 /** Stable 0–99 hash of the phone for a given experiment namespace. */
