@@ -674,6 +674,15 @@ async function processConversationFollowUp(
     return { type: 'skipped', reason: 'ai_paused_human_owns' };
   }
 
+  // 2d. Skip if a HUMAN moderator replied very recently — they're actively handling this chat even
+  //     without explicitly pausing the AI (chat-panel replies set neither aiPaused nor escalated).
+  //     lastHumanReplyAt is stamped by saveOutboundMessage on human sends; mirror the webhook's 6h
+  //     handoff guard so a timed nudge never lands on a live human reply.
+  const lastHumanMs = (conv.lastHumanReplyAt as { toMillis?: () => number } | undefined)?.toMillis?.() || 0;
+  if (lastHumanMs && now - lastHumanMs < 6 * 60 * 60 * 1000) {
+    return { type: 'skipped', reason: 'recent_human_reply' };
+  }
+
   // 3. Skip if conversation is resolved
   if (conv.status === 'resolved') {
     return { type: 'skipped', reason: 'resolved' };

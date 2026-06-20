@@ -285,6 +285,17 @@ export async function saveOutboundMessage(data: {
       updateData.lastAutoFollowUpAt = null;
     }
 
+    // Track the last HUMAN moderator reply so the smart-follow-up engine can defer to an actively-
+    // handling human. A chat-panel reply doesn't set aiPaused/escalated, so this timestamp is the
+    // recency signal the engine uses (mirrors the webhook's 6h handoff guard). AI/system senders are
+    // excluded (they all start with 'ai' or end with '-system', plus the few named automations).
+    {
+      const sb = data.sentBy || '';
+      const isHumanSender = !!sb && !sb.startsWith('ai') && !sb.endsWith('-system') &&
+        !['smart-follow-up', 'cross-sell', 'broadcast', 'scheduled', 'auto-follow-up', 'system'].includes(sb);
+      if (isHumanSender) updateData.lastHumanReplyAt = now;
+    }
+
     if (!convData?.firstResponseAt) {
       updateData.firstResponseAt = now;
       if (convData?.firstMessageAt) {

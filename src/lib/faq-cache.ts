@@ -48,7 +48,10 @@ export const FAQ_BANK: FaqEntry[] = [
   },
   {
     id: 'contact_human',
-    triggerKeywords: ['خدمة عملاء', 'خدمه عملاء', 'عاوز اتكلم مع خدمة العملاء', 'عاوز اتكلم مع موظف', 'مودريتور', 'موظف', 'إنسان', 'بشري', 'human'],
+    // Explicit "talk to a person" phrases ONLY. The bare words موظف/إنسان/بشري/human were removed —
+    // they false-matched normal messages like "انا موظف بنك وعايز سيرة" and fired a transfer promise.
+    // A match here triggers a REAL escalation in the handler (not just this canned reply).
+    triggerKeywords: ['خدمة عملاء', 'خدمه عملاء', 'عاوز اتكلم مع خدمة العملاء', 'عاوز اتكلم مع موظف', 'عايز اتكلم مع موظف', 'اتكلم مع موظف', 'اكلم موظف', 'مودريتور'],
     reply: 'تمام، حضرتك هتتحوّل لخدمة العملاء الآن — هيكونوا معاك خلال دقايق ⏳',
     category: 'support',
   },

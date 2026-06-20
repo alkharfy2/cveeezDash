@@ -478,6 +478,22 @@ export function scheduleAiProcessing(
               const faqMatch = matchFaq(messageText);
               if (faqMatch) {
                 console.log(`[faq-cache] matched FAQ ${faqMatch.faqId} for ${conversationId}`);
+                // contact_human is a real "transfer me to a person" request, NOT a canned answer.
+                // Actually ESCALATE (lock the AI out + alert admins) so the "هتتحوّل لخدمة العملاء"
+                // promise is honored — otherwise the customer is told they'll be transferred and then
+                // left in silence (the AI just returned). The escalation gate + 24h auto-resume apply.
+                if (faqMatch.faqId === 'contact_human') {
+                  try {
+                    const { getFirestore: getFsCH, Timestamp: TsCH } = await import('firebase-admin/firestore');
+                    await getFsCH().collection('whatsapp_conversations').doc(conversationId).set(
+                      { escalated: true, escalationReason: 'customer_request', escalatedAt: TsCH.now(), assignedToAi: false }, { merge: true });
+                    const { sendPushToUsers } = await import('@/lib/push-fcm');
+                    await sendPushToUsers({
+                      userIds: [], title: '🙋 عميل طلب موظف', body: `${profileName || waId}: محتاج إنسان`,
+                      conversationId, event: 'whatsapp_escalation', includeAdmins: true,
+                    });
+                  } catch (chErr) { console.warn('[faq contact_human] escalation flag failed (non-fatal):', chErr); }
+                }
                 const { sendTextMessage: sendFaq } = await import('@/lib/whatsapp-api');
                 const { saveOutboundMessage: saveFaq } = await import('@/lib/whatsapp-firestore');
                 const wamid = await sendFaq(waId, faqMatch.reply);
@@ -808,15 +824,23 @@ export function scheduleAiProcessing(
             // below alert on their own paths; this covers the plain low-confidence case.)
             if (isAiOnlyExperiment && !willAutoSend) {
               try {
-                const { sendPushToUsers } = await import('@/lib/push-fcm');
-                await sendPushToUsers({
-                  userIds: [],
-                  title: '🤖 محادثة تجربة محتاجة تدخّل',
-                  body: 'الـAI ثقته ضعيفة في محادثة AI-only — مفيش موظف معيّن، راجعها',
-                  conversationId,
-                  event: 'whatsapp_low_confidence',
-                  includeAdmins: true,
-                });
+                // Throttle to once / 30 min per conversation so a persistently-unsure chat doesn't
+                // blast admins on every single turn (the push has no dedup otherwise).
+                const { getFirestore: getFsLC, Timestamp: TsLC } = await import('firebase-admin/firestore');
+                const lcRef = getFsLC().collection('whatsapp_conversations').doc(conversationId);
+                const lastLcAt = ((await lcRef.get()).data()?.lastLowConfAlertAt as { toMillis?: () => number } | undefined)?.toMillis?.() || 0;
+                if (!lastLcAt || Date.now() - lastLcAt > 30 * 60 * 1000) {
+                  await lcRef.set({ lastLowConfAlertAt: TsLC.now() }, { merge: true });
+                  const { sendPushToUsers } = await import('@/lib/push-fcm');
+                  await sendPushToUsers({
+                    userIds: [],
+                    title: '🤖 محادثة تجربة محتاجة تدخّل',
+                    body: 'الـAI ثقته ضعيفة في محادثة AI-only — مفيش موظف معيّن، راجعها',
+                    conversationId,
+                    event: 'whatsapp_low_confidence',
+                    includeAdmins: true,
+                  });
+                }
               } catch { /* non-fatal */ }
             }
 

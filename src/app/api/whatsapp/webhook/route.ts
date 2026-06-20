@@ -160,7 +160,9 @@ export async function POST(request: NextRequest) {
     // Determine if opt-out was handled in fast path so AI skips this message.
     // Uses the SAME strict detector as fast-path (single source of truth) so the
     // AI only skips genuine opt-outs, not normal messages containing "إلغاء"/"وقف".
-    const handledOptOut = msg.type === 'text' && isOptOutMessage(msg.text?.body || '');
+    // Run it against the RESOLVED messageText (which includes interactive button/list titles) so an
+    // opt-out tapped as a quick-reply button — not just typed — also stops the AI replying.
+    const handledOptOut = isOptOutMessage(messageText);
 
     scheduleMediaProcessing(msg, messageWamid, waId, conversationId);
     scheduleAiProcessing(msg, contact, waId, conversationId, messageText, profileName, handledOptOut);
