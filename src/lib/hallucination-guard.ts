@@ -49,6 +49,15 @@ const ALLOWED_PAYMENT_PHONES = ['01029010778', '01065236963'];
 // Egyptian mobile: 010/011/012/015 + 8 digits, tolerant of spaces/dashes between digits.
 const EG_MOBILE_REGEX = /0[\s-]*1[\s-]*[0125](?:[\s-]*\d){8}/g;
 
+// Normalize Arabic-Indic (٠-٩) and Extended Arabic-Indic/Persian (۰-۹) digits to ASCII so a wrong
+// wallet number written in Arabic numerals (e.g. ٠١٥٥٠٣٦٣٧٣٨) can't slip past the ASCII-only
+// EG_MOBILE_REGEX. Pure digit remapping — adds no false positives.
+function toAsciiDigits(s: string): string {
+  return s
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06F0));
+}
+
 export interface GuardResult {
   ok: boolean;
   reason?: string;
@@ -84,8 +93,10 @@ export function validateAiReply(reply: string): GuardResult {
   }
 
   // 3. Payment phone numbers — only the official wallet/InstaPay numbers may appear.
-  // Blocks wrong/hallucinated payment numbers regardless of their source.
-  for (const m of reply.matchAll(EG_MOBILE_REGEX)) {
+  // Blocks wrong/hallucinated payment numbers regardless of their source. Normalize Arabic-Indic
+  // digits first so a wrong number typed as ٠١٠… can't bypass the ASCII-digit regex.
+  const replyAsciiDigits = toAsciiDigits(reply);
+  for (const m of replyAsciiDigits.matchAll(EG_MOBILE_REGEX)) {
     const digits = m[0].replace(/\D/g, '');
     if (digits.length === 11 && !ALLOWED_PAYMENT_PHONES.includes(digits)) {
       return { ok: false, reason: 'unknown_payment_number', flaggedPhrase: digits };

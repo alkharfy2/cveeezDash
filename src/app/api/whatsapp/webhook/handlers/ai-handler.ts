@@ -447,7 +447,13 @@ export function scheduleAiProcessing(
             try {
               const { getConversationMessages: getMsgsForBurst } = await import('@/lib/whatsapp-firestore');
               const recentMsgs = await getMsgsForBurst(conversationId, 5);
-              const latestInbound = recentMsgs.find((m: Record<string, unknown>) => m.direction === 'inbound');
+              // getConversationMessages returns ASC (oldest→newest), so scan from the END to get the
+              // LATEST inbound of the burst. (.find() from the front returns the OLDEST inbound — the
+              // opposite of intent, which would make us reply to an earlier burst message.)
+              let latestInbound: Record<string, unknown> | undefined;
+              for (let i = recentMsgs.length - 1; i >= 0; i--) {
+                if ((recentMsgs[i] as Record<string, unknown>).direction === 'inbound') { latestInbound = recentMsgs[i] as Record<string, unknown>; break; }
+              }
               const latestText = ((latestInbound?.content as { text?: string } | undefined)?.text) as string | undefined;
               if (latestText && latestText.trim() && latestText !== messageText) {
                 console.log(`[ai-debounce] burst: replying to latest message for ${conversationId}`);
@@ -458,6 +464,7 @@ export function scheduleAiProcessing(
             let conversationHistory = '';
             let lastOutboundText = '';
             let lastOutboundByHuman = false;
+            let lastOutboundAt = 0;
             try {
               const { getConversationMessages } = await import('@/lib/whatsapp-firestore');
               // 12 recent turns is enough context for a reply; 20 inflated input tokens.
@@ -476,6 +483,8 @@ export function scheduleAiProcessing(
                   lastOutboundText = ((mm.content as { text?: string } | undefined)?.text) || '';
                   const sb = String(mm.sentBy || '');
                   lastOutboundByHuman = !!sb && !sb.startsWith('ai') && !SYSTEM_SENDERS.includes(sb);
+                  const ts = mm.timestamp as { toMillis?: () => number } | undefined;
+                  lastOutboundAt = (typeof ts?.toMillis === 'function' ? ts.toMillis() : 0) || 0;
                   break;
                 }
               }
@@ -781,11 +790,17 @@ export function scheduleAiProcessing(
                 return; // do not send the repeated reply
               }
 
-              // SAFETY 3c: Human-handoff guard — if the LAST outbound was from a human moderator,
-              // a person is actively handling this chat. Don't auto-send over them (the #1
-              // customer-confusion source: "بعتذر الـAI كان بيرد عليك"). Save a suggestion instead.
-              if (lastOutboundByHuman) {
-                console.log(`[ai-skip] last reply was from a human for ${conversationId} — AI won't auto-send (suggestion saved)`);
+              // SAFETY 3c: Human-handoff guard — if the LAST outbound was from a human moderator
+              // *recently*, a person is actively handling this chat. Don't auto-send over them (the
+              // #1 customer-confusion source: "بعتذر الـAI كان بيرد عليك"). Save a suggestion instead.
+              // Bounded by a recency window so the AI re-engages if the human took the chat once and
+              // then went idle — otherwise a single human reply would freeze the AI on this
+              // conversation FOREVER, and a customer returning later would get pure silence. If we
+              // can't determine the human reply's time, we defer (fail toward not talking over them).
+              const HUMAN_HANDOFF_DEFER_MS = 6 * 60 * 60 * 1000; // 6h — tune if humans handle slower
+              const humanIsActive = lastOutboundByHuman && (!lastOutboundAt || (Date.now() - lastOutboundAt) < HUMAN_HANDOFF_DEFER_MS);
+              if (humanIsActive) {
+                console.log(`[ai-skip] recent reply was from a human for ${conversationId} — AI won't auto-send (suggestion saved)`);
                 await saveAiSuggestion(conversationId, msg.id, {
                   suggestedReply: replyResult.reply,
                   intent: replyResult.intent,

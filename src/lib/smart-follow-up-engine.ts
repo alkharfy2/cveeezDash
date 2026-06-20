@@ -661,12 +661,17 @@ async function processConversationFollowUp(
     }
   }
 
-  // 2c. Skip if a HUMAN moderator owns this conversation. A timed sales nudge here steps on the
-  //     human's live chat — the #1 source of customer confusion ("بعتذر الـAI كان بيرد عليك").
-  //     Follow-up is for AI-owned / unassigned silent leads only (assignedModerator 'AI*' or empty).
-  const assignedMod = (conv.assignedModerator as string) || '';
-  if (assignedMod && !assignedMod.startsWith('AI')) {
-    return { type: 'skipped', reason: 'human_assigned' };
+  // 2c. Skip if the AI was explicitly PAUSED for this conversation — that's the unambiguous
+  //     "a human took over" signal the webhook itself uses (isConversationAiPaused). The #1 source
+  //     of customer confusion was a timed sales nudge landing on a human's live chat.
+  //     Do NOT infer ownership from assignedModerator: when Smart Distribution runs in load_based
+  //     or round_robin it stamps a human moderator uid onto assignedModerator WHILE the AI is still
+  //     the one replying — so that field can't tell an AI-driven chat from a human-run one, and the
+  //     old `!startsWith('AI')` test silently killed follow-up for the entire AI-driven population
+  //     once distribution was enabled. For active human chats that weren't paused, the inactivity
+  //     window below already prevents stepping on a live reply.
+  if (conv.aiPaused === true) {
+    return { type: 'skipped', reason: 'ai_paused_human_owns' };
   }
 
   // 3. Skip if conversation is resolved

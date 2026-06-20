@@ -18,6 +18,10 @@ export async function GET(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   const op = await requireOperator(request);
   if (op instanceof NextResponse) return op;
+  // Flipping the AI-only experiment / price split affects 1-in-5 live conversations — admin only.
+  if (op.role !== 'admin') {
+    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  }
   try {
     const body = await request.json();
     const updates: Record<string, unknown> = {};
