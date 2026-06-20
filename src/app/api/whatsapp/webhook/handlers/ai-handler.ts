@@ -93,6 +93,19 @@ export function scheduleAiProcessing(
             const convData = convSnap.data();
             experimentBucket = convData?.experimentBucket as string | undefined;
             priceStrategyBucket = convData?.priceStrategyBucket as string | undefined;
+            // KILL-SWITCH HONOR (existing conversations): a bucket is written to the conv doc once
+            // and read back on every later message. If the owner turns an experiment OFF, release
+            // already-bucketed chats too — otherwise an ai_only chat stays locked to the AI
+            // end-to-end FOREVER (the AI keeps bypassing assignment). Only costs a settings read
+            // when a stored bucket is actually present.
+            if (experimentBucket === 'ai_only' || priceStrategyBucket) {
+              try {
+                const { getAbExperimentSettings: getExpNow } = await import('@/lib/whatsapp/ab-experiment');
+                const expNow = await getExpNow();
+                if (experimentBucket === 'ai_only' && !expNow.aiOnlyEnabled) experimentBucket = undefined;
+                if (priceStrategyBucket && !expNow.priceStrategyEnabled) priceStrategyBucket = undefined;
+              } catch { /* on read failure, leave buckets as stored */ }
+            }
             if (convData && !convData.assignedModerator && (convData.messageCount || 0) <= 1) {
               // A/B EXPERIMENTS — inert unless enabled in whatsapp_settings/ab_experiments.
               if (!experimentBucket || !priceStrategyBucket) {
@@ -242,6 +255,16 @@ export function scheduleAiProcessing(
               const { assignModerator: assignMod } = await import('@/lib/whatsapp-firestore');
               await assignMod(conversationId, humanMod.id, humanMod.name);
               assignedToAi = false;
+              // Mark the conversation escalated so the AI-processing gate below (and every future
+              // message) stays silent. CRITICAL for ai_only — and Normal mode — whose gates don't
+              // check assignment, so without this the AI would reply RIGHT OVER the human we just
+              // transferred to (and keep replying). The escalation lock at the top of AI processing
+              // keys off `escalated === true`.
+              await dbEsc.collection('whatsapp_conversations').doc(conversationId).update({
+                escalated: true,
+                escalationReason: 'customer_request',
+              });
+              experimentBucket = undefined; // exit the ai_only soft-lock for this request too
 
               // Send transfer message to client
               const { sendTextMessage: sendEscMsg } = await import('@/lib/whatsapp-api');
@@ -730,6 +753,24 @@ export function scheduleAiProcessing(
               suggestedAction: replyResult.suggestedAction || 'none',
               aiProvider: replyResult.aiProvider || 'gemini',
             });
+
+            // AI-only experiment has NO assigned human to watch the suggestion queue, so a
+            // low-confidence reply (willAutoSend=false) would leave the customer in total silence
+            // with nobody alerted. Ping admins so someone steps in. (The hallucination/loop guards
+            // below alert on their own paths; this covers the plain low-confidence case.)
+            if (isAiOnlyExperiment && !willAutoSend) {
+              try {
+                const { sendPushToUsers } = await import('@/lib/push-fcm');
+                await sendPushToUsers({
+                  userIds: [],
+                  title: '🤖 محادثة تجربة محتاجة تدخّل',
+                  body: 'الـAI ثقته ضعيفة في محادثة AI-only — مفيش موظف معيّن، راجعها',
+                  conversationId,
+                  event: 'whatsapp_low_confidence',
+                  includeAdmins: true,
+                });
+              } catch { /* non-fatal */ }
+            }
 
             if (willAutoSend) {
               // SAFETY 3: Hallucination Guard — validate prices/claims before sending
