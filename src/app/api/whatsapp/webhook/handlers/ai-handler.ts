@@ -456,6 +456,8 @@ export function scheduleAiProcessing(
             } catch (burstErr) { console.warn('[ai-debounce] burst latest-message fetch failed (using original):', burstErr instanceof Error ? burstErr.message : burstErr); }
             // Get conversation history for context
             let conversationHistory = '';
+            let lastOutboundText = '';
+            let lastOutboundByHuman = false;
             try {
               const { getConversationMessages } = await import('@/lib/whatsapp-firestore');
               // 12 recent turns is enough context for a reply; 20 inflated input tokens.
@@ -466,6 +468,17 @@ export function scheduleAiProcessing(
                 // Cap per-message text so a pasted CV / long message can't bloat the prompt.
                 return `${dir}: ${(content?.text || '[ملف/صورة]').slice(0, 500)}`;
               }).join('\n');
+              // Last thing WE sent — used below to break repeat loops + defer to an active human.
+              const SYSTEM_SENDERS = ['escalation-system', 'payment-system', 'smart-follow-up', 'cross-sell', 'broadcast', 'system'];
+              for (let i = msgs.length - 1; i >= 0; i--) {
+                const mm = msgs[i] as Record<string, unknown>;
+                if (mm.direction !== 'inbound') {
+                  lastOutboundText = ((mm.content as { text?: string } | undefined)?.text) || '';
+                  const sb = String(mm.sentBy || '');
+                  lastOutboundByHuman = !!sb && !sb.startsWith('ai') && !SYSTEM_SENDERS.includes(sb);
+                  break;
+                }
+              }
             } catch { /* ignore */ }
 
             // Get starred replies for few-shot examples (manual selections from moderator)
@@ -739,6 +752,49 @@ export function scheduleAiProcessing(
                   return; // do not send the bad reply
                 }
               } catch (gErr) { console.warn('Hallucination guard failed (non-fatal):', gErr); }
+
+              // SAFETY 3b: Repeat-loop guard — if the AI is about to send (near-)exactly what it
+              // already sent last time, it's stuck in a loop (parroting the same line without
+              // answering the question). Don't repeat — hand off to a human instead.
+              const normForLoop = (s: string) => (s || '').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
+              const replyNorm = normForLoop(replyResult.reply);
+              if (lastOutboundText && replyNorm.length > 0 && replyNorm === normForLoop(lastOutboundText)) {
+                console.warn(`[safety:loop] AI about to repeat its last reply for ${conversationId} — handing off instead of looping`);
+                await saveAiSuggestion(conversationId, msg.id, {
+                  suggestedReply: replyResult.reply,
+                  intent: replyResult.intent,
+                  confidence: 0.1,
+                  shouldAutoSend: false,
+                  suggestedAction: 'assign_moderator',
+                });
+                try {
+                  const { sendPushToUsers } = await import('@/lib/push-fcm');
+                  await sendPushToUsers({
+                    userIds: [],
+                    title: '🔁 AI كرر نفسه',
+                    body: 'الـAI كاد يعيد نفس الرد بدون ما يجاوب — محتاج تدخّل بشري',
+                    conversationId,
+                    event: 'whatsapp_low_confidence',
+                    includeAdmins: true,
+                  });
+                } catch { /* non-fatal */ }
+                return; // do not send the repeated reply
+              }
+
+              // SAFETY 3c: Human-handoff guard — if the LAST outbound was from a human moderator,
+              // a person is actively handling this chat. Don't auto-send over them (the #1
+              // customer-confusion source: "بعتذر الـAI كان بيرد عليك"). Save a suggestion instead.
+              if (lastOutboundByHuman) {
+                console.log(`[ai-skip] last reply was from a human for ${conversationId} — AI won't auto-send (suggestion saved)`);
+                await saveAiSuggestion(conversationId, msg.id, {
+                  suggestedReply: replyResult.reply,
+                  intent: replyResult.intent,
+                  confidence: replyResult.confidence,
+                  shouldAutoSend: false,
+                  suggestedAction: 'none',
+                });
+                return;
+              }
 
               // Prepend AI disclosure on first AI message in this conversation
               let finalReply = replyResult.reply;

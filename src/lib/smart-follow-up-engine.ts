@@ -661,6 +661,14 @@ async function processConversationFollowUp(
     }
   }
 
+  // 2c. Skip if a HUMAN moderator owns this conversation. A timed sales nudge here steps on the
+  //     human's live chat — the #1 source of customer confusion ("بعتذر الـAI كان بيرد عليك").
+  //     Follow-up is for AI-owned / unassigned silent leads only (assignedModerator 'AI*' or empty).
+  const assignedMod = (conv.assignedModerator as string) || '';
+  if (assignedMod && !assignedMod.startsWith('AI')) {
+    return { type: 'skipped', reason: 'human_assigned' };
+  }
+
   // 3. Skip if conversation is resolved
   if (conv.status === 'resolved') {
     return { type: 'skipped', reason: 'resolved' };
