@@ -43,6 +43,23 @@ const FORBIDDEN_PHRASES = [
   'وظيفة فورية',
 ];
 
+// Garbage/nonsense patterns that low-quality fallback models leak to customers. Kept literal and
+// specific (mostly second-person/meta constructions) so they don't false-positive on the AI
+// empathetically echoing a customer's words. Any match blocks the reply → routed to a human.
+const QUALITY_BLOCK_PATTERNS: RegExp[] = [
+  // leaked prompt scaffolding / meta-text (model echoing its own instructions)
+  /هذا ردّ?ي|هاد[يى] رسالة|رسالة محددة جدا|الرد المقترح|الردّ? بتاعي|رسالتي ليك|دي رسالتي/,
+  /here is my (response|reply)|as an ai\b|as a language model|system prompt/i,
+  /shouldAutoSend|conversationStage|emotionalTone|suggestedAction/,
+  /^\s*[{[]|```/, // JSON / code-fence leak
+  // unfilled template placeholders that should have been substituted
+  /\[اسمك\]|\[الاسم\]|\[النوع|\[الباقة\]|\[السعر\]|\[name\]/i,
+  // second-person insults toward the customer
+  /مش عارف تفهم|متفهمش إيه|مبتفهمش|إنت غبي|انت غبي|اخرس|اسكت|مفيش فايدة منك/,
+  // impossible physical-action instructions to a text customer
+  /هز[ّيى]?\s*رأس|هز[ّيى]?\s*راس|بص في المراي|انظر في المرآة/,
+];
+
 const ABSOLUTE_MIN_PRICE = 100;
 // Raised 2000 -> 4500: official guide now includes "وظيفتك علينا" Premium (3500) and the
 // Company Branding offer (3600, original price 4500 shown as strikethrough). Below this the
@@ -114,6 +131,17 @@ export function validateAiReply(reply: string): GuardResult {
     const digits = m[0].replace(/\D/g, '');
     if (digits.length === 11 && !ALLOWED_PAYMENT_PHONES.includes(digits)) {
       return { ok: false, reason: 'unknown_payment_number', flaggedPhrase: digits };
+    }
+  }
+
+  // 3b. Quality / nonsense guard — the garbage classes a weak fallback model emits that the price /
+  // phone checks miss: leaked prompt scaffolding, unfilled template placeholders, second-person
+  // insults toward the customer, and impossible physical-action instructions. Patterns are kept
+  // specific/literal to avoid false-positives; a blocked reply is routed to a human (not sent).
+  for (const re of QUALITY_BLOCK_PATTERNS) {
+    const hit = asciiReply.match(re);
+    if (hit) {
+      return { ok: false, reason: 'quality_block', flaggedPhrase: (hit[0] || '').slice(0, 40) };
     }
   }
 

@@ -443,6 +443,8 @@ export function validateModeratorMessage(
       warnings.push('⚠️ الرسالة طويلة جداً — اقصرها لأقل من 1500 حرف');
     } else if (guard.reason === 'unknown_payment_number' && guard.flaggedPhrase) {
       warnings.push(`🚫 الرقم ${guard.flaggedPhrase} مش رقم محفظة رسمي — أرقام الدفع المعتمدة: 01029010778 / 01065236963`);
+    } else if (guard.reason === 'quality_block') {
+      warnings.push(`🚫 الرد فيه نص غير لائق/مهلوس${guard.flaggedPhrase ? ` ("${guard.flaggedPhrase}")` : ''} — أعد صياغته قبل الإرسال`);
     }
   }
 

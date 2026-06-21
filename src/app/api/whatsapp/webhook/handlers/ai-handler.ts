@@ -782,15 +782,22 @@ export function scheduleAiProcessing(
             // their own shouldAutoSend even if it sits below a high custom
             // confidence threshold, otherwise the bot goes silent precisely
             // during the outage the fallback exists to survive.
-            const meetsConfidence =
-              replyResult.confidence >= confidenceThreshold ||
-              ((replyResult.aiProvider === 'nvidia-fallback' || replyResult.aiProvider === 'zen-fallback' || replyResult.aiProvider === 'groq-fallback') &&
-                replyResult.shouldAutoSend === true);
-            const willAutoSend = isAiOnlyExperiment
+            const meetsConfidence = replyResult.confidence >= confidenceThreshold;
+            const baseAutoSend = isAiOnlyExperiment
               ? meetsConfidence  // experiment: AI auto-sends regardless of global autoSend (confidence gate stays as a safety floor)
               : isHybridMode
                 ? (convIsAiAssigned && meetsConfidence)
                 : (settings.autoSendEnabled && meetsConfidence);
+            // QUALITY GATE: the LLM fallbacks (Groq/Zen/NVIDIA, used when Gemini quota is depleted)
+            // produce unreliable Egyptian Arabic — they were the source of 100% of the catalogued
+            // garbage (insults, "هزّي رأسك", scaffold leaks "هذا ردّي:", contradictory prices). NEVER
+            // auto-send them to the customer; save a suggestion for a human instead. Gemini (good
+            // quality) and the SAFE deterministic canned replies still auto-send (the autonomous
+            // floor). Re-enable fallback auto-send only via env once a better fallback model is wired.
+            const ALLOW_FALLBACK_AUTOSEND = process.env.ALLOW_FALLBACK_AUTOSEND === 'true';
+            const isLlmFallback = replyResult.aiProvider === 'zen-fallback' || replyResult.aiProvider === 'groq-fallback' || replyResult.aiProvider === 'nvidia-fallback';
+            const suppressedFallback = isLlmFallback && !ALLOW_FALLBACK_AUTOSEND && baseAutoSend;
+            const willAutoSend = baseAutoSend && !(isLlmFallback && !ALLOW_FALLBACK_AUTOSEND);
             const aiSentBy = isHybridMode ? 'ai-hybrid-reply' : 'ai-auto-reply';
 
             // MEDIA LIBRARY SUGGESTION: if client asked for sample/template, find a matching image
@@ -817,6 +824,30 @@ export function scheduleAiProcessing(
               suggestedAction: replyResult.suggestedAction || 'none',
               aiProvider: replyResult.aiProvider || 'gemini',
             });
+
+            // DEGRADED-AI ALERT: this reply came from a low-quality LLM fallback (Gemini quota
+            // depleted) and was SUPPRESSED (not auto-sent). Without an alert the suggestion sits in
+            // the queue unseen and the customer gets silence. Fire a GLOBALLY-throttled push (once /
+            // 15 min) so staff know the AI is degraded and to work the review queue.
+            if (suppressedFallback) {
+              try {
+                const { getFirestore: getFsDeg, Timestamp: TsDeg } = await import('firebase-admin/firestore');
+                const degRef = getFsDeg().collection('whatsapp_settings').doc('ai_runtime');
+                const lastDeg = ((await degRef.get()).data()?.lastDegradedAlertAt as { toMillis?: () => number } | undefined)?.toMillis?.() || 0;
+                if (!lastDeg || Date.now() - lastDeg > 15 * 60 * 1000) {
+                  await degRef.set({ lastDegradedAlertAt: TsDeg.now() }, { merge: true });
+                  const { sendPushToUsers } = await import('@/lib/push-fcm');
+                  await sendPushToUsers({
+                    userIds: [],
+                    title: '⚠️ الـAI شغّال بنموذج احتياطي',
+                    body: 'Gemini واقفة — ردود الـAI متعلّقة في قائمة المراجعة بدل ما تتبعت. ادخلوا ردّوا على العملاء.',
+                    conversationId,
+                    event: 'whatsapp_low_confidence',
+                    includeAdmins: true,
+                  });
+                }
+              } catch { /* non-fatal */ }
+            }
 
             // AI-only experiment has NO assigned human to watch the suggestion queue, so a
             // low-confidence reply (willAutoSend=false) would leave the customer in total silence

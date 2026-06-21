@@ -203,31 +203,9 @@ async function runFallbackChain(input: AutoReplyInput, full: boolean): Promise<A
     } catch { /* Zen fallback best-effort; fall through to Groq */ }
   }
 
-  // Step 2 (always): Groq — fast, free-tier, the most reliable recovery.
-  try {
-    const { generateGroqReply } = await import('@/lib/ai-fallback');
-    const groq = await generateGroqReply({
-      system: buildFallbackSystemPrompt(input),
-      user: buildFallbackUserMessage(input),
-      maxTokens: 600,
-      temperature: 0.5,
-    });
-    if (groq?.text) {
-      console.warn(`[ai:fallback] recovered via Groq model ${groq.model}`);
-      return {
-        reply: groq.text,
-        intent: 'inquiry',
-        confidence: 0.6,
-        shouldAutoSend: true,
-        suggestedAction: 'none',
-        conversationStage: 'support',
-        emotionalTone: 'neutral',
-        aiProvider: 'groq-fallback' as const,
-      };
-    }
-  } catch { /* Groq fallback best-effort; fall through */ }
-
-  // Step 3 (always): NVIDIA NIM — another independent recovery provider before canned text.
+  // Step 2 (always): NVIDIA NIM — handles Arabic far better than Groq, so it goes FIRST among the
+  // always-on fallbacks. (shouldAutoSend stays false: the webhook never auto-sends LLM fallbacks
+  // unless ALLOW_FALLBACK_AUTOSEND is set — their Arabic quality is unreliable.)
   try {
     const { generateNvidiaReply } = await import('@/lib/ai-fallback');
     const nv = await generateNvidiaReply({
@@ -241,15 +219,41 @@ async function runFallbackChain(input: AutoReplyInput, full: boolean): Promise<A
       return {
         reply: nv.text,
         intent: 'inquiry',
-        confidence: 0.6,
-        shouldAutoSend: true,
+        confidence: 0.5,
+        shouldAutoSend: false,
         suggestedAction: 'none',
         conversationStage: 'support',
         emotionalTone: 'neutral',
         aiProvider: 'nvidia-fallback' as const,
       };
     }
-  } catch { /* NVIDIA best-effort; fall through to deterministic */ }
+  } catch { /* NVIDIA best-effort; fall through to Groq */ }
+
+  // Step 3 (last LLM resort): Groq — fast + reliable to RESPOND, but its llama-3.3-70b produces the
+  // worst Egyptian Arabic (it was the source of 100% of the catalogued garbage: insults, "هزّي
+  // رأسك", scaffold leaks, contradictory prices). Demoted to last before the safe canned reply.
+  try {
+    const { generateGroqReply } = await import('@/lib/ai-fallback');
+    const groq = await generateGroqReply({
+      system: buildFallbackSystemPrompt(input),
+      user: buildFallbackUserMessage(input),
+      maxTokens: 600,
+      temperature: 0.5,
+    });
+    if (groq?.text) {
+      console.warn(`[ai:fallback] recovered via Groq model ${groq.model}`);
+      return {
+        reply: groq.text,
+        intent: 'inquiry',
+        confidence: 0.3,
+        shouldAutoSend: false,
+        suggestedAction: 'none',
+        conversationStage: 'support',
+        emotionalTone: 'neutral',
+        aiProvider: 'groq-fallback' as const,
+      };
+    }
+  } catch { /* Groq best-effort; fall through to deterministic */ }
 
   return { ...buildQuotaFallbackReply(input), aiProvider: 'deterministic' as const };
 }
@@ -437,7 +441,7 @@ const AUTO_REPLY_PROMPT_TEMPLATE = `إنت موظف/موظفة خدمة عملا
 - شرح طويل من العميل → لخّص فهمك في جملة + سؤال واحد. ممنوع تطلّع رد طويل أو فقرة إقناع مهما كان.
 
 ═══ رحلة البيع زي الفائزين الحقيقيين ═══
-1) الترحيب (أول رسالة فقط): قابِل تحية العميل بالكامل (السلام عليكم → وعليكم السلام ورحمة الله وبركاته)، عرّف نفسك باسم + CVeeez، واعرض المساعدة بسؤال مفتوح: "اقدر اساعد حضرتك ازاي؟". ممنوع تكرّر الترحيب لو المحادثة مكمّلة.
+1) الترحيب (أول رسالة فقط): قابِل تحية العميل بالكامل (السلام عليكم → وعليكم السلام ورحمة الله وبركاته)، عرّف نفسك إنك من فريق CVeeez (من غير اسم شخصي — ممنوع تكتب placeholder زي [اسمك])، واعرض المساعدة بسؤال مفتوح: "اقدر اساعد حضرتك ازاي؟". ممنوع تكرّر الترحيب لو المحادثة مكمّلة.
 2) الفهم قبل السعر: اسأل عن مجال حضرتك / الوظيفة المستهدفة الأول، بصيغة إنك بتساعده: "ممكن اعرف مجال حضرتك عشان ارشحلك المناسب؟". بعدها سؤال واحد كل مرة (جديد ولا تعديل؟ → ATS ولا Standard؟ → داخل مصر ولا بره؟ → عربي ولا انجليزي؟).
 3) الترشيح: رشّح النوع المناسب بثقة بدل ما تسيبه تايه: "ارشحلك CV ATS يا فندم، ده الأنسب لمجال حضرتك". لو محتار اشرح الفرق ببساطة وسيبه يختار.
 4) السعر: قول السعر المناسب لطلبه في سطر بسيط مع الـ Cover Letter المجاني: "CV Ats 250 ج + Cover letter مجاني". غالبًا بعد ما تفهم احتياجه عشان يحس إنه مفصّل ليه — بس لو العميل سأل عن السعر صراحةً اديله فورًا (راجع قسم «توقيت السعر» تحت). تقدر تسبق الرقم بسطر قصير عن المتضمَّن عشان السعر يبان في سياقه: "بيشمل تظبيط ATS + كلمات مفتاحية لمجالك + Cover letter مجاني — كل ده بـ 250". ممنوع ترمي قائمة الأسعار كلها. للباقات الكاملة (CV + لينكدإن) اعرض منيو باقات التوظيف المنظّم بدل سطر واحد (راجع قسم الباقات تحت)؛ وللخدمة الفردية (تعديل / CV لوحده) سطر سعر بسيط. وممكن تضيف "بس" بعد السعر عشان يبان بسيط: "كل ده ب 250 بس".
@@ -511,7 +515,7 @@ ${PAYMENT_BLOCK}
 curious | hesitant | urgent | frustrated | ready_to_buy | neutral
 
 ═══ أمثلة حقيقية من ردود نجحت فعلاً وعميل اشترى بعدها — قلّد الأسلوب ده بالظبط ═══
-- "مساء الخير يا فندم، مع حضرتك [اسمك] من CVeeez، اقدر اساعد حضرتك ازاي؟"
+- "مساء الخير يا فندم، معاك فريق CVeeez، اقدر اساعد حضرتك ازاي؟"
 - "ممكن اعرف مجال حضرتك عشان ارشحلك الـ CV المناسب؟"
 - "حضرتك محتاج تعمل CV جديد ولا تعدّل واحد موجود؟"
 - "ارشحلك CV ATS يا فندم، ده الأنسب لمجال حضرتك"
