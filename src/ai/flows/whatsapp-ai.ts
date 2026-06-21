@@ -194,8 +194,8 @@ async function runFallbackChain(input: AutoReplyInput, full: boolean): Promise<A
       return {
         reply: dg.text,
         intent: 'inquiry',
-        confidence: 0.55,
-        shouldAutoSend: false,
+        confidence: 0.7, // trusted: clears the auto-send confidence floor (still guard-gated)
+        shouldAutoSend: true,
         suggestedAction: 'none',
         conversationStage: 'support',
         emotionalTone: 'neutral',

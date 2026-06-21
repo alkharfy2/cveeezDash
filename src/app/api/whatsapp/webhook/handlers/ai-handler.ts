@@ -795,7 +795,11 @@ export function scheduleAiProcessing(
             // quality) and the SAFE deterministic canned replies still auto-send (the autonomous
             // floor). Re-enable fallback auto-send only via env once a better fallback model is wired.
             const ALLOW_FALLBACK_AUTOSEND = process.env.ALLOW_FALLBACK_AUTOSEND === 'true';
-            const isLlmFallback = replyResult.aiProvider === 'diffgemma-fallback' || replyResult.aiProvider === 'minimax-fallback' || replyResult.aiProvider === 'zen-fallback' || replyResult.aiProvider === 'groq-fallback' || replyResult.aiProvider === 'nvidia-fallback';
+            // DiffusionGemma proved fast (~0.7s) + high-quality in head-to-head testing → TRUSTED to
+            // auto-send like Gemini (still gated by the hallucination/quality + price-range guards
+            // below). The other LLM fallbacks (minimax = slow/timeouts, zen/nvidia/groq = unreliable
+            // Arabic) stay suggestion-only until proven.
+            const isLlmFallback = replyResult.aiProvider === 'minimax-fallback' || replyResult.aiProvider === 'zen-fallback' || replyResult.aiProvider === 'groq-fallback' || replyResult.aiProvider === 'nvidia-fallback';
             const suppressedFallback = isLlmFallback && !ALLOW_FALLBACK_AUTOSEND && baseAutoSend;
             const willAutoSend = baseAutoSend && !(isLlmFallback && !ALLOW_FALLBACK_AUTOSEND);
             const aiSentBy = isHybridMode ? 'ai-hybrid-reply' : 'ai-auto-reply';
