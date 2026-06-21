@@ -308,7 +308,9 @@ export async function generateMiniMaxReply(opts: {
   if (!apiKey) return null;
 
   const model = process.env.MINIMAX_MODEL?.trim() || MINIMAX_DEFAULT_MODEL;
-  const { system, user, maxTokens = 1024, temperature = 0.7, timeoutMs = 12000 } = opts;
+  // 8s: measured M3 latency is bimodal (~1–4s when warm, else 30s+). 8s captures the warm path and
+  // cuts the wasted wait on a cold start — DiffusionGemma (step 0) is the reliable fast fallback.
+  const { system, user, maxTokens = 1024, temperature = 0.7, timeoutMs = 8000 } = opts;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -337,6 +339,62 @@ export async function generateMiniMaxReply(opts: {
     return text ? { text, model } : null;
   } catch {
     return null; // network / timeout / abort → caller falls through
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ── DiffusionGemma fallback (via NVIDIA NIM, OpenAI-compatible) ───────────────
+// google/diffusiongemma-26b-a4b-it — a DIFFUSION LLM (parallel token generation).
+// Measured: clean Egyptian Arabic on par with MiniMax-M3 but CONSISTENTLY FAST
+// (~600–1100ms vs M3's erratic 1–56s with frequent 30s timeouts), so it's the PRIMARY
+// fallback (step 0 of the chain). Same integrate.api.nvidia.com endpoint. Uses
+// NVIDIA_API_KEY (or MINIMAX_API_KEY); model override via DIFFUSIONGEMMA_MODEL.
+// `enable_thinking` is left OFF — it ~doubles tokens/latency for no benefit on short replies.
+const DIFFUSIONGEMMA_DEFAULT_MODEL = 'google/diffusiongemma-26b-a4b-it';
+
+export interface DiffusionReply { text: string; model: string; }
+
+export async function generateDiffusionGemmaReply(opts: {
+  system: string;
+  user: string;
+  maxTokens?: number;
+  temperature?: number;
+  timeoutMs?: number;
+}): Promise<DiffusionReply | null> {
+  const apiKey = (process.env.NVIDIA_API_KEY || process.env.MINIMAX_API_KEY)?.trim();
+  if (!apiKey) return null;
+
+  const model = process.env.DIFFUSIONGEMMA_MODEL?.trim() || DIFFUSIONGEMMA_DEFAULT_MODEL;
+  const { system, user, maxTokens = 1024, temperature = 0.7, timeoutMs = 10000 } = opts;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${NVIDIA_BASE}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+        max_tokens: maxTokens,
+        temperature,
+        top_p: 0.95,
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+
+    const data = await res.json();
+    const raw = data?.choices?.[0]?.message?.content;
+    if (typeof raw !== 'string') return null;
+
+    const text = stripThinking(raw);
+    return text ? { text, model } : null;
+  } catch {
+    return null;
   } finally {
     clearTimeout(timer);
   }

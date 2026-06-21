@@ -163,7 +163,7 @@ const AutoReplyOutputSchema = z.object({
   // Which engine produced this reply — observability for the AI dashboard so
   // silent degradation (Gemini down → fallback/canned) is measurable.
   aiProvider: z
-    .enum(['gemini', 'minimax-fallback', 'zen-fallback', 'groq-fallback', 'nvidia-fallback', 'deterministic'])
+    .enum(['gemini', 'diffgemma-fallback', 'minimax-fallback', 'zen-fallback', 'groq-fallback', 'nvidia-fallback', 'deterministic'])
     .optional()
     .describe('Engine that generated the reply.'),
 });
@@ -178,7 +178,34 @@ export type AutoReplyOutput = z.infer<typeof AutoReplyOutputSchema>;
  *               so a single blip doesn't fan out to ~10 provider attempts + a paid Claude call.
  */
 async function runFallbackChain(input: AutoReplyInput, full: boolean): Promise<AutoReplyOutput> {
-  // Step 0 (always, PREFERRED): MiniMax-M3 — the best Egyptian Arabic of all the fallbacks
+  // Step 0 (always, PRIMARY fallback): DiffusionGemma — clean Egyptian Arabic AND consistently fast
+  // (~0.7s vs MiniMax's erratic 1–56s with frequent 30s timeouts). Measured head-to-head winner, so
+  // it leads the chain. Still a moderator SUGGESTION (shouldAutoSend:false) until proven on real
+  // traffic — flip ALLOW_FALLBACK_AUTOSEND once confident (its speed makes auto-send viable).
+  try {
+    const { generateDiffusionGemmaReply } = await import('@/lib/ai-fallback');
+    const dg = await generateDiffusionGemmaReply({
+      system: buildFallbackSystemPrompt(input),
+      user: buildFallbackUserMessage(input),
+      maxTokens: 1024,
+    });
+    if (dg?.text) {
+      console.warn(`[ai:fallback] recovered via DiffusionGemma model ${dg.model}`);
+      return {
+        reply: dg.text,
+        intent: 'inquiry',
+        confidence: 0.55,
+        shouldAutoSend: false,
+        suggestedAction: 'none',
+        conversationStage: 'support',
+        emotionalTone: 'neutral',
+        aiProvider: 'diffgemma-fallback' as const,
+      };
+    }
+  } catch { /* DiffusionGemma best-effort; fall through to MiniMax */ }
+
+  // Step 0.5 (always): MiniMax-M3 — great Arabic but erratic latency (often times out), so it sits
+  // behind DiffusionGemma and only runs when that fails.
   // (polite, correct prices, no insults/scaffold leaks). Bounded short timeout so an erratic cold
   // start falls through instead of stalling the reply. Like every LLM fallback it produces a
   // moderator SUGGESTION (shouldAutoSend:false) — the webhook won't auto-send it unless
