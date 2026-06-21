@@ -187,7 +187,7 @@ export async function GET(req: NextRequest) {
       .where('createdAt', '>=', since)
       .limit(3000)
       .get();
-    const byProvider: Record<string, number> = { gemini: 0, 'zen-fallback': 0, 'groq-fallback': 0, 'claude-fallback': 0, deterministic: 0, unknown: 0 };
+    const byProvider: Record<string, number> = { gemini: 0, 'minimax-fallback': 0, 'zen-fallback': 0, 'groq-fallback': 0, 'nvidia-fallback': 0, 'claude-fallback': 0, deterministic: 0, unknown: 0 };
     let confSum = 0, confN = 0, autoSent = 0, total = 0;
     snap.forEach((d) => {
       const x = d.data();
@@ -197,7 +197,7 @@ export async function GET(req: NextRequest) {
       if (typeof x.confidence === 'number') { confSum += x.confidence; confN++; }
       if (x.status === 'auto_sent' || x.shouldAutoSend === true) autoSent++;
     });
-    const fallbackCount = (byProvider['zen-fallback'] || 0) + (byProvider['groq-fallback'] || 0) + (byProvider['claude-fallback'] || 0) + (byProvider['deterministic'] || 0);
+    const fallbackCount = (byProvider['minimax-fallback'] || 0) + (byProvider['zen-fallback'] || 0) + (byProvider['groq-fallback'] || 0) + (byProvider['nvidia-fallback'] || 0) + (byProvider['claude-fallback'] || 0) + (byProvider['deterministic'] || 0);
     result.providerStats = {
       total,
       byProvider,

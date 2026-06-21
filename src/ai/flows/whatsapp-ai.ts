@@ -163,7 +163,7 @@ const AutoReplyOutputSchema = z.object({
   // Which engine produced this reply — observability for the AI dashboard so
   // silent degradation (Gemini down → fallback/canned) is measurable.
   aiProvider: z
-    .enum(['gemini', 'zen-fallback', 'groq-fallback', 'nvidia-fallback', 'deterministic'])
+    .enum(['gemini', 'minimax-fallback', 'zen-fallback', 'groq-fallback', 'nvidia-fallback', 'deterministic'])
     .optional()
     .describe('Engine that generated the reply.'),
 });
@@ -178,6 +178,33 @@ export type AutoReplyOutput = z.infer<typeof AutoReplyOutputSchema>;
  *               so a single blip doesn't fan out to ~10 provider attempts + a paid Claude call.
  */
 async function runFallbackChain(input: AutoReplyInput, full: boolean): Promise<AutoReplyOutput> {
+  // Step 0 (always, PREFERRED): MiniMax-M3 — the best Egyptian Arabic of all the fallbacks
+  // (polite, correct prices, no insults/scaffold leaks). Bounded short timeout so an erratic cold
+  // start falls through instead of stalling the reply. Like every LLM fallback it produces a
+  // moderator SUGGESTION (shouldAutoSend:false) — the webhook won't auto-send it unless
+  // ALLOW_FALLBACK_AUTOSEND is set, so it can be evaluated on real traffic safely.
+  try {
+    const { generateMiniMaxReply } = await import('@/lib/ai-fallback');
+    const mm = await generateMiniMaxReply({
+      system: buildFallbackSystemPrompt(input),
+      user: buildFallbackUserMessage(input),
+      maxTokens: 1024,
+    });
+    if (mm?.text) {
+      console.warn(`[ai:fallback] recovered via MiniMax model ${mm.model}`);
+      return {
+        reply: mm.text,
+        intent: 'inquiry',
+        confidence: 0.5,
+        shouldAutoSend: false,
+        suggestedAction: 'none',
+        conversationStage: 'support',
+        emotionalTone: 'neutral',
+        aiProvider: 'minimax-fallback' as const,
+      };
+    }
+  } catch { /* MiniMax best-effort; fall through to Zen */ }
+
   // Step 1 (outage only): OpenCode Zen model chain — paid models first, then free.
   if (full) {
     try {

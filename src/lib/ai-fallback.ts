@@ -285,3 +285,59 @@ export async function generateNvidiaReply(opts: {
 
   return null;
 }
+
+// ── MiniMax-M3 fallback (via NVIDIA NIM, OpenAI-compatible) ───────────────────
+// MiniMax-M3 produces noticeably BETTER Egyptian Arabic than the other fallbacks
+// (polite, correct prices, no insults / scaffold leaks / hallucinations) — so it's
+// tried FIRST in the fallback chain. Same integrate.api.nvidia.com endpoint as NVIDIA
+// NIM. Uses MINIMAX_API_KEY (falls back to NVIDIA_API_KEY); model override via
+// MINIMAX_MODEL. Latency is erratic (cold starts can be 40s+) so the timeout is
+// bounded short — on timeout the caller just falls through to the other providers.
+const MINIMAX_DEFAULT_MODEL = 'minimaxai/minimax-m3';
+
+export interface MiniMaxReply { text: string; model: string; }
+
+export async function generateMiniMaxReply(opts: {
+  system: string;
+  user: string;
+  maxTokens?: number;
+  temperature?: number;
+  timeoutMs?: number;
+}): Promise<MiniMaxReply | null> {
+  const apiKey = (process.env.MINIMAX_API_KEY || process.env.NVIDIA_API_KEY)?.trim();
+  if (!apiKey) return null;
+
+  const model = process.env.MINIMAX_MODEL?.trim() || MINIMAX_DEFAULT_MODEL;
+  const { system, user, maxTokens = 1024, temperature = 0.7, timeoutMs = 12000 } = opts;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${NVIDIA_BASE}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+        max_tokens: maxTokens,
+        temperature,
+        top_p: 0.95,
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+
+    const data = await res.json();
+    const raw = data?.choices?.[0]?.message?.content;
+    if (typeof raw !== 'string') return null;
+
+    const text = stripThinking(raw);
+    return text ? { text, model } : null;
+  } catch {
+    return null; // network / timeout / abort → caller falls through
+  } finally {
+    clearTimeout(timer);
+  }
+}
