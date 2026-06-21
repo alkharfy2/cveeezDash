@@ -18,6 +18,13 @@ import {
 import { Badge } from '@/components/ui/badge';
 import type { MessageItem } from './types';
 
+// Shared, readability-tuned styling for message *body* text (captions, template,
+// interactive, plain text) — NOT metadata/badges/timestamps. The old `text-sm`
+// (14px, tight leading) was hard to read, especially Arabic on dark bubbles:
+// Inter ships only the `latin` subset, so Arabic falls back to thin Arial.
+// 15px (16px ≥md), relaxed line-height, medium weight = comfortable to read.
+const MSG_TEXT = 'text-[15px] md:text-base leading-relaxed font-medium';
+
 export function StatusIcon({ status }: { status: string }) {
   switch (status) {
     case 'sent':
@@ -100,7 +107,7 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
             </div>
           )}
           {msg.content.caption && (
-            <p className="text-sm mt-1">{msg.content.caption}</p>
+            <p className={`${MSG_TEXT} mt-1`}>{msg.content.caption}</p>
           )}
         </div>
       );
@@ -132,7 +139,7 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
             </div>
           )}
           {msg.content.caption && (
-            <p className="text-sm mt-1">{msg.content.caption}</p>
+            <p className={`${MSG_TEXT} mt-1`}>{msg.content.caption}</p>
           )}
         </div>
       );
@@ -217,7 +224,7 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
             <img src={msg.content.mediaUrl} alt="" className="max-w-[200px] max-h-[220px] object-contain rounded-lg mb-1" />
           )}
           {msg.content.text && (
-            <p className="whitespace-pre-wrap break-words">{msg.content.text}</p>
+            <p className={`${MSG_TEXT} whitespace-pre-wrap break-words`}>{msg.content.text}</p>
           )}
           {!msg.content.text && !msg.content.mediaUrl && (
             <p>{msg.content.templateName || 'رسالة قالب'}</p>
@@ -241,7 +248,7 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
         return (
           <div className="text-sm space-y-1.5 max-w-xs">
             {msg.content.text && (
-              <p className="whitespace-pre-wrap break-words text-sm">{msg.content.text}</p>
+              <p className={`${MSG_TEXT} whitespace-pre-wrap break-words`}>{msg.content.text}</p>
             )}
             <div className="rounded-md border border-emerald-300/40 dark:border-emerald-700/40 bg-emerald-50/50 dark:bg-emerald-900/20 p-2 space-y-1">
               <p className="text-[10px] uppercase tracking-wide text-emerald-700 dark:text-emerald-400 font-medium">📋 قائمة تفاعلية</p>
@@ -262,8 +269,8 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
       }
       // Inbound interactive (client tapped a button/list row) — show the chosen option (+ description)
       return (
-        <p className="text-sm">
-          🔘 <span className="font-medium">{msg.content.buttonReplyTitle || msg.content.text || 'رد تفاعلي'}</span>
+        <p className={MSG_TEXT}>
+          🔘 <span className="font-semibold">{msg.content.buttonReplyTitle || msg.content.text || 'رد تفاعلي'}</span>
           {msg.content.buttonReplyDescription && <span className="text-muted-foreground"> — {msg.content.buttonReplyDescription}</span>}
         </p>
       );
@@ -299,7 +306,7 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
           </div>
         );
       }
-      return <p className="text-sm whitespace-pre-wrap break-words">{raw || '...'}</p>;
+      return <p className={`${MSG_TEXT} whitespace-pre-wrap break-words`}>{raw || '...'}</p>;
     }
   }
 }
