@@ -242,6 +242,7 @@ export async function saveOutboundMessage(data: {
   waMessageId: string;
   sentBy: string;
   clientName?: string;
+  aiProvider?: string; // for AI replies: which engine produced it (gemini / diffgemma-fallback / …)
 }): Promise<void> {
   const db = getDb();
   const now = Timestamp.now();
@@ -261,6 +262,7 @@ export async function saveOutboundMessage(data: {
     status: 'sent',
     sentBy: data.sentBy,
     ...(sentByName ? { sentByName } : {}),
+    ...(data.aiProvider ? { aiProvider: data.aiProvider } : {}),
     timestamp: now,
     metadata: { phoneNumberId: from },
     createdAt: now,

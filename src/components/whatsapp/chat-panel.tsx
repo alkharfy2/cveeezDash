@@ -102,6 +102,19 @@ import { LEAD_STAGE_CONFIG, LOST_REASONS, formatMessageTime, formatDate } from '
 
 import { StatusIcon, MessageContent } from './chat-panel/message-content';
 
+// Friendly names for the AI engine that produced a reply — shown as a small internal badge so staff
+// can see which model is answering (Gemini when healthy, a fallback when Gemini is out).
+const AI_PROVIDER_LABELS: Record<string, string> = {
+  gemini: 'Gemini',
+  'diffgemma-fallback': 'DiffusionGemma',
+  'minimax-fallback': 'MiniMax',
+  'zen-fallback': 'Zen',
+  'groq-fallback': 'Groq',
+  'nvidia-fallback': 'NVIDIA',
+  'claude-fallback': 'Claude',
+  deterministic: 'رد جاهز',
+};
+
 export function ChatPanel({ conversation, userId, onBack, showBackButton, channel = 'cveeez' }: ChatPanelProps) {
   const firestore = useFirestore();
   const router = useRouter();
@@ -2555,6 +2568,11 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                             <span className="flex items-center gap-1">
                               <Bot className="w-3 h-3" />
                               {msg.sentBy === 'ai-hybrid-reply' ? 'رد AI هجين' : 'رد AI تلقائي'}
+                              {msg.aiProvider && (
+                                <span className="px-1 rounded bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300">
+                                  {AI_PROVIDER_LABELS[msg.aiProvider] || msg.aiProvider}
+                                </span>
+                              )}
                             </span>
                             <div className="flex items-center gap-0.5 opacity-70 hover:opacity-100 transition-opacity">
                               <button

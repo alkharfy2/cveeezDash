@@ -37,6 +37,7 @@ export interface MessageItem {
   status: string;
   sentBy?: string;
   sentByName?: string;
+  aiProvider?: string; // which engine produced an AI reply (gemini / diffgemma-fallback / …) — shown as an internal badge
   timestamp: { seconds: number };
   metadata?: {
     profileName?: string;

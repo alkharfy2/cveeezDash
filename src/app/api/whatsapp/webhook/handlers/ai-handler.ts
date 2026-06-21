@@ -1045,6 +1045,7 @@ export function scheduleAiProcessing(
                 content: { text: finalReply }, // keep text for display + transcription record
                 waMessageId,
                 sentBy: aiSentBy,
+                aiProvider: replyResult.aiProvider || 'gemini', // internal badge: which engine replied
               });
 
               // Release the debounce lock now that the reply has actually been sent.
