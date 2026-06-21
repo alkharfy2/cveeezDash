@@ -22,8 +22,8 @@ import type { MessageItem } from './types';
 // interactive, plain text) — NOT metadata/badges/timestamps. The old `text-sm`
 // (14px, tight leading) was hard to read, especially Arabic on dark bubbles:
 // Inter ships only the `latin` subset, so Arabic falls back to thin Arial.
-// 15px (16px ≥md), relaxed line-height, medium weight = comfortable to read.
-const MSG_TEXT = 'text-[15px] md:text-base leading-relaxed font-medium';
+// 16px (17px ≥md), relaxed line-height, medium weight = comfortable to read.
+const MSG_TEXT = 'text-base md:text-[17px] leading-relaxed font-medium';
 
 export function StatusIcon({ status }: { status: string }) {
   switch (status) {

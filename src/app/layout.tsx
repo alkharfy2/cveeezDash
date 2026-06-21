@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
-import { Inter } from 'next/font/google';
+import { Inter, Tajawal } from 'next/font/google';
 import { cn } from '@/lib/utils';
 import { Toaster } from '@/components/ui/toaster';
 import { FirebaseClientProvider } from '@/firebase';
@@ -11,6 +11,17 @@ import { LanguageProvider } from '@/contexts/LanguageContext';
 const fontBody = Inter({
   subsets: ['latin'],
   variable: '--font-body',
+  display: 'swap',
+});
+
+// Arabic typeface — Inter ships only the `latin` subset, so Arabic used to fall
+// back to thin Arial/system sans. Tajawal is a clean, highly legible Arabic font;
+// it's slotted AFTER Inter in the font stack (tailwind.config + globals.css) so
+// Latin/numbers stay in Inter and only Arabic glyphs render in Tajawal.
+const fontArabic = Tajawal({
+  subsets: ['arabic'],
+  weight: ['400', '500', '700'],
+  variable: '--font-arabic',
   display: 'swap',
 });
 
@@ -48,7 +59,7 @@ export default function RootLayout({
         <meta name="apple-mobile-web-app-status-bar-style" content="default" />
         <meta name="apple-mobile-web-app-title" content="Cveeez" />
       </head>
-      <body className={cn("font-body antialiased", fontBody.variable)} style={{ ['--font-headline' as string]: 'var(--font-body)' }}>
+      <body className={cn("font-body antialiased", fontBody.variable, fontArabic.variable)} style={{ ['--font-headline' as string]: 'var(--font-body)' }}>
         <LanguageProvider>
           <ThemeProvider>
             <FirebaseClientProvider>
