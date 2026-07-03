@@ -38,6 +38,14 @@ export async function POST(request: Request) {
     history: formatHistory(turns),
     traineeMessage: traineeText,
   });
+
+  // No AI provider responded (missing/expired key in this environment) — keep the
+  // trainee's turn, stay active, and let the UI show a clear message instead of a fake reply.
+  if (res.aiUnavailable) {
+    await ref.update({ turns });
+    return NextResponse.json({ aiUnavailable: true });
+  }
+
   turns.push({ role: 'customer', text: res.customerReply, at: Date.now() });
 
   let ended = res.endedConversation;

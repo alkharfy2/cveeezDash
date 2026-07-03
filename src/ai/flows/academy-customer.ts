@@ -3,7 +3,12 @@
 // cheap/fast model tier for believable live role-play.
 import { z, type Genkit } from 'genkit';
 import { makeRotatingGeminiOp } from '@/ai/gemini-rotation';
-import { generateGroqReply } from '@/lib/ai-fallback';
+import {
+  generateGroqReply,
+  generateDiffusionGemmaReply,
+  generateMiniMaxReply,
+  generateNvidiaReply,
+} from '@/lib/ai-fallback';
 
 const ARCHETYPE_HINT: Record<string, string> = {
   objector_bought: 'بتعترض على السعر في الأول («غالي»)، بس ممكن تقتنع لو المودريتور ربط السعر بالقيمة كويس.',
@@ -75,6 +80,7 @@ export interface CustomerResult {
   satisfied: boolean;
   endedConversation: boolean;
   endReason: 'bought' | 'left' | 'none';
+  aiUnavailable: boolean;
 }
 
 export async function generateCustomerReply(input: {
@@ -86,16 +92,22 @@ export async function generateCustomerReply(input: {
   const flowInput: CustomerInput = { archetypeHint, history: input.history, traineeMessage: input.traineeMessage };
   try {
     const out = await runCustomer(flowInput);
-    return { ...out, buyingIntent: Math.min(1, Math.max(0, out.buyingIntent)) };
+    return { ...out, buyingIntent: Math.min(1, Math.max(0, out.buyingIntent)), aiUnavailable: false };
   } catch {
-    try {
-      const sys = `${CUSTOMER_SYSTEM}\nشخصيتك: ${archetypeHint}`;
-      const user = (input.history ? `المحادثة:\n${input.history}\n\n` : '') + `المودريتور: ${input.traineeMessage}`;
-      const g = await generateGroqReply({ system: sys, user, maxTokens: 300, temperature: 0.7 });
-      if (g?.text) {
-        return { customerReply: g.text.trim(), buyingIntent: 0.4, objectionRaised: false, satisfied: false, endedConversation: false, endReason: 'none' };
-      }
-    } catch { /* fall through */ }
-    return { customerReply: 'تمام، كمّل…', buyingIntent: 0.3, objectionRaised: false, satisfied: false, endedConversation: false, endReason: 'none' };
+    // Gemini pool exhausted/quota → try the plain-text providers in turn (same chain as production).
+    const sys = `${CUSTOMER_SYSTEM}\nشخصيتك: ${archetypeHint}`;
+    const user = (input.history ? `المحادثة:\n${input.history}\n\n` : '') + `المودريتور: ${input.traineeMessage}`;
+    const opts = { system: sys, user, maxTokens: 300, temperature: 0.7 };
+    const providers = [generateDiffusionGemmaReply, generateMiniMaxReply, generateGroqReply, generateNvidiaReply];
+    for (const fn of providers) {
+      try {
+        const r = await fn(opts);
+        if (r?.text?.trim()) {
+          return { customerReply: r.text.trim(), buyingIntent: 0.4, objectionRaised: false, satisfied: false, endedConversation: false, endReason: 'none', aiUnavailable: false };
+        }
+      } catch { /* try next provider */ }
+    }
+    // No AI provider responded (no working key in this environment).
+    return { customerReply: '', buyingIntent: 0, objectionRaised: false, satisfied: false, endedConversation: false, endReason: 'none', aiUnavailable: true };
   }
 }

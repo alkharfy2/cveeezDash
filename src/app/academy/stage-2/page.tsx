@@ -32,6 +32,7 @@ export default function Stage2Page() {
   const [ended, setEnded] = useState(false);
   const [grading, setGrading] = useState(false);
   const [grade, setGrade] = useState<Grade | null>(null);
+  const [aiWarning, setAiWarning] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const start = useCallback(async () => {
@@ -74,6 +75,8 @@ export default function Stage2Page() {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ simId, traineeText: text }),
       });
       const d = await res.json();
+      if (d.aiUnavailable) { setAiWarning(true); return; }
+      setAiWarning(false);
       if (d.customerReply) setMessages((m) => [...m, { role: 'customer', text: d.customerReply }]);
       if (d.ended) gradeNow(simId);
     } catch { /* ignore */ } finally { setSending(false); }
@@ -162,6 +165,12 @@ export default function Stage2Page() {
         {sending && <div className="flex justify-start"><div className="rounded-2xl px-3.5 py-2 bg-slate-100 dark:bg-slate-800 text-slate-400 text-sm"><Loader2 className="w-4 h-4 animate-spin inline" /></div></div>}
         {grading && <div className="text-center text-sm text-slate-500 py-2"><Loader2 className="w-4 h-4 animate-spin inline ml-1" /> بنقيّم المحادثة…</div>}
       </div>
+
+      {aiWarning && (
+        <div className="mb-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+          ⚠️ محرّك الـAI مش متاح دلوقتي (مفيش مفتاح شغّال). ضيف مفتاح Gemini أو Groq في <code>.env.local</code> وأعد تشغيل السيرفر، أو جرّبها على Vercel. رسالتك اتحفظت — ابعت تاني بعد ما تظبط المفتاح.
+        </div>
+      )}
 
       <div className="flex items-end gap-2">
         <textarea
