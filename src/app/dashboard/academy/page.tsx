@@ -13,6 +13,7 @@ const MANAGER_ROLES = ['admin', 'moderator_manager', 'team_leader'];
 interface Candidate {
   id: string; name: string; username: string; status: string;
   currentStage: number; createdByName?: string; retakeAllowed: boolean;
+  results?: { stage: number; score: number; passed: boolean }[];
 }
 interface Created { name: string; username: string; password: string; inviteUrl: string; }
 
@@ -155,6 +156,7 @@ export default function AcademyManagerPage() {
                     <th className="py-2 font-medium">اسم المستخدم</th>
                     <th className="py-2 font-medium">المرحلة</th>
                     <th className="py-2 font-medium">الحالة</th>
+                    <th className="py-2 font-medium">النتيجة</th>
                     <th className="py-2 font-medium">أنشأه</th>
                   </tr>
                 </thead>
@@ -165,6 +167,26 @@ export default function AcademyManagerPage() {
                       <td className="py-2.5 font-mono text-xs">{c.username}</td>
                       <td className="py-2.5">{c.currentStage}</td>
                       <td className="py-2.5">{STATUS_AR[c.status] || c.status}</td>
+                      <td className="py-2.5">
+                        {c.results && c.results.length ? (
+                          <span className="flex flex-wrap gap-1.5">
+                            {c.results.map((r) => (
+                              <span
+                                key={r.stage}
+                                className={`text-xs px-1.5 py-0.5 rounded ${
+                                  r.passed
+                                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400'
+                                    : 'bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-400'
+                                }`}
+                              >
+                                م{r.stage}: {Math.round(r.score * 100)}% {r.passed ? '✓' : '✗'}
+                              </span>
+                            ))}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
                       <td className="py-2.5 text-slate-500">{c.createdByName || '—'}</td>
                     </tr>
                   ))}

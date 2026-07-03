@@ -70,11 +70,20 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
 
-  const snap = await getAdminDb()
-    .collection('academy_users')
-    .orderBy('createdAt', 'desc')
-    .limit(300)
-    .get();
+  const db = getAdminDb();
+  const [snap, resultsSnap] = await Promise.all([
+    db.collection('academy_users').orderBy('createdAt', 'desc').limit(300).get(),
+    db.collection('academy_results').limit(1000).get(),
+  ]);
+
+  // Group results (score + pass/fail per stage) by candidate.
+  const byUser = new Map<string, { stage: number; score: number; passed: boolean }[]>();
+  for (const doc of resultsSnap.docs) {
+    const r = doc.data() as { userId: string; stage: number; score: number; passed: boolean };
+    const arr = byUser.get(r.userId) || [];
+    arr.push({ stage: r.stage, score: r.score, passed: r.passed });
+    byUser.set(r.userId, arr);
+  }
 
   const candidates: AcademyCandidateSummary[] = snap.docs.map((d) => {
     const u = d.data() as AcademyUser;
@@ -86,6 +95,7 @@ export async function GET(request: Request) {
       currentStage: u.currentStage,
       createdByName: u.createdByName,
       retakeAllowed: u.retakeAllowed,
+      results: (byUser.get(d.id) || []).sort((a, b) => a.stage - b.stage),
     };
   });
 

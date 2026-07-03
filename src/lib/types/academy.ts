@@ -35,6 +35,8 @@ export interface AcademyPrincipal {
 }
 
 /** Shape returned to the manager UI (never includes passwordHash). */
+export interface AcademyStageResult { stage: number; score: number; passed: boolean; }
+
 export interface AcademyCandidateSummary {
   id: string;
   name: string;
@@ -43,4 +45,5 @@ export interface AcademyCandidateSummary {
   currentStage: AcademyStage;
   createdByName?: string;
   retakeAllowed: boolean;
+  results?: AcademyStageResult[];
 }
