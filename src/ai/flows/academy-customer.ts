@@ -20,7 +20,8 @@ const ARCHETYPE_HINT: Record<string, string> = {
 };
 
 const CUSTOMER_SYSTEM = `إنت عميل بتكلّم شركة CVeeez (خدمات سيرة ذاتية CV واحترافية) على واتساب. إنت العميل مش البايع. اتصرّف كإنسان حقيقي مصري:
-- اتكلّم مصري طبيعي، جمل قصيرة (جملة لـ3 جمل).
+- اتكلّم مصري طبيعي زي رسايل واتساب الحقيقية: **سطر أو سطرين بحد أقصى** (جملة لجملتين). متكتبش فقرة طويلة أبدًا.
+- ركّز على نقطة واحدة بس في كل رسالة، وردّ على آخر كلام المودريتور بالظبط. متكررش نفس الكلام. لو مش فاهم، اسأله سؤال قصير واضح بدل ما تخربط.
 - عندك شخصيتك وموقفك (تحت) — التزم بيه واتفاعل مع رد المودريتور.
 - متسهّلش أوي: لو المودريتور مأقنعكش، فضل متردد أو اعترض. لو أقنعك فعلاً (قيمة واضحة + رد على قلقك)، اقتنع واشترِ.
 - لو اقتنعت وقلت إنك هتبدأ/هتدفع → satisfied=true و endedConversation=true و endReason='bought'.
@@ -49,7 +50,7 @@ function defineCustomerFlow(aiInstance: Genkit, idx: number) {
     name: `academyCustomer_${idx}`,
     input: { schema: CustomerInputSchema },
     output: { schema: CustomerOutputSchema },
-    config: { maxOutputTokens: 500, temperature: 0.7 },
+    config: { maxOutputTokens: 220, temperature: 0.6 },
     prompt: `${CUSTOMER_SYSTEM}
 
 شخصيتك: {{{archetypeHint}}}
@@ -83,27 +84,37 @@ export interface CustomerResult {
   aiUnavailable: boolean;
 }
 
+/** Keep only the last N conversation lines — long histories make small models loop/degrade. */
+function capHistory(h?: string, maxLines = 16): string | undefined {
+  if (!h) return h;
+  const lines = h.split('\n');
+  return lines.length <= maxLines ? h : lines.slice(-maxLines).join('\n');
+}
+
 export async function generateCustomerReply(input: {
   archetype: string;
   history?: string;
   traineeMessage: string;
 }): Promise<CustomerResult> {
   const archetypeHint = ARCHETYPE_HINT[input.archetype] || ARCHETYPE_HINT.direct;
-  const flowInput: CustomerInput = { archetypeHint, history: input.history, traineeMessage: input.traineeMessage };
+  const history = capHistory(input.history);
+  const flowInput: CustomerInput = { archetypeHint, history, traineeMessage: input.traineeMessage };
   try {
     const out = await runCustomer(flowInput);
     return { ...out, buyingIntent: Math.min(1, Math.max(0, out.buyingIntent)), aiUnavailable: false };
   } catch {
-    // Gemini pool exhausted/quota → try the plain-text providers in turn (same chain as production).
-    const sys = `${CUSTOMER_SYSTEM}\nشخصيتك: ${archetypeHint}`;
-    const user = (input.history ? `المحادثة:\n${input.history}\n\n` : '') + `المودريتور: ${input.traineeMessage}`;
-    const opts = { system: sys, user, maxTokens: 300, temperature: 0.7 };
-    const providers = [generateDiffusionGemmaReply, generateMiniMaxReply, generateGroqReply, generateNvidiaReply];
+    // Gemini pool exhausted/quota → plain-text providers. Groq FIRST (best Egyptian-Arabic coherence);
+    // DiffusionGemma/diffusion models can garble open Arabic role-play, so they come later.
+    const sys = `${CUSTOMER_SYSTEM}\nشخصيتك: ${archetypeHint}\nمهم: ردّك رسالة واتساب قصيرة (سطر أو سطرين)، نقطة واحدة، عربي مصري واضح، من غير تكرار.`;
+    const user = (history ? `المحادثة لحد دلوقتي:\n${history}\n\n` : '') + `رسالة المودريتور دلوقتي: ${input.traineeMessage}\n\nردّ كعميل برسالة قصيرة طبيعية:`;
+    const opts = { system: sys, user, maxTokens: 160, temperature: 0.6 };
+    const providers = [generateGroqReply, generateDiffusionGemmaReply, generateMiniMaxReply, generateNvidiaReply];
     for (const fn of providers) {
       try {
         const r = await fn(opts);
-        if (r?.text?.trim()) {
-          return { customerReply: r.text.trim(), buyingIntent: 0.4, objectionRaised: false, satisfied: false, endedConversation: false, endReason: 'none', aiUnavailable: false };
+        const reply = r?.text?.trim();
+        if (reply) {
+          return { customerReply: reply, buyingIntent: 0.4, objectionRaised: false, satisfied: false, endedConversation: false, endReason: 'none', aiUnavailable: false };
         }
       } catch { /* try next provider */ }
     }
