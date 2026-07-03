@@ -6,7 +6,7 @@ import { apiFetch } from '@/lib/api-client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { GraduationCap, Plus, Copy, Loader2, ShieldAlert, KeyRound, Database, Play } from 'lucide-react';
+import { GraduationCap, Plus, Copy, Loader2, ShieldAlert, KeyRound, Database, Play, Gavel, UserCheck } from 'lucide-react';
 
 const MANAGER_ROLES = ['admin', 'moderator_manager', 'team_leader'];
 
@@ -14,11 +14,22 @@ interface Candidate {
   id: string; name: string; username: string; status: string;
   currentStage: number; createdByName?: string; retakeAllowed: boolean;
   results?: { stage: number; score: number; passed: boolean }[];
+  examOutcome?: string; promotedUserUid?: string;
 }
 interface Created { name: string; username: string; password: string; inviteUrl: string; }
+interface ReviewItem {
+  id: string; userId: string; name: string; reason: string; aiVerdict: string;
+  aiOutcomeDetail?: { mean: number; margin: number; closeRate: number; hardFailConvos: number; n: number } | null;
+  resolved: boolean; humanVerdict?: string | null; reviewedByName?: string | null;
+}
 
 const STATUS_AR: Record<string, string> = {
   invited: 'مدعو', in_progress: 'قيد التنفيذ', passed: 'ناجح', failed: 'راسب', locked: 'مقفول',
+};
+const REC: Record<string, { t: string; c: string }> = {
+  pass: { t: 'نجاح', c: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400' },
+  fail: { t: 'رسوب', c: 'bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-400' },
+  borderline: { t: 'حدّي', c: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400' },
 };
 
 export default function AcademyManagerPage() {
@@ -32,6 +43,15 @@ export default function AcademyManagerPage() {
   const [personaCount, setPersonaCount] = useState<number | null>(null);
   const [extracting, setExtracting] = useState(false);
   const [extractMsg, setExtractMsg] = useState('');
+  const [reviews, setReviews] = useState<ReviewItem[]>([]);
+  const [resolvingId, setResolvingId] = useState('');
+  const [activateFor, setActivateFor] = useState<Candidate | null>(null);
+  const [actEmail, setActEmail] = useState('');
+  const [actPhone, setActPhone] = useState('');
+  const [actPassword, setActPassword] = useState('');
+  const [activating, setActivating] = useState(false);
+  const [actMsg, setActMsg] = useState('');
+  const [actCreated, setActCreated] = useState<{ email: string } | null>(null);
 
   const isManager = !!user?.role && MANAGER_ROLES.includes(user.role);
 
@@ -49,10 +69,48 @@ export default function AcademyManagerPage() {
     }
   }, []);
 
+  const loadReviews = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/academy/admin/review');
+      if (res.ok) { const d = await res.json(); setReviews(d.items || []); }
+    } catch { /* ignore */ }
+  }, []);
+
+  const resolveReview = async (reviewId: string, humanVerdict: 'pass' | 'fail') => {
+    setResolvingId(reviewId);
+    try {
+      const res = await apiFetch('/api/academy/admin/review', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reviewId, humanVerdict }),
+      });
+      if (res.ok) { await loadReviews(); await load(); }
+    } catch { /* ignore */ } finally { setResolvingId(''); }
+  };
+
+  const submitActivate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activateFor) return;
+    setActivating(true); setActMsg(''); setActCreated(null);
+    try {
+      const res = await apiFetch('/api/academy/admin/activate', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ candidateId: activateFor.id, email: actEmail.trim(), phoneNumber: actPhone.trim(), password: actPassword }),
+      });
+      const d = await res.json();
+      if (res.ok) {
+        setActCreated({ email: actEmail.trim() });
+        setActEmail(''); setActPhone(''); setActPassword(''); setActivateFor(null);
+        await load();
+      } else {
+        setActMsg(d.error || 'فشل التفعيل.');
+      }
+    } catch { setActMsg('تعذّر الاتصال.'); } finally { setActivating(false); }
+  };
+
   useEffect(() => {
-    if (isManager) load();
+    if (isManager) { load(); loadReviews(); }
     else setLoading(false);
-  }, [isManager, load]);
+  }, [isManager, load, loadReviews]);
 
   useEffect(() => {
     if (!isManager) return;
@@ -197,6 +255,70 @@ export default function AcademyManagerPage() {
         </CardContent>
       </Card>
 
+      {/* Stage-3 review queue — manager is the final authority */}
+      {reviews.filter((r) => !r.resolved).length > 0 && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Gavel className="w-4 h-4" /> اعتماد المرحلة 3 ({reviews.filter((r) => !r.resolved).length})
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            <p className="text-sm text-slate-500">الـAI بيرشّح — القرار النهائي (نجاح/رسوب) قرارك إنت.</p>
+            {reviews.filter((r) => !r.resolved).map((r) => (
+              <div key={r.id} className="rounded-lg border border-slate-100 dark:border-slate-800 p-3 flex flex-wrap items-center gap-2 justify-between text-sm">
+                <div>
+                  <span className="font-medium">{r.name}</span>
+                  <span className={`mr-2 text-xs px-1.5 py-0.5 rounded ${REC[r.aiVerdict]?.c || ''}`}>توصية: {REC[r.aiVerdict]?.t || r.aiVerdict}</span>
+                  {r.aiOutcomeDetail && (
+                    <span className="text-xs text-slate-400">متوسط {r.aiOutcomeDetail.mean} · إغلاق {Math.round(r.aiOutcomeDetail.closeRate * 100)}% · {r.aiOutcomeDetail.n} محادثة</span>
+                  )}
+                </div>
+                <div className="flex gap-2">
+                  <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white h-8 text-xs" disabled={resolvingId === r.id} onClick={() => resolveReview(r.id, 'pass')}>
+                    {resolvingId === r.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'اعتماد نجاح'}
+                  </Button>
+                  <Button size="sm" variant="outline" className="h-8 text-xs text-red-600" disabled={resolvingId === r.id} onClick={() => resolveReview(r.id, 'fail')}>
+                    رسوب
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* D8 activation form */}
+      {activateFor && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <UserCheck className="w-4 h-4" /> تفعيل حساب داشبورد لـ«{activateFor.name}»
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <form onSubmit={submitActivate} className="space-y-2 max-w-md">
+              <Input placeholder="البريد الإلكتروني" type="email" value={actEmail} onChange={(e) => setActEmail(e.target.value)} required />
+              <Input placeholder="رقم الموبايل (01xxxxxxxxx)" value={actPhone} onChange={(e) => setActPhone(e.target.value)} />
+              <Input placeholder="كلمة مرور مبدئية (6 أحرف على الأقل)" value={actPassword} onChange={(e) => setActPassword(e.target.value)} required />
+              <div className="flex gap-2">
+                <Button type="submit" disabled={activating} className="bg-emerald-600 hover:bg-emerald-700 text-white">
+                  {activating ? <Loader2 className="w-4 h-4 animate-spin" /> : 'إنشاء الحساب وتفعيله'}
+                </Button>
+                <Button type="button" variant="outline" onClick={() => { setActivateFor(null); setActMsg(''); }}>إلغاء</Button>
+              </div>
+              {actMsg && <p className="text-sm text-red-600">{actMsg}</p>}
+              <p className="text-xs text-slate-400">هيتعمل حساب مودريتور حقيقي (دور moderator، مُفعّل) بالبيانات دي. الاسم متعبّى من الأكاديمية.</p>
+            </form>
+          </CardContent>
+        </Card>
+      )}
+      {actCreated && (
+        <div className="rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/20 p-3 text-sm text-emerald-800 dark:text-emerald-300">
+          ✅ اتفعّل الحساب «{actCreated.email}» — المودريتور يقدر يسجّل دخول الداشبورد بالبريد + الباسورد اللي كتبته.
+        </div>
+      )}
+
       {/* List */}
       <Card>
         <CardHeader className="pb-3">
@@ -220,6 +342,7 @@ export default function AcademyManagerPage() {
                     <th className="py-2 font-medium">الحالة</th>
                     <th className="py-2 font-medium">النتيجة</th>
                     <th className="py-2 font-medium">أنشأه</th>
+                    <th className="py-2 font-medium">التفعيل</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -250,6 +373,19 @@ export default function AcademyManagerPage() {
                         )}
                       </td>
                       <td className="py-2.5 text-slate-500">{c.createdByName || '—'}</td>
+                      <td className="py-2.5">
+                        {c.promotedUserUid ? (
+                          <span className="text-xs px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400">مُفعّل ✓</span>
+                        ) : c.status === 'passed' ? (
+                          <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white h-7 text-xs" onClick={() => { setActivateFor(c); setActCreated(null); setActMsg(''); }}>
+                            فعّل الحساب
+                          </Button>
+                        ) : c.examOutcome ? (
+                          <span className="text-xs text-slate-400">توصية م3: {REC[c.examOutcome]?.t || c.examOutcome}</span>
+                        ) : (
+                          <span className="text-slate-400">—</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

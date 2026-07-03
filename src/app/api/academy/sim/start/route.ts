@@ -4,49 +4,91 @@ import { NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { getCandidate } from '@/lib/academy/guard';
+import { getEffectiveThresholds } from '@/lib/academy/thresholds';
 
-// POST — start the candidate's next stage-2 training simulation (picks a persona).
-export async function POST() {
+type PersonaDoc = { difficulty?: number; openingMessage?: string; archetype?: string; sourceMode?: string; label?: string };
+
+// POST { stage? } — start the candidate's next simulation.
+// stage 2 = formative training (persona rotation). stage 3 = summative exam (persisted battery).
+export async function POST(request: Request) {
   const c = await getCandidate();
   if (!c) return NextResponse.json({ error: 'unauthenticated' }, { status: 401 });
-  if (c.currentStage < 2) return NextResponse.json({ error: 'stage_not_available' }, { status: 403 });
+
+  const body = await request.json().catch(() => ({}));
+  const stage = body?.stage === 3 || body?.stage === 2 ? body.stage : c.currentStage;
+  if (stage < 2) return NextResponse.json({ error: 'stage_not_available' }, { status: 403 });
+  if (stage > c.currentStage) return NextResponse.json({ error: 'stage_not_available' }, { status: 403 });
 
   const db = getAdminDb();
   const personasSnap = await db.collection('academy_personas').limit(200).get();
   if (personasSnap.empty) return NextResponse.json({ error: 'no_personas' }, { status: 409 });
 
-  type PersonaDoc = { difficulty?: number; openingMessage?: string; archetype?: string; sourceMode?: string; label?: string };
   const personas = personasSnap.docs
     .map((d) => ({ id: d.id, ...(d.data() as PersonaDoc) }))
     .sort((a, b) => (a.difficulty || 1) - (b.difficulty || 1));
 
-  const simsSnap = await db.collection('academy_sim').where('userId', '==', c.uid).limit(300).get();
-  const doneCount = simsSnap.docs
-    .map((d) => d.data())
-    .filter((s) => s.stage === 2 && s.status === 'graded').length;
+  const makeSim = async (
+    persona: (typeof personas)[number], simStage: number, index: number,
+    examSessionId?: string, examBounds?: { min: number; max: number },
+  ) => {
+    const opening = String(persona.openingMessage || 'أهلاً، ممكن أعرف تفاصيل خدماتكم؟');
+    const now = Date.now();
+    const ref = db.collection('academy_sim').doc();
+    await ref.set({
+      userId: c.uid,
+      stage: simStage,
+      personaId: persona.id,
+      archetype: String(persona.archetype || 'direct'),
+      sourceMode: String(persona.sourceMode || 'replay'),
+      label: String(persona.label || ''),
+      status: 'active',
+      turns: [{ role: 'customer', text: opening, at: now }],
+      startedAt: FieldValue.serverTimestamp(),
+      ...(examSessionId ? { examSessionId } : {}),
+    });
+    return NextResponse.json({
+      simId: ref.id, label: persona.label || '', archetype: persona.archetype || 'direct',
+      opening, index, stage: simStage,
+      ...(simStage === 3 && examBounds ? { examMin: examBounds.min, examMax: examBounds.max } : {}),
+    });
+  };
 
-  const persona = personas[doneCount % personas.length];
-  const opening = String(persona.openingMessage || 'أهلاً، ممكن أعرف تفاصيل خدماتكم؟');
-  const now = Date.now();
+  // ── Stage 2: formative rotation (unchanged behavior) ──
+  if (stage === 2) {
+    const simsSnap = await db.collection('academy_sim').where('userId', '==', c.uid).limit(500).get();
+    const doneCount = simsSnap.docs.map((d) => d.data()).filter((s) => s.stage === 2 && s.status === 'graded').length;
+    return makeSim(personas[doneCount % personas.length], 2, doneCount + 1);
+  }
 
-  const ref = db.collection('academy_sim').doc();
-  await ref.set({
-    userId: c.uid,
-    stage: 2,
-    personaId: persona.id,
-    archetype: String(persona.archetype || 'direct'),
-    sourceMode: String(persona.sourceMode || 'replay'),
-    label: String(persona.label || ''),
-    status: 'active',
-    turns: [{ role: 'customer', text: opening, at: now }],
-    startedAt: FieldValue.serverTimestamp(),
+  // ── Stage 3: summative exam over a persisted battery ──
+  if (c.status === 'passed' || c.status === 'failed') {
+    return NextResponse.json({ examComplete: true, finalStatus: c.status });
+  }
+  const t = await getEffectiveThresholds();
+  const sessRef = db.collection('academy_exam_session').doc(c.uid);
+
+  // Atomically read-or-create the session and claim the next served index (concurrency-safe).
+  const pick = await db.runTransaction<
+    { finalized: true } | { personaId: string; gradedCount: number }
+  >(async (tx) => {
+    const s = await tx.get(sessRef);
+    const data = s.exists ? (s.data() as { status: string; order: string[]; servedCount: number; gradedResults?: unknown[] }) : null;
+    if (data && data.status === 'finalized') return { finalized: true };
+    if (!data) {
+      // Battery order: hardest-first over ALL distinct personas (serve cycles if fewer than MAX).
+      const order = [...personas].sort((a, b) => (b.difficulty || 1) - (a.difficulty || 1)).map((p) => p.id);
+      tx.set(sessRef, { userId: c.uid, status: 'active', order, servedCount: 1, gradedResults: [], startedAt: FieldValue.serverTimestamp() });
+      return { personaId: order[0], gradedCount: 0 };
+    }
+    const servedIndex = data.servedCount || 0;
+    const personaId = data.order[servedIndex % data.order.length];
+    tx.update(sessRef, { servedCount: servedIndex + 1 });
+    return { personaId, gradedCount: (data.gradedResults || []).length };
   });
 
-  return NextResponse.json({
-    simId: ref.id,
-    label: persona.label || '',
-    archetype: persona.archetype || 'direct',
-    opening,
-    index: doneCount + 1,
-  });
+  if ('finalized' in pick) {
+    return NextResponse.json({ examComplete: true, awaitingReview: true });
+  }
+  const persona = personas.find((p) => p.id === pick.personaId) || personas[0];
+  return makeSim(persona, 3, pick.gradedCount + 1, c.uid, { min: t.stage3MinBattery, max: t.stage3MaxBattery });
 }

@@ -23,7 +23,14 @@ export interface AcademyUser {
   retakeApprovedBy?: string;
   ndaAcceptedAt?: TsLike;
   lastLoginAt?: TsLike;
+  /** Stage-3 AI recommendation (NOT authoritative — the manager's resolve sets `status`). */
+  examOutcome?: ExamOutcome;
+  /** Set once the manager provisions the real dashboard account (D8 handoff). */
+  promotedUserUid?: string;
+  promotedAt?: TsLike;
 }
+
+export type ExamOutcome = 'pass' | 'fail' | 'borderline';
 
 /** The candidate identity carried by the signed session cookie / returned by /api/academy/me. */
 export interface AcademyPrincipal {
@@ -46,6 +53,75 @@ export interface AcademyCandidateSummary {
   createdByName?: string;
   retakeAllowed: boolean;
   results?: AcademyStageResult[];
+  examOutcome?: ExamOutcome;
+  promotedUserUid?: string;
+}
+
+// ── Stage-2 coaching + Stage-3 exam + manager review/audit (Admin-SDK-only writes) ──
+
+/** One graded exam conversation, stored compactly on the ExamSession (candidate never sees scores). */
+export interface ExamGradedEntry {
+  simId: string;
+  label: string;
+  weightedScore: number;
+  hardFailCount: number;
+  reachedClose: boolean;
+  graderError: boolean;
+  verdict: 'excellent' | 'good' | 'needs_work' | 'fail';
+  correction: { idealModel: string; whatWasWrong: string; quotedTraineeLine: string };
+}
+
+/** `academy_exam_session/{uid}` — one summative Stage-3 battery per candidate. */
+export interface ExamSession {
+  userId: string;
+  status: 'active' | 'finalized';
+  order: string[];               // battery persona ids, served by servedCount
+  servedCount: number;
+  gradedResults: ExamGradedEntry[];
+  aiOutcome?: ExamOutcome;
+  aiDetail?: { mean: number; margin: number; closeRate: number; hardFailConvos: number; n: number };
+  startedAt?: TsLike;
+  decidedAt?: TsLike;
+}
+
+/** `academy_coaching/{uid}_{batch}` — the every-10 pattern report. */
+export interface CoachingReport {
+  userId: string;
+  batchIndex: number;
+  perDimensionAvg: Record<string, number>;
+  hardFailFrequency: number;
+  reachedCloseRate: number;
+  avgLatencyMs: number;
+  patternNotes: string[];
+  createdAt?: TsLike;
+}
+
+export type ReviewReason = 'borderline' | 'ai_fail' | 'ai_pass' | 'grader_error';
+
+/** `academy_review/{id}` — the manager is the FINAL certification authority (spec H6). */
+export interface ReviewItem {
+  userId: string;
+  examSessionId: string;
+  reason: ReviewReason;
+  aiVerdict: ExamOutcome;
+  aiOutcomeDetail?: { mean: number; margin: number; closeRate: number; hardFailConvos: number; n: number };
+  resolved: boolean;
+  humanVerdict?: 'pass' | 'fail';
+  reviewedBy?: string;
+  reviewedByName?: string;
+  at: TsLike;
+  resolvedAt?: TsLike;
+}
+
+/** `academy_audit/{id}` — append-only. */
+export interface AuditEntry {
+  action: 'activate' | 'review_resolve';
+  candidateId: string;
+  userUid?: string;
+  by: string;
+  byName?: string;
+  at: TsLike;
+  meta?: Record<string, unknown>;
 }
 
 // ── Personas (P2 — built from `purchased` conversations, redacted) ──

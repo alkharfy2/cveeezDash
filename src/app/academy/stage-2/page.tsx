@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
-import { Loader2, Send, Flag, CheckCircle2, XCircle, AlertTriangle, Bot } from 'lucide-react';
+import { Loader2, Send, Flag, CheckCircle2, XCircle, AlertTriangle, Bot, TrendingUp, Trophy } from 'lucide-react';
 
 interface Msg { role: 'customer' | 'trainee'; text: string; }
 interface Dim { key: string; label: string; score: number; weight: number; evidenceQuote: string; note: string; }
@@ -11,6 +11,13 @@ interface Grade {
   dimensions: Dim[]; weightedScore: number; reachedClose: boolean;
   hardFails: { type: string; evidence: string }[]; avgLatencyMs: number; summary: string; verdict: string;
 }
+interface Coaching {
+  batchIndex: number; perDimensionAvg: Record<string, number>;
+  hardFailFrequency: number; reachedCloseRate: number; avgLatencyMs: number; patternNotes: string[];
+}
+const DIM_LABELS: Record<string, string> = {
+  rapport: 'الترحيب', discovery: 'التشخيص', value: 'القيمة', product: 'المنتج', objection: 'الاعتراض', close: 'الإغلاق',
+};
 
 const VERDICT: Record<string, { t: string; c: string }> = {
   excellent: { t: 'ممتاز 🎉', c: 'text-emerald-600 dark:text-emerald-400' },
@@ -32,13 +39,19 @@ export default function Stage2Page() {
   const [ended, setEnded] = useState(false);
   const [grading, setGrading] = useState(false);
   const [grade, setGrade] = useState<Grade | null>(null);
+  const [coaching, setCoaching] = useState<Coaching | null>(null);
+  const [unlocked, setUnlocked] = useState(false);
   const [aiWarning, setAiWarning] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const start = useCallback(async () => {
-    setLoading(true); setError(''); setGrade(null); setEnded(false); setMessages([]);
+    setLoading(true); setError(''); setGrade(null); setCoaching(null); setUnlocked(false); setEnded(false); setMessages([]);
     try {
-      const res = await fetch('/api/academy/sim/start', { method: 'POST' });
+      // Always request a FORMATIVE (stage-2) sim — never let a promoted (currentStage-3)
+      // candidate accidentally launch/consume a summative exam conversation from this page.
+      const res = await fetch('/api/academy/sim/start', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stage: 2 }),
+      });
       if (res.status === 401) { router.replace('/academy'); return; }
       if (res.status === 403) { router.replace('/academy/welcome'); return; }
       const d = await res.json();
@@ -61,7 +74,8 @@ export default function Stage2Page() {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ simId: id }),
       });
       const d = await res.json();
-      if (res.ok) setGrade(d);
+      // Only render a real grade payload (defensive: never crash on a non-grade shape).
+      if (res.ok && Array.isArray(d.dimensions)) { setGrade(d); setCoaching(d.coaching || null); setUnlocked(!!d.unlockedStage3); }
     } catch { /* ignore */ } finally { setGrading(false); }
   }, []);
 
@@ -131,8 +145,41 @@ export default function Stage2Page() {
           </p>
         </div>
 
+        {coaching && (
+          <div className="rounded-xl border border-sky-200 dark:border-sky-900 bg-sky-50/60 dark:bg-sky-950/20 p-4 mb-4">
+            <p className="flex items-center gap-2 font-semibold text-sky-700 dark:text-sky-400 mb-2">
+              <TrendingUp className="w-4 h-4" /> كوتشينج — مراجعة آخر ١٠ محادثات
+            </p>
+            <div className="flex flex-wrap gap-1.5 mb-2">
+              {Object.entries(coaching.perDimensionAvg).map(([k, v]) => (
+                <span key={k} className={`text-xs px-1.5 py-0.5 rounded ${v >= 2 ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400' : 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400'}`}>
+                  {DIM_LABELS[k] || k}: {v}/3
+                </span>
+              ))}
+            </div>
+            <ul className="text-sm space-y-1 pr-5 list-disc text-slate-600 dark:text-slate-300">
+              {coaching.patternNotes.map((n, i) => <li key={i}>{n}</li>)}
+            </ul>
+          </div>
+        )}
+
+        {unlocked && (
+          <div className="rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 p-4 mb-4 text-center">
+            <p className="flex items-center justify-center gap-2 font-bold text-emerald-700 dark:text-emerald-400">
+              <Trophy className="w-5 h-5" /> جاهز للاختبار الحقيقي!
+            </p>
+            <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">أداؤك في المحاكاة وصل للمستوى المطلوب. تقدر تبدأ المرحلة 3.</p>
+          </div>
+        )}
+
         <div className="flex gap-3">
-          <Button className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white" onClick={start}>المحادثة الجاية</Button>
+          {unlocked ? (
+            <Button className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white" onClick={() => router.push('/academy/stage-3')}>
+              انتقل للاختبار الحقيقي
+            </Button>
+          ) : (
+            <Button className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white" onClick={start}>المحادثة الجاية</Button>
+          )}
           <Button variant="outline" onClick={() => router.replace('/academy/welcome')}>خروج</Button>
         </div>
       </div>

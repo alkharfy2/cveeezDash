@@ -157,13 +157,31 @@ export default function AcademyWelcomePage() {
         >
           ابدأ المرحلة 2 — المحاكاة التدريبية
         </Button>
+      ) : me?.currentStage === 3 && me?.status !== 'passed' && me?.status !== 'failed' ? (
+        <Button
+          size="lg"
+          className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-base py-6"
+          onClick={() => router.push('/academy/stage-3')}
+        >
+          ابدأ المرحلة 3 — الاختبار الحقيقي
+        </Button>
+      ) : me?.status === 'passed' ? (
+        <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900 p-5 text-center">
+          <p className="font-bold text-emerald-700 dark:text-emerald-400">خلّصت الأكاديمية 🎉</p>
+          <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">في انتظار تفعيل حساب الداشبورد من المدير.</p>
+        </div>
+      ) : me?.status === 'failed' ? (
+        <div className="rounded-2xl bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-900 p-5 text-center">
+          <p className="font-bold text-red-700 dark:text-red-400">للأسف مجتزتش الاختبار</p>
+          <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">كلّم المدير لإعادة المحاولة.</p>
+        </div>
       ) : (
         <Button
           size="lg"
           className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-base py-6"
           disabled
         >
-          {me?.status === 'passed' ? 'خلّصت الأكاديمية 🎉' : 'المرحلة الجاية هتتفتح قريبًا'}
+          المرحلة الجاية هتتفتح قريبًا
         </Button>
       )}
     </div>

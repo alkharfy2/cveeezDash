@@ -763,6 +763,22 @@ service cloud.firestore {
       allow read: if isAdmin() || isTeamLeader();
       allow write: if false;
     }
+    match /academy_coaching/{id} {
+      allow read: if isAdmin() || isTeamLeader();
+      allow write: if false;
+    }
+    match /academy_exam_session/{id} {
+      allow read: if isAdmin() || isTeamLeader();
+      allow write: if false;
+    }
+    match /academy_review/{id} {
+      allow read: if isAdmin() || isTeamLeader();
+      allow write: if false;                        // resolved via /api/academy/admin/review (Admin SDK)
+    }
+    match /academy_config/{id} {
+      allow read: if isAdmin();                     // calibration overrides (thresholds)
+      allow write: if false;
+    }
     match /academy_audit/{id} {
       allow read: if isAdmin();
       allow write: if false;                        // append-only via Admin SDK

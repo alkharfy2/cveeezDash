@@ -95,6 +95,8 @@ export async function GET(request: Request) {
       currentStage: u.currentStage,
       createdByName: u.createdByName,
       retakeAllowed: u.retakeAllowed,
+      examOutcome: u.examOutcome,
+      promotedUserUid: u.promotedUserUid,
       results: (byUser.get(d.id) || []).sort((a, b) => a.stage - b.stage),
     };
   });
