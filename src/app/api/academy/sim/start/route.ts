@@ -8,6 +8,15 @@ import { getEffectiveThresholds } from '@/lib/academy/thresholds';
 
 type PersonaDoc = { difficulty?: number; openingMessage?: string; archetype?: string; sourceMode?: string; label?: string };
 
+function tsMs(v: unknown): number {
+  if (!v) return 0;
+  if (typeof v === 'number') return v;
+  const o = v as { toMillis?: () => number; seconds?: number };
+  if (typeof o.toMillis === 'function') return o.toMillis();
+  if (typeof o.seconds === 'number') return o.seconds * 1000;
+  return 0;
+}
+
 // POST { stage? } — start the candidate's next simulation.
 // stage 2 = formative training (persona rotation). stage 3 = summative exam (persisted battery).
 export async function POST(request: Request) {
@@ -18,6 +27,10 @@ export async function POST(request: Request) {
   const stage = body?.stage === 3 || body?.stage === 2 ? body.stage : c.currentStage;
   if (stage < 2) return NextResponse.json({ error: 'stage_not_available' }, { status: 403 });
   if (stage > c.currentStage) return NextResponse.json({ error: 'stage_not_available' }, { status: 403 });
+  // A certified/failed candidate is done — no more formative sims (quota + integrity).
+  if (stage === 2 && (c.status === 'passed' || c.status === 'failed')) {
+    return NextResponse.json({ error: 'stage_not_available' }, { status: 403 });
+  }
 
   const db = getAdminDb();
   const personasSnap = await db.collection('academy_personas').limit(200).get();
@@ -66,6 +79,23 @@ export async function POST(request: Request) {
   }
   const t = await getEffectiveThresholds();
   const sessRef = db.collection('academy_exam_session').doc(c.uid);
+
+  // Anti-gaming: if a conversation is already in progress, RESUME it. Refreshing/leaving must NOT
+  // let a candidate abandon a bad conversation to dodge it and pull a fresh persona.
+  const mySims = await db.collection('academy_sim').where('userId', '==', c.uid).limit(500).get();
+  const active = mySims.docs
+    .map((d) => ({ id: d.id, ...(d.data() as { stage?: number; status?: string; label?: string; archetype?: string; turns?: { role: string; text: string }[]; startedAt?: unknown }) }))
+    .filter((s) => s.stage === 3 && s.status === 'active')
+    .sort((a, b) => tsMs(b.startedAt) - tsMs(a.startedAt));
+  if (active.length) {
+    const a = active[0];
+    const gradedCount = (((await sessRef.get()).data()?.gradedResults as unknown[]) || []).length;
+    return NextResponse.json({
+      simId: a.id, resumed: true, label: a.label || '', archetype: a.archetype || 'direct',
+      turns: (a.turns || []).map((x) => ({ role: x.role, text: x.text })),
+      index: gradedCount + 1, stage: 3, examMin: t.stage3MinBattery, examMax: t.stage3MaxBattery,
+    });
+  }
 
   // Atomically read-or-create the session and claim the next served index (concurrency-safe).
   const pick = await db.runTransaction<

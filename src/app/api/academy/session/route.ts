@@ -7,6 +7,7 @@ import {
   verifyPassword,
   verifyToken,
   createToken,
+  academyConfigured,
   ACADEMY_COOKIE,
   SESSION_TTL_MS,
 } from '@/lib/academy/auth';
@@ -14,6 +15,10 @@ import type { AcademyUser } from '@/lib/types/academy';
 
 // POST — candidate login via invite token OR username+password. Sets httpOnly cookie.
 export async function POST(request: Request) {
+  // Fail cleanly (not an opaque 500) if the academy secret is missing — the very first test action.
+  if (!academyConfigured()) {
+    return NextResponse.json({ error: 'academy_not_configured' }, { status: 503 });
+  }
   const body = await request.json().catch(() => ({}));
   const db = getAdminDb();
 

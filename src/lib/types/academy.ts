@@ -115,7 +115,7 @@ export interface ReviewItem {
 
 /** `academy_audit/{id}` — append-only. */
 export interface AuditEntry {
-  action: 'activate' | 'review_resolve';
+  action: 'activate' | 'review_resolve' | 'retake';
   candidateId: string;
   userUid?: string;
   by: string;

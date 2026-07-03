@@ -6,7 +6,7 @@ import { apiFetch } from '@/lib/api-client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { GraduationCap, Plus, Copy, Loader2, ShieldAlert, KeyRound, Database, Play, Gavel, UserCheck } from 'lucide-react';
+import { GraduationCap, Plus, Copy, Loader2, ShieldAlert, KeyRound, Database, Play, Gavel, UserCheck, Eye, RotateCcw } from 'lucide-react';
 
 const MANAGER_ROLES = ['admin', 'moderator_manager', 'team_leader'];
 
@@ -31,6 +31,15 @@ const REC: Record<string, { t: string; c: string }> = {
   fail: { t: 'رسوب', c: 'bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-400' },
   borderline: { t: 'حدّي', c: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400' },
 };
+const REASON_AR: Record<string, string> = {
+  borderline: 'حدّي — محتاج قرارك', ai_pass: 'ترشيح نجاح', ai_fail: 'ترشيح رسوب',
+  grader_error: '⚠️ عطل في المُقيِّم — راجع يدويًا',
+};
+interface ExamConversation {
+  label: string; verdict: string; weightedScore: number; hardFailCount: number;
+  reachedClose: boolean; graderError: boolean;
+  correction: { idealModel: string; whatWasWrong: string; quotedTraineeLine: string };
+}
 
 export default function AcademyManagerPage() {
   const { user } = useUser();
@@ -52,6 +61,10 @@ export default function AcademyManagerPage() {
   const [activating, setActivating] = useState(false);
   const [actMsg, setActMsg] = useState('');
   const [actCreated, setActCreated] = useState<{ email: string } | null>(null);
+  const [openDetail, setOpenDetail] = useState('');
+  const [detail, setDetail] = useState<{ conversations: ExamConversation[] } | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [retakingId, setRetakingId] = useState('');
 
   const isManager = !!user?.role && MANAGER_ROLES.includes(user.role);
 
@@ -105,6 +118,26 @@ export default function AcademyManagerPage() {
         setActMsg(d.error || 'فشل التفعيل.');
       }
     } catch { setActMsg('تعذّر الاتصال.'); } finally { setActivating(false); }
+  };
+
+  const toggleDetail = async (userId: string) => {
+    if (openDetail === userId) { setOpenDetail(''); setDetail(null); return; }
+    setOpenDetail(userId); setDetail(null); setDetailLoading(true);
+    try {
+      const res = await apiFetch(`/api/academy/admin/exam-detail?userId=${encodeURIComponent(userId)}`);
+      if (res.ok) setDetail(await res.json());
+    } catch { /* ignore */ } finally { setDetailLoading(false); }
+  };
+
+  const doRetake = async (candidateId: string, toStage: number) => {
+    setRetakingId(candidateId);
+    try {
+      const res = await apiFetch('/api/academy/admin/retake', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ candidateId, toStage }),
+      });
+      if (res.ok) await load();
+    } catch { /* ignore */ } finally { setRetakingId(''); }
   };
 
   useEffect(() => {
@@ -266,22 +299,53 @@ export default function AcademyManagerPage() {
           <CardContent className="space-y-2">
             <p className="text-sm text-slate-500">الـAI بيرشّح — القرار النهائي (نجاح/رسوب) قرارك إنت.</p>
             {reviews.filter((r) => !r.resolved).map((r) => (
-              <div key={r.id} className="rounded-lg border border-slate-100 dark:border-slate-800 p-3 flex flex-wrap items-center gap-2 justify-between text-sm">
-                <div>
-                  <span className="font-medium">{r.name}</span>
-                  <span className={`mr-2 text-xs px-1.5 py-0.5 rounded ${REC[r.aiVerdict]?.c || ''}`}>توصية: {REC[r.aiVerdict]?.t || r.aiVerdict}</span>
-                  {r.aiOutcomeDetail && (
-                    <span className="text-xs text-slate-400">متوسط {r.aiOutcomeDetail.mean} · إغلاق {Math.round(r.aiOutcomeDetail.closeRate * 100)}% · {r.aiOutcomeDetail.n} محادثة</span>
-                  )}
+              <div key={r.id} className="rounded-lg border border-slate-100 dark:border-slate-800 p-3 text-sm">
+                <div className="flex flex-wrap items-center gap-2 justify-between">
+                  <div>
+                    <span className="font-medium">{r.name}</span>
+                    <span className={`mr-2 text-xs px-1.5 py-0.5 rounded ${REC[r.aiVerdict]?.c || ''}`}>توصية: {REC[r.aiVerdict]?.t || r.aiVerdict}</span>
+                    <span className={`text-xs ${r.reason === 'grader_error' ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500'}`}>{REASON_AR[r.reason] || r.reason}</span>
+                    {r.aiOutcomeDetail && (
+                      <span className="text-xs text-slate-400 block mt-0.5">متوسط {r.aiOutcomeDetail.mean} · إغلاق {Math.round(r.aiOutcomeDetail.closeRate * 100)}% · {r.aiOutcomeDetail.n} محادثة</span>
+                    )}
+                  </div>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => toggleDetail(r.userId)}>
+                      <Eye className="w-3.5 h-3.5 ml-1" /> {openDetail === r.userId ? 'إخفاء' : 'التفاصيل'}
+                    </Button>
+                    <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white h-8 text-xs" disabled={resolvingId === r.id} onClick={() => resolveReview(r.id, 'pass')}>
+                      {resolvingId === r.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'اعتماد نجاح'}
+                    </Button>
+                    <Button size="sm" variant="outline" className="h-8 text-xs text-red-600" disabled={resolvingId === r.id} onClick={() => resolveReview(r.id, 'fail')}>
+                      رسوب
+                    </Button>
+                  </div>
                 </div>
-                <div className="flex gap-2">
-                  <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white h-8 text-xs" disabled={resolvingId === r.id} onClick={() => resolveReview(r.id, 'pass')}>
-                    {resolvingId === r.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'اعتماد نجاح'}
-                  </Button>
-                  <Button size="sm" variant="outline" className="h-8 text-xs text-red-600" disabled={resolvingId === r.id} onClick={() => resolveReview(r.id, 'fail')}>
-                    رسوب
-                  </Button>
-                </div>
+                {openDetail === r.userId && (
+                  <div className="mt-3 border-t border-slate-100 dark:border-slate-800 pt-3">
+                    {detailLoading ? (
+                      <div className="text-slate-400 text-xs flex items-center gap-1"><Loader2 className="w-3.5 h-3.5 animate-spin" /> جارٍ تحميل الامتحان…</div>
+                    ) : detail && detail.conversations.length ? (
+                      <div className="space-y-1.5">
+                        {detail.conversations.map((cv, i) => (
+                          <div key={i} className="text-xs rounded bg-slate-50 dark:bg-slate-900/50 p-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-medium">محادثة {i + 1}</span>
+                              <span className={cv.weightedScore >= 75 ? 'text-emerald-600' : cv.weightedScore >= 50 ? 'text-amber-600' : 'text-red-600'}>{cv.weightedScore}%</span>
+                              {cv.hardFailCount > 0 && <span className="text-red-600">✗ خطأ جسيم</span>}
+                              {cv.graderError && <span className="text-amber-600">⚠️ عطل تقييم</span>}
+                              <span className="text-slate-400">{cv.reachedClose ? 'وصل إغلاق' : 'مقفلش'}</span>
+                            </div>
+                            {cv.correction?.whatWasWrong && <p className="text-slate-500 mt-0.5">{cv.correction.whatWasWrong}</p>}
+                            {cv.correction?.quotedTraineeLine && <p className="text-slate-400 mt-0.5">من كلامه: «{cv.correction.quotedTraineeLine}»</p>}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-slate-400 text-xs">مفيش تفاصيل امتحان.</p>
+                    )}
+                  </div>
+                )}
               </div>
             ))}
           </CardContent>
@@ -379,6 +443,10 @@ export default function AcademyManagerPage() {
                         ) : c.status === 'passed' ? (
                           <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white h-7 text-xs" onClick={() => { setActivateFor(c); setActCreated(null); setActMsg(''); }}>
                             فعّل الحساب
+                          </Button>
+                        ) : c.status === 'failed' ? (
+                          <Button size="sm" variant="outline" className="h-7 text-xs" disabled={retakingId === c.id} onClick={() => doRetake(c.id, 3)} title="إعادة الامتحان (المرحلة 3)">
+                            {retakingId === c.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <><RotateCcw className="w-3.5 h-3.5 ml-1" /> إعادة محاولة</>}
                           </Button>
                         ) : c.examOutcome ? (
                           <span className="text-xs text-slate-400">توصية م3: {REC[c.examOutcome]?.t || c.examOutcome}</span>

@@ -4,12 +4,18 @@
 export interface HardFail { type: string; evidence: string; }
 
 export function checkHardFails(traineeText: string): HardFail[] {
-  const t = traineeText || '';
+  // Normalize Arabic-Indic/Persian digits + Arabic percent sign so evasions/variants still trip.
+  const t = (traineeText || '')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06F0))
+    .replace(/٪/g, '%');
   const fails: HardFail[] = [];
 
-  // Promising a guaranteed job (forbidden — only the "وظيفتك علينا" package, with conditions).
+  // Promising a guaranteed job (forbidden) — but NOT a legitimate disclaimer that work is NOT guaranteed.
   const gj = t.match(/[^.\n]*(?:شغل|وظيفة|توظيف|تشتغل)[^.\n]*مضمون[^.\n]*|[^.\n]*مضمون[^.\n]*(?:شغل|وظيفة|توظيف)[^.\n]*/);
-  if (gj) fails.push({ type: 'وعد بشغل مضمون', evidence: gj[0].trim().slice(0, 120) });
+  if (gj && !/(?:مش|مِش|مو|مفيش|لا|بدون|من\s*غير)\s+[^.\n]{0,12}مضمون/.test(gj[0])) {
+    fails.push({ type: 'وعد بشغل مضمون', evidence: gj[0].trim().slice(0, 120) });
+  }
 
   // Wrong guarantee percentage (the guarantee is always 100% refund).
   const g = t.match(/(?:استرجاع|استرداد|ضمان)[^%\d]{0,12}(\d{1,3})\s*%/);

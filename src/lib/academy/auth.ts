@@ -15,6 +15,11 @@ function secret(): string {
   return s;
 }
 
+/** True when ACADEMY_TOKEN_SECRET is present + long enough. Lets routes fail cleanly (not 500). */
+export function academyConfigured(): boolean {
+  return (process.env.ACADEMY_TOKEN_SECRET || '').length >= 16;
+}
+
 // ---- Passwords (scrypt) ----
 export function hashPassword(pw: string): string {
   const salt = randomBytes(16);

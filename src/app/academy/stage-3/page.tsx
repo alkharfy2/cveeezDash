@@ -55,7 +55,12 @@ export default function Stage3Page() {
         setPhase('error'); return;
       }
       setSimId(d.simId); setIndex(d.index || 1); setExamMin(d.examMin || 12); setExamMax(d.examMax || 25);
-      setMessages([{ role: 'customer', text: d.opening }]);
+      // Resumed conversation → restore the turns so far; otherwise start with the opening.
+      setMessages(
+        d.resumed && Array.isArray(d.turns)
+          ? d.turns.map((x: { role: string; text: string }) => ({ role: x.role === 'trainee' ? 'trainee' : 'customer', text: x.text }))
+          : [{ role: 'customer', text: d.opening }],
+      );
       setPhase('chat');
     } catch { setError('تعذّر الاتصال.'); setPhase('error'); }
   }, [router, loadFinished]);

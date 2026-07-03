@@ -71,7 +71,9 @@ export async function extractPersonasFromPurchased(limit = 60): Promise<ExtractR
       if (real.length < 4) { skipped++; continue; }
 
       const archetype = classify(customerText, market);
-      const opening = real.find((t) => t.role === 'customer')?.text || '';
+      // Opening MUST come from the redacted copy — it becomes the sim's first turn and is sent
+      // to the AI customer + grader (using `real` here leaked the customer's real name/phone).
+      const opening = redacted.find((t) => t.role === 'customer')?.text || '';
       const closeReference = redacted.filter((t) => t.role === 'moderator').slice(-4).map((t) => t.text);
 
       const persona: AcademyPersona = {

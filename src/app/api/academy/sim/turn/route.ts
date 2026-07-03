@@ -58,5 +58,6 @@ export async function POST(request: Request) {
     ...(ended ? { endReason, endedAt: FieldValue.serverTimestamp() } : {}),
   });
 
-  return NextResponse.json({ customerReply: res.customerReply, ended, endReason, buyingIntent: res.buyingIntent });
+  // Do NOT leak endReason/buyingIntent — they'd tell a summative-exam candidate if they're "winning".
+  return NextResponse.json({ customerReply: res.customerReply, ended });
 }
