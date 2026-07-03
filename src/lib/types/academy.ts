@@ -47,3 +47,25 @@ export interface AcademyCandidateSummary {
   retakeAllowed: boolean;
   results?: AcademyStageResult[];
 }
+
+// ── Personas (P2 — built from `purchased` conversations, redacted) ──
+export type PersonaArchetype =
+  | 'objector_bought' | 'hesitant_bought' | 'urgent' | 'gulf' | 'upsell' | 'direct';
+
+export interface PersonaTurn { role: 'customer' | 'moderator'; text: string; }
+
+export interface AcademyPersona {
+  archetype: PersonaArchetype;
+  sourceMode: 'replay' | 'seeded' | 'synthetic';
+  label: string;
+  profile?: string | null;
+  industry?: string | null;
+  market?: string | null;
+  difficulty: 1 | 2 | 3 | 4 | 5;
+  openingMessage: string;
+  replayTranscript: PersonaTurn[];    // real conversation (internal training only)
+  redactedTranscript: PersonaTurn[];  // PII-stripped (for the LLM grader)
+  closeReference: string[];           // the winning close (redacted) — grading ground truth
+  sourceConversationId?: string;
+  createdAt?: TsLike;
+}

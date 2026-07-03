@@ -6,7 +6,7 @@ import { apiFetch } from '@/lib/api-client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { GraduationCap, Plus, Copy, Loader2, ShieldAlert, KeyRound } from 'lucide-react';
+import { GraduationCap, Plus, Copy, Loader2, ShieldAlert, KeyRound, Database, Play } from 'lucide-react';
 
 const MANAGER_ROLES = ['admin', 'moderator_manager', 'team_leader'];
 
@@ -29,6 +29,9 @@ export default function AcademyManagerPage() {
   const [creating, setCreating] = useState(false);
   const [created, setCreated] = useState<Created | null>(null);
   const [error, setError] = useState('');
+  const [personaCount, setPersonaCount] = useState<number | null>(null);
+  const [extracting, setExtracting] = useState(false);
+  const [extractMsg, setExtractMsg] = useState('');
 
   const isManager = !!user?.role && MANAGER_ROLES.includes(user.role);
 
@@ -50,6 +53,38 @@ export default function AcademyManagerPage() {
     if (isManager) load();
     else setLoading(false);
   }, [isManager, load]);
+
+  useEffect(() => {
+    if (!isManager) return;
+    apiFetch('/api/academy/admin/extract-personas')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (d) setPersonaCount(d.count); })
+      .catch(() => {});
+  }, [isManager]);
+
+  const extract = async () => {
+    setExtracting(true);
+    setExtractMsg('');
+    try {
+      const res = await apiFetch('/api/academy/admin/extract-personas', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ limit: 60 }),
+      });
+      if (res.ok) {
+        const d = await res.json();
+        setExtractMsg(`تم: ${d.created} شخصية · اتفحص ${d.scanned} محادثة مدفوعة · اتخطّى ${d.skipped}.`);
+        const cnt = await apiFetch('/api/academy/admin/extract-personas').then((r) => r.json()).catch(() => null);
+        if (cnt) setPersonaCount(cnt.count);
+      } else {
+        setExtractMsg('فشل الاستخراج.');
+      }
+    } catch {
+      setExtractMsg('تعذّر الاتصال (ممكن يكون خد وقت أطول من اللازم — قلّل الحد).');
+    } finally {
+      setExtracting(false);
+    }
+  };
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -132,6 +167,33 @@ export default function AcademyManagerPage() {
               <CredRow label="لينك الدخول" value={created.inviteUrl} onCopy={copy} />
             </div>
           )}
+        </CardContent>
+      </Card>
+
+      {/* Personas (P2) */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Database className="w-4 h-4" /> شخصيات المحاكاة (من المحادثات المدفوعة)
+            {personaCount != null && (
+              <span className="text-xs text-slate-400 font-normal">— {personaCount} شخصية</span>
+            )}
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="text-sm text-slate-500 mb-3">
+            بنبني شخصيات المحاكاة من محادثات «تمت البيع» فقط (مُنقّاة من البيانات الحساسة قبل ما توصل للـAI).
+          </p>
+          <Button onClick={extract} disabled={extracting} variant="outline">
+            {extracting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <>
+                <Play className="w-4 h-4 ml-1" /> استخرج / حدّث الشخصيات
+              </>
+            )}
+          </Button>
+          {extractMsg && <p className="text-sm text-emerald-600 dark:text-emerald-400 mt-2">{extractMsg}</p>}
         </CardContent>
       </Card>
 
