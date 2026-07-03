@@ -737,5 +737,39 @@ service cloud.firestore {
       );
       // الكتابة عبر Admin SDK فقط (webhook)
     }
+
+    // ═══════════════════════════════════════════════
+    // Moderator Academy (training + certification) — Admin SDK writes ONLY.
+    // Candidates use a separate cookie auth and never touch the Client SDK.
+    // See MODERATOR_ACADEMY_PLAN.md.
+    // ═══════════════════════════════════════════════
+    match /academy_users/{id} {
+      allow read: if isAdmin() || isTeamLeader();   // manager views
+      allow write: if false;                        // minted/updated via /api/academy (Admin SDK)
+    }
+    match /academy_personas/{id} {
+      allow read: if isAdmin() || isTeamLeader();
+      allow write: if false;
+    }
+    match /academy_sim/{id} {
+      allow read: if isAdmin() || isTeamLeader();
+      allow write: if false;
+    }
+    match /academy_results/{id} {
+      allow read: if isAdmin() || isTeamLeader();
+      allow write: if false;
+    }
+    match /academy_exams/{id} {
+      allow read: if isAdmin() || isTeamLeader();
+      allow write: if false;
+    }
+    match /academy_audit/{id} {
+      allow read: if isAdmin();
+      allow write: if false;                        // append-only via Admin SDK
+    }
+    // Session tokens + the question bank (incl. correct answers) are NEVER exposed
+    // to the Client SDK — served only through server routes.
+    match /academy_sessions/{id} { allow read, write: if false; }
+    match /academy_questions/{id} { allow read, write: if false; }
   }
 }
