@@ -149,6 +149,14 @@ export default function AcademyWelcomePage() {
         >
           ابدأ المرحلة 1 — الاختبار النظري
         </Button>
+      ) : me?.currentStage === 2 ? (
+        <Button
+          size="lg"
+          className="w-full bg-emerald-600 hover:bg-emerald-700 text-white text-base py-6"
+          onClick={() => router.push('/academy/stage-2')}
+        >
+          ابدأ المرحلة 2 — المحاكاة التدريبية
+        </Button>
       ) : (
         <Button
           size="lg"
