@@ -95,6 +95,7 @@ const PROFILE_LABELS: Record<string, string> = {
   experienced: 'محترف',
   executive: 'تنفيذي',
   freelancer: 'فريلانس',
+  business_owner: 'صاحب شركة',
 };
 
 export default function LeadTriagePage() {

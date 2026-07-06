@@ -3,7 +3,7 @@
  * Categorizes the client to tailor AI tone, language, and pricing emphasis.
  */
 
-export type ClientProfile = 'student' | 'fresh_grad' | 'experienced' | 'executive' | 'freelancer' | 'unknown';
+export type ClientProfile = 'student' | 'fresh_grad' | 'experienced' | 'executive' | 'freelancer' | 'business_owner' | 'unknown';
 export type Industry =
   | 'IT'
   | 'Healthcare'
@@ -21,6 +21,7 @@ const PROFILE_KEYWORDS: Record<ClientProfile, string[]> = {
   fresh_grad: ['متخرج', 'متخرجة', 'لسه متخرج', 'حديث التخرج', 'fresh', 'graduate', 'تخرجت من شهر'],
   executive: ['مدير', 'CEO', 'رئيس قسم', 'manager', 'director', 'head of', 'executive', 'مدير عام', 'مدير تنفيذي'],
   freelancer: ['freelance', 'فريلانس', 'مستقل', 'دواوين', 'بشتغل لحالي', 'independent contractor'],
+  business_owner: ['صاحب شركة', 'شركتي', 'شركتنا', 'مؤسستي', 'صفحة شركة', 'عندي شركة', 'عندي مؤسسة', 'البراند بتاعي', 'البيزنس بتاعي', 'صاحب مكتب'],
   experienced: ['خبرة 5', 'خبرة 7', 'خبرة 10', 'سنة خبرة', 'سنين خبرة', 'experienced'],
   unknown: [],
 };
@@ -85,11 +86,12 @@ export function detectClientProfile(conversationText: string, jobTitle?: string)
  * Profile-specific guidance for the AI prompt.
  */
 const PROFILE_GUIDANCE: Record<ClientProfile, string> = {
-  student: 'العميل **طالب** — لغة عامية بسيطة، اعرض باقات أساسية ميسرة، ركّز على "أول وظيفة" و"التدريب"',
-  fresh_grad: 'العميل **متخرج جديد** — متحمس وقلق من المنافسة، ركّز على ATS + LinkedIn، أعرض social proof',
-  experienced: 'العميل **محترف بخبرة** — لغة مهنية، ركّز على ربط الخبرة بالنتائج، الباقة Standard مع تحسين LinkedIn',
-  executive: 'العميل **تنفيذي/مدير** — لغة فصحى مهنية، ركّز على تقديم القيمة الاستراتيجية، باقات premium',
-  freelancer: 'العميل **فريلانسر** — يحتاج Portfolio + LinkedIn قوي، ركّز على عرض الأعمال السابقة',
+  student: 'العميل **طالب** — لغة عامية بسيطة، ابدأ بسيط (ATS أو باقة الانطلاق)، ركّز على "أول وظيفة" و"التدريب"، متضغطش بباقة كبيرة',
+  fresh_grad: 'العميل **متخرج جديد** — قلقان إنه ميلاقيش أول شغل وميزانيته محدودة. طمّنه: "هنبرز مهاراتك ونحوّل خبرتك لإنجازات بأرقام". رشّح باقة الانطلاق أو ATS بسيط — متضغطش بباقة كبيرة',
+  experienced: 'العميل **محترف بخبرة** — لغة مهنية، ركّز على تحويل خبرته لإنجازات بأرقام تعكس مستواه الحقيقي؛ الأنسب غالباً الباقة المتكاملة أو ATS + LinkedIn',
+  executive: 'العميل **تنفيذي/مدير** — لغة مهنية راقية، ركّز على القيمة الاستراتيجية ("مستواك بقى أعلى من الـ CV بتاعك")؛ الأنسب الباقة البريميوم، ولو بيدوّر خليج → Gulf CV',
+  freelancer: 'العميل **فريلانسر/كرييتيف** — شغله بصري: الـ CV لوحده مش كفاية، اعرض Portfolio + CV. ❗قبل أي سعر بورتفوليو اسأل الأول: "PDF تبعته للشركات ولا Landing Page برابط شخصي؟"',
+  business_owner: 'العميل **صاحب شركة/كيان** — مش بيدوّر على شغل: بيبني حضور لشركته. اعرض LinkedIn Company Page + Company Landing Page (عرض Company Branding). "حضور شركتك الاحترافي أونلاين بيفرق في ثقة عملائك"',
   unknown: '',
 };
 

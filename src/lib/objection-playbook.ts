@@ -114,6 +114,64 @@ export const OBJECTION_PLAYBOOK: ObjectionEntry[] = [
       'صح فعلاً فيه ناس بأسعار أقل يا فندم. الفرق إن الـ ATS محتاج keywords مظبوطة لمجالك بالظبط — ولو الكلمات دي مش موجودة، ممكن الـ recruiter ما يشوفش الـ CV أصلاً. إحنا بنحلل مجالك ونظبط الكلمات دي بإيد كاتب متخصص. تحب أبعتلك نموذج من مجالك؟',
     rationale: 'Acknowledges (no defensiveness) → educates on the real ATS filter problem → differentiates by specialization → offers a concrete sample. No fabricated percentage.',
   },
+
+  // ═══ Additions from the moderator-training series (Files 2+3) — Jul 2026 ═══
+
+  // (4) "معنديش وقت" — flip it: the service IS the time-saver (done-for-you)
+  {
+    id: 'no_time',
+    triggerKeywords: ['معنديش وقت', 'مش فاضي', 'مشغول جدا', 'مليش وقت', 'وقتي ضيق', 'مش هلحق اعمل'],
+    category: 'time',
+    recommendedReply:
+      'عشان كده بالظبط الخدمة دي هتريّح حضرتك يا فندم — إحنا اللي هنعمل الشغل كله، حضرتك مش محتاج وقت. ابعتلنا البيانات بس وسيب الباقي علينا 🩵',
+    rationale: 'Converts the "no time" objection into a reason to buy (done-for-you) instead of arguing — the file-3 "flip the objection" move.',
+  },
+
+  // (5) "قدّمت قبل كده ومنفعش" — past failure becomes the reason to switch.
+  // Keywords REQUIRE a failure signal — a bare "عملت cv قبل كده" also fires on returning
+  // customers asking for a 150-EGP edit, wrongly disparaging (possibly our own) existing CV.
+  {
+    id: 'tried_before',
+    triggerKeywords: ['قدمت ومنفعش', 'عملت cv ومنفعش', 'عملت سيره ومنفعش', 'اللي عندي منفعش', 'منفعش معايا', 'مجابش نتيجة', 'السيره القديمة منفعتش', 'عملت cv قبل كده ومنفعش'],
+    category: 'doubt',
+    recommendedReply:
+      'ده بالظبط سبب إن حضرتك محتاجنا — لو الطريقة القديمة كانت نفعت مكنّاش هنا. خلّينا نعملك CV مختلف فعلاً يعدّي الفلتر الآلي ويوصّلك لمقابلات. تحب نبدأ؟',
+    rationale: 'Reframes past failure as the reason to switch (file-3 flip). No fabricated stats; ends with a soft close question.',
+  },
+
+  // (6) "هستنى لما أجمّع فلوس" — honest opportunity cost + the real winning 50/50 move.
+  // Dropped 'اول الشهر ادفع' — it fired on installment CONFIRMATIONS ("تمام اول الشهر ادفع الباقي").
+  {
+    id: 'save_up',
+    triggerKeywords: ['لما اجمع', 'لما أجمع', 'اجمع فلوس', 'أجمع فلوس', 'مش معايا دلوقتي', 'مش معايا فلوس', 'لما يبقى معايا', 'هستنى شوية عشان الفلوس'],
+    category: 'price',
+    recommendedReply:
+      'تمام يا فندم، أفهمك. بس كل شهر بنستنّى فيه ممكن تكون فيه فرص شغل بتفوت. لو حابب نبدأ خفيف — متاح تدفع 50% دلوقتي و50% بعد ما تشوف المسودة. تحب نبدأ كده؟',
+    rationale: 'Honest opportunity-cost framing (no fake scarcity) + the proven 50/50 deposit to lower the barrier. Matches persona rules.',
+  },
+
+  // (7) "مش عارف أختار" — decision paralysis → diagnostic lead (the two golden questions)
+  {
+    id: 'cant_choose',
+    triggerKeywords: ['مش عارف اختار', 'مش عارف أختار', 'محتار', 'انهي باقة احسن', 'أنهي باقة أحسن', 'انهي احسن', 'رشحلي', 'اختارلي'],
+    category: 'commitment',
+    // One question per turn (persona rule) — lead with the field; ask مصر/برة next turn.
+    recommendedReply:
+      'عادي خالص يا فندم، عشان كده أنا هنا 🌟 قوللي مجال حضرتك إيه وأنا أرشّحلك الأنسب ليك بالظبط. مش محتاج تختار لوحدك.',
+    rationale: 'Turns decision paralysis into a diagnostic lead (file-3). Uses the two golden questions; helps rather than pressures.',
+  },
+
+  // (8) "مش متأكد إن ده هيفرق" — efficacy doubt (distinct from is_real/scam doubt)
+  {
+    id: 'doubt_it_works',
+    // 'اتأكد ازاي انه' not bare 'اتأكد ازاي' — the bare form fired on payment-verification asks
+    // ("اتأكد ازاي ان الفلوس وصلت؟").
+    triggerKeywords: ['هيفرق معايا', 'يفرق معايا', 'هينفع معايا', 'بيجيب نتيجة فعلا', 'مش متأكد يفرق', 'اتأكد ازاي انه', 'اتأكد ان ده هيفرق'],
+    category: 'doubt',
+    recommendedReply:
+      'سؤال منطقي يا فندم. اللي بنعمله إن الـ CV يعدّي فلتر الـ ATS ويوصل لـ HR بكلمات مجالك المفتاحية — وفيه تعديلات مجانية لحد ما حضرتك ترضى 100% وضمان استرداد. يعني مفيش مخاطرة عليك. تحب أبعتلك نموذج من مجالك؟',
+    rationale: 'Efficacy doubt handled by risk reversal (unlimited edits + refund) + concrete sample offer. No guaranteed-job claim.',
+  },
 ];
 
 /**

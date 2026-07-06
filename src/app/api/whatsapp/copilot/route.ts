@@ -107,6 +107,18 @@ async function buildVariantContext(conversationId: string, clientName?: string) 
     }
   } catch { /* non-fatal */ }
 
+  // Field + LinkedIn expertise — keyword-gated (zero tokens when not asked about)
+  try {
+    const { getFieldKnowledge } = await import('@/lib/field-knowledge');
+    const fieldBlock = getFieldKnowledge(lastMessage);
+    if (fieldBlock) starredExamples += `\n\n${fieldBlock}`;
+  } catch { /* non-fatal */ }
+  try {
+    const { getLinkedInKnowledge } = await import('@/lib/linkedin-knowledge');
+    const liBlock = getLinkedInKnowledge(lastMessage);
+    if (liBlock) starredExamples += `\n\n${liBlock}`;
+  } catch { /* non-fatal */ }
+
   try {
     const { getSalesStats, pickSocialProofLine } = await import('@/lib/sales-stats');
     const stats = await getSalesStats();

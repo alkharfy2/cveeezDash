@@ -55,6 +55,34 @@ export const FAQ_BANK: FaqEntry[] = [
     reply: 'تمام، حضرتك هتتحوّل لخدمة العملاء الآن — هيكونوا معاك خلال دقايق ⏳',
     category: 'support',
   },
+
+  // ═══ Expert answers from the moderator-training series (زي خبير مش موظف رد) ═══
+  // Phrase-form keywords ONLY (a bare "ats" would hijack normal service requests like
+  // "عايز ats cv بكام" away from the sales AI).
+  {
+    id: 'ats_meaning',
+    triggerKeywords: ['يعني ايه ats', 'يعنى ايه ats', 'يعني إيه ats', 'ما هو ats', 'ايه هو ats', 'إيه هو ats', 'ats يعني ايه', 'ما معنى ats', 'يعني ايه اي تي اس', 'قصدك ايه ats'],
+    // Ends with a discovery question so a compound "يعني ايه ats وبكام" isn't left with the price
+    // half unanswered (the canned reply short-circuits the LLM).
+    reply: 'الـ ATS يا فندم هو نظام الشركات الكبيرة بتفرز بيه آلاف السير الذاتية آلياً قبل ما أي حد يشوفها 🤖 لو الـ CV مش متوافق معاه بيترمي حتى لو حضرتك كفء. إحنا بنظبّطه يعدّي الفلتر ده ويوصل لـ HR فعلاً 🩵 حضرتك بتشتغل في أي مجال عشان أرشّحلك الأنسب؟',
+    category: 'services',
+  },
+  {
+    id: 'guaranteed_job',
+    // Honest answer — the old «وظيفتك علينا» job-guarantee package is RETIRED; never promise a job.
+    // 'مضمون يجيبلي شغل'/'مضمون الاقي شغل' instead of bare 'مضمون شغل' (which over-matched 'مضمون شغلكم').
+    triggerKeywords: ['تضمنولي شغل', 'هتضمنولي شغل', 'هتضمنولي وظيفة', 'يضمن شغل', 'مضمون وظيفة', 'يضمن وظيفة', 'بتضمنوا وظيفة', 'مضمون يجيبلي شغل', 'مضمون الاقي شغل', 'يجيبلي شغل اكيد', 'ضمان اني الاقي شغل', 'ضمان وظيفة'],
+    reply: 'الـ CV بيفتحلك الباب ويوصّلك للمقابلة يا فندم — والمقابلة نفسها على حضرتك 💪 اللي بنضمنه إن سيرتك تبقى في أحسن شكل ممكن يعلّي فرصتك جداً: تعديلات مجانية لحد ما ترضى 100% + استرداد لو مش عاجباك 🩵',
+    category: 'services',
+  },
+  {
+    id: 'ats_vs_standard',
+    // Interrogative/comparative phrase forms only — a bare 'ats والعادي' hijacked purchase-intent
+    // messages ("عايز الats والعادي مع بعض بكام") with an off-topic comparison + wrong implied price.
+    triggerKeywords: ['الفرق بين ats', 'الفرق بين الats', 'الفرق بين ال ats', 'فرق بين ats', 'الفرق بين ال ats والعادي', 'ats ولا العادي', 'الفرق بين 200 و250', 'الفرق بين 200 و 250', 'الفرق بين 250 و200', 'الفرق بين ٢٠٠ و٢٥٠', 'ats ولا standard', 'standard ولا ats'],
+    reply: 'الـ Standard (200 ج) تصميم أنيق بألوان وصورة — مناسب للشركات الصغيرة والمتوسطة. الـ ATS (250 ج) مصمّم يعدّي أنظمة الفلترة الآلية بتاعة الشركات الكبيرة وبيشمل Cover Letter مجاني 📄 حضرتك بتقدّم على شركات كبيرة ولا صغيرة؟',
+    category: 'services',
+  },
 ];
 
 /**

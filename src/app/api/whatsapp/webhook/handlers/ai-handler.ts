@@ -579,6 +579,10 @@ export function scheduleAiProcessing(
 
             // Get starred replies for few-shot examples (manual selections from moderator)
             let starredExamples = '';
+            // Message-matched knowledge (objection playbook + field/LinkedIn expertise). Kept
+            // SEPARATE from the generic examples so it survives the EXAMPLES_CHAR_BUDGET cut below —
+            // it is the content most relevant to THIS message.
+            let priorityKnowledge = '';
             try {
               const { getStarredReplies } = await import('@/lib/whatsapp-firestore');
               const starred = await getStarredReplies();
@@ -632,8 +636,28 @@ export function scheduleAiProcessing(
                 const { matchObjection, formatPlaybookForPrompt } = await import('@/lib/objection-playbook');
                 const matched = matchObjection(messageText);
                 if (matched) {
-                  starredExamples += `\n\n${formatPlaybookForPrompt([matched])}`;
+                  priorityKnowledge += `\n\n${formatPlaybookForPrompt([matched])}`;
                   console.log(`[playbook] matched objection: ${matched.id}`);
+                }
+              } catch { /* ignore */ }
+
+              // Inject field expertise (ATS / HR / أنواع / الخليج) — keyword-gated, zero cost otherwise
+              try {
+                const { getFieldKnowledge } = await import('@/lib/field-knowledge');
+                const fieldBlock = getFieldKnowledge(messageText);
+                if (fieldBlock) {
+                  priorityKnowledge += `\n\n${fieldBlock}`;
+                  console.log('[field-knowledge] injected for matching message');
+                }
+              } catch { /* ignore */ }
+
+              // Inject LinkedIn service knowledge — keyword-gated (was defined but never wired)
+              try {
+                const { getLinkedInKnowledge } = await import('@/lib/linkedin-knowledge');
+                const liBlock = getLinkedInKnowledge(messageText);
+                if (liBlock) {
+                  priorityKnowledge += `\n\n${liBlock}`;
+                  console.log('[linkedin-knowledge] injected for matching message');
                 }
               } catch { /* ignore */ }
             } catch (ragErr) {
@@ -716,9 +740,14 @@ export function scheduleAiProcessing(
             if (conversationHistory.length > HISTORY_CHAR_BUDGET) {
               conversationHistory = conversationHistory.slice(-HISTORY_CHAR_BUDGET);
             }
-            if (starredExamples.length > EXAMPLES_CHAR_BUDGET) {
-              starredExamples = starredExamples.slice(0, EXAMPLES_CHAR_BUDGET);
+            // Protect the message-matched knowledge from the budget cut: reserve its length first,
+            // truncate only the generic examples, then prepend the knowledge so it is never dropped.
+            const reservedKnowledge = priorityKnowledge.slice(0, EXAMPLES_CHAR_BUDGET);
+            const genericExamplesBudget = Math.max(0, EXAMPLES_CHAR_BUDGET - reservedKnowledge.length);
+            if (starredExamples.length > genericExamplesBudget) {
+              starredExamples = starredExamples.slice(0, genericExamplesBudget);
             }
+            starredExamples = [reservedKnowledge, starredExamples].filter(Boolean).join('\n\n');
 
             // Price-strategy experiment directive (inert unless this conversation is bucketed).
             let priceStrategyInstructions = settings.customInstructions || '';

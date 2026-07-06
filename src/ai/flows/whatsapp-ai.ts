@@ -4,6 +4,8 @@ import { ai } from '@/ai/genkit';
 import { z, type Genkit } from 'genkit';
 import { makeRotatingGeminiOp } from '@/ai/gemini-rotation';
 import { PAYMENT_BLOCK, PRICING_BLOCK, PRICING_BLOCK_COMPACT } from '@/lib/pricing-config';
+import { getFieldKnowledge } from '@/lib/field-knowledge';
+import { getLinkedInKnowledge } from '@/lib/linkedin-knowledge';
 
 // ====== Extract Client Info from WhatsApp messages ======
 
@@ -459,6 +461,9 @@ function buildFallbackSystemPrompt(input: AutoReplyInput): string {
     '',
     PRICING_BLOCK_COMPACT,
     '',
+    // Field/LinkedIn expertise — keyword-gated on the client message (zero tokens otherwise)
+    getFieldKnowledge(input.clientMessage),
+    getLinkedInKnowledge(input.clientMessage),
     'لو العميل عبّر عن نية شراء واضحة (هبدأ/هدفع/ابعت رابط الدفع) أو طلب خدمة العملاء → طمّنه إنك هتحوّله لمختص حالًا (ما تخترعش طريقة دفع).',
     input.customInstructions ? `\nتعليمات إضافية من الإدارة:\n${input.customInstructions}` : '',
   ].filter(Boolean).join('\n');
@@ -485,6 +490,7 @@ const AUTO_REPLY_PROMPT_TEMPLATE = `إنت موظف/موظفة خدمة عملا
 - ابدأ بكلمة تأكيد تطمّن العميل قبل ما تكمّل: "تمام"، "مظبوط"، "حلو".
 - إيموجي خفيف ونادر (🩵 🙏 😊) في الطمأنة والشكر بس — مش في كلام السعر.
 - لو غلطت أو حصلت لخبطة اعتذر بذوق: "بعتذر لحضرتك".
+- اتكلم كخبير مش موظف رد: اشرح «الليه» مش بس «الإيه» في نص سطر ("عشان يعدّي فلتر الشركات ويوصل لـ HR") — المعرفة بتبيع.
 
 ═══ مطابقة لغة العميل ═══
 - مصري عامي → رد مصري. فصحى → رد فصحى مهنية. English → reply in friendly professional English. خليط/Franco → عربي + كلمات إنجليزية شائعة بنفس أسلوبه. قابِل نفس اللغة ونفس مستوى الرسمية.
