@@ -358,6 +358,17 @@ export default function TaskDetailsPage() {
   const handleUpdateStatus = async () => {
     if (!task || newStatus === task.status) return;
 
+    // حماية: المصمم يستطيع فقط تحويل المهمة لـ submitted — تقدّم المراجعة (to_review/done)
+    // صلاحية حصرية للمشرف/الأدمن. (يعكس قاعدة DESIGNER_SUBMIT_ONLY على السيرفر)
+    if (user?.role === 'designer' && ['to_review', 'done'].includes(newStatus)) {
+      toast({
+        variant: 'destructive',
+        title: 'غير مسموح',
+        description: 'المصمم يستطيع فقط تسليم المهمة (تم التسليم). تحويلها لمكتمل أو قيد المراجعة من صلاحيات المشرف.',
+      });
+      return;
+    }
+
     // QC تنبيه فقط (غير إلزامي) عند التحويل لـ done
     if (newStatus === 'done') {
       try {
