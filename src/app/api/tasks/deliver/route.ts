@@ -43,9 +43,9 @@ export async function POST(request: NextRequest) {
   const override = body?.override === true && op.role === 'admin';
   const overrideReason = typeof body?.overrideReason === 'string' ? body.overrideReason.trim() : '';
 
-  // Designers may only SUBMIT their own work — advancing internal review to
-  // to_review/done is an operator action.
-  if (op.role === 'designer' && wantStatus && wantStatus !== 'submitted') {
+  // Designers may submit their own work or mark it complete — advancing to
+  // internal review (to_review) is an operator action.
+  if (op.role === 'designer' && wantStatus === 'to_review') {
     return NextResponse.json({ error: 'DESIGNER_SUBMIT_ONLY' }, { status: 403 });
   }
 
