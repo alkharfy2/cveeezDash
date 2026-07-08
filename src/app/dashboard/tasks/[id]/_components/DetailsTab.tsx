@@ -452,17 +452,21 @@ export function DetailsTab({
               <SelectContent>
                 <SelectItem value="new">جديد</SelectItem>
                 <SelectItem value="in_progress">قيد التنفيذ</SelectItem>
-                <SelectItem value="submitted">تم التسليم</SelectItem>
-                {/* المصمم يستطيع فقط submit — تقدّم المراجعة (to_review/done) صلاحية مشرف/أدمن */}
+                <SelectItem value="submitted">{user?.role === 'designer' ? 'مرسل للمراجعة' : 'تم التسليم'}</SelectItem>
+                {/* قيد المراجعة — صلاحية مشرف/أدمن فقط */}
                 {user?.role !== 'designer' && (
                   <SelectItem value="to_review">قيد المراجعة</SelectItem>
                 )}
+                <SelectItem value="done">مكتمل</SelectItem>
+                {/* مطلوب تعديل — صلاحية مشرف/أدمن فقط */}
                 {user?.role !== 'designer' && (
-                  <SelectItem value="done">مكتمل</SelectItem>
+                  <SelectItem value="revision">مطلوب تعديل</SelectItem>
                 )}
-                <SelectItem value="revision">مطلوب تعديل</SelectItem>
                 <SelectItem value="rejected">مرفوض</SelectItem>
-                <SelectItem value="cancelled">ملغي</SelectItem>
+                {/* ملغي — صلاحية مشرف/أدمن فقط */}
+                {user?.role !== 'designer' && (
+                  <SelectItem value="cancelled">ملغي</SelectItem>
+                )}
               </SelectContent>
             </Select>
             <Button
