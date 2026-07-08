@@ -453,8 +453,13 @@ export function DetailsTab({
                 <SelectItem value="new">جديد</SelectItem>
                 <SelectItem value="in_progress">قيد التنفيذ</SelectItem>
                 <SelectItem value="submitted">تم التسليم</SelectItem>
-                <SelectItem value="to_review">قيد المراجعة</SelectItem>
-                <SelectItem value="done">مكتمل</SelectItem>
+                {/* المصمم يستطيع فقط submit — تقدّم المراجعة (to_review/done) صلاحية مشرف/أدمن */}
+                {user?.role !== 'designer' && (
+                  <SelectItem value="to_review">قيد المراجعة</SelectItem>
+                )}
+                {user?.role !== 'designer' && (
+                  <SelectItem value="done">مكتمل</SelectItem>
+                )}
                 <SelectItem value="revision">مطلوب تعديل</SelectItem>
                 <SelectItem value="rejected">مرفوض</SelectItem>
                 <SelectItem value="cancelled">ملغي</SelectItem>
