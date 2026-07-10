@@ -107,7 +107,7 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
             </div>
           )}
           {msg.content.caption && (
-            <p className={`${MSG_TEXT} mt-1`}>{msg.content.caption}</p>
+            <p className={`${MSG_TEXT} msg-bidi mt-1`}>{msg.content.caption}</p>
           )}
         </div>
       );
@@ -139,7 +139,7 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
             </div>
           )}
           {msg.content.caption && (
-            <p className={`${MSG_TEXT} mt-1`}>{msg.content.caption}</p>
+            <p className={`${MSG_TEXT} msg-bidi mt-1`}>{msg.content.caption}</p>
           )}
         </div>
       );
@@ -169,7 +169,7 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
           )}
           </div>
           {msg.content.transcription && (
-            <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words border-t border-border/40 pt-1 mt-0.5">📝 {msg.content.transcription}</p>
+            <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words msg-bidi border-t border-border/40 pt-1 mt-0.5">📝 {msg.content.transcription}</p>
           )}
         </div>
       );
@@ -224,7 +224,7 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
             <img src={msg.content.mediaUrl} alt="" className="max-w-[200px] max-h-[220px] object-contain rounded-lg mb-1" />
           )}
           {msg.content.text && (
-            <p className={`${MSG_TEXT} whitespace-pre-wrap break-words`}>{msg.content.text}</p>
+            <p className={`${MSG_TEXT} msg-bidi whitespace-pre-wrap break-words`}>{msg.content.text}</p>
           )}
           {!msg.content.text && !msg.content.mediaUrl && (
             <p>{msg.content.templateName || 'رسالة قالب'}</p>
@@ -248,7 +248,7 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
         return (
           <div className="text-sm space-y-1.5 max-w-xs">
             {msg.content.text && (
-              <p className={`${MSG_TEXT} whitespace-pre-wrap break-words`}>{msg.content.text}</p>
+              <p className={`${MSG_TEXT} msg-bidi whitespace-pre-wrap break-words`}>{msg.content.text}</p>
             )}
             <div className="rounded-md border border-emerald-300/40 dark:border-emerald-700/40 bg-emerald-50/50 dark:bg-emerald-900/20 p-2 space-y-1">
               <p className="text-[10px] uppercase tracking-wide text-emerald-700 dark:text-emerald-400 font-medium">📋 قائمة تفاعلية</p>
@@ -269,7 +269,7 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
       }
       // Inbound interactive (client tapped a button/list row) — show the chosen option (+ description)
       return (
-        <p className={MSG_TEXT}>
+        <p className={`${MSG_TEXT} msg-bidi`}>
           🔘 <span className="font-semibold">{msg.content.buttonReplyTitle || msg.content.text || 'رد تفاعلي'}</span>
           {msg.content.buttonReplyDescription && <span className="text-muted-foreground"> — {msg.content.buttonReplyDescription}</span>}
         </p>
@@ -278,7 +278,7 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
     case 'button':
       return (
         <div className="text-sm">
-          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-500/20 border border-blue-400/30 text-blue-300">
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-500/20 border border-blue-400/30 text-blue-300 msg-bidi">
             🔘 {msg.content.buttonReplyTitle || msg.content.text || 'رد سريع'}
           </span>
         </div>
@@ -306,7 +306,7 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
           </div>
         );
       }
-      return <p className={`${MSG_TEXT} whitespace-pre-wrap break-words`}>{raw || '...'}</p>;
+      return <p className={`${MSG_TEXT} msg-bidi whitespace-pre-wrap break-words`}>{raw || '...'}</p>;
     }
   }
 }
