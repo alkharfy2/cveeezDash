@@ -10,7 +10,7 @@
     },
     {
       "path": "/api/cron/smart-follow-up",
-      "schedule": "0 */2 * * *"
+      "schedule": "0 10 * * *"
     },
     {
       "path": "/api/cron/process-scheduled",

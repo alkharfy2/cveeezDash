@@ -116,14 +116,20 @@ export async function POST(request: NextRequest) {
             // Auto-send if confidence is high enough and auto-send is enabled
             if (settings.autoSendEnabled && aiResponse.shouldAutoSend && aiResponse.confidence >= 0.85) {
               const waId = result.conversationId;
-              const sentId = await salesSendTextMessage(waId, aiResponse.reply);
-              await saveSalesOutboundMessage({
-                to: waId,
-                type: 'text',
-                content: { text: aiResponse.reply },
-                waMessageId: sentId,
-                sentBy: 'ai-claude',
-              });
+              const { getDb } = await import('@/lib/whatsapp-sales-firestore');
+              const convSnap = await getDb().collection('whatsapp_sales_conversations').doc(waId).get();
+              const conv = convSnap.data();
+              const expires = conv?.serviceWindowExpiresAt?.toMillis?.() || 0;
+              if (expires > Date.now()) {
+                const sentId = await salesSendTextMessage(waId, aiResponse.reply);
+                await saveSalesOutboundMessage({
+                  to: waId,
+                  type: 'text',
+                  content: { text: aiResponse.reply },
+                  waMessageId: sentId,
+                  sentBy: 'ai-claude',
+                });
+              }
             }
           } catch (aiError) {
             console.error('[Sales Webhook] AI processing error:', aiError);

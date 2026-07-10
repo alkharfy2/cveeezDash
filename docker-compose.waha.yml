@@ -1,0 +1,50 @@
+# WAHA (WhatsApp HTTP API) — Phase 0 pilot deployment for the cveeez gateway.
+# Run on a small always-on VPS (Hetzner CX22 ~4GB) or any Docker host.
+# Vercel CANNOT host this (needs a persistent 24/7 websocket + volume).
+#
+# ⚠️ Phase 0 task: confirm every env-var NAME below against your deployed image's
+#    OpenAPI (GET /api) + docs — names drift by WAHA version (see WHATSAPP_GATEWAY_PHASE0.md §د).
+#
+# Usage:
+#   1) cp .env.waha.example .env.waha   (then fill the secrets)
+#   2) docker compose -f docker-compose.waha.yml --env-file .env.waha up -d
+#   3) open http://<host>:3000/dashboard  (creds below)
+
+services:
+  waha:
+    image: devlikeapro/waha:latest        # Core (free, all features since 2026.6.1). Pin a tag in prod.
+    container_name: cveeez-waha
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      # --- Auth (send X-Api-Key: <plain> on every request) ---
+      WAHA_API_KEY: ${WAHA_API_KEY}                       # e.g. sha512:<hash> (recommended) or plain
+      # --- Engine: WEBJS = safest ban reputation (needs the phone ONLINE 24/7) ---
+      WHATSAPP_DEFAULT_ENGINE: WEBJS
+      # --- Session persistence (survive redeploys WITHOUT re-scanning QR) ---
+      WAHA_LOCAL_STORE_BASE_DIR: /app/.sessions
+      WAHA_WORKER_RESTART_SESSIONS: "True"
+      WAHA_AUTO_START_DELAY_SECONDS: "5"                  # stagger WEBJS chromium boots
+      # --- Webhook (global; ONE shared HMAC key — adversarial fix §0.5/ب-8) ---
+      WHATSAPP_HOOK_URL: ${WAHA_HOOK_URL}                 # e.g. https://<app>/api/waha/webhook  (Phase 0: a webhook.site URL)
+      WHATSAPP_HOOK_EVENTS: "message,message.ack,session.status"
+      WHATSAPP_HOOK_HMAC_KEY: ${WAHA_HOOK_HMAC_KEY}
+      WHATSAPP_HOOK_RETRIES_POLICY: "exponential"
+      WHATSAPP_HOOK_RETRIES_DELAY_SECONDS: "2"
+      WHATSAPP_HOOK_RETRIES_ATTEMPTS: "15"
+      # --- Media (pilot = local; prod = S3 so URLs don't expire/404) ---
+      WHATSAPP_DOWNLOAD_MEDIA: "true"
+      WHATSAPP_FILES_LIFETIME: "0"                        # 0 = don't auto-delete (default 180s!)
+      # --- UIs (protect dashboard + swagger; these gate the UIs only, not the REST API) ---
+      WAHA_DASHBOARD_USERNAME: ${WAHA_DASHBOARD_USERNAME}
+      WAHA_DASHBOARD_PASSWORD: ${WAHA_DASHBOARD_PASSWORD}
+      WHATSAPP_SWAGGER_USERNAME: ${WAHA_SWAGGER_USERNAME}
+      WHATSAPP_SWAGGER_PASSWORD: ${WAHA_SWAGGER_PASSWORD}
+      WAHA_PRINT_QR: "False"
+      TZ: "Africa/Cairo"
+    volumes:
+      - ./.waha/sessions:/app/.sessions                  # auth/session state (DO NOT lose → re-scan QR)
+      - ./.waha/media:/app/.media                        # downloaded media
+    # For more numbers later: run additional services (waha2, waha3...) each with a
+    # UNIQUE WAHA_WORKER_ID and its OWN volume/DB (shared DB is broken — issue #1675).

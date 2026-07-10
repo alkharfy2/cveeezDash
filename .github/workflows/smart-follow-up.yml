@@ -1,0 +1,15 @@
+name: Smart Follow-Up Engine Cron
+
+on:
+  schedule:
+    - cron: '0 */2 * * *' # Runs every 2 hours
+  workflow_dispatch: # Allows manual trigger from GitHub UI
+
+jobs:
+  run-follow-up:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Smart Follow-Up Endpoint
+        run: |
+          curl -X GET "https://dash.cveeez.com/api/cron/smart-follow-up" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"

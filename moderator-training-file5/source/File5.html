@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<title>CVeeez — الملف 5: لوحة التحكم (التطبيق العملي)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --green:#6aa84f; --green-2:#7cb342; --green-dark:#1f4d24; --green-head:#24603a;
+    --ink:#2b2b2b; --muted:#6b7280;
+    --box-green-bg:#eef6e6; --box-green-bd:#7cb342;
+    --box-blue-bg:#e9f1fb;  --box-blue-bd:#3b6fb0;
+    --box-amber-bg:#fdf5e2; --box-amber-bd:#e0a516;
+    --box-red-bg:#fbeaea;   --box-red-bd:#d94141;
+    --row:#f2f8ec;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;}
+  body{font-family:'Tajawal',sans-serif;color:var(--ink);line-height:1.85;font-size:15px;background:#fff;}
+  .wrap{max-width:820px;margin:0 auto;padding:0 46px;}
+
+  .rhead{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#9aa0a6;
+    border-bottom:1px solid #e6e6e6;padding:10px 0 8px;margin-bottom:22px;}
+  .rhead b{color:#6b7280;font-weight:700;}
+
+  /* COVER */
+  .cover{min-height:880px;display:flex;flex-direction:column;align-items:center;text-align:center;
+    padding-top:96px;page-break-after:always;}
+  .cover .brand{font-weight:900;font-size:66px;color:var(--green-dark);letter-spacing:1px;}
+  .cover .sub{color:#8a8f98;font-size:19px;margin-top:2px;}
+  .cover .rule{width:100%;max-width:640px;height:3px;background:var(--green-2);margin:34px 0;}
+  .cover .banner{background:var(--green);color:#fff;font-weight:700;font-size:18px;padding:9px 34px;border-radius:3px;}
+  .cover h1{font-size:62px;color:var(--green-dark);font-weight:900;margin:26px 0 6px;}
+  .cover .tag{font-size:25px;color:#333;font-weight:700;margin:0;}
+  .cover .topics{color:#7a7f88;font-size:15.5px;margin-top:24px;}
+  .cover .foot-note{color:#9aa0a6;font-style:italic;font-size:14px;margin-top:40px;}
+
+  /* SECTION */
+  .section{padding-top:20px;margin-top:18px;border-top:2px solid #e6ece1;}
+  .section:first-of-type{border-top:none;margin-top:0;padding-top:4px;}
+  .section.newpage{page-break-before:always;border-top:none;margin-top:0;padding-top:4px;}
+  h2.sec{font-size:29px;color:var(--green-dark);font-weight:900;margin:6px 0 16px;break-after:avoid;}
+  .iconbox{background:var(--box-green-bg);border-radius:14px;height:118px;display:flex;align-items:center;justify-content:center;margin:4px 0 14px;break-before:avoid;}
+  .iconbox svg{width:76px;height:76px;}
+  h3.sub{font-size:21px;color:var(--green-dark);font-weight:800;margin:24px 0 8px;break-after:avoid;}
+  h4.subsub{font-size:16.5px;color:#1f2937;font-weight:800;margin:16px 0 2px;}
+  p{margin:9px 0;} .lead{font-size:15.5px;}
+  strong,b{font-weight:700;color:#1c1c1c;}
+  .hl{color:var(--green-dark);font-weight:800;} .hl-red{color:#c0392b;font-weight:800;}
+  ul.bul{margin:9px 24px 9px 0;padding:0;} ul.bul li{margin:5px 0;}
+  ol.steps{margin:9px 22px 9px 0;padding:0;} ol.steps li{margin:6px 0;}
+
+  .box{border-right:6px solid #ccc;border-radius:6px;padding:11px 18px;margin:15px 0;break-inside:avoid;}
+  .box .bt{font-weight:800;font-size:15px;margin-bottom:2px;}
+  .box.green{background:var(--box-green-bg);border-color:var(--box-green-bd);} .box.green .bt{color:#33691e;}
+  .box.blue{background:var(--box-blue-bg);border-color:var(--box-blue-bd);} .box.blue .bt{color:#1e4a8a;}
+  .box.amber{background:var(--box-amber-bg);border-color:var(--box-amber-bd);} .box.amber .bt{color:#9a6b00;}
+  .box.red{background:var(--box-red-bg);border-color:var(--box-red-bd);} .box.red .bt{color:#b02a2a;}
+
+  table{width:100%;border-collapse:collapse;margin:15px 0;font-size:13.5px;}
+  thead th{background:var(--green-head);color:#fff;font-weight:700;padding:9px 12px;text-align:right;}
+  tbody td{padding:8px 12px;border-bottom:1px solid #e3ecd9;vertical-align:top;}
+  tbody tr:nth-child(odd){background:var(--row);}
+  td.k{font-weight:800;color:#1f3d26;white-space:nowrap;}
+
+  .step{margin:18px 0 6px;}
+  .step-h{display:flex;align-items:center;gap:11px;margin-bottom:9px;break-after:avoid;}
+  .chip{flex:none;width:32px;height:32px;border-radius:9px;background:var(--green);color:#fff;font-weight:800;font-size:16px;display:flex;align-items:center;justify-content:center;}
+  .step-h .t{font-size:17.5px;font-weight:800;color:var(--green-dark);}
+  .figure{border:1px solid #d9e0d2;border-radius:10px;overflow:hidden;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.06);max-width:520px;margin-inline:auto;page-break-inside:avoid;}
+  .figure .bar{height:24px;background:#eef1ee;border-bottom:1px solid #e0e4de;display:flex;align-items:center;gap:6px;padding:0 10px;}
+  .figure .bar i{width:8px;height:8px;border-radius:50%;background:#cfd4cd;display:inline-block;}
+  .figure img{display:block;width:100%;height:auto;}
+  .figure.narrow{max-width:198px;margin-inline:auto;}
+  .figure .ph{height:280px;display:flex;align-items:center;justify-content:center;color:#9aa7b0;font-size:14px;border:2px dashed #c7d0d8;background:#f7f9fb;margin:6px;border-radius:6px;}
+  .cap{font-size:12.5px;color:#8a8f98;margin:7px 2px 0;text-align:center;}
+  .benefit{background:var(--box-green-bg);border:1px solid #cfe3ba;border-right:6px solid var(--green-2);border-radius:6px;padding:10px 16px;margin:11px 0 4px;page-break-inside:avoid;}
+  .benefit .bt{font-weight:800;color:#33691e;font-size:14.5px;}
+  .benefit p{margin:3px 0 0;font-size:14.5px;}
+  .divider{height:1px;background:#e8ece3;margin:24px 0;}
+
+  @media print{
+    .wrap{max-width:none;padding:0;}
+    .rhead{display:none;}
+    a{color:inherit;text-decoration:none;}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<!-- ==================== COVER ==================== -->
+<div class="cover">
+  <div class="brand">CVeeez</div>
+  <div class="sub">سلسلة تدريب المودريتور المحترف</div>
+  <div class="rule"></div>
+  <div class="banner">الملف الخامس — التطبيق العملي</div>
+  <h1>لوحة التحكم</h1>
+  <p class="tag">دليلك خطوة بخطوة — وإيه العائد من كل خطوة</p>
+  <div class="topics">الإنبوكس • الطابور الساخن • القوالب • المتابعة • تسجيل الأوردر • قياس أدائك</div>
+  <div class="foot-note">ملف داخلي — للاستخدام المؤسسي فقط — إصدار 2026</div>
+</div>
+
+<!-- ==================== INTRO ==================== -->
+<div class="section">
+  <div class="rhead"><span><b>CVeeez</b> — الملف 5: لوحة التحكم</span><span>قبل ما تبدأ</span></div>
+  <h2 class="sec">قبل ما تبدأ — من المهارة للأداة</h2>
+  <p class="lead">في الأربع ملفات اللي فاتت اتعلمت <b>المهارة</b>: تفهم المجال، تمشي في المحادثة، تهندل الاعتراض،
+    وتدير 100 محادثة من غير ما تحترق. الملف ده مختلف — مش هيعلّمك مهارة جديدة، هيوريك <b>الأداة</b> اللي
+    بتطبّق بيها كل ده: <b>لوحة التحكم (الداشبورد)</b>.</p>
+  <p>المودريتور المحترف مش اللي بيعرف يبيع بس — ده اللي بيعرف يستخدم أدواته بسرعة وإتقان. نفس المهارة على
+    داشبورد متسيطر عليها بتقفل ضعف اللي بتقفله وإنت تايه في الشاشات. الملف ده بيخلّي الداشبورد امتداد لإيدك.</p>
+
+  <div class="box blue"><div class="bt">مكمّل مش مكرّر</div>
+    الملفات السابقة علّمتك <b>ليه</b> و<b>إزاي</b> تبيع. الملف ده بيوريك <b>فين</b> بالظبط على الشاشة —
+    كل زر بيعمل إيه، وإيه العائد اللي بيرجعلك من كل خطوة. اقراه وإنت فاتح الداشبورد قدامك وطبّق مع كل صورة.</div>
+
+  <h3 class="sub">كل شاشة = مهارة اتعلمتها</h3>
+  <p>عشان تربط بسرعة: كل جزء في الداشبورد بيقابل مبدأ من اللي اتعلمته. دي الخريطة:</p>
+  <table>
+    <thead><tr><th>الشاشة في الداشبورد</th><th>المهارة اللي بتطبّقها</th><th>من الملف</th></tr></thead>
+    <tbody>
+      <tr><td class="k">الإنبوكس (الواتساب)</td><td>إدارة الـ50-100 محادثة من غير ما تتوه</td><td>الملف 4 · إدارة الحجم</td></tr>
+      <tr><td class="k">طابور الواتساب</td><td>ركّز على العميل الساخن الأول (60/30/10)</td><td>الملف 4 · الأولويات</td></tr>
+      <tr><td class="k">القوالب</td><td>رد بسرعة من غير ما تبان آلي</td><td>الملف 4 · القوالب الذكية</td></tr>
+      <tr><td class="k">المتابعة</td><td>رجّع العميل اللي ماردّش</td><td>الملف 4 · فن المتابعة</td></tr>
+      <tr><td class="k">تسجيل بيع + إنشاء مهمة</td><td>بعد الإغلاق: سجّل صح وسلّم صح</td><td>الملف 4 · بعد الإغلاق</td></tr>
+      <tr><td class="k">نسبتي + المودريتورز</td><td>قيس أداءك وحسّن أرقامك</td><td>الملف 4 · قياس الأداء</td></tr>
+      <tr><td class="k">الـ Co-Pilot + بيانات العميل</td><td>اقرا نفسية العميل وهندل اعتراضه</td><td>الملف 3 · سيكولوجية العميل</td></tr>
+    </tbody>
+  </table>
+
+  <h3 class="sub">خريطة الداشبورد — القائمة الجانبية</h3>
+  <p>أول ما تدخل، القائمة على اليمين هي بوصلتك. دي كل الأقسام اللي هتحتاجها كمودريتور — والملف ده هيمشي معاك فيها واحدة واحدة.</p>
+  <div class="figure narrow"><div class="bar"><i></i><i></i><i></i></div><img src="shots/01-sidebar.png" alt="القائمة الجانبية"><div class="ph">لقطة شاشة — القائمة الجانبية</div></div>
+  <div class="cap">القائمة الجانبية للمودريتور: الرئيسية، الإدارة، المالية، والحساب.</div>
+  <div class="benefit"><div class="bt">📈 العائد</div>
+    <p>لما تحفظ مكان كل حاجة، بتتنقّل بين المهام في ثواني بدل ما تدوّر — وده وقت بيترجم مباشرة لعملاء أكتر بتقفلهم.</p></div>
+
+  <h3 class="sub">محتويات الملف</h3>
+  <ul class="bul">
+    <li>١. الدخول والبداية — أول دقيقة على الداشبورد</li>
+    <li>٢. الصفحة الرئيسية — نظرة على أدائك وفلوسك</li>
+    <li>٣. الإنبوكس — ماكينة الـ50-100 محادثة (الأهم)</li>
+    <li>٤. الطابور الساخن — رتّب أولوياتك</li>
+    <li>٥. القوالب — بسرعة من غير ما تبان آلي</li>
+    <li>٦. المتابعة — رجّع العميل اللي ماردّش</li>
+    <li>٧. تسجيل الأوردر — بعد الإغلاق سجّل صح</li>
+    <li>٨. مهامك — تابع التسليم لحد الآخر</li>
+    <li>٩. المدفوعات — أكّد الفلوس قبل التسليم</li>
+    <li>١٠. متتبع الرفض — اتعلّم من أخطائك</li>
+    <li>١١. قياس أدائك — أرقامك وفلوسك</li>
+    <li>١٢. التقويم والإشعارات — متسيبش حاجة تقع</li>
+    <li>ورقة مرجع سريعة — الداشبورد في صفحة</li>
+  </ul>
+</div>
+
+<!-- ==================== 1. LOGIN ==================== -->
+<div class="section">
+  <div class="rhead"><span><b>CVeeez</b> — الملف 5: لوحة التحكم</span><span>الدخول والبداية</span></div>
+  <h2 class="sec">١. الدخول والبداية — أول دقيقة</h2>
+  <p class="lead">شغلك كله بيبدأ من هنا. صفحة الدخول هي بوابتك للداشبورد، وكل واحد ليه حسابه الخاص —
+    عشان الأداء بتاعك ونسبتك يتحسبوا صح ليك إنت.</p>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">1</div><div class="t">سجّل دخولك بالإيميل والباسورد</div></div>
+    <p>افتح الرابط، دخّل الإيميل وكلمة السر اللي الإدارة أدتهالك، واضغط <b>Log In</b>. الحساب بيفضل مسجّل
+      على جهازك، فمش هتحتاج تدخل كل مرة.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/00-login.png" alt="صفحة الدخول"><div class="ph">لقطة شاشة — صفحة الدخول</div></div>
+    <div class="cap">شاشة الدخول — إيميل + باسورد.</div>
+    <div class="benefit"><div class="bt">📈 العائد من الخطوة دي</div>
+      <p>حسابك الشخصي بيربط كل رد وكل بيعة بيك — يعني كل شغلك بيتسجّل باسمك، ونسبتك آخر الشهر بتتحسب بدقة من غير ما حد ياخد مجهودك.</p></div>
+  </div>
+
+  <div class="box amber"><div class="bt">تحذير</div>
+    متسيبش حسابك مفتوح على جهاز مش بتاعك، ومتديش الباسورد لحد. لو الحساب اتقفل (تعطيل)، ده معناه إن الإدارة عطّلته — كلّم مشرفك.</div>
+</div>
+
+<!-- ==================== 2. HOME ==================== -->
+<div class="section">
+  <div class="rhead"><span><b>CVeeez</b> — الملف 5: لوحة التحكم</span><span>الصفحة الرئيسية</span></div>
+  <h2 class="sec">٢. الصفحة الرئيسية — أداءك في نظرة</h2>
+  <div class="iconbox">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#6aa84f" stroke-width="1.4"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="5" rx="1.5"/><rect x="13" y="10" width="8" height="11" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/></svg>
+  </div>
+  <p class="lead">أول شاشة بتقابلك بعد الدخول. دي «غرفة القيادة» بتاعتك: بتوريك فلوسك، شغلك المفتوح،
+    واللي محتاج تحرّك فيه دلوقتي — كله في مكان واحد. زيّ ما اتعلمت في الملف الرابع: <b>اللي مبيتقاسش مبيتحسّنش</b>.</p>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">1</div><div class="t">اقرا أرقامك من الكروت العلوية</div></div>
+    <p>فوق بتلاقي كروت <b>صافي الأرباح</b> و<b>إجمالي المدفوع</b> و<b>الهدف الشهري</b>، وتحتها مؤشرات:
+      <b>مفتوح للمراجعة</b>، <b>متأخرة</b>، <b>تسليمات اليوم</b>، <b>مدفوعات غير مربوطة</b>.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/03-dashboard-home.png" alt="الصفحة الرئيسية"><div class="ph">لقطة شاشة — الصفحة الرئيسية</div></div>
+    <div class="cap">لوحة تحكم المودريتور: كروت الفلوس + مؤشرات الشغل + أقرب المهام.</div>
+    <div class="benefit"><div class="bt">📈 العائد من الخطوة دي</div>
+      <p>في ثانية بتعرف واقف فين: فلوسك، شغلك المتأخر، واللي محتاج تصرّف. ده بيخلّيك تبدأ يومك بأولويات واضحة بدل ما تشتغل عشوائي.</p></div>
+  </div>
+
+  <div class="box amber"><div class="bt">تحذير — الأرقام تقديرية</div>
+    الشريط الأصفر بيقولك إن الأرقام <b>قبل خصم تكلفة الإعلان</b>، فالراتب الفعلي بيكون أقل وبيتحدّث لما المحاسبة تعتمده. متعتمدش على الرقم التقديري في حساباتك.</div>
+
+  <div class="box green"><div class="bt">القاعدة الذهبية</div>
+    كارت <b>«مدفوعات غير مربوطة»</b> لو رقمه أحمر — اضغط عليه واربط الدفعات فورًا. كل دفعة غير مربوطة = فلوس مش محسوبة في نسبتك.</div>
+</div>
+
+<!-- ==================== 3. INBOX ==================== -->
+<div class="section">
+  <div class="rhead"><span><b>CVeeez</b> — الملف 5: لوحة التحكم</span><span>الإنبوكس — ماكينة المحادثات</span></div>
+  <h2 class="sec">٣. الإنبوكس — ماكينة الـ50-100 محادثة</h2>
+  <div class="iconbox">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#6aa84f" stroke-width="1.4"><path d="M21 11.5a8.38 8.38 0 0 1-8.5 8.5 8.5 8.5 0 0 1-3.6-.8L3 21l1.9-5.4A8.5 8.5 0 1 1 21 11.5z"/><path d="M8 10h8M8 13h5" stroke-linecap="round"/></svg>
+  </div>
+  <p class="lead">دي أهم شاشة في يومك، وهتقضي فيها أغلب وقتك. كل محادثات الواتساب بتتجمع هنا مرتّبة عشان
+    <b>متسيبش عميل يقع</b>. زيّ ما قال الملف الرابع: الفوضى بتضيّع عملاء أكتر من قلة المهارة — والشاشة دي هي نظامك ضد الفوضى.</p>
+
+  <div class="box blue"><div class="bt">مكمّل مش مكرّر</div>
+    الملف الرابع علّمك <b>مبادئ</b> إدارة الحجم (الطوابير، الرد على الجديد الأول، اقفل الحلقات المفتوحة). هنا هتشوف <b>الأزرار</b> اللي بتنفّذ بيها المبادئ دي بالظبط.</p></div>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">1</div><div class="t">اقرا الشاشة: قائمة المحادثات + الشات</div></div>
+    <p>الشاشة مقسّمة نصّين: على اليمين <b>قائمة المحادثات</b> (كل عملائك)، وعلى الشمال <b>الشات</b> المفتوح.
+      كل صف في القائمة فيه: اسم العميل، آخر رسالة، الوقت، <b>عدّاد أخضر</b> للرسائل غير المقروءة، وتصنيف
+      (<b>🔥 ساخن / 🟡 دافي / 🔵 بارد</b>).</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/10-wa-inbox.png" alt="الإنبوكس"><div class="ph">لقطة شاشة — الإنبوكس</div></div>
+    <div class="cap">قائمة المحادثات على اليمين، والشات على الشمال.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>كل عملائك في شاشة واحدة بحالة واضحة لكل واحد. ده أول شرط عشان تدير 100 محادثة من غير ما حد يقع منك.</p></div>
+  </div>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">2</div><div class="t">اشتغل بالفلاتر — طابور طابور مش عشوائي</div></div>
+    <p>فوق القائمة فيه فلاتر بتقسّم شغلك لطوابير: <b>💬 محادثاتي</b> (اللي مسندة ليك + غير المسندة)،
+      حالة (<b>مفتوحة / انتظار / محلولة / غير مقروء</b>)، تاجات (<b>⭐ VIP · 🔥 عاجل · 💰 مبيعات · 💳 اشترى</b>)،
+      وقنوات (سيفيز / برومبت / ماسنجر). فيه كمان بحث بالاسم أو الرقم.</p>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>بدل ما تقفز عشوائي بين 60 محادثة، بتشتغل طابور واضح: الجديد الأول، بعدين المنتظر، بعدين المتابعة. ده بالظبط «نظام الطوابير» من الملف الرابع.</p></div>
+  </div>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">3</div><div class="t">افتح المحادثة ورد — يدوي أو قالب أو سلاش</div></div>
+    <p>دوس على أي محادثة تفتح الشات. تحت فيه مكان الكتابة، ومعاه أدوات: <b>إرسال قالب</b>، إيموجي، مرفقات،
+      <b>ردود سريعة</b>، وتسجيل صوت. تقدر تكتب <b>/</b> عشان تنده قالب سريع من غير ما تسيب الكيبورد.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/11-wa-chat.png" alt="الشات"><div class="ph">لقطة شاشة — الشات المفتوح</div></div>
+    <div class="cap">الشات: هيدر فيه أزرار العميل، والرسائل، ومكان الكتابة تحت.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>كل أدوات الرد في مكان واحد تحت إيدك — بترد أسرع، والرد الأسرع (خصوصًا على الجديد) بيرفع نسبة التحويل زيّ ما اتعلمت.</p></div>
+  </div>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">4</div><div class="t">استخدم القالب الذكي — بسرعة من غير ما تبان آلي</div></div>
+    <p>اضغط <b>إرسال قالب</b> عشان تختار رد جاهز للمواقف المتكررة (ترحيب، شرح ATS، خطوات الدفع). القالب
+      بيتملّى تلقائيًا ببيانات العميل زيّ <b>{clientName}</b> — إنت بس تخصّصه وتبعت.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/12-wa-template.png" alt="اختيار قالب"><div class="ph">لقطة شاشة — اختيار قالب</div></div>
+    <div class="cap">قائمة القوالب الجاهزة — تختار وتخصّص وتبعت في ثواني.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>بتوفّر وقت الكتابة في الردود الروتينية، وفي نفس الوقت العميل بيحس إنه مكتوبله هو (بفضل التخصيص) — القالب + التخصيص = السر من الملف الرابع.</p></div>
+  </div>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">5</div><div class="t">استعِن بالـ Co-Pilot لاقتراح رد</div></div>
+    <p>فوق الشات فيه شريط <b>Co-Pilot</b>. اضغط <b>اقترح رد</b> فيطلّعلك 2-3 ردود جاهزة مبنية على المحادثة.
+      كل اقتراح تقدر <b>تعدّله</b> قبل ما تبعته. وفيه <b>Mistake-Guard</b> بينبّهك لو رايح تبعت رد فيه غلط.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/14-wa-copilot.png" alt="Co-Pilot"><div class="ph">لقطة شاشة — الـ Co-Pilot</div></div>
+    <div class="cap">الـ Co-Pilot بيقترح ردود — إنت تراجع وتعدّل وتبعت.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>بياخد بيدك في الرد الصعب أو وقت الزحمة، فبتفضل سريع ومتّسق — بس القرار والصياغة النهائية ليك إنت عشان تفضل إنسان بتكلّم إنسان.</p></div>
+  </div>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">6</div><div class="t">افهم العميل من «بيانات العميل»</div></div>
+    <p>زر <b>بيانات العميل</b> بيفتح لوحة على الجنب فيها: المهمة المرتبطة، تقييم الجودة، <b>مصدر الإعلان</b>
+      (الحملة اللي جه منها)، بياناته، وعدد مهامه السابقة. ده بيديك سياق كامل قبل ما ترد.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/13-wa-clientinfo.png" alt="بيانات العميل"><div class="ph">لقطة شاشة — بيانات العميل</div></div>
+    <div class="cap">لوحة بيانات العميل: مصدره، مهامه، وتقييمه.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>لما تعرف مصدر العميل وتاريخه، بتكلّمه صح من أول رسالة (الملف 3: اقرا العميل). عميل قديم رجع؟ عميل من حملة معينة؟ ده بيغيّر أسلوبك ويرفع فرصة الإغلاق.</p></div>
+  </div>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">7</div><div class="t">حدّد مرحلة العميل — «+ عميل محتمل»</div></div>
+    <p>لكل محادثة حالة واضحة: اضغط <b>+ عميل محتمل</b> عشان تسجّله في خط المتابعة، وبعدين غيّر مرحلته
+      (<b>جديد → في محادثة → يفكر → تم البيع → خسارة</b>) مع تقدّم الكلام.</p>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>محادثة من غير حالة بتضيع. لما تحدّد المرحلة، مفيش عميل بيتنسى، وبتعرف تتابع كل واحد في مكانه الصح — ده «اقفل الحلقات المفتوحة» عمليًا.</p></div>
+  </div>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">8</div><div class="t">قفلت البيعة؟ سجّلها فورًا — «تسجيل بيع»</div></div>
+    <p>أول ما العميل يقول «تمام هبدأ»، اضغط <b>تسجيل بيع</b> عشان توثّق البيعة، وبعدها <b>ربط مهمة</b> أو
+      <b>إنشاء مهمة من المحادثة</b> عشان تحوّلها للمصمم على طول.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/15-wa-registersale.png" alt="تسجيل بيع"><div class="ph">لقطة شاشة — تسجيل بيع</div></div>
+    <div class="cap">نافذة «تسجيل بيع» — بتوثّق الإغلاق وتبدأ خطوة التسليم.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>التسجيل الفوري بيمنع ضياع العميل بين الشيفتات، وبيبدأ عدّاد التسليم بدري = تسليم أسرع وعميل أسعد. وده اللي بيثبت البيعة في نسبتك.</p></div>
+  </div>
+
+  <div class="box red"><div class="bt">القاعدة الذهبية — العداد الأحمر</div>
+    كل رقم أحمر في «غير مقروء» = عميل حماسه بيبرد. صفّر العداد بأسرع ما تقدر، وابدأ بالجديد. الساخن ما بيستناش.</div>
+
+  <div class="box amber"><div class="bt">تحذير — نافذة الـ 24 ساعة</div>
+    لو ظهرلك تنبيه إن «نافذة الـ 24 ساعة انتهت»، يبقى الرد الحر مقفول — لازم تبعت <b>قالب (Template)</b> معتمد. ده نظام واتساب نفسه، مش عطل.</div>
+</div>
+
+<!-- ==================== 4. QUEUE ==================== -->
+<div class="section">
+  <div class="rhead"><span><b>CVeeez</b> — الملف 5: لوحة التحكم</span><span>الطابور الساخن</span></div>
+  <h2 class="sec">٤. الطابور الساخن — رتّب أولوياتك</h2>
+  <div class="iconbox">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#6aa84f" stroke-width="1.4"><path d="M12 3s5 3.5 5 9a5 5 0 0 1-10 0c0-1.8.8-3.4 1.6-4.6C9.4 8.6 12 8 12 3z"/><path d="M12 21a3 3 0 0 0 3-3c0-2-3-4-3-4s-3 2-3 4a3 3 0 0 0 3 3z" fill="#eef6e6"/></svg>
+  </div>
+  <p class="lead">مش كل العملاء بنفس القيمة في نفس اللحظة. الطابور بيرتّبلك المحادثات النشطة <b>حسب نيّة الشراء</b>،
+    فبتصرف طاقتك على اللي قرّبوا يقفلوا الأول — بالظبط قاعدة <b>60/30/10</b> من الملف الرابع.</p>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">1</div><div class="t">اشتغل من فوق لتحت — الأسخن الأول</div></div>
+    <p>الصفحة مقسّمة لمستويات: <b>🔥 ساخن جدًا · 🟠 ساخن · 🟡 دافي · ⚪ بارد</b>، وكل محادثة ليها
+      <b>سكور من 100</b> لنيّة الشراء. اللي عليه علامة <b>🔔 بيستنى رد</b> = أولوية قصوى.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/20-queue.png" alt="الطابور الساخن"><div class="ph">لقطة شاشة — طابور الأولوية</div></div>
+    <div class="cap">المحادثات مرتّبة بالسكور — الأسخن واللي مستني رد في الأول.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>مبتضيّعش وقتك بالتساوي على الكل. بتقفل الساخنين وهما لسه حامية، وده بيرفع عدد اللي بتقفلهم بنفس ساعات الشيفت.</p></div>
+  </div>
+
+  <div class="box green"><div class="bt">القاعدة الذهبية</div>
+    اصرف <b>60%</b> من طاقتك على الساخن، <b>30%</b> على الدافي، <b>10%</b> على البارد. الطابور ده بيعملك الترتيب أوتوماتيك — إنت بس نفّذ من فوق لتحت.</div>
+</div>
+
+<!-- ==================== 5. TEMPLATES ==================== -->
+<div class="section">
+  <div class="rhead"><span><b>CVeeez</b> — الملف 5: لوحة التحكم</span><span>القوالب</span></div>
+  <h2 class="sec">٥. القوالب — سرعة من غير ما تبان آلي</h2>
+  <div class="iconbox">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#6aa84f" stroke-width="1.4"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 7h8M8 11h8M8 15h5" stroke-linecap="round"/><path d="M15.5 18.5l1.5 1.5 3-3" stroke="#7cb342"/></svg>
+  </div>
+  <p class="lead">عشان تدير حجم كبير محتاج قوالب جاهزة توفّر وقتك — بس القالب اللي بيتبعت زيّ ما هو بيبان بارد.
+    الصفحة دي بتديك قوالب جاهزة <b>كأساس</b> تخصّصه بسرعة.</p>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">1</div><div class="t">دوّر، انسخ، أو اعمل قالب جديد</div></div>
+    <p>القوالب متقسّمة لفئات (<b>ترحيب · تحديث الحالة · الدفع · التسليم · متابعة · مخصص</b>). دوّر أو فلتر،
+      انسخ القالب اللي محتاجه، أو اضغط <b>قالب جديد</b> لواحد بتاعك. استخدم متغيرات زيّ <b>{clientName}</b> و
+      <b>{taskId}</b> بتتبدّل تلقائيًا.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/21-templates.png" alt="القوالب"><div class="ph">لقطة شاشة — صفحة القوالب</div></div>
+    <div class="cap">قوالب الرسائل بالفئات — جاهزة للنسخ والتخصيص.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>بتقفل ردودك المتكررة في ثواني وبجودة ثابتة، وتفضّل طاقتك للمحادثات اللي محتاجة إقناع فعلي. ده بيرفع سرعتك من غير ما تنزل جودتك.</p></div>
+  </div>
+
+  <div class="box amber"><div class="bt">تحذير — نسخ ولصق أعمى</div>
+    متبعتش نفس القالب زيّ ما هو لعميلين في نفس الوقت. دايمًا ضيف اسم العميل ولمسة من موقفه. دقيقتين تخصيص بيفرقوا بين عميل بيحس إنك مهتم وعميل بيحس إنه رقم.</div>
+</div>
+
+<!-- ==================== 6. FOLLOW-UP ==================== -->
+<div class="section">
+  <div class="rhead"><span><b>CVeeez</b> — الملف 5: لوحة التحكم</span><span>المتابعة</span></div>
+  <h2 class="sec">٦. المتابعة — رجّع العميل اللي ماردّش</h2>
+  <div class="iconbox">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#6aa84f" stroke-width="1.4"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></svg>
+  </div>
+  <p class="lead">معظم البيعات بتتقفل في المتابعة مش في الرسالة الأولى. الصفحة دي هي <b>خط أنابيب</b> عملائك:
+    بتشوف كل واحد في أي مرحلة، وتحرّكه للأمام لحد ما يقفل — عشان محدش يقع في النص.</p>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">1</div><div class="t">حرّك العميل بين المراحل بالسحب</div></div>
+    <p>البورد فيه 5 أعمدة: <b>جديد → في محادثة → يفكر → تم البيع → خسارة</b>. اسحب كارت العميل من عمود
+      لعمود مع تقدّم الكلام. لما تسحبه على <b>خسارة</b> بيسألك السبب، ولما تسحبه على <b>تم البيع</b> بيفتحلك تسجيل الأوردر.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/22-followup.png" alt="المتابعة"><div class="ph">لقطة شاشة — خط المتابعة</div></div>
+    <div class="cap">بورد المتابعة: كل عميل في مرحلته، بتسحبه للأمام.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>بتشوف بعينك مين محتاج متابعة النهاردة، ومحدش بيتنسى. تسجيل سبب الخسارة كمان بيعلّمك تصلّح نقطة ضعفك (سعر؟ عدم رد؟) وتقفل أكتر بعد كده.</p></div>
+  </div>
+
+  <div class="box blue"><div class="bt">كادنس المتابعة (من الملف الرابع)</div>
+    بعد ساعات → تذكير لطيف · اليوم التاني → نصيحة بقيمة · بعد 2-3 أيام → عرض · بعد أسبوع → لمسة أخيرة. كل متابعة تضيف قيمة، والتنويع بيخلّيها تحس إنها جديدة مش زنّ.</div>
+</div>
+
+<!-- ==================== 7. REGISTER ORDER ==================== -->
+<div class="section">
+  <div class="rhead"><span><b>CVeeez</b> — الملف 5: لوحة التحكم</span><span>تسجيل الأوردر</span></div>
+  <h2 class="sec">٧. تسجيل الأوردر — بعد الإغلاق سجّل صح</h2>
+  <div class="iconbox">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#6aa84f" stroke-width="1.4"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>
+  </div>
+  <p class="lead">الإغلاق مش نهاية شغلك — بعده خطوة مهمة: تسجّل الأوردر صح عشان يوصل للمصمم المناسب بسرعة.
+    التأخير أو النقص في التسجيل بيأخّر التسليم كله.</p>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">1</div><div class="t">الطريق السريع — «إنشاء سريع» (Ctrl+Shift+N)</div></div>
+    <p>اضغط زر <b>إنشاء سريع</b> (أو <b>Ctrl+Shift+N</b>) فتفتح نافذة صغيرة: اسم العميل، رقمه،
+      <b>ربط المحادثة</b> (إلزامي)، نوع الخدمة، وقت التسليم، والمبلغ. اضغط <b>حفظ</b> — والنظام بيوزّع المهمة على مصمم تلقائيًا.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/04-quick-create.png" alt="إنشاء سريع"><div class="ph">لقطة شاشة — إنشاء سريع</div></div>
+    <div class="cap">نافذة «إنشاء مهمة سريع» — أسرع طريقة لتسجيل أوردر.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>بتسجّل الأوردر في أقل من دقيقة من غير ما تسيب الشات، فالمصمم بيبدأ بدري والعميل بياخد تسليمه أسرع. السرعة هنا = سمعة وتقييم أعلى.</p></div>
+  </div>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">2</div><div class="t">الفورم الكامل لما البيانات كتير</div></div>
+    <p>لو الأوردر محتاج تفاصيل أكتر (خدمات متعددة، بيانات عميل كاملة، إيصالات دفع)، افتح <b>الفورم الكامل</b>.
+      فيه <b>مستخرج AI</b> بتلزق فيه المحادثة فيملّى الحقول لوحده، وبوابة بتتأكد إن البيانات كاملة قبل الحفظ.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/24-create-task.png" alt="فورم إنشاء المهمة"><div class="ph">لقطة شاشة — الفورم الكامل</div></div>
+    <div class="cap">فورم تسجيل المهمة الكامل — بيانات العميل، الخدمات، والمالية.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>البيانات الكاملة من أول مرة بتمنع رجعة المصمم ليك وتأخير التسليم. اجمع كل حاجة مرة واحدة = شغل بيمشي من غير عرقلة.</p></div>
+  </div>
+
+  <div class="box green"><div class="bt">القاعدة الذهبية</div>
+    <b>ربط المحادثة إلزامي.</b> كل أوردر لازم يترتبط بمحادثة العميل (أو يتعلّم «رقم خارجي»). ده بيخلّي كل حاجة متتبّعة، والدفعات تتربط صح، ونسبتك تتحسب مظبوط.</div>
+</div>
+
+<!-- ==================== 8. TASKS ==================== -->
+<div class="section">
+  <div class="rhead"><span><b>CVeeez</b> — الملف 5: لوحة التحكم</span><span>مهامك</span></div>
+  <h2 class="sec">٨. مهامك — تابع التسليم لحد الآخر</h2>
+  <p class="lead">الأوردر اللي سجّلته لازم توصّله لحد التسليم. صفحات المهام بتخلّيك تتابع كل أوردر: مين المصمم،
+    امتى التسليم، وحالة الجودة — عشان محدش يقع بين الشيفتات.</p>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">1</div><div class="t">«مهامي» — شغلك إنت كمشرف</div></div>
+    <p>صفحة <b>مهامي</b> بتوريك المهام المسندة ليك بحالاتها (جديد / قيد التنفيذ / مكتمل)، مع <b>ميعاد التسليم</b>
+      و<b>الديدلاين</b> ونسبة اكتمال البيانات وتقييم الجودة.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/25-my-tasks.png" alt="مهامي"><div class="ph">لقطة شاشة — مهامي</div></div>
+    <div class="cap">مهامي: كل أوردر بحالته وميعاده وتقييمه.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>بتعرف في لحظة إيه المتأخر واللي محتاج متابعة، فبتلحق العميل قبل ما الديدلاين يعدّي — وده بيحميك من الشكاوى والتقييم الوحش.</p></div>
+  </div>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">2</div><div class="t">افتح تفاصيل المهمة — كل حاجة عن الأوردر</div></div>
+    <p>دوس على أي مهمة تفتح تفاصيلها: شريط تقدّم الحالة، تبويبات (<b>التفاصيل · الملفات · التسليم والجودة ·
+      المالية · التعليقات</b>)، وزر <b>محادثة واتساب</b> يرجّعك لشات العميل على طول.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/27-task-detail.png" alt="تفاصيل المهمة"><div class="ph">لقطة شاشة — تفاصيل المهمة</div></div>
+    <div class="cap">صفحة تفاصيل المهمة بتبويباتها.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>كل حاجة عن الأوردر في مكان واحد ومربوطة بشات العميل — فبترد على أي سؤال منه فورًا وبمعلومة صح، من غير ما تدوّر.</p></div>
+  </div>
+</div>
+
+<!-- ==================== 9. PAYMENTS ==================== -->
+<div class="section">
+  <div class="rhead"><span><b>CVeeez</b> — الملف 5: لوحة التحكم</span><span>المدفوعات</span></div>
+  <h2 class="sec">٩. المدفوعات — أكّد الفلوس قبل التسليم</h2>
+  <p class="lead">قاعدة ثابتة: <b>مفيش تسليم قبل تأكيد الدفع</b>. الصفحة دي بتساعدك تطابق رسائل الدفع (SMS)
+    والعمليات غير الموثّقة مع الأوردرات، عشان كل جنيه يبقى محسوب ومربوط.</p>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">1</div><div class="t">طابِق رسائل الدفع مع الأوردر</div></div>
+    <p>الصفحة فيها تبويبين: <b>رسائل المدفوعات</b> (SMS) و<b>عمليات غير موثّقة</b>. راجع كل دفعة واربطها
+      بالمهمة الصح.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/28-payment.png" alt="التحقق من المدفوعات"><div class="ph">لقطة شاشة — التحقق من المدفوعات</div></div>
+    <div class="cap">التحقق من المدفوعات: طابِق الـ SMS بالأوردر.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>الدفع المربوط بيتحسب في نسبتك، وبيفتح التسليم بأمان. ده بيحميك وبيحمي الشركة من التسليم بالغلط أو من فلوس ضايعة مش محسوبة.</p></div>
+  </div>
+</div>
+
+<!-- ==================== 10. REJECTION ==================== -->
+<div class="section">
+  <div class="rhead"><span><b>CVeeez</b> — الملف 5: لوحة التحكم</span><span>متتبع الرفض</span></div>
+  <h2 class="sec">١٠. متتبع الرفض — اتعلّم من أخطائك</h2>
+  <p class="lead">الرفض مش فشل — ده معلومة. الصفحة دي بتجمّع أسباب رفض العملاء للتسليمات عشان تشوف النمط
+    وتشتغل على نقطة ضعفك، بالظبط زيّ «حدّد نقطة ضعفك» في الملف الرابع.</p>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">1</div><div class="t">اقرا أسباب الرفض والنمط</div></div>
+    <p>فوق كروت: <b>إجمالي الرفض · أكثر سبب شائع · مصممين متأثرين · فئات الرفض</b>، وتحتها
+      <b>توزيع الأسباب</b> و<b>سجل تفصيلي</b> بكل حالة ومربوط بالمهمة.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/29-rejection.png" alt="متتبع الرفض"><div class="ph">لقطة شاشة — متتبع الرفض</div></div>
+    <div class="cap">متتبع الرفض: الأسباب، النمط، والسجل التفصيلي.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>لما تعرف أكتر سبب بيتكرر، بتصلّحه من الجذر — فبتقل تسليماتك المرفوضة، ويرتفع رضا العميل وتقييمك (اللي بيأثر على مكافأتك).</p></div>
+  </div>
+</div>
+
+<!-- ==================== 11. PERFORMANCE ==================== -->
+<div class="section">
+  <div class="rhead"><span><b>CVeeez</b> — الملف 5: لوحة التحكم</span><span>قياس أدائك</span></div>
+  <h2 class="sec">١١. قياس أدائك — أرقامك وفلوسك</h2>
+  <div class="iconbox">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#6aa84f" stroke-width="1.4"><path d="M4 19V5" stroke-linecap="round"/><path d="M4 19h16" stroke-linecap="round"/><path d="M7 16l4-5 3 3 5-7" stroke="#7cb342"/></svg>
+  </div>
+  <p class="lead">المودريتور المحترف بيقيس نفسه ويشتغل على نقط ضعفه. عندك شاشتين للقياس: <b>المودريتورز</b>
+    (نشاطك المباشر) و<b>نسبتي</b> (فلوسك). لو مش عارف أرقامك، مش هتعرف تحسّنها.</p>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">1</div><div class="t">تابع نشاطك من «المودريتورز»</div></div>
+    <p>شاشة <b>المودريتورز</b> بتوريك مين شغّال دلوقتي، وسجل شغلك اليوم: <b>فتح الساعة، مدة الشغل، عدد
+      الفترات، ردود اليوم، عملاء اليوم</b>. فيه كمان تبويب <b>الحضور والانضباط</b>.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/30-live.png" alt="المودريتورز"><div class="ph">لقطة شاشة — المودريتورز (مباشر)</div></div>
+    <div class="cap">سجل الشغل المباشر: ردودك وعملاءك وفتراتك.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>بتشوف إنتاجيتك بالأرقام (ردود/عملاء)، فتقدر تقارن نفسك بنفسك كل يوم وتشتغل على نقطة واحدة (مثلاً سرعة الرد) لحد ما تتحسّن.</p></div>
+  </div>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">2</div><div class="t">اعرف فلوسك من «نسبتي»</div></div>
+    <p>صفحة <b>نسبتي</b> بتوريك <b>صافي راتبك</b> للشهر، ونسبتك، ومكافأة التقييمات، و<b>إزاي اتحسب راتبك</b>
+      بالتفصيل، ورسم بيانات آخر 6 شهور، وجدول بمهامك المدفوعة. وفيها زر <b>تحميل PDF</b>.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/31-earnings.png" alt="نسبتي"><div class="ph">لقطة شاشة — نسبتي</div></div>
+    <div class="cap">نسبتك الآن: صافي راتبك وتفاصيل حسابه.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>بتشوف مجهودك متحوّل لفلوس بشكل واضح وشفاف. ده بيحفّزك، وبيخلّيك تركّز على الحاجات اللي بترفع دخلك فعلاً (إغلاق أكتر + تقييمات أحسن).</p></div>
+  </div>
+
+  <div class="box green"><div class="bt">القاعدة الذهبية — التحسّن المستمر</div>
+    قيس أرقامك كل أسبوع، اعرف ضعفك، اشتغل على حاجة واحدة، وكرّر. التحسّن الصغير المستمر بيعمل فرق كبير مع الوقت.</div>
+</div>
+
+<!-- ==================== 12. CALENDAR + NOTIF ==================== -->
+<div class="section">
+  <div class="rhead"><span><b>CVeeez</b> — الملف 5: لوحة التحكم</span><span>التقويم والإشعارات</span></div>
+  <h2 class="sec">١٢. التقويم والإشعارات — متسيبش حاجة تقع</h2>
+  <p class="lead">آخر حلقة في الماكينة: أدوات بتمنع الحاجات تقع منك. التقويم بيوريك المواعيد، والجرس بينبّهك
+    بأي جديد لحظيًا.</p>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">1</div><div class="t">شوف مواعيدك في «التقويم»</div></div>
+    <p>صفحة <b>التقويم</b> بتوريك المهام على أيامها حسب ميعاد التسليم، مع كروت سريعة: <b>مهام اليوم /
+      الأسبوع / المتأخرة</b>.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/32-calendar.png" alt="التقويم"><div class="ph">لقطة شاشة — التقويم</div></div>
+    <div class="cap">تقويم المهام حسب مواعيد التسليم.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>بتخطّط يومك حوالين المواعيد الحقيقية، فمفيش تسليم بيتأخر فجأة — وده بيحافظ على تقييمك وسمعتك.</p></div>
+  </div>
+
+  <div class="step">
+    <div class="step-h"><div class="chip">2</div><div class="t">تابع الجديد من جرس الإشعارات</div></div>
+    <p>فوق على الشمال فيه <b>جرس الإشعارات</b> بعدّاد أحمر وصوت تنبيه لأي جديد. منه تشوف التنبيهات،
+      وتعلّمها مقروءة.</p>
+    <div class="figure"><div class="bar"><i></i><i></i><i></i></div><img src="shots/05-notifications.png" alt="الإشعارات"><div class="ph">لقطة شاشة — الإشعارات</div></div>
+    <div class="cap">قائمة الإشعارات من الجرس العلوي.</div>
+    <div class="benefit"><div class="bt">📈 العائد</div>
+      <p>بتفضل عارف بأي جديد أول بأول (رسالة، مهمة، تنبيه)، فبترد بسرعة ومحدش بيستنى — والرد السريع هو نص الإغلاق.</p></div>
+  </div>
+</div>
+
+<!-- ==================== REFERENCE SHEET ==================== -->
+<div class="section newpage">
+  <div class="rhead"><span><b>CVeeez</b> — الملف 5: لوحة التحكم</span><span>ورقة مرجع سريعة</span></div>
+  <h2 class="sec">ورقة مرجع سريعة — احفظها</h2>
+  <p class="lead">خلاصة الملف في صفحة واحدة. ارجعلها بسرعة وقت الحاجة.</p>
+
+  <h3 class="sub">أنهي شاشة لأنهي مهمة</h3>
+  <table>
+    <thead><tr><th>لو عايز...</th><th>روح لـ</th><th>العائد الأساسي</th></tr></thead>
+    <tbody>
+      <tr><td class="k">ترد على العملاء</td><td>الإنبوكس (الواتساب)</td><td>كل محادثاتك مرتّبة في مكان واحد</td></tr>
+      <tr><td class="k">تعرف تبدأ بمين</td><td>طابور الواتساب</td><td>الأسخن واللي مستني رد الأول</td></tr>
+      <tr><td class="k">ترد بسرعة</td><td>القوالب / إرسال قالب</td><td>ردود جاهزة تخصّصها في ثواني</td></tr>
+      <tr><td class="k">ترجّع اللي ماردّش</td><td>المتابعة</td><td>كل عميل في مرحلته، محدش بيتنسى</td></tr>
+      <tr><td class="k">تسجّل بيعة</td><td>تسجيل بيع → إنشاء سريع</td><td>تسليم أسرع وبيعة متثبّتة في نسبتك</td></tr>
+      <tr><td class="k">تتابع التسليم</td><td>مهامي / المهام</td><td>مفيش أوردر بيقع أو يتأخر</td></tr>
+      <tr><td class="k">تأكّد الدفع</td><td>التحقق من المدفوعات</td><td>فلوس مربوطة + تسليم آمن</td></tr>
+      <tr><td class="k">تعرف فلوسك</td><td>نسبتي</td><td>راتبك وتفاصيله بشفافية</td></tr>
+    </tbody>
+  </table>
+
+  <h3 class="sub">اختصارات بتوفّر وقتك</h3>
+  <ul class="bul">
+    <li><b>Ctrl + Shift + N</b> — إنشاء مهمة سريع من أي مكان.</li>
+    <li><b>Ctrl + K</b> — قفزة سريعة لأي محادثة في الإنبوكس.</li>
+    <li><b>/</b> داخل مكان الكتابة — نداء قالب/رد سريع.</li>
+    <li><b>Alt + 1/2/3</b> — اختيار اقتراح الـ Co-Pilot.</li>
+  </ul>
+
+  <h3 class="sub">روتين الشيفت على الداشبورد</h3>
+  <table>
+    <thead><tr><th>وقت الشيفت</th><th>اعمل إيه على الداشبورد</th></tr></thead>
+    <tbody>
+      <tr><td class="k">أول 15 دقيقة</td><td>افتح <b>الطابور</b> وامسح: مين ساخن، مين مستني رد، مين جديد.</td></tr>
+      <tr><td class="k">الساعة الأولى</td><td>اقفل الساخنين والجدد من <b>الإنبوكس</b> (طاقتك أعلى دلوقتي).</td></tr>
+      <tr><td class="k">وسط الشيفت</td><td>اشتغل على الدافيين، وحرّك كروت <b>المتابعة</b>.</td></tr>
+      <tr><td class="k">آخر الشيفت</td><td>ابعت المتابعات، سجّل الأوردرات، وراجع <b>مهامي</b> و<b>نسبتي</b>.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="box green"><div class="bt">القاعدة اللي تجمع الملف</div>
+    الداشبورد مش هيبيع بدالك — بس بيخلّي مهارتك تشتغل بسرعة ونظام. <b>المهارة + الأداة = ماكينة بتقفل أكتر</b>.</div>
+</div>
+
+<!-- ==================== CLOSING ==================== -->
+<div class="section newpage">
+  <div class="rhead"><span><b>CVeeez</b> — الملف 5: لوحة التحكم</span><span>الخلاصة</span></div>
+  <h2 class="sec">خلاص كده — إنت جاهز</h2>
+  <p class="lead">دلوقتي عندك الاتنين: <b>المهارة</b> من السلسلة، و<b>الأداة</b> من الملف ده. الداشبورد بقى امتداد
+    لإيدك — بتتنقّل فيه بسرعة، وكل خطوة بتعرف عائدها.</p>
+  <p>ارجع للملف ده كل ما تحتاج، وطبّق مع الشاشة قدامك. المحترف بيتصنع بالممارسة — كل يوم على الداشبورد
+    بتبقى أسرع وأدق، وأرقامك بتحسّن. وريهم إنت قد الدور. 💪</p>
+
+  <div class="rule" style="max-width:none;height:2px;background:#e2e8dd;margin:26px 0 14px;"></div>
+  <div style="text-align:center;">
+    <div style="font-weight:900;font-size:34px;color:var(--green-dark);">CVeeez</div>
+    <div style="color:#8a8f98;font-style:italic;">نساعدك توصل لمقابلات فعلية، مش بس نعدّي الفلتر</div>
+    <div style="color:#9aa0a6;font-size:13px;margin-top:8px;">— نهاية الملف المكمّل: لوحة التحكم —</div>
+  </div>
+</div>
+
+</div>
+<script>
+  // Show the framed screenshot when present; fall back to the labeled placeholder if missing.
+  document.querySelectorAll('.figure').forEach(function(f){
+    var img=f.querySelector('img'), ph=f.querySelector('.ph');
+    if(!img||!ph) return;
+    var ok=function(){ ph.style.display='none'; };
+    var bad=function(){ img.style.display='none'; ph.style.display='flex'; };
+    if(img.complete){ (img.naturalWidth>0?ok:bad)(); }
+    img.addEventListener('load',ok); img.addEventListener('error',bad);
+  });
+</script>
+</body>
+</html>
