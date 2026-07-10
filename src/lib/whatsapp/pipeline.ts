@@ -2,6 +2,7 @@ import { getDb, normalizePhone, Timestamp } from './db';
 import { findClientByPhone } from './conversations';
 import { saveOutboundMessage } from './messages';
 import type { WhatsAppMessageType } from '../types';
+import { SAFETY_BUFFER_MS } from '../smart-follow-up-engine';
 
 // ====== Client & Lead Creation ======
 
@@ -167,6 +168,20 @@ export async function processAutoFollowUps(): Promise<{ sent: number; errors: nu
       try {
         const phone = msg.to;
         if (msg.type === 'text' && msg.content?.text) {
+          // WINDOW GUARD: free-form text messages can only be delivered inside Meta's 24h
+          // customer-service window. Mirrors process-scheduled.ts, with the SAFETY_BUFFER_MS
+          // margin so a send near the edge doesn't land past the cutoff. Template messages
+          // are allowed outside the window, so the guard applies to text only.
+          if (msg.conversationId) {
+            const convSnap = await db.collection('whatsapp_conversations').doc(msg.conversationId).get();
+            const conv = convSnap.data();
+            const windowExpires = conv?.serviceWindowExpiresAt?.toMillis?.() || 0;
+            if (!windowExpires || windowExpires <= Date.now() + SAFETY_BUFFER_MS) {
+              await doc.ref.update({ status: 'failed', errorMessage: 'window_closed' });
+              errors++;
+              continue;
+            }
+          }
           const { sendTextMessage } = await import('@/lib/whatsapp-api');
           const waMessageId = await sendTextMessage(phone, msg.content.text);
           await saveOutboundMessage({
