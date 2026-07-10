@@ -696,12 +696,11 @@ async function processConversationFollowUp(
 
   // 5. ZERO-TEMPLATE IN-WINDOW GATE
   //    We only follow up while the free reply window is still OPEN, so every message is a
-  //    normal free-form text (no Meta template, no cost). Use the 24h service window, or the
-  //    72h CTWA Free-Entry-Point window for ad leads — whichever is later.
+  //    normal free-form text (no Meta template, no cost). We MUST strictly use the 24h 
+  //    service window. The 72h CTWA Free-Entry-Point window is purely a pricing concept; 
+  //    WhatsApp still forbids free-form messages after 24h.
   const serviceWindowExpiresAt = conv.serviceWindowExpiresAt?.toMillis?.() || 0;
-  const fepExpiresAt = conv.fepExpiresAt?.toMillis?.() || 0;
-  const windowOpenUntil = Math.max(serviceWindowExpiresAt, fepExpiresAt);
-  if (!windowOpenUntil || windowOpenUntil <= now) {
+  if (!serviceWindowExpiresAt || serviceWindowExpiresAt <= now) {
     return { type: 'skipped', reason: 'window_closed' };
   }
 

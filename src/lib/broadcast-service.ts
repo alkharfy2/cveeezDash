@@ -393,7 +393,7 @@ export async function getTargetConversations(
     if (!matchesSegment(segment, conv)) continue;
 
     const lastMessageAtMs = toMs(conv.lastMessageAt);
-    const windowOpenUntilMs = Math.max(toMs(conv.serviceWindowExpiresAt), toMs(conv.fepExpiresAt));
+    const windowOpenUntilMs = toMs(conv.serviceWindowExpiresAt);
     const inWindow = windowOpenUntilMs > now;
     // AI-territory guard: the smart-follow-up engine owns in-window leads it can still serve
     // (newer than its lookback) or any lead it's currently awaiting a reply from.
