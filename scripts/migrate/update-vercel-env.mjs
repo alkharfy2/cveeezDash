@@ -38,7 +38,9 @@ const updates = [
   { name: 'NEXT_PUBLIC_FIREBASE_VAPID_KEY',            value: VAPID,                       envs: PROD_ONLY },
   { name: 'FIREBASE_CLIENT_EMAIL',                     value: sa.client_email,             envs: PROD_ONLY },
   { name: 'FIREBASE_PRIVATE_KEY',                      value: sa.private_key,              envs: PROD_ONLY },
-  { name: 'FIREBASE_SERVICE_ACCOUNT',                  value: JSON.stringify(sa),          envs: PROD_ONLY },
+  // FIREBASE_SERVICE_ACCOUNT intentionally REMOVED — re-adding it caused the May 2026
+  // production outage (~43 routes JSON.parse it with no try/catch). The trio above is
+  // the only admin-credential path. Do NOT re-add this var. See FIREBASE_REMIGRATION_PLAN.md §5.
 ];
 
 // Preview env requires a git-branch positional. Empty string "" means "all branches".

@@ -28,6 +28,16 @@ export async function processDueScheduledMessages(limit = 30): Promise<{ sent: n
     try {
       const phone = msg.to;
       if (msg.type === 'text' && msg.content?.text) {
+        if (msg.conversationId) {
+          const convSnap = await db.collection('whatsapp_conversations').doc(msg.conversationId).get();
+          const conv = convSnap.data();
+          const windowExpires = conv?.serviceWindowExpiresAt?.toMillis?.() || 0;
+          if (!windowExpires || windowExpires <= now.toMillis()) {
+            await doc.ref.update({ status: 'failed', errorMessage: 'window_closed' });
+            errors++;
+            continue;
+          }
+        }
         const { sendTextMessage } = await import('@/lib/whatsapp-api');
         const waMessageId = await sendTextMessage(phone, msg.content.text);
         await saveOutboundMessage({

@@ -291,6 +291,7 @@ export interface Task {
   linkedSmsPaymentId2?: string;
   hasUnlinkedPayment?: boolean;
   appliedPaymentMessageIds?: string[]; // رسائل واتساب اللي اتطبّقت دفعاتها (idempotency لمنع الازدواج)
+  appliedPaymentRefs?: string[]; // أرقام مرجعية لرسائل SMS اتطبّقت دفعاتها (idempotency للمطابق التلقائي)
   paymentVerified?: boolean;
   paymentVerificationStatus?: 'pending' | 'matched' | 'mismatched' | 'approved';
   extractedPaymentAmount?: number;

@@ -395,11 +395,13 @@ export async function getTargetConversations(
     const lastMessageAtMs = toMs(conv.lastMessageAt);
     const windowOpenUntilMs = Math.max(toMs(conv.serviceWindowExpiresAt), toMs(conv.fepExpiresAt));
     const inWindow = windowOpenUntilMs > now;
-    // AI-territory guard: the smart-follow-up engine owns in-window leads it can still serve
-    // (newer than its lookback) or any lead it's currently awaiting a reply from.
-    const aiOwned =
+    const is24hWindowOpen = toMs(conv.serviceWindowExpiresAt) > now;
+    // AI-territory guard: the smart-follow-up engine owns leads it can still serve
+    // (must be within the strict 24h window where free-form texts are allowed).
+    const aiOwned = is24hWindowOpen && (
       conv.followUpAwaitingReply === true ||
-      (inWindow && lastMessageAtMs >= now - AI_LOOKBACK_DAYS * dayMs);
+      lastMessageAtMs >= now - AI_LOOKBACK_DAYS * dayMs
+    );
 
     targets.push({
       id: conv.id,

@@ -10,7 +10,7 @@ import type { WhatsAppMessageType } from './types';
 let app: App | undefined;
 let db: ReturnType<typeof getFirestore> | null = null;
 
-function getDb() {
+export function getDb() {
   if (db) return db;
   if (getApps().length > 0) {
     app = getApps()[0];
