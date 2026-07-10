@@ -42,6 +42,10 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
   const msgTimestamp = msg.timestamp
     ? Timestamp.fromMillis(parseInt(msg.timestamp) * 1000)
     : now;
+  // Base the 24h service window on Meta's message timestamp (when present) so the
+  // stored expiry aligns with Meta's actual window instead of webhook-processing
+  // time — eliminates drift from webhook delivery latency.
+  const windowBaseMs = msg.timestamp ? parseInt(msg.timestamp) * 1000 : Date.now();
 
   const messageData = {
     conversationId,
@@ -80,7 +84,7 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
       unreadCount: FieldValue.increment(1),
       messageCount: FieldValue.increment(1),
       isInServiceWindow: true,
-      serviceWindowExpiresAt: Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000),
+      serviceWindowExpiresAt: Timestamp.fromMillis(windowBaseMs + 24 * 60 * 60 * 1000),
       status: 'active',
       updatedAt: now,
     };
@@ -133,7 +137,7 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
       source: isCtwa ? 'ad' : 'unknown',
       entryPoint: isCtwa ? 'ctwa' : 'organic',
       isInServiceWindow: true,
-      serviceWindowExpiresAt: Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000),
+      serviceWindowExpiresAt: Timestamp.fromMillis(windowBaseMs + 24 * 60 * 60 * 1000),
       createdAt: now,
       updatedAt: now,
     };

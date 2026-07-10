@@ -62,6 +62,10 @@ export interface SmartFollowUpResult {
    * window; 'disabled' = master toggle off; 'not_initialized' = no Firebase app.
    */
   shortCircuit?: 'quiet_hours' | 'disabled' | 'not_initialized' | null;
+  /** Cumulative count of leads dropped because the 24h service window was closed
+   *  (or within the SAFETY_BUFFER_MS margin). In-memory only during the run;
+   *  flushed once to whatsapp_stats/follow_up in recordLastRun. */
+  windowClosedDropped: number;
   details: Array<{
     conversationId: string;
     action: 'sent' | 'skipped' | 'error';
@@ -148,6 +152,13 @@ export const MAX_SENDS_PER_RUN = 40;
  * reads, raise it to be more conservative.
  */
 export const READ_LOOKBACK_DAYS = 4;
+
+/**
+ * Safety buffer subtracted from the 24h service-window expiry before the pre-send
+ * guard. Stops sending at ~22h so the Gemini call (~0.6-1s) + WhatsApp send + Meta
+ * processing all land safely inside Meta's 24h window instead of at its edge.
+ */
+export const SAFETY_BUFFER_MS = 2 * 60 * 60 * 1000;
 
 const SKIP_TAGS = ['completed', 'bad_client', 'lost', 'spam'];
 
@@ -449,14 +460,15 @@ export function isQuietHour(cairoHour: number, start: number, end: number): bool
 
 /**
  * Main entry point: scans conversations and sends stage-aware personalized follow-ups.
- * Designed to run as a Vercel Cron job every 2 hours.
+ * Triggered hourly by an external cron (cron-job.org) hitting /api/cron/smart-follow-up,
+ * with the daily Vercel Cron as a fallback.
  */
 export async function processSmartFollowUps(opts: ProcessFollowUpOptions = {}): Promise<SmartFollowUpResult> {
   const dryRun = opts.dryRun === true;
   const ignoreQuietHours = dryRun || opts.ignoreQuietHours === true;
 
   if (getApps().length === 0) {
-    return { scanned: 0, sent: 0, skipped: 0, errors: 0, shortCircuit: 'not_initialized', details: [] };
+    return { scanned: 0, sent: 0, skipped: 0, errors: 0, shortCircuit: 'not_initialized', windowClosedDropped: 0, details: [] };
   }
 
   const db = getFirestore();
@@ -466,6 +478,7 @@ export async function processSmartFollowUps(opts: ProcessFollowUpOptions = {}): 
     sent: 0,
     skipped: 0,
     errors: 0,
+    windowClosedDropped: 0,
     details: [],
   };
 
@@ -572,6 +585,7 @@ export async function processSmartFollowUps(opts: ProcessFollowUpOptions = {}): 
           result.details.push({ conversationId, action: 'sent' });
         } else if (action.type === 'skipped') {
           result.skipped++;
+          if (action.reason === 'window_closed') result.windowClosedDropped++;
           result.details.push({ conversationId, action: 'skipped', reason: action.reason });
         }
       } catch (err) {
@@ -620,6 +634,17 @@ async function recordLastRun(
       ranAt: Timestamp.now(),
     });
   } catch { /* non-fatal — diagnostics only */ }
+
+  // Cumulative window-closed drop counter for ops visibility — one merge-write per run
+  // (not per skip) so we stay well under Firestore's per-document write limit.
+  if (result.windowClosedDropped > 0) {
+    try {
+      await db.collection('whatsapp_stats').doc('follow_up').set(
+        { windowClosedDropped: FieldValue.increment(result.windowClosedDropped), updatedAt: Timestamp.now() },
+        { merge: true },
+      );
+    } catch { /* non-fatal */ }
+  }
 }
 
 async function processConversationFollowUp(
@@ -696,11 +721,13 @@ async function processConversationFollowUp(
 
   // 5. ZERO-TEMPLATE IN-WINDOW GATE
   //    We only follow up while the free reply window is still OPEN, so every message is a
-  //    normal free-form text (no Meta template, no cost). We MUST strictly use the 24h 
-  //    service window. The 72h CTWA Free-Entry-Point window is purely a pricing concept; 
-  //    WhatsApp still forbids free-form messages after 24h.
+  //    normal free-form text (no Meta template, no cost). We MUST strictly use the 24h
+  //    service window. The 72h CTWA Free-Entry-Point window is purely a pricing concept;
+  //    WhatsApp still forbids free-form messages after 24h. The SAFETY_BUFFER_MS margin
+  //    stops us from sending at the very edge (23h) where Gemini latency + Meta processing
+  //    could push the actual delivery past the 24h cutoff.
   const serviceWindowExpiresAt = conv.serviceWindowExpiresAt?.toMillis?.() || 0;
-  if (!serviceWindowExpiresAt || serviceWindowExpiresAt <= now) {
+  if (!serviceWindowExpiresAt || serviceWindowExpiresAt <= now + SAFETY_BUFFER_MS) {
     return { type: 'skipped', reason: 'window_closed' };
   }
 

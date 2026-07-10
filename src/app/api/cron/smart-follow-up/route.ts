@@ -26,7 +26,8 @@ function ensureAdmin() {
 /**
  * Smart Follow-Up Cron
  *
- * Runs every 2 hours via Vercel Cron.
+ * Triggered hourly by an external cron (cron-job.org) hitting this route,
+ * with the daily Vercel Cron as a fallback.
  * Scans active conversations with inbound last messages, detects their
  * conversation stage, and sends personalized follow-up messages based
  * on inactivity time, sentiment, lead score, and client profile.
