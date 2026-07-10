@@ -15,14 +15,16 @@ import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { ArrowRightLeft, Loader2 } from 'lucide-react';
-import { collection, getDocs } from 'firebase/firestore';
+import { collection, getDocs, query, where } from 'firebase/firestore';
 import { useFirestore } from '@/firebase';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
+import { filterActiveUsers } from '@/lib/users';
 
 interface Moderator {
   id: string;
   name: string;
   email: string;
+  isActive?: boolean;
 }
 
 interface TransferDialogProps {
@@ -45,9 +47,12 @@ export function TransferDialog({ conversationId, currentModeratorId, disabled, o
   useEffect(() => {
     if (!open || !firestore) return;
     setLoading(true);
-    getDocs(collection(firestore, 'users')).then(snap => {
-      const mods = snap.docs
-        .map(d => ({ id: d.id, name: d.data().name || d.data().displayName || d.data().email || d.id, email: d.data().email || '' } as Moderator))
+    getDocs(query(
+      collection(firestore, 'users'),
+      where('role', 'in', ['admin', 'moderator', 'team_leader', 'moderator_manager']),
+    )).then(snap => {
+      const mods = filterActiveUsers(snap.docs
+        .map(d => ({ id: d.id, name: d.data().name || d.data().displayName || d.data().email || d.id, email: d.data().email || '', isActive: d.data().isActive as boolean | undefined } as Moderator)))
         .filter(m => m.id !== currentModeratorId);
       // Add AI Assistant as a virtual moderator option (always at top)
       const aiOption: Moderator = { id: 'AI', name: '🤖 AI Assistant', email: 'رد تلقائي ذكي' };

@@ -11,6 +11,7 @@ import { Filter, X, Save, Trash2 } from 'lucide-react';
 import type { TaskStatus, TaskPriority, PaymentStatus } from '@/lib/types';
 import { useFirestore } from '@/firebase';
 import { collection, query, where, getDocs } from 'firebase/firestore';
+import { filterActiveUsers } from '@/lib/users';
 
 export interface FilterCriteria {
   status?: TaskStatus;
@@ -86,11 +87,14 @@ export function AdvancedFilters({
           );
           const designersSnap = await getDocs(designersQuery);
           setDesigners(
-            designersSnap.docs.map((doc) => ({
-              id: doc.id,
-              uid: doc.data().uid,
-              name: doc.data().name,
-            }))
+            filterActiveUsers(
+              designersSnap.docs.map((doc) => ({
+                id: doc.id,
+                uid: doc.data().uid,
+                name: doc.data().name,
+                isActive: doc.data().isActive as boolean | undefined,
+              })),
+            ),
           );
         }
 
@@ -101,11 +105,14 @@ export function AdvancedFilters({
           );
           const moderatorsSnap = await getDocs(moderatorsQuery);
           setModerators(
-            moderatorsSnap.docs.map((doc) => ({
-              id: doc.id,
-              uid: doc.data().uid,
-              name: doc.data().name,
-            }))
+            filterActiveUsers(
+              moderatorsSnap.docs.map((doc) => ({
+                id: doc.id,
+                uid: doc.data().uid,
+                name: doc.data().name,
+                isActive: doc.data().isActive as boolean | undefined,
+              })),
+            ),
           );
         }
       } catch (error) {

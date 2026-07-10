@@ -49,6 +49,7 @@ import { useCollection } from '@/firebase/firestore/use-collection';
 import { collection, query, where } from 'firebase/firestore';
 import { apiFetch } from '@/lib/api-client';
 import type { User as UserType } from '@/lib/types';
+import { isActiveUser } from '@/lib/users';
 import {
   Search,
   UserPlus,
@@ -146,8 +147,6 @@ const ROLE_ORDER: RoleKey[] = [
 
 const roleLabel = (role?: string) =>
   (role && ROLE_CONFIG[role as RoleKey]?.label) || role || '—';
-
-const isActiveUser = (u: { isActive?: boolean }) => u.isActive !== false;
 
 function toJsDate(v: unknown): Date | null {
   if (!v) return null;

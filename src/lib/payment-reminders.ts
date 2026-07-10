@@ -8,6 +8,7 @@ import {
   serverTimestamp,
 } from 'firebase/firestore';
 import type { Task } from './types';
+import { isActiveUser } from './users';
 
 interface PaymentReminderTask {
   taskId: string;
@@ -109,8 +110,9 @@ export async function sendPaymentReminders(
 
     const notificationsPromises: Promise<any>[] = [];
 
-    // Create notifications for each admin/moderator
+    // Create notifications for each admin/moderator (skip deactivated staff)
     usersSnapshot.docs.forEach((userDoc) => {
+      if (!isActiveUser(userDoc.data() as { isActive?: boolean })) return;
       const userId = userDoc.data().uid;
 
       // Create a summary notification

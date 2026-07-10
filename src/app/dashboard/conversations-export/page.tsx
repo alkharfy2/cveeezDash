@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { Loader2, Download, FileSpreadsheet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { isActiveUser } from '@/lib/users';
 
 const ALLOWED_ROLES = ['admin'];
 
@@ -48,7 +49,9 @@ export default function ConversationsExportPage() {
         if (cancelled) return;
         setModerators(
           snap.docs
-            .map(d => ({ id: d.id, name: (d.data().name as string) || d.id }))
+            .map(d => ({ id: d.id, name: (d.data().name as string) || d.id, isActive: d.data().isActive as boolean | undefined }))
+            .filter(isActiveUser)
+            .map(({ id, name }) => ({ id, name }))
             .sort((a, b) => a.name.localeCompare(b.name, 'ar')),
         );
       } catch { /* non-fatal — empty list just means "all" */ }
