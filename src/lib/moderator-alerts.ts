@@ -3,6 +3,7 @@ import { getApps } from 'firebase-admin/app';
 import { sendPushToUsers } from './push-fcm';
 import { getShiftConfig, getCurrentShiftSlot, getOnShiftModerators } from './shift-service';
 import { SHIFT_LABELS_AR } from './shift-types';
+import { isActiveUser } from './users';
 
 const OFFLINE_THRESHOLD_MS = 90_000;
 const LATE_LOGIN_GRACE_MIN = 15;
@@ -118,6 +119,7 @@ export async function checkAndAlertLateLogins(): Promise<{ alerted: number }> {
   const usersSnap = await db.collection('users').where('role', '==', 'moderator').limit(500).get();
   const userMap = new Map<string, { name: string }>();
   usersSnap.forEach((d) => {
+    if (!isActiveUser(d.data() as { isActive?: boolean })) return;
     userMap.set((d.data().uid as string) || d.id, { name: (d.data().name as string) || (d.data().email as string) || 'مشرف' });
   });
 

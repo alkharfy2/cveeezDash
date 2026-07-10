@@ -28,6 +28,7 @@ import { ConversationLinkField, EMPTY_CONVERSATION_LINK, type ConversationLinkVa
 import { findConversationByPhone } from '@/lib/conversation-link';
 import { useQuickCreate } from '@/contexts/QuickCreateContext';
 import { effectiveSlaHours } from '@/lib/sla';
+import { filterActiveUsers } from '@/lib/users';
 
 export default function CreateTaskPage() {
   const { user } = useUser();
@@ -125,10 +126,10 @@ export default function CreateTaskPage() {
           where('role', '==', 'designer')
         );
         const designersSnap = await getDocs(designersQuery);
-        const designersData = designersSnap.docs.map((doc) => ({
+        const designersData = filterActiveUsers(designersSnap.docs.map((doc) => ({
           id: doc.id,
           ...doc.data(),
-        }));
+        })) as any[]);
         setDesigners(designersData);
 
         // تحميل المشرفين
@@ -137,10 +138,10 @@ export default function CreateTaskPage() {
           where('role', '==', 'moderator')
         );
         const moderatorsSnap = await getDocs(moderatorsQuery);
-        const moderatorsData = moderatorsSnap.docs.map((doc) => ({
+        const moderatorsData = filterActiveUsers(moderatorsSnap.docs.map((doc) => ({
           id: doc.id,
           ...doc.data(),
-        }));
+        })) as any[]);
         setModerators(moderatorsData);
       } catch (error) {
         console.error('Error loading users:', error);

@@ -44,6 +44,7 @@ import { useQuickCreate } from '@/contexts/QuickCreateContext';
 import { useToast } from '@/hooks/use-toast';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import type { User } from '@/lib/types';
+import { filterActiveUsers } from '@/lib/users';
 
 const SERVICE_TYPES: ServiceType[] = [
   'سيرة ذاتية (ATS)',
@@ -123,7 +124,7 @@ export default function FollowUpPage() {
           where('role', 'in', ['moderator', 'admin', 'team_leader', 'moderator_manager'])
         );
         const snap = await getDocs(q);
-        setModerators(snap.docs.map((d) => ({ id: d.id, ...d.data() } as User)));
+        setModerators(filterActiveUsers(snap.docs.map((d) => ({ id: d.id, ...d.data() } as User))));
       } catch (err) {
         console.error('Error fetching moderators:', err);
       }
