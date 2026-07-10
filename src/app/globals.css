@@ -99,6 +99,8 @@ html {
   text-align: left;
 }
 
+.msg-bidi { unicode-bidi: plaintext; }
+
 /* RTL specific adjustments */
 [dir="rtl"] .mr-2 { margin-right: 0; margin-left: 0.5rem; }
 [dir="rtl"] .ml-2 { margin-left: 0; margin-right: 0.5rem; }
