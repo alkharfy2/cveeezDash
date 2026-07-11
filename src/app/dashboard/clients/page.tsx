@@ -44,6 +44,7 @@ import {
 import type { User as UserType, Task } from '@/lib/types';
 import { WALLET_NUMBERS } from '@/lib/constants';
 import { cn } from '@/lib/utils';
+import { filterActiveUsers } from '@/lib/users';
 import { useToast } from '@/hooks/use-toast';
 import {
   Dialog,
@@ -196,12 +197,12 @@ export default function ClientsPage() {
   // قائمة المودريتورات والمصممين للفلاتر
   const moderators = useMemo(() => {
     if (!users) return [];
-    return users.filter(u => u.role === 'moderator');
+    return filterActiveUsers(users.filter(u => u.role === 'moderator'));
   }, [users]);
 
   const designers = useMemo(() => {
     if (!users) return [];
-    return users.filter(u => u.role === 'designer');
+    return filterActiveUsers(users.filter(u => u.role === 'designer'));
   }, [users]);
 
   // تحويل المهام إلى صفوف جدول

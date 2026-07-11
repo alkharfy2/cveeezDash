@@ -29,6 +29,7 @@ import {
   MessageCircle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { filterActiveUsers } from '@/lib/users';
 import type { Task, TaskStatus, TaskPriority, PaymentStatus, User as UserType } from '@/lib/types';
 import Link from 'next/link';
 import { useBulkOperations } from '@/hooks/use-bulk-operations';
@@ -195,8 +196,8 @@ export default function MyTasksPage() {
   }, [firestore]);
 
   const { data: users, loading: usersLoading } = useCollection<UserType>(usersQuery);
-  const designers = useMemo(() => (users || []).filter((u) => u.role === 'designer'), [users]);
-  const moderators = useMemo(() => (users || []).filter((u) => u.role === 'moderator'), [users]);
+  const designers = useMemo(() => filterActiveUsers((users || []).filter((u) => u.role === 'designer')), [users]);
+  const moderators = useMemo(() => filterActiveUsers((users || []).filter((u) => u.role === 'moderator')), [users]);
   const canFilterAssignments = user?.role === 'admin' || user?.role === 'team_leader' || user?.role === 'moderator' || user?.role === 'designer_manager' || user?.role === 'moderator_manager';
 
   const { data: tasks, loading } = useCollection<Task>(tasksQuery);
