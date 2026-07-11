@@ -380,6 +380,80 @@ export default function WhatsAppBroadcastPage() {
 // Campaign Wizard
 // ============================================
 
+async function compressHeaderImage(file: File): Promise<File> {
+  const MAX_DIM = 1600;
+  const TARGET_SIZE = 4 * 1024 * 1024; // 4MB
+
+  const img = new Image();
+  img.src = URL.createObjectURL(file);
+  await img.decode();
+  URL.revokeObjectURL(img.src);
+
+  let { width, height } = img;
+  if (width > MAX_DIM || height > MAX_DIM) {
+    const ratio = Math.min(MAX_DIM / width, MAX_DIM / height);
+    width = Math.round(width * ratio);
+    height = Math.round(height * ratio);
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d')!;
+  ctx.drawImage(img, 0, 0, width, height);
+
+  function toBlob(quality: number): Promise<Blob> {
+    return new Promise((resolve, reject) => {
+      canvas.toBlob(
+        (blob) => (blob ? resolve(blob) : reject(new Error('toBlob failed'))),
+        'image/jpeg',
+        quality
+      );
+    });
+  }
+
+  // Try progressively lower quality until under 4MB
+  let quality = 0.85;
+  let blob = await toBlob(quality);
+  while (blob.size > TARGET_SIZE && quality > 0.5) {
+    quality -= 0.1;
+    blob = await toBlob(quality);
+  }
+
+  // If still too large, shrink dimension
+  if (blob.size > TARGET_SIZE) {
+    width = Math.round(width * 0.7);
+    height = Math.round(height * 0.7);
+    canvas.width = width;
+    canvas.height = height;
+    ctx.drawImage(img, 0, 0, width, height);
+    blob = await toBlob(0.7);
+  }
+
+  return new File([blob], file.name.replace(/\.(png|jpg|jpeg)$/i, '.jpg'), { type: 'image/jpeg' });
+}
+
+async function safeFetchJson(res: Response): Promise<{ ok: boolean; data?: any; error?: string }> {
+  if (res.ok) {
+    try {
+      return { ok: true, data: await res.json() };
+    } catch {
+      return { ok: false, error: 'استجابة غير صالحة من الخادم' };
+    }
+  }
+  const text = await res.text().catch(() => '');
+  if (res.status === 413) {
+    return { ok: false, error: 'الصورة كبيرة جدًا، برجاء اختيار صورة أصغر (يتم ضغطها تلقائيًا)' };
+  }
+  // Try to parse as JSON first (our API returns JSON errors)
+  try {
+    const data = JSON.parse(text);
+    return { ok: false, error: data.error || text || `خطأ (${res.status})` };
+  } catch {
+    return { ok: false, error: text || `خطأ (${res.status})` };
+  }
+}
+
 function CampaignWizard({ open, onClose, userId }: {
   open: boolean;
   onClose: () => void;
@@ -488,14 +562,14 @@ function CampaignWizard({ open, onClose, userId }: {
           method: 'POST',
           body: fd,
         });
-        const uploadData = await uploadRes.json();
         setUploadingHeader(false);
-        if (!uploadRes.ok || !uploadData.url) {
-          alert(uploadData.error || 'فشل في رفع صورة الهيدر');
+        const uploadResult = await safeFetchJson(uploadRes);
+        if (!uploadResult.ok || !uploadResult.data?.url) {
+          alert(uploadResult.error || 'فشل في رفع صورة الهيدر');
           setSending(false);
           return;
         }
-        headerMediaUrl = uploadData.url;
+        headerMediaUrl = uploadResult.data.url;
       }
 
       // 1. Create the broadcast
@@ -514,14 +588,14 @@ function CampaignWizard({ open, onClose, userId }: {
         }),
       });
 
-      const createData = await createRes.json();
-      if (!createRes.ok) {
-        alert(createData.error || 'خطأ في إنشاء الحملة');
+      const createResult = await safeFetchJson(createRes);
+      if (!createResult.ok || !createResult.data?.broadcast) {
+        alert(createResult.error || 'خطأ في إنشاء الحملة');
         setSending(false);
         return;
       }
 
-      const broadcastId = createData.broadcast.id;
+      const broadcastId = createResult.data.broadcast.id;
       setCreatedBroadcastId(broadcastId);
 
       // 2. Send
@@ -531,11 +605,11 @@ function CampaignWizard({ open, onClose, userId }: {
         body: JSON.stringify({ action: 'send', broadcastId }),
       });
 
-      const sendData = await sendRes.json();
-      if (!sendRes.ok) {
-        setSendResult({ status: 'error', sent: 0, failed: 0, error: sendData.error || 'خطأ في الإرسال' } as typeof sendResult & { error?: string });
+      const sendResp = await safeFetchJson(sendRes);
+      if (!sendResp.ok) {
+        setSendResult({ status: 'error', sent: 0, failed: 0, error: sendResp.error || 'خطأ في الإرسال' } as typeof sendResult & { error?: string });
       } else {
-        setSendResult(sendData);
+        setSendResult(sendResp.data);
       }
     } catch (err) {
       console.error('Send error:', err);
@@ -805,20 +879,23 @@ function CampaignWizard({ open, onClose, userId }: {
                 <Input
                   type="file"
                   accept="image/jpeg,image/png"
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (!file) return;
                     if (!['image/jpeg', 'image/png', 'image/jpg'].includes(file.type)) {
                       setHeaderImageError('نوع الملف غير مدعوم. الأنواع المسموحة: JPG, PNG');
                       return;
                     }
-                    if (file.size > 5 * 1024 * 1024) {
-                      setHeaderImageError('الملف كبير جداً. الحد الأقصى: 5 ميجابايت');
-                      return;
-                    }
                     setHeaderImageError(null);
-                    setHeaderImageFile(file);
                     setHeaderImageUrl(URL.createObjectURL(file));
+                    try {
+                      const compressed = await compressHeaderImage(file);
+                      setHeaderImageFile(compressed);
+                      setHeaderImageUrl(URL.createObjectURL(compressed));
+                    } catch {
+                      setHeaderImageError('فشل في ضغط الصورة — برجاء المحاولة بصورة أصغر');
+                      setHeaderImageFile(null);
+                    }
                   }}
                   className="mt-1"
                 />
@@ -833,7 +910,7 @@ function CampaignWizard({ open, onClose, userId }: {
                   />
                 )}
                 <p className="text-xs text-muted-foreground">
-                  JPG أو PNG، حد أقصى 5 ميجابايت
+                  JPG أو PNG، يتم ضغط الصورة تلقائيًا (حد أقصى 4 ميجابايت)
                 </p>
               </div>
             )}

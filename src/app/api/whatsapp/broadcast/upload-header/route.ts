@@ -4,7 +4,7 @@ import { requireOperator } from '@/lib/api-auth';
 import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
 
 const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/jpg'];
-const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5MB — Meta image header limit
+const MAX_FILE_SIZE = 4 * 1024 * 1024; // 4MB — safely under Vercel's ~4.5MB body limit so our JSON error fires before the platform 413
 
 export async function POST(request: NextRequest) {
   const op = await requireOperator(request);
@@ -23,7 +23,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (file.size > MAX_FILE_SIZE) {
-      return NextResponse.json({ error: 'الملف كبير جداً. الحد الأقصى: 5 ميجابايت' }, { status: 400 });
+      return NextResponse.json({ error: 'الملف كبير جداً. الحد الأقصى: 4 ميجابايت' }, { status: 400 });
     }
 
     const timestamp = Date.now();
