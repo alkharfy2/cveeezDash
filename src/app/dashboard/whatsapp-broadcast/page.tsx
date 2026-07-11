@@ -465,6 +465,7 @@ function CampaignWizard({ open, onClose, userId }: {
   const [audienceType, setAudienceType] = useState<AudienceType>('all_clients');
   const [preview, setPreview] = useState<PreviewData | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [recipientLimit, setRecipientLimit] = useState<number | null>(null);
 
   // Switch audience source → reset to that source's default audience
   const handleSourceChange = (src: AudienceSource) => {
@@ -519,6 +520,13 @@ function CampaignWizard({ open, onClose, userId }: {
   useEffect(() => {
     if (step === 1) fetchPreview();
   }, [step, fetchPreview]);
+
+  // Reset the recipient cap to "all" whenever the preview count changes (new audience/filter).
+  useEffect(() => {
+    if (preview?.eligibleCount !== undefined) {
+      setRecipientLimit(preview.eligibleCount);
+    }
+  }, [preview?.eligibleCount]);
 
   const [templatesWarning, setTemplatesWarning] = useState<string | null>(null);
 
@@ -585,6 +593,7 @@ function CampaignWizard({ open, onClose, userId }: {
           targetAudience: { type: audienceType, source: audienceSource },
           createdBy: userId,
           ...(headerMediaUrl && { headerMediaUrl }),
+          ...(recipientLimit != null ? { limit: recipientLimit } : {}),
         }),
       });
 
@@ -767,13 +776,34 @@ function CampaignWizard({ open, onClose, userId }: {
                     <p className="text-blue-600">🤖 {preview.excludedInWindowAi} لسه جوّه نافذة الـ24 ساعة — المتابعة التلقائية بتكلّمهم (مستبعدين)</p>
                   )}
                   {preview.excludedRecent > 0 && (
-                    <p className="text-yellow-600">⏳ {preview.excludedRecent} اتبعتلهم حملة قريّب (آخر 14 يوم) — مستبعدين</p>
+                    <p className="text-yellow-600">⏳ {preview.excludedRecent} اتبعتلهم حملة قريّب (آخر 14 يوم / 30 يوم لنفس الفلتر) — مستبعدين</p>
                   )}
                   {preview.excludedOptout > 0 && (
                     <p className="text-yellow-600">🚫 {preview.excludedOptout} ألغوا الاشتراك — مستبعدين</p>
                   )}
                   {audienceSource === 'conversations' && preview.eligibleCount === 0 && (
                     <p className="text-muted-foreground pt-1">مفيش محادثات مؤهلة للإرسال في الشريحة دي حالياً.</p>
+                  )}
+
+                  {/* Recipient cap (Problem 3): send to the FIRST N ordered OLDEST-FIRST. */}
+                  {preview.eligibleCount > 0 && (
+                    <div className="pt-2 space-y-1">
+                      <Label htmlFor="recipient-limit">عدد المستلمين</Label>
+                      <Input
+                        id="recipient-limit"
+                        type="number"
+                        min={0}
+                        max={preview.eligibleCount}
+                        value={recipientLimit ?? 0}
+                        onChange={(e) => {
+                          const v = parseInt(e.target.value, 10);
+                          if (Number.isNaN(v)) { setRecipientLimit(0); return; }
+                          setRecipientLimit(Math.max(0, Math.min(v, preview.eligibleCount)));
+                        }}
+                        className="mt-1 w-32"
+                      />
+                      <p className="text-xs text-muted-foreground">هيتبعت لأول {recipientLimit ?? 0} (الأقدم أولاً)</p>
+                    </div>
                   )}
                 </CardContent>
               </Card>
@@ -790,7 +820,7 @@ function CampaignWizard({ open, onClose, userId }: {
               ) : (
                 <Button
                   onClick={() => setStep(2)}
-                  disabled={!name.trim() || !preview || preview.eligibleCount === 0}
+                  disabled={!name.trim() || !preview || preview.eligibleCount === 0 || (recipientLimit ?? 0) <= 0}
                 >
                   التالي
                   <ArrowLeft className="h-4 w-4 mr-2" />
@@ -958,11 +988,11 @@ function CampaignWizard({ open, onClose, userId }: {
                   <p className="text-muted-foreground">الجمهور:</p>
                   <p className="font-medium">{AUDIENCE_LABELS[audienceType]}</p>
                   <p className="text-muted-foreground">العدد:</p>
-                  <p className="font-medium">{preview?.eligibleCount || 0} عميل</p>
+                  <p className="font-medium">{recipientLimit ?? preview?.eligibleCount ?? 0} عميل</p>
                   <p className="text-muted-foreground">الـ Template:</p>
                   <p className="font-medium">{selectedTemplate.name}</p>
                   <p className="text-muted-foreground">التكلفة المتوقعة:</p>
-                  <p className="font-medium">~{preview?.estimatedCost.toFixed(0) || 0} جنيه</p>
+                  <p className="font-medium">~{Math.round((preview?.estimatedCost || 0) * (recipientLimit ?? preview?.eligibleCount ?? 0) / Math.max(1, preview?.eligibleCount || 1))} جنيه</p>
                 </div>
                 <hr className="my-2" />
                 <div className="text-xs text-muted-foreground space-y-1">
@@ -992,8 +1022,8 @@ function CampaignWizard({ open, onClose, userId }: {
               <div className="text-center py-6">
                 <p className="text-lg mb-4">هل أنت متأكد من إرسال الحملة؟</p>
                 <p className="text-muted-foreground text-sm mb-6">
-                  سيتم إرسال <strong>{preview?.eligibleCount || 0}</strong> رسالة
-                  بتكلفة تقريبية <strong>~{preview?.estimatedCost.toFixed(0) || 0}</strong> جنيه
+                  سيتم إرسال <strong>{recipientLimit ?? preview?.eligibleCount ?? 0}</strong> رسالة
+                  بتكلفة تقريبية <strong>~{Math.round((preview?.estimatedCost || 0) * (recipientLimit ?? preview?.eligibleCount ?? 0) / Math.max(1, preview?.eligibleCount || 1))}</strong> جنيه
                 </p>
                 <div className="flex justify-center gap-3">
                   <Button variant="outline" onClick={() => setStep(3)}>

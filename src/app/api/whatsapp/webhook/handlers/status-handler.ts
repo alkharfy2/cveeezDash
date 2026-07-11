@@ -46,6 +46,18 @@ export async function handleStatusUpdates(value: any): Promise<void> {
             extra
           );
           await incrementBroadcastStat(recipient.broadcastId, statusValue);
+
+          // Stat reconciliation: a recipient is optimistically counted in stats.sent at
+          // send time (route.ts). When an async failure (e.g. 131053 media-fetch) flips it
+          // to 'failed', undo that optimistic 'sent' increment so counters don't double-count.
+          // Guard: only decrement when the PRIOR status was a sent-state — prevents a
+          // double-decrement if 'failed' webhooks arrive more than once for the same message.
+          if (newStatus === 'failed') {
+            const priorStatus = (recipient as { status?: string }).status;
+            if (priorStatus === 'sent' || priorStatus === 'delivered' || priorStatus === 'read') {
+              await incrementBroadcastStat(recipient.broadcastId, 'sent', -1);
+            }
+          }
         }
       }
     } catch (broadcastErr) {

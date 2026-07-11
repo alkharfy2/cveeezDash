@@ -293,10 +293,17 @@ export async function getTargetClients(
     }
   }
 
+  // Oldest-first ordering for the recipient cap (Problem 3): sort by lastTaskDate ascending,
+  // falling back to createdAt when lastTaskDate is missing (lastTaskDate is optional per task.ts).
+  // Harmless for the preview path (count-only); gives deterministic oldest-first for create.
+  filtered.sort((a, b) => {
+    const aMs = toMs(a.lastTaskDate) || toMs(a.createdAt) || 0;
+    const bMs = toMs(b.lastTaskDate) || toMs(b.createdAt) || 0;
+    return aMs - bMs;
+  });
+
   return filtered;
 }
-
-// A non-buyer conversation, normalized for broadcasting.
 export interface ConversationTarget {
   id: string;            // conversationId
   name: string;
@@ -356,7 +363,7 @@ function matchesSegment(segment: BroadcastConversationSegment, conv: any): boole
  */
 export async function getTargetConversations(
   segment: BroadcastConversationSegment,
-  opts?: { recencyDays?: number }
+  opts?: { recencyDays?: number; order?: 'asc' | 'desc' }
 ): Promise<ConversationTarget[]> {
   const db_ = getDb();
   const def = CONVERSATION_SEGMENTS[segment];
@@ -364,6 +371,7 @@ export async function getTargetConversations(
 
   const now = Date.now();
   const dayMs = 24 * 60 * 60 * 1000;
+  const order: 'asc' | 'desc' = opts?.order === 'asc' ? 'asc' : 'desc';
 
   let q: FirebaseFirestore.Query = db_.collection(CONVERSATIONS_COLLECTION);
   if (segment === 'went_cold') {
@@ -375,7 +383,10 @@ export async function getTargetConversations(
     const cutoff = Timestamp.fromMillis(now - days * dayMs);
     q = q.where('lastMessageAt', '>=', cutoff);
   }
-  q = q.orderBy('lastMessageAt', 'desc').limit(CONVERSATION_SCAN_LIMIT);
+  // orderBy stays on lastMessageAt (Firestore requires it to match the inequality field for
+  // went_cold's range query). 'asc' keeps the OLDEST matches inside the CONVERSATION_SCAN_LIMIT
+  // cap when the create path applies a recipient cap (oldest-first).
+  q = q.orderBy('lastMessageAt', order).limit(CONVERSATION_SCAN_LIMIT);
 
   const snap = await q.get();
   const targets: ConversationTarget[] = [];
@@ -448,6 +459,46 @@ export async function getRecentlyMessagedPhones(): Promise<Set<string>> {
     const bData = bDoc.data();
     // Only check completed/sending broadcasts
     if (bData.status !== 'completed' && bData.status !== 'sending') continue;
+
+    const recipSnap = await db_
+      .collection(BROADCASTS_COLLECTION)
+      .doc(bDoc.id)
+      .collection(RECIPIENTS_SUBCOLLECTION)
+      .where('status', 'in', ['sent', 'delivered', 'read', 'replied'])
+      .get();
+
+    recipSnap.docs.forEach(r => {
+      const data = r.data();
+      if (data.clientPhone) phones.add(normalizePhone(data.clientPhone));
+    });
+  }
+
+  return phones;
+}
+
+// Per-filter 30-day exclusion (DERIVE-BASED — no separate exclusion collection).
+// Mirrors getRecentlyMessagedPhones but constrains to broadcasts whose targetAudience.type
+// matches the given audienceType. Only sent/delivered/read/replied recipients are collected,
+// so a 131053-FAILED send does NOT consume the per-filter slot (failed recipients remain
+// re-includable by the same filter). Used ALONGSIDE the global 14-day guard as a floor.
+export async function getPerFilterMessagedPhones(audienceType: string, days = 30): Promise<Set<string>> {
+  const db_ = getDb();
+  const cutoff = Timestamp.fromDate(
+    new Date(Date.now() - days * 24 * 60 * 60 * 1000)
+  );
+
+  const broadcastsSnap = await db_
+    .collection(BROADCASTS_COLLECTION)
+    .where('createdAt', '>=', cutoff)
+    .get();
+
+  const phones = new Set<string>();
+  for (const bDoc of broadcastsSnap.docs) {
+    const bData = bDoc.data();
+    // Only completed/sending broadcasts of the SAME filter type
+    if (bData.status !== 'completed' && bData.status !== 'sending') continue;
+    const tAudience = bData.targetAudience;
+    if (!tAudience || tAudience.type !== audienceType) continue;
 
     const recipSnap = await db_
       .collection(BROADCASTS_COLLECTION)
