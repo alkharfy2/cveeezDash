@@ -15,6 +15,7 @@ import {
 } from '@/components/ui/select';
 import { useFirestore, useUser } from '@/firebase';
 import { Task, TaskStatus, User } from '@/lib/types';
+import { filterActiveUsers } from '@/lib/users';
 import { TaskCalendar } from '@/components/dashboard/task-calendar';
 
 export default function CalendarPage() {
@@ -130,8 +131,8 @@ export default function CalendarPage() {
     return { todayTasks, thisWeekTasks, overdueTasks };
   }, [filteredTasks]);
 
-  const designers = users.filter(u => u.role === 'designer');
-  const moderators = users.filter(u => u.role === 'moderator');
+  const designers = filterActiveUsers(users.filter(u => u.role === 'designer'));
+  const moderators = filterActiveUsers(users.filter(u => u.role === 'moderator'));
 
   const resetFilters = () => {
     setStatusFilter('all');
