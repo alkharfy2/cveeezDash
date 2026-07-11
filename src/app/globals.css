@@ -361,19 +361,7 @@ html {
   /* Task/Item grid */
   .items-grid {
     @apply grid gap-3 sm:gap-4;
-    grid-template-columns: 1fr;
-  }
-  
-  @media (min-width: 640px) {
-    .items-grid { grid-template-columns: repeat(2, 1fr); }
-  }
-  
-  @media (min-width: 1024px) {
-    .items-grid { grid-template-columns: repeat(3, 1fr); }
-  }
-  
-  @media (min-width: 1280px) {
-    .items-grid { grid-template-columns: repeat(4, 1fr); }
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
   }
 
   /* Filter bar for mobile */
