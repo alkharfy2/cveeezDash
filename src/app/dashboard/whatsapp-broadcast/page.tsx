@@ -406,6 +406,17 @@ function CampaignWizard({ open, onClose, userId }: {
   const [templatesLoading, setTemplatesLoading] = useState(false);
   const [selectedTemplate, setSelectedTemplate] = useState<WhatsAppTemplate | null>(null);
 
+  const [headerImageFile, setHeaderImageFile] = useState<File | null>(null);
+  const [headerImageUrl, setHeaderImageUrl] = useState<string | null>(null);
+  const [headerImageError, setHeaderImageError] = useState<string | null>(null);
+  const [uploadingHeader, setUploadingHeader] = useState(false);
+
+  const hasMediaHeader = selectedTemplate?.components?.some(
+    (c: { type?: string; format?: string }) =>
+      (c.type || '').toUpperCase() === 'HEADER' &&
+      ['IMAGE', 'VIDEO', 'DOCUMENT'].includes((c.format || '').toUpperCase())
+  ) ?? false;
+
   const [sending, setSending] = useState(false);
   const [createdBroadcastId, setCreatedBroadcastId] = useState<string | null>(null);
   const [sendResult, setSendResult] = useState<{ status: string; sent?: number; failed?: number } | null>(null);
@@ -463,9 +474,30 @@ function CampaignWizard({ open, onClose, userId }: {
   // Create and send broadcast
   const handleSend = async () => {
     if (!selectedTemplate || !name.trim()) return;
+    if (hasMediaHeader && !headerImageFile) return;
     setSending(true);
 
     try {
+      let headerMediaUrl: string | undefined;
+
+      if (hasMediaHeader && headerImageFile) {
+        setUploadingHeader(true);
+        const fd = new FormData();
+        fd.append('file', headerImageFile);
+        const uploadRes = await apiFetch('/api/whatsapp/broadcast/upload-header', {
+          method: 'POST',
+          body: fd,
+        });
+        const uploadData = await uploadRes.json();
+        setUploadingHeader(false);
+        if (!uploadRes.ok || !uploadData.url) {
+          alert(uploadData.error || 'فشل في رفع صورة الهيدر');
+          setSending(false);
+          return;
+        }
+        headerMediaUrl = uploadData.url;
+      }
+
       // 1. Create the broadcast
       const createRes = await apiFetch('/api/whatsapp/broadcast', {
         method: 'POST',
@@ -478,6 +510,7 @@ function CampaignWizard({ open, onClose, userId }: {
           templateComponents: selectedTemplate.components,
           targetAudience: { type: audienceType, source: audienceSource },
           createdBy: userId,
+          ...(headerMediaUrl && { headerMediaUrl }),
         }),
       });
 
@@ -738,7 +771,12 @@ function CampaignWizard({ open, onClose, userId }: {
                     className={`cursor-pointer transition-all hover:border-primary ${
                       selectedTemplate?.id === t.id ? 'border-primary ring-2 ring-primary/20' : ''
                     }`}
-                    onClick={() => setSelectedTemplate(t)}
+                    onClick={() => {
+                      setSelectedTemplate(t);
+                      setHeaderImageFile(null);
+                      setHeaderImageUrl(null);
+                      setHeaderImageError(null);
+                    }}
                   >
                     <CardContent className="p-4">
                       <div className="flex items-start justify-between gap-2">
@@ -759,12 +797,53 @@ function CampaignWizard({ open, onClose, userId }: {
               </div>
             )}
 
+            {hasMediaHeader && (
+              <div className="space-y-2 p-3 rounded-lg border border-yellow-300 bg-yellow-50 dark:bg-yellow-950/20">
+                <Label className="text-yellow-800 dark:text-yellow-400">
+                  صورة الهيدر (مطلوب للقالب ده)
+                </Label>
+                <Input
+                  type="file"
+                  accept="image/jpeg,image/png"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    if (!['image/jpeg', 'image/png', 'image/jpg'].includes(file.type)) {
+                      setHeaderImageError('نوع الملف غير مدعوم. الأنواع المسموحة: JPG, PNG');
+                      return;
+                    }
+                    if (file.size > 5 * 1024 * 1024) {
+                      setHeaderImageError('الملف كبير جداً. الحد الأقصى: 5 ميجابايت');
+                      return;
+                    }
+                    setHeaderImageError(null);
+                    setHeaderImageFile(file);
+                    setHeaderImageUrl(URL.createObjectURL(file));
+                  }}
+                  className="mt-1"
+                />
+                {headerImageError && (
+                  <p className="text-xs text-red-500">{headerImageError}</p>
+                )}
+                {headerImageUrl && (
+                  <img
+                    src={headerImageUrl}
+                    alt="معاينة الهيدر"
+                    className="max-h-32 rounded-lg border mt-1"
+                  />
+                )}
+                <p className="text-xs text-muted-foreground">
+                  JPG أو PNG، حد أقصى 5 ميجابايت
+                </p>
+              </div>
+            )}
+
             <div className="flex justify-between">
               <Button variant="outline" onClick={() => setStep(1)}>
                 <ArrowRight className="h-4 w-4 ml-2" />
                 السابق
               </Button>
-              <Button onClick={() => setStep(3)} disabled={!selectedTemplate}>
+              <Button onClick={() => setStep(3)} disabled={!selectedTemplate || (hasMediaHeader && !headerImageFile)}>
                 التالي
                 <ArrowLeft className="h-4 w-4 mr-2" />
               </Button>
@@ -779,6 +858,13 @@ function CampaignWizard({ open, onClose, userId }: {
             <Card className="bg-green-50 dark:bg-green-950/20 border-green-200 dark:border-green-800">
               <CardContent className="p-4">
                 <p className="text-xs text-muted-foreground mb-2">📱 معاينة الرسالة</p>
+                {headerImageUrl && (
+                  <img
+                    src={headerImageUrl}
+                    alt="صورة الهيدر"
+                    className="max-h-40 rounded-lg border mb-2"
+                  />
+                )}
                 <div className="bg-white dark:bg-gray-900 rounded-lg p-3 border text-sm whitespace-pre-wrap">
                   {getTemplateBody(selectedTemplate)}
                 </div>
@@ -814,7 +900,7 @@ function CampaignWizard({ open, onClose, userId }: {
                 <ArrowRight className="h-4 w-4 ml-2" />
                 السابق
               </Button>
-              <Button onClick={() => setStep(4)} className="bg-green-600 hover:bg-green-700">
+              <Button onClick={() => setStep(4)} className="bg-green-600 hover:bg-green-700" disabled={hasMediaHeader && !headerImageFile}>
                 <CheckCircle2 className="h-4 w-4 ml-2" />
                 تأكيد وإرسال
               </Button>

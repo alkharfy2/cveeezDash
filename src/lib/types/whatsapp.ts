@@ -223,6 +223,7 @@ export interface Broadcast {
   createdAt: Timestamp;
   startedAt?: Timestamp;
   completedAt?: Timestamp;
+  headerMediaUrl?: string;
 }
 
 export interface BroadcastRecipient {
