@@ -33,6 +33,16 @@ export async function POST(request: NextRequest) {
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
 
+    // Fail loud: never return a relative URL. If R2_PUBLIC_URL is missing/empty/non-absolute,
+    // the downstream send path would hand Meta a link it cannot fetch → async 131053 failures.
+    if (!R2_PUBLIC_URL || !R2_PUBLIC_URL.startsWith('http')) {
+      console.error('[upload-header] NEXT_PUBLIC_R2_PUBLIC_URL not configured or not absolute');
+      return NextResponse.json(
+        { error: 'R2 public URL not configured — cannot produce a public media URL' },
+        { status: 500 }
+      );
+    }
+
     await r2Client.send(
       new PutObjectCommand({
         Bucket: R2_BUCKET,

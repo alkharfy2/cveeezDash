@@ -247,6 +247,7 @@ export async function saveOutboundMessage(data: {
   sentBy: string;
   clientName?: string;
   aiProvider?: string; // for AI replies: which engine produced it (gemini / diffgemma-fallback / …)
+  campaignName?: string; // for broadcast sends: stored in metadata (non-visible), never sent to the client
 }): Promise<void> {
   const db = getDb();
   const now = Timestamp.now();
@@ -268,7 +269,7 @@ export async function saveOutboundMessage(data: {
     ...(sentByName ? { sentByName } : {}),
     ...(data.aiProvider ? { aiProvider: data.aiProvider } : {}),
     timestamp: now,
-    metadata: { phoneNumberId: from },
+    metadata: { phoneNumberId: from, ...(data.campaignName ? { campaignName: data.campaignName } : {}) },
     createdAt: now,
   });
 

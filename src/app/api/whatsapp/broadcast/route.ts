@@ -14,6 +14,7 @@ import {
   isHandoffOnlySegment,
   getOptouts,
   getRecentlyMessagedPhones,
+  getPerFilterMessagedPhones,
   saveRecipientsBatched,
   getRecipients,
   getPendingRecipients,
@@ -59,6 +60,7 @@ export async function GET(request: NextRequest) {
           );
           const optouts = await getOptouts();
           const recentlyMessaged = await getRecentlyMessagedPhones();
+          const perFilterMessaged = await getPerFilterMessagedPhones(audienceType);
 
           let aiExcluded = 0;       // handled by the AI smart-follow-up engine (in-window)
           let optedOutExcluded = 0;
@@ -69,6 +71,7 @@ export async function GET(request: NextRequest) {
             if (optouts.has(t.phone)) { optedOutExcluded++; continue; }
             if (t.inWindow || t.aiOwned) { aiExcluded++; continue; }
             if (recentlyMessaged.has(t.phone)) { recentExcluded++; continue; }
+            if (perFilterMessaged.has(t.phone)) { recentExcluded++; continue; }
             eligible++;
           }
 
@@ -111,18 +114,21 @@ export async function GET(request: NextRequest) {
 
       let optouts: Set<string>;
       let recentlyMessaged: Set<string>;
+      let perFilterMessaged: Set<string>;
       try {
         optouts = await getOptouts();
         recentlyMessaged = await getRecentlyMessagedPhones();
+        perFilterMessaged = await getPerFilterMessagedPhones(audienceType);
       } catch (err) {
         console.error('getOptouts/getRecentlyMessagedPhones error:', err);
         optouts = new Set();
         recentlyMessaged = new Set();
+        perFilterMessaged = new Set();
       }
 
       const eligible = clients.filter(c => {
         const phone = normalizePhoneForWA((c.phone || c.whatsapp || ''));
-        return !optouts.has(phone) && !recentlyMessaged.has(phone);
+        return !optouts.has(phone) && !recentlyMessaged.has(phone) && !perFilterMessaged.has(phone);
       });
 
       const excludedOptout = clients.length - eligible.length;
@@ -133,7 +139,7 @@ export async function GET(request: NextRequest) {
         excludedOptout,
         excludedRecent: clients.filter(c => {
           const phone = normalizePhoneForWA((c.phone || c.whatsapp || ''));
-          return recentlyMessaged.has(phone);
+          return recentlyMessaged.has(phone) || perFilterMessaged.has(phone);
         }).length,
         estimatedCost: estimateCost(eligible.length),
       });
@@ -171,7 +177,7 @@ export async function POST(request: NextRequest) {
 
     // Create a new broadcast
     if (action === 'create') {
-      const { name, templateName, templateLanguage, templateComponents, targetAudience, createdBy, headerMediaUrl } = body;
+      const { name, templateName, templateLanguage, templateComponents, targetAudience, createdBy, headerMediaUrl, limit } = body;
 
       if (!name || !templateName || !templateLanguage || !targetAudience?.type || !createdBy) {
         return NextResponse.json(
@@ -188,6 +194,14 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      // Cap validation: N = 0 is blocked before creating any broadcast doc.
+      if (typeof limit === 'number' && !Number.isNaN(limit) && limit <= 0) {
+        return NextResponse.json(
+          { error: 'حدد عدد مستلمين أكبر من 0' },
+          { status: 400 }
+        );
+      }
+
       const broadcast = await createBroadcast({
         name,
         templateName,
@@ -198,27 +212,38 @@ export async function POST(request: NextRequest) {
         headerMediaUrl,
       });
 
-      // Fetch and save recipients — from conversations (non-buyers) or clients (buyers)
+      // Fetch and save recipients — from conversations (non-buyers) or clients (buyers).
+      // Exclusions applied: optout ∪ global-14d (getRecentlyMessagedPhones) ∪ per-filter-30d
+      // (getPerFilterMessagedPhones). The per-filter set naturally excludes only
+      // sent/delivered/read/replied — 131053-failed sends do NOT consume the slot.
       const optouts = await getOptouts();
       const recentlyMessaged = await getRecentlyMessagedPhones();
+      const perFilterMessaged = await getPerFilterMessagedPhones(targetAudience.type);
 
-      let eligible: Array<{ clientId: string; clientName: string; clientPhone: string }>;
+      let eligibleAll: Array<{ clientId: string; clientName: string; clientPhone: string }>;
 
       if (targetAudience.source === 'conversations' || isConversationSegment(targetAudience.type)) {
         // Non-buyer segment: send marketing template ONLY to out-of-window, non-AI-owned leads.
+        // order:'asc' keeps the OLDEST matches inside the CONVERSATION_SCAN_LIMIT cap.
         const targets = await getTargetConversations(
           targetAudience.type as BroadcastConversationSegment,
-          targetAudience.recencyDays ? { recencyDays: targetAudience.recencyDays } : undefined
+          targetAudience.recencyDays
+            ? { recencyDays: targetAudience.recencyDays, order: 'asc' }
+            : { order: 'asc' }
         );
-        eligible = targets
-          .filter(t => !t.inWindow && !t.aiOwned && !optouts.has(t.phone) && !recentlyMessaged.has(t.phone))
+        const eligibleTargets = targets
+          .filter(t => !t.inWindow && !t.aiOwned && !optouts.has(t.phone) && !recentlyMessaged.has(t.phone) && !perFilterMessaged.has(t.phone))
+          // Defensive oldest-first sort (the query already orders asc, but filter preserves order).
+          .sort((a, b) => a.lastMessageAtMs - b.lastMessageAtMs);
+        eligibleAll = eligibleTargets
           .map(t => ({ clientId: t.id, clientName: t.name, clientPhone: t.phone }));
       } else {
+        // getTargetClients already sorts oldest-first (lastTaskDate asc, createdAt fallback).
         const clients = await getTargetClients(targetAudience.type, targetAudience.customFilter);
-        eligible = clients
+        eligibleAll = clients
           .filter(c => {
             const phone = normalizePhoneForWA((c.phone || c.whatsapp || ''));
-            return phone.length >= 10 && !optouts.has(phone) && !recentlyMessaged.has(phone);
+            return phone.length >= 10 && !optouts.has(phone) && !recentlyMessaged.has(phone) && !perFilterMessaged.has(phone);
           })
           .map(c => ({
             clientId: c.id,
@@ -227,12 +252,19 @@ export async function POST(request: NextRequest) {
           }));
       }
 
-      if (eligible.length === 0) {
+      if (eligibleAll.length === 0) {
         return NextResponse.json(
           { error: 'لا يوجد عملاء مؤهلين للإرسال' },
           { status: 400 }
         );
       }
+
+      // Apply the recipient cap: send to the FIRST N ordered OLDEST-FIRST.
+      // Clamp N to [1, availableAfterExclusion]; undefined → send to all (current behavior).
+      const cap = typeof limit === 'number' && !Number.isNaN(limit)
+        ? Math.min(Math.floor(limit), eligibleAll.length)
+        : eligibleAll.length;
+      const eligible = cap < eligibleAll.length ? eligibleAll.slice(0, cap) : eligibleAll;
 
       await saveRecipientsBatched(broadcast.id, eligible);
       await updateBroadcast(broadcast.id, {
@@ -305,12 +337,15 @@ export async function POST(request: NextRequest) {
 
       let headerMediaId: string | undefined;
       if (hasMediaHeader) {
-        if (!headerMediaUrl) {
+        if (!headerMediaUrl || !headerMediaUrl.startsWith('http')) {
+          // Fail loud: a relative/empty URL means Meta cannot fetch the header → guaranteed
+          // async 131053 per recipient. Abort before burning cost on every recipient.
+          console.error('[broadcast] header media URL missing or not absolute:', headerMediaUrl || '(empty)');
           await updateBroadcastStatus(broadcastId, 'failed', {
-            pauseReason: 'missing_header_media',
+            pauseReason: 'header_media_upload_failed',
           });
           return NextResponse.json({
-            error: 'الحملة متوقفة: القالب يتطلب صورة هيدر ولم يتم توفير وسائط صالحة',
+            error: 'الحملة متوقفة: رابط صورة الهيدر غير صالح — تأكد من إعداد NEXT_PUBLIC_R2_PUBLIC_URL والوصول العام للـbucket',
             status: 'failed',
           }, { status: 400 });
         }
@@ -321,9 +356,20 @@ export async function POST(request: NextRequest) {
           const contentType = resp.headers.get('content-type') || 'image/jpeg';
           headerMediaId = await uploadMedia(buf, contentType, 'header');
         } catch (e) {
-          console.error('Header media upload to Meta failed, will use link fallback:', e);
+          // Fail-fast: NO silent link fallback. A broken link handed to Meta guarantees a
+          // 131053 failure for every recipient. Abort instead of burning cost.
+          console.error('[broadcast] header media upload to Meta failed — aborting (no link fallback):', e);
+          await updateBroadcastStatus(broadcastId, 'failed', {
+            pauseReason: 'header_media_upload_failed',
+          });
+          return NextResponse.json({
+            error: 'الحملة متوقفة: فشل رفع صورة الهيدر إلى Meta — تعذّر الإرسال',
+            status: 'failed',
+          }, { status: 400 });
         }
       }
+
+      console.log('[broadcast] media header', { hasMediaHeader, headerMediaUrl, uploadedMediaId: headerMediaId });
 
       const batchSize = broadcast.batchSize || 20;
       const batchDelay = (broadcast.batchDelaySeconds || 5) * 1000;
@@ -374,9 +420,14 @@ export async function POST(request: NextRequest) {
             await saveOutboundMessage({
               to: r.clientPhone,
               type: 'template',
-              content: { text: `[حملة: ${broadcast.name}]\n${messageText}` },
+              content: {
+                text: messageText,
+                templateName: broadcast.templateName,
+                ...(headerMediaUrl ? { mediaUrl: headerMediaUrl } : {}),
+              },
               waMessageId: wamid,
               sentBy: broadcast.createdBy || 'broadcast',
+              ...(broadcast.name ? { campaignName: broadcast.name } : {}),
             });
 
             await updateRecipientStatus(broadcastId, r.id, 'sent', {
@@ -510,16 +561,15 @@ function buildComponents(templateComponents: any[], clientName: string, _clientP
     // Handle HEADER with media (IMAGE, VIDEO, DOCUMENT) or TEXT placeholders
     if (compType === 'HEADER') {
       const format = (comp.format || '').toUpperCase();
+      // Media headers: use ONLY the uploaded Meta media id. The link fallback is removed
+      // intentionally — a broken/non-public link guarantees async 131053 per recipient.
+      // The fail-fast guard in the send path ensures headerMediaId is present by the time
+      // we get here; this skip is defense-in-depth.
       if (format === 'IMAGE') {
         if (headerMediaId) {
           sendComponents.push({
             type: 'header',
             parameters: [{ type: 'image', image: { id: headerMediaId } }],
-          });
-        } else if (headerMediaUrl) {
-          sendComponents.push({
-            type: 'header',
-            parameters: [{ type: 'image', image: { link: headerMediaUrl } }],
           });
         }
       } else if (format === 'VIDEO') {
@@ -528,22 +578,12 @@ function buildComponents(templateComponents: any[], clientName: string, _clientP
             type: 'header',
             parameters: [{ type: 'video', video: { id: headerMediaId } }],
           });
-        } else if (headerMediaUrl) {
-          sendComponents.push({
-            type: 'header',
-            parameters: [{ type: 'video', video: { link: headerMediaUrl } }],
-          });
         }
       } else if (format === 'DOCUMENT') {
         if (headerMediaId) {
           sendComponents.push({
             type: 'header',
             parameters: [{ type: 'document', document: { id: headerMediaId } }],
-          });
-        } else if (headerMediaUrl) {
-          sendComponents.push({
-            type: 'header',
-            parameters: [{ type: 'document', document: { link: headerMediaUrl } }],
           });
         }
       }
