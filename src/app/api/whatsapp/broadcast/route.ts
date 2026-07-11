@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperatorOrSecret } from "@/lib/api-auth";
-import { sendTemplateMessage } from '@/lib/whatsapp-api';
+import { sendTemplateMessage, uploadMedia } from '@/lib/whatsapp-api';
 import { saveOutboundMessage } from '@/lib/whatsapp-firestore';
 import {
   createBroadcast,
@@ -171,7 +171,7 @@ export async function POST(request: NextRequest) {
 
     // Create a new broadcast
     if (action === 'create') {
-      const { name, templateName, templateLanguage, templateComponents, targetAudience, createdBy } = body;
+      const { name, templateName, templateLanguage, templateComponents, targetAudience, createdBy, headerMediaUrl } = body;
 
       if (!name || !templateName || !templateLanguage || !targetAudience?.type || !createdBy) {
         return NextResponse.json(
@@ -195,6 +195,7 @@ export async function POST(request: NextRequest) {
         templateComponents,
         targetAudience,
         createdBy,
+        headerMediaUrl,
       });
 
       // Fetch and save recipients — from conversations (non-buyers) or clients (buyers)
@@ -259,10 +260,26 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'الحملة غير موجودة' }, { status: 404 });
       }
       if (broadcast.status !== 'draft' && broadcast.status !== 'paused') {
-        return NextResponse.json(
-          { error: `لا يمكن إرسال حملة بحالة: ${broadcast.status}` },
-          { status: 400 }
-        );
+        if (broadcast.status === 'sending') {
+          // Recovery: if stuck in 'sending' for > 10 minutes (Vercel timeout/crash),
+          // allow re-send. A rapid double-click (within 10 min) is still blocked.
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const sa: any = broadcast.startedAt;
+          const startedAtMs = sa?.toMillis?.() ?? (sa?._seconds ? sa._seconds * 1000 : (sa?.seconds ? sa.seconds * 1000 : 0));
+          const isStale = startedAtMs > 0 && (Date.now() - startedAtMs) > 10 * 60 * 1000;
+          if (!isStale) {
+            return NextResponse.json(
+              { error: 'الحملة قيد الإرسال بالفعل — لا يمكن إرسالها مرتين' },
+              { status: 409 }
+            );
+          }
+          // Stale: fall through to re-send (recovery)
+        } else {
+          return NextResponse.json(
+            { error: `لا يمكن إرسال حملة بحالة: ${broadcast.status}` },
+            { status: 400 }
+          );
+        }
       }
 
       await updateBroadcastStatus(broadcastId, 'sending', {
@@ -276,6 +293,36 @@ export async function POST(request: NextRequest) {
           completedAt: Timestamp.now(),
         });
         return NextResponse.json({ message: 'لا يوجد مستلمين معلقين', status: 'completed' });
+      }
+
+      // Upload header media to Meta ONCE (not per recipient)
+      const headerMediaUrl = (broadcast.headerMediaUrl as string | undefined) || undefined;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const hasMediaHeader = (broadcast.templateComponents || []).some((c: any) =>
+        (c.type || '').toUpperCase() === 'HEADER' &&
+        ['IMAGE', 'VIDEO', 'DOCUMENT'].includes((c.format || '').toUpperCase())
+      );
+
+      let headerMediaId: string | undefined;
+      if (hasMediaHeader) {
+        if (!headerMediaUrl) {
+          await updateBroadcastStatus(broadcastId, 'failed', {
+            pauseReason: 'missing_header_media',
+          });
+          return NextResponse.json({
+            error: 'الحملة متوقفة: القالب يتطلب صورة هيدر ولم يتم توفير وسائط صالحة',
+            status: 'failed',
+          }, { status: 400 });
+        }
+        try {
+          const resp = await fetch(headerMediaUrl);
+          if (!resp.ok) throw new Error(`fetch failed: ${resp.status}`);
+          const buf = Buffer.from(await resp.arrayBuffer());
+          const contentType = resp.headers.get('content-type') || 'image/jpeg';
+          headerMediaId = await uploadMedia(buf, contentType, 'header');
+        } catch (e) {
+          console.error('Header media upload to Meta failed, will use link fallback:', e);
+        }
       }
 
       const batchSize = broadcast.batchSize || 20;
@@ -306,7 +353,8 @@ export async function POST(request: NextRequest) {
               broadcast.templateComponents || [],
               r.clientName,
               r.clientPhone,
-              broadcast.headerMediaUrl
+              headerMediaUrl,
+              headerMediaId
             );
 
             const wamid = await sendTemplateMessage(
@@ -450,7 +498,7 @@ export async function DELETE(request: NextRequest) {
 // ====== Helpers ======
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-function buildComponents(templateComponents: any[], clientName: string, _clientPhone: string, headerMediaUrl?: string): any[] {
+function buildComponents(templateComponents: any[], clientName: string, _clientPhone: string, headerMediaUrl?: string, headerMediaId?: string): any[] {
   if (!templateComponents || templateComponents.length === 0) return [];
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -463,27 +511,39 @@ function buildComponents(templateComponents: any[], clientName: string, _clientP
     if (compType === 'HEADER') {
       const format = (comp.format || '').toUpperCase();
       if (format === 'IMAGE') {
-        const imageUrl = headerMediaUrl || comp.example?.header_handle?.[0] || '';
-        if (imageUrl) {
+        if (headerMediaId) {
           sendComponents.push({
             type: 'header',
-            parameters: [{ type: 'image', image: { link: imageUrl } }],
+            parameters: [{ type: 'image', image: { id: headerMediaId } }],
+          });
+        } else if (headerMediaUrl) {
+          sendComponents.push({
+            type: 'header',
+            parameters: [{ type: 'image', image: { link: headerMediaUrl } }],
           });
         }
       } else if (format === 'VIDEO') {
-        const videoUrl = headerMediaUrl || comp.example?.header_handle?.[0] || '';
-        if (videoUrl) {
+        if (headerMediaId) {
           sendComponents.push({
             type: 'header',
-            parameters: [{ type: 'video', video: { link: videoUrl } }],
+            parameters: [{ type: 'video', video: { id: headerMediaId } }],
+          });
+        } else if (headerMediaUrl) {
+          sendComponents.push({
+            type: 'header',
+            parameters: [{ type: 'video', video: { link: headerMediaUrl } }],
           });
         }
       } else if (format === 'DOCUMENT') {
-        const docUrl = headerMediaUrl || comp.example?.header_handle?.[0] || '';
-        if (docUrl) {
+        if (headerMediaId) {
           sendComponents.push({
             type: 'header',
-            parameters: [{ type: 'document', document: { link: docUrl } }],
+            parameters: [{ type: 'document', document: { id: headerMediaId } }],
+          });
+        } else if (headerMediaUrl) {
+          sendComponents.push({
+            type: 'header',
+            parameters: [{ type: 'document', document: { link: headerMediaUrl } }],
           });
         }
       }

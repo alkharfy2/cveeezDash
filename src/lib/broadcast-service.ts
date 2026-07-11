@@ -120,6 +120,7 @@ export async function createBroadcast(data: {
   templateComponents?: any[];
   targetAudience: { type: BroadcastAudienceType; customFilter?: BroadcastCustomFilter };
   createdBy: string;
+  headerMediaUrl?: string;
 }) {
   const db_ = getDb();
   const ref = db_.collection(BROADCASTS_COLLECTION).doc();
@@ -151,6 +152,7 @@ export async function createBroadcast(data: {
     batchDelaySeconds: 5,
     currentBatch: 0,
     createdBy: data.createdBy,
+    headerMediaUrl: data.headerMediaUrl || null,
     createdAt: Timestamp.now(),
   };
 
