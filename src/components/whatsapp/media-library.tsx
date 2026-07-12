@@ -25,9 +25,11 @@ interface MediaLibraryProps {
   conversationPhone: string; // E.164 without leading +
   disabled?: boolean;
   onSent?: () => void;
+  scope?: string; // 'global' (official channels) or a gateway brand id → that brand's private library
+  gatewayConversationId?: string; // when set, send goes through the gateway (/api/waha/send-media)
 }
 
-export function MediaLibrary({ conversationPhone, disabled, onSent }: MediaLibraryProps) {
+export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'global', gatewayConversationId }: MediaLibraryProps) {
   const { user } = useUser();
   const userRole = (user as { role?: string } | null)?.role;
   const userId = user?.uid;
@@ -47,7 +49,7 @@ export function MediaLibrary({ conversationPhone, disabled, onSent }: MediaLibra
   const refresh = async () => {
     setLoading(true);
     try {
-      const res = await apiFetch('/api/media-library');
+      const res = await apiFetch(`/api/media-library?scope=${encodeURIComponent(scope)}`);
       const data = await res.json();
       if (Array.isArray(data.items)) setItems(data.items);
     } catch (err) {
@@ -57,9 +59,9 @@ export function MediaLibrary({ conversationPhone, disabled, onSent }: MediaLibra
   };
 
   useEffect(() => {
-    if (open && items.length === 0) refresh();
+    if (open) refresh(); // re-fetch on open AND when the scope (brand) changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, scope]);
 
   const filtered = items.filter((it) => {
     if (!search.trim()) return true;
@@ -71,11 +73,24 @@ export function MediaLibrary({ conversationPhone, disabled, onSent }: MediaLibra
     if (sendingId) return;
     setSendingId(item.id);
     try {
-      const res = await apiFetch('/api/whatsapp/send-from-library', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mediaLibraryId: item.id, to: conversationPhone }),
-      });
+      // Gateway: send the existing R2 item via WAHA (no re-upload). Official: the Cloud-API route.
+      const res = gatewayConversationId
+        ? await apiFetch('/api/waha/send-media', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              conversationId: gatewayConversationId,
+              mediaUrl: item.r2Url,
+              mimeType: item.mimeType,
+              fileName: item.name,
+              idempotencyKey: `${gatewayConversationId}:lib:${item.id}:${Date.now()}`,
+            }),
+          })
+        : await apiFetch('/api/whatsapp/send-from-library', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mediaLibraryId: item.id, to: conversationPhone }),
+          });
       const data = await res.json();
       if (!res.ok) {
         alert(`فشل الإرسال: ${data.error || res.status}`);
@@ -138,6 +153,7 @@ export function MediaLibrary({ conversationPhone, disabled, onSent }: MediaLibra
       fd.append('file', compressed, uploadFile.name);
       fd.append('name', uploadName.trim());
       fd.append('tags', uploadTags.trim());
+      fd.append('scope', scope); // upload into the current brand's library (or 'global')
       const res = await apiFetch('/api/media-library/upload', {
         method: 'POST',
         body: fd,

@@ -45,7 +45,9 @@ export async function GET(request: NextRequest) {
   const auth = await authCheck(request);
   if (auth instanceof NextResponse) return auth;
   try {
-    const items = await listMediaLibrary();
+    // scope = 'global' (official channels) or a gateway brand id → that brand's private library.
+    const scope = (request.nextUrl.searchParams.get('scope') || 'global').replace(/[^a-z0-9-]/gi, '').slice(0, 40) || 'global';
+    const items = await listMediaLibrary(scope);
     return NextResponse.json({ items });
   } catch (err) {
     return NextResponse.json({ error: String(err) }, { status: 500 });

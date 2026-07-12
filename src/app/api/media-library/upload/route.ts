@@ -47,6 +47,8 @@ export async function POST(request: NextRequest) {
     const file = formData.get('file') as File | null;
     const name = (formData.get('name') as string | null)?.trim();
     const tagsRaw = (formData.get('tags') as string | null) || '';
+    // 'global' (official) or a gateway brand id → uploaded into that brand's private library.
+    const brandScope = ((formData.get('scope') as string | null) || 'global').replace(/[^a-z0-9-]/gi, '').slice(0, 40) || 'global';
 
     if (!file) return NextResponse.json({ error: 'الملف مطلوب' }, { status: 400 });
     if (!name) return NextResponse.json({ error: 'الاسم مطلوب' }, { status: 400 });
@@ -91,6 +93,7 @@ export async function POST(request: NextRequest) {
       sizeBytes: file.size,
       uploadedBy: decoded.uid,
       uploadedByName: (userData.name as string) || (userData.displayName as string) || (decoded.email as string) || 'مستخدم',
+      brandScope,
     });
 
     return NextResponse.json({ success: true, id, r2Url });

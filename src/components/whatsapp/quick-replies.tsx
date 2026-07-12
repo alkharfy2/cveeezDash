@@ -20,11 +20,12 @@ interface QuickRepliesProps {
   onSelect: (text: string) => void;
   onSend: (text: string) => void;
   disabled?: boolean;
+  scope?: string; // 'global' (official channels) or a gateway brand id → that brand's own replies
 }
 
 const CATEGORIES = ['الكل', 'تحيات', 'أسعار', 'متابعة', 'عام'];
 
-export function QuickReplies({ onSelect, onSend, disabled }: QuickRepliesProps) {
+export function QuickReplies({ onSelect, onSend, disabled, scope = 'global' }: QuickRepliesProps) {
   const [replies, setReplies] = useState<QuickReply[]>([]);
   const [search, setSearch] = useState('');
   const [activeCategory, setActiveCategory] = useState('الكل');
@@ -36,12 +37,12 @@ export function QuickReplies({ onSelect, onSend, disabled }: QuickRepliesProps) 
 
   useEffect(() => {
     if (open) {
-      apiFetch('/api/whatsapp/quick-replies')
+      apiFetch(`/api/whatsapp/quick-replies?scope=${encodeURIComponent(scope)}`)
         .then(r => r.json())
         .then(data => { if (data.replies) setReplies(data.replies); })
         .catch(() => {});
     }
-  }, [open]);
+  }, [open, scope]);
 
   const persist = async (next: QuickReply[]) => {
     setReplies(next);
@@ -50,7 +51,7 @@ export function QuickReplies({ onSelect, onSend, disabled }: QuickRepliesProps) 
       await apiFetch('/api/whatsapp/quick-replies', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ replies: next }),
+        body: JSON.stringify({ replies: next, scope }),
       });
     } catch { /* keep local state so the user can retry */ }
     setSaving(false);

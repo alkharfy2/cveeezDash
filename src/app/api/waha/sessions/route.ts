@@ -60,6 +60,8 @@ export async function POST(request: NextRequest) {
   }
   const brandId = String(body.brandId || '').trim();
   if (!brandId) return NextResponse.json({ error: 'brandId required' }, { status: 400 });
+  // 'global' is reserved for the official channels' shared library/quick-replies (Phase-4 review).
+  if (brandId.toLowerCase() === 'global') return NextResponse.json({ error: 'brandId "global" is reserved' }, { status: 400 });
   const label = String(body.label || '').trim() || brandId;
   // The slug MUST stay non-empty: an all-non-ASCII brandId (e.g. "مكة") would otherwise yield
   // "gw__<hex>" — a '__' that breaks the markRead id validator (which splits conversation ids on

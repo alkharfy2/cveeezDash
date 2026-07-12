@@ -619,15 +619,16 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     el.style.height = Math.min(el.scrollHeight, 120) + 'px';
   }, [text]);
 
-  // Load quick replies once for the inline "/shortcut" composer expander.
+  // Load quick replies for the inline "/shortcut" composer expander — scoped to the current brand
+  // on gateway (each brand its own set), 'global' elsewhere. Re-fetches when the brand changes.
   useEffect(() => {
     let cancelled = false;
-    apiFetch('/api/whatsapp/quick-replies')
+    apiFetch(`/api/whatsapp/quick-replies?scope=${encodeURIComponent(gatewayBrand?.id || 'global')}`)
       .then((r) => r.json())
       .then((data) => { if (!cancelled && data.replies) setQuickReplyList(data.replies); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, []);
+  }, [gatewayBrand?.id]);
 
   // When the composer holds a single "/token", surface matching quick replies.
   // Matches by shortcut first, then title — capped to keep the strip compact.
@@ -2927,19 +2928,21 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
               onSelect={(t) => setText(t)}
               onSend={(t) => handleSend(t)}
               disabled={sending || windowExpired}
+              scope={gatewayBrand?.id || 'global'}
             />
             <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
             <ListMessageBuilder onSend={handleSendList} disabled={sending || windowExpired} />
             <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
             <CtaUrlButton onSend={handleSendCtaUrl} disabled={sending || windowExpired} />
             <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
-            {/* Media library sends via the OFFICIAL cveeez Cloud number — hide it for gateway (Phase-4). */}
-            {channel !== 'gateway' && (
-              <MediaLibrary
-                conversationPhone={conversation.clientPhone.replace(/\+/g, '')}
-                disabled={sending || windowExpired}
-              />
-            )}
+            {/* Media library: official → shared 'global' lib via the Cloud number; gateway → the
+                brand's PRIVATE lib, delivered through WAHA (/api/waha/send-media). */}
+            <MediaLibrary
+              conversationPhone={conversation.clientPhone.replace(/\+/g, '')}
+              disabled={sending || windowExpired}
+              scope={gatewayBrand?.id || 'global'}
+              gatewayConversationId={channel === 'gateway' ? conversation.id : undefined}
+            />
             <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
             {/* #16 — Create task from this conversation (visible to all roles incl. admin) */}
             <Button
@@ -2992,6 +2995,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                   onSelect={(t) => { setText(t); setComposerToolsOpen(false); }}
                   onSend={(t) => { handleSend(t); setComposerToolsOpen(false); }}
                   disabled={sending || windowExpired}
+                  scope={gatewayBrand?.id || 'global'}
                 />
                 <span className="text-xs">ردود سريعة</span>
               </div>
@@ -3003,15 +3007,15 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                 <CtaUrlButton onSend={async (p) => { await handleSendCtaUrl(p); setComposerToolsOpen(false); }} disabled={sending || windowExpired} />
                 <span className="text-xs">زر CTA</span>
               </div>
-              {channel !== 'gateway' && (
-                <div className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-pink-50 dark:bg-pink-900/20">
-                  <MediaLibrary
-                    conversationPhone={conversation.clientPhone.replace(/\+/g, '')}
-                    disabled={sending || windowExpired}
-                  />
-                  <span className="text-xs">مكتبة الميديا</span>
-                </div>
-              )}
+              <div className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-pink-50 dark:bg-pink-900/20">
+                <MediaLibrary
+                  conversationPhone={conversation.clientPhone.replace(/\+/g, '')}
+                  disabled={sending || windowExpired}
+                  scope={gatewayBrand?.id || 'global'}
+                  gatewayConversationId={channel === 'gateway' ? conversation.id : undefined}
+                />
+                <span className="text-xs">مكتبة الميديا</span>
+              </div>
               <button
                 type="button"
                 onClick={() => {
