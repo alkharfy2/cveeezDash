@@ -326,6 +326,26 @@ export async function saveGatewayOutboundMessage(opts: {
 
 /** Persist the R2 media url once downloaded (called from after()). Writes content.mediaUrl —
  *  the same field the chat panel reads (matches the official pipeline's uploadInboundMedia). */
+/** Per-brand auto-distribution for gateway conversations (Phase-6). Assigns the conversation to a
+ *  moderator ALLOWED on its brand, once (skips if already assigned — no reshuffle per message).
+ *  Gateway has no AI auto-owner (it's co-pilot), so an AI round-robin slot is skipped. */
+export async function assignGatewayConversation(conversationId: string, brandId: string): Promise<void> {
+  try {
+    const ref = getAdminDb().collection('gateway_conversations').doc(conversationId);
+    const snap = await ref.get();
+    if (!snap.exists || snap.data()?.assignedModerator) return; // gone, or already assigned
+    const { findBestModerator } = await import('@/lib/whatsapp/distribution');
+    const mod = await findBestModerator(brandId);
+    if (!mod || mod.isAi) return;
+    await ref.set(
+      { assignedModerator: mod.id, assignedModeratorName: mod.name, updatedAt: Timestamp.now() },
+      { merge: true },
+    );
+  } catch (e) {
+    console.error('[gateway] assignGatewayConversation failed', conversationId, e);
+  }
+}
+
 export async function updateGatewayMessageMedia(messageDocId: string, r2Url: string): Promise<void> {
   try {
     await getAdminDb()

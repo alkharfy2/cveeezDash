@@ -3,7 +3,7 @@ import { after } from 'next/server';
 import crypto from 'crypto';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
-import { saveGatewayInboundMessage, updateGatewayMessageMedia } from '@/lib/gateway/save';
+import { saveGatewayInboundMessage, updateGatewayMessageMedia, assignGatewayConversation } from '@/lib/gateway/save';
 import { downloadWahaMediaToR2 } from '@/lib/gateway/waha-client';
 import { generateAndSaveGatewaySuggestion } from '@/lib/gateway/gateway-ai';
 import type { WahaWebhookEnvelope, WahaMessagePayload } from '@/lib/types/gateway';
@@ -84,6 +84,9 @@ export async function POST(request: NextRequest) {
       return t ? t * 1000 : Date.now();
     })();
     after(() => generateAndSaveGatewaySuggestion(conversationId, messageDocId, brandId, channelNumberId, triggerTsMs));
+    // Per-brand auto-distribution (Phase-6): assign the conversation to a moderator allowed on this
+    // brand (once). Idempotent — skips if already assigned. Distribution settings gate it internally.
+    after(() => assignGatewayConversation(conversationId, brandId));
   }
 
   return NextResponse.json(res.saved ? { ok: true } : { ok: true, skipped: res.reason });

@@ -1,4 +1,5 @@
 import { after } from 'next/server';
+import { canAccessBrand } from '@/lib/whatsapp/brand-access';
 import {
   getWhatsAppSettings,
   isConversationAiPaused,
@@ -145,7 +146,7 @@ export function scheduleAiProcessing(
                 assigned = { id: 'AI', name: 'AI (تجربة)', isAi: true };
                 console.log(`[experiment] ${conversationId} → ai_only (AI owns conversation)`);
               } else {
-                assigned = await autoAssignConversation(conversationId);
+                assigned = await autoAssignConversation(conversationId, 'cveeez'); // official Meta line = cveeez brand
               }
               if (assigned) {
                 console.log(`Auto-assigned conversation ${conversationId} to ${assigned.name}${assigned.isAi ? ' (AI)' : ''}`);
@@ -255,6 +256,8 @@ export function scheduleAiProcessing(
                 const tenMinAgo = Ts.fromMillis(Date.now() - 10 * 60 * 1000);
                 const online = usersSnap.docs
                   .filter(d => !d.data().isTrainee)
+                  // Per-brand gate (Phase-6): this is the official cveeez line → only cveeez moderators.
+                  .filter(d => canAccessBrand({ role: 'moderator', allowedBrands: d.data().allowedBrands as string[] | undefined }, 'cveeez'))
                   .filter(d => {
                     const ls = d.data().lastSeenAt;
                     return ls && ls.toMillis() > tenMinAgo.toMillis();
@@ -265,7 +268,7 @@ export function scheduleAiProcessing(
                 }
                 return null;
               }
-              return findMod();
+              return findMod('cveeez'); // per-brand gate — official Meta line = cveeez brand
             })();
             const { sendTextMessage: sendEscMsg } = await import('@/lib/whatsapp-api');
             const { saveOutboundMessage: saveEscMsg } = await import('@/lib/whatsapp-firestore');
@@ -426,6 +429,7 @@ export function scheduleAiProcessing(
                   const { createEscalation } = await import('@/lib/escalation-service');
                   await createEscalation({
                     conversationId,
+                    brand: 'cveeez', // official Meta line = cveeez brand (per-brand escalation gate)
                     reason: 'negative_sentiment',
                     reasonDetails: `Toxicity ${tox.level}: ${tox.matchedKeywords.join(', ')}`,
                     aiSummary: `العميل غاضب — ${tox.level}`,
@@ -453,6 +457,7 @@ export function scheduleAiProcessing(
                   const { createEscalation } = await import('@/lib/escalation-service');
                   await createEscalation({
                     conversationId,
+                    brand: 'cveeez', // official Meta line = cveeez brand (per-brand escalation gate)
                     reason: 'payment_issue',
                     reasonDetails: `PII detected: ${pii.types.join(', ')}`,
                     aiSummary: 'العميل بعت بيانات حساسة',
@@ -1352,6 +1357,7 @@ export function scheduleAiProcessing(
 
                   await createEscalation({
                     conversationId,
+                    brand: 'cveeez', // official Meta line = cveeez brand (per-brand escalation gate)
                     reason: escalationGate.reason === 'explicit_request'
                       ? 'explicit_request'
                       : escalationGate.reason === 'complaint'
@@ -1502,6 +1508,7 @@ export function scheduleAiProcessing(
             if (escalationResult) {
               await createEscalation({
                 conversationId,
+                brand: 'cveeez', // official Meta line = cveeez brand (per-brand escalation gate)
                 reason: escalationResult.reason,
                 reasonDetails: escalationResult.details,
                 aiSummary: `آخر رسالة: ${messageText.substring(0, 200)}`,
