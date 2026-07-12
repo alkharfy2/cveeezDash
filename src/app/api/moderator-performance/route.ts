@@ -4,7 +4,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { requireOperator } from '@/lib/api-auth';
 import {
   aggregateModeratorRange, aggregateRaw, loadActiveModerators,
-  buildResponseFromRollups, type DailyRollupDoc,
+  buildResponseFromRollups, aggregateBrandActivity, type DailyRollupDoc,
 } from '@/lib/server/moderator-stats';
 
 export const maxDuration = 60;
@@ -57,6 +57,16 @@ export async function GET(request: NextRequest) {
     const wantRollup = sp.get('rollup') === '1';
 
     const db = getDb();
+
+    // ── Brand filter (Phase-6): replies + conversations for ONE brand across all its channels.
+    //    Always live (additive to the cveeez rich report; no rollup dependency). ──────────────
+    const brand = (sp.get('brand') || '').replace(/[^a-z0-9-]/gi, '').slice(0, 40);
+    if (brand && brand !== 'all') {
+      const seed = await loadActiveModerators(db);
+      const mods = new Map([...seed.entries()].map(([uid, a]) => [uid, { name: a.name }]));
+      const brandActivity = await aggregateBrandActivity(db, startMs, endMs, brand, mods);
+      return NextResponse.json({ range: { start: startMs, end: endMs }, brand, brandActivity, source: 'live-brand' });
+    }
 
     // ── Scale path (P6): rebuild a long range from pre-computed daily rollup docs
     //    instead of re-scanning whatsapp_messages. Engages ONLY when the caller opts

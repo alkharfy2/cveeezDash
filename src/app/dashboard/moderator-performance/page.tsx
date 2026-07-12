@@ -139,6 +139,16 @@ export default function ModeratorPerformancePage() {
   const [drillUid, setDrillUid] = useState<string | null>(null);
   const [source, setSource] = useState<'live' | 'rollup' | null>(null);
   const [exporting, setExporting] = useState(false);
+  // Brand filter (Phase-6): 'all' = the full cveeez report; a brand = its replies + conversations.
+  const [brandFilter, setBrandFilter] = useState('all');
+  const [brands, setBrands] = useState<{ id: string; label: string }[]>([]);
+  const [brandRows, setBrandRows] = useState<{ uid: string; name: string; msgsReplied: number; conversations: number; activeConvs: number }[] | null>(null);
+
+  useEffect(() => {
+    apiFetch('/api/waha/brands').then(r => r.json())
+      .then(d => { if (Array.isArray(d.brands)) setBrands(d.brands.map((b: { id: string; label: string }) => ({ id: b.id, label: b.label }))); })
+      .catch(() => {});
+  }, []);
 
   // refs for export (P4): whole view → PDF, each chart → PNG
   const viewRef = useRef<HTMLDivElement>(null);
@@ -155,6 +165,16 @@ export default function ModeratorPerformancePage() {
     if (!hasAccess) return;
     setLoading(true); setError(null);
     try {
+      // Brand-scoped view: replies + conversations for one brand (always live, additive).
+      if (brandFilter !== 'all') {
+        const res = await apiFetch(`/api/moderator-performance?start=${start.toISOString()}&end=${end.toISOString()}&brand=${encodeURIComponent(brandFilter)}`);
+        const json = await res.json();
+        if (!res.ok) { setError(json.error || 'فشل التحميل'); setBrandRows(null); }
+        else { setBrandRows(json.brandActivity || []); }
+        setLoading(false);
+        return;
+      }
+      setBrandRows(null); // 'all' → the full report below
       // Scale path (P6): for long custom ranges, ask the server to rebuild from the
       // nightly rollups (whatsapp_messages is the biggest collection). The endpoint
       // falls back to a live scan automatically if rollups don't fully cover the range.
@@ -193,7 +213,7 @@ export default function ModeratorPerformancePage() {
     } finally {
       setLoading(false);
     }
-  }, [hasAccess, start, end, compare, period]);
+  }, [hasAccess, start, end, compare, period, brandFilter]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -395,6 +415,15 @@ export default function ModeratorPerformancePage() {
             </TabsList>
           </Tabs>
 
+          {/* Brand filter (Phase-6): 'all' = full report; a brand = its replies + conversations */}
+          <Select value={brandFilter} onValueChange={setBrandFilter}>
+            <SelectTrigger className="w-40 h-9 text-sm"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">كل البراندات</SelectItem>
+              {brands.map(b => <SelectItem key={b.id} value={b.id}>{b.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
+
           {period === 'custom' && (
             <div className="flex items-center gap-1">
               <input type="date" value={custom.from} onChange={e => setCustom(c => ({ ...c, from: e.target.value }))}
@@ -424,6 +453,47 @@ export default function ModeratorPerformancePage() {
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {[...Array(8)].map((_, i) => <Skeleton key={i} className="h-28" />)}
         </div>
+      ) : brandFilter !== 'all' ? (
+        (() => {
+          const rows = (brandRows || []).filter(r => r.msgsReplied || r.conversations);
+          const label = brands.find(b => b.id === brandFilter)?.label || brandFilter;
+          return (
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">الأداء حسب البراند: {label}</CardTitle>
+                <p className="text-xs text-muted-foreground">الردود + المحادثات لهذا البراند (رسمي + بوابة) في الفترة المحددة. الإيرادات/المهام في عرض «كل البراندات».</p>
+              </CardHeader>
+              <CardContent>
+                {rows.length === 0 ? (
+                  <p className="text-center text-sm text-muted-foreground py-8">لا يوجد نشاط لهذا البراند في الفترة.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="text-muted-foreground text-xs border-b">
+                          <th className="text-start p-2">المودريتور</th>
+                          <th className="text-center p-2">الردود</th>
+                          <th className="text-center p-2">المحادثات</th>
+                          <th className="text-center p-2">النشطة</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.map(r => (
+                          <tr key={r.uid} className="border-b last:border-0">
+                            <td className="p-2 font-medium">{r.name}</td>
+                            <td className="p-2 text-center tabular-nums">{r.msgsReplied}</td>
+                            <td className="p-2 text-center tabular-nums">{r.conversations}</td>
+                            <td className="p-2 text-center tabular-nums">{r.activeConvs}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          );
+        })()
       ) : data && (
         <div ref={viewRef} className="space-y-6">
           {/* KPI cards (team) */}
