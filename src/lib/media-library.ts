@@ -17,24 +17,30 @@ export interface MediaLibraryItem {
   // Per-brand scoping (gateway): 'global' (official channels, default) or a gateway brand id.
   // Items with no field are treated as 'global' (backward-compatible, no migration needed).
   brandScope?: string;
+  // Optional catalog folder (a "model"): items with a folderId belong to that folder; items without
+  // one are the loose/flat library. Cover of a folder = its first uploaded item.
+  folderId?: string;
 }
 
 /**
- * List library items for a scope. 'global' = the shared library used by the official channels
- * (and legacy items with no brandScope). A gateway brand id returns ONLY that brand's items.
- * Filtered in-memory (the library is small) so no composite index / backfill is required.
+ * List library items. Without folderId → the LOOSE items of a scope (not in any folder), i.e. the
+ * flat library. With folderId → exactly that folder's items. Query-level equality filters (auto
+ * single-field index); 'global' loose view keeps the newest-window fallback for legacy no-field items.
  */
-export async function listMediaLibrary(scope: string = 'global'): Promise<MediaLibraryItem[]> {
+export async function listMediaLibrary(scope: string = 'global', folderId?: string): Promise<MediaLibraryItem[]> {
   if (getApps().length === 0) return [];
   try {
     const col = getFirestore().collection(COLLECTION);
-    // A brand scope filters AT THE QUERY (equality-only → automatic single-field index, no composite
-    // index / no backfill) so a brand's items can never be starved out of a shared newest-N window by
-    // other brands' newer uploads. 'global' keeps the newest-window + in-memory filter, because legacy
-    // items predate the brandScope field and can't be matched by an equality query (Phase-4 review).
-    const snap = scope !== 'global'
-      ? await col.where('brandScope', '==', scope).limit(500).get()
-      : await col.orderBy('createdAt', 'desc').limit(1000).get();
+    // NOTE (Phase-5 review #4/#5): the LOOSE views (no folderId) fetch a window then filter in memory,
+    // so a very large catalog (many folder items sharing this collection) could push a brand's/official's
+    // LOOSE items out of the window. Windows are raised as a mitigation. The catalog itself is unaffected
+    // (folderId is an exact equality query below). Proper fix if catalogs reach 10k+: a separate
+    // gateway_folder_items collection, or backfill folderId:null + a (brandScope,folderId) composite index.
+    const snap = folderId
+      ? await col.where('folderId', '==', folderId).limit(1000).get()
+      : scope !== 'global'
+        ? await col.where('brandScope', '==', scope).limit(1500).get()
+        : await col.orderBy('createdAt', 'desc').limit(2000).get();
     return snap.docs
       .map((d) => {
         const data = d.data();
@@ -50,10 +56,12 @@ export async function listMediaLibrary(scope: string = 'global'): Promise<MediaL
           uploadedByName: data.uploadedByName || 'مستخدم',
           createdAt: (data.createdAt as Timestamp | undefined)?.toMillis?.() || 0,
           brandScope: (data.brandScope as string | undefined) || 'global',
+          folderId: (data.folderId as string | undefined) || undefined,
         };
       })
-      .filter((it) => it.brandScope === scope)
-      .sort((a, b) => b.createdAt - a.createdAt); // newest first (the brand query has no orderBy)
+      // folderId view: exactly that folder's items. loose view: this scope's items NOT in any folder.
+      .filter((it) => (folderId ? it.folderId === folderId : it.brandScope === scope && !it.folderId))
+      .sort((a, b) => b.createdAt - a.createdAt); // newest first (the equality queries have no orderBy)
   } catch (err) {
     console.error('[media-library] list failed', err);
     return [];
@@ -70,10 +78,12 @@ export async function addMediaLibraryItem(input: {
   uploadedBy: string;
   uploadedByName: string;
   brandScope?: string; // gateway brand id, or omit/'global' for the shared official library
+  folderId?: string; // catalog folder this item belongs to (omit = loose/flat library)
 }): Promise<string> {
   const ref = await getFirestore().collection(COLLECTION).add({
     ...input,
     brandScope: input.brandScope || 'global',
+    ...(input.folderId ? { folderId: input.folderId } : {}),
     createdAt: Timestamp.now(),
   });
   return ref.id;
