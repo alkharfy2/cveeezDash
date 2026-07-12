@@ -5,6 +5,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
 import { addMediaLibraryItem } from '@/lib/media-library';
+import { refreshFolderMeta, getMediaFolder } from '@/lib/gateway/media-folders';
 
 const ALLOWED_ROLES = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
 const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'application/pdf'];
@@ -49,6 +50,8 @@ export async function POST(request: NextRequest) {
     const tagsRaw = (formData.get('tags') as string | null) || '';
     // 'global' (official) or a gateway brand id → uploaded into that brand's private library.
     const brandScope = ((formData.get('scope') as string | null) || 'global').replace(/[^a-z0-9-]/gi, '').slice(0, 40) || 'global';
+    // optional catalog folder to place the item into.
+    const folderId = ((formData.get('folderId') as string | null) || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 60) || undefined;
 
     if (!file) return NextResponse.json({ error: 'الملف مطلوب' }, { status: 400 });
     if (!name) return NextResponse.json({ error: 'الاسم مطلوب' }, { status: 400 });
@@ -83,6 +86,15 @@ export async function POST(request: NextRequest) {
       })
     );
 
+    // A folder item ALWAYS inherits the folder's brand (authoritative) — never trust a client scope
+    // that mismatches the folder, else an item could land in another brand's folder (Phase-5 review).
+    let effectiveScope = brandScope;
+    if (folderId) {
+      const folder = await getMediaFolder(folderId);
+      if (!folder) return NextResponse.json({ error: 'الفولدر غير موجود' }, { status: 404 });
+      effectiveScope = folder.brandScope;
+    }
+
     const r2Url = `${R2_PUBLIC_URL}/${r2Key}`;
     const id = await addMediaLibraryItem({
       name,
@@ -93,8 +105,10 @@ export async function POST(request: NextRequest) {
       sizeBytes: file.size,
       uploadedBy: decoded.uid,
       uploadedByName: (userData.name as string) || (userData.displayName as string) || (decoded.email as string) || 'مستخدم',
-      brandScope,
+      brandScope: effectiveScope,
+      folderId,
     });
+    if (folderId) await refreshFolderMeta(folderId); // keep the folder's cover + count current
 
     return NextResponse.json({ success: true, id, r2Url });
   } catch (err) {

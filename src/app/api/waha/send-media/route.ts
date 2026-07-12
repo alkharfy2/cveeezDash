@@ -66,6 +66,24 @@ export async function POST(request: NextRequest) {
 
   if (!conversationId) return NextResponse.json({ error: 'conversationId required' }, { status: 400 });
 
+  // SERVER-SIDE ban-safety throttle (Phase-5 review): the client cap+pacing lives per React instance,
+  // so two tabs / two moderators could burst the unofficial number. Enforce a minimum gap between media
+  // sends to the SAME conversation here (the trust boundary) — a too-fast send is rejected, not delayed.
+  const MIN_MEDIA_GAP_MS = 1500;
+  const throttleRef = getAdminDb().collection('gateway_media_throttle').doc(conversationId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 200) || 'x');
+  try {
+    const tooSoon = await getAdminDb().runTransaction(async (tx) => {
+      const s = await tx.get(throttleRef);
+      const last = s.exists ? ((s.data()?.lastAt as Timestamp | undefined)?.toMillis?.() || 0) : 0;
+      if (Date.now() - last < MIN_MEDIA_GAP_MS) return true;
+      tx.set(throttleRef, { lastAt: Timestamp.now() }, { merge: true });
+      return false;
+    });
+    if (tooSoon) return NextResponse.json({ error: 'throttled', retry: true }, { status: 429 });
+  } catch (e) {
+    console.error('[waha-send-media] throttle check failed', e); // fail-open: don't block sends on a throttle error
+  }
+
   // Idempotency (mirror /api/waha/send): a retry with the same key never double-sends.
   if (idempotencyKey) {
     try {

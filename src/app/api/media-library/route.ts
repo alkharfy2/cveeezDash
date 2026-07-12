@@ -5,6 +5,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { DeleteObjectCommand } from '@aws-sdk/client-s3';
 import { r2Client, R2_BUCKET } from '@/lib/r2';
 import { listMediaLibrary } from '@/lib/media-library';
+import { refreshFolderMeta } from '@/lib/gateway/media-folders';
 
 const ALLOWED_ROLES = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
 
@@ -47,7 +48,9 @@ export async function GET(request: NextRequest) {
   try {
     // scope = 'global' (official channels) or a gateway brand id → that brand's private library.
     const scope = (request.nextUrl.searchParams.get('scope') || 'global').replace(/[^a-z0-9-]/gi, '').slice(0, 40) || 'global';
-    const items = await listMediaLibrary(scope);
+    // folderId → that folder's items; omitted → the loose (not-in-a-folder) items of the scope.
+    const folderId = (request.nextUrl.searchParams.get('folderId') || '').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 60) || undefined;
+    const items = await listMediaLibrary(scope, folderId);
     return NextResponse.json({ items });
   } catch (err) {
     return NextResponse.json({ error: String(err) }, { status: 500 });
@@ -72,6 +75,7 @@ export async function DELETE(request: NextRequest) {
     }
 
     await ref.delete();
+    if (data.folderId) await refreshFolderMeta(data.folderId as string); // keep folder cover/count current
 
     // Best-effort R2 cleanup
     try {

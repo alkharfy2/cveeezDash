@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Image as ImageIcon, Search, Plus, Loader2, Trash2, Send, X, FileText } from 'lucide-react';
+import { Image as ImageIcon, Search, Plus, Loader2, Trash2, Send, X, FileText, Folder as FolderIcon, ChevronLeft, CheckCircle2, Send as SendAll } from 'lucide-react';
 import { useUser } from '@/firebase/auth/use-user';
 
 interface MediaItem {
@@ -20,6 +20,10 @@ interface MediaItem {
   uploadedByName: string;
   createdAt: number;
 }
+
+interface MediaFolder { id: string; name: string; coverUrl: string | null; itemCount: number }
+
+const BATCH_CAP = 10; // max media per "send all/selected" (unofficial-gateway ban safety)
 
 interface MediaLibraryProps {
   conversationPhone: string; // E.164 without leading +
@@ -44,6 +48,13 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
   const [uploading, setUploading] = useState(false);
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  // Catalog folders (gateway only): browse a folder → send all / selected / one (paced).
+  const [folders, setFolders] = useState<MediaFolder[]>([]);
+  const [openFolder, setOpenFolder] = useState<MediaFolder | null>(null);
+  const [folderItems, setFolderItems] = useState<MediaItem[]>([]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [loadingFolder, setLoadingFolder] = useState(false);
+  const [batch, setBatch] = useState<{ done: number; total: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const refresh = async () => {
@@ -59,7 +70,8 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
   };
 
   useEffect(() => {
-    if (open) refresh(); // re-fetch on open AND when the scope (brand) changes
+    if (open) { refresh(); loadFolders(); } // re-fetch loose items + folders on open / scope change
+    else { setOpenFolder(null); setSelected(new Set()); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, scope]);
 
@@ -70,7 +82,7 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
   });
 
   const handleSend = async (item: MediaItem) => {
-    if (sendingId) return;
+    if (sendingId || batch) return; // never fire an un-paced single send during a running batch
     setSendingId(item.id);
     try {
       // Gateway: send the existing R2 item via WAHA (no re-upload). Official: the Cloud-API route.
@@ -173,6 +185,64 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
     setUploading(false);
   };
 
+  const loadFolders = async () => {
+    if (!gatewayConversationId) { setFolders([]); return; } // folders are a gateway catalog feature
+    try {
+      const r = await apiFetch(`/api/media-library/folders?scope=${encodeURIComponent(scope)}`);
+      const d = await r.json();
+      setFolders(Array.isArray(d.folders) ? d.folders : []);
+    } catch { setFolders([]); }
+  };
+
+  const openFolderView = async (f: MediaFolder) => {
+    setOpenFolder(f); setFolderItems([]); setSelected(new Set()); setLoadingFolder(true);
+    try {
+      const r = await apiFetch(`/api/media-library?scope=${encodeURIComponent(scope)}&folderId=${encodeURIComponent(f.id)}`);
+      const d = await r.json();
+      setFolderItems(Array.isArray(d.items) ? d.items : []);
+    } catch { /* keep empty */ }
+    setLoadingFolder(false);
+  };
+
+  const toggleSelect = (id: string) => {
+    setSelected((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  };
+
+  // Raw gateway send (no popover close) used by the paced batch.
+  const sendOneRaw = async (item: MediaItem): Promise<boolean> => {
+    try {
+      const res = await apiFetch('/api/waha/send-media', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversationId: gatewayConversationId,
+          mediaUrl: item.r2Url,
+          mimeType: item.mimeType,
+          fileName: item.name,
+          idempotencyKey: `${gatewayConversationId}:lib:${item.id}:${Date.now()}`,
+        }),
+      });
+      return res.ok;
+    } catch { return false; }
+  };
+
+  // Paced multi-send (capped) — a human-like 3–5s gap between each so the unofficial number isn't flagged.
+  const sendMany = async (list: MediaItem[]) => {
+    if (!gatewayConversationId || batch || !list.length) return;
+    const capped = list.slice(0, BATCH_CAP);
+    if (list.length > BATCH_CAP) alert(`الحد الأقصى ${BATCH_CAP} في المرة — هيتبعت أول ${BATCH_CAP} (حماية ضد الحظر).`);
+    setBatch({ done: 0, total: capped.length });
+    let ok = 0, fail = 0;
+    for (let i = 0; i < capped.length; i++) {
+      if (await sendOneRaw(capped[i])) ok++; else fail++;
+      setBatch({ done: i + 1, total: capped.length });
+      if (i < capped.length - 1) await new Promise((r) => setTimeout(r, 3000 + Math.random() * 2000));
+    }
+    setBatch(null); setSelected(new Set());
+    if (fail > 0) alert(`تم إرسال ${ok} من ${capped.length} — فشل ${fail}. جرّب تاني (ممكن الرقم غير متصل أو الإرسال سريع).`);
+    setOpen(false); onSent?.();
+  };
+
   const canDelete = (item: MediaItem) => userRole === 'admin' || item.uploadedBy === userId;
 
   return (
@@ -254,14 +324,91 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
           </div>
         )}
 
+        {/* folder sub-header + paced-batch bar (inside a folder) */}
+        {openFolder && (
+          <div className="p-2 border-b flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-900/50">
+            <button onClick={() => setOpenFolder(null)} className="flex items-center gap-1 text-xs font-medium hover:text-emerald-600 min-w-0">
+              <ChevronLeft className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{openFolder.name}</span>
+            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <Button size="sm" variant="outline" className="h-7 text-[11px] px-2" disabled={!!batch || folderItems.length === 0} onClick={() => sendMany(folderItems)}>
+                <SendAll className="h-3 w-3 me-1" /> الكل
+              </Button>
+              {selected.size > 0 && (
+                <Button size="sm" className="h-7 text-[11px] px-2" disabled={!!batch} onClick={() => sendMany(folderItems.filter((i) => selected.has(i.id)))}>
+                  المحدد ({selected.size})
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+        {batch && (
+          <div className="p-1.5 text-center text-xs bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300">
+            جارٍ الإرسال {batch.done}/{batch.total}…
+          </div>
+        )}
+
         {/* Grid */}
         <ScrollArea className="h-72">
+          {openFolder ? (
+            loadingFolder ? (
+              <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
+            ) : folderItems.length === 0 ? (
+              <p className="text-xs text-muted-foreground text-center py-8">الفولدر فاضي.</p>
+            ) : (
+              <div className="grid grid-cols-3 gap-2 p-2">
+                {folderItems.map((item) => (
+                  <div key={item.id} className="group relative rounded-md overflow-hidden border border-slate-200 dark:border-slate-800">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={item.r2Url} alt={item.name} loading="lazy"
+                      className="w-full h-24 object-cover bg-slate-100 dark:bg-slate-800 cursor-pointer"
+                      onClick={() => handleSend(item)} title={`إرسال: ${item.name}`} />
+                    <button type="button" onClick={(e) => { e.stopPropagation(); toggleSelect(item.id); }}
+                      className="absolute top-1 start-1 rounded-full bg-black/40 hover:bg-black/60 h-6 w-6 flex items-center justify-center" title="تحديد">
+                      {selected.has(item.id)
+                        ? <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                        : <span className="h-3.5 w-3.5 rounded-full border-2 border-white/80" />}
+                    </button>
+                    {sendingId === item.id && <div className="absolute inset-0 bg-black/40 flex items-center justify-center"><Loader2 className="h-5 w-5 text-white animate-spin" /></div>}
+                    <div className="absolute bottom-0 inset-x-0 px-1.5 py-1 bg-gradient-to-t from-black/80 to-transparent pointer-events-none">
+                      <p className="text-[10px] text-white truncate font-medium">{item.name}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : (
+          <>
+          {folders.length > 0 && (
+            <div className="p-2 border-b">
+              <p className="text-[10px] text-muted-foreground mb-1.5 font-medium">الفولدرات (موديلات)</p>
+              <div className="grid grid-cols-3 gap-2">
+                {folders.map((f) => (
+                  <button key={f.id} onClick={() => openFolderView(f)}
+                    className="group text-start rounded-md overflow-hidden border hover:border-emerald-500 transition">
+                    <div className="w-full h-20 bg-slate-100 dark:bg-slate-800 flex items-center justify-center overflow-hidden">
+                      {f.coverUrl
+                        // eslint-disable-next-line @next/next/no-img-element
+                        ? <img src={f.coverUrl} alt="" className="w-full h-full object-cover" />
+                        : <FolderIcon className="h-6 w-6 text-slate-400" />}
+                    </div>
+                    <div className="px-1.5 py-1">
+                      <p className="text-[10px] font-medium truncate">{f.name}</p>
+                      <p className="text-[9px] text-muted-foreground">{f.itemCount} صورة</p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {loading ? (
             <div className="flex justify-center py-8"><Loader2 className="h-5 w-5 animate-spin text-muted-foreground" /></div>
           ) : filtered.length === 0 ? (
-            <p className="text-xs text-muted-foreground text-center py-8">
-              {search ? 'لا توجد نتائج للبحث' : 'المكتبة فارغة — اضغط + لإضافة أول صورة'}
-            </p>
+            folders.length === 0 ? (
+              <p className="text-xs text-muted-foreground text-center py-8">
+                {search ? 'لا توجد نتائج للبحث' : 'المكتبة فارغة — اضغط + لإضافة أول صورة'}
+              </p>
+            ) : null
           ) : (
             <div className="grid grid-cols-3 gap-2 p-2">
               {filtered.map((item) => (
@@ -312,10 +459,14 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
               ))}
             </div>
           )}
+          </>
+          )}
         </ScrollArea>
 
         <div className="p-1.5 border-t text-[10px] text-muted-foreground text-center">
-          {items.length} صورة • اضغط على أي صورة للإرسال
+          {openFolder
+            ? 'اضغط الصورة = إرسال فوري • ✓ للتحديد • «الكل/المحدد» بتباعد آمن'
+            : `${items.length} صورة${folders.length ? ` • ${folders.length} فولدر` : ''} • اضغط صورة للإرسال`}
         </div>
       </PopoverContent>
     </Popover>
