@@ -203,6 +203,41 @@ export async function sendWahaText(session: string, phone: string, text: string)
   return messageId;
 }
 
+/**
+ * Send an outbound media message (image/video/audio/document) by URL. WAHA fetches the file from
+ * the (public R2) url and delivers it. Mirrors sendWahaText's parse-after-ok discipline: only a
+ * non-ok HTTP status is a real failure — an odd body must not throw (would 502 → retry → double-send).
+ */
+export async function sendWahaMedia(
+  session: string,
+  phone: string,
+  mediaType: 'image' | 'video' | 'audio' | 'document',
+  url: string,
+  filename: string,
+  mimetype: string,
+  caption?: string,
+): Promise<string | null> {
+  const chatId = toWahaChatId(phone);
+  const endpoint =
+    mediaType === 'image' ? '/api/sendImage'
+      : mediaType === 'video' ? '/api/sendVideo'
+        : mediaType === 'audio' ? '/api/sendVoice'
+          : '/api/sendFile';
+  const payload: Record<string, unknown> = { session, chatId, file: { url, filename, mimetype } };
+  if (caption && mediaType !== 'audio') payload.caption = caption; // sendVoice has no caption
+  try { await wahaPost('/api/sendSeen', { session, chatId }, 3000); } catch { /* non-fatal */ }
+  const res = await wahaPost(endpoint, payload, 25000);
+  if (!res.ok) throw new Error(`${endpoint} failed: HTTP ${res.status}`);
+  let messageId: string | null = null;
+  try {
+    const data = (await res.json()) as { id?: { _serialized?: string } | string };
+    messageId = typeof data.id === 'string' ? data.id : data.id?._serialized ?? null;
+  } catch {
+    messageId = null;
+  }
+  return messageId;
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
