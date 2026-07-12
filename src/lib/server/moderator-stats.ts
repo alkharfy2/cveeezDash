@@ -422,3 +422,49 @@ export function buildResponseFromRollups(
 
   return buildResponse(merged, daily, range, { bucketPercentiles: true });
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Per-brand activity — replies + conversations for ONE brand across ALL its channels.
+// Additive to the main (cveeez-only) report; powers the brand filter (Phase-6). Always live.
+// ─────────────────────────────────────────────────────────────────────────────
+export interface BrandActivityRow {
+  uid: string; name: string; msgsReplied: number; conversations: number; activeConvs: number;
+}
+
+// A brand's OFFICIAL (non-gateway) collections — the whole collection IS that brand. The gateway
+// is always added on top, filtered by brandId === brand. Brands absent here are gateway-only.
+const BRAND_OFFICIAL: Record<string, { msgCols: string[]; convCols: string[] }> = {
+  cveeez: { msgCols: ['whatsapp_messages', 'messenger_messages'], convCols: ['whatsapp_conversations', 'messenger_conversations'] },
+  promptmaster: { msgCols: ['sales_whatsapp_messages'], convCols: ['sales_whatsapp_conversations'] },
+};
+
+export async function aggregateBrandActivity(
+  db: Firestore, startMs: number, endMs: number, brand: string, moderators: Map<string, { name: string }>,
+): Promise<BrandActivityRow[]> {
+  const startTs = Timestamp.fromMillis(startMs);
+  const endTs = Timestamp.fromMillis(endMs);
+  const acc = new Map<string, { msgsReplied: number; conversations: number; activeConvs: number }>();
+  for (const uid of moderators.keys()) acc.set(uid, { msgsReplied: 0, conversations: 0, activeConvs: 0 });
+  const addMsg = (uid: unknown) => { const a = typeof uid === 'string' ? acc.get(uid) : undefined; if (a) a.msgsReplied++; };
+  const addConv = (uid: unknown, active: boolean) => { const a = typeof uid === 'string' ? acc.get(uid) : undefined; if (a) { a.conversations++; if (active) a.activeConvs++; } };
+  const empty = () => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] });
+
+  const off = BRAND_OFFICIAL[brand] || { msgCols: [], convCols: [] };
+  for (const col of off.msgCols) {
+    const snap = await db.collection(col).where('timestamp', '>=', startTs).where('timestamp', '<=', endTs).get().catch(empty);
+    for (const d of snap.docs) { const m = d.data(); if (m.direction === 'outbound') addMsg(m.sentBy); }
+  }
+  for (const col of off.convCols) {
+    const snap = await db.collection(col).where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<=', endTs).get().catch(empty);
+    for (const d of snap.docs) { const c = d.data(); addConv(c.assignedModerator, c.status === 'active'); }
+  }
+  // Gateway numbers of this brand.
+  const gm = await db.collection('gateway_messages').where('timestamp', '>=', startTs).where('timestamp', '<=', endTs).get().catch(empty);
+  for (const d of gm.docs) { const m = d.data(); if (m.direction === 'outbound' && m.brandId === brand) addMsg(m.sentBy); }
+  const gc = await db.collection('gateway_conversations').where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<=', endTs).get().catch(empty);
+  for (const d of gc.docs) { const c = d.data(); if (c.brandId === brand) addConv(c.assignedModerator, c.status === 'active'); }
+
+  return [...moderators.entries()]
+    .map(([uid, m]) => ({ uid, name: m.name, ...(acc.get(uid) || { msgsReplied: 0, conversations: 0, activeConvs: 0 }) }))
+    .sort((a, b) => (b.msgsReplied + b.conversations) - (a.msgsReplied + a.conversations));
+}
