@@ -31,6 +31,9 @@ export async function POST(request: NextRequest) {
   const label = String(body.label || '').trim();
   const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? String(body.color) : '#64748B';
   if (!id || !label) return NextResponse.json({ error: 'id + label required' }, { status: 400 });
+  // 'global' is the reserved sentinel for the official channels' shared library/quick-replies —
+  // a brand with that id would read/overwrite the official data (Phase-4 review).
+  if (id === 'global') return NextResponse.json({ error: 'المعرّف "global" محجوز' }, { status: 400 });
   // Arbitrary colors can't map to compiled Tailwind classes at runtime → store the hex; the UI
   // renders owner-added brands via an inline-style chip using `color` (see resolveBrand usage).
   await getAdminDb().collection('gateway_brands').doc(id).set(

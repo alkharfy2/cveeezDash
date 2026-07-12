@@ -189,10 +189,11 @@ export function ConversationList({
   const [quickReplySending, setQuickReplySending] = useState(false);
   const [quickReplies, setQuickReplies] = useState<Array<{ id: string; title: string; text: string; category: string }>>([]);
 
-  // Load quick replies when popover opens
+  // Load quick replies when popover opens — scoped to the target's brand on gateway, 'global' else.
   useEffect(() => {
     if (quickReplyTarget) {
-      apiFetch('/api/whatsapp/quick-replies')
+      const scope = quickReplyTarget.channel === 'gateway' ? (quickReplyTarget.brandId || 'global') : 'global';
+      apiFetch(`/api/whatsapp/quick-replies?scope=${encodeURIComponent(scope)}`)
         .then(r => r.json())
         .then(data => { if (data.replies) setQuickReplies(data.replies); })
         .catch(() => {});

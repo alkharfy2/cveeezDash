@@ -133,16 +133,24 @@ export async function getAiSuggestion(conversationId: string): Promise<Record<st
 
 // ====== Quick Replies ======
 
-export async function getQuickReplies() {
+// 'global' (official channels, the original shared doc) or a gateway brand id → that brand's own doc.
+// A missing/'global' scope keeps the legacy path, so official replies are untouched.
+function quickRepliesDocPath(scope?: string): string {
+  const s = (scope || 'global').replace(/[^a-z0-9-]/gi, '').slice(0, 40);
+  return s && s !== 'global' ? `whatsapp_settings/quick_replies__${s}` : 'whatsapp_settings/quick_replies';
+}
+
+export async function getQuickReplies(scope?: string) {
   const db = getDb();
-  const doc = await db.doc('whatsapp_settings/quick_replies').get();
+  const doc = await db.doc(quickRepliesDocPath(scope)).get();
   const data = doc.data();
   return data?.replies || [];
 }
 
 export async function saveQuickReplies(
-  replies: Array<{ id: string; title: string; text: string; category: string; shortcut: string }>
+  replies: Array<{ id: string; title: string; text: string; category: string; shortcut: string }>,
+  scope?: string,
 ) {
   const db = getDb();
-  await db.doc('whatsapp_settings/quick_replies').set({ replies }, { merge: true });
+  await db.doc(quickRepliesDocPath(scope)).set({ replies }, { merge: true });
 }

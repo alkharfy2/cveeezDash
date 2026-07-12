@@ -10,27 +10,61 @@ import { normalizePhoneForConversationId } from '@/lib/gateway/normalize';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
-// POST /api/waha/send-media — moderator sends an outbound image/video/audio/document on a gateway
-// conversation (multipart form: file, conversationId, idempotencyKey?, caption?). Same SECURITY anchor
-// as /api/waha/send: session/destination/brand are derived from the EXISTING conversation doc, never
-// from client input. The file is stored in R2, then WAHA delivers it from that url.
+// POST /api/waha/send-media — moderator sends outbound media on a gateway conversation. Two inputs:
+//   • multipart form (file, conversationId, idempotencyKey?, caption?)  → uploads to R2 then sends
+//   • application/json ({conversationId, mediaUrl, mimeType, fileName, caption?, idempotencyKey?})
+//     → sends an EXISTING R2 item (media library) without re-uploading. mediaUrl MUST be our R2 url.
+// Same SECURITY anchor as /api/waha/send: session/destination/brand come from the conversation doc.
 export async function POST(request: NextRequest) {
   const auth = await requireOperator(request);
   if (auth instanceof NextResponse) return auth;
 
-  let form: FormData;
-  try {
-    form = await request.formData();
-  } catch {
-    return NextResponse.json({ error: 'bad form' }, { status: 400 });
+  const ct = request.headers.get('content-type') || '';
+  let conversationId = '';
+  let idempotencyKey = '';
+  let caption: string | undefined;
+  let mime = 'application/octet-stream';
+  let fileName = '';
+  let existingUrl: string | null = null; // library (json) path
+  let fileBuffer: Buffer | null = null; // upload (multipart) path
+
+  if (ct.includes('application/json')) {
+    let body: { conversationId?: string; mediaUrl?: string; mimeType?: string; fileName?: string; caption?: string; idempotencyKey?: string };
+    try {
+      body = await request.json();
+    } catch {
+      return NextResponse.json({ error: 'bad json' }, { status: 400 });
+    }
+    conversationId = String(body.conversationId || '');
+    idempotencyKey = String(body.idempotencyKey || '').trim();
+    caption = String(body.caption || '').trim().slice(0, 1024) || undefined;
+    mime = String(body.mimeType || 'application/octet-stream');
+    fileName = String(body.fileName || '');
+    existingUrl = String(body.mediaUrl || '');
+    // SSRF guard: only our own R2 objects may be sent by url (WAHA fetches it).
+    const { R2_PUBLIC_URL } = await import('@/lib/r2');
+    if (!R2_PUBLIC_URL || !existingUrl.startsWith(`${R2_PUBLIC_URL}/`)) {
+      return NextResponse.json({ error: 'invalid mediaUrl' }, { status: 400 });
+    }
+  } else {
+    let form: FormData;
+    try {
+      form = await request.formData();
+    } catch {
+      return NextResponse.json({ error: 'bad form' }, { status: 400 });
+    }
+    const file = form.get('file');
+    conversationId = String(form.get('conversationId') || '');
+    caption = String(form.get('caption') || '').trim().slice(0, 1024) || undefined;
+    idempotencyKey = String(form.get('idempotencyKey') || '').trim();
+    if (!(file instanceof File)) return NextResponse.json({ error: 'file required' }, { status: 400 });
+    if (file.size > 16 * 1024 * 1024) return NextResponse.json({ error: 'file too large (16MB max)' }, { status: 413 });
+    mime = file.type || 'application/octet-stream';
+    fileName = file.name || '';
+    fileBuffer = Buffer.from(await file.arrayBuffer());
   }
-  const file = form.get('file');
-  const conversationId = String(form.get('conversationId') || '');
-  const caption = String(form.get('caption') || '').trim().slice(0, 1024) || undefined;
-  const idempotencyKey = String(form.get('idempotencyKey') || '').trim();
-  if (!(file instanceof File)) return NextResponse.json({ error: 'file required' }, { status: 400 });
+
   if (!conversationId) return NextResponse.json({ error: 'conversationId required' }, { status: 400 });
-  if (file.size > 16 * 1024 * 1024) return NextResponse.json({ error: 'file too large (16MB max)' }, { status: 413 });
 
   // Idempotency (mirror /api/waha/send): a retry with the same key never double-sends.
   if (idempotencyKey) {
@@ -56,38 +90,41 @@ export async function POST(request: NextRequest) {
   if (!session || !phone) return NextResponse.json({ error: 'conversation missing session/phone' }, { status: 422 });
   const brandId = conv.brandId || 'unknown';
 
-  const mime = file.type || 'application/octet-stream';
   const mediaType: 'image' | 'video' | 'audio' | 'document' =
     mime.startsWith('image/') ? 'image'
       : mime.startsWith('video/') ? 'video'
         : mime.startsWith('audio/') ? 'audio'
           : 'document';
 
-  // Store in R2 first (also the url the chat panel renders for the outbound bubble).
+  // Resolve the url WAHA will deliver: the existing library url, or a fresh R2 upload of the file.
   let url: string;
-  try {
-    const { PutObjectCommand } = await import('@aws-sdk/client-s3');
-    const { r2Client, R2_BUCKET, R2_PUBLIC_URL } = await import('@/lib/r2');
-    const ext = (file.name.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'bin';
-    const key = `gateway-media/out-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
-    await r2Client.send(
-      new PutObjectCommand({
-        Bucket: R2_BUCKET,
-        Key: key,
-        Body: Buffer.from(await file.arrayBuffer()),
-        ContentType: mime.split(';')[0].trim(),
-        CacheControl: 'public, max-age=31536000',
-      }),
-    );
-    url = `${R2_PUBLIC_URL}/${key}`;
-  } catch (e) {
-    console.error('[waha-send-media] R2 upload failed', e);
-    return NextResponse.json({ error: 'upload failed' }, { status: 502 });
+  if (existingUrl) {
+    url = existingUrl;
+  } else {
+    try {
+      const { PutObjectCommand } = await import('@aws-sdk/client-s3');
+      const { r2Client, R2_BUCKET, R2_PUBLIC_URL } = await import('@/lib/r2');
+      const ext = (fileName.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'bin';
+      const key = `gateway-media/out-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+      await r2Client.send(
+        new PutObjectCommand({
+          Bucket: R2_BUCKET,
+          Key: key,
+          Body: fileBuffer as Buffer,
+          ContentType: mime.split(';')[0].trim(),
+          CacheControl: 'public, max-age=31536000',
+        }),
+      );
+      url = `${R2_PUBLIC_URL}/${key}`;
+    } catch (e) {
+      console.error('[waha-send-media] R2 upload failed', e);
+      return NextResponse.json({ error: 'upload failed' }, { status: 502 });
+    }
   }
 
   let messageId: string | null = null;
   try {
-    messageId = await sendWahaMedia(session, phone, mediaType, url, file.name || `file.${mediaType}`, mime, caption);
+    messageId = await sendWahaMedia(session, phone, mediaType, url, fileName || `file.${mediaType}`, mime, caption);
   } catch (e) {
     console.error('[waha-send-media] send failed', e);
     return NextResponse.json({ error: 'send failed' }, { status: 502 });
@@ -107,7 +144,7 @@ export async function POST(request: NextRequest) {
       mediaType,
       mediaUrl: url,
       caption,
-      fileName: file.name || undefined,
+      fileName: fileName || undefined,
       mimeType: mime,
     });
   } catch (e) {
