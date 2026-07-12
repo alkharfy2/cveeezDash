@@ -155,7 +155,7 @@ async function wahaPost(path: string, body: unknown, timeoutMs = 15000): Promise
 }
 
 /** Generic WAHA session-management call (used by the admin routes: create/qr/pairing/logout/delete). */
-export async function wahaSessionApi(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown, timeoutMs = 15000): Promise<{ ok: boolean; status: number; data: unknown }> {
+export async function wahaSessionApi(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, timeoutMs = 15000): Promise<{ ok: boolean; status: number; data: unknown }> {
   if (!isWahaConfigured()) throw new Error('WAHA_BASE_URL / WAHA_API_KEY not configured');
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), timeoutMs);

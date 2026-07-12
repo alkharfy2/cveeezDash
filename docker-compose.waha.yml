@@ -44,7 +44,7 @@ services:
       WAHA_AUTO_START_DELAY_SECONDS: "5"                  # stagger WEBJS chromium boots
       # --- Webhook (global; ONE shared HMAC key — adversarial fix §0.5/ب-8) ---
       WHATSAPP_HOOK_URL: ${WAHA_HOOK_URL}                 # e.g. https://<app>/api/waha/webhook  (Phase 0: a webhook.site URL)
-      WHATSAPP_HOOK_EVENTS: "message,message.ack,session.status"
+      WHATSAPP_HOOK_EVENTS: "message,message.any,message.ack,session.status"  # message.any = capture phone-sent (fromMe) replies
       WHATSAPP_HOOK_HMAC_KEY: ${WAHA_HOOK_HMAC_KEY}
       WHATSAPP_HOOK_RETRIES_POLICY: "exponential"
       WHATSAPP_HOOK_RETRIES_DELAY_SECONDS: "2"

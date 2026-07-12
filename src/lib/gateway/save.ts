@@ -231,6 +231,130 @@ export async function saveGatewayInboundMessage(
   };
 }
 
+// Save an OUTBOUND message sent DIRECTLY FROM THE PHONE (fromMe=true) — live (message.any webhook) or
+// during history sync. The customer is the RECIPIENT (p.to). Mirrors the inbound save (same dedup +
+// atomic upsert) but direction=outbound, sentBy='phone', no unread bump, and a RECENCY GUARD so an
+// out-of-order history import can't clobber the conversation's latest-message summary.
+export async function saveGatewayPhoneOutbound(
+  env: WahaWebhookEnvelope<WahaMessagePayload>,
+): Promise<GatewaySaveResult> {
+  const session = env.session;
+  const p = env.payload;
+  if (!session || !p) return { saved: false, reason: 'no_session_or_payload' };
+  if (p.fromMe !== true) return { saved: false, reason: 'not_from_me' };
+  if (p.isStatus === true) return { saved: false, reason: 'status' };
+  if (!p.id) return { saved: false, reason: 'no_id' };
+  const rawTo = String(p.to || '');
+  if (!rawTo || isNonCustomerJid(rawTo)) return { saved: false, reason: 'non_customer_jid' };
+
+  const rawType = String(p.type || p._data?.type || p._data?.Type || '').toLowerCase();
+  if (NOISE_TYPES.has(rawType)) return { saved: false, reason: `noise:${rawType}` };
+  const messageType = TYPE_MAP[rawType];
+  if (!messageType) return { saved: false, reason: `unknown_type:${rawType || 'empty'}` };
+
+  const db = getAdminDb();
+  const dedupKey = gatewayDedupKey(session, p.id);
+
+  let brandId = env.metadata?.brandId || 'unknown';
+  let channelNumberDisplay: string | null = null;
+  try {
+    const sess = await db.collection('gateway_sessions').doc(session).get();
+    if (sess.exists) {
+      const sd = sess.data() as { brandId?: string; label?: string; phone?: string } | undefined;
+      if (sd?.brandId) brandId = sd.brandId;
+      channelNumberDisplay = sd?.label || sd?.phone || null;
+    }
+  } catch { /* best-effort */ }
+
+  const customerPhone = isLidJid(rawTo)
+    ? await resolveLidToPhone(session, rawTo)
+    : normalizePhoneForConversationId(rawTo);
+  if (!customerPhone) return { saved: false, reason: 'unresolved_to' }; // outbound → skip (not quarantined)
+
+  const conversationId = buildGatewayConversationId(session, customerPhone);
+  const now = Timestamp.now();
+  const tsMs = p.timestamp ? p.timestamp * 1000 : Date.now();
+  const msgTimestamp = Timestamp.fromMillis(tsMs);
+  const text = p.body || '';
+  const mediaMime = p.media?.mimetype || null;
+  const fileName = p.media?.filename || undefined;
+  const isMediaMsg = messageType !== 'text' && Boolean(p.hasMedia);
+
+  const content: Record<string, unknown> = {};
+  if (messageType === 'text') content.text = text;
+  else {
+    if (text) content.caption = text;
+    if (mediaMime) content.mimeType = mediaMime;
+    if (fileName) content.fileName = fileName;
+  }
+
+  const messageData = stripUndef({
+    id: dedupKey,
+    conversationId,
+    from: session,
+    to: customerPhone,
+    direction: 'outbound',
+    type: messageType,
+    content,
+    status: 'sent',
+    timestamp: msgTimestamp,
+    createdAt: now,
+    sentBy: 'phone',            // sent directly from the phone, not a dashboard moderator
+    sentByName: 'من التليفون',
+    transport: 'gateway',
+    brandId,
+    channelNumberId: session,
+    channelNumberDisplay,
+    providerMessageId: p.id,
+    dedupKey,
+    mediaPending: isMediaMsg || undefined,
+  });
+
+  const msgRef = db.collection('gateway_messages').doc(dedupKey);
+  const convRef = db.collection('gateway_conversations').doc(conversationId);
+  const preview = messageType === 'text' ? text.slice(0, 120) : `[${messageType}]`;
+  const summary = stripUndef({
+    lastMessage: preview,
+    lastMessageAt: msgTimestamp,
+    lastMessageDirection: 'outbound',
+    status: 'active',
+    updatedAt: now,
+    isInServiceWindow: true,
+    unreadCount: 0, // our own reply — nothing unread
+  });
+  const identity = stripUndef({
+    id: conversationId,
+    clientPhone: `+${customerPhone}`,
+    transport: 'gateway',
+    brandId,
+    channelNumberId: session,
+    channelNumberDisplay,
+  });
+  const wasDuplicate = await db.runTransaction(async (tx) => {
+    const msgSnap = await tx.get(msgRef);
+    const convSnap = await tx.get(convRef);
+    if (msgSnap.exists) return true;
+    tx.set(msgRef, messageData);
+    if (!convSnap.exists) {
+      tx.set(convRef, { ...identity, ...summary, clientName: customerPhone, firstMessageAt: msgTimestamp, createdAt: now, messageCount: 1 });
+    } else {
+      // Recency guard: only refresh the last-message summary if THIS is the newest message so far
+      // (an out-of-order history import must not overwrite a newer live message).
+      const existingLastMs = (convSnap.data()?.lastMessageAt as Timestamp | undefined)?.toMillis?.() || 0;
+      const isNewest = tsMs >= existingLastMs;
+      tx.set(convRef, { ...identity, ...(isNewest ? summary : {}), messageCount: FieldValue.increment(1) }, { merge: true });
+    }
+    return false;
+  });
+  if (wasDuplicate) return { saved: true, duplicate: true, conversationId };
+
+  return {
+    saved: true, duplicate: false, conversationId, brandId, channelNumberId: session,
+    customerPhone, messageDocId: dedupKey, providerMessageId: p.id,
+    needsMedia: isMediaMsg, mediaUrl: p.media?.url ?? null, mediaMime, messageType, text,
+  };
+}
+
 /** Save a moderator/AI OUTBOUND gateway message (Phase 2 send). Writes gateway_messages +
  *  updates the conversation (lastMessage/at/direction, resets unreadCount, ++messageCount). */
 export async function saveGatewayOutboundMessage(opts: {

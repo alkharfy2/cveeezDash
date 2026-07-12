@@ -87,7 +87,7 @@ export async function POST(request: NextRequest) {
     webhooks: [
       {
         url: hookUrl,
-        events: ['session.status', 'message', 'message.ack'],
+        events: ['session.status', 'message', 'message.any', 'message.ack'], // message.any = capture phone-sent (fromMe) replies
         hmac: { key: hmacKey },
         retries: { policy: 'exponential', delaySeconds: 2, attempts: 15 },
       },
