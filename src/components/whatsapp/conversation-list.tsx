@@ -13,6 +13,8 @@ import { Search, MessageSquare, BotOff, Banknote, Plus, Zap, Send, X, Calendar, 
 import { Capacitor } from '@capacitor/core';
 import { cn } from '@/lib/utils';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
+import { resolveBrand } from '@/lib/gateway/brands';
+import { useGatewayBrands } from '@/lib/gateway/use-gateway-brands';
 import { NewConversationDialog } from './new-conversation-dialog';
 
 export interface ConversationItem {
@@ -48,6 +50,10 @@ export interface ConversationItem {
   suggestedMediaId?: string;
   suggestedMediaUrl?: string;
   suggestedMediaName?: string;
+  // Gateway (WAHA) transport fields — brand drives per-conversation color/label; number = per-number filter.
+  brandId?: string;
+  channelNumberId?: string;
+  channelNumberDisplay?: string;
 }
 
 interface ConversationListProps {
@@ -166,6 +172,7 @@ export function ConversationList({
   selectedModeratorId = null,
   onSelectedModeratorChange,
 }: ConversationListProps) {
+  const gatewayBrands = useGatewayBrands(); // seeds + owner-added, so runtime brands show real label/color
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [activeStatus, setActiveStatus] = useState<string | null>(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -194,9 +201,12 @@ export function ConversationList({
 
   const handleQuickReplySend = async (text: string) => {
     if (!quickReplyTarget || !text.trim()) return;
-    const windowExpired = quickReplyTarget.serviceWindowExpiresAt
-      ? quickReplyTarget.serviceWindowExpiresAt.seconds * 1000 <= Date.now()
-      : true;
+    // Gateway (unofficial) has no 24h service window — always sendable.
+    const windowExpired = quickReplyTarget.channel === 'gateway'
+      ? false
+      : quickReplyTarget.serviceWindowExpiresAt
+        ? quickReplyTarget.serviceWindowExpiresAt.seconds * 1000 <= Date.now()
+        : true;
     if (windowExpired) return;
     setQuickReplySending(true);
     try {
@@ -216,6 +226,9 @@ export function ConversationList({
             type: 'text',
             content: { text },
             sentBy: userId || 'unknown',
+            // Gateway send requires the conversationId (session lives in `${session}__${phone}`).
+            conversationId: quickReplyTarget.id,
+            idempotencyKey: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
           }),
         });
       }
@@ -228,8 +241,27 @@ export function ConversationList({
   // Defer the search query so typing stays responsive even with 500+ conversations
   const deferredSearchQuery = useDeferredValue(searchQuery);
 
+  // R8: per-number filter for the gateway. Distinct connected numbers from the current list.
+  const [selectedNumberId, setSelectedNumberId] = useState<string | null>(null);
+  const gatewayNumbers = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const c of conversations) {
+      if (c.channel === 'gateway' && c.channelNumberId) {
+        m.set(c.channelNumberId, c.channelNumberDisplay || c.channelNumberId);
+      }
+    }
+    return Array.from(m, ([id, label]) => ({ id, label }));
+  }, [conversations]);
+  // Reset the per-number filter whenever the channel changes so it never leaks onto another channel.
+  useEffect(() => { setSelectedNumberId(null); }, [channelFilter]);
+
   const filtered = useMemo(() => {
     let result = conversations;
+    // Clamp: only apply if the selected number is still present, so switching to an official channel
+    // (which has no gateway numbers) can't filter its list down to empty (Phase-2 review H3).
+    if (selectedNumberId && gatewayNumbers.some((n) => n.id === selectedNumberId)) {
+      result = result.filter(c => c.channelNumberId === selectedNumberId);
+    }
     if (activeTag) {
       result = result.filter(c => c.tags?.includes(activeTag));
     }
@@ -251,7 +283,7 @@ export function ConversationList({
         (qDigits.length >= 4 && c.clientPhone?.replace(/\D/g, '').includes(qDigits)) ||
         c.lastMessage?.toLowerCase().includes(q)
     );
-  }, [conversations, deferredSearchQuery, activeTag, activeStatus, unreadOnly]);
+  }, [conversations, deferredSearchQuery, activeTag, activeStatus, unreadOnly, selectedNumberId, gatewayNumbers]);
 
   if (loading) {
     return (
@@ -349,6 +381,7 @@ export function ConversationList({
                 { id: 'cveeez' as const, label: '🔵 سيفيز', color: 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border-blue-300' },
                 { id: 'promptmaster' as const, label: '🟠 برومبت', color: 'bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-300 border-orange-300' },
                 { id: 'messenger' as const, label: '🟣 ماسنجر', color: 'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 border-purple-300' },
+                { id: 'gateway' as const, label: '🔗 بوابة', color: 'bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 border-cyan-300' },
               ]).map(ch => (
                 <button
                   key={ch.id}
@@ -361,6 +394,26 @@ export function ConversationList({
                   )}
                 >
                   {ch.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* R8: per-number filter (gateway) — appears when connected numbers exist */}
+          {gatewayNumbers.length > 0 && (
+            <div className="flex items-center gap-1 flex-wrap">
+              <button
+                onClick={() => setSelectedNumberId(null)}
+                className={cn('px-2 py-0.5 rounded text-[11px] border transition-all',
+                  !selectedNumberId ? 'bg-slate-200 dark:bg-slate-700 font-medium border-slate-300' : 'border-transparent text-muted-foreground hover:bg-slate-100 dark:hover:bg-slate-800')}>
+                كل الأرقام
+              </button>
+              {gatewayNumbers.map(n => (
+                <button key={n.id}
+                  onClick={() => setSelectedNumberId(n.id === selectedNumberId ? null : n.id)}
+                  className={cn('px-2 py-0.5 rounded text-[11px] border transition-all',
+                    selectedNumberId === n.id ? 'bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 border-cyan-300 font-medium' : 'border-transparent text-muted-foreground hover:bg-slate-100 dark:hover:bg-slate-800')}>
+                  🔗 {n.label}
                 </button>
               ))}
             </div>
@@ -555,6 +608,8 @@ export function ConversationList({
           <div className="divide-y divide-slate-100 dark:divide-slate-800/50">
             {filtered.map((conv) => {
               const chConfig = conv.channel ? CHANNELS[conv.channel] : null;
+              // Gateway rows show the BRAND badge (name + color) + a 🔗 gateway marker + the number.
+              const gwBrand = conv.channel === 'gateway' ? resolveBrand(conv.brandId || 'unknown', gatewayBrands) : null;
               return (
               <div
                 key={conv.id + (conv.channel || '')}
@@ -608,7 +663,16 @@ export function ConversationList({
                       )}>
                         {conv.clientName || conv.clientPhone}
                       </span>
-                      {chConfig && (
+                      {gwBrand ? (
+                        // Seed brands use compiled Tailwind classes; owner-added (runtime) brands
+                        // can't (arbitrary hex won't compile) → render their real color inline.
+                        <span
+                          className={cn('px-1.5 py-0 rounded text-[9px] font-medium shrink-0', gwBrand.isSeed && gwBrand.badgeClass)}
+                          style={!gwBrand.isSeed ? { backgroundColor: `${gwBrand.color}22`, color: gwBrand.color } : undefined}
+                        >
+                          {gwBrand.label} 🔗{conv.channelNumberDisplay ? ` · ${conv.channelNumberDisplay}` : ''}
+                        </span>
+                      ) : chConfig && (
                         <span className={cn('px-1.5 py-0 rounded text-[9px] font-medium shrink-0', chConfig.badgeClass)}>
                           {chConfig.label}
                         </span>
@@ -684,9 +748,11 @@ export function ConversationList({
 
                 {/* Quick Reply Button — hidden on touch (mobile) since hover doesn't apply, shown md+ */}
                 {(() => {
-                  const windowExpired = conv.serviceWindowExpiresAt
-                    ? conv.serviceWindowExpiresAt.seconds * 1000 <= Date.now()
-                    : true;
+                  const windowExpired = conv.channel === 'gateway'
+                    ? false // gateway (unofficial) has no 24h window — quick-reply always enabled
+                    : conv.serviceWindowExpiresAt
+                      ? conv.serviceWindowExpiresAt.seconds * 1000 <= Date.now()
+                      : true;
                   return (
                     <div className="hidden md:block shrink-0 self-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
                       <Popover

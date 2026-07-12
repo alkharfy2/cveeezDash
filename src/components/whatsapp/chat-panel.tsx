@@ -94,6 +94,8 @@ import {
 } from '@/components/ui/sheet';
 import { useToast } from '@/hooks/use-toast';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
+import { resolveBrand } from '@/lib/gateway/brands';
+import { useGatewayBrands } from '@/lib/gateway/use-gateway-brands';
 const RegisterSaleDialog = dynamic(() => import('@/components/whatsapp/register-sale-dialog').then((m) => m.RegisterSaleDialog), { ssr: false });
 const TaskLinkDialog = dynamic(() => import('@/components/whatsapp/TaskLinkDialog').then((m) => m.TaskLinkDialog), { ssr: false });
 
@@ -120,6 +122,10 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   const router = useRouter();
   const { toast } = useToast();
   const chConfig = CHANNELS[channel];
+  const gatewayBrands = useGatewayBrands(); // seeds + owner-added, so runtime brands resolve
+  // Gateway (WAHA) bubbles are tinted by the conversation's BRAND (cyan/amber/emerald/pink…)
+  // so they read as a "different color" inline vs the official green/orange channels (R4).
+  const gatewayBrand = channel === 'gateway' ? resolveBrand(conversation?.brandId || 'unknown', gatewayBrands) : null;
   const [messages, setMessages] = useState<MessageItem[]>([]);
   // Phase 1 perf: only the most recent N messages are subscribed/rendered.
   // "Load older" raises this in steps instead of loading the whole history.
@@ -251,10 +257,12 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // Compute real service window status from serviceWindowExpiresAt
   const windowExpired = useMemo(() => {
     if (!conversation) return false;
+    // Gateway (unofficial WAHA protocol) has NO 24h service window — always sendable (Phase 2).
+    if (channel === 'gateway') return false;
     const expiresAt = conversation.serviceWindowExpiresAt;
     if (!expiresAt || !expiresAt.seconds) return true; // No expiry data = expired
     return Date.now() > expiresAt.seconds * 1000;
-  }, [conversation]);
+  }, [conversation, channel]);
 
   // Sound notification
   const playNotificationSound = useCallback(() => {
@@ -929,6 +937,11 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
           content: { text: trimmed },
           sentBy: userId,
           replyToMessageId: replyTo?.id || undefined,
+          // Gateway needs to know WHICH of our numbers to send from (session lives in the
+          // conversation id `${session}__${phone}`). Harmless for the official routes.
+          conversationId: conversation?.id,
+          // Idempotency: a network retry reuses this key so the gateway sends exactly once.
+          idempotencyKey: (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`,
         }),
       });
 
@@ -1295,6 +1308,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // Send template message
   const handleSendTemplate = async (templateName: string, languageCode: string, components?: { type: string; parameters: { type: string; text: string }[] }[]) => {
     if (!conversation || sending) return;
+    if (channel === 'gateway') { toast({ title: 'القوالب غير مدعومة على البوابة — نص فقط', variant: 'destructive' }); return; }
     setSending(true);
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     try {
@@ -1321,6 +1335,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // Send interactive list
   const handleSendList = async (data: { header: string; body: string; footer: string; buttonText: string; sections: Array<{ title: string; rows: Array<{ id: string; title: string; description?: string }> }> }) => {
     if (!conversation || windowExpired) return;
+    if (channel === 'gateway') { toast({ title: 'القوائم غير مدعومة على البوابة — نص فقط', variant: 'destructive' }); return; }
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     await apiFetch(chConfig.sendEndpoint, {
       method: 'POST',
@@ -1337,6 +1352,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // Send CTA URL button
   const handleSendCtaUrl = async (data: { text: string; buttonText: string; url: string; header?: string; footer?: string }) => {
     if (!conversation || windowExpired) return;
+    if (channel === 'gateway') { toast({ title: 'أزرار الروابط غير مدعومة على البوابة — نص فقط', variant: 'destructive' }); return; }
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     await apiFetch(chConfig.sendEndpoint, {
       method: 'POST',
@@ -1353,6 +1369,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // Send voice message
   const handleVoiceMessage = async (audioBlob: Blob) => {
     if (!conversation || sending || windowExpired) return;
+    if (channel === 'gateway') { toast({ title: 'الرسائل الصوتية غير مدعومة على البوابة — نص فقط', variant: 'destructive' }); return; }
     setSending(true);
     const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
     const formData = new FormData();
@@ -1416,6 +1433,8 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // Core upload path — shared by the file input, drag-&-drop, and paste-image.
   const uploadAndSendFile = async (file: File) => {
     if (!file || !conversation || sending || windowExpired) return;
+    // Gateway = text-only in Phase 2 (media send is not wired yet). Block so we never hit a 404 route.
+    if (channel === 'gateway') { toast({ title: 'إرسال الملفات غير متاح على البوابة حاليًا — نص فقط', variant: 'destructive' }); return; }
 
     // Determine media type
     let mediaType: string;
@@ -2328,7 +2347,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
       )}
 
       {/* Suggested Media (from media library based on client message) */}
-      {conversation?.suggestedMediaUrl && conversation?.suggestedMediaId && (
+      {conversation?.suggestedMediaUrl && conversation?.suggestedMediaId && channel !== 'gateway' && (
         <div className="flex items-center gap-2 px-3 py-2 border-b border-pink-200 dark:border-pink-800/50 bg-pink-50 dark:bg-pink-900/20 shrink-0">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={conversation.suggestedMediaUrl} alt="" className="h-12 w-12 object-cover rounded shrink-0" />
@@ -2556,11 +2575,22 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                                 : channel === 'promptmaster'
                                   ? 'bg-[#ffe4c9] dark:bg-orange-900/40 text-slate-900 dark:text-slate-100'
                                   : 'bg-[#d9fdd3] dark:bg-emerald-900/40 text-slate-900 dark:text-slate-100'
-                            : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100',
+                            // Gateway INBOUND bubbles carry the brand tint (a "different color" vs the
+                            // official white incoming bubble — R4); outbound stays neutral so direction is clear.
+                            : gatewayBrand
+                              ? cn(gatewayBrand.bubbleClass, 'text-slate-900 dark:text-slate-100')
+                              : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100',
                           searchResults.some(r => r.id === msg.id) && 'ring-2 ring-amber-400/50',
                           searchResults[searchIndex]?.id === msg.id && 'ring-2 ring-amber-500 bg-amber-50/30 dark:bg-amber-900/20',
                         )}
-                        style={{ wordBreak: 'break-word', overflowWrap: 'anywhere' }}
+                        style={{
+                          wordBreak: 'break-word',
+                          overflowWrap: 'anywhere',
+                          // Owner-added (runtime) brands have no compiled Tailwind bubbleClass → tint inline.
+                          ...(msg.direction === 'inbound' && gatewayBrand && !gatewayBrand.isSeed
+                            ? { backgroundColor: `${gatewayBrand.color}22` }
+                            : {}),
+                        }}
                       >
                         {/* AI message badge + rating buttons */}
                         {msg.direction === 'outbound' && (msg.sentBy === 'ai-auto-reply' || msg.sentBy === 'ai-hybrid-reply') && (
@@ -2890,10 +2920,13 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
             <CtaUrlButton onSend={handleSendCtaUrl} disabled={sending || windowExpired} />
             <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
-            <MediaLibrary
-              conversationPhone={conversation.clientPhone.replace(/\+/g, '')}
-              disabled={sending || windowExpired}
-            />
+            {/* Media library sends via the OFFICIAL cveeez Cloud number — hide it for gateway (Phase-4). */}
+            {channel !== 'gateway' && (
+              <MediaLibrary
+                conversationPhone={conversation.clientPhone.replace(/\+/g, '')}
+                disabled={sending || windowExpired}
+              />
+            )}
             <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
             {/* #16 — Create task from this conversation (visible to all roles incl. admin) */}
             <Button
@@ -2957,13 +2990,15 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                 <CtaUrlButton onSend={async (p) => { await handleSendCtaUrl(p); setComposerToolsOpen(false); }} disabled={sending || windowExpired} />
                 <span className="text-xs">زر CTA</span>
               </div>
-              <div className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-pink-50 dark:bg-pink-900/20">
-                <MediaLibrary
-                  conversationPhone={conversation.clientPhone.replace(/\+/g, '')}
-                  disabled={sending || windowExpired}
-                />
-                <span className="text-xs">مكتبة الميديا</span>
-              </div>
+              {channel !== 'gateway' && (
+                <div className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-pink-50 dark:bg-pink-900/20">
+                  <MediaLibrary
+                    conversationPhone={conversation.clientPhone.replace(/\+/g, '')}
+                    disabled={sending || windowExpired}
+                  />
+                  <span className="text-xs">مكتبة الميديا</span>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => {

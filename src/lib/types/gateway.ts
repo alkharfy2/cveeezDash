@@ -84,3 +84,60 @@ export interface GatewayAiSuggestion {
   aiProvider?: string;
   createdAt: Timestamp;
 }
+
+// Persistent @lid → phone-number cache. Stored in `gateway_lid_map/{lid}` so we resolve
+// each lid ONCE (Vercel in-memory cache is cold almost every invocation). Phase-0 review H1.
+export interface GatewayLidMapping {
+  id: string; // the raw lid, e.g. "42030633893910@lid"
+  lid: string;
+  pn: string; // resolved "<phone>@c.us"
+  phone: string; // normalized digits-only
+  session: string;
+  cachedAt: Timestamp;
+}
+
+// ---- WAHA wire shapes (Phase 0 verified; timestamp in SECONDS, top-level `type`) ----
+// A message that couldn't be resolved (unknown @lid, bad jid) → `gateway_quarantine`.
+export interface GatewayQuarantinedMessage {
+  id: string; // dedupKey (so it can be re-keyed once resolved, without consuming the real id)
+  session: string;
+  reason: 'unresolved_lid' | 'unnormalizable_from' | 'other';
+  rawFrom: string;
+  providerMessageId: string;
+  payload: Record<string, unknown>;
+  createdAt: Timestamp;
+}
+
+// WAHA webhook envelope (every event). `payload` is the message object for `message`.
+export interface WahaWebhookEnvelope<TPayload = unknown> {
+  id: string; // envelope ULID (NOT the message id)
+  timestamp: number; // envelope time (ms)
+  event: 'message' | 'message.any' | 'message.ack' | 'session.status' | string;
+  session: string; // which of OUR numbers
+  metadata?: Record<string, string> & { brandId?: string; label?: string };
+  me?: { id?: string; pushName?: string } | null;
+  payload: TPayload;
+  engine?: string;
+  environment?: Record<string, unknown>;
+}
+
+// WAHA `message` payload (the message object). timestamp is SECONDS. `type` is TOP-LEVEL
+// (use it, not `_data.Type`). `from` may be `<n>@lid` (resolve via lids API) or `<phone>@c.us`.
+export interface WahaMessagePayload {
+  id: string; // "false_<jid>_<HEX>" (inbound) / "true_<jid>_<HEX>" (outbound)
+  timestamp: number; // SECONDS
+  from: string;
+  to: string;
+  body?: string; // text OR caption (NOT the filename)
+  type?: string; // chat | image | document | ptt | audio | video | sticker | location | ...
+  fromMe?: boolean;
+  hasMedia?: boolean;
+  media?: { url?: string | null; filename?: string | null; mimetype?: string | null } | null;
+  ack?: number;
+  ackName?: string;
+  isStatus?: boolean;
+  hasQuotedMsg?: boolean;
+  replyTo?: unknown;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  _data?: Record<string, any>;
+}

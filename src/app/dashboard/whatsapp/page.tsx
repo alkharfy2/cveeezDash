@@ -6,7 +6,7 @@ import { useUser, useFirestore } from '@/firebase';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { collection, query, where, orderBy, onSnapshot, limit, Timestamp, getDocs } from 'firebase/firestore';
 import { Capacitor } from '@capacitor/core';
-import { Loader2, Sparkles, Settings2, Zap } from 'lucide-react';
+import { Loader2, Sparkles, Settings2, Zap, Link2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ConversationList, type ConversationItem } from '@/components/whatsapp/conversation-list';
 import { ChatPanel } from '@/components/whatsapp/chat-panel';
@@ -65,9 +65,11 @@ export default function WhatsAppInboxPage() {
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [salesConversations, setSalesConversations] = useState<ConversationItem[]>([]);
   const [messengerConversations, setMessengerConversations] = useState<ConversationItem[]>([]);
+  const [gatewayConversations, setGatewayConversations] = useState<ConversationItem[]>([]);
   const [convsLoading, setConvsLoading] = useState(true);
   const [salesConvsLoading, setSalesConvsLoading] = useState(true);
   const [messengerConvsLoading, setMessengerConvsLoading] = useState(true);
+  const [gatewayConvsLoading, setGatewayConvsLoading] = useState(true);
   const [selectedConv, setSelectedConv] = useState<ConversationItem | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileShowChat, setMobileShowChat] = useState(false);
@@ -515,9 +517,63 @@ export default function WhatsAppInboxPage() {
     return () => unsub();
   }, [firestore, monthFilter]);
 
+  // Real-time conversations listener (Gateway / WAHA) — doc id = `${session}__${phone}`, brand-tagged.
+  useEffect(() => {
+    if (!firestore) return;
+    const isApp = Capacitor.isNativePlatform();
+    const baseRef = collection(firestore, 'gateway_conversations');
+    let recentQ;
+    if (isApp) {
+      recentQ = query(baseRef, where('lastMessageAt', '>=', getStartOfYesterdayTimestamp()), orderBy('lastMessageAt', 'desc'), limit(150));
+    } else if (monthFilter) {
+      const { start, end } = getMonthRange(monthFilter);
+      recentQ = query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(2000));
+    } else {
+      recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(1000));
+    }
+    const unsub = onSnapshot(
+      recentQ,
+      (snapshot) => {
+        const convs = snapshot.docs.map((doc) => ({
+          id: doc.id,
+          ...doc.data(),
+          channel: 'gateway' as const,
+        })) as ConversationItem[];
+        setGatewayConversations(convs);
+        setGatewayConvsLoading(false);
+        // Honor a ?conversation= deep link that targets a gateway conversation.
+        if (pendingConversationId.current && !selectedConvRef.current) {
+          const target = convs.find((c) => c.id === pendingConversationId.current);
+          if (target) {
+            setSelectedConv(target);
+            setMobileShowChat(true);
+            pendingConversationId.current = null;
+          }
+        }
+        // Keep the open gateway conversation fresh (match id AND channel).
+        const currentKey = selectedConvRef.current;
+        if (currentKey) {
+          const [cid, cch] = currentKey.split('|');
+          if (cch === 'gateway') {
+            const updated = convs.find((c) => c.id === cid);
+            if (updated && convSignature(updated) !== selectedSigRef.current) {
+              selectedSigRef.current = convSignature(updated);
+              setSelectedConv(updated);
+            }
+          }
+        }
+      },
+      (error) => {
+        console.error('Error listening to gateway conversations:', error);
+        setGatewayConvsLoading(false);
+      }
+    );
+    return () => unsub();
+  }, [firestore, monthFilter]);
+
   // Merge and sort conversations from all channels
   const allConversations = useMemo(() => {
-    let merged = [...conversations, ...salesConversations, ...messengerConversations];
+    let merged = [...conversations, ...salesConversations, ...messengerConversations, ...gatewayConversations];
     merged.sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
     if (channelFilter !== 'all') {
       merged = merged.filter(c => c.channel === channelFilter);
@@ -538,7 +594,7 @@ export default function WhatsAppInboxPage() {
       );
     }
     return merged;
-  }, [conversations, salesConversations, messengerConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId]);
+  }, [conversations, salesConversations, messengerConversations, gatewayConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId]);
 
   const handleSelectConversation = (conv: ConversationItem) => {
     setSelectedConv(conv);
@@ -598,6 +654,11 @@ export default function WhatsAppInboxPage() {
             <span className="text-xs sm:text-sm font-medium truncate">واتساب CVeeez</span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
+            <Link href="/dashboard/whatsapp/numbers">
+              <Button variant="ghost" size="icon" className="h-8 w-8" title="أرقام وبراندات البوابة">
+                <Link2 className="h-4 w-4 text-cyan-600" />
+              </Button>
+            </Link>
             <Link href="/dashboard/whatsapp/follow-up-settings">
               <Button variant="ghost" size="icon" className="h-8 w-8" title="المتابعة الذكية">
                 <Zap className="h-4 w-4 text-emerald-600" />
@@ -622,7 +683,7 @@ export default function WhatsAppInboxPage() {
       >
         <ConversationList
           conversations={allConversations}
-          loading={convsLoading && salesConvsLoading && messengerConvsLoading}
+          loading={convsLoading && salesConvsLoading && messengerConvsLoading && gatewayConvsLoading}
           selectedId={selectedConv?.id ?? null}
           selectedChannel={selectedConv?.channel ?? null}
           searchQuery={searchQuery}

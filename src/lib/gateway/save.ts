@@ -1,0 +1,335 @@
+// Gateway inbound mapper + save layer. Maps a WAHA `message` webhook → gateway_messages +
+// gateway_conversations (their OWN collections, never whatsapp_*). Phase-0 review H1-H8.
+//
+// Hardening baked in:
+//  - skip noise (fromMe / isStatus / group|newsletter|broadcast / system types) BEFORE any work
+//  - type read from top-level payload.type (allowlist), NOT `_data.Type`
+//  - @lid resolved via the lids API + cache; unresolvable → quarantine (never a lid-keyed thread)
+//  - atomic dedup via docRef.create() (not exists()+set())
+//  - Firestore Timestamps + set-once firstMessageAt via a transaction
+import { randomUUID } from 'node:crypto';
+import { getAdminDb } from '@/lib/firebase-admin';
+import { Timestamp, FieldValue } from 'firebase-admin/firestore';
+import { resolveLidToPhone } from './waha-client';
+import { supersedeGatewaySuggestions } from './gateway-ai';
+import {
+  normalizePhoneForConversationId,
+  isLidJid,
+  isNonCustomerJid,
+  buildGatewayConversationId,
+  gatewayDedupKey,
+} from './normalize';
+import type { WahaWebhookEnvelope, WahaMessagePayload } from '@/lib/types/gateway';
+import type { WhatsAppMessageType } from '@/lib/types/whatsapp';
+
+// WAHA payload.type → our WhatsAppMessageType. Only these content types are DISPLAYED.
+const TYPE_MAP: Record<string, WhatsAppMessageType> = {
+  chat: 'text',
+  image: 'image',
+  document: 'document',
+  ptt: 'audio',
+  audio: 'audio',
+  video: 'video',
+  sticker: 'sticker',
+  location: 'location',
+  vcard: 'contacts',
+  contact: 'contacts',
+  contacts: 'contacts',
+};
+
+// System/protocol types that must NEVER become a bubble (noise). Anything not in TYPE_MAP and
+// not here is skipped too (allowlist wins), but listing known ones documents intent.
+const NOISE_TYPES = new Set([
+  'e2e_notification', 'call_log', 'notification_template', 'protocol', 'gp2',
+  'ciphertext', 'revoked', 'group_notification',
+]);
+
+export type GatewaySaveResult =
+  | { saved: false; reason: string }
+  | { saved: true; duplicate: true; conversationId: string }
+  | {
+      saved: true;
+      duplicate: false;
+      conversationId: string;
+      brandId: string;
+      channelNumberId: string;
+      customerPhone: string;
+      messageDocId: string;
+      providerMessageId: string;
+      needsMedia: boolean;
+      mediaUrl: string | null;
+      mediaMime: string | null;
+      messageType: WhatsAppMessageType;
+      text: string;
+    };
+
+export async function saveGatewayInboundMessage(
+  env: WahaWebhookEnvelope<WahaMessagePayload>,
+): Promise<GatewaySaveResult> {
+  const session = env.session;
+  const p = env.payload;
+  if (!session || !p) return { saved: false, reason: 'no_session_or_payload' };
+
+  // ---- skip noise BEFORE any expensive work (review L12) ----
+  if (p.fromMe === true) return { saved: false, reason: 'from_me' };
+  if (p.isStatus === true) return { saved: false, reason: 'status' };
+  if (!p.id) return { saved: false, reason: 'no_id' };
+  const rawFrom = String(p.from || '');
+  if (!rawFrom || isNonCustomerJid(rawFrom)) return { saved: false, reason: 'non_customer_jid' };
+
+  const rawType = String(p.type || p._data?.type || p._data?.Type || '').toLowerCase();
+  if (NOISE_TYPES.has(rawType)) return { saved: false, reason: `noise:${rawType}` };
+  const messageType = TYPE_MAP[rawType];
+  if (!messageType) return { saved: false, reason: `unknown_type:${rawType || 'empty'}` };
+
+  const db = getAdminDb();
+
+  // ---- brand from gateway_sessions (authoritative); metadata.brandId is only a hint ----
+  let brandId = env.metadata?.brandId || 'unknown';
+  let channelNumberDisplay: string | null = null;
+  try {
+    const sess = await db.collection('gateway_sessions').doc(session).get();
+    if (sess.exists) {
+      const sd = sess.data() as { brandId?: string; label?: string; phone?: string } | undefined;
+      if (sd?.brandId) brandId = sd.brandId;
+      channelNumberDisplay = sd?.label || sd?.phone || null;
+    }
+  } catch {
+    /* best-effort */
+  }
+
+  const dedupKey = gatewayDedupKey(session, p.id);
+
+  // ---- resolve customer phone (@lid → lids API + cache, else normalize) ----
+  const customerPhone = isLidJid(rawFrom)
+    ? await resolveLidToPhone(session, rawFrom)
+    : normalizePhoneForConversationId(rawFrom);
+
+  if (!customerPhone) {
+    // Quarantine — never key a conversation on an unresolved lid; never silently drop (review H1).
+    // Do NOT consume the message id here so a later retry can still resolve + thread it.
+    // We deliberately do NOT catch this write: returning saved:false makes the route reply 200
+    // (WAHA stops retrying), which is ONLY safe once the message is durably in the dead-letter.
+    // If the quarantine write fails (e.g. a Firestore write outage), let it throw → the route
+    // returns 500 → WAHA retries → the first message of a brand-new @lid customer is not lost.
+    // (Phase-4 trace: this mirrors the throw-on-transient in resolveLidToPhone.)
+    await db.collection('gateway_quarantine').doc(dedupKey).set(
+      {
+        id: dedupKey,
+        session,
+        reason: isLidJid(rawFrom) ? 'unresolved_lid' : 'unnormalizable_from',
+        rawFrom,
+        providerMessageId: p.id,
+        payload: safeJson(p),
+        createdAt: Timestamp.now(),
+      },
+      { merge: true },
+    );
+    return { saved: false, reason: 'quarantined_unresolved_from' };
+  }
+
+  const conversationId = buildGatewayConversationId(session, customerPhone);
+  const now = Timestamp.now();
+  const tsMs = p.timestamp ? p.timestamp * 1000 : Date.now();
+  const msgTimestamp = Timestamp.fromMillis(tsMs);
+  const senderName = (p._data?.notifyName as string | undefined) || undefined;
+  const text = p.body || '';
+  const mediaMime = p.media?.mimetype || null;
+  const fileName = p.media?.filename || undefined;
+  // media messages get downloaded to R2 in after(); flag them so a retry cron can recover any
+  // that were lost when the serverless instance was reclaimed before after() ran (Phase-4 review H16).
+  const isMediaMsg = messageType !== 'text' && Boolean(p.hasMedia);
+
+  const content: Record<string, unknown> = {};
+  if (messageType === 'text') {
+    content.text = text;
+  } else {
+    if (text) content.caption = text; // body = caption for media (NOT the filename — review L11)
+    if (mediaMime) content.mimeType = mediaMime;
+    if (fileName) content.fileName = fileName;
+    // NOTE: we do NOT store the provisional media.url (it defaults to an unreachable
+    // http://localhost:3000/...). content.mediaUrl is filled with the R2 url in after().
+  }
+
+  const messageData = stripUndef({
+    id: dedupKey,
+    conversationId,
+    from: customerPhone,
+    to: env.me?.id ? String(env.me.id).split('@')[0] : session,
+    direction: 'inbound',
+    type: messageType,
+    content,
+    status: 'delivered',
+    timestamp: msgTimestamp,
+    metadata: senderName ? { profileName: senderName } : {},
+    createdAt: now,
+    transport: 'gateway',
+    brandId,
+    channelNumberId: session,
+    channelNumberDisplay,
+    providerMessageId: p.id,
+    dedupKey,
+    // present (=== true) ONLY on media messages awaiting R2 download → the retry cron queries this.
+    mediaPending: isMediaMsg || undefined,
+  });
+
+  // ---- message dedup + conversation upsert in ONE atomic transaction (Phase-1 review H1) ----
+  // Doing both together means a mid-write failure rolls BOTH back, so a WAHA retry re-drives the
+  // whole thing (never a message orphaned with no conversation / no media schedule).
+  const msgRef = db.collection('gateway_messages').doc(dedupKey);
+  const convRef = db.collection('gateway_conversations').doc(conversationId);
+  const preview = messageType === 'text' ? text.slice(0, 120) : `[${messageType}]`;
+  const commonConv = stripUndef({
+    id: conversationId,
+    clientName: senderName || customerPhone,
+    clientPhone: `+${customerPhone}`,
+    lastMessage: preview,
+    lastMessageAt: msgTimestamp,
+    lastMessageDirection: 'inbound',
+    status: 'active',
+    updatedAt: now,
+    isInServiceWindow: true,
+    transport: 'gateway',
+    brandId,
+    channelNumberId: session,
+    channelNumberDisplay,
+  });
+  const wasDuplicate = await db.runTransaction(async (tx) => {
+    // all reads before any writes (Firestore rule)
+    const msgSnap = await tx.get(msgRef);
+    const convSnap = await tx.get(convRef);
+    if (msgSnap.exists) return true; // truly already fully processed
+    tx.set(msgRef, messageData);
+    if (!convSnap.exists) {
+      tx.set(convRef, { ...commonConv, firstMessageAt: msgTimestamp, createdAt: now, unreadCount: 1, messageCount: 1 });
+    } else {
+      tx.set(
+        convRef,
+        { ...commonConv, unreadCount: FieldValue.increment(1), messageCount: FieldValue.increment(1) },
+        { merge: true },
+      );
+    }
+    return false;
+  });
+  if (wasDuplicate) return { saved: true, duplicate: true, conversationId };
+
+  const needsMedia = isMediaMsg;
+  return {
+    saved: true,
+    duplicate: false,
+    conversationId,
+    brandId,
+    channelNumberId: session,
+    customerPhone,
+    messageDocId: dedupKey,
+    providerMessageId: p.id,
+    needsMedia,
+    mediaUrl: p.media?.url ?? null,
+    mediaMime,
+    messageType,
+    text,
+  };
+}
+
+/** Save a moderator/AI OUTBOUND gateway message (Phase 2 send). Writes gateway_messages +
+ *  updates the conversation (lastMessage/at/direction, resets unreadCount, ++messageCount). */
+export async function saveGatewayOutboundMessage(opts: {
+  session: string;
+  brandId: string;
+  channelNumberDisplay?: string | null;
+  customerPhone: string;
+  conversationId: string;
+  text: string;
+  providerMessageId: string;
+  sentBy: string;
+  sentByName?: string;
+}): Promise<void> {
+  const db = getAdminDb();
+  const now = Timestamp.now();
+  // WAHA can return a null/odd id (see sendWahaText) → fall back to a UNIQUE local id. `local_<ms>`
+  // alone collides when two null-id sends on the same session land in the same millisecond, and the
+  // outbound tx.set(msgRef) below is a blind overwrite (no exists-guard) → one delivered message would
+  // vanish from the mirror. randomUUID makes the dedupKey collision-free. (Phase-4 trace.)
+  const pmid = opts.providerMessageId || `local_${now.toMillis()}_${randomUUID().slice(0, 8)}`;
+  const dedupKey = gatewayDedupKey(opts.session, pmid);
+  const msgRef = db.collection('gateway_messages').doc(dedupKey);
+  const convRef = db.collection('gateway_conversations').doc(opts.conversationId);
+  const messageData = stripUndef({
+    id: dedupKey,
+    conversationId: opts.conversationId,
+    from: opts.session,
+    to: opts.customerPhone,
+    direction: 'outbound',
+    type: 'text',
+    content: { text: opts.text },
+    status: 'sent',
+    timestamp: now,
+    createdAt: now,
+    sentBy: opts.sentBy,
+    sentByName: opts.sentByName,
+    transport: 'gateway',
+    brandId: opts.brandId,
+    channelNumberId: opts.session,
+    channelNumberDisplay: opts.channelNumberDisplay ?? null,
+    providerMessageId: pmid,
+    dedupKey,
+  });
+  await db.runTransaction(async (tx) => {
+    const convSnap = await tx.get(convRef);
+    tx.set(msgRef, messageData);
+    const common = {
+      lastMessage: opts.text.slice(0, 120),
+      lastMessageAt: now,
+      lastMessageDirection: 'outbound',
+      updatedAt: now,
+      unreadCount: 0,
+      status: 'active',
+    };
+    if (convSnap.exists) {
+      tx.set(convRef, { ...common, messageCount: FieldValue.increment(1) }, { merge: true });
+    } else {
+      tx.set(convRef, stripUndef({
+        ...common,
+        id: opts.conversationId,
+        clientPhone: `+${opts.customerPhone}`,
+        transport: 'gateway',
+        brandId: opts.brandId,
+        channelNumberId: opts.session,
+        channelNumberDisplay: opts.channelNumberDisplay ?? null,
+        firstMessageAt: now,
+        createdAt: now,
+        messageCount: 1,
+      }), { merge: true });
+    }
+  });
+
+  // Operator has replied → clear any pending AI draft so a stale suggestion can't cause a double-reply.
+  await supersedeGatewaySuggestions(opts.conversationId);
+}
+
+/** Persist the R2 media url once downloaded (called from after()). Writes content.mediaUrl —
+ *  the same field the chat panel reads (matches the official pipeline's uploadInboundMedia). */
+export async function updateGatewayMessageMedia(messageDocId: string, r2Url: string): Promise<void> {
+  try {
+    await getAdminDb()
+      .collection('gateway_messages')
+      .doc(messageDocId)
+      .update({ 'content.mediaUrl': r2Url, 'content.storedMediaUrl': r2Url, mediaPending: FieldValue.delete() });
+  } catch (e) {
+    console.error('[gateway] updateGatewayMessageMedia failed', messageDocId, e);
+  }
+}
+
+function stripUndef<T extends Record<string, unknown>>(obj: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) if (v !== undefined) out[k] = v;
+  return out as T;
+}
+
+function safeJson(v: unknown): Record<string, unknown> {
+  try {
+    return JSON.parse(JSON.stringify(v)) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}

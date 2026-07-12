@@ -1,0 +1,237 @@
+// WAHA REST helpers for the gateway: @lid→phone resolution (persistent cache) and
+// server-side media download → R2. Phase-0 review H1/H5.
+import { getAdminDb } from '@/lib/firebase-admin';
+import { Timestamp } from 'firebase-admin/firestore';
+import { normalizePhoneForConversationId, isLidJid, toWahaChatId } from './normalize';
+
+const WAHA_BASE = (process.env.WAHA_BASE_URL || '').trim().replace(/\/+$/, '');
+const WAHA_KEY = (process.env.WAHA_API_KEY || '').trim();
+
+export function isWahaConfigured(): boolean {
+  return Boolean(WAHA_BASE && WAHA_KEY);
+}
+
+async function wahaFetch(path: string, timeoutMs = 8000, extraHeaders?: Record<string, string>): Promise<Response> {
+  if (!isWahaConfigured()) throw new Error('WAHA_BASE_URL / WAHA_API_KEY not configured');
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(`${WAHA_BASE}${path}`, {
+      headers: { 'X-Api-Key': WAHA_KEY, ...(extraHeaders || {}) },
+      signal: ctrl.signal,
+    });
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/** Fetch the current QR as base64 (Accept: application/json → {mimetype, data}). Server-side so
+ *  the API key never reaches the browser. Returns null if not in SCAN_QR_CODE / on error. */
+export async function wahaGetQr(session: string): Promise<{ mimetype: string; data: string } | null> {
+  try {
+    const res = await wahaFetch(`/api/${encodeURIComponent(session)}/auth/qr?format=image`, 15000, {
+      Accept: 'application/json',
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as { mimetype: string; data: string };
+  } catch {
+    return null;
+  }
+}
+
+/** Request a pairing code for a session (phone-number login instead of QR). */
+export async function wahaRequestPairing(session: string, phoneNumber: string): Promise<{ code?: string } | null> {
+  try {
+    const res = await wahaPost(`/api/${encodeURIComponent(session)}/auth/request-code`, { phoneNumber }, 20000);
+    if (!res.ok) return null;
+    return (await res.json()) as { code?: string };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolve a WhatsApp `@lid` to a normalized digits-only phone. Reads a PERSISTENT cache
+ * (gateway_lid_map/{lid}) first so we hit WAHA's `/lids/{lid}` at most once per lid — Vercel's
+ * in-memory cache is cold nearly every invocation. Returns null if unresolvable (caller must
+ * quarantine + alert, never key a conversation on a lid). Phase-0 review H1.
+ */
+export async function resolveLidToPhone(session: string, lid: string): Promise<string | null> {
+  if (!isLidJid(lid)) return normalizePhoneForConversationId(lid);
+  const db = getAdminDb();
+  const ref = db.collection('gateway_lid_map').doc(lid);
+  try {
+    const cached = await ref.get();
+    if (cached.exists) {
+      const phone = (cached.data() as { phone?: string } | undefined)?.phone;
+      if (phone) return phone;
+    }
+  } catch {
+    /* cache read is best-effort */
+  }
+  // Distinguish PERMANENT (404 = unknown lid → null → quarantine) from TRANSIENT (timeout /
+  // network / 5xx → THROW → webhook returns 500 → WAHA retries). Mapping transient to null would
+  // quarantine + 200 the message and lose it forever (Phase-1 review H2).
+  const res = await wahaFetch(`/api/${encodeURIComponent(session)}/lids/${encodeURIComponent(lid)}`, 6000);
+  if (res.status === 404) return null; // permanent: lid genuinely not mapped
+  if (!res.ok) throw new Error(`lids resolve failed: HTTP ${res.status}`); // transient → retry
+  const data = (await res.json()) as { lid?: string; pn?: string };
+  const phone = normalizePhoneForConversationId(data?.pn);
+  if (!phone) return null; // resolved but pn missing/bad → quarantine (permanent for this payload)
+  try {
+    await ref.set({ id: lid, lid, pn: data.pn ?? null, phone, session, cachedAt: Timestamp.now() }, { merge: true });
+  } catch {
+    /* cache write is best-effort */
+  }
+  return phone;
+}
+
+/**
+ * Download a WAHA media file → R2 → return the public URL (or null). Prefers the authenticated
+ * WAHA files API over the raw media.url (which defaults to an unreachable http://localhost:3000
+ * unless WAHA_BASE_URL is set). Call from webhook `after()` so the 200 returns fast. Phase-0 review H5.
+ */
+export async function downloadWahaMediaToR2(
+  session: string,
+  messageId: string,
+  mediaUrl?: string | null,
+  mimetype?: string | null,
+): Promise<string | null> {
+  const ext = extFromUrlOrMime(mediaUrl, mimetype);
+  const MEDIA_MAX_BYTES = 30 * 1024 * 1024; // 30MB cap — bigger files are skipped, not OOM'd
+  let buf: Buffer | null = null;
+  try {
+    // Authenticated WAHA files API ONLY (no fetch of the payload media.url — it defaults to an
+    // unreachable localhost and fetching a payload-supplied URL is an SSRF vector). messageId encoded.
+    const res = await wahaFetch(`/api/files/${encodeURIComponent(session)}/${encodeURIComponent(messageId)}.${ext}`, 25000);
+    if (res.ok) {
+      const len = Number(res.headers.get('content-length') || '0');
+      if (len && len > MEDIA_MAX_BYTES) {
+        console.warn(`[waha] media ${messageId} too large (${len}B) — skipping`);
+        return null;
+      }
+      const ab = await res.arrayBuffer();
+      if (ab.byteLength > MEDIA_MAX_BYTES) return null;
+      buf = Buffer.from(ab);
+    }
+  } catch (e) {
+    console.error('[waha] media fetch failed', messageId, e);
+  }
+  if (!buf) return null;
+  try {
+    const { PutObjectCommand } = await import('@aws-sdk/client-s3');
+    const { r2Client, R2_BUCKET, R2_PUBLIC_URL } = await import('@/lib/r2');
+    const filePath = `gateway-media/${Date.now()}-${sanitizeId(messageId)}.${ext}`;
+    await r2Client.send(
+      new PutObjectCommand({
+        Bucket: R2_BUCKET,
+        Key: filePath,
+        Body: buf,
+        ContentType: (mimetype || 'application/octet-stream').split(';')[0].trim(),
+        CacheControl: 'public, max-age=31536000',
+      }),
+    );
+    return `${R2_PUBLIC_URL}/${filePath}`;
+  } catch (e) {
+    console.error('[waha] media R2 upload failed', messageId, e);
+    return null;
+  }
+}
+
+async function wahaPost(path: string, body: unknown, timeoutMs = 15000): Promise<Response> {
+  if (!isWahaConfigured()) throw new Error('WAHA_BASE_URL / WAHA_API_KEY not configured');
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    return await fetch(`${WAHA_BASE}${path}`, {
+      method: 'POST',
+      headers: { 'X-Api-Key': WAHA_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: ctrl.signal,
+    });
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/** Generic WAHA session-management call (used by the admin routes: create/qr/pairing/logout/delete). */
+export async function wahaSessionApi(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown, timeoutMs = 15000): Promise<{ ok: boolean; status: number; data: unknown }> {
+  if (!isWahaConfigured()) throw new Error('WAHA_BASE_URL / WAHA_API_KEY not configured');
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${WAHA_BASE}${path}`, {
+      method,
+      headers: { 'X-Api-Key': WAHA_KEY, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ctrl.signal,
+    });
+    let data: unknown = null;
+    try { data = await res.json(); } catch { data = null; }
+    return { ok: res.ok, status: res.status, data };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/**
+ * Human-paced text send (anti-ban §8.2): sendSeen → startTyping → short jittered delay →
+ * sendText → stopTyping. Returns WAHA's message id (or null). Modest delay so the moderator's
+ * click still feels responsive and the route stays well under the serverless timeout.
+ */
+export async function sendWahaText(session: string, phone: string, text: string): Promise<string | null> {
+  const chatId = toWahaChatId(phone);
+  // Non-fatal presence hints — short timeouts so worst-case total stays under the route's maxDuration.
+  try { await wahaPost('/api/sendSeen', { session, chatId }, 3000); } catch { /* non-fatal */ }
+  try { await wahaPost('/api/startTyping', { session, chatId }, 3000); } catch { /* non-fatal */ }
+  await sleep(Math.min(2500, Math.max(600, text.length * 25)));
+  let messageId: string | null = null;
+  try {
+    const res = await wahaPost('/api/sendText', { session, chatId, text }, 15000);
+    // Only a non-ok HTTP status is a real failure. If res.ok, the message WAS delivered — an odd/
+    // non-JSON body must NOT throw (that would 502 → client retry → double-send). Phase-2 review M5.
+    if (!res.ok) throw new Error(`sendText failed: HTTP ${res.status}`);
+    try {
+      const data = (await res.json()) as { id?: { _serialized?: string } | string };
+      messageId = typeof data.id === 'string' ? data.id : data.id?._serialized ?? null;
+    } catch {
+      messageId = null;
+    }
+  } finally {
+    try { await wahaPost('/api/stopTyping', { session, chatId }, 3000); } catch { /* non-fatal */ }
+  }
+  return messageId;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+const KNOWN_EXTS = new Set([
+  'jpeg', 'jpg', 'png', 'webp', 'gif', 'oga', 'ogg', 'opus', 'mp3', 'm4a', 'aac',
+  'mp4', '3gp', 'webm', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'txt',
+]);
+function extFromUrlOrMime(url?: string | null, mime?: string | null): string {
+  // Prefer the URL extension ONLY if it's a real known extension (avoids 'us' from '@c.us', etc.).
+  const fromUrl = url?.split('?')[0].split('.').pop()?.toLowerCase();
+  if (fromUrl && KNOWN_EXTS.has(fromUrl)) return fromUrl;
+  const m = (mime || '').split(';')[0].trim().toLowerCase();
+  const map: Record<string, string> = {
+    'image/jpeg': 'jpeg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
+    'audio/ogg': 'oga', 'audio/opus': 'opus', 'audio/mpeg': 'mp3', 'audio/mp4': 'm4a', 'audio/aac': 'aac',
+    'audio/webm': 'webm', 'video/mp4': 'mp4', 'video/3gpp': '3gp', 'video/webm': 'webm',
+    'application/pdf': 'pdf',
+    // office/document mimes — WAHA stores these under their real extension; without these the
+    // media-retry cron (which has no media.url to sniff) would fall to 'bin' and 404 (Phase-4 trace).
+    'application/msword': 'doc',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+    'application/vnd.ms-excel': 'xls',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+    'text/plain': 'txt',
+  };
+  return map[m] || 'bin';
+}
+
+function sanitizeId(id: string): string {
+  return id.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 90);
+}

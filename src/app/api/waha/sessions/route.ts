@@ -1,0 +1,139 @@
+import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
+import { requireOperator } from '@/lib/api-auth';
+import { getAdminDb } from '@/lib/firebase-admin';
+import { Timestamp } from 'firebase-admin/firestore';
+import { wahaSessionApi } from '@/lib/gateway/waha-client';
+
+export const dynamic = 'force-dynamic';
+
+// Add/remove WhatsApp numbers is ADMIN-only (D4).
+type Op = { uid: string; role: string; name: string };
+function isAdmin(auth: Op): boolean {
+  return auth.role === 'admin';
+}
+
+// GET /api/waha/sessions — list connected numbers (WAHA live status + our brand/label metadata).
+export async function GET(request: NextRequest) {
+  const auth = await requireOperator(request);
+  if (auth instanceof NextResponse) return auth;
+  try {
+    const live = await wahaSessionApi('GET', '/api/sessions?all=true', undefined, 12000);
+    if (!live.ok) {
+      return NextResponse.json({ error: 'waha unreachable', sessions: [] }, { status: 502 });
+    }
+    const liveArr = Array.isArray(live.data) ? (live.data as Array<Record<string, unknown>>) : [];
+    const metaSnap = await getAdminDb().collection('gateway_sessions').get();
+    const meta = new Map(metaSnap.docs.map((d) => [d.id, d.data()]));
+    const sessions = liveArr.map((s) => {
+      const name = String(s.name || '');
+      const m = meta.get(name) || {};
+      const me = (s.me as { id?: string; pushName?: string } | null) || null;
+      return {
+        name,
+        status: s.status,
+        engine: (s.engine as { engine?: string } | undefined)?.engine || m.engine || null,
+        me: me?.id || null,
+        pushName: me?.pushName || null,
+        brandId: m.brandId || (s.metadata as { brandId?: string } | undefined)?.brandId || 'unknown',
+        label: m.label || null,
+      };
+    });
+    return NextResponse.json({ sessions });
+  } catch (e) {
+    console.error('[waha-sessions] list failed', e);
+    return NextResponse.json({ error: 'waha unreachable', sessions: [] }, { status: 502 });
+  }
+}
+
+// POST /api/waha/sessions — create + start a new session (scan follows via /qr or /pairing).
+export async function POST(request: NextRequest) {
+  const auth = await requireOperator(request);
+  if (auth instanceof NextResponse) return auth;
+  if (!isAdmin(auth)) return NextResponse.json({ error: 'admin only' }, { status: 403 });
+
+  let body: { brandId?: string; label?: string; engine?: string };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'bad json' }, { status: 400 });
+  }
+  const brandId = String(body.brandId || '').trim();
+  if (!brandId) return NextResponse.json({ error: 'brandId required' }, { status: 400 });
+  const label = String(body.label || '').trim() || brandId;
+  // The slug MUST stay non-empty: an all-non-ASCII brandId (e.g. "مكة") would otherwise yield
+  // "gw__<hex>" — a '__' that breaks the markRead id validator (which splits conversation ids on
+  // '__'). '|| brand' guarantees the session name never contains '__' (Phase-4 trace).
+  const brandSlug = brandId.replace(/[^a-z0-9]/gi, '').slice(0, 12) || 'brand';
+  const name = `gw_${brandSlug}_${crypto.randomBytes(4).toString('hex')}`;
+
+  // Fail-closed & symmetric with the webhook: never create a session whose inbound would be rejected
+  // (missing HMAC key) or delivered to an ephemeral/unknown host (Phase-2 review M4/M7). Require an
+  // explicit stable public WAHA_HOOK_URL — do NOT derive it from the admin's browser origin.
+  const hookUrl = (process.env.WAHA_HOOK_URL || '').trim();
+  const hmacKey = (process.env.WAHA_WEBHOOK_HMAC_KEY || '').trim();
+  if (!hookUrl || !hmacKey) {
+    console.error('[waha-sessions] WAHA_HOOK_URL / WAHA_WEBHOOK_HMAC_KEY not configured — refusing create');
+    return NextResponse.json(
+      { error: 'gateway not configured (set WAHA_HOOK_URL + WAHA_WEBHOOK_HMAC_KEY)' },
+      { status: 503 },
+    );
+  }
+
+  const config: Record<string, unknown> = {
+    metadata: { brandId, label },
+    webhooks: [
+      {
+        url: hookUrl,
+        events: ['session.status', 'message', 'message.ack'],
+        hmac: { key: hmacKey },
+        retries: { policy: 'exponential', delaySeconds: 2, attempts: 15 },
+      },
+    ],
+  };
+
+  try {
+    const res = await wahaSessionApi('POST', '/api/sessions', { name, start: true, config }, 30000);
+    if (!res.ok) {
+      console.error('[waha-sessions] create failed', res.status, res.data);
+      return NextResponse.json({ error: 'waha create failed' }, { status: 502 });
+    }
+    await getAdminDb().collection('gateway_sessions').doc(name).set(
+      {
+        name,
+        brandId,
+        label,
+        engine: body.engine || 'WEBJS',
+        status: 'STARTING',
+        createdBy: auth.uid,
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      },
+      { merge: true },
+    );
+    return NextResponse.json({ ok: true, name });
+  } catch (e) {
+    console.error('[waha-sessions] create failed', e);
+    return NextResponse.json({ error: 'create failed' }, { status: 502 });
+  }
+}
+
+// DELETE /api/waha/sessions?name=... — full teardown (unlink + remove config + our doc).
+export async function DELETE(request: NextRequest) {
+  const auth = await requireOperator(request);
+  if (auth instanceof NextResponse) return auth;
+  if (!isAdmin(auth)) return NextResponse.json({ error: 'admin only' }, { status: 403 });
+  const name = request.nextUrl.searchParams.get('name') || '';
+  if (!name) return NextResponse.json({ error: 'name required' }, { status: 400 });
+  try {
+    await wahaSessionApi('DELETE', `/api/sessions/${encodeURIComponent(name)}`, undefined, 20000);
+  } catch (e) {
+    console.error('[waha-sessions] waha delete failed (removing our doc anyway)', e);
+  }
+  try {
+    await getAdminDb().collection('gateway_sessions').doc(name).delete();
+  } catch (e) {
+    console.error('[waha-sessions] doc delete failed', e);
+  }
+  return NextResponse.json({ ok: true });
+}

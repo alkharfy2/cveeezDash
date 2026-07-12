@@ -1,0 +1,198 @@
+// Gateway AI co-pilot (suggestion-only, D1). Mirrors messenger/ai-suggestion.ts on gateway_*
+// collections, BRAND-GATED (B2, runtime-aware) and cost-guarded. Reuses the PURE generateAutoReply
+// (NOT scheduleAiProcessing — Phase-0 review A1). Never auto-sends.
+import { getDb, Timestamp } from '../whatsapp/db';
+import { isAiEnabledBrand, resolveBrand } from './brands';
+import { shouldSkipAi } from '../ai-skip-rules';
+import type { GatewayBrand } from '../types/gateway';
+
+const SUGGESTIONS_COLLECTION = 'gateway_ai_suggestions';
+const CONV_COLLECTION = 'gateway_conversations';
+const MSG_COLLECTION = 'gateway_messages';
+
+// Load owner-added brands (merged with seeds by the callers) so runtime aiEnabled toggles work.
+export async function loadRuntimeGatewayBrands(): Promise<GatewayBrand[]> {
+  try {
+    const snap = await getDb().collection('gateway_brands').get();
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as object) })) as GatewayBrand[];
+  } catch {
+    return [];
+  }
+}
+
+function stripUndef<T extends Record<string, unknown>>(obj: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) if (v !== undefined) out[k] = v;
+  return out as T;
+}
+
+export async function saveGatewaySuggestion(
+  conversationId: string,
+  suggestionDocId: string,
+  brandId: string,
+  channelNumberId: string,
+  messageTimestampMs: number | null,
+  suggestion: { suggestedReply: string; intent: string; confidence: number; suggestedAction: string; aiProvider?: string },
+): Promise<void> {
+  const db = getDb();
+  const now = Timestamp.now();
+  await db.collection(SUGGESTIONS_COLLECTION).doc(suggestionDocId).set(
+    stripUndef({
+      conversationId,
+      brandId,
+      channelNumberId,
+      ...suggestion,
+      // The timestamp of the message this draft answers — used for reliable staleness (not the AI
+      // completion time, which can land after a newer message during slow generation).
+      messageTimestamp: messageTimestampMs ? Timestamp.fromMillis(messageTimestampMs) : now,
+      shouldAutoSend: false,
+      status: 'pending',
+      createdAt: now,
+    }),
+  );
+  await db.collection(CONV_COLLECTION).doc(conversationId).set(
+    { latestAiSuggestion: suggestion.suggestedReply, latestAiIntent: suggestion.intent, latestAiConfidence: suggestion.confidence, aiSuggestionAt: now },
+    { merge: true },
+  );
+}
+
+// Latest pending draft, dropped once superseded (a newer client message OR an operator reply).
+export async function getGatewaySuggestion(conversationId: string): Promise<Record<string, unknown> | null> {
+  const db = getDb();
+  const snap = await db
+    .collection(SUGGESTIONS_COLLECTION)
+    .where('conversationId', '==', conversationId)
+    .where('status', '==', 'pending')
+    .orderBy('createdAt', 'desc')
+    .limit(1)
+    .get();
+  if (snap.empty) return null;
+  const suggestion = snap.docs[0].data();
+  try {
+    const conv = await db.collection(CONV_COLLECTION).doc(conversationId).get();
+    const convData = conv.data();
+    const lastMessageAt = (convData?.lastMessageAt as { toMillis?: () => number } | undefined)?.toMillis?.();
+    // Prefer the answered-message timestamp; fall back to createdAt for older docs.
+    const answered =
+      (suggestion.messageTimestamp as { toMillis?: () => number } | undefined)?.toMillis?.() ??
+      (suggestion.createdAt as { toMillis?: () => number } | undefined)?.toMillis?.();
+    // Drop if the operator has since replied (outbound) OR a newer client message arrived.
+    if (convData?.lastMessageDirection === 'outbound') return null;
+    if (lastMessageAt && answered && answered < lastMessageAt) return null;
+  } catch {
+    /* returning the suggestion is safer than breaking the UI */
+  }
+  return { id: snap.docs[0].id, ...suggestion };
+}
+
+// Mark any pending drafts for a conversation as superseded (called when the operator sends).
+export async function supersedeGatewaySuggestions(conversationId: string): Promise<void> {
+  try {
+    const db = getDb();
+    const snap = await db
+      .collection(SUGGESTIONS_COLLECTION)
+      .where('conversationId', '==', conversationId)
+      .where('status', '==', 'pending')
+      .get();
+    const batch = db.batch();
+    snap.docs.forEach((d) => batch.update(d.ref, { status: 'superseded' }));
+    if (!snap.empty) await batch.commit();
+  } catch {
+    /* non-fatal */
+  }
+}
+
+// Last `limit` messages (chronological) + latest inbound text + its timestamp. Brand-labeled turns.
+async function buildGatewayHistory(
+  conversationId: string,
+  brandLabel: string,
+  limit = 10,
+): Promise<{ history: string; lastInboundText: string | null; lastInboundTsMs: number | null }> {
+  const db = getDb();
+  const snap = await db.collection(MSG_COLLECTION).where('conversationId', '==', conversationId).orderBy('timestamp', 'desc').limit(limit).get();
+  const docs = snap.docs.map((d) => d.data()).reverse();
+  const fmt = (m: Record<string, unknown>) => {
+    const content = (m.content || {}) as { text?: string; caption?: string };
+    return content.text || content.caption || '[مرفق]';
+  };
+  const history = docs.map((m) => `${m.direction === 'inbound' ? 'العميل' : brandLabel}: ${fmt(m)}`).join('\n');
+  const lastInbound = [...docs].reverse().find((m) => m.direction === 'inbound');
+  const lastInboundText = lastInbound ? fmt(lastInbound) : null;
+  const lastInboundTsMs = (lastInbound?.timestamp as { toMillis?: () => number } | undefined)?.toMillis?.() ?? null;
+  return { history, lastInboundText: lastInboundText === '[مرفق]' ? null : lastInboundText, lastInboundTsMs };
+}
+
+// Generate a draft (no persistence). Brand-gated (runtime-aware) + skips trivial acks/emojis for cost.
+export async function generateGatewaySuggestion(
+  conversationId: string,
+  brandId: string,
+  clientName?: string,
+  runtimeBrands?: GatewayBrand[],
+): Promise<{ reply: string; intent: string; confidence: number; suggestedAction: string; aiProvider?: string; messageTsMs: number | null } | null> {
+  if (process.env.GATEWAY_AI_SUGGESTIONS_DISABLED === 'true') return null;
+  if (!isAiEnabledBrand(brandId, runtimeBrands)) return null; // B2 (runtime-aware)
+
+  const brandLabel = resolveBrand(brandId, runtimeBrands).label || 'CVeeez';
+  const { history, lastInboundText, lastInboundTsMs } = await buildGatewayHistory(conversationId, brandLabel, 10);
+  if (!lastInboundText) return null;
+  // Cost guard: skip trivial acks / emoji-only ("ok", "شكرا", "تمام", 👍) like the official pipeline.
+  if (shouldSkipAi(lastInboundText).skip) return null;
+
+  let customInstructions: string | undefined;
+  try {
+    const { getWhatsAppSettings } = await import('@/lib/whatsapp-firestore');
+    customInstructions = (await getWhatsAppSettings()).customInstructions || undefined;
+  } catch {
+    /* non-fatal */
+  }
+
+  const { generateAutoReply } = await import('@/ai/flows/whatsapp-ai');
+  const result = await generateAutoReply({
+    clientMessage: lastInboundText,
+    conversationHistory: history,
+    clientName: clientName || undefined,
+    customInstructions,
+  });
+  return {
+    reply: result.reply,
+    intent: result.intent,
+    confidence: result.confidence,
+    suggestedAction: result.suggestedAction || 'none',
+    aiProvider: result.aiProvider,
+    messageTsMs: lastInboundTsMs,
+  };
+}
+
+// Auto path: generate on inbound + persist. Called from the webhook via after(). Coalesces bursts:
+// skips if a newer client message already arrived (that message's own after() will draft).
+export async function generateAndSaveGatewaySuggestion(
+  conversationId: string,
+  suggestionDocId: string,
+  brandId: string,
+  channelNumberId: string,
+  triggerTsMs?: number | null,
+): Promise<void> {
+  try {
+    const runtimeBrands = await loadRuntimeGatewayBrands();
+    if (!isAiEnabledBrand(brandId, runtimeBrands)) return;
+
+    const conv = await getDb().collection(CONV_COLLECTION).doc(conversationId).get();
+    const convData = conv.data();
+    const clientName = (convData?.clientName as string | undefined) || undefined;
+    // Coalesce a burst: if a newer message has arrived since this one, let it draft instead.
+    const lastMsgMs = (convData?.lastMessageAt as { toMillis?: () => number } | undefined)?.toMillis?.();
+    if (triggerTsMs && lastMsgMs && lastMsgMs > triggerTsMs) return;
+
+    const result = await generateGatewaySuggestion(conversationId, brandId, clientName, runtimeBrands);
+    if (!result) return;
+    await saveGatewaySuggestion(conversationId, suggestionDocId, brandId, channelNumberId, result.messageTsMs, {
+      suggestedReply: result.reply,
+      intent: result.intent,
+      confidence: result.confidence,
+      suggestedAction: result.suggestedAction,
+      aiProvider: result.aiProvider,
+    });
+  } catch (err) {
+    console.error('[gateway-ai] suggestion generation failed (non-fatal):', err);
+  }
+}

@@ -2,8 +2,8 @@
 # Run on a small always-on VPS (Hetzner CX22 ~4GB) or any Docker host.
 # Vercel CANNOT host this (needs a persistent 24/7 websocket + volume).
 #
-# ⚠️ Phase 0 task: confirm every env-var NAME below against your deployed image's
-#    OpenAPI (GET /api) + docs — names drift by WAHA version (see WHATSAPP_GATEWAY_PHASE0.md §د).
+# Env-var names below are VERIFIED against WAHA 2026.6.2 (the Phase 0 pilot image). If you
+# bump the image tag, re-confirm names against GET /api (OpenAPI). See PHASE0_FINDINGS.md.
 #
 # Usage:
 #   1) cp .env.waha.example .env.waha   (then fill the secrets)
@@ -12,9 +12,25 @@
 
 services:
   waha:
-    image: devlikeapro/waha:latest        # Core (free, all features since 2026.6.1). Pin a tag in prod.
+    # PINNED (Phase-4 review OPS): :latest can silently pull a build that changes env-var names /
+    # webhook+HMAC semantics / on-disk session format on any restart. Bump deliberately after
+    # re-confirming names against GET /api. Verified working tag = 2026.6.2.
+    image: devlikeapro/waha:2026.6.2
     container_name: cveeez-waha
     restart: always
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    # ⚠️ MANDATORY (Phase 0 verified): WEBJS Chromium crashes "Attempted to use detached Frame"
+    # with Docker's default /dev/shm=64MB — QR/pairing/request-code then NEVER complete.
+    # This single line was the root cause of every failed link attempt. Do NOT remove.
+    shm_size: "2gb"
+    # ⚠️ SECURITY (Phase-4 review OPS): "3000:3000" binds 0.0.0.0 → the full WAHA REST API + your
+    # X-Api-Key travel in CLEARTEXT over the public internet. FOR PRODUCTION: bind localhost only
+    # ("127.0.0.1:3000:3000"), put a TLS reverse proxy (Caddy/Nginx) in front, set WAHA_BASE_URL to
+    # the https origin, and firewall inbound to the proxy + your Vercel egress. (Pilot uses plain 3000.)
     ports:
       - "3000:3000"
     environment:
@@ -33,9 +49,15 @@ services:
       WHATSAPP_HOOK_RETRIES_POLICY: "exponential"
       WHATSAPP_HOOK_RETRIES_DELAY_SECONDS: "2"
       WHATSAPP_HOOK_RETRIES_ATTEMPTS: "15"
-      # --- Media (pilot = local; prod = S3 so URLs don't expire/404) ---
+      # --- Media (Phase 0 verified) ---
       WHATSAPP_DOWNLOAD_MEDIA: "true"
+      WAHA_MEDIA_STORAGE: "LOCAL"
+      WHATSAPP_FILES_FOLDER: "/app/.media"
       WHATSAPP_FILES_LIFETIME: "0"                        # 0 = don't auto-delete (default 180s!)
+      # media.url is built from WAHA_BASE_URL; unset → http://localhost:3000/... (NOT reachable
+      # from outside). Set to the PUBLIC url so payload.media.url is fetchable, OR rely on
+      # server-side download GET /api/files/{session}/{id}.{ext} (uploadWahaInboundMedia does that).
+      WAHA_BASE_URL: ${WAHA_BASE_URL}                     # e.g. http://<host-ip>:3000  (public)
       # --- UIs (protect dashboard + swagger; these gate the UIs only, not the REST API) ---
       WAHA_DASHBOARD_USERNAME: ${WAHA_DASHBOARD_USERNAME}
       WAHA_DASHBOARD_PASSWORD: ${WAHA_DASHBOARD_PASSWORD}

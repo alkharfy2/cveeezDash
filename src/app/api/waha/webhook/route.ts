@@ -1,0 +1,117 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { after } from 'next/server';
+import crypto from 'crypto';
+import { getAdminDb } from '@/lib/firebase-admin';
+import { Timestamp } from 'firebase-admin/firestore';
+import { saveGatewayInboundMessage, updateGatewayMessageMedia } from '@/lib/gateway/save';
+import { downloadWahaMediaToR2 } from '@/lib/gateway/waha-client';
+import { generateAndSaveGatewaySuggestion } from '@/lib/gateway/gateway-ai';
+import type { WahaWebhookEnvelope, WahaMessagePayload } from '@/lib/types/gateway';
+
+export const dynamic = 'force-dynamic';
+// Give the after() work (R2 media download + AI draft LLM call) enough budget to finish post-200,
+// else Vercel can reclaim the instance and silently drop it (Phase-4 review). Verify plan default.
+export const maxDuration = 60;
+
+// POST /api/waha/webhook — receives WAHA (unofficial WhatsApp gateway) webhooks.
+// Separate from the Meta webhook (/api/whatsapp/webhook): different payload + HMAC scheme.
+export async function POST(request: NextRequest) {
+  // 1) raw body (needed for HMAC + JSON parse)
+  const rawBody = await request.text();
+
+  // 2) HMAC-SHA512 over the RAW body with a single global key (Phase-0 verified header names).
+  // FAIL-CLOSED: this route writes to Firestore via the Admin SDK (bypassing rules). If the key
+  // is not configured we REFUSE — never fall through unauthenticated (Phase-1 review C0).
+  const HMAC_KEY = (process.env.WAHA_WEBHOOK_HMAC_KEY || '').trim();
+  if (!HMAC_KEY) {
+    console.error('[waha-webhook] WAHA_WEBHOOK_HMAC_KEY not configured — refusing (fail-closed)');
+    return NextResponse.json({ error: 'gateway webhook not configured' }, { status: 503 });
+  }
+  {
+    const provided = request.headers.get('x-webhook-hmac') || '';
+    const expected = crypto.createHmac('sha512', HMAC_KEY).update(rawBody).digest('hex');
+    const a = Buffer.from(provided);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+      console.warn('[waha-webhook] invalid HMAC signature');
+      return NextResponse.json({ error: 'invalid signature' }, { status: 401 });
+    }
+  }
+
+  // 3) parse
+  let env: WahaWebhookEnvelope;
+  try {
+    env = JSON.parse(rawBody) as WahaWebhookEnvelope;
+  } catch {
+    return NextResponse.json({ error: 'bad json' }, { status: 400 });
+  }
+
+  const event = env.event;
+
+  // session.status → keep gateway_sessions live-status fresh (for the admin/inbox UI).
+  if (event === 'session.status') {
+    after(() => handleSessionStatus(env));
+    return NextResponse.json({ ok: true });
+  }
+
+  // Phase 1 handles INBOUND `message` only (outbound = message.any, delivery = message.ack).
+  if (event !== 'message') {
+    return NextResponse.json({ ok: true, skipped: event });
+  }
+
+  // Save synchronously (before 200) so a failure returns 500 → WAHA retries (up to 15×) and we
+  // don't silently lose the message. Media download is deferred to after() (slow).
+  let res;
+  try {
+    res = await saveGatewayInboundMessage(env as WahaWebhookEnvelope<WahaMessagePayload>);
+  } catch (e) {
+    console.error('[waha-webhook] save error', e);
+    return NextResponse.json({ error: 'processing' }, { status: 500 });
+  }
+
+  if (res.saved && !res.duplicate) {
+    const { channelNumberId, providerMessageId, messageDocId, mediaUrl, mediaMime, needsMedia, conversationId, brandId } = res;
+    if (needsMedia) {
+      after(async () => {
+        const stored = await downloadWahaMediaToR2(channelNumberId, providerMessageId, mediaUrl, mediaMime);
+        if (stored) await updateGatewayMessageMedia(messageDocId, stored);
+      });
+    }
+    // AI co-pilot draft (Phase 3): brand-gated + cost-guarded internally; runs after 200. Pass the
+    // triggering message time so a burst coalesces to the latest message (no per-message LLM spend).
+    const triggerTsMs = (() => {
+      const t = (env.payload as { timestamp?: number })?.timestamp;
+      return t ? t * 1000 : Date.now();
+    })();
+    after(() => generateAndSaveGatewaySuggestion(conversationId, messageDocId, brandId, channelNumberId, triggerTsMs));
+  }
+
+  return NextResponse.json(res.saved ? { ok: true } : { ok: true, skipped: res.reason });
+}
+
+async function handleSessionStatus(env: WahaWebhookEnvelope): Promise<void> {
+  const session = env.session;
+  if (!session) return;
+  const payload = env.payload as { status?: string } | undefined;
+  const status = payload?.status ?? null;
+  // A dead number (FAILED/STOPPED) needs an admin to re-scan — surface it (WEBJS needs phone online).
+  const needsAttention = status === 'FAILED' || status === 'STOPPED';
+  if (needsAttention) {
+    console.error(`[waha-webhook] session "${session}" → ${status} — number offline, needs re-linking`);
+  }
+  try {
+    await getAdminDb().collection('gateway_sessions').doc(session).set(
+      {
+        name: session,
+        status,
+        jid: env.me?.id ?? null,
+        needsAttention,
+        lastSeenAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      },
+      { merge: true },
+    );
+  } catch (e) {
+    console.error('[waha-webhook] session.status update failed', e);
+  }
+}

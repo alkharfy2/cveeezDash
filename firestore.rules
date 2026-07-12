@@ -472,6 +472,54 @@ service cloud.firestore {
     }
 
     // WhatsApp Conversations collection (محادثات واتساب)
+    // ===== WAHA Gateway (unofficial multi-brand transport) — ALL writes are Admin SDK only =====
+    // READ = any operator (admin / moderator / team_leader), same as the official whatsapp_* channels.
+    // NOTE (Phase-1 review): real per-brand scoping is NOT enforced here on purpose. Firestore
+    // evaluates LIST rules against query constraints, not per-doc, so a `resource.data.brandId in
+    // allowedBrands` read rule would REJECT the unconstrained inbox listener wholesale and empty
+    // the inbox. Brand-scoping is deferred to Phase 2, where the client query will carry a matching
+    // `where('brandId','in', allowedBrands)` filter. Until then, all operators see all gateway brands
+    // (documented, accepted). Do NOT add per-doc brandId checks here without the query filter.
+    function isGatewayReader() {
+      // designer_manager is intentionally EXCLUDED (customer PII should not reach design managers),
+      // even though isTeamLeader() would include it. team_leader + moderator_manager + moderator + admin.
+      return isAuthenticated() && (
+        isAdmin() || isModerator() ||
+        getUserRole() == 'team_leader' || getUserRole() == 'moderator_manager'
+      );
+    }
+    match /gateway_brands/{brandId} {
+      allow read: if isGatewayReader();
+      allow write: if false; // Admin SDK only
+    }
+    match /gateway_sessions/{sessionId} {
+      // Same audience as the other gateway_* collections: isTeamLeader() wrongly ADMITTED
+      // designer_manager (contradicting the PII-exclusion model) and EXCLUDED moderator, the role
+      // that works the inbox. isGatewayReader() fixes both (Phase-4 trace). Real readers are all
+      // server-side (Admin SDK), so this is a boundary-consistency fix.
+      allow read: if isGatewayReader();
+      allow write: if false; // Admin SDK only
+    }
+    match /gateway_conversations/{conversationId} {
+      allow read: if isGatewayReader();
+      allow write: if false; // Admin SDK only (webhook)
+    }
+    match /gateway_messages/{messageId} {
+      allow read: if isGatewayReader();
+      allow write: if false; // Admin SDK only (webhook)
+    }
+    match /gateway_ai_suggestions/{id} {
+      allow read: if isGatewayReader();
+      allow write: if false; // Admin SDK only
+    }
+    match /gateway_lid_map/{lid} {
+      allow read, write: if false; // server-only (contains phone↔lid PII mapping)
+    }
+    match /gateway_quarantine/{id} {
+      allow read: if isAdmin();
+      allow write: if false; // Admin SDK only
+    }
+
     match /whatsapp_conversations/{conversationId} {
       // القراءة: الأدمن والمودريتور وقائد الفريق
       allow read: if isAuthenticated() && (
