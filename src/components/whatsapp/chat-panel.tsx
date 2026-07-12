@@ -1433,8 +1433,6 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // Core upload path — shared by the file input, drag-&-drop, and paste-image.
   const uploadAndSendFile = async (file: File) => {
     if (!file || !conversation || sending || windowExpired) return;
-    // Gateway = text-only in Phase 2 (media send is not wired yet). Block so we never hit a 404 route.
-    if (channel === 'gateway') { toast({ title: 'إرسال الملفات غير متاح على البوابة حاليًا — نص فقط', variant: 'destructive' }); return; }
 
     // Determine media type
     let mediaType: string;
@@ -1480,21 +1478,36 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
         }
       }
 
-      const formData = new FormData();
-      formData.append('file', uploadFile, file.name);
-      formData.append('to', phoneDigits);
-      formData.append('mediaType', mediaType);
-      formData.append('sentBy', userId);
+      if (channel === 'gateway') {
+        // Gateway: our route stores to R2 + WAHA-sends, deriving session/brand from the conversation
+        // doc server-side (never trusting the client). idempotencyKey → exactly-once on a retry.
+        const fd = new FormData();
+        fd.append('file', uploadFile, file.name);
+        fd.append('conversationId', conversation.id);
+        fd.append('idempotencyKey', `${conversation.id}:media:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`);
+        const res = await apiFetch('/api/waha/send-media', { method: 'POST', body: fd });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+          console.error('gateway media send error:', data.error);
+          alert(`خطأ في إرسال الملف: ${data.error}`);
+        }
+      } else {
+        const formData = new FormData();
+        formData.append('file', uploadFile, file.name);
+        formData.append('to', phoneDigits);
+        formData.append('mediaType', mediaType);
+        formData.append('sentBy', userId);
 
-      const res = await apiFetch(chConfig.uploadEndpoint, {
-        method: 'POST',
-        body: formData,
-      });
+        const res = await apiFetch(chConfig.uploadEndpoint, {
+          method: 'POST',
+          body: formData,
+        });
 
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-        console.error('File upload error:', data.error);
-        alert(`خطأ في إرسال الملف: ${data.error}`);
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+          console.error('File upload error:', data.error);
+          alert(`خطأ في إرسال الملف: ${data.error}`);
+        }
       }
     } catch (error) {
       console.error('File upload error:', error);

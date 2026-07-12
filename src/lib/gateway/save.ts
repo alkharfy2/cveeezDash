@@ -243,6 +243,12 @@ export async function saveGatewayOutboundMessage(opts: {
   providerMessageId: string;
   sentBy: string;
   sentByName?: string;
+  // media send (optional): when set, the message is stored as that type with the R2 url + caption.
+  mediaType?: 'image' | 'video' | 'audio' | 'document';
+  mediaUrl?: string;
+  caption?: string;
+  fileName?: string;
+  mimeType?: string;
 }): Promise<void> {
   const db = getAdminDb();
   const now = Timestamp.now();
@@ -254,14 +260,25 @@ export async function saveGatewayOutboundMessage(opts: {
   const dedupKey = gatewayDedupKey(opts.session, pmid);
   const msgRef = db.collection('gateway_messages').doc(dedupKey);
   const convRef = db.collection('gateway_conversations').doc(opts.conversationId);
+  const isMedia = Boolean(opts.mediaType && opts.mediaUrl);
+  const content = isMedia
+    ? stripUndef({
+        mediaUrl: opts.mediaUrl,
+        storedMediaUrl: opts.mediaUrl, // same field the chat panel reads for inbound gateway media
+        caption: opts.caption || undefined,
+        mimeType: opts.mimeType || undefined,
+        fileName: opts.fileName || undefined,
+      })
+    : { text: opts.text };
+  const preview = isMedia ? (opts.caption?.slice(0, 120) || `[${opts.mediaType}]`) : opts.text.slice(0, 120);
   const messageData = stripUndef({
     id: dedupKey,
     conversationId: opts.conversationId,
     from: opts.session,
     to: opts.customerPhone,
     direction: 'outbound',
-    type: 'text',
-    content: { text: opts.text },
+    type: isMedia ? opts.mediaType : 'text',
+    content,
     status: 'sent',
     timestamp: now,
     createdAt: now,
@@ -278,7 +295,7 @@ export async function saveGatewayOutboundMessage(opts: {
     const convSnap = await tx.get(convRef);
     tx.set(msgRef, messageData);
     const common = {
-      lastMessage: opts.text.slice(0, 120),
+      lastMessage: preview,
       lastMessageAt: now,
       lastMessageDirection: 'outbound',
       updatedAt: now,
