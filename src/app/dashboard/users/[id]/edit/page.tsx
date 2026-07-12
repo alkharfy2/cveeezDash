@@ -21,6 +21,7 @@ import { ArrowRight, Loader2, Save, X } from 'lucide-react';
 import Link from 'next/link';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
+import { apiFetch } from '@/lib/api-client';
 import type { User, ServiceType } from '@/lib/types';
 
 function PageSkeleton() {
@@ -53,7 +54,18 @@ export default function EditUserPage() {
     isTrainee: false,
     maxDailyTasks: 5,
     priorityWeight: 0,
+    allowedBrands: [] as string[], // brands a moderator may see/reply to; empty = ALL brands
   });
+  const [brandOptions, setBrandOptions] = useState<{ id: string; label: string }[]>([]);
+
+  // Brand list = the gateway brand registry (seeds cveeez/promptmaster/makkah-store/wazaef + any
+  // owner-added) — the same unified brands used across official + gateway channels.
+  useEffect(() => {
+    apiFetch('/api/waha/brands')
+      .then((r) => r.json())
+      .then((d) => { if (Array.isArray(d.brands)) setBrandOptions(d.brands.map((b: { id: string; label: string }) => ({ id: b.id, label: b.label }))); })
+      .catch(() => {});
+  }, []);
 
   // Load user data
   useEffect(() => {
@@ -84,6 +96,7 @@ export default function EditUserPage() {
           isTrainee: userData.isTrainee === true,
           maxDailyTasks: userData.maxDailyTasks ?? 5,
           priorityWeight: userData.priorityWeight ?? 0,
+          allowedBrands: (userData as { allowedBrands?: string[] }).allowedBrands || [],
         });
       } catch (error: any) {
         toast({
@@ -126,6 +139,8 @@ export default function EditUserPage() {
         isTrainee: formData.isTrainee,
         maxDailyTasks: formData.maxDailyTasks,
         priorityWeight: formData.priorityWeight,
+        // Only a moderator is brand-scoped; other roles store [] (= all brands / not applicable).
+        allowedBrands: formData.role === 'moderator' ? formData.allowedBrands : [],
         updatedAt: serverTimestamp(),
       };
 
@@ -251,6 +266,42 @@ export default function EditUserPage() {
                 </SelectContent>
               </Select>
             </div>
+
+            {/* Brand access — moderators only. No selection = ALL brands. */}
+            {formData.role === 'moderator' && (
+              <div className="space-y-2 rounded-lg border p-3 bg-slate-50 dark:bg-slate-900/40">
+                <Label>البراندات المسموح بها</Label>
+                <p className="text-xs text-muted-foreground">
+                  حدّد البراندات اللي المشرف يشوفها ويرد عليها (رسمي + بوابة). لو مفيش اختيار = كل البراندات.
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {brandOptions.map((b) => {
+                    const checked = formData.allowedBrands.includes(b.id);
+                    return (
+                      <button
+                        type="button"
+                        key={b.id}
+                        onClick={() => setFormData((f) => ({
+                          ...f,
+                          allowedBrands: checked ? f.allowedBrands.filter((x) => x !== b.id) : [...f.allowedBrands, b.id],
+                        }))}
+                        className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition ${
+                          checked
+                            ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                            : 'border-slate-300 dark:border-slate-700'
+                        }`}
+                      >
+                        <Checkbox checked={checked} className="pointer-events-none h-3.5 w-3.5" />
+                        {b.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {formData.allowedBrands.length === 0 && (
+                  <p className="text-[11px] text-amber-600 dark:text-amber-400">⚠️ مفيش اختيار = المشرف يشوف كل البراندات.</p>
+                )}
+              </div>
+            )}
 
             {/* الحالة (للعرض فقط — تُدار من قائمة المستخدمين) */}
             <div className="space-y-2">

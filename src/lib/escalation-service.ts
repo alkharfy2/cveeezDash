@@ -1,6 +1,7 @@
 import { initializeApp, getApps, cert, App } from 'firebase-admin/app';
 import { getFirestore, Timestamp, Firestore } from 'firebase-admin/firestore';
 import type { EscalationReason, EscalationStatus } from './types';
+import { canAccessBrand } from './whatsapp/brand-access';
 
 let app: App;
 let db: Firestore;
@@ -56,12 +57,13 @@ export async function createEscalation(data: {
   aiSummary: string;
   clientPhone: string;
   clientName?: string;
+  brand?: string; // restrict escalation assignment to moderators allowed on this brand (Phase-6)
 }): Promise<string> {
   const firestore = getDb();
   const now = Timestamp.now();
 
   // Find best moderator using same logic as whatsapp-firestore
-  const moderator = await getSmartModerator();
+  const moderator = await getSmartModerator(data.brand);
 
   const escalationData: Record<string, unknown> = {
     conversationId: data.conversationId,
@@ -228,13 +230,17 @@ export async function getPendingEscalations(status?: EscalationStatus): Promise<
  * Get the least-loaded moderator who is currently online.
  * Same logic as findBestModerator in whatsapp-firestore.ts.
  */
-export async function getSmartModerator(): Promise<{ id: string; name: string } | null> {
+export async function getSmartModerator(brand?: string): Promise<{ id: string; name: string } | null> {
   const firestore = getDb();
 
   const usersSnap = await firestore.collection('users')
     .where('isActive', '==', true)
     .where('role', '==', 'moderator')
     .get();
+
+  // Per-brand gate (Phase-6): only moderators allowed on `brand` are eligible (mirrors distribution.brandOk).
+  const brandOk = (doc: FirebaseFirestore.QueryDocumentSnapshot): boolean =>
+    !brand || canAccessBrand({ role: 'moderator', allowedBrands: doc.data().allowedBrands as string[] | undefined }, brand);
 
   // PRIORITY 1: on-shift moderators (regardless of online status)
   let moderators: { id: string; name: string }[] = [];
@@ -245,6 +251,7 @@ export async function getSmartModerator(): Promise<{ id: string; name: string } 
     if (shift) {
       moderators = usersSnap.docs
         .filter(doc => !doc.data().isTrainee)
+      .filter(brandOk)
         .filter(doc => {
           const schedule = doc.data()?.shiftSchedule;
           return schedule?.[day]?.[shift] === true;
@@ -261,6 +268,7 @@ export async function getSmartModerator(): Promise<{ id: string; name: string } 
     const tenMinutesAgo = Timestamp.fromMillis(Date.now() - 10 * 60 * 1000);
     moderators = usersSnap.docs
       .filter(doc => !doc.data().isTrainee)
+      .filter(brandOk)
       .filter(doc => {
         const lastSeen = doc.data().lastSeenAt as Timestamp | undefined;
         return lastSeen && lastSeen.toMillis() > tenMinutesAgo.toMillis();
@@ -275,6 +283,7 @@ export async function getSmartModerator(): Promise<{ id: string; name: string } 
   if (moderators.length === 0) {
     moderators = usersSnap.docs
       .filter(doc => !doc.data().isTrainee)
+      .filter(brandOk)
       .map(doc => ({
         id: (doc.data().uid as string) || doc.id,
         name: doc.data().name as string,

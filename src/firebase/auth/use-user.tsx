@@ -40,6 +40,9 @@ function writeCachedUser(user: (FirebaseUser & Partial<User>) | null) {
         // Cache the active flag so a deactivated user stays locked out on a hard
         // reload (no dashboard flash before the Firestore snapshot arrives).
         isActive: user.isActive,
+        // Cache brand scope so a scoped moderator doesn't briefly see ALL brands on a hard
+        // reload before the live snapshot lands (Phase-6 per-brand access).
+        allowedBrands: (user as Partial<User> & { allowedBrands?: string[] }).allowedBrands,
       };
       localStorage.setItem(USER_CACHE_KEY, JSON.stringify(slim));
     } else {

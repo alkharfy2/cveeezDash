@@ -183,7 +183,7 @@ export async function PATCH(request: NextRequest) {
         });
         // Auto-assign to best available moderator
         const { autoAssignConversation: autoAssignAi } = await import('@/lib/whatsapp-firestore');
-        const newMod = await autoAssignAi(conversationId);
+        const newMod = await autoAssignAi(conversationId, 'cveeez'); // official Meta line = cveeez brand
         if (newMod && !newMod.isAi) {
           // Send FCM notification
           try {

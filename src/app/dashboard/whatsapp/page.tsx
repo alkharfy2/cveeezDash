@@ -13,6 +13,7 @@ import { ChatPanel } from '@/components/whatsapp/chat-panel';
 import { JumpToConversation } from '@/components/whatsapp/jump-to-conversation';
 import { Button } from '@/components/ui/button';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
+import { conversationBrand } from '@/lib/whatsapp/brand-access';
 import Link from 'next/link';
 
 const ALLOWED_ROLES = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
@@ -578,6 +579,14 @@ export default function WhatsAppInboxPage() {
     if (channelFilter !== 'all') {
       merged = merged.filter(c => c.channel === channelFilter);
     }
+    // Per-brand access (Phase-6): a brand-scoped moderator sees ONLY their allowed brands (official +
+    // gateway). Managers/admin and unscoped moderators (empty allowedBrands) see everything.
+    if (userRole === 'moderator') {
+      const allowed = (user as { allowedBrands?: string[] } | null)?.allowedBrands;
+      if (Array.isArray(allowed) && allowed.length > 0) {
+        merged = merged.filter(c => allowed.includes(conversationBrand(c.channel, (c as { brandId?: string }).brandId)));
+      }
+    }
     // Moderator "my conversations" filter: assigned to me OR unassigned
     // (so they can pick up new ones). Conversations assigned to another
     // moderator or to 'AI' are hidden while the toggle is on.
@@ -594,7 +603,19 @@ export default function WhatsAppInboxPage() {
       );
     }
     return merged;
-  }, [conversations, salesConversations, messengerConversations, gatewayConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId]);
+  }, [conversations, salesConversations, messengerConversations, gatewayConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, user]);
+
+  // Per-brand access guard (Phase-6): a scoped moderator can NEVER open a conversation outside their
+  // brands — including via a ?conversation= deep-link that bypasses the filtered list. Covers every
+  // selection path in one place.
+  useEffect(() => {
+    if (!selectedConv || userRole !== 'moderator') return;
+    const allowed = (user as { allowedBrands?: string[] } | null)?.allowedBrands;
+    if (Array.isArray(allowed) && allowed.length > 0) {
+      const brand = conversationBrand(selectedConv.channel, (selectedConv as { brandId?: string }).brandId);
+      if (!allowed.includes(brand)) setSelectedConv(null);
+    }
+  }, [selectedConv, user, userRole]);
 
   const handleSelectConversation = (conv: ConversationItem) => {
     setSelectedConv(conv);

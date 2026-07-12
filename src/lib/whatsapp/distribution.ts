@@ -1,8 +1,10 @@
 import { getDb, Timestamp } from './db';
 import { getDistributionSettings, type DistributionSettings } from './settings';
 import { assignModerator } from './conversations';
+import { canAccessBrand } from './brand-access';
 
-export async function findBestModerator(): Promise<{ id: string; name: string; isAi?: boolean } | null> {
+// `brand` (optional): only assign to moderators allowed on that brand. Omit = any moderator (legacy).
+export async function findBestModerator(brand?: string): Promise<{ id: string; name: string; isAi?: boolean } | null> {
   const db = getDb();
   const settings = await getDistributionSettings();
   if (!settings.distributionEnabled) return null;
@@ -11,6 +13,10 @@ export async function findBestModerator(): Promise<{ id: string; name: string; i
     .where('isActive', '==', true)
     .where('role', '==', 'moderator')
     .get();
+
+  // Brand gate: a scoped moderator is only eligible for their own brands (Phase-6 per-brand distribution).
+  const brandOk = (d: FirebaseFirestore.QueryDocumentSnapshot): boolean =>
+    !brand || canAccessBrand({ role: 'moderator', allowedBrands: d.data().allowedBrands as string[] | undefined }, brand);
 
   // SHIFT-BASED ASSIGNMENT (priority)
   let moderators = await (async () => {
@@ -21,6 +27,7 @@ export async function findBestModerator(): Promise<{ id: string; name: string; i
       if (!shift) return null;
       const onShift = usersSnap.docs
         .filter(doc => !doc.data().isTrainee)
+        .filter(brandOk)
         .filter(doc => {
           const schedule = doc.data()?.shiftSchedule;
           return schedule?.[day]?.[shift] === true;
@@ -43,6 +50,7 @@ export async function findBestModerator(): Promise<{ id: string; name: string; i
     const tenMinutesAgo = Timestamp.fromMillis(Date.now() - 10 * 60 * 1000);
     moderators = usersSnap.docs
       .filter(doc => !doc.data().isTrainee)
+      .filter(brandOk)
       .filter(doc => {
         const lastSeen = doc.data().lastSeenAt as typeof Timestamp.prototype | undefined;
         return lastSeen && lastSeen.toMillis() > tenMinutesAgo.toMillis();
@@ -130,9 +138,10 @@ export async function findBestModerator(): Promise<{ id: string; name: string; i
 }
 
 export async function autoAssignConversation(
-  conversationId: string
+  conversationId: string,
+  brand?: string, // restrict to moderators allowed on this brand (official cveeez path passes 'cveeez')
 ): Promise<{ id: string; name: string; isAi?: boolean } | null> {
-  const moderator = await findBestModerator();
+  const moderator = await findBestModerator(brand);
   if (!moderator) return null;
 
   if (moderator.isAi) {
