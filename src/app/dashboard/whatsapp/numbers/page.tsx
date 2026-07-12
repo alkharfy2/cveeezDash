@@ -1,0 +1,282 @@
+'use client';
+import { apiFetch } from '@/lib/api-client';
+
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { useUser } from '@/firebase';
+import { useRouter } from 'next/navigation';
+import { Loader2, Plus, Trash2, RefreshCw, Link2, Tag, ArrowLeft } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
+import Link from 'next/link';
+
+interface GwBrand { id: string; label: string; color?: string; aiEnabled?: boolean }
+interface GwSession {
+  name: string; status?: string; engine?: string | null; me?: string | null;
+  pushName?: string | null; brandId?: string; label?: string | null;
+}
+
+const STATUS_COLOR: Record<string, string> = {
+  WORKING: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300',
+  SCAN_QR_CODE: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300',
+  STARTING: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300',
+  FAILED: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300',
+  STOPPED: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
+};
+
+export default function GatewayNumbersPage() {
+  const { user, loading: userLoading } = useUser();
+  const router = useRouter();
+  const userRole = (user as { role?: string })?.role;
+
+  const [tab, setTab] = useState<'numbers' | 'brands'>('numbers');
+  const [sessions, setSessions] = useState<GwSession[]>([]);
+  const [brands, setBrands] = useState<GwBrand[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  // add-number flow
+  const [adding, setAdding] = useState(false);
+  const [newBrandId, setNewBrandId] = useState('');
+  const [newLabel, setNewLabel] = useState('');
+  const [pending, setPending] = useState<string | null>(null); // session name awaiting scan
+  const [qr, setQr] = useState<string | null>(null);
+  const [pairPhone, setPairPhone] = useState('');
+  const [pairCode, setPairCode] = useState<string | null>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const aliveRef = useRef(true); // an in-flight poll iteration bails before setState after unmount
+
+  // add-brand flow
+  const [nbLabel, setNbLabel] = useState('');
+  const [nbColor, setNbColor] = useState('#06b6d4');
+
+  useEffect(() => {
+    if (!userLoading && (!user || userRole !== 'admin')) router.push('/dashboard');
+  }, [user, userLoading, userRole, router]);
+
+  const load = useCallback(async () => {
+    setLoading(true); setMsg(null);
+    try {
+      const [sRes, bRes] = await Promise.all([apiFetch('/api/waha/sessions'), apiFetch('/api/waha/brands')]);
+      const s = await sRes.json().catch(() => ({}));
+      const b = await bRes.json().catch(() => ({}));
+      if (!sRes.ok) {
+        setMsg(s.error === 'waha unreachable'
+          ? 'تعذّر الاتصال بالبوابة (WAHA) — تأكد من تشغيل السيرفر وإعداداته.'
+          : (s.error || 'تعذّر تحميل الأرقام.'));
+      }
+      setSessions(Array.isArray(s.sessions) ? s.sessions : []);
+      setBrands(Array.isArray(b.brands) ? b.brands : []);
+      // functional update → load does NOT depend on newBrandId (no reload loop on <select> change)
+      setNewBrandId((cur) => cur || b.brands?.[0]?.id || '');
+    } catch {
+      setMsg('تعذّر الاتصال بالبوابة (WAHA). تأكد من إعدادات الخادم.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (userRole === 'admin') load();
+  }, [userRole, load]);
+
+  const stopPolling = () => {
+    if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
+  };
+  useEffect(() => () => { aliveRef.current = false; stopPolling(); }, []);
+
+  // Poll QR + status while a session awaits scanning.
+  const startScanPolling = useCallback((name: string) => {
+    stopPolling();
+    pollRef.current = setInterval(async () => {
+      try {
+        const list = await apiFetch('/api/waha/sessions').then((r) => r.json());
+        if (!aliveRef.current) { stopPolling(); return; }
+        const s: GwSession | undefined = (list.sessions || []).find((x: GwSession) => x.name === name);
+        if (s?.status === 'WORKING') {
+          setMsg(`✅ اتربط الرقم ${s.me || ''}`);
+          setPending(null); setQr(null); setPairCode(null); stopPolling(); load();
+          return;
+        }
+        const q = await apiFetch(`/api/waha/sessions/qr?name=${encodeURIComponent(name)}`);
+        if (!aliveRef.current) { stopPolling(); return; }
+        if (q.ok) { const d = await q.json(); if (d?.data) setQr(`data:${d.mimetype || 'image/png'};base64,${d.data}`); }
+      } catch { /* keep polling */ }
+    }, 3500);
+  }, [load]);
+
+  const addNumber = async () => {
+    if (!newBrandId) { setMsg('اختر البراند أولاً'); return; }
+    setAdding(true); setMsg(null); setQr(null); setPairCode(null);
+    try {
+      const res = await apiFetch('/api/waha/sessions', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ brandId: newBrandId, label: newLabel.trim() || undefined }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { setMsg(data.error || 'فشل إنشاء الرقم'); return; }
+      setPending(data.name);
+      startScanPolling(data.name);
+    } catch {
+      setMsg('تعذّر الاتصال بالخادم.');
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const getPairing = async () => {
+    if (!pending || !pairPhone.replace(/\D/g, '')) return;
+    setPairCode(null);
+    const res = await apiFetch('/api/waha/sessions/pairing', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: pending, phoneNumber: pairPhone.replace(/\D/g, '') }),
+    });
+    const d = await res.json();
+    setPairCode(res.ok ? d.code : (d.error || 'تعذّر توليد الكود'));
+  };
+
+  const cancelAdd = () => { setPending(null); setQr(null); setPairCode(null); stopPolling(); };
+
+  const removeNumber = async (name: string) => {
+    if (!confirm(`حذف الرقم ${name}؟ ده هيفصله نهائيًا.`)) return;
+    await apiFetch(`/api/waha/sessions?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
+    load();
+  };
+
+  const addBrand = async () => {
+    const label = nbLabel.trim();
+    if (!label) return;
+    // Arabic labels produce an all-dash ASCII slug → fall back to a generated id (server 400s on empty).
+    let id = label.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/^-+|-+$/g, '');
+    if (!id) id = 'brand-' + Math.random().toString(36).slice(2, 8);
+    try {
+      const res = await apiFetch('/api/waha/brands', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, label, color: nbColor }),
+      });
+      if (res.ok) { setNbLabel(''); load(); }
+      else { const d = await res.json().catch(() => ({})); setMsg(d.error || 'فشل إضافة البراند'); }
+    } catch { setMsg('تعذّر الاتصال بالخادم.'); }
+  };
+
+  if (userLoading || !user || userRole !== 'admin') return null;
+
+  return (
+    <div className="max-w-3xl mx-auto p-4 space-y-4">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Link href="/dashboard/whatsapp"><Button variant="ghost" size="icon"><ArrowLeft className="h-4 w-4" /></Button></Link>
+          <h1 className="text-lg font-bold flex items-center gap-2"><Link2 className="h-5 w-5" /> أرقام وبراندات البوابة</h1>
+        </div>
+        <Button variant="outline" size="sm" onClick={load} disabled={loading}>
+          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+        </Button>
+      </div>
+
+      {msg && <div className="text-sm rounded-md bg-slate-100 dark:bg-slate-800 px-3 py-2">{msg}</div>}
+
+      <div className="flex gap-1 border-b">
+        {(['numbers', 'brands'] as const).map((t) => (
+          <button key={t} onClick={() => setTab(t)}
+            className={`px-3 py-1.5 text-sm border-b-2 ${tab === t ? 'border-cyan-500 font-medium' : 'border-transparent text-muted-foreground'}`}>
+            {t === 'numbers' ? 'الأرقام' : 'البراندات'}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'numbers' && (
+        <div className="space-y-3">
+          {/* Add number */}
+          {!pending ? (
+            <div className="rounded-lg border p-3 space-y-2">
+              <div className="text-sm font-medium flex items-center gap-1"><Plus className="h-4 w-4" /> إضافة رقم</div>
+              <div className="flex flex-wrap gap-2 items-center">
+                <select value={newBrandId} onChange={(e) => setNewBrandId(e.target.value)}
+                  className="h-9 rounded-md border bg-background px-2 text-sm">
+                  {brands.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
+                </select>
+                <Input value={newLabel} onChange={(e) => setNewLabel(e.target.value)}
+                  placeholder="اسم الرقم (اختياري)" className="h-9 w-40" />
+                <Button size="sm" onClick={addNumber} disabled={adding || !newBrandId}>
+                  {adding ? <Loader2 className="h-4 w-4 animate-spin" /> : 'إنشاء + QR'}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-lg border p-3 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="text-sm font-medium">امسح الـ QR بموبايل الرقم — أو استخدم كود الإقران</div>
+                <Button variant="ghost" size="sm" onClick={cancelAdd}>إلغاء</Button>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-4 items-start">
+                <div className="flex flex-col items-center gap-1">
+                  {qr ? <img src={qr} alt="QR" width={200} height={200} className="rounded bg-white p-1" />
+                    : <div className="w-[200px] h-[200px] flex items-center justify-center border rounded"><Loader2 className="h-5 w-5 animate-spin" /></div>}
+                  <span className="text-[11px] text-muted-foreground">بيتحدّث تلقائيًا — امسح بسرعة</span>
+                </div>
+                <div className="space-y-2 text-sm">
+                  <div className="text-muted-foreground">أو الربط برقم الهاتف:</div>
+                  <div className="flex gap-2">
+                    <Input value={pairPhone} onChange={(e) => setPairPhone(e.target.value)}
+                      placeholder="201xxxxxxxxx" className="h-9 w-40" />
+                    <Button size="sm" variant="outline" onClick={getPairing}>كود إقران</Button>
+                  </div>
+                  {pairCode && <div className="font-mono text-lg tracking-widest bg-slate-100 dark:bg-slate-800 rounded px-3 py-1 inline-block">{pairCode}</div>}
+                  <div className="text-[11px] text-muted-foreground">اكتب الكود في: واتساب → الأجهزة المرتبطة → ربط جهاز → الربط برقم الهاتف</div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Numbers list */}
+          {loading ? <div className="flex justify-center p-6"><Loader2 className="h-5 w-5 animate-spin" /></div> : (
+            <div className="space-y-2">
+              {sessions.length === 0 && <div className="text-sm text-muted-foreground text-center p-4">لا توجد أرقام بعد.</div>}
+              {sessions.map((s) => {
+                const brand = brands.find((b) => b.id === s.brandId);
+                return (
+                  <div key={s.name} className="flex items-center justify-between rounded-lg border p-2.5">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-medium text-sm">{s.label || brand?.label || s.name}</span>
+                        {brand && <Badge variant="outline" className="text-[10px]" style={{ borderColor: brand.color, color: brand.color }}>{brand.label}</Badge>}
+                        <Badge className={`text-[10px] ${STATUS_COLOR[s.status || ''] || 'bg-slate-100 text-slate-600'}`}>{s.status || '—'}</Badge>
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">{s.me || 'لم يُربط بعد'} · {s.engine || 'WEBJS'}</div>
+                    </div>
+                    <Button variant="ghost" size="icon" onClick={() => removeNumber(s.name)} title="حذف">
+                      <Trash2 className="h-4 w-4 text-red-500" />
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'brands' && (
+        <div className="space-y-3">
+          <div className="rounded-lg border p-3 space-y-2">
+            <div className="text-sm font-medium flex items-center gap-1"><Plus className="h-4 w-4" /> إضافة براند</div>
+            <div className="flex flex-wrap gap-2 items-center">
+              <Input value={nbLabel} onChange={(e) => setNbLabel(e.target.value)} placeholder="اسم البراند" className="h-9 w-44" />
+              <input type="color" value={nbColor} onChange={(e) => setNbColor(e.target.value)} className="h-9 w-12 rounded border bg-background" />
+              <Button size="sm" onClick={addBrand} disabled={!nbLabel.trim()}>إضافة</Button>
+            </div>
+          </div>
+          <div className="space-y-2">
+            {brands.map((b) => (
+              <div key={b.id} className="flex items-center gap-2 rounded-lg border p-2.5">
+                <Tag className="h-4 w-4" style={{ color: b.color }} />
+                <span className="font-medium text-sm">{b.label}</span>
+                <span className="text-[11px] text-muted-foreground">{b.id}</span>
+                {b.aiEnabled && <Badge className="text-[10px] bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300">AI</Badge>}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

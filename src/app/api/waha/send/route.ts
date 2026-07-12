@@ -1,0 +1,91 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from '@/lib/api-auth';
+import { getAdminDb } from '@/lib/firebase-admin';
+import { Timestamp } from 'firebase-admin/firestore';
+import { sendWahaText } from '@/lib/gateway/waha-client';
+import { saveGatewayOutboundMessage } from '@/lib/gateway/save';
+import { normalizePhoneForConversationId } from '@/lib/gateway/normalize';
+
+export const dynamic = 'force-dynamic';
+export const maxDuration = 30; // WAHA seen+typing+send can take a few seconds (Phase-2 review M6)
+
+// POST /api/waha/send — moderator sends an outbound text on a gateway conversation.
+// SECURITY (Phase-2 review C0): the sending number, destination and brand are derived from the
+// EXISTING gateway_conversations doc — NOT from client input — so an operator cannot craft an
+// arbitrary `${session}__${phone}` to impersonate another brand's number or originate spam.
+export async function POST(request: NextRequest) {
+  const auth = await requireOperator(request);
+  if (auth instanceof NextResponse) return auth;
+
+  let body: { conversationId?: string; content?: { text?: string }; idempotencyKey?: string };
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'bad json' }, { status: 400 });
+  }
+
+  const conversationId = String(body.conversationId || '');
+  const text = String(body?.content?.text || '').trim();
+  if (!conversationId) return NextResponse.json({ error: 'conversationId required' }, { status: 400 });
+  if (!text) return NextResponse.json({ error: 'empty text' }, { status: 400 });
+  if (text.length > 4096) return NextResponse.json({ error: 'text too long' }, { status: 400 });
+
+  // Idempotency: a client retry (or apiFetch re-send) reuses the same key → we send exactly once.
+  // A create()-lock is atomic; ALREADY_EXISTS means the first attempt already sent it.
+  const idempotencyKey = String(body.idempotencyKey || '').trim();
+  if (idempotencyKey) {
+    try {
+      await getAdminDb()
+        .collection('gateway_send_locks')
+        .doc(idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100) || 'x')
+        .create({ conversationId, at: Timestamp.now() });
+    } catch {
+      return NextResponse.json({ ok: true, duplicate: true });
+    }
+  }
+
+  // Load the conversation — it MUST already exist. This is the authorization anchor: operators can
+  // only reply to inbound gateway threads, never originate arbitrary outbound.
+  const convRef = getAdminDb().collection('gateway_conversations').doc(conversationId);
+  const convSnap = await convRef.get();
+  if (!convSnap.exists) {
+    return NextResponse.json({ error: 'conversation not found' }, { status: 404 });
+  }
+  const conv = convSnap.data() as {
+    channelNumberId?: string; clientPhone?: string; brandId?: string; channelNumberDisplay?: string;
+  };
+
+  const session = String(conv.channelNumberId || '');
+  const phone = normalizePhoneForConversationId(conv.clientPhone);
+  if (!session || !phone) {
+    return NextResponse.json({ error: 'conversation missing session/phone' }, { status: 422 });
+  }
+  const brandId = conv.brandId || 'unknown';
+
+  let messageId: string | null = null;
+  try {
+    messageId = await sendWahaText(session, phone, text);
+  } catch (e) {
+    console.error('[waha-send] send failed', e);
+    return NextResponse.json({ error: 'send failed' }, { status: 502 });
+  }
+
+  try {
+    await saveGatewayOutboundMessage({
+      session,
+      brandId,
+      channelNumberDisplay: conv.channelNumberDisplay ?? null,
+      customerPhone: phone,
+      conversationId,
+      text,
+      providerMessageId: messageId || '',
+      sentBy: auth.uid, // authenticated uid only — never client-supplied (audit integrity)
+      sentByName: auth.name,
+    });
+  } catch (e) {
+    // The message WAS sent on WhatsApp; only the local mirror failed — report success, log the miss.
+    console.error('[waha-send] outbound save failed (message already sent)', e);
+  }
+
+  return NextResponse.json({ ok: true, messageId });
+}

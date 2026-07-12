@@ -26,6 +26,8 @@
 ## ★★ 0.5) تصحيحات إلزامية من المراجعة العدائية (تَسبِق أي تعارض مع باقي الملف)
 
 > مراجعة عدائية (5 مهاجمين + مُجمِّع، 30 يونيو) أكّدت **3 أخطاء حرجة + عدة عالية**. القواعد دي **مُلزِمة** وبتصحّح أي كلام مخالف في الأقسام التالية. **متبدأش كود قبل ما تطبّق (أ).**
+>
+> ✅ **Phase 0 اتنفّذ فعليًا (11 يوليو) على WAHA حقيقي — الحقائق المؤكدة في [`WHATSAPP_GATEWAY_PHASE0_FINDINGS.md`](WHATSAPP_GATEWAY_PHASE0_FINDINGS.md)** (تَسبِق أي افتراض هنا). أهمها: (1) **لازم `--shm-size=2g`** على الكونتينر وإلا Chromium بيكراش والربط مبيكملش؛ (2) **الـ @lid بيتحل عبر `GET /api/{session}/lids/{lid}` → `{pn}`** (مش `remoteJidAlt` — ده كان افتراض غلط)؛ (3) **تجاهل `e2e_notification`/`call_log`**؛ (4) الميديا `localhost` إلا لو ظبطت `WAHA_BASE_URL` أو نزّلتها عبر `GET /api/files/...`؛ (5) **pairing code أضمن من QR**.
 
 ### أ) حرجة — قبل أي كود
 1. **متعيدش استخدام `scheduleAiProcessing` للبوابة.** الدالة مربوطة بالكامل بـ `whatsapp_conversations`/`whatsapp_messages` (سكيمة Meta + منطق escalation/assign). أنشئ **`gateway-ai-handler.ts` منفصل** يكتب على `gateway_*` فقط، وينادي **`generateAutoReply` النقية فقط** (زي `messenger/ai-suggestion.ts` بالظبط) ويحفظ في `gateway_ai_suggestions`.
@@ -38,7 +40,7 @@
 6. **ميديا WAHA ephemeral (180s):** أنشئ **`uploadWahaInboundMedia`** ينزّل من `payload.media.url` **فورًا داخل الـ webhook** (مش في after() مؤجّل) ويرفع لـ R2 (`storedMediaUrl`). الـ pipeline الحالي (`uploadInboundMedia`) بيفترض Meta `mediaId` → **مش هيشتغل**.
 7. **اقتراح الـ AI transport-aware:** الـ chat panel بيقرأ `whatsapp_ai_suggestions` فقط → خلّي route الاقتراح يكتشف `conversation.transport==='gateway'` ويقرأ `gateway_ai_suggestions`.
 8. **HMAC — احسم الترتيب:** الأبسط = **مفتاح HMAC عام واحد** (`WHATSAPP_HOOK_HMAC_KEY`) بدل سرّ لكل session (يتجنّب "محتاج السرّ قبل ما تعرف الـ session"). تحقّق SHA512 على الـ **raw body** قبل أي parse.
-9. **@lid:** لو `from` بـ `@lid` ومش لاقي `remoteJidAlt` → **سجّل ERROR ونبّه، متسقطش الرسالة بصمت**.
+9. **@lid (مُحدَّث بعد Phase 0):** `from` كتير بييجي `@lid` على WEBJS. **حُلّ عبر `GET /api/{session}/lids/{from}` → `{pn}` (رقم `@c.us` حقيقي)** واكاشه (cache) لكل lid؛ لو `@c.us` استخدمه مباشرة. (مفيش `remoteJidAlt` في الـ payload — الافتراض القديم اتلغى.) متسقطش رسالة بصمت.
 
 ### ج) تصحيحات صدق
 10. **"<2%/سنة" مضلّل لوحده.** الصح: مع التزام صارم ~**1–5%/سنة لكل رقم**؛ مع خطأ تشغيلي أو تغيير سياسة Meta يقفز لـ **10–20%+ وchain-ban بدون استئناف**. (حظر #1262 كان رقم **جديد + auto-send** = اللي بنتجنّبه، فمش تناقض — بس مش ضمان.)
@@ -401,3 +403,21 @@ sendSeen → startTyping → انتظار (1–3s أو ~40–60ms/حرف، سق�
 - سلوك>مكتبة: achiya-automation (reactive <2% vs proactive 15–30%)، whatsmeow #199، Baileys #1869
 - التسعير: docs.railway.com/pricing · Hetzner price-adjustment (15 Jun 2026)
 - ملفات الكود: `src/lib/channel-config.ts` · `src/app/dashboard/whatsapp/page.tsx` · `src/components/whatsapp/{chat-panel,conversation-list}.tsx` · `src/app/api/whatsapp/webhook/route.ts` · `src/app/api/whatsapp/webhook/handlers/ai-handler.ts` · `src/ai/flows/whatsapp-ai.ts` · `src/lib/whatsapp-api.ts` · `src/lib/whatsapp/messages.ts` · `src/lib/api-auth.ts` · `firestore.rules`
+
+---
+
+## 17) خطوات المالك بعد المراجعة العدائية (تشغيل الإنتاج)
+
+> الكود جاهز ومتحقّق (`npx tsc --noEmit` = 0 أخطاء) لكنه **خامل** حتى تتم الخطوات دي. الترتيب مهم.
+
+**أ) Env على Vercel** (Production): `WAHA_BASE_URL` (origin الـ https للبروكسي)، `WAHA_API_KEY`، `WAHA_HOOK_URL` (=`https://<app>/api/waha/webhook`)، `WAHA_WEBHOOK_HMAC_KEY` (**نفس** `WHATSAPP_HOOK_HMAC_KEY` في docker-compose — لو مش متطابقين الويبهوك بيرفض fail-closed 503)، و`CRON_SECRET` (موجود أصلًا).
+
+**ب) نشر قواعد + فهارس Firestore:** `firebase deploy --only firestore:rules,firestore:indexes` (بحساب المالك `alkharfy.khalifa2`). بلوك `gateway_*` = قراءة للـ admin/moderator فقط، كتابة=false (كله Admin SDK). **الفهارس المركّبة إلزامية** (مراجعة Phase-4): `gateway_messages(conversationId,timestamp)` تصاعدي **و** تنازلي — من غيرها **عرض رسائل محادثة البوابة نفسه بيفشل**؛ و`gateway_ai_suggestions(conversationId,status,createdAt desc)` — من غيرها الـ AI co-pilot بيرجّع 500. انشر الفهارس **قبل** تشغيل البوابة.
+
+**ج) جدولة الكرونين على cron-job.org** (زي `shift-escalation`/`presence-sweep` — مش في `vercel.json` لتفادي حد خطة Vercel)، هيدر `Authorization: Bearer <CRON_SECRET>`:
+- `POST /api/cron/gateway-quarantine` كل **15 دقيقة** — يعيد تشغيل رسائل الـ @lid اللي مفيش لها mapping وقت أول تواصل (أول رسالة من عميل جديد ما تضيعش).
+- `POST /api/cron/gateway-media-retry` كل **10 دقائق** — يسترجع أي ميديا داخلة اتفقدت لو الـ instance اترجّع قبل ما `after()` يخلّص التنزيل (flag `mediaPending`، فهرس حقل-واحد تلقائي، بدون نشر index).
+
+**د) تصليب Docker/VPS للإنتاج** (راجع تعليقات `docker-compose.waha.yml`): ثبّت التاج `devlikeapro/waha:2026.6.2` (مش `latest`)، اربط `127.0.0.1:3000:3000` فقط + بروكسي TLS (Caddy/Nginx) قدامه + فايروول للـ inbound، وخلّي `WAHA_BASE_URL` على origin الـ https. `shm_size:2gb` **إلزامي** (سبب كل فشل ربط WEBJS). الجلسات على volume ثابت (`./.waha/sessions`).
+
+**هـ) قرارات مؤجَّلة (قسم 15):** D3 عزل IP · D6 سياسة الاحتفاظ · D7 runbook الحظر · D8 عتبات الإيقاف X/Y/Z.

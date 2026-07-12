@@ -1,7 +1,10 @@
 // Channel configuration for unified WhatsApp inbox
 // Cveeez (CV line) + PromptMaster (Sales line)
 
-export type WhatsAppChannel = 'cveeez' | 'promptmaster' | 'messenger';
+// 'gateway' = the unofficial WAHA multi-brand transport (see WHATSAPP_GATEWAY_PLAN.md).
+// It is ONE transport with MANY dynamic brands; per-conversation color/label come from the
+// conversation's `brandId` via src/lib/gateway/brands.ts (resolveBrand), not from this config.
+export type WhatsAppChannel = 'cveeez' | 'promptmaster' | 'messenger' | 'gateway';
 
 export interface ChannelConfig {
   id: WhatsAppChannel;
@@ -94,6 +97,30 @@ export const CHANNELS: Record<WhatsAppChannel, ChannelConfig> = {
     uploadEndpoint: '/api/messenger/upload-send',
     conversationsEndpoint: '/api/messenger/conversations',
     // leadStatus reuses the WhatsApp read-only route — returns empty for a PSID.
+    leadStatusEndpoint: '/api/whatsapp/lead-status',
+    enableTasks: false,
+    enableRegisterSale: false,
+  },
+  gateway: {
+    id: 'gateway',
+    label: 'بوابة',
+    labelEn: 'Gateway',
+    // Default (fallback) styling; the real per-conversation color is the BRAND color
+    // (resolveBrand(conv.brandId).badgeClass / bubbleClass) applied in the UI. Cyan default.
+    color: '#06B6D4',
+    bgColor: 'bg-cyan-50 dark:bg-cyan-950/30',
+    borderColor: 'border-cyan-400',
+    badgeClass: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-900/40 dark:text-cyan-300',
+    textColor: 'text-cyan-600 dark:text-cyan-400',
+    bubbleColor: 'bg-cyan-500',
+    conversationsCollection: 'gateway_conversations',
+    messagesCollection: 'gateway_messages',
+    // Phase 1 = inbound display only; send/AI endpoints are wired in Phase 2/3.
+    sendEndpoint: '/api/waha/send',
+    aiEndpoint: '/api/waha/ai',
+    aiSuggestionEndpoint: '/api/waha/ai-suggestion',
+    uploadEndpoint: '/api/waha/upload-send',
+    conversationsEndpoint: '/api/waha/conversations',
     leadStatusEndpoint: '/api/whatsapp/lead-status',
     enableTasks: false,
     enableRegisterSale: false,
