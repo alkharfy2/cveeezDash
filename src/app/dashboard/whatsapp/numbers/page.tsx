@@ -159,6 +159,18 @@ export default function GatewayNumbersPage() {
     } catch { setMsg('تعذّر الاتصال بالخادم.'); }
   };
 
+  // Re-push webhook config to existing sessions (adds message.any → captures phone-sent replies).
+  const refreshWebhook = async () => {
+    setMsg('جارٍ تحديث الويبهوك…');
+    try {
+      const res = await apiFetch('/api/waha/sessions/refresh-webhook', { method: 'POST' });
+      const d = await res.json().catch(() => ({}));
+      setMsg(res.ok
+        ? `تم تحديث الويبهوك ✅ (${Object.keys(d.results || {}).length} رقم) — دلوقتي الرسايل اللي بتتبعت من التليفون هتظهر`
+        : (d.error || 'فشل تحديث الويبهوك'));
+    } catch { setMsg('تعذّر الاتصال بالخادم.'); }
+  };
+
   if (userLoading || !user || userRole !== 'admin') return null;
 
   return (
@@ -168,9 +180,14 @@ export default function GatewayNumbersPage() {
           <Link href="/dashboard/whatsapp"><Button variant="ghost" size="icon"><ArrowLeft className="h-4 w-4" /></Button></Link>
           <h1 className="text-lg font-bold flex items-center gap-2"><Link2 className="h-5 w-5" /> أرقام وبراندات البوابة</h1>
         </div>
-        <Button variant="outline" size="sm" onClick={load} disabled={loading}>
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-        </Button>
+        <div className="flex items-center gap-1">
+          <Button variant="outline" size="sm" onClick={refreshWebhook} disabled={loading} title="لالتقاط الرسايل اللي بتتبعت من التليفون مباشرة">
+            تحديث الويبهوك
+          </Button>
+          <Button variant="outline" size="sm" onClick={load} disabled={loading}>
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          </Button>
+        </div>
       </div>
 
       {msg && <div className="text-sm rounded-md bg-slate-100 dark:bg-slate-800 px-3 py-2">{msg}</div>}

@@ -3,7 +3,7 @@ import { after } from 'next/server';
 import crypto from 'crypto';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
-import { saveGatewayInboundMessage, updateGatewayMessageMedia, assignGatewayConversation } from '@/lib/gateway/save';
+import { saveGatewayInboundMessage, updateGatewayMessageMedia, assignGatewayConversation, saveGatewayPhoneOutbound } from '@/lib/gateway/save';
 import { downloadWahaMediaToR2 } from '@/lib/gateway/waha-client';
 import { generateAndSaveGatewaySuggestion } from '@/lib/gateway/gateway-ai';
 import type { WahaWebhookEnvelope, WahaMessagePayload } from '@/lib/types/gateway';
@@ -54,7 +54,29 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ ok: true });
   }
 
-  // Phase 1 handles INBOUND `message` only (outbound = message.any, delivery = message.ack).
+  // message.any carries BOTH directions. We use it ONLY for OUTBOUND-from-phone (fromMe): messages the
+  // number's owner sends directly from the WhatsApp app. Inbound still comes via `message` (dedup makes
+  // any overlap harmless). This is what surfaces phone-sent replies on the dashboard (Phase-6).
+  if (event === 'message.any') {
+    const pay = env.payload as WahaMessagePayload | undefined;
+    if (pay?.fromMe !== true) return NextResponse.json({ ok: true, skipped: 'message.any:inbound' });
+    let ores;
+    try {
+      ores = await saveGatewayPhoneOutbound(env as WahaWebhookEnvelope<WahaMessagePayload>);
+    } catch (e) {
+      console.error('[waha-webhook] outbound save error', e);
+      return NextResponse.json({ error: 'processing' }, { status: 500 });
+    }
+    if (ores.saved && !ores.duplicate && ores.needsMedia) {
+      after(async () => {
+        const stored = await downloadWahaMediaToR2(ores.channelNumberId!, ores.providerMessageId!, ores.mediaUrl!, ores.mediaMime!);
+        if (stored) await updateGatewayMessageMedia(ores.messageDocId!, stored);
+      });
+    }
+    return NextResponse.json(ores.saved ? { ok: true } : { ok: true, skipped: ores.reason });
+  }
+
+  // Phase 1 handles INBOUND `message` only (delivery = message.ack).
   if (event !== 'message') {
     return NextResponse.json({ ok: true, skipped: event });
   }
