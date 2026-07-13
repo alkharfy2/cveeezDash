@@ -14,6 +14,7 @@ import { Capacitor } from '@capacitor/core';
 import { cn } from '@/lib/utils';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
 import { resolveBrand } from '@/lib/gateway/brands';
+import { avatarColor } from '@/lib/whatsapp/avatar-color';
 import { useGatewayBrands } from '@/lib/gateway/use-gateway-brands';
 import { NewConversationDialog } from './new-conversation-dialog';
 
@@ -631,17 +632,19 @@ export function ConversationList({
                   chConfig && `border-s-[3px] ${chConfig.borderColor}`
                 )}
               >
-                {/* Avatar */}
+                {/* Avatar — brand-hued fill with a per-contact shade (who + which brand);
+                    an emerald ring marks "inside the 24h window" (moved off the fill so the
+                    brand color is free) — the status dot below still shows conversation state. */}
                 <div className="relative shrink-0">
-                  <Avatar className="h-9 w-9 sm:h-10 sm:w-10">
-                    <AvatarFallback className={cn(
-                      'text-xs font-medium',
-                      (conv.serviceWindowExpiresAt && conv.serviceWindowExpiresAt.seconds * 1000 > Date.now())
-                        ? conv.channel === 'promptmaster'
-                          ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300'
-                          : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
-                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
-                    )}>
+                  <Avatar className={cn(
+                    'h-9 w-9 sm:h-10 sm:w-10',
+                    (conv.serviceWindowExpiresAt && conv.serviceWindowExpiresAt.seconds * 1000 > Date.now())
+                      && 'ring-2 ring-emerald-400 dark:ring-emerald-500 ring-offset-1 ring-offset-white dark:ring-offset-slate-900'
+                  )}>
+                    <AvatarFallback
+                      className="text-xs font-semibold"
+                      style={avatarColor({ brandColor: gwBrand?.color, channel: conv.channel, seed: conv.clientPhone || conv.clientName || conv.id })}
+                    >
                       {getInitials(conv.clientName, conv.clientPhone)}
                     </AvatarFallback>
                   </Avatar>

@@ -94,6 +94,7 @@ import {
 } from '@/components/ui/sheet';
 import { useToast } from '@/hooks/use-toast';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
+import { avatarColor } from '@/lib/whatsapp/avatar-color';
 import { resolveBrand } from '@/lib/gateway/brands';
 import { useGatewayBrands } from '@/lib/gateway/use-gateway-brands';
 const RegisterSaleDialog = dynamic(() => import('@/components/whatsapp/register-sale-dialog').then((m) => m.RegisterSaleDialog), { ssr: false });
@@ -1610,12 +1611,10 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
           )}
           <div className="relative shrink-0">
             <Avatar className="h-8 w-8">
-              <AvatarFallback className={cn(
-                'text-[10px]',
-                channel === 'promptmaster'
-                  ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300'
-                  : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
-              )}>
+              <AvatarFallback
+                className="text-[10px] font-semibold"
+                style={avatarColor({ brandColor: gatewayBrand?.color, channel, seed: conversation.clientPhone || conversation.clientName || conversation.id })}
+              >
                 {conversation.clientName
                   ? conversation.clientName.slice(0, 2).toUpperCase()
                   : conversation.clientPhone.slice(-2)}
@@ -1756,12 +1755,10 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             </Button>
           )}
           <Avatar className="h-9 w-9 shrink-0">
-            <AvatarFallback className={cn(
-              'text-xs',
-              channel === 'promptmaster'
-                ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/40 dark:text-orange-300'
-                : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
-            )}>
+            <AvatarFallback
+              className="text-xs font-semibold"
+              style={avatarColor({ brandColor: gatewayBrand?.color, channel, seed: conversation.clientPhone || conversation.clientName || conversation.id })}
+            >
               {conversation.clientName
                 ? conversation.clientName.slice(0, 2).toUpperCase()
                 : conversation.clientPhone.slice(-2)}
@@ -2569,7 +2566,10 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                         <div className="shrink-0 w-7 mb-0.5">
                           {showAvatar ? (
                             <Avatar className="h-7 w-7">
-                              <AvatarFallback className="bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 text-[10px]">
+                              <AvatarFallback
+                                className="text-[10px] font-semibold"
+                                style={avatarColor({ brandColor: gatewayBrand?.color, channel, seed: conversation.clientPhone || conversation.clientName || conversation.id })}
+                              >
                                 {conversation.clientName
                                   ? conversation.clientName.slice(0, 2).toUpperCase()
                                   : conversation.clientPhone.slice(-2)}
