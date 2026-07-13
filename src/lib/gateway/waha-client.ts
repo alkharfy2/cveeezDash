@@ -50,6 +50,40 @@ export async function wahaRequestPairing(session: string, phoneNumber: string): 
   }
 }
 
+/** History sync (Phase-6): the customer chat ids of a session (@c.us / @lid only — no group/status/
+ *  newsletter). Returns [] on any error so the caller can report a failed endpoint. */
+export async function wahaListChats(session: string, limit = 300): Promise<string[]> {
+  try {
+    const res = await wahaFetch(`/api/${encodeURIComponent(session)}/chats/overview?limit=${limit}`, 20000);
+    if (!res.ok) return [];
+    const data = await res.json();
+    if (!Array.isArray(data)) return [];
+    return (data as Array<{ id?: unknown }>)
+      .map((c) => {
+        const id = c.id as { _serialized?: string } | string | undefined;
+        return typeof id === 'string' ? id : id?._serialized || '';
+      })
+      .filter((id) => !!id && (id.endsWith('@c.us') || id.endsWith('@lid')));
+  } catch {
+    return [];
+  }
+}
+
+/** History sync: the most-recent `limit` messages of a chat (payload shape == the webhook's). */
+export async function wahaFetchChatMessages(session: string, chatId: string, limit = 50, timeoutMs = 15000): Promise<Record<string, unknown>[]> {
+  try {
+    const res = await wahaFetch(
+      `/api/${encodeURIComponent(session)}/chats/${encodeURIComponent(chatId)}/messages?limit=${limit}&downloadMedia=false`,
+      timeoutMs,
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data) ? (data as Record<string, unknown>[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Resolve a WhatsApp `@lid` to a normalized digits-only phone. Reads a PERSISTENT cache
  * (gateway_lid_map/{lid}) first so we hit WAHA's `/lids/{lid}` at most once per lid — Vercel's
