@@ -131,6 +131,8 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   // Phase 1 perf: only the most recent N messages are subscribed/rendered.
   // "Load older" raises this in steps instead of loading the whole history.
   const [messageLimit, setMessageLimit] = useState(40);
+  const [importingHistory, setImportingHistory] = useState(false);
+  const importLimitRef = useRef(200); // grows if a pull hits the cap → next click reaches further back
   // Tracks the newest message id we've seen, so auto-scroll fires only when the
   // bottom actually changes (new message / send / initial load) — not when older
   // messages are prepended or a metadata-only snapshot repeats.
@@ -480,8 +482,11 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
   }, [firestore, conversation?.id, messageLimit]);
 
   // Reset the window back to the newest page whenever the conversation changes.
+  // Also reset the import depth so a thread deep-imported earlier doesn't make the NEXT
+  // conversation's first pull start at 300 (ChatPanel isn't keyed, so refs persist).
   useEffect(() => {
     setMessageLimit(40);
+    importLimitRef.current = 200;
   }, [conversation?.id]);
 
   // Load an older page of messages (raises the subscription window). Older
@@ -492,6 +497,51 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     pendingScrollRestoreRef.current = el ? el.scrollHeight : null;
     setMessageLimit((n) => n + 40);
   }, []);
+
+  // On-demand: pull THIS gateway conversation's older history straight from WhatsApp (WAHA),
+  // for when the paced backfill cron hasn't reached it yet. Server derives session/phone/brand
+  // from the conversation doc (auth anchor) + dedups, so re-clicking is safe. Imported messages
+  // are OLDER than the live window, so we widen messageLimit to reveal them (scroll pinned).
+  const handleImportHistory = useCallback(async () => {
+    if (!conversation || importingHistory) return;
+    const convIdAtStart = conversation.id; // guard against a mid-import conversation switch
+    setImportingHistory(true);
+    try {
+      const res = await apiFetch('/api/waha/import-conversation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: convIdAtStart, limit: importLimitRef.current }),
+      });
+      const data = await res.json().catch(() => ({} as Record<string, unknown>));
+      // The panel may have switched conversations during the (slow) import — drop stale results
+      // so we never widen the window / toast / bump depth against the wrong thread.
+      if (messagesConvIdRef.current !== convIdAtStart) return;
+      if (!res.ok) {
+        toast({ title: (data.error as string) || 'تعذّر استيراد المحادثة', variant: 'destructive' });
+        return;
+      }
+      const saved = Number(data.saved) || 0;
+      if (saved > 0) {
+        const el = scrollRef.current?.querySelector('[data-radix-scroll-area-viewport]');
+        pendingScrollRestoreRef.current = el ? el.scrollHeight : null;
+        setMessageLimit((n) => n + saved + (Number(data.duplicate) || 0) + 40);
+        toast({ title: data.partial ? `تم استيراد ${saved} رسالة — اضغط تاني لجلب المزيد` : `تم استيراد ${saved} رسالة قديمة` });
+      } else if (!Number(data.fetched)) {
+        toast({ title: (data.note as string) || 'لا توجد رسائل لاستيرادها' });
+      } else if (data.atCeiling) {
+        toast({ title: 'تم الوصول لأقدم الرسائل المتاحة في واتساب' });
+      } else {
+        toast({ title: 'المحادثة محدّثة — لا رسائل قديمة جديدة' });
+      }
+      // Deepen the next pull only when we finished THIS page (not a mid-loop partial) AND the fetch
+      // hit the requested cap (older messages may lie beyond the recent tail). Bounded to MAX_LIMIT.
+      if (data.reachedCap && !data.partial) importLimitRef.current = Math.min(300, importLimitRef.current + 200);
+    } catch {
+      if (messagesConvIdRef.current === convIdAtStart) toast({ title: 'خطأ في الاتصال', variant: 'destructive' });
+    } finally {
+      setImportingHistory(false);
+    }
+  }, [conversation, importingHistory, toast]);
 
   // After older messages render, pin the viewport: add the height that was
   // inserted above so the reader stays on the same message instead of jumping.
@@ -2521,11 +2571,32 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             ))}
           </div>
         ) : messages.length === 0 ? (
-          <div className="flex items-center justify-center h-full text-muted-foreground text-sm py-20">
-            لا توجد رسائل
+          <div className="flex flex-col items-center justify-center h-full text-muted-foreground text-sm py-20 gap-3">
+            <span>لا توجد رسائل</span>
+            {channel === 'gateway' && (
+              <Button variant="outline" size="sm" className="text-xs gap-1.5" onClick={handleImportHistory} disabled={importingHistory}>
+                {importingHistory ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                {importingHistory ? 'جاري الاستيراد…' : 'استيراد المحادثة القديمة من واتساب'}
+              </Button>
+            )}
           </div>
         ) : (
           <div className="p-3 space-y-1 overflow-x-hidden">
+            {channel === 'gateway' && (
+              <div className="flex justify-center py-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="text-xs gap-1.5 bg-white/70 dark:bg-slate-800/70"
+                  onClick={handleImportHistory}
+                  disabled={importingHistory}
+                  title="جلب الرسائل الأقدم من هذه المحادثة مباشرة من واتساب"
+                >
+                  {importingHistory ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                  {importingHistory ? 'جاري الاستيراد…' : 'استيراد الرسائل القديمة من واتساب'}
+                </Button>
+              </div>
+            )}
             {messages.length >= messageLimit && (
               <div className="flex justify-center py-2">
                 <Button
