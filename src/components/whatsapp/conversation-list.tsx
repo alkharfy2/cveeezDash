@@ -9,7 +9,7 @@ import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Search, MessageSquare, BotOff, Banknote, Plus, Zap, Send, X, Calendar, ChevronDown } from 'lucide-react';
+import { Search, MessageSquare, BotOff, Banknote, Plus, Zap, Send, X, Calendar, ChevronDown, SlidersHorizontal } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { cn } from '@/lib/utils';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
@@ -340,18 +340,19 @@ export function ConversationList({
               className="ps-9 h-9 text-sm"
             />
           </div>
-          {/* Filters toggle (mobile) — collapses all filters into a single chip on small screens */}
+          {/* Filters toggle — collapses the secondary filters on ALL screens so more conversations show */}
           <Button
             variant={hasActiveFilter ? 'default' : 'outline'}
-            size="icon"
+            size="sm"
             className={cn(
-              'shrink-0 h-9 w-9 sm:hidden relative',
+              'shrink-0 h-9 px-2.5 relative gap-1',
               hasActiveFilter && 'bg-emerald-600 hover:bg-emerald-700 text-white'
             )}
             onClick={() => setFiltersOpen(v => !v)}
             title="فلاتر"
           >
-            {filtersOpen ? <X className="h-4 w-4" /> : <Search className="h-4 w-4" />}
+            {filtersOpen ? <X className="h-3.5 w-3.5" /> : <SlidersHorizontal className="h-3.5 w-3.5" />}
+            <span className="text-xs">فلاتر</span>
             {hasActiveFilter && !filtersOpen && (
               <span className="absolute -top-0.5 -end-0.5 h-2 w-2 rounded-full bg-amber-400 border border-white dark:border-slate-950" />
             )}
@@ -369,13 +370,8 @@ export function ConversationList({
           )}
         </div>
 
-        {/* Filters area: always visible from sm+, collapsible on mobile */}
-        <div className={cn(
-          'space-y-1.5 sm:space-y-2',
-          !filtersOpen && 'hidden sm:block'
-        )}>
-          {/* Channel Filter */}
-          {onChannelFilterChange && (
+        {/* Channel/brand filter — ALWAYS visible (primary filter, one compact row) */}
+        {onChannelFilterChange && (
             <div className="flex gap-1 flex-wrap">
               {([
                 { id: 'all' as const, label: 'الكل', color: '' },
@@ -400,6 +396,8 @@ export function ConversationList({
             </div>
           )}
 
+        {/* Secondary filters — collapsible on ALL screens (default closed) so more conversations show */}
+        <div className={cn('space-y-1.5 sm:space-y-2', !filtersOpen && 'hidden')}>
           {/* R8: per-number filter (gateway) — appears when connected numbers exist */}
           {gatewayNumbers.length > 0 && (
             <div className="flex items-center gap-1 flex-wrap">
