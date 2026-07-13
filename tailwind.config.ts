@@ -6,6 +6,12 @@ export default {
     './src/pages/**/*.{js,ts,jsx,tsx,mdx}',
     './src/components/**/*.{js,ts,jsx,tsx,mdx}',
     './src/app/**/*.{js,ts,jsx,tsx,mdx}',
+    // src/lib holds class-name strings applied at runtime via cn() — gateway brand
+    // bubbleClass/badgeClass (brands.ts) + channel badges (channel-config.ts). Without
+    // scanning here, their less-common variants (e.g. dark:bg-cyan-900/40) get purged
+    // while the base class survives elsewhere → pale bubble + white text = invisible
+    // in dark mode (cveeez/wazaef brands). Scanning src/lib compiles them all.
+    './src/lib/**/*.{js,ts,jsx,tsx,mdx}',
   ],
   theme: {
     extend: {
