@@ -355,6 +355,107 @@ export async function saveGatewayPhoneOutbound(
   };
 }
 
+// History sync (Phase-6): persist ONE historical message (either direction), deduped, with a LIGHT,
+// recency-guarded conversation upsert that NEVER inflates unreadCount (backfilled history was already
+// seen) and extends firstMessageAt backwards. Safe to run interleaved with the live path.
+export async function saveHistoricalGatewayMessage(
+  env: WahaWebhookEnvelope<WahaMessagePayload>,
+  ctx?: { brandId: string; channelNumberDisplay: string | null }, // pass to skip a per-message session read
+): Promise<'saved' | 'duplicate' | 'skipped'> {
+  const session = env.session;
+  const p = env.payload;
+  if (!session || !p || !p.id || p.isStatus === true) return 'skipped';
+  const outbound = p.fromMe === true;
+  const rawParty = String((outbound ? p.to : p.from) || '');
+  if (!rawParty || isNonCustomerJid(rawParty)) return 'skipped';
+  const rawType = String(p.type || p._data?.type || p._data?.Type || '').toLowerCase();
+  if (NOISE_TYPES.has(rawType)) return 'skipped';
+  const messageType = TYPE_MAP[rawType];
+  if (!messageType) return 'skipped';
+
+  const db = getAdminDb();
+  const dedupKey = gatewayDedupKey(session, p.id);
+  if ((await db.collection('gateway_messages').doc(dedupKey).get()).exists) return 'duplicate'; // cheap pre-check
+
+  let brandId = ctx?.brandId || env.metadata?.brandId || 'unknown';
+  let channelNumberDisplay: string | null = ctx?.channelNumberDisplay ?? null;
+  if (!ctx) {
+    try {
+      const sess = await db.collection('gateway_sessions').doc(session).get();
+      if (sess.exists) {
+        const sd = sess.data() as { brandId?: string; label?: string; phone?: string } | undefined;
+        if (sd?.brandId) brandId = sd.brandId;
+        channelNumberDisplay = sd?.label || sd?.phone || null;
+      }
+    } catch { /* best-effort */ }
+  }
+
+  const customerPhone = isLidJid(rawParty) ? await resolveLidToPhone(session, rawParty) : normalizePhoneForConversationId(rawParty);
+  if (!customerPhone) return 'skipped';
+
+  const conversationId = buildGatewayConversationId(session, customerPhone);
+  const now = Timestamp.now();
+  const tsMs = p.timestamp ? p.timestamp * 1000 : Date.now();
+  const msgTimestamp = Timestamp.fromMillis(tsMs);
+  const text = p.body || '';
+  const mediaMime = p.media?.mimetype || null;
+  const fileName = p.media?.filename || undefined;
+  const isMediaMsg = messageType !== 'text' && Boolean(p.hasMedia);
+  const senderName = (p._data?.notifyName as string | undefined) || undefined;
+
+  const content: Record<string, unknown> = {};
+  if (messageType === 'text') content.text = text;
+  else { if (text) content.caption = text; if (mediaMime) content.mimeType = mediaMime; if (fileName) content.fileName = fileName; }
+
+  const messageData = stripUndef({
+    id: dedupKey,
+    conversationId,
+    from: outbound ? session : customerPhone,
+    to: outbound ? customerPhone : session,
+    direction: outbound ? 'outbound' : 'inbound',
+    type: messageType,
+    content,
+    status: outbound ? 'sent' : 'delivered',
+    timestamp: msgTimestamp,
+    createdAt: now,
+    ...(outbound ? { sentBy: 'phone', sentByName: 'من التليفون' } : {}),
+    metadata: (!outbound && senderName) ? { profileName: senderName } : {},
+    transport: 'gateway',
+    brandId,
+    channelNumberId: session,
+    channelNumberDisplay,
+    providerMessageId: p.id,
+    dedupKey,
+    mediaPending: isMediaMsg || undefined,
+    historical: true,
+  });
+
+  const msgRef = db.collection('gateway_messages').doc(dedupKey);
+  const convRef = db.collection('gateway_conversations').doc(conversationId);
+  const preview = messageType === 'text' ? text.slice(0, 120) : `[${messageType}]`;
+  const identity = stripUndef({ id: conversationId, clientPhone: `+${customerPhone}`, transport: 'gateway', brandId, channelNumberId: session, channelNumberDisplay });
+  const summary = stripUndef({ lastMessage: preview, lastMessageAt: msgTimestamp, lastMessageDirection: outbound ? 'outbound' : 'inbound', status: 'active', updatedAt: now });
+
+  return db.runTransaction(async (tx) => {
+    const mSnap = await tx.get(msgRef);
+    if (mSnap.exists) return 'duplicate' as const;
+    const cSnap = await tx.get(convRef);
+    tx.set(msgRef, messageData);
+    if (!cSnap.exists) {
+      tx.set(convRef, { ...identity, ...summary, clientName: senderName || customerPhone, firstMessageAt: msgTimestamp, createdAt: now, unreadCount: 0, messageCount: 1 });
+    } else {
+      const c = cSnap.data() || {};
+      const lastMs = (c.lastMessageAt as Timestamp | undefined)?.toMillis?.() || 0;
+      const firstMs = (c.firstMessageAt as Timestamp | undefined)?.toMillis?.() ?? Infinity;
+      const patch: Record<string, unknown> = { ...identity, messageCount: FieldValue.increment(1) };
+      if (tsMs >= lastMs) Object.assign(patch, summary);        // newest so far → refresh the summary
+      if (tsMs < firstMs) patch.firstMessageAt = msgTimestamp;   // older than the known start → extend it
+      tx.set(convRef, patch, { merge: true });
+    }
+    return 'saved' as const;
+  });
+}
+
 /** Save a moderator/AI OUTBOUND gateway message (Phase 2 send). Writes gateway_messages +
  *  updates the conversation (lastMessage/at/direction, resets unreadCount, ++messageCount). */
 export async function saveGatewayOutboundMessage(opts: {
