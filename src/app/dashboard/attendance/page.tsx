@@ -12,6 +12,8 @@ import { useFirestore, useUser } from '@/firebase';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { businessYmd, formatBusinessTime } from '@/lib/tz';
 import { safeNormalizePhone } from '@/lib/phone';
+import { apiFetch } from '@/lib/api-client';
+import { useToast } from '@/hooks/use-toast';
 import { ChevronRight, ChevronLeft, Users2, CalendarRange } from 'lucide-react';
 import { computeMonthlyAttendance } from '@/lib/attendance/monthly';
 import type { AttendancePolicy } from '@/lib/types/user';
@@ -62,7 +64,17 @@ interface CheckinDoc {
   status?: Status;
   checkInAt?: { toMillis?: () => number };
   markedAbsentAtMs?: number;
+  late?: boolean;
+  lateMinutes?: number;
 }
+
+const OVERRIDE_OPTIONS: { value: string; label: string }[] = [
+  { value: 'present_offline', label: 'حاضر أوفلاين' },
+  { value: 'present_online', label: 'حاضر أونلاين' },
+  { value: 'leave_planned', label: 'إجازة' },
+  { value: 'emergency', label: 'طوارئ' },
+  { value: 'absent', label: 'غياب' },
+];
 
 function tsMs(v: { toMillis?: () => number } | undefined): number | null {
   return v && typeof v.toMillis === 'function' ? v.toMillis() : null;
@@ -71,6 +83,7 @@ function tsMs(v: { toMillis?: () => number } | undefined): number | null {
 export default function AttendancePage() {
   const firestore = useFirestore();
   const { user } = useUser();
+  const { toast } = useToast();
   const [ymd, setYmd] = useState(() => businessYmd());
   const [staff, setStaff] = useState<StaffRow[] | null>(null);
   const [docs, setDocs] = useState<Record<string, CheckinDoc>>({});
@@ -165,7 +178,7 @@ export default function AttendancePage() {
       // No doc yet: distinguish "لم يسجّل" from a staff member with no WhatsApp on file
       // (the sweep structurally can't remind/absent them — surface it so managers notice).
       const status: Status = (doc?.status as Status) || (s.noPhone ? 'no_phone' : 'none');
-      return { ...s, status, checkInMs: tsMs(doc?.checkInAt) };
+      return { ...s, status, checkInMs: tsMs(doc?.checkInAt), late: !!doc?.late, lateMinutes: doc?.lateMinutes || 0 };
     });
   }, [staff, docs]);
 
@@ -189,6 +202,22 @@ export default function AttendancePage() {
     setYmd(d.toISOString().slice(0, 10));
   };
   const isToday = ymd === businessYmd();
+
+  // Manager override for the selected day (accept a closed check-in, or fix any status).
+  const override = async (uid: string, status: string) => {
+    if (!status) return;
+    try {
+      const res = await apiFetch('/api/attendance/override', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ uid, ymd, status }),
+      });
+      if (!res.ok) throw new Error();
+      toast({ title: 'تم التعديل ✅' });
+    } catch {
+      toast({ variant: 'destructive', title: 'تعذّر التعديل' });
+    }
+  };
 
   if (user && user.role && !ALLOWED_VIEWERS.includes(user.role)) {
     return <div className="py-20 text-center text-sm text-muted-foreground">غير مصرّح بعرض هذه الصفحة.</div>;
@@ -264,6 +293,7 @@ export default function AttendancePage() {
                     <th className="text-right py-2 px-2 font-medium">النوع</th>
                     <th className="text-right py-2 px-2 font-medium">الحالة</th>
                     <th className="text-right py-2 px-2 font-medium">وقت الحضور</th>
+                    <th className="text-right py-2 px-2 font-medium">تعديل</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -276,8 +306,25 @@ export default function AttendancePage() {
                         <td className="py-2.5 px-2 text-muted-foreground">{r.mode === 'remote' ? 'ريموت' : 'مكتب'}</td>
                         <td className="py-2.5 px-2">
                           <span className={`inline-block rounded-full px-2.5 py-1 text-xs font-medium ${meta.cls}`}>{meta.label}</span>
+                          {r.late && (
+                            <span className="mr-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-medium bg-orange-100 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300">
+                              متأخر {r.lateMinutes}د
+                            </span>
+                          )}
                         </td>
                         <td className="py-2.5 px-2 text-muted-foreground">{r.checkInMs ? formatBusinessTime(r.checkInMs) : '—'}</td>
+                        <td className="py-2.5 px-2">
+                          <select
+                            defaultValue=""
+                            onChange={(e) => { override(r.uid, e.target.value); e.target.value = ''; }}
+                            className="rounded-md border bg-background px-1.5 py-1 text-xs text-muted-foreground"
+                          >
+                            <option value="">تعديل…</option>
+                            {OVERRIDE_OPTIONS.map((o) => (
+                              <option key={o.value} value={o.value}>{o.label}</option>
+                            ))}
+                          </select>
+                        </td>
                       </tr>
                     );
                   })}

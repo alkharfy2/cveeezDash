@@ -59,9 +59,16 @@ export function DailyCheckinWidget({ user }: { user: User }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status }),
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as { error?: string; rejected?: boolean; late?: boolean; lateMinutes?: number };
+      if (res.status === 409 && data.rejected) {
+        toast({ variant: 'destructive', title: 'الحضور اتقفل', description: 'اتأخرت أكتر من ساعتين عن ميعادك — كلّم الإدارة عشان يتسجّل.' });
+        return;
+      }
       if (!res.ok) throw new Error(data?.error || 'failed');
-      toast({ title: 'تم ✅', description: `اتسجّل: ${STATUS_LABEL[status]}` });
+      toast({
+        title: 'تم ✅',
+        description: data.late ? `اتسجّل: ${STATUS_LABEL[status]} (متأخر ${data.lateMinutes} دقيقة)` : `اتسجّل: ${STATUS_LABEL[status]}`,
+      });
     } catch (e) {
       toast({ variant: 'destructive', title: 'حصل خطأ', description: (e as Error)?.message || 'حاول تاني' });
     } finally {

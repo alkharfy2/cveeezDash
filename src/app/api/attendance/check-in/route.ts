@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireStaff } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { recordCheckinForUser } from '@/lib/attendance/employee-checkin';
+import type { WeekSchedule } from '@/lib/shift-types';
 
 // POST /api/attendance/check-in — the logged-in employee records THEIR OWN daily check-in
 // from the dashboard button. Identity comes from the verified token (op.uid), never the body.
@@ -37,7 +38,12 @@ export async function POST(request: NextRequest) {
     status: status as 'present_offline' | 'present_online' | 'leave_planned' | 'emergency',
     expectedMode,
     source: 'dashboard',
+    shiftSchedule: u.shiftSchedule as WeekSchedule | undefined,
   });
 
-  return NextResponse.json({ ok: true, status: res.status, lateCorrection: res.wasLateCorrection });
+  // Past the cutoff → the check-in is closed (stays absent, needs a manager override).
+  if (res.rejected) {
+    return NextResponse.json({ ok: false, rejected: true, error: 'closed' }, { status: 409 });
+  }
+  return NextResponse.json({ ok: true, status: res.status, late: res.late, lateMinutes: res.lateMinutes });
 }
