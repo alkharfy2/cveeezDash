@@ -21,6 +21,7 @@ import { resolveLidToPhone, sendWahaText } from '@/lib/gateway/waha-client';
 import { sendPushToUsers } from '@/lib/push-fcm';
 import { classifyAttendanceIntent, type AttendanceIntent } from './keywords';
 import type { WahaWebhookEnvelope, WahaMessagePayload } from '@/lib/types/gateway';
+import type { AttendancePolicy } from '@/lib/types/user';
 
 export type EmployeeAttendanceStatus =
   | 'pending'          // reminder sent, not yet resolved (transient)
@@ -37,8 +38,9 @@ export const ATTENDANCE_COLLECTION = 'employee_attendance';
 const ATTENDANCE_SESSION = (process.env.ATTENDANCE_WAHA_SESSION || '').trim();
 const ATTENDANCE_NUMBER = (process.env.ATTENDANCE_WHATSAPP_NUMBER || '').trim();
 
-export const OFFICE_DEADLINE_HOUR = 10; // أوف لاين
-export const REMOTE_DEADLINE_HOUR = 9;  // أون لاين
+// Unified daily check-in deadline (Cairo) — mode is declared per-day now, so a single
+// deadline for everyone (office/home) is simpler than the old 9/10 split.
+export const CHECKIN_DEADLINE_HOUR = 10;
 const LATE_EXTENSION_MIN = 15;          // مد ربع ساعة
 const ABSENT_AFTER_REMINDER_MIN = 5;    // reminder → (5 min) → absent
 const MIN = 60_000;
@@ -63,8 +65,17 @@ interface StaffRef {
   e164: string;    // "+20..."
   digits: string;  // "20..." (WAHA chatId form)
   mode: WorkMode;
+  policy: AttendancePolicy; // office_only | hybrid (default hybrid)
   tracked: boolean;
   ambiguous: boolean; // same phone number on 2+ staff docs → can't attribute a check-in
+}
+
+/** Minimal tracked-employee shape for the monthly penalty cron + reports. */
+export interface TrackedEmployee {
+  uid: string;
+  name: string;
+  role: string;
+  policy: AttendancePolicy;
 }
 
 // ---- Whether an incoming WAHA envelope belongs to the attendance number --------
@@ -97,8 +108,9 @@ async function loadStaff(force = false): Promise<{ list: StaffRef[]; byPhone: Ma
     if (u.isActive === false) return;
     const e164 = safeNormalizePhone(u.phoneNumber as string | undefined);
     if (!e164) return;
-    const ap = u.attendanceProfile as { mode?: string; track?: boolean } | undefined;
+    const ap = u.attendanceProfile as { mode?: string; track?: boolean; policy?: string } | undefined;
     const mode: WorkMode = ap?.mode === 'remote' ? 'remote' : 'office';
+    const policy: AttendancePolicy = ap?.policy === 'office_only' ? 'office_only' : 'hybrid';
     const role = String(u.role);
     const autoTrack = role === 'moderator' || role === 'designer';
     const tracked = ap?.track === false ? false : ap?.track === true ? true : autoTrack;
@@ -110,6 +122,7 @@ async function loadStaff(force = false): Promise<{ list: StaffRef[]; byPhone: Ma
       e164,
       digits: e164.replace(/\D/g, ''),
       mode,
+      policy,
       tracked,
       ambiguous: false,
     });
@@ -128,11 +141,17 @@ async function loadStaff(force = false): Promise<{ list: StaffRef[]; byPhone: Ma
   return _staffCache;
 }
 
+/** All actively-tracked employees (fresh read) — for the monthly penalty cron + reports. */
+export async function getTrackedStaff(): Promise<TrackedEmployee[]> {
+  const { list } = await loadStaff(true);
+  return list
+    .filter((s) => s.tracked && !s.ambiguous)
+    .map((s) => ({ uid: s.uid, name: s.name, role: s.role, policy: s.policy }));
+}
+
 // ---- Deadlines / labels ---------------------------------------------------------
-export function deadlineMsForYmd(ymd: string, mode: WorkMode): number {
-  const start = businessStartOfDayMsForYmd(ymd);
-  const hour = mode === 'remote' ? REMOTE_DEADLINE_HOUR : OFFICE_DEADLINE_HOUR;
-  return start + hour * 3_600_000;
+export function deadlineMsForYmd(ymd: string): number {
+  return businessStartOfDayMsForYmd(ymd) + CHECKIN_DEADLINE_HOUR * 3_600_000;
 }
 
 function statusLabel(status: EmployeeAttendanceStatus): string {
@@ -298,7 +317,7 @@ async function recordCheckin(
     const prevUntil = typeof existing?.lateExtendedUntilMs === 'number' ? (existing.lateExtendedUntilMs as number) : 0;
     // Anchor to the LATER of (deadline, previous extension, now) so a request sent AFTER the
     // deadline still yields a real +15 min grace instead of an already-past extension.
-    const until = Math.max(deadlineMsForYmd(ctx.ymd, emp.mode), prevUntil, ctx.nowMs) + LATE_EXTENSION_MIN * MIN;
+    const until = Math.max(deadlineMsForYmd(ctx.ymd), prevUntil, ctx.nowMs) + LATE_EXTENSION_MIN * MIN;
     await ref.set(
       {
         ...base,
@@ -338,6 +357,59 @@ async function recordCheckin(
     };
   }
   return outcome;
+}
+
+/**
+ * Record a check-in with an EXPLICIT terminal status (dashboard button + any non-keyword
+ * caller). Mirrors recordCheckin's terminal write so the manager page / sweep / monthly
+ * aggregation read a consistent doc; notifies managers if this reverses an auto-absent.
+ * Idempotent per day (same doc id, last-write-wins).
+ */
+export async function recordCheckinForUser(params: {
+  uid: string;
+  name: string;
+  role: string;
+  status: 'present_offline' | 'present_online' | 'leave_planned' | 'emergency';
+  expectedMode: WorkMode;
+  source: string;
+  phone?: string | null;
+  nowMs?: number;
+}): Promise<{ status: EmployeeAttendanceStatus; wasLateCorrection: boolean }> {
+  const db = getAdminDb();
+  const nowMs = params.nowMs ?? Date.now();
+  const ymd = businessYmd(nowMs);
+  const ref = db.collection(ATTENDANCE_COLLECTION).doc(`${ymd}_${params.uid}`);
+  const snap = await ref.get();
+  const existing = snap.exists ? (snap.data() as Record<string, unknown>) : null;
+  const now = Timestamp.now();
+  const wasAbsent = existing?.status === 'absent';
+
+  const write: Record<string, unknown> = {
+    uid: params.uid,
+    name: params.name,
+    role: params.role,
+    ymd,
+    expectedMode: params.expectedMode,
+    phone: params.phone ?? existing?.phone ?? null,
+    status: params.status,
+    source: params.source,
+    checkInAt: (existing?.checkInAt as Timestamp | undefined) ?? now,
+    updatedAt: now,
+    markedAbsentAt: FieldValue.delete(),
+    markedAbsentAtMs: FieldValue.delete(),
+    history: FieldValue.arrayUnion({ at: now, intent: params.source, status: params.status, text: '' }),
+  };
+  if (wasAbsent) write.lateCorrection = true;
+  await ref.set(write, { merge: true });
+
+  if (wasAbsent) {
+    await notifyManagers(
+      '↩️ حضور متأخر',
+      `${params.name} (${roleLabel(params.role)}) كان متسجّل غياب النهاردة وسجّل حضوره دلوقتي (${statusLabel(params.status)}).`,
+      params.uid,
+    );
+  }
+  return { status: params.status, wasLateCorrection: wasAbsent };
 }
 
 // ---- Inbound webhook entry point (from the WAHA route) --------------------------
@@ -449,7 +521,7 @@ export async function runAttendanceSweep(): Promise<SweepResult> {
       const status = doc?.status as EmployeeAttendanceStatus | undefined;
       if (status && TERMINAL.has(status)) continue; // already resolved
       const staleUntil = typeof doc?.lateExtendedUntilMs === 'number' ? (doc.lateExtendedUntilMs as number) : 0;
-      if (nowMs < (staleUntil || deadlineMsForYmd(ymd, emp.mode))) continue; // not due yet
+      if (nowMs < (staleUntil || deadlineMsForYmd(ymd))) continue; // not due yet
 
       const ref = db.collection(ATTENDANCE_COLLECTION).doc(`${ymd}_${emp.uid}`);
 
@@ -462,7 +534,7 @@ export async function runAttendanceSweep(): Promise<SweepResult> {
         const st = d?.status as EmployeeAttendanceStatus | undefined;
         if (st && TERMINAL.has(st)) return 'none'; // present/leave/emergency/absent already
         const lu = typeof d?.lateExtendedUntilMs === 'number' ? (d.lateExtendedUntilMs as number) : 0;
-        if (nowMs < (lu || deadlineMsForYmd(ymd, emp.mode))) return 'none';
+        if (nowMs < (lu || deadlineMsForYmd(ymd))) return 'none';
         const rMs = typeof d?.reminderSentAtMs === 'number' ? (d.reminderSentAtMs as number) : null;
         if (!rMs) {
           tx.set(ref, {

@@ -34,6 +34,11 @@ interface EarningsResponse {
   current?: Current;
   entries?: Array<{ type: 'advance' | 'penalty' | 'bonus'; amount: number; reason: string }>;
   today?: { revenue: number; estimatedShare: number | null; isFixed: boolean };
+  attendance?: {
+    policy: 'office_only' | 'hybrid';
+    monthDays: number; fridays: number; leaveDays: number; absentDays: number; workingDays: number;
+    officeDays: number; homeDays: number; quota: number; overQuota: number; penalty: number; officeOverQuota: number;
+  };
   previous?: { monthKey: string; monthLabel: string; salary: number } | null;
   momDeltaPct?: number | null;
   trend?: Array<{ monthKey: string; label: string; salary: number | null }>;
@@ -275,6 +280,32 @@ export default function MyEarningsPage() {
           </ResponsiveContainer>
         </CardContent>
       </Card>
+
+      {/* Monthly attendance (office/home quota) */}
+      {data.attendance && (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base flex items-center gap-2"><CalendarDays className="h-5 w-5 text-teal-600" /> حضور الشهر (مكتب / بيت)</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+              <div className="rounded-lg border p-3"><div className="text-xl font-bold text-emerald-600">{data.attendance.officeDays}</div><div className="text-xs text-muted-foreground mt-1">أيام المكتب</div></div>
+              <div className="rounded-lg border p-3"><div className="text-xl font-bold text-sky-600">{data.attendance.homeDays}</div><div className="text-xs text-muted-foreground mt-1">أيام البيت</div></div>
+              <div className="rounded-lg border p-3"><div className="text-xl font-bold text-slate-600">{data.attendance.quota}</div><div className="text-xs text-muted-foreground mt-1">نصيب البيت المسموح</div></div>
+              <div className="rounded-lg border p-3"><div className={`text-xl font-bold ${data.attendance.overQuota > 0 ? 'text-red-600' : 'text-slate-500'}`}>{data.attendance.overQuota}</div><div className="text-xs text-muted-foreground mt-1">فوق النصاب</div></div>
+            </div>
+            {data.attendance.penalty > 0 ? (
+              <p className="text-sm text-red-600">خصم الحضور المتوقّع: {egp(data.attendance.penalty)} ({data.attendance.overQuota} يوم بيت فوق النصاب × 200). بيتحدّث تلقائيًا كل يوم ويتسجّل في «الجزاءات».</p>
+            ) : (
+              <p className="text-sm text-emerald-600">مفيش خصم حضور الشهر ده ✅</p>
+            )}
+            <p className="text-[11px] text-muted-foreground">
+              نصيب البيت = نص أيام الشغل ({data.attendance.workingDays} يوم بعد شيل {data.attendance.fridays} جمعة و{data.attendance.leaveDays} إجازة).
+              {data.attendance.policy === 'office_only' ? ' نوعك: مكتب دائم — أي يوم بيت فيه خصم.' : ''}
+            </p>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Entries (سلف/جزاءات) */}
       {data.entries && data.entries.length > 0 && (

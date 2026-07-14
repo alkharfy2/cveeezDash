@@ -917,10 +917,20 @@ export default function AccountingPage() {
     }
   };
 
-  // حذف بند سلفة/جزاء/مكافأة
+  // حذف بند سلفة/جزاء/مكافأة. خصم الحضور التلقائي (id يبدأ بـ attendance_) بيتعمله «إعفاء»
+  // بدل الحذف — عشان الكرون اليومي مايرجّعوش تاني (بيحترم waived) والمرآة تتحدّث فورًا.
   const handleDeleteEntry = async (entryId: string) => {
     if (!firestore || !managingEntries || isReadOnly) return;
     try {
+      const isAuto = entryId.startsWith('attendance_');
+      if (isAuto) {
+        await updateDoc(doc(firestore, 'payroll_entries', entryId), { waived: true, amount: 0 });
+        const fresh = (entriesByUser[managingEntries.userId] || []).map(e => (e.id === entryId ? { ...e, amount: 0 } : e));
+        await recomputeAndMirror(managingEntries.userId, fresh);
+        await logSalaryAudit('payroll_entry_delete', managingEntries.userId, { entryId, waived: true }, null);
+        toast({ title: 'تم الإعفاء من خصم الحضور' });
+        return;
+      }
       await deleteDoc(doc(firestore, 'payroll_entries', entryId));
       const fresh = (entriesByUser[managingEntries.userId] || []).filter(e => e.id !== entryId);
       await recomputeAndMirror(managingEntries.userId, fresh);

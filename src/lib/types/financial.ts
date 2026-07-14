@@ -69,6 +69,11 @@ export interface PayrollEntry {
   createdAt: Timestamp;
   createdBy: string;
   createdByName?: string;
+  // مصدر البند: 'manual' (افتراضي عند غيابه) أو 'attendance_auto' (خصم الحضور المحسوب تلقائيًا).
+  // البنود التلقائية بتتكتب بـ id ثابت (attendance_{monthKey}_{uid}) فبتتحدّث مش بتتكرّر.
+  source?: 'manual' | 'attendance_auto';
+  // إعفاء يدوي من المدير لخصم الحضور التلقائي — الكرون بيحترمه ومبيرجّعش الخصم.
+  waived?: boolean;
 }
 
 export interface ManagerPayout {

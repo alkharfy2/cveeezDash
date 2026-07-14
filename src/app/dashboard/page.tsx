@@ -6,6 +6,7 @@ import { useUser, useDoc, useFirestore } from '@/firebase';
 import { doc, DocumentReference } from 'firebase/firestore';
 import type { User } from '@/lib/types';
 import { Skeleton } from '@/components/ui/skeleton';
+import { DailyCheckinWidget } from '@/components/dashboard/daily-checkin-widget';
 
 // Lazy-load role-specific dashboards — user only downloads their own role's bundle
 const ModeratorDashboard = dynamic(() => import('@/components/dashboard/moderator-dashboard'), { ssr: false });
@@ -67,20 +68,34 @@ export default function DashboardPage() {
     return <DashboardSkeleton />;
   }
 
-  switch (userProfile.role) {
-    case 'moderator':
-      return <ModeratorDashboard user={userProfile} />;
-    case 'admin':
-      return <AdminDashboard user={userProfile} />;
-    case 'designer':
-      return <DesignerDashboard user={userProfile} />;
-    case 'client':
-      return <ClientDashboard user={userProfile} />;
-    case 'team_leader':
-    case 'designer_manager':
-    case 'moderator_manager':
-      return <TeamLeaderDashboard user={userProfile} />;
-    default:
-      return <div>Unknown role. Please contact support.</div>;
-  }
+  const dash = (() => {
+    switch (userProfile.role) {
+      case 'moderator':
+        return <ModeratorDashboard user={userProfile} />;
+      case 'admin':
+        return <AdminDashboard user={userProfile} />;
+      case 'designer':
+        return <DesignerDashboard user={userProfile} />;
+      case 'client':
+        return <ClientDashboard user={userProfile} />;
+      case 'team_leader':
+      case 'designer_manager':
+      case 'moderator_manager':
+        return <TeamLeaderDashboard user={userProfile} />;
+      default:
+        return <div>Unknown role. Please contact support.</div>;
+    }
+  })();
+
+  // Daily check-in widget above the dashboard for tracked staff (same rule as the sweep).
+  const ap = userProfile.attendanceProfile;
+  const autoTrack = userProfile.role === 'moderator' || userProfile.role === 'designer';
+  const attendanceTracked = ap?.track === false ? false : ap?.track === true ? true : autoTrack;
+
+  return (
+    <div className="flex flex-col gap-4 sm:gap-8">
+      {attendanceTracked && <DailyCheckinWidget user={userProfile} />}
+      {dash}
+    </div>
+  );
 }

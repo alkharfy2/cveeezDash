@@ -5,10 +5,17 @@ import { Timestamp } from 'firebase/firestore';
 //  - 'remote'  = أون لاين (ريموت)   → آخر ميعاد للحضور 09:00 بتوقيت القاهرة
 export type AttendanceWorkMode = 'office' | 'remote';
 
+// سياسة الحضور الشهرية:
+//  - 'office_only' = مكتب دائم → نصيب أيام البيت = 0 (أي يوم بيت = خصم).
+//  - 'hybrid'      = هايبرد → نصيب أيام البيت = نص أيام الشغل تلقائيًا.
+export type AttendancePolicy = 'office_only' | 'hybrid';
+
 export interface AttendanceProfile {
   mode: AttendanceWorkMode;
   // تفعيل/تعطيل تتبّع الحضور لهذا المستخدم. الافتراضي عند غيابه: مفعّل للمصمم والمودريتور فقط.
   track?: boolean;
+  // سياسة المكتب/البيت الشهرية. الافتراضي عند غيابه: 'hybrid'.
+  policy?: AttendancePolicy;
 }
 
 export interface User {

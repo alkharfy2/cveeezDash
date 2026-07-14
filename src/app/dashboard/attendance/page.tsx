@@ -12,7 +12,10 @@ import { useFirestore, useUser } from '@/firebase';
 import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { businessYmd, formatBusinessTime } from '@/lib/tz';
 import { safeNormalizePhone } from '@/lib/phone';
-import { ChevronRight, ChevronLeft, Users2 } from 'lucide-react';
+import { ChevronRight, ChevronLeft, Users2, CalendarRange } from 'lucide-react';
+import { computeMonthlyAttendance } from '@/lib/attendance/monthly';
+import type { AttendancePolicy } from '@/lib/types/user';
+import type { EmployeeAttendanceStatus } from '@/lib/attendance/employee-checkin';
 
 type Status =
   | 'present_offline' | 'present_online' | 'leave_planned'
@@ -43,8 +46,16 @@ interface StaffRow {
   name: string;
   role: string;
   mode: 'office' | 'remote';
+  policy: AttendancePolicy;
   tracked: boolean;
   noPhone: boolean;
+}
+
+function nextMonthKey(mk: string): string {
+  let [y, m] = mk.split('-').map(Number);
+  m += 1;
+  if (m === 13) { m = 1; y += 1; }
+  return `${y}-${String(m).padStart(2, '0')}`;
 }
 interface CheckinDoc {
   uid: string;
@@ -63,6 +74,8 @@ export default function AttendancePage() {
   const [ymd, setYmd] = useState(() => businessYmd());
   const [staff, setStaff] = useState<StaffRow[] | null>(null);
   const [docs, setDocs] = useState<Record<string, CheckinDoc>>({});
+  const [month, setMonth] = useState(() => businessYmd().slice(0, 7));
+  const [monthStatus, setMonthStatus] = useState<Record<string, Record<string, EmployeeAttendanceStatus>>>({});
 
   // Tracked staff roster (live).
   useEffect(() => {
@@ -75,7 +88,7 @@ export default function AttendancePage() {
         snap.forEach((d) => {
           const u = d.data() as Record<string, unknown>;
           if (u.isActive === false) return;
-          const ap = u.attendanceProfile as { mode?: string; track?: boolean } | undefined;
+          const ap = u.attendanceProfile as { mode?: string; track?: boolean; policy?: string } | undefined;
           const role = String(u.role);
           const autoTrack = role === 'moderator' || role === 'designer';
           const tracked = ap?.track === false ? false : ap?.track === true ? true : autoTrack;
@@ -85,6 +98,7 @@ export default function AttendancePage() {
             name: (u.name as string) || '—',
             role,
             mode: ap?.mode === 'remote' ? 'remote' : 'office',
+            policy: ap?.policy === 'office_only' ? 'office_only' : 'hybrid',
             tracked,
             noPhone: !safeNormalizePhone(u.phoneNumber as string | undefined),
           });
@@ -113,6 +127,37 @@ export default function AttendancePage() {
       () => setDocs({}),
     );
   }, [firestore, ymd]);
+
+  // The selected month's check-in docs (all employees) — one range query, grouped by uid.
+  useEffect(() => {
+    if (!firestore) return;
+    const q = query(
+      collection(firestore, 'employee_attendance'),
+      where('ymd', '>=', `${month}-01`),
+      where('ymd', '<', `${nextMonthKey(month)}-01`),
+    );
+    return onSnapshot(
+      q,
+      (snap) => {
+        const map: Record<string, Record<string, EmployeeAttendanceStatus>> = {};
+        snap.forEach((d) => {
+          const data = d.data() as { uid?: string; ymd?: string; status?: string };
+          if (data.uid && data.ymd && data.status) {
+            (map[data.uid] ||= {})[data.ymd] = data.status as EmployeeAttendanceStatus;
+          }
+        });
+        setMonthStatus(map);
+      },
+      () => setMonthStatus({}),
+    );
+  }, [firestore, month]);
+
+  const monthlyRows = useMemo(() => {
+    return (staff || []).map((s) => ({
+      ...s,
+      agg: computeMonthlyAttendance({ monthKey: month, policy: s.policy, statusByYmd: monthStatus[s.uid] || {} }),
+    }));
+  }, [staff, monthStatus, month]);
 
   const rows = useMemo(() => {
     return (staff || []).map((s) => {
@@ -238,6 +283,65 @@ export default function AttendancePage() {
                   })}
                 </tbody>
               </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Monthly office/home breakdown — for the owner's penalty/bonus review */}
+      <Card>
+        <CardHeader>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <CardTitle className="text-lg flex items-center gap-2">
+              <CalendarRange className="h-5 w-5 text-teal-600" /> ملخص الشهر (مكتب / بيت)
+            </CardTitle>
+            <input
+              type="month"
+              value={month}
+              max={businessYmd().slice(0, 7)}
+              onChange={(e) => e.target.value && setMonth(e.target.value)}
+              className="rounded-md border bg-background px-2 py-1.5 text-sm"
+            />
+          </div>
+        </CardHeader>
+        <CardContent>
+          {staff === null ? (
+            <div className="space-y-2">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
+          ) : monthlyRows.length === 0 ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">مفيش موظفين متتبّعين.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b text-muted-foreground text-xs">
+                    <th className="text-right py-2 px-2 font-medium">الاسم</th>
+                    <th className="text-right py-2 px-2 font-medium">النوع</th>
+                    <th className="text-center py-2 px-2 font-medium">مكتب</th>
+                    <th className="text-center py-2 px-2 font-medium">بيت</th>
+                    <th className="text-center py-2 px-2 font-medium">النصيب</th>
+                    <th className="text-center py-2 px-2 font-medium">فوق النصاب</th>
+                    <th className="text-center py-2 px-2 font-medium">الخصم</th>
+                    <th className="text-center py-2 px-2 font-medium">مكتب فوق النصاب</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {monthlyRows.map((r) => (
+                    <tr key={r.uid} className="border-b last:border-0 hover:bg-slate-50 dark:hover:bg-slate-900/40">
+                      <td className="py-2 px-2 font-medium">{r.name}</td>
+                      <td className="py-2 px-2 text-muted-foreground">{r.policy === 'office_only' ? 'مكتب دائم' : 'هايبرد'}</td>
+                      <td className="py-2 px-2 text-center text-emerald-600 font-semibold">{r.agg.officeDays}</td>
+                      <td className="py-2 px-2 text-center text-sky-600 font-semibold">{r.agg.homeDays}</td>
+                      <td className="py-2 px-2 text-center text-muted-foreground">{r.agg.quota}</td>
+                      <td className={`py-2 px-2 text-center font-semibold ${r.agg.overQuota > 0 ? 'text-red-600' : 'text-slate-400'}`}>{r.agg.overQuota}</td>
+                      <td className={`py-2 px-2 text-center font-semibold ${r.agg.penalty > 0 ? 'text-red-600' : 'text-slate-400'}`}>{r.agg.penalty > 0 ? `${r.agg.penalty} ج` : '—'}</td>
+                      <td className={`py-2 px-2 text-center font-semibold ${r.agg.officeOverQuota > 0 ? 'text-emerald-600' : 'text-slate-400'}`}>{r.agg.officeOverQuota || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="text-[11px] text-muted-foreground mt-3">
+                الخصم بيتحسب ويتسجّل تلقائيًا في «الجزاءات» بصفحة المحاسبة. «مكتب فوق النصاب» = مرشّح للمكافأة — تقدر تضيفها يدويًا من المحاسبة (بند «مكافأة»).
+              </p>
             </div>
           )}
         </CardContent>

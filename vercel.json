@@ -27,6 +27,10 @@
     {
       "path": "/api/cron/moderator-daily-rollup",
       "schedule": "30 2 * * *"
+    },
+    {
+      "path": "/api/cron/attendance-monthly",
+      "schedule": "0 18 * * *"
     }
   ]
 }

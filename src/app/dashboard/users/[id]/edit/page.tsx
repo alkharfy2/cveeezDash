@@ -55,8 +55,9 @@ export default function EditUserPage() {
     maxDailyTasks: 5,
     priorityWeight: 0,
     allowedBrands: [] as string[], // brands a moderator may see/reply to; empty = ALL brands
-    attendanceMode: 'office' as 'office' | 'remote', // office=أوف لاين (10:00) / remote=أون لاين (9:00)
-    attendanceTrack: true, // تتبّع الحضور عبر واتساب
+    attendanceMode: 'office' as 'office' | 'remote', // الوضع الافتراضي للتسجيل السريع
+    attendanceTrack: true, // تتبّع الحضور
+    attendancePolicy: 'hybrid' as 'office_only' | 'hybrid', // سياسة المكتب/البيت الشهرية
   });
   const [brandOptions, setBrandOptions] = useState<{ id: string; label: string }[]>([]);
 
@@ -104,6 +105,7 @@ export default function EditUserPage() {
           attendanceTrack:
             userData.attendanceProfile?.track ??
             (userData.role === 'moderator' || userData.role === 'designer'),
+          attendancePolicy: userData.attendanceProfile?.policy === 'office_only' ? 'office_only' : 'hybrid',
         });
       } catch (error: any) {
         toast({
@@ -161,7 +163,7 @@ export default function EditUserPage() {
       // نوع الدوام لتتبّع الحضور عبر واتساب — للأدوار التشغيلية فقط.
       const attendanceRoles = ['moderator', 'designer', 'team_leader', 'moderator_manager', 'designer_manager'];
       updateData.attendanceProfile = attendanceRoles.includes(formData.role)
-        ? { mode: formData.attendanceMode, track: formData.attendanceTrack }
+        ? { mode: formData.attendanceMode, track: formData.attendanceTrack, policy: formData.attendancePolicy }
         : null;
 
       await updateDoc(doc(firestore, 'users', userId), updateData);
@@ -321,11 +323,26 @@ export default function EditUserPage() {
               <div className="space-y-3 rounded-lg border p-3 bg-slate-50 dark:bg-slate-900/40">
                 <Label>الحضور والدوام</Label>
                 <p className="text-xs text-muted-foreground">
-                  نوع الدوام بيحدّد ميعاد الحضور: أوف لاين (بالمكتب) 10:00 صباحًا، أون لاين (ريموت) 9:00 صباحًا.
+                  ميعاد التسجيل موحّد 10:00 صباحًا. «هايبرد» = له نصيب أيام بيت شهريًا (نص أيام الشغل) والزيادة عنه فيها خصم؛ «مكتب دائم» = أي يوم بيت فيه خصم.
                 </p>
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-3 sm:grid-cols-3">
                   <div className="space-y-1.5">
-                    <Label htmlFor="attendanceMode" className="text-sm">نوع الدوام</Label>
+                    <Label htmlFor="attendancePolicy" className="text-sm">نوع الحضور</Label>
+                    <Select
+                      value={formData.attendancePolicy}
+                      onValueChange={(value) => setFormData({ ...formData, attendancePolicy: value as 'office_only' | 'hybrid' })}
+                    >
+                      <SelectTrigger id="attendancePolicy">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="hybrid">هايبرد (مكتب + بيت)</SelectItem>
+                        <SelectItem value="office_only">مكتب دائم</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="attendanceMode" className="text-sm">الوضع الافتراضي</Label>
                     <Select
                       value={formData.attendanceMode}
                       onValueChange={(value) => setFormData({ ...formData, attendanceMode: value as 'office' | 'remote' })}
@@ -334,8 +351,8 @@ export default function EditUserPage() {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="office">أوف لاين — بالمكتب (10:00)</SelectItem>
-                        <SelectItem value="remote">أون لاين — ريموت (9:00)</SelectItem>
+                        <SelectItem value="office">مكتب (افتراضي)</SelectItem>
+                        <SelectItem value="remote">بيت (افتراضي)</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -345,7 +362,7 @@ export default function EditUserPage() {
                         checked={formData.attendanceTrack}
                         onCheckedChange={(checked) => setFormData({ ...formData, attendanceTrack: checked === true })}
                       />
-                      <span className="text-sm">تتبّع الحضور عبر واتساب (تنبيه + تسجيل غياب)</span>
+                      <span className="text-sm">تتبّع الحضور</span>
                     </label>
                   </div>
                 </div>

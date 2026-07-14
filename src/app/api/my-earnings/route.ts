@@ -13,6 +13,9 @@ import {
   type MonthAggregates,
 } from '@/lib/payroll';
 import type { SalaryAdjustment, PayrollEntry, PayrollEntryType, UserPayout } from '@/lib/types';
+import { computeMonthlyAttendance } from '@/lib/attendance/monthly';
+import type { EmployeeAttendanceStatus } from '@/lib/attendance/employee-checkin';
+import type { AttendancePolicy } from '@/lib/types/user';
 
 export const maxDuration = 30;
 
@@ -62,8 +65,14 @@ export async function GET(request: NextRequest) {
     const todayStartMs = businessStartOfDayMs(nowMs);
     const model = getMonthModel(y, m);
 
+    // Attendance docs for the month, fetched by deterministic doc id (no composite index).
+    const monthDays = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const attRefs = Array.from({ length: monthDays }, (_, i) =>
+      db.collection('employee_attendance').doc(`${monthKey}-${String(i + 1).padStart(2, '0')}_${uid}`),
+    );
+
     // ── قراءات Firestore (Admin SDK) ──
-    const [userSnap, tasksSnap, salarySnap, entriesSnap] = await Promise.all([
+    const [userSnap, tasksSnap, salarySnap, entriesSnap, attSnaps] = await Promise.all([
       db.collection('users').doc(uid).get(),
       db.collection('tasks')
         .where('createdAt', '>=', Timestamp.fromMillis(monthStartMs))
@@ -71,6 +80,7 @@ export async function GET(request: NextRequest) {
         .get(),
       db.collection('salaries').doc(monthKey).get(),
       db.collection('payroll_entries').where('userId', '==', uid).get(),
+      db.getAll(...attRefs),
     ]);
 
     const userData = (userSnap.data() || {}) as {
@@ -79,6 +89,7 @@ export async function GET(request: NextRequest) {
       salaryType?: 'percentage' | 'fixed';
       fixedSalary?: number;
       salaries?: Record<string, { salary?: number }>;
+      attendanceProfile?: { policy?: string };
     };
     const salaryData = salarySnap.exists ? (salarySnap.data() as {
       advertisingCost?: number;
@@ -191,6 +202,16 @@ export async function GET(request: NextRequest) {
       .sort((a, b) => b.paid - a.paid)
       .map(t => ({ taskId: t.taskId, clientName: t.clientName, services: t.serviceNames, paid: Math.round(t.paid) }));
 
+    // ── حضور الشهر (مكتب/بيت/النصاب/الخصم) — نفس معادلة الكرون والمدير ──
+    const statusByYmd: Record<string, EmployeeAttendanceStatus | undefined> = {};
+    attSnaps.forEach((s) => {
+      if (!s.exists) return;
+      const dd = s.data() as { ymd?: string; status?: string };
+      if (dd.ymd) statusByYmd[dd.ymd] = dd.status as EmployeeAttendanceStatus;
+    });
+    const attendancePolicy: AttendancePolicy = userData.attendanceProfile?.policy === 'office_only' ? 'office_only' : 'hybrid';
+    const attendance = computeMonthlyAttendance({ monthKey, policy: attendancePolicy, statusByYmd });
+
     return NextResponse.json({
       eligible: true,
       role,
@@ -227,6 +248,7 @@ export async function GET(request: NextRequest) {
         .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0))
         .map(e => ({ type: e.type as PayrollEntryType, amount: Math.round(e.amount), reason: e.reason || '' })),
       today: { revenue: Math.round(todayRevenue), estimatedShare: todayShare, isFixed },
+      attendance,
       previous: prevSalary != null ? { monthKey: prevKey, monthLabel: `${AR_MONTHS[pm - 1]} ${py}`, salary: Math.round(prevSalary) } : null,
       momDeltaPct,
       trend,
