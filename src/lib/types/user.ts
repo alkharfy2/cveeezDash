@@ -1,5 +1,16 @@
 import { Timestamp } from 'firebase/firestore';
 
+// نوع الدوام لتسجيل الحضور عبر واتساب:
+//  - 'office'  = أوف لاين (بالمكتب)  → آخر ميعاد للحضور 10:00 بتوقيت القاهرة
+//  - 'remote'  = أون لاين (ريموت)   → آخر ميعاد للحضور 09:00 بتوقيت القاهرة
+export type AttendanceWorkMode = 'office' | 'remote';
+
+export interface AttendanceProfile {
+  mode: AttendanceWorkMode;
+  // تفعيل/تعطيل تتبّع الحضور لهذا المستخدم. الافتراضي عند غيابه: مفعّل للمصمم والمودريتور فقط.
+  track?: boolean;
+}
+
 export interface User {
   id: string;
   uid: string;
@@ -23,6 +34,7 @@ export interface User {
   isTrainee?: boolean;
   maxDailyTasks?: number;
   priorityWeight?: number;
+  attendanceProfile?: AttendanceProfile;
 }
 
 export interface TimeEntry {

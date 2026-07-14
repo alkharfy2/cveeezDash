@@ -55,6 +55,8 @@ export default function EditUserPage() {
     maxDailyTasks: 5,
     priorityWeight: 0,
     allowedBrands: [] as string[], // brands a moderator may see/reply to; empty = ALL brands
+    attendanceMode: 'office' as 'office' | 'remote', // office=أوف لاين (10:00) / remote=أون لاين (9:00)
+    attendanceTrack: true, // تتبّع الحضور عبر واتساب
   });
   const [brandOptions, setBrandOptions] = useState<{ id: string; label: string }[]>([]);
 
@@ -97,6 +99,11 @@ export default function EditUserPage() {
           maxDailyTasks: userData.maxDailyTasks ?? 5,
           priorityWeight: userData.priorityWeight ?? 0,
           allowedBrands: (userData as { allowedBrands?: string[] }).allowedBrands || [],
+          attendanceMode: userData.attendanceProfile?.mode === 'remote' ? 'remote' : 'office',
+          // default tracking: on for مودريتور/مصمم, off for باقي الأدوار — unless explicitly set.
+          attendanceTrack:
+            userData.attendanceProfile?.track ??
+            (userData.role === 'moderator' || userData.role === 'designer'),
         });
       } catch (error: any) {
         toast({
@@ -150,6 +157,12 @@ export default function EditUserPage() {
       } else {
         updateData.managerType = null;
       }
+
+      // نوع الدوام لتتبّع الحضور عبر واتساب — للأدوار التشغيلية فقط.
+      const attendanceRoles = ['moderator', 'designer', 'team_leader', 'moderator_manager', 'designer_manager'];
+      updateData.attendanceProfile = attendanceRoles.includes(formData.role)
+        ? { mode: formData.attendanceMode, track: formData.attendanceTrack }
+        : null;
 
       await updateDoc(doc(firestore, 'users', userId), updateData);
 
@@ -300,6 +313,42 @@ export default function EditUserPage() {
                 {formData.allowedBrands.length === 0 && (
                   <p className="text-[11px] text-amber-600 dark:text-amber-400">⚠️ مفيش اختيار = المشرف يشوف كل البراندات.</p>
                 )}
+              </div>
+            )}
+
+            {/* نوع الدوام + تتبّع الحضور — للأدوار التشغيلية */}
+            {['moderator', 'designer', 'team_leader', 'moderator_manager', 'designer_manager'].includes(formData.role) && (
+              <div className="space-y-3 rounded-lg border p-3 bg-slate-50 dark:bg-slate-900/40">
+                <Label>الحضور والدوام</Label>
+                <p className="text-xs text-muted-foreground">
+                  نوع الدوام بيحدّد ميعاد الحضور: أوف لاين (بالمكتب) 10:00 صباحًا، أون لاين (ريموت) 9:00 صباحًا.
+                </p>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="attendanceMode" className="text-sm">نوع الدوام</Label>
+                    <Select
+                      value={formData.attendanceMode}
+                      onValueChange={(value) => setFormData({ ...formData, attendanceMode: value as 'office' | 'remote' })}
+                    >
+                      <SelectTrigger id="attendanceMode">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="office">أوف لاين — بالمكتب (10:00)</SelectItem>
+                        <SelectItem value="remote">أون لاين — ريموت (9:00)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="flex items-end">
+                    <label className="flex items-center gap-2 cursor-pointer pb-2">
+                      <Checkbox
+                        checked={formData.attendanceTrack}
+                        onCheckedChange={(checked) => setFormData({ ...formData, attendanceTrack: checked === true })}
+                      />
+                      <span className="text-sm">تتبّع الحضور عبر واتساب (تنبيه + تسجيل غياب)</span>
+                    </label>
+                  </div>
+                </div>
               </div>
             )}
 

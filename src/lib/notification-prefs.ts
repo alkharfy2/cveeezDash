@@ -17,6 +17,7 @@ export type NotificationEvent =
   | 'moderator_coverage_gap'
   | 'moderator_late'
   | 'moderator_adherence_low'
+  | 'employee_absent'
   | 'admin_all';
 
 export const EVENT_LABELS: Record<NotificationEvent, string> = {
@@ -38,6 +39,7 @@ export const EVENT_LABELS: Record<NotificationEvent, string> = {
   moderator_coverage_gap: 'مفيش مودريتور online للشيفت',
   moderator_late: 'مودريتور متأخر',
   moderator_adherence_low: 'انضباط منخفض',
+  employee_absent: 'غياب/تأخير موظف',
   admin_all: 'كل الأحداث (للأدمن فقط)',
 };
 

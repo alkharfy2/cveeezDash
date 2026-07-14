@@ -3,6 +3,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { wahaListChats, wahaFetchChatMessages } from '@/lib/gateway/waha-client';
 import { saveHistoricalGatewayMessage } from '@/lib/gateway/save';
+import { isAttendanceSessionName } from '@/lib/attendance/employee-checkin';
 import type { WahaMessagePayload, WahaWebhookEnvelope } from '@/lib/types/gateway';
 
 export const dynamic = 'force-dynamic';
@@ -37,7 +38,11 @@ async function run(request: NextRequest): Promise<NextResponse> {
     console.error('[cron/gateway-history-sync] sessions read failed', e);
     return NextResponse.json({ error: 'failed' }, { status: 500 });
   }
-  const working = sessions.filter((s) => !s.status || s.status === 'WORKING' || s.status === 'STARTING');
+  // NEVER backfill the dedicated attendance number — its chats are employee check-ins,
+  // not customer conversations, and must never enter gateway_conversations/messages.
+  const working = sessions.filter(
+    (s) => (!s.status || s.status === 'WORKING' || s.status === 'STARTING') && !isAttendanceSessionName(s.name),
+  );
   if (working.length === 0) return NextResponse.json({ ok: true, note: 'no working sessions' });
 
   const states = await Promise.all(working.map(async (s) => {

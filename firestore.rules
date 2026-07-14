@@ -590,6 +590,16 @@ service cloud.firestore {
       allow write: if false; // Admin SDK only (/api/moderators/attendance*)
     }
 
+    // Employee WhatsApp check-ins (الحضور والغياب عبر واتساب) — one doc per
+    // Cairo day per employee (`{YYYY-MM-DD}_{uid}`), written ONLY by the Admin SDK
+    // (the WAHA attendance webhook + the attendance-sweep cron). Read by any
+    // authenticated staff member so managers can see the daily roster.
+    match /employee_attendance/{docId} {
+      // Staff only — never customers (clients are authenticated Firebase users too).
+      allow read: if isAuthenticated() && getUserRole() != 'client';
+      allow write: if false; // Admin SDK only (attendance webhook + cron)
+    }
+
     // Moderator Presence (تتبع تواجد المودريتورز)
     match /moderator_presence/{uid} {
       // القراءة: الأدمن وقائد الفريق + المودريتور نفسه يقرأ صفحته الشخصية

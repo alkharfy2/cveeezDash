@@ -4,6 +4,7 @@ import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
 import { wahaSessionApi } from '@/lib/gateway/waha-client';
+import { isAttendanceSessionName } from '@/lib/attendance/employee-checkin';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,7 +23,9 @@ export async function GET(request: NextRequest) {
     if (!live.ok) {
       return NextResponse.json({ error: 'waha unreachable', sessions: [] }, { status: 502 });
     }
-    const liveArr = Array.isArray(live.data) ? (live.data as Array<Record<string, unknown>>) : [];
+    // Exclude the dedicated attendance number — it is not a customer channel.
+    const liveArr = (Array.isArray(live.data) ? (live.data as Array<Record<string, unknown>>) : [])
+      .filter((s) => !isAttendanceSessionName(String(s.name || '')));
     const metaSnap = await getAdminDb().collection('gateway_sessions').get();
     const meta = new Map(metaSnap.docs.map((d) => [d.id, d.data()]));
     const sessions = liveArr.map((s) => {
