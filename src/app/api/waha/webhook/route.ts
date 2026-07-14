@@ -49,25 +49,23 @@ export async function POST(request: NextRequest) {
 
   const event = env.event;
 
-  // Dedicated EMPLOYEE-ATTENDANCE number: fully isolated from the customer gateway
-  // pipeline (no gateway_conversations / no AI suggestion / no distribution). Employee
-  // check-ins are recorded in `employee_attendance` and never pollute customer data.
-  if (isAttendanceSession(env)) {
-    if (event === 'message') {
-      const pay = env.payload as WahaMessagePayload | undefined;
-      if (pay && pay.fromMe !== true && pay.isStatus !== true) {
-        try {
-          // Record synchronously (a throw → 500 → WAHA retries; sends are deferred via after()).
-          await handleAttendanceInbound(env as WahaWebhookEnvelope<WahaMessagePayload>, pay);
-        } catch (e) {
-          console.error('[waha-webhook] attendance inbound error', e);
-          return NextResponse.json({ error: 'processing' }, { status: 500 });
-        }
+  // The attendance number can ALSO carry (light) customer traffic. Intercept ONLY a
+  // known-employee check-in (handleAttendanceInbound returns handled=true for staff — a
+  // recorded check-in, a help reply, or an ambiguous/not-tracked notice); every other
+  // message (real customers, and any non-`message` event) FALLS THROUGH to the normal
+  // gateway pipeline below, so the number keeps working as a customer channel.
+  if (isAttendanceSession(env) && event === 'message') {
+    const pay = env.payload as WahaMessagePayload | undefined;
+    if (pay && pay.fromMe !== true && pay.isStatus !== true) {
+      try {
+        const r = await handleAttendanceInbound(env as WahaWebhookEnvelope<WahaMessagePayload>, pay);
+        if (r.handled) return NextResponse.json({ ok: true, attendance: true });
+        // not a staff check-in → fall through to the customer pipeline
+      } catch (e) {
+        console.error('[waha-webhook] attendance inbound error', e);
+        return NextResponse.json({ error: 'processing' }, { status: 500 });
       }
-    } else if (event === 'session.status') {
-      after(() => handleSessionStatus(env));
     }
-    return NextResponse.json({ ok: true, attendance: true });
   }
 
   // session.status → keep gateway_sessions live-status fresh (for the admin/inbox UI).

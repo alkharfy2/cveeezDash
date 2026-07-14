@@ -38,8 +38,10 @@ async function run(request: NextRequest): Promise<NextResponse> {
     console.error('[cron/gateway-history-sync] sessions read failed', e);
     return NextResponse.json({ error: 'failed' }, { status: 500 });
   }
-  // NEVER backfill the dedicated attendance number — its chats are employee check-ins,
-  // not customer conversations, and must never enter gateway_conversations/messages.
+  // Skip the attendance number's PACED HISTORY backfill: this session's chats mix real
+  // customers with employee check-ins, and the walker can't tell them apart — importing it
+  // would surface employees' check-in threads as customer conversations. Its live customer
+  // messages still arrive normally via the webhook (which only intercepts staff check-ins).
   const working = sessions.filter(
     (s) => (!s.status || s.status === 'WORKING' || s.status === 'STARTING') && !isAttendanceSessionName(s.name),
   );
