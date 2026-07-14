@@ -15,7 +15,7 @@ import { after } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { safeNormalizePhone, samePhoneNumber } from '@/lib/phone';
-import { businessYmd, businessWeekday, businessStartOfDayMsForYmd } from '@/lib/tz';
+import { businessYmd, businessWeekday, businessStartOfDayMsForYmd, BUSINESS_TZ } from '@/lib/tz';
 import { normalizePhoneForConversationId, isLidJid } from '@/lib/gateway/normalize';
 import { resolveLidToPhone, sendWahaText } from '@/lib/gateway/waha-client';
 import { sendPushToUsers } from '@/lib/push-fcm';
@@ -42,6 +42,11 @@ export const REMOTE_DEADLINE_HOUR = 9;  // أون لاين
 const LATE_EXTENSION_MIN = 15;          // مد ربع ساعة
 const ABSENT_AFTER_REMINDER_MIN = 5;    // reminder → (5 min) → absent
 const MIN = 60_000;
+// The sweep only does real work in the morning window (deadlines 09:00/10:00 + "مد ربع ساعة"
+// + 5-min absent). Outside [FROM, TO) Cairo it early-exits BEFORE any Firestore read, so an
+// all-day every-2-min cron costs a timezone calc + return for the ~22 off-window hours.
+const SWEEP_ACTIVE_FROM_HOUR = 8;
+const SWEEP_ACTIVE_TO_HOUR = 12;
 
 const STAFF_ROLES = ['moderator', 'designer', 'team_leader', 'moderator_manager', 'designer_manager', 'admin'];
 const MANAGER_ROLES = new Set(['team_leader', 'moderator_manager', 'designer_manager']);
@@ -411,6 +416,14 @@ export async function runAttendanceSweep(): Promise<SweepResult> {
 
   if (!ATTENDANCE_SESSION) return { ymd, skipped: 'not-configured' };
   if (businessWeekday(nowMs) === 'friday') return { ymd, skipped: 'friday' };
+
+  // Cheap early-exit outside the morning window → NO Firestore reads on off-window ticks.
+  const cairoHour = Number(
+    new Intl.DateTimeFormat('en-GB', { timeZone: BUSINESS_TZ, hour: '2-digit', hour12: false }).format(nowMs),
+  );
+  if (cairoHour < SWEEP_ACTIVE_FROM_HOUR || cairoHour >= SWEEP_ACTIVE_TO_HOUR) {
+    return { ymd, skipped: 'outside-window' };
+  }
 
   const { list } = await loadStaff(true); // fresh: pick up new hires / mode changes immediately
   const tracked = list.filter((s) => s.tracked);
