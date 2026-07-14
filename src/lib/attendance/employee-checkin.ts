@@ -158,11 +158,12 @@ function weekdayForYmd(ymd: string): DayOfWeek {
   return businessWeekday(Date.UTC(y, m - 1, d, 12)); // noon UTC → correct Cairo weekday (DST-safe)
 }
 
-/** Deadline hour for an employee on a weekday; null = OFF (a scheduled worker not on shift today). */
-function deadlineHourFor(shiftSchedule: WeekSchedule | undefined, weekday: DayOfWeek, config: ShiftConfig): number | null {
+/** Deadline hour for an employee on a weekday; null = OFF (Friday, off-shift, or unconfigured moderator). */
+function deadlineHourFor(role: string, shiftSchedule: WeekSchedule | undefined, weekday: DayOfWeek, config: ShiftConfig): number | null {
+  if (weekday === 'friday') return null; // global weekly off-day (agrees with the sweep + monthly)
   if (shiftSchedule) {
     const day = shiftSchedule[weekday];
-    if (!day) return null;
+    if (!day) return null; // scheduled worker, off today
     const hours: number[] = [];
     if (day.morning) hours.push(config.morning.startHour);
     if (day.evening) hours.push(config.evening.startHour);
@@ -170,12 +171,14 @@ function deadlineHourFor(shiftSchedule: WeekSchedule | undefined, weekday: DayOf
     if (hours.length === 0) return null;
     return Math.min(...hours); // earliest scheduled shift
   }
-  return DESIGNER_DEADLINE_HOUR; // designers + shift-less staff → fixed office hour
+  // No schedule set: a moderator's shift is unknown → treat as OFF (don't guess 10:00 and wrongly
+  // absent an evening/night moderator whose grid was never saved). Designers/others → fixed hour.
+  return role === 'moderator' ? null : DESIGNER_DEADLINE_HOUR;
 }
 
 /** { off, deadlineMs } for an employee on a Cairo day. off ⇒ not expected (no absence). */
-function employeeDeadline(shiftSchedule: WeekSchedule | undefined, ymd: string, config: ShiftConfig): { off: boolean; deadlineMs: number } {
-  const hour = deadlineHourFor(shiftSchedule, weekdayForYmd(ymd), config);
+function employeeDeadline(role: string, shiftSchedule: WeekSchedule | undefined, ymd: string, config: ShiftConfig): { off: boolean; deadlineMs: number } {
+  const hour = deadlineHourFor(role, shiftSchedule, weekdayForYmd(ymd), config);
   if (hour === null) return { off: true, deadlineMs: 0 };
   return { off: false, deadlineMs: businessStartOfDayMsForYmd(ymd) + hour * 3_600_000 };
 }
@@ -318,7 +321,7 @@ async function recordCheckin(
 
   const now = Timestamp.now();
   const config = await getShiftConfig();
-  const dl = employeeDeadline(emp.shiftSchedule, ctx.ymd, config);
+  const dl = employeeDeadline(emp.role, emp.shiftSchedule, ctx.ymd, config);
 
   // Resolve a bare "حاضر" to the employee's expected mode.
   const status: EmployeeAttendanceStatus =
@@ -347,9 +350,15 @@ async function recordCheckin(
     history: FieldValue.arrayUnion(historyEntry),
   };
 
-  // A minimal "touch" write: records the interaction + dedup id + history WITHOUT
-  // changing an already-resolved status/source.
-  const touch = { lastProviderMessageId: ctx.providerMessageId, updatedAt: now, history: FieldValue.arrayUnion(historyEntry) };
+  // A minimal "touch" write: records the interaction + dedup id + history WITHOUT changing an
+  // already-resolved status/source. Stamps identity so the doc is always queryable (has uid/ymd).
+  const touch = { uid: emp.uid, name: emp.name, role: emp.role, ymd: ctx.ymd, lastProviderMessageId: ctx.providerMessageId, updatedAt: now, history: FieldValue.arrayUnion(historyEntry) };
+
+  // A manager's deliberate 'absent' isn't reversible by the employee's own check-in.
+  if (existing?.status === 'absent' && existing?.source === 'manager_override') {
+    await ref.set(touch, { merge: true });
+    return { reason: 'manager-absent', replyText: 'الإدارة سجّلتك غياب النهاردة. لو فيه ظرف كلّمهم.' };
+  }
 
   // "مد ربع ساعة" — only meaningful before the day is resolved.
   if (intent === 'late_extended') {
@@ -369,8 +378,10 @@ async function recordCheckin(
     }
     const prevUntil = typeof existing?.lateExtendedUntilMs === 'number' ? (existing.lateExtendedUntilMs as number) : 0;
     // Anchor to the LATER of (deadline, previous extension, now) so a request sent AFTER the
-    // deadline still yields a real +15 min grace instead of an already-past extension.
-    const until = Math.max(dl.off ? ctx.nowMs : dl.deadlineMs, prevUntil, ctx.nowMs) + LATE_EXTENSION_MIN * MIN;
+    // deadline still yields a real +15 min grace instead of an already-past extension. But CAP it
+    // at the absolute cutoff so stacked extensions can never let someone evade the absent mark.
+    let until = Math.max(dl.off ? ctx.nowMs : dl.deadlineMs, prevUntil, ctx.nowMs) + LATE_EXTENSION_MIN * MIN;
+    if (!dl.off) until = Math.min(until, dl.deadlineMs + LATE_CUTOFF_MIN * MIN);
     await ref.set(
       {
         ...base,
@@ -455,18 +466,27 @@ export async function recordCheckinForUser(params: {
   const existing = snap.exists ? (snap.data() as Record<string, unknown>) : null;
   const now = Timestamp.now();
 
+  // A manager's deliberate 'absent' isn't reversible by the employee's own check-in.
+  if (existing?.status === 'absent' && existing?.source === 'manager_override') {
+    await ref.set(
+      { uid: params.uid, name: params.name, role: params.role, ymd, updatedAt: now, history: FieldValue.arrayUnion({ at: now, intent: params.source, status: 'blocked_manager_absent', text: '' }) },
+      { merge: true },
+    );
+    return { status: params.status, wasLateCorrection: false, rejected: true };
+  }
+
   // Timing (present only): CLOSED past the cutoff → reject (don't set present).
   let late = false;
   let lateMinutes = 0;
   if (params.status === 'present_offline' || params.status === 'present_online') {
     const config = await getShiftConfig();
-    const dl = employeeDeadline(params.shiftSchedule, ymd, config);
+    const dl = employeeDeadline(params.role, params.shiftSchedule, ymd, config);
     if (!dl.off) {
       const lu = typeof existing?.lateExtendedUntilMs === 'number' ? (existing.lateExtendedUntilMs as number) : 0;
       const timing = classifyTiming(dl.deadlineMs, nowMs, lu);
       if (timing === 'closed') {
         await ref.set(
-          { updatedAt: now, history: FieldValue.arrayUnion({ at: now, intent: params.source, status: 'rejected_closed', text: '' }) },
+          { uid: params.uid, name: params.name, role: params.role, ymd, updatedAt: now, history: FieldValue.arrayUnion({ at: now, intent: params.source, status: 'rejected_closed', text: '' }) },
           { merge: true },
         );
         return { status: params.status, wasLateCorrection: false, rejected: true };
@@ -609,7 +629,7 @@ export async function runAttendanceSweep(): Promise<SweepResult> {
     try {
       if (emp.ambiguous) continue; // duplicate phone — don't remind/absent (can't attribute)
 
-      const { off, deadlineMs } = employeeDeadline(emp.shiftSchedule, ymd, config);
+      const { off, deadlineMs } = employeeDeadline(emp.role, emp.shiftSchedule, ymd, config);
       if (off) continue; // not scheduled today → not expected
 
       // Fast skip from the (stale) batch read to avoid a transaction per employee every tick.
