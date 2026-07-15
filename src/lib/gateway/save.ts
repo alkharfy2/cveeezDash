@@ -37,6 +37,11 @@ const TYPE_MAP: Record<string, WhatsAppMessageType> = {
   contacts: 'contacts',
 };
 
+// The VPS self-heal monitor sends a marker message between two of our OWN numbers to probe the
+// engine. Those probes must NEVER surface as a customer conversation — drop them on both the inbound
+// and phone-outbound paths. Keep this string in sync with /opt/waha/selfheal.sh on the gateway VPS.
+export const HEALTHCHECK_MARKER = '__WAHA_HEALTHCHECK__';
+
 // System/protocol types that must NEVER become a bubble (noise). Anything not in TYPE_MAP and
 // not here is skipped too (allowlist wins), but listing known ones documents intent.
 const NOISE_TYPES = new Set([
@@ -74,6 +79,7 @@ export async function saveGatewayInboundMessage(
   if (p.fromMe === true) return { saved: false, reason: 'from_me' };
   if (p.isStatus === true) return { saved: false, reason: 'status' };
   if (!p.id) return { saved: false, reason: 'no_id' };
+  if ((p.body || '').includes(HEALTHCHECK_MARKER)) return { saved: false, reason: 'healthcheck' };
   const rawFrom = String(p.from || '');
   if (!rawFrom || isNonCustomerJid(rawFrom)) return { saved: false, reason: 'non_customer_jid' };
 
@@ -244,6 +250,7 @@ export async function saveGatewayPhoneOutbound(
   if (p.fromMe !== true) return { saved: false, reason: 'not_from_me' };
   if (p.isStatus === true) return { saved: false, reason: 'status' };
   if (!p.id) return { saved: false, reason: 'no_id' };
+  if ((p.body || '').includes(HEALTHCHECK_MARKER)) return { saved: false, reason: 'healthcheck' };
   const rawTo = String(p.to || '');
   if (!rawTo || isNonCustomerJid(rawTo)) return { saved: false, reason: 'non_customer_jid' };
 
