@@ -14,8 +14,21 @@ services:
   waha:
     # PINNED (Phase-4 review OPS): :latest can silently pull a build that changes env-var names /
     # webhook+HMAC semantics / on-disk session format on any restart. Bump deliberately after
-    # re-confirming names against GET /api. Verified working tag = 2026.6.2.
-    image: devlikeapro/waha:2026.6.2
+    # re-confirming names against GET /api.
+    # 2026-07-15 INCIDENT: WhatsApp Web shipped a client update ~14:39 UTC that broke the WEBJS
+    # engine in the then-current image (2026.6.2) — sessions stayed CONNECTED + session.status
+    # webhooks kept flowing, but message/message.any events stopped firing and sends failed (page
+    # `evaluate` errors), across ALL numbers at once. A full container restart did NOT fix it. WAHA
+    # had already published the fix as latest-2026.7.1 (Docker Hub, 13:27 UTC same day). Resolution =
+    # pull latest-2026.7.1 + recreate; sessions auto-restored from the volume (no QR). Verified: real
+    # inbound+outbound flowing again within seconds; the `.../chats/overview` evaluate-500 also cleared.
+    # NOTE ON THE LIVE DEPLOY: the Contabo VPS (169.58.4.4) does NOT run this compose file — WAHA is
+    # started via `docker run` (container name `waha`, volumes /opt/waha/{sessions,media}, restart:always,
+    # --shm-size 2g, minimal env: WAHA_API_KEY + WHATSAPP_DEFAULT_ENGINE + store/media dirs; webhooks are
+    # PER-SESSION, not global env). To update it: pull the new tag, rename `waha`→`waha_old_ROLLBACK`,
+    # re-`docker run` with the SAME mounts/env on the new tag. This compose stays as the reference spec.
+    # There is NO bare `2026.7.1` tag on Docker Hub — the pinned default-flavor tag is `latest-2026.7.1`.
+    image: devlikeapro/waha:latest-2026.7.1
     container_name: cveeez-waha
     restart: always
     healthcheck:

@@ -4,7 +4,7 @@ import { apiFetch } from '@/lib/api-client';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useUser } from '@/firebase';
 import { useRouter } from 'next/navigation';
-import { Loader2, Plus, Trash2, RefreshCw, Link2, Tag, ArrowLeft } from 'lucide-react';
+import { Loader2, Plus, Trash2, RefreshCw, Link2, Tag, ArrowLeft, Power } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -33,6 +33,7 @@ export default function GatewayNumbersPage() {
   const [sessions, setSessions] = useState<GwSession[]>([]);
   const [brands, setBrands] = useState<GwBrand[]>([]);
   const [loading, setLoading] = useState(true);
+  const [restarting, setRestarting] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
   // add-number flow
@@ -171,6 +172,40 @@ export default function GatewayNumbersPage() {
     } catch { setMsg('تعذّر الاتصال بالخادم.'); }
   };
 
+  // Full gateway (WAHA process) restart — for when messages stop appearing / sending fails and a
+  // per-number reconnect isn't enough (wedged engine / stuck webhook delivery). The server bounces
+  // via `restart: always` and numbers auto-restore from disk — NO QR re-scan.
+  const restartServer = async () => {
+    if (!confirm('⚠️ إعادة تشغيل البوابة بالكامل؟\n\nكل الأرقام هتقفل مؤقتًا حوالي دقيقة وترجع لوحدها من غير مسح QR.\nاستخدمها لو الرسايل وقفت تظهر على الداشبورد أو الإرسال بيفشل.')) return;
+    setRestarting(true);
+    setMsg('🔄 جارٍ إعادة تشغيل البوابة… استنى حوالي دقيقة، الأرقام هترجع لوحدها.');
+    try {
+      const res = await apiFetch('/api/waha/server/restart', { method: 'POST' });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) { setMsg(d.error || 'فشل إعادة تشغيل البوابة'); setRestarting(false); return; }
+      // The server takes ~30-60s to come back + relaunch each number. Poll until they're WORKING.
+      let backCount = 0;
+      for (let i = 0; i < 30; i++) {
+        await new Promise((r) => setTimeout(r, 5000));
+        try {
+          const s = await apiFetch('/api/waha/sessions').then((r) => r.json());
+          const list: GwSession[] = Array.isArray(s.sessions) ? s.sessions : [];
+          const working = list.filter((x) => x.status === 'WORKING').length;
+          if (list.length > 0 && working === list.length) { backCount = working; break; }
+          setMsg(`🔄 البوابة بترجع… (${working}/${list.length || '؟'} رقم جاهز)`);
+        } catch { /* server still bouncing — keep polling */ }
+      }
+      setMsg(backCount
+        ? `✅ البوابة رجعت — ${backCount} رقم شغّال. جرّب الإرسال دلوقتي.`
+        : '⚠️ البوابة أخدت وقت أطول من المتوقع — دوس زر التحديث بعد شوية للتأكد.');
+      load();
+    } catch {
+      setMsg('تعذّر الاتصال بالخادم.');
+    } finally {
+      setRestarting(false);
+    }
+  };
+
   if (userLoading || !user || userRole !== 'admin') return null;
 
   return (
@@ -181,10 +216,21 @@ export default function GatewayNumbersPage() {
           <h1 className="text-lg font-bold flex items-center gap-2"><Link2 className="h-5 w-5" /> أرقام وبراندات البوابة</h1>
         </div>
         <div className="flex items-center gap-1">
-          <Button variant="outline" size="sm" onClick={refreshWebhook} disabled={loading} title="لالتقاط الرسايل اللي بتتبعت من التليفون مباشرة">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={restartServer}
+            disabled={loading || restarting}
+            title="أعِد تشغيل البوابة بالكامل لو الرسايل وقفت تظهر أو الإرسال بيفشل (بدون مسح QR)"
+            className="border-amber-400 text-amber-600 hover:bg-amber-50 dark:border-amber-500/50 dark:text-amber-400 dark:hover:bg-amber-950/40"
+          >
+            {restarting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Power className="h-4 w-4 ml-1" />}
+            إعادة تشغيل البوابة
+          </Button>
+          <Button variant="outline" size="sm" onClick={refreshWebhook} disabled={loading || restarting} title="لالتقاط الرسايل اللي بتتبعت من التليفون مباشرة">
             تحديث الويبهوك
           </Button>
-          <Button variant="outline" size="sm" onClick={load} disabled={loading}>
+          <Button variant="outline" size="sm" onClick={load} disabled={loading || restarting}>
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           </Button>
         </div>
