@@ -18,10 +18,17 @@ export async function GET(request: NextRequest) {
   const actor = await requireTaskActorOrSecret(request, taskId);
   if (actor instanceof NextResponse) return actor;
 
+  // Gateway (WAHA) threads carry a compound `session__phone` id and live in their
+  // own collections. Self-detect the transport from the id so a gateway-linked task
+  // reads its real messages instead of 404ing against whatsapp_conversations.
+  const isGateway = conversationId.includes('__');
+  const convCollection = isGateway ? 'gateway_conversations' : 'whatsapp_conversations';
+  const msgCollection = isGateway ? 'gateway_messages' : 'whatsapp_messages';
+
   const db = getAdminDb();
   const [taskSnap, convSnap] = await Promise.all([
     db.collection('tasks').doc(taskId).get(),
-    db.collection('whatsapp_conversations').doc(conversationId).get(),
+    db.collection(convCollection).doc(conversationId).get(),
   ]);
   if (!taskSnap.exists || !convSnap.exists) {
     return NextResponse.json({ error: 'not_found' }, { status: 404 });
@@ -39,7 +46,7 @@ export async function GET(request: NextRequest) {
   // desc + reverse = the LAST 100 messages (asc+limit would return the FIRST 100
   // and silently hide recent messages in long conversations).
   const msgsSnap = await db
-    .collection('whatsapp_messages')
+    .collection(msgCollection)
     .where('conversationId', '==', conversationId)
     .orderBy('timestamp', 'desc')
     .limit(100)
@@ -60,8 +67,9 @@ export async function GET(request: NextRequest) {
     };
   });
 
-  const expiresAt = conv.serviceWindowExpiresAt?.toMillis?.() ?? 0;
-  const windowOpen = conv.isInServiceWindow === true && expiresAt > Date.now();
+  // Gateway (unofficial transport) has no 24h service window — always sendable.
+  const expiresAt = isGateway ? 0 : (conv.serviceWindowExpiresAt?.toMillis?.() ?? 0);
+  const windowOpen = isGateway ? true : (conv.isInServiceWindow === true && expiresAt > Date.now());
 
   return NextResponse.json({
     messages,

@@ -5,6 +5,9 @@ import { samePhoneNumber } from '@/lib/phone';
 import { sendTextMessage } from '@/lib/whatsapp-api';
 import { saveOutboundMessage } from '@/lib/whatsapp-firestore';
 import { rateLimit } from '@/lib/rate-limiter';
+import { sendWahaText } from '@/lib/gateway/waha-client';
+import { saveGatewayOutboundMessage } from '@/lib/gateway/save';
+import { normalizePhoneForConversationId } from '@/lib/gateway/normalize';
 
 // POST /api/whatsapp/task-send  { taskId, conversationId, text }
 // Lets the assigned designer (or an operator) send a free-form text message to
@@ -28,10 +31,15 @@ export async function POST(request: NextRequest) {
   const limited = rateLimit(`task-send:${actor.uid}`, { maxRequests: 20, windowMs: 60_000 });
   if (limited) return limited;
 
+  // Gateway (WAHA) threads carry a compound `session__phone` id + live in their own
+  // collection; self-detect the transport from the id.
+  const isGateway = conversationId.includes('__');
+  const convCollection = isGateway ? 'gateway_conversations' : 'whatsapp_conversations';
+
   const db = getAdminDb();
   const [taskSnap, convSnap] = await Promise.all([
     db.collection('tasks').doc(taskId).get(),
-    db.collection('whatsapp_conversations').doc(conversationId).get(),
+    db.collection(convCollection).doc(conversationId).get(),
   ]);
   if (!taskSnap.exists || !convSnap.exists) {
     return NextResponse.json({ error: 'not_found' }, { status: 404 });
@@ -46,7 +54,36 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'conversation_mismatch' }, { status: 403 });
   }
 
-  // Free-form text needs the 24h customer-service window open.
+  // Gateway transport: no 24h window; send via the personal number. Session/phone/
+  // brand are derived from the EXISTING gateway doc (never client input), mirroring
+  // /api/waha/send's security anchor.
+  if (isGateway) {
+    const session = String(conv.channelNumberId || '');
+    const phone = normalizePhoneForConversationId(conv.clientPhone);
+    if (!session || !phone) {
+      return NextResponse.json({ error: 'conversation missing session/phone' }, { status: 422 });
+    }
+    try {
+      const messageId = await sendWahaText(session, phone, text);
+      await saveGatewayOutboundMessage({
+        session,
+        brandId: conv.brandId || 'unknown',
+        channelNumberDisplay: conv.channelNumberDisplay ?? null,
+        customerPhone: phone,
+        conversationId,
+        text,
+        providerMessageId: messageId || '',
+        sentBy: actor.uid, // authenticated task-actor uid, never client-supplied
+        sentByName: actor.name,
+      });
+      return NextResponse.json({ success: true, messageId });
+    } catch (error) {
+      console.error('[task-send] gateway send error', error);
+      return NextResponse.json({ error: 'send failed' }, { status: 502 });
+    }
+  }
+
+  // Free-form text needs the 24h customer-service window open (official transport).
   const expiresAt = conv.serviceWindowExpiresAt?.toMillis?.() ?? 0;
   const windowOpen = conv.isInServiceWindow === true && expiresAt > Date.now();
   if (!windowOpen) {

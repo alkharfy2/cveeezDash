@@ -122,7 +122,10 @@ export const CHANNELS: Record<WhatsAppChannel, ChannelConfig> = {
     uploadEndpoint: '/api/waha/upload-send',
     conversationsEndpoint: '/api/waha/conversations',
     leadStatusEndpoint: '/api/whatsapp/lead-status',
-    enableTasks: false,
+    // Gateway threads can be linked to tasks: the reverse-link button + task read/
+    // reply are channel-aware (gateway ids are compound `session__phone`, so the
+    // task-messages / task-send routes self-detect the gateway transport).
+    enableTasks: true,
     enableRegisterSale: false,
   },
 };

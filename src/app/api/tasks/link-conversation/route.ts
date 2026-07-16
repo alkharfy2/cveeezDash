@@ -28,6 +28,18 @@ export async function POST(request: NextRequest) {
   const db = getAdminDb();
   const taskRef = db.collection('tasks').doc(taskId);
 
+  // Gateway threads carry a compound `session__phone` id and live in
+  // gateway_conversations. Validate the id resolves there before persisting so a
+  // bad compound id can't be stored (which would 404 every downstream reader).
+  // Bare-phone ids (official cveeez/promptmaster) keep the prior no-validate path.
+  const isGateway = conversationId.includes('__');
+  if (isGateway) {
+    const gwSnap = await db.collection('gateway_conversations').doc(conversationId).get();
+    if (!gwSnap.exists) {
+      return NextResponse.json({ error: 'CONVERSATION_NOT_FOUND' }, { status: 404 });
+    }
+  }
+
   try {
     const snap = await taskRef.get();
     if (!snap.exists) {
