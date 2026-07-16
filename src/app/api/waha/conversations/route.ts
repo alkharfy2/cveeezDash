@@ -1,30 +1,94 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
+import { Timestamp } from 'firebase-admin/firestore';
 
 export const dynamic = 'force-dynamic';
 
-// PATCH /api/waha/conversations — mark a gateway conversation read (clear unreadCount).
+const CONV_COLLECTION = 'gateway_conversations';
+
+// PATCH /api/waha/conversations — gateway conversation mutations.
+// Parity with the messenger route (markRead / updateStatus / updateTags / assign /
+// toggleAiPause), all Admin-SDK writes to gateway_conversations. Gateway is an
+// unofficial personal-number transport with no ad attribution, so the WhatsApp
+// route's phone-CAPI / feedback side-effects are intentionally NOT run here — the
+// sale + Purchase path lives in the (gateway-aware) register-sale route.
+// Unknown actions return 400 (not a misleading { ok: true }) so a missing feature
+// surfaces as an error toast instead of silently discarding the moderator's edit.
 export async function PATCH(request: NextRequest) {
   const auth = await requireOperator(request);
   if (auth instanceof NextResponse) return auth;
-  let body: { conversationId?: string; action?: string };
+
+  let body: Record<string, unknown>;
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: 'bad json' }, { status: 400 });
   }
+
   const conversationId = String(body.conversationId || '');
+  const action = String(body.action || '');
   const phonePart = conversationId.split('__').slice(1).join('__');
   if (!conversationId.includes('__') || !/^\d{10,15}$/.test(phonePart)) {
     return NextResponse.json({ error: 'bad id' }, { status: 400 });
   }
-  if (body.action === 'markRead') {
-    try {
-      await getAdminDb().collection('gateway_conversations').doc(conversationId).update({ unreadCount: 0 });
-    } catch (e) {
-      console.error('[waha-conversations] markRead failed', e);
-    }
+  if (!action) {
+    return NextResponse.json({ error: 'action مطلوب' }, { status: 400 });
   }
-  return NextResponse.json({ ok: true });
+
+  const ref = getAdminDb().collection(CONV_COLLECTION).doc(conversationId);
+  const now = Timestamp.now();
+
+  try {
+    switch (action) {
+      case 'markRead':
+        await ref.set({ unreadCount: 0, updatedAt: now }, { merge: true });
+        break;
+
+      case 'updateStatus': {
+        const status = String(body.status || '');
+        if (!['active', 'waiting', 'resolved'].includes(status)) {
+          return NextResponse.json({ error: 'Invalid status' }, { status: 400 });
+        }
+        await ref.set({ status, updatedAt: now }, { merge: true });
+        break;
+      }
+
+      case 'updateTags': {
+        const { tags } = body;
+        if (!Array.isArray(tags)) {
+          return NextResponse.json({ error: 'tags must be array' }, { status: 400 });
+        }
+        await ref.set({ tags, updatedAt: now }, { merge: true });
+        break;
+      }
+
+      case 'assign': {
+        const moderatorId = body.moderatorId as string | undefined;
+        const moderatorName = body.moderatorName as string | undefined;
+        if (!moderatorId || !moderatorName) {
+          return NextResponse.json({ error: 'moderatorId و moderatorName مطلوبان' }, { status: 400 });
+        }
+        await ref.set(
+          { assignedModerator: moderatorId, assignedModeratorName: moderatorName, updatedAt: now },
+          { merge: true }
+        );
+        break;
+      }
+
+      case 'toggleAiPause': {
+        const paused = body.paused === true;
+        await ref.set({ aiPaused: paused, updatedAt: now }, { merge: true });
+        break;
+      }
+
+      default:
+        return NextResponse.json({ error: `إجراء غير مدعوم على البوابة: ${action}` }, { status: 400 });
+    }
+  } catch (e) {
+    console.error('[waha-conversations] update failed', action, e);
+    return NextResponse.json({ error: 'فشل تحديث المحادثة' }, { status: 500 });
+  }
+
+  return NextResponse.json({ success: true, ok: true });
 }

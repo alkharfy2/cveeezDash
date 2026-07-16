@@ -1,3 +1,4 @@
+import { FieldValue } from 'firebase-admin/firestore';
 import { getDb, normalizePhone, stripPlus, Timestamp } from './db';
 import type { WhatsAppConversationStatus } from '../types';
 
@@ -90,6 +91,39 @@ export async function updateConversationTags(conversationId: string, tags: strin
     tags,
     updatedAt: Timestamp.now(),
   });
+}
+
+// Additive tag mutation — used by AUTOMATION (auto-taggers, pipelines) so a single
+// tag can be added/removed without clobbering the moderator's manually-set array the
+// way updateConversationTags (full overwrite) does. Collection-aware so it works on
+// every channel (whatsapp_/sales_whatsapp_/messenger_/gateway_conversations). Uses
+// set+merge so it's safe even when the doc has no `tags` field yet (e.g. gateway).
+export async function addConversationTags(
+  conversationId: string,
+  tags: string[],
+  collection = 'whatsapp_conversations'
+): Promise<void> {
+  const clean = tags.filter(Boolean);
+  if (!clean.length) return;
+  const db = getDb();
+  await db.collection(collection).doc(conversationId).set(
+    { tags: FieldValue.arrayUnion(...clean), updatedAt: Timestamp.now() },
+    { merge: true }
+  );
+}
+
+export async function removeConversationTags(
+  conversationId: string,
+  tags: string[],
+  collection = 'whatsapp_conversations'
+): Promise<void> {
+  const clean = tags.filter(Boolean);
+  if (!clean.length) return;
+  const db = getDb();
+  await db.collection(collection).doc(conversationId).set(
+    { tags: FieldValue.arrayRemove(...clean), updatedAt: Timestamp.now() },
+    { merge: true }
+  );
 }
 
 export async function updateConversationStatus(

@@ -176,6 +176,7 @@ export function ConversationList({
   const gatewayBrands = useGatewayBrands(); // seeds + owner-added, so runtime brands show real label/color
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [activeStatus, setActiveStatus] = useState<string | null>(null);
+  const [activeClassification, setActiveClassification] = useState<string | null>(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [newConvOpen, setNewConvOpen] = useState(false);
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
@@ -270,6 +271,9 @@ export function ConversationList({
     if (activeStatus) {
       result = result.filter(c => c.status === activeStatus);
     }
+    if (activeClassification) {
+      result = result.filter(c => c.clientClassification === activeClassification);
+    }
     if (unreadOnly) {
       result = result.filter(c => c.unreadCount > 0);
     }
@@ -285,7 +289,7 @@ export function ConversationList({
         (qDigits.length >= 4 && c.clientPhone?.replace(/\D/g, '').includes(qDigits)) ||
         c.lastMessage?.toLowerCase().includes(q)
     );
-  }, [conversations, deferredSearchQuery, activeTag, activeStatus, unreadOnly, selectedNumberId, gatewayNumbers]);
+  }, [conversations, deferredSearchQuery, activeTag, activeStatus, activeClassification, unreadOnly, selectedNumberId, gatewayNumbers]);
 
   if (loading) {
     return (
@@ -311,7 +315,7 @@ export function ConversationList({
   // Whether any filter is active (used to hint user that filters are applied when
   // collapsed). Includes the parent-owned mineOnly + moderator filters, which were
   // silently filtering the list with no "filters active" indicator.
-  const hasActiveFilter = !!activeTag || !!activeStatus || unreadOnly ||
+  const hasActiveFilter = !!activeTag || !!activeStatus || !!activeClassification || unreadOnly ||
     (channelFilter && channelFilter !== 'all') || !!monthFilter ||
     mineOnly || !!selectedModeratorId;
 
@@ -319,6 +323,7 @@ export function ConversationList({
   const clearAllFilters = () => {
     setActiveTag(null);
     setActiveStatus(null);
+    setActiveClassification(null);
     setUnreadOnly(false);
     setShowMoreTags(false);
     onChannelFilterChange?.('all');
@@ -538,6 +543,31 @@ export function ConversationList({
               <span className="inline-block w-1.5 h-1.5 rounded-full me-1 bg-emerald-500" />
               غير مقروء
             </button>
+          </div>
+
+          {/* Classification Filter — the AI heat signal (hot/warm/cold/urgent). It is
+              rendered as a row badge but had no filter until now; note it is only
+              auto-populated on the official cveeez channel today. */}
+          <div className="flex gap-1 flex-wrap items-center">
+            <span className="text-[10px] text-muted-foreground me-0.5">🤖</span>
+            {([
+              { id: 'hot', label: '🔥 ساخن', color: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400' },
+              { id: 'warm', label: '🟡 دافئ', color: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400' },
+              { id: 'cold', label: '🔵 بارد', color: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400' },
+              { id: 'urgent', label: '⚡ عاجل', color: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400' },
+            ] as const).map(cl => (
+              <button
+                key={cl.id}
+                aria-pressed={activeClassification === cl.id}
+                onClick={() => setActiveClassification(activeClassification === cl.id ? null : cl.id)}
+                className={cn(
+                  'px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap border transition-all shrink-0',
+                  activeClassification === cl.id ? cl.color + ' border-current font-medium' : 'bg-transparent border-slate-200 dark:border-slate-700 text-muted-foreground hover:bg-slate-50 dark:hover:bg-slate-800'
+                )}
+              >
+                {cl.label}
+              </button>
+            ))}
           </div>
 
           {/* Tag Filter — wraps on all sizes (was sm:flex-nowrap + overflow-x-auto,
