@@ -198,6 +198,7 @@ export function ConversationList({
   const [activeTag, setActiveTag] = useState<string | null>(null);
   const [activeStatus, setActiveStatus] = useState<string | null>(null);
   const [activeClassification, setActiveClassification] = useState<string | null>(null);
+  const [hotNotPurchased, setHotNotPurchased] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [newConvOpen, setNewConvOpen] = useState(false);
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
@@ -295,6 +296,13 @@ export function ConversationList({
     if (activeClassification) {
       result = result.filter(c => c.clientClassification === activeClassification);
     }
+    if (hotNotPurchased) {
+      // The single highest-value selling view: leads the AI flagged hot/urgent that
+      // haven't paid yet — work these first.
+      result = result.filter(c =>
+        (c.clientClassification === 'hot' || c.clientClassification === 'urgent') &&
+        !c.tags?.includes('purchased') && !c.tags?.includes('completed'));
+    }
     if (unreadOnly) {
       result = result.filter(c => c.unreadCount > 0);
     }
@@ -310,7 +318,7 @@ export function ConversationList({
         (qDigits.length >= 4 && c.clientPhone?.replace(/\D/g, '').includes(qDigits)) ||
         c.lastMessage?.toLowerCase().includes(q)
     );
-  }, [conversations, deferredSearchQuery, activeTag, activeStatus, activeClassification, unreadOnly, selectedNumberId, gatewayNumbers]);
+  }, [conversations, deferredSearchQuery, activeTag, activeStatus, activeClassification, hotNotPurchased, unreadOnly, selectedNumberId, gatewayNumbers]);
 
   if (loading) {
     return (
@@ -336,7 +344,7 @@ export function ConversationList({
   // Whether any filter is active (used to hint user that filters are applied when
   // collapsed). Includes the parent-owned mineOnly + moderator filters, which were
   // silently filtering the list with no "filters active" indicator.
-  const hasActiveFilter = !!activeTag || !!activeStatus || !!activeClassification || unreadOnly ||
+  const hasActiveFilter = !!activeTag || !!activeStatus || !!activeClassification || hotNotPurchased || unreadOnly ||
     (channelFilter && channelFilter !== 'all') || !!monthFilter ||
     mineOnly || !!selectedModeratorId;
 
@@ -345,6 +353,7 @@ export function ConversationList({
     setActiveTag(null);
     setActiveStatus(null);
     setActiveClassification(null);
+    setHotNotPurchased(false);
     setUnreadOnly(false);
     setShowMoreTags(false);
     onChannelFilterChange?.('all');
@@ -565,6 +574,22 @@ export function ConversationList({
               غير مقروء
             </button>
           </div>
+
+          {/* Selling segment — the highest-value quick view: hot/urgent leads that
+              haven't paid yet. One click to work the pipeline top-down. */}
+          <button
+            aria-pressed={hotNotPurchased}
+            onClick={() => setHotNotPurchased(v => !v)}
+            className={cn(
+              'px-2.5 py-1 rounded-full text-[11px] whitespace-nowrap border transition-all shrink-0 w-fit font-medium',
+              hotNotPurchased
+                ? 'bg-gradient-to-l from-red-100 to-amber-100 text-red-700 border-red-300 dark:from-red-900/40 dark:to-amber-900/30 dark:text-red-300 dark:border-red-700'
+                : 'bg-transparent border-slate-200 dark:border-slate-700 text-muted-foreground hover:bg-slate-50 dark:hover:bg-slate-800'
+            )}
+            title="العملاء الساخنون اللي لسه ما اشتروش — اشتغل عليهم الأول"
+          >
+            🔥 ساخن ولم يشترِ
+          </button>
 
           {/* Classification Filter — the AI heat signal (hot/warm/cold/urgent). It is
               rendered as a row badge but had no filter until now; note it is only

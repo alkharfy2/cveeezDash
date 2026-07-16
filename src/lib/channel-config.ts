@@ -126,7 +126,9 @@ export const CHANNELS: Record<WhatsAppChannel, ChannelConfig> = {
     // reply are channel-aware (gateway ids are compound `session__phone`, so the
     // task-messages / task-send routes self-detect the gateway transport).
     enableTasks: true,
-    enableRegisterSale: false,
+    // Gateway sales are captured internally (sales row → revenue/reports/payroll)
+    // and fire a phone-matched Facebook Purchase (no ctwaClid → advanced matching).
+    enableRegisterSale: true,
   },
 };
 

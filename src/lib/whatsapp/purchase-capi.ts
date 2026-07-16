@@ -4,8 +4,15 @@ import { sendPurchaseEvent, type ConversionResult } from '../facebook-conversion
 
 /** Diagnostic: why does a "completed" conversation skip the Purchase? Shows the
  *  sales rows + their finalAmount + the client's totalSpent for a conversation. */
+// Gateway threads carry a compound `session__phone` id and live in their own
+// collection — resolve the client/phone from there, else the whatsapp_conversations
+// lookup returns null and the Purchase is skipped for a real gateway sale.
+function collectionForConversation(conversationId: string): string {
+  return conversationId.includes('__') ? 'gateway_conversations' : 'whatsapp_conversations';
+}
+
 export async function diagnoseSaleValue(conversationId: string): Promise<Record<string, unknown>> {
-  const data = await getClientForConversation(conversationId);
+  const data = await getClientForConversation(conversationId, collectionForConversation(conversationId));
   const conversation = data?.conversation as Record<string, unknown> | undefined;
   const client = data?.client as Record<string, unknown> | null;
   const out: Record<string, unknown> = {
@@ -63,7 +70,7 @@ export async function sendConversationPurchase(
   conversationId: string,
   overrides: ConversationPurchaseOverrides = {}
 ): Promise<ConversionResult> {
-  const data = await getClientForConversation(conversationId);
+  const data = await getClientForConversation(conversationId, collectionForConversation(conversationId));
   const conversation = data?.conversation as Record<string, unknown> | undefined;
   const client = data?.client as Record<string, unknown> | null;
 

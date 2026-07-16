@@ -27,13 +27,18 @@ interface RegisterSaleDialogProps {
   userId: string;
   userName: string;
   policySentAt?: { seconds: number } | null;
+  /** Conversation channel — gateway (WAHA) sales still create the sale row + fire the
+   *  Purchase, but skip the delivery-policy auto-send (it targets the official Meta
+   *  number + writes whatsapp_conversations, neither valid for a gateway thread). */
+  channel?: string;
   /** Optional controlled open — lets the parent auto-open it (e.g. when the lead
    *  stage is set to "تم البيع"). Falls back to internal state + the 🛒 trigger. */
   open?: boolean;
   onOpenChange?: (v: boolean) => void;
 }
 
-export function RegisterSaleDialog({ clientName, clientPhone, conversationId, userId, userName, policySentAt, open: controlledOpen, onOpenChange }: RegisterSaleDialogProps) {
+export function RegisterSaleDialog({ clientName, clientPhone, conversationId, userId, userName, policySentAt, channel, open: controlledOpen, onOpenChange }: RegisterSaleDialogProps) {
+  const isGateway = channel === 'gateway';
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
   const setOpen = (v: boolean) => { if (onOpenChange) onOpenChange(v); else setInternalOpen(v); };
@@ -103,8 +108,10 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || 'فشل تسجيل البيع');
 
-      // Send delivery policy message if checkbox is checked and not already sent
-      if (sendPolicy && !policyAlreadySent) {
+      // Send delivery policy message if checkbox is checked and not already sent.
+      // Gateway threads are excluded: the send would go out via the official Meta
+      // number and the policySentAt write targets whatsapp_conversations (wrong doc).
+      if (sendPolicy && !policyAlreadySent && !isGateway) {
         try {
           const phoneDigits = clientPhone.replace(/\D/g, '');
           await apiFetch('/api/whatsapp/send', {
@@ -262,17 +269,19 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
             </div>
           )}
 
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="sendPolicy"
-              checked={sendPolicy && !policyAlreadySent}
-              onCheckedChange={(checked) => setSendPolicy(checked === true)}
-              disabled={policyAlreadySent}
-            />
-            <Label htmlFor="sendPolicy" className="text-xs cursor-pointer">
-              {policyAlreadySent ? '✅ تم إرسال سياسة التسليم مسبقاً' : '📋 إرسال سياسة التسليم للعميل بعد البيع'}
-            </Label>
-          </div>
+          {!isGateway && (
+            <div className="flex items-center gap-2">
+              <Checkbox
+                id="sendPolicy"
+                checked={sendPolicy && !policyAlreadySent}
+                onCheckedChange={(checked) => setSendPolicy(checked === true)}
+                disabled={policyAlreadySent}
+              />
+              <Label htmlFor="sendPolicy" className="text-xs cursor-pointer">
+                {policyAlreadySent ? '✅ تم إرسال سياسة التسليم مسبقاً' : '📋 إرسال سياسة التسليم للعميل بعد البيع'}
+              </Label>
+            </div>
+          )}
 
           <Button
             onClick={handleSubmit}
