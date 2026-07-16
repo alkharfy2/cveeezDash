@@ -273,6 +273,13 @@ export async function saveFeedbackRating(
   const convRef = db.collection('whatsapp_conversations').doc(conversationId);
   await convRef.update({ feedbackRating: rating, feedbackLabel: ratingLabel, feedbackAt: now, updatedAt: now });
 
+  // Auto-tag «مقيّمة/rated» once the client rates — this was a filter chip with no
+  // writer anywhere (a permanently-empty filter). Additive so it never clobbers tags.
+  try {
+    const { addConversationTags } = await import('./conversations');
+    await addConversationTags(conversationId, ['rated']);
+  } catch { /* non-fatal */ }
+
   const convSnap = await convRef.get();
   const conv = convSnap.data();
   await db.collection('whatsapp_feedback').add({

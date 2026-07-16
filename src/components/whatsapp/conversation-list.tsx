@@ -130,6 +130,27 @@ const TAG_EMOJI: Record<string, string> = {
   rated: '⭐',
 };
 
+// Per-category row tint (priority: first match wins). Gives EVERY category a visible
+// payoff so a manually-applied vip/urgent/support tag is spotted at a glance — not
+// just purchased/completed. Colors mirror the filter-chip palette (ALL_TAGS below).
+// Static literals so Tailwind's purge keeps them.
+const ROW_TINT: Array<{ tag: string; cls: string }> = [
+  { tag: 'bad_client', cls: 'bg-slate-100 dark:bg-slate-800/40 hover:bg-slate-200 dark:hover:bg-slate-800/60' },
+  { tag: 'purchased', cls: 'bg-sky-50 dark:bg-sky-900/20 hover:bg-sky-100 dark:hover:bg-sky-900/30' },
+  { tag: 'completed', cls: 'bg-sky-50 dark:bg-sky-900/20 hover:bg-sky-100 dark:hover:bg-sky-900/30' },
+  { tag: 'urgent', cls: 'bg-red-50 dark:bg-red-900/15 hover:bg-red-100 dark:hover:bg-red-900/25' },
+  { tag: 'vip', cls: 'bg-amber-50 dark:bg-amber-900/15 hover:bg-amber-100 dark:hover:bg-amber-900/25' },
+  { tag: 'support', cls: 'bg-blue-50 dark:bg-blue-900/15 hover:bg-blue-100 dark:hover:bg-blue-900/25' },
+  { tag: 'sales', cls: 'bg-green-50 dark:bg-green-900/15 hover:bg-green-100 dark:hover:bg-green-900/25' },
+  { tag: 'inquiry', cls: 'bg-purple-50 dark:bg-purple-900/15 hover:bg-purple-100 dark:hover:bg-purple-900/25' },
+];
+
+function rowTint(tags?: string[]): string {
+  if (!tags?.length) return '';
+  for (const { tag, cls } of ROW_TINT) if (tags.includes(tag)) return cls;
+  return '';
+}
+
 function formatTime(ts: { seconds: number } | null): string {
   if (!ts?.seconds) return '';
   const date = new Date(ts.seconds * 1000);
@@ -657,7 +678,7 @@ export function ConversationList({
                   // (near-virtualization, zero JS); intrinsic-size ~72px keeps the
                   // scrollbar stable; falls back to normal where unsupported.
                   'w-full flex items-start gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2.5 sm:py-3 text-start cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 group [content-visibility:auto] [contain-intrinsic-size:auto_72px]',
-                  (conv.tags?.includes('purchased') || conv.tags?.includes('completed')) && 'bg-sky-50 dark:bg-sky-900/20 hover:bg-sky-100 dark:hover:bg-sky-900/30',
+                  rowTint(conv.tags),
                   selectedId === conv.id && (!selectedChannel || selectedChannel === conv.channel) && 'bg-emerald-50 dark:bg-emerald-900/20 hover:bg-emerald-50 dark:hover:bg-emerald-900/20',
                   chConfig && `border-s-[3px] ${chConfig.borderColor}`
                 )}

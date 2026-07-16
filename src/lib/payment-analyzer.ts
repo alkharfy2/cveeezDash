@@ -430,6 +430,19 @@ export async function analyzeAndProcessPayment(params: {
           console.error('Failed to update conversation payment flag:', convErr);
         }
 
+        // Auto-tag «اشترى/purchased» on a confident payment so the inbox filter + row
+        // color populate without manual clicking (additive arrayUnion, never clobbers
+        // manual tags). Low-confidence detections are left untagged to avoid false
+        // positives. No CAPI fires here — that stays on the register-sale / completed path.
+        if (paymentData.confidence !== 'low') {
+          try {
+            const { addConversationTags } = await import('@/lib/whatsapp/conversations');
+            await addConversationTags(conversationId, ['purchased']);
+          } catch (tagErr) {
+            console.error('Failed to auto-tag purchased:', tagErr);
+          }
+        }
+
         // 9. Auto-reply to client confirming payment receipt
         if (paymentData.amount && paymentData.confidence !== 'low') {
           try {

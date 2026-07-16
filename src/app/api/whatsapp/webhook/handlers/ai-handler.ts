@@ -1439,6 +1439,15 @@ export function scheduleAiProcessing(
                 classifiedAt: TsCls.now(),
               });
 
+              // Mirror the top «urgent» heat into the «عاجل/urgent» category tag so it
+              // gets the red row tint + appears in the tag filter (additive, non-fatal).
+              if (clsResult.classification === 'urgent') {
+                try {
+                  const { addConversationTags } = await import('@/lib/whatsapp/conversations');
+                  await addConversationTags(conversationId, ['urgent']);
+                } catch { /* non-fatal */ }
+              }
+
               // Notify moderator if hot or urgent
               if (clsResult.classification === 'hot' || clsResult.classification === 'urgent') {
                 const modId = convClsData?.assignedModerator;

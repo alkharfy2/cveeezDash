@@ -99,6 +99,17 @@ export async function createEscalation(data: {
     console.error('Failed to update conversation escalation flag:', err);
   }
 
+  // Auto-tag the conversation so an escalation is visible in the inbox category
+  // filter + row color: vip_client→vip, high_value→sales, everything else = needs
+  // a human = support. Additive (arrayUnion) so it never clobbers manual tags.
+  try {
+    const escTag = data.reason === 'vip_client' ? 'vip'
+      : data.reason === 'high_value' ? 'sales'
+      : 'support';
+    const { addConversationTags } = await import('@/lib/whatsapp/conversations');
+    await addConversationTags(data.conversationId, [escTag]);
+  } catch { /* non-fatal */ }
+
   // Send notification to assigned moderator
   if (moderator) {
     const reasonLabels: Record<EscalationReason, string> = {
