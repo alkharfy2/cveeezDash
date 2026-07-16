@@ -47,6 +47,10 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
   const setOpen = (v: boolean) => { if (onOpenChange) onOpenChange(v); else setInternalOpen(v); };
   const [loading, setLoading] = useState(false);
   const [packageId, setPackageId] = useState<string>('');
+  // Gateway is multi-brand — the Cveeez SALE_PACKAGES don't fit every brand's price,
+  // so a «مبلغ مخصص» option lets the moderator enter any amount + service name.
+  const [customAmount, setCustomAmount] = useState('');
+  const [customName, setCustomName] = useState('');
   const [promoCode, setPromoCode] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<string>('');
   const [paymentStatus, setPaymentStatus] = useState<string>('pending');
@@ -72,14 +76,21 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
   const { toast } = useToast();
   const firestore = useFirestore();
 
+  const isCustom = packageId === 'custom';
   const selectedPkg = SALE_PACKAGES.find(p => p.id === packageId);
   const discount = PROMO_CODES[promoCode.toUpperCase()] || 0;
-  const originalPrice = selectedPkg?.price || 0;
+  const originalPrice = isCustom ? (Number(customAmount) || 0) : (selectedPkg?.price || 0);
   const finalAmount = Math.max(0, originalPrice - discount);
+  const effectivePackageName = isCustom ? (customName.trim() || 'مبلغ مخصص') : (selectedPkg?.name || packageId);
+  const hasSummary = !!selectedPkg || (isCustom && originalPrice > 0);
 
   const handleSubmit = async () => {
     if (!packageId) {
       toast({ variant: 'destructive', title: 'خطأ', description: 'اختر الباقة' });
+      return;
+    }
+    if (isCustom && !(Number(customAmount) > 0)) {
+      toast({ variant: 'destructive', title: 'خطأ', description: 'أدخل مبلغ صحيح' });
       return;
     }
     setLoading(true);
@@ -97,7 +108,7 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
           channel: channel || null,
           brandId: brandId || null,
           packageId,
-          packageName: selectedPkg?.name || packageId,
+          packageName: effectivePackageName,
           originalPrice,
           promoCode: promoCode.toUpperCase() || null,
           discount: discount || 0,
@@ -141,7 +152,7 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
         }
       }
       // Only claim the policy was sent if the send actually succeeded.
-      toast({ title: 'تم تسجيل البيع', description: `${selectedPkg?.name} - ${finalAmount} ج.م${policyActuallySent ? ' + تم إرسال سياسة التسليم' : ''}` });
+      toast({ title: 'تم تسجيل البيع', description: `${effectivePackageName} - ${finalAmount} ج.م${policyActuallySent ? ' + تم إرسال سياسة التسليم' : ''}` });
       setOpen(false);
       resetForm();
     } catch (err) {
@@ -154,6 +165,8 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
 
   const resetForm = () => {
     setPackageId('');
+    setCustomAmount('');
+    setCustomName('');
     setPromoCode('');
     setPaymentMethod('');
     setPaymentStatus('pending');
@@ -201,9 +214,38 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
                     {pkg.name} — {pkg.price} ج.م
                   </SelectItem>
                 ))}
+                {/* Gateway is multi-brand — allow a free amount for brands whose prices
+                    differ from the Cveeez packages. */}
+                {isGateway && <SelectItem value="custom">✏️ مبلغ مخصص</SelectItem>}
               </SelectContent>
             </Select>
           </div>
+
+          {isCustom && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs">المبلغ (ج.م) *</Label>
+                <Input
+                  type="number"
+                  inputMode="numeric"
+                  value={customAmount}
+                  onChange={e => setCustomAmount(e.target.value)}
+                  placeholder="مثال 300"
+                  dir="ltr"
+                  className="h-8 text-sm"
+                />
+              </div>
+              <div>
+                <Label className="text-xs">اسم الخدمة (اختياري)</Label>
+                <Input
+                  value={customName}
+                  onChange={e => setCustomName(e.target.value)}
+                  placeholder="مثال: تصميم سيرة"
+                  className="h-8 text-sm"
+                />
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -258,7 +300,7 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
             />
           </div>
 
-          {selectedPkg && (
+          {hasSummary && (
             <div className="bg-orange-50 dark:bg-orange-950/30 rounded-lg p-3 text-sm">
               <div className="flex justify-between">
                 <span>السعر الأصلي:</span>
@@ -293,7 +335,7 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
 
           <Button
             onClick={handleSubmit}
-            disabled={loading || !packageId}
+            disabled={loading || !packageId || (isCustom && !(Number(customAmount) > 0))}
             className="w-full bg-orange-600 hover:bg-orange-700"
           >
             {loading ? <Loader2 className="h-4 w-4 animate-spin ml-2" /> : <ShoppingCart className="h-4 w-4 ml-2" />}

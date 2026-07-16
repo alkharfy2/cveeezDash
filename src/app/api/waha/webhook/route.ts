@@ -6,6 +6,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { saveGatewayInboundMessage, updateGatewayMessageMedia, assignGatewayConversation, saveGatewayPhoneOutbound } from '@/lib/gateway/save';
 import { downloadWahaMediaToR2 } from '@/lib/gateway/waha-client';
 import { generateAndSaveGatewaySuggestion } from '@/lib/gateway/gateway-ai';
+import { classifyConversationIfDue } from '@/lib/whatsapp/classify-conversation';
 import { isAttendanceSession, handleAttendanceInbound } from '@/lib/attendance/employee-checkin';
 import type { WahaWebhookEnvelope, WahaMessagePayload } from '@/lib/types/gateway';
 
@@ -126,6 +127,13 @@ export async function POST(request: NextRequest) {
       return t ? t * 1000 : Date.now();
     })();
     after(() => generateAndSaveGatewaySuggestion(conversationId, messageDocId, brandId, channelNumberId, triggerTsMs));
+    // Client heat classification (hot/warm/cold/urgent) so the inbox heat filter works on
+    // gateway too. Throttled + kill-switch inside the helper; runs for all brands (not only
+    // AI-enabled ones), and marks an urgent conversation with the «عاجل» tag. Text-gated
+    // like the official/messenger paths — media-only inbound has no history to classify.
+    if (res.messageType === 'text' && res.text?.trim()) {
+      after(() => classifyConversationIfDue(conversationId, 'gateway_conversations', 'gateway_messages'));
+    }
     // Per-brand auto-distribution (Phase-6): assign the conversation to a moderator allowed on this
     // brand (once). Idempotent — skips if already assigned. Distribution settings gate it internally.
     after(() => assignGatewayConversation(conversationId, brandId));

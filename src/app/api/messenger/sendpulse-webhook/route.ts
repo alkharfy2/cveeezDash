@@ -149,6 +149,11 @@ export async function POST(request: NextRequest) {
           } catch (err) {
             console.error('SendPulse suggestion failed (non-fatal):', err);
           }
+          // Heat classification so the inbox heat filter works on messenger too.
+          try {
+            const { classifyConversationIfDue } = await import('@/lib/whatsapp/classify-conversation');
+            await classifyConversationIfDue(convKey, 'messenger_conversations', 'messenger_messages', clientName || undefined);
+          } catch { /* non-fatal */ }
         });
       }
     } catch (err) {

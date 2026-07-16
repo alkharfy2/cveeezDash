@@ -101,6 +101,11 @@ export async function POST(request: NextRequest) {
           } catch (e) {
             console.error('Messenger suggestion scheduling failed (non-fatal):', e);
           }
+          // Heat classification so the inbox heat filter works on messenger too.
+          try {
+            const { classifyConversationIfDue } = await import('@/lib/whatsapp/classify-conversation');
+            await classifyConversationIfDue(psid, 'messenger_conversations', 'messenger_messages');
+          } catch { /* non-fatal */ }
         });
       }
     }
