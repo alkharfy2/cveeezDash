@@ -2270,8 +2270,12 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                         method: 'PATCH',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ conversationId: conversation?.id, action: 'updateTags', tags: next }),
-                      });
-                      const result = await res.json();
+                      }).catch(() => null);
+                      const result = res ? await res.json().catch(() => ({})) : {};
+                      if (!res || !res.ok) {
+                        toast({ title: 'فشل حفظ التصنيف ⚠️', description: 'تأكد من الاتصال وحاول مرة أخرى', variant: 'destructive' });
+                        return;
+                      }
                       if (result.feedbackSent) {
                         toast({ title: 'تم إرسال طلب تقييم للعميل ⭐' });
                       } else if (result.feedbackReason === 'already_sent') {

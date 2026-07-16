@@ -116,6 +116,7 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
       // Send delivery policy message if checkbox is checked and not already sent.
       // Gateway threads are excluded: the send would go out via the official Meta
       // number and the policySentAt write targets whatsapp_conversations (wrong doc).
+      let policyActuallySent = false;
       if (sendPolicy && !policyAlreadySent && !isGateway) {
         try {
           const phoneDigits = clientPhone.replace(/\D/g, '');
@@ -133,13 +134,14 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
           await updateDoc(doc(firestore, 'whatsapp_conversations', conversationId), {
             policySentAt: Timestamp.now(),
           });
+          policyActuallySent = true;
         } catch (policyErr) {
           console.error('Error sending delivery policy:', policyErr);
           toast({ variant: 'destructive', title: 'تنبيه', description: 'تم تسجيل البيع لكن فشل إرسال سياسة التسليم' });
         }
       }
-      const policyWasSent = sendPolicy && !isGateway && !policyAlreadySent;
-      toast({ title: 'تم تسجيل البيع', description: `${selectedPkg?.name} - ${finalAmount} ج.م${policyWasSent ? ' + تم إرسال سياسة التسليم' : ''}` });
+      // Only claim the policy was sent if the send actually succeeded.
+      toast({ title: 'تم تسجيل البيع', description: `${selectedPkg?.name} - ${finalAmount} ج.م${policyActuallySent ? ' + تم إرسال سياسة التسليم' : ''}` });
       setOpen(false);
       resetForm();
     } catch (err) {

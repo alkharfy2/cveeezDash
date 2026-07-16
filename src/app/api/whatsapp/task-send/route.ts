@@ -63,8 +63,17 @@ export async function POST(request: NextRequest) {
     if (!session || !phone) {
       return NextResponse.json({ error: 'conversation missing session/phone' }, { status: 422 });
     }
+    // Send and mirror-save in SEPARATE try/catch (mirrors /api/waha/send): once the
+    // message is delivered we must report success even if the local mirror write
+    // fails, otherwise the designer retries and double-sends to the customer.
+    let messageId: string | null = null;
     try {
-      const messageId = await sendWahaText(session, phone, text);
+      messageId = await sendWahaText(session, phone, text);
+    } catch (error) {
+      console.error('[task-send] gateway send error', error);
+      return NextResponse.json({ error: 'send failed' }, { status: 502 });
+    }
+    try {
       await saveGatewayOutboundMessage({
         session,
         brandId: conv.brandId || 'unknown',
@@ -76,11 +85,10 @@ export async function POST(request: NextRequest) {
         sentBy: actor.uid, // authenticated task-actor uid, never client-supplied
         sentByName: actor.name,
       });
-      return NextResponse.json({ success: true, messageId });
-    } catch (error) {
-      console.error('[task-send] gateway send error', error);
-      return NextResponse.json({ error: 'send failed' }, { status: 502 });
+    } catch (mirrorErr) {
+      console.error('[task-send] gateway mirror save failed (message already sent)', mirrorErr);
     }
+    return NextResponse.json({ success: true, messageId });
   }
 
   // Free-form text needs the 24h customer-service window open (official transport).

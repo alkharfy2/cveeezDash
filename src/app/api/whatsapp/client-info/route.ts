@@ -43,7 +43,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'conversationId و clientId مطلوبان' }, { status: 400 });
     }
 
-    await linkToClient(conversationId, clientId);
+    // Route to the right collection so a gateway compound id (session__phone) can't
+    // mint a phantom whatsapp_conversations doc via set/merge.
+    const linkCollection = conversationId.includes('__') ? 'gateway_conversations' : 'whatsapp_conversations';
+    await linkToClient(conversationId, clientId, linkCollection);
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('Link client error:', error);
