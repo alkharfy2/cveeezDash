@@ -112,20 +112,6 @@ export async function addConversationTags(
   );
 }
 
-export async function removeConversationTags(
-  conversationId: string,
-  tags: string[],
-  collection = 'whatsapp_conversations'
-): Promise<void> {
-  const clean = tags.filter(Boolean);
-  if (!clean.length) return;
-  const db = getDb();
-  await db.collection(collection).doc(conversationId).set(
-    { tags: FieldValue.arrayRemove(...clean), updatedAt: Timestamp.now() },
-    { merge: true }
-  );
-}
-
 export async function updateConversationStatus(
   conversationId: string,
   status: 'active' | 'waiting' | 'resolved'
@@ -137,12 +123,20 @@ export async function updateConversationStatus(
   });
 }
 
-export async function linkToClient(conversationId: string, clientId: string): Promise<void> {
+// Collection-aware + set/merge: a gateway conversationId (session__phone) does NOT
+// exist in whatsapp_conversations, so the old .update() there threw NOT_FOUND and
+// (via getClientForConversation → sendConversationPurchase) silently skipped the
+// Facebook Purchase for any gateway sale whose customer is a known `clients` doc.
+export async function linkToClient(
+  conversationId: string,
+  clientId: string,
+  collection = 'whatsapp_conversations'
+): Promise<void> {
   const db = getDb();
-  await db.collection('whatsapp_conversations').doc(conversationId).update({
-    clientId,
-    updatedAt: Timestamp.now(),
-  });
+  await db.collection(collection).doc(conversationId).set(
+    { clientId, updatedAt: Timestamp.now() },
+    { merge: true }
+  );
 }
 
 export async function findClientByPhone(phone: string): Promise<string | null> {

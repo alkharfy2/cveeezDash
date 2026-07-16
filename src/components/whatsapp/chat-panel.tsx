@@ -2220,6 +2220,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                 userName={conversation.assignedModeratorName || 'مشرف'}
                 policySentAt={conversation.policySentAt}
                 channel={channel}
+                brandId={conversation.brandId}
                 open={saleDialogOpen}
                 onOpenChange={setSaleDialogOpen}
               />
@@ -3472,6 +3473,7 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
                   userName={conversation.assignedModeratorName || 'مشرف'}
                   policySentAt={conversation.policySentAt}
                   channel={channel}
+                  brandId={conversation.brandId}
                 />
                 <span className="text-sm font-medium">تسجيل بيع</span>
               </div>

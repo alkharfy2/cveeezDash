@@ -177,7 +177,7 @@ export async function getClientForConversation(
       const clientDoc = await db.collection('clients').doc(clientId).get();
       if (clientDoc.exists) {
         client = { id: clientDoc.id, ...clientDoc.data() };
-        await linkToClient(conversationId, clientId);
+        await linkToClient(conversationId, clientId, conversationsCollection);
       }
     }
   }

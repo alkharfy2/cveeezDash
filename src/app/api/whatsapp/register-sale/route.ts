@@ -15,6 +15,7 @@ export async function POST(request: NextRequest) {
       clientName, clientPhone, conversationId, packageId, packageName,
       originalPrice, promoCode, discount, finalAmount, currency,
       paymentStatus, paymentMethod, notes, createdBy, createdByName,
+      channel, brandId,
     } = b;
 
     if (!packageId || !conversationId) {
@@ -26,6 +27,10 @@ export async function POST(request: NextRequest) {
       clientName: clientName || null,
       clientPhone: clientPhone || null,
       conversationId,
+      // Transport + gateway brand — so multi-brand gateway sales are attributable
+      // per brand in revenue/reports (null for official channels).
+      channel: channel || null,
+      brandId: brandId || null,
       packageId,
       packageName: packageName || packageId,
       originalPrice: Number(originalPrice) || 0,

@@ -31,13 +31,16 @@ interface RegisterSaleDialogProps {
    *  Purchase, but skip the delivery-policy auto-send (it targets the official Meta
    *  number + writes whatsapp_conversations, neither valid for a gateway thread). */
   channel?: string;
+  /** Gateway brand of the conversation — persisted on the sale so multi-brand
+   *  gateway revenue is attributable per brand (absent/ignored for official). */
+  brandId?: string;
   /** Optional controlled open — lets the parent auto-open it (e.g. when the lead
    *  stage is set to "تم البيع"). Falls back to internal state + the 🛒 trigger. */
   open?: boolean;
   onOpenChange?: (v: boolean) => void;
 }
 
-export function RegisterSaleDialog({ clientName, clientPhone, conversationId, userId, userName, policySentAt, channel, open: controlledOpen, onOpenChange }: RegisterSaleDialogProps) {
+export function RegisterSaleDialog({ clientName, clientPhone, conversationId, userId, userName, policySentAt, channel, brandId, open: controlledOpen, onOpenChange }: RegisterSaleDialogProps) {
   const isGateway = channel === 'gateway';
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
@@ -91,6 +94,8 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
           clientName,
           clientPhone,
           conversationId,
+          channel: channel || null,
+          brandId: brandId || null,
           packageId,
           packageName: selectedPkg?.name || packageId,
           originalPrice,
@@ -133,7 +138,8 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
           toast({ variant: 'destructive', title: 'تنبيه', description: 'تم تسجيل البيع لكن فشل إرسال سياسة التسليم' });
         }
       }
-      toast({ title: 'تم تسجيل البيع', description: `${selectedPkg?.name} - ${finalAmount} ج.م${sendPolicy ? ' + تم إرسال سياسة التسليم' : ''}` });
+      const policyWasSent = sendPolicy && !isGateway && !policyAlreadySent;
+      toast({ title: 'تم تسجيل البيع', description: `${selectedPkg?.name} - ${finalAmount} ج.م${policyWasSent ? ' + تم إرسال سياسة التسليم' : ''}` });
       setOpen(false);
       resetForm();
     } catch (err) {

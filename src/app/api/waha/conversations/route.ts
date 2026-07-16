@@ -63,16 +63,23 @@ export async function PATCH(request: NextRequest) {
         break;
       }
 
-      case 'assign': {
+      case 'assign':
+      case 'transfer': {
+        // TransferDialog posts action:'transfer'; a plain reassignment posts 'assign'.
+        // Both set the moderator; 'transfer' also clears any AI ownership (gateway is
+        // co-pilot only, but keep it consistent with the official route).
         const moderatorId = body.moderatorId as string | undefined;
         const moderatorName = body.moderatorName as string | undefined;
         if (!moderatorId || !moderatorName) {
           return NextResponse.json({ error: 'moderatorId و moderatorName مطلوبان' }, { status: 400 });
         }
-        await ref.set(
-          { assignedModerator: moderatorId, assignedModeratorName: moderatorName, updatedAt: now },
-          { merge: true }
-        );
+        const patch: Record<string, unknown> = {
+          assignedModerator: moderatorId,
+          assignedModeratorName: moderatorName,
+          updatedAt: now,
+        };
+        if (action === 'transfer') patch.assignedToAi = false;
+        await ref.set(patch, { merge: true });
         break;
       }
 
