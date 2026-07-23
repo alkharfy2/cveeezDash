@@ -1,6 +1,42 @@
 {
   "indexes": [
     {
+      "collectionGroup": "employee_attendance",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "uid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "ymd",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "tasks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "createdAt",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "financialPaid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "financialRemaining",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "financialTotal",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "tasks",
       "queryScope": "COLLECTION",
       "fields": [
