@@ -18,6 +18,7 @@ import type { McpRole } from './oauth';
 import { withMcpBearer } from './auth';
 import { registerGenericTools } from './generic-tools';
 import { registerReadTools } from './read-tools';
+import { registerReplyTools } from './reply-tools';
 import { registerWriteTools } from './write-tools';
 
 type McpRouteHandler = (req: Request) => Promise<Response>;
@@ -42,9 +43,13 @@ function instructionsFor(role: McpRole): string {
     );
   } else {
     base.push(
-      'This is the READ-ONLY viewer server: it has no tools that create, update or delete anything. If the user asks for a change, explain that this connection cannot write.',
+      'This is the viewer server: it has no general-purpose write or delete tools, so it cannot create, update or delete arbitrary records. If the user asks for a data change, explain that this connection cannot edit the database.',
     );
   }
+
+  base.push(
+    'The one customer-facing action available here is send_reply, which sends a REAL WhatsApp message to a real customer (and logs that reply on the conversation). It cannot be undone. Only call it after showing the user the exact text and getting their go-ahead, and send one message at a time — never blast many conversations unattended.',
+  );
 
   return base.join(' ');
 }
@@ -55,6 +60,12 @@ function createHandler(role: McpRole): McpRouteHandler {
       // Read + discovery tools exist on BOTH servers.
       registerReadTools(server);
       registerGenericTools(server, role);
+
+      // send_reply (messages a real customer) is deliberately on BOTH servers per the
+      // owner's decision — so the viewer token can also reply. It is the one exception
+      // to "viewer = read-only"; the tool itself is guarded (opt-out refusal, replies to
+      // existing threads only, per-send human confirmation).
+      registerReplyTools(server, role);
 
       // Mutating tools exist ONLY on the admin server. Do not "simplify" this by
       // registering them and checking the role inside each callback — the whole point

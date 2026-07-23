@@ -33,8 +33,12 @@ const SECRET_VALUE_PATTERNS: Array<[RegExp, string]> = [
   [/\b(bearer)[\s:=]+\S+/gi, '$1 [redacted]'],
   // key=value pairs whose key names a credential
   [/\b(token|secret|password|passwd|api[_-]?key|apikey|key|authorization|auth)\s*[:=]\s*"?[^\s"&,;)]{6,}"?/gi, '$1=[redacted]'],
-  // bare high-entropy blobs: 28+ chars of base64url/hex with no spaces
-  [/\b[A-Za-z0-9_-]{28,}\b/g, '[redacted]'],
+  // bare high-entropy blobs: 28+ chars of base64url/hex that CONTAIN a digit.
+  // The digit lookahead is what distinguishes a real credential (our tokens are
+  // random base64url and always contain digits) from a long snake_case identifier
+  // like a collection name (e.g. "sales_whatsapp_conversations"), which must stay
+  // visible in error messages so the model can correct itself.
+  [/\b(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{28,}\b/g, '[redacted]'],
 ];
 
 /** Removes anything that looks like a live credential from an error message. */
