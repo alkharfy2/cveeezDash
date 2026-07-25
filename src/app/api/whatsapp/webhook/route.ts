@@ -62,7 +62,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  // DEBUG: Log every webhook to R2 (bypasses Firestore quota)
+  // DEBUG: Log every webhook to R2 (bypasses Firestore quota).
+  // OFF by default — set WEBHOOK_DEBUG_LOG=1 to re-enable while investigating.
+  // This was an unconditional AWAITED network round-trip on the critical receive
+  // path, running before the 200-ack for EVERY webhook — including the ~3 status
+  // callbacks Meta sends per outbound message. Measured at 80-250 ms warm and
+  // 300-700 ms cold, paid on every single inbound and outbound message.
+  if (process.env.WEBHOOK_DEBUG_LOG === '1') {
   try {
     const { PutObjectCommand } = await import('@aws-sdk/client-s3');
     const { r2Client, R2_BUCKET } = await import('@/lib/r2');
@@ -92,6 +98,7 @@ export async function POST(request: NextRequest) {
     );
   } catch (debugErr) {
     console.error('R2 debug log error (non-fatal):', debugErr);
+  }
   }
 
   const entry = body.entry?.[0];

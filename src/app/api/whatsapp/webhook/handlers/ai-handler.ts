@@ -55,13 +55,16 @@ export function scheduleAiProcessing(
           const { getApps: getAppsTr } = await import('firebase-admin/app');
           if (getAppsTr().length > 0) {
             const dbTr = getFsTr();
+            // Look the message up BY DOCUMENT ID — inbound messages are stored with
+            // the wamid as the doc id (messages.ts:29,192,357). The previous
+            // `where('waMessageId','==',msg.id)` could never match: that FIELD is only
+            // written by the outbound broadcast/cross-sell routes, so every inbound
+            // voice note burned the full 20×2s poll (40 s of function time plus 20
+            // wasted reads) and then gave up without an AI reply.
             for (let attempt = 0; attempt < 20; attempt++) {
               await new Promise(r => setTimeout(r, 2000));
-              const snap = await dbTr.collection('whatsapp_messages')
-                .where('waMessageId', '==', msg.id)
-                .limit(1)
-                .get();
-              const transcript = !snap.empty ? (snap.docs[0].data().content?.transcription as string | undefined) : undefined;
+              const doc = await dbTr.collection('whatsapp_messages').doc(msg.id).get();
+              const transcript = doc.exists ? (doc.data()?.content?.transcription as string | undefined) : undefined;
               if (transcript && transcript.trim()) {
                 messageText = transcript;
                 console.log(`[ai-handler] using transcript for ${conversationId}: "${transcript.slice(0, 60)}..."`);
@@ -380,12 +383,19 @@ export function scheduleAiProcessing(
 
           // Re-read conversation to get latest assignment after possible changes above
           let convIsAiAssigned = assignedToAi;
+          // Ownership facts used by the ai_only experiment guard below. Defaults are
+          // safe: when assignedToAi is already true the owner IS the AI.
+          let convEscalated = false;
+          let convAssignedModerator: string | null = assignedToAi ? 'AI' : null;
           if (!assignedToAi) {
             try {
               const { getFirestore: getFsCheck } = await import('firebase-admin/firestore');
               const dbCheck = getFsCheck();
               const freshConv = await dbCheck.collection('whatsapp_conversations').doc(conversationId).get();
-              convIsAiAssigned = freshConv.data()?.assignedToAi === true;
+              const fresh = freshConv.data();
+              convIsAiAssigned = fresh?.assignedToAi === true;
+              convEscalated = fresh?.escalated === true;
+              convAssignedModerator = (fresh?.assignedModerator as string | undefined) ?? null;
             } catch { /* use previous value */ }
           }
 
@@ -396,13 +406,25 @@ export function scheduleAiProcessing(
           const scheduleAllowsAi = isAiAllowedBySchedule(distSettings);
 
           // Should AI process this message?
-          // AI-only experiment bucket: the AI drives end-to-end (still respects global aiEnabled + schedule + pause).
-          const isAiOnlyExperiment = experimentBucket === 'ai_only';
+          //
+          // THE INVARIANT: the AI only ever replies to a conversation it OWNS. Ownership
+          // is granted by distribution (which now only hands the AI a conversation when
+          // nobody is rostered — i.e. at night). This used to be enforced ONLY in hybrid
+          // mode: switching distributionMode to load_based/round_robin, or turning
+          // distribution off, silently dropped the ownership check and let the AI reply
+          // to every message on top of the assigned human. Requiring ownership in every
+          // mode fails CLOSED and is what makes "humans by day, AI at night" actually hold.
+          //
+          // The ai_only A/B bucket is the one deliberate exception, but it must still
+          // yield the moment a human takes over — `experimentBucket` is never cleared on
+          // handoff, so without this an escalated or human-assigned thread stayed under
+          // AI control forever.
+          const isAiOnlyExperiment = experimentBucket === 'ai_only'
+            && !convEscalated
+            && (!convAssignedModerator || convAssignedModerator === 'AI');
           const shouldAiProcess = isAiOnlyExperiment
             ? (settings.aiEnabled && !aiPausedForConv && scheduleAllowsAi)
-            : isHybridMode
-              ? (settings.aiEnabled && convIsAiAssigned && !aiPausedForConv && scheduleAllowsAi)  // Hybrid: must be AI-enabled + assigned to AI + not paused + in schedule
-              : (settings.aiEnabled && !aiPausedForConv && scheduleAllowsAi);  // Normal: follow global setting + schedule
+            : (settings.aiEnabled && convIsAiAssigned && !aiPausedForConv && scheduleAllowsAi);
 
           if (shouldAiProcess) {
             // SAFETY 1: Toxicity filter — angry clients get immediate human handoff (no AI)

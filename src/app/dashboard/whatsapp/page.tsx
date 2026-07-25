@@ -1,7 +1,7 @@
 'use client';
 import { apiFetch } from '@/lib/api-client';
 
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useUser, useFirestore } from '@/firebase';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { collection, query, where, orderBy, onSnapshot, limit, Timestamp, getDocs } from 'firebase/firestore';
@@ -78,7 +78,10 @@ export default function WhatsAppInboxPage() {
   const [channelFilter, setChannelFilter] = useState<'all' | WhatsAppChannel>('all');
   // Month filter (web only — null = all/recent, "YYYY-MM" = specific month)
   const [monthFilter, setMonthFilter] = useState<string | null>(null);
-  // Moderator-only: when on, show only conversations assigned to me + unassigned
+  // Moderator-only: when on, show only conversations assigned to me + unassigned.
+  // Defaults ON for moderators: with ~1,450 threads in the list and no ownership
+  // scoping, moderators could not find their own conversations and colleagues were
+  // answering each other's threads (assignment was effectively decorative).
   const [myConvsOnly, setMyConvsOnly] = useState(false);
   // Admin-only: filter conversations by a chosen active moderator (null = all)
   const [activeModerators, setActiveModerators] = useState<{ id: string; name: string }[]>([]);
@@ -91,6 +94,9 @@ export default function WhatsAppInboxPage() {
 
   const userRole = (user as { role?: string })?.role;
   const userId = (user as { uid?: string })?.uid || '';
+  // Stable primitive derived from the user doc so downstream memos don't re-run
+  // every time the presence heartbeat gives `user` a new object identity.
+  const allowedBrandsKey = ((user as { allowedBrands?: string[] } | null)?.allowedBrands ?? []).join(',');
 
   // Heartbeat: update lastSeenAt every 2 minutes so distribution knows who's online
   useEffect(() => {
@@ -187,6 +193,16 @@ export default function WhatsAppInboxPage() {
       router.push('/dashboard');
     }
   }, [user, userLoading, userRole, router]);
+
+  // Moderators land on their OWN queue by default (assigned to me + unassigned).
+  // Applied once, when the role first resolves, so a moderator who deliberately
+  // turns it off keeps it off for the rest of the session.
+  const myConvsDefaultApplied = useRef(false);
+  useEffect(() => {
+    if (myConvsDefaultApplied.current || !userRole) return;
+    myConvsDefaultApplied.current = true;
+    if (userRole === 'moderator') setMyConvsOnly(true);
+  }, [userRole]);
 
   // Admin-only: load active moderators once (one-time read, no live listener).
   useEffect(() => {
@@ -581,18 +597,24 @@ export default function WhatsAppInboxPage() {
     }
     // Per-brand access (Phase-6): a brand-scoped moderator sees ONLY their allowed brands (official +
     // gateway). Managers/admin and unscoped moderators (empty allowedBrands) see everything.
-    if (userRole === 'moderator') {
-      const allowed = (user as { allowedBrands?: string[] } | null)?.allowedBrands;
-      if (Array.isArray(allowed) && allowed.length > 0) {
-        merged = merged.filter(c => allowed.includes(conversationBrand(c.channel, (c as { brandId?: string }).brandId)));
-      }
+    if (userRole === 'moderator' && allowedBrandsKey) {
+      const allowed = allowedBrandsKey.split(',');
+      merged = merged.filter(c => allowed.includes(conversationBrand(c.channel, (c as { brandId?: string }).brandId)));
     }
     // Moderator "my conversations" filter: assigned to me OR unassigned
     // (so they can pick up new ones). Conversations assigned to another
     // moderator or to 'AI' are hidden while the toggle is on.
-    if (myConvsOnly && userRole === 'moderator' && userId) {
+    // Search is deliberately EXEMPT from this scope: a moderator looking up a
+    // customer by phone/name must find them even when the thread belongs to a
+    // colleague (a customer calls, or a colleague asks them to check something).
+    // Without this, search silently returned "لا توجد نتائج" for most of the inbox.
+    if (myConvsOnly && userRole === 'moderator' && userId && !searchQuery.trim()) {
       merged = merged.filter(c => {
         const assigned = (c as { assignedModerator?: string }).assignedModerator;
+        // AI-owned and escalated threads belong in every moderator's queue — the AI
+        // owns everything that arrives overnight, and those are exactly the leads the
+        // morning shift must pick up. Excluding them hid ~28% of live traffic.
+        if (assigned === 'AI' || (c as { escalated?: boolean }).escalated) return true;
         return assigned === userId || !assigned;
       });
     }
@@ -603,7 +625,11 @@ export default function WhatsAppInboxPage() {
       );
     }
     return merged;
-  }, [conversations, salesConversations, messengerConversations, gatewayConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, user]);
+    // `allowedBrandsKey` (a string) instead of the raw `user` object: the 2-minute
+    // presence heartbeat writes users/{uid}, which re-fires the useUser snapshot with
+    // a brand-new object identity. Depending on `user` therefore rebuilt and re-sorted
+    // this whole array ~720×/day for data that never changed.
+  }, [conversations, salesConversations, messengerConversations, gatewayConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, allowedBrandsKey, searchQuery]);
 
   // Per-brand access guard (Phase-6): a scoped moderator can NEVER open a conversation outside their
   // brands — including via a ?conversation= deep-link that bypasses the filtered list. Covers every
@@ -617,12 +643,15 @@ export default function WhatsAppInboxPage() {
     }
   }, [selectedConv, user, userRole]);
 
-  const handleSelectConversation = (conv: ConversationItem) => {
+  // useCallback on all three handlers is what makes the React.memo on
+  // ConversationList / ChatPanel actually do anything — a fresh arrow function per
+  // render makes every memo comparison fail and the memo a no-op.
+  const handleSelectConversation = useCallback((conv: ConversationItem) => {
     setSelectedConv(conv);
     setMobileShowChat(true);
-  };
+  }, []);
 
-  const handleNewConversation = (conversationId: string, channel: WhatsAppChannel) => {
+  const handleNewConversation = useCallback((conversationId: string, channel: WhatsAppChannel) => {
     // Switch filter to the target channel so it's visible
     setChannelFilter(channel);
     // Store pending selection — Firestore listener will auto-select when the doc appears
@@ -637,9 +666,9 @@ export default function WhatsAppInboxPage() {
       selectedConvRef.current = `${existing.id}|${existing.channel || 'cveeez'}`;
       pendingNewConvRef.current = null;
     }
-  };
+  }, [conversations, salesConversations]);
 
-  const handleBack = () => {
+  const handleBack = useCallback(() => {
     // On mobile web, consume the history entry pushed when the chat opened so the
     // back stack stays consistent; popstate flips the view. Native/desktop just
     // close the chat directly.
@@ -648,7 +677,7 @@ export default function WhatsAppInboxPage() {
     } else {
       setMobileShowChat(false);
     }
-  };
+  }, []);
 
   if (userLoading) {
     return (
@@ -737,7 +766,12 @@ export default function WhatsAppInboxPage() {
           !mobileShowChat ? 'hidden md:flex md:flex-col' : 'flex flex-col'
         )}
       >
+        {/* key = channel + id: conversation doc IDs are bare phone numbers in BOTH
+            the official and sales collections, so switching between two threads that
+            share an id used to reuse the same component instance and leak its state
+            (messages, drafts, panels) across channels. */}
         <ChatPanel
+          key={`${selectedConv?.channel || 'cveeez'}:${selectedConv?.id || 'none'}`}
           conversation={selectedConv}
           userId={userId}
           onBack={handleBack}

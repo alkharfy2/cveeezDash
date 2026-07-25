@@ -1,7 +1,7 @@
 'use client';
 import { apiFetch } from '@/lib/api-client';
 
-import { useState, useMemo, useEffect, useDeferredValue } from 'react';
+import { useState, useMemo, useEffect, useDeferredValue, memo } from 'react';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -151,28 +151,52 @@ function rowTint(tags?: string[]): string {
   return '';
 }
 
-function formatTime(ts: { seconds: number } | null): string {
-  if (!ts?.seconds) return '';
-  const date = new Date(ts.seconds * 1000);
-  const now = new Date();
-  const isToday = date.toDateString() === now.toDateString();
-  const yesterday = new Date(now);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const isYesterday = date.toDateString() === yesterday.toDateString();
+// Intl formatters are expensive to construct — building three of them per row per
+// render was the single largest slice of the list's render cost. Construct once.
+const TIME_FMT = new Intl.DateTimeFormat('ar-EG', { hour: '2-digit', minute: '2-digit' });
+const DATE_FMT = new Intl.DateTimeFormat('ar-EG', { month: 'short', day: 'numeric' });
+const DATE_YEAR_FMT = new Intl.DateTimeFormat('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' });
 
-  if (isToday) {
-    return date.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
-  }
-  if (isYesterday) {
-    return 'أمس';
-  }
-  if (date.getFullYear() !== now.getFullYear()) {
-    return date.toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' });
-  }
-  return date.toLocaleDateString('ar-EG', { month: 'short', day: 'numeric' });
+// Day boundaries as epoch ms, recomputed at most once a minute instead of running
+// three `toDateString()` calls (full date→string formatting) per row per render.
+let _dayBounds: {
+  computedAt: number;
+  todayStart: number;
+  tomorrowStart: number;
+  yesterdayStart: number;
+  yearStart: number;
+} | null = null;
+function dayBounds() {
+  const now = Date.now();
+  if (_dayBounds && now - _dayBounds.computedAt < 60_000) return _dayBounds;
+  const d = new Date(now);
+  const todayStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  _dayBounds = {
+    computedAt: now,
+    todayStart,
+    tomorrowStart: todayStart + 86_400_000,
+    yesterdayStart: todayStart - 86_400_000,
+    yearStart: new Date(d.getFullYear(), 0, 1).getTime(),
+  };
+  return _dayBounds;
 }
 
-export function ConversationList({
+function formatTime(ts: { seconds: number } | null): string {
+  if (!ts?.seconds) return '';
+  const ms = ts.seconds * 1000;
+  const { todayStart, tomorrowStart, yesterdayStart, yearStart } = dayBounds();
+
+  // Future timestamps (clock skew on a gateway device, scheduled sends) must not
+  // fall through to the clock-only branch — that would render them as if they
+  // happened today.
+  if (ms >= tomorrowStart) return DATE_YEAR_FMT.format(ms);
+  if (ms >= todayStart) return TIME_FMT.format(ms);
+  if (ms >= yesterdayStart) return 'أمس';
+  if (ms < yearStart) return DATE_YEAR_FMT.format(ms);
+  return DATE_FMT.format(ms);
+}
+
+function ConversationListImpl({
   conversations,
   loading,
   selectedId,
@@ -913,3 +937,10 @@ export function ConversationList({
     </div>
   );
 }
+
+// Memoized: the inbox page re-renders on every conversation snapshot AND on every
+// 2-minute presence heartbeat (which writes users/{uid} and re-fires useUser).
+// Without this the whole list — up to ~1,450 rows — was rebuilt each time.
+// NOTE: this is only effective because the page passes stable, useCallback'd
+// handlers; passing a fresh arrow function per render defeats it entirely.
+export const ConversationList = memo(ConversationListImpl);

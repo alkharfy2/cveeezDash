@@ -11,7 +11,6 @@
 
 import { getFirestore } from 'firebase-admin/firestore';
 import { getApps } from 'firebase-admin/app';
-import { validateAiReply, type GuardResult } from '@/lib/hallucination-guard';
 import { OBJECTION_PLAYBOOK } from '@/lib/objection-playbook';
 
 // ─── Types ─────────────────────────────────────────────────────────────────
@@ -47,11 +46,7 @@ export interface CopilotSnippet {
   category: 'sample' | 'pricing' | 'objection' | 'closing' | 'trust' | 'discovery';
 }
 
-export interface ModeratorMessageValidation {
-  ok: boolean;
-  warnings: string[];
-  blocking: boolean;   // true if user should be hard-blocked
-}
+export type { ModeratorMessageValidation } from '@/lib/moderator-message-validation';
 
 // ─── 1. Variants ───────────────────────────────────────────────────────────
 
@@ -410,74 +405,8 @@ export async function getQuickSnippets(filter?: { intent?: string }): Promise<Co
 
 // ─── 4. Mistake Guard ──────────────────────────────────────────────────────
 
-interface ValidationContext {
-  isFirstReplyInConversation?: boolean;
-  clientName?: string;
-  conversationStage?: string;
-}
-
-/**
- * Validate a moderator-typed message before sending.
- * Returns warnings + a hard-block flag for unsafe content.
- */
-export function validateModeratorMessage(
-  text: string,
-  context: ValidationContext = {}
-): ModeratorMessageValidation {
-  const warnings: string[] = [];
-  let blocking = false;
-
-  if (!text || text.trim().length === 0) {
-    return { ok: false, warnings: ['الرسالة فاضية'], blocking: true };
-  }
-
-  // 1. Hallucination guard (price/forbidden phrases) — same as AI checks
-  const guard: GuardResult = validateAiReply(text);
-  if (!guard.ok) {
-    blocking = true;
-    if (guard.reason === 'price_out_of_range' && guard.flaggedPrice) {
-      warnings.push(`⚠️ السعر اللي كتبته (${guard.flaggedPrice}ج) خارج النطاق المسموح (100-4500ج)`);
-    } else if (guard.reason === 'forbidden_claim' && guard.flaggedPhrase) {
-      warnings.push(`🚫 ممنوع تذكر: "${guard.flaggedPhrase}" — وعد مش مضمون`);
-    } else if (guard.reason === 'reply_too_long') {
-      warnings.push('⚠️ الرسالة طويلة جداً — اقصرها لأقل من 1500 حرف');
-    } else if (guard.reason === 'unknown_payment_number' && guard.flaggedPhrase) {
-      warnings.push(`🚫 الرقم ${guard.flaggedPhrase} مش رقم محفظة رسمي — أرقام الدفع المعتمدة: 01029010778 / 01065236963`);
-    } else if (guard.reason === 'quality_block') {
-      warnings.push(`🚫 الرد فيه نص غير لائق/مهلوس${guard.flaggedPhrase ? ` ("${guard.flaggedPhrase}")` : ''} — أعد صياغته قبل الإرسال`);
-    }
-  }
-
-  // 2. Length check (soft) — too long for WhatsApp UX
-  const lineCount = text.split('\n').length;
-  if (text.length > 600 || lineCount > 8) {
-    warnings.push('💡 الرسالة طويلة شوية — اقسمها لرسالتين أو اقصرها (اقل من 5 أسطر أفضل)');
-  }
-
-  // 3. Missing client name on personalized moments
-  if (context.clientName && text.length > 80 && !text.includes(context.clientName.split(/\s+/)[0])) {
-    if (context.conversationStage === 'closing' || context.conversationStage === 'pricing') {
-      warnings.push(`💡 جرب تذكر اسم العميل (${context.clientName.split(/\s+/)[0]}) — بيرفع conversion`);
-    }
-  }
-
-  // 4. First reply without a greeting
-  if (context.isFirstReplyInConversation) {
-    const hasGreeting = /(أهلاً|اهلا|مرحبا|السلام|hi|hello)/i.test(text);
-    if (!hasGreeting) {
-      warnings.push('💡 ده أول رد في المحادثة — جرب تبدأ بترحيب قصير');
-    }
-  }
-
-  // 5. Closing question (soft hint, not blocking)
-  const hasQuestion = /\?|؟/.test(text);
-  if (!hasQuestion && text.length > 50) {
-    warnings.push('💡 الرد بدون سؤال — سؤال إغلاق بيرفع نسبة الرد');
-  }
-
-  return {
-    ok: !blocking,
-    warnings,
-    blocking,
-  };
-}
+// Moved to `@/lib/moderator-message-validation` so the chat panel can run it
+// locally instead of paying a serverless round-trip per send — this module
+// imports firebase-admin and can never reach the client bundle. Re-exported
+// here so existing server-side importers keep working unchanged.
+export { validateModeratorMessage } from '@/lib/moderator-message-validation';

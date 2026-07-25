@@ -181,10 +181,16 @@ export async function PATCH(request: NextRequest) {
           assignedModerator: null,
           assignedModeratorName: null,
         });
-        // Auto-assign to best available moderator
-        const { autoAssignConversation: autoAssignAi } = await import('@/lib/whatsapp-firestore');
-        const newMod = await autoAssignAi(conversationId, 'cveeez'); // official Meta line = cveeez brand
-        if (newMod && !newMod.isAi) {
+        // Pick the next HUMAN. Deliberately NOT autoAssignConversation(): that helper
+        // now returns the AI when nobody is on shift and writes assignedToAi:true back
+        // onto the doc — which would make this button (whose whole purpose is to take a
+        // conversation AWAY from the AI) silently re-arm it. When no human is available
+        // the conversation stays unassigned so a moderator can pick it up.
+        const { findBestModerator: findHuman, assignModerator: assignHuman } = await import('@/lib/whatsapp-firestore');
+        const picked = await findHuman('cveeez'); // official Meta line = cveeez brand
+        const newMod = picked && !picked.isAi ? picked : null;
+        if (newMod) {
+          await assignHuman(conversationId, newMod.id, newMod.name);
           // Send FCM notification
           try {
             await dbAi.collection('notifications').add({

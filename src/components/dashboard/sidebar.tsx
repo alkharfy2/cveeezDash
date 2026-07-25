@@ -29,7 +29,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { getAuth, signOut } from "firebase/auth";
 import { useFirebaseApp, useUser, useFirestore } from "@/firebase";
-import { collection, query, where, onSnapshot, limit } from "firebase/firestore";
+import { collection, query, where, onSnapshot, limit, orderBy } from "firebase/firestore";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useQuickCreate } from "@/contexts/QuickCreateContext";
@@ -187,9 +187,18 @@ export function DashboardSidebar() {
     const whatsappRoles = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
     if (!whatsappRoles.includes(user.role)) return;
 
+    // orderBy DESC matters: with a range filter and no explicit orderBy, Firestore
+    // orders ASCENDING on the range field, so this was summing the fifty
+    // LEAST-unread conversations and under-reporting the badge whenever more than
+    // 50 threads had unread messages. Served by the automatic single-field index —
+    // no composite index needed. The limit stays at 50: lowering it made the badge
+    // stop reacting to new messages during a backlog, when it matters most.
+    // (Proper fix — scope to `assignedModerator` and use a count() aggregate —
+    // needs a composite index; scheduled with the Phase-3 index deploy.)
     const q = query(
       collection(firestore, 'whatsapp_conversations'),
       where('unreadCount', '>', 0),
+      orderBy('unreadCount', 'desc'),
       limit(50)
     );
 
@@ -228,6 +237,7 @@ export function DashboardSidebar() {
     const q = query(
       collection(firestore, 'sales_whatsapp_conversations'),
       where('unreadCount', '>', 0),
+      orderBy('unreadCount', 'desc'),
       limit(50)
     );
 

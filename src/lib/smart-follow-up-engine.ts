@@ -142,7 +142,17 @@ export const HISTORY_MAX_AGE_DAYS = 30;
  * backlog) would time out mid-run. Capping smooths delivery across the hourly runs (the rest are
  * picked up next hour) and avoids a giant one-shot burst. dryRun ignores this (counts everything).
  */
-export const MAX_SENDS_PER_RUN = 40;
+export const MAX_SENDS_PER_RUN = 12;
+
+/**
+ * Wall-clock budget for the send loop. The route's maxDuration is 60s and each send is a
+ * sequential Gemini call + WhatsApp API call + Firestore writes (~1.2-1.8s). Before the query
+ * fix the cap was unreachable, so it was never really exercised; now that the engine actually
+ * finds in-window leads it MUST stop on its own, or the function is killed mid-loop and
+ * recordLastRun never runs — losing the run record and leaving a half-written send to be
+ * repeated next hour.
+ */
+export const RUN_TIME_BUDGET_MS = 45_000;
 
 /**
  * Cost guard: only READ conversations whose last activity is within this many days. Anything
@@ -473,6 +483,7 @@ export async function processSmartFollowUps(opts: ProcessFollowUpOptions = {}): 
 
   const db = getFirestore();
   const now = Date.now();
+  const runStartedAt = now; // wall-clock budget anchor — see RUN_TIME_BUDGET_MS
   const result: SmartFollowUpResult = {
     scanned: 0,
     sent: 0,
@@ -499,68 +510,52 @@ export async function processSmartFollowUps(opts: ProcessFollowUpOptions = {}): 
     return result; // quiet hours — don't message clients in the middle of the night
   }
 
-  // Cost guard: never read leads older than the max possible in-window age (see READ_LOOKBACK_DAYS).
-  // This stops us paying Firestore reads for the long tail of week-old dead leads that would only
-  // ever be skipped as `window_closed`.
+  // Select on the SAME predicate the send gate tests (see processConversationFollowUp:
+  // `!serviceWindowExpiresAt || serviceWindowExpiresAt <= now + SAFETY_BUFFER_MS` →
+  // window_closed). Querying the field that actually decides eligibility makes
+  // `window_closed` impossible by construction, and conversations missing the field are
+  // excluded by the range filter — they would have been skipped anyway.
   //
-  // We apply the recency cutoff with a `lastMessageAt >= cutoff` range filter (NO orderBy — that
-  // would need a DESC composite index that isn't deployed). The range filter alone is served by
-  // the existing (status, lastMessageDirection, lastMessageAt ASC) index. If even that index is
-  // missing on a given environment the query throws, so each query is isolated in its own
-  // try/catch and FALLS BACK to the original equality-only query — the engine never breaks,
-  // it just reads a bit more.
-  const recentCutoff = Timestamp.fromMillis(now - READ_LOOKBACK_DAYS * 24 * 60 * 60 * 1000);
-
-  const fetchRecent = async (direction: 'inbound' | 'outbound') => {
-    const base = db.collection('whatsapp_conversations')
-      .where('status', '==', 'active')
-      .where('lastMessageDirection', '==', direction);
-    try {
-      return await base.where('lastMessageAt', '>=', recentCutoff).limit(200).get();
-    } catch (err) {
-      console.warn(`[smart-follow-up] recency-filtered ${direction} query failed (missing index?) — falling back to full scan:`, err);
-      return await base.limit(200).get();
-    }
-  };
+  // This replaces three `lastMessageDirection`-split queries that each did
+  // `.where('lastMessageAt','>=',cutoff).limit(200)` with NO orderBy. Firestore orders
+  // implicitly ASCENDING on the range field, so those read the OLDEST 200 of ~812
+  // candidates — i.e. exactly the leads whose 24h window had already expired. Measured on
+  // production 2026-07-25: scanned 358, sent 1, window_closed 231.
+  //
+  // The implicit ASC order works IN OUR FAVOUR here: soonest-to-expire is the most urgent.
+  // Served by the deployed (status ASC, serviceWindowExpiresAt ASC) composite index.
+  const windowCutoff = Timestamp.fromMillis(now + SAFETY_BUFFER_MS);
 
   try {
-    // Query 1: Active conversations where client sent the last message (pre-sale follow-ups)
-    const inboundSnap = await fetchRecent('inbound');
-
-    // Query 2: Purchased conversations for post_sale follow-ups (business may have sent last
-    // message). Small set (purchased + still active), left without the recency cutoff to avoid a
-    // new composite index — the in-window gate below still filters them.
-    const purchasedSnap = await db.collection('whatsapp_conversations')
+    const inWindowSnap = await db.collection('whatsapp_conversations')
       .where('status', '==', 'active')
-      .where('tags', 'array-contains', 'purchased')
-      .limit(100)
+      .where('serviceWindowExpiresAt', '>', windowCutoff)
+      .limit(300)
       .get();
 
-    // Query 3: Active conversations where WE sent the last message and the client went silent.
-    // These are the in-window "silent ghost" segments (they got our reply/quote and never
-    // answered back) — the previous engine only looked at inbound-last and missed them entirely.
-    const outboundSnap = await fetchRecent('outbound');
-
-    // Merge and deduplicate
     const seenIds = new Set<string>();
     const allDocs: FirebaseFirestore.QueryDocumentSnapshot[] = [];
+    for (const doc of inWindowSnap.docs) {
+      if (!seenIds.has(doc.id)) {
+        seenIds.add(doc.id);
+        allDocs.push(doc);
+      }
+    }
 
-    for (const doc of inboundSnap.docs) {
-      if (!seenIds.has(doc.id)) {
-        seenIds.add(doc.id);
-        allDocs.push(doc);
-      }
-    }
-    for (const doc of purchasedSnap.docs) {
-      if (!seenIds.has(doc.id)) {
-        seenIds.add(doc.id);
-        allDocs.push(doc);
-      }
-    }
-    for (const doc of outboundSnap.docs) {
-      if (!seenIds.has(doc.id)) {
-        seenIds.add(doc.id);
-        allDocs.push(doc);
+    // post_sale is the only segment that needs conversations the above query can miss
+    // (purchased leads we messaged last). Skip the extra 100 reads entirely when the
+    // segment is switched off — in production it is, so this was pure waste 24×/day.
+    if (settings.segments?.post_sale !== false) {
+      const purchasedSnap = await db.collection('whatsapp_conversations')
+        .where('status', '==', 'active')
+        .where('tags', 'array-contains', 'purchased')
+        .limit(100)
+        .get();
+      for (const doc of purchasedSnap.docs) {
+        if (!seenIds.has(doc.id)) {
+          seenIds.add(doc.id);
+          allDocs.push(doc);
+        }
       }
     }
 
@@ -571,6 +566,11 @@ export async function processSmartFollowUps(opts: ProcessFollowUpOptions = {}): 
       // backlog across hourly runs instead of one giant burst.
       if (!dryRun && result.sent >= MAX_SENDS_PER_RUN) {
         console.log(`[smart-follow-up] hit per-run send cap (${MAX_SENDS_PER_RUN}) — remaining leads deferred to next run`);
+        break;
+      }
+      // Always leave enough budget to reach recordLastRun below.
+      if (!dryRun && Date.now() - runStartedAt > RUN_TIME_BUDGET_MS) {
+        console.warn(`[smart-follow-up] hit ${RUN_TIME_BUDGET_MS}ms time budget after ${result.sent} sends — deferring the rest`);
         break;
       }
 

@@ -48,7 +48,11 @@ export async function getDistributionSettings(): Promise<DistributionSettings> {
     return {
       distributionEnabled: false,
       distributionMode: 'load_based',
-      hybridIncludeAi: true,
+      // Owner decision 2026-07-25: the AI covers the night (when nobody is
+      // rostered, findBestModerator returns AI directly) — it must NOT also hold
+      // a permanent slot in the daytime rotation. With 1 moderator on the
+      // evening shift, an AI slot meant the AI took ~50% of evening leads.
+      hybridIncludeAi: false,
       hybridAiConfidenceThreshold: 0.5,
       autoPolicySendEnabled: true,
       aiScheduleEnabled: false,
@@ -61,7 +65,9 @@ export async function getDistributionSettings(): Promise<DistributionSettings> {
   return {
     distributionEnabled: data.distributionEnabled ?? false,
     distributionMode: data.distributionMode ?? 'load_based',
-    hybridIncludeAi: data.hybridIncludeAi ?? true,
+    // Defaults false — see the comment above. The live settings doc has no
+    // `hybridIncludeAi` field, so this default is what actually applies.
+    hybridIncludeAi: data.hybridIncludeAi ?? false,
     hybridAiConfidenceThreshold: data.hybridAiConfidenceThreshold ?? 0.5,
     autoPolicySendEnabled: data.autoPolicySendEnabled ?? true,
     aiScheduleEnabled: data.aiScheduleEnabled ?? false,

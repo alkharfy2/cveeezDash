@@ -1,7 +1,7 @@
 'use client';
 import { apiFetch } from '@/lib/api-client';
 
-import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, memo } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { LazyEmojiPicker } from './emoji-picker-lazy';
@@ -47,6 +47,7 @@ import { collection, query, where, orderBy, onSnapshot, getDocs, limitToLast } f
 import { useFirestore } from '@/firebase';
 import { ModeratorActivityHelpers } from '@/lib/activity-logger';
 import { setActiveConversation } from '@/lib/active-conversation-signal';
+import { validateModeratorMessage } from '@/lib/moderator-message-validation';
 import type { ConversationItem } from './conversation-list';
 import { TemplateSendPicker } from './template-picker';
 import { QuickReplies } from './quick-replies';
@@ -118,7 +119,7 @@ const AI_PROVIDER_LABELS: Record<string, string> = {
   deterministic: 'رد جاهز',
 };
 
-export function ChatPanel({ conversation, userId, onBack, showBackButton, channel = 'cveeez' }: ChatPanelProps) {
+function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel = 'cveeez' }: ChatPanelProps) {
   const firestore = useFirestore();
   const router = useRouter();
   const { toast } = useToast();
@@ -402,9 +403,13 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
       limitToLast(messageLimit)
     );
 
+    // No includeMetadataChanges: `snapshot.metadata` is never read here (the
+    // `msg.metadata` references below are a document field, not snapshot metadata),
+    // and the flag doubled every write into a pending + acknowledged snapshot —
+    // each one re-mapping the whole message window and re-rendering this component.
+    // The page listeners dropped it for exactly this reason.
     const unsubscribe = onSnapshot(
       q,
-      { includeMetadataChanges: true },
       (snapshot) => {
         const msgs = snapshot.docs.map((doc) => ({
           id: doc.id,
@@ -923,39 +928,32 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
       return;
     }
 
-    // Mistake Guard — validate moderator-typed message before sending
+    // Mistake Guard — validate moderator-typed message before sending.
+    // Runs LOCALLY: it is pure synchronous string work with zero I/O. It used to
+    // cost a full serverless round-trip to /api/whatsapp/copilot on every single
+    // send, which was a large part of why sending felt slow.
+    let softHints: string[] = [];
     if (!options?.bypassGuard) {
-      try {
-        const isFirstReplyInConversation = !messagesRef.current.some(
-          (m) => m.direction === 'outbound'
-        );
-        const validateRes = await apiFetch('/api/whatsapp/copilot', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'validate',
-            draft: trimmed,
-            context: {
-              isFirstReplyInConversation,
-              clientName: conversation.clientName || undefined,
-              conversationStage: undefined,
-            },
-          }),
-        });
-        if (validateRes.ok) {
-          const validateData = await validateRes.json();
-          const validation = validateData?.data;
-          if (validation && validation.warnings && validation.warnings.length > 0) {
-            setGuardWarnings(validation.warnings);
-            setGuardBlocking(!!validation.blocking);
-            setGuardPendingText(trimmed);
-            sendingRef.current = false;
-            return; // wait for user to confirm or edit
-          }
-        }
-      } catch (validErr) {
-        console.warn('[copilot] validate failed (non-fatal, proceeding to send):', validErr);
+      const isFirstReplyInConversation = !messagesRef.current.some(
+        (m) => m.direction === 'outbound'
+      );
+      const validation = validateModeratorMessage(trimmed, {
+        isFirstReplyInConversation,
+        clientName: conversation.clientName || undefined,
+        conversationStage: undefined,
+      });
+      // Only a HARD block stops the send. Cosmetic 💡 hints (message a bit long,
+      // no closing question, …) used to abort the send too, forcing a second
+      // click and a second round-trip — 6 of the 8 built-in quick replies trip
+      // one of them. They are now surfaced as a passive banner after sending.
+      if (validation.blocking) {
+        setGuardWarnings(validation.warnings);
+        setGuardBlocking(true);
+        setGuardPendingText(trimmed);
+        sendingRef.current = false;
+        return; // wait for the user to confirm or edit
       }
+      softHints = validation.warnings;
     }
 
     setGuardWarnings([]);
@@ -1023,6 +1021,14 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
             );
           } catch { /* ignore */ }
         })();
+        // Soft coaching hints — shown AFTER the message is on its way, so they
+        // never cost the moderator an extra click or delay the send.
+        if (softHints.length > 0) {
+          toast({
+            title: 'تم الإرسال — ملاحظة للمرة الجاية',
+            description: softHints.join(' · '),
+          });
+        }
       } else {
         // Show actual error to moderator instead of swallowing silently
         let errMsg = 'الرسالة لم تُرسل';
@@ -1904,134 +1910,6 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
               </Button>
             </div>
           )}
-        </div>
-
-        {/* Row 2 — Mobile (HIDDEN now, kept for reference; we collapsed everything into row 1 + sheet) */}
-        <div className="hidden items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 flex-wrap flex-1 min-w-0">
-            {!windowExpired ? (
-              <Badge variant="outline" className="text-[11px] h-5 shrink-0 bg-emerald-50 text-emerald-600 dark:bg-emerald-900/20 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800">
-                🟢 نافذة مفتوحة
-              </Badge>
-            ) : (
-              <Badge variant="outline" className="text-[11px] h-5 shrink-0 bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400 border-red-200 dark:border-red-800">
-                🔴 النافذة مغلقة
-              </Badge>
-            )}
-            {conversation.feedbackRating && (
-              <Badge variant="outline" className={`text-[11px] h-5 shrink-0 ${
-                conversation.feedbackRating >= 5 ? 'bg-green-50 text-green-600 dark:bg-green-900/20 dark:text-green-400 border-green-200 dark:border-green-800' :
-                conversation.feedbackRating >= 3 ? 'bg-amber-50 text-amber-600 dark:bg-amber-900/20 dark:text-amber-400 border-amber-200 dark:border-amber-800' :
-                'bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400 border-red-200 dark:border-red-800'
-              }`}>
-                {conversation.feedbackRating >= 5 ? '⭐ ممتاز' : conversation.feedbackRating >= 3 ? '👍 جيد' : '👎 ضعيف'}
-              </Badge>
-            )}
-            {conversation.clientClassification && conversation.clientClassification !== 'unclassified' && (
-              <Badge variant="outline" className={`text-[11px] h-5 shrink-0 ${
-                conversation.clientClassification === 'hot' ? 'bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400 border-red-200 dark:border-red-800' :
-                conversation.clientClassification === 'warm' ? 'bg-yellow-50 text-yellow-600 dark:bg-yellow-900/20 dark:text-yellow-400 border-yellow-200 dark:border-yellow-800' :
-                conversation.clientClassification === 'cold' ? 'bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border-slate-200 dark:border-slate-800' :
-                'bg-purple-50 text-purple-600 dark:bg-purple-900/20 dark:text-purple-400 border-purple-200 dark:border-purple-800'
-              }`} title={conversation.classificationReason || ''}>
-                {conversation.clientClassification === 'hot' ? '🔥 ساخن' : conversation.clientClassification === 'warm' ? '🟡 دافئ' : conversation.clientClassification === 'cold' ? '🔵 بارد' : '⚡ عاجل'}
-              </Badge>
-            )}
-            {convQc && (
-              <Badge variant="outline" className={`text-[11px] h-5 shrink-0 cursor-pointer ${
-                convQc.score >= 5 ? 'bg-green-50 text-green-600 dark:bg-green-900/20 dark:text-green-400 border-green-200 dark:border-green-800' :
-                convQc.score >= 3 ? 'bg-amber-50 text-amber-600 dark:bg-amber-900/20 dark:text-amber-400 border-amber-200 dark:border-amber-800' :
-                'bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400 border-red-200 dark:border-red-800'
-              }`} onClick={() => setConvQcOpen(true)}>
-                🛡️ {convQc.score}/6
-              </Badge>
-            )}
-          </div>
-          <div className="flex items-center gap-0.5 shrink-0">
-            {/* AI toggle — always visible */}
-            <Button
-              variant="ghost"
-              size="icon"
-              className={cn(
-                'h-9 w-9',
-                aiPaused
-                  ? 'text-orange-500 dark:text-orange-400 bg-orange-50 dark:bg-orange-900/20'
-                  : 'text-emerald-600 dark:text-emerald-400'
-              )}
-              onClick={handleToggleAiPause}
-              disabled={pauseLoading}
-              title={aiPaused ? 'تشغيل AI' : 'إيقاف AI'}
-            >
-              {pauseLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : aiPaused ? <BotOff className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
-            </Button>
-            {/* Tag (Meta classification) — always visible */}
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-9 w-9" title="تاغات / تصنيف">
-                  <Tag className="h-4 w-4" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-[min(90vw,224px)] p-2" align="end">
-                <p className="text-xs font-medium mb-2">تصنيف المحادثة</p>
-                {[
-                  { id: 'vip', label: '⭐ VIP' },
-                  { id: 'urgent', label: '🔥 عاجل' },
-                  { id: 'sales', label: '💰 مبيعات' },
-                  { id: 'support', label: '🛟 دعم' },
-                  { id: 'inquiry', label: '❓ استفسار' },
-                  { id: 'purchased', label: '💳 اشترى' },
-                  { id: 'completed', label: '✅ مكتملة' },
-                  { id: 'bad_client', label: '❌ عميل خاطئ' },
-                ].map(tag => (
-                  <button
-                    key={tag.id}
-                    onClick={async () => {
-                      const current = conversation?.tags || [];
-                      const next = current.includes(tag.id) ? current.filter((t: string) => t !== tag.id) : [...current, tag.id];
-                      const res = await apiFetch(chConfig.conversationsEndpoint, {
-                        method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ conversationId: conversation?.id, action: 'updateTags', tags: next }),
-                      }).catch(() => null);
-                      const result = res ? await res.json().catch(() => ({})) : {};
-                      if (!res || !res.ok) {
-                        toast({ title: 'فشل حفظ التصنيف ⚠️', description: 'تأكد من الاتصال وحاول مرة أخرى', variant: 'destructive' });
-                      } else if (result.capiEvent === 'Lead' && result.capiSent === true) {
-                        toast({ title: 'تم إرسال Lead event لفيسبوك 💳' });
-                      } else if (result.capiEvent === 'Purchase' && result.capiSent === true) {
-                        toast({ title: 'تم إرسال Purchase event كامل لفيسبوك ✅' });
-                      } else if (result.capiSent === false) {
-                        const skipped = typeof result.capiError === 'string' && /skip|value/i.test(result.capiError);
-                        toast(skipped ? {
-                          title: 'تم حفظ التصنيف ✅',
-                          description: 'مفيش مبلغ بيع مسجّل للمحادثة — فما اتبعتش عملية شراء لفيسبوك. سجّل البيع (المبلغ) عشان يتبعت ويتحسب في الإعلانات.',
-                        } : {
-                          title: 'تم حفظ التصنيف — لكن إرسال فيسبوك (Meta) فشل ❌',
-                          description: result.capiError || 'تأكد من صلاحية CAPI_ACCESS_TOKEN في إعدادات Vercel (قد يكون التوكن منتهي)',
-                          variant: 'destructive',
-                        });
-                      }
-                    }}
-                    className={cn('w-full text-right text-sm px-2 py-2 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2',
-                      conversation?.tags?.includes(tag.id) && 'bg-slate-100 dark:bg-slate-800 font-medium'
-                    )}
-                  >
-                    {tag.label}
-                  </button>
-                ))}
-              </PopoverContent>
-            </Popover>
-            {/* Kebab — opens bottom sheet with everything else */}
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-9 w-9"
-              onClick={() => setMoreOpen(true)}
-              title="تفاصيل المحادثة"
-            >
-              <MoreVertical className="h-5 w-5" />
-            </Button>
-          </div>
         </div>
 
         {/* Row 2 — Desktop: Service badge + Action buttons */}
@@ -3537,3 +3415,8 @@ export function ChatPanel({ conversation, userId, onBack, showBackButton, channe
     </div>
   );
 }
+
+// Memoized: a snapshot on ANY of the four conversation listeners used to re-render
+// this 3,500-line component even when nothing it displays had changed. Relies on
+// the page passing a stable `onBack` (useCallback) — see page.tsx.
+export const ChatPanel = memo(ChatPanelImpl);
