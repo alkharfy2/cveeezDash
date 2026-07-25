@@ -174,6 +174,15 @@ for conv where assignedTo != null && firstOpenedAt == null
 
 ### 2c. Strict shift visibility — `visibleTo: string[]`
 
+> **STATUS 2026-07-25 — owner chose the scoped-query option instead (shipped, `f2fa137`).**
+> Moderators listen on `where('assignedModerator','in',[uid,'AI'])` and the mine-only toggle is
+> gone, so the scope is enforced at the query rather than in the UI. That delivers the whole
+> performance and cost win (~1,000 → ~130 docs) with none of the rules-deploy risk.
+> What it does **not** do is make the rule unbypassable: `firestore.rules` still grants every
+> moderator collection-wide read, so devtools can still reach any conversation, and
+> `/api/whatsapp/search` deliberately searches unscoped (owner's call — a moderator must be able to
+> find a customer who calls in). Everything below stays the plan **if** enforcement is ever wanted.
+
 ```
 match /inbox_index/{docId} {
   allow read: if isAuthenticated() && (
