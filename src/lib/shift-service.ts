@@ -108,6 +108,30 @@ export async function getOnShiftModerators(day: DayOfWeek, shift: ShiftName): Pr
   }
 }
 
+// The on-shift roster is read on every inbound message (to decide whether the
+// conversation's owner is available). getOnShiftModerators scans the users
+// collection, so without this cache that is ~26 reads per customer message.
+// 60s TTL — a moderator crossing a shift boundary is picked up within a minute.
+let _onShiftCache: { key: string; uids: Set<string>; expires: number } | null = null;
+
+/**
+ * The set of moderator uids scheduled RIGHT NOW, plus the active shift name
+ * (null outside every configured shift).
+ */
+export async function getOnShiftModeratorSet(): Promise<{ shift: ShiftName | null; uids: Set<string> }> {
+  const config = await getShiftConfig();
+  const { day, shift } = getCurrentShiftSlot(config);
+  if (!shift) return { shift: null, uids: new Set<string>() };
+
+  const key = `${day}:${shift}`;
+  if (_onShiftCache && _onShiftCache.key === key && _onShiftCache.expires > Date.now()) {
+    return { shift, uids: _onShiftCache.uids };
+  }
+  const uids = new Set(await getOnShiftModerators(day, shift));
+  _onShiftCache = { key, uids, expires: Date.now() + 60_000 };
+  return { shift, uids };
+}
+
 /** Returns true if any moderator is on shift right now */
 export async function hasOnShiftModerator(): Promise<boolean> {
   const config = await getShiftConfig();

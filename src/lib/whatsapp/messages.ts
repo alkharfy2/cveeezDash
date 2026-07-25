@@ -97,6 +97,26 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
     // FOLLOW-UP REPLY TRACKING: if this client was awaiting a reply to a smart follow-up,
     // mark it replied — clears the "followed-up & no-reply" tag and feeds the stats dashboard.
     const prevConv = convSnap.data() || {};
+
+    // SHIFT COVERAGE: a customer who already belongs to a moderator can come back at
+    // any hour — e.g. a buyer asking to collect their CV in the evening when the
+    // moderator who sold it works mornings. Ownership (and therefore the sale credit)
+    // must NOT move, but the message still has to reach whoever is on duty now, or the
+    // customer waits until the owner's next shift. This flag is what the on-shift
+    // moderators' second listener watches; it is cleared as soon as anyone replies.
+    const ownerUid = prevConv.assignedModerator as string | undefined;
+    if (ownerUid && ownerUid !== 'AI') {
+      try {
+        const { getOnShiftModeratorSet } = await import('@/lib/shift-service');
+        const { uids } = await getOnShiftModeratorSet();
+        convUpdate.needsCoverage = !uids.has(ownerUid);
+        convUpdate.coverageSince = uids.has(ownerUid) ? null : now;
+      } catch {
+        /* Shift lookup unavailable — leave the flag untouched rather than guessing.
+           A stale true is harmless (it just stays visible); a wrong false would hide
+           the customer from the people who could actually answer. */
+      }
+    }
     if (prevConv.followUpAwaitingReply === true) {
       convUpdate.followUpAwaitingReply = false;
       convUpdate.followUpRepliedAt = now;
@@ -285,6 +305,11 @@ export async function saveOutboundMessage(data: {
       lastMessageDirection: 'outbound',
       messageCount: FieldValue.increment(1),
       updatedAt: now,
+      // The customer has been answered — by the owner, by whoever was covering, or by
+      // an automation — so drop it out of the on-shift coverage queue. Set on EVERY
+      // outbound so the queue can never accumulate stale entries.
+      needsCoverage: false,
+      coverageSince: null,
     };
 
     if (data.sentBy && !['auto-follow-up', 'ai-auto-reply', 'ai-hybrid-reply', 'escalation-system', 'feedback-system', 'optout-system', 'smart-follow-up'].includes(data.sentBy)) {

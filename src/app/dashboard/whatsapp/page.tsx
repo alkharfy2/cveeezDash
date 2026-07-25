@@ -261,10 +261,11 @@ export default function WhatsAppInboxPage() {
 
     let taggedConvsCache: ConversationItem[] = [];
     let recentConvsCache: ConversationItem[] = [];
+    let coverageConvsCache: ConversationItem[] = [];
 
     const merge = () => {
       const map = new Map<string, ConversationItem>();
-      for (const c of [...recentConvsCache, ...taggedConvsCache]) map.set(c.id, c);
+      for (const c of [...recentConvsCache, ...taggedConvsCache, ...coverageConvsCache]) map.set(c.id, c);
       const merged = Array.from(map.values());
       merged.sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
       setConversations(merged);
@@ -360,6 +361,25 @@ export default function WhatsAppInboxPage() {
       );
     }
 
+    // SHIFT COVERAGE queue: conversations whose owner is off-shift and whose customer
+    // is waiting for a reply (set server-side on inbound, cleared on any outbound).
+    // Without this a buyer who messages in the evening — say, to arrange collecting
+    // their CV — is invisible to everyone on duty and waits until their moderator's
+    // next shift. Ownership and sale credit stay with the original moderator.
+    let unsubCoverage: (() => void) | null = null;
+    if (scopeToMe && !monthFilter) {
+      unsubCoverage = onSnapshot(
+        query(baseRef, where('needsCoverage', '==', true), orderBy('lastMessageAt', 'desc'), limit(50)),
+        (snapshot) => {
+          coverageConvsCache = snapshot.docs.map((doc) => ({
+            id: doc.id, ...doc.data(), channel: 'cveeez' as const,
+          })) as ConversationItem[];
+          merge();
+        },
+        (err) => console.warn('Coverage conversations listener error:', err)
+      );
+    }
+
     // Mobile-only: also subscribe to tagged conversations (purchased/completed) regardless of date
     let unsubTagged: (() => void) | null = null;
     if (isApp && !scopeToMe) {
@@ -387,6 +407,7 @@ export default function WhatsAppInboxPage() {
       unsubRecent();
       if (unsubTagged) unsubTagged();
       if (unsubUnassigned) unsubUnassigned();
+      if (unsubCoverage) unsubCoverage();
     };
   }, [firestore, monthFilter, userRole, userId]);
 
@@ -676,6 +697,9 @@ export default function WhatsAppInboxPage() {
         // owns everything that arrives overnight, and those are exactly the leads the
         // morning shift must pick up. Excluding them hid ~28% of live traffic.
         if (assigned === 'AI' || (c as { escalated?: boolean }).escalated) return true;
+        // Shift coverage: owner is off-shift and the customer is waiting. Must survive
+        // this filter or the coverage listener's whole point is undone here.
+        if ((c as { needsCoverage?: boolean }).needsCoverage) return true;
         return assigned === userId || !assigned;
       });
     }
