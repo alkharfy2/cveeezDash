@@ -94,8 +94,6 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
       convUpdate.ctwaClid = referral.ctwa_clid;
     }
 
-    // FOLLOW-UP REPLY TRACKING: if this client was awaiting a reply to a smart follow-up,
-    // mark it replied — clears the "followed-up & no-reply" tag and feeds the stats dashboard.
     const prevConv = convSnap.data() || {};
 
     // SHIFT COVERAGE: a customer who already belongs to a moderator can come back at
@@ -105,7 +103,18 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
     // customer waits until the owner's next shift. This flag is what the on-shift
     // moderators' second listener watches; it is cleared as soon as anyone replies.
     const ownerUid = prevConv.assignedModerator as string | undefined;
-    if (ownerUid && ownerUid !== 'AI') {
+    if (!ownerUid) {
+      // Nobody owns it. This happens when distribution PARKED the conversation
+      // (a morning/evening shift with an empty roster). The only other way a
+      // moderator would see it is the 30-doc "newest unassigned" tail, and at ~94
+      // new conversations a day that window churns within the hour — after which
+      // the customer is invisible to every moderator. Flagging it keeps it in the
+      // coverage queue until somebody actually answers.
+      convUpdate.needsCoverage = true;
+      convUpdate.coverageSince = now;
+    } else if (ownerUid !== 'AI') {
+      // AI-owned threads are deliberately excluded: every moderator's listener
+      // already includes 'AI', so they are visible without the flag.
       try {
         const { getOnShiftModeratorSet } = await import('@/lib/shift-service');
         const { uids } = await getOnShiftModeratorSet();
@@ -117,6 +126,8 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
            the customer from the people who could actually answer. */
       }
     }
+    // FOLLOW-UP REPLY TRACKING: if this client was awaiting a reply to a smart follow-up,
+    // mark it replied — clears the "followed-up & no-reply" tag and feeds the stats dashboard.
     if (prevConv.followUpAwaitingReply === true) {
       convUpdate.followUpAwaitingReply = false;
       convUpdate.followUpRepliedAt = now;
@@ -299,18 +310,30 @@ export async function saveOutboundMessage(data: {
 
   if (convSnap.exists) {
     const convData = convSnap.data();
+    // Is this a real person replying, as opposed to the AI or an automation? Used
+    // both for lastHumanReplyAt below and for clearing the coverage queue.
+    const sb = data.sentBy || '';
+    const isHumanSender = !!sb && !sb.startsWith('ai') && !sb.endsWith('-system') &&
+      !['smart-follow-up', 'cross-sell', 'broadcast', 'scheduled', 'auto-follow-up', 'system'].includes(sb);
+
     const updateData: Record<string, unknown> = {
       lastMessage: preview,
       lastMessageAt: now,
       lastMessageDirection: 'outbound',
       messageCount: FieldValue.increment(1),
       updatedAt: now,
-      // The customer has been answered — by the owner, by whoever was covering, or by
-      // an automation — so drop it out of the on-shift coverage queue. Set on EVERY
-      // outbound so the queue can never accumulate stale entries.
-      needsCoverage: false,
-      coverageSince: null,
     };
+
+    // Only a HUMAN reply takes the customer out of the coverage queue. Clearing it on
+    // every outbound looked tidy but was a trap: an automated nudge (smart-follow-up,
+    // feedback, opt-out ack, broadcast) would drop a still-waiting customer out of the
+    // queue, and because it also flips lastMessageDirection to 'outbound' the
+    // shift-escalation cron — which only scans inbound-last threads — could never put
+    // them back. They would stay invisible to every moderator indefinitely.
+    if (isHumanSender) {
+      updateData.needsCoverage = false;
+      updateData.coverageSince = null;
+    }
 
     if (data.sentBy && !['auto-follow-up', 'ai-auto-reply', 'ai-hybrid-reply', 'escalation-system', 'feedback-system', 'optout-system', 'smart-follow-up'].includes(data.sentBy)) {
       updateData.autoFollowUpsSent = 0;
@@ -321,12 +344,7 @@ export async function saveOutboundMessage(data: {
     // handling human. A chat-panel reply doesn't set aiPaused/escalated, so this timestamp is the
     // recency signal the engine uses (mirrors the webhook's 6h handoff guard). AI/system senders are
     // excluded (they all start with 'ai' or end with '-system', plus the few named automations).
-    {
-      const sb = data.sentBy || '';
-      const isHumanSender = !!sb && !sb.startsWith('ai') && !sb.endsWith('-system') &&
-        !['smart-follow-up', 'cross-sell', 'broadcast', 'scheduled', 'auto-follow-up', 'system'].includes(sb);
-      if (isHumanSender) updateData.lastHumanReplyAt = now;
-    }
+    if (isHumanSender) updateData.lastHumanReplyAt = now;
 
     if (!convData?.firstResponseAt) {
       updateData.firstResponseAt = now;

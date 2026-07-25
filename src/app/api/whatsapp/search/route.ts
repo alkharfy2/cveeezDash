@@ -41,6 +41,31 @@ const PER_COLLECTION_LIMIT = 15;
  */
 const PREFIX_END = String.fromCharCode(0xf8ff);
 
+/** Timestamp fields on a conversation that the inbox UI reads as `{ seconds }`. */
+const TIMESTAMP_FIELDS = ['lastMessageAt', 'serviceWindowExpiresAt'] as const;
+
+/**
+ * Reshape Admin-SDK Timestamps into the CLIENT SDK's wire shape.
+ *
+ * An admin Timestamp JSON-serialises to `{_seconds, _nanoseconds}` (no toJSON), but
+ * every consumer here reads `.seconds` — the client SDK's field. Left unconverted,
+ * `serviceWindowExpiresAt.seconds` is undefined, chat-panel.tsx:267 treats that as
+ * "no expiry data = expired", and the composer plus every send button is disabled on
+ * a conversation whose 24h window is actually wide open. Since a searched-for thread
+ * is outside the moderator's listener scope, no snapshot ever arrives to correct it.
+ * `lastMessageAt` matters too: without it the row sorts to the bottom and renders no time.
+ */
+function normalizeTimestamps(data: FirebaseFirestore.DocumentData): FirebaseFirestore.DocumentData {
+  const out: FirebaseFirestore.DocumentData = { ...data };
+  for (const key of TIMESTAMP_FIELDS) {
+    const v = out[key] as { _seconds?: number; _nanoseconds?: number } | undefined;
+    if (v && typeof v._seconds === 'number') {
+      out[key] = { seconds: v._seconds, nanoseconds: v._nanoseconds ?? 0 };
+    }
+  }
+  return out;
+}
+
 /**
  * Candidate prefixes to match `clientPhone` against.
  *
@@ -81,7 +106,9 @@ export async function GET(request: NextRequest) {
 
         const take = (snap: FirebaseFirestore.QuerySnapshot) => {
           for (const doc of snap.docs) {
-            if (!found.has(doc.id)) found.set(doc.id, { id: doc.id, channel, ...doc.data() });
+            if (!found.has(doc.id)) {
+              found.set(doc.id, { id: doc.id, channel, ...normalizeTimestamps(doc.data()) });
+            }
           }
         };
 
@@ -109,8 +136,9 @@ export async function GET(request: NextRequest) {
     const results = perCollection
       .flat()
       .sort((a, b) => {
-        const at = (a.lastMessageAt as { _seconds?: number } | undefined)?._seconds ?? 0;
-        const bt = (b.lastMessageAt as { _seconds?: number } | undefined)?._seconds ?? 0;
+        // Already normalised to the client shape by normalizeTimestamps().
+        const at = (a.lastMessageAt as { seconds?: number } | undefined)?.seconds ?? 0;
+        const bt = (b.lastMessageAt as { seconds?: number } | undefined)?.seconds ?? 0;
         return bt - at;
       })
       .slice(0, 40);

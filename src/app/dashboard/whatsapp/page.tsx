@@ -228,6 +228,12 @@ export default function WhatsAppInboxPage() {
   // Real-time conversations listener (Cveeez) — platform-aware + ownership-scoped
   useEffect(() => {
     if (!firestore) return;
+    // Wait for the user before subscribing. `userRole`/`userId` are undefined on the
+    // first render, so without this the effect would first attach the UNSCOPED
+    // limit(1000) query and only swap to the ~100-doc scoped one once the user
+    // resolved — paying the full 1,000-document download on every single page load,
+    // which is precisely the slow moment moderators complain about.
+    if (userLoading) return;
     const isApp = Capacitor.isNativePlatform();
 
     // OWNERSHIP SCOPING (moderators only). This is the change that actually fixes
@@ -250,8 +256,15 @@ export default function WhatsAppInboxPage() {
     } else if (monthFilter) {
       // Web with month filter: that specific month range. Kept at the
       // production-proven 2000 cap so no month's conversations are hidden.
+      // Moderators stay scoped here too — otherwise picking a month was a way to
+      // pull every colleague's conversations for that month (2,000 docs), which
+      // would undo both the scoping and the performance win.
       const { start, end } = getMonthRange(monthFilter);
-      recentQ = query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(2000));
+      recentQ = scopeToMe
+        ? query(baseRef, where('assignedModerator', 'in', [userId, 'AI']),
+            where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end),
+            orderBy('lastMessageAt', 'desc'), limit(500))
+        : query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(2000));
     } else if (scopeToMe) {
       recentQ = query(baseRef, where('assignedModerator', 'in', [userId, 'AI']), orderBy('lastMessageAt', 'desc'), limit(100));
     } else {
@@ -369,7 +382,12 @@ export default function WhatsAppInboxPage() {
     let unsubCoverage: (() => void) | null = null;
     if (scopeToMe && !monthFilter) {
       unsubCoverage = onSnapshot(
-        query(baseRef, where('needsCoverage', '==', true), orderBy('lastMessageAt', 'desc'), limit(50)),
+        // limit 200, not 50: ~170 active inbound-last threads currently have a human
+        // owner, so the flag can accumulate well past 50. With a DESC window anything
+        // beyond the cap is the OLDEST waiting customer — exactly who must not be
+        // silently dropped. (Ordering by coverageSince ASC would be better still, but
+        // needs another composite index; 200 covers the realistic ceiling.)
+        query(baseRef, where('needsCoverage', '==', true), orderBy('lastMessageAt', 'desc'), limit(200)),
         (snapshot) => {
           coverageConvsCache = snapshot.docs.map((doc) => ({
             id: doc.id, ...doc.data(), channel: 'cveeez' as const,
@@ -409,7 +427,7 @@ export default function WhatsAppInboxPage() {
       if (unsubUnassigned) unsubUnassigned();
       if (unsubCoverage) unsubCoverage();
     };
-  }, [firestore, monthFilter, userRole, userId]);
+  }, [firestore, monthFilter, userRole, userId, userLoading]);
 
   // Real-time conversations listener (PromptMaster / Sales) — platform-aware scope
   useEffect(() => {

@@ -1,5 +1,4 @@
 import { after } from 'next/server';
-import { canAccessBrand } from '@/lib/whatsapp/brand-access';
 import {
   getWhatsAppSettings,
   isConversationAiPaused,
@@ -238,6 +237,12 @@ export function scheduleAiProcessing(
               assignedToAi: false,
               assignedModerator: null,
               assignedModeratorName: null,
+              // Nobody owns it now. Moderators listen on assignedModerator in [uid,'AI'],
+              // so without this flag an escalated-but-unassigned thread is invisible to
+              // every one of them — the customer explicitly asked for a human and would
+              // sit in a queue no human can see.
+              needsCoverage: true,
+              coverageSince: Ts.now(),
               escalated: true,
               escalationReason: 'customer_request',
               escalatedAt: Ts.now(),
@@ -246,33 +251,15 @@ export function scheduleAiProcessing(
             experimentBucket = undefined; // exit the ai_only soft-lock for this request too
             // Re-assign to a real moderator
             const { findBestModerator: findMod } = await import('@/lib/whatsapp-firestore');
-            // Temporarily force non-hybrid to get a human
-            const humanMod = await (async () => {
-              const { getDistributionSettings } = await import('@/lib/whatsapp-firestore');
-              const settings = await getDistributionSettings();
-              // If hybrid, we need to find a moderator directly
-              if (settings.distributionMode === 'hybrid') {
-                const usersSnap = await dbEsc.collection('users')
-                  .where('isActive', '==', true)
-                  .where('role', '==', 'moderator')
-                  .get();
-                const tenMinAgo = Ts.fromMillis(Date.now() - 10 * 60 * 1000);
-                const online = usersSnap.docs
-                  .filter(d => !d.data().isTrainee)
-                  // Per-brand gate (Phase-6): this is the official cveeez line → only cveeez moderators.
-                  .filter(d => canAccessBrand({ role: 'moderator', allowedBrands: d.data().allowedBrands as string[] | undefined }, 'cveeez'))
-                  .filter(d => {
-                    const ls = d.data().lastSeenAt;
-                    return ls && ls.toMillis() > tenMinAgo.toMillis();
-                  });
-                if (online.length > 0) {
-                  const pick = online[0];
-                  return { id: pick.data().uid as string, name: pick.data().name as string };
-                }
-                return null;
-              }
-              return findMod('cveeez'); // per-brand gate — official Meta line = cveeez brand
-            })();
+            // Route through the ONE shift-aware picker. This used to special-case hybrid
+            // mode with its own "seen in the last 10 minutes" lookup that took online[0]
+            // with no shift check at all — the same off-shift leak that was removed from
+            // distribution.ts, and it fired on exactly the requests where a customer had
+            // asked for a human. findBestModerator returns the AI when nobody is rostered
+            // (i.e. at night), which is not a valid escalation target, so reject it: the
+            // needsCoverage flag set above keeps the thread visible instead.
+            const picked = await findMod('cveeez'); // per-brand gate — official Meta line = cveeez
+            const humanMod = picked && !picked.isAi ? picked : null;
             const { sendTextMessage: sendEscMsg } = await import('@/lib/whatsapp-api');
             const { saveOutboundMessage: saveEscMsg } = await import('@/lib/whatsapp-firestore');
             const { sendPushToUsers } = await import('@/lib/push-fcm');
