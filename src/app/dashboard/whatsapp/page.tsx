@@ -4,7 +4,7 @@ import { apiFetch } from '@/lib/api-client';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useUser, useFirestore } from '@/firebase';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { collection, query, where, orderBy, onSnapshot, limit, Timestamp, getDocs } from 'firebase/firestore';
+import { collection, query, where, orderBy, onSnapshot, limit, Timestamp, getDocs, doc, getDoc } from 'firebase/firestore';
 import { Capacitor } from '@capacitor/core';
 import { Loader2, Sparkles, Settings2, Zap, Link2, Image as ImageIcon } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -640,6 +640,43 @@ export default function WhatsAppInboxPage() {
     );
     return () => unsub();
   }, [firestore, monthFilter]);
+
+  // Deep-link fallback. A ?conversation= target that sits OUTSIDE a moderator's
+  // scoped listener — which is exactly what an escalation push for a colleague's
+  // thread is — never lands in any cache, so the auto-select in the snapshot
+  // handlers can't find it and the notification silently does nothing. Once every
+  // listener has settled, fetch the document directly instead. Reads are permitted
+  // by firestore.rules for any operator; the per-brand guard below still applies.
+  useEffect(() => {
+    if (!firestore || !pendingConversationId.current || selectedConvRef.current) return;
+    if (convsLoading || salesConvsLoading || messengerConvsLoading || gatewayConvsLoading) return;
+
+    const targetId = pendingConversationId.current;
+    let cancelled = false;
+    (async () => {
+      const CANDIDATES: Array<[string, WhatsAppChannel]> = [
+        ['whatsapp_conversations', 'cveeez'],
+        ['sales_whatsapp_conversations', 'promptmaster'],
+        ['gateway_conversations', 'gateway'],
+        ['messenger_conversations', 'messenger'],
+      ];
+      for (const [col, channel] of CANDIDATES) {
+        if (cancelled) return;
+        try {
+          const snap = await getDoc(doc(firestore, col, targetId));
+          if (snap.exists()) {
+            if (cancelled) return;
+            setSelectedConv({ id: snap.id, ...snap.data(), channel } as ConversationItem);
+            setMobileShowChat(true);
+            pendingConversationId.current = null;
+            return;
+          }
+        } catch { /* wrong collection or denied — try the next */ }
+      }
+      console.warn(`[inbox] deep-linked conversation ${targetId} not found in any channel`);
+    })();
+    return () => { cancelled = true; };
+  }, [firestore, convsLoading, salesConvsLoading, messengerConvsLoading, gatewayConvsLoading]);
 
   // Server-side search results (moderators only). A scoped moderator streams just
   // their own slice, so the client-side search box can only match what was
