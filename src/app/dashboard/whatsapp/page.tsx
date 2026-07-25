@@ -225,25 +225,37 @@ export default function WhatsAppInboxPage() {
     return () => { cancelled = true; };
   }, [firestore, userRole]);
 
-  // Real-time conversations listener (Cveeez) — platform-aware scope
+  // Real-time conversations listener (Cveeez) — platform-aware + ownership-scoped
   useEffect(() => {
     if (!firestore) return;
     const isApp = Capacitor.isNativePlatform();
+
+    // OWNERSHIP SCOPING (moderators only). This is the change that actually fixes
+    // the "inbox is heavy" complaint: previously every moderator streamed the
+    // newest 1,000 of ~8,700 conversations and filtered them in JavaScript, so the
+    // browser re-mapped and re-sorted the whole set on every message anywhere in
+    // the business. Scoping the QUERY means ~100 docs instead of 1,000.
+    // 'AI' is included because the AI owns everything that arrives overnight and
+    // the morning shift has to pick those up.
+    // Served by the deployed (assignedModerator ASC, lastMessageAt DESC) index.
+    const scopeToMe = userRole === 'moderator' && !!userId;
 
     const baseRef = collection(firestore, 'whatsapp_conversations');
     let recentQ;
     if (isApp) {
       // Mobile: today's conversations only (lighter)
-      recentQ = query(baseRef, where('lastMessageAt', '>=', getStartOfYesterdayTimestamp()), orderBy('lastMessageAt', 'desc'), limit(150));
+      recentQ = scopeToMe
+        ? query(baseRef, where('assignedModerator', 'in', [userId, 'AI']), orderBy('lastMessageAt', 'desc'), limit(100))
+        : query(baseRef, where('lastMessageAt', '>=', getStartOfYesterdayTimestamp()), orderBy('lastMessageAt', 'desc'), limit(150));
     } else if (monthFilter) {
       // Web with month filter: that specific month range. Kept at the
       // production-proven 2000 cap so no month's conversations are hidden.
       const { start, end } = getMonthRange(monthFilter);
       recentQ = query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(2000));
+    } else if (scopeToMe) {
+      recentQ = query(baseRef, where('assignedModerator', 'in', [userId, 'AI']), orderBy('lastMessageAt', 'desc'), limit(100));
     } else {
-      // Web default: production-proven 1000. Restored from an over-aggressive
-      // 400 cap that hid active conversations. Real webhook-side savings come
-      // from the broadcast-scan caches, not from starving this list.
+      // Managers/admins keep the full view.
       recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(1000));
     }
 
@@ -329,9 +341,28 @@ export default function WhatsAppInboxPage() {
       }
     );
 
+    // Scoped moderators: a small unscoped tail so genuinely UNASSIGNED conversations
+    // stay pickable. `assignedModerator` is absent (not null) on those, so they can
+    // never match an `in` filter — the only way to surface them is to look at the
+    // newest few and filter client-side. 30 docs is negligible next to the 1,000 this
+    // replaced, and everything already owned by someone else is dropped here.
+    let unsubUnassigned: (() => void) | null = null;
+    if (scopeToMe && !monthFilter) {
+      unsubUnassigned = onSnapshot(
+        query(baseRef, orderBy('lastMessageAt', 'desc'), limit(30)),
+        (snapshot) => {
+          taggedConvsCache = snapshot.docs
+            .filter((doc) => !doc.data().assignedModerator)
+            .map((doc) => ({ id: doc.id, ...doc.data(), channel: 'cveeez' as const })) as ConversationItem[];
+          merge();
+        },
+        (err) => console.warn('Unassigned conversations listener error:', err)
+      );
+    }
+
     // Mobile-only: also subscribe to tagged conversations (purchased/completed) regardless of date
     let unsubTagged: (() => void) | null = null;
-    if (isApp) {
+    if (isApp && !scopeToMe) {
       const taggedQ = query(
         baseRef,
         where('tags', 'array-contains-any', TAGGED_FILTER),
@@ -355,8 +386,9 @@ export default function WhatsAppInboxPage() {
     return () => {
       unsubRecent();
       if (unsubTagged) unsubTagged();
+      if (unsubUnassigned) unsubUnassigned();
     };
-  }, [firestore, monthFilter]);
+  }, [firestore, monthFilter, userRole, userId]);
 
   // Real-time conversations listener (PromptMaster / Sales) — platform-aware scope
   useEffect(() => {
@@ -588,9 +620,38 @@ export default function WhatsAppInboxPage() {
     return () => unsub();
   }, [firestore, monthFilter]);
 
+  // Server-side search results (moderators only). A scoped moderator streams just
+  // their own slice, so the client-side search box can only match what was
+  // downloaded. This keeps "find the customer who just called" working — including
+  // when the thread belongs to a colleague — without un-scoping the listeners.
+  const [searchResults, setSearchResults] = useState<ConversationItem[]>([]);
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (userRole !== 'moderator' || q.length < 3) {
+      setSearchResults([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      apiFetch(`/api/whatsapp/search?q=${encodeURIComponent(q)}`)
+        .then((r) => (r.ok ? r.json() : { results: [] }))
+        .then((d) => { if (!cancelled) setSearchResults((d.results || []) as ConversationItem[]); })
+        .catch(() => { if (!cancelled) setSearchResults([]); });
+    }, 350); // debounce — one request per pause, not per keystroke
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [searchQuery, userRole]);
+
   // Merge and sort conversations from all channels
   const allConversations = useMemo(() => {
     let merged = [...conversations, ...salesConversations, ...messengerConversations, ...gatewayConversations];
+    if (searchResults.length > 0) {
+      // Server hits fill the gaps the scoped listeners can't cover. Live listener docs
+      // win on collision — they are fresher and carry every field.
+      const seen = new Set(merged.map((c) => `${c.id}|${c.channel}`));
+      for (const r of searchResults) {
+        if (!seen.has(`${r.id}|${r.channel}`)) merged.push(r);
+      }
+    }
     merged.sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
     if (channelFilter !== 'all') {
       merged = merged.filter(c => c.channel === channelFilter);
@@ -629,7 +690,7 @@ export default function WhatsAppInboxPage() {
     // presence heartbeat writes users/{uid}, which re-fires the useUser snapshot with
     // a brand-new object identity. Depending on `user` therefore rebuilt and re-sorted
     // this whole array ~720×/day for data that never changed.
-  }, [conversations, salesConversations, messengerConversations, gatewayConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, allowedBrandsKey, searchQuery]);
+  }, [conversations, salesConversations, messengerConversations, gatewayConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, allowedBrandsKey, searchQuery, searchResults]);
 
   // Per-brand access guard (Phase-6): a scoped moderator can NEVER open a conversation outside their
   // brands — including via a ?conversation= deep-link that bypasses the filtered list. Covers every
@@ -752,7 +813,9 @@ export default function WhatsAppInboxPage() {
           monthFilter={monthFilter}
           onMonthFilterChange={setMonthFilter}
           mineOnly={myConvsOnly}
-          onMineOnlyChange={userRole === 'moderator' ? setMyConvsOnly : undefined}
+          // No toggle for moderators: the listener is ownership-scoped at the QUERY
+          // level now, so a UI switch could not widen it anyway — it would only mislead.
+          onMineOnlyChange={undefined}
           moderatorOptions={userRole === 'admin' ? activeModerators : undefined}
           selectedModeratorId={selectedModeratorId}
           onSelectedModeratorChange={userRole === 'admin' ? setSelectedModeratorId : undefined}
