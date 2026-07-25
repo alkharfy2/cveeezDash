@@ -35,6 +35,27 @@ export async function checkAndEscalateStuckConversations(): Promise<{ escalated:
     let escalated = 0;
     for (const conv of convs.docs) {
       const data = conv.data();
+
+      // SHIFT COVERAGE reconciliation. messages.ts stamps needsCoverage when an inbound
+      // arrives, but a customer who writes at 16:55 is judged while their owner is still
+      // on shift and nothing re-checks it after the 17:00 boundary. This loop already
+      // scans exactly "active + inbound + unanswered", so fix it here.
+      // Deliberately duplicated from the shift-escalation cron: that route has no entry
+      // in vercel.json and depends on an external cron-job.org job, whereas this runs on
+      // every webhook — so this is the copy that is actually guaranteed to execute.
+      // Placed BEFORE the notification throttle: the throttle governs how often people
+      // are pinged, not whether the coverage queue is correct.
+      const owner = data.assignedModerator as string | undefined;
+      if (owner && owner !== 'AI' && !data.assignedToAi) {
+        const shouldCover = !onShiftMods.includes(owner);
+        if (!!data.needsCoverage !== shouldCover) {
+          await conv.ref.update({
+            needsCoverage: shouldCover,
+            coverageSince: shouldCover ? Timestamp.now() : null,
+          });
+        }
+      }
+
       if (data.assignedToAi) continue;
 
       const lastNotified = (data.escalationNotifiedAt as Timestamp | undefined)?.toMillis() || 0;

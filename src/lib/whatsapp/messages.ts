@@ -279,6 +279,15 @@ export async function saveOutboundMessage(data: {
   clientName?: string;
   aiProvider?: string; // for AI replies: which engine produced it (gemini / diffgemma-fallback / …)
   campaignName?: string; // for broadcast sends: stored in metadata (non-visible), never sent to the client
+  /**
+   * True for machine-initiated sends (broadcast, scheduled queue, cross-sell). These
+   * carry a real moderator uid in `sentBy` — the person who QUEUED the campaign — so
+   * the name-based isHumanSender test cannot tell them apart from someone actually
+   * replying. Without this flag a broadcast blast would clear needsCoverage on a
+   * customer who is still waiting for an answer, and flip lastMessageDirection to
+   * 'outbound' so the reconcile cron could never put them back.
+   */
+  automated?: boolean;
 }): Promise<void> {
   const db = getDb();
   const now = Timestamp.now();
@@ -313,7 +322,7 @@ export async function saveOutboundMessage(data: {
     // Is this a real person replying, as opposed to the AI or an automation? Used
     // both for lastHumanReplyAt below and for clearing the coverage queue.
     const sb = data.sentBy || '';
-    const isHumanSender = !!sb && !sb.startsWith('ai') && !sb.endsWith('-system') &&
+    const isHumanSender = !data.automated && !!sb && !sb.startsWith('ai') && !sb.endsWith('-system') &&
       !['smart-follow-up', 'cross-sell', 'broadcast', 'scheduled', 'auto-follow-up', 'system'].includes(sb);
 
     const updateData: Record<string, unknown> = {
@@ -333,6 +342,20 @@ export async function saveOutboundMessage(data: {
     if (isHumanSender) {
       updateData.needsCoverage = false;
       updateData.coverageSince = null;
+
+      // A human who answers an AI-owned (or ownerless) thread TAKES IT OVER.
+      // Without this the thread stayed assignedToAi:true, so once the 6-hour
+      // human-activity guard lapsed the AI started replying again on top of a
+      // moderator mid-sale — and because moderator stats index on
+      // assignedModerator, the work was credited to nobody ('AI' is not a uid).
+      // A thread already owned by another human is left alone: ownership, and with
+      // it the sale credit, must never move silently.
+      const currentOwner = convData?.assignedModerator as string | undefined;
+      if (!currentOwner || currentOwner === 'AI') {
+        updateData.assignedModerator = sb;
+        updateData.assignedToAi = false;
+        if (sentByName) updateData.assignedModeratorName = sentByName;
+      }
     }
 
     if (data.sentBy && !['auto-follow-up', 'ai-auto-reply', 'ai-hybrid-reply', 'escalation-system', 'feedback-system', 'optout-system', 'smart-follow-up'].includes(data.sentBy)) {

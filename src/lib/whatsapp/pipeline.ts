@@ -190,6 +190,7 @@ export async function processAutoFollowUps(): Promise<{ sent: number; errors: nu
             content: { text: msg.content.text },
             waMessageId,
             sentBy: msg.createdBy || 'scheduled',
+            automated: true, // queued earlier by a human — not someone replying now
           });
         } else if (msg.type === 'template' && msg.content?.templateName) {
           const { sendTemplateMessage } = await import('@/lib/whatsapp-api');
@@ -205,6 +206,7 @@ export async function processAutoFollowUps(): Promise<{ sent: number; errors: nu
             content: { templateName: msg.content.templateName },
             waMessageId,
             sentBy: msg.createdBy || 'scheduled',
+            automated: true, // queued earlier by a human — not someone replying now
           });
         }
 

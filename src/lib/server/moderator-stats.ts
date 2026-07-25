@@ -150,9 +150,21 @@ export async function loadActiveModerators(db: Firestore): Promise<Map<string, M
   return mods;
 }
 
+// Data-quality counters for one aggregation run. `tasksUnattributed` is the
+// important one: a task whose moderatorId/createdBy is not an ACTIVE moderator is
+// silently skipped below, so its revenue never reaches anybody's row. That is the
+// failure mode to watch when a report "loses" a person (deactivated account,
+// wrong role, task created by an admin).
+export interface AggQuality {
+  tasksScanned: number;
+  tasksUnattributed: number;
+  buyers: number;
+}
+
 interface RawAggregation {
   rawByUid: Map<string, ModAgg>;
   daily: Record<string, Record<string, DailyCell>>;
+  quality: AggQuality;
 }
 
 // Core scan — identical to the original endpoint logic, parameterised by [startMs, endMs].
@@ -171,19 +183,29 @@ export async function aggregateRaw(db: Firestore, startMs: number, endMs: number
   };
 
   // 2) Tasks
+  const quality: AggQuality = { tasksScanned: 0, tasksUnattributed: 0, buyers: 0 };
   const tasksSnap = await db.collection('tasks')
     .where('createdAt', '>=', startTs).where('createdAt', '<=', endTs).get();
   for (const d of tasksSnap.docs) {
     const t = d.data();
+    quality.tasksScanned++;
     const uid = (t.moderatorId as string) || (t.createdBy as string);
     const agg = uid ? mods.get(uid) : undefined;
-    if (!agg) continue;
+    if (!agg) { quality.tasksUnattributed++; continue; }
     const total = Number(t.financialTotal) || 0;
     const paid = Number(t.financialPaid) || 0;
     agg.tasks++;
     agg.revenue += total;
     if (total > UPSELL_THRESHOLD) agg.upsellTasks++;
-    if (t.status === 'done' && paid > 0) agg.buyers++;
+    // «اشتروا» = the client actually paid. This deliberately does NOT look at
+    // `status`: the day bucket is keyed on createdAt, but the nightly rollup runs
+    // at ~02:30 the NEXT morning, when a task created that day has essentially
+    // never reached 'done' yet. Requiring status==='done' therefore froze buyers
+    // at ~0 in every nightly doc, while the one-off backfill of Apr-16→Jun-13
+    // (run 2026-06-15, on statuses that had long since matured) recorded real
+    // numbers — which is what produced the fake "collapse" 143 → 74 → 2.
+    // Payment is recorded when the order is taken, so this is stable at T+1.
+    if (paid > 0) { agg.buyers++; quality.buyers++; }
     const cell = touchDaily(dayKey(toMs(t.createdAt)), uid);
     cell.tasks++;
     cell.revenue += total;
@@ -254,7 +276,7 @@ export async function aggregateRaw(db: Firestore, startMs: number, endMs: number
     else agg.ratingGood++;
   }
 
-  return { rawByUid: mods, daily };
+  return { rawByUid: mods, daily, quality };
 }
 
 // Build the client-facing response from raw aggregates. `bucketPercentiles` = derive
@@ -332,6 +354,29 @@ export interface DailyRollupDoc {
   generatedAt: number;
   mods: Record<string, ModDayStats>;
   cells: Record<string, DailyCell>; // per-uid daily cell for the trend series
+  quality?: AggQuality;             // see checkRollupQuality — never used for display
+}
+
+// Data-quality gate for one rollup day. Returns the problems found, so a silent
+// attribution hole shows up in the cron log instead of as a mystery dip in the
+// dashboard months later. Pure — safe to unit-test.
+export function checkRollupQuality(q: AggQuality): string[] {
+  const problems: string[] = [];
+  if (q.tasksScanned > 0 && q.buyers === 0) {
+    problems.push(
+      `buyers=0 while ${q.tasksScanned} task(s) exist — every task has financialPaid<=0, ` +
+      `which usually means payments are not being written at task creation.`,
+    );
+  }
+  if (q.tasksUnattributed > 0) {
+    const share = Math.round((100 * q.tasksUnattributed) / Math.max(1, q.tasksScanned));
+    problems.push(
+      `${q.tasksUnattributed}/${q.tasksScanned} task(s) (${share}%) could not be attributed — ` +
+      `their moderatorId/createdBy is not an active user with role="moderator", so their ` +
+      `revenue is missing from every row.`,
+    );
+  }
+  return problems;
 }
 
 function serializeDay(agg: ModAgg): ModDayStats {
@@ -361,7 +406,7 @@ function serializeDay(agg: ModAgg): ModDayStats {
 export async function buildDailyRollup(db: Firestore, date: string, nowMs: number): Promise<DailyRollupDoc> {
   const startMs = Date.parse(`${date}T00:00:00.000Z`);
   const endMs = startMs + 86400000 - 1;
-  const { rawByUid, daily } = await aggregateRaw(db, startMs, endMs);
+  const { rawByUid, daily, quality } = await aggregateRaw(db, startMs, endMs);
   const mods: Record<string, ModDayStats> = {};
   for (const agg of rawByUid.values()) {
     // store only moderators with any activity that day (keeps docs small);
@@ -370,7 +415,10 @@ export async function buildDailyRollup(db: Firestore, date: string, nowMs: numbe
     const active = s.tasks || s.pipeline || s.conversations || s.msgsReplied || s.ratingTotal;
     if (active) mods[agg.uid] = s;
   }
-  return { date, generatedAt: nowMs, mods, cells: daily[date] || {} };
+  for (const p of checkRollupQuality(quality)) {
+    console.warn(`[moderator-daily-rollup] ${date}: ${p}`);
+  }
+  return { date, generatedAt: nowMs, mods, cells: daily[date] || {}, quality };
 }
 
 // Merge a set of daily rollup docs (+ optional live "today" raw) into a response.

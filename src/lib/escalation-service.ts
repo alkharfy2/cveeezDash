@@ -88,6 +88,14 @@ export async function createEscalation(data: {
       escalationId: docRef.id,
       escalationReason: data.reason,
       assignedToAi: false, // CRITICAL: stop AI from replying after escalation
+      // An escalation means a customer needs a HUMAN now, so put it in front of
+      // everyone currently on shift rather than only its assignee. Without this the
+      // thread is visible only through where(assignedModerator in [uid,'AI']) — and
+      // an escalation raised at night assigns nobody (or, before the fix below, an
+      // off-shift moderator who is asleep), so it reached no one at all. Cleared by
+      // the first human reply.
+      needsCoverage: true,
+      coverageSince: now,
       updatedAt: now,
     };
     if (moderator) {
@@ -274,33 +282,13 @@ export async function getSmartModerator(brand?: string): Promise<{ id: string; n
     }
   } catch { /* fall through to online-only */ }
 
-  // PRIORITY 2: fallback to online moderators (lastSeen < 10 min) if no on-shift
-  if (moderators.length === 0) {
-    const tenMinutesAgo = Timestamp.fromMillis(Date.now() - 10 * 60 * 1000);
-    moderators = usersSnap.docs
-      .filter(doc => !doc.data().isTrainee)
-      .filter(brandOk)
-      .filter(doc => {
-        const lastSeen = doc.data().lastSeenAt as Timestamp | undefined;
-        return lastSeen && lastSeen.toMillis() > tenMinutesAgo.toMillis();
-      })
-      .map(doc => ({
-        id: (doc.data().uid as string) || doc.id,
-        name: doc.data().name as string,
-      }));
-  }
-
-  // PRIORITY 3: any active moderator (last resort, even if offline + not on shift)
-  if (moderators.length === 0) {
-    moderators = usersSnap.docs
-      .filter(doc => !doc.data().isTrainee)
-      .filter(brandOk)
-      .map(doc => ({
-        id: (doc.data().uid as string) || doc.id,
-        name: doc.data().name as string,
-      }));
-  }
-
+  // NO off-shift fallback. There used to be two — "anyone seen in the last 10 minutes"
+  // and then "any active moderator at all, even offline and off shift" — and they were
+  // the last surviving copies of the leak that was removed from distribution.ts. They
+  // fired on every safety escalation, i.e. precisely when a customer was upset or had
+  // asked for a human, and handed the thread to someone asleep and off duty. Returning
+  // null instead leaves the conversation unassigned; createEscalation stamps
+  // needsCoverage, so everyone actually on shift sees it.
   if (moderators.length === 0) return null;
 
   // Count active conversations per moderator

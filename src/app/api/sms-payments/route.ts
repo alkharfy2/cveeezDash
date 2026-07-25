@@ -3,7 +3,13 @@ import { initializeApp, getApps, cert, App, ServiceAccount } from 'firebase-admi
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { KNOWN_WALLET_NUMBERS, WALLET_NUMBERS_LIST } from '@/lib/constants';
-import { extractReference, extractPayerPhone, detectProvider } from '@/lib/payment-sms-parse';
+import {
+  extractReference,
+  extractPayerPhone,
+  detectProvider,
+  extractAmount,
+  extractSenderName,
+} from '@/lib/payment-sms-parse';
 import { runAutoMatch } from '@/lib/server/payment-matcher';
 
 // تهيئة Firebase Admin
@@ -73,20 +79,8 @@ function initializeFirebaseAdmin() {
   }
 }
 
-// Regex patterns لاستخراج المبلغ من رسائل البنوك المختلفة
-const AMOUNT_PATTERNS = [
-  // InstaPay / CIB
-  /(?:تم إضافة|تم استلام|received|credited|deposited)\s*(?:مبلغ)?\s*(\d{1,3}(?:[,،]\d{3})*(?:\.\d{2})?)\s*(?:EGP|جنيه|ج\.م|LE)?/i,
-  // Vodafone Cash
-  /(?:تم تحويل|تم استلام|received)\s*(\d{1,3}(?:[,،]\d{3})*(?:\.\d{2})?)\s*(?:EGP|جنيه|ج\.م)?/i,
-  // Generic amount pattern
-  /(\d{1,3}(?:[,،]\d{3})*(?:\.\d{2})?)\s*(?:EGP|جنيه|ج\.م|LE)/i,
-  // Amount with "مبلغ"
-  /مبلغ\s*(\d{1,3}(?:[,،]\d{3})*(?:\.\d{2})?)/i,
-  // English patterns
-  /EGP\s*(\d{1,3}(?:[,،]\d{3})*(?:\.\d{2})?)/i,
-  /Amount:\s*(\d{1,3}(?:[,،]\d{3})*(?:\.\d{2})?)/i,
-];
+// استخراج المبلغ واسم المرسل عاشوا هنا قبل كده — اتنقلوا لـ payment-sms-parse.ts
+// (نفس مكان extractReference/extractPayerPhone) عشان يبقى ليهم unit tests.
 
 // Regex للعملة
 const CURRENCY_PATTERNS = [
@@ -94,24 +88,6 @@ const CURRENCY_PATTERNS = [
   { pattern: /USD|\$/i, currency: 'USD' },
   { pattern: /SAR|ريال/i, currency: 'SAR' },
 ];
-
-/**
- * استخراج المبلغ من نص الرسالة
- */
-function extractAmount(message: string): number | null {
-  for (const pattern of AMOUNT_PATTERNS) {
-    const match = message.match(pattern);
-    if (match && match[1]) {
-      // تنظيف المبلغ وتحويله لرقم
-      const cleanAmount = match[1].replace(/[,،]/g, '');
-      const amount = parseFloat(cleanAmount);
-      if (!isNaN(amount) && amount > 0) {
-        return amount;
-      }
-    }
-  }
-  return null;
-}
 
 /**
  * استخراج العملة من نص الرسالة
@@ -195,66 +171,6 @@ function extractReceiverNumber(message: string, sim?: string): string | null {
     const normalizedSim = normalizePhoneNumber(sim);
     if (normalizedSim.length >= 10) {
       return normalizedSim;
-    }
-  }
-  
-  return null;
-}
-
-// أنماط استخراج اسم المرسل من رسائل VF-Cash والبنوك
-const SENDER_NAME_PATTERNS = [
-  // VF-Cash الرئيسي: "المسجل بإسم Samar M Mohamed" أو "المسجل باسم"
-  /المسجل\s*(?:بإسم|باسم|بأسم)\s+([A-Za-z\u0600-\u06FF\s\.]+?)(?:\s*(?:رصيدك|رصيد|$))/i,
-  
-  // VF-Cash بالإنجليزية: "registered as MOHAMED AHMED"
-  /registered\s+(?:as|name)\s+([A-Za-z\s\.]+?)(?:\s*(?:balance|current|$))/i,
-  
-  // VF-Cash الشائعة: "Cash-in 200.00 EGP from MOHAMED AHMED IBRAHIM..."
-  /Cash[- ]?in\s+[\d,\.]+\s*(?:EGP|جنيه)?\s*from\s+([A-Za-z\u0600-\u06FF\s]{3,50}?)(?:\s*(?:\d|Ref|ref|TX|$))/i,
-  
-  // VF-Cash: "تم استلام 200 جنيه من محمد أحمد"
-  /(?:تم استلام|استلمت)\s*[\d,\.]+\s*(?:جنيه|EGP|ج\.م)?\s*(?:من)\s+([^\d\n\r]{3,50})/i,
-  
-  // VF-Cash: "Received 200 EGP from MOHAMED AHMED"
-  /(?:received|Received)\s+[\d,\.]+\s*(?:EGP|جنيه)?\s*from\s+([A-Za-z\u0600-\u06FF\s]{3,50}?)(?:\s*(?:\d|Ref|$))/i,
-  
-  // VF-Cash: "تحويل من محمد أحمد بمبلغ..."
-  /(?:تحويل|transfer)\s+(?:من|from)\s+([^\d\n\r]{3,50}?)(?:\s*(?:بمبلغ|مبلغ|amount|$))/i,
-  
-  // "من: محمد أحمد" أو "From: Mohammed Ahmed"
-  /(?:من|from|sender)[\s:]+([A-Za-z\u0600-\u06FF\s]{3,50}?)(?:\s*(?:\n|\r|$|بمبلغ|مبلغ|amount|\d))/i,
-  
-  // "اسم المرسل: محمد أحمد"
-  /(?:اسم المرسل|sender name|المرسل)[\s:]+([^\d\n\r]{3,50}?)(?:\s*(?:\n|\r|$))/i,
-  
-  // InstaPay: "من حساب محمد أحمد"
-  /(?:من حساب|from account)\s+([^\d\n\r]{3,50}?)(?:\s*(?:رقم|إلى|$))/i,
-  
-  // نمط عام: بحث عن اسم بعد "from" مباشرة
-  /from\s+([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){1,3})/,
-];
-
-/**
- * استخراج اسم المرسل من نص الرسالة
- */
-function extractSenderName(message: string): string | null {
-  if (!message) return null;
-  
-  for (const pattern of SENDER_NAME_PATTERNS) {
-    const match = message.match(pattern);
-    if (match && match[1]) {
-      // تنظيف الاسم
-      let name = match[1]
-        .trim()
-        .replace(/[\d]/g, '') // إزالة الأرقام
-        .replace(/\s+/g, ' ') // توحيد المسافات
-        .replace(/[^\u0600-\u06FFa-zA-Z\s]/g, '') // إبقاء الحروف العربية والإنجليزية فقط
-        .trim();
-      
-      // تحقق أن الاسم يحتوي على كلمتين على الأقل أو 5 أحرف
-      if (name.length >= 5 || name.split(' ').length >= 2) {
-        return name;
-      }
     }
   }
   

@@ -427,6 +427,7 @@ export async function POST(request: NextRequest) {
               },
               waMessageId: wamid,
               sentBy: broadcast.createdBy || 'broadcast',
+              automated: true, // campaign blast — the uid is who QUEUED it, not who replied
               ...(broadcast.name ? { campaignName: broadcast.name } : {}),
             });
 

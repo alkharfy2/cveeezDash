@@ -747,6 +747,12 @@ export default function WhatsAppInboxPage() {
     // Without this, search silently returned "لا توجد نتائج" for most of the inbox.
     if (myConvsOnly && userRole === 'moderator' && userId && !searchQuery.trim()) {
       merged = merged.filter(c => {
+        // Official channel ONLY. Gateway/messenger/sales have no coverage mechanism
+        // (needsCoverage is written only on whatsapp_conversations) and sales even uses
+        // a different field name — so applying an ownership filter there just hid a
+        // colleague's customers with nothing to surface them again. Those collections
+        // are small; the performance win comes from scoping the official query.
+        if (c.channel !== 'cveeez') return true;
         const assigned = (c as { assignedModerator?: string }).assignedModerator;
         // AI-owned and escalated threads belong in every moderator's queue — the AI
         // owns everything that arrives overnight, and those are exactly the leads the

@@ -355,7 +355,7 @@ function registerBusinessTools(server: McpServer): void {
       title: 'Business dashboard snapshot',
       description:
         'One-shot "how is the business doing" summary for a date range (defaults to the current UTC calendar month). ' +
-        'Returns: task counts per status (ALL-TIME — no composite index exists for status+createdAt, so these are NOT date-scoped), ' +
+        'Returns: task counts per status for tasks created inside the range (check `tasksByStatusScoped`: when false the composite index is not deployed yet and the counts fall back to ALL-TIME — `tasksByStatusNote` says which), ' +
         'tasks created inside the range, revenue collected in the range (SUM of tasks.financialPaid) and outstanding (SUM of financialRemaining), ' +
         'the number of unmatched sms_payments, active/unread official WhatsApp conversations, pending escalations, and the count of active staff accounts. ' +
         'Everything is computed with Firestore count()/sum() aggregates — no documents are transferred, so this is cheap and safe to call often. ' +
@@ -391,6 +391,37 @@ function registerBusinessTools(server: McpServer): void {
         // (createdAt + each summed field). That index is declared in firestore.indexes.json
         // but may not be deployed yet, so the sums degrade to null instead of failing the
         // whole tool — the counts below only need the default single-field index.
+        // Task counts per status, RESTRICTED to the requested range. Needs the
+        // composite index (status + createdAt); if it is not deployed yet we fall
+        // back to all-time counts and say so, rather than failing the whole tool.
+        // Previously this was unconditionally all-time, so every month returned
+        // identical numbers and the range silently did nothing.
+        const statusCountsInRange = async () => {
+          try {
+            const counts = await Promise.all(
+              TASK_STATUSES.map(
+                async (status) =>
+                  [status, await countOf(tasksInRange.where('status', '==', status))] as const,
+              ),
+            );
+            return { counts, scoped: true, note: 'Counts of tasks CREATED inside the requested range.' };
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            if (!/FAILED_PRECONDITION|requires an index/i.test(msg)) throw err;
+            const counts = await Promise.all(
+              TASK_STATUSES.map(async (status) => [status, await countOf(tasks.where('status', '==', status))] as const),
+            );
+            return {
+              counts,
+              scoped: false,
+              note:
+                'ALL-TIME counts — NOT restricted to the requested range, because the composite index ' +
+                '(tasks: status + createdAt) is declared in firestore.indexes.json but not deployed yet. ' +
+                'Deploy it and these become range-scoped automatically.',
+            };
+          }
+        };
+
         const sumsInRange = async () => {
           try {
             const snap = await tasksInRange
@@ -424,9 +455,7 @@ function registerBusinessTools(server: McpServer): void {
           pendingEscalations,
           activeStaff,
         ] = await Promise.all([
-          Promise.all(
-            TASK_STATUSES.map(async (status) => [status, await countOf(tasks.where('status', '==', status))] as const),
-          ),
+          statusCountsInRange(),
           countOf(tasksInRange),
           sumsInRange(),
           countOf(db.collection('sms_payments').where('isMatched', '==', false)),
@@ -445,8 +474,9 @@ function registerBusinessTools(server: McpServer): void {
 
         return {
           range: { from: fromYmd, to: toYmd, boundaries: 'UTC, inclusive' },
-          tasksByStatus: Object.fromEntries(statusCounts),
-          tasksByStatusNote: 'All-time counts — not restricted to the requested range (no status+createdAt index).',
+          tasksByStatus: Object.fromEntries(statusCounts.counts),
+          tasksByStatusScoped: statusCounts.scoped,
+          tasksByStatusNote: statusCounts.note,
           inRange: {
             tasksCreated,
             revenueCollectedEGP: agg?.revenueCollected ?? null,
