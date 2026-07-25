@@ -48,6 +48,25 @@ export async function GET(req: NextRequest) {
 
     for (const conv of convs.docs) {
       const data = conv.data();
+      const owner = data.assignedModerator as string | undefined;
+
+      // SHIFT COVERAGE catch-up. messages.ts stamps `needsCoverage` when an inbound
+      // arrives, but a customer who writes at 16:55 is evaluated while their owner is
+      // still on shift — nothing re-checks it after the 17:00 boundary, so that
+      // message would stay invisible to the incoming shift. These docs are already
+      // exactly "inbound, unanswered, active", which is the same predicate, so fix it
+      // here. Runs before the notification throttle below on purpose: the throttle
+      // controls how often we PING people, not whether the queue is correct.
+      if (owner && owner !== 'AI' && !data.assignedToAi) {
+        const shouldCover = !onShiftMods.includes(owner);
+        if (!!data.needsCoverage !== shouldCover) {
+          await conv.ref.update({
+            needsCoverage: shouldCover,
+            coverageSince: shouldCover ? Timestamp.now() : null,
+          });
+        }
+      }
+
       // Skip already escalated this round
       if (data.escalationNotifiedAt) {
         const notified = (data.escalationNotifiedAt as Timestamp).toMillis();
@@ -56,7 +75,7 @@ export async function GET(req: NextRequest) {
       // Skip if assigned to AI
       if (data.assignedToAi) continue;
 
-      const assignedMod = data.assignedModerator as string | undefined;
+      const assignedMod = owner;
       const targetUids = onShiftMods.filter(uid => uid !== assignedMod);
       if (targetUids.length === 0 && !assignedMod) continue;
 
