@@ -99,6 +99,12 @@ export async function GET(request: NextRequest) {
     getAdminApp();
     const db = getFirestore();
     const phoneVariants = raw.replace(/\D/g, '').length >= 5 ? phonePrefixVariants(raw) : [];
+    // as-typed / all-lower / Capitalised — deduped, so an Arabic query stays one query.
+    const nameVariants = Array.from(new Set([
+      raw,
+      raw.toLowerCase(),
+      raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase(),
+    ]));
 
     const perCollection = await Promise.all(
       COLLECTIONS.map(async ({ col, channel }) => {
@@ -120,9 +126,15 @@ export async function GET(request: NextRequest) {
           }
 
           // Name prefix (served by the automatic single-field index).
-          take(await db.collection(col)
-            .where('clientName', '>=', raw).where('clientName', '<', raw + PREFIX_END)
-            .select(...FIELDS).limit(PER_COLLECTION_LIMIT).get());
+          // Firestore ranges are byte-ordered, so they are case-SENSITIVE: "ahmed" would
+          // never reach "Ahmed Taha". Rather than add a normalised field and backfill
+          // 8,768 documents, try the few casings a person actually types. Arabic has no
+          // letter case, so this only matters for Latin-script names.
+          for (const variant of nameVariants) {
+            take(await db.collection(col)
+              .where('clientName', '>=', variant).where('clientName', '<', variant + PREFIX_END)
+              .select(...FIELDS).limit(PER_COLLECTION_LIMIT).get());
+          }
         } catch (err) {
           // One channel failing (e.g. a field that does not exist there) must not
           // take the whole search down.

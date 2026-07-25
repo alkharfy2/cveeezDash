@@ -182,7 +182,39 @@ export function scheduleAiProcessing(
                 }
               }
             } else if (convData?.assignedToAi) {
-              assignedToAi = true;
+              // AI HAND-BACK. The AI only covers the NIGHT (owner decision 2026-07-25),
+              // but nothing ever took a conversation back from it: the auto-assign gate
+              // above requires `!assignedModerator`, and 'AI' is truthy — so a thread the
+              // AI picked up at 03:00 stayed its property and it kept selling all through
+              // working hours. 128 conversations were active on that path in two days.
+              // On the customer's next message we try to hand it to whoever is on shift.
+              //
+              // Checked against the cached roster FIRST. Calling autoAssignConversation
+              // unconditionally would, at night, re-derive the AI and rewrite
+              // assignedToAi/assignedModerator on every single inbound — a pointless
+              // conversation-doc write that wakes every open listener in the dashboard.
+              const { getOnShiftModeratorSet } = await import('@/lib/shift-service');
+              const roster = await getOnShiftModeratorSet().catch(() => ({ uids: new Set<string>() }));
+              const handedOver = roster.uids.size > 0
+                ? await autoAssignConversation(conversationId, 'cveeez')
+                : null;
+              if (handedOver && !handedOver.isAi) {
+                assignedToAi = false;
+                console.log(`[ai-handback] ${conversationId} → ${handedOver.name} (shift active)`);
+                try {
+                  const { sendPushToUsers } = await import('@/lib/push-fcm');
+                  await sendPushToUsers({
+                    userIds: [handedOver.id],
+                    title: `🤖→👤 محادثة من AI`,
+                    body: `${profileName || waId} — رد عليه AI بالليل ومحتاج متابعة`,
+                    conversationId,
+                    event: 'whatsapp_assignment',
+                    includeAdmins: false,
+                  });
+                } catch { /* non-fatal */ }
+              } else {
+                assignedToAi = true;
+              }
             } else if (convData?.assignedModerator) {
               // Existing conversation with assigned moderator — push new message notification
               try {

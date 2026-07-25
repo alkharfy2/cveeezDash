@@ -17,14 +17,20 @@ export async function checkAndEscalateStuckConversations(): Promise<{ escalated:
     const escalationMs = config.escalationMinutes * 60 * 1000;
     const now = Date.now();
     const cutoff = Timestamp.fromMillis(now - escalationMs);
-    const sixHoursAgo = Timestamp.fromMillis(now - 6 * 60 * 60 * 1000);
+    // 24h, not 6h. The window has two jobs and they need different spans: NOTIFYING
+    // about a stale thread is only useful for a few hours, but RECONCILING the coverage
+    // flag has to survive a whole shift — a customer who wrote at 09:30 is already 7.5h
+    // old when the 17:00 handover happens, so a 6h window meant the incoming shift never
+    // saw them. The 6h rule still gates the notification below.
+    const reconcileFloor = Timestamp.fromMillis(now - 24 * 60 * 60 * 1000);
+    const notifyFloor = now - 6 * 60 * 60 * 1000;
 
     const convs = await db.collection('whatsapp_conversations')
       .where('status', '==', 'active')
       .where('lastMessageDirection', '==', 'inbound')
       .where('lastMessageAt', '<', cutoff)
-      .where('lastMessageAt', '>', sixHoursAgo)
-      .limit(20)
+      .where('lastMessageAt', '>', reconcileFloor)
+      .limit(40)
       .get();
 
     if (convs.empty) return { escalated: 0, checked: 0 };
@@ -57,6 +63,11 @@ export async function checkAndEscalateStuckConversations(): Promise<{ escalated:
       }
 
       if (data.assignedToAi) continue;
+
+      // Notifications keep the old 6h horizon — pinging people about a thread that has
+      // been sitting for most of a day is noise, but the flag above still had to be fixed.
+      const lastMsgMs = (data.lastMessageAt as Timestamp | undefined)?.toMillis() || 0;
+      if (lastMsgMs < notifyFloor) continue;
 
       const lastNotified = (data.escalationNotifiedAt as Timestamp | undefined)?.toMillis() || 0;
       // Re-notify only if 30+ minutes since last escalation push

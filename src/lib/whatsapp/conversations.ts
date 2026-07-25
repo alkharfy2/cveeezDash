@@ -60,6 +60,11 @@ export async function assignModerator(
   await db.collection('whatsapp_conversations').doc(conversationId).update({
     assignedModerator: moderatorId,
     assignedModeratorName: moderatorName,
+    // Handing a conversation to a person means the AI no longer owns it. Every caller
+    // of this function is "give this to a human", and the AI's send gate keys on
+    // assignedToAi — leaving it true let the bot keep replying on top of the moderator
+    // it was just handed to. Setting it here fixes every assignment path at once.
+    assignedToAi: false,
     updatedAt: Timestamp.now(),
   });
 }

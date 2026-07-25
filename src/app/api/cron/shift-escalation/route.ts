@@ -38,9 +38,12 @@ export async function GET(req: NextRequest) {
     const convs = await db.collection('whatsapp_conversations')
       .where('status', '==', 'active')
       .where('lastMessageDirection', '==', 'inbound')
+      // 24h so the coverage reconcile below survives a full shift (see escalation-check.ts
+      // for the reasoning); notifications are still gated to 6h further down.
       .where('lastMessageAt', '<', cutoff)
-      .where('lastMessageAt', '>', Timestamp.fromMillis(Date.now() - 6 * 60 * 60 * 1000)) // ignore very old
+      .where('lastMessageAt', '>', Timestamp.fromMillis(Date.now() - 24 * 60 * 60 * 1000))
       .get();
+    const notifyFloor = Date.now() - 6 * 60 * 60 * 1000;
 
     let escalated = 0;
     const { day, shift } = getCurrentShiftSlot(config);
@@ -66,6 +69,10 @@ export async function GET(req: NextRequest) {
           });
         }
       }
+
+      // Notifications keep the 6h horizon even though the query now reaches back 24h.
+      const lastMsgMs = (data.lastMessageAt as Timestamp | undefined)?.toMillis() || 0;
+      if (lastMsgMs < notifyFloor) continue;
 
       // Skip already escalated this round
       if (data.escalationNotifiedAt) {
