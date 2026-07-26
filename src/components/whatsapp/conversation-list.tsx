@@ -358,17 +358,25 @@ function ConversationListImpl({
   // Any change to the result set puts the user back at the top of a fresh page.
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [deferredSearchQuery, activeTag, activeStatus, activeClassification, hotNotPurchased, unreadOnly, channelFilter, mineOnly, monthFilter]);
+    // Mirrors the `filtered` memo's inputs — selectedNumberId and gatewayNumbers were
+    // missing, so switching gateway number kept a paged-in count from the old result set.
+  }, [deferredSearchQuery, activeTag, activeStatus, activeClassification, hotNotPurchased, unreadOnly, channelFilter, mineOnly, monthFilter, selectedNumberId, gatewayNumbers]);
 
   // Reveal the next page slightly before the sentinel is actually reached.
+  //
+  // The root has to be the Radix ScrollArea VIEWPORT, not the document. The list does
+  // not scroll the page — it scrolls inside that nested element — so with the default
+  // root the sentinel is only ever "visible" in document coordinates and `rootMargin`
+  // does nothing, which turned the prefetch into a visible stall every 60 rows.
   useEffect(() => {
     const el = loadMoreRef.current;
     if (!el) return;
+    const viewport = el.closest('[data-radix-scroll-area-viewport]');
     const io = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) setVisibleCount((c) => c + PAGE_SIZE);
       },
-      { rootMargin: '400px' },
+      { root: viewport ?? null, rootMargin: '400px' },
     );
     io.observe(el);
     return () => io.disconnect();

@@ -45,7 +45,11 @@ export default function NotificationsDropdown() {
       collection(firestore, 'notifications'),
       where('userId', '==', uid),
       orderBy('createdAt', 'desc'),
-      limit(100)
+      // 250, not 100: the badge and "mark all as read" both operate on what this query
+      // returns, so too small a window silently under-counts and leaves older unread
+      // notifications permanently unclearable. Still a hard bound — the collection is
+      // tens of thousands of documents and previously had no limit at all.
+      limit(250)
     );
   }, [firestore, uid]);
 

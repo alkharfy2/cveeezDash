@@ -977,17 +977,23 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       return ms > 0 ? Math.max(0, Math.round((Date.now() - ms) / 1000)) : undefined;
     })() : undefined;
 
-    // Clear the composer BEFORE the round-trip, not after. Cairo → iad1 plus a
-    // possible cold start, several Firestore writes and the Meta Graph call add up to
-    // roughly 0.6-1.2s warm and worse cold — and for all of it the textarea sat
-    // disabled with the message still in it, which is exactly what "sending is slow"
-    // describes. The text is restored in the failure paths below, so nothing is lost
-    // if the send does not go through.
+    // Clear the composer BEFORE the round-trip, not after. Cairo → iad1 plus a possible
+    // cold start, several Firestore writes and the Meta Graph call add up to roughly
+    // 0.6-1.2s warm and worse cold — and for all of it the textarea sat disabled with
+    // the message still in it, which is exactly what "sending is slow" describes.
+    //
+    // ONLY when the text came from the composer. handleSend also serves quick replies,
+    // AI suggestions and the mistake-guard confirm, which pass their own text — clearing
+    // then would throw away a draft the moderator is part-way through typing, and
+    // restoring on failure would paste the quick reply over it.
+    const isFromComposer = !overrideText;
     const sentReplyTo = replyTo;
-    setText('');
+    if (isFromComposer) {
+      setText('');
+      setReplyTo(null);
+      if (inputRef.current) inputRef.current.style.height = 'auto';
+    }
     setAiSuggestion(null);
-    setReplyTo(null);
-    if (inputRef.current) inputRef.current.style.height = 'auto';
 
     try {
       const res = await apiFetch(chConfig.sendEndpoint, {
@@ -1043,9 +1049,9 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
           const errData = await res.json();
           errMsg = errData.error || errMsg;
         } catch { /* response not JSON */ }
-        // Give the moderator their text back — the composer was cleared optimistically.
-        setText(trimmed);
-        setReplyTo(sentReplyTo);
+        // Give the moderator their text back — but only if it was theirs. A failed quick
+        // reply must not paste itself over a draft it never touched.
+        if (isFromComposer) { setText(trimmed); setReplyTo(sentReplyTo); }
         toast({
           variant: 'destructive',
           title: '⚠️ فشل إرسال الرسالة',
@@ -1055,8 +1061,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'خطأ في الاتصال';
-      setText(trimmed);
-      setReplyTo(sentReplyTo);
+      if (isFromComposer) { setText(trimmed); setReplyTo(sentReplyTo); }
       toast({
         variant: 'destructive',
         title: '⚠️ خطأ في الاتصال',
@@ -3066,7 +3071,12 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             rows={1}
             className="flex-1 resize-none rounded-full border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-4 py-2 text-base sm:text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-0 disabled:cursor-not-allowed disabled:opacity-50 max-h-[120px] min-h-[40px]"
           />
-          {text.trim() ? (
+          {/* `|| sending` keeps the send control mounted while the request is in flight.
+              The composer is now cleared optimistically, so `text` is empty the moment
+              the send starts — without this the control swapped straight to the voice
+              recorder and the spinner below could never appear, leaving the moderator
+              with no sign that anything was happening. */}
+          {(text.trim() || sending) ? (
             <>
               <Button
                 size="icon"
