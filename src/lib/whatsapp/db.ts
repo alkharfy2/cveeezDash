@@ -35,12 +35,40 @@ export interface MessageContent {
 let app: App | undefined;
 let db: ReturnType<typeof getFirestore> | null = null;
 
+/**
+ * Prefer REST over gRPC for the Admin SDK.
+ *
+ * On a cold serverless invocation the gRPC transport pays a full HTTP/2 + TLS handshake
+ * before the first query; REST reuses the connection pool and skips it — worth roughly
+ * 100-250ms per cold start, and more from Cairo than the measurement suggests. Every
+ * Firestore-touching route pays this, including the message send path.
+ *
+ * Safe here because `preferRest` only falls back to gRPC for real-time listeners, and
+ * there are no onSnapshot calls anywhere in src/lib or src/app/api — the server only
+ * ever does one-shot reads, writes and transactions.
+ *
+ * `settings()` throws if the instance has already been used (or configured), and the
+ * same Firestore instance is shared with getAdminDb(), so this is both guarded by a
+ * flag and wrapped: failing to apply it is a missed optimisation, never an outage.
+ */
+let restPreferenceApplied = false;
+function preferRest(instance: ReturnType<typeof getFirestore>) {
+  if (restPreferenceApplied) return instance;
+  restPreferenceApplied = true;
+  try {
+    instance.settings({ preferRest: true });
+  } catch {
+    /* already initialised elsewhere — harmless */
+  }
+  return instance;
+}
+
 export function getDb() {
   if (db) return db;
 
   if (getApps().length > 0) {
     app = getApps()[0];
-    db = getFirestore(app);
+    db = preferRest(getFirestore(app));
     return db;
   }
 
@@ -49,7 +77,7 @@ export function getDb() {
     try {
       const serviceAccount = JSON.parse(serviceAccountJson);
       app = initializeApp({ credential: cert(serviceAccount) });
-      db = getFirestore(app);
+      db = preferRest(getFirestore(app));
       return db;
     } catch (error) {
       console.error('Failed to parse FIREBASE_SERVICE_ACCOUNT:', error);
@@ -72,7 +100,7 @@ export function getDb() {
   app = initializeApp({
     credential: cert({ projectId, clientEmail, privateKey }),
   });
-  db = getFirestore(app);
+  db = preferRest(getFirestore(app));
   return db;
 }
 

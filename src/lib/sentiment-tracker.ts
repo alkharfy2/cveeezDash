@@ -1,4 +1,4 @@
-import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
+import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { getApps } from 'firebase-admin/app';
 import { sendPushToUsers } from './push-fcm';
 
@@ -24,34 +24,35 @@ export async function trackTone(conversationId: string, tone: EmotionalTone, cli
     const db = getFirestore();
     const ref = db.collection('whatsapp_conversations').doc(conversationId);
 
+    // ONE read, then ONE write. This used to be a write (arrayUnion), then a read, then
+    // a second write to trim the array back to 10, then sometimes a third for the alert
+    // flag — up to three writes to the conversation document per inbound message. That
+    // document sits at the top of the `orderBy('lastMessageAt','desc')` window of every
+    // open dashboard, so each write woke every listener in every tab. Computing the
+    // history in memory collapses all of it into a single write.
     const entry: ToneEntry = { tone, at: Timestamp.now() };
-    await ref.update({
-      lastEmotionalTone: tone,
-      // Keep last 10 tones — array union doesn't slice, so we re-write below if too long
-      toneHistory: FieldValue.arrayUnion(entry),
-    });
-
-    // Check streak — fetch fresh
     const snap = await ref.get();
     const data = snap.data();
-    const history = (data?.toneHistory as ToneEntry[] | undefined) || [];
+    const previous = (data?.toneHistory as ToneEntry[] | undefined) || [];
+    // Trimmed here rather than via arrayUnion + a follow-up write. Losing arrayUnion's
+    // merge semantics is fine: the old code's trim already overwrote the array wholesale,
+    // and tone updates for one conversation are serialised by the AI debounce.
+    const history = [...previous, entry].slice(-10);
 
-    // Trim history to last 10 (keep storage in check)
-    if (history.length > 10) {
-      const trimmed = history.slice(-10);
-      await ref.update({ toneHistory: trimmed });
-    }
-
-    // Alert on negative streak
     const recent = history.slice(-NEGATIVE_STREAK_THRESHOLD);
     const allNegative =
       recent.length === NEGATIVE_STREAK_THRESHOLD &&
       recent.every((e) => NEGATIVE_TONES.includes(e.tone));
 
+    const update: Record<string, unknown> = { lastEmotionalTone: tone, toneHistory: history };
     if (allNegative && data?.negativeStreakAlerted !== true) {
-      // Mark as alerted to avoid spam
-      await ref.update({ negativeStreakAlerted: true });
+      update.negativeStreakAlerted = true;
+    } else if (!allNegative && data?.negativeStreakAlerted === true) {
+      update.negativeStreakAlerted = false;
+    }
+    await ref.update(update);
 
+    if (allNegative && data?.negativeStreakAlerted !== true) {
       const name = clientName || data?.clientName || data?.clientPhone || 'عميل';
       await sendPushToUsers({
         userIds: [],
@@ -61,10 +62,9 @@ export async function trackTone(conversationId: string, tone: EmotionalTone, cli
         event: 'whatsapp_escalation',
         includeAdmins: true,
       });
-    } else if (!allNegative && data?.negativeStreakAlerted === true) {
-      // Reset alert flag once mood improves
-      await ref.update({ negativeStreakAlerted: false });
     }
+    // The reset of negativeStreakAlerted when the mood improves is already folded into
+    // the single update above — no second write.
   } catch (err) {
     console.error('[sentiment-tracker] failed', err);
   }
