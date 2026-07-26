@@ -59,7 +59,68 @@ export async function findBestModerator(brand?: string): Promise<{ id: string; n
     }
   })();
 
-  const moderators = roster.list;
+  let moderators = roster.list;
+
+  // ─── BACKLOG GUARD ────────────────────────────────────────────────────────
+  //
+  // Stop feeding a moderator who is not keeping up. "Not keeping up" = conversations
+  // assigned to them where the CUSTOMER sent the last message and nobody has answered,
+  // within the last 24h. At `maxUnanswered` (default 5) they are skipped; once they
+  // clear one and drop to 4 they are eligible again — the hysteresis the owner asked
+  // for falls out of the threshold, no extra state needed.
+  //
+  // The case this exists for: someone stops working mid-shift without saying so. The
+  // old behaviour kept handing them conversations, and by the time anyone noticed a
+  // dozen customers had been sitting unanswered for hours. Live evidence: a single
+  // moderator was holding a screenful of unanswered "ما هي تكلفة تعديل السيرة؟" threads.
+  //
+  // The 24h window matters because `status` is written once and never cleared (8,660 of
+  // 8,768 conversations are 'active'), so an all-time count would measure tenure rather
+  // than current backlog and would bench everyone permanently.
+  if (moderators.length > 1) {
+    const unansweredCutoff = Timestamp.fromMillis(Date.now() - 24 * 60 * 60 * 1000);
+    const backlog = await Promise.all(
+      moderators.map(async (m) => {
+        const agg = await db.collection('whatsapp_conversations')
+          .where('assignedModerator', '==', m.uid)
+          .where('lastMessageDirection', '==', 'inbound')
+          .where('lastMessageAt', '>=', unansweredCutoff)
+          .count()
+          .get();
+        return { uid: m.uid, unanswered: agg.data().count };
+      }),
+    ).catch((err) => {
+      // Missing index or a transient failure must not stop distribution entirely —
+      // fall through with no backlog data and assign as before.
+      console.error('[distribution] backlog count failed — guard skipped', err);
+      return null;
+    });
+
+    if (backlog) {
+      const limit = settings.maxUnanswered ?? 5;
+      const byUid = new Map(backlog.map((b) => [b.uid, b.unanswered]));
+      const free = moderators.filter((m) => (byUid.get(m.uid) ?? 0) < limit);
+      if (free.length > 0) {
+        if (free.length < moderators.length) {
+          const benched = moderators.filter((m) => !free.includes(m))
+            .map((m) => `${m.name}(${byUid.get(m.uid)})`).join(', ');
+          console.log(`[distribution] backlog guard benched: ${benched} — limit ${limit}`);
+        }
+        moderators = free;
+      } else {
+        // Everyone is over the limit. Do NOT park the customer — hand it to whoever is
+        // least behind and make the overload visible.
+        const leastBehind = [...moderators].sort(
+          (a, b) => (byUid.get(a.uid) ?? 0) - (byUid.get(b.uid) ?? 0),
+        )[0];
+        console.error(
+          `[distribution] ALL on-shift moderators are over the ${limit}-unanswered limit — ` +
+          `assigning to the least behind (${leastBehind.name}: ${byUid.get(leastBehind.uid)})`,
+        );
+        moderators = [leastBehind];
+      }
+    }
+  }
 
   if (moderators.length === 0) {
     // Owner decision (2026-07-25): the AI covers the NIGHT. It does not cover a

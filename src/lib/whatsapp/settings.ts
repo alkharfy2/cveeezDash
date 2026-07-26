@@ -34,6 +34,12 @@ export interface DistributionSettings {
   distributionMode: 'round_robin' | 'load_based' | 'hybrid';
   hybridIncludeAi: boolean;
   hybridAiConfidenceThreshold: number;
+  /**
+   * Backlog guard: a moderator holding this many unanswered customer messages (last 24h)
+   * stops receiving new conversations until they clear one. Protects customers when
+   * someone stops working mid-shift without saying so. Default 5.
+   */
+  maxUnanswered: number;
   autoPolicySendEnabled: boolean;
   aiScheduleEnabled: boolean;
   aiScheduleStart: string;
@@ -54,6 +60,7 @@ export async function getDistributionSettings(): Promise<DistributionSettings> {
       // evening shift, an AI slot meant the AI took ~50% of evening leads.
       hybridIncludeAi: false,
       hybridAiConfidenceThreshold: 0.5,
+      maxUnanswered: 5,
       autoPolicySendEnabled: true,
       aiScheduleEnabled: false,
       aiScheduleStart: '10:00',
@@ -69,6 +76,7 @@ export async function getDistributionSettings(): Promise<DistributionSettings> {
     // `hybridIncludeAi` field, so this default is what actually applies.
     hybridIncludeAi: data.hybridIncludeAi ?? false,
     hybridAiConfidenceThreshold: data.hybridAiConfidenceThreshold ?? 0.5,
+    maxUnanswered: typeof data.maxUnanswered === 'number' && data.maxUnanswered > 0 ? data.maxUnanswered : 5,
     autoPolicySendEnabled: data.autoPolicySendEnabled ?? true,
     aiScheduleEnabled: data.aiScheduleEnabled ?? false,
     aiScheduleStart: data.aiScheduleStart ?? '10:00',
