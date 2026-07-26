@@ -129,7 +129,18 @@ export default function WhatsAppInboxPage() {
   // every time the presence heartbeat gives `user` a new object identity.
   const allowedBrandsKey = ((user as { allowedBrands?: string[] } | null)?.allowedBrands ?? []).join(',');
 
-  // Heartbeat: update lastSeenAt every 2 minutes so distribution knows who's online
+  // Presence heartbeat — every 10 minutes, was every 2.
+  //
+  // This writes users/{uid}.lastSeenAt, and each such write fans out to the seven
+  // useUser listeners mounted across the dashboard shell (and, until it was fixed, tore
+  // down and rebuilt the notifications listener). At 2 minutes that was ~30 cascades an
+  // hour per moderator for a field nothing needs that fresh: the remaining readers
+  // (the gateway webhook and the low-confidence AI alert) use a 10-minute window, and
+  // distribution is now driven by the shift roster, not presence.
+  //
+  // NOT removed: `usePresenceHeartbeat` in the dashboard layout posts to a DIFFERENT
+  // endpoint (/api/moderator/heartbeat) which does not touch users.lastSeenAt, so
+  // dropping this one entirely would have let that field go stale.
   useEffect(() => {
     if (!userId || !ALLOWED_ROLES.includes(userRole || '')) return;
 
@@ -141,8 +152,8 @@ export default function WhatsAppInboxPage() {
       }).catch(() => {});
     };
 
-    sendHeartbeat(); // Send immediately on page load
-    const interval = setInterval(sendHeartbeat, 2 * 60 * 1000); // Every 2 minutes
+    sendHeartbeat();
+    const interval = setInterval(sendHeartbeat, 10 * 60 * 1000);
     return () => clearInterval(interval);
   }, [userId, userRole]);
 
@@ -486,6 +497,10 @@ export default function WhatsAppInboxPage() {
   // Real-time conversations listener (PromptMaster / Sales) — platform-aware scope
   useEffect(() => {
     if (!firestore) return;
+    // Wait for auth: a listen sent before the credential is attached is rejected by the
+    // rules, and onSnapshot does NOT retry a permission-denied — the channel stays dead
+    // for the rest of the session and that inbox tab silently shows nothing until reload.
+    if (userLoading) return;
     const isApp = Capacitor.isNativePlatform();
 
     const baseRef = collection(firestore, 'sales_whatsapp_conversations');
@@ -588,11 +603,15 @@ export default function WhatsAppInboxPage() {
       unsubRecent();
       if (unsubTagged) unsubTagged();
     };
-  }, [firestore, monthFilter]);
+  }, [firestore, monthFilter, userLoading]);
 
   // Real-time conversations listener (Messenger) — keyed on PSID, not phone.
   useEffect(() => {
     if (!firestore) return;
+    // Wait for auth: a listen sent before the credential is attached is rejected by the
+    // rules, and onSnapshot does NOT retry a permission-denied — the channel stays dead
+    // for the rest of the session and that inbox tab silently shows nothing until reload.
+    if (userLoading) return;
     const isApp = Capacitor.isNativePlatform();
 
     const messengerMap = new Map<string, ConversationItem>();
@@ -649,11 +668,15 @@ export default function WhatsAppInboxPage() {
     );
 
     return () => unsub();
-  }, [firestore, monthFilter]);
+  }, [firestore, monthFilter, userLoading]);
 
   // Real-time conversations listener (Gateway / WAHA) — doc id = `${session}__${phone}`, brand-tagged.
   useEffect(() => {
     if (!firestore) return;
+    // Wait for auth: a listen sent before the credential is attached is rejected by the
+    // rules, and onSnapshot does NOT retry a permission-denied — the channel stays dead
+    // for the rest of the session and that inbox tab silently shows nothing until reload.
+    if (userLoading) return;
     const isApp = Capacitor.isNativePlatform();
     const gatewayMap = new Map<string, ConversationItem>();
     const baseRef = collection(firestore, 'gateway_conversations');
@@ -702,7 +725,7 @@ export default function WhatsAppInboxPage() {
       }
     );
     return () => unsub();
-  }, [firestore, monthFilter]);
+  }, [firestore, monthFilter, userLoading]);
 
   // Deep-link fallback. A ?conversation= target that sits OUTSIDE a moderator's
   // scoped listener — which is exactly what an escalation push for a colleague's
@@ -762,6 +785,11 @@ export default function WhatsAppInboxPage() {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [searchQuery, userRole]);
 
+  // Boolean, not the raw string: the merge only cares WHETHER a search is active, so
+  // depending on searchQuery itself rebuilt and re-sorted the merged array on every
+  // keystroke and broke the memo on ConversationList for no reason.
+  const hasSearch = searchQuery.trim().length > 0;
+
   // Merge and sort conversations from all channels
   const allConversations = useMemo(() => {
     let merged = [...conversations, ...salesConversations, ...messengerConversations, ...gatewayConversations];
@@ -790,7 +818,7 @@ export default function WhatsAppInboxPage() {
     // customer by phone/name must find them even when the thread belongs to a
     // colleague (a customer calls, or a colleague asks them to check something).
     // Without this, search silently returned "لا توجد نتائج" for most of the inbox.
-    if (myConvsOnly && userRole === 'moderator' && userId && !searchQuery.trim()) {
+    if (myConvsOnly && userRole === 'moderator' && userId && !hasSearch) {
       merged = merged.filter(c => {
         // Official channel ONLY. Gateway/messenger/sales have no coverage mechanism
         // (needsCoverage is written only on whatsapp_conversations) and sales even uses
@@ -820,7 +848,7 @@ export default function WhatsAppInboxPage() {
     // presence heartbeat writes users/{uid}, which re-fires the useUser snapshot with
     // a brand-new object identity. Depending on `user` therefore rebuilt and re-sorted
     // this whole array ~720×/day for data that never changed.
-  }, [conversations, salesConversations, messengerConversations, gatewayConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, allowedBrandsKey, searchQuery, searchResults]);
+  }, [conversations, salesConversations, messengerConversations, gatewayConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, allowedBrandsKey, hasSearch, searchResults]);
 
   // Per-brand access guard (Phase-6): a scoped moderator can NEVER open a conversation outside their
   // brands — including via a ?conversation= deep-link that bypasses the filtered list. Covers every

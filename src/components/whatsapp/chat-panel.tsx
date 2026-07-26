@@ -977,6 +977,18 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       return ms > 0 ? Math.max(0, Math.round((Date.now() - ms) / 1000)) : undefined;
     })() : undefined;
 
+    // Clear the composer BEFORE the round-trip, not after. Cairo → iad1 plus a
+    // possible cold start, several Firestore writes and the Meta Graph call add up to
+    // roughly 0.6-1.2s warm and worse cold — and for all of it the textarea sat
+    // disabled with the message still in it, which is exactly what "sending is slow"
+    // describes. The text is restored in the failure paths below, so nothing is lost
+    // if the send does not go through.
+    const sentReplyTo = replyTo;
+    setText('');
+    setAiSuggestion(null);
+    setReplyTo(null);
+    if (inputRef.current) inputRef.current.style.height = 'auto';
+
     try {
       const res = await apiFetch(chConfig.sendEndpoint, {
         method: 'POST',
@@ -986,7 +998,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
           type: 'text',
           content: { text: trimmed },
           sentBy: userId,
-          replyToMessageId: replyTo?.id || undefined,
+          replyToMessageId: sentReplyTo?.id || undefined,
           // Gateway needs to know WHICH of our numbers to send from (session lives in the
           // conversation id `${session}__${phone}`). Harmless for the official routes.
           conversationId: conversation?.id,
@@ -996,12 +1008,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       });
 
       if (res.ok) {
-        setText('');
-        setAiSuggestion(null);
-        setReplyTo(null);
-        if (inputRef.current) {
-          inputRef.current.style.height = 'auto';
-        }
+        // Composer was already cleared before the request.
         // Auto-move lead from "new" to "in_conversation" on moderator reply
         if (leadStage === 'new' && leadId) {
           setLeadStage('in_conversation');
@@ -1036,6 +1043,9 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
           const errData = await res.json();
           errMsg = errData.error || errMsg;
         } catch { /* response not JSON */ }
+        // Give the moderator their text back — the composer was cleared optimistically.
+        setText(trimmed);
+        setReplyTo(sentReplyTo);
         toast({
           variant: 'destructive',
           title: '⚠️ فشل إرسال الرسالة',
@@ -1045,6 +1055,8 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'خطأ في الاتصال';
+      setText(trimmed);
+      setReplyTo(sentReplyTo);
       toast({
         variant: 'destructive',
         title: '⚠️ خطأ في الاتصال',

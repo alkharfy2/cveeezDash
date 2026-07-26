@@ -109,10 +109,16 @@ export function useUser(): UseUserResponse {
 
     const userDocRef = doc(firestore, 'users', firebaseUser.uid);
     
-    // Use onSnapshot for real-time updates and offline support
+    // Use onSnapshot for real-time updates and offline support.
+    //
+    // No includeMetadataChanges: `docSnap.metadata` is never read here, and the flag
+    // doubled every write into a pending + acknowledged snapshot. This hook is mounted
+    // SEVEN times on /dashboard/whatsapp (layout, QuickCreateContext, sidebar, header,
+    // notifications dropdown, bottom nav, the page itself), and each snapshot runs a
+    // synchronous JSON.stringify + localStorage.setItem on the main thread — so the
+    // 2-minute presence heartbeat was costing 14 of those, twice over.
     const unsubscribe = onSnapshot(
       userDocRef,
-      { includeMetadataChanges: true },
       (docSnap) => {
         if (docSnap.exists()) {
           const userData = docSnap.data() as User;

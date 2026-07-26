@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Badge } from '@/components/ui/badge';
 import { useUser, useFirestore } from '@/firebase';
-import { collection, query, where, orderBy, updateDoc, doc, deleteDoc, Timestamp } from 'firebase/firestore';
+import { collection, query, where, orderBy, limit, updateDoc, doc, deleteDoc, Timestamp } from 'firebase/firestore';
 import { useCollection } from '@/firebase/firestore/use-collection';
 import type { Notification } from '@/lib/types';
 import { cn } from '@/lib/utils';
@@ -28,14 +28,26 @@ export default function NotificationsDropdown() {
   const previousUnreadCount = useRef(0);
   const [bellAnimation, setBellAnimation] = React.useState(false);
 
+  // Two deliberate details here, both of which were costing every dashboard page:
+  //
+  // 1. `limit(100)`. This query had NO limit at all on a collection that has grown to
+  //    tens of thousands of documents, while the dropdown only ever renders the newest
+  //    20. Every mount streamed the lot.
+  // 2. The dependency is `user?.uid`, not `user`. useCollection re-subscribes whenever
+  //    the query object changes, and depending on the `user` OBJECT meant the 2-minute
+  //    presence heartbeat — which writes users/{uid} and hands useUser a fresh object —
+  //    tore this listener down and rebuilt it ~30 times an hour, on every page, not
+  //    just the inbox.
+  const uid = user?.uid;
   const notificationsQuery = useMemo(() => {
-    if (!firestore || !user) return null;
+    if (!firestore || !uid) return null;
     return query(
       collection(firestore, 'notifications'),
-      where('userId', '==', user.uid),
-      orderBy('createdAt', 'desc')
+      where('userId', '==', uid),
+      orderBy('createdAt', 'desc'),
+      limit(100)
     );
-  }, [firestore, user]);
+  }, [firestore, uid]);
 
   const { data: notifications, loading } = useCollection<Notification>(notificationsQuery);
 
