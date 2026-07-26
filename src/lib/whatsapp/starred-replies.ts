@@ -88,12 +88,15 @@ export async function saveAiSuggestion(
     createdAt: now,
   });
 
+  // Only `latestAiIntent` is mirrored onto the conversation. `latestAiSuggestion`,
+  // `latestAiConfidence`, `latestAiAction` and `aiSuggestionAt` were written here (and
+  // in the gateway and messenger equivalents) and read NOWHERE in the codebase — the
+  // chat panel fetches the live suggestion from `whatsapp_ai_suggestions` through an
+  // API. They were pure weight on the hottest document in the system: the full
+  // suggested reply text, rewritten on every inbound message, on a document that sits
+  // at the top of every open dashboard's listener window.
   await db.collection('whatsapp_conversations').doc(conversationId).update({
-    latestAiSuggestion: suggestion.suggestedReply,
     latestAiIntent: suggestion.intent,
-    latestAiConfidence: suggestion.confidence,
-    latestAiAction: suggestion.suggestedAction,
-    aiSuggestionAt: now,
   });
 }
 

@@ -74,7 +74,8 @@ interface ConversationData {
   referral?: {
     sourceUrl?: string | null;
     headline?: string | null;
-    body?: string | null;
+    // `body` (the full ad creative) is no longer stored — see messages.ts. Older
+    // conversations may still carry it until the backfill runs; nothing reads it.
     sourceId?: string | null;
     sourceType?: string | null;
   };

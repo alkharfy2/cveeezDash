@@ -4,7 +4,13 @@ import { assignModerator } from './conversations';
 import { canAccessBrand } from './brand-access';
 
 // `brand` (optional): only assign to moderators allowed on that brand. Omit = any moderator (legacy).
-export async function findBestModerator(brand?: string): Promise<{ id: string; name: string; isAi?: boolean } | null> {
+export async function findBestModerator(
+  brand?: string,
+  // Collection the conversation being assigned lives in. Only the backlog guard uses
+  // it: a moderator's unread count has to be measured against the SAME channel they
+  // are about to receive another conversation on.
+  convCollection: string = 'whatsapp_conversations',
+): Promise<{ id: string; name: string; isAi?: boolean } | null> {
   const db = getDb();
   const settings = await getDistributionSettings();
   if (!settings.distributionEnabled) return null;
@@ -63,28 +69,35 @@ export async function findBestModerator(brand?: string): Promise<{ id: string; n
 
   // ─── BACKLOG GUARD ────────────────────────────────────────────────────────
   //
-  // Stop feeding a moderator who is not keeping up. "Not keeping up" = conversations
-  // assigned to them where the CUSTOMER sent the last message and nobody has answered,
-  // within the last 24h. At `maxUnanswered` (default 5) they are skipped; once they
-  // clear one and drop to 4 they are eligible again — the hysteresis the owner asked
-  // for falls out of the threshold, no extra state needed.
+  // Stop feeding a moderator who is not keeping up. At `maxUnanswered` (default 5) they
+  // are skipped; once they clear one and drop to 4 they are eligible again — the
+  // hysteresis the owner asked for falls out of the threshold, no extra state needed.
   //
-  // The case this exists for: someone stops working mid-shift without saying so. The
-  // old behaviour kept handing them conversations, and by the time anyone noticed a
-  // dozen customers had been sitting unanswered for hours. Live evidence: a single
-  // moderator was holding a screenful of unanswered "ما هي تكلفة تعديل السيرة؟" threads.
+  // The case this exists for: someone stops working mid-shift without saying so. The old
+  // behaviour kept handing them conversations, and by the time anyone noticed a dozen
+  // customers had been waiting for hours.
   //
-  // The 24h window matters because `status` is written once and never cleared (8,660 of
-  // 8,768 conversations are 'active'), so an all-time count would measure tenure rather
-  // than current backlog and would bench everyone permanently.
-  if (moderators.length > 1) {
-    const unansweredCutoff = Timestamp.fromMillis(Date.now() - 24 * 60 * 60 * 1000);
+  // The metric is `unreadCount > 0` — conversations the moderator has not OPENED. That
+  // is the owner's original wording ("لو المودريتور في رسالة لسه مقراهاش ميتعينش له
+  // رسالة تانية"), and it is the only signal here that an automation cannot forge:
+  //   - `lastMessageDirection == 'inbound'` looks right but ANY outbound flips it to
+  //     'outbound' (messages.ts:338), including a smart-follow-up nudge or a broadcast.
+  //     A moderator who had gone silent would have their counter quietly drained by the
+  //     follow-up engine and start receiving work again while customers still waited —
+  //     exactly the trap already documented for `needsCoverage` in messages.ts.
+  //   - `status` is written once and never cleared (8,660 of 8,768 are 'active'), so
+  //     anything derived from it measures tenure, not backlog.
+  // `unreadCount` is only ever cleared by a human opening the conversation.
+  //
+  // Counted against the collection being distributed: gateway conversations live in
+  // `gateway_conversations`, so counting the official collection would have reported 0
+  // for a moderator drowning in gateway threads.
+  if (moderators.length > 0) {
     const backlog = await Promise.all(
       moderators.map(async (m) => {
-        const agg = await db.collection('whatsapp_conversations')
+        const agg = await db.collection(convCollection)
           .where('assignedModerator', '==', m.uid)
-          .where('lastMessageDirection', '==', 'inbound')
-          .where('lastMessageAt', '>=', unansweredCutoff)
+          .where('unreadCount', '>', 0)
           .count()
           .get();
         return { uid: m.uid, unanswered: agg.data().count };

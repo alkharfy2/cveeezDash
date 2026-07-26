@@ -50,8 +50,10 @@ export async function saveGatewaySuggestion(
       createdAt: now,
     }),
   );
+  // Only the intent is mirrored — the other fields had no readers anywhere.
+  // See the note in src/lib/whatsapp/starred-replies.ts.
   await db.collection(CONV_COLLECTION).doc(conversationId).set(
-    { latestAiSuggestion: suggestion.suggestedReply, latestAiIntent: suggestion.intent, latestAiConfidence: suggestion.confidence, aiSuggestionAt: now },
+    { latestAiIntent: suggestion.intent },
     { merge: true },
   );
 }

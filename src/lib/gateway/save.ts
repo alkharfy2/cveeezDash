@@ -567,7 +567,9 @@ export async function assignGatewayConversation(conversationId: string, brandId:
     const snap = await ref.get();
     if (!snap.exists || snap.data()?.assignedModerator) return; // gone, or already assigned
     const { findBestModerator } = await import('@/lib/whatsapp/distribution');
-    const mod = await findBestModerator(brandId);
+    // Count this moderator's unread backlog against gateway_conversations, not the
+    // official collection — otherwise someone drowning in gateway threads reads as 0.
+    const mod = await findBestModerator(brandId, 'gateway_conversations');
     if (!mod || mod.isAi) return;
     await ref.set(
       { assignedModerator: mod.id, assignedModeratorName: mod.name, updatedAt: Timestamp.now() },

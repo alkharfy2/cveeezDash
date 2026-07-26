@@ -176,10 +176,17 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
     if (isCtwa) {
       convData.ctwaClid = referral.ctwa_clid;
       convData.fepExpiresAt = fepExpiry;
+      // `body` is NOT stored. Meta sends the entire ad creative here — commonly
+      // 1,000-2,500 characters of marketing copy with hashtags — and it was written to
+      // every CTWA conversation while being read by absolutely nothing. It was by far
+      // the largest field on the hottest document in the system, shipped to every open
+      // dashboard on load and again on every snapshot. `headline` (shown in the client
+      // info panel) and `sourceId` (used for campaign attribution) are the only parts
+      // anything consumes; sourceUrl/sourceType are kept because they are a few bytes
+      // and are useful when debugging attribution.
       convData.referral = {
         sourceUrl: referral.source_url || null,
         headline: referral.headline || null,
-        body: referral.body || null,
         sourceId: referral.source_id || null,
         sourceType: referral.source_type || null,
       };
