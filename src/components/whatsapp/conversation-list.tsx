@@ -1,7 +1,7 @@
 'use client';
 import { apiFetch } from '@/lib/api-client';
 
-import { useState, useMemo, useEffect, useDeferredValue, memo } from 'react';
+import { useState, useMemo, useEffect, useRef, useDeferredValue, memo } from 'react';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -237,6 +237,17 @@ function ConversationListImpl({
   const [quickReplySending, setQuickReplySending] = useState(false);
   const [quickReplies, setQuickReplies] = useState<Array<{ id: string; title: string; text: string; category: string }>>([]);
 
+  // PROGRESSIVE RENDERING. The list had no windowing at all: with ~1,000 conversations
+  // it built ~1,000 rows — each ~26 elements plus a full Radix Popover for the
+  // quick-reply button — on the very first paint and again on every re-render. Nobody
+  // scrolls past the first screenful, so render a page at a time and reveal more as the
+  // sentinel below comes into view. This is the single biggest render cost in the inbox
+  // and, unlike the ownership scoping that was reverted, it hides NOTHING: every
+  // conversation is still in `filtered`, still searchable, still one scroll away.
+  const PAGE_SIZE = 60;
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
+
   // Load quick replies when popover opens — scoped to the target's brand on gateway, 'global' else.
   useEffect(() => {
     if (quickReplyTarget) {
@@ -343,6 +354,25 @@ function ConversationListImpl({
         c.lastMessage?.toLowerCase().includes(q)
     );
   }, [conversations, deferredSearchQuery, activeTag, activeStatus, activeClassification, hotNotPurchased, unreadOnly, selectedNumberId, gatewayNumbers]);
+
+  // Any change to the result set puts the user back at the top of a fresh page.
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [deferredSearchQuery, activeTag, activeStatus, activeClassification, hotNotPurchased, unreadOnly, channelFilter, mineOnly, monthFilter]);
+
+  // Reveal the next page slightly before the sentinel is actually reached.
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) setVisibleCount((c) => c + PAGE_SIZE);
+      },
+      { rootMargin: '400px' },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [visibleCount, filtered.length]);
 
   if (loading) {
     return (
@@ -706,7 +736,7 @@ function ConversationListImpl({
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800/50">
-            {filtered.map((conv) => {
+            {filtered.slice(0, visibleCount).map((conv) => {
               const chConfig = conv.channel ? CHANNELS[conv.channel] : null;
               // Gateway rows show the BRAND badge (name + color) + a 🔗 gateway marker + the number.
               const gwBrand = conv.channel === 'gateway' ? resolveBrand(conv.brandId || 'unknown', gatewayBrands) : null;
@@ -920,6 +950,12 @@ function ConversationListImpl({
               </div>
               );
             })}
+            {/* Sentinel: reveals the next page as it scrolls into view. See visibleCount. */}
+            {visibleCount < filtered.length && (
+              <div ref={loadMoreRef} className="py-4 text-center text-xs text-muted-foreground">
+                … {filtered.length - visibleCount} محادثة أخرى
+              </div>
+            )}
           </div>
         )}
       </ScrollArea>

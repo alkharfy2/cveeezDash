@@ -46,6 +46,37 @@ function convSignature(c: ConversationItem): string {
   ].join('|');
 }
 
+/**
+ * Apply a snapshot INCREMENTALLY to a keyed cache.
+ *
+ * The handlers used to do `snapshot.docs.map(d => ({ id: d.id, ...d.data(), channel }))`,
+ * which rebuilds every one of up to 1,000 objects — each spreading a ~3.4 KB document —
+ * on EVERY snapshot. A snapshot fires whenever any field on any of those documents
+ * changes, and the AI pipeline alone writes a conversation ~9 times per inbound message.
+ *
+ * `docChanges()` returns only what actually moved, so a single incoming message touches
+ * one entry instead of a thousand. Just as important, every unchanged entry keeps its
+ * object IDENTITY, which is what lets the memoised row skip re-rendering — without this,
+ * React.memo on the rows is defeated no matter how the props are shaped.
+ */
+function applySnapshot(
+  cache: Map<string, ConversationItem>,
+  snapshot: { docChanges: () => Array<{ type: string; doc: { id: string; data: () => unknown } }> },
+  channel: WhatsAppChannel,
+): void {
+  for (const change of snapshot.docChanges()) {
+    if (change.type === 'removed') {
+      cache.delete(change.doc.id);
+    } else {
+      cache.set(change.doc.id, {
+        id: change.doc.id,
+        ...(change.doc.data() as object),
+        channel,
+      } as ConversationItem);
+    }
+  }
+}
+
 function getMonthRange(monthKey: string): { start: Timestamp; end: Timestamp } {
   // monthKey format: "YYYY-MM" e.g. "2026-04"
   const [yearStr, monthStr] = monthKey.split('-');
@@ -294,13 +325,17 @@ export default function WhatsAppInboxPage() {
       recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(1000));
     }
 
-    let taggedConvsCache: ConversationItem[] = [];
-    let recentConvsCache: ConversationItem[] = [];
-    let coverageConvsCache: ConversationItem[] = [];
+    // Keyed caches, mutated in place by applySnapshot so unchanged conversations keep
+    // their object identity across snapshots.
+    const recentMap = new Map<string, ConversationItem>();
+    const taggedMap = new Map<string, ConversationItem>();
+    const coverageMap = new Map<string, ConversationItem>();
 
     const merge = () => {
       const map = new Map<string, ConversationItem>();
-      for (const c of [...recentConvsCache, ...taggedConvsCache, ...coverageConvsCache]) map.set(c.id, c);
+      for (const c of recentMap.values()) map.set(c.id, c);
+      for (const c of taggedMap.values()) map.set(c.id, c);
+      for (const c of coverageMap.values()) map.set(c.id, c);
       const merged = Array.from(map.values());
       merged.sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
       setConversations(merged);
@@ -308,7 +343,7 @@ export default function WhatsAppInboxPage() {
     };
 
     const handleRecentSnapshot = () => {
-      const allConvs = [...recentConvsCache, ...taggedConvsCache];
+      const allConvs = [...recentMap.values(), ...taggedMap.values()];
       const seen = new Set<string>();
       const convs = allConvs.filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
 
@@ -363,11 +398,7 @@ export default function WhatsAppInboxPage() {
     const unsubRecent = onSnapshot(
       recentQ,
       (snapshot) => {
-        recentConvsCache = snapshot.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-          channel: 'cveeez' as const,
-        })) as ConversationItem[];
+        applySnapshot(recentMap, snapshot, 'cveeez');
         merge();
         handleRecentSnapshot();
       },
@@ -387,9 +418,16 @@ export default function WhatsAppInboxPage() {
       unsubUnassigned = onSnapshot(
         query(baseRef, orderBy('lastMessageAt', 'desc'), limit(30)),
         (snapshot) => {
-          taggedConvsCache = snapshot.docs
-            .filter((doc) => !doc.data().assignedModerator)
-            .map((doc) => ({ id: doc.id, ...doc.data(), channel: 'cveeez' as const })) as ConversationItem[];
+          // Rebuilt wholesale rather than via docChanges: this one FILTERS, so a doc
+          // that gains an assignedModerator has to be dropped, and docChanges reports
+          // that as 'modified' rather than 'removed'. Only 30 documents, so the cost
+          // is irrelevant. (Currently unreachable — scopeToMe is disabled.)
+          taggedMap.clear();
+          for (const d of snapshot.docs) {
+            if (!d.data().assignedModerator) {
+              taggedMap.set(d.id, { id: d.id, ...d.data(), channel: 'cveeez' as const } as ConversationItem);
+            }
+          }
           merge();
         },
         (err) => console.warn('Unassigned conversations listener error:', err)
@@ -411,9 +449,7 @@ export default function WhatsAppInboxPage() {
         // needs another composite index; 200 covers the realistic ceiling.)
         query(baseRef, where('needsCoverage', '==', true), orderBy('lastMessageAt', 'desc'), limit(200)),
         (snapshot) => {
-          coverageConvsCache = snapshot.docs.map((doc) => ({
-            id: doc.id, ...doc.data(), channel: 'cveeez' as const,
-          })) as ConversationItem[];
+          applySnapshot(coverageMap, snapshot, 'cveeez');
           merge();
         },
         (err) => console.warn('Coverage conversations listener error:', err)
@@ -432,11 +468,7 @@ export default function WhatsAppInboxPage() {
       unsubTagged = onSnapshot(
         taggedQ,
         (snapshot) => {
-          taggedConvsCache = snapshot.docs.map((doc) => ({
-            id: doc.id,
-            ...doc.data(),
-            channel: 'cveeez' as const,
-          })) as ConversationItem[];
+          applySnapshot(taggedMap, snapshot, 'cveeez');
           merge();
         },
         (err) => console.warn('Tagged conversations listener error:', err)
@@ -467,12 +499,13 @@ export default function WhatsAppInboxPage() {
       recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(1000));
     }
 
-    let recentSalesCache: ConversationItem[] = [];
-    let taggedSalesCache: ConversationItem[] = [];
+    const recentSalesMap = new Map<string, ConversationItem>();
+    const taggedSalesMap = new Map<string, ConversationItem>();
 
     const mergeSales = () => {
       const map = new Map<string, ConversationItem>();
-      for (const c of [...recentSalesCache, ...taggedSalesCache]) map.set(c.id, c);
+      for (const c of recentSalesMap.values()) map.set(c.id, c);
+      for (const c of taggedSalesMap.values()) map.set(c.id, c);
       const merged = Array.from(map.values());
       merged.sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
       setSalesConversations(merged);
@@ -480,7 +513,7 @@ export default function WhatsAppInboxPage() {
     };
 
     const handleSalesSnapshot = () => {
-      const allConvs = [...recentSalesCache, ...taggedSalesCache];
+      const allConvs = [...recentSalesMap.values(), ...taggedSalesMap.values()];
       const seen = new Set<string>();
       const convs = allConvs.filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
 
@@ -523,11 +556,7 @@ export default function WhatsAppInboxPage() {
     const unsubRecent = onSnapshot(
       recentQ,
       (snapshot) => {
-        recentSalesCache = snapshot.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-          channel: 'promptmaster' as const,
-        })) as ConversationItem[];
+        applySnapshot(recentSalesMap, snapshot, 'promptmaster');
         mergeSales();
         handleSalesSnapshot();
       },
@@ -548,11 +577,7 @@ export default function WhatsAppInboxPage() {
       unsubTagged = onSnapshot(
         taggedQ,
         (snapshot) => {
-          taggedSalesCache = snapshot.docs.map((doc) => ({
-            id: doc.id,
-            ...doc.data(),
-            channel: 'promptmaster' as const,
-          })) as ConversationItem[];
+          applySnapshot(taggedSalesMap, snapshot, 'promptmaster');
           mergeSales();
         },
         (err) => console.warn('Tagged sales conversations listener error:', err)
@@ -570,6 +595,7 @@ export default function WhatsAppInboxPage() {
     if (!firestore) return;
     const isApp = Capacitor.isNativePlatform();
 
+    const messengerMap = new Map<string, ConversationItem>();
     const baseRef = collection(firestore, 'messenger_conversations');
     let recentQ;
     if (isApp) {
@@ -609,11 +635,9 @@ export default function WhatsAppInboxPage() {
     const unsub = onSnapshot(
       recentQ,
       (snapshot) => {
-        const convs = snapshot.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-          channel: 'messenger' as const,
-        })) as ConversationItem[];
+        applySnapshot(messengerMap, snapshot, 'messenger');
+        const convs = Array.from(messengerMap.values())
+          .sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
         setMessengerConversations(convs);
         setMessengerConvsLoading(false);
         handleMessengerSnapshot(convs);
@@ -631,6 +655,7 @@ export default function WhatsAppInboxPage() {
   useEffect(() => {
     if (!firestore) return;
     const isApp = Capacitor.isNativePlatform();
+    const gatewayMap = new Map<string, ConversationItem>();
     const baseRef = collection(firestore, 'gateway_conversations');
     let recentQ;
     if (isApp) {
@@ -644,11 +669,9 @@ export default function WhatsAppInboxPage() {
     const unsub = onSnapshot(
       recentQ,
       (snapshot) => {
-        const convs = snapshot.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-          channel: 'gateway' as const,
-        })) as ConversationItem[];
+        applySnapshot(gatewayMap, snapshot, 'gateway');
+        const convs = Array.from(gatewayMap.values())
+          .sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
         setGatewayConversations(convs);
         setGatewayConvsLoading(false);
         // Honor a ?conversation= deep link that targets a gateway conversation.
