@@ -201,7 +201,11 @@ export default function WhatsAppInboxPage() {
   useEffect(() => {
     if (myConvsDefaultApplied.current || !userRole) return;
     myConvsDefaultApplied.current = true;
-    if (userRole === 'moderator') setMyConvsOnly(true);
+    // Default OFF again. With the scoped listeners disabled above, forcing this on
+    // would hide colleagues' threads client-side and reproduce the same "where did my
+    // conversation go" confusion. The toggle is restored below so a moderator can
+    // still narrow to their own queue when they want to.
+    if (userRole === 'moderator') setMyConvsOnly(false);
   }, [userRole]);
 
   // Admin-only: load active moderators once (one-time read, no live listener).
@@ -244,7 +248,25 @@ export default function WhatsAppInboxPage() {
     // 'AI' is included because the AI owns everything that arrives overnight and
     // the morning shift has to pick those up.
     // Served by the deployed (assignedModerator ASC, lastMessageAt DESC) index.
-    const scopeToMe = userRole === 'moderator' && !!userId;
+    // DISABLED 2026-07-26 after the first hours in production. The scoping was correct
+    // in principle but wrong in practice, and it made conversations LOOK like they were
+    // being lost, which is far worse than being slow:
+    //
+    //   1. `where(assignedModerator in [uid,'AI'])` with limit(100) returns the two sets
+    //      MERGED and capped. There are ~2,257 AI-owned conversations and they are
+    //      written constantly (AI replies, follow-ups, classification), so they kept
+    //      bubbling to the top of that window and pushing a moderator's OWN threads out
+    //      of it. People watched their own work vanish.
+    //   2. A new conversation surfaced through the unassigned tail for everyone, then
+    //      dropped out for all but the one it was assigned to — "appears then disappears".
+    //   3. needsCoverage clearing on a reply removed a thread from everyone else's view.
+    //
+    // Reverting to the unscoped listeners restores the previous, understood behaviour.
+    // The real fix for the weight is docChanges() + row memoisation + virtualisation,
+    // which reduce WORK without changing what anyone can see. Everything else from this
+    // work (distribution, AI ownership, follow-up, coverage flag, send latency, search)
+    // is unaffected and stays.
+    const scopeToMe = false;
 
     const baseRef = collection(firestore, 'whatsapp_conversations');
     let recentQ;
@@ -898,9 +920,9 @@ export default function WhatsAppInboxPage() {
           monthFilter={monthFilter}
           onMonthFilterChange={setMonthFilter}
           mineOnly={myConvsOnly}
-          // No toggle for moderators: the listener is ownership-scoped at the QUERY
-          // level now, so a UI switch could not widen it anyway — it would only mislead.
-          onMineOnlyChange={undefined}
+          // Toggle restored: with the scoped listeners disabled it is once again the
+          // only way a moderator can narrow the list to their own queue.
+          onMineOnlyChange={userRole === 'moderator' ? setMyConvsOnly : undefined}
           moderatorOptions={userRole === 'admin' ? activeModerators : undefined}
           selectedModeratorId={selectedModeratorId}
           onSelectedModeratorChange={userRole === 'admin' ? setSelectedModeratorId : undefined}
