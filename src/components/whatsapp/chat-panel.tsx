@@ -119,6 +119,41 @@ const AI_PROVIDER_LABELS: Record<string, string> = {
   deterministic: 'رد جاهز',
 };
 
+// ─── Composer drafts ────────────────────────────────────────────────────────
+// Kept outside React because the panel remounts on every conversation switch.
+const DRAFT_PREFIX = 'wa_draft_';
+const DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+function readDraft(key: string): string {
+  if (!key || typeof window === 'undefined') return '';
+  try {
+    const raw = window.localStorage.getItem(DRAFT_PREFIX + key);
+    if (!raw) return '';
+    const { text, at } = JSON.parse(raw) as { text: string; at: number };
+    // Drop anything stale so a draft from last week doesn't reappear mid-conversation.
+    if (!text || Date.now() - at > DRAFT_MAX_AGE_MS) {
+      window.localStorage.removeItem(DRAFT_PREFIX + key);
+      return '';
+    }
+    return text;
+  } catch {
+    return '';
+  }
+}
+
+function writeDraft(key: string, text: string): void {
+  if (!key || typeof window === 'undefined') return;
+  try {
+    if (text.trim()) {
+      window.localStorage.setItem(DRAFT_PREFIX + key, JSON.stringify({ text, at: Date.now() }));
+    } else {
+      window.localStorage.removeItem(DRAFT_PREFIX + key);
+    }
+  } catch {
+    /* quota or private mode — a lost draft is not worth breaking the composer over */
+  }
+}
+
 function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel = 'cveeez' }: ChatPanelProps) {
   const firestore = useFirestore();
   const router = useRouter();
@@ -146,8 +181,31 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   // arrives (only the latest one, so SR users aren't spammed with the whole list).
   const [srAnnouncement, setSrAnnouncement] = useState('');
   const [loading, setLoading] = useState(false);
-  const [text, setText] = useState('');
+  // Draft is keyed by conversation and restored on mount. The panel is remounted on
+  // every conversation switch (the `key` on <ChatPanel>, which stops two conversations
+  // that share a phone number across channels from bleeding into each other), so
+  // component state alone meant a half-typed reply was destroyed the moment a moderator
+  // clicked away to check something. Persisted rather than kept in memory so it also
+  // survives a reload or a crash — that is when losing work actually hurts.
+  const draftKey = conversation ? `${channel}:${conversation.id}` : '';
+  const [text, setText] = useState(() => readDraft(draftKey));
+
+  // Debounced so typing doesn't do a synchronous localStorage write per keystroke.
+  // Also flushed on unmount, which is exactly the case that matters: clicking to
+  // another conversation unmounts this panel immediately.
+  const draftKeyRef = useRef(draftKey);
+  const textRef = useRef(text);
+  draftKeyRef.current = draftKey;
+  textRef.current = text;
+  useEffect(() => {
+    const t = setTimeout(() => writeDraft(draftKey, text), 400);
+    return () => clearTimeout(t);
+  }, [text, draftKey]);
+  useEffect(() => () => { writeDraft(draftKeyRef.current, textRef.current); }, []);
   const [sending, setSending] = useState(false);
+  // Locally-echoed outbound text messages, shown until the real one arrives from
+  // Firestore (or the send fails). See groupedMessages.
+  const [pendingSends, setPendingSends] = useState<Array<{ tempId: string; text: string; at: number }>>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -612,10 +670,17 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     let alive = true;
     const tasksRef = collection(firestore, 'tasks');
 
-    const phoneFallback = () => {
-      if (!alive || !conversation?.clientPhone) return;
-      const phone = conversation.clientPhone.replace(/[^0-9]/g, '');
-      if (!phone) return;
+    // All three lookups fire AT ONCE. They used to be chained — conversationId, then
+    // clientPhone if that was empty, then clientWhatsapp if that was empty too — so
+    // opening a conversation with no linked task (the common case) cost three
+    // sequential Firestore round-trips before the panel settled. Moderators described
+    // this as the chat "opening with difficulty". Precedence is preserved by picking
+    // from the results in order, not by waiting.
+    const phoneVariations = (): string[] => {
+      const raw = conversation?.clientPhone;
+      if (!raw) return [];
+      const phone = raw.replace(/[^0-9]/g, '');
+      if (!phone) return [];
       const variations: string[] = [phone, `+${phone}`];
       if (phone.startsWith('0')) variations.push(phone.substring(1));
       const stripped = phone.startsWith('0') ? phone.substring(1) : phone;
@@ -624,29 +689,27 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
         const local = phone.substring(phone.length - 10);
         variations.push(local, `0${local}`);
       }
-      const unique = [...new Set(variations)].slice(0, 10);
-      getDocs(query(tasksRef, where('clientPhone', 'in', unique))).then((snap) => {
-        if (!alive) return;
-        if (!snap.empty) {
-          setLinkedTaskId(snap.docs[0].id);
-        } else {
-          // Try clientWhatsapp field
-          getDocs(query(tasksRef, where('clientWhatsapp', 'in', unique))).then((snap2) => {
-            if (alive && !snap2.empty) setLinkedTaskId(snap2.docs[0].id);
-          }).catch(() => {});
-        }
-      }).catch(() => {});
+      return [...new Set(variations)].slice(0, 10);
     };
 
-    if (convId) {
-      getDocs(query(tasksRef, where('conversationId', '==', convId))).then((snap) => {
-        if (!alive) return;
-        if (!snap.empty) { setLinkedTaskId(snap.docs[0].id); return; }
-        phoneFallback();
-      }).catch(() => { phoneFallback(); });
-    } else {
-      phoneFallback();
-    }
+    const unique = phoneVariations();
+    const byConv = convId
+      ? getDocs(query(tasksRef, where('conversationId', '==', convId))).catch(() => null)
+      : Promise.resolve(null);
+    const byPhone = unique.length
+      ? getDocs(query(tasksRef, where('clientPhone', 'in', unique))).catch(() => null)
+      : Promise.resolve(null);
+    const byWhatsapp = unique.length
+      ? getDocs(query(tasksRef, where('clientWhatsapp', 'in', unique))).catch(() => null)
+      : Promise.resolve(null);
+
+    Promise.all([byConv, byPhone, byWhatsapp]).then(([c, p, w]) => {
+      if (!alive) return;
+      // An explicit conversation link always wins over a phone guess — otherwise a
+      // deliberate link could be shadowed by an unrelated task sharing the number.
+      const hit = (c && !c.empty && c) || (p && !p.empty && p) || (w && !w.empty && w) || null;
+      if (hit) setLinkedTaskId(hit.docs[0].id);
+    });
 
     return () => { alive = false; };
   }, [conversation?.id, conversation?.clientPhone, firestore, chConfig.enableTasks]);
@@ -995,6 +1058,11 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     }
     setAiSuggestion(null);
 
+    // Echo the message into the thread immediately, whatever it was sent from.
+    const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    setPendingSends((p) => [...p, { tempId, text: trimmed, at: Date.now() }]);
+    const dropEcho = () => setPendingSends((p) => p.filter((x) => x.tempId !== tempId));
+
     try {
       const res = await apiFetch(chConfig.sendEndpoint, {
         method: 'POST',
@@ -1051,6 +1119,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
         } catch { /* response not JSON */ }
         // Give the moderator their text back — but only if it was theirs. A failed quick
         // reply must not paste itself over a draft it never touched.
+        dropEcho();
         if (isFromComposer) { setText(trimmed); setReplyTo(sentReplyTo); }
         toast({
           variant: 'destructive',
@@ -1061,6 +1130,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'خطأ في الاتصال';
+      dropEcho();
       if (isFromComposer) { setText(trimmed); setReplyTo(sentReplyTo); }
       toast({
         variant: 'destructive',
@@ -1629,10 +1699,42 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   }, [messages]);
 
   // Group messages by date (reaction events excluded — they render as badges).
+  // Retire an echo once the real message lands, and sweep any that never matched (the
+  // server can normalise the text) so a ghost bubble can't outlive the conversation.
+  useEffect(() => {
+    if (pendingSends.length === 0) return;
+    setPendingSends((prev) => {
+      const cutoff = Date.now() - 60_000;
+      const next = prev.filter((p) =>
+        p.at > cutoff &&
+        !messages.some((m) => m.direction === 'outbound' && (m.content?.text ?? '') === p.text)
+      );
+      return next.length === prev.length ? prev : next;
+    });
+  }, [messages, pendingSends.length]);
+
   const groupedMessages = useMemo(() => {
     const groups: { date: string; messages: MessageItem[] }[] = [];
     let lastDate = '';
-    for (const msg of messages) {
+    // Locally-echoed sends are appended so the moderator sees the bubble the instant
+    // they press send. Clearing the composer early made the INPUT feel fast, but the
+    // message itself still only appeared once the server had written it and Firestore
+    // had pushed the snapshot back — which is what "الرسالة بتطول ع ما تتبعت" describes.
+    const withPending: MessageItem[] = pendingSends.length
+      ? [
+          ...messages,
+          ...pendingSends.map((p) => ({
+            id: p.tempId,
+            direction: 'outbound',
+            type: 'text',
+            content: { text: p.text },
+            timestamp: { seconds: Math.floor(p.at / 1000), nanoseconds: 0 },
+            status: 'pending',
+            sentBy: userId,
+          } as unknown as MessageItem)),
+        ]
+      : messages;
+    for (const msg of withPending) {
       if (msg.type === 'reaction') continue;
       const d = formatDate(msg.timestamp);
       if (d !== lastDate) {
@@ -1643,7 +1745,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       }
     }
     return groups;
-  }, [messages]);
+  }, [messages, pendingSends, userId]);
 
   // Empty state
   if (!conversation) {

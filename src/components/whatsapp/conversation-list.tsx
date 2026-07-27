@@ -181,6 +181,42 @@ function dayBounds() {
   return _dayBounds;
 }
 
+/**
+ * How long the customer has been waiting for a reply, or null if nobody is waiting.
+ *
+ * "Waiting" = the last message on the thread came FROM the customer. That is the one
+ * thing a moderator working a queue needs at a glance, and the wall-clock time it
+ * replaces ("01:51 ص") never answered it.
+ *
+ * Deliberately NOT keyed on unreadCount: a thread can be opened (and so read) without
+ * being answered, and that customer is still waiting.
+ */
+function waitingFor(
+  conv: { lastMessageAt?: { seconds: number } | null; lastMessageDirection?: string },
+  now: number,
+): { label: string; className: string } | null {
+  if (conv.lastMessageDirection !== 'inbound') return null;
+  const since = conv.lastMessageAt?.seconds;
+  if (!since) return null;
+
+  const mins = Math.floor((now - since * 1000) / 60000);
+  if (mins < 0) return null; // clock skew
+
+  const label =
+    mins < 1 ? 'الآن'
+    : mins < 60 ? `${mins} د`
+    : mins < 24 * 60 ? `${Math.floor(mins / 60)} س`
+    : `${Math.floor(mins / (24 * 60))} ي`;
+
+  // Thresholds match the escalation cron's sense of "too long" (15 minutes).
+  const className =
+    mins >= 15 ? 'text-red-600 dark:text-red-400'
+    : mins >= 5 ? 'text-amber-600 dark:text-amber-400'
+    : 'text-muted-foreground';
+
+  return { label, className };
+}
+
 function formatTime(ts: { seconds: number } | null): string {
   if (!ts?.seconds) return '';
   const ms = ts.seconds * 1000;
@@ -247,6 +283,16 @@ function ConversationListImpl({
   const PAGE_SIZE = 60;
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const loadMoreRef = useRef<HTMLDivElement | null>(null);
+
+  // Drives the waiting counters. One tick a minute over the ~60 rendered rows is
+  // negligible — the list used to re-render far more often than this for no reason —
+  // and without it a counter would freeze at whatever it read when the row last
+  // happened to re-render, which is worse than showing no counter at all.
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
 
   // Load quick replies when popover opens — scoped to the target's brand on gateway, 'global' else.
   useEffect(() => {
@@ -828,12 +874,29 @@ function ConversationListImpl({
                           {conv.unreadCount}
                         </Badge>
                       )}
-                      <span className={cn(
-                        'text-[11px] shrink-0',
-                        conv.unreadCount > 0 ? 'text-emerald-600 dark:text-emerald-400 font-medium' : 'text-muted-foreground'
-                      )}>
-                        {formatTime(conv.lastMessageAt)}
-                      </span>
+                      {/* When a customer is waiting, HOW LONG matters far more than what
+                          time it is. The clock only comes back once someone has replied. */}
+                      {(() => {
+                        const waiting = waitingFor(conv, nowTick);
+                        if (!waiting) {
+                          return (
+                            <span className={cn(
+                              'text-[11px] shrink-0',
+                              conv.unreadCount > 0 ? 'text-emerald-600 dark:text-emerald-400 font-medium' : 'text-muted-foreground'
+                            )}>
+                              {formatTime(conv.lastMessageAt)}
+                            </span>
+                          );
+                        }
+                        return (
+                          <span
+                            className={cn('text-[11px] shrink-0 font-semibold tabular-nums', waiting.className)}
+                            title={`العميل مستني رد من ${waiting.label}`}
+                          >
+                            ⏱ {waiting.label}
+                          </span>
+                        );
+                      })()}
                     </div>
                   </div>
                   <div className="flex items-center gap-2 mt-0.5">
