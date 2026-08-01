@@ -129,6 +129,8 @@ export async function createEscalation(data: {
       high_value: 'مبلغ كبير',
       vip_client: 'عميل VIP',
       unknown_service: 'طلب خدمة غير متوفرة',
+      too_many_revisions: 'طلب تعديلات كتير — محتاج تدخل بشري',
+      funnel_stalled: 'العميل واقف في نفس خطوة الفلو',
     };
 
     await firestore.collection('notifications').add({
@@ -328,14 +330,45 @@ export async function getSmartModerator(brand?: string): Promise<{ id: string; n
  * Detect if a message should trigger escalation based on rules.
  * Returns escalation reason or null if no escalation needed.
  */
+/** AI replies allowed before "long conversation" kicks in (when NO funnel is running). */
+const LONG_CONVERSATION_AI_REPLIES = 5;
+/** AI replies allowed while STUCK on one funnel step before we call it stalled. */
+const FUNNEL_STALL_REPLIES = 4;
+/** Revision requests allowed before a human takes over (owner decision: > 3). */
+const MAX_REVISION_REQUESTS = 3;
+
+/**
+ * Minimal structural view of `conversation.funnelState` — kept local so this
+ * module doesn't depend on the funnel engine (which imports escalation itself).
+ */
+export interface FunnelProgressSignal {
+  /** A flow is running and has not completed. */
+  active: boolean;
+  /** AI replies sent while sitting on the SAME step. */
+  repliesOnCurrentStep: number;
+}
+
 export async function detectEscalation(params: {
   conversationId: string;
   messageText: string;
   clientPhone: string;
   aiSuggestedAction?: string;
   aiMessageCount?: number;
+  /**
+   * Live funnel position. When a flow is actively advancing, the raw
+   * "> 5 AI replies" heuristic is WRONG — a data-collection flow legitimately
+   * runs 10-15 messages, so that rule would escalate literally every
+   * conversation the moment the funnel shipped. Instead we escalate on the
+   * thing that actually signals trouble: the flow stopped moving.
+   */
+  funnel?: FunnelProgressSignal;
+  /** Revision requests recorded on the conversation so far. */
+  revisionRequests?: number;
 }): Promise<{ reason: EscalationReason; details: string } | null> {
-  const { conversationId, messageText, clientPhone, aiSuggestedAction, aiMessageCount } = params;
+  const {
+    conversationId, messageText, clientPhone, aiSuggestedAction,
+    aiMessageCount, funnel, revisionRequests,
+  } = params;
 
   // 1. AI already suggested escalation
   if (aiSuggestedAction === 'escalate') {
@@ -397,15 +430,39 @@ export async function detectEscalation(params: {
     };
   }
 
-  // 5. Long conversation without result (more than 5 AI messages)
-  if (aiMessageCount && aiMessageCount > 5) {
+  // 5. Client keeps asking for revisions — they're looping with the AI (owner rule: > 3).
+  if (revisionRequests && revisionRequests > MAX_REVISION_REQUESTS) {
+    return {
+      reason: 'too_many_revisions',
+      details: `العميل طلب ${revisionRequests} تعديلات — لازم مشرف بشري يستلم`,
+    };
+  }
+
+  // 6. Conversation going nowhere.
+  //
+  // Two different failure modes, and they need different thresholds:
+  //   - No funnel running → the old heuristic holds: > 5 AI replies with no
+  //     structured progress means the AI is going in circles.
+  //   - Funnel running → message count is meaningless (collecting a CV is
+  //     legitimately 10-15 messages). What matters is whether the flow ADVANCED.
+  //     `repliesOnCurrentStep` only grows while stepId stays put, so a client
+  //     dodging the same question 4 times escalates while a client answering
+  //     each question never does.
+  if (funnel?.active) {
+    if (funnel.repliesOnCurrentStep >= FUNNEL_STALL_REPLIES) {
+      return {
+        reason: 'funnel_stalled',
+        details: `الفلو واقف في نفس الخطوة بعد ${funnel.repliesOnCurrentStep} محاولات — محتاج تدخل بشري`,
+      };
+    }
+  } else if (aiMessageCount && aiMessageCount > LONG_CONVERSATION_AI_REPLIES) {
     return {
       reason: 'long_conversation',
       details: `المحادثة فيها ${aiMessageCount} رد من الـ AI بدون تحويل — محتاجة تدخل بشري`,
     };
   }
 
-  // 6. VIP client check
+  // 7. VIP client check
   try {
     const firestore = getDb();
     const normalizedPhone = clientPhone.startsWith('+') ? clientPhone : `+${clientPhone}`;

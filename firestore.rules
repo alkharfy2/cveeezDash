@@ -845,5 +845,10 @@ service cloud.firestore {
     // to the Client SDK — served only through server routes.
     match /academy_sessions/{id} { allow read, write: if false; }
     match /academy_questions/{id} { allow read, write: if false; }
+
+    // cveeez.net bridge replay-guard nonces (src/lib/bridge/verify.ts).
+    // Admin-SDK only: client WRITE access would let an attacker pre-claim a
+    // nonce and make the matching signed request fail as a replay.
+    match /bridge_nonces/{nonce} { allow read, write: if false; }
   }
 }

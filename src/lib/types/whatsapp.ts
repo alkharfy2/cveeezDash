@@ -149,6 +149,35 @@ export interface WhatsAppConversation {
   experimentAssignedAt?: Timestamp;
   priceStrategyBucket?: 'packages' | 'budget';
   priceStrategyAssignedAt?: Timestamp;
+  // ── Smart funnel (CVEEEZ_WHATSAPP_FUNNEL_PLAN.md) ──
+  /** Live position of this client inside the configurable WhatsApp funnel. */
+  funnelState?: ConversationFunnelState;
+  /** Count of revision requests after delivery — > 3 hands the thread to a human. */
+  revisionRequests?: number;
+}
+
+/**
+ * Where a client currently sits inside a `funnel_flows` definition.
+ *
+ * `lastAdvancedAt` is load-bearing, not bookkeeping: the long_conversation
+ * escalation rule reads it to tell "the AI is walking the client through a
+ * 12-message data-collection flow" (healthy) apart from "the AI has sent 12
+ * replies and nothing is moving" (needs a human). See detectEscalation().
+ */
+export interface ConversationFunnelState {
+  flowId: string;
+  flowVersion: number;
+  stepId: string;
+  /** Answers collected so far, keyed by the step's `saveAs`. */
+  vars: Record<string, string | string[]>;
+  startedAt: Timestamp;
+  /** Bumped ONLY when stepId actually changes — never on a repeated prompt. */
+  lastAdvancedAt: Timestamp;
+  /** AI replies sent while sitting on the current step (stall detector). */
+  repliesOnCurrentStep: number;
+  /** Visited step ids, oldest first — used for back-navigation and loop detection. */
+  stepHistory: string[];
+  completedAt?: Timestamp;
 }
 
 // WhatsApp Broadcast Types
@@ -257,7 +286,10 @@ export interface BroadcastOptout {
 export type EscalationReason =
   | 'negative_sentiment' | 'complex_question' | 'payment_issue'
   | 'explicit_request' | 'long_conversation' | 'high_value'
-  | 'vip_client' | 'unknown_service';
+  | 'vip_client' | 'unknown_service'
+  // ── Smart-funnel reasons (CVEEEZ_WHATSAPP_FUNNEL_PLAN.md §8) ──
+  | 'too_many_revisions'   // client asked for > N revisions — stuck in an AI loop
+  | 'funnel_stalled';      // funnel sat on the same step across many AI replies
 
 export type EscalationStatus = 'pending' | 'assigned' | 'resolved';
 

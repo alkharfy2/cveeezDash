@@ -1548,11 +1548,25 @@ export function scheduleAiProcessing(
           const convCheckData = convCheck.data();
 
           if (!convCheckData?.escalated) {
+            // Funnel position decides WHICH "going nowhere" rule applies — a
+            // running data-collection flow is legitimately 10-15 AI messages,
+            // so the raw message-count rule must not fire for it.
+            const convFunnelState = convCheckData?.funnelState as
+              | { stepId?: string; completedAt?: unknown; repliesOnCurrentStep?: number }
+              | undefined;
+
             const escalationResult = await detectEscalation({
               conversationId,
               messageText,
               clientPhone: waId || '',
               aiMessageCount,
+              funnel: convFunnelState?.stepId
+                ? {
+                    active: !convFunnelState.completedAt,
+                    repliesOnCurrentStep: convFunnelState.repliesOnCurrentStep || 0,
+                  }
+                : undefined,
+              revisionRequests: (convCheckData?.revisionRequests as number | undefined) || 0,
             });
 
             if (escalationResult) {
