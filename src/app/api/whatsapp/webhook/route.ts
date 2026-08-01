@@ -6,6 +6,7 @@ import { isOptOutMessage } from '@/lib/whatsapp/opt-out';
 import { handleStatusUpdates } from './handlers/status-handler';
 import { scheduleMediaProcessing } from './handlers/media-handler';
 import { scheduleAiProcessing } from './handlers/ai-handler';
+import { isFirestoreQuotaError } from '@/lib/firestore-errors';
 
 // GET /api/whatsapp/webhook — Webhook Verification (Meta sends this once)
 export async function GET(request: NextRequest) {
@@ -131,6 +132,20 @@ export async function POST(request: NextRequest) {
         ContentType: 'application/json',
       }));
     } catch { /* ignore R2 logging errors */ }
+
+    // REFUSE the webhook so Meta redelivers it.
+    //
+    // This used to fall through to the 200 below. Meta treats any 2xx as "delivered" and drops the
+    // event, so whenever this save failed — exactly what the Firestore quota outage caused — the
+    // customer's message was gone for good: no message doc, no conversation bump, no coverage flag,
+    // no AI reply. The moderator saw nothing and believed the customer never wrote.
+    //
+    // Answering non-2xx is safe because redelivery is a no-op: saveInboundMessage dedups on the
+    // wamid. This mirrors the gateway webhook, which already returns 500 for the same reason.
+    return NextResponse.json(
+      { error: 'save failed', code: isFirestoreQuotaError(saveError) ? 'firestore_quota' : 'save_failed' },
+      { status: isFirestoreQuotaError(saveError) ? 503 : 500 },
+    );
   }
 
   try {

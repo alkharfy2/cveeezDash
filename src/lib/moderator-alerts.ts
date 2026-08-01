@@ -30,6 +30,29 @@ async function shouldFire(key: string, minMinutesBetween: number): Promise<boole
   }
 }
 
+/**
+ * Read-only sibling of `shouldFire`: answers "is this key still inside its window?" WITHOUT
+ * claiming the slot. Costs exactly one read.
+ *
+ * Both checks below are called from the Meta webhook on every inbound message, but each did all of
+ * its expensive scanning FIRST and only consulted the throttle at the end — so a throttled call
+ * that could never alert still paid ~48 reads. Gating on this up front is what makes
+ * "cheap to call repeatedly" actually true.
+ */
+async function isThrottled(key: string, minMinutesBetween: number): Promise<boolean> {
+  if (getApps().length === 0) return true;
+  try {
+    const snap = await getFirestore().collection('alert_throttle').doc(key).get();
+    if (!snap.exists) return false;
+    const last = (snap.data()?.firedAt as Timestamp | undefined)?.toMillis() ?? 0;
+    return Date.now() - last < minMinutesBetween * 60_000;
+  } catch {
+    // Unknown → assume throttled. Failing closed here costs at most a delayed alert; failing open
+    // would restore the full scan on every message during exactly the outage that caused it.
+    return true;
+  }
+}
+
 function todayKey(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -45,6 +68,10 @@ export async function checkAndAlertCoverage(): Promise<{ alerted: boolean; reaso
   const config = await getShiftConfig();
   const { day, shift } = getCurrentShiftSlot(config);
   if (!shift) return { alerted: false, reason: 'no-active-shift' };
+
+  // Cheap gate FIRST (1 read). The shift config is process-cached, so the key is free to build.
+  const throttleKey = `coverage_${todayKey()}_${shift}`;
+  if (await isThrottled(throttleKey, 30)) return { alerted: false, reason: 'throttled' };
 
   const scheduled = await getOnShiftModerators(day, shift);
   if (scheduled.length === 0) {
@@ -70,7 +97,8 @@ export async function checkAndAlertCoverage(): Promise<{ alerted: boolean; reaso
     return { alerted: false, reason: 'has-online-coverage' };
   }
 
-  const throttleKey = `coverage_${todayKey()}_${shift}`;
+  // Re-check and CLAIM the slot (the gate above was read-only, so two concurrent webhooks could
+  // both have passed it).
   const fire = await shouldFire(throttleKey, 30);
   if (!fire) return { alerted: false, reason: 'throttled' };
 
@@ -111,6 +139,12 @@ export async function checkAndAlertLateLogins(): Promise<{ alerted: number }> {
     // Either still inside grace OR too late to alert (>4h into the shift).
     return { alerted: 0 };
   }
+
+  // Sweep gate. The per-moderator `late_*` keys below still guarantee one alert per person per
+  // shift, but they were only consulted AFTER a full users scan plus a presence read per scheduled
+  // moderator — on every single inbound message. This bounds the whole sweep to once per 10
+  // minutes, which is far finer than the grace period this check measures in.
+  if (!(await shouldFire(`late_sweep_${todayKey()}_${shift}`, 10))) return { alerted: 0 };
 
   const scheduled = await getOnShiftModerators(day, shift);
   if (scheduled.length === 0) return { alerted: 0 };

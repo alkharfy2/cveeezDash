@@ -27,6 +27,18 @@ function retryableUnauthorized(error: string): NextResponse {
   return NextResponse.json({ error }, { status: 401, headers: { 'x-auth-retryable': '1' } });
 }
 
+interface GuardUser { role?: string; name?: string; isActive?: boolean }
+
+// Per-uid memo of the guard fields. These guards run as the first statement of essentially every
+// authenticated API route, so this one document was re-read on every request the dashboard made —
+// measured at 943 requests per 30 minutes across just the four hottest endpoints, i.e. tens of
+// thousands of reads a day spent re-answering "what is this user's role" for the same handful of
+// people. The TTL bounds how long a role change or a deactivation takes to bite; deactivation is
+// additionally enforced at the Firebase Auth level (the account is disabled), which revokes tokens
+// independently of this cache.
+const guardUserCache = new Map<string, { at: number; value: GuardUser }>();
+const GUARD_USER_TTL_MS = 60_000;
+
 /**
  * Loads the caller's user doc WITHOUT letting an infrastructure failure escape as an uncaught
  * throw. Both guards run as the first statement of essentially every API route, so an unhandled
@@ -34,10 +46,15 @@ function retryableUnauthorized(error: string): NextResponse {
  * only render as the generic "الرسالة لم تُرسل", hiding the real cause from everyone.
  * Returns the user data, or a NextResponse the guard must return as-is.
  */
-async function loadUserDoc(uid: string): Promise<{ role?: string; name?: string; isActive?: boolean } | NextResponse> {
+async function loadUserDoc(uid: string): Promise<GuardUser | NextResponse> {
+  const hit = guardUserCache.get(uid);
+  if (hit && Date.now() - hit.at < GUARD_USER_TTL_MS) return hit.value;
+
   try {
     const snap = await getAdminDb().collection('users').doc(uid).get();
-    return (snap.data() || {}) as { role?: string; name?: string; isActive?: boolean };
+    const value = (snap.data() || {}) as GuardUser;
+    guardUserCache.set(uid, { at: Date.now(), value });
+    return value;
   } catch (err) {
     if (isFirestoreQuotaError(err)) {
       console.error('[api-auth] Firestore quota exhausted — refusing request', err);

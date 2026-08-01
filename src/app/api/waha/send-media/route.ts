@@ -6,6 +6,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { sendWahaMedia } from '@/lib/gateway/waha-client';
 import { saveGatewayOutboundMessage } from '@/lib/gateway/save';
 import { normalizePhoneForConversationId } from '@/lib/gateway/normalize';
+import { isAlreadyExistsError, toOperatorErrorMessage } from '@/lib/firestore-errors';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -85,20 +86,38 @@ export async function POST(request: NextRequest) {
   }
 
   // Idempotency (mirror /api/waha/send): a retry with the same key never double-sends.
+  // ONLY ALREADY_EXISTS counts as success — a bare catch here reported ok:true for every Firestore
+  // failure, so during the quota outage the file was never sent yet the inbox showed it delivered.
   if (idempotencyKey) {
     try {
       await getAdminDb()
         .collection('gateway_send_locks')
         .doc(idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100) || 'x')
         .create({ conversationId, at: Timestamp.now() });
-    } catch {
-      return NextResponse.json({ ok: true, duplicate: true });
+    } catch (e) {
+      if (isAlreadyExistsError(e)) {
+        return NextResponse.json({ ok: true, duplicate: true });
+      }
+      console.error('[waha-send-media] idempotency lock failed — refusing to send', e);
+      return NextResponse.json(
+        { error: toOperatorErrorMessage(e, 'تعذّر تأمين الإرسال — حاول تاني') },
+        { status: 503 },
+      );
     }
   }
 
   // Authorization anchor: the conversation MUST already exist; derive everything from it.
   const convRef = getAdminDb().collection('gateway_conversations').doc(conversationId);
-  const convSnap = await convRef.get();
+  let convSnap;
+  try {
+    convSnap = await convRef.get();
+  } catch (e) {
+    console.error('[waha-send-media] conversation lookup failed', e);
+    return NextResponse.json(
+      { error: toOperatorErrorMessage(e, 'تعذّر قراءة المحادثة — حاول تاني') },
+      { status: 503 },
+    );
+  }
   if (!convSnap.exists) return NextResponse.json({ error: 'conversation not found' }, { status: 404 });
   const conv = convSnap.data() as {
     channelNumberId?: string; clientPhone?: string; brandId?: string; channelNumberDisplay?: string;

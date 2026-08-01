@@ -145,17 +145,32 @@ export function useUser(): UseUserResponse {
       (error) => {
         // معالجة أخطاء الاتصال بشكل صامت
         if (error?.code === 'unavailable' || error?.message?.includes('offline')) {
-          console.warn('Firestore offline, using Auth data only');
+          console.warn('Firestore offline, keeping last known profile');
         } else {
           console.error('Error fetching user data from Firestore:', error);
         }
-        // في حالة الخطأ، استخدم بيانات Auth فقط
-        setUser({
-          ...firebaseUser,
-          name: firebaseUser.displayName || '',
-          email: firebaseUser.email || '',
-          role: 'client', // Default role
-        } as any);
+
+        // NEVER downgrade the role here.
+        //
+        // This handler used to hard-set role:'client' on ANY listener error. A transient Firestore
+        // failure (notably the RESOURCE_EXHAUSTED quota outage) therefore demoted every logged-in
+        // moderator to a client mid-session: the inbox rejected them, they reloaded, and the reload
+        // re-attached four limit()-ed conversation listeners — thousands of reads per eviction,
+        // against the very quota that was already exhausted. The outage fed itself.
+        //
+        // A read failure tells us nothing about who this user is, so keep what we already know:
+        // current state first, then the localStorage profile, and only as a last resort a bare Auth
+        // identity with NO role — unknown, which callers gate on, rather than a wrong role.
+        setUser((prev) => {
+          if (prev) return prev;
+          const cached = readCachedUser();
+          if (cached && cached.uid === firebaseUser.uid) return cached;
+          return {
+            ...firebaseUser,
+            name: firebaseUser.displayName || '',
+            email: firebaseUser.email || '',
+          } as FirebaseUser & Partial<User>;
+        });
         setLoading(false);
       }
     );
