@@ -146,6 +146,10 @@ const nextConfig: NextConfig = {
       { source: '/dashboard/daily-profits', destination: '/dashboard/accounting', permanent: false },
       { source: '/dashboard/sms-payments', destination: '/dashboard/payment-verification?tab=sms', permanent: false },
       { source: '/dashboard/unverified-payments', destination: '/dashboard/payment-verification?tab=unverified', permanent: false },
+      // Was a mounted client component whose only job was a useEffect router.replace.
+      // That shipped a React page, booted it, then bounced — so an old bookmark paid a
+      // full page load to land on the inbox. Handled at the edge now instead.
+      { source: '/dashboard/whatsapp-sales', destination: '/dashboard/whatsapp', permanent: false },
     ];
   },
 };

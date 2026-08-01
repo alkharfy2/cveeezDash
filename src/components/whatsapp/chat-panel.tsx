@@ -817,9 +817,12 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       if (data.lead) {
         setLeadId(data.lead.id);
         setLeadStage(data.lead.stage);
+      } else {
+        toast({ title: 'فشل إنشاء العميل المحتمل — حاول تاني', variant: 'destructive' });
       }
     } catch (error) {
       console.error('Create lead error:', error);
+      toast({ title: 'فشل إنشاء العميل المحتمل — حاول تاني', variant: 'destructive' });
     }
     setLeadLoading(false);
   };
@@ -846,9 +849,14 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       });
       if (res.ok) {
         setLeadStage(newStage);
+      } else {
+        // Was a silent no-op: the dropdown snapped back to the old stage with no
+        // explanation, so moderators re-tried the same click thinking they misclicked.
+        toast({ title: 'فشل تحديث مرحلة العميل — حاول تاني', variant: 'destructive' });
       }
     } catch (error) {
       console.error('Change lead stage error:', error);
+      toast({ title: 'فشل تحديث مرحلة العميل — حاول تاني', variant: 'destructive' });
     }
     setLeadLoading(false);
   };
@@ -865,9 +873,12 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       });
       if (res.ok) {
         setLeadStage('lost');
+      } else {
+        toast({ title: 'فشل تسجيل العميل كخسارة — حاول تاني', variant: 'destructive' });
       }
     } catch (error) {
       console.error('Confirm lost error:', error);
+      toast({ title: 'فشل تسجيل العميل كخسارة — حاول تاني', variant: 'destructive' });
     }
     setLeadLoading(false);
     setLostDialogOpen(false);
@@ -1526,6 +1537,10 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       await apiFetch(chConfig.uploadEndpoint, { method: 'POST', body: formData });
     } catch (error) {
       console.error('Voice send error:', error);
+      // Never fail silently: `sending` flips back exactly as it does on success, so
+      // without this the moderator sees the spinner stop and moves on believing the
+      // voice note went out. On a phone with weak signal that is the common case.
+      toast({ title: 'فشل إرسال الرسالة الصوتية — حاول تاني', variant: 'destructive' });
     }
     setSending(false);
   };
@@ -1548,6 +1563,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       });
     } catch (error) {
       console.error('Image send error:', error);
+      toast({ title: 'فشل إرسال الصورة — حاول تاني', variant: 'destructive' });
     }
     setSending(false);
   };
@@ -1570,6 +1586,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       });
     } catch (error) {
       console.error('Document send error:', error);
+      toast({ title: 'فشل إرسال الملف — حاول تاني', variant: 'destructive' });
     }
     setSending(false);
   };

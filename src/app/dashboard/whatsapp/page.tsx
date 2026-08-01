@@ -110,9 +110,10 @@ export default function WhatsAppInboxPage() {
   // Month filter (web only — null = all/recent, "YYYY-MM" = specific month)
   const [monthFilter, setMonthFilter] = useState<string | null>(null);
   // Moderator-only: when on, show only conversations assigned to me + unassigned.
-  // Defaults ON for moderators: with ~1,450 threads in the list and no ownership
-  // scoping, moderators could not find their own conversations and colleagues were
-  // answering each other's threads (assignment was effectively decorative).
+  // Defaults OFF — deliberately. An earlier version defaulted it ON to cut the
+  // ~1,450-thread list down, but with the scoped listeners disabled (see scopeToMe
+  // below) that hid colleagues' threads client-side and reproduced the exact "where
+  // did my conversation go" confusion it was meant to fix. It stays a manual toggle.
   const [myConvsOnly, setMyConvsOnly] = useState(false);
   // Admin-only: filter conversations by a chosen active moderator (null = all)
   const [activeModerators, setActiveModerators] = useState<{ id: string; name: string }[]>([]);
@@ -282,55 +283,38 @@ export default function WhatsAppInboxPage() {
     if (userLoading) return;
     const isApp = Capacitor.isNativePlatform();
 
-    // OWNERSHIP SCOPING (moderators only). This is the change that actually fixes
-    // the "inbox is heavy" complaint: previously every moderator streamed the
-    // newest 1,000 of ~8,700 conversations and filtered them in JavaScript, so the
-    // browser re-mapped and re-sorted the whole set on every message anywhere in
-    // the business. Scoping the QUERY means ~100 docs instead of 1,000.
-    // 'AI' is included because the AI owns everything that arrives overnight and
-    // the morning shift has to pick those up.
-    // Served by the deployed (assignedModerator ASC, lastMessageAt DESC) index.
-    // DISABLED 2026-07-26 after the first hours in production. The scoping was correct
-    // in principle but wrong in practice, and it made conversations LOOK like they were
-    // being lost, which is far worse than being slow:
+    // DO NOT re-introduce per-moderator query scoping here.
     //
-    //   1. `where(assignedModerator in [uid,'AI'])` with limit(100) returns the two sets
-    //      MERGED and capped. There are ~2,257 AI-owned conversations and they are
+    // A `where('assignedModerator', 'in', [uid, 'AI'])` + limit(100) version shipped
+    // 2026-07-26 and was reverted the same day. It was correct in principle and wrong
+    // in practice: it made conversations LOOK lost, which is far worse than being slow.
+    //   1. The `in` returns both sets MERGED and capped. ~2,257 AI-owned threads are
     //      written constantly (AI replies, follow-ups, classification), so they kept
-    //      bubbling to the top of that window and pushing a moderator's OWN threads out
-    //      of it. People watched their own work vanish.
+    //      bubbling to the top of the 100-doc window and pushing a moderator's OWN
+    //      threads out of it. People watched their own work vanish.
     //   2. A new conversation surfaced through the unassigned tail for everyone, then
-    //      dropped out for all but the one it was assigned to — "appears then disappears".
+    //      dropped out for all but its assignee — "appears then disappears".
     //   3. needsCoverage clearing on a reply removed a thread from everyone else's view.
     //
-    // Reverting to the unscoped listeners restores the previous, understood behaviour.
-    // The real fix for the weight is docChanges() + row memoisation + virtualisation,
-    // which reduce WORK without changing what anyone can see. Everything else from this
-    // work (distribution, AI ownership, follow-up, coverage flag, send latency, search)
-    // is unaffected and stays.
-    const scopeToMe = false;
+    // The right lever for weight is docChanges() + row memoisation + paging (all in
+    // place below), which cut WORK without changing what anyone can see.
+    //
+    // The revert left `const scopeToMe = false` behind, which made three query arms and
+    // two whole listeners (an unassigned tail and the shift-coverage queue) permanently
+    // unreachable — both of those only existed to re-add threads the SCOPED query would
+    // have excluded, so they are correctly gone now that the query is unscoped. Removed
+    // 2026-08-01; restore from commit 12f2d44 if scoping is ever attempted again.
 
     const baseRef = collection(firestore, 'whatsapp_conversations');
     let recentQ;
     if (isApp) {
-      // Mobile: today's conversations only (lighter)
-      recentQ = scopeToMe
-        ? query(baseRef, where('assignedModerator', 'in', [userId, 'AI']), orderBy('lastMessageAt', 'desc'), limit(100))
-        : query(baseRef, where('lastMessageAt', '>=', getStartOfYesterdayTimestamp()), orderBy('lastMessageAt', 'desc'), limit(150));
+      // Mobile: today + yesterday only (lighter).
+      recentQ = query(baseRef, where('lastMessageAt', '>=', getStartOfYesterdayTimestamp()), orderBy('lastMessageAt', 'desc'), limit(150));
     } else if (monthFilter) {
       // Web with month filter: that specific month range. Kept at the
       // production-proven 2000 cap so no month's conversations are hidden.
-      // Moderators stay scoped here too — otherwise picking a month was a way to
-      // pull every colleague's conversations for that month (2,000 docs), which
-      // would undo both the scoping and the performance win.
       const { start, end } = getMonthRange(monthFilter);
-      recentQ = scopeToMe
-        ? query(baseRef, where('assignedModerator', 'in', [userId, 'AI']),
-            where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end),
-            orderBy('lastMessageAt', 'desc'), limit(500))
-        : query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(2000));
-    } else if (scopeToMe) {
-      recentQ = query(baseRef, where('assignedModerator', 'in', [userId, 'AI']), orderBy('lastMessageAt', 'desc'), limit(100));
+      recentQ = query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(2000));
     } else {
       // Managers/admins keep the full view.
       recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(1000));
@@ -340,13 +324,11 @@ export default function WhatsAppInboxPage() {
     // their object identity across snapshots.
     const recentMap = new Map<string, ConversationItem>();
     const taggedMap = new Map<string, ConversationItem>();
-    const coverageMap = new Map<string, ConversationItem>();
 
     const merge = () => {
       const map = new Map<string, ConversationItem>();
       for (const c of recentMap.values()) map.set(c.id, c);
       for (const c of taggedMap.values()) map.set(c.id, c);
-      for (const c of coverageMap.values()) map.set(c.id, c);
       const merged = Array.from(map.values());
       merged.sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
       setConversations(merged);
@@ -419,57 +401,9 @@ export default function WhatsAppInboxPage() {
       }
     );
 
-    // Scoped moderators: a small unscoped tail so genuinely UNASSIGNED conversations
-    // stay pickable. `assignedModerator` is absent (not null) on those, so they can
-    // never match an `in` filter — the only way to surface them is to look at the
-    // newest few and filter client-side. 30 docs is negligible next to the 1,000 this
-    // replaced, and everything already owned by someone else is dropped here.
-    let unsubUnassigned: (() => void) | null = null;
-    if (scopeToMe && !monthFilter) {
-      unsubUnassigned = onSnapshot(
-        query(baseRef, orderBy('lastMessageAt', 'desc'), limit(30)),
-        (snapshot) => {
-          // Rebuilt wholesale rather than via docChanges: this one FILTERS, so a doc
-          // that gains an assignedModerator has to be dropped, and docChanges reports
-          // that as 'modified' rather than 'removed'. Only 30 documents, so the cost
-          // is irrelevant. (Currently unreachable — scopeToMe is disabled.)
-          taggedMap.clear();
-          for (const d of snapshot.docs) {
-            if (!d.data().assignedModerator) {
-              taggedMap.set(d.id, { id: d.id, ...d.data(), channel: 'cveeez' as const } as ConversationItem);
-            }
-          }
-          merge();
-        },
-        (err) => console.warn('Unassigned conversations listener error:', err)
-      );
-    }
-
-    // SHIFT COVERAGE queue: conversations whose owner is off-shift and whose customer
-    // is waiting for a reply (set server-side on inbound, cleared on any outbound).
-    // Without this a buyer who messages in the evening — say, to arrange collecting
-    // their CV — is invisible to everyone on duty and waits until their moderator's
-    // next shift. Ownership and sale credit stay with the original moderator.
-    let unsubCoverage: (() => void) | null = null;
-    if (scopeToMe && !monthFilter) {
-      unsubCoverage = onSnapshot(
-        // limit 200, not 50: ~170 active inbound-last threads currently have a human
-        // owner, so the flag can accumulate well past 50. With a DESC window anything
-        // beyond the cap is the OLDEST waiting customer — exactly who must not be
-        // silently dropped. (Ordering by coverageSince ASC would be better still, but
-        // needs another composite index; 200 covers the realistic ceiling.)
-        query(baseRef, where('needsCoverage', '==', true), orderBy('lastMessageAt', 'desc'), limit(200)),
-        (snapshot) => {
-          applySnapshot(coverageMap, snapshot, 'cveeez');
-          merge();
-        },
-        (err) => console.warn('Coverage conversations listener error:', err)
-      );
-    }
-
     // Mobile-only: also subscribe to tagged conversations (purchased/completed) regardless of date
     let unsubTagged: (() => void) | null = null;
-    if (isApp && !scopeToMe) {
+    if (isApp) {
       const taggedQ = query(
         baseRef,
         where('tags', 'array-contains-any', TAGGED_FILTER),
@@ -489,8 +423,6 @@ export default function WhatsAppInboxPage() {
     return () => {
       unsubRecent();
       if (unsubTagged) unsubTagged();
-      if (unsubUnassigned) unsubUnassigned();
-      if (unsubCoverage) unsubCoverage();
     };
   }, [firestore, monthFilter, userRole, userId, userLoading]);
 
@@ -957,7 +889,21 @@ export default function WhatsAppInboxPage() {
       >
         <ConversationList
           conversations={allConversations}
-          loading={convsLoading && salesConvsLoading && messengerConvsLoading && gatewayConvsLoading}
+          // Skeleton only while there is genuinely nothing to show yet.
+          //
+          // This was `&&`, which went false the moment ANY ONE channel resolved — and
+          // the first to resolve is the near-empty PromptMaster line, so the list
+          // rendered "لا توجد محادثات" as a finished state while the official and
+          // gateway listeners (up to 1,000 docs each) were still streaming. Moderators
+          // read that as "the thread is gone" and searched for it again.
+          //
+          // Not plain `||` either: that keeps the skeleton up until the SLOWEST channel
+          // settles, hiding conversations that have already arrived. Gate on having no
+          // data instead, so arrived threads render immediately and the rest fill in.
+          loading={
+            allConversations.length === 0 &&
+            (convsLoading || salesConvsLoading || messengerConvsLoading || gatewayConvsLoading)
+          }
           selectedId={selectedConv?.id ?? null}
           selectedChannel={selectedConv?.channel ?? null}
           searchQuery={searchQuery}

@@ -16,10 +16,12 @@ import { useFirestore } from '@/firebase';
 import { DELIVERY_POLICY_MESSAGE } from '@/lib/policy-templates';
 import { SALE_PACKAGES } from '@/lib/pricing-config';
 
-const PROMO_CODES: Record<string, number> = {
-  'AI56': 20,
-};
-
+// The promo-code field was removed 2026-08-01. It carried a single hardcoded entry,
+// `AI56: 20`, which belonged to a DIFFERENT product (PromptMaster, the AI book on the
+// dormant sales line) where that code means "90% off", not a flat 20 EGP. On a Cveeez
+// CV sale it could only ever silently shave 20 EGP off recorded revenue for a promotion
+// that does not exist here. Zero sales in the entire `sales` collection have ever used
+// it. A discounted price is still recordable via «مبلغ مخصص».
 interface RegisterSaleDialogProps {
   clientName: string;
   clientPhone: string;
@@ -51,7 +53,6 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
   // so a «مبلغ مخصص» option lets the moderator enter any amount + service name.
   const [customAmount, setCustomAmount] = useState('');
   const [customName, setCustomName] = useState('');
-  const [promoCode, setPromoCode] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<string>('');
   const [paymentStatus, setPaymentStatus] = useState<string>('pending');
   const [notes, setNotes] = useState('');
@@ -78,9 +79,8 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
 
   const isCustom = packageId === 'custom';
   const selectedPkg = SALE_PACKAGES.find(p => p.id === packageId);
-  const discount = PROMO_CODES[promoCode.toUpperCase()] || 0;
   const originalPrice = isCustom ? (Number(customAmount) || 0) : (selectedPkg?.price || 0);
-  const finalAmount = Math.max(0, originalPrice - discount);
+  const finalAmount = originalPrice;
   const effectivePackageName = isCustom ? (customName.trim() || 'مبلغ مخصص') : (selectedPkg?.name || packageId);
   const hasSummary = !!selectedPkg || (isCustom && originalPrice > 0);
 
@@ -110,8 +110,10 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
           packageId,
           packageName: effectivePackageName,
           originalPrice,
-          promoCode: promoCode.toUpperCase() || null,
-          discount: discount || 0,
+          // Kept in the payload so the `sales` document shape and every downstream
+          // reader (revenue, reports, payroll, CAPI Purchase value) stay unchanged.
+          promoCode: null,
+          discount: 0,
           finalAmount,
           currency: 'EGP',
           paymentStatus,
@@ -167,7 +169,6 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
     setPackageId('');
     setCustomAmount('');
     setCustomName('');
-    setPromoCode('');
     setPaymentMethod('');
     setPaymentStatus('pending');
     setNotes('');
@@ -247,34 +248,19 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <Label className="text-xs">كود الخصم</Label>
-              <Input
-                value={promoCode}
-                onChange={e => setPromoCode(e.target.value)}
-                placeholder="مثل AI56"
-                dir="ltr"
-                className="h-8 text-sm"
-              />
-              {discount > 0 && (
-                <p className="text-xs text-green-600 mt-0.5">خصم {discount} ج.م</p>
-              )}
-            </div>
-            <div>
-              <Label className="text-xs">طريقة الدفع</Label>
-              <Select value={paymentMethod} onValueChange={setPaymentMethod}>
-                <SelectTrigger className="h-8 text-sm">
-                  <SelectValue placeholder="اختر" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="vodafone_cash">فودافون كاش</SelectItem>
-                  <SelectItem value="e_wallet">محفظة إلكترونية</SelectItem>
-                  <SelectItem value="kashier">كاشير</SelectItem>
-                  <SelectItem value="other">أخرى</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+          <div>
+            <Label className="text-xs">طريقة الدفع</Label>
+            <Select value={paymentMethod} onValueChange={setPaymentMethod}>
+              <SelectTrigger className="h-8 text-sm">
+                <SelectValue placeholder="اختر" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="vodafone_cash">فودافون كاش</SelectItem>
+                <SelectItem value="e_wallet">محفظة إلكترونية</SelectItem>
+                <SelectItem value="kashier">كاشير</SelectItem>
+                <SelectItem value="other">أخرى</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
           <div>
@@ -302,17 +288,10 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
 
           {hasSummary && (
             <div className="bg-orange-50 dark:bg-orange-950/30 rounded-lg p-3 text-sm">
-              <div className="flex justify-between">
-                <span>السعر الأصلي:</span>
-                <span>{originalPrice} ج.م</span>
-              </div>
-              {discount > 0 && (
-                <div className="flex justify-between text-green-600">
-                  <span>الخصم:</span>
-                  <span>-{discount} ج.م</span>
-                </div>
-              )}
-              <div className="flex justify-between font-bold border-t mt-1 pt-1">
+              {/* Single line: with the promo field gone, originalPrice === finalAmount,
+                  so the old "السعر الأصلي / الخصم / الإجمالي" breakdown printed the same
+                  number twice with an empty middle row. */}
+              <div className="flex justify-between font-bold">
                 <span>الإجمالي:</span>
                 <span>{finalAmount} ج.م</span>
               </div>
