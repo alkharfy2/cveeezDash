@@ -167,6 +167,56 @@ export async function salesSendDocumentMessage(
   return data.messages?.[0]?.id || '';
 }
 
+// Upload media to the SALES WhatsApp number → returns a media id (parity with the official
+// uploadMedia). Used by the MCP send_media tool for video/audio, which WhatsApp will not fetch
+// by URL. Mirrors the inlined uploadSalesMedia in /api/whatsapp/upload-send-sales.
+export async function salesUploadMedia(
+  fileBuffer: Buffer,
+  mimeType: string,
+  fileName: string
+): Promise<string> {
+  const result = await fetchMetaWithRetry(() => {
+    // FormData bodies can't be replayed across attempts — rebuild per request.
+    const formData = new FormData();
+    formData.append('messaging_product', 'whatsapp');
+    formData.append('type', mimeType);
+    formData.append('file', new Blob([new Uint8Array(fileBuffer)], { type: mimeType }), fileName);
+    return fetch(`${getApiBase()}/${getSalesPhoneNumberId()}/media`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${getSalesAccessToken()}` },
+      body: formData,
+    });
+  }, 'Sales WhatsApp media upload');
+
+  if (!result.ok) {
+    throw new Error(`فشل رفع الملف: ${result.errMsg}`);
+  }
+  return result.data.id;
+}
+
+// Send a previously-uploaded media id on the SALES number (parity with the official
+// sendMediaByIdMessage). filename is only meaningful for documents.
+export async function salesSendMediaById(
+  to: string,
+  mediaType: 'image' | 'document' | 'audio' | 'video',
+  mediaId: string,
+  options?: { caption?: string; filename?: string }
+): Promise<string> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const mediaObj: Record<string, any> = { id: mediaId };
+  if (options?.caption) mediaObj.caption = options.caption;
+  if (options?.filename && mediaType === 'document') mediaObj.filename = options.filename;
+
+  const data = await callSalesWhatsAppApi(`${getSalesPhoneNumberId()}/messages`, 'POST', {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to,
+    type: mediaType,
+    [mediaType]: mediaObj,
+  });
+  return data.messages?.[0]?.id || '';
+}
+
 export async function salesSendTypingIndicator(messageId: string): Promise<void> {
   await callSalesWhatsAppApi(`${getSalesPhoneNumberId()}/messages`, 'POST', {
     messaging_product: 'whatsapp',

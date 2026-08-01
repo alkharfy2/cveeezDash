@@ -18,6 +18,7 @@ import type { McpRole } from './oauth';
 import { withMcpBearer } from './auth';
 import { registerGenericTools } from './generic-tools';
 import { registerReadTools } from './read-tools';
+import { registerMediaReadTools, registerMediaSendTools } from './media-tools';
 import { registerReplyTools } from './reply-tools';
 import { registerWriteTools } from './write-tools';
 
@@ -51,6 +52,10 @@ function instructionsFor(role: McpRole): string {
     'The one customer-facing action available here is send_reply, which sends a REAL WhatsApp message to a real customer (and logs that reply on the conversation). It cannot be undone. Only call it after showing the user the exact text and getting their go-ahead, and send one message at a time — never blast many conversations unattended.',
   );
 
+  base.push(
+    'Files: the read tools list_media_files, get_task_files and get_conversation_files return PUBLIC download links (get_task_files can include sensitive files such as the client\'s original CV and payment screenshots); send_media sends a REAL file to a real customer (irreversible — show it first, get approval, one at a time); and upload_media_from_url / upload_media_from_data bring a new file into the library so it can then be sent.',
+  );
+
   return base.join(' ');
 }
 
@@ -59,6 +64,7 @@ function createHandler(role: McpRole): McpRouteHandler {
     (server: McpServer) => {
       // Read + discovery tools exist on BOTH servers.
       registerReadTools(server);
+      registerMediaReadTools(server);
       registerGenericTools(server, role);
 
       // send_reply (messages a real customer) is deliberately on BOTH servers per the
@@ -66,6 +72,11 @@ function createHandler(role: McpRole): McpRouteHandler {
       // to "viewer = read-only"; the tool itself is guarded (opt-out refusal, replies to
       // existing threads only, per-send human confirmation).
       registerReplyTools(server, role);
+
+      // File send + library upload tools, likewise on BOTH servers (owner-approved). send_media
+      // is the file counterpart of send_reply (real, irreversible, guarded the same way); the
+      // upload_* tools ingest a file into our R2 media library so it can then be sent.
+      registerMediaSendTools(server, role);
 
       // Mutating tools exist ONLY on the admin server. Do not "simplify" this by
       // registering them and checking the role inside each callback — the whole point
