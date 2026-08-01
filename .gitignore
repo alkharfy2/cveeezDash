@@ -32,9 +32,14 @@ android/app/google-services.json
 # IDE / OS
 .vscode/
 .DS_Store
+.kilo/
 
 # Claude Code local settings (do not commit secrets)
 .claude/settings.local.json
+
+# MCP credentials / access reference (contains live tokens) — never commit
+MCP_ACCESS.local.md
+*.secrets.md
 
 # Cloud Functions build output
 functions/lib/
