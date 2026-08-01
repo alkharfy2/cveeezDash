@@ -12,6 +12,9 @@ const DAYS_BY_INDEX: DayOfWeek[] = [
 // heartbeat per moderator. 5-minute TTL picks up admin edits quickly enough.
 let _shiftConfigCache: { value: ShiftConfig; expires: number } | null = null;
 const SHIFT_CONFIG_TTL_MS = 5 * 60_000;
+// Shorter window for a cached FAILURE, so a real outage suppresses the stampede without keeping the
+// defaults in place long after Firestore recovers.
+const SHIFT_CONFIG_FAILURE_TTL_MS = 60_000;
 
 export async function getShiftConfig(): Promise<ShiftConfig> {
   if (getApps().length === 0) return DEFAULT_SHIFT_CONFIG;
@@ -27,7 +30,11 @@ export async function getShiftConfig(): Promise<ShiftConfig> {
     _shiftConfigCache = { value, expires: Date.now() + SHIFT_CONFIG_TTL_MS };
     return value;
   } catch {
-    /* fallback to defaults */
+    // Cache the FALLBACK too, briefly. Populating the cache only on success meant that during a
+    // Firestore outage — precisely when load must drop — the hottest paths (every heartbeat, every
+    // inbound message) went back to hitting Firestore on every single call instead of once per
+    // window, each attempt paying the SDK's internal retry backoff before failing.
+    _shiftConfigCache = { value: DEFAULT_SHIFT_CONFIG, expires: Date.now() + SHIFT_CONFIG_FAILURE_TTL_MS };
   }
   return DEFAULT_SHIFT_CONFIG;
 }

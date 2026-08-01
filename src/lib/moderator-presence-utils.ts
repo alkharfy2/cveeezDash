@@ -4,10 +4,14 @@ import type { ModeratorPresence, PresenceStatus } from './types/moderator-presen
 // for one missed beat, else an actively-working moderator flickers to "offline" between beats.
 // 6min = 3min interval + one skipped beat. Raising the beat interval without raising this is the
 // bug to avoid.
-const OFFLINE_THRESHOLD_MS = 6 * 60_000;
+// EXPORTED: this is the single source of truth. The same number used to be re-declared in
+// moderator-alerts.ts and the presence-sweep cron, so raising it here alone would have left those
+// two flipping working moderators to "offline" (and firing false coverage / late-login alerts)
+// every time the 3-minute heartbeat had not landed in the last 90 seconds.
+export const OFFLINE_THRESHOLD_MS = 6 * 60_000;
 // NOTE: unreachable while AWAY_THRESHOLD_MS >= OFFLINE_THRESHOLD_MS — a doc that old already
 // returned 'offline' above. Kept so the intent stays visible; 'away' is driven by tabVisible.
-const AWAY_THRESHOLD_MS = 5 * 60_000;
+export const AWAY_THRESHOLD_MS = 5 * 60_000;
 
 interface TimestampLike {
   toMillis?: () => number;

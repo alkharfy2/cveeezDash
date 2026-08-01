@@ -120,6 +120,10 @@ export default function CampaignsPage() {
 
   const { data: campaigns, loading: campaignsLoading } = useCollection<Campaign>(campaignsQuery);
 
+  // Stable identity for "which campaigns are we looking at", so the stats sweep below re-runs when
+  // the SET changes rather than on every snapshot of the campaigns collection.
+  const campaignIdsKey = useMemo(() => (campaigns || []).map((c) => c.id).join(','), [campaigns]);
+
   // Fetch campaign stats
   useEffect(() => {
     const fetchStats = async () => {
@@ -129,14 +133,34 @@ export default function CampaignsPage() {
       try {
         const stats: CampaignStats[] = [];
         
-        for (const campaign of campaigns) {
-          let tasksQuery = query(
-            collection(firestore, 'tasks'),
-            where('campaignId', '==', campaign.id)
-          );
+        // Push the date bounds INTO the query. They used to be applied in JS after fetching every
+        // task the campaign ever had, so narrowing the range could not reduce reads at all — the
+        // expensive case (a wide history, a narrow window) was the one that read the most.
+        // Falls back to the unfiltered query if the composite index is not deployed yet, so this
+        // is safe to ship ahead of the index.
+        const fromTs = dateFrom ? Timestamp.fromDate(new Date(dateFrom)) : null;
+        const toTs = (() => {
+          if (!dateTo) return null;
+          const d = new Date(dateTo);
+          d.setHours(23, 59, 59, 999);
+          return Timestamp.fromDate(d);
+        })();
 
-          // Apply date filters if set
-          const tasksSnap = await getDocs(tasksQuery);
+        for (const campaign of campaigns) {
+          const base = [where('campaignId', '==', campaign.id)];
+          const bounded = [
+            ...base,
+            ...(fromTs ? [where('createdAt', '>=', fromTs)] : []),
+            ...(toTs ? [where('createdAt', '<=', toTs)] : []),
+          ];
+
+          let tasksSnap;
+          try {
+            tasksSnap = await getDocs(query(collection(firestore, 'tasks'), ...bounded));
+          } catch (indexErr) {
+            console.warn('[campaigns] date-bounded task query failed, falling back to unfiltered', indexErr);
+            tasksSnap = await getDocs(query(collection(firestore, 'tasks'), ...base));
+          }
           let filteredTasks = tasksSnap.docs.map(doc => ({ id: doc.id, ...doc.data() } as Task));
 
           // Filter by date if set
@@ -176,7 +200,11 @@ export default function CampaignsPage() {
     };
 
     fetchStats();
-  }, [firestore, campaigns, dateFrom, dateTo]);
+    // `campaignIdsKey`, NOT `campaigns`: useCollection hands back a brand-new array on every
+    // snapshot, so depending on the array identity re-ran this whole N+1 sweep whenever anything in
+    // the campaigns collection changed, even if the set of campaigns was identical.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firestore, campaignIdsKey, dateFrom, dateTo]);
 
   // Filter campaigns
   const filteredCampaigns = useMemo((): Campaign[] => {

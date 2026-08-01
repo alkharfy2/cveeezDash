@@ -9,6 +9,7 @@ import {
   isAiAllowedBySchedule,
 } from '@/lib/whatsapp-firestore';
 import { generateAutoReply, extractClientInfo, summarizeConversation } from '@/ai/flows/whatsapp-ai';
+import { isFirestoreQuotaError } from '@/lib/firestore-errors';
 
 function shouldHonorAiEscalation(messageText: string, replyResult: {
   suggestedAction?: string;
@@ -371,8 +372,17 @@ export function scheduleAiProcessing(
             let convEscData: Record<string, unknown> | undefined;
             try {
               convEscData = (await dbEscCheck.collection('whatsapp_conversations').doc(conversationId).get()).data();
-            } catch {
-              convEscData = (await dbEscCheck.collection('whatsapp_conversations').doc(conversationId).get()).data();
+            } catch (readErr) {
+              // Retry a transient hiccup ONCE — but never a quota refusal. An immediate re-read
+              // after RESOURCE_EXHAUSTED cannot succeed; it just doubles the reads (and the SDK's
+              // internal retry backoff) on every inbound message during the exact outage that
+              // caused it. The second attempt is also guarded so it can't take the handler down.
+              if (isFirestoreQuotaError(readErr)) throw readErr;
+              try {
+                convEscData = (await dbEscCheck.collection('whatsapp_conversations').doc(conversationId).get()).data();
+              } catch {
+                convEscData = undefined;
+              }
             }
             if (convEscData?.escalated === true && convEscData?.assignedToAi !== true) {
               // Auto-resume safety: nothing else in the codebase ever clears `escalated`, so without

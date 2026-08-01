@@ -4,8 +4,11 @@ import { sendPushToUsers } from './push-fcm';
 import { getShiftConfig, getCurrentShiftSlot, getOnShiftModerators } from './shift-service';
 import { SHIFT_LABELS_AR } from './shift-types';
 import { isActiveUser } from './users';
+// Shared with the UI and the presence-sweep cron. Was a local 90_000 copy, which silently
+// disagreed with the client heartbeat interval and would have reported every working moderator as
+// offline once the beat moved to 3 minutes.
+import { OFFLINE_THRESHOLD_MS } from './moderator-presence-utils';
 
-const OFFLINE_THRESHOLD_MS = 90_000;
 const LATE_LOGIN_GRACE_MIN = 15;
 
 /**

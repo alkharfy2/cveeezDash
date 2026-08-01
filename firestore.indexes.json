@@ -1,6 +1,21 @@
 {
   "indexes": [
     {
+      "_comment": "Campaigns page: per-campaign task stats bounded by the date pickers. Without this the page falls back to reading every task the campaign ever had and filtering client-side.",
+      "collectionGroup": "tasks",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "campaignId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "createdAt",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "employee_attendance",
       "queryScope": "COLLECTION",
       "fields": [

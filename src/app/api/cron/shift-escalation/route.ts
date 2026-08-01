@@ -42,6 +42,12 @@ export async function GET(req: NextRequest) {
       // for the reasoning); notifications are still gated to 6h further down.
       .where('lastMessageAt', '<', cutoff)
       .where('lastMessageAt', '>', Timestamp.fromMillis(Date.now() - 24 * 60 * 60 * 1000))
+      // Oldest first + a ceiling. The 24h window bounds this in normal operation, but the query had
+      // no cap at all (the webhook's equivalent caps at 40), so a backlog would have read the whole
+      // set in one run. Ascending order means each run drains the most overdue conversations first,
+      // so a capped run still makes progress instead of re-reading the same arbitrary slice.
+      .orderBy('lastMessageAt', 'asc')
+      .limit(200)
       .get();
     const notifyFloor = Date.now() - 6 * 60 * 60 * 1000;
 

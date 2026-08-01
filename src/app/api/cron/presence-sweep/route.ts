@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+// Imported, NOT redeclared. These must match what the UI uses to render presence and what the
+// heartbeat interval can actually sustain — a local copy here meant this cron would flip every
+// active moderator to "offline" every minute once the beat moved to 3 minutes.
+import { OFFLINE_THRESHOLD_MS, AWAY_THRESHOLD_MS } from '@/lib/moderator-presence-utils';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -23,9 +27,6 @@ function ensureAdmin() {
     }),
   });
 }
-
-const OFFLINE_THRESHOLD_MS = 90_000;
-const AWAY_THRESHOLD_MS = 5 * 60_000;
 
 /**
  * Flips stale presence docs to away/offline when the client stops sending heartbeats.

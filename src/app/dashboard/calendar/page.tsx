@@ -63,7 +63,11 @@ export default function CalendarPage() {
     });
 
     return () => unsubscribe();
-  }, [db, user]);
+    // Depend on the two FIELDS this effect actually branches on, not the whole `user` object.
+    // useUser emits a new object for the cached profile, then the live one, and again on every
+    // users/{uid} write — each emission tore down and re-attached an UNBOUNDED listener on the
+    // tasks collection.
+  }, [db, user?.uid, user?.role]);
 
   // جلب المستخدمين للفلترة
   useEffect(() => {
@@ -79,7 +83,8 @@ export default function CalendarPage() {
     });
 
     return () => unsubscribe();
-  }, [db, user]);
+    // Same reason as above — this only ever reads user.role.
+  }, [db, user?.role]);
 
   // تطبيق الفلاتر
   useEffect(() => {

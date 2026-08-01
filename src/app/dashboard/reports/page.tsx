@@ -8,6 +8,7 @@ import { useUser, useFirestore } from '@/firebase';
 import type { Task, User as UserType } from '@/lib/types';
 import { getAdSpendByDateRange } from '@/lib/facebook-ads-service';
 import { toDate } from '@/lib/date-utils';
+import { cachedGet } from '@/lib/client-cache';
 import { startOfMonth, endOfMonth, subMonths, isWithinInterval, format } from 'date-fns';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -32,6 +33,10 @@ import {
 // ملخص تنفيذي: شاشة قرار واحدة تقرا من المصادر الموثوقة (مش بتعيد حساب الربح).
 // صافي الربح = المُحصّل − (مصروف الإعلان × 1.18) — نفس معادلة صفحة الأرباح اليومية.
 // التفصيل الكامل يفضل في: المحاسبة / الأرباح اليومية / المستحقات / صفحات الأداء.
+
+// Short enough that a manager who just recorded a payment sees it on the next reload, long enough
+// that reopening the page (or a user-doc change) does not rescan the whole tasks collection.
+const REPORTS_TTL_MS = 3 * 60_000;
 
 const fmt = (n: number) => Math.round(n).toLocaleString('en-US');
 const fmtEGP = (n: number) => `${fmt(n)} جنيه`;
@@ -132,11 +137,27 @@ export default function ReportsPage() {
     setLoading(true);
     try {
       // قراءة لقطة واحدة (مش listener حي) — التقرير مش محتاج تحديث لحظي.
-      const tSnap = await getDocs(query(collection(firestore, 'tasks')));
+      //
+      // This deliberately reads the WHOLE tasks collection and must keep doing so: receivables
+      // below sum every outstanding balance ever (see the 90+ day bad-debt bucket) and `overdue`
+      // counts any unfinished task past its due date, so a date window would silently understate
+      // both. What IS safe is not repeating the read — the page itself states it wants a snapshot,
+      // not live data, so a short shared TTL turns "every open + every user-object change" into
+      // at most one collection scan per window. getDocs bypasses the Firestore local cache, so
+      // without this every single call was billed in full.
+      const tSnap = await cachedGet(
+        'reports:tasks',
+        REPORTS_TTL_MS,
+        () => getDocs(query(collection(firestore, 'tasks'))),
+      );
       setTasks(tSnap.docs.map(d => ({ id: d.id, ...d.data() } as Task)));
 
       if (role === 'admin' || role === 'team_leader') {
-        const uSnap = await getDocs(query(collection(firestore, 'users')));
+        const uSnap = await cachedGet(
+          'reports:users',
+          REPORTS_TTL_MS,
+          () => getDocs(query(collection(firestore, 'users'))),
+        );
         setUsers(uSnap.docs.map(d => ({ id: d.id, ...d.data() } as UserType)));
 
         // مصروف الإعلان — best effort (لو فيسبوك مش متصل أو مفيش صلاحية بيرجّع null)
@@ -158,7 +179,10 @@ export default function ReportsPage() {
     } finally {
       setLoading(false);
     }
-  }, [firestore, user, role]);
+    // `user?.uid`, NOT `user`. useUser emits a cached-profile object and then a live one, and emits
+    // again on every users/{uid} write, so depending on the object identity re-ran this whole
+    // collection scan at least twice per page open.
+  }, [firestore, user?.uid, role]);
 
   useEffect(() => { load(); }, [load]);
 
