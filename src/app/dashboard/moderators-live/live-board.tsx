@@ -35,7 +35,9 @@ interface ApiRow {
   day: ModeratorDaySummary;
 }
 
-const POLL_MS = 20_000;
+// Keep POLL_MS <= SNAPSHOT_TTL_MS in /api/moderators/live — a poll faster than the server cache
+// makes every request rebuild the snapshot (full whole-day `activities` scan) instead of hitting it.
+const POLL_MS = 60_000;
 const TICK_MS = 15_000;
 
 const STATUS_LABEL: Record<PresenceStatus, string> = {
@@ -114,11 +116,34 @@ export function LiveBoard() {
     }
   }, []);
 
-  // Initial load + poll.
+  // Initial load + poll, PAUSED while the tab is hidden. This board is open to all staff and tends
+  // to sit forgotten in a background tab all day; every poll is a server-side rebuild of the whole
+  // day's activity, so a hidden tab was burning compute for a screen nobody was looking at.
+  // Re-focusing refreshes immediately, so the board is never stale when actually on screen.
   useEffect(() => {
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const stop = () => {
+      if (timer) { clearInterval(timer); timer = null; }
+    };
+    const start = () => {
+      if (!timer) timer = setInterval(() => void load(), POLL_MS);
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void load();
+        start();
+      } else {
+        stop();
+      }
+    };
+
     void load();
-    const t = setInterval(() => void load(), POLL_MS);
-    return () => clearInterval(t);
+    if (document.visibilityState === 'visible') start();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [load]);
 
   // Local tick so "آخر نشاط" / live status drift between polls.

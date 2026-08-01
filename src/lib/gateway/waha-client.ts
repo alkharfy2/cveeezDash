@@ -216,9 +216,18 @@ export async function wahaSessionApi(method: 'GET' | 'POST' | 'PUT' | 'DELETE', 
 export async function sendWahaText(session: string, phone: string, text: string): Promise<string | null> {
   const chatId = toWahaChatId(phone);
   // Non-fatal presence hints — short timeouts so worst-case total stays under the route's maxDuration.
-  try { await wahaPost('/api/sendSeen', { session, chatId }, 3000); } catch { /* non-fatal */ }
-  try { await wahaPost('/api/startTyping', { session, chatId }, 3000); } catch { /* non-fatal */ }
-  await sleep(Math.min(2500, Math.max(600, text.length * 25)));
+  // Fired CONCURRENTLY: they are independent signals, and awaiting them in series paid two full
+  // round-trips (and up to 2× the timeout when WAHA is wedged) on every single send while the
+  // serverless instance sat billable doing nothing. A human marks seen and starts typing at
+  // essentially the same moment anyway, so this does not weaken the anti-ban pacing.
+  await Promise.all([
+    wahaPost('/api/sendSeen', { session, chatId }, 2000).catch(() => { /* non-fatal */ }),
+    wahaPost('/api/startTyping', { session, chatId }, 2000).catch(() => { /* non-fatal */ }),
+  ]);
+  // Typing dwell (anti-ban §8.2). This is a DELIBERATE human-pacing delay, not dead weight — it is
+  // the main thing that keeps the instance alive per send, but shortening it toward 0 is what gets
+  // unofficial numbers banned. Trimmed to a 1.8s cap (was 2.5s): still a clearly human pause.
+  await sleep(Math.min(1800, Math.max(600, text.length * 25)));
   let messageId: string | null = null;
   try {
     const res = await wahaPost('/api/sendText', { session, chatId, text }, 15000);

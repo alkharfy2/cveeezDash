@@ -26,7 +26,10 @@ const USERS_TTL_MS = 5 * 60_000;
 
 let snapshotCache: { at: number; payload: unknown } | null = null;
 let inflightSnapshot: Promise<unknown> | null = null;
-const SNAPSHOT_TTL_MS = 15_000;
+// Must be >= the board's POLL_MS (live-board.tsx), otherwise the cache is expired by the time the
+// next poll lands and EVERY poll pays a full rebuild — a whole-day `activities` scan that gets more
+// expensive as the day fills up. At 15s vs a 20s poll this cache never once hit.
+const SNAPSHOT_TTL_MS = 60_000;
 
 function tsToMs(ts: unknown): number {
   if (!ts) return 0;

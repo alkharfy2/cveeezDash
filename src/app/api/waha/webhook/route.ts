@@ -114,29 +114,41 @@ export async function POST(request: NextRequest) {
 
   if (res.saved && !res.duplicate) {
     const { channelNumberId, providerMessageId, messageDocId, mediaUrl, mediaMime, needsMedia, conversationId, brandId } = res;
-    if (needsMedia) {
-      after(async () => {
-        const stored = await downloadWahaMediaToR2(channelNumberId, providerMessageId, mediaUrl, mediaMime);
-        if (stored) await updateGatewayMessageMedia(messageDocId, stored);
-      });
-    }
-    // AI co-pilot draft (Phase 3): brand-gated + cost-guarded internally; runs after 200. Pass the
-    // triggering message time so a burst coalesces to the latest message (no per-message LLM spend).
     const triggerTsMs = (() => {
       const t = (env.payload as { timestamp?: number })?.timestamp;
       return t ? t * 1000 : Date.now();
     })();
-    after(() => generateAndSaveGatewaySuggestion(conversationId, messageDocId, brandId, channelNumberId, triggerTsMs));
-    // Client heat classification (hot/warm/cold/urgent) so the inbox heat filter works on
-    // gateway too. Throttled + kill-switch inside the helper; runs for all brands (not only
-    // AI-enabled ones), and marks an urgent conversation with the «عاجل» tag. Text-gated
-    // like the official/messenger paths — media-only inbound has no history to classify.
-    if (res.messageType === 'text' && res.text?.trim()) {
-      after(() => classifyConversationIfDue(conversationId, 'gateway_conversations', 'gateway_messages'));
-    }
-    // Per-brand auto-distribution (Phase-6): assign the conversation to a moderator allowed on this
-    // brand (once). Idempotent — skips if already assigned. Distribution settings gate it internally.
-    after(() => assignGatewayConversation(conversationId, brandId));
+    const isText = res.messageType === 'text' && !!res.text?.trim();
+
+    // ONE after() block running the post-200 work CONCURRENTLY. These four tasks are independent
+    // (media fetch, AI draft, heat classification, distribution) and touch disjoint conversation
+    // fields, so registering them as separate after() callbacks only risked keeping the instance
+    // billable for the SUM of their durations instead of the slowest one. Each task swallows its
+    // own error so one failure can't cancel its siblings.
+    after(async () => {
+      const guard = (label: string, p: Promise<unknown>) =>
+        p.catch((e) => console.error(`[waha-webhook] post-200 ${label} failed (non-fatal)`, e));
+
+      await Promise.all([
+        needsMedia
+          ? guard('media', (async () => {
+              const stored = await downloadWahaMediaToR2(channelNumberId, providerMessageId, mediaUrl, mediaMime);
+              if (stored) await updateGatewayMessageMedia(messageDocId, stored);
+            })())
+          : null,
+        // AI co-pilot draft (Phase 3): brand-gated + cost-guarded internally. The triggering message
+        // time lets a burst coalesce to the latest message (no per-message LLM spend).
+        guard('suggestion', generateAndSaveGatewaySuggestion(conversationId, messageDocId, brandId, channelNumberId, triggerTsMs)),
+        // Client heat classification (hot/warm/cold/urgent) so the inbox heat filter works on
+        // gateway too. Throttled + kill-switch inside the helper; runs for all brands (not only
+        // AI-enabled ones), and marks an urgent conversation with the «عاجل» tag. Text-gated
+        // like the official/messenger paths — media-only inbound has no history to classify.
+        isText ? guard('classify', classifyConversationIfDue(conversationId, 'gateway_conversations', 'gateway_messages')) : null,
+        // Per-brand auto-distribution (Phase-6): assign the conversation to a moderator allowed on
+        // this brand (once). Idempotent — skips if already assigned; settings gate it internally.
+        guard('assign', assignGatewayConversation(conversationId, brandId)),
+      ]);
+    });
   }
 
   return NextResponse.json(res.saved ? { ok: true } : { ok: true, skipped: res.reason });

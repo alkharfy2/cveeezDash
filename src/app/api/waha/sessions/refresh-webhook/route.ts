@@ -5,9 +5,10 @@ import { wahaSessionApi } from '@/lib/gateway/waha-client';
 
 export const dynamic = 'force-dynamic';
 
-// POST /api/waha/sessions/refresh-webhook — re-push the webhook config (now including message.any, so
-// phone-sent/fromMe replies are captured) to EXISTING sessions WITHOUT re-linking / re-scanning QR.
-// Admin only. Run once after deploying the message.any change for numbers linked before it.
+// POST /api/waha/sessions/refresh-webhook — re-push the webhook config to EXISTING sessions WITHOUT
+// re-linking / re-scanning QR. Admin only.
+// Run this once after ANY change to the `events` list below — a live session keeps whatever config it
+// was created with, so an added/removed event does nothing for already-linked numbers until this runs.
 export async function POST(request: NextRequest) {
   const auth = await requireOperator(request);
   if (auth instanceof NextResponse) return auth;
@@ -29,7 +30,9 @@ export async function POST(request: NextRequest) {
       webhooks: [
         {
           url: hookUrl,
-          events: ['session.status', 'message', 'message.any', 'message.ack'],
+          // Keep in sync with the create path (POST /api/waha/sessions). `message.ack` is
+          // deliberately absent — unhandled by the webhook and 3-4× per message.
+          events: ['session.status', 'message', 'message.any'],
           hmac: { key: hmacKey },
           retries: { policy: 'exponential', delaySeconds: 2, attempts: 15 },
         },
