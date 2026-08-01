@@ -5,6 +5,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { sendWahaText } from '@/lib/gateway/waha-client';
 import { saveGatewayOutboundMessage } from '@/lib/gateway/save';
 import { normalizePhoneForConversationId } from '@/lib/gateway/normalize';
+import { isAlreadyExistsError, toOperatorErrorMessage } from '@/lib/firestore-errors';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30; // WAHA seen+typing+send can take a few seconds (Phase-2 review M6)
@@ -32,6 +33,11 @@ export async function POST(request: NextRequest) {
 
   // Idempotency: a client retry (or apiFetch re-send) reuses the same key → we send exactly once.
   // A create()-lock is atomic; ALREADY_EXISTS means the first attempt already sent it.
+  //
+  // ONLY ALREADY_EXISTS may be reported as success. A bare `catch` here treated EVERY Firestore
+  // failure as "already sent": during a quota outage the lock could not be written, the route
+  // returned ok:true, and the inbox showed the message as delivered — while nothing was ever sent
+  // to WhatsApp. Silent loss on the one channel where the moderator had no way to notice.
   const idempotencyKey = String(body.idempotencyKey || '').trim();
   if (idempotencyKey) {
     try {
@@ -39,15 +45,33 @@ export async function POST(request: NextRequest) {
         .collection('gateway_send_locks')
         .doc(idempotencyKey.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 100) || 'x')
         .create({ conversationId, at: Timestamp.now() });
-    } catch {
-      return NextResponse.json({ ok: true, duplicate: true });
+    } catch (e) {
+      if (isAlreadyExistsError(e)) {
+        return NextResponse.json({ ok: true, duplicate: true });
+      }
+      console.error('[waha-send] idempotency lock failed — refusing to send', e);
+      return NextResponse.json(
+        { error: toOperatorErrorMessage(e, 'تعذّر تأمين الإرسال — حاول تاني') },
+        { status: 503 },
+      );
     }
   }
 
   // Load the conversation — it MUST already exist. This is the authorization anchor: operators can
   // only reply to inbound gateway threads, never originate arbitrary outbound.
   const convRef = getAdminDb().collection('gateway_conversations').doc(conversationId);
-  const convSnap = await convRef.get();
+  let convSnap;
+  try {
+    convSnap = await convRef.get();
+  } catch (e) {
+    // Uncaught, this threw the whole handler into a non-JSON 500, so the inbox fell back to its
+    // generic "الرسالة لم تُرسل" and a quota outage looked identical to a bad conversation id.
+    console.error('[waha-send] conversation lookup failed', e);
+    return NextResponse.json(
+      { error: toOperatorErrorMessage(e, 'تعذّر قراءة المحادثة — حاول تاني') },
+      { status: 503 },
+    );
+  }
   if (!convSnap.exists) {
     return NextResponse.json({ error: 'conversation not found' }, { status: 404 });
   }

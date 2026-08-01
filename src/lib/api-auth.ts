@@ -2,6 +2,7 @@
 // Verifies the caller is a logged-in operator via their Firebase ID token.
 import { NextResponse } from 'next/server';
 import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
+import { isFirestoreQuotaError, FIRESTORE_QUOTA_MESSAGE } from '@/lib/firestore-errors';
 
 export const OPERATOR_ROLES = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
 
@@ -27,6 +28,29 @@ function retryableUnauthorized(error: string): NextResponse {
 }
 
 /**
+ * Loads the caller's user doc WITHOUT letting an infrastructure failure escape as an uncaught
+ * throw. Both guards run as the first statement of essentially every API route, so an unhandled
+ * Firestore outage here crashed the whole handler into a non-JSON 500 — which the inbox could
+ * only render as the generic "الرسالة لم تُرسل", hiding the real cause from everyone.
+ * Returns the user data, or a NextResponse the guard must return as-is.
+ */
+async function loadUserDoc(uid: string): Promise<{ role?: string; name?: string; isActive?: boolean } | NextResponse> {
+  try {
+    const snap = await getAdminDb().collection('users').doc(uid).get();
+    return (snap.data() || {}) as { role?: string; name?: string; isActive?: boolean };
+  } catch (err) {
+    if (isFirestoreQuotaError(err)) {
+      console.error('[api-auth] Firestore quota exhausted — refusing request', err);
+      // 503, not 500: this is a transient capacity failure, and marking it as such keeps it
+      // distinguishable from a genuine auth rejection in logs and on the client.
+      return NextResponse.json({ error: FIRESTORE_QUOTA_MESSAGE, code: 'firestore_quota' }, { status: 503 });
+    }
+    console.error('[api-auth] user lookup failed', err);
+    return NextResponse.json({ error: 'تعذّر التحقق من الحساب — حاول تاني', code: 'auth_lookup_failed' }, { status: 503 });
+  }
+}
+
+/**
  * Require a logged-in operator (admin / moderator / team_leader / moderator_manager).
  *
  * Returns the verified Operator on success, or a NextResponse (401/403) that the
@@ -44,8 +68,8 @@ export async function requireOperator(request: Request): Promise<Operator | Next
   const decoded = await getAdminAuth().verifyIdToken(token).catch(() => null);
   if (!decoded?.uid) return retryableUnauthorized('invalid_token');
 
-  const snap = await getAdminDb().collection('users').doc(decoded.uid).get();
-  const data = (snap.data() || {}) as { role?: string; name?: string; isActive?: boolean };
+  const data = await loadUserDoc(decoded.uid);
+  if (data instanceof NextResponse) return data;
   if (data.isActive === false) {
     return NextResponse.json({ error: 'account_disabled' }, { status: 403 });
   }
@@ -72,8 +96,8 @@ export async function requireStaff(request: Request): Promise<Operator | NextRes
   const decoded = await getAdminAuth().verifyIdToken(token).catch(() => null);
   if (!decoded?.uid) return retryableUnauthorized('invalid_token');
 
-  const snap = await getAdminDb().collection('users').doc(decoded.uid).get();
-  const data = (snap.data() || {}) as { role?: string; name?: string; isActive?: boolean };
+  const data = await loadUserDoc(decoded.uid);
+  if (data instanceof NextResponse) return data;
   if (data.isActive === false) {
     return NextResponse.json({ error: 'account_disabled' }, { status: 403 });
   }
@@ -132,8 +156,8 @@ export async function requireTaskActorOrSecret(request: Request, taskId: string)
   const decoded = await getAdminAuth().verifyIdToken(token).catch(() => null);
   if (!decoded?.uid) return retryableUnauthorized('invalid_token');
 
-  const snap = await getAdminDb().collection('users').doc(decoded.uid).get();
-  const data = (snap.data() || {}) as { role?: string; name?: string; isActive?: boolean };
+  const data = await loadUserDoc(decoded.uid);
+  if (data instanceof NextResponse) return data;
 
   if (data.isActive === false) {
     return NextResponse.json({ error: 'account_disabled' }, { status: 403 });

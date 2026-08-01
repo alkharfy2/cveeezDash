@@ -13,6 +13,7 @@ import {
 import { saveOutboundMessage, moveLeadToInConversation } from '@/lib/whatsapp-firestore';
 import { requireOperator } from '@/lib/api-auth';
 import { rateLimit } from '@/lib/rate-limiter';
+import { isFirestoreQuotaError, toOperatorErrorMessage } from '@/lib/firestore-errors';
 import type { WhatsAppMessageType } from '@/lib/types';
 
 // POST /api/whatsapp/send — Send a WhatsApp message from the dashboard
@@ -165,10 +166,13 @@ export async function POST(request: NextRequest) {
     });
   } catch (error) {
     console.error('WhatsApp send error:', error);
-    const message = error instanceof Error ? error.message : 'خطأ غير معروف';
+    // Quota outages used to reach the moderator as the raw gRPC string
+    // ("8 RESOURCE_EXHAUSTED: Quota exceeded.") — unreadable, and it told them nothing about
+    // whether to retry or escalate. 503 for infrastructure, 500 for genuine bugs.
+    const quota = isFirestoreQuotaError(error);
     return NextResponse.json(
-      { error: message },
-      { status: 500 }
+      { error: toOperatorErrorMessage(error), ...(quota ? { code: 'firestore_quota' } : {}) },
+      { status: quota ? 503 : 500 }
     );
   }
 }
