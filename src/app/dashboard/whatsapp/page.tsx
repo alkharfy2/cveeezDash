@@ -19,9 +19,34 @@ import Link from 'next/link';
 const ALLOWED_ROLES = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
 
 // Platform-aware conversation scope:
-// - Mobile app (Capacitor): today + yesterday + any tagged "purchased"/"completed"
-// - Web: all conversations (with optional month filter)
+// - Compact clients (Capacitor app OR any phone-sized screen): today + yesterday + any tagged
+//   "purchased"/"completed"
+// - Web: the most recent conversations (with optional month filter)
 const TAGGED_FILTER = ['purchased', 'completed'];
+
+// Each of the FOUR channel listeners below pays its limit in Firestore reads every time this page
+// mounts, and the page was measured mounting ~29 times per 30 minutes across the team. At the old
+// 1000 that was ~4,000 reads per open and the single largest line in a 345k/day bill against a
+// 50k/day allowance.
+//
+// 400 keeps roughly a working week of recent activity per channel. Anything older is still fully
+// reachable — the month filter below queries that month directly, and the search box queries the
+// server. This is a RECENCY window, not an ownership filter: it never hides a conversation from
+// one person while showing it to another (see the 2026-07-26 revert note further down).
+const LIST_LIMIT_DESKTOP = 400;
+const LIST_LIMIT_COMPACT = 150;
+const LIST_LIMIT_MONTH = 2000;
+
+/**
+ * True for phone-sized clients. `Capacitor.isNativePlatform()` alone was wrong: a moderator opening
+ * the dashboard in the phone's BROWSER got the desktop path and downloaded 4x1000 conversations
+ * onto a handset — 6% of production traffic was doing exactly that.
+ */
+function isCompactClient(): boolean {
+  if (Capacitor.isNativePlatform()) return true;
+  if (typeof window === 'undefined') return false;
+  return window.matchMedia('(max-width: 768px)').matches;
+}
 
 function getStartOfYesterdayTimestamp(): Timestamp {
   const yesterday = new Date();
@@ -281,7 +306,7 @@ export default function WhatsAppInboxPage() {
     // resolved — paying the full 1,000-document download on every single page load,
     // which is precisely the slow moment moderators complain about.
     if (userLoading) return;
-    const isApp = Capacitor.isNativePlatform();
+    const isApp = isCompactClient();
 
     // DO NOT re-introduce per-moderator query scoping here.
     //
@@ -309,15 +334,15 @@ export default function WhatsAppInboxPage() {
     let recentQ;
     if (isApp) {
       // Mobile: today + yesterday only (lighter).
-      recentQ = query(baseRef, where('lastMessageAt', '>=', getStartOfYesterdayTimestamp()), orderBy('lastMessageAt', 'desc'), limit(150));
+      recentQ = query(baseRef, where('lastMessageAt', '>=', getStartOfYesterdayTimestamp()), orderBy('lastMessageAt', 'desc'), limit(LIST_LIMIT_COMPACT));
     } else if (monthFilter) {
       // Web with month filter: that specific month range. Kept at the
       // production-proven 2000 cap so no month's conversations are hidden.
       const { start, end } = getMonthRange(monthFilter);
-      recentQ = query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(2000));
+      recentQ = query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(LIST_LIMIT_MONTH));
     } else {
       // Managers/admins keep the full view.
-      recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(1000));
+      recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(LIST_LIMIT_DESKTOP));
     }
 
     // Keyed caches, mutated in place by applySnapshot so unchanged conversations keep
@@ -433,17 +458,17 @@ export default function WhatsAppInboxPage() {
     // rules, and onSnapshot does NOT retry a permission-denied — the channel stays dead
     // for the rest of the session and that inbox tab silently shows nothing until reload.
     if (userLoading) return;
-    const isApp = Capacitor.isNativePlatform();
+    const isApp = isCompactClient();
 
     const baseRef = collection(firestore, 'sales_whatsapp_conversations');
     let recentQ;
     if (isApp) {
-      recentQ = query(baseRef, where('lastMessageAt', '>=', getStartOfYesterdayTimestamp()), orderBy('lastMessageAt', 'desc'), limit(150));
+      recentQ = query(baseRef, where('lastMessageAt', '>=', getStartOfYesterdayTimestamp()), orderBy('lastMessageAt', 'desc'), limit(LIST_LIMIT_COMPACT));
     } else if (monthFilter) {
       const { start, end } = getMonthRange(monthFilter);
-      recentQ = query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(2000));
+      recentQ = query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(LIST_LIMIT_MONTH));
     } else {
-      recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(1000));
+      recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(LIST_LIMIT_DESKTOP));
     }
 
     const recentSalesMap = new Map<string, ConversationItem>();
@@ -544,18 +569,18 @@ export default function WhatsAppInboxPage() {
     // rules, and onSnapshot does NOT retry a permission-denied — the channel stays dead
     // for the rest of the session and that inbox tab silently shows nothing until reload.
     if (userLoading) return;
-    const isApp = Capacitor.isNativePlatform();
+    const isApp = isCompactClient();
 
     const messengerMap = new Map<string, ConversationItem>();
     const baseRef = collection(firestore, 'messenger_conversations');
     let recentQ;
     if (isApp) {
-      recentQ = query(baseRef, where('lastMessageAt', '>=', getStartOfYesterdayTimestamp()), orderBy('lastMessageAt', 'desc'), limit(150));
+      recentQ = query(baseRef, where('lastMessageAt', '>=', getStartOfYesterdayTimestamp()), orderBy('lastMessageAt', 'desc'), limit(LIST_LIMIT_COMPACT));
     } else if (monthFilter) {
       const { start, end } = getMonthRange(monthFilter);
-      recentQ = query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(2000));
+      recentQ = query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(LIST_LIMIT_MONTH));
     } else {
-      recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(1000));
+      recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(LIST_LIMIT_DESKTOP));
     }
 
     const handleMessengerSnapshot = (convs: ConversationItem[]) => {
@@ -609,17 +634,17 @@ export default function WhatsAppInboxPage() {
     // rules, and onSnapshot does NOT retry a permission-denied — the channel stays dead
     // for the rest of the session and that inbox tab silently shows nothing until reload.
     if (userLoading) return;
-    const isApp = Capacitor.isNativePlatform();
+    const isApp = isCompactClient();
     const gatewayMap = new Map<string, ConversationItem>();
     const baseRef = collection(firestore, 'gateway_conversations');
     let recentQ;
     if (isApp) {
-      recentQ = query(baseRef, where('lastMessageAt', '>=', getStartOfYesterdayTimestamp()), orderBy('lastMessageAt', 'desc'), limit(150));
+      recentQ = query(baseRef, where('lastMessageAt', '>=', getStartOfYesterdayTimestamp()), orderBy('lastMessageAt', 'desc'), limit(LIST_LIMIT_COMPACT));
     } else if (monthFilter) {
       const { start, end } = getMonthRange(monthFilter);
-      recentQ = query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(2000));
+      recentQ = query(baseRef, where('lastMessageAt', '>=', start), where('lastMessageAt', '<', end), orderBy('lastMessageAt', 'desc'), limit(LIST_LIMIT_MONTH));
     } else {
-      recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(1000));
+      recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(LIST_LIMIT_DESKTOP));
     }
     const unsub = onSnapshot(
       recentQ,

@@ -5,10 +5,17 @@ import { usePathname } from 'next/navigation';
 import { getAuth } from 'firebase/auth';
 import { getActiveConversation } from '@/lib/active-conversation-signal';
 
-// 60s visible (was 30s) — halves heartbeat-driven reads/writes while keeping
-// presence fresh enough. 5min when the tab is hidden (was 2min).
-const HEARTBEAT_INTERVAL_MS = 60_000;
+// 3min visible (was 60s, originally 30s). Each beat costs a Firestore read + write per moderator,
+// and at 60s this endpoint alone was roughly half the project's entire 20k/day write allowance —
+// for a "who is online" dot. MUST stay comfortably below OFFLINE_THRESHOLD_MS in
+// moderator-presence-utils.ts (6min), or everyone flickers to "offline" while actually working.
+// Change the two together.
+const HEARTBEAT_INTERVAL_MS = 3 * 60_000;
 const HIDDEN_HEARTBEAT_INTERVAL_MS = 5 * 60_000;
+
+// Minimum gap between visibility-driven beats. Was 5s, which let rapid alt-tabbing fire a burst of
+// writes — a real contributor to the observed 56-requests-per-minute spikes.
+const VISIBILITY_MIN_GAP_MS = 60_000;
 
 interface Options {
   /** Optional override — if not provided, reads from the global signal. */
@@ -27,10 +34,16 @@ export function usePresenceHeartbeat({ activeConversationId }: Options = {}) {
   const pathname = usePathname();
   const overrideRef = useRef<string | null | undefined>(activeConversationId);
   const lastSentAtRef = useRef<number>(0);
+  // Read inside send() via the ref so `pathname` does NOT have to be an effect dependency.
+  const pathnameRef = useRef(pathname);
 
   useEffect(() => {
     overrideRef.current = activeConversationId;
   }, [activeConversationId]);
+
+  useEffect(() => {
+    pathnameRef.current = pathname;
+  }, [pathname]);
 
   function readActiveConv(): string | null {
     if (overrideRef.current !== undefined) return overrideRef.current ?? null;
@@ -53,7 +66,7 @@ export function usePresenceHeartbeat({ activeConversationId }: Options = {}) {
 
         const payload = {
           tabVisible: document.visibilityState === 'visible',
-          currentPage: window.location.pathname || pathname || '',
+          currentPage: window.location.pathname || pathnameRef.current || '',
           activeConversationId: readActiveConv(),
           goingOffline,
         };
@@ -85,8 +98,9 @@ export function usePresenceHeartbeat({ activeConversationId }: Options = {}) {
     }
 
     function onVisibilityChange() {
-      // Fire immediately on visibility flips so the server knows quickly.
-      if (Date.now() - lastSentAtRef.current > 5_000) {
+      // Fire on visibility flips so the server learns quickly — but rate-limited. At the old 5s gap
+      // a moderator switching between the dashboard and WhatsApp Web produced a write per switch.
+      if (Date.now() - lastSentAtRef.current > VISIBILITY_MIN_GAP_MS) {
         void send(false);
       }
       if (timer) clearTimeout(timer);
@@ -138,5 +152,10 @@ export function usePresenceHeartbeat({ activeConversationId }: Options = {}) {
       window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('pagehide', onBeforeUnload);
     };
-  }, [pathname]);
+    // Deliberately NOT [pathname]: this effect used to tear down and rebuild on every in-app
+    // navigation, and its 2s startup beat (below) fired again each time — so a moderator clicking
+    // through the dashboard produced a heartbeat per click on top of the timer. The current page is
+    // still reported accurately via pathnameRef/window.location at send time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 }

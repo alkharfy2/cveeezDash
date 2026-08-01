@@ -1,6 +1,12 @@
 import type { ModeratorPresence, PresenceStatus } from './types/moderator-presence';
 
-const OFFLINE_THRESHOLD_MS = 90_000;
+// Must stay ABOVE the client's HEARTBEAT_INTERVAL_MS (3min, use-presence-heartbeat.ts) with margin
+// for one missed beat, else an actively-working moderator flickers to "offline" between beats.
+// 6min = 3min interval + one skipped beat. Raising the beat interval without raising this is the
+// bug to avoid.
+const OFFLINE_THRESHOLD_MS = 6 * 60_000;
+// NOTE: unreachable while AWAY_THRESHOLD_MS >= OFFLINE_THRESHOLD_MS — a doc that old already
+// returned 'offline' above. Kept so the intent stays visible; 'away' is driven by tabVisible.
 const AWAY_THRESHOLD_MS = 5 * 60_000;
 
 interface TimestampLike {

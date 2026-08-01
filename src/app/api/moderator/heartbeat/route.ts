@@ -3,6 +3,7 @@ import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { getShiftConfig, getCurrentShiftSlot } from '@/lib/shift-service';
+import { isFirestoreQuotaError, FIRESTORE_QUOTA_MESSAGE } from '@/lib/firestore-errors';
 import type { WeekSchedule } from '@/lib/shift-types';
 
 export const runtime = 'nodejs';
@@ -34,6 +35,38 @@ interface HeartbeatBody {
 
 const TRACKED_ROLES = new Set(['moderator', 'team_leader', 'moderator_manager']);
 
+// Per-user cache of the (rarely changing) identity fields this route needs. Without it every beat
+// paid a `users/{uid}` read on top of the presence read+write — and with one beat per moderator per
+// few minutes all day, that read was pure repetition of the same answer. A role change takes up to
+// TTL to affect presence tracking, which is harmless.
+interface CachedUser { role: string; name: string; email: string; shiftSchedule?: WeekSchedule }
+const userCache = new Map<string, { at: number; value: CachedUser | null }>();
+const USER_TTL_MS = 5 * 60_000;
+
+async function loadUser(
+  db: FirebaseFirestore.Firestore,
+  uid: string,
+  fallbackEmail: string,
+): Promise<CachedUser | null> {
+  const hit = userCache.get(uid);
+  if (hit && Date.now() - hit.at < USER_TTL_MS) return hit.value;
+
+  const snap = await db.collection('users').doc(uid).get();
+  if (!snap.exists) {
+    userCache.set(uid, { at: Date.now(), value: null });
+    return null;
+  }
+  const d = snap.data() || {};
+  const value: CachedUser = {
+    role: String(d.role || ''),
+    name: String(d.name || d.displayName || fallbackEmail || ''),
+    email: String(d.email || fallbackEmail || ''),
+    shiftSchedule: d.shiftSchedule as WeekSchedule | undefined,
+  };
+  userCache.set(uid, { at: Date.now(), value });
+  return value;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const authHeader = req.headers.get('authorization') || '';
@@ -46,11 +79,10 @@ export async function POST(req: NextRequest) {
 
     const db = getFirestore(app);
 
-    // Load user doc to enforce role + cache name/email
-    const userSnap = await db.collection('users').doc(decoded.uid).get();
-    if (!userSnap.exists) return NextResponse.json({ error: 'user_not_found' }, { status: 404 });
-    const userData = userSnap.data() || {};
-    const role = String(userData.role || '');
+    // Load user doc to enforce role + cache name/email (memoised — see loadUser)
+    const userData = await loadUser(db, decoded.uid, decoded.email || '');
+    if (!userData) return NextResponse.json({ error: 'user_not_found' }, { status: 404 });
+    const role = userData.role;
     if (!TRACKED_ROLES.has(role)) {
       // Silently accept but don't track non-moderator users
       return NextResponse.json({ ok: true, tracked: false });
@@ -64,7 +96,7 @@ export async function POST(req: NextRequest) {
     // Determine scheduled shift now
     const config = await getShiftConfig();
     const { day, shift } = getCurrentShiftSlot(config);
-    const schedule = userData.shiftSchedule as WeekSchedule | undefined;
+    const schedule = userData.shiftSchedule;
     const isOnScheduledShift = !!(shift && schedule?.[day]?.[shift]);
 
     const now = Timestamp.now();
@@ -87,7 +119,7 @@ export async function POST(req: NextRequest) {
 
     await presenceRef.set({
       uid: decoded.uid,
-      name: userData.name || userData.displayName || decoded.email || '',
+      name: userData.name || decoded.email || '',
       email: userData.email || decoded.email || '',
       role,
       status,
@@ -105,6 +137,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, tracked: true, status, scheduledShift: shift, isOnScheduledShift });
   } catch (err) {
     console.error('[moderator/heartbeat] error', err);
-    return NextResponse.json({ error: String(err) }, { status: 500 });
+    // A quota outage here is infrastructure, not a bug in the request: answer 503 so it is
+    // distinguishable in logs, and never echo the raw gRPC string back to the browser.
+    const quota = isFirestoreQuotaError(err);
+    return NextResponse.json(
+      { error: quota ? FIRESTORE_QUOTA_MESSAGE : 'heartbeat failed', code: quota ? 'firestore_quota' : undefined },
+      { status: quota ? 503 : 500 },
+    );
   }
 }

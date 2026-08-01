@@ -51,6 +51,12 @@ import { validateModeratorMessage } from '@/lib/moderator-message-validation';
 import type { ConversationItem } from './conversation-list';
 import { TemplateSendPicker } from './template-picker';
 import { QuickReplies } from './quick-replies';
+import { cachedGet, invalidateCache } from '@/lib/client-cache';
+
+// Both lists are small, channel/brand-wide and edited rarely. The acting tab invalidates its own
+// entry on every mutation, so the TTL only bounds how long OTHER tabs keep a stale copy.
+const STARRED_TTL_MS = 2 * 60_000;
+const QUICK_REPLIES_TTL_MS = 5 * 60_000;
 import { MediaLibrary } from './media-library';
 // Heavy sub-components: lazy-loaded to keep initial chat-panel bundle small
 const ClientInfoPanel = dynamic(() => import('./client-info-panel').then((m) => m.ClientInfoPanel), { ssr: false });
@@ -430,13 +436,18 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
         })
         .catch(() => {});
 
-      // Load starred message IDs
-      apiFetch(`/api/whatsapp/starred-replies?channel=${channel}`)
-        .then((r) => r.json())
-        .then((data) => {
+      // Load starred message IDs. Cached per CHANNEL: this list is channel-wide, but the effect is
+      // keyed on the open conversation, so without the cache every conversation switch re-fetched
+      // a byte-identical payload.
+      cachedGet(
+        `starred:${channel}`,
+        STARRED_TTL_MS,
+        () => apiFetch(`/api/whatsapp/starred-replies?channel=${channel}`).then((r) => r.json()),
+      )
+        .then((data: { replies?: { messageId: string }[] }) => {
           if (cancelled) return;
           if (data.replies) {
-            setStarredMessageIds(new Set(data.replies.map((r: { messageId: string }) => r.messageId)));
+            setStarredMessageIds(new Set(data.replies.map((r) => r.messageId)));
           }
         })
         .catch(() => {});
@@ -742,9 +753,15 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   // on gateway (each brand its own set), 'global' elsewhere. Re-fetches when the brand changes.
   useEffect(() => {
     let cancelled = false;
-    apiFetch(`/api/whatsapp/quick-replies?scope=${encodeURIComponent(gatewayBrand?.id || 'global')}`)
-      .then((r) => r.json())
-      .then((data) => { if (!cancelled && data.replies) setQuickReplyList(data.replies); })
+    const scope = gatewayBrand?.id || 'global';
+    cachedGet(
+      `quickReplies:${scope}`,
+      QUICK_REPLIES_TTL_MS,
+      () => apiFetch(`/api/whatsapp/quick-replies?scope=${encodeURIComponent(scope)}`).then((r) => r.json()),
+    )
+      .then((data: { replies?: { id: string; title: string; text: string; shortcut: string }[] }) => {
+        if (!cancelled && data.replies) setQuickReplyList(data.replies);
+      })
       .catch(() => {});
     return () => { cancelled = true; };
   }, [gatewayBrand?.id]);
@@ -949,6 +966,8 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     try {
       if (isStarred) {
         await apiFetch(`/api/whatsapp/starred-replies?messageId=${encodeURIComponent(msg.id)}&channel=${channel}`, { method: 'DELETE' });
+        // Drop the cached list so a later remount re-reads it instead of resurrecting this entry.
+        invalidateCache(`starred:${channel}`);
         setStarredMessageIds(prev => { const next = new Set(prev); next.delete(msg.id); return next; });
       } else {
         // Find the preceding inbound message (the client message this reply
@@ -977,6 +996,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             channel,
           }),
         });
+        invalidateCache(`starred:${channel}`);
         setStarredMessageIds(prev => new Set(prev).add(msg.id));
       }
     } catch (error) {

@@ -7,6 +7,9 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { MessageSquareText, Search, Send, Pencil, Trash2, Plus, Check, X, Loader2 } from 'lucide-react';
+import { cachedGet, invalidateCache } from '@/lib/client-cache';
+
+const QUICK_REPLIES_TTL_MS = 5 * 60_000;
 
 interface QuickReply {
   id: string;
@@ -37,9 +40,14 @@ export function QuickReplies({ onSelect, onSend, disabled, scope = 'global' }: Q
 
   useEffect(() => {
     if (open) {
-      apiFetch(`/api/whatsapp/quick-replies?scope=${encodeURIComponent(scope)}`)
-        .then(r => r.json())
-        .then(data => { if (data.replies) setReplies(data.replies); })
+      // Shares the cache entry with the composer's own quick-reply fetch, so opening this popover
+      // repeatedly (or reopening it per conversation) costs nothing extra.
+      cachedGet(
+        `quickReplies:${scope}`,
+        QUICK_REPLIES_TTL_MS,
+        () => apiFetch(`/api/whatsapp/quick-replies?scope=${encodeURIComponent(scope)}`).then(r => r.json()),
+      )
+        .then((data: { replies?: QuickReply[] }) => { if (data.replies) setReplies(data.replies); })
         .catch(() => {});
     }
   }, [open, scope]);
@@ -53,6 +61,9 @@ export function QuickReplies({ onSelect, onSend, disabled, scope = 'global' }: Q
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ replies: next, scope }),
       });
+      // This tab just changed the list — drop the shared cache entry so the composer strip and any
+      // later reopen read the new version instead of the pre-edit copy.
+      invalidateCache(`quickReplies:${scope}`);
     } catch { /* keep local state so the user can retry */ }
     setSaving(false);
   };
