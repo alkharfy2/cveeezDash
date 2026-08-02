@@ -466,7 +466,7 @@ export async function runFunnelTurn(
 
   try {
     // Cheap global checks FIRST — no conversation read while the funnel is off.
-    const pre = await funnelPreflight();
+    const pre = await funnelPreflight(input.waId);
     if (!pre.ok) return { handled: false, reason: pre.reason };
 
     const convRef = getAdminDb().collection('whatsapp_conversations').doc(input.conversationId);
@@ -474,7 +474,7 @@ export async function runFunnelTurn(
     if (!snap.exists) return { handled: false, reason: 'pre_existing_conversation' };
     const conv = snap.data() || {};
 
-    const decision = await shouldFunnelHandle(conv);
+    const decision = await shouldFunnelHandle(conv, input.waId);
     if (!decision.run) return { handled: false, reason: decision.reason };
 
     // ── Idempotency ────────────────────────────────────────────────────

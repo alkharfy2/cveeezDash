@@ -17,7 +17,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
-import { getFunnelRuntime, setFunnelKilled } from '@/lib/funnel/gate';
+import { getFunnelRuntime, setFunnelKilled, setFunnelTestPhones } from '@/lib/funnel/gate';
 
 export const runtime = 'nodejs';
 
@@ -42,6 +42,23 @@ export async function POST(request: NextRequest) {
   }
 
   const body = await request.json().catch(() => null);
+
+  // ── Test numbers ───────────────────────────────────────────────────
+  // Staff numbers that run the funnel while it is switched OFF. Handled here
+  // rather than on the flow route because it is runtime state, not flow
+  // content, and must not bump the flow version or its cutoff.
+  const testPhones = (body as { testPhones?: unknown })?.testPhones;
+  if (Array.isArray(testPhones)) {
+    const cleaned = testPhones
+      .filter((p): p is string => typeof p === 'string')
+      .map((p) => p.replace(/\D/g, ''))
+      .filter((p) => p.length >= 8 && p.length <= 15)
+      .slice(0, 10);
+    await setFunnelTestPhones(cleaned);
+    console.log(`[funnel] test numbers set to ${cleaned.length} by ${op.name}`);
+    return NextResponse.json({ ok: true, testPhones: cleaned });
+  }
+
   const killed = (body as { killed?: unknown })?.killed;
   if (typeof killed !== 'boolean') {
     return NextResponse.json({ error: 'killed مطلوب (true/false)' }, { status: 400 });

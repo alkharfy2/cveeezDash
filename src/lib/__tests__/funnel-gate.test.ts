@@ -15,7 +15,7 @@ import assert from 'node:assert';
 import Module from 'node:module';
 
 // ── Stub the two modules the gate reads from, BEFORE importing it ──
-interface RuntimeDoc { killed?: boolean; enabledAt?: number }
+interface RuntimeDoc { killed?: boolean; enabledAt?: number; testPhones?: string[] }
 let runtimeDoc: RuntimeDoc = {};
 let runtimeThrows = false;
 /** whatsapp_settings/ai — the team's existing master AI switch. */
@@ -52,7 +52,9 @@ const originalLoad = (Module as unknown as { _load: (...a: unknown[]) => unknown
     };
   }
   if (request.endsWith('/store') || request.endsWith('funnel/store')) {
-    return { getActiveFlow: async () => activeFlow };
+    // getCachedFlow returns the flow REGARDLESS of `enabled` — the gate owns
+    // that decision now, because a disabled flow still runs for test numbers.
+    return { getCachedFlow: async () => activeFlow, getActiveFlow: async () => activeFlow };
   }
   return originalLoad.call(this, request, ...rest);
 } as typeof originalLoad;
@@ -279,12 +281,85 @@ async function main() {
     if (!d.run) assert.equal(d.reason, 'global_ai_disabled');
   });
 
-  await test('a disabled flow means no funnel', async () => {
+  await test('no stored flow means no funnel', async () => {
     reset();
-    activeFlow = null; // getActiveFlow returns null when disabled or absent
+    activeFlow = null;
     const d = await shouldFunnelHandle(newConv());
     assert.equal(d.run, false);
     if (!d.run) assert.equal(d.reason, 'no_active_flow');
+  });
+
+  await test('a DISABLED flow means no funnel for a normal customer', async () => {
+    reset();
+    activeFlow = { ...(activeFlow as object), enabled: false };
+    const d = await shouldFunnelHandle(newConv(), '201111111111');
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'no_active_flow');
+  });
+
+  console.log('\n── staging mode: staff test numbers ──');
+
+  const TESTER = '201029010778';
+
+  await test('a test number runs the flow even while it is switched OFF', async () => {
+    // Without this there is no way to walk the whole funnel before exposing it:
+    // "test send" delivers only the FIRST step, and tapping a row hits a
+    // disabled gate. The only alternative was to enable it for real customers
+    // and find out there — exactly backwards.
+    reset();
+    activeFlow = { ...(activeFlow as object), enabled: false };
+    runtimeDoc = { killed: false, enabledAt: ENABLED_AT, testPhones: [TESTER] };
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv({ createdAt: ENABLED_AT - 100 * HOUR }), TESTER);
+    assert.equal(d.run, true, 'the tester must get through');
+  });
+
+  await test('a tester bypasses the new-conversations-only cutoff', async () => {
+    // A staff member's own thread with the business is by definition old.
+    reset();
+    runtimeDoc = { killed: false, enabledAt: ENABLED_AT, testPhones: [TESTER] };
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv({ createdAt: ENABLED_AT - 500 * HOUR }), TESTER);
+    assert.equal(d.run, true);
+  });
+
+  await test("a tester's own past replies do not silence the funnel", async () => {
+    // The tester IS the human in the thread — the human-silence rule would mute
+    // the funnel forever on the very conversation being tested.
+    reset();
+    runtimeDoc = { killed: false, enabledAt: ENABLED_AT, testPhones: [TESTER] };
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv({ lastHumanReplyAt: Date.now() - 60_000 }), TESTER);
+    assert.equal(d.run, true);
+  });
+
+  await test('phone formats all match one stored entry', async () => {
+    reset();
+    runtimeDoc = { killed: false, enabledAt: ENABLED_AT, testPhones: ['01029010778'] };
+    invalidateRuntimeCache();
+    for (const variant of ['201029010778', '+201029010778', '01029010778']) {
+      const d = await shouldFunnelHandle(newConv({ createdAt: ENABLED_AT - 50 * HOUR }), variant);
+      assert.equal(d.run, true, `${variant} should match the stored tester`);
+    }
+  });
+
+  await test('a NON-test number is still blocked while the flow is off', async () => {
+    reset();
+    activeFlow = { ...(activeFlow as object), enabled: false };
+    runtimeDoc = { killed: false, enabledAt: ENABLED_AT, testPhones: [TESTER] };
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv(), '201999999999');
+    assert.equal(d.run, false, 'staging mode must not leak to customers');
+  });
+
+  await test('the kill switch beats staging mode — no exceptions', async () => {
+    // An emergency stop with exceptions is not an emergency stop.
+    reset();
+    runtimeDoc = { killed: true, enabledAt: ENABLED_AT, testPhones: [TESTER] };
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv(), TESTER);
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'runtime_killed');
   });
 
   await test('Firestore Timestamp objects are accepted, not just numbers', async () => {

@@ -24,7 +24,7 @@
  */
 
 import { getAdminDb } from '@/lib/firebase-admin';
-import { getActiveFlow } from './store';
+import { getCachedFlow } from './store';
 import type { FunnelFlow } from './schema';
 
 const RUNTIME_DOC = 'funnel_runtime';
@@ -72,6 +72,16 @@ export interface FunnelRuntimeState {
   killedBy?: string;
   /** When the funnel was last switched on — the cutoff for "new conversations only". */
   enabledAt?: number;
+  /**
+   * Staff numbers (digits only) that run the funnel even while it is switched
+   * off, and regardless of the new-conversations-only cutoff.
+   *
+   * Without this there is no way to walk the whole flow before exposing it:
+   * "test send" delivers only the FIRST step, and the moment you tap a row the
+   * reply hits a disabled gate and nothing happens. The only alternative was to
+   * enable it for real customers and find out there — which is exactly backwards.
+   */
+  testPhones?: string[];
 }
 
 let killCache: { state: FunnelRuntimeState; at: number } | null = null;
@@ -91,6 +101,9 @@ export async function getFunnelRuntime(): Promise<FunnelRuntimeState> {
       killedAt: typeof data.killedAt === 'number' ? data.killedAt : undefined,
       killedBy: typeof data.killedBy === 'string' ? data.killedBy : undefined,
       enabledAt: typeof data.enabledAt === 'number' ? data.enabledAt : undefined,
+      testPhones: Array.isArray(data.testPhones)
+        ? (data.testPhones as unknown[]).filter((p): p is string => typeof p === 'string')
+        : [],
     };
     killCache = { state, at: Date.now() };
     return state;
@@ -106,6 +119,15 @@ export async function getFunnelRuntime(): Promise<FunnelRuntimeState> {
 export async function setFunnelKilled(killed: boolean, by: string): Promise<void> {
   await getAdminDb().collection(RUNTIME_COLLECTION).doc(RUNTIME_DOC).set(
     { killed, killedAt: Date.now(), killedBy: by },
+    { merge: true },
+  );
+  invalidateRuntimeCache();
+}
+
+/** Replace the staff test-number list. Digits only; the gate normalises on read. */
+export async function setFunnelTestPhones(phones: string[]): Promise<void> {
+  await getAdminDb().collection(RUNTIME_COLLECTION).doc(RUNTIME_DOC).set(
+    { testPhones: phones },
     { merge: true },
   );
   invalidateRuntimeCache();
@@ -175,9 +197,11 @@ export type FunnelDecision =
  *
  * Every check here is cached, so calling it twice per message costs nothing.
  */
-export async function funnelPreflight(): Promise<
-  { ok: false; reason: FunnelSkipReason } | { ok: true; flow: FunnelFlow }
+export async function funnelPreflight(phone?: string): Promise<
+  { ok: false; reason: FunnelSkipReason } | { ok: true; flow: FunnelFlow; isTester: boolean }
 > {
+  // The kill switch is ABSOLUTE — it stops testers too. An emergency stop with
+  // exceptions is not an emergency stop.
   if (process.env.FUNNEL_KILL_SWITCH === '1') return { ok: false, reason: 'env_kill_switch' };
 
   const runtime = await getFunnelRuntime();
@@ -185,10 +209,31 @@ export async function funnelPreflight(): Promise<
 
   if (!(await isGlobalAiEnabled())) return { ok: false, reason: 'global_ai_disabled' };
 
-  const flow = await getActiveFlow();
+  const flow = await getCachedFlow();
   if (!flow) return { ok: false, reason: 'no_active_flow' };
 
-  return { ok: true, flow };
+  const isTester = isTestPhone(runtime, phone);
+  // Disabled means disabled for CUSTOMERS. A registered test number still runs
+  // it — that is the staging mode, and the only way to validate the whole flow
+  // before any customer sees it.
+  if (!flow.enabled && !isTester) return { ok: false, reason: 'no_active_flow' };
+
+  return { ok: true, flow, isTester };
+}
+
+/** Digits-only comparison so +20…/0…/20… all match one stored entry. */
+export function isTestPhone(runtime: FunnelRuntimeState, phone?: string): boolean {
+  if (!phone || !runtime.testPhones?.length) return false;
+  const target = phone.replace(/\D/g, '');
+  if (!target) return false;
+  return runtime.testPhones.some((p) => {
+    const stored = p.replace(/\D/g, '');
+    if (!stored) return false;
+    // Compare on the last 9 digits: the same person appears as 01029010778,
+    // 201029010778 and +201029010778 across the app, and a country-code
+    // mismatch must not make a tester look like a customer.
+    return stored === target || stored.slice(-9) === target.slice(-9);
+  });
 }
 
 /** The conversation fields the gate needs. Kept structural so callers can pass raw data. */
@@ -221,7 +266,14 @@ function toMillis(v: unknown): number {
  * suddenly be handed a menu. Once a conversation HAS funnel state it always
  * continues, even past a later re-enable.
  */
-export async function shouldFunnelHandle(conv: GateConversation): Promise<FunnelDecision> {
+export async function shouldFunnelHandle(
+  conv: GateConversation,
+  /** The client's number — lets a registered test number bypass the rollout gate. */
+  phone?: string,
+): Promise<FunnelDecision> {
+  const runtimeForTest = await getFunnelRuntime();
+  const tester = isTestPhone(runtimeForTest, phone);
+
   // 1. Break-glass env switch — no I/O, works even if Firestore is down.
   if (process.env.FUNNEL_KILL_SWITCH === '1') {
     return { run: false, reason: 'env_kill_switch' };
@@ -229,8 +281,10 @@ export async function shouldFunnelHandle(conv: GateConversation): Promise<Funnel
 
   // 2. Never speak over a human. Checked before the flow read because it is the
   //    rule most likely to be violated in a way a customer actually notices.
+  // A tester IS the human in the thread — their own past replies would silence
+  // the funnel forever on the very conversation they are trying to test.
   const lastHuman = toMillis(conv.lastHumanReplyAt);
-  if (lastHuman && Date.now() - lastHuman < HUMAN_SILENCE_MS) {
+  if (!tester && lastHuman && Date.now() - lastHuman < HUMAN_SILENCE_MS) {
     return { run: false, reason: 'human_in_thread' };
   }
   if (conv.escalated === true) return { run: false, reason: 'escalated' };
@@ -238,7 +292,7 @@ export async function shouldFunnelHandle(conv: GateConversation): Promise<Funnel
   if (conv.aiPaused === true) return { run: false, reason: 'ai_paused' };
 
   // 3. The dashboard kill switch.
-  const runtime = await getFunnelRuntime();
+  const runtime = runtimeForTest;
   if (runtime.killed) return { run: false, reason: 'runtime_killed' };
 
   // 4. The team's existing master AI switch. Someone turning "the AI" off must
@@ -246,9 +300,10 @@ export async function shouldFunnelHandle(conv: GateConversation): Promise<Funnel
   //    settings page calls it.
   if (!(await isGlobalAiEnabled())) return { run: false, reason: 'global_ai_disabled' };
 
-  // 4. The flow itself must exist and be enabled.
-  const flow = await getActiveFlow();
+  // 5. The flow must exist, and be enabled unless this is a test number.
+  const flow = await getCachedFlow();
   if (!flow) return { run: false, reason: 'no_active_flow' };
+  if (!flow.enabled && !tester) return { run: false, reason: 'no_active_flow' };
 
   // 5. Already inside the funnel → always continue, regardless of the cutoff.
   const state = conv.funnelState;
@@ -265,11 +320,14 @@ export async function shouldFunnelHandle(conv: GateConversation): Promise<Funnel
     return { run: false, reason: 'pre_existing_conversation' };
   }
 
-  // 6. Rollout gate: new conversations only.
-  const cutoff = runtime.enabledAt || 0;
-  const created = toMillis(conv.createdAt);
-  if (!cutoff || !created || created < cutoff) {
-    return { run: false, reason: 'pre_existing_conversation' };
+  // 6. Rollout gate: new conversations only — bypassed for testers, whose own
+  //    thread with the business is by definition old.
+  if (!tester) {
+    const cutoff = runtime.enabledAt || 0;
+    const created = toMillis(conv.createdAt);
+    if (!cutoff || !created || created < cutoff) {
+      return { run: false, reason: 'pre_existing_conversation' };
+    }
   }
 
   return { run: true, flow, resume: false };

@@ -82,15 +82,48 @@ export default function FunnelSettingsPage() {
   const [testing, setTesting] = useState(false);
 
   // Master kill switch — independent of the flow document on purpose
-  const [kill, setKill] = useState<{ killed: boolean; killedBy?: string; killedAt?: number; envKillSwitch?: boolean } | null>(null);
+  const [kill, setKill] = useState<{
+    killed: boolean; killedBy?: string; killedAt?: number;
+    envKillSwitch?: boolean; testPhones?: string[];
+  } | null>(null);
   const [killing, setKilling] = useState(false);
+  const [testPhonesInput, setTestPhonesInput] = useState('');
+  const [savingTesters, setSavingTesters] = useState(false);
 
   const loadKill = useCallback(async () => {
     try {
       const res = await apiFetch('/api/funnel/kill-switch');
-      if (res.ok) setKill(await res.json());
+      if (res.ok) {
+        const data = await res.json();
+        setKill(data);
+        setTestPhonesInput((data.testPhones || []).join('، '));
+      }
     } catch { /* non-fatal — the flow editor still works */ }
   }, []);
+
+  async function saveTestPhones() {
+    setSavingTesters(true);
+    try {
+      const phones = testPhonesInput.split(/[,،\s]+/).map((s) => s.trim()).filter(Boolean);
+      const res = await apiFetch('/api/funnel/kill-switch', {
+        method: 'POST',
+        body: JSON.stringify({ testPhones: phones }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      toast({
+        title: 'اتحفظ ✅',
+        description: data.testPhones.length
+          ? `${data.testPhones.length} رقم هيمشي الفلو كامل وهو مقفول`
+          : 'اتشالت كل أرقام التجربة',
+      });
+      await loadKill();
+    } catch (e) {
+      toast({ variant: 'destructive', title: 'فشل', description: e instanceof Error ? e.message : '' });
+    } finally {
+      setSavingTesters(false);
+    }
+  }
 
   async function toggleKill(killed: boolean) {
     setKilling(true);
@@ -555,12 +588,12 @@ export default function FunnelSettingsPage() {
       </Card>
 
       <div className="grid gap-4 md:grid-cols-2">
-        {/* Test send */}
+        {/* Test send + staging numbers */}
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-base flex items-center gap-2"><Send className="h-4 w-4" /> اختبر على رقمك</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2">
+          <CardContent className="space-y-3">
             <p className="text-xs text-muted-foreground">
               بيبعت خطوة البداية فعليًا على واتساب. لأرقام الفريق المسجّلة فقط.
             </p>
@@ -569,6 +602,31 @@ export default function FunnelSettingsPage() {
               <Button onClick={testSend} disabled={testing || !testPhone.trim()}>
                 {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
               </Button>
+            </div>
+
+            <div className="border-t pt-3 space-y-2">
+              <div className="text-xs font-medium">أرقام التجربة</div>
+              <p className="text-xs text-muted-foreground">
+                الأرقام دي بتمشي الفلو <b>كامل</b> حتى وهو مقفول — عشان تجرّب الرحلة من
+                الأول للآخر قبل ما أي عميل يشوفها. العملاء العاديين مش هيتأثروا.
+              </p>
+              <div className="flex gap-2">
+                <Input
+                  placeholder="01xxxxxxxxx، افصل بينهم بفاصلة"
+                  value={testPhonesInput}
+                  onChange={(e) => setTestPhonesInput(e.target.value)}
+                />
+                <Button variant="secondary" onClick={saveTestPhones} disabled={savingTesters}>
+                  {savingTesters ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+                </Button>
+              </div>
+              {!!kill?.testPhones?.length && (
+                <div className="flex flex-wrap gap-1">
+                  {kill.testPhones.map((p) => (
+                    <Badge key={p} variant="outline" className="text-[10px]">{p}</Badge>
+                  ))}
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>

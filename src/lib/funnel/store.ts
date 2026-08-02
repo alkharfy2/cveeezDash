@@ -59,18 +59,29 @@ export async function getFlow(flowId = DEFAULT_FLOW_ID): Promise<FunnelFlow | nu
 }
 
 /**
- * The flow the webhook should run, or null when the funnel is off.
+ * The stored flow, cached, REGARDLESS of its enabled state.
  *
- * Returns null — never the default flow — when nothing is stored: shipping code
- * must not start messaging clients with a script nobody reviewed. The default
- * only ever reaches Firestore through an explicit seed from the settings page.
+ * The enabled check lives in the gate rather than here because "disabled" is
+ * not absolute: staff test numbers run the flow while it is off, which is the
+ * only way to walk the whole funnel before exposing it to customers. Caching
+ * the raw document keeps that decision in one place instead of splitting it
+ * across a cache that has already thrown the answer away.
+ *
+ * Returns null — never the built-in default — when nothing is stored: shipping
+ * code must not start messaging clients with a script nobody reviewed. The
+ * default only reaches Firestore through an explicit seed from the settings page.
  */
-export async function getActiveFlow(): Promise<FunnelFlow | null> {
+export async function getCachedFlow(): Promise<FunnelFlow | null> {
   if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.flow;
   const flow = await getFlow(DEFAULT_FLOW_ID);
-  const active = flow?.enabled ? flow : null;
-  cache = { flow: active, at: Date.now() };
-  return active;
+  cache = { flow, at: Date.now() };
+  return flow;
+}
+
+/** The flow the webhook should run for a NORMAL customer, or null when off. */
+export async function getActiveFlow(): Promise<FunnelFlow | null> {
+  const flow = await getCachedFlow();
+  return flow?.enabled ? flow : null;
 }
 
 export async function listFlows(): Promise<FunnelFlow[]> {
