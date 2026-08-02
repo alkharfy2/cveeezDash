@@ -17,7 +17,7 @@ import { useUser } from '@/firebase';
 import { useRouter } from 'next/navigation';
 import {
   Loader2, Save, Sparkles, Send, RotateCcw, AlertTriangle, CheckCircle2,
-  ChevronRight, Power, ListTree, MessageSquare, FileUp, UserCog, Zap, Type, ShieldAlert,
+  ChevronRight, Power, ListTree, MessageSquare, FileUp, UserCog, Zap, Type, ShieldAlert, Stethoscope,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -89,6 +89,33 @@ export default function FunnelSettingsPage() {
   const [killing, setKilling] = useState(false);
   const [testPhonesInput, setTestPhonesInput] = useState('');
   const [savingTesters, setSavingTesters] = useState(false);
+
+  // Diagnostics
+  interface Diag {
+    verdict: { willRun: boolean; reason: string | null; reasonLabel: string | null; isTestNumber: boolean };
+    switches: {
+      runtimeKilled: boolean; globalAiEnabled: boolean; flowEnabled: boolean;
+      flowSteps: number; bridgeConfigured: boolean;
+    };
+    conversation: { exists: boolean; hoursSinceHumanReply?: number | null; escalated?: boolean; funnelState?: { stepId?: string | null } | null };
+  }
+  const [diag, setDiag] = useState<Diag | null>(null);
+  const [diagnosing, setDiagnosing] = useState(false);
+
+  async function diagnose() {
+    setDiagnosing(true);
+    setDiag(null);
+    try {
+      const res = await apiFetch(`/api/funnel/diagnose?phone=${encodeURIComponent(testPhone)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'فشل');
+      setDiag(data);
+    } catch (e) {
+      toast({ variant: 'destructive', title: 'فشل الفحص', description: e instanceof Error ? e.message : '' });
+    } finally {
+      setDiagnosing(false);
+    }
+  }
 
   const loadKill = useCallback(async () => {
     try {
@@ -625,6 +652,44 @@ export default function FunnelSettingsPage() {
                   {kill.testPhones.map((p) => (
                     <Badge key={p} variant="outline" className="text-[10px]">{p}</Badge>
                   ))}
+                </div>
+              )}
+            </div>
+
+            {/* Diagnostics — the answer to "I messaged it and nothing happened" */}
+            <div className="border-t pt-3 space-y-2">
+              <div className="text-xs font-medium flex items-center gap-1">
+                <Stethoscope className="h-3 w-3" /> ليه الفلو مردّش؟
+              </div>
+              <Button variant="outline" size="sm" onClick={diagnose} disabled={diagnosing || !testPhone.trim()}>
+                {diagnosing ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <Stethoscope className="ml-2 h-4 w-4" />}
+                افحص الرقم اللي فوق
+              </Button>
+
+              {diag && (
+                <div className="rounded-md border p-2 space-y-2 text-xs">
+                  <div className={diag.verdict.willRun ? 'text-green-500 font-medium' : 'text-destructive font-medium'}>
+                    {diag.verdict.willRun
+                      ? '✅ الفلو هيشتغل على الرقم ده'
+                      : `🛑 مش هيشتغل — ${diag.verdict.reasonLabel || diag.verdict.reason}`}
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-muted-foreground">
+                    <span>رقم تجربة</span><b>{diag.verdict.isTestNumber ? 'أيوه' : 'لأ'}</b>
+                    <span>مفتاح الإيقاف</span><b>{diag.switches.runtimeKilled ? 'مقفول 🛑' : 'شغّال'}</b>
+                    <span>الـ AI العام</span><b>{diag.switches.globalAiEnabled ? 'شغّال' : 'مقفول'}</b>
+                    <span>الفلو مفعّل</span><b>{diag.switches.flowEnabled ? 'أيوه' : 'لأ'}</b>
+                    <span>خطوات الفلو</span><b>{diag.switches.flowSteps}</b>
+                    <span>الجسر (cveeez.net)</span><b>{diag.switches.bridgeConfigured ? 'متظبط' : 'مش متظبط'}</b>
+                    <span>المحادثة موجودة</span><b>{diag.conversation.exists ? 'أيوه' : 'لأ'}</b>
+                    {diag.conversation.exists && (
+                      <>
+                        <span>آخر رد بشري</span>
+                        <b>{diag.conversation.hoursSinceHumanReply != null ? `من ${diag.conversation.hoursSinceHumanReply} ساعة` : 'مفيش'}</b>
+                        <span>متصعّدة</span><b>{diag.conversation.escalated ? 'أيوه' : 'لأ'}</b>
+                        <span>خطوة الفلو الحالية</span><b>{diag.conversation.funnelState?.stepId || 'مفيش'}</b>
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

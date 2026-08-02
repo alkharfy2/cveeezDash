@@ -352,6 +352,29 @@ async function main() {
     assert.equal(d.run, false, 'staging mode must not leak to customers');
   });
 
+  await test('a tester also bypasses the master AI switch', async () => {
+    // Otherwise staging mode is useless: validating the funnel would require
+    // switching the AI on for EVERYONE first — the exact exposure staging mode
+    // exists to avoid.
+    reset();
+    globalAiEnabled = false;
+    activeFlow = { ...(activeFlow as object), enabled: false };
+    runtimeDoc = { killed: false, enabledAt: ENABLED_AT, testPhones: [TESTER] };
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv(), TESTER);
+    assert.equal(d.run, true);
+  });
+
+  await test('a customer is still blocked by the master AI switch', async () => {
+    reset();
+    globalAiEnabled = false;
+    runtimeDoc = { killed: false, enabledAt: ENABLED_AT, testPhones: [TESTER] };
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv(), '201999999999');
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'global_ai_disabled');
+  });
+
   await test('the kill switch beats staging mode — no exceptions', async () => {
     // An emergency stop with exceptions is not an emergency stop.
     reset();

@@ -207,15 +207,20 @@ export async function funnelPreflight(phone?: string): Promise<
   const runtime = await getFunnelRuntime();
   if (runtime.killed) return { ok: false, reason: 'runtime_killed' };
 
-  if (!(await isGlobalAiEnabled())) return { ok: false, reason: 'global_ai_disabled' };
+  const isTester = isTestPhone(runtime, phone);
+
+  // `aiEnabled` and `flow.enabled` are both CUSTOMER-facing switches: they mean
+  // "no automated replies to customers". A registered test number bypasses
+  // both — otherwise staging mode is useless, because validating the funnel
+  // would require switching the AI on for everyone first, which is the exact
+  // exposure staging mode exists to avoid. The kill switch above is the one
+  // that stops everybody, testers included.
+  if (!isTester && !(await isGlobalAiEnabled())) {
+    return { ok: false, reason: 'global_ai_disabled' };
+  }
 
   const flow = await getCachedFlow();
   if (!flow) return { ok: false, reason: 'no_active_flow' };
-
-  const isTester = isTestPhone(runtime, phone);
-  // Disabled means disabled for CUSTOMERS. A registered test number still runs
-  // it — that is the staging mode, and the only way to validate the whole flow
-  // before any customer sees it.
   if (!flow.enabled && !isTester) return { ok: false, reason: 'no_active_flow' };
 
   return { ok: true, flow, isTester };
@@ -297,8 +302,10 @@ export async function shouldFunnelHandle(
 
   // 4. The team's existing master AI switch. Someone turning "the AI" off must
   //    silence the funnel too — it is an AI talking to customers, whatever the
-  //    settings page calls it.
-  if (!(await isGlobalAiEnabled())) return { run: false, reason: 'global_ai_disabled' };
+  //    settings page calls it. Testers bypass it (see funnelPreflight).
+  if (!tester && !(await isGlobalAiEnabled())) {
+    return { run: false, reason: 'global_ai_disabled' };
+  }
 
   // 5. The flow must exist, and be enabled unless this is a test number.
   const flow = await getCachedFlow();
