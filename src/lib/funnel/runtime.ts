@@ -15,7 +15,7 @@
 import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { shouldFunnelHandle, funnelPreflight, FUNNEL_SENT_BY, type FunnelSkipReason } from './gate';
-import { startFlow, advanceFlow, type EngineState, type OutboundMessage } from './engine';
+import { startFlow, advanceFlow, renderStep, type EngineState, type OutboundMessage } from './engine';
 import { checkCompleteness, collectedFactKeys, type CvDataInput } from './completeness';
 import type { FunnelAction, FunnelFlow } from './schema';
 
@@ -88,6 +88,46 @@ const GAPS_PENDING = '__gapsPending';
  * which knows nothing about the 150 EGP offer or which CV it refers to.
  */
 const AWAITING_PAYMENT = '__awaitingPayment';
+
+/** Set once the bank/InstaPay details have gone out, so they are not re-sent. */
+const PAYMENT_SENT = '__paymentSent';
+
+/**
+ * Things a client says mid-flow that are NOT answers to the current question.
+ *
+ * Kept narrow on purpose. A loose match here is worse than no match: it would
+ * refuse to store a legitimate answer and loop the client on the same question.
+ * "بكام" as a whole word is a price question; "بكام سنة خبرة" is not, so the
+ * patterns are anchored rather than substring-matched where that matters.
+ */
+function detectInterrupt(text: string): 'human' | 'price' | null {
+  const t = text.trim().toLowerCase();
+
+  // Explicit request for a person, or anger.
+  //
+  // MULTI-WORD phrases only. The obvious single words are traps here, because
+  // this runs on steps where the client is typing their JOB TITLE and their
+  // FIELD:
+  //   "مدير"   → "مدير مبيعات" is a job title, not a demand for a manager.
+  //   "انسان"  → "علوم انسانية" is a field of study.
+  //   "مش عايز"→ "مش عايز ATS عايز Standard" is a preference.
+  // A false escalation ends the flow for someone who was answering correctly;
+  // a missed one costs a slightly slower handoff. Precision wins.
+  if (/خدمة عملاء|خدمه عملاء|اكلم حد|أكلم حد|اكلم شخص|أكلم شخص|حد بشري|موظف حقيقي|مش عايز بوت|مش عاوز بوت|محتاج انسان|محتاج إنسان|حد يساعدني|عايز اتكلم مع حد|عاوز اتكلم مع حد|شكوى|هشتكي|نصب|نصاب|حرامي/.test(t)) {
+    return 'human';
+  }
+
+  // A price question BEFORE the teaser. Answering it and re-asking beats
+  // storing "بكام؟" as the client's industry or job title.
+  //
+  // Note "تكلفة" is deliberately NOT here on its own — "محاسب تكاليف" is a real
+  // job title, and the near-miss is close enough to not risk it.
+  if (/^بكام|بكام[؟?]|السعر|سعرها|التكلفة|تكلفتها|كام فلوس|هيتكلف|بتاخدوا? كام|عايز اعرف السعر|عاوز اعرف السعر/.test(t)) {
+    return 'price';
+  }
+
+  return null;
+}
 
 function toEngineState(raw: unknown, flow: FunnelFlow): EngineState | null {
   const s = raw as {
@@ -566,11 +606,24 @@ export async function runFunnelTurn(
       // payment details. Anything else is a question we should not guess at.
       const said = (input.messageText || '').trim();
       const wantsToPay = /تمام|ماشي|موافق|اوك|أوك|ok|ايوه|أيوه|ازاي ادفع|إزاي أدفع|طرق الدفع|هدفع|ادفع|أدفع|عايز|عاوز|يلا/i.test(said);
-      if (wantsToPay) {
+      // Send the payment block ONCE. A client who says "تمام" twice was
+      // previously re-sent the whole bank-details wall — which reads as a bot
+      // repeating itself, and buries the earlier copy they were about to use.
+      if (wantsToPay && prior.vars[PAYMENT_SENT] !== '1') {
         const { PAYMENT_BLOCK } = await deps.pricingBlocks();
         await deliver(deps, input.waId, input.clientName, [{
           kind: 'text',
           text: `تمام يا فندم 🤍 المبلغ ${PREVIEW_UNLOCK_PRICE_EGP} جنيه.\n\n${PAYMENT_BLOCK}`,
+        }], () => { anythingSent = true; });
+        prior.vars[PAYMENT_SENT] = '1';
+        await persistState(input.conversationId, prior, false, false, input.wamid);
+        return { handled: true, stepId: prior.stepId };
+      }
+      if (wantsToPay) {
+        // Already sent. Nudge instead of repeating the wall.
+        await deliver(deps, input.waId, input.clientName, [{
+          kind: 'text',
+          text: 'تحت أمرك 🤍 أول ما تحوّل ابعتلي صورة الإيصال هنا وهبعتلك السيرة كاملة فورًا.',
         }], () => { anythingSent = true; });
         await persistState(input.conversationId, prior, false, false, input.wamid);
         return { handled: true, stepId: prior.stepId };
@@ -626,6 +679,56 @@ export async function runFunnelTurn(
       }
 
       delete prior.vars[GAPS_PENDING];
+    }
+
+    // ── Interrupts ─────────────────────────────────────────────────────
+    // A client mid-flow does not only answer questions. They ask "بكام؟", they
+    // get annoyed, they ask for a human. The funnel runs BEFORE the webhook's
+    // escalation-keyword block and returns early, so nothing downstream would
+    // ever see these — "عايز أكلم حد" would be silently stored as the client's
+    // job title and no human would ever be called.
+    if (prior && input.messageText.trim() && !input.optionId) {
+      const interrupt = detectInterrupt(input.messageText);
+      if (interrupt === 'human') {
+        await deps.escalate({
+          conversationId: input.conversationId,
+          brand: 'cveeez',
+          reason: 'complex_question',
+          reasonDetails: `العميل طلب التحدث مع شخص وهو في نص الفلو: "${input.messageText.slice(0, 120)}"`,
+          aiSummary: summariseVars(prior.vars),
+          clientPhone: input.waId,
+          clientName: input.clientName,
+        });
+        await convRef.set({ escalated: true, assignedToAi: false }, { merge: true });
+        await deliver(deps, input.waId, input.clientName, [{
+          kind: 'text',
+          text: 'تمام يا فندم 🤍 هوصّلك بزميل مختص حالاً — البيانات اللي إديتهالي محفوظة ومش هتضطر تعيدها.',
+        }], () => { anythingSent = true; });
+        await persistState(input.conversationId, prior, false, false, input.wamid);
+        return { handled: true, escalated: true, stepId: prior.stepId };
+      }
+
+      if (interrupt === 'price') {
+        // Answer, then re-ask. Saving "بكام؟" as the client's industry would
+        // both lose the question AND poison the CV.
+        const step = flow.steps.find((s) => s.id === prior.stepId);
+        const reprompt: OutboundMessage[] = [{
+          kind: 'text',
+          text:
+            `سؤال مهم 👍 السيرة الكاملة بـ ${PREVIEW_UNLOCK_PRICE_EGP} جنيه (عرض مبدئي) — `
+            + 'بس مش هتدفع حاجة دلوقتي: هجهزهالك وتشوفها الأول، وتدفع بعد ما تعجبك.',
+        }];
+        if (step) reprompt.push(...renderStep(step));
+        await deliver(deps, input.waId, input.clientName, reprompt, () => { anythingSent = true; });
+        await persistState(
+          input.conversationId,
+          { ...prior, repliesOnCurrentStep: prior.repliesOnCurrentStep + 1 },
+          false,
+          false,
+          input.wamid,
+        );
+        return { handled: true, stepId: prior.stepId };
+      }
     }
 
     // ── Read an uploaded CV ────────────────────────────────────────────

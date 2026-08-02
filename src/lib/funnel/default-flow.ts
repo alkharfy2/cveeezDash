@@ -107,8 +107,10 @@ export const DEFAULT_FLOW: FunnelFlow = {
     {
       id: 'promise',
       type: 'message',
+      // WhatsApp bold is *single* asterisks. `**text**` renders LITERALLY, so
+      // the client would have read "**من غير ما تدفع حاجة**" with the stars.
       prompt:
-        'تمام ✅ هجهزلك السيرة وتشوفها بعينك الأول — **من غير ما تدفع حاجة**.\n'
+        'تمام ✅ هجهزلك السيرة وتشوفها بعينك الأول — *من غير ما تدفع حاجة*.\n'
         + 'محتاج منك شوية بيانات سريعة وهبدأ على طول.',
       next: 'has_old_cv',
     },

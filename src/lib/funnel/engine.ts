@@ -149,7 +149,15 @@ export function matchOption(options: FunnelOption[], input: ClientInput): Funnel
   return null;
 }
 
-function renderStep(step: FunnelStep): OutboundMessage[] {
+/**
+ * Turn a step into the message(s) that ask it.
+ *
+ * Exported so the runtime can RE-ASK a question after handling an interrupt
+ * (a price question, say) without duplicating the list/button rendering — a
+ * second implementation would drift and start showing a different menu than
+ * the engine does.
+ */
+export function renderStep(step: FunnelStep): OutboundMessage[] {
   const opts = step.options || [];
 
   if (step.type === 'buttons' && opts.length) {

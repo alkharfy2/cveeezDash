@@ -708,6 +708,28 @@ async function processConversationFollowUp(
     return { type: 'skipped', reason: 'recent_human_reply' };
   }
 
+  // 2e. Skip while the SMART FUNNEL owns this conversation.
+  //
+  //     The funnel is a second AI running its own script on the same thread. It
+  //     deliberately withholds price until the client has seen their generated
+  //     CV, and quotes 150 for the automated product. A timed nudge landing on
+  //     top of it says "يبدأ من ٢٥٠ج" and asks a different question than the one
+  //     the client is mid-way through answering — two AI voices, two prices, one
+  //     confused customer.
+  //
+  //     Bounded by the same 24h staleness the funnel gate uses: once a client
+  //     has genuinely abandoned the flow, the normal follow-up machinery should
+  //     absolutely have them back. Ownership, not exclusion.
+  const funnelState = conv.funnelState as
+    | { stepId?: string; completedAt?: unknown; lastAdvancedAt?: { toMillis?: () => number } }
+    | undefined;
+  if (funnelState?.stepId && !funnelState.completedAt) {
+    const lastAdvancedMs = funnelState.lastAdvancedAt?.toMillis?.() || 0;
+    if (!lastAdvancedMs || now - lastAdvancedMs < 24 * 60 * 60 * 1000) {
+      return { type: 'skipped', reason: 'funnel_active' };
+    }
+  }
+
   // 3. Skip if conversation is resolved
   if (conv.status === 'resolved') {
     return { type: 'skipped', reason: 'resolved' };

@@ -463,6 +463,71 @@ async function main() {
     assert.equal(r.stepId, 'ask_field', 'the tap must be answered immediately');
   });
 
+  console.log('\n── interrupts: a client mid-flow is not only answering ──');
+
+  const midFlow = (stepId: string) => ({
+    funnelState: { flowId: 'main', flowVersion: 1, stepId, vars: { cvTemplate: 'ats' }, repliesOnCurrentStep: 1, stepHistory: [] },
+  });
+
+  await test('"عايز اكلم حد" mid-flow escalates instead of becoming the answer', async () => {
+    // The funnel returns BEFORE the webhook's escalation-keyword block, so
+    // without this the request would be stored as the client's job title and
+    // no human would ever be called — breaking the owner's explicit rule.
+    reset(midFlow('ask_job_title'));
+    const r = await runFunnelTurn({ ...BASE, messageText: 'عايز اكلم حد من فضلك' });
+    assert.equal(r.escalated, true);
+    assert.equal(patched('escalated'), true);
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientJobTitle, undefined, 'must NOT be stored as an answer');
+    assert.ok(sent.some((s) => s.text.includes('زميل مختص')));
+  });
+
+  await test('an angry client mid-flow reaches a human', async () => {
+    reset(midFlow('ask_experience'));
+    const r = await runFunnelTurn({ ...BASE, messageText: 'ده نصب انتوا' });
+    assert.equal(r.escalated, true);
+  });
+
+  await test('"بكام؟" is answered and the question re-asked, not stored', async () => {
+    reset(midFlow('ask_field'));
+    const r = await runFunnelTurn({ ...BASE, messageText: 'بكام؟' });
+    assert.ok(!r.escalated);
+    const texts = sent.map((s) => s.text).join('\n');
+    assert.ok(texts.includes('150'), 'must answer the question');
+    assert.ok(texts.includes('تشوفها الأول'), 'and reframe it as risk-free');
+    assert.ok(texts.includes('مجال'), 'and re-ask the step');
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientIndustry, undefined, 'must not poison the CV with "بكام؟"');
+  });
+
+  await test('a REAL job title that merely contains a trap word is stored normally', async () => {
+    // "مدير مبيعات" must not read as "I want a manager"; "محاسب تكاليف" must
+    // not read as a price question. A false interrupt loops a client who was
+    // answering perfectly well.
+    for (const [title, step] of [['مدير مبيعات', 'ask_job_title'], ['محاسب تكاليف', 'ask_job_title']] as const) {
+      reset(midFlow(step));
+      const r = await runFunnelTurn({ ...BASE, messageText: title });
+      assert.ok(!r.escalated, `"${title}" must not escalate`);
+      const vars = patched('funnelState.vars') as Record<string, string>;
+      assert.equal(vars.clientJobTitle, title, `"${title}" must be stored`);
+    }
+  });
+
+  await test('"علوم انسانية" as a field is stored, not treated as asking for a human', async () => {
+    reset(midFlow('ask_field'));
+    const r = await runFunnelTurn({ ...BASE, messageText: 'علوم انسانية' });
+    assert.ok(!r.escalated);
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientIndustry, 'علوم انسانية');
+  });
+
+  await test('a tapped option is never treated as an interrupt', async () => {
+    reset({ funnelState: { flowId: 'main', flowVersion: 1, stepId: 'welcome', vars: {}, repliesOnCurrentStep: 1, stepHistory: [] } });
+    const r = await runFunnelTurn({ ...BASE, messageText: 'شكوى', optionId: 'svc_cv' });
+    assert.ok(!r.escalated, 'the tap is the intent, not the stale title text');
+    assert.equal(r.stepId, 'ask_field');
+  });
+
   console.log('\n── after the teaser: the payment wait ──');
 
   await test('the teaser suppresses the "team will deliver in 24h" message', async () => {
@@ -495,6 +560,21 @@ async function main() {
     assert.ok(texts.includes('طرق الدفع'), 'must send how to pay');
     assert.ok(texts.includes('150'), 'and restate the amount');
     assert.equal(escalations.length, 0, 'no human needed just to quote a price');
+  });
+
+  await test('the payment details are sent ONCE, then nudged', async () => {
+    // Re-sending the whole bank-details wall reads as a bot repeating itself,
+    // and buries the earlier copy the client was about to use.
+    reset(awaitingPayment());
+    await runFunnelTurn({ ...BASE, messageText: 'تمام' });
+    const firstVars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(firstVars.__paymentSent, '1');
+
+    reset({ funnelState: { flowId: 'main', flowVersion: 1, stepId: 'generate', vars: firstVars, repliesOnCurrentStep: 1, stepHistory: [] } });
+    await runFunnelTurn({ ...BASE, messageText: 'تمام' });
+    const texts = sent.map((s) => s.text).join('\n');
+    assert.ok(!texts.includes('طرق الدفع'), 'must not repeat the wall');
+    assert.ok(texts.includes('الإيصال'), 'but must still tell them what to do next');
   });
 
   await test('a receipt image goes to a human — money decisions are not automated', async () => {
