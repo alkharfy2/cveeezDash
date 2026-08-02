@@ -31,6 +31,25 @@ const RUNTIME_DOC = 'funnel_runtime';
 const RUNTIME_COLLECTION = 'whatsapp_settings';
 
 /**
+ * 🔴 The `sentBy` value the funnel MUST use on every outbound message.
+ *
+ * This is not cosmetic. `saveOutboundMessage` classifies a sender as HUMAN
+ * unless it starts with `ai` or appears in its automation list — and a human
+ * send stamps `lastHumanReplyAt`, which this gate treats as "a moderator is in
+ * the thread, go silent for 12 hours".
+ *
+ * So a funnel that sent as `'funnel'` would be recorded as a human reply, and
+ * the gate would mute the funnel immediately after its OWN first message: the
+ * client gets the menu, taps an option, and is met with silence forever. It
+ * would also reassign the conversation away from the AI to a moderator named
+ * "funnel".
+ *
+ * The `ai-` prefix is load-bearing. Exported as a constant, and pinned by a
+ * test, so a later rename cannot reintroduce that failure quietly.
+ */
+export const FUNNEL_SENT_BY = 'ai-funnel';
+
+/**
  * Kill-switch cache TTL. Short on purpose and separate from the flow-body cache
  * (60s): an emergency stop that takes a minute to reach every serverless
  * instance is not an emergency stop. The doc is three fields, so re-reading it
@@ -120,9 +139,12 @@ export interface GateConversation {
   funnelState?: { stepId?: string; completed?: boolean; lastAdvancedAt?: { toMillis?: () => number } | number } | null;
   lastHumanReplyAt?: { toMillis?: () => number } | number | null;
   escalated?: boolean;
-  assignedToAi?: boolean;
   optedOut?: boolean;
   aiPaused?: boolean;
+  // NOTE: `assignedToAi` is deliberately NOT a gate input. New CTWA leads get a
+  // moderator assigned on arrival (before anyone replies), so requiring it
+  // would mean the funnel never ran. Human presence is judged by an actual
+  // reply — lastHumanReplyAt — not by an assignment.
 }
 
 function toMillis(v: unknown): number {

@@ -333,6 +333,14 @@ export default function FunnelSettingsPage() {
                   ? 'العملاء الجداد بيدخلوا على الفلو ده'
                   : 'مفيش أي عميل بيشوف الفلو — النظام القديم شغّال'}
               </div>
+              {/* Two switches that disagree read as one healthy green switch
+                  unless we say otherwise — the exact shape of "I turned it on
+                  and nothing happened". */}
+              {flow.enabled && kill?.killed && (
+                <div className="text-xs text-destructive mt-1 font-medium">
+                  🛑 بس مفتاح الإيقاف الطارئ فوق مقفول — الفلو مش شغّال فعليًا. شيله الأول.
+                </div>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-3">

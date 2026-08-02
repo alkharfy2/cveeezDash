@@ -265,6 +265,38 @@ async function main() {
     assert.equal(d.run, true);
   });
 
+  console.log('\n── regressions from the adversarial review ──');
+
+  await test('FUNNEL_SENT_BY starts with "ai" — or the funnel mutes itself', async () => {
+    // saveOutboundMessage (lib/whatsapp/messages.ts) classifies a sender as
+    // HUMAN unless it starts with "ai" or is in its automation list, and a
+    // human send stamps lastHumanReplyAt — which this gate reads as "a
+    // moderator is here, go quiet for 12 hours".
+    //
+    // So a funnel sending as e.g. 'funnel' would be logged as a human reply and
+    // silence itself right after its OWN first message: the client gets the
+    // menu, taps an option, and hears nothing ever again. It would also hand
+    // the conversation to a "moderator" named funnel.
+    assert.ok(
+      gate.FUNNEL_SENT_BY.startsWith('ai'),
+      `FUNNEL_SENT_BY must start with "ai" (got "${gate.FUNNEL_SENT_BY}")`,
+    );
+    const automationSenders = [
+      'smart-follow-up', 'cross-sell', 'broadcast', 'scheduled', 'auto-follow-up', 'system',
+    ];
+    assert.ok(!automationSenders.includes(gate.FUNNEL_SENT_BY));
+    assert.ok(!gate.FUNNEL_SENT_BY.endsWith('-system'));
+  });
+
+  await test('a funnel-sent message must not look like a human reply to the gate', async () => {
+    // End-to-end statement of the same rule: replay the classifier from
+    // saveOutboundMessage over our sender id and assert it lands on "not human".
+    const sb = gate.FUNNEL_SENT_BY;
+    const isHumanSender = !!sb && !sb.startsWith('ai') && !sb.endsWith('-system')
+      && !['smart-follow-up', 'cross-sell', 'broadcast', 'scheduled', 'auto-follow-up', 'system'].includes(sb);
+    assert.equal(isHumanSender, false, 'the funnel sender would be recorded as a human reply');
+  });
+
   console.log(`\n${passed} assertions passed.\n`);
 }
 

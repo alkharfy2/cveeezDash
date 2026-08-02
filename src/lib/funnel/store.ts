@@ -104,7 +104,24 @@ export interface SaveResult {
  */
 export async function saveFlow(
   input: unknown,
-  meta: { uid: string; name: string; baseVersion?: number; note?: string },
+  meta: {
+    uid: string;
+    name: string;
+    baseVersion?: number;
+    note?: string;
+    /**
+     * Permit this write to change `enabled`. ONLY setFlowEnabled passes it.
+     *
+     * Without this, `enabled` was writable through any publish — which meant
+     * the AI flow-editor could switch the funnel ON (it forces `id` and
+     * `version` back to the originals but not this), and a flow published with
+     * enabled:true bypassed the PATCH handler that stamps the rollout cutoff,
+     * so the gate would skip every conversation as "pre-existing" while the UI
+     * showed a healthy green switch. Whether an AI talks to customers is not a
+     * field that rides along with a content edit.
+     */
+    allowEnabledChange?: boolean;
+  },
 ): Promise<SaveResult> {
   const parsed = parseFlow(input);
   if (!parsed.ok) return { ok: false, issues: parsed.issues };
@@ -116,6 +133,7 @@ export async function saveFlow(
     const version = await db.runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       const currentVersion = snap.exists ? Number(snap.data()?.version) || 0 : 0;
+      const storedEnabled = snap.exists ? snap.data()?.enabled === true : false;
 
       if (meta.baseVersion !== undefined && snap.exists && meta.baseVersion !== currentVersion) {
         throw Object.assign(new Error('VERSION_CONFLICT'), { currentVersion });
@@ -134,6 +152,8 @@ export async function saveFlow(
 
       tx.set(ref, stripUndefined({
         ...parsed.flow,
+        // The on/off state is owned by setFlowEnabled, not by content edits.
+        enabled: meta.allowEnabledChange ? parsed.flow.enabled : storedEnabled,
         version: nextVersion,
         updatedBy: meta.uid,
         updatedByName: meta.name,
@@ -239,7 +259,13 @@ export async function setFlowEnabled(
   if (!flow) return { ok: false, issues: [{ message: 'الفلو مش موجود' }] };
   return saveFlow(
     { ...flow, enabled },
-    { ...meta, baseVersion: flow.version, note: enabled ? 'تشغيل الفلو' : 'إيقاف الفلو' },
+    {
+      ...meta,
+      baseVersion: flow.version,
+      note: enabled ? 'تشغيل الفلو' : 'إيقاف الفلو',
+      // The one and only caller allowed to move this switch.
+      allowEnabledChange: true,
+    },
   );
 }
 
