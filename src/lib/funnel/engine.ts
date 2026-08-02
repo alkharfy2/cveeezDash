@@ -332,8 +332,15 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
     if (current.saveAs) vars[current.saveAs] = picked.id;
     nextStepId = picked.next || current.next;
   } else if (current.type === 'file_upload') {
-    if (input.hasMedia && input.mediaUrl) {
-      if (current.saveAs) vars[current.saveAs] = input.mediaUrl;
+    // `hasMedia` alone is enough to advance. The URL is NOT required: the
+    // dashboard's media handler downloads and uploads the file on a separate
+    // async path, so at webhook time the URL is usually still unresolved.
+    // Requiring it meant a client who sent their CV was answered with "مستني
+    // الملف 📎" — breaking the single most valuable shortcut in the flow.
+    if (input.hasMedia) {
+      // Store whatever identifier exists now; the media handler fills the real
+      // URL in against the same message id afterwards.
+      if (current.saveAs) vars[current.saveAs] = input.mediaUrl || 'pending';
       nextStepId = current.next;
     } else {
       // Let a client bail out of the upload instead of trapping them: "مفيش"

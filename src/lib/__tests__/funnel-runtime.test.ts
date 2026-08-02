@@ -23,6 +23,7 @@ let convDoc: Record<string, unknown> | null = null;
 let convPatches: Record<string, unknown>[] = [];
 let escalations: Record<string, unknown>[] = [];
 let gateDecision: unknown = null;
+let preflightResult: unknown = null;
 
 const originalLoad = (Module as unknown as { _load: (...a: unknown[]) => unknown })._load;
 (Module as unknown as { _load: (...a: unknown[]) => unknown })._load = function (
@@ -43,7 +44,11 @@ const originalLoad = (Module as unknown as { _load: (...a: unknown[]) => unknown
   }
   if (request.endsWith('/gate') || request.endsWith('funnel/gate')) {
     const real = originalLoad.call(this, request, ...rest) as typeof import('../funnel/gate');
-    return { ...real, shouldFunnelHandle: async () => gateDecision };
+    return {
+      ...real,
+      shouldFunnelHandle: async () => gateDecision,
+      funnelPreflight: async () => preflightResult,
+    };
   }
   // WhatsApp / escalation / pricing are NOT stubbed here: the runtime reaches
   // them through dynamic `import()`, which tsx compiles to a native ESM import
@@ -61,16 +66,26 @@ const { DEFAULT_FLOW } = require('../funnel/default-flow') as typeof import('../
 
 /** Fakes for every side effect the runtime performs. */
 let sendThrows = false;
+/** Lets a test fail a LATER send while letting the first one through. */
+let sendFailsAfter: (() => void) | null = null;
+/** Fails the logging step AFTER a message has genuinely reached the client. */
+let saveFailsAfter: (() => void) | null = null;
+/** Whether this turn is still the latest message for the conversation. */
+let debounceWins = true;
 const testDeps: Deps = {
   async sendMessage(_to, msg) {
     if (sendThrows) throw new Error('whatsapp down');
+    if (sendFailsAfter) sendFailsAfter();
     if (msg.kind === 'list') sent.push({ kind: 'list', text: `${msg.header}|${msg.body}` });
     else sent.push({ kind: msg.kind, text: msg.text });
     return 'wamid.1';
   },
-  async saveOutbound() { /* logging is not under test */ },
+  async saveOutbound() {
+    if (saveFailsAfter) saveFailsAfter();
+  },
   async escalate(d) { escalations.push(d as unknown as Record<string, unknown>); },
   async pricingBlocks() { return { PRICING_BLOCK: 'أسعار', PAYMENT_BLOCK: 'طرق الدفع' }; },
+  async debounceText() { return debounceWins; },
 };
 
 const runFunnelTurn: RuntimeModule['runFunnelTurn'] = (input) => rawRunFunnelTurn(input, testDeps);
@@ -92,6 +107,11 @@ function reset(conv: Record<string, unknown> = {}) {
   escalations = [];
   convDoc = { clientName: 'Test', ...conv };
   gateDecision = { run: true, flow: DEFAULT_FLOW, resume: true };
+  preflightResult = { ok: true, flow: DEFAULT_FLOW };
+  sendThrows = false;
+  sendFailsAfter = null;
+  saveFailsAfter = null;
+  debounceWins = true;
 }
 
 const BASE = { conversationId: '201000000000', waId: '201000000000', clientName: 'Test' };
@@ -253,6 +273,92 @@ async function main() {
     sendThrows = false;
     assert.equal(r.handled, false, 'must not claim it handled a message it failed to send');
     assert.equal(r.reason, 'error');
+  });
+
+  console.log('\n── regressions from the adversarial review ──');
+
+  await test('the funnel does not read the conversation while it is switched off', async () => {
+    // Preflight (env + kill switch + master AI + flow, all cached) runs BEFORE
+    // the conversation read. With the funnel off — the normal state, and the
+    // state on every deploy — the old ordering paid one Firestore read per
+    // inbound message forever. This project has had a quota outage from
+    // exactly that shape.
+    reset();
+    let convRead = false;
+    convDoc = new Proxy({}, { get(t, p) { convRead = true; return (t as Record<string | symbol, unknown>)[p]; } });
+    preflightResult = { ok: false, reason: 'no_active_flow' };
+    const r = await runFunnelTurn({ ...BASE, messageText: 'hi' });
+    assert.equal(r.handled, false);
+    assert.equal(convRead, false, 'must not touch the conversation document');
+  });
+
+  await test('a re-delivered message is recognised and not replayed', async () => {
+    // Meta re-delivers webhooks. Replaying a turn asks the same question twice
+    // AND advances the flow twice off a single answer.
+    reset({
+      funnelState: {
+        flowId: 'main', flowVersion: 1, stepId: 'cv_type', vars: {},
+        repliesOnCurrentStep: 1, stepHistory: [], lastInboundWamid: 'wamid.dup',
+      },
+    });
+    const r = await runFunnelTurn({ ...BASE, messageText: 'حاجة', wamid: 'wamid.dup' });
+    assert.equal(r.handled, true, 'still owns the turn — the client was already answered');
+    assert.equal(sent.length, 0, 'but must not send anything again');
+    assert.equal(convPatches.length, 0, 'nor advance the flow');
+  });
+
+  await test('a NEW message id is processed normally', async () => {
+    reset({ funnelState: { flowId: 'main', flowVersion: 1, stepId: 'welcome', vars: {}, repliesOnCurrentStep: 1, stepHistory: [], lastInboundWamid: 'wamid.old' } });
+    const r = await runFunnelTurn({ ...BASE, messageText: '', optionId: 'svc_cv', wamid: 'wamid.new' });
+    assert.equal(r.stepId, 'cv_type');
+    assert.equal(patched('funnelState.lastInboundWamid'), 'wamid.new', 'the new id must be stamped');
+  });
+
+  await test('an uploaded CV advances even though the media URL is not resolved yet', async () => {
+    // The media handler downloads and re-uploads on a separate async path, so
+    // at webhook time there IS no URL. Requiring one answered a client who had
+    // just sent their CV with "مستني الملف 📎" — breaking the flow's single
+    // most valuable shortcut.
+    reset({ funnelState: { flowId: 'main', flowVersion: 1, stepId: 'upload_cv', vars: {}, repliesOnCurrentStep: 1, stepHistory: [] } });
+    const r = await runFunnelTurn({ ...BASE, messageText: '', hasMedia: true, wamid: 'w1' });
+    assert.equal(r.handled, true);
+    assert.equal(r.stepId, 'ask_job_title', 'must move past the upload step');
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.oldCvFile, 'pending', 'the file is recorded for later resolution');
+  });
+
+  await test('a failure AFTER the first send still claims the turn — never two voices', async () => {
+    // The message genuinely reached the client and the LOGGING failed. Falling
+    // through here would have the AI pipeline answer the same question the
+    // funnel just asked. One slightly incomplete exchange beats a customer
+    // getting two different replies to one message.
+    reset();
+    saveFailsAfter = () => { throw new Error('firestore died mid-turn'); };
+    const r = await runFunnelTurn({ ...BASE, messageText: 'ابدأ' });
+    assert.equal(sent.length, 1, 'the client did receive a message');
+    assert.equal(r.handled, true, 'must own the turn once anything reached the client');
+    assert.equal(r.reason, 'error');
+  });
+
+  await test('a burst of quick texts is absorbed — only the latest turn answers', async () => {
+    // Without this each message of "عايز" / "cv" / "لو سمحت" would be consumed
+    // by a DIFFERENT question, filling the CV with fragments.
+    reset();
+    debounceWins = false;
+    const r = await runFunnelTurn({ ...BASE, messageText: 'عايز' });
+    assert.equal(r.handled, true, 'the newer message owns the reply');
+    assert.equal(sent.length, 0, 'this turn must stay silent');
+    assert.equal(convPatches.length, 0, 'and must not advance the flow');
+  });
+
+  await test('a tapped option skips the debounce entirely', async () => {
+    // A button press is discrete and unambiguous; making it wait 6s would make
+    // the menu feel broken.
+    reset({ funnelState: { flowId: 'main', flowVersion: 1, stepId: 'welcome', vars: {}, repliesOnCurrentStep: 1, stepHistory: [] } });
+    debounceWins = false; // would suppress a text turn
+    const r = await runFunnelTurn({ ...BASE, messageText: '', optionId: 'svc_cv' });
+    assert.equal(r.handled, true);
+    assert.equal(r.stepId, 'cv_type', 'the tap must be answered immediately');
   });
 
   console.log(`\n${passed} assertions passed.\n`);

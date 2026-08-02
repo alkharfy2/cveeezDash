@@ -162,6 +162,35 @@ export type FunnelDecision =
   | { run: false; reason: FunnelSkipReason }
   | { run: true; flow: FunnelFlow; resume: boolean };
 
+/**
+ * The global half of the decision — everything that does NOT depend on which
+ * conversation this is.
+ *
+ * Split out so the runtime can answer "is the funnel even on?" before spending
+ * a Firestore read on the conversation document. With the funnel disabled (the
+ * normal state, and the state on every deploy) the previous ordering paid one
+ * extra read per inbound message forever. This project has already had a
+ * Firestore quota outage; a per-message read for a feature that is switched off
+ * is exactly the shape of that failure.
+ *
+ * Every check here is cached, so calling it twice per message costs nothing.
+ */
+export async function funnelPreflight(): Promise<
+  { ok: false; reason: FunnelSkipReason } | { ok: true; flow: FunnelFlow }
+> {
+  if (process.env.FUNNEL_KILL_SWITCH === '1') return { ok: false, reason: 'env_kill_switch' };
+
+  const runtime = await getFunnelRuntime();
+  if (runtime.killed) return { ok: false, reason: 'runtime_killed' };
+
+  if (!(await isGlobalAiEnabled())) return { ok: false, reason: 'global_ai_disabled' };
+
+  const flow = await getActiveFlow();
+  if (!flow) return { ok: false, reason: 'no_active_flow' };
+
+  return { ok: true, flow };
+}
+
 /** The conversation fields the gate needs. Kept structural so callers can pass raw data. */
 export interface GateConversation {
   createdAt?: { toMillis?: () => number } | number | null;

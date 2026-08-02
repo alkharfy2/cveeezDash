@@ -271,8 +271,13 @@ export function scheduleAiProcessing(
             clientName: profileName || undefined,
             messageText,
             optionId: typeof tappedId === 'string' ? tappedId : undefined,
+            // The URL is intentionally absent: the media handler downloads and
+            // re-uploads on a separate async path, so it does not exist yet at
+            // webhook time. The engine advances on `hasMedia` alone — requiring
+            // a URL meant a client who sent their CV was answered with
+            // "مستني الملف", breaking the flow's most valuable shortcut.
             hasMedia: msg.type === 'document' || msg.type === 'image',
-            mediaUrl: undefined, // media-handler resolves the URL asynchronously
+            wamid: typeof msg.id === 'string' ? msg.id : undefined,
           });
 
           if (funnelResult.handled) {

@@ -14,7 +14,7 @@
 
 import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
-import { shouldFunnelHandle, FUNNEL_SENT_BY, type FunnelSkipReason } from './gate';
+import { shouldFunnelHandle, funnelPreflight, FUNNEL_SENT_BY, type FunnelSkipReason } from './gate';
 import { startFlow, advanceFlow, type EngineState, type OutboundMessage } from './engine';
 import { checkCompleteness, type CvDataInput } from './completeness';
 import type { FunnelAction, FunnelFlow } from './schema';
@@ -29,7 +29,24 @@ export interface FunnelTurnInput {
   optionId?: string;
   hasMedia?: boolean;
   mediaUrl?: string;
+  /**
+   * The inbound message id. Used for idempotency: Meta re-delivers webhooks,
+   * and without this a re-delivery replays the turn — the client gets the same
+   * question twice AND the flow advances twice off one answer.
+   */
+  wamid?: string;
 }
+
+/**
+ * How long to wait for a typing client to finish before answering free text.
+ *
+ * The existing AI pipeline debounces 18s. That is far too slow here: this flow
+ * is menus and one-line answers, and a client who taps a button expects an
+ * instant reply. So taps are answered immediately and only free text waits —
+ * long enough to absorb a burst ("عايز" / "cv" / "لو سمحت" as three messages),
+ * short enough to still feel like a conversation.
+ */
+const TEXT_DEBOUNCE_MS = 6000;
 
 export interface FunnelTurnResult {
   /** True ⇒ the funnel replied; the caller MUST skip the normal AI pipeline. */
@@ -107,6 +124,11 @@ export interface FunnelDeps {
     reasonDetails: string; aiSummary: string; clientPhone: string; clientName?: string;
   }): Promise<void>;
   pricingBlocks(): Promise<{ PRICING_BLOCK: string; PAYMENT_BLOCK: string }>;
+  /**
+   * Absorb a burst of quick messages. Resolves true if THIS turn should still
+   * answer, false if a newer message arrived and will run its own turn.
+   */
+  debounceText(conversationId: string): Promise<boolean>;
 }
 
 const defaultDeps: FunnelDeps = {
@@ -132,6 +154,14 @@ const defaultDeps: FunnelDeps = {
     const { PRICING_BLOCK, PAYMENT_BLOCK } = await import('@/lib/pricing-config');
     return { PRICING_BLOCK, PAYMENT_BLOCK };
   },
+  async debounceText(conversationId) {
+    // Reuses the pipeline's existing pending-reply stamp, so a funnel turn and
+    // an AI turn cannot both decide they are the latest for one conversation.
+    const { markPendingReply, isStillLatestPending, delay } = await import('@/lib/ai-debounce');
+    const stamp = await markPendingReply(conversationId);
+    await delay(TEXT_DEBOUNCE_MS);
+    return isStillLatestPending(conversationId, stamp);
+  },
 };
 
 /**
@@ -144,9 +174,12 @@ async function deliver(
   to: string,
   clientName: string | undefined,
   messages: OutboundMessage[],
+  /** Called after each successful send so the caller knows a partial delivery happened. */
+  onSent: () => void = () => {},
 ): Promise<void> {
   for (const msg of messages) {
     const waMessageId = await deps.sendMessage(to, msg);
+    onSent();
     const text = msg.kind === 'list' ? `${msg.header}\n${msg.body}` : msg.text;
     await deps.saveOutbound({
       to,
@@ -164,6 +197,8 @@ async function persistState(
   state: EngineState,
   advanced: boolean,
   claimOwnership = false,
+  /** Stamped so a Meta re-delivery of the same message is recognised and skipped. */
+  lastInboundWamid?: string,
 ): Promise<void> {
   const now = Timestamp.now();
   const patch: Record<string, unknown> = {
@@ -180,6 +215,7 @@ async function persistState(
   // loop. Bumping it on every reply would disable the stall detector entirely.
   if (advanced) patch['funnelState.lastAdvancedAt'] = now;
   if (state.completed) patch['funnelState.completedAt'] = now;
+  if (lastInboundWamid) patch['funnelState.lastInboundWamid'] = lastInboundWamid;
 
   if (claimOwnership) {
     // Mark the thread AI-owned on the first turn. New CTWA leads get a
@@ -291,7 +327,16 @@ export async function runFunnelTurn(
   input: FunnelTurnInput,
   deps: FunnelDeps = defaultDeps,
 ): Promise<FunnelTurnResult> {
+  // Anything sent before a later failure. Tracked so a partial delivery is
+  // still reported as handled — under-replying beats the client receiving a
+  // funnel message AND an AI reply to the same question.
+  let anythingSent = false;
+
   try {
+    // Cheap global checks FIRST — no conversation read while the funnel is off.
+    const pre = await funnelPreflight();
+    if (!pre.ok) return { handled: false, reason: pre.reason };
+
     const convRef = getAdminDb().collection('whatsapp_conversations').doc(input.conversationId);
     const snap = await convRef.get();
     if (!snap.exists) return { handled: false, reason: 'pre_existing_conversation' };
@@ -299,6 +344,25 @@ export async function runFunnelTurn(
 
     const decision = await shouldFunnelHandle(conv);
     if (!decision.run) return { handled: false, reason: decision.reason };
+
+    // ── Idempotency ────────────────────────────────────────────────────
+    // Meta re-delivers webhooks. Replaying a turn sends the same question
+    // twice and advances the flow twice off a single answer.
+    const priorState = conv.funnelState as { lastInboundWamid?: string } | undefined;
+    if (input.wamid && priorState?.lastInboundWamid === input.wamid) {
+      return { handled: true, reason: undefined, stepId: (priorState as { stepId?: string }).stepId };
+    }
+
+    // ── Burst debounce (free text only) ────────────────────────────────
+    // A client typing three quick messages would otherwise have each one
+    // consumed by a different question. Taps skip this entirely — a button
+    // press is discrete and deserves an instant answer.
+    if (!input.optionId && !input.hasMedia && input.messageText.trim()) {
+      if (!(await deps.debounceText(input.conversationId))) {
+        // A newer message arrived and will run its own turn.
+        return { handled: true, reason: undefined };
+      }
+    }
 
     const { flow, resume } = decision;
     const prior = resume ? toEngineState(conv.funnelState, flow) : null;
@@ -325,11 +389,13 @@ export async function runFunnelTurn(
       const after = checkCompleteness(varsToCvData(prior.vars));
       if (!after.canGenerate) {
         const stillMissing = after.message || 'محتاج البيانات الناقصة عشان أكمّل.';
-        await deliver(deps, input.waId, input.clientName, [{ kind: 'text', text: stillMissing }]);
+        await deliver(deps, input.waId, input.clientName, [{ kind: 'text', text: stillMissing }], () => { anythingSent = true; });
         await persistState(
           input.conversationId,
           { ...prior, repliesOnCurrentStep: prior.repliesOnCurrentStep + 1 },
           false, // no progress → the stall detector keeps counting
+          false,
+          input.wamid,
         );
         return { handled: true, stepId: prior.stepId };
       }
@@ -375,12 +441,12 @@ export async function runFunnelTurn(
     }
 
     if (messages.length) {
-      await deliver(deps, input.waId, input.clientName, messages);
+      await deliver(deps, input.waId, input.clientName, messages, () => { anythingSent = true; });
     }
 
     // A re-prompt is not progress; anything else is.
     const advanced = !result.reprompted && (!prior || prior.stepId !== nextState.stepId);
-    await persistState(input.conversationId, nextState, advanced, /* claimOwnership */ !prior);
+    await persistState(input.conversationId, nextState, advanced, /* claimOwnership */ !prior, input.wamid);
 
     // ── Handoff ────────────────────────────────────────────────────────
     if (result.handoff) {
@@ -408,8 +474,15 @@ export async function runFunnelTurn(
       completed: nextState.completed,
     };
   } catch (err) {
-    // Degrade to the existing pipeline rather than leaving a client unanswered.
-    console.error('[funnel/runtime] turn failed — falling back to the normal AI', err);
+    console.error('[funnel/runtime] turn failed', err);
+    // If ANYTHING already reached the client, claim the turn. Falling through
+    // here would have the AI pipeline answer the same question the funnel just
+    // asked — the client sees two different voices, which is worse than one
+    // slightly incomplete exchange. Only a failure before the first send
+    // degrades to the existing pipeline.
+    if (anythingSent) {
+      return { handled: true, reason: 'error' };
+    }
     return { handled: false, reason: 'error' };
   }
 }
