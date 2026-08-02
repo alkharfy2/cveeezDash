@@ -36,7 +36,7 @@ async function sendOne(to: string, msg: OutboundMessage): Promise<string> {
     return api.sendInteractiveList(to, msg.header, msg.body, msg.footer, msg.buttonText, msg.sections);
   }
   if (msg.kind === 'buttons') {
-    return api.sendInteractiveButtons(to, msg.text, msg.buttons);
+    return api.sendInteractiveButtons(to, msg.text, msg.buttons, msg.header, msg.footer);
   }
   return api.sendTextMessage(to, msg.text);
 }

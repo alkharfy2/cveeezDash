@@ -16,13 +16,21 @@
  *     prompt is just there to make the first attempt usually correct.
  */
 
-import { z } from 'genkit';
+import { z, type Genkit } from 'genkit';
 import { ai, GEMINI_MODELS, getGeminiAiPool } from '@/ai/genkit';
 import { WA_LIMITS, STEP_TYPES, FUNNEL_ACTIONS, parseFlow, type FunnelFlow } from '@/lib/funnel/schema';
 
 const FunnelEditorInputSchema = z.object({
   instruction: z.string().describe('What the admin wants changed, in Arabic'),
   currentFlow: z.string().describe('The current flow as JSON'),
+  /**
+   * Validator output from a rejected previous attempt. Part of the INPUT schema
+   * on purpose: an earlier version referenced this from a second, separately-
+   * defined retry prompt whose schema did not declare it, so the Handlebars
+   * block silently rendered nothing and the retry re-ran with no new
+   * information. One schema, one prompt, no silent gap.
+   */
+  priorIssues: z.string().describe('Why the previous attempt was rejected. Empty on the first try.'),
 });
 export type FunnelEditorInput = z.infer<typeof FunnelEditorInputSchema>;
 
@@ -77,11 +85,7 @@ ${STEP_TYPES.join(' · ')}
 
 رجّع \`flowJson\` كنص JSON صالح، و\`summary\` بالعربي، و\`warnings\` بأي حاجة محتاجة مراجعة.`;
 
-const funnelEditorPrompt = ai.definePrompt({
-  name: 'funnelEditorPrompt',
-  input: { schema: FunnelEditorInputSchema },
-  output: { schema: FunnelEditorOutputSchema },
-  prompt: `${SYSTEM_PROMPT}
+const PROMPT_TEMPLATE = `${SYSTEM_PROMPT}
 
 ---
 
@@ -91,8 +95,42 @@ const funnelEditorPrompt = ai.definePrompt({
 \`\`\`
 
 ## طلب التعديل
-{{instruction}}`,
-});
+{{instruction}}
+
+{{#if priorIssues}}
+⚠️ محاولتك السابقة اتّرفضت للأسباب دي — صلّحها بالظبط ورجّع الفلو كامل تاني:
+{{priorIssues}}
+{{/if}}`;
+
+/**
+ * One prompt per Genkit instance, defined lazily and cached.
+ *
+ * Genkit registers prompts by name on the instance. Defining one per call (an
+ * earlier version used a `Date.now()`-suffixed name) grows that registry
+ * without bound on a warm serverless instance, and defining the prompt on the
+ * module-level `ai` while looping over the key pool meant every attempt used
+ * the SAME api key — the rotation was decorative.
+ */
+function definePromptFor(instance: Genkit) {
+  return instance.definePrompt({
+    name: 'funnelEditorPrompt',
+    input: { schema: FunnelEditorInputSchema },
+    output: { schema: FunnelEditorOutputSchema },
+    prompt: PROMPT_TEMPLATE,
+  });
+}
+
+type FunnelPrompt = ReturnType<typeof definePromptFor>;
+const promptCache = new Map<Genkit, FunnelPrompt>();
+
+function getPrompt(instance: Genkit): FunnelPrompt {
+  let p = promptCache.get(instance);
+  if (!p) {
+    p = definePromptFor(instance);
+    promptCache.set(instance, p);
+  }
+  return p;
+}
 
 /**
  * Ask the model for an edited flow, then hold it to the same validator the API
@@ -109,32 +147,19 @@ export async function editFunnelWithAi(
   const instances = pool.length ? pool : [ai];
 
   let lastError = 'مفيش رد من المساعد';
+  // Carries validator feedback from one attempt into the next. Models fix a
+  // NAMED constraint reliably; "try again" alone usually reproduces the fault.
+  let priorIssues = '';
 
   for (const instance of instances.slice(0, 2)) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const prompt = attempt === 0
-          ? funnelEditorPrompt
-          : instance.definePrompt({
-              name: `funnelEditorRetry_${Date.now()}`,
-              input: { schema: FunnelEditorInputSchema },
-              output: { schema: FunnelEditorOutputSchema },
-              prompt: `${SYSTEM_PROMPT}
+        const { output } = await getPrompt(instance)({
+          instruction,
+          currentFlow: currentJson,
+          priorIssues,
+        });
 
-⚠️ محاولتك السابقة اتّرفضت للأسباب دي — صلّحها بالظبط:
-{{#each validationIssues}}- {{this}}
-{{/each}}
-
-## الفلو الحالي
-\`\`\`json
-{{currentFlow}}
-\`\`\`
-
-## طلب التعديل
-{{instruction}}`,
-            });
-
-        const { output } = await prompt({ instruction, currentFlow: currentJson });
         if (!output?.flowJson) {
           lastError = 'المساعد رجّع رد فاضي';
           continue;
@@ -160,10 +185,11 @@ export async function editFunnelWithAi(
 
         const parsed = parseFlow(withIdentity);
         if (!parsed.ok) {
+          const detail = parsed.issues
+            .map((i) => `- ${i.stepId ? `[${i.stepId}] ` : ''}${i.message}`)
+            .join('\n');
           lastError = `الفلو المقترح مش صالح: ${parsed.issues.map((i) => i.message).join(' · ')}`;
-          if (attempt === 0) {
-            instruction = `${instruction}\n\n(المحاولة السابقة فشلت: ${parsed.issues.map((i) => i.message).join(' · ')})`;
-          }
+          priorIssues = detail;
           continue;
         }
 

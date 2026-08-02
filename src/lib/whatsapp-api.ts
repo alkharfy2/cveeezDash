@@ -119,22 +119,32 @@ export async function sendDocumentMessage(
 export async function sendInteractiveButtons(
   to: string,
   bodyText: string,
-  buttons: Array<{ id: string; title: string }>
+  buttons: Array<{ id: string; title: string }>,
+  // Optional per Meta's reply-button spec. Added for the funnel engine, whose
+  // steps carry a header/footer and whose settings-page preview renders them —
+  // without this the preview showed a header the client would never see.
+  // Omitted (not blanked) when empty: an included-but-empty header is rejected.
+  header?: string,
+  footer?: string,
 ): Promise<string> {
+  const interactive: Record<string, unknown> = {
+    type: 'button',
+    body: { text: bodyText },
+    action: {
+      buttons: buttons.map(b => ({
+        type: 'reply',
+        reply: { id: b.id, title: b.title },
+      })),
+    },
+  };
+  if (header?.trim()) interactive.header = { type: 'text', text: header };
+  if (footer?.trim()) interactive.footer = { text: footer };
+
   const data = await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', {
     messaging_product: 'whatsapp',
     to,
     type: 'interactive',
-    interactive: {
-      type: 'button',
-      body: { text: bodyText },
-      action: {
-        buttons: buttons.map(b => ({
-          type: 'reply',
-          reply: { id: b.id, title: b.title },
-        })),
-      },
-    },
+    interactive,
   });
   return data.messages?.[0]?.id || '';
 }
@@ -194,18 +204,24 @@ export async function sendInteractiveList(
     rows: Array<{ id: string; title: string; description?: string }>;
   }>
 ): Promise<string> {
+  // header/footer are OPTIONAL to Meta, but an INCLUDED one must be non-empty —
+  // sending `{ type: 'text', text: '' }` is rejected outright. The list-template
+  // UI has always required a header so this never surfaced; the funnel engine
+  // allows headerless steps, so omit the keys instead of sending blanks.
+  const interactive: Record<string, unknown> = {
+    type: 'list',
+    body: { text: body },
+    action: { button: buttonText, sections },
+  };
+  if (header?.trim()) interactive.header = { type: 'text', text: header };
+  if (footer?.trim()) interactive.footer = { text: footer };
+
   const data = await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', {
     messaging_product: 'whatsapp',
     recipient_type: 'individual',
     to,
     type: 'interactive',
-    interactive: {
-      type: 'list',
-      header: { type: 'text', text: header },
-      body: { text: body },
-      footer: { text: footer },
-      action: { button: buttonText, sections },
-    },
+    interactive,
   });
   return data.messages?.[0]?.id || '';
 }

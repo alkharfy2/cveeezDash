@@ -93,9 +93,43 @@ export async function verifyBridgeRequest(
     return { ok: false, code: 'REPLAYED', message: 'Nonce already used' };
   }
 
+  maybeSweep();
   return { ok: true };
 }
 
 export function bridgeFailureStatus(code: BridgeFailureCode): number {
   return code === 'NOT_CONFIGURED' ? 500 : 401;
+}
+
+/**
+ * Opportunistic nonce sweep — mirrors the site side.
+ *
+ * Without it `bridge_nonces` grows by one document per bridge call forever.
+ * This project has already had one Firestore quota outage caused by unbounded
+ * growth, so the collection cleans itself rather than relying on a TTL policy
+ * somebody has to remember to configure. Sampled + hard-capped so the sweep
+ * costs far less than the garbage it removes.
+ */
+const SWEEP_PROBABILITY = 0.02;
+const SWEEP_BATCH = 200;
+
+async function sweepExpiredNonces(): Promise<void> {
+  try {
+    const db = getAdminDb();
+    const stale = await db
+      .collection(NONCE_COLLECTION)
+      .where('expiresAt', '<', new Date())
+      .limit(SWEEP_BATCH)
+      .get();
+    if (stale.empty) return;
+    const batch = db.batch();
+    stale.docs.forEach((d) => batch.delete(d.ref));
+    await batch.commit();
+  } catch {
+    // Best-effort: a failed sweep must never affect the request that triggered it.
+  }
+}
+
+function maybeSweep(): void {
+  if (Math.random() < SWEEP_PROBABILITY) void sweepExpiredNonces();
 }

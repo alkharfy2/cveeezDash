@@ -397,4 +397,44 @@ test('rendered list rows never exceed what WhatsApp accepts', () => {
   }
 });
 
+console.log('\n── regressions from the adversarial review ──');
+
+test('a headerless list step is legal and renders an empty header', () => {
+  // The engine allows a list step with no header; sendInteractiveList used to
+  // forward it to Meta as `header: { type:"text", text:"" }`, which Meta
+  // rejects — so the send failed mid-conversation with a real client. The API
+  // now omits the key; this pins the engine half of the contract.
+  const f = flow([
+    {
+      id: 'a', type: 'list', prompt: 'اختار', listButtonText: 'القايمة',
+      options: [{ id: 'o1', title: 'واحد', next: 'end' }],
+    },
+    { id: 'end', type: 'message', prompt: 'تمام', isFinal: true },
+  ]);
+  assert.deepEqual(validateFlow(f), []);
+  const msg = startFlow(f).outbound[0];
+  assert.equal(msg.kind, 'list');
+  if (msg.kind !== 'list') throw new Error('unreachable');
+  assert.equal(msg.header, '', 'absent header must surface as empty, not undefined');
+  assert.equal(msg.footer, '');
+});
+
+test('a buttons step carries its header and footer to the outbound message', () => {
+  // sendInteractiveButtons dropped both, so the settings preview showed a
+  // header the client would never see. The sender now forwards them.
+  const f = flow([
+    {
+      id: 'a', type: 'buttons', prompt: 'عندك CV قديم؟',
+      header: 'خطوة أخيرة', footer: 'اختار واحد',
+      options: [{ id: 'y', title: 'أيوه', next: 'end' }, { id: 'n', title: 'لأ', next: 'end' }],
+    },
+    { id: 'end', type: 'message', prompt: 'تمام', isFinal: true },
+  ]);
+  const msg = startFlow(f).outbound[0];
+  assert.equal(msg.kind, 'buttons');
+  if (msg.kind !== 'buttons') throw new Error('unreachable');
+  assert.equal(msg.header, 'خطوة أخيرة');
+  assert.equal(msg.footer, 'اختار واحد');
+});
+
 console.log(`\n${passed} assertions passed.\n`);

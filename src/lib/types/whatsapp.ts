@@ -168,8 +168,15 @@ export interface ConversationFunnelState {
   flowId: string;
   flowVersion: number;
   stepId: string;
-  /** Answers collected so far, keyed by the step's `saveAs`. */
-  vars: Record<string, string | string[]>;
+  /**
+   * Answers collected so far, keyed by the step's `saveAs`.
+   *
+   * Strings only — this must stay assignable to/from the engine's own
+   * `EngineState.vars`, which the webhook copies straight across. Widening it
+   * to `string | string[]` (as an earlier draft did) compiles fine here and
+   * then fails at the one place it matters.
+   */
+  vars: Record<string, string>;
   startedAt: Timestamp;
   /** Bumped ONLY when stepId actually changes — never on a repeated prompt. */
   lastAdvancedAt: Timestamp;
