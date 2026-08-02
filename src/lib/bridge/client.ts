@@ -48,13 +48,19 @@ export interface CvGenerateRequest {
 export interface CvGenerateResponse {
   ok: true;
   docId: string;
-  /** Flattened PNG (mode='preview'). Never a PDF — a blurred PDF layer is strippable. */
-  previewImageUrl?: string;
-  pdfUrl?: string;
-  docxUrl?: string;
+  /**
+   * Flattened PNG, base64. NEVER a PDF: a blurred layer over PDF text hides
+   * nothing — the words underneath stay selectable and the paywall is defeated
+   * by Ctrl+A. Returned inline rather than as a URL so an unpaid teaser never
+   * gets a public address.
+   */
+  previewImageBase64?: string;
   /** One-tap link that signs the client into the editor with their data loaded. */
   magicLink: string;
   magicLinkExpiresAt: string;
+  /** True when a preview was requested but could not be rendered. */
+  renderPending?: boolean;
+  renderError?: string;
 }
 
 export interface CvUnlockRequest {
@@ -69,8 +75,12 @@ export interface CvUnlockRequest {
 
 export interface CvUnlockResponse {
   ok: true;
-  pdfUrl: string;
-  docxUrl: string;
+  docId: string;
+  unlocked: boolean;
+  /** Clean, watermark-free PDF, base64. Absent when the render failed. */
+  pdfBase64?: string;
+  renderPending?: boolean;
+  renderError?: string;
 }
 
 export class BridgeError extends Error {

@@ -16,7 +16,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { shouldFunnelHandle, funnelPreflight, FUNNEL_SENT_BY, type FunnelSkipReason } from './gate';
 import { startFlow, advanceFlow, type EngineState, type OutboundMessage } from './engine';
-import { checkCompleteness, type CvDataInput } from './completeness';
+import { checkCompleteness, collectedFactKeys, type CvDataInput } from './completeness';
 import type { FunnelAction, FunnelFlow } from './schema';
 
 export interface FunnelTurnInput {
@@ -47,6 +47,16 @@ export interface FunnelTurnInput {
  * short enough to still feel like a conversation.
  */
 const TEXT_DEBOUNCE_MS = 6000;
+
+/**
+ * The intro price quoted on the teaser (owner decision: 150 EGP).
+ *
+ * Mirrors the constant in the site's bridge route, which prints it on the image
+ * itself. Kept OUT of pricing-config on purpose — that file drives quotes for
+ * the human-sold services (ATS from 250), and a change there must not silently
+ * rewrite what the automated funnel charges.
+ */
+const PREVIEW_UNLOCK_PRICE_EGP = 150;
 
 export interface FunnelTurnResult {
   /** True ⇒ the funnel replied; the caller MUST skip the normal AI pipeline. */
@@ -129,6 +139,19 @@ export interface FunnelDeps {
    * answer, false if a newer message arrived and will run its own turn.
    */
   debounceText(conversationId: string): Promise<boolean>;
+  /**
+   * Build the CV on cveeez.net and send the blurred teaser + the offer.
+   *
+   * Returns `sentPreview: false` (rather than throwing) when the bridge is not
+   * configured or the render failed, so the caller can fall back to a human
+   * handoff instead of leaving the client waiting for a file.
+   */
+  generatePreview(ctx: {
+    conversationId: string;
+    waId: string;
+    clientName: string;
+    vars: Record<string, string>;
+  }): Promise<{ sentPreview: boolean; error?: string } | null>;
 }
 
 const defaultDeps: FunnelDeps = {
@@ -161,6 +184,76 @@ const defaultDeps: FunnelDeps = {
     const stamp = await markPendingReply(conversationId);
     await delay(TEXT_DEBOUNCE_MS);
     return isStillLatestPending(conversationId, stamp);
+  },
+
+  async generatePreview(ctx) {
+    const { isBridgeConfigured, requestCvGenerate } = await import('@/lib/bridge/client');
+    if (!isBridgeConfigured()) return { sentPreview: false, error: 'bridge_not_configured' };
+
+    try {
+      // Deterministic requestId: a retry of the SAME conversation at the SAME
+      // funnel completion reuses the bridge's idempotency record instead of
+      // minting a second CV the client would then be charged for twice.
+      const requestId = `wa-${ctx.conversationId}-${ctx.vars.cvTemplate || 'ats'}-${ctx.vars.cvLanguage || 'ar'}`;
+
+      const res = await requestCvGenerate({
+        requestId,
+        taskId: ctx.conversationId,
+        phone: ctx.waId.replace(/\D/g, ''),
+        clientName: ctx.clientName,
+        language: (ctx.vars.cvLanguage as 'ar' | 'en' | 'both') || 'ar',
+        template: (ctx.vars.cvTemplate as 'ats' | 'standard' | 'gulf' | 'europass') || 'ats',
+        mode: 'preview',
+        profile: varsToCvData(ctx.vars),
+        // The anti-hallucination whitelist: the generator may only use facts
+        // that appear here. Anything it cannot trace back is dropped.
+        facts: collectedFactKeys(varsToCvData(ctx.vars)),
+      });
+
+      if (!res.previewImageBase64) {
+        return { sentPreview: false, error: res.renderError || 'render_pending' };
+      }
+
+      const api = await import('@/lib/whatsapp-api');
+      const { saveOutboundMessage } = await import('@/lib/whatsapp/messages');
+
+      const mediaId = await api.uploadMedia(
+        Buffer.from(res.previewImageBase64, 'base64'),
+        'image/png',
+        `cv-preview-${ctx.conversationId}.png`,
+      );
+      const caption =
+        `${ctx.clientName}، دي سيرتك جاهزة ✨\n`
+        + `الجزء الأول واضح، والباقي بيتفتح بعد الدفع.\n\n`
+        + `💰 ${PREVIEW_UNLOCK_PRICE_EGP} جنيه بس (عرض مبدئي) وتستلم PDF + Word.\n`
+        + `ابعتلي "تمام" وهبعتلك طرق الدفع.`;
+
+      const waMessageId = await api.sendMediaByIdMessage(ctx.waId, 'image', mediaId, { caption });
+      await saveOutboundMessage({
+        to: ctx.waId,
+        type: 'image',
+        content: { text: caption, mediaId },
+        waMessageId,
+        sentBy: FUNNEL_SENT_BY,
+        clientName: ctx.clientName,
+      });
+
+      // Record what was offered so a payment can be matched back to this CV.
+      await getAdminDb().collection('whatsapp_conversations').doc(ctx.conversationId).set(
+        {
+          bridgeCvDocId: res.docId,
+          bridgeMagicLink: res.magicLink,
+          previewSentAt: Timestamp.now(),
+          previewPriceEgp: PREVIEW_UNLOCK_PRICE_EGP,
+        },
+        { merge: true },
+      );
+
+      return { sentPreview: true };
+    } catch (err) {
+      console.error('[funnel/runtime] preview generation failed', err);
+      return { sentPreview: false, error: err instanceof Error ? err.message : String(err) };
+    }
   },
 };
 
@@ -270,9 +363,10 @@ async function runActions(
     }
 
     if (action === 'request_cv_generate') {
-      // Phase 3 swaps this for the cveeez.net bridge. Until then the funnel's
-      // real value is already delivered: a COMPLETE, structured brief handed to
-      // the team in one go, instead of five days of chasing fields over chat.
+      // The collected brief is persisted FIRST, unconditionally. Whatever
+      // happens to the render, five days of chat has been distilled into a
+      // structured record the team can work from — that value must not depend
+      // on cveeez.net being reachable.
       await getAdminDb().collection('whatsapp_conversations').doc(ctx.conversationId).set(
         {
           funnelCollected: ctx.vars,
@@ -281,12 +375,31 @@ async function runActions(
         },
         { merge: true },
       );
+
+      const generated = await deps.generatePreview({
+        conversationId: ctx.conversationId,
+        waId: ctx.waId,
+        clientName: ctx.clientName || ctx.vars.clientName || 'عميل',
+        vars: ctx.vars,
+      });
+
+      if (generated?.sentPreview) {
+        // The client has the teaser and the price. A human is not needed until
+        // they pay or ask something the flow cannot answer.
+        continue;
+      }
+
+      // No bridge, or the render failed — fall back to what Phase 2 did: hand
+      // the complete brief to a human rather than leave the client waiting on a
+      // file that is not coming.
       try {
         await deps.escalate({
           conversationId: ctx.conversationId,
           brand: 'cveeez',
           reason: 'complex_question',
-          reasonDetails: 'الفلو جمع البيانات كاملة — جاهزة لإنشاء التاسك',
+          reasonDetails: generated?.error
+            ? `الفلو جمع البيانات لكن التوليد فشل: ${generated.error}`
+            : 'الفلو جمع البيانات كاملة — جاهزة لإنشاء التاسك',
           aiSummary: summariseVars(ctx.vars),
           clientPhone: ctx.waId,
           clientName: ctx.clientName,

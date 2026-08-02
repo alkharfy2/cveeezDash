@@ -72,6 +72,9 @@ let sendFailsAfter: (() => void) | null = null;
 let saveFailsAfter: (() => void) | null = null;
 /** Whether this turn is still the latest message for the conversation. */
 let debounceWins = true;
+/** What the cveeez.net bridge is pretending to do this test. */
+let previewResult: { sentPreview: boolean; error?: string } | null = { sentPreview: true };
+let previewCalls = 0;
 const testDeps: Deps = {
   async sendMessage(_to, msg) {
     if (sendThrows) throw new Error('whatsapp down');
@@ -86,6 +89,10 @@ const testDeps: Deps = {
   async escalate(d) { escalations.push(d as unknown as Record<string, unknown>); },
   async pricingBlocks() { return { PRICING_BLOCK: 'أسعار', PAYMENT_BLOCK: 'طرق الدفع' }; },
   async debounceText() { return debounceWins; },
+  async generatePreview() {
+    previewCalls++;
+    return previewResult;
+  },
 };
 
 const runFunnelTurn: RuntimeModule['runFunnelTurn'] = (input) => rawRunFunnelTurn(input, testDeps);
@@ -112,6 +119,8 @@ function reset(conv: Record<string, unknown> = {}) {
   sendFailsAfter = null;
   saveFailsAfter = null;
   debounceWins = true;
+  previewResult = { sentPreview: true };
+  previewCalls = 0;
 }
 
 const BASE = { conversationId: '201000000000', waId: '201000000000', clientName: 'Test' };
@@ -205,18 +214,49 @@ async function main() {
     },
   });
 
-  await test('complete data runs generation and finishes', async () => {
-    reset(nearlyDone({
-      clientName: 'هيام جري الله',
-      clientJobTitle: 'HR Specialist',
-      clientExperience: 'سوداتل من 2016 إلى 2019',
-      clientEducation: 'جامعة الخرطوم 2016',
-      clientEmail: 'hoyam@example.com',
-    }));
+  const COMPLETE = {
+    clientName: 'هيام جري الله',
+    clientJobTitle: 'HR Specialist',
+    clientExperience: 'سوداتل من 2016 إلى 2019',
+    clientEducation: 'جامعة الخرطوم 2016',
+    clientEmail: 'hoyam@example.com',
+  };
+
+  await test('complete data generates the teaser and does NOT bother a human', async () => {
+    reset(nearlyDone(COMPLETE));
     const r = await runFunnelTurn({ ...BASE, messageText: 'Excel و HRIS' });
     assert.equal(r.handled, true);
-    assert.equal(patched('funnelReadyForProduction'), true, 'the team must get the brief');
-    assert.equal(escalations.length, 1, 'and be told it is ready');
+    assert.equal(previewCalls, 1, 'the bridge must be called');
+    assert.equal(patched('funnelReadyForProduction'), true, 'the brief is still persisted');
+    assert.equal(escalations.length, 0, 'a human is not needed until they pay or get stuck');
+  });
+
+  await test('the brief is saved even when the bridge is unreachable', async () => {
+    // Five days of chat distilled into a structured record must not depend on
+    // cveeez.net being up.
+    reset(nearlyDone(COMPLETE));
+    previewResult = { sentPreview: false, error: 'bridge_not_configured' };
+    const r = await runFunnelTurn({ ...BASE, messageText: 'خلاص' });
+    assert.equal(r.handled, true);
+    assert.equal(patched('funnelReadyForProduction'), true);
+  });
+
+  await test('a failed render falls back to a human, with the reason attached', async () => {
+    reset(nearlyDone(COMPLETE));
+    previewResult = { sentPreview: false, error: 'chromium exploded' };
+    const r = await runFunnelTurn({ ...BASE, messageText: 'خلاص' });
+    assert.equal(r.escalated, true, 'the client must not be left waiting for a file');
+    assert.equal(escalations.length, 1);
+    assert.ok(
+      String(escalations[0].reasonDetails).includes('chromium exploded'),
+      'the moderator needs to know WHY it fell back',
+    );
+  });
+
+  await test('generation is never attempted on incomplete data', async () => {
+    reset(nearlyDone({ clientName: 'هيام' }));
+    await runFunnelTurn({ ...BASE, messageText: 'خلاص' });
+    assert.equal(previewCalls, 0, 'the completeness gate must run first');
   });
 
   await test('missing a BLOCKING field stops generation and asks for it by name', async () => {
