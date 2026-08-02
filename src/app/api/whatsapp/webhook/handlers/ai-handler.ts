@@ -249,6 +249,46 @@ export function scheduleAiProcessing(
         }
       }
 
+      // ── SMART FUNNEL ─────────────────────────────────────────────────
+      // Runs BEFORE escalation-keyword detection and the AI reply pipeline. It
+      // owns the conversation outright or does nothing at all — there is no
+      // half state where both the funnel and the AI answer the same message.
+      //
+      // Every stop condition (kill switch, rollout cutoff, human in the thread,
+      // escalated, opted out) lives in shouldFunnelHandle inside runFunnelTurn,
+      // and the turn never throws: a funnel fault degrades to the pipeline
+      // below, which is exactly what runs today.
+      if (conversationId && !handledOptOut) {
+        try {
+          const { runFunnelTurn } = await import('@/lib/funnel/runtime');
+          // The webhook flattens a tapped row into its TITLE for the AI's
+          // benefit, but the funnel needs the row ID — matching on a title is
+          // guesswork the moment an admin renames an option.
+          const tappedId = msg.interactive?.list_reply?.id || msg.interactive?.button_reply?.id;
+          const funnelResult = await runFunnelTurn({
+            conversationId,
+            waId,
+            clientName: profileName || undefined,
+            messageText,
+            optionId: typeof tappedId === 'string' ? tappedId : undefined,
+            hasMedia: msg.type === 'document' || msg.type === 'image',
+            mediaUrl: undefined, // media-handler resolves the URL asynchronously
+          });
+
+          if (funnelResult.handled) {
+            console.log(
+              `[funnel] handled ${conversationId} at step=${funnelResult.stepId}` +
+              `${funnelResult.escalated ? ' (escalated)' : ''}`,
+            );
+            return; // The client already has a reply. Do not double-answer.
+          }
+        } catch (funnelErr) {
+          // Belt and braces: runFunnelTurn catches internally, so reaching here
+          // means the dynamic import itself failed. Fall through to the AI.
+          console.error('[funnel] turn threw — falling back to the AI pipeline', funnelErr);
+        }
+      }
+
       // Escalation keyword detection — auto-transfer from AI to moderator
       if (messageText && conversationId && assignedToAi) {
         try {

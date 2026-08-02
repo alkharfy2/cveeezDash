@@ -18,6 +18,8 @@ import Module from 'node:module';
 interface RuntimeDoc { killed?: boolean; enabledAt?: number }
 let runtimeDoc: RuntimeDoc = {};
 let runtimeThrows = false;
+/** whatsapp_settings/ai — the team's existing master AI switch. */
+let globalAiEnabled = true;
 let activeFlow: unknown = { id: 'main', name: 'f', enabled: true, entryStepId: 'a', steps: [], version: 1 };
 
 const originalResolve = (Module as unknown as { _resolveFilename: (...a: unknown[]) => string })._resolveFilename;
@@ -31,11 +33,17 @@ const originalLoad = (Module as unknown as { _load: (...a: unknown[]) => unknown
   if (request.includes('firebase-admin')) {
     return {
       getAdminDb: () => ({
+        // The gate reads TWO documents from whatsapp_settings: `funnel_runtime`
+        // (its own kill switch) and `ai` (the team's master AI switch). A stub
+        // that returned one blob for both silently answered the wrong question.
         collection: () => ({
-          doc: () => ({
+          doc: (id: string) => ({
             get: async () => {
               if (runtimeThrows) throw new Error('firestore down');
-              return { data: () => runtimeDoc };
+              if (id === 'ai') {
+                return { exists: true, data: () => ({ aiEnabled: globalAiEnabled }) };
+              }
+              return { exists: true, data: () => runtimeDoc };
             },
             set: async () => undefined,
           }),
@@ -82,6 +90,7 @@ function newConv(overrides: Partial<GateConversation> = {}): GateConversation {
 function reset() {
   runtimeDoc = { killed: false, enabledAt: ENABLED_AT };
   runtimeThrows = false;
+  globalAiEnabled = true;
   activeFlow = { id: 'main', name: 'f', enabled: true, entryStepId: 'a', steps: [], version: 1 };
   delete process.env.FUNNEL_KILL_SWITCH;
   invalidateRuntimeCache();
@@ -245,6 +254,29 @@ async function main() {
     const d = await shouldFunnelHandle(newConv({ aiPaused: true }));
     assert.equal(d.run, false);
     if (!d.run) assert.equal(d.reason, 'ai_paused');
+  });
+
+  await test('turning the team\'s master AI switch off silences the funnel', async () => {
+    // The funnel runs earlier in the webhook than the settings read, so without
+    // this it would keep talking after someone flipped the switch everyone
+    // already knows as "turn the AI off".
+    reset();
+    globalAiEnabled = false;
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv());
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'global_ai_disabled');
+  });
+
+  await test('the master AI switch also stops clients already mid-funnel', async () => {
+    reset();
+    globalAiEnabled = false;
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv({
+      funnelState: { stepId: 'ask_name', lastAdvancedAt: Date.now() - 60_000 },
+    }));
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'global_ai_disabled');
   });
 
   await test('a disabled flow means no funnel', async () => {

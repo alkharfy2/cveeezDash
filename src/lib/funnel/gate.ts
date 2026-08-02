@@ -78,6 +78,7 @@ let killCache: { state: FunnelRuntimeState; at: number } | null = null;
 
 export function invalidateRuntimeCache(): void {
   killCache = null;
+  aiEnabledCache = null;
 }
 
 export async function getFunnelRuntime(): Promise<FunnelRuntimeState> {
@@ -119,9 +120,37 @@ export async function markFunnelEnabledNow(): Promise<void> {
   invalidateRuntimeCache();
 }
 
+/**
+ * The team's existing master AI switch (whatsapp_settings/ai.aiEnabled).
+ *
+ * The funnel runs EARLIER in the webhook than the settings read, so it would
+ * otherwise keep talking after someone flipped the switch everyone already
+ * knows as "turn the AI off" — a genuinely nasty surprise during an incident.
+ * Cached because getWhatsAppSettings() is an uncached read and this project has
+ * already had one Firestore quota outage.
+ */
+const AI_SETTINGS_TTL_MS = 30_000;
+let aiEnabledCache: { enabled: boolean; at: number } | null = null;
+
+async function isGlobalAiEnabled(): Promise<boolean> {
+  if (aiEnabledCache && Date.now() - aiEnabledCache.at < AI_SETTINGS_TTL_MS) {
+    return aiEnabledCache.enabled;
+  }
+  try {
+    const snap = await getAdminDb().collection(RUNTIME_COLLECTION).doc('ai').get();
+    const enabled = snap.exists ? snap.data()?.aiEnabled === true : false;
+    aiEnabledCache = { enabled, at: Date.now() };
+    return enabled;
+  } catch {
+    // Fail closed, same as the kill switch: the normal pipeline still answers.
+    return false;
+  }
+}
+
 export type FunnelSkipReason =
   | 'env_kill_switch'
   | 'runtime_killed'
+  | 'global_ai_disabled'
   | 'no_active_flow'
   | 'pre_existing_conversation'
   | 'human_in_thread'
@@ -183,6 +212,11 @@ export async function shouldFunnelHandle(conv: GateConversation): Promise<Funnel
   const runtime = await getFunnelRuntime();
   if (runtime.killed) return { run: false, reason: 'runtime_killed' };
 
+  // 4. The team's existing master AI switch. Someone turning "the AI" off must
+  //    silence the funnel too — it is an AI talking to customers, whatever the
+  //    settings page calls it.
+  if (!(await isGlobalAiEnabled())) return { run: false, reason: 'global_ai_disabled' };
+
   // 4. The flow itself must exist and be enabled.
   const flow = await getActiveFlow();
   if (!flow) return { run: false, reason: 'no_active_flow' };
@@ -216,6 +250,7 @@ export async function shouldFunnelHandle(conv: GateConversation): Promise<Funnel
 export const SKIP_REASON_LABELS: Record<FunnelSkipReason, string> = {
   env_kill_switch: 'مقفول من متغيّر البيئة (FUNNEL_KILL_SWITCH)',
   runtime_killed: 'مقفول من زر الإيقاف',
+  global_ai_disabled: 'الـ AI مقفول من إعدادات واتساب العامة',
   no_active_flow: 'مفيش فلو مفعّل',
   pre_existing_conversation: 'محادثة قديمة — الفلو للعملاء الجداد بس',
   human_in_thread: 'مشرف بشري رد في المحادثة',

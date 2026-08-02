@@ -162,13 +162,19 @@ export const DEFAULT_FLOW: FunnelFlow = {
       id: 'generate',
       type: 'action',
       action: 'request_cv_generate',
-      prompt: 'تمام، بجهّز سيرتك دلوقتي — دقيقة وهبعتهالك 🎯',
+      // Wording matches what actually happens TODAY: the complete brief goes to
+      // the team. Phase 3 swaps in auto-generation on cveeez.net and this text
+      // becomes "دقيقة وهبعتهالك". Promising a file the funnel cannot yet
+      // produce would be the fastest way to lose the trust the flow just built.
+      prompt: 'تمام يا فندم 🤍 وصلتني كل البيانات وهي كاملة.',
       next: 'done',
     },
     {
       id: 'done',
       type: 'message',
-      prompt: 'اتفضل سيرتك 👆 لو عايز أي تعديل قوللي وأنا أظبطه.',
+      prompt:
+        'فريقنا بدأ يشتغل على سيرتك دلوقتي، وهنبعتهالك خلال 24 ساعة.\n'
+        + 'لو عايز تضيف أو تعدّل أي حاجة، اكتبلي هنا في أي وقت 👌',
       isFinal: true,
     },
 
