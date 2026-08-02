@@ -1,11 +1,20 @@
 import { GoogleGenerativeAI, type GenerativeModel } from '@google/generative-ai';
 import Groq, { toFile } from 'groq-sdk';
-import { getGeminiKey } from '@/lib/gemini-keys';
+import { getGeminiKey, getGeminiKeys } from '@/lib/gemini-keys';
 
 function getModel(): GenerativeModel | null {
   const apiKey = getGeminiKey(); // rotate across the key pool
   if (!apiKey) return null;
   return new GoogleGenerativeAI(apiKey).getGenerativeModel({ model: 'gemini-2.5-flash' });
+}
+
+const AUDIO_FETCH_TIMEOUT_MS = 25_000;
+const AUDIO_MAX_BYTES = 25 * 1024 * 1024; // Groq's own upload ceiling
+
+/** True when at least one transcription engine has credentials — lets callers tell "the service
+ *  isn't configured" apart from "the engines ran and returned nothing". */
+export function isTranscribeConfigured(): boolean {
+  return Boolean(process.env.GROQ_API_KEY?.trim()) || getGeminiKeys().length > 0;
 }
 
 const TRANSCRIBE_PROMPT = `هذا ملف صوتي من رسالة واتساب. اكتب نص ما يقوله المتحدث بالضبط (transcription) باللغة الأصلية (عادة عربي عامي مصري).
@@ -62,18 +71,34 @@ async function transcribeWithGroq(arrayBuffer: ArrayBuffer, mimeType: string): P
  * outage/quota doesn't leave voice notes unreadable. Returns null only if both fail.
  */
 export async function transcribeAudio(audioUrl: string, mimeType: string = 'audio/ogg'): Promise<string | null> {
-  // Download the audio once, then try each engine on the same bytes.
+  // Download the audio once, then try each engine on the same bytes. Bounded on BOTH axes: this
+  // used to be a bare fetch() with no deadline and no ceiling, which meant one slow or enormous
+  // file could pin a serverless instance until it was killed. 25MB is also Groq's own upload cap,
+  // so anything past it (a forwarded music file, say) can't be transcribed regardless.
   let arrayBuffer: ArrayBuffer;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), AUDIO_FETCH_TIMEOUT_MS);
   try {
-    const response = await fetch(audioUrl);
+    const response = await fetch(audioUrl, { signal: ctrl.signal });
     if (!response.ok) {
       console.warn('[transcribe] failed to fetch audio', response.status);
       return null;
     }
+    const declared = Number(response.headers.get('content-length') || '0');
+    if (declared && declared > AUDIO_MAX_BYTES) {
+      console.warn(`[transcribe] audio too large (${declared}B) — skipping`);
+      return null;
+    }
     arrayBuffer = await response.arrayBuffer();
+    if (arrayBuffer.byteLength > AUDIO_MAX_BYTES) {
+      console.warn(`[transcribe] audio too large (${arrayBuffer.byteLength}B) — skipping`);
+      return null;
+    }
   } catch (err) {
     console.warn('[transcribe] failed to download audio', err instanceof Error ? err.message : err);
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 
   // Primary: Groq Whisper-large-v3 (best for Opus + Egyptian Arabic).

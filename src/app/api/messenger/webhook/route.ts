@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { after } from 'next/server';
 import crypto from 'crypto';
 import { saveInboundMessengerMessage } from '@/lib/messenger/save-message';
+import { isAutoTranscribeDisabled } from '@/lib/transcribe-message';
 
 // GET /api/messenger/webhook — Webhook Verification (Meta sends this once)
 export async function GET(request: NextRequest) {
@@ -89,6 +90,35 @@ export async function POST(request: NextRequest) {
         });
       } catch (err) {
         console.error('Messenger inbound save failed:', err);
+      }
+
+      // Voice notes: transcribe on ARRIVAL. Messenger media is not re-hosted — we store Meta's
+      // own signed attachment URL (src/lib/messenger/save-message.ts:58), and those expire, so
+      // the moment the webhook fires is the only one where the bytes are reliably fetchable.
+      // Leaving it to the manual «فرّغ الصوت» button would mean a 403 by the time anyone clicks.
+      // First attachment only — that is the one saveInboundMessengerMessage typed the doc from
+      // (save-message.ts:56 "first attachment wins"), so this can never attach a transcript to a
+      // message the UI renders as an image.
+      const audioAtt = attachments?.[0]?.type === 'audio' ? attachments[0] : undefined;
+      if (audioAtt?.url && !isAutoTranscribeDisabled()) {
+        const audioUrl = audioAtt.url;
+        const tsMs = messaging.timestamp;
+        after(async () => {
+          try {
+            const { transcribeAndStore } = await import('@/lib/transcribe-message');
+            await transcribeAndStore({
+              messagesCollection: 'messenger_messages',
+              messageDocId: mid,
+              audioUrl,
+              mimeType: 'audio/mp4', // Messenger voice clips are m4a/mp4-boxed AAC
+              conversationsCollection: 'messenger_conversations',
+              conversationId: psid,
+              messageTsMs: tsMs,
+            });
+          } catch (e) {
+            console.error('Messenger transcription failed (non-fatal):', e);
+          }
+        });
       }
 
       // Co-Pilot: draft an AI suggestion for this inbound text message (after the

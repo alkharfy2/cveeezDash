@@ -35,6 +35,10 @@ export interface MessageItem {
     sections?: Array<{ title: string; rows: Array<{ id: string; title: string; description?: string }> }>;
   };
   status: string;
+  // Voice-note transcription bookkeeping written by src/lib/transcribe-message.ts — lets the audio
+  // bubble tell "never transcribed" apart from "the server tried and failed".
+  transcriptionStatus?: 'done' | 'failed';
+  transcriptionAttempts?: number;
   sentBy?: string;
   sentByName?: string;
   aiProvider?: string; // which engine produced an AI reply (gemini / diffgemma-fallback / …) — shown as an internal badge

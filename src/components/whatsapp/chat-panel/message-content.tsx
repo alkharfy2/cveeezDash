@@ -14,8 +14,12 @@ import {
   Mic,
   FileText,
   MapPin,
+  Loader2,
+  FileAudio,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { apiFetch } from '@/lib/api-client';
+import type { WhatsAppChannel } from '@/lib/channel-config';
 import type { MessageItem } from './types';
 
 // Shared, readability-tuned styling for message *body* text (captions, template,
@@ -24,6 +28,19 @@ import type { MessageItem } from './types';
 // Inter ships only the `latin` subset, so Arabic falls back to thin Arial.
 // 16px (17px ≥md), relaxed line-height, medium weight = comfortable to read.
 const MSG_TEXT = 'text-base md:text-[17px] leading-relaxed font-medium';
+
+// The transcription route also answers the shared auth guard's machine-readable codes; show a
+// moderator Arabic, never a raw token. Anything already Arabic is passed through as-is.
+const ARABIC_ERRORS: Record<string, string> = {
+  forbidden: 'مالكش صلاحية على المحادثة دي',
+  forbidden_brand: 'الرسالة دي تبع براند مش مسموح لك بيه',
+  unauthorized: 'الجلسة انتهت — اعمل تسجيل دخول تاني',
+  invalid_token: 'الجلسة انتهت — اعمل تسجيل دخول تاني',
+  account_disabled: 'الحساب معطّل',
+  'bad json': 'طلب غير صالح',
+  'Too many requests. Please try again later.': 'محاولات كتير — استنى دقيقة وجرّب تاني',
+};
+const isArabic = (s?: string) => !!s && /[؀-ۿ]/.test(s);
 
 export function StatusIcon({ status }: { status: string }) {
   switch (status) {
@@ -40,8 +57,52 @@ export function StatusIcon({ status }: { status: string }) {
   }
 }
 
-export function MessageContent({ msg }: { msg: MessageItem }) {
+// In-flight + finished manual transcriptions, keyed by message id and held OUTSIDE React.
+// The message list is torn down and rebuilt whenever the loaded window grows (or the moderator
+// switches threads), which would otherwise drop the spinner and the disabled state of a request
+// that is still running — and let a second click bill a second speech-to-text inference for the
+// same voice note. Module scope survives those remounts; the page reload that clears it is also
+// the point at which no request can still be in flight.
+const inFlightTranscriptions = new Set<string>();
+const transcriptionResults = new Map<string, string>();
+
+export function MessageContent({ msg, channel = 'cveeez' }: { msg: MessageItem; channel?: WhatsAppChannel }) {
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  // Manual voice-note transcription (the 📝 line is written server-side on arrival, but that can
+  // fail — no speech-to-text key, a quota outage, or the serverless instance reclaimed before the
+  // post-response work ran — and older gateway/Messenger voice notes predate auto-transcription).
+  const [transcribing, setTranscribing] = useState(() => inFlightTranscriptions.has(msg.id));
+  const [transcribeError, setTranscribeError] = useState<string | null>(null);
+  const [localTranscript, setLocalTranscript] = useState<string | null>(
+    () => transcriptionResults.get(msg.id) ?? null,
+  );
+
+  const handleTranscribe = async () => {
+    if (inFlightTranscriptions.has(msg.id)) return; // already running (possibly from a previous mount)
+    inFlightTranscriptions.add(msg.id);
+    setTranscribing(true);
+    setTranscribeError(null);
+    try {
+      const res = await apiFetch('/api/whatsapp/transcribe-message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channel, messageId: msg.id }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { transcription?: string; error?: string };
+      if (!res.ok || !data.transcription) {
+        setTranscribeError(ARABIC_ERRORS[data.error || ''] || (isArabic(data.error) ? data.error! : 'تعذّر التفريغ — جرّب تاني'));
+        return;
+      }
+      // Optimistic: the Firestore listener will deliver the same text a moment later.
+      transcriptionResults.set(msg.id, data.transcription);
+      setLocalTranscript(data.transcription);
+    } catch {
+      setTranscribeError('تعذّر الاتصال بالخادم');
+    } finally {
+      inFlightTranscriptions.delete(msg.id);
+      setTranscribing(false);
+    }
+  };
 
   // Close the image lightbox on Escape (it's a bespoke overlay, not a Radix
   // Dialog, so it had no keyboard close).
@@ -168,8 +229,44 @@ export function MessageContent({ msg }: { msg: MessageItem }) {
             </>
           )}
           </div>
-          {msg.content.transcription && (
-            <p className="text-xs text-muted-foreground whitespace-pre-wrap break-words msg-bidi border-t border-border/40 pt-1 mt-0.5">📝 {msg.content.transcription}</p>
+          {(msg.content.transcription || localTranscript) ? (
+            <p
+              role="status"
+              className="text-xs text-muted-foreground whitespace-pre-wrap break-words msg-bidi border-t border-border/40 pt-1 mt-0.5"
+            >
+              📝 {msg.content.transcription || localTranscript}
+            </p>
+          ) : (
+            // Only offer the button where it can actually work: every channel but the gateway needs
+            // the audio already re-hosted (no stored url ⇒ a guaranteed 422), while a gateway
+            // message can still have its bytes pulled from WAHA on demand. This also keeps the
+            // button off outbound AI voice replies, which are audio-typed but carry no media.
+            (msg.content.mediaUrl || channel === 'gateway') && (
+              <div className="border-t border-border/40 pt-1 mt-0.5">
+                <button
+                  type="button"
+                  onClick={handleTranscribe}
+                  disabled={transcribing}
+                  aria-busy={transcribing}
+                  title="تحويل الرسالة الصوتية إلى نص"
+                  className="inline-flex items-center gap-1 text-[11px] text-blue-500 hover:text-blue-600 disabled:opacity-60 disabled:cursor-wait"
+                >
+                  {transcribing ? (
+                    <>
+                      <Loader2 className="h-3 w-3 animate-spin" /> جارٍ التفريغ…
+                    </>
+                  ) : (
+                    <>
+                      <FileAudio className="h-3 w-3" />
+                      {transcribeError || msg.transcriptionStatus === 'failed' ? 'أعد محاولة التفريغ' : 'فرّغ الصوت'}
+                    </>
+                  )}
+                </button>
+                {transcribeError && (
+                  <p role="alert" className="text-[10px] text-red-500 msg-bidi mt-0.5">{transcribeError}</p>
+                )}
+              </div>
+            )
           )}
         </div>
       );

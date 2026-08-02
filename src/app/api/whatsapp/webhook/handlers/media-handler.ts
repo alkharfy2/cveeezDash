@@ -1,5 +1,6 @@
 import { after } from 'next/server';
 import { uploadInboundMedia } from '@/lib/whatsapp-firestore';
+import { isAutoTranscribeDisabled } from '@/lib/transcribe-message';
 
 // Payment-intent keywords (Arabic + English) used to decide whether an inbound image
 // is plausibly a payment screenshot worth running the (expensive) vision model on.
@@ -74,24 +75,24 @@ export function scheduleMediaProcessing(msg: any, messageWamid: string, waId: st
         }
       }
 
-      // Auto-transcribe voice notes — saves transcription to message so AI can reply
-      if (msg.audio?.id && uploadedUrl && conversationId) {
+      // Auto-transcribe voice notes — saves transcription to message so AI can reply.
+      // Shared with the gateway path + the manual retry button (src/lib/transcribe-message.ts):
+      // it writes the doc BY ID (the inbound doc is keyed by the wamid and has no `waMessageId`
+      // field, so an old where() query never matched and the transcript was silently dropped),
+      // records failed attempts so the UI can offer a retry, and only refreshes the thread
+      // preview when this voice note is still the newest message.
+      if (msg.audio?.id && uploadedUrl && conversationId && !isAutoTranscribeDisabled()) {
         try {
-          const { transcribeAudio } = await import('@/lib/audio-transcribe');
-          const transcript = await transcribeAudio(uploadedUrl, msg.audio.mime_type || 'audio/ogg');
-          if (transcript) {
-            const { getFirestore: getFsTr } = await import('firebase-admin/firestore');
-            const dbTr = getFsTr();
-            // The inbound message doc is keyed BY the wamid (saveInboundMessage uses
-            // .doc(msg.id)) and has NO `waMessageId` field — so a where() query never
-            // matched and the transcript was silently dropped. Write directly by id.
-            await dbTr.collection('whatsapp_messages').doc(messageWamid)
-              .set({ content: { transcription: transcript } }, { merge: true });
-            await dbTr.collection('whatsapp_conversations').doc(conversationId).update({
-              lastMessage: `🎤 ${transcript.slice(0, 80)}`,
-            });
-            console.log(`[transcribe] saved transcription for ${messageWamid}: ${transcript.slice(0, 40)}...`);
-          }
+          const { transcribeAndStore } = await import('@/lib/transcribe-message');
+          await transcribeAndStore({
+            messagesCollection: 'whatsapp_messages',
+            messageDocId: messageWamid,
+            audioUrl: uploadedUrl,
+            mimeType: msg.audio.mime_type || 'audio/ogg',
+            conversationsCollection: 'whatsapp_conversations',
+            conversationId,
+            messageTsMs: msg.timestamp ? Number(msg.timestamp) * 1000 : Date.now(),
+          });
         } catch (trErr) {
           console.error('Audio transcription error (non-fatal):', trErr);
         }

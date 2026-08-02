@@ -2821,7 +2821,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                             <p className="truncate text-muted-foreground">{msg.content.replyToPreview || messages.find((m) => m.id === msg.content.replyToMessageId)?.content?.text || '...'}</p>
                           </div>
                         )}
-                        <MessageContent msg={msg} />
+                        <MessageContent msg={msg} channel={channel} />
                         {/* Translate button for inbound messages with non-Arabic text */}
                         {msg.direction === 'inbound' && msg.content.text && /[a-zA-Z]{3,}/.test(msg.content.text) && !translations[msg.id] && (
                           <button

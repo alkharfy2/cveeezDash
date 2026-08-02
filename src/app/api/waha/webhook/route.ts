@@ -7,6 +7,7 @@ import { saveGatewayInboundMessage, updateGatewayMessageMedia, assignGatewayConv
 import { downloadWahaMediaToR2 } from '@/lib/gateway/waha-client';
 import { generateAndSaveGatewaySuggestion } from '@/lib/gateway/gateway-ai';
 import { classifyConversationIfDue } from '@/lib/whatsapp/classify-conversation';
+import { transcribeAndStore, isAutoTranscribeDisabled } from '@/lib/transcribe-message';
 import { isAttendanceSession, handleAttendanceInbound } from '@/lib/attendance/employee-checkin';
 import type { WahaWebhookEnvelope, WahaMessagePayload } from '@/lib/types/gateway';
 
@@ -113,7 +114,7 @@ export async function POST(request: NextRequest) {
   }
 
   if (res.saved && !res.duplicate) {
-    const { channelNumberId, providerMessageId, messageDocId, mediaUrl, mediaMime, needsMedia, conversationId, brandId } = res;
+    const { channelNumberId, providerMessageId, messageDocId, mediaUrl, mediaMime, needsMedia, conversationId, brandId, messageType } = res;
     const triggerTsMs = (() => {
       const t = (env.payload as { timestamp?: number })?.timestamp;
       return t ? t * 1000 : Date.now();
@@ -133,7 +134,22 @@ export async function POST(request: NextRequest) {
         needsMedia
           ? guard('media', (async () => {
               const stored = await downloadWahaMediaToR2(channelNumberId, providerMessageId, mediaUrl, mediaMime);
-              if (stored) await updateGatewayMessageMedia(messageDocId, stored);
+              if (!stored) return;
+              await updateGatewayMessageMedia(messageDocId, stored);
+              // Voice notes: transcribe once the bytes are on R2. The gateway never did this, so
+              // 📝 appeared under official-channel voice notes only — the whole reason half the
+              // threads looked like they "lost" their transcripts.
+              if (messageType === 'audio' && !isAutoTranscribeDisabled()) {
+                await transcribeAndStore({
+                  messagesCollection: 'gateway_messages',
+                  messageDocId,
+                  audioUrl: stored,
+                  mimeType: mediaMime,
+                  conversationsCollection: 'gateway_conversations',
+                  conversationId,
+                  messageTsMs: triggerTsMs,
+                });
+              }
             })())
           : null,
         // AI co-pilot draft (Phase 3): brand-gated + cost-guarded internally. The triggering message
