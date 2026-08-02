@@ -96,6 +96,13 @@ export interface MonthlySalary {
   additionalCosts?: number; // مصاريف إضافية تتوزع على الكل (النظام الجديد، بدون ضريبة)
   adjustments?: { [userId: string]: SalaryAdjustment }; // خصومات/إضافات يدوية لكل موظف
   totalServices: number;
+  /**
+   * إجمالي إيراد الشهر وقت الحفظ. الإعلان/المصاريف بيترجعوا من اللقطة أصلاً، فده كان
+   * الرقم الوحيد المشتق من المهام اللي فضل بيتحسب لايف — يعني شهر "مجمّد" كان صافي
+   * إيراداته وربح المالك بيتحركوا لو أي مهمة في الشهر اتعدّلت بعد الاعتماد.
+   * اختياري: اللقطات القديمة اتحفظت من غيره وبترجع للحساب اللايف.
+   */
+  totalMonthRevenue?: number;
   costPerService?: number; // deprecated: محسوبة سابقاً ولم تعد تُستخدم في معادلة الراتب
   designerPayouts: { [userId: string]: UserPayout };
   moderatorPayouts: { [userId: string]: UserPayout };

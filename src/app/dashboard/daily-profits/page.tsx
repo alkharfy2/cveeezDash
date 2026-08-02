@@ -47,16 +47,11 @@ import {
 } from 'lucide-react';
 import {
   format,
-  startOfDay,
-  endOfDay,
-  startOfWeek,
-  endOfWeek,
-  startOfMonth,
-  endOfMonth,
   isWithinInterval,
 } from 'date-fns';
 import { ar } from 'date-fns/locale';
 import { toDate } from '@/lib/date-utils';
+import { businessYmd, businessStartOfDayMsForYmd, businessWeekday } from '@/lib/tz';
 import { getAdSpendByDateRange } from '@/lib/facebook-ads-service';
 
 function PageSkeleton() {
@@ -93,25 +88,51 @@ export default function DailyProfitsPage() {
   // التحقق من الصلاحيات - المدير فقط
   const hasAccess = user?.role === 'admin';
 
-  // حساب نطاق التاريخ
+  // حساب نطاق التاريخ — مثبّت على توقيت القاهرة.
+  //
+  // كان بيستخدم حدود date-fns المحلية (startOfDay/startOfMonth… بتوقيت متصفّح المستخدم)
+  // بينما صفحة المحاسبة اللي بتحتضن الصفحة دي كتاب بتحسب الشهر بـ businessYmd (القاهرة).
+  // يعني لأدمن على جهاز مش بتوقيت القاهرة، مهمة اتعملت قرب منتصف الليل كانت بتقع في
+  // يوم/شهر مختلف في التابين، وطلب مصروف فيسبوك كان بينزاح باليوم نفسه عند حدود الشهر.
   const dateRange = useMemo(() => {
-    const now = new Date();
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const startOfYmd = (ymd: string) => new Date(businessStartOfDayMsForYmd(ymd));
+    // نهاية اليوم = بداية اليوم اللي بعده − 1ms
+    const endOfYmd = (ymd: string) => new Date(businessStartOfDayMsForYmd(ymd) + DAY_MS - 1);
+    // التاريخ اللي المستخدم دوس عليه في التقويم يتقرا بحقوله المحلية عشان نحترم اليوم
+    // اللي اختاره هو، وبعدين نحوّله لحدود القاهرة.
+    const pickedYmd = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    const nowMs = Date.now();
+    const todayYmd = businessYmd(nowMs);
+
     switch (dateRangeType) {
       case 'today':
-        return { start: startOfDay(now), end: endOfDay(now) };
-      case 'week':
-        // الأسبوع يبدأ من السبت
-        return {
-          start: startOfWeek(now, { weekStartsOn: 6 }),
-          end: endOfWeek(now, { weekStartsOn: 6 }),
-        };
-      case 'month':
-        return { start: startOfMonth(now), end: endOfMonth(now) };
-      case 'custom':
-        return {
-          start: customStartDate ? startOfDay(customStartDate) : startOfDay(now),
-          end: customEndDate ? endOfDay(customEndDate) : endOfDay(now),
-        };
+        return { start: startOfYmd(todayYmd), end: endOfYmd(todayYmd), startYmd: todayYmd, endYmd: todayYmd };
+      case 'week': {
+        // الأسبوع يبدأ من السبت (بتوقيت القاهرة)
+        const ORDER = ['saturday', 'sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday'];
+        const back = Math.max(0, ORDER.indexOf(businessWeekday(nowMs)));
+        const startMs = businessStartOfDayMsForYmd(todayYmd) - back * DAY_MS;
+        const startYmd = businessYmd(startMs);
+        const endYmd = businessYmd(startMs + 6 * DAY_MS);
+        return { start: startOfYmd(startYmd), end: endOfYmd(endYmd), startYmd, endYmd };
+      }
+      case 'month': {
+        const [y, m] = todayYmd.split('-').map(Number);
+        const firstYmd = `${y}-${String(m).padStart(2, '0')}-01`;
+        const nextY = m === 12 ? y + 1 : y;
+        const nextM = m === 12 ? 1 : m + 1;
+        const nextFirstYmd = `${nextY}-${String(nextM).padStart(2, '0')}-01`;
+        const endMs = businessStartOfDayMsForYmd(nextFirstYmd) - 1;
+        return { start: startOfYmd(firstYmd), end: new Date(endMs), startYmd: firstYmd, endYmd: businessYmd(endMs) };
+      }
+      case 'custom': {
+        const startYmd = customStartDate ? pickedYmd(customStartDate) : todayYmd;
+        const endYmd = customEndDate ? pickedYmd(customEndDate) : todayYmd;
+        return { start: startOfYmd(startYmd), end: endOfYmd(endYmd), startYmd, endYmd };
+      }
     }
   }, [dateRangeType, customStartDate, customEndDate]);
 
@@ -134,10 +155,9 @@ export default function DailyProfitsPage() {
     setFbError(null);
 
     try {
-      const startStr = format(dateRange.start, 'yyyy-MM-dd');
-      const endStr = format(dateRange.end, 'yyyy-MM-dd');
-
-      const result = await getAdSpendByDateRange(startStr, endStr);
+      // نستخدم سلاسل القاهرة المحسوبة مع النطاق — `format` محلية وكانت بتزحلق
+      // اليوم عند الحدود لو جهاز الأدمن مش على توقيت القاهرة.
+      const result = await getAdSpendByDateRange(dateRange.startYmd, dateRange.endYmd);
 
       if (result) {
         setFbAdSpend(result.spend);
@@ -164,8 +184,11 @@ export default function DailyProfitsPage() {
     if (!allTasks) return [];
 
     return allTasks.filter((task) => {
-      // فقط المهام التي تم الدفع فيها
-      if (!task.financialPaid || task.financialPaid === 0) return false;
+      // فقط المهام المدفوعة بقيمة موجبة. كانت `=== 0`، يعني مهمة بـ financialPaid سالب
+      // (تصحيح/استرداد) كانت بتعدّي هنا وتطرح من الإيراد، بينما accounting و
+      // /api/my-earnings بيستبعدوها بـ `<= 0` — وده تابين في نفس الصفحة بيقولوا رقمين
+      // مختلفين للشهر الواحد (الصفحة دي بتترندر جوه accounting كتاب «الأرباح اليومية»).
+      if (!task.financialPaid || task.financialPaid <= 0) return false;
 
       if (!task.createdAt) return false;
 

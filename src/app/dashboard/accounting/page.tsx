@@ -310,6 +310,24 @@ export default function AccountingPage() {
   // نعرض اللقطة المحفوظة للشهور المؤرشفة (قديمة) أو الشهور المُعتمَدة (مجمّدة)
   const useSnapshot = savedSnapshot?.id === currentSalaryId && (isPastMonth || savedSnapshot?.finalized === true);
 
+  // ✅ أرقام الشهر المعروضة — من اللقطة لو الشهر مؤرشف/مُعتمَد.
+  //
+  // البانر بيوعد بالنص: «الأرقام متجمّدة زي ما اتحفظت ومش بتتغير لو اتعدّلت مهمة».
+  // ده مكانش صحيح: الرواتب بس هي اللي كانت بتتقرا من اللقطة، أما إجمالي الإيرادات
+  // فكان بيتجمع لايف من filteredTasks، وبالتالي صافي الإيرادات وربح المالك ونسبة
+  // الرواتب كلهم كانوا بيتحركوا لو أي مهمة في شهر مُعتمَد اتعدّلت بعد الاعتماد —
+  // فالشهر يبطل يتوازن (ربح المالك ≠ صافي مجمّد − رواتب مجمّدة) من غير أي أثر في السجل.
+  // الإعلان والمصاريف الإضافية مش محتاجين علاج: بيترجعوا من اللقطة عند التحميل.
+  // الرجوع للقيمة اللايف مقصود للقطات القديمة اللي اتحفظت قبل ما الحقل ده يتخزن.
+  const displayTotalMonthRevenue = useSnapshot && savedSnapshot?.totalMonthRevenue != null
+    ? savedSnapshot.totalMonthRevenue
+    : totalMonthRevenue;
+  const displayTotalServices = useSnapshot && savedSnapshot?.totalServices != null
+    ? savedSnapshot.totalServices
+    : totalServices;
+  const displayNetRevenue = displayTotalMonthRevenue - totalCostPool;
+  const displayIsLoss = displayNetRevenue < 0;
+
   // ✅ الخصومات/الإضافات اليدوية تُطبَّق عند العرض على الأساس (لقطة محفوظة أو حساب حي) —
   // فلا تُخزَّن مدمجة في اللقطة (نتفادى الحساب المزدوج)، وتظهر صح في الأرشيف من خريطة adjustments المحفوظة.
   // الراتب المعروض = الأساس (نسبة/ثابت) ← + التعديل اليدوي ← + صافي السلف/الجزاءات/المكافآت
@@ -671,6 +689,7 @@ export default function AccountingPage() {
         additionalCosts: additionalCostsNum,
         adjustments,
         totalServices,
+        totalMonthRevenue,
         designerPayouts: designerPayoutsObj,
         moderatorPayouts: moderatorPayoutsObj,
         createdAt: Timestamp.now(),
@@ -1044,7 +1063,9 @@ export default function AccountingPage() {
         (entriesByUser[p.userId] || []).filter(e => e.type !== 'advance')
       ).salary, 0)
     + totalManagerSalaries; // رواتب المديرين (لقطات قديمة فقط) كما هي
-  const ownerProfit = netRevenue - ownerSalaryExpense;
+  // صافي الإيرادات المعروض (المجمّد لو الشهر مُعتمَد) — مش الحي — عشان ربح المالك
+  // في شهر مُعتمَد ما يفضلش يتحرك مع تعديلات المهام بينما الرواتب مجمّدة.
+  const ownerProfit = displayNetRevenue - ownerSalaryExpense;
 
   // ✅ تصدير كشف مرتبات الشهر كامل (CSV بترميز UTF-8 للعربي)
   const handleExportPayroll = () => {
@@ -1070,7 +1091,7 @@ export default function AccountingPage() {
       ['الشهر', `${monthLabel} ${selectedYear}`],
       ['تكلفة الإعلان (شامل الضريبة)', r(totalAdCostWithVat)],
       ['مصاريف إضافية', r(additionalCostsNum)],
-      ['صافي الإيرادات', r(netRevenue)],
+      ['صافي الإيرادات', r(displayNetRevenue)],
       ['ربح المالك', r(ownerProfit)],
       ['نسبة الرواتب %', salaryPercentage.toFixed(1)],
       [],
@@ -1272,7 +1293,7 @@ export default function AccountingPage() {
               <Calculator className="h-4 w-4 sm:h-5 sm:w-5 text-blue-600" />
               <div>
                 <p className="text-xs sm:text-sm text-muted-foreground">إجمالي الخدمات</p>
-                <p className="text-base sm:text-lg font-bold">{totalServices}</p>
+                <p className="text-base sm:text-lg font-bold">{displayTotalServices}</p>
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -1280,7 +1301,7 @@ export default function AccountingPage() {
               <div>
                 <p className="text-xs sm:text-sm text-muted-foreground">إجمالي الإيرادات</p>
                 <p className="text-base sm:text-lg font-bold">
-                  {Math.round(totalMonthRevenue).toLocaleString()} جنيه
+                  {Math.round(displayTotalMonthRevenue).toLocaleString()} جنيه
                 </p>
               </div>
             </div>
@@ -1305,13 +1326,13 @@ export default function AccountingPage() {
               </div>
             )}
             <div className="flex items-center gap-2">
-              {isLoss
+              {displayIsLoss
                 ? <TrendingDown className="h-4 w-4 sm:h-5 sm:w-5 text-red-600" />
                 : <DollarSign className="h-4 w-4 sm:h-5 sm:w-5 text-green-700" />}
               <div>
-                <p className="text-xs sm:text-sm text-muted-foreground">{isLoss ? 'صافي الخسارة' : 'صافي الإيرادات'}</p>
-                <p className={`text-base sm:text-lg font-bold ${isLoss ? 'text-red-600' : 'text-green-700'}`}>
-                  {isLoss ? '-' : ''}{Math.abs(Math.round(netRevenue)).toLocaleString()} جنيه
+                <p className="text-xs sm:text-sm text-muted-foreground">{displayIsLoss ? 'صافي الخسارة' : 'صافي الإيرادات'}</p>
+                <p className={`text-base sm:text-lg font-bold ${displayIsLoss ? 'text-red-600' : 'text-green-700'}`}>
+                  {displayIsLoss ? '-' : ''}{Math.abs(Math.round(displayNetRevenue)).toLocaleString()} جنيه
                 </p>
               </div>
             </div>
@@ -1925,8 +1946,10 @@ export default function AccountingPage() {
                       </span>
                       {e.reason ? <span className="text-xs text-muted-foreground truncate">• {e.reason}</span> : null}
                     </div>
+                    {/* بدون h-7 w-7: كان 28px جنب سطر سلفة/جزاء، أقل من حد الـ 44px
+                        الآمن للمس — والدوسة الغلط هنا بتمسح بند مرتّب. */}
                     {!isReadOnly && (
-                      <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0 text-red-500 hover:text-red-700" onClick={() => handleDeleteEntry(e.id)} title="حذف">
+                      <Button variant="ghost" size="icon" className="shrink-0 text-red-500 hover:text-red-700" onClick={() => handleDeleteEntry(e.id)} title="حذف">
                         <Trash2 className="h-4 w-4" />
                       </Button>
                     )}
