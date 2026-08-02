@@ -77,6 +77,15 @@ export interface FunnelTurnResult {
  */
 const GAPS_PENDING = '__gapsPending';
 
+/**
+ * Marks "the teaser is out and we are waiting for payment".
+ *
+ * Like the gap loop, this is a WAIT, not a graph node — the flow cannot
+ * complete here or the client's "تمام" would fall through to the generic AI,
+ * which knows nothing about the 150 EGP offer or which CV it refers to.
+ */
+const AWAITING_PAYMENT = '__awaitingPayment';
+
 function toEngineState(raw: unknown, flow: FunnelFlow): EngineState | null {
   const s = raw as {
     flowId?: string; flowVersion?: number; stepId?: string;
@@ -219,8 +228,10 @@ const defaultDeps: FunnelDeps = {
 
       const mediaId = await api.uploadMedia(
         Buffer.from(res.previewImageBase64, 'base64'),
-        'image/png',
-        `cv-preview-${ctx.conversationId}.png`,
+        // JPEG — must match what the bridge renders. WhatsApp rejects a media
+        // upload whose declared type doesn't match the bytes.
+        'image/jpeg',
+        `cv-preview-${ctx.conversationId}.jpg`,
       );
       const caption =
         `${ctx.clientName}، دي سيرتك جاهزة ✨\n`
@@ -329,10 +340,11 @@ async function runActions(
   deps: FunnelDeps,
   actions: FunnelAction[],
   ctx: { conversationId: string; waId: string; clientName?: string; vars: Record<string, string> },
-): Promise<{ extra: OutboundMessage[]; blockedByGaps: boolean; escalated: boolean }> {
+): Promise<{ extra: OutboundMessage[]; blockedByGaps: boolean; escalated: boolean; sentPreview: boolean }> {
   const extra: OutboundMessage[] = [];
   let blockedByGaps = false;
   let escalated = false;
+  let sentPreview = false;
 
   for (const action of actions) {
     if (action === 'send_pricing') {
@@ -386,6 +398,13 @@ async function runActions(
       if (generated?.sentPreview) {
         // The client has the teaser and the price. A human is not needed until
         // they pay or ask something the flow cannot answer.
+        //
+        // Signal the caller to SUPPRESS the graph's terminal message. The flow
+        // ends on "فريقنا بدأ يشتغل وهنبعتهالك خلال 24 ساعة" — true when a
+        // human produces the CV, flatly contradictory next to an image that
+        // just said "pay 150 to unlock". The client would not know which of the
+        // two things we told them is real.
+        sentPreview = true;
         continue;
       }
 
@@ -412,7 +431,7 @@ async function runActions(
     }
   }
 
-  return { extra, blockedByGaps, escalated };
+  return { extra, blockedByGaps, escalated, sentPreview };
 }
 
 /** Compact brief for the moderator who picks the conversation up. */
@@ -479,6 +498,65 @@ export async function runFunnelTurn(
 
     const { flow, resume } = decision;
     const prior = resume ? toEngineState(conv.funnelState, flow) : null;
+
+    // ── Awaiting payment ───────────────────────────────────────────────
+    // The teaser is out. Two things can arrive: a payment receipt (image), or
+    // words. Neither belongs to the step graph, so both are handled here.
+    if (prior && prior.vars[AWAITING_PAYMENT] === '1') {
+      if (input.hasMedia) {
+        // A screenshot at this point is almost certainly the transfer receipt.
+        // Confirming it is a MONEY decision and stays human — the owner kept
+        // InstaPay/VF-Cash with manual verification precisely so a person signs
+        // off. The funnel's job is to hand it over with full context.
+        await deps.escalate({
+          conversationId: input.conversationId,
+          brand: 'cveeez',
+          reason: 'complex_question',
+          reasonDetails:
+            `العميل بعت إيصال دفع للسيرة المولّدة (${PREVIEW_UNLOCK_PRICE_EGP}ج). `
+            + `راجع الإيصال واضغط تأكيد الدفع عشان السيرة الكاملة تتبعت.`,
+          aiSummary: summariseVars(prior.vars),
+          clientPhone: input.waId,
+          clientName: input.clientName,
+        });
+        await convRef.set({ awaitingPaymentReview: true, escalated: true, assignedToAi: false }, { merge: true });
+        await deliver(deps, input.waId, input.clientName, [{
+          kind: 'text',
+          text: 'وصلني الإيصال ✅ بنراجعه دلوقتي وهبعتلك السيرة كاملة (PDF + Word) خلال دقايق.',
+        }], () => { anythingSent = true; });
+        await persistState(input.conversationId, prior, false, false, input.wamid);
+        return { handled: true, escalated: true, stepId: prior.stepId };
+      }
+
+      // Any word that reads like "yes / go ahead / how do I pay" gets the
+      // payment details. Anything else is a question we should not guess at.
+      const said = (input.messageText || '').trim();
+      const wantsToPay = /تمام|ماشي|موافق|اوك|أوك|ok|ايوه|أيوه|ازاي ادفع|إزاي أدفع|طرق الدفع|هدفع|ادفع|أدفع|عايز|عاوز|يلا/i.test(said);
+      if (wantsToPay) {
+        const { PAYMENT_BLOCK } = await deps.pricingBlocks();
+        await deliver(deps, input.waId, input.clientName, [{
+          kind: 'text',
+          text: `تمام يا فندم 🤍 المبلغ ${PREVIEW_UNLOCK_PRICE_EGP} جنيه.\n\n${PAYMENT_BLOCK}`,
+        }], () => { anythingSent = true; });
+        await persistState(input.conversationId, prior, false, false, input.wamid);
+        return { handled: true, stepId: prior.stepId };
+      }
+
+      // Something else — a question, an objection, a change request. Hand it to
+      // a human rather than have a menu engine improvise about money.
+      await deps.escalate({
+        conversationId: input.conversationId,
+        brand: 'cveeez',
+        reason: 'complex_question',
+        reasonDetails: `العميل رد بعد معاينة السيرة برد مش واضح: "${said.slice(0, 150)}"`,
+        aiSummary: summariseVars(prior.vars),
+        clientPhone: input.waId,
+        clientName: input.clientName,
+      });
+      await convRef.set({ escalated: true, assignedToAi: false }, { merge: true });
+      await persistState(input.conversationId, prior, false, false, input.wamid);
+      return { handled: true, escalated: true, stepId: prior.stepId };
+    }
 
     // ── Gap loop ───────────────────────────────────────────────────────
     // We previously asked for missing fields. Treat this reply as the answer,
@@ -550,6 +628,15 @@ export async function runFunnelTurn(
         const gapMessage = actionResult.extra[actionResult.extra.length - 1];
         messages.length = 0;
         if (gapMessage) messages.push(gapMessage);
+      } else if (actionResult.sentPreview) {
+        // The teaser image carried its own call to action. Suppress the graph's
+        // terminal text so we don't contradict it, and keep the flow ALIVE:
+        // the client's next message is "تمام" / a payment screenshot, and it
+        // must reach the funnel rather than a generic AI that knows nothing
+        // about the offer or which CV it belongs to.
+        messages.length = 0;
+        nextState.completed = false;
+        nextState.vars[AWAITING_PAYMENT] = '1';
       }
     }
 

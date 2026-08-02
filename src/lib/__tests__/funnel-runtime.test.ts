@@ -401,6 +401,64 @@ async function main() {
     assert.equal(r.stepId, 'cv_type', 'the tap must be answered immediately');
   });
 
+  console.log('\n── after the teaser: the payment wait ──');
+
+  await test('the teaser suppresses the "team will deliver in 24h" message', async () => {
+    // The graph's terminal text is true when a HUMAN produces the CV, and
+    // flatly contradictory next to an image that just said "pay 150 to
+    // unlock" — the client would not know which of the two is real.
+    reset(nearlyDone(COMPLETE));
+    const r = await runFunnelTurn({ ...BASE, messageText: 'خلاص' });
+    assert.equal(r.handled, true);
+    const texts = sent.map((s) => s.text).join('\n');
+    assert.ok(!texts.includes('24 ساعة'), 'the 24h promise must not follow the paywall');
+    assert.equal(r.completed, false, 'the flow must stay alive to receive the payment');
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.__awaitingPayment, '1');
+  });
+
+  const awaitingPayment = () => ({
+    funnelState: {
+      flowId: 'main', flowVersion: 1, stepId: 'generate',
+      vars: { ...COMPLETE, cvTemplate: 'ats', cvLanguage: 'ar', __awaitingPayment: '1' },
+      repliesOnCurrentStep: 1, stepHistory: [],
+    },
+  });
+
+  await test('"تمام" after the teaser gets the payment details', async () => {
+    reset(awaitingPayment());
+    const r = await runFunnelTurn({ ...BASE, messageText: 'تمام' });
+    assert.equal(r.handled, true);
+    const texts = sent.map((s) => s.text).join('\n');
+    assert.ok(texts.includes('طرق الدفع'), 'must send how to pay');
+    assert.ok(texts.includes('150'), 'and restate the amount');
+    assert.equal(escalations.length, 0, 'no human needed just to quote a price');
+  });
+
+  await test('a receipt image goes to a human — money decisions are not automated', async () => {
+    // The owner deliberately kept InstaPay/VF-Cash with manual verification so
+    // a person signs off on money. The funnel's job is to hand it over with
+    // full context, not to approve it.
+    reset(awaitingPayment());
+    const r = await runFunnelTurn({ ...BASE, messageText: '', hasMedia: true });
+    assert.equal(r.escalated, true);
+    assert.equal(patched('awaitingPaymentReview'), true);
+    assert.ok(sent.some((s) => s.text.includes('وصلني الإيصال')), 'the client must be acknowledged');
+  });
+
+  await test('an unclear reply after the teaser escalates instead of improvising', async () => {
+    reset(awaitingPayment());
+    const r = await runFunnelTurn({ ...BASE, messageText: 'ينفع أغير التصميم وأخصم من السعر؟' });
+    assert.equal(r.escalated, true, 'a menu engine must not negotiate on money');
+    assert.equal(escalations.length, 1);
+  });
+
+  await test('the payment wait does not advance the flow or reset the stall counter', async () => {
+    reset(awaitingPayment());
+    await runFunnelTurn({ ...BASE, messageText: 'تمام' });
+    assert.equal(patched('funnelState.lastAdvancedAt'), undefined);
+  });
+
   console.log(`\n${passed} assertions passed.\n`);
 }
 
