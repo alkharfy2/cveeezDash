@@ -408,11 +408,28 @@ async function main() {
     assert.ok(!sent.some((s) => s.text.includes('قريت سيرتك')), 'and must not claim it read anything');
   });
 
-  await test('media on a NON-upload step is not sent to the importer', async () => {
-    // A payment receipt arriving mid-flow must not be parsed as a CV.
+  await test('a CV sent at ANY collection step is read, not just at the upload step', async () => {
+    // Clients send the file whenever it occurs to them. The importer rejects
+    // non-CVs, so reading it costs one cheap call rather than a wrong answer.
     reset({ funnelState: { flowId: 'main', flowVersion: 1, stepId: 'ask_email', vars: {}, repliesOnCurrentStep: 1, stepHistory: [] } });
-    await runFunnelTurn({ ...BASE, messageText: '', hasMedia: true, mediaId: 'm', mediaMime: 'image/jpeg' });
-    assert.equal(importCalls, 0);
+    importResult = { clientEmail: 'said@example.com' };
+    await runFunnelTurn({ ...BASE, messageText: '', hasMedia: true, mediaId: 'm', mediaMime: 'application/pdf' });
+    assert.equal(importCalls, 1);
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientEmail, 'said@example.com');
+  });
+
+  await test('sending the file INSTEAD of tapping "أيوه" is understood', async () => {
+    // Answering "عندك سيرة قديمة؟" with the actual file is more definitive than
+    // the button. Replying "اختار من القايمة" to that is obtuse.
+    reset({ funnelState: { flowId: 'main', flowVersion: 1, stepId: 'has_old_cv', vars: { cvTemplate: 'ats' }, repliesOnCurrentStep: 1, stepHistory: [] } });
+    importResult = { clientName: 'Said', clientJobTitle: 'HR' };
+    const r = await runFunnelTurn({ ...BASE, messageText: '', hasMedia: true, mediaId: 'm', mediaMime: 'application/pdf' });
+    assert.equal(r.handled, true);
+    assert.notEqual(r.stepId, 'upload_cv', 'must not ask for the file they just sent');
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.oldCvFile, 'pending', 'the upload step was consumed');
+    assert.equal(vars.clientName, 'Said');
   });
 
   await test('an uploaded CV advances even though the media URL is not resolved yet', async () => {

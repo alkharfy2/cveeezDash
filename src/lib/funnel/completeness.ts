@@ -76,19 +76,27 @@ const SOFT_CHECKS = 6;     // dates, skills, english, linkedin, achievements, co
 const BLOCKING_WEIGHT = 60;
 const SOFT_WEIGHT = 40;
 
+/**
+ * "I have none" / "that's everything" — an ANSWER, not content.
+ *
+ * `خلاص` and `تمام` are in here because the flow's own optional-extras question
+ * literally instructs the client to type them ("ولو مفيش اكتب خلاص"). Without
+ * them, the word the client was TOLD to send was treated as real data and would
+ * have been printed on their CV as an achievement.
+ */
+const NONE_ANSWER = /^(لا|لأ|مفيش|مفيش حاجة|مفيش حاجه|معنديش|ما\s?عندي|مش\s?موجود|خلاص|تمام|كده تمام|ولا حاجة|ولا حاجه|none|no|nothing|n\/a|na)$/i;
+
 function filled(v: string | undefined): boolean {
   if (!v) return false;
   const t = v.trim();
   if (t.length < 2) return false;
-  // Clients type "لا" / "مفيش" / "معنديش" to mean "I have none" — that is an
-  // ANSWER, not data. Treat it as answered-but-empty so we stop re-asking.
-  return !/^(لا|لأ|مفيش|معنديش|ما\s?عندي|مش\s?موجود|none|no|n\/a)$/i.test(t);
+  return !NONE_ANSWER.test(t);
 }
 
 /** Explicit "I have none" — answered, so don't re-ask, but don't count as content. */
 export function answeredAsNone(v: string | undefined): boolean {
   if (!v) return false;
-  return /^(لا|لأ|مفيش|معنديش|ما\s?عندي|مش\s?موجود|none|no|n\/a)$/i.test(v.trim());
+  return NONE_ANSWER.test(v.trim());
 }
 
 function hasAnyExperience(d: CvDataInput): boolean {

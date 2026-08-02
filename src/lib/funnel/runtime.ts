@@ -16,7 +16,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { shouldFunnelHandle, funnelPreflight, FUNNEL_SENT_BY, type FunnelSkipReason } from './gate';
 import { startFlow, advanceFlow, renderStep, type EngineState, type OutboundMessage } from './engine';
-import { checkCompleteness, collectedFactKeys, type CvDataInput } from './completeness';
+import { checkCompleteness, collectedFactKeys, answeredAsNone, type CvDataInput } from './completeness';
 import type { FunnelAction, FunnelFlow } from './schema';
 
 export interface FunnelTurnInput {
@@ -162,8 +162,19 @@ function varsToCvData(vars: Record<string, string>): CvDataInput {
     englishLevel: vars.englishLevel,
     // The flow asks for every optional field in ONE message; whatever the client
     // wrote lands here and counts as an answer for all of them.
-    achievements: vars.achievements || vars.extras,
+    // The flow asks for every optional field in ONE message; whatever the
+    // client wrote lands here. Dropped when it is a "none" answer — the flow
+    // TELLS them to type "خلاص", and that word must never reach the CV.
+    achievements: pickContent(vars.achievements, vars.extras),
   };
+}
+
+/** First value that is actual content rather than a "مفيش / خلاص" reply. */
+function pickContent(...values: (string | undefined)[]): string | undefined {
+  for (const v of values) {
+    if (v && v.trim() && !answeredAsNone(v)) return v;
+  }
+  return undefined;
 }
 
 /**
@@ -739,8 +750,13 @@ export async function runFunnelTurn(
     // CV اللي بعتهولك" three times because we asked anyway.
     let importedCount = 0;
     if (prior && input.hasMedia && input.mediaId) {
-      const currentStep = flow.steps.find((s) => s.id === prior.stepId);
-      if (currentStep?.type === 'file_upload') {
+      // Any file arriving during data collection is worth reading, not just one
+      // that lands exactly on the upload step. Clients send their CV at the
+      // menu, at the name question, whenever it occurs to them — and the
+      // importer rejects anything that is not a CV, so a stray photo costs one
+      // cheap call rather than a wrong answer. Payment receipts never reach
+      // here: the awaiting-payment branch returns well above this.
+      {
         const imported = await deps.importCv(input.mediaId, input.mediaMime || 'application/pdf');
         for (const [k, v] of Object.entries(imported)) {
           // The client's own typed answers win over anything read off the file:

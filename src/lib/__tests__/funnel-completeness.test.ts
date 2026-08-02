@@ -81,6 +81,23 @@ test('phone alone satisfies the contact requirement (no email needed)', () => {
 
 console.log('\n── "I have none" is an ANSWER, not a gap ──');
 
+test('"خلاص" counts as an answer — the flow TELLS the client to type it', () => {
+  // ask_extras says: 'ولو مفيش اكتب "خلاص"'. Before this, that exact word was
+  // treated as real content and would have been printed on the CV as an
+  // achievement — we instructed the client into a bug.
+  for (const v of ['خلاص', 'تمام', 'مفيش حاجة', 'ولا حاجة', 'nothing']) {
+    assert.equal(answeredAsNone(v), true, `"${v}" should count as answered`);
+  }
+  const r = checkCompleteness({
+    clientName: 'أحمد محمد',
+    clientJobTitle: 'محاسب',
+    clientEmail: 'a@b.com',
+    clientEducation: 'تجارة 2018',
+    achievements: 'خلاص',
+  });
+  assert.ok(!collectedFactKeys(r ? { achievements: 'خلاص' } : {}).includes('achievements'));
+});
+
 test('answeredAsNone recognises the real Arabic refusals from the live thread', () => {
   // Verbatim client replies from conversation 201151082869.
   for (const v of ['معنديش والله'.replace(' والله', ''), 'مفيش', 'لا', 'ما عندي', 'none', 'N/A']) {

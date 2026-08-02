@@ -322,7 +322,20 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
   let nextStepId: string | undefined;
 
   if (current.type === 'list' || current.type === 'buttons') {
-    const picked = matchOption(current.options || [], input);
+    let picked = matchOption(current.options || [], input);
+
+    // A client asked "عندك سيرة قديمة؟" very often just SENDS the file instead
+    // of tapping "أيوه". Answering that with "اختار من القايمة" is obtuse — they
+    // answered more definitively than the button would have. When a file
+    // arrives at a menu and one of its options leads to a file_upload step,
+    // that option is what they meant.
+    if (!picked && input.hasMedia) {
+      picked = (current.options || []).find((o) => {
+        const target = o.next ? stepById(flow, o.next) : undefined;
+        return target?.type === 'file_upload';
+      }) || null;
+    }
+
     if (!picked) {
       // Re-prompt rather than guess. The stall counter grows, and after
       // FUNNEL_STALL_REPLIES the escalation rule hands over to a human.
@@ -339,6 +352,16 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
     if (picked.set) Object.assign(vars, picked.set);
     if (current.saveAs) vars[current.saveAs] = picked.id;
     nextStepId = picked.next || current.next;
+
+    // The client already sent the file, so consume the upload step here rather
+    // than parking on it and asking for the file they just sent.
+    if (input.hasMedia) {
+      const target = nextStepId ? stepById(flow, nextStepId) : undefined;
+      if (target?.type === 'file_upload') {
+        if (target.saveAs) vars[target.saveAs] = input.mediaUrl || 'pending';
+        nextStepId = target.next;
+      }
+    }
   } else if (current.type === 'file_upload') {
     // `hasMedia` alone is enough to advance. The URL is NOT required: the
     // dashboard's media handler downloads and uploads the file on a separate
