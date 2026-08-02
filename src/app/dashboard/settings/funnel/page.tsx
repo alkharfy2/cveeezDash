@@ -224,7 +224,9 @@ export default function FunnelSettingsPage() {
     try {
       const res = await apiFetch('/api/funnel/test-send', { method: 'POST', body: JSON.stringify({ phone: testPhone }) });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.details || data.error || 'فشل');
+      // `hint` tells the admin where to fix a rejected number; `details` carries
+      // Meta's own rejection text, which names the exact field that broke.
+      if (!res.ok) throw new Error(data.hint || data.details || data.error || 'فشل');
       toast({ title: 'اتبعت ✅', description: `${data.sentCount} رسالة — شوف واتساب` });
     } catch (e) {
       toast({ variant: 'destructive', title: 'فشل الإرسال', description: e instanceof Error ? e.message : '' });

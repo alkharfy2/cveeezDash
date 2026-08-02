@@ -21,7 +21,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { getFlow } from '@/lib/funnel/store';
 import { DEFAULT_FLOW_ID } from '@/lib/funnel/default-flow';
 import { startFlow, type OutboundMessage } from '@/lib/funnel/engine';
-import { normalizePhoneNumberToE164 } from '@/lib/phone';
+import { safeNormalizePhone } from '@/lib/phone';
 
 export const runtime = 'nodejs';
 export const maxDuration = 30;
@@ -29,6 +29,42 @@ export const maxDuration = 30;
 /** Per-admin cooldown — a test button is easy to lean on. */
 const COOLDOWN_MS = 10_000;
 const lastSendByAdmin = new Map<string, number>();
+
+/**
+ * Find a staff member by phone number.
+ *
+ * Two things made the naive version match nobody:
+ *
+ *  1. WRONG FIELD. Staff docs store the number under `phoneNumber`
+ *     (provision-user.ts), not `phone` — `phone` is what the CLIENT-side
+ *     collections use. Querying a field that does not exist on the document
+ *     returns an empty set with no error, so every number looked "not staff".
+ *
+ *  2. FORMAT. provisionStaffUser normalises to E.164 ("+2010…"), but records
+ *     created before that helper existed, or imported by hand, can hold the
+ *     local Egyptian form ("010…") or bare digits. All three are the same
+ *     person, so all three are tried.
+ *
+ * Firestore cannot OR across different fields in one query, hence two passes.
+ */
+async function findStaffByPhone(
+  e164: string,
+  digits: string,
+): Promise<{ role?: string } | null> {
+  const local = digits.startsWith('20') ? `0${digits.slice(2)}` : digits;
+  const candidates = Array.from(new Set([e164, digits, local, `+${digits}`]));
+
+  const db = getAdminDb();
+  for (const field of ['phoneNumber', 'phone']) {
+    const snap = await db
+      .collection('users')
+      .where(field, 'in', candidates)
+      .limit(1)
+      .get();
+    if (!snap.empty) return snap.docs[0].data() as { role?: string };
+  }
+  return null;
+}
 
 async function sendOne(to: string, msg: OutboundMessage): Promise<string> {
   const api = await import('@/lib/whatsapp-api');
@@ -57,7 +93,10 @@ export async function POST(request: NextRequest) {
   const flowId = String((body as { id?: unknown })?.id || DEFAULT_FLOW_ID);
   const rawPhone = String((body as { phone?: unknown })?.phone || '').trim();
 
-  const phone = normalizePhoneNumberToE164(rawPhone);
+  // safeNormalize, not the throwing variant: normalizePhoneNumberToE164 raises
+  // on an out-of-range digit count, which would surface as an unhandled 500
+  // instead of a clean "رقم غير صالح".
+  const phone = safeNormalizePhone(rawPhone);
   if (!phone) {
     return NextResponse.json({ error: 'رقم غير صالح' }, { status: 400 });
   }
@@ -65,19 +104,19 @@ export async function POST(request: NextRequest) {
   // Only ever to a staff number. Without this the settings page becomes an
   // unlogged channel for messaging any customer, bypassing the inbox entirely.
   const digits = phone.replace(/\D/g, '');
-  const staffSnap = await getAdminDb()
-    .collection('users')
-    .where('phone', 'in', [phone, digits, `+${digits}`])
-    .limit(1)
-    .get();
-  if (staffSnap.empty) {
+  const staff = await findStaffByPhone(phone, digits);
+  if (!staff) {
     return NextResponse.json(
-      { error: 'الرقم ده مش مسجّل لموظف — الاختبار بيتبعت لأرقام الفريق فقط' },
+      {
+        error: 'الرقم ده مش مسجّل لموظف — الاختبار بيتبعت لأرقام الفريق فقط',
+        // The admin is looking at their own dashboard: tell them exactly where
+        // to fix it instead of leaving them guessing at the format.
+        hint: `دوّرنا على ${phone} في صفحة المستخدمين ومالقيناهوش. تأكد إن الرقم متسجّل في حساب الموظف (لوحة التحكم ← المستخدمين).`,
+      },
       { status: 403 },
     );
   }
-  const staffRole = staffSnap.docs[0].data()?.role;
-  if (!staffRole) {
+  if (!staff.role) {
     return NextResponse.json({ error: 'الرقم ده مش مسجّل لموظف' }, { status: 403 });
   }
 
