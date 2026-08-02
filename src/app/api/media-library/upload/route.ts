@@ -106,16 +106,17 @@ export async function POST(request: NextRequest) {
       uploadedBy: decoded.uid,
       uploadedByName: (userData.name as string) || (userData.displayName as string) || (decoded.email as string) || 'مستخدم',
       brandScope: effectiveScope,
-      folderId,
+      // Only pass the key when there IS a folder — an explicit `folderId: undefined` is a value
+      // Firestore refuses, not an absent field.
+      ...(folderId ? { folderId } : {}),
     });
     if (folderId) await refreshFolderMeta(folderId); // keep the folder's cover + count current
 
     return NextResponse.json({ success: true, id, r2Url });
   } catch (err) {
+    // Log the real error; show the operator Arabic. This used to return err.message verbatim,
+    // which is how a raw Firestore SDK sentence ended up in the dashboard's alert box.
     console.error('[media-library] upload error', err);
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'فشل الرفع' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'فشل الرفع — حصلت مشكلة على الخادم، جرّب تاني' }, { status: 500 });
   }
 }

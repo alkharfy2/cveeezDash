@@ -80,10 +80,17 @@ export async function addMediaLibraryItem(input: {
   brandScope?: string; // gateway brand id, or omit/'global' for the shared official library
   folderId?: string; // catalog folder this item belongs to (omit = loose/flat library)
 }): Promise<string> {
+  // folderId/brandScope are pulled OUT of the spread on purpose. `{ ...input }` copies a key even
+  // when its value is undefined, so a caller that passes `folderId` explicitly — as the dashboard
+  // upload route does, where it is undefined for a loose (not-in-a-folder) item — left
+  // `folderId: undefined` in the document and Firestore rejected the whole write with
+  // "Cannot use 'undefined' as a Firestore value (found in field 'folderId')". The conditional
+  // spread below could never remove a key the earlier spread had already added.
+  const { folderId, brandScope, ...rest } = input;
   const ref = await getFirestore().collection(COLLECTION).add({
-    ...input,
-    brandScope: input.brandScope || 'global',
-    ...(input.folderId ? { folderId: input.folderId } : {}),
+    ...rest,
+    brandScope: brandScope || 'global',
+    ...(folderId ? { folderId } : {}),
     createdAt: Timestamp.now(),
   });
   return ref.id;

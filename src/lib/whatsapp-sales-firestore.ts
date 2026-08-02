@@ -398,8 +398,13 @@ export async function saveSalesAiSuggestion(data: {
   suggestedAction?: string;
 }): Promise<void> {
   const db = getDb();
+  // suggestedAction is optional and the sales webhook forwards it unconditionally, so an AI reply
+  // that doesn't set one would put `suggestedAction: undefined` in the document — a value Firestore
+  // refuses, which would throw away the whole suggestion instead of saving it without the field.
+  const { suggestedAction, ...rest } = data;
   await db.collection('sales_ai_suggestions').add({
-    ...data,
+    ...rest,
+    ...(suggestedAction ? { suggestedAction } : {}),
     channel: 'sales',
     createdAt: Timestamp.now(),
     status: 'pending',

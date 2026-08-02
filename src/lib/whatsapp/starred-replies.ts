@@ -21,8 +21,13 @@ export async function starReply(data: {
 }): Promise<string> {
   const db = getDb();
   const now = Timestamp.now();
+  // `channel` is destructured straight out of the POST body (starred-replies/route.ts:39) and
+  // forwarded unconditionally, so a request that omits it would spread `channel: undefined` into
+  // the document — which Firestore rejects outright, failing the whole star with an opaque 500.
+  const { channel, ...rest } = data;
   const docRef = await db.collection('ai_starred_replies').add({
-    ...data,
+    ...rest,
+    ...(channel ? { channel } : {}),
     starredAt: now,
   });
   return docRef.id;
