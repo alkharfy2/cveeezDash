@@ -1,0 +1,271 @@
+/**
+ * Unit tests for the funnel gate — the single decision of whether the smart
+ * funnel handles an inbound message.
+ *
+ * Run: npx tsx src/lib/__tests__/funnel-gate.test.ts
+ * (Project has no test runner configured; these are assertion-based scripts.)
+ *
+ * This is the highest-consequence logic in the feature: it decides whether a
+ * real customer talks to a script or to the existing system, and it is the
+ * thing the owner reaches for when something looks wrong. Firestore is stubbed
+ * via module mocking so every branch is exercised without a live database.
+ */
+
+import assert from 'node:assert';
+import Module from 'node:module';
+
+// ── Stub the two modules the gate reads from, BEFORE importing it ──
+interface RuntimeDoc { killed?: boolean; enabledAt?: number }
+let runtimeDoc: RuntimeDoc = {};
+let runtimeThrows = false;
+let activeFlow: unknown = { id: 'main', name: 'f', enabled: true, entryStepId: 'a', steps: [], version: 1 };
+
+const originalResolve = (Module as unknown as { _resolveFilename: (...a: unknown[]) => string })._resolveFilename;
+const originalLoad = (Module as unknown as { _load: (...a: unknown[]) => unknown })._load;
+
+(Module as unknown as { _load: (...a: unknown[]) => unknown })._load = function (
+  this: unknown,
+  request: string,
+  ...rest: unknown[]
+) {
+  if (request.includes('firebase-admin')) {
+    return {
+      getAdminDb: () => ({
+        collection: () => ({
+          doc: () => ({
+            get: async () => {
+              if (runtimeThrows) throw new Error('firestore down');
+              return { data: () => runtimeDoc };
+            },
+            set: async () => undefined,
+          }),
+        }),
+      }),
+    };
+  }
+  if (request.endsWith('/store') || request.endsWith('funnel/store')) {
+    return { getActiveFlow: async () => activeFlow };
+  }
+  return originalLoad.call(this, request, ...rest);
+} as typeof originalLoad;
+void originalResolve;
+
+type GateModule = typeof import('../funnel/gate');
+type GateConversation = GateModule['shouldFunnelHandle'] extends (c: infer C) => unknown ? C : never;
+
+const gate = require('../funnel/gate') as GateModule;
+const { shouldFunnelHandle, invalidateRuntimeCache } = gate;
+
+let passed = 0;
+function test(name: string, fn: () => Promise<void> | void) {
+  return Promise.resolve()
+    .then(fn)
+    .then(() => {
+      passed++;
+      console.log(`  ✅ ${name}`);
+    })
+    .catch((e) => {
+      console.error(`  ❌ ${name}`);
+      console.error(`     ${e instanceof Error ? e.message : String(e)}`);
+      process.exitCode = 1;
+    });
+}
+
+const HOUR = 60 * 60 * 1000;
+const ENABLED_AT = Date.now() - 2 * HOUR;
+
+/** A conversation that SHOULD pass the gate — tests mutate one field at a time. */
+function newConv(overrides: Partial<GateConversation> = {}): GateConversation {
+  return { createdAt: Date.now() - HOUR, ...overrides };
+}
+
+function reset() {
+  runtimeDoc = { killed: false, enabledAt: ENABLED_AT };
+  runtimeThrows = false;
+  activeFlow = { id: 'main', name: 'f', enabled: true, entryStepId: 'a', steps: [], version: 1 };
+  delete process.env.FUNNEL_KILL_SWITCH;
+  invalidateRuntimeCache();
+}
+
+async function main() {
+  console.log('\n── the happy path ──');
+
+  await test('a conversation started after the cutoff runs the funnel', async () => {
+    reset();
+    const d = await shouldFunnelHandle(newConv());
+    assert.equal(d.run, true);
+    if (d.run) assert.equal(d.resume, false);
+  });
+
+  console.log('\n── the kill switch ──');
+
+  await test('the env break-glass switch stops everything, with no Firestore read', async () => {
+    reset();
+    process.env.FUNNEL_KILL_SWITCH = '1';
+    // Make Firestore fail: if the env check did any I/O this would not be clean.
+    runtimeThrows = true;
+    const d = await shouldFunnelHandle(newConv());
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'env_kill_switch');
+  });
+
+  await test('the dashboard kill switch stops the funnel', async () => {
+    reset();
+    runtimeDoc = { killed: true, enabledAt: ENABLED_AT };
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv());
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'runtime_killed');
+  });
+
+  await test('the kill switch stops clients who are ALREADY mid-funnel too', async () => {
+    // The whole point of an emergency stop: it must not leave the clients
+    // already inside the broken thing still inside it.
+    reset();
+    runtimeDoc = { killed: true, enabledAt: ENABLED_AT };
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv({
+      funnelState: { stepId: 'ask_name', lastAdvancedAt: Date.now() - 60_000 },
+    }));
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'runtime_killed');
+  });
+
+  await test('a Firestore failure FAILS CLOSED — the funnel stays off', async () => {
+    reset();
+    runtimeThrows = true;
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv());
+    assert.equal(d.run, false, 'must not run when the switch is unreadable');
+    if (!d.run) assert.equal(d.reason, 'runtime_killed');
+  });
+
+  await test('releasing the kill switch lets the funnel run again', async () => {
+    reset();
+    runtimeDoc = { killed: true, enabledAt: ENABLED_AT };
+    invalidateRuntimeCache();
+    assert.equal((await shouldFunnelHandle(newConv())).run, false);
+
+    runtimeDoc = { killed: false, enabledAt: ENABLED_AT };
+    invalidateRuntimeCache();
+    assert.equal((await shouldFunnelHandle(newConv())).run, true);
+  });
+
+  console.log('\n── rollout mode: new conversations only ──');
+
+  await test('a conversation that started BEFORE the funnel was enabled is skipped', async () => {
+    reset();
+    // Someone mid-negotiation with a human must not suddenly get a menu.
+    const d = await shouldFunnelHandle(newConv({ createdAt: ENABLED_AT - HOUR }));
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'pre_existing_conversation');
+  });
+
+  await test('with no cutoff recorded, nothing runs', async () => {
+    reset();
+    runtimeDoc = { killed: false };
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv());
+    assert.equal(d.run, false);
+  });
+
+  await test('an old conversation ALREADY in the funnel keeps going', async () => {
+    reset();
+    // Once someone is inside, the cutoff is irrelevant — dropping them
+    // mid-question because of a timestamp would be worse than either policy.
+    const d = await shouldFunnelHandle(newConv({
+      createdAt: ENABLED_AT - 10 * HOUR,
+      funnelState: { stepId: 'ask_email', lastAdvancedAt: Date.now() - 60_000 },
+    }));
+    assert.equal(d.run, true);
+    if (d.run) assert.equal(d.resume, true);
+  });
+
+  await test('a client who finished the funnel is handed back to the normal path', async () => {
+    reset();
+    const d = await shouldFunnelHandle(newConv({ funnelState: { stepId: 'done', completed: true } }));
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'pre_existing_conversation');
+  });
+
+  await test('a funnel position idle > 24h restarts instead of resuming', async () => {
+    reset();
+    const d = await shouldFunnelHandle(newConv({
+      funnelState: { stepId: 'ask_email', lastAdvancedAt: Date.now() - 30 * HOUR },
+    }));
+    assert.equal(d.run, true);
+    if (d.run) assert.equal(d.resume, false, 'a client back after days must not resume at question 4');
+  });
+
+  console.log('\n── never speak over a human ──');
+
+  await test('a human reply in the last 12h silences the funnel', async () => {
+    reset();
+    const d = await shouldFunnelHandle(newConv({ lastHumanReplyAt: Date.now() - HOUR }));
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'human_in_thread');
+  });
+
+  await test('a human reply 20h ago no longer silences it', async () => {
+    reset();
+    const d = await shouldFunnelHandle(newConv({ lastHumanReplyAt: Date.now() - 20 * HOUR }));
+    assert.equal(d.run, true);
+  });
+
+  await test('the human check beats an in-flight funnel', async () => {
+    // A moderator stepping into a funnel conversation takes it over. The funnel
+    // must go quiet even though the client is mid-flow.
+    reset();
+    const d = await shouldFunnelHandle(newConv({
+      lastHumanReplyAt: Date.now() - 60_000,
+      funnelState: { stepId: 'ask_name', lastAdvancedAt: Date.now() - 120_000 },
+    }));
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'human_in_thread');
+  });
+
+  console.log('\n── other stop conditions ──');
+
+  await test('an escalated conversation is skipped', async () => {
+    reset();
+    const d = await shouldFunnelHandle(newConv({ escalated: true }));
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'escalated');
+  });
+
+  await test('an opted-out client is skipped', async () => {
+    reset();
+    const d = await shouldFunnelHandle(newConv({ optedOut: true }));
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'opted_out');
+  });
+
+  await test('a conversation with the AI paused is skipped', async () => {
+    reset();
+    const d = await shouldFunnelHandle(newConv({ aiPaused: true }));
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'ai_paused');
+  });
+
+  await test('a disabled flow means no funnel', async () => {
+    reset();
+    activeFlow = null; // getActiveFlow returns null when disabled or absent
+    const d = await shouldFunnelHandle(newConv());
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'no_active_flow');
+  });
+
+  await test('Firestore Timestamp objects are accepted, not just numbers', async () => {
+    reset();
+    const asTs = (ms: number) => ({ toMillis: () => ms });
+    const d = await shouldFunnelHandle({
+      createdAt: asTs(Date.now() - HOUR),
+      lastHumanReplyAt: asTs(Date.now() - 20 * HOUR),
+    });
+    assert.equal(d.run, true);
+  });
+
+  console.log(`\n${passed} assertions passed.\n`);
+}
+
+void main();

@@ -1,0 +1,203 @@
+/**
+ * The single decision point: should the smart funnel handle this message?
+ *
+ * Everything that can stop the funnel lives here, in one readable function, so
+ * "why did/didn't the funnel run for this client?" has one answer and one place
+ * to look. The webhook calls this and does nothing funnel-related if it says no.
+ *
+ * Ordered cheapest-first: an env flag costs nothing, a cached kill switch costs
+ * a Firestore read every few seconds, the flow body costs one per minute.
+ *
+ * ── The kill switch ──────────────────────────────────────────────────────
+ * Three independent layers, because the one that is easiest to reach is not
+ * the one that survives the worst failure:
+ *
+ *   1. FUNNEL_KILL_SWITCH=1  (env)      — absolute, zero reads, survives a
+ *                                          Firestore outage. Needs a redeploy,
+ *                                          so it is the break-glass option.
+ *   2. whatsapp_settings/funnel_runtime — the dashboard button. Takes effect
+ *                                          everywhere within KILL_TTL_MS.
+ *   3. funnel_flows/{id}.enabled        — the per-flow switch on the editor.
+ *
+ * Any one of them being off stops the funnel. That asymmetry is deliberate:
+ * turning it OFF must be easy and fast, turning it ON must be explicit.
+ */
+
+import { getAdminDb } from '@/lib/firebase-admin';
+import { getActiveFlow } from './store';
+import type { FunnelFlow } from './schema';
+
+const RUNTIME_DOC = 'funnel_runtime';
+const RUNTIME_COLLECTION = 'whatsapp_settings';
+
+/**
+ * Kill-switch cache TTL. Short on purpose and separate from the flow-body cache
+ * (60s): an emergency stop that takes a minute to reach every serverless
+ * instance is not an emergency stop. The doc is three fields, so re-reading it
+ * every few seconds is negligible next to what the AI pipeline already spends.
+ */
+const KILL_TTL_MS = 10_000;
+
+/** A funnel position older than this restarts instead of resuming. */
+const STALE_FUNNEL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How long after a human reply the funnel stays quiet. Owner rule: if a
+ * moderator is in the thread, the AI says nothing at all.
+ */
+const HUMAN_SILENCE_MS = 12 * 60 * 60 * 1000;
+
+export interface FunnelRuntimeState {
+  killed: boolean;
+  killedAt?: number;
+  killedBy?: string;
+  /** When the funnel was last switched on — the cutoff for "new conversations only". */
+  enabledAt?: number;
+}
+
+let killCache: { state: FunnelRuntimeState; at: number } | null = null;
+
+export function invalidateRuntimeCache(): void {
+  killCache = null;
+}
+
+export async function getFunnelRuntime(): Promise<FunnelRuntimeState> {
+  if (killCache && Date.now() - killCache.at < KILL_TTL_MS) return killCache.state;
+  try {
+    const snap = await getAdminDb().collection(RUNTIME_COLLECTION).doc(RUNTIME_DOC).get();
+    const data = snap.data() || {};
+    const state: FunnelRuntimeState = {
+      killed: data.killed === true,
+      killedAt: typeof data.killedAt === 'number' ? data.killedAt : undefined,
+      killedBy: typeof data.killedBy === 'string' ? data.killedBy : undefined,
+      enabledAt: typeof data.enabledAt === 'number' ? data.enabledAt : undefined,
+    };
+    killCache = { state, at: Date.now() };
+    return state;
+  } catch (err) {
+    // FAIL CLOSED. If we cannot read the switch we cannot know it wasn't
+    // flipped, and the cost of wrongly staying off (the existing AI answers,
+    // as it does today) is far lower than the cost of wrongly staying on.
+    console.error('[funnel/gate] runtime read failed — treating as killed', err);
+    return { killed: true };
+  }
+}
+
+export async function setFunnelKilled(killed: boolean, by: string): Promise<void> {
+  await getAdminDb().collection(RUNTIME_COLLECTION).doc(RUNTIME_DOC).set(
+    { killed, killedAt: Date.now(), killedBy: by },
+    { merge: true },
+  );
+  invalidateRuntimeCache();
+}
+
+/** Stamp the "new conversations only" cutoff. Called when the flow is enabled. */
+export async function markFunnelEnabledNow(): Promise<void> {
+  await getAdminDb().collection(RUNTIME_COLLECTION).doc(RUNTIME_DOC).set(
+    { enabledAt: Date.now() },
+    { merge: true },
+  );
+  invalidateRuntimeCache();
+}
+
+export type FunnelSkipReason =
+  | 'env_kill_switch'
+  | 'runtime_killed'
+  | 'no_active_flow'
+  | 'pre_existing_conversation'
+  | 'human_in_thread'
+  | 'escalated'
+  | 'opted_out'
+  | 'ai_paused';
+
+export type FunnelDecision =
+  | { run: false; reason: FunnelSkipReason }
+  | { run: true; flow: FunnelFlow; resume: boolean };
+
+/** The conversation fields the gate needs. Kept structural so callers can pass raw data. */
+export interface GateConversation {
+  createdAt?: { toMillis?: () => number } | number | null;
+  funnelState?: { stepId?: string; completed?: boolean; lastAdvancedAt?: { toMillis?: () => number } | number } | null;
+  lastHumanReplyAt?: { toMillis?: () => number } | number | null;
+  escalated?: boolean;
+  assignedToAi?: boolean;
+  optedOut?: boolean;
+  aiPaused?: boolean;
+}
+
+function toMillis(v: unknown): number {
+  if (typeof v === 'number') return v;
+  const ts = v as { toMillis?: () => number } | null | undefined;
+  return ts?.toMillis?.() ?? 0;
+}
+
+/**
+ * Decide whether the funnel handles this inbound message.
+ *
+ * Rollout mode is "new conversations only" (owner decision): a conversation
+ * qualifies only if it started AFTER the funnel was switched on. Threads that
+ * were already mid-negotiation when the switch flipped keep their existing
+ * handling — a client who was talking to a human about pricing must not
+ * suddenly be handed a menu. Once a conversation HAS funnel state it always
+ * continues, even past a later re-enable.
+ */
+export async function shouldFunnelHandle(conv: GateConversation): Promise<FunnelDecision> {
+  // 1. Break-glass env switch — no I/O, works even if Firestore is down.
+  if (process.env.FUNNEL_KILL_SWITCH === '1') {
+    return { run: false, reason: 'env_kill_switch' };
+  }
+
+  // 2. Never speak over a human. Checked before the flow read because it is the
+  //    rule most likely to be violated in a way a customer actually notices.
+  const lastHuman = toMillis(conv.lastHumanReplyAt);
+  if (lastHuman && Date.now() - lastHuman < HUMAN_SILENCE_MS) {
+    return { run: false, reason: 'human_in_thread' };
+  }
+  if (conv.escalated === true) return { run: false, reason: 'escalated' };
+  if (conv.optedOut === true) return { run: false, reason: 'opted_out' };
+  if (conv.aiPaused === true) return { run: false, reason: 'ai_paused' };
+
+  // 3. The dashboard kill switch.
+  const runtime = await getFunnelRuntime();
+  if (runtime.killed) return { run: false, reason: 'runtime_killed' };
+
+  // 4. The flow itself must exist and be enabled.
+  const flow = await getActiveFlow();
+  if (!flow) return { run: false, reason: 'no_active_flow' };
+
+  // 5. Already inside the funnel → always continue, regardless of the cutoff.
+  const state = conv.funnelState;
+  if (state?.stepId && !state.completed) {
+    const lastAdvanced = toMillis(state.lastAdvancedAt);
+    // A client who vanished mid-flow and came back days later should not be
+    // answered as though they were still on question 4 of 8. Restart clean —
+    // collected answers are preserved by the engine's skipIfSet.
+    const stale = lastAdvanced > 0 && Date.now() - lastAdvanced > STALE_FUNNEL_MS;
+    return { run: true, flow, resume: !stale };
+  }
+  if (state?.completed) {
+    // Finished the funnel already — the normal AI/human path owns them now.
+    return { run: false, reason: 'pre_existing_conversation' };
+  }
+
+  // 6. Rollout gate: new conversations only.
+  const cutoff = runtime.enabledAt || 0;
+  const created = toMillis(conv.createdAt);
+  if (!cutoff || !created || created < cutoff) {
+    return { run: false, reason: 'pre_existing_conversation' };
+  }
+
+  return { run: true, flow, resume: false };
+}
+
+/** Arabic labels for the skip reasons — used by the settings page diagnostics. */
+export const SKIP_REASON_LABELS: Record<FunnelSkipReason, string> = {
+  env_kill_switch: 'مقفول من متغيّر البيئة (FUNNEL_KILL_SWITCH)',
+  runtime_killed: 'مقفول من زر الإيقاف',
+  no_active_flow: 'مفيش فلو مفعّل',
+  pre_existing_conversation: 'محادثة قديمة — الفلو للعملاء الجداد بس',
+  human_in_thread: 'مشرف بشري رد في المحادثة',
+  escalated: 'المحادثة متصعّدة',
+  opted_out: 'العميل ألغى الاشتراك',
+  ai_paused: 'الـ AI متوقف للمحادثة دي',
+};

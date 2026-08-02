@@ -19,6 +19,7 @@ import {
   getFlow, listVersions, saveFlow, rollbackFlow, seedDefaultFlow, setFlowEnabled,
 } from '@/lib/funnel/store';
 import { DEFAULT_FLOW_ID } from '@/lib/funnel/default-flow';
+import { markFunnelEnabledNow } from '@/lib/funnel/gate';
 
 export const runtime = 'nodejs';
 
@@ -91,6 +92,15 @@ export async function PATCH(request: NextRequest) {
   if (!result.ok) {
     return NextResponse.json({ error: result.issues?.[0]?.message || 'toggle_failed' }, { status: 400 });
   }
+
+  if (enabled) {
+    // Stamp the rollout cutoff. "New conversations only" needs a moment to
+    // measure from, and it has to be written HERE rather than derived from the
+    // flow's updatedAt — every ordinary step edit bumps updatedAt, which would
+    // silently re-draw the cutoff and strand clients who were mid-funnel.
+    await markFunnelEnabledNow();
+  }
+
   console.log(`[funnel] ${enabled ? 'ENABLED' : 'DISABLED'} by ${admin.name}`);
   return NextResponse.json({ ok: true, enabled, version: result.version });
 }

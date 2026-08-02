@@ -17,7 +17,7 @@ import { useUser } from '@/firebase';
 import { useRouter } from 'next/navigation';
 import {
   Loader2, Save, Sparkles, Send, RotateCcw, AlertTriangle, CheckCircle2,
-  ChevronRight, Power, ListTree, MessageSquare, FileUp, UserCog, Zap, Type,
+  ChevronRight, Power, ListTree, MessageSquare, FileUp, UserCog, Zap, Type, ShieldAlert,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -81,6 +81,37 @@ export default function FunnelSettingsPage() {
   const [testPhone, setTestPhone] = useState('');
   const [testing, setTesting] = useState(false);
 
+  // Master kill switch — independent of the flow document on purpose
+  const [kill, setKill] = useState<{ killed: boolean; killedBy?: string; killedAt?: number; envKillSwitch?: boolean } | null>(null);
+  const [killing, setKilling] = useState(false);
+
+  const loadKill = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/funnel/kill-switch');
+      if (res.ok) setKill(await res.json());
+    } catch { /* non-fatal — the flow editor still works */ }
+  }, []);
+
+  async function toggleKill(killed: boolean) {
+    setKilling(true);
+    try {
+      const res = await apiFetch('/api/funnel/kill-switch', { method: 'POST', body: JSON.stringify({ killed }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      toast({
+        title: killed ? '🛑 الميزة اتوقفت' : '✅ الميزة رجعت تشتغل',
+        description: killed
+          ? 'كل العملاء رجعوا للنظام القديم خلال 10 ثواني'
+          : 'العملاء اللي كانوا في النص هيكمّلوا من مكانهم',
+      });
+      await loadKill();
+    } catch (e) {
+      toast({ variant: 'destructive', title: 'فشل', description: e instanceof Error ? e.message : '' });
+    } finally {
+      setKilling(false);
+    }
+  }
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -105,7 +136,8 @@ export default function FunnelSettingsPage() {
       return;
     }
     void load();
-  }, [userLoading, role, router, load]);
+    void loadKill();
+  }, [userLoading, role, router, load, loadKill]);
 
   async function publish(next: FunnelFlow, note?: string) {
     setSaving(true);
@@ -253,7 +285,43 @@ export default function FunnelSettingsPage() {
 
   return (
     <div className="p-4 md:p-6 space-y-4" dir="rtl">
-      {/* Kill switch */}
+      {/* ── MASTER KILL SWITCH ──
+          Deliberately the first thing on the page and visually loud. It writes
+          one tiny document and does NOT touch the flow — if the flow is what
+          broke, the stop button must not depend on reading it. */}
+      <Card className={kill?.killed ? 'border-destructive bg-destructive/5' : 'border-border'}>
+        <CardContent className="flex flex-wrap items-center justify-between gap-4 pt-6">
+          <div className="flex items-center gap-3">
+            <ShieldAlert className={kill?.killed ? 'h-6 w-6 text-destructive' : 'h-6 w-6 text-muted-foreground'} />
+            <div>
+              <div className="font-bold">
+                {kill?.killed ? '🛑 الميزة متوقفة بالكامل' : 'مفتاح الإيقاف الطارئ'}
+              </div>
+              <div className="text-sm text-muted-foreground">
+                {kill?.killed
+                  ? `اتوقفت بواسطة ${kill.killedBy || '—'} — كل العملاء على النظام القديم`
+                  : 'لو حسّيت بمشكلة، دوس هنا — بيوقف الفلو لكل العملاء خلال 10 ثواني'}
+              </div>
+              {kill?.envKillSwitch && (
+                <div className="text-xs text-amber-500 mt-1">
+                  ⚠️ FUNNEL_KILL_SWITCH متفعّل في متغيّرات البيئة — الزر ده مش هيفرق حاجة لحد ما يتشال
+                </div>
+              )}
+            </div>
+          </div>
+          <Button
+            variant={kill?.killed ? 'outline' : 'destructive'}
+            size="lg"
+            onClick={() => toggleKill(!kill?.killed)}
+            disabled={killing}
+          >
+            {killing ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <ShieldAlert className="ml-2 h-4 w-4" />}
+            {kill?.killed ? 'رجّع تشغيل الميزة' : 'أوقف الميزة فورًا'}
+          </Button>
+        </CardContent>
+      </Card>
+
+      {/* Per-flow switch */}
       <Card className={flow.enabled ? 'border-green-500/50' : 'border-amber-500/50'}>
         <CardContent className="flex flex-wrap items-center justify-between gap-4 pt-6">
           <div className="flex items-center gap-3">
