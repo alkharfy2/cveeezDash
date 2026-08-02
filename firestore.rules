@@ -846,6 +846,20 @@ service cloud.firestore {
     match /academy_sessions/{id} { allow read, write: if false; }
     match /academy_questions/{id} { allow read, write: if false; }
 
+    // WhatsApp smart-funnel definitions (src/lib/funnel/store.ts).
+    // The flow IS the live sales script and its `enabled` flag decides whether
+    // an AI or a human answers every inbound lead — so writes go exclusively
+    // through the admin-gated /api/funnel/flows routes (Admin SDK). Admins may
+    // READ so the settings page can render without a round-trip.
+    match /funnel_flows/{flowId} {
+      allow read: if isAdmin();
+      allow write: if false;
+      match /versions/{version} {
+        allow read: if isAdmin();
+        allow write: if false;
+      }
+    }
+
     // cveeez.net bridge replay-guard nonces (src/lib/bridge/verify.ts).
     // Admin-SDK only: client WRITE access would let an attacker pre-claim a
     // nonce and make the matching signed request fail as a replay.

@@ -23,6 +23,7 @@ import {
   Activity, AlertTriangle, Megaphone, Sparkles, ShoppingCart,
   ChevronDown, RefreshCw, ClipboardCheck, Zap, SlidersHorizontal,
   ChevronsLeft, ChevronsRight, Bell, Calendar, Flame, FileSpreadsheet, Wallet, GraduationCap,
+  Workflow,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -131,6 +132,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'users',      label: 'nav.users',       icon: Users,     href: '/dashboard/users',      roles: ['admin'] },
       { id: 'shifts',     label: 'sidebar.shifts', icon: Calendar,  href: '/dashboard/shifts',     roles: ['admin'] },
       { id: 'campaigns',  label: 'sidebar.campaigns', icon: Megaphone, href: '/dashboard/campaigns',  roles: ['admin'] },
+      { id: 'funnel',     label: 'sidebar.funnel',   icon: Workflow,  href: '/dashboard/settings/funnel', roles: ['admin'] },
       { id: 'settings',   label: 'nav.settings',         icon: Settings,  href: '/dashboard/settings',   roles: ['admin'] },
     ],
   },
