@@ -101,6 +101,30 @@ export default function FunnelSettingsPage() {
   }
   const [diag, setDiag] = useState<Diag | null>(null);
   const [diagnosing, setDiagnosing] = useState(false);
+  const [resetting, setResetting] = useState(false);
+
+  async function resetTest() {
+    setResetting(true);
+    try {
+      const res = await apiFetch('/api/funnel/reset-test', {
+        method: 'POST',
+        body: JSON.stringify({ phone: testPhone }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'فشل');
+      toast({
+        title: 'اتصفّرت ✅',
+        description: data.resolvedEscalations
+          ? `المحادثة رجعت من الأول، واتقفل ${data.resolvedEscalations} تصعيد تجريبي`
+          : 'المحادثة رجعت من الأول — ابعت أي رسالة على واتساب',
+      });
+      setDiag(null);
+    } catch (e) {
+      toast({ variant: 'destructive', title: 'فشل', description: e instanceof Error ? e.message : '' });
+    } finally {
+      setResetting(false);
+    }
+  }
 
   async function diagnose() {
     setDiagnosing(true);
@@ -661,10 +685,16 @@ export default function FunnelSettingsPage() {
               <div className="text-xs font-medium flex items-center gap-1">
                 <Stethoscope className="h-3 w-3" /> ليه الفلو مردّش؟
               </div>
-              <Button variant="outline" size="sm" onClick={diagnose} disabled={diagnosing || !testPhone.trim()}>
-                {diagnosing ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <Stethoscope className="ml-2 h-4 w-4" />}
-                افحص الرقم اللي فوق
-              </Button>
+              <div className="flex gap-2">
+                <Button variant="outline" size="sm" onClick={diagnose} disabled={diagnosing || !testPhone.trim()}>
+                  {diagnosing ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <Stethoscope className="ml-2 h-4 w-4" />}
+                  افحص الرقم اللي فوق
+                </Button>
+                <Button variant="outline" size="sm" onClick={resetTest} disabled={resetting || !testPhone.trim()}>
+                  {resetting ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <RotateCcw className="ml-2 h-4 w-4" />}
+                  ابدأ التجربة من الأول
+                </Button>
+              </div>
 
               {diag && (
                 <div className="rounded-md border p-2 space-y-2 text-xs">
