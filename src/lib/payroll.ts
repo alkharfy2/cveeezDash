@@ -42,6 +42,28 @@ export function getMonthModel(year: number, month: number): MonthModel {
   };
 }
 
+/**
+ * حالات المهمة اللي فلوسها مش إيراد للشركة — الشغل وقف والعميل استرد فلوسه.
+ *
+ * «rejected» مقصود إنها مش هنا: دي رفض داخلي من المصمم والشغل بيكمل وبيتسلّم،
+ * فالعميل دافع فعلاً (قرار المالك، أغسطس 2026).
+ */
+export const NON_REVENUE_TASK_STATUSES: ReadonlySet<string> = new Set(['cancelled']);
+
+/**
+ * هل المهمة دي تتحسب إيراد (وبالتالي تتدفع عليها عمولة)؟
+ *
+ * المصدر الموحّد للشرط ده. كان متكرر inline في صفحة المحاسبة و/api/my-earnings
+ * وصفحة الأرباح اليومية وصفحة التقارير — وكل نسخة كانت بتفلتر بشكل مختلف شوية:
+ * التقارير بس هي اللي كانت بتستبعد الملغي، والباقي كان بيحسبه إيراد ويدفع عليه
+ * عمولة 30%/20% على فلوس راجعة للعميل.
+ */
+export function countsAsRevenue(t: { financialPaid?: number | null; status?: string | null }): boolean {
+  const paid = Number(t.financialPaid) || 0;
+  if (paid <= 0) return false;
+  return !NON_REVENUE_TASK_STATUSES.has(String(t.status ?? ''));
+}
+
 // الحد الأدنى من حقول المهمة المطلوبة لحساب الراتب.
 export interface PayrollTask {
   financialPaid?: number;
@@ -210,10 +232,16 @@ export function fixedSalaryPayout(base: UserPayout, amount: number): UserPayout 
 export function applyAdjustment(p: UserPayout, adj?: SalaryAdjustment): UserPayout {
   if (!adj || !adj.value) return p;
   const adjustmentAmount = adj.mode === 'percent' ? p.salary * (adj.value / 100) : adj.value;
+  const raw = p.salary + adjustmentAmount;
+  // الراتب ما ينزلش تحت الصفر. الدالة دي كانت الوحيدة من غير حد أدنى (applyEntries عندها)،
+  // ووضع «المبلغ» في نافذة التعديل بيقبل أي رقم سالب — فخصم يدوي أكبر من الراتب كان بيطلع
+  // راتب بالسالب، يتعرض للموظف، ويتجمع في مصاريف الرواتب كمصروف سالب فيرفع ربح المالك.
+  // الفرق اللي مااتخصمش بيتسجل في unrecovered عشان يترحّل للشهر الجاي بموافقة الإدارة.
   return {
     ...p,
     baseSalary: p.salary,
-    salary: p.salary + adjustmentAmount,
+    salary: Math.max(0, raw),
+    unrecovered: (p.unrecovered ?? 0) + (raw < 0 ? -raw : 0),
     adjustmentAmount,
     adjustmentMode: adj.mode,
     adjustmentValue: adj.value,
@@ -230,5 +258,13 @@ export function applyEntries(p: UserPayout, entries: PayrollEntry[]): UserPayout
   if (!entries || entries.length === 0) return p;
   const net = computeEntriesNet(entries);
   if (!net) return p;
-  return { ...p, salary: Math.max(0, p.salary + net) };
+  const raw = p.salary + net;
+  // السلفة/الجزاء الأكبر من الراتب: الراتب يبقى صفر والباقي يتسجل في unrecovered.
+  // قبل كده كان الفرق بيختفي تمامًا — لا بيتخصم، ولا بيترحّل، ولا بيظهر في أي رقم،
+  // فالشركة بتخسر باقي السلفة من غير أثر في الدفاتر.
+  return {
+    ...p,
+    salary: Math.max(0, raw),
+    unrecovered: (p.unrecovered ?? 0) + (raw < 0 ? -raw : 0),
+  };
 }

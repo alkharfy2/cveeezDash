@@ -376,9 +376,9 @@ export const generateSalaryStatementHTML = (
     entriesNet?: number;       // صافي السلف/الجزاءات، مدمج في salary
   },
   tasks: Task[],
-  options: { monthLabel: string; year: number }
+  options: { monthLabel: string; year: number; frozenNotice?: boolean }
 ): string => {
-  const { monthLabel, year } = options;
+  const { monthLabel, year, frozenNotice } = options;
   const today = new Date().toLocaleDateString('ar-EG');
   const tasksCount = tasks.length;
   const ratingBonus = payout.ratingBonus || 0;
@@ -470,6 +470,16 @@ export const generateSalaryStatementHTML = (
           </tr>
         </tbody>
       </table>
+
+      ${frozenNotice ? `
+      <!-- الأرقام أعلاه من لقطة الاعتماد، بينما جدول المهام بيتقرا من الحالة الحالية.
+           لو اتعدّلت مهمة بعد اعتماد الشهر، الجدول ممكن ميجمعش على الإجمالي — فبنقول ده
+           صراحةً بدل ما الموظف يحسب الفرق ويفتكره غلط. -->
+      <div style="margin-top: 18px; padding: 12px 14px; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 10px; font-size: 12px; color: #92400e;">
+        <strong>ملاحظة:</strong> الراتب والإجماليات في الكشف ده محسوبة على حالة الشهر وقت اعتماده،
+        أما جدول المهام فبيعرض الحالة الحالية. لو اتعدّلت مهمة بعد الاعتماد ممكن تلاقي فرق بين
+        مجموع الجدول والإجمالي — الرقم المعتمد هو الأساس.
+      </div>` : ''}
 
       <!-- Footer -->
       <div style="margin-top: 26px; text-align: center; color: #9ca3af; font-size: 12px; border-top: 1px solid #e5e7eb; padding-top: 15px;">

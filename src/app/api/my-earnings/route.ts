@@ -9,6 +9,7 @@ import {
   applyAdjustment,
   applyEntries,
   computeEntriesNet,
+  countsAsRevenue,
   type PayrollTask,
   type MonthAggregates,
 } from '@/lib/payroll';
@@ -107,7 +108,8 @@ export async function GET(request: NextRequest) {
     tasksSnap.forEach(d => {
       const t = d.data() as Record<string, unknown>;
       const paid = Number(t.financialPaid) || 0;
-      if (paid <= 0) return;
+      // countsAsRevenue: يستبعد غير المدفوع والمهام الملغية (فلوسها رجعت للعميل)
+      if (!countsAsRevenue({ financialPaid: paid, status: t.status as string | undefined })) return;
       const services = (t.services as unknown[]) || [];
       const row: Row = {
         paid,
@@ -223,7 +225,13 @@ export async function GET(request: NextRequest) {
       hasSnapshot: !!salaryData,
       finalized: !!salaryData?.finalized,
       adSource,
-      isLoss,
+      // حالة الخسارة من نفس مصدر الراتب: للشهر المُعتمَد من اللقطة (netProfit المجمّد)،
+      // وإلا حيّة. كانت دايماً حيّة، فشهر مُعتمَد بربح كان ممكن يوري الموظف بانر أحمر
+      // «الشهر ده طلع خسارة والنسبة بتتصفّر» فوق راتبه المعتمد اللي مش صفر — بينما
+      // المدير شايف نفس الشهر رابح.
+      isLoss: frozenBase ? (frozenBase.netProfit <= 0 && !frozenBase.isFixedSalary && frozenBase.salary <= 0) : isLoss,
+      /** باقي الخصم/السلفة اللي الراتب مكفّاش لتغطيته — الموظف يشوفه (قرار المالك). */
+      unrecovered: Math.round(finalPayout.unrecovered ?? 0),
       current: {
         totalRevenue: Math.round(base.totalRevenue),
         advertisingCost: Math.round(base.advertisingCost),

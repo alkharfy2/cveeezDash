@@ -57,6 +57,7 @@ import {
   applyAdjustment,
   applyEntries,
   computeEntriesNet,
+  countsAsRevenue,
   type MonthAggregates,
 } from '@/lib/payroll';
 import { toDate } from '@/lib/date-utils';
@@ -133,6 +134,8 @@ export default function AccountingPage() {
   const isFinalized = !isPastMonth && savedSnapshot?.id === monthKey && savedSnapshot?.finalized === true;
   const isReadOnly = isPastMonth || isFinalized;
 
+  // الموظف اللي بيتم ترحيل باقي خصمه للشهر الجاي دلوقتي (لتعطيل الزرار أثناء الحفظ)
+  const [carryingOver, setCarryingOver] = useState<string | null>(null);
   // لوحة المدفوعات المتأخرة مطوية افتراضياً (تقليل الزحمة + توفير قراءات Firestore)
   const [showReminders, setShowReminders] = useState(false);
   // سحب مصروف الإعلان من فيسبوك
@@ -199,8 +202,8 @@ export default function AccountingPage() {
     if (!allTasks) return [];
 
     return allTasks.filter(task => {
-      // فقط المهام المدفوعة (والقيم الموجبة فقط — يطابق /api/my-earnings الذي يستبعد <= 0)
-      if (!task.financialPaid || task.financialPaid <= 0) return false;
+      // المصدر الموحّد: يستبعد غير المدفوع والقيم السالبة والمهام الملغية (فلوسها رجعت للعميل)
+      if (!countsAsRevenue(task)) return false;
 
       // عضوية الشهر بتوقيت القاهرة (يطابق الـ API) بدل getters المتصفّح المحلية
       const [ty, tm] = businessYmd(toDate(task.createdAt).getTime()).split('-').map(Number);
@@ -327,6 +330,9 @@ export default function AccountingPage() {
     : totalServices;
   const displayNetRevenue = displayTotalMonthRevenue - totalCostPool;
   const displayIsLoss = displayNetRevenue < 0;
+  // هل إيراد الشهر ده متجمّد فعلاً؟ (اللقطة فيها الرقم) — يفرّق بين شهر مُعتمَد قبل تفعيل
+  // التجميد وشهر مُعتمَد بعده، عشان البانر ما يوعدش بحاجة مش بتحصل.
+  const isRevenueFrozen = useSnapshot && savedSnapshot?.totalMonthRevenue != null;
 
   // ✅ الخصومات/الإضافات اليدوية تُطبَّق عند العرض على الأساس (لقطة محفوظة أو حساب حي) —
   // فلا تُخزَّن مدمجة في اللقطة (نتفادى الحساب المزدوج)، وتظهر صح في الأرشيف من خريطة adjustments المحفوظة.
@@ -1002,6 +1008,46 @@ export default function AccountingPage() {
 
   const totalSalaries = totalDesignerSalaries + totalModeratorSalaries + totalManagerSalaries;
 
+  /**
+   * ترحيل المبلغ اللي الراتب مكفّاش لتغطيته إلى الشهر الجاي كسلفة.
+   *
+   * قرار المالك: الترحيل بموافقة الإدارة (مش تلقائي) والموظف يشوف المبلغ. من غير ده كان
+   * الفرق بيتبخّر — الراتب بيتقفل عند صفر والباقي ما بيظهرش في أي رقم ولا بيترحّل، فالشركة
+   * تخسر باقي السلفة/الجزاء من غير أثر في الدفاتر.
+   */
+  const handleCarryForward = async (payout: UserPayout) => {
+    const amount = Math.round(payout.unrecovered ?? 0);
+    if (!firestore || !user || isReadOnly || amount <= 0) return;
+    const nextY = selectedMonth === 12 ? selectedYear + 1 : selectedYear;
+    const nextM = selectedMonth === 12 ? 1 : selectedMonth + 1;
+    const nextKey = `${nextY}-${nextM.toString().padStart(2, '0')}`;
+    setCarryingOver(payout.userId);
+    try {
+      const actor = user as { uid: string; name?: string; email?: string };
+      await addDoc(collection(firestore, 'payroll_entries'), {
+        userId: payout.userId,
+        monthKey: nextKey,
+        type: 'advance' as PayrollEntryType,
+        amount,
+        reason: `مرحّل من ${monthKey} (الراتب مكفّاش لتغطية الخصم)`,
+        carriedFrom: monthKey,
+        createdAt: Timestamp.now(),
+        createdBy: actor.uid,
+        createdByName: actor.name || actor.email || actor.uid,
+      });
+      await logSalaryAudit('carry_forward', payout.userId, { monthKey }, { toMonth: nextKey, amount });
+      toast({
+        title: 'تم الترحيل',
+        description: `${Math.round(amount).toLocaleString()} جنيه اتضافت كسلفة على ${payout.userName} في شهر ${nextKey}`,
+      });
+    } catch (error) {
+      console.error('carry forward error:', error);
+      toast({ title: 'خطأ', description: 'تعذّر ترحيل المبلغ — حاول تاني', variant: 'destructive' });
+    } finally {
+      setCarryingOver(null);
+    }
+  };
+
   // تحميل كشف راتب موظف (PDF) بمهامه واحدة واحدة
   const handleDownloadSalaryPDF = async (payout: UserPayout, role: 'designer' | 'moderator') => {
     try {
@@ -1025,7 +1071,9 @@ export default function AccountingPage() {
           entriesNet: computeEntriesNet(entriesByUser[payout.userId] || []),
         },
         personTasks,
-        { monthLabel, year: selectedYear }
+        // الإجماليات بتيجي من اللقطة المجمّدة بينما personTasks حيّة — نقول ده في الكشف
+        // بدل ما الموظف يلاقي الجدول مش جامع على الإجمالي ويفتكره غلط.
+        { monthLabel, year: selectedYear, frozenNotice: useSnapshot }
       );
       const safeName = (payout.userName || 'employee').replace(/[\\/:*?"<>|]/g, '_');
       await downloadPDFFromHTML(html, `راتب-${safeName}-${monthLabel}-${selectedYear}`);
@@ -1126,7 +1174,15 @@ export default function AccountingPage() {
           <p className="text-sm text-slate-700 dark:text-slate-200 flex items-center gap-2">
             <span className="text-lg">🔒</span>
             {isFinalized ? (
-              <span><span className="font-semibold">شهر مُعتمَد (مجمّد).</span> الأرقام متجمّدة زي ما اتحفظت ومش بتتغير لو اتعدّلت مهمة. اضغط "إعادة فتح" عشان تعدّل.</span>
+              // البانر ده كان بيوعد بالتجميد الكامل لأي شهر مُعتمَد. اللقطات اللي اتحفظت قبل
+              // ما `totalMonthRevenue` يتخزّن مفيهاش الرقم ده، فبترجع للحساب الحي وبتفضل
+              // تتحرك مع تعديلات المهام — يعني الوعد كان غلط بالظبط في الشهور القديمة.
+              // مفيش backfill (قرار المالك)، فالحل إن الرسالة تقول الحقيقة لكل حالة.
+              isRevenueFrozen ? (
+                <span><span className="font-semibold">شهر مُعتمَد (مجمّد).</span> الأرقام متجمّدة زي ما اتحفظت ومش بتتغير لو اتعدّلت مهمة. اضغط &quot;إعادة فتح&quot; عشان تعدّل.</span>
+              ) : (
+                <span><span className="font-semibold">شهر مُعتمَد — الرواتب متجمّدة.</span> بس إجمالي الإيراد بيتحسب لايف (الشهر ده اتعُمد قبل تفعيل تجميد الإيراد)، فأرقام الإيراد وربح المالك ممكن تتغير لو اتعدّلت مهمة. اضغط &quot;إعادة فتح&quot; ثم &quot;اعتماد&quot; تاني عشان تجمّدها.</span>
+              )
             ) : (
               <span><span className="font-semibold">شهر مؤرشف (للقراءة فقط).</span> الشهور قبل يونيو 2026 متعرضة بنظامها القديم زي ما اتحفظت — مفيش تعديل هنا.</span>
             )}
@@ -1579,6 +1635,27 @@ export default function AccountingPage() {
                                 سلف/جزاءات {computeEntriesNet(entriesByUser[payout.userId] || []) >= 0 ? '+' : '-'}{Math.abs(Math.round(computeEntriesNet(entriesByUser[payout.userId] || []))).toLocaleString()}
                               </p>
                             )}
+                            {/* الخصم اللي الراتب مكفّاش لتغطيته. الراتب بيتقفل عند صفر، فمن غير
+                                السطر ده الفرق كان بيختفي خالص — لا بيتخصم ولا بيترحّل ولا بيتسجل.
+                                الترحيل بموافقة الإدارة (قرار المالك) مش تلقائي. */}
+                            {(payout.unrecovered ?? 0) > 0 && (
+                              <div className="mt-1 flex flex-wrap items-center gap-2">
+                                <p className="text-[11px] text-red-700 dark:text-red-400 font-semibold">
+                                  متبقي عليه {Math.round(payout.unrecovered!).toLocaleString()} جنيه (الراتب مكفّاش)
+                                </p>
+                                {!isReadOnly && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 text-[11px] gap-1"
+                                    disabled={carryingOver === payout.userId}
+                                    onClick={() => handleCarryForward(payout)}
+                                  >
+                                    {carryingOver === payout.userId ? 'جارٍ...' : 'رحّل للشهر الجاي'}
+                                  </Button>
+                                )}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -1747,6 +1824,27 @@ export default function AccountingPage() {
                               <p className={`text-[11px] ${computeEntriesNet(entriesByUser[payout.userId] || []) >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
                                 سلف/جزاءات {computeEntriesNet(entriesByUser[payout.userId] || []) >= 0 ? '+' : '-'}{Math.abs(Math.round(computeEntriesNet(entriesByUser[payout.userId] || []))).toLocaleString()}
                               </p>
+                            )}
+                            {/* الخصم اللي الراتب مكفّاش لتغطيته. الراتب بيتقفل عند صفر، فمن غير
+                                السطر ده الفرق كان بيختفي خالص — لا بيتخصم ولا بيترحّل ولا بيتسجل.
+                                الترحيل بموافقة الإدارة (قرار المالك) مش تلقائي. */}
+                            {(payout.unrecovered ?? 0) > 0 && (
+                              <div className="mt-1 flex flex-wrap items-center gap-2">
+                                <p className="text-[11px] text-red-700 dark:text-red-400 font-semibold">
+                                  متبقي عليه {Math.round(payout.unrecovered!).toLocaleString()} جنيه (الراتب مكفّاش)
+                                </p>
+                                {!isReadOnly && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    className="h-7 text-[11px] gap-1"
+                                    disabled={carryingOver === payout.userId}
+                                    onClick={() => handleCarryForward(payout)}
+                                  >
+                                    {carryingOver === payout.userId ? 'جارٍ...' : 'رحّل للشهر الجاي'}
+                                  </Button>
+                                )}
+                              </div>
                             )}
                           </div>
                         </div>

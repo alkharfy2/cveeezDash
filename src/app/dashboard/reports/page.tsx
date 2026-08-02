@@ -9,7 +9,9 @@ import type { Task, User as UserType } from '@/lib/types';
 import { getAdSpendByDateRange } from '@/lib/facebook-ads-service';
 import { toDate } from '@/lib/date-utils';
 import { cachedGet } from '@/lib/client-cache';
-import { startOfMonth, endOfMonth, subMonths, isWithinInterval, format } from 'date-fns';
+import { countsAsRevenue } from '@/lib/payroll';
+import { businessYmd } from '@/lib/tz';
+// date-fns لم يعد مستخدماً هنا: كل حدود الشهر بقت بتوقيت القاهرة عبر businessYmd.
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -160,16 +162,25 @@ export default function ReportsPage() {
         );
         setUsers(uSnap.docs.map(d => ({ id: d.id, ...d.data() } as UserType)));
 
-        // مصروف الإعلان — best effort (لو فيسبوك مش متصل أو مفيش صلاحية بيرجّع null)
-        const now = new Date();
-        const f = (d: Date) => format(d, 'yyyy-MM-dd');
+        // مصروف الإعلان — best effort (لو فيسبوك مش متصل أو مفيش صلاحية بيرجّع null).
+        // النطاق بشهور القاهرة عشان يطابق عضوية الشهر المستخدمة في الأرقام تحت؛ `format`
+        // كانت محلية فكانت بتزحلق اليوم عند حدود الشهر لأدمن على توقيت مختلف.
+        const [aY, aM] = businessYmd(Date.now()).split('-').map(Number);
+        const aPrevY = aM === 1 ? aY - 1 : aY;
+        const aPrevM = aM === 1 ? 12 : aM - 1;
+        const pad = (n: number) => String(n).padStart(2, '0');
+        const monthBounds = (y: number, m: number) => {
+          const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+          return [`${y}-${pad(m)}-01`, `${y}-${pad(m)}-${pad(lastDay)}`] as const;
+        };
         try {
-          const r = await getAdSpendByDateRange(f(startOfMonth(now)), f(endOfMonth(now)));
+          const [from, to] = monthBounds(aY, aM);
+          const r = await getAdSpendByDateRange(from, to);
           setAdThis(r?.spend ?? null);
         } catch { setAdThis(null); }
         try {
-          const lm = subMonths(now, 1);
-          const r = await getAdSpendByDateRange(f(startOfMonth(lm)), f(endOfMonth(lm)));
+          const [from, to] = monthBounds(aPrevY, aPrevM);
+          const r = await getAdSpendByDateRange(from, to);
           setAdPrev(r?.spend ?? null);
         } catch { setAdPrev(null); }
       }
@@ -190,9 +201,16 @@ export default function ReportsPage() {
     if (!userLoading && user && !hasAccess) router.push('/dashboard');
   }, [userLoading, user, hasAccess, router]);
 
-  const now = new Date();
-  const thisInt = { start: startOfMonth(now), end: endOfMonth(now) };
-  const prevInt = { start: startOfMonth(subMonths(now, 1)), end: endOfMonth(subMonths(now, 1)) };
+  // شهور القاهرة — مش حدود متصفّح المستخدم.
+  //
+  // كانت startOfMonth/endOfMonth المحلية، فأدمن على جهاز بتوقيت غير القاهرة كان بيشوف
+  // مهمة اتعملت قرب منتصف الليل في شهر مختلف عن صفحة المحاسبة. وكمان عضوية الشهر كانت
+  // بـ `taskDate || createdAt` بينما المحاسبة و/api/my-earnings بيستخدموا createdAt —
+  // يعني نفس المهمة في شهرين مختلفين على صفحتين للمدير الواحد.
+  const nowMs = Date.now();
+  const [curY, curM] = businessYmd(nowMs).split('-').map(Number);
+  const prevY = curM === 1 ? curY - 1 : curY;
+  const prevM = curM === 1 ? 12 : curM - 1;
 
   // المهام حسب الدور (المصمم/الموديريتور يشوف بتاعه بس)
   const scopedTasks = useMemo(() => {
@@ -202,17 +220,21 @@ export default function ReportsPage() {
     return tasks;
   }, [tasks, role, user?.uid]);
 
-  const inMonth = (t: Task, int: { start: Date; end: Date }) => {
-    const ds = t.taskDate || t.createdAt;
-    if (!ds) return false;
-    return isWithinInterval(toDate(ds), int);
+  // عضوية الشهر بتوقيت القاهرة وبـ createdAt — مطابقة للمحاسبة و/api/my-earnings بالحرف.
+  const inMonth = (t: Task, y: number, m: number) => {
+    if (!t.createdAt) return false;
+    const [ty, tm] = businessYmd(toDate(t.createdAt).getTime()).split('-').map(Number);
+    return ty === y && tm === m;
   };
 
   const fin = useMemo(() => {
-    const thisTasks = scopedTasks.filter(t => inMonth(t, thisInt));
-    const prevTasks = scopedTasks.filter(t => inMonth(t, prevInt));
-    const collected = (arr: Task[]) => arr.reduce((s, t) => s + (t.financialPaid || 0), 0);
-    const invoiced = (arr: Task[]) => arr.reduce((s, t) => s + (t.financialTotal || 0), 0);
+    const thisTasks = scopedTasks.filter(t => inMonth(t, curY, curM));
+    const prevTasks = scopedTasks.filter(t => inMonth(t, prevY, prevM));
+    // المصدر الموحّد: كانت بتجمع كل financialPaid من غير أي فلتر — فالقيم السالبة
+    // (تصحيحات) والمهام الملغية كانت داخلة هنا وبس، فالصفحة دي كانت بتدي رقم «مُحصّل»
+    // مختلف عن المحاسبة والأرباح اليومية لنفس الشهر.
+    const collected = (arr: Task[]) => arr.reduce((s, t) => s + (countsAsRevenue(t) ? (t.financialPaid || 0) : 0), 0);
+    const invoiced = (arr: Task[]) => arr.reduce((s, t) => (t.status === 'cancelled' ? s : s + (t.financialTotal || 0)), 0);
 
     const collThis = collected(thisTasks);
     const collPrev = collected(prevTasks);
@@ -256,7 +278,7 @@ export default function ReportsPage() {
   // أحسن/أسوأ أداء الشهر ده (للمدير فقط) — سطر واحد + لينك للتفصيل
   const performers = useMemo(() => {
     if (!isManager || !tasks) return null;
-    const monthTasks = tasks.filter(t => inMonth(t, thisInt));
+    const monthTasks = tasks.filter(t => inMonth(t, curY, curM));
     const designers = users.filter(u => u.role === 'designer');
     const moderators = users.filter(u => u.role === 'moderator');
 

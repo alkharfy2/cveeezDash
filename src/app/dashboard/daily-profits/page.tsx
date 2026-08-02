@@ -52,6 +52,7 @@ import {
 import { ar } from 'date-fns/locale';
 import { toDate } from '@/lib/date-utils';
 import { businessYmd, businessStartOfDayMsForYmd, businessWeekday } from '@/lib/tz';
+import { countsAsRevenue } from '@/lib/payroll';
 import { getAdSpendByDateRange } from '@/lib/facebook-ads-service';
 
 function PageSkeleton() {
@@ -97,8 +98,13 @@ export default function DailyProfitsPage() {
   const dateRange = useMemo(() => {
     const DAY_MS = 24 * 60 * 60 * 1000;
     const startOfYmd = (ymd: string) => new Date(businessStartOfDayMsForYmd(ymd));
-    // نهاية اليوم = بداية اليوم اللي بعده − 1ms
-    const endOfYmd = (ymd: string) => new Date(businessStartOfDayMsForYmd(ymd) + DAY_MS - 1);
+    // نهاية اليوم = بداية اليوم اللي بعده − 1ms.
+    // مهم: بنجيب «اليوم اللي بعده» بالتقويم مش بإضافة 24 ساعة. مصر بتطبق توقيت صيفي،
+    // فاليوم بيبقى 23 أو 25 ساعة مرتين في السنة — وإضافة 24 ساعة ثابتة كانت بتسرّب ساعة
+    // من اليوم اللي بعده في يوم التقديم، وبتقص آخر ساعة في يوم التأخير. الإضافة 36 ساعة
+    // بتقع دايماً وسط اليوم التالي مهما كان الإزاحة، فالتقويم بيطلع صح.
+    const nextYmdOf = (ymd: string) => businessYmd(businessStartOfDayMsForYmd(ymd) + 36 * 60 * 60 * 1000);
+    const endOfYmd = (ymd: string) => new Date(businessStartOfDayMsForYmd(nextYmdOf(ymd)) - 1);
     // التاريخ اللي المستخدم دوس عليه في التقويم يتقرا بحقوله المحلية عشان نحترم اليوم
     // اللي اختاره هو، وبعدين نحوّله لحدود القاهرة.
     const pickedYmd = (d: Date) =>
@@ -114,9 +120,12 @@ export default function DailyProfitsPage() {
         // الأسبوع يبدأ من السبت (بتوقيت القاهرة)
         const ORDER = ['saturday', 'sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday'];
         const back = Math.max(0, ORDER.indexOf(businessWeekday(nowMs)));
-        const startMs = businessStartOfDayMsForYmd(todayYmd) - back * DAY_MS;
-        const startYmd = businessYmd(startMs);
-        const endYmd = businessYmd(startMs + 6 * DAY_MS);
+        // نطرح/نضيف الأيام من منتصف اليوم (12 ظهراً) مش من منتصف الليل، عشان إزاحة
+        // التوقيت الصيفي ما تنقلش الحساب ليوم قبله أو بعده.
+        const noonToday = businessStartOfDayMsForYmd(todayYmd) + 12 * 60 * 60 * 1000;
+        const startYmd = businessYmd(noonToday - back * DAY_MS);
+        const startMs = businessStartOfDayMsForYmd(startYmd);
+        const endYmd = businessYmd(startMs + 6 * DAY_MS + 12 * 60 * 60 * 1000);
         return { start: startOfYmd(startYmd), end: endOfYmd(endYmd), startYmd, endYmd };
       }
       case 'month': {
@@ -184,11 +193,10 @@ export default function DailyProfitsPage() {
     if (!allTasks) return [];
 
     return allTasks.filter((task) => {
-      // فقط المهام المدفوعة بقيمة موجبة. كانت `=== 0`، يعني مهمة بـ financialPaid سالب
-      // (تصحيح/استرداد) كانت بتعدّي هنا وتطرح من الإيراد، بينما accounting و
-      // /api/my-earnings بيستبعدوها بـ `<= 0` — وده تابين في نفس الصفحة بيقولوا رقمين
-      // مختلفين للشهر الواحد (الصفحة دي بتترندر جوه accounting كتاب «الأرباح اليومية»).
-      if (!task.financialPaid || task.financialPaid <= 0) return false;
+      // المصدر الموحّد (payroll.ts): يستبعد غير المدفوع، والقيم السالبة، والمهام الملغية.
+      // الصفحة دي بتترندر جوه accounting كتاب «الأرباح اليومية»، فأي اختلاف في الشرط ده
+      // بيدي رقمين مختلفين لنفس الشهر على نفس الشاشة.
+      if (!countsAsRevenue(task)) return false;
 
       if (!task.createdAt) return false;
 

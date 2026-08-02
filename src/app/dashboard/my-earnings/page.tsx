@@ -31,6 +31,7 @@ interface EarningsResponse {
   finalized?: boolean;
   adSource?: 'saved' | 'facebook' | 'none';
   isLoss?: boolean;
+  unrecovered?: number;
   current?: Current;
   entries?: Array<{ type: 'advance' | 'penalty' | 'bonus'; amount: number; reason: string }>;
   today?: { revenue: number; estimatedShare: number | null; isFixed: boolean };
@@ -179,6 +180,18 @@ export default function MyEarningsPage() {
         <div className="flex items-center gap-2 p-3 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 rounded-lg text-sm text-red-700 dark:text-red-300">
           <TrendingDown className="h-5 w-5 shrink-0" />
           الشهر ده طلع خسارة (التكاليف أكبر من الإيراد) — راتب النسبة بيتصفّر في شهر الخسارة حسب النظام.
+        </div>
+      )}
+
+      {/* باقي السلفة/الجزاء اللي الراتب مكفّاش لتغطيته. بيتعرض للموظف بقرار المالك عشان
+          ميتفاجئش بخصم الشهر الجاي — والترحيل نفسه محتاج موافقة الإدارة. */}
+      {(data.unrecovered ?? 0) > 0 && (
+        <div className="flex items-start gap-2 p-3 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 rounded-lg text-sm text-amber-800 dark:text-amber-300">
+          <TrendingDown className="h-5 w-5 shrink-0 mt-0.5" />
+          <span>
+            متبقي عليك <span className="font-bold">{(data.unrecovered ?? 0).toLocaleString()} جنيه</span> من سلفة/جزاء الشهر ده — راتب الشهر مكفّاش لتغطيتها.
+            المبلغ ده ممكن يتخصم من الشهر الجاي بعد موافقة الإدارة.
+          </span>
         </div>
       )}
 
