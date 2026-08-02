@@ -225,14 +225,20 @@ test('Portfolio and the career packages also hand off', () => {
   }
 });
 
-test('the CV path reaches the old-CV shortcut and stamps template vars', () => {
+test('the CV path asks for the field first, then type, then the shortcut', () => {
   const s0 = startFlow(DEFAULT_FLOW);
   const s1 = advanceFlow(DEFAULT_FLOW, s0.nextState, { optionId: 'svc_cv' });
-  assert.equal(s1.nextState.stepId, 'cv_type');
-  const s2 = advanceFlow(DEFAULT_FLOW, s1.nextState, { optionId: 'ats_both' });
-  assert.equal(s2.nextState.stepId, 'has_old_cv');
-  assert.equal(s2.nextState.vars.cvTemplate, 'ats');
-  assert.equal(s2.nextState.vars.cvLanguage, 'both');
+  // Discovery BEFORE the catalogue — the pattern the closing moderators use.
+  assert.equal(s1.nextState.stepId, 'ask_field');
+  const s2 = advanceFlow(DEFAULT_FLOW, s1.nextState, { text: 'موارد بشرية' });
+  assert.equal(s2.nextState.stepId, 'cv_type');
+  assert.equal(s2.nextState.vars.clientIndustry, 'موارد بشرية');
+  const s3 = advanceFlow(DEFAULT_FLOW, s2.nextState, { optionId: 'ats_both' });
+  // `promise` is a message step, so the engine chains straight past it.
+  assert.equal(s3.nextState.stepId, 'has_old_cv');
+  assert.ok(s3.outbound.some((m) => m.kind === 'text' && m.text.includes('من غير ما تدفع')));
+  assert.equal(s3.nextState.vars.cvTemplate, 'ats');
+  assert.equal(s3.nextState.vars.cvLanguage, 'both');
 });
 
 test('a full no-old-CV run reaches generation and collects every blocking field', () => {
@@ -243,6 +249,7 @@ test('a full no-old-CV run reaches generation and collects every blocking field'
     return r;
   };
   step({ optionId: 'svc_cv' });
+  step({ text: 'موارد بشرية' });
   step({ optionId: 'ats_ar' });
   step({ optionId: 'no_cv' });
   step({ text: 'هيام جري الله محمود أحمد' });
@@ -263,28 +270,30 @@ test('a full no-old-CV run reaches generation and collects every blocking field'
 test('uploading an old CV skips straight past the name question', () => {
   let st = startFlow(DEFAULT_FLOW).nextState;
   st = advanceFlow(DEFAULT_FLOW, st, { optionId: 'svc_cv' }).nextState;
+  st = advanceFlow(DEFAULT_FLOW, st, { text: 'موارد بشرية' }).nextState;
   st = advanceFlow(DEFAULT_FLOW, st, { optionId: 'ats_ar' }).nextState;
   st = advanceFlow(DEFAULT_FLOW, st, { optionId: 'yes_cv' }).nextState;
   assert.equal(st.stepId, 'upload_cv');
   const r = advanceFlow(DEFAULT_FLOW, st, { hasMedia: true, mediaUrl: 'https://r2/old.pdf' });
-  // The upload branch jumps to ask_job_title — the importer fills the name.
-  assert.equal(r.nextState.stepId, 'ask_job_title');
+  // upload_cv routes to ask_name; the runtime's CV importer fills what it can\n  // and skipIfSet walks past those questions. With nothing imported here, the\n  // name question still runs.\n  assert.equal(r.nextState.stepId, 'ask_name');
   assert.equal(r.nextState.vars.oldCvFile, 'https://r2/old.pdf');
 });
 
 test('"مفيش" lets a client escape the upload step instead of being trapped', () => {
   let st = startFlow(DEFAULT_FLOW).nextState;
   st = advanceFlow(DEFAULT_FLOW, st, { optionId: 'svc_cv' }).nextState;
+  st = advanceFlow(DEFAULT_FLOW, st, { text: 'موارد بشرية' }).nextState;
   st = advanceFlow(DEFAULT_FLOW, st, { optionId: 'ats_ar' }).nextState;
   st = advanceFlow(DEFAULT_FLOW, st, { optionId: 'yes_cv' }).nextState;
   const r = advanceFlow(DEFAULT_FLOW, st, { text: 'معنديش' });
   assert.equal(r.reprompted, undefined);
-  assert.equal(r.nextState.stepId, 'ask_job_title');
+  assert.equal(r.nextState.stepId, 'ask_name');
 });
 
 test('a text reply with no file re-prompts rather than advancing', () => {
   let st = startFlow(DEFAULT_FLOW).nextState;
   st = advanceFlow(DEFAULT_FLOW, st, { optionId: 'svc_cv' }).nextState;
+  st = advanceFlow(DEFAULT_FLOW, st, { text: 'موارد بشرية' }).nextState;
   st = advanceFlow(DEFAULT_FLOW, st, { optionId: 'ats_ar' }).nextState;
   st = advanceFlow(DEFAULT_FLOW, st, { optionId: 'yes_cv' }).nextState;
   const r = advanceFlow(DEFAULT_FLOW, st, { text: 'ثانية واحدة بدور عليها' });
@@ -328,7 +337,7 @@ test('repliesOnCurrentStep grows while stuck and resets on advance', () => {
 test('a long legitimate run never accumulates a stall', () => {
   let st = startFlow(DEFAULT_FLOW).nextState;
   const inputs: Parameters<typeof advanceFlow>[2][] = [
-    { optionId: 'svc_cv' }, { optionId: 'ats_ar' }, { optionId: 'no_cv' },
+    { optionId: 'svc_cv' }, { text: 'محاسبة' }, { optionId: 'ats_ar' }, { optionId: 'no_cv' },
     { text: 'أحمد' }, { text: 'محاسب' }, { text: 'شركة النور 2018-2024' },
     { text: 'تجارة القاهرة 2017' }, { text: 'ahmed@example.com' },
   ];

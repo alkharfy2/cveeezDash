@@ -29,6 +29,9 @@ export interface FunnelTurnInput {
   optionId?: string;
   hasMedia?: boolean;
   mediaUrl?: string;
+  /** WhatsApp media id + type — used to read an uploaded CV instead of ignoring it. */
+  mediaId?: string;
+  mediaMime?: string;
   /**
    * The inbound message id. Used for idempotency: Meta re-delivers webhooks,
    * and without this a re-delivery replays the turn — the client gets the same
@@ -161,6 +164,13 @@ export interface FunnelDeps {
     clientName: string;
     vars: Record<string, string>;
   }): Promise<{ sentPreview: boolean; error?: string } | null>;
+  /**
+   * Read an uploaded CV and return the fields found in it.
+   *
+   * Returns {} when nothing usable came back — a failed import must degrade to
+   * "ask the questions normally", never to a broken conversation.
+   */
+  importCv(mediaId: string, mimeType: string): Promise<Record<string, string>>;
 }
 
 const defaultDeps: FunnelDeps = {
@@ -186,6 +196,30 @@ const defaultDeps: FunnelDeps = {
     const { PRICING_BLOCK, PAYMENT_BLOCK } = await import('@/lib/pricing-config');
     return { PRICING_BLOCK, PAYMENT_BLOCK };
   },
+  async importCv(mediaId, mimeType) {
+    try {
+      const api = await import('@/lib/whatsapp-api');
+      const url = await api.getMediaUrl(mediaId);
+      const buffer = await api.downloadMedia(url);
+
+      const { importCvFromFile } = await import('@/ai/flows/cv-import-from-file');
+      const parsed = await importCvFromFile(buffer.toString('base64'), mimeType);
+      if (!parsed || !parsed.isCv) return {};
+
+      // Only non-empty values. A blank string would satisfy `skipIfSet` and
+      // silently skip the very question we still need answered.
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (k === 'isCv') continue;
+        if (typeof v === 'string' && v.trim().length > 1) out[k] = v.trim();
+      }
+      return out;
+    } catch (err) {
+      console.warn('[funnel/runtime] CV import failed — falling back to questions', err);
+      return {};
+    }
+  },
+
   async debounceText(conversationId) {
     // Reuses the pipeline's existing pending-reply stamp, so a funnel turn and
     // an AI turn cannot both decide they are the latest for one conversation.
@@ -594,6 +628,29 @@ export async function runFunnelTurn(
       delete prior.vars[GAPS_PENDING];
     }
 
+    // ── Read an uploaded CV ────────────────────────────────────────────
+    // Must happen BEFORE advancing: the extracted fields land in `vars`, and
+    // the flow's `skipIfSet` then walks straight past every question the file
+    // already answered. That is the entire promise of "ابعتهالي هوفّر عليك
+    // أسئلة كتير" — and before this ran, a tester answered "موجود برده في الـ
+    // CV اللي بعتهولك" three times because we asked anyway.
+    let importedCount = 0;
+    if (prior && input.hasMedia && input.mediaId) {
+      const currentStep = flow.steps.find((s) => s.id === prior.stepId);
+      if (currentStep?.type === 'file_upload') {
+        const imported = await deps.importCv(input.mediaId, input.mediaMime || 'application/pdf');
+        for (const [k, v] of Object.entries(imported)) {
+          // The client's own typed answers win over anything read off the file:
+          // if they already told us the job title they are targeting, an older
+          // title printed on the CV must not overwrite it.
+          if (!prior.vars[k]?.trim()) {
+            prior.vars[k] = v;
+            importedCount++;
+          }
+        }
+      }
+    }
+
     // ── Advance the graph ──────────────────────────────────────────────
     const result = prior
       ? advanceFlow(flow, prior, {
@@ -606,6 +663,15 @@ export async function runFunnelTurn(
 
     const nextState = result.nextState;
     const messages: OutboundMessage[] = [...result.outbound];
+
+    // Tell the client the upload actually did something. Silence here reads as
+    // "it ignored my file", which is exactly what it used to do.
+    if (importedCount > 0) {
+      messages.unshift({
+        kind: 'text',
+        text: `تمام، قريت سيرتك وطلّعت منها ${importedCount} معلومة ✅ فاضل حاجات بسيطة بس.`,
+      });
+    }
 
     // ── Actions ────────────────────────────────────────────────────────
     let escalated = false;

@@ -75,6 +75,9 @@ let debounceWins = true;
 /** What the cveeez.net bridge is pretending to do this test. */
 let previewResult: { sentPreview: boolean; error?: string } | null = { sentPreview: true };
 let previewCalls = 0;
+/** What reading the client's uploaded CV is pretending to return. */
+let importResult: Record<string, string> = {};
+let importCalls = 0;
 const testDeps: Deps = {
   async sendMessage(_to, msg) {
     if (sendThrows) throw new Error('whatsapp down');
@@ -92,6 +95,10 @@ const testDeps: Deps = {
   async generatePreview() {
     previewCalls++;
     return previewResult;
+  },
+  async importCv() {
+    importCalls++;
+    return importResult;
   },
 };
 
@@ -121,6 +128,8 @@ function reset(conv: Record<string, unknown> = {}) {
   debounceWins = true;
   previewResult = { sentPreview: true };
   previewCalls = 0;
+  importResult = {};
+  importCalls = 0;
 }
 
 const BASE = { conversationId: '201000000000', waId: '201000000000', clientName: 'Test' };
@@ -171,7 +180,7 @@ async function main() {
     reset({ funnelState: { flowId: 'main', flowVersion: 1, stepId: 'welcome', vars: {}, repliesOnCurrentStep: 1, stepHistory: ['welcome'] } });
     const r = await runFunnelTurn({ ...BASE, messageText: 'أي كلام مختلف تمامًا', optionId: 'svc_cv' });
     assert.equal(r.handled, true);
-    assert.equal(r.stepId, 'cv_type', 'the id must win over the text');
+    assert.equal(r.stepId, 'ask_field', 'the id must win over the text');
   });
 
   await test('an unmatched reply re-prompts and does NOT count as progress', async () => {
@@ -350,8 +359,60 @@ async function main() {
   await test('a NEW message id is processed normally', async () => {
     reset({ funnelState: { flowId: 'main', flowVersion: 1, stepId: 'welcome', vars: {}, repliesOnCurrentStep: 1, stepHistory: [], lastInboundWamid: 'wamid.old' } });
     const r = await runFunnelTurn({ ...BASE, messageText: '', optionId: 'svc_cv', wamid: 'wamid.new' });
-    assert.equal(r.stepId, 'cv_type');
+    assert.equal(r.stepId, 'ask_field');
     assert.equal(patched('funnelState.lastInboundWamid'), 'wamid.new', 'the new id must be stamped');
+  });
+
+  await test('an uploaded CV is READ, and its answers skip those questions', async () => {
+    // The promise is "ابعتهالي هوفّر عليك أسئلة كتير". Before this, the file
+    // was stored and ignored, and a real tester answered "موجود برده في الـ CV
+    // اللي بعتهولك" three times because the flow asked anyway.
+    reset({ funnelState: { flowId: 'main', flowVersion: 1, stepId: 'upload_cv', vars: { cvTemplate: 'ats', cvLanguage: 'ar' }, repliesOnCurrentStep: 1, stepHistory: [] } });
+    importResult = {
+      clientName: 'Said Mohamed Ibrahim',
+      clientJobTitle: 'HR Specialist',
+      clientEmail: 'said@example.com',
+      clientEducation: 'BSc Commerce, Cairo University, 2016',
+      clientExperience: 'HR Specialist, Acme, 2019-2024',
+    };
+    const r = await runFunnelTurn({ ...BASE, messageText: '', hasMedia: true, mediaId: 'media1', mediaMime: 'application/pdf' });
+    assert.equal(importCalls, 1, 'the file must actually be read');
+
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientName, 'Said Mohamed Ibrahim');
+    assert.equal(vars.clientJobTitle, 'HR Specialist');
+
+    // Every question the file answered carries skipIfSet, so the flow should
+    // land on the FIRST thing the CV could not provide.
+    assert.equal(r.stepId, 'ask_extras', `expected to skip to ask_extras, got ${r.stepId}`);
+    assert.ok(
+      sent.some((s) => s.text.includes('قريت سيرتك')),
+      'the client must be told the upload did something',
+    );
+  });
+
+  await test("a typed answer beats the file — an old title must not overwrite it", async () => {
+    reset({ funnelState: { flowId: 'main', flowVersion: 1, stepId: 'upload_cv', vars: { clientJobTitle: 'Sales Manager' }, repliesOnCurrentStep: 1, stepHistory: [] } });
+    importResult = { clientJobTitle: 'Junior Accountant', clientName: 'Said' };
+    await runFunnelTurn({ ...BASE, messageText: '', hasMedia: true, mediaId: 'm', mediaMime: 'application/pdf' });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientJobTitle, 'Sales Manager', 'the client is applying for what THEY said');
+    assert.equal(vars.clientName, 'Said');
+  });
+
+  await test('a file that is not a CV falls back to asking normally', async () => {
+    reset({ funnelState: { flowId: 'main', flowVersion: 1, stepId: 'upload_cv', vars: {}, repliesOnCurrentStep: 1, stepHistory: [] } });
+    importResult = {}; // importCv returns {} for a receipt / random photo / failure
+    const r = await runFunnelTurn({ ...BASE, messageText: '', hasMedia: true, mediaId: 'm', mediaMime: 'image/jpeg' });
+    assert.equal(r.stepId, 'ask_name', 'must still collect the data by asking');
+    assert.ok(!sent.some((s) => s.text.includes('قريت سيرتك')), 'and must not claim it read anything');
+  });
+
+  await test('media on a NON-upload step is not sent to the importer', async () => {
+    // A payment receipt arriving mid-flow must not be parsed as a CV.
+    reset({ funnelState: { flowId: 'main', flowVersion: 1, stepId: 'ask_email', vars: {}, repliesOnCurrentStep: 1, stepHistory: [] } });
+    await runFunnelTurn({ ...BASE, messageText: '', hasMedia: true, mediaId: 'm', mediaMime: 'image/jpeg' });
+    assert.equal(importCalls, 0);
   });
 
   await test('an uploaded CV advances even though the media URL is not resolved yet', async () => {
@@ -362,7 +423,8 @@ async function main() {
     reset({ funnelState: { flowId: 'main', flowVersion: 1, stepId: 'upload_cv', vars: {}, repliesOnCurrentStep: 1, stepHistory: [] } });
     const r = await runFunnelTurn({ ...BASE, messageText: '', hasMedia: true, wamid: 'w1' });
     assert.equal(r.handled, true);
-    assert.equal(r.stepId, 'ask_job_title', 'must move past the upload step');
+    // upload_cv routes to ask_name; with nothing extracted, nothing is skipped.
+    assert.equal(r.stepId, 'ask_name', 'must move past the upload step');
     const vars = patched('funnelState.vars') as Record<string, string>;
     assert.equal(vars.oldCvFile, 'pending', 'the file is recorded for later resolution');
   });
@@ -398,7 +460,7 @@ async function main() {
     debounceWins = false; // would suppress a text turn
     const r = await runFunnelTurn({ ...BASE, messageText: '', optionId: 'svc_cv' });
     assert.equal(r.handled, true);
-    assert.equal(r.stepId, 'cv_type', 'the tap must be answered immediately');
+    assert.equal(r.stepId, 'ask_field', 'the tap must be answered immediately');
   });
 
   console.log('\n── after the teaser: the payment wait ──');

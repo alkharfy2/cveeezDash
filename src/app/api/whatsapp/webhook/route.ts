@@ -8,6 +8,21 @@ import { scheduleMediaProcessing } from './handlers/media-handler';
 import { scheduleAiProcessing } from './handlers/ai-handler';
 import { isFirestoreQuotaError } from '@/lib/firestore-errors';
 
+/**
+ * The 200-ack is returned immediately; everything expensive runs in `after()`,
+ * and `after()` still lives inside this function's duration budget.
+ *
+ * The default (15s on Pro) is not enough for what happens here: the AI pipeline
+ * alone waits 18s to debounce a typing client, and the funnel's generation step
+ * calls cveeez.net, which cold-starts Chromium and renders a CV — comfortably
+ * 20-40s. Past the limit the function is killed mid-flight, so the client's
+ * message is saved and simply never answered, with no error anywhere.
+ *
+ * Wall time here is mostly idle waiting, which Fluid compute does not bill as
+ * Active CPU, so the ceiling is a safety margin rather than a cost.
+ */
+export const maxDuration = 120;
+
 // GET /api/whatsapp/webhook — Webhook Verification (Meta sends this once)
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;

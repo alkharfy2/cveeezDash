@@ -47,7 +47,7 @@ export const DEFAULT_FLOW: FunnelFlow = {
       footer: 'اختار من القايمة',
       listButtonText: 'الخدمات',
       options: [
-        { id: 'svc_cv', title: '📄 سيرة ذاتية (CV)', description: 'ATS تعدّي فلاتر الشركات', next: 'cv_type', set: { serviceCategory: 'cv' } },
+        { id: 'svc_cv', title: '📄 سيرة ذاتية (CV)', description: 'ATS تعدّي فلاتر الشركات', next: 'ask_field', set: { serviceCategory: 'cv' } },
         { id: 'svc_linkedin', title: '💼 تطوير LinkedIn', description: 'بروفايل يلفت نظر الـ HR', next: 'handoff_specialist', set: { serviceCategory: 'linkedin' } },
         { id: 'svc_portfolio', title: '🌐 Portfolio', description: 'PDF أو صفحة ويب برابط شخصي', next: 'handoff_specialist', set: { serviceCategory: 'portfolio' } },
         { id: 'svc_package', title: '🎯 باقات التوظيف', description: 'باقة متكاملة CV + LinkedIn + متابعة', next: 'handoff_specialist', set: { serviceCategory: 'package' } },
@@ -56,6 +56,21 @@ export const DEFAULT_FLOW: FunnelFlow = {
     },
 
     // ── CV branch ──────────────────────────────────────────────────────
+    // ── Discovery before anything else ─────────────────────────────────
+    // The single strongest pattern in the conversations that actually closed:
+    // the winning moderators open with a QUESTION about the client's field, not
+    // with a catalogue. ("أنا وفاء عشان أرشحلك الأنسب — إيه مجال شغلك ويتقدم
+    // جوه مصر ولا بره؟"). It qualifies the lead, and the answer materially
+    // improves the CV, so it is not small talk.
+    {
+      id: 'ask_field',
+      type: 'free_text',
+      prompt: 'تمام 👍 قوللي الأول — بتشتغل/بتقدّم في أي مجال؟\n(مثال: محاسبة، هندسة مدنية، موارد بشرية، تسويق)',
+      saveAs: 'clientIndustry',
+      skipIfSet: 'clientIndustry',
+      next: 'cv_type',
+    },
+
     {
       id: 'cv_type',
       type: 'list',
@@ -63,15 +78,39 @@ export const DEFAULT_FLOW: FunnelFlow = {
       prompt: 'أي نوع مناسب لحضرتك؟',
       footer: 'مش متأكد؟ اختار ATS — الأكثر طلباً',
       listButtonText: 'الأنواع',
+      // ⚠️ NO PRICES HERE, deliberately.
+      //
+      // The first version listed the human-service prices (250/450/500) and
+      // then the generated teaser quoted 150. The client saw two different
+      // numbers for the same thing and had no way to know which was real.
+      // This flow sells ONE product — the auto-generated CV — and its price
+      // appears exactly once, on the teaser, after they have seen the work.
+      // That order is also what the objection playbook is built on: value
+      // first, price second.
       options: [
-        { id: 'ats_ar', title: 'ATS — عربي', description: 'تعدّي أنظمة الفلترة · 250ج', next: 'has_old_cv', set: { cvTemplate: 'ats', cvLanguage: 'ar' } },
-        { id: 'ats_en', title: 'ATS — إنجليزي', description: 'تعدّي أنظمة الفلترة · 250ج', next: 'has_old_cv', set: { cvTemplate: 'ats', cvLanguage: 'en' } },
-        { id: 'ats_both', title: 'ATS — عربي + إنجليزي', description: 'النسختين · 450ج', next: 'has_old_cv', set: { cvTemplate: 'ats', cvLanguage: 'both' } },
-        { id: 'standard', title: 'Standard بألوان وصورة', description: 'تصميم شكله أحلى · 200ج', next: 'has_old_cv', set: { cvTemplate: 'standard', cvLanguage: 'ar' } },
-        { id: 'gulf', title: 'Gulf CV — للخليج', description: 'عربي + إنجليزي في نفس الصفحة · 500ج', next: 'has_old_cv', set: { cvTemplate: 'gulf', cvLanguage: 'both' } },
-        { id: 'europass', title: 'Europass — أوروبا', description: 'التنسيق الأوروبي المعتمد · 500ج', next: 'has_old_cv', set: { cvTemplate: 'europass', cvLanguage: 'en' } },
-        { id: 'cv_edit', title: 'تعديل سيرة موجودة', description: 'تحسين السيرة اللي عندك · 150ج', next: 'has_old_cv', set: { cvTemplate: 'ats', cvLanguage: 'ar', isEdit: 'true' } },
+        { id: 'ats_ar', title: 'ATS — عربي', description: 'تعدّي فلاتر الشركات الآلية', next: 'promise', set: { cvTemplate: 'ats', cvLanguage: 'ar' } },
+        { id: 'ats_en', title: 'ATS — إنجليزي', description: 'تعدّي فلاتر الشركات الآلية', next: 'promise', set: { cvTemplate: 'ats', cvLanguage: 'en' } },
+        { id: 'ats_both', title: 'ATS — عربي + إنجليزي', description: 'النسختين مع بعض', next: 'promise', set: { cvTemplate: 'ats', cvLanguage: 'both' } },
+        { id: 'standard', title: 'Standard بألوان وصورة', description: 'تصميم شكله أحلى للمجالات الإبداعية', next: 'promise', set: { cvTemplate: 'standard', cvLanguage: 'ar' } },
+        { id: 'gulf', title: 'Gulf CV — للخليج', description: 'عربي + إنجليزي في نفس الصفحة', next: 'promise', set: { cvTemplate: 'gulf', cvLanguage: 'both' } },
+        { id: 'europass', title: 'Europass — أوروبا', description: 'التنسيق الأوروبي المعتمد', next: 'promise', set: { cvTemplate: 'europass', cvLanguage: 'en' } },
+        { id: 'cv_edit', title: 'تعديل سيرة موجودة', description: 'نحسّن السيرة اللي عندك', next: 'promise', set: { cvTemplate: 'ats', cvLanguage: 'ar', isEdit: 'true' } },
       ],
+    },
+
+    // ── The promise that buys the data ─────────────────────────────────
+    // "Why should I give a stranger my whole CV?" is the real friction before
+    // any question gets answered. Saying up front that they see the work before
+    // paying anything removes it — and it is simply true: the teaser is free.
+    // A MESSAGE, not a branch: offering "free preview OR pay first" as a choice
+    // would just be asking people to volunteer to pay more.
+    {
+      id: 'promise',
+      type: 'message',
+      prompt:
+        'تمام ✅ هجهزلك السيرة وتشوفها بعينك الأول — **من غير ما تدفع حاجة**.\n'
+        + 'محتاج منك شوية بيانات سريعة وهبدأ على طول.',
+      next: 'has_old_cv',
     },
 
     // ── Data collection: shortcut first ────────────────────────────────
@@ -89,7 +128,12 @@ export const DEFAULT_FLOW: FunnelFlow = {
       type: 'file_upload',
       prompt: 'تمام 👍 ابعت الملف دلوقتي (PDF أو Word أو حتى صورة واضحة).',
       saveAs: 'oldCvFile',
-      next: 'ask_job_title',
+      // Routes to ask_name, NOT ask_job_title. Every question from here on
+      // carries `skipIfSet`, so once the file has been read the flow walks past
+      // whatever it answered. Jumping straight to the job title would skip the
+      // name question outright — and if the file had no name on it, nothing
+      // would ever ask for one.
+      next: 'ask_name',
     },
 
     // ── Data collection: the blocking fields only ──────────────────────

@@ -277,6 +277,11 @@ export function scheduleAiProcessing(
             // a URL meant a client who sent their CV was answered with
             // "مستني الملف", breaking the flow's most valuable shortcut.
             hasMedia: msg.type === 'document' || msg.type === 'image',
+            // The media id is what lets the funnel actually READ an uploaded
+            // CV. Without it the file is stored and ignored, and the client
+            // gets asked everything anyway.
+            mediaId: msg.document?.id || msg.image?.id,
+            mediaMime: msg.document?.mime_type || msg.image?.mime_type,
             wamid: typeof msg.id === 'string' ? msg.id : undefined,
           });
 
