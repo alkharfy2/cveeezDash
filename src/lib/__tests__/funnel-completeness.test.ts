@@ -287,4 +287,70 @@ test('collectedFactKeys is the anti-hallucination whitelist — empties excluded
   assert.ok(!keys.includes('clientExperienceList'));
 });
 
+// ── "I have nothing" in the shapes Egyptians actually type it ──
+//
+// Every string below means the client has NO experience and NO education. If
+// the gate reads any of them as content, it green-lights generation and the LLM
+// is asked to write a CV for someone who told us they have nothing — so it
+// invents a degree and a job history, and that CV is sold for 150 EGP under our
+// name. This is the single most expensive way this system can fail.
+
+test('a "none" answer never satisfies the experience or education check', () => {
+  for (const said of [
+    'مفيش',
+    'مفيـــش',        // tatweel — normalisation used to run in the engine but
+                      // NOT here, so this was stored as a 7-char qualification
+    'مَفيش',          // diacritics
+    'مافيش',
+    'معنديش',
+    'ماعنديش',
+    'لا يوجد',
+    'ليس لدي',
+    'مفيش خبرات',
+    'ما عندي خبرة',
+    'مش موجود',
+  ]) {
+    const r = checkCompleteness({
+      clientName: 'هيام',
+      clientJobTitle: 'HR Specialist',
+      clientEmail: 'h@example.com',
+      clientExperience: said,
+      clientEducation: said,
+    });
+    assert.equal(r.canGenerate, false, `"${said}" must not unblock generation`);
+  }
+});
+
+test('a real short answer still counts', () => {
+  // The mirror image: over-tightening the "none" lexicon would block honest
+  // clients. A degree name alone is a complete answer.
+  for (const said of ['بكالوريوس تجارة', 'BSc 2020', 'ثانوية عامة']) {
+    const r = checkCompleteness({
+      clientName: 'هيام',
+      clientJobTitle: 'HR Specialist',
+      clientEmail: 'h@example.com',
+      clientEducation: said,
+    });
+    assert.equal(r.canGenerate, true, `"${said}" is a real qualification`);
+  }
+});
+
+test('an experience LIST is judged on content, not on having entries', () => {
+  const base = { clientName: 'هيام', clientJobTitle: 'HR', clientEmail: 'h@example.com' };
+  // One entry parsed from a one-word answer: no company, no dates, nothing to
+  // write a work history from. Counting `.length` let it through and the
+  // employers got invented.
+  const empty = checkCompleteness({
+    ...base,
+    clientExperienceList: [{ companyName: '', jobTitle: '', startMonth: '', startYear: '', isCurrent: false }],
+  });
+  assert.equal(empty.canGenerate, false, 'an empty entry is not experience');
+
+  const real = checkCompleteness({
+    ...base,
+    clientExperienceList: [{ companyName: 'Sudatel', jobTitle: 'HR Specialist', startMonth: '', startYear: '2016', isCurrent: false }],
+  });
+  assert.equal(real.canGenerate, true);
+});
+
 console.log(`\n${passed} assertions passed.\n`);

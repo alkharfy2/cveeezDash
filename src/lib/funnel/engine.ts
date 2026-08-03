@@ -13,6 +13,7 @@
  */
 
 import type { FunnelFlow, FunnelStep, FunnelOption, FunnelAction } from './schema';
+import { normalizeDigits, normalizeText, normalizeLoose } from './arabic';
 
 /** Serialisable funnel position. Mirrors ConversationFunnelState minus Timestamps. */
 export interface EngineState {
@@ -83,28 +84,25 @@ function isAnswered(v: string | undefined): boolean {
   return !!t && t !== 'pending';
 }
 
-/** Arabic-Indic → ASCII digits, so "٢" and "2" both work as a menu shortcut. */
-function normalizeDigits(s: string): string {
-  return s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
-          .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
-}
-
-function normalizeText(s: string): string {
-  return normalizeDigits(s)
-    .trim()
-    .toLowerCase()
-    // Strip Arabic diacritics and tatweel — clients type both forms freely.
-    .replace(/[ً-ْـ]/g, '')
-    // Unify alef/ya/ta-marbuta variants: "أحمد"/"احمد", "علي"/"على".
-    .replace(/[أإآ]/g, 'ا')
-    .replace(/ى/g, 'ي')
-    .replace(/ة/g, 'ه')
-    .replace(/\s+/g, ' ');
-}
+// Moved to ./arabic so the completeness gate uses the SAME normalisation. It
+// used to match raw text, which meant the words the engine accepted as "I have
+// none" were stored by the gate as real data.
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const YEAR_RE = /\b(19|20)\d{2}\b/;
 const PHONE_RE = /^\+?\d[\d\s-]{7,}$/;
+
+/**
+ * "I don't have that" — an ANSWER, not a value to validate or store as content.
+ *
+ * Deliberately narrow and anchored: it has to catch the client who genuinely
+ * has no email without swallowing a real one.
+ */
+function isNoneAnswer(raw: string): boolean {
+  const t = normalizeText(raw);
+  return /^(لا|لاء|مفيش|مافيش|معنديش|ماعنديش|مش معايا|مش عندي|معنديش ايميل|مفيش ايميل|مالوش|none|no|n\/a|na|skip)( .{0,20})?$/.test(t)
+    || /(^|\s)(مفيش|معنديش|ماعنديش|مش عندي|مش معايا)(\s|$)/.test(t);
+}
 
 function validateAnswer(step: FunnelStep, raw: string): string | null {
   const v = step.validate;
@@ -158,16 +156,56 @@ export function matchOption(
     if (idx >= 0 && idx < displayOrder.length) return displayOrder[idx];
   }
 
-  const stripped = options.map((o) => ({ o, t: normalizeText(o.title.replace(/[^\p{L}\p{N}\s]/gu, '')) }));
+  // Match TEXT only against what the client can actually see. A tapped id is
+  // honoured against the full set above (they tapped a row that was really
+  // rendered), but nobody can type their way into an option that was never
+  // displayed.
+  const pool = displayOrder.length ? displayOrder : options;
 
-  const exact = stripped.find((x) => x.t === norm);
+  // BOTH sides stripped of punctuation and emoji. Only the titles used to be,
+  // so a client who pasted a button's own label back — "سيرة ذاتية (CV)" — was
+  // compared against "سيره ذاتيه cv" and matched nothing. The option titles
+  // carry emoji, which made every paste fail.
+  const loose = normalizeLoose(raw);
+  const stripped = pool.map((o) => ({ o, t: normalizeLoose(o.title) }));
+
+  const exact = stripped.find((x) => x.t === loose);
   if (exact) return exact.o;
 
-  if (norm.length >= 3) {
-    const contains = stripped.filter((x) => x.t.length >= 3 && (x.t.includes(norm) || norm.includes(x.t)));
+  if (loose.length >= 3) {
+    const contains = stripped.filter((x) => x.t.length >= 3 && (x.t.includes(loose) || loose.includes(x.t)));
     // Only accept an unambiguous hit — two candidates means we genuinely don't
     // know, and guessing would silently route the client down the wrong branch.
     if (contains.length === 1) return contains[0].o;
+  }
+
+  // Word overlap, last.
+  //
+  // Containment needs the WHOLE title inside the message, so the single most
+  // natural reply to the opening menu — "عايز سيرة ذاتية", "عايز cv" — matched
+  // nothing and was answered with "معلش مفهمتش". At the first message of the
+  // funnel, on traffic paid for by a Facebook ad. Scoring shared words instead
+  // handles the way people actually reply.
+  //
+  // NEGATED TEXT NEVER FUZZY-MATCHES. Overlap is the loosest strategy here and
+  // it happily read "مش فاهم حاجة" as the "حاجة تانية" option — routing a
+  // confused client straight to a human because they used the word "حاجة" while
+  // saying they did NOT understand. A negation flips the meaning of every word
+  // after it, so the only safe move is to re-prompt.
+  if (/(^|\s)(مش|مب|مو|معرفش|مفهمتش|مفهمت|لا)(\s|$)/.test(loose)) return null;
+
+  const significant = (w: string) => /^[a-z0-9]{2,}$/.test(w) || w.length >= 3;
+  const words = new Set(loose.split(' ').filter(significant));
+  if (words.size) {
+    const scored = stripped
+      .map((x) => ({ o: x.o, score: x.t.split(' ').filter((w) => significant(w) && words.has(w)).length }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score);
+    // A clear winner only: a tie means two options share the client's words and
+    // picking either would be a guess.
+    if (scored.length === 1 || (scored.length > 1 && scored[0].score > scored[1].score)) {
+      return scored[0].o;
+    }
   }
 
   return null;
@@ -407,7 +445,12 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
       };
     }
     if (picked.set) Object.assign(vars, picked.set);
-    if (current.saveAs) vars[current.saveAs] = picked.id;
+    // The TITLE, not the id. `saveAs` on a menu step feeds a CV field, and an
+    // id is an internal routing slug — storing it put "opt_hr" in the client's
+    // industry, straight through the generator's fact whitelist and onto the
+    // page. Routing still uses `picked.next`, so nothing depends on the id
+    // being what gets saved. (`set:` remains the way to store a coded value.)
+    if (current.saveAs) vars[current.saveAs] = picked.title || picked.id;
     nextStepId = picked.next || current.next;
 
     // The client already sent the file, so consume the upload step here rather
@@ -434,7 +477,13 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
       // Let a client bail out of the upload instead of trapping them: "مفيش"
       // is a real answer and the flow has a path for it.
       const said = normalizeText(input.text || '');
-      if (/(^|\s)(مفيش|مافيش|معنديش|ماعنديش|مش موجود|لسه|skip|no)(\s|$)|^(لا|لأ)\b/.test(said)) {
+      // NO `\b` HERE. JS word boundaries are ASCII-only, and Arabic letters are
+      // not word characters — so the old `^(لا|لأ)\b` could never match ANY
+      // Arabic string. "لا" is the most natural possible answer to "عندك سيرة
+      // قديمة؟", and it looped the client on "مستني الملف 📎" until the stall
+      // rule paged a human. (`لأ` was dead too: normalizeText already folds
+      // أ→ا.)
+      if (/(^|\s)(مفيش|مافيش|مفيشي|معنديش|ماعنديش|معنديهاش|مش معايا|مش عندي|مش موجود|مالقيتهاش|ضاعت|لسه|هبعتها بعدين|skip|no)(\s|$)|^لا(\s|$)/.test(said)) {
         nextStepId = current.next;
       } else {
         return {
@@ -456,7 +505,12 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
         outbound: [...renderStep(current)],
         actions: [],
         reprompted: true,
-        nextState: { ...state, vars, repliesOnCurrentStep: state.repliesOnCurrentStep + 1 },
+        // The counter is NOT incremented. It measures "this client is stuck on
+        // this question", and a stale tap is no evidence of that — they answered
+        // the PREVIOUS question, twice. Old menus stay tappable forever in
+        // WhatsApp, so counting these pushed clients toward a human handoff
+        // without them ever having sent a wrong answer.
+        nextState: { ...state, vars },
       };
     }
 
@@ -481,7 +535,14 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
     // subsequent call — more cost, worse output, and a Firestore document that
     // grows without bound. Generous enough that no honest answer is cut.
     const capped = answer.length > MAX_ANSWER_CHARS ? answer.slice(0, MAX_ANSWER_CHARS) : answer;
-    const invalid = validateAnswer(current, capped);
+    // "I don't have one" is a valid answer to a validated question, and for the
+    // email step it is a COMMON one — plenty of clients here have no email at
+    // all. Running the format check on it produced "الإيميل ده مش مظبوط" no
+    // matter what they wrote, forever, until the stall rule paged a human: the
+    // flow demanding something the client cannot produce. The completeness gate
+    // already accepts a phone instead, and their WhatsApp number is filled in
+    // automatically, so nothing downstream needs this field.
+    const invalid = isNoneAnswer(capped) ? null : validateAnswer(current, capped);
     if (invalid) {
       return {
         outbound: [{ kind: 'text', text: invalid }],
@@ -511,11 +572,17 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
   }
 
   if (!nextStepId) {
+    // A dead end: the option had no `next` and neither did the step. The
+    // validator rejects this shape, so it means a flow was hand-edited into an
+    // invalid state — and the old behaviour was to close the funnel with an
+    // EMPTY outbound, i.e. the client taps the last option and gets absolute
+    // silence, with nobody notified. Hand over instead: a client mid-purchase
+    // must never be dropped without a word.
     return {
       outbound: [],
       actions: [],
-      completed: true,
-      nextState: { ...state, vars, completed: true, repliesOnCurrentStep: 0 },
+      handoff: { reason: 'الفلو انتهى عند خطوة من غير تكملة — محتاج مراجعة' },
+      nextState: { ...state, vars, completed: false, repliesOnCurrentStep: 0 },
     };
   }
 

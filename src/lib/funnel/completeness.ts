@@ -20,6 +20,7 @@
  */
 
 import type { Experience } from '@/lib/types/task';
+import { normalizeText } from './arabic';
 
 /** Subset of Task the gate needs — accepts a partial task or raw funnel vars. */
 export interface CvDataInput {
@@ -92,7 +93,7 @@ const SOFT_WEIGHT = 40;
  * them, the word the client was TOLD to send was treated as real data and would
  * have been printed on their CV as an achievement.
  */
-const NONE_ANSWER = /^(لا|لأ|مفيش|مافيش|مفيش حاجة|مفيش حاجه|مافيش حاجة|معنديش|ماعنديش|ما\s?عندي|مش\s?موجود|مش موجودة|خلاص|تمام|كده تمام|ولا حاجة|ولا حاجه|none|no|nothing|n\/a|na)$/i;
+const NONE_ANSWER = /^(لا|مفيش|مافيش|مفيشي|مفيش حاجه|مافيش حاجه|معنديش|ماعنديش|معندناش|ماعندناش|ما ?عندي|ما ?فيش|مش ?موجود|مش ?موجوده|لا يوجد|ليس لدي|ليس لدى|خلاص|تمام|كده تمام|ولا حاجه|none|no|nothing|n\/a|na)$/i;
 
 /**
  * A "none" answer with words around it — "لا مفيش والله", "مفيش خبرات".
@@ -103,11 +104,22 @@ const NONE_ANSWER = /^(لا|لأ|مفيش|مافيش|مفيش حاجة|مفيش 
  * in `englishLevel` is a none-answer, but "تمام" appearing inside a longer
  * sentence usually is not.
  */
-const NONE_PHRASE = /(^|\s)(مفيش|مافيش|معنديش|ماعنديش|ما\s?عندي|مش\s?موجود|ولا\s?حاجة)(\s|$)/i;
+const NONE_PHRASE = /(^|\s)(مفيش|مافيش|عنديش|معنديش|ماعنديش|معندناش|ما ?عندي|ما ?فيش|مش ?موجود|لا يوجد|ليس لدي|ليس لدى|ولا ?حاجه)(\s|$)/i;
 
+/**
+ * Both lexicons are matched against NORMALISED text.
+ *
+ * They used to run on the raw string while the engine normalised — so the exact
+ * words the engine accepted as "I have none" were read here as real data.
+ * "مفيـــش" (tatweel, which is how people actually type it for emphasis) missed
+ * every pattern, and at seven characters it cleared the education check: the
+ * client said they had nothing, the gate said generate, and the LLM was asked
+ * to write a CV for someone with no education. That is the fabrication this
+ * whole module exists to prevent.
+ */
 function filled(v: string | undefined): boolean {
   if (!v) return false;
-  const t = v.trim();
+  const t = normalizeText(v);
   if (t.length < 2) return false;
   return !NONE_ANSWER.test(t);
 }
@@ -119,17 +131,21 @@ function filled(v: string | undefined): boolean {
  */
 function filledProse(v: string | undefined): boolean {
   if (!filled(v)) return false;
-  return !NONE_PHRASE.test(v!.trim());
+  return !NONE_PHRASE.test(normalizeText(v!));
 }
 
 /** Explicit "I have none" — answered, so don't re-ask, but don't count as content. */
 export function answeredAsNone(v: string | undefined): boolean {
   if (!v) return false;
-  return NONE_ANSWER.test(v.trim());
+  return NONE_ANSWER.test(normalizeText(v));
 }
 
 function hasAnyExperience(d: CvDataInput): boolean {
-  if (d.clientExperienceList?.length) return true;
+  // CONTENT, not length. Checking `.length` alone let a list built from a
+  // one-word answer — [{ jobTitle: 'HR' }], no company, no dates — satisfy the
+  // blocking experience check, so the generator was handed a single word and
+  // asked for a work history. It filled in the employers.
+  if (d.clientExperienceList?.some((e) => filled(e.jobTitle) || filled(e.companyName))) return true;
   // `filled()` FIRST, then length. Checking length alone let "مش موجود"
   // (9 chars) satisfy the experience check and "مفيش" (4) satisfy education —
   // so a client who answered "I have neither" unblocked generation with zero

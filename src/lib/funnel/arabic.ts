@@ -1,0 +1,50 @@
+/**
+ * Arabic text normalisation shared by the funnel engine and the completeness
+ * gate.
+ *
+ * It lives in its own module because the two used to disagree. The engine
+ * normalised (so it recognised "مفيـــش" with tatweel, "مفيش" with diacritics,
+ * "علي"/"على") while the gate matched raw text — so the same words that let a
+ * client skip a question in the engine were read by the gate as REAL DATA. A
+ * client who answered "مفيـــش" to the education question had seven characters
+ * of "I have none" stored as their qualification, the blocking check passed,
+ * and the generator was handed a client with no education and told to write a
+ * CV — which is precisely the fabrication the gate exists to prevent.
+ *
+ * Anything that decides whether a client's words are an ANSWER or CONTENT must
+ * normalise through here.
+ */
+
+/** Arabic-Indic → ASCII digits, so "٢" and "2" both work as a menu shortcut. */
+export function normalizeDigits(s: string): string {
+  return s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+          .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+}
+
+export function normalizeText(s: string): string {
+  return normalizeDigits(s)
+    .trim()
+    .toLowerCase()
+    // Strip Arabic diacritics and tatweel — clients type both forms freely.
+    .replace(/[ً-ْـ]/g, '')
+    // Unify alef/ya/ta-marbuta variants: "أحمد"/"احمد", "علي"/"على".
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/\s+/g, ' ');
+}
+
+/**
+ * Normalised AND stripped of punctuation and emoji.
+ *
+ * Used where the two sides of a comparison must be shaped identically: option
+ * titles were being stripped while the client's text was not, so a client who
+ * pasted a button's own label back — "سيرة ذاتية (CV)" — matched nothing,
+ * because one side had lost its brackets and the other had not.
+ */
+export function normalizeLoose(s: string): string {
+  return normalizeText(s)
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}

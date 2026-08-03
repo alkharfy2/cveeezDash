@@ -12,7 +12,7 @@
 
 import assert from 'node:assert';
 import { validateFlow, parseFlow, WA_LIMITS, type FunnelFlow } from '../funnel/schema';
-import { startFlow, advanceFlow, matchOption, type EngineState } from '../funnel/engine';
+import { startFlow, advanceFlow, matchOption, visibleOptions, type EngineState } from '../funnel/engine';
 import { DEFAULT_FLOW } from '../funnel/default-flow';
 
 let passed = 0;
@@ -498,6 +498,141 @@ test('a buttons step carries its header and footer to the outbound message', () 
   if (msg.kind !== 'buttons') throw new Error('unreachable');
   assert.equal(msg.header, 'خطوة أخيرة');
   assert.equal(msg.footer, 'اختار واحد');
+});
+
+// ── How real customers actually reply to the opening menu ──
+//
+// Every one of these is a message a client sends at the FIRST step of the
+// funnel, on traffic paid for by a Facebook ad. Matching only on exact titles
+// and whole-title containment answered most of them with "معلش مفهمتش".
+
+test('the ways a client says "I want a CV" all reach the CV branch', () => {
+  const welcome = DEFAULT_FLOW.steps.find((s) => s.id === 'welcome')!;
+  const opts = welcome.options || [];
+
+  for (const said of [
+    'عايز سيرة ذاتية',
+    'عايز cv',
+    'محتاج سيرة ذاتيه',
+    'سيرة ذاتية (CV)',      // the button's own label, pasted back — emoji and
+                            // brackets used to break the comparison outright
+    'CV',
+    'أنا عايز أعمل سيرة ذاتية',
+  ]) {
+    const picked = matchOption(opts, { text: said }, visibleOptions(welcome));
+    assert.equal(picked?.id, 'svc_cv', `"${said}" must reach the CV branch`);
+  }
+});
+
+test('a confused client is re-prompted, not routed by a stray word', () => {
+  // Word overlap is the loosest strategy in the matcher, and it read "مش فاهم
+  // حاجة" as the "حاجة تانية" option — sending a confused client to a human
+  // because they used the word "حاجة" while saying they did NOT understand.
+  const welcome = DEFAULT_FLOW.steps.find((s) => s.id === 'welcome')!;
+  const opts = welcome.options || [];
+
+  for (const said of ['مش فاهم حاجة', 'مش عايز سيرة ذاتية', 'معرفش']) {
+    assert.equal(matchOption(opts, { text: said }, visibleOptions(welcome)), null, `"${said}" must not route`);
+  }
+});
+
+test('a typed reply cannot select an option the client never saw', () => {
+  const f = flow([
+    {
+      id: 'a', type: 'buttons', prompt: 'اختار',
+      options: [
+        { id: 'one', title: 'الأول', next: 'end' },
+        { id: 'two', title: 'التاني', next: 'end' },
+        { id: 'three', title: 'التالت', next: 'end' },
+        { id: 'four', title: 'باقة اللينكدإن', next: 'end' },
+      ],
+    },
+    { id: 'end', type: 'message', prompt: 'تمام', isFinal: true },
+  ]);
+  const step = f.steps[0];
+  // WhatsApp renders three buttons; the fourth is not on their screen.
+  assert.equal(matchOption(step.options || [], { text: 'باقة اللينكدإن' }, visibleOptions(step)), null);
+  // A genuine TAP is still honoured against the full set — they tapped a row
+  // that really was rendered at the time.
+  assert.equal(matchOption(step.options || [], { optionId: 'four' }, visibleOptions(step))?.id, 'four');
+});
+
+test('"لا" gets a client past the upload step', () => {
+  // `^(لا|لأ)\b` could never match Arabic — JS word boundaries are ASCII-only —
+  // so the most natural answer to "عندك سيرة قديمة؟" looped on "مستني الملف 📎"
+  // until the stall rule paged a human.
+  const f = flow([
+    { id: 'up', type: 'file_upload', prompt: 'ابعت السيرة', saveAs: 'oldCvFile', next: 'end' },
+    { id: 'end', type: 'message', prompt: 'تمام', isFinal: true },
+  ]);
+  const at = (text: string) => advanceFlow(f, {
+    flowId: f.id, flowVersion: f.version, stepId: 'up', vars: {}, repliesOnCurrentStep: 1, stepHistory: [],
+  }, { text });
+
+  for (const said of ['لا', 'مفيش', 'مش معايا', 'معنديهاش', 'مالقيتهاش']) {
+    assert.equal(at(said).reprompted, undefined, `"${said}" must move on`);
+  }
+  assert.equal(at('ثانية واحدة').reprompted, true, 'anything else still waits for the file');
+});
+
+test('"I have no email" is not treated as a malformed email forever', () => {
+  const f = flow([
+    { id: 'e', type: 'free_text', prompt: 'إيميلك؟', saveAs: 'clientEmail', validate: 'email', next: 'end' },
+    { id: 'end', type: 'message', prompt: 'تمام', isFinal: true },
+  ]);
+  const at = (text: string) => advanceFlow(f, {
+    flowId: f.id, flowVersion: f.version, stepId: 'e', vars: {}, repliesOnCurrentStep: 1, stepHistory: [],
+  }, { text });
+
+  assert.equal(at('مفيش ايميل').reprompted, undefined, 'a client with no email must get through');
+  assert.equal(at('ahmed@example.com').reprompted, undefined);
+  assert.equal(at('ahmed at gmail').reprompted, true, 'a genuine typo is still caught');
+});
+
+test('a menu step saves the option TITLE, not its routing slug', () => {
+  const f = flow([
+    {
+      id: 'a', type: 'buttons', prompt: 'مجالك؟', saveAs: 'clientIndustry',
+      options: [{ id: 'opt_hr', title: 'الموارد البشرية', next: 'end' }, { id: 'opt_it', title: 'IT', next: 'end' }],
+    },
+    { id: 'end', type: 'message', prompt: 'تمام', isFinal: true },
+  ]);
+  const r = advanceFlow(f, {
+    flowId: f.id, flowVersion: f.version, stepId: 'a', vars: {}, repliesOnCurrentStep: 1, stepHistory: [],
+  }, { optionId: 'opt_hr' });
+  // The slug used to be stored — and clientIndustry feeds the generator's fact
+  // whitelist, so "opt_hr" could be printed on the client's CV as their field.
+  assert.equal(r.nextState.vars.clientIndustry, 'الموارد البشرية');
+});
+
+test('a stale tap does not push the client toward a human handoff', () => {
+  const f = flow([
+    { id: 'q', type: 'free_text', prompt: 'اسمك؟', saveAs: 'clientName', next: 'end' },
+    { id: 'end', type: 'message', prompt: 'تمام', isFinal: true },
+  ]);
+  const r = advanceFlow(f, {
+    flowId: f.id, flowVersion: f.version, stepId: 'q', vars: {}, repliesOnCurrentStep: 2, stepHistory: [],
+  }, { text: 'سيرة ذاتية (CV)', optionId: 'svc_cv' });
+  assert.equal(r.reprompted, true);
+  // The counter measures "stuck on THIS question". A re-delivered tap answers
+  // the previous one, so counting it walked clients into an escalation they
+  // never earned.
+  assert.equal(r.nextState.repliesOnCurrentStep, 2);
+});
+
+test('a dead-end step hands over instead of going silent', () => {
+  // The client taps the last option and the flow has nowhere to go: the old
+  // behaviour returned completed with an EMPTY outbound — absolute silence,
+  // mid-purchase, with nobody notified.
+  const f = {
+    id: 'main', name: 'test', version: 1, enabled: true, entryStepId: 'a',
+    steps: [{ id: 'a', type: 'buttons' as const, prompt: 'اختار', options: [{ id: 'x', title: 'خلاص' }] }],
+  };
+  const r = advanceFlow(f, {
+    flowId: 'main', flowVersion: 1, stepId: 'a', vars: {}, repliesOnCurrentStep: 1, stepHistory: [],
+  }, { optionId: 'x' });
+  assert.ok(r.handoff, 'a client must never be dropped without a word');
+  assert.notEqual(r.completed, true);
 });
 
 console.log(`\n${passed} assertions passed.\n`);
