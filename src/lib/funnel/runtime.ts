@@ -83,6 +83,15 @@ export interface FunnelTurnResult {
 const GAPS_PENDING = '__gapsPending';
 
 /**
+ * The fields the gap message asked for, in the order it numbered them.
+ *
+ * Kept so the reply is split against the question that was actually ASKED
+ * rather than against a list recomputed a message later — see the write site in
+ * `mark_completeness_check` for why the two can disagree.
+ */
+const GAP_FIELDS = '__gapFields';
+
+/**
  * Marks "the teaser is out and we are waiting for payment".
  *
  * Like the gap loop, this is a WAIT, not a graph node — the flow cannot
@@ -227,6 +236,34 @@ async function handleInterrupt(
     }], markSent);
     await persistState(input.conversationId, prior!, false, false, input.wamid);
     return { handled: true, escalated: true, stepId: prior!.stepId };
+  }
+
+  // Answer the price, then repeat whatever we were waiting for — otherwise the
+  // client answers the price question and the flow has forgotten what it asked.
+  //
+  // What we are waiting for is NOT always the step: during the gap loop the
+  // graph has already walked to its terminal node, so re-rendering the step
+  // would send "فريقنا بدأ يشتغل على سيرتك وهنبعتهالك خلال 24 ساعة" while we are
+  // still missing their job title — a delivery promise made on data we do not
+  // have, and the gap question dropped for the turn on top of it. This branch
+  // only became reachable when interrupts moved above the gap loop.
+  if (prior && prior.vars[GAPS_PENDING] === '1') {
+    const gaps = checkCompleteness(varsToCvData(prior.vars));
+    const reAsk = gaps.message || 'محتاج البيانات الناقصة عشان أكمّل.';
+    const next = { ...prior, vars: { ...prior.vars } };
+    next.vars[GAP_FIELDS] = gaps.blocking.map((g) => String(g.field)).join(',');
+    await deliver(deps, input.waId, input.clientName, [
+      { kind: 'text', text: priceAnswerText() },
+      { kind: 'text', text: reAsk },
+    ], markSent);
+    await persistState(
+      input.conversationId,
+      { ...next, repliesOnCurrentStep: prior.repliesOnCurrentStep + 1 },
+      false,
+      false,
+      input.wamid,
+    );
+    return { handled: true, stepId: prior.stepId };
   }
 
   const step = prior ? flow.steps.find((s) => s.id === prior.stepId) : undefined;
@@ -613,6 +650,14 @@ async function runActions(
         // Stop here. Generating from incomplete data is how an LLM invents a
         // degree and three jobs for a real person, under our name.
         extra.push({ kind: 'text', text: result.message });
+        // Record WHICH fields were asked, in the order they were numbered in
+        // that message. The reply is parsed against this list rather than a
+        // freshly-recomputed one: if anything fills a gap in between — a CV
+        // file arriving with the same message, most obviously — the recomputed
+        // list is shorter, every line shifts up one, and the client's name is
+        // filed as their job title. Pinning the list makes "3)" mean the same
+        // field on the way back as it did on the way out.
+        ctx.vars[GAP_FIELDS] = result.blocking.map((g) => g.field).join(',');
         blockedByGaps = true;
         break;
       }
@@ -753,10 +798,30 @@ export async function runFunnelTurn(
       await lockRef.create({ at: Timestamp.now(), wamid: input.wamid || null });
       lockHeld = true;
     } catch {
-      const existing = await lockRef.get().catch(() => null);
+      // create() failed, so a lock exists. How OLD it is decides everything —
+      // and if we cannot find that out, we must not guess.
+      let existing: FirebaseFirestore.DocumentSnapshot | null = null;
+      let readFailed = false;
+      try {
+        existing = await lockRef.get();
+      } catch {
+        readFailed = true;
+      }
+      if (readFailed) {
+        // Unknown age. Taking the lock here would have been the WORST option:
+        // it treats a lock we failed to read as abandoned, so a transient
+        // Firestore blip while another instance is mid-turn puts two instances
+        // on one conversation — duplicate questions out, and the loser's `vars`
+        // write silently overwriting the winner's. Nothing has been sent yet,
+        // so standing down costs a turn and the normal AI answers instead.
+        return { handled: false, reason: 'error' };
+      }
       const heldAt = (existing?.data()?.at as { toMillis?: () => number } | undefined)?.toMillis?.() || 0;
       // A stale lock (crashed instance) must not freeze the conversation
       // forever — anything older than the turn budget is treated as abandoned.
+      // A doc with no readable `at` is malformed rather than unknown: it can
+      // only come from an old or partial write, and honouring it forever would
+      // mute the conversation permanently.
       if (heldAt && Date.now() - heldAt < LOCK_TTL_MS) {
         return { handled: true, reason: undefined };
       }
@@ -856,9 +921,30 @@ export async function runFunnelTurn(
       //
       // NOTE the negation guard: without it "مش عايز" matched on "عايز" and a
       // client declining was handed the bank details.
-      const wantsToPay =
-        !/(^|\s)(مش|مب|لا|لأ)\s*(عايز|عاوز|هدفع|أدفع)/.test(said) &&
-        /تمام|ماشي|موافق|اوك|أوك|\bok\b|ايوه|أيوه|ازاي ادفع|إزاي أدفع|طرق الدفع|هدفع|ادفع|أدفع|عايز|عاوز|يلا/i.test(said);
+      const declines = /(^|\s)(مش|مب|لا|لأ)\s*(عايز|عاوز|هدفع|أدفع|هحول)/.test(said);
+
+      // Explicit intent — the client named the ACT of paying. Wins over the
+      // question guard below, because "ممكن أدفع فودافون كاش؟" is a question
+      // whose answer is exactly the payment block.
+      const explicitPay =
+        /طرق الدفع|وسايل الدفع|وسائل الدفع|ازاي\s*(ا|أ)?دفع|إزاي\s*(ا|أ)?دفع|هدفع|هادفع|(^|\s)(ا|أ)دفع|هحول|هاحول|حولت|حوّلت|انستا|إنستا|instapay|فودافون كاش|فيزا/i.test(said);
+
+      // A short bare "تمام" is a yes. "تمام بس ينفع أشوفها كلها الأول؟" is a
+      // QUESTION that merely opens with the same word — and substring-matching
+      // it dumped a wall of bank details on top of a client asking something
+      // real, at the single highest-stakes moment in the funnel, while the
+      // objection path below (which pages a human) never ran.
+      const stripped = said
+        .replace(/[?؟!.,،:؛\-—_"'()\[\]]/g, ' ')
+        .replace(/[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}️]/gu, ' ')
+        // No `\b` here: JS word boundaries are ASCII-only, so `\bفندم\b` never
+        // matches a single Arabic word and "تمام يا فندم" failed to read as the
+        // plain yes it obviously is.
+        .replace(/(^|\s)(يا\s+)?(فندم|باشا|باشمهندس|كابتن|استاذ|أستاذ|شكرا|شكرًا|متشكر|حضرتك)(?=\s|$)/g, ' ')
+        .trim();
+      const bareYes = /^(?:(?:تمام|ماشي|ماشى|موافق|موافقة|اوك|أوك|ok|okay|ايوه|أيوه|ايوة|أيوة|نعم|اه|آه|أه|يلا|يالا|حاضر|كده تمام|تمام كده)\s*)+$/i.test(stripped);
+
+      const wantsToPay = !declines && (explicitPay || bareYes);
       // Send the payment block ONCE. A client who says "تمام" twice was
       // previously re-sent the whole bank-details wall — which reads as a bot
       // repeating itself, and buries the earlier copy they were about to use.
@@ -923,6 +1009,7 @@ export async function runFunnelTurn(
     // ── Gap loop ───────────────────────────────────────────────────────
     // We previously asked for missing fields. Treat this reply as the answer,
     // re-check, and only continue when the data is actually usable.
+    let importedInGap = false;
     if (prior && prior.vars[GAPS_PENDING] === '1') {
       // A file is a perfectly natural way to answer "what's missing?" — people
       // send their old CV, a certificate, a photo of their degree. This branch
@@ -933,27 +1020,89 @@ export async function runFunnelTurn(
         for (const [k, v] of Object.entries(imported)) {
           if (!prior.vars[k]?.trim()) prior.vars[k] = v;
         }
+        // The main import block below is not an `else` — this branch used to
+        // return before reaching it and no longer always does. Without the flag,
+        // a file that fills the last gap is downloaded and parsed by Gemini
+        // TWICE for one inbound message: double the media fetch, double the LLM
+        // call, on every client who answers the gap question with their CV.
+        importedInGap = true;
       }
 
       const answer = (input.messageText || '').trim();
       if (answer) {
         const before = checkCompleteness(varsToCvData(prior.vars));
-        if (before.blocking.length === 1) {
+        // Split against the fields the client was ASKED for, in the order they
+        // were numbered. Falls back to the live list for a state written before
+        // this var existed.
+        const asked = (prior.vars[GAP_FIELDS] || '')
+          .split(',')
+          .map((f) => f.trim())
+          .filter(Boolean);
+        const gapFields = asked.length ? asked : before.blocking.map((g) => String(g.field));
+
+        if (gapFields.length === 1) {
           // One gap → the answer is unambiguous, file it directly.
-          prior.vars[before.blocking[0].field as string] = answer;
-        } else if (before.blocking.length > 1) {
-          // SEVERAL gaps. Dumping the reply into `extras` made this branch
-          // unwinnable: `extras` only ever feeds the OPTIONAL fields, so the
-          // blocking ones stayed empty and the client was asked the same
-          // question forever, no matter what they wrote. Split the answer
-          // across the missing fields instead — one line per gap when the
-          // client answered in lines, otherwise the whole text to each, which
-          // the generator's own extraction then sorts out.
-          const lines = answer.split(/\r?\n+/).map((l) => l.replace(/^\s*\d+[).\-\s]*/, '').trim()).filter(Boolean);
-          before.blocking.forEach((gap, i) => {
-            const value = lines.length >= before.blocking.length ? lines[i] : (lines[i] || answer);
-            if (value) prior.vars[gap.field as string] = value;
-          });
+          prior.vars[gapFields[0]] = answer;
+        } else if (gapFields.length > 1) {
+          // SEVERAL gaps. Two earlier versions of this were both wrong:
+          //
+          //   1. Dumping the reply into `extras` made the branch UNWINNABLE —
+          //      `extras` only ever feeds the OPTIONAL fields, so the blocking
+          //      ones stayed empty and the client was asked the same question
+          //      forever, no matter what they wrote.
+          //
+          //   2. Padding — `lines[i] || answer` — made it worse than
+          //      unwinnable. A client with three gaps who replied with their
+          //      name on one line got that name written into their job title
+          //      AND their email; every blocking check then passed, and a CV
+          //      was generated reading "Job title: Ahmed Mohamed". Silently
+          //      wrong data that a paying customer receives beats loudly
+          //      missing data every time.
+          //
+          // So: fill only what the client actually answered, and let the gate
+          // re-ask the rest. Each round strictly shrinks the list, so it still
+          // terminates.
+          const raw = answer.split(/\r?\n+/).map((l) => l.trim()).filter(Boolean);
+          const takenByIndex = new Map<number, string>();
+          const unlabelled: string[] = [];
+
+          for (const line of raw) {
+            // The gap message numbers its asks and tells the client to answer
+            // in one message, so "2) Cairo" is the common shape. Honour that
+            // number: it survives a client answering out of order, or skipping
+            // one they don't have.
+            const m = line.match(/^\s*(\d{1,2})\s*[).\-–:]\s*(.+)$/);
+            const idx = m ? Number(m[1]) - 1 : -1;
+            const isIndex = idx >= 0 && idx < gapFields.length;
+            if (m && isIndex && !takenByIndex.has(idx)) {
+              const value = m[2].trim();
+              if (value) takenByIndex.set(idx, value);
+            } else if (m && isIndex) {
+              // A repeated number — the client answered "1)" twice. The prefix
+              // is bookkeeping, so drop it and let the line fall through.
+              unlabelled.push(m[2].trim());
+            } else {
+              // NOT a list marker. Keep the line whole: "20 - 2021" parses as
+              // "item 20" and stripping the prefix would leave "2021", quietly
+              // deleting the start of someone's employment dates.
+              unlabelled.push(line);
+            }
+          }
+
+          // Unlabelled lines fill the still-unclaimed gaps in order — the
+          // natural reading of a client who answered the list top to bottom
+          // without repeating the numbers.
+          let cursor = 0;
+          for (const value of unlabelled) {
+            while (cursor < gapFields.length && takenByIndex.has(cursor)) cursor++;
+            if (cursor >= gapFields.length) break;
+            if (value) takenByIndex.set(cursor, value);
+            cursor++;
+          }
+
+          for (const [i, value] of takenByIndex) {
+            if (value) prior.vars[gapFields[i]] = value;
+          }
           prior.vars.extras = [prior.vars.extras, answer].filter(Boolean).join('\n');
         }
       }
@@ -961,6 +1110,9 @@ export async function runFunnelTurn(
       const after = checkCompleteness(varsToCvData(prior.vars));
       if (!after.canGenerate) {
         const stillMissing = after.message || 'محتاج البيانات الناقصة عشان أكمّل.';
+        // Re-pin the list to what THIS message numbers, or the next reply is
+        // parsed against the previous round's ordering.
+        prior.vars[GAP_FIELDS] = after.blocking.map((g) => String(g.field)).join(',');
         await deliver(deps, input.waId, input.clientName, [{ kind: 'text', text: stillMissing }], () => { anythingSent = true; });
         await persistState(
           input.conversationId,
@@ -973,6 +1125,7 @@ export async function runFunnelTurn(
       }
 
       delete prior.vars[GAPS_PENDING];
+      delete prior.vars[GAP_FIELDS];
     }
 
     // ── Read an uploaded CV ────────────────────────────────────────────
@@ -982,7 +1135,7 @@ export async function runFunnelTurn(
     // أسئلة كتير" — and before this ran, a tester answered "موجود برده في الـ
     // CV اللي بعتهولك" three times because we asked anyway.
     let importedCount = 0;
-    if (prior && input.hasMedia && input.mediaId) {
+    if (prior && input.hasMedia && input.mediaId && !input.isAudio && !importedInGap) {
       // Any file arriving during data collection is worth reading, not just one
       // that lands exactly on the upload step. Clients send their CV at the
       // menu, at the name question, whenever it occurs to them — and the
@@ -1061,6 +1214,15 @@ export async function runFunnelTurn(
         // opposing commitments in writing. The handoff message is enough.
         messages.length = 0;
         nextState.completed = false;
+        // Flag the CONVERSATION too. Every other escalate path in this file
+        // does; this one alone did not, and it is the one that fires when the
+        // bridge is unreachable — i.e. for every client at once during an
+        // outage. Without the flag `shouldFunnelHandle` keeps the funnel as
+        // owner, the thread never appears escalated to a moderator, and each
+        // new inbound re-runs generation, fails again, and mints another
+        // escalation record: a silent flood of the task queue at the exact
+        // moment the team is already dealing with the outage.
+        await convRef.set({ escalated: true, assignedToAi: false }, { merge: true });
       } else if (actionResult.sentPreview) {
         // The teaser image carried its own call to action. Suppress the graph's
         // terminal text so we don't contradict it, and keep the flow ALIVE:

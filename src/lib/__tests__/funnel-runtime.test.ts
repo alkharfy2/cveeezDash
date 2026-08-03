@@ -28,6 +28,8 @@ let preflightResult: unknown = null;
 let lockHeldByOther = false;
 let lockHeldAtMs = Date.now();
 let lockReleases = 0;
+/** Firestore is down for the lock READ specifically — age unknowable. */
+let lockReadThrows = false;
 
 const originalLoad = (Module as unknown as { _load: (...a: unknown[]) => unknown })._load;
 (Module as unknown as { _load: (...a: unknown[]) => unknown })._load = function (
@@ -49,7 +51,10 @@ const originalLoad = (Module as unknown as { _load: (...a: unknown[]) => unknown
     };
     const lockRef = {
       create: async () => { if (lockHeldByOther) throw new Error('already exists'); },
-      get: async () => ({ data: () => ({ at: { toMillis: () => lockHeldAtMs } }) }),
+      get: async () => {
+        if (lockReadThrows) throw new Error('firestore unavailable');
+        return { data: () => ({ at: { toMillis: () => lockHeldAtMs } }) };
+      },
       set: async () => undefined,
       delete: async () => { lockReleases++; },
     };
@@ -152,6 +157,7 @@ function reset(conv: Record<string, unknown> = {}) {
   lockHeldByOther = false;
   lockHeldAtMs = Date.now();
   lockReleases = 0;
+  lockReadThrows = false;
 }
 
 const BASE = { conversationId: '201000000000', waId: '201000000000', clientName: 'Test' };
@@ -333,6 +339,103 @@ async function main() {
     const vars = patched('funnelState.vars') as Record<string, string>;
     assert.equal(vars.clientJobTitle, 'HR Specialist');
     assert.equal(vars.__gapsPending, undefined, 'the loop must clear once satisfied');
+  });
+
+  await test('a short answer to SEVERAL gaps fills only what was answered', async () => {
+    // The regression this pins is the worst data bug the funnel has had: with
+    // three gaps outstanding and one line back, `lines[i] || answer` wrote the
+    // client's NAME into their job title and their email as well. Every
+    // blocking check then passed and a CV was generated reading
+    // "Job title: أحمد محمد" — silently wrong data, delivered to someone who
+    // paid for it. Missing data is recoverable; wrong data is not.
+    reset(nearlyDone({ __gapsPending: '1', __gapFields: 'clientName,clientJobTitle,clientExperience' }));
+    await runFunnelTurn({ ...BASE, messageText: 'أحمد محمد' });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientName, 'أحمد محمد');
+    assert.ok(!vars.clientJobTitle, 'the name must NOT be copied into the job title');
+    assert.ok(!vars.clientExperience, 'nor into the experience');
+    assert.equal(vars.__gapsPending, '1', 'still incomplete, so keep asking');
+    assert.ok(sent.some((s) => s.text.includes('المسمى الوظيفي')), 'and re-ask the rest');
+  });
+
+  await test('a numbered reply is filed by its NUMBER, not its position', async () => {
+    // The gap message numbers its asks, so clients answer "1) … 3) …" — often
+    // skipping one they do not have. Filing by position would put the third
+    // answer in the second field.
+    reset(nearlyDone({ __gapsPending: '1', __gapFields: 'clientName,clientJobTitle,clientExperience' }));
+    await runFunnelTurn({
+      ...BASE,
+      messageText: '1) هيام جري الله\n3) سوداتل من 2016 إلى 2019',
+    });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientName, 'هيام جري الله');
+    assert.equal(vars.clientExperience, 'سوداتل من 2016 إلى 2019');
+    assert.ok(!vars.clientJobTitle, 'the skipped number must stay empty');
+  });
+
+  await test('a date range is not mistaken for a list marker', async () => {
+    // "20 - 2021" parses as "item 20". Out of range, so it is not filed by
+    // number — but stripping the prefix anyway would leave "2021" and quietly
+    // delete the start of someone's employment dates.
+    reset(nearlyDone({
+      clientName: 'هيام',
+      clientJobTitle: 'HR',
+      clientEmail: 'h@example.com',
+      __gapsPending: '1',
+      __gapFields: 'clientExperience',
+    }));
+    await runFunnelTurn({ ...BASE, messageText: '16 - 2019 سوداتل' });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientExperience, '16 - 2019 سوداتل', 'the whole line must survive');
+  });
+
+  await test('the asked-fields list is pinned, so an import cannot shift the answers', async () => {
+    // A client can send their CV and a caption in ONE message. The import runs
+    // first and fills a gap, so a freshly-recomputed list is SHORTER than the
+    // one they are looking at — every numbered line shifts up by one and their
+    // name lands in the job title. The pinned list is what the question
+    // actually asked.
+    reset(nearlyDone({ __gapsPending: '1', __gapFields: 'clientName,clientJobTitle,clientExperience' }));
+    importResult = { clientName: 'هيام جري الله' };
+    await runFunnelTurn({
+      ...BASE,
+      messageText: '2) HR Specialist',
+      hasMedia: true,
+      mediaId: 'media-1',
+      mediaMime: 'application/pdf',
+    });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientName, 'هيام جري الله', 'from the file');
+    assert.equal(vars.clientJobTitle, 'HR Specialist', 'index 2 still means the job title');
+  });
+
+  await test('a file answering the last gap is read ONCE, not twice', async () => {
+    // The gap branch imports, then falls through to the main import block when
+    // the data completes — two media downloads and two Gemini calls for one
+    // message, on every client who answers with their CV.
+    reset(nearlyDone({ clientName: 'هيام', clientEmail: 'h@example.com', __gapsPending: '1' }));
+    importResult = { clientJobTitle: 'HR Specialist', clientExperience: 'سوداتل 2016-2019' };
+    await runFunnelTurn({
+      ...BASE,
+      messageText: 'ده الـ CV القديم',
+      hasMedia: true,
+      mediaId: 'media-1',
+      mediaMime: 'application/pdf',
+    });
+    assert.equal(importCalls, 1, 'one inbound file must cost exactly one parse');
+  });
+
+  await test('a price question during the gap loop re-asks the gaps, not the ending', async () => {
+    // Interrupts run above the gap loop, and by then the graph has already
+    // walked to its terminal node — so re-rendering the step promised delivery
+    // "within 24 hours" while the job title was still missing, and dropped the
+    // gap question for the turn.
+    reset(nearlyDone({ clientName: 'هيام', clientEmail: 'h@example.com', __gapsPending: '1' }));
+    const r = await runFunnelTurn({ ...BASE, messageText: 'بكام السيرة؟' });
+    assert.equal(r.handled, true);
+    const all = sent.map((s) => s.text).join('\n');
+    assert.ok(!all.includes('24 ساعة'), 'must not promise delivery on data we do not have');
+    assert.ok(all.includes('المسمى الوظيفي'), 'must repeat what it is waiting for');
   });
 
   console.log('\n── resilience ──');
@@ -726,6 +829,72 @@ async function main() {
     reset(awaitingPayment());
     await runFunnelTurn({ ...BASE, messageText: 'تمام' });
     assert.equal(patched('funnelState.lastAdvancedAt'), undefined);
+  });
+
+  await test('a bare yes gets the payment details', async () => {
+    reset(awaitingPayment());
+    await runFunnelTurn({ ...BASE, messageText: 'تمام يا فندم 🤍' });
+    assert.ok(sent.some((s) => s.text.includes('طرق الدفع')), 'a plain yes is a yes');
+    assert.equal(escalations.length, 0);
+  });
+
+  await test('a question that STARTS with "تمام" is a question, not a yes', async () => {
+    // Substring matching on تمام / ماشي / عايز dumped a wall of bank details on
+    // top of a client asking something real — at the highest-stakes moment in
+    // the funnel — while the path that pages a human never ran.
+    for (const said of [
+      'تمام بس ينفع أشوفها كلها الأول؟',
+      'ماشي بس السعر غالي شوية',
+      'عايز أعرف الفرق بين النسختين',
+    ]) {
+      reset(awaitingPayment());
+      const r = await runFunnelTurn({ ...BASE, messageText: said });
+      assert.equal(r.escalated, true, `"${said}" must reach a human`);
+      assert.ok(!sent.some((s) => s.text.includes('طرق الدفع')), `"${said}" must not get the bank wall`);
+    }
+  });
+
+  await test('an explicit payment question still gets the details', async () => {
+    // The question guard must not swallow "how do I pay?" — the answer to that
+    // question IS the payment block.
+    reset(awaitingPayment());
+    await runFunnelTurn({ ...BASE, messageText: 'ازاي ادفع؟' });
+    assert.ok(sent.some((s) => s.text.includes('طرق الدفع')));
+    assert.equal(escalations.length, 0);
+  });
+
+  await test('a decline is never handed the bank details', async () => {
+    reset(awaitingPayment());
+    const r = await runFunnelTurn({ ...BASE, messageText: 'لا مش عايز دلوقتي' });
+    assert.ok(!sent.some((s) => s.text.includes('طرق الدفع')));
+    assert.equal(r.escalated, true, 'a client walking away is exactly when a human should step in');
+  });
+
+  console.log('\n── the conversation must always end up in someone\'s hands ──');
+
+  await test('a failed generation marks the CONVERSATION escalated, not just the record', async () => {
+    // Without the flag the gate keeps the funnel as owner, the thread never
+    // shows as escalated to a moderator, and each new inbound retries the
+    // generation, fails again, and mints another escalation — a silent flood
+    // during exactly the outage the team is already handling.
+    reset(nearlyDone(COMPLETE));
+    previewResult = { sentPreview: false, error: 'chromium exploded' };
+    await runFunnelTurn({ ...BASE, messageText: 'خلاص' });
+    assert.equal(patched('escalated'), true);
+    assert.equal(patched('assignedToAi'), false, 'a human must own it now');
+  });
+
+  await test('a lock whose age cannot be read is not stolen', async () => {
+    // Treating an unreadable lock as abandoned puts two instances on one
+    // conversation: duplicate questions out, and the loser overwriting the
+    // winner's saved answers.
+    reset();
+    lockHeldByOther = true;
+    lockReadThrows = true;
+    const r = await runFunnelTurn({ ...BASE, messageText: 'اهلا' });
+    lockReadThrows = false;
+    assert.equal(r.handled, false, 'stand down and let the normal AI answer');
+    assert.equal(sent.length, 0, 'nothing may go out on a lock we do not hold');
   });
 
   console.log(`\n${passed} assertions passed.\n`);
