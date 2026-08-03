@@ -456,7 +456,15 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
       // and burn another step toward escalation.
       const confused = input.isAudio && !input.text?.trim()
         ? 'معلش، الرسالة الصوتية مش واضحة عندي 🙏 اختار من القايمة تحت أو ابعت رقم الاختيار.'
-        : 'معلش مفهمتش قصد حضرتك 🙏 اختار من القايمة تحت أو ابعت رقم الاختيار.';
+        // A FILE is not confusion. Clients send their old CV the moment they
+        // think of it, often before any question asks for one — and the runtime
+        // reads it and says "قريت سيرتك وفيها 5 معلومات ✅" in the same turn. So
+        // "معلش مفهمتش قصد حضرتك" landed directly underneath that, telling the
+        // client in consecutive messages that we had read their CV and that we
+        // had no idea what they meant.
+        : input.hasMedia && !input.text?.trim()
+          ? 'وصلني الملف ✅ اختار من القايمة تحت عشان أعرف أساعدك في إيه بالظبط.'
+          : 'معلش مفهمتش قصد حضرتك 🙏 اختار من القايمة تحت أو ابعت رقم الاختيار.';
       return {
         outbound: [
           { kind: 'text', text: confused },

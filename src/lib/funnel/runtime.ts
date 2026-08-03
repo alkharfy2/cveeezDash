@@ -14,11 +14,14 @@
 
 import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
-import { shouldFunnelHandle, funnelPreflight, FUNNEL_SENT_BY, type FunnelSkipReason } from './gate';
+import {
+  shouldFunnelHandle, funnelPreflight, FUNNEL_SENT_BY, AWAITING_PAYMENT_VAR,
+  type FunnelSkipReason,
+} from './gate';
 import { startFlow, advanceFlow, renderStep, type EngineState, type OutboundMessage } from './engine';
 import { checkCompleteness, collectedFactKeys, answeredAsNone, type CvDataInput } from './completeness';
 import type { FunnelAction, FunnelFlow } from './schema';
-import { normalizeDigits } from './arabic';
+import { normalizeDigits, normalizeText } from './arabic';
 
 export interface FunnelTurnInput {
   conversationId: string;
@@ -154,7 +157,7 @@ function splitAnswerLines(answer: string): string[] {
  * complete here or the client's "تمام" would fall through to the generic AI,
  * which knows nothing about the 150 EGP offer or which CV it refers to.
  */
-const AWAITING_PAYMENT = '__awaitingPayment';
+const AWAITING_PAYMENT = AWAITING_PAYMENT_VAR;
 
 /** Set once the bank/InstaPay details have gone out, so they are not re-sent. */
 const PAYMENT_SENT = '__paymentSent';
@@ -192,7 +195,11 @@ function detectInterrupt(text: string): 'human' | 'price' | null {
   // on the steps where the client is typing their JOB TITLE, so "منصب محاسب"
   // escalated a client who was answering perfectly, killed the flow and muted
   // the funnel. Exactly the trap this comment block warns about, one word later.
-  if (/خدمة عملاء|خدمه عملاء|اكلم حد|أكلم حد|اكلم شخص|أكلم شخص|حد بشري|موظف حقيقي|مش عايز بوت|مش عاوز بوت|محتاج انسان|محتاج إنسان|حد يساعدني|عايز اتكلم مع حد|عاوز اتكلم مع حد|شكوى|هشتكي|(^|\s)نصب(\s|$)|نصاب|حرامي/.test(t)) {
+  //
+  // `خدمة عملاء` on its own is NOT here either, for the same reason it was
+  // removed from ESCALATION_KEYWORDS: it is a job sector, and this regex runs on
+  // the steps where the client is typing their field and their work history.
+  if (/عايز خدمة العملاء|عاوز خدمة العملاء|اكلم خدمة العملاء|اكلم حد|أكلم حد|اكلم شخص|أكلم شخص|حد بشري|موظف حقيقي|مش عايز بوت|مش عاوز بوت|محتاج انسان|محتاج إنسان|حد يساعدني|عايز اتكلم مع حد|عاوز اتكلم مع حد|شكوى|هشتكي|(^|\s)نصب(\s|$)|نصاب|حرامي/.test(t)) {
     return 'human';
   }
 
@@ -308,7 +315,7 @@ async function handleInterrupt(
   // have, and the gap question dropped for the turn on top of it. This branch
   // only became reachable when interrupts moved above the gap loop.
   if (prior && prior.vars[GAPS_PENDING] === '1') {
-    const gaps = checkCompleteness(varsToCvData(prior.vars));
+    const gaps = checkCompleteness(varsToCvData(prior.vars, { forGate: true }));
     const reAsk = gaps.message || 'محتاج البيانات الناقصة عشان أكمّل.';
     const next = { ...prior, vars: { ...prior.vars } };
     next.vars[GAP_FIELDS] = gaps.blocking.map((g) => String(g.field)).join(',');
@@ -365,14 +372,34 @@ function toEngineState(raw: unknown, flow: FunnelFlow): EngineState | null {
   };
 }
 
-/** Map the funnel's collected vars onto the shape the completeness gate reads. */
-function varsToCvData(vars: Record<string, string>): CvDataInput {
-  // `ask_extras` deliberately asks for skills + English level + LinkedIn +
-  // achievements in ONE message, to avoid the five-day field-by-field chase.
-  // Mapping that answer only to `achievements` meant the gate still saw skills,
-  // English and LinkedIn as missing and re-asked all three — manufacturing the
-  // exact 107-message thread the single question exists to prevent.
+/**
+ * Map the funnel's collected vars onto the CV shape.
+ *
+ * ⚠️ TWO DIFFERENT ANSWERS, FOR TWO DIFFERENT QUESTIONS.
+ *
+ * `ask_extras` deliberately asks for skills + English level + LinkedIn +
+ * achievements in ONE message, to avoid the five-day field-by-field chase. That
+ * creates a genuine tension:
+ *
+ *   - THE GATE must treat all four as answered, or it re-asks every one of them
+ *     and manufactures the exact 107-message thread the single question exists
+ *     to prevent.
+ *   - THE GENERATOR must NOT, because there is no way to know which part of the
+ *     sentence was which.
+ *
+ * One function served both, so the whole blob was copied verbatim into four
+ * fields: the CV's contact block listed a LinkedIn of "Excel و SQL، إنجليزي
+ * كويس جدًا، زودت المبيعات 30%", the Languages section gave that same sentence
+ * as the client's English proficiency, and the Skills chips were it chopped on
+ * commas. Not an edge case — the default path for every client who types a real
+ * answer, and they paid 150 EGP for it.
+ *
+ * So `forGate` fans the blob out to satisfy the checks; the default keeps it as
+ * one piece of free text the generator can mine, which is what it actually is.
+ */
+export function varsToCvData(vars: Record<string, string>, opts?: { forGate?: boolean }): CvDataInput {
   const extras = pickContent(vars.extras);
+  const fanOut = opts?.forGate ? extras : undefined;
 
   return {
     clientName: vars.clientName,
@@ -384,14 +411,15 @@ function varsToCvData(vars: Record<string, string>): CvDataInput {
     clientEducation: vars.clientEducation,
     clientExperience: vars.clientExperience,
     clientIndustry: vars.clientIndustry,
-    clientSkills: pickContent(vars.clientSkills, extras),
-    clientLinkedIn: pickContent(vars.clientLinkedIn, extras),
+    clientSkills: pickContent(vars.clientSkills, fanOut),
+    clientLinkedIn: pickContent(vars.clientLinkedIn, fanOut),
     clientCountry: vars.clientCountry,
-    englishLevel: pickContent(vars.englishLevel, extras),
-    // The flow asks for every optional field in ONE message; whatever the
-    // client wrote lands here. Dropped when it is a "none" answer — the flow
-    // TELLS them to type "خلاص", and that word must never reach the CV.
-    achievements: pickContent(vars.achievements, vars.extras),
+    englishLevel: pickContent(vars.englishLevel, fanOut),
+    // Free text either way: the site files it as unmapped prose rather than
+    // pretending it is a structured achievement. Dropped when it is a "none"
+    // answer — the flow TELLS them to type "خلاص", and that word must never
+    // reach the CV.
+    achievements: pickContent(vars.achievements, extras),
   };
 }
 
@@ -495,9 +523,26 @@ const defaultDeps: FunnelDeps = {
   },
   async importCv(mediaId, mimeType) {
     try {
+      // Only file types a CV can actually be. Without this every image a client
+      // sends mid-flow — a selfie, a photo of a job ad — cost a full Gemini
+      // call to be told "not a CV".
+      if (!/pdf|word|officedocument|msword|image\/(jpe?g|png|webp)/i.test(mimeType || '')) {
+        return {};
+      }
+
       const api = await import('@/lib/whatsapp-api');
       const url = await api.getMediaUrl(mediaId);
       const buffer = await api.downloadMedia(url);
+
+      // A CV is a few hundred KB. Anything much larger is a scanned book or a
+      // mis-sent video, and base64-ing it into an LLM request would blow the
+      // turn's memory and time budget while holding the per-conversation lock —
+      // so the client would sit in silence for the full lock TTL.
+      const MAX_IMPORT_BYTES = 8 * 1024 * 1024;
+      if (buffer.length > MAX_IMPORT_BYTES) {
+        console.warn(`[funnel/runtime] skipping oversized upload (${buffer.length} bytes)`);
+        return {};
+      }
 
       const { importCvFromFile } = await import('@/ai/flows/cv-import-from-file');
       const parsed = await importCvFromFile(buffer.toString('base64'), mimeType);
@@ -577,31 +622,52 @@ const defaultDeps: FunnelDeps = {
         + `ابعتلي "تمام" وهبعتلك طرق الدفع.`;
 
       const waMessageId = await api.sendMediaByIdMessage(ctx.waId, 'image', mediaId, { caption });
-      await saveOutboundMessage({
-        to: ctx.waId,
-        type: 'image',
-        content: { text: caption, mediaId },
-        waMessageId,
-        sentBy: FUNNEL_SENT_BY,
-        clientName: ctx.clientName,
-      });
 
-      // Record what was offered so a payment can be matched back to this CV.
-      await getAdminDb().collection('whatsapp_conversations').doc(ctx.conversationId).set(
-        {
-          bridgeCvDocId: res.docId,
-          bridgeMagicLink: res.magicLink,
-          previewSentAt: Timestamp.now(),
-          previewPriceEgp: PREVIEW_UNLOCK_PRICE_EGP,
-          // The follow-up engine segments on this. Without it every
-          // funnel lead — the ad→menu→price cohort, the highest-intent
-          // group there is — was invisible to the "got a price, didn't
-          // buy" nudge. Pure revenue left on the table.
-          hasReceivedQuote: true,
-          quoteSentAt: Timestamp.now(),
-        },
-        { merge: true },
-      );
+      // ⚠️ THE CLIENT NOW HAS THE TEASER AND THE PRICE. Nothing below may
+      // report this as a failure.
+      //
+      // The bookkeeping used to sit inside the same try, so a Firestore blip
+      // AFTER a perfectly delivered image returned sentPreview:false. The caller
+      // then escalated "generation failed", flagged the thread escalated — which
+      // gates the funnel off — and the client's "تمام" was answered by the
+      // generic AI quoting the human price list at 250+ against the 150 printed
+      // on the image they were looking at. Two prices in writing, a moderator
+      // paged with a false story, and no bridgeCvDocId recorded so nobody could
+      // tell which CV had been offered.
+      try {
+        await saveOutboundMessage({
+          to: ctx.waId,
+          type: 'image',
+          content: { text: caption, mediaId },
+          waMessageId,
+          sentBy: FUNNEL_SENT_BY,
+          clientName: ctx.clientName,
+        });
+
+        // Record what was offered so a payment can be matched back to this CV.
+        await getAdminDb().collection('whatsapp_conversations').doc(ctx.conversationId).set(
+          {
+            bridgeCvDocId: res.docId,
+            bridgeMagicLink: res.magicLink,
+            previewSentAt: Timestamp.now(),
+            previewPriceEgp: PREVIEW_UNLOCK_PRICE_EGP,
+            // The follow-up engine segments on this. Without it every
+            // funnel lead — the ad→menu→price cohort, the highest-intent
+            // group there is — was invisible to the "got a price, didn't
+            // buy" nudge. Pure revenue left on the table.
+            hasReceivedQuote: true,
+            quoteSentAt: Timestamp.now(),
+          },
+          { merge: true },
+        );
+      } catch (bookkeepingErr) {
+        // Loud, because a missing bridgeCvDocId means the delivery banner
+        // cannot unlock this CV and a moderator will have to find it by hand.
+        console.error(
+          '[funnel/runtime] teaser DELIVERED but bookkeeping failed — docId may be unrecorded',
+          bookkeepingErr,
+        );
+      }
 
       return { sentPreview: true };
     } catch (err) {
@@ -701,7 +767,7 @@ async function runActions(
     }
 
     if (action === 'mark_completeness_check') {
-      const result = checkCompleteness(varsToCvData(ctx.vars));
+      const result = checkCompleteness(varsToCvData(ctx.vars, { forGate: true }));
       await getAdminDb().collection('whatsapp_conversations').doc(ctx.conversationId).set(
         { funnelCompleteness: { score: result.score, canGenerate: result.canGenerate, checkedAt: Timestamp.now() } },
         { merge: true },
@@ -726,6 +792,26 @@ async function runActions(
     }
 
     if (action === 'request_cv_generate') {
+      // ── The gate, again, right here ────────────────────────────────
+      // `mark_completeness_check` is a SEPARATE step in the flow graph, and the
+      // graph is editable — through the settings page and through the AI flow
+      // editor. Nothing forced the check to sit on every path that reaches
+      // generation, so one saved edit could hand the generator an empty brief
+      // and have it invent a whole person. The anti-hallucination rule is the
+      // owner's, not the flow author's, so it is enforced where generation
+      // actually happens rather than trusted to the shape of the graph.
+      const guard = checkCompleteness(varsToCvData(ctx.vars, { forGate: true }));
+      if (!guard.canGenerate) {
+        console.warn('[funnel/runtime] request_cv_generate blocked — flow reached it without a completeness check');
+        extra.push({
+          kind: 'text',
+          text: guard.message || 'محتاج البيانات الناقصة عشان أكمّل.',
+        });
+        ctx.vars[GAP_FIELDS] = guard.blocking.map((g) => g.field).join(',');
+        blockedByGaps = true;
+        break;
+      }
+
       // The collected brief is persisted FIRST, unconditionally. Whatever
       // happens to the render, five days of chat has been distilled into a
       // structured record the team can work from — that value must not depend
@@ -783,7 +869,14 @@ async function runActions(
         });
         escalated = true;
       } catch (err) {
-        console.error('[funnel/runtime] handoff after collection failed', err);
+        // Mark it escalated ANYWAY. `escalated` is what tells the caller to
+        // suppress the graph's closing line — so leaving it false meant a
+        // client whose CV could not be generated AND whose handoff failed to
+        // record was told "فريقنا بدأ يشتغل على سيرتك، هنبعتهالك خلال 24 ساعة",
+        // with no CV coming and nobody assigned. The worst of both: a promise
+        // and no owner. The conversation flag below still routes it to a human.
+        console.error('[funnel/runtime] handoff after collection failed — still handing over', err);
+        escalated = true;
       }
       continue;
     }
@@ -930,13 +1023,31 @@ export async function runFunnelTurn(
       );
       if (paymentInterrupt) return paymentInterrupt;
 
-      // Only an IMAGE is plausibly a transfer receipt. Treating any media as one
-      // meant a voice note ("ممكن أشوفها كلها الأول؟") was answered with
-      // "وصلني الإيصال ✅" and a moderator was paged to verify a payment that
-      // does not exist — while the client was promised their CV.
+      // An image OR a PDF is plausibly a transfer receipt. Restricting it to
+      // images meant a receipt exported from a banking app — InstaPay and most
+      // Egyptian banks share PDFs, not screenshots — fell through to the
+      // "unclear reply" branch, where the message body is EMPTY: the client was
+      // escalated with reasonDetails ending in `""`, `awaitingPaymentReview` was
+      // never set, so the delivery banner never appeared and the moderator had
+      // no idea money had arrived.
+      //
+      // Audio is still excluded: a voice note ("ممكن أشوفها كلها الأول؟") was
+      // answered with "وصلني الإيصال ✅" and paged a moderator to verify a
+      // payment that does not exist.
       const looksLikeReceipt =
         input.hasMedia && !input.isAudio &&
-        (!input.mediaMime || input.mediaMime.startsWith('image'));
+        (!input.mediaMime
+          || input.mediaMime.startsWith('image')
+          || input.mediaMime.includes('pdf'));
+
+      // A CLAIM of having paid, with no file attached. Past tense, and it must
+      // not be read as "yes, send me the bank details" — `حولت` sat in the
+      // explicit-payment list, so a client whose money was ALREADY in the
+      // account was told "أول ما تحوّل ابعتلي صورة الإيصال", forever, with no
+      // escalation. Money in, nothing out, nobody told.
+      const claimsAlreadyPaid =
+        /(^|\s)(حولت|حولتلك|حولتلكم|حولتلكو|دفعت|دفعتلك|بعتلك|بعتلكم|بعتلكو|تم التحويل|تم الدفع|روحت حولت)(\s|$)/
+          .test(normalizeText(input.messageText || ''));
 
       if (looksLikeReceipt) {
         // A screenshot at this point is almost certainly the transfer receipt.
@@ -963,15 +1074,53 @@ export async function runFunnelTurn(
           console.error('[funnel/runtime] receipt escalation failed — client still acknowledged', err);
         }
         await convRef.set({ awaitingPaymentReview: true, escalated: true, assignedToAi: false }, { merge: true });
+        // CONDITIONAL wording. We cannot actually tell a transfer receipt from a
+        // selfie, and "وصلني الإيصال ✅ ... خلال دقايق" told clients who had not
+        // paid that their payment had arrived — a promise the business then has
+        // to break, on a thread that is now escalated and can never take their
+        // real "تمام" afterwards.
         await deliver(deps, input.waId, input.clientName, [{
           kind: 'text',
-          text: 'وصلني الإيصال ✅ بنراجعه دلوقتي وهبعتلك السيرة كاملة (PDF + Word) خلال دقايق.',
+          text: 'وصلتني الصورة ✅ لو دي إيصال الدفع بنراجعها دلوقتي وهبعتلك السيرة كاملة (PDF + Word) حالاً — ولو حاجة تانية قوللي.',
         }], () => { anythingSent = true; });
         await persistState(input.conversationId, prior, false, false, input.wamid);
         return { handled: true, escalated: true, stepId: prior.stepId };
       }
 
       const said = (input.messageText || '').trim();
+
+      // ── "I already transferred" ────────────────────────────────────────
+      // Past tense, no file. This is a MONEY claim, not a request for the bank
+      // details, and it needs a person to go and look at the account. It used
+      // to fall into the explicit-payment branch and answer "أول ما تحوّل
+      // ابعتلي صورة الإيصال" — telling a client whose money we already have to
+      // go and pay, on a loop, with no escalation and nobody alerted.
+      if (claimsAlreadyPaid) {
+        try {
+          await deps.escalate({
+            conversationId: input.conversationId,
+            brand: 'cveeez',
+            reason: 'complex_question',
+            reasonDetails:
+              `العميل بيقول إنه حوّل بالفعل من غير ما يبعت إيصال: "${said.slice(0, 150)}". `
+              + `راجع الحساب وأكّد الدفع عشان السيرة الكاملة تتبعت.`,
+            aiSummary: summariseVars(prior.vars),
+            clientPhone: input.waId,
+            clientName: input.clientName,
+          });
+        } catch (err) {
+          console.error('[funnel/runtime] paid-claim escalation failed — client still acknowledged', err);
+        }
+        // Same flag as a receipt: this client is waiting for a file they have
+        // paid for, and must appear in the delivery queue.
+        await convRef.set({ awaitingPaymentReview: true, escalated: true, assignedToAi: false }, { merge: true });
+        await deliver(deps, input.waId, input.clientName, [{
+          kind: 'text',
+          text: 'تمام يا فندم 🤍 بنراجع التحويل دلوقتي. لو معاك صورة الإيصال ابعتها هنا وهتوصلك السيرة أسرع.',
+        }], () => { anythingSent = true; });
+        await persistState(input.conversationId, prior, false, false, input.wamid);
+        return { handled: true, escalated: true, stepId: prior.stepId };
+      }
 
       // An empty body — an emoji reaction, a sticker, an untranscribed voice
       // note — is not an objection. Escalating on it paged a moderator with
@@ -998,14 +1147,21 @@ export async function runFunnelTurn(
       // question guard below, because "ممكن أدفع فودافون كاش؟" is a question
       // whose answer is exactly the payment block.
       const explicitPay =
-        /طرق الدفع|وسايل الدفع|وسائل الدفع|ازاي\s*(ا|أ)?دفع|إزاي\s*(ا|أ)?دفع|هدفع|هادفع|(^|\s)(ا|أ)دفع|هحول|هاحول|حولت|حوّلت|انستا|إنستا|instapay|فودافون كاش|فيزا/i.test(said);
+        // NOTE: past-tense claims (حولت / دفعت / بعتلك) are deliberately NOT
+        // here — they are handled above, because they mean "the money is
+        // already yours", not "tell me how to send it".
+        /طرق الدفع|وسايل الدفع|وسائل الدفع|ازاي\s*(ا|أ)?دفع|إزاي\s*(ا|أ)?دفع|هدفع|هادفع|(^|\s)(ا|أ)دفع|هحول|هاحول|انستا|إنستا|instapay|فودافون كاش|فيزا/i.test(said);
 
       // A short bare "تمام" is a yes. "تمام بس ينفع أشوفها كلها الأول؟" is a
       // QUESTION that merely opens with the same word — and substring-matching
       // it dumped a wall of bank details on top of a client asking something
       // real, at the single highest-stakes moment in the funnel, while the
       // objection path below (which pages a human) never ran.
-      const stripped = said
+      // normalizeText FIRST, like every other matcher in the funnel. Without it
+      // this one ran on raw input, so "تمـــام" (tatweel — how people type it
+      // for emphasis) and any diacritics missed the list entirely and a client
+      // saying yes at the payment step was escalated instead.
+      const stripped = normalizeText(said)
         .replace(/[?؟!.,،:؛\-—_"'()\[\]]/g, ' ')
         .replace(/[\p{Extended_Pictographic}\u{1F3FB}-\u{1F3FF}️]/gu, ' ')
         // No `\b` here: JS word boundaries are ASCII-only, so `\bفندم\b` never
@@ -1106,7 +1262,7 @@ export async function runFunnelTurn(
 
       const answer = (input.messageText || '').trim();
       if (answer) {
-        const before = checkCompleteness(varsToCvData(prior.vars));
+        const before = checkCompleteness(varsToCvData(prior.vars, { forGate: true }));
         // Split against the fields the client was ASKED for, in the order they
         // were numbered. Falls back to the live list for a state written before
         // this var existed.
@@ -1192,7 +1348,7 @@ export async function runFunnelTurn(
         }
       }
 
-      const after = checkCompleteness(varsToCvData(prior.vars));
+      const after = checkCompleteness(varsToCvData(prior.vars, { forGate: true }));
       if (!after.canGenerate) {
         const stillMissing = after.message || 'محتاج البيانات الناقصة عشان أكمّل.';
         // Re-pin the list to what THIS message numbers, or the next reply is
@@ -1264,7 +1420,10 @@ export async function runFunnelTurn(
 
     // Tell the client the upload actually did something. Silence here reads as
     // "it ignored my file", which is exactly what it used to do.
-    if (importedCount > 0) {
+    // Not when the same turn is re-prompting: the engine's own re-prompt for a
+    // captionless file already says "وصلني الملف ✅", so adding this produced two
+    // acknowledgements of the same upload back to back.
+    if (importedCount > 0 && !result.reprompted) {
       messages.unshift({
         kind: 'text',
         text: `تمام، قريت سيرتك وفيها ${importedCount} معلومة كويسة ✅ نكمل الباقي سريعًا.`,

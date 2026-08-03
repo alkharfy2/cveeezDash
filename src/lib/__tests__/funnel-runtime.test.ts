@@ -83,8 +83,9 @@ const originalLoad = (Module as unknown as { _load: (...a: unknown[]) => unknown
 type RuntimeModule = typeof import('../funnel/runtime');
 type Deps = Parameters<RuntimeModule['runFunnelTurn']>[1];
 
-const { runFunnelTurn: rawRunFunnelTurn } = require('../funnel/runtime') as RuntimeModule;
+const { runFunnelTurn: rawRunFunnelTurn, varsToCvData } = require('../funnel/runtime') as RuntimeModule;
 const { DEFAULT_FLOW } = require('../funnel/default-flow') as typeof import('../funnel/default-flow');
+const { checkCompleteness } = require('../funnel/completeness') as typeof import('../funnel/completeness');
 
 /** Fakes for every side effect the runtime performs. */
 let sendThrows = false;
@@ -860,7 +861,11 @@ async function main() {
     const r = await runFunnelTurn({ ...BASE, messageText: '', hasMedia: true });
     assert.equal(r.escalated, true);
     assert.equal(patched('awaitingPaymentReview'), true);
-    assert.ok(sent.some((s) => s.text.includes('وصلني الإيصال')), 'the client must be acknowledged');
+    // Acknowledged, but CONDITIONALLY — we cannot tell a transfer receipt from
+    // a selfie, and confirming a payment that never happened is a promise the
+    // business has to break on a thread the funnel can no longer speak on.
+    assert.ok(sent.some((s) => s.text.includes('وصلتني الصورة')), 'the client must be acknowledged');
+    assert.ok(sent.some((s) => s.text.includes('لو دي إيصال الدفع')), 'without asserting they paid');
   });
 
   await test('an unclear reply after the teaser escalates instead of improvising', async () => {
@@ -942,6 +947,34 @@ async function main() {
     assert.equal(patched('assignedToAi'), false, 'a human must own it now');
   });
 
+  await test('"حولت" is a paid CLAIM, not a request for the bank details', async () => {
+    // Past tense. `حولت` sat in the explicit-payment list, so a client whose
+    // money was ALREADY in the account was answered "أول ما تحوّل ابعتلي صورة
+    // الإيصال" — told to go and pay, on a loop, with no escalation and nobody
+    // alerted. Money in, nothing out.
+    for (const said of ['حولت', 'انا حولت الفلوس', 'دفعت خلاص', 'بعتلك الفلوس']) {
+      reset(awaitingPayment());
+      const r = await runFunnelTurn({ ...BASE, messageText: said });
+      assert.equal(r.escalated, true, `"${said}" must reach a human`);
+      assert.equal(patched('awaitingPaymentReview'), true, `"${said}" must enter the delivery queue`);
+      assert.ok(!sent.some((s) => s.text.includes('أول ما تحوّل')), `"${said}" must not be told to pay`);
+    }
+  });
+
+  await test('a receipt sent as a PDF is recognised as a receipt', async () => {
+    // Egyptian banking apps share PDF receipts, not screenshots. Restricting the
+    // check to images dropped them into the "unclear reply" branch, where the
+    // body is EMPTY: escalated with a reason ending in "", and
+    // awaitingPaymentReview never set, so the delivery banner never appeared.
+    reset(awaitingPayment());
+    const r = await runFunnelTurn({
+      ...BASE, messageText: '', hasMedia: true, mediaId: 'm1', mediaMime: 'application/pdf',
+    });
+    assert.equal(r.escalated, true);
+    assert.equal(patched('awaitingPaymentReview'), true);
+    assert.ok(sent.some((s) => s.text.includes('وصلتني الصورة')));
+  });
+
   await test('a failed generation still SPEAKS to the client', async () => {
     // The branch wiped the outbound queue to avoid contradicting the handoff and
     // then sent nothing at all. The client had just answered the last question
@@ -986,6 +1019,32 @@ async function main() {
     lockReadThrows = false;
     assert.equal(r.handled, false, 'stand down and let the normal AI answer');
     assert.equal(sent.length, 0, 'nothing may go out on a lock we do not hold');
+  });
+
+  console.log('\n── what reaches the generated CV ──');
+
+  await test('the combined extras answer is not copied into four CV fields', async () => {
+    // `ask_extras` asks for skills + English + LinkedIn + achievements in ONE
+    // message. The gate has to treat all four as answered or it re-asks them
+    // all; the GENERATOR must not, because nothing says which part was which.
+    // One function served both, so the blob was written verbatim into every
+    // one: the CV's contact block listed a LinkedIn of "Excel و SQL، إنجليزي
+    // كويس جدًا، زودت المبيعات 30%", and the Languages section gave that same
+    // sentence as the client's English level. Default path, every client.
+    const vars = { ...COMPLETE, extras: 'Excel و SQL، إنجليزي كويس جدًا، زودت المبيعات 30%' };
+
+    // What the BRIDGE receives — this is what gets printed.
+    const forCv = varsToCvData(vars);
+    assert.ok(!forCv.clientLinkedIn, 'a sentence is not a LinkedIn URL');
+    assert.ok(!forCv.englishLevel, 'a sentence is not an English proficiency level');
+    assert.ok(!forCv.clientSkills, 'the blob must not become the skills chips');
+    assert.ok(forCv.achievements, 'it IS kept, as the free text it actually is');
+
+    // What the GATE sees — all four count as answered, so it stops re-asking.
+    const forGate = varsToCvData(vars, { forGate: true });
+    assert.ok(forGate.clientLinkedIn && forGate.englishLevel && forGate.clientSkills,
+      'the gate must still treat the combined question as answered');
+    assert.equal(checkCompleteness(forGate).canGenerate, true);
   });
 
   console.log(`\n${passed} assertions passed.\n`);

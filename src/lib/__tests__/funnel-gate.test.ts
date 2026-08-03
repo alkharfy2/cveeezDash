@@ -426,6 +426,56 @@ async function main() {
     if (d.run) assert.equal(d.resume, false, 'must restart, not resume');
   });
 
+  await test('a client waiting to pay is NEVER stale', async () => {
+    // The 24h rule discarded the awaiting-payment state, and `lastAdvancedAt`
+    // freezes when the teaser goes out — so a client who saw the price on Monday
+    // night and transferred on Wednesday morning (waiting for their salary; the
+    // normal case) crossed the line while doing exactly what we asked.
+    //
+    // Their receipt then arrived with resume:false, which drops `prior` to null
+    // and skips the awaiting-payment branch entirely: no acknowledgement, no
+    // awaitingPaymentReview, nobody told the money came in — they were answered
+    // with the welcome menu, and walking it again re-sent the same teaser
+    // asking for another 150 EGP.
+    reset();
+    const d = await shouldFunnelHandle(newConv({
+      createdAt: ENABLED_AT - 400 * HOUR,
+      funnelState: {
+        stepId: 'done',
+        lastAdvancedAt: Date.now() - 40 * HOUR,
+        vars: { __awaitingPayment: '1' },
+      },
+    }));
+    assert.equal(d.run, true);
+    if (d.run) assert.equal(d.resume, true, 'a paid-and-waiting client must resume, not restart');
+  });
+
+  await test('a client NOT waiting to pay still goes stale at 24h', async () => {
+    reset();
+    const d = await shouldFunnelHandle(newConv({
+      createdAt: ENABLED_AT - 400 * HOUR,
+      funnelState: { stepId: 'ask_email', lastAdvancedAt: Date.now() - 40 * HOUR, vars: {} },
+    }));
+    assert.equal(d.run, true);
+    if (d.run) assert.equal(d.resume, false);
+  });
+
+  await test('an ancient awaiting-payment state eventually restarts', async () => {
+    // Not unbounded — a thread nobody remembers must not resume a months-old
+    // offer at today's prices.
+    reset();
+    const d = await shouldFunnelHandle(newConv({
+      createdAt: ENABLED_AT - 4000 * HOUR,
+      funnelState: {
+        stepId: 'done',
+        lastAdvancedAt: Date.now() - 60 * 24 * HOUR,
+        vars: { __awaitingPayment: '1' },
+      },
+    }));
+    assert.equal(d.run, true);
+    if (d.run) assert.equal(d.resume, false);
+  });
+
   await test('the kill switch beats staging mode — no exceptions', async () => {
     // An emergency stop with exceptions is not an emergency stop.
     reset();

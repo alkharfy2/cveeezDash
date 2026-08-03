@@ -79,6 +79,13 @@ export interface CvUnlockResponse {
   unlocked: boolean;
   /** Clean, watermark-free PDF, base64. Absent when the render failed. */
   pdfBase64?: string;
+  /**
+   * The .docx, base64. The funnel promises "PDF + Word" four times — in the
+   * teaser caption, printed onto the unlock band in the image itself, and twice
+   * in chat — so this is something the client has been sold, not an extra.
+   * Absent on its own if only the Word render failed; the PDF still goes out.
+   */
+  docxBase64?: string;
   renderPending?: boolean;
   renderError?: string;
 }

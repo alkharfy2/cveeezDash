@@ -13,7 +13,15 @@ const ANGRY_KEYWORDS = [
   // Strong dissatisfaction
   'مش راضي خالص', 'زفت', 'فاشل', 'تافه', 'وحش',
   // Abuse / curses
-  'ابن', 'يا حقير', 'يا قذر', 'fuck', 'shit', 'damn', 'wtf', 'asshole',
+  //
+  // NOT a bare 'ابن'. It is matched as a SUBSTRING, and it is the first word of
+  // half the schools and colleges in Egypt: a client answering the education
+  // question with "معهد ابن سينا" or "كلية ابن خلدون" was told "أعتذر بشدة على
+  // أي إزعاج 🙏 حاسس بإحباطك" and handed to a human — while their answer was
+  // discarded, so the funnel re-asked the same question afterwards. The abusive
+  // forms all carry the vocative or a following curse, so match those instead.
+  'يا ابن ال', 'ابن الكلب', 'ابن الوسخة', 'ابن المتناكة', 'ابن الشرموطة',
+  'يا حقير', 'يا قذر', 'fuck', 'shit', 'damn', 'wtf', 'asshole',
   // Cancellation
   'الغوا الطلب', 'انا الغيت', 'مش عاوز خالص',
 ];

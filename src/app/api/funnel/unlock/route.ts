@@ -91,6 +91,7 @@ export async function POST(request: NextRequest) {
   }
 
   let pdfBase64: string | undefined;
+  let docxBase64: string | undefined;
   let renderError: string | undefined;
   try {
     // Deterministic: the SAME payment confirmed twice must reuse the site's
@@ -106,6 +107,7 @@ export async function POST(request: NextRequest) {
       paymentRef,
     });
     pdfBase64 = res.pdfBase64;
+    docxBase64 = res.docxBase64;
     renderError = res.renderError;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -126,24 +128,46 @@ export async function POST(request: NextRequest) {
       const { saveOutboundMessage } = await import('@/lib/whatsapp/messages');
       const clientName = typeof conv.clientName === 'string' ? conv.clientName : 'حضرتك';
 
-      const mediaId = await api.uploadMedia(
-        Buffer.from(pdfBase64, 'base64'),
-        'application/pdf',
-        `CV-${clientName}.pdf`.replace(/[\\/:*?"<>|]/g, '-'),
-      );
-      const waMessageId = await api.sendMediaByIdMessage(conversationId, 'document', mediaId, {
-        caption: 'اتفضل يا فندم سيرتك كاملة ✅ بالتوفيق في التقديم 🤍',
-        filename: `CV-${clientName}.pdf`.replace(/[\\/:*?"<>|]/g, '-'),
-      });
-      await saveOutboundMessage({
-        to: conversationId,
-        type: 'document',
-        content: { text: 'السيرة الذاتية كاملة (PDF)' },
-        waMessageId,
-        sentBy: `staff:${op.name}`,
-        clientName: typeof conv.clientName === 'string' ? conv.clientName : undefined,
-      } as Parameters<typeof saveOutboundMessage>[0]);
+      const safeName = `CV-${clientName}`.replace(/[\\/:*?"<>|]/g, '-');
+
+      const send = async (b64: string, mime: string, filename: string, caption?: string) => {
+        const mediaId = await api.uploadMedia(Buffer.from(b64, 'base64'), mime, filename);
+        const waMessageId = await api.sendMediaByIdMessage(conversationId, 'document', mediaId, {
+          ...(caption ? { caption } : {}),
+          filename,
+        });
+        await saveOutboundMessage({
+          to: conversationId,
+          type: 'document',
+          content: { text: filename },
+          waMessageId,
+          sentBy: `staff:${op.name}`,
+          clientName: typeof conv.clientName === 'string' ? conv.clientName : undefined,
+        } as Parameters<typeof saveOutboundMessage>[0]);
+      };
+
+      await send(pdfBase64, 'application/pdf', `${safeName}.pdf`,
+        'اتفضل يا فندم سيرتك كاملة ✅ بالتوفيق في التقديم 🤍');
       sentToClient = true;
+
+      // The Word file is part of what they bought ("PDF + Word"), but it is
+      // sent SECOND and separately: if it fails, the client still has the PDF
+      // and the sale is not held up by it.
+      if (docxBase64) {
+        try {
+          await send(
+            docxBase64,
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            `${safeName}.docx`,
+            'ودي نسخة Word تقدر تعدّل عليها 📝',
+          );
+        } catch (docxErr) {
+          sendError = `Word: ${docxErr instanceof Error ? docxErr.message : String(docxErr)}`;
+          console.error('[funnel/unlock] docx send failed — PDF already delivered', docxErr);
+        }
+      } else {
+        sendError = 'الموقع مبعتش نسخة Word — ابعتها يدوي لو العميل طلبها';
+      }
     } catch (err) {
       sendError = err instanceof Error ? err.message : String(err);
       console.error('[funnel/unlock] PDF send failed — the unlock IS persisted', err);
@@ -166,8 +190,18 @@ export async function POST(request: NextRequest) {
   if (sentToClient) {
     patch.awaitingPaymentReview = false;
     patch.funnelCvDelivered = true;
+    // Leave the funnel's own wait state behind too. `__awaitingPayment` is what
+    // routes every later message into the payment branch — without clearing it,
+    // a client who says "شكراً" after receiving their CV is answered with
+    // "ابعتلي صورة الإيصال", and the gate keeps the thread pinned to a purchase
+    // that is already finished.
+    patch['funnelState.vars.__awaitingPayment'] = FieldValue.delete();
+    patch['funnelState.vars.__paymentSent'] = FieldValue.delete();
+    patch['funnelState.completedAt'] = Timestamp.now();
   }
-  await convRef.set(patch, { merge: true });
+  // update(), not set(merge): the dot-paths above must reach INTO funnelState
+  // rather than creating a literal "funnelState.vars.__awaitingPayment" field.
+  await convRef.update(patch);
 
   console.log(
     `[funnel/unlock] ${conversationId} doc=${docId} ${amountEgp}EGP by ${op.name}`

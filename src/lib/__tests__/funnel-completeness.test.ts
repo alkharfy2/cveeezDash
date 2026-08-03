@@ -309,6 +309,14 @@ test('a "none" answer never satisfies the experience or education check', () => 
     'مفيش خبرات',
     'ما عندي خبرة',
     'مش موجود',
+    'مش عندي خبرة',
+    // Punctuated. The lexicons need whitespace or end-of-string after the
+    // keyword, and people punctuate — "مفيش، خريج جديد" is the literal answer to
+    // "your experience, or your qualification if you've just graduated", and it
+    // was stored as REAL work experience.
+    'مفيش، خريج جديد',
+    'مفيش!',
+    'مفيش.',
   ]) {
     const r = checkCompleteness({
       clientName: 'هيام',

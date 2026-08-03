@@ -20,7 +20,7 @@
  */
 
 import type { Experience } from '@/lib/types/task';
-import { normalizeText } from './arabic';
+import { normalizeText, normalizeLoose } from './arabic';
 
 /** Subset of Task the gate needs — accepts a partial task or raw funnel vars. */
 export interface CvDataInput {
@@ -104,7 +104,7 @@ const NONE_ANSWER = /^(لا|مفيش|مافيش|مفيشي|مفيش حاجه|م�
  * in `englishLevel` is a none-answer, but "تمام" appearing inside a longer
  * sentence usually is not.
  */
-const NONE_PHRASE = /(^|\s)(مفيش|مافيش|عنديش|معنديش|ماعنديش|معندناش|ما ?عندي|ما ?فيش|مش ?موجود|لا يوجد|ليس لدي|ليس لدى|ولا ?حاجه)(\s|$)/i;
+const NONE_PHRASE = /(^|\s)(مفيش|مافيش|عنديش|معنديش|ماعنديش|معندناش|ما ?عندي|مش ?عندي|مش ?معايا|ما ?فيش|مش ?موجود|لا يوجد|ليس لدي|ليس لدى|ولا ?حاجه)(\s|$)/i;
 
 /**
  * "I don't know" — an answer, and one that must NEVER be printed.
@@ -127,7 +127,21 @@ const DONT_KNOW = /(^|\s)(لا ?اعرف|مش ?عارف|مش ?عارفه|معر�
  * appear inside a legitimate name, title, skill or qualification.
  */
 function isNoneish(normalized: string): boolean {
-  return NONE_ANSWER.test(normalized) || NONE_PHRASE.test(normalized) || DONT_KNOW.test(normalized);
+  // Tested against PUNCTUATION-STRIPPED text.
+  //
+  // Both patterns need `\s` or end-of-string after the keyword, and people
+  // punctuate: "مفيش، خريج جديد" (the literal answer a fresh graduate gives to
+  // "your experience, or your qualification if you've just graduated"), "مفيش!",
+  // "مفيش.". A comma is not whitespace, so every one of them sailed through as
+  // REAL work experience — long enough to clear the character floor, so the gate
+  // said generate and the LLM was asked to write a work history for someone who
+  // had just said they had none.
+  // BOTH forms. Stripping punctuation is what catches "مفيش، خريج جديد", but it
+  // also turns "N/A" into "n a", which then matches nothing — so the original
+  // normalised text is tested too and either hit counts.
+  const loose = normalizeLoose(normalized);
+  const test = (s: string) => NONE_ANSWER.test(s) || NONE_PHRASE.test(s) || DONT_KNOW.test(s);
+  return test(normalized) || test(loose);
 }
 
 /**

@@ -40,9 +40,18 @@ export const DELIVERY_POLICY_MESSAGE = `أهلاً بيك في CVeeez 💚
 فريق خدمة عملاء CVeeez 🌟`;
 
 // Escalation keywords — when client explicitly asks for customer support/human help
+//
+// ⚠️ These are matched as SUBSTRINGS against the raw message, so every entry has
+// to be a phrase nobody would write for any other reason.
+//
+// A bare 'خدمة عملاء' used to be here, and customer service is one of the
+// largest employment sectors in Egypt: a client answering "بتشتغل في أي مجال؟"
+// with "خدمة عملاء" — or "شغلت 3 سنين خدمة عملاء في فودافون" — was pulled out of
+// the sales funnel at the first question, had their answer discarded, and got
+// the thread flagged escalated, which mutes the funnel permanently. One of the
+// biggest CV-buying segments there is, unservable, and the team paged for every
+// one of them. The explicit request forms below already cover the real case.
 export const ESCALATION_KEYWORDS = [
-  'خدمة عملاء',
-  'خدمه عملاء',
   'عايز خدمة العملاء',
   'عاوز خدمة العملاء',
   'اكلم خدمة العملاء',

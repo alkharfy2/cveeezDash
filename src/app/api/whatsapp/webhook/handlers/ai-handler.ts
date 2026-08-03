@@ -84,13 +84,23 @@ export function scheduleAiProcessing(
               }
             }
             if (!messageText) {
-              console.warn(`[ai-handler] no transcript after 40s for audio msg ${msg.id} — skipping AI`);
-              return;
+              // DO NOT `return` — the funnel lives below this, and returning
+              // meant a client mid-purchase who answered by voice got ABSOLUTE
+              // SILENCE. No reply, no re-prompt, and repliesOnCurrentStep never
+              // moved, so the stall detector never paged a human either. Voice
+              // notes are how a large share of this audience answers.
+              //
+              // It also made dead code of the two handlers written for exactly
+              // this case ('معلش، الرسالة الصوتية مش واضحة عندي 🙏 ممكن
+              // تكتبهالي؟') — the only way an empty audio message reaches the
+              // engine is through here.
+              console.warn(`[ai-handler] no transcript after 40s for audio msg ${msg.id} — funnel will ask them to type it`);
             }
           }
         } catch (trErr) {
+          // Same reasoning: fall through with an empty body rather than going
+          // quiet on a paying customer.
           console.warn('[ai-handler] transcript wait failed:', trErr);
-          return;
         }
       }
 
@@ -360,7 +370,16 @@ export function scheduleAiProcessing(
                     funnel: { active: !st?.completedAt, repliesOnCurrentStep: st?.repliesOnCurrentStep || 0 },
                     revisionRequests: (cf.revisionRequests as number | undefined) || 0,
                   });
-                  if (stall) {
+                  // ONLY the stall rules. detectEscalation carries the full rule
+                  // set, and this call sits on a message the funnel has just
+                  // answered correctly — so a keyword or sentiment rule firing
+                  // here would flag the conversation escalated, which gates the
+                  // funnel off permanently (gate.ts) and strands a client who
+                  // was mid-purchase. The genuine escalation paths run INSIDE
+                  // runFunnelTurn, where they can also speak to the client.
+                  // This hook exists for one thing: the client who is stuck.
+                  const STALL_REASONS = ['funnel_stalled', 'too_many_revisions', 'long_conversation'];
+                  if (stall && STALL_REASONS.includes(stall.reason)) {
                     await createEscalation({
                       conversationId,
                       brand: 'cveeez',
@@ -391,6 +410,19 @@ export function scheduleAiProcessing(
             console.error('[funnel] turn threw — falling back to the AI pipeline', funnelErr);
           }
         }
+      }
+
+      // An untranscribed voice note that the FUNNEL did not take.
+      //
+      // The transcript wait above no longer returns on failure, so the funnel
+      // gets its chance to say "معلش، الرسالة الصوتية مش واضحة عندي 🙏 ممكن
+      // تكتبهالي؟". If the funnel is off, or this conversation isn't in it,
+      // there is still nothing for the generic AI to answer — so stop here, as
+      // the original early return did, rather than prompting it with an empty
+      // message.
+      if (msg.type === 'audio' && !messageText) {
+        console.warn(`[ai-handler] audio ${msg.id} had no transcript and the funnel did not take it — stopping`);
+        return;
       }
 
       // Escalation keyword detection — auto-transfer from AI to moderator

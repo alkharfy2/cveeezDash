@@ -61,6 +61,22 @@ const KILL_TTL_MS = 10_000;
 const STALE_FUNNEL_MS = 24 * 60 * 60 * 1000;
 
 /**
+ * The funnel var meaning "the teaser is out, we are waiting for the money".
+ *
+ * Declared here rather than in runtime.ts because the GATE has to know about it:
+ * a client in this state must never be treated as stale. runtime.ts imports it
+ * so the two can never drift to different strings.
+ */
+export const AWAITING_PAYMENT_VAR = '__awaitingPayment';
+
+/**
+ * How long a paid-and-waiting position survives. Deliberately long — the client
+ * has been quoted a price and may pay days later — but not unbounded, so a
+ * thread nobody remembers eventually restarts clean.
+ */
+const AWAITING_PAYMENT_MAX_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
  * How long after a human reply the funnel stays quiet. Owner rule: if a
  * moderator is in the thread, the AI says nothing at all.
  */
@@ -244,7 +260,13 @@ export function isTestPhone(runtime: FunnelRuntimeState, phone?: string): boolea
 /** The conversation fields the gate needs. Kept structural so callers can pass raw data. */
 export interface GateConversation {
   createdAt?: { toMillis?: () => number } | number | null;
-  funnelState?: { stepId?: string; completed?: boolean; lastAdvancedAt?: { toMillis?: () => number } | number } | null;
+  funnelState?: {
+    stepId?: string;
+    completed?: boolean;
+    lastAdvancedAt?: { toMillis?: () => number } | number;
+    /** Collected answers + the `__`-prefixed internal flags the gate reads. */
+    vars?: Record<string, string>;
+  } | null;
   lastHumanReplyAt?: { toMillis?: () => number } | number | null;
   escalated?: boolean;
   optedOut?: boolean;
@@ -334,8 +356,31 @@ export async function shouldFunnelHandle(
     // `lastAdvanced > 0 &&` guard silently disabled the staleness rule for any
     // conversation whose timestamp was never written or was dropped — those
     // resumed from a months-old step forever.
+    //
+    // ⚠️ A CLIENT WAITING TO PAY IS NEVER STALE.
+    //
+    // `lastAdvancedAt` freezes the moment the teaser goes out — every
+    // awaiting-payment turn persists with advanced=false, deliberately, so the
+    // stall detector keeps counting. So a client who saw the price on Monday
+    // night and transferred the money on Wednesday morning (waiting for their
+    // salary, or asking a relative to send it — the normal case, not an edge
+    // case) crossed the 24h line while doing exactly what we asked.
+    //
+    // Their receipt then arrived with `resume: false`, which drops `prior` to
+    // null and skips the awaiting-payment branch entirely: no acknowledgement,
+    // no `awaitingPaymentReview`, no escalation, nobody told the money came in.
+    // They were answered with "أهلاً بيك في CVeeez 👋 اختار اللي محتاجه" — and
+    // if they walked the menu again, generation cleared the payment flags and
+    // re-sent the same teaser asking for another 150 EGP.
+    //
+    // Paid-and-waiting outranks tidiness. The outer cap only stops a thread
+    // resuming from a state everyone has long forgotten.
+    const awaitingPayment = state.vars?.[AWAITING_PAYMENT_VAR] === '1';
     const lastAdvanced = toMillis(state.lastAdvancedAt) || toMillis(conv.createdAt);
-    const stale = !lastAdvanced || Date.now() - lastAdvanced > STALE_FUNNEL_MS;
+    const age = lastAdvanced ? Date.now() - lastAdvanced : Infinity;
+    const stale = awaitingPayment
+      ? age > AWAITING_PAYMENT_MAX_MS
+      : !lastAdvanced || age > STALE_FUNNEL_MS;
     return { run: true, flow, resume: !stale };
   }
   if (state?.completed) {
