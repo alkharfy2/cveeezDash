@@ -1217,14 +1217,19 @@ export default function TaskDetailsPage() {
           <TabsTrigger value="delivery-qc" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">التسليم والجودة</TabsTrigger>
           <TabsTrigger value="financial" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">المالية</TabsTrigger>
           <TabsTrigger value="cv-ai" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">كاتب CV</TabsTrigger>
-          <TabsTrigger value="comments" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">
-            التعليقات
-            {unreadComments > 0 && (
-              <span className="ms-1.5 inline-flex items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold h-[18px] min-w-[18px] px-1 leading-none">
-                {unreadComments > 99 ? '99+' : unreadComments}
-              </span>
-            )}
-          </TabsTrigger>
+          {/* Internal discussion — never for the customer. taskComments is now
+              staff-only in firestore.rules, so rendering this tab for a client
+              would show them a permission error on their own order page. */}
+          {user?.role !== 'client' && (
+            <TabsTrigger value="comments" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">
+              التعليقات
+              {unreadComments > 0 && (
+                <span className="ms-1.5 inline-flex items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold h-[18px] min-w-[18px] px-1 leading-none">
+                  {unreadComments > 99 ? '99+' : unreadComments}
+                </span>
+              )}
+            </TabsTrigger>
+          )}
         </TabsList>
 
         {/* Tab 1: التفاصيل + Timeline */}
@@ -1340,16 +1345,18 @@ export default function TaskDetailsPage() {
           />
         </TabsContent>
 
-        {/* Tab 6: التعليقات + تقييم العميل */}
+        {/* Tab 6: التعليقات + تقييم العميل — staff only, see the trigger above */}
         <TabsContent value="comments" className="space-y-6">
-          <TaskComments
-            taskId={task.id}
-            taskDisplayId={task.taskId}
-            clientName={task.clientName}
-            designerId={task.designerId}
-            moderatorId={task.moderatorId}
-            conversationId={whatsappConvId}
-          />
+          {user?.role !== 'client' && (
+            <TaskComments
+              taskId={task.id}
+              taskDisplayId={task.taskId}
+              clientName={task.clientName}
+              designerId={task.designerId}
+              moderatorId={task.moderatorId}
+              conversationId={whatsappConvId}
+            />
+          )}
           {/* Client feedback merged here */}
           <div className="border-t pt-4 sm:pt-6">
             <h3 className="text-lg font-semibold mb-4">تقييم العميل</h3>
