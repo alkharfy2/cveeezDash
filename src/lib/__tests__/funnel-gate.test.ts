@@ -375,6 +375,57 @@ async function main() {
     if (!d.run) assert.equal(d.reason, 'global_ai_disabled');
   });
 
+  await test('a tester can retry after triggering an escalation', async () => {
+    // Escalation is the single most important path to test, and being locked
+    // out of retrying it made staging mode a one-shot.
+    reset();
+    runtimeDoc = { killed: false, enabledAt: ENABLED_AT, testPhones: [TESTER] };
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv({ escalated: true, aiPaused: true }), TESTER);
+    assert.equal(d.run, true);
+  });
+
+  await test('a CUSTOMER who escalated is still blocked', async () => {
+    reset();
+    runtimeDoc = { killed: false, enabledAt: ENABLED_AT, testPhones: [TESTER] };
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv({ escalated: true }), '201999999999');
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'escalated');
+  });
+
+  await test('opt-out is NOT bypassed for testers — it is the customer\'s own instruction', async () => {
+    reset();
+    runtimeDoc = { killed: false, enabledAt: ENABLED_AT, testPhones: [TESTER] };
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv({ optedOut: true }), TESTER);
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'opted_out');
+  });
+
+  await test('the kill switch is reported even when the thread is also escalated', async () => {
+    // Reporting the local reason hid the global stop from the diagnostics page:
+    // the admin saw a per-client excuse while the whole feature was off.
+    reset();
+    runtimeDoc = { killed: true, enabledAt: ENABLED_AT };
+    invalidateRuntimeCache();
+    const d = await shouldFunnelHandle(newConv({ escalated: true }), '201999999999');
+    assert.equal(d.run, false);
+    if (!d.run) assert.equal(d.reason, 'runtime_killed');
+  });
+
+  await test('a funnel state with NO lastAdvancedAt is treated as stale', async () => {
+    // The old guard silently disabled the staleness rule for any conversation
+    // whose timestamp was never written — those resumed a months-old step.
+    reset();
+    const d = await shouldFunnelHandle(newConv({
+      createdAt: ENABLED_AT - 400 * HOUR,
+      funnelState: { stepId: 'ask_email' },
+    }));
+    assert.equal(d.run, true);
+    if (d.run) assert.equal(d.resume, false, 'must restart, not resume');
+  });
+
   await test('the kill switch beats staging mode — no exceptions', async () => {
     // An emergency stop with exceptions is not an emergency stop.
     reset();

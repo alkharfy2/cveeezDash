@@ -70,9 +70,17 @@ export interface ClientInput {
 const MAX_CHAIN = 25;
 /** Longest single free-text answer we store. Generous — no honest answer is cut. */
 const MAX_ANSWER_CHARS = 2000;
+/** WhatsApp renders at most this many reply buttons. */
+const WA_BUTTONS_MAX = 3;
 
 function stepById(flow: FunnelFlow, id: string): FunnelStep | undefined {
   return flow.steps.find((s) => s.id === id);
+}
+
+/** A var counts as answered unless it is empty or a placeholder. */
+function isAnswered(v: string | undefined): boolean {
+  const t = v?.trim();
+  return !!t && t !== 'pending';
 }
 
 /** Arabic-Indic → ASCII digits, so "٢" and "2" both work as a menu shortcut. */
@@ -119,7 +127,18 @@ function validateAnswer(step: FunnelStep, raw: string): string | null {
  * Containment is checked BOTH ways and only for tokens long enough to be
  * meaningful: a 2-character option title would otherwise match almost anything.
  */
-export function matchOption(options: FunnelOption[], input: ClientInput): FunnelOption | null {
+export function matchOption(
+  options: FunnelOption[],
+  input: ClientInput,
+  /**
+   * The options in the order the CLIENT sees them. When a step defines
+   * sections, the rendered order is section order, which the validator allows
+   * to differ from array order — so indexing "2" into the raw array routed the
+   * client to a row they did not choose. The re-prompt literally invites them
+   * to "ابعت رقم الاختيار", so this has to line up with what is on their screen.
+   */
+  displayOrder: FunnelOption[] = options,
+): FunnelOption | null {
   if (input.optionId) {
     const byId = options.find((o) => o.id === input.optionId);
     if (byId) return byId;
@@ -133,10 +152,10 @@ export function matchOption(options: FunnelOption[], input: ClientInput): Funnel
   const byId = options.find((o) => o.id.toLowerCase() === norm);
   if (byId) return byId;
 
-  // "2" / "٢" → second option.
+  // "2" / "٢" → the second row AS DISPLAYED.
   if (/^\d{1,2}$/.test(norm)) {
     const idx = Number(norm) - 1;
-    if (idx >= 0 && idx < options.length) return options[idx];
+    if (idx >= 0 && idx < displayOrder.length) return displayOrder[idx];
   }
 
   const stripped = options.map((o) => ({ o, t: normalizeText(o.title.replace(/[^\p{L}\p{N}\s]/gu, '')) }));
@@ -152,6 +171,25 @@ export function matchOption(options: FunnelOption[], input: ClientInput): Funnel
   }
 
   return null;
+}
+
+/**
+ * The options in the order the client sees them, and only the ones they see.
+ *
+ * Buttons past the third are never rendered (WhatsApp's limit) and a sectioned
+ * list is displayed in section order, not array order — so this is the list any
+ * "type the number" shortcut must index into.
+ */
+export function visibleOptions(step: FunnelStep): FunnelOption[] {
+  const opts = step.options || [];
+  if (step.type === 'buttons') return opts.slice(0, WA_BUTTONS_MAX);
+  if (step.type === 'list' && step.sections?.length) {
+    return step.sections
+      .flatMap((s) => s.optionIds)
+      .map((id) => opts.find((o) => o.id === id))
+      .filter((o): o is FunnelOption => !!o);
+  }
+  return opts;
 }
 
 /**
@@ -171,7 +209,7 @@ export function renderStep(step: FunnelStep): OutboundMessage[] {
       text: step.prompt,
       header: step.header,
       footer: step.footer,
-      buttons: opts.slice(0, 3).map((o) => ({ id: o.id, title: o.title })),
+      buttons: opts.slice(0, WA_BUTTONS_MAX).map((o) => ({ id: o.id, title: o.title })),
     }];
   }
 
@@ -236,7 +274,11 @@ function advanceToInputStep(
     }
 
     // Already answered on a previous run — don't re-ask.
-    if (step.skipIfSet && vars[step.skipIfSet]?.trim()) {
+    //
+    // 'pending' is excluded: an upload step stores it when the media URL has
+    // not resolved yet, and it is truthy, so a resumed conversation treated an
+    // unresolved upload as done and handed the generator the literal string.
+    if (step.skipIfSet && isAnswered(vars[step.skipIfSet])) {
       visited.push(step.id);
       if (!step.next) return { stepId: step.id, outbound, actions, completed: true, visited };
       currentId = step.next;
@@ -327,14 +369,18 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
   let nextStepId: string | undefined;
 
   if (current.type === 'list' || current.type === 'buttons') {
-    let picked = matchOption(current.options || [], input);
+    // Match against what the client can actually SEE: buttons are capped at 3
+    // by WhatsApp, and a sectioned list renders in section order. Without this,
+    // typing "4" at a legacy 5-button step selected an invisible option.
+    const visible = visibleOptions(current);
+    let picked = matchOption(current.options || [], input, visible);
 
     // A client asked "عندك سيرة قديمة؟" very often just SENDS the file instead
     // of tapping "أيوه". Answering that with "اختار من القايمة" is obtuse — they
     // answered more definitively than the button would have. When a file
     // arrives at a menu and one of its options leads to a file_upload step,
     // that option is what they meant.
-    if (!picked && input.hasMedia) {
+    if (!picked && input.hasMedia && !input.isAudio) {
       picked = (current.options || []).find((o) => {
         const target = o.next ? stepById(flow, o.next) : undefined;
         return target?.type === 'file_upload';
@@ -344,9 +390,15 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
     if (!picked) {
       // Re-prompt rather than guess. The stall counter grows, and after
       // FUNNEL_STALL_REPLIES the escalation rule hands over to a human.
+      // Clients answer menus by voice constantly. "معلش مفهمتش" gives them no
+      // clue that the problem was the audio, so they send another voice note
+      // and burn another step toward escalation.
+      const confused = input.isAudio && !input.text?.trim()
+        ? 'معلش، الرسالة الصوتية مش واضحة عندي 🙏 اختار من القايمة تحت أو ابعت رقم الاختيار.'
+        : 'معلش مفهمتش قصد حضرتك 🙏 اختار من القايمة تحت أو ابعت رقم الاختيار.';
       return {
         outbound: [
-          { kind: 'text', text: 'معلش مفهمتش قصد حضرتك 🙏 اختار من القايمة تحت أو ابعت رقم الاختيار.' },
+          { kind: 'text', text: confused },
           ...renderStep(current),
         ],
         actions: [],
@@ -360,7 +412,7 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
 
     // The client already sent the file, so consume the upload step here rather
     // than parking on it and asking for the file they just sent.
-    if (input.hasMedia) {
+    if (input.hasMedia && !input.isAudio) {
       const target = nextStepId ? stepById(flow, nextStepId) : undefined;
       if (target?.type === 'file_upload') {
         if (target.saveAs) vars[target.saveAs] = input.mediaUrl || 'pending';
@@ -373,7 +425,7 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
     // async path, so at webhook time the URL is usually still unresolved.
     // Requiring it meant a client who sent their CV was answered with "مستني
     // الملف 📎" — breaking the single most valuable shortcut in the flow.
-    if (input.hasMedia) {
+    if (input.hasMedia && !input.isAudio) {
       // Store whatever identifier exists now; the media handler fills the real
       // URL in against the same message id afterwards.
       if (current.saveAs) vars[current.saveAs] = input.mediaUrl || 'pending';
@@ -382,7 +434,7 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
       // Let a client bail out of the upload instead of trapping them: "مفيش"
       // is a real answer and the flow has a path for it.
       const said = normalizeText(input.text || '');
-      if (/^(مفيش|معنديش|لا|لأ|مش موجود|skip|no)$/.test(said)) {
+      if (/(^|\s)(مفيش|مافيش|معنديش|ماعنديش|مش موجود|لسه|skip|no)(\s|$)|^(لا|لأ)\b/.test(said)) {
         nextStepId = current.next;
       } else {
         return {
@@ -440,9 +492,21 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
     }
     if (current.saveAs) vars[current.saveAs] = capped;
     nextStepId = current.next;
+  } else if (current.type === 'handoff') {
+    // Parked on a handoff. The client was just told a human is coming, so the
+    // funnel must NOT move on — the defensive `next` fall-through below set
+    // nextStepId to undefined (the validator forbids handoff.next) and returned
+    // `completed: true` with no handoff flag, silently closing the funnel
+    // underneath the moderator who had just been paged.
+    return {
+      outbound: [],
+      actions: [],
+      handoff: { reason: current.handoffReason || 'تحويل من الفلو' },
+      nextState: { ...state, vars, repliesOnCurrentStep: state.repliesOnCurrentStep + 1 },
+    };
   } else {
-    // message / action / handoff don't consume input; the previous pass should
-    // have chained past them. Move on defensively.
+    // message / action steps don't consume input; the previous pass should have
+    // chained past them. Move on defensively.
     nextStepId = current.next;
   }
 

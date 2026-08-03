@@ -92,13 +92,34 @@ const SOFT_WEIGHT = 40;
  * them, the word the client was TOLD to send was treated as real data and would
  * have been printed on their CV as an achievement.
  */
-const NONE_ANSWER = /^(لا|لأ|مفيش|مفيش حاجة|مفيش حاجه|معنديش|ما\s?عندي|مش\s?موجود|خلاص|تمام|كده تمام|ولا حاجة|ولا حاجه|none|no|nothing|n\/a|na)$/i;
+const NONE_ANSWER = /^(لا|لأ|مفيش|مافيش|مفيش حاجة|مفيش حاجه|مافيش حاجة|معنديش|ماعنديش|ما\s?عندي|مش\s?موجود|مش موجودة|خلاص|تمام|كده تمام|ولا حاجة|ولا حاجه|none|no|nothing|n\/a|na)$/i;
+
+/**
+ * A "none" answer with words around it — "لا مفيش والله", "مفيش خبرات".
+ *
+ * The anchored form above only catches the bare token, so "مفيش خبرات" sailed
+ * through as real experience content and would have been printed on the CV.
+ * Applied ONLY to the long-form fields (experience, education): a bare "تمام"
+ * in `englishLevel` is a none-answer, but "تمام" appearing inside a longer
+ * sentence usually is not.
+ */
+const NONE_PHRASE = /(^|\s)(مفيش|مافيش|معنديش|ماعنديش|ما\s?عندي|مش\s?موجود|ولا\s?حاجة)(\s|$)/i;
 
 function filled(v: string | undefined): boolean {
   if (!v) return false;
   const t = v.trim();
   if (t.length < 2) return false;
   return !NONE_ANSWER.test(t);
+}
+
+/**
+ * Content check for the long-form fields, which also rejects a "none" said in a
+ * sentence. Short answers like "Very Good" must NOT go through this — the
+ * phrase matcher is deliberately only applied where a client writes prose.
+ */
+function filledProse(v: string | undefined): boolean {
+  if (!filled(v)) return false;
+  return !NONE_PHRASE.test(v!.trim());
 }
 
 /** Explicit "I have none" — answered, so don't re-ask, but don't count as content. */
@@ -109,11 +130,16 @@ export function answeredAsNone(v: string | undefined): boolean {
 
 function hasAnyExperience(d: CvDataInput): boolean {
   if (d.clientExperienceList?.length) return true;
-  return !!d.clientExperience && d.clientExperience.trim().length >= MIN_EXPERIENCE_CHARS;
+  // `filled()` FIRST, then length. Checking length alone let "مش موجود"
+  // (9 chars) satisfy the experience check and "مفيش" (4) satisfy education —
+  // so a client who answered "I have neither" unblocked generation with zero
+  // real data, and the anti-hallucination gate waved through exactly the case
+  // it exists to stop.
+  return filledProse(d.clientExperience) && d.clientExperience!.trim().length >= MIN_EXPERIENCE_CHARS;
 }
 
 function hasEducation(d: CvDataInput): boolean {
-  return !!d.clientEducation && d.clientEducation.trim().length >= MIN_EDUCATION_CHARS;
+  return filledProse(d.clientEducation) && d.clientEducation!.trim().length >= MIN_EDUCATION_CHARS;
 }
 
 /**

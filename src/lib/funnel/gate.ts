@@ -276,29 +276,36 @@ export async function shouldFunnelHandle(
   /** The client's number — lets a registered test number bypass the rollout gate. */
   phone?: string,
 ): Promise<FunnelDecision> {
-  const runtimeForTest = await getFunnelRuntime();
-  const tester = isTestPhone(runtimeForTest, phone);
-
-  // 1. Break-glass env switch — no I/O, works even if Firestore is down.
+  // 1. Break-glass env switch FIRST — genuinely zero I/O. Reading the runtime
+  //    doc before this check meant the "works even if Firestore is down"
+  //    property held only by accident (via fail-closed-on-throw).
   if (process.env.FUNNEL_KILL_SWITCH === '1') {
     return { run: false, reason: 'env_kill_switch' };
   }
 
-  // 2. Never speak over a human. Checked before the flow read because it is the
-  //    rule most likely to be violated in a way a customer actually notices.
-  // A tester IS the human in the thread — their own past replies would silence
-  // the funnel forever on the very conversation they are trying to test.
+  // 2. GLOBAL stops before per-conversation ones. When the kill switch is on,
+  //    reporting a local reason ("escalated") instead hid the global stop from
+  //    the diagnostics page — the admin sees a per-client excuse while the
+  //    whole feature is off.
+  const runtime = await getFunnelRuntime();
+  if (runtime.killed) return { run: false, reason: 'runtime_killed' };
+
+  const tester = isTestPhone(runtime, phone);
+
+  // 3. Never speak over a human.
+  //    A tester IS the human in their own thread — their past replies would
+  //    silence the funnel on the very conversation they are testing. Same for
+  //    `escalated` and `aiPaused`: escalation is the single most important path
+  //    to test, and being permanently locked out of retrying it made staging
+  //    mode useless. `optedOut` is NOT bypassed — that is a customer's own
+  //    instruction, not an operational flag.
   const lastHuman = toMillis(conv.lastHumanReplyAt);
   if (!tester && lastHuman && Date.now() - lastHuman < HUMAN_SILENCE_MS) {
     return { run: false, reason: 'human_in_thread' };
   }
-  if (conv.escalated === true) return { run: false, reason: 'escalated' };
   if (conv.optedOut === true) return { run: false, reason: 'opted_out' };
-  if (conv.aiPaused === true) return { run: false, reason: 'ai_paused' };
-
-  // 3. The dashboard kill switch.
-  const runtime = runtimeForTest;
-  if (runtime.killed) return { run: false, reason: 'runtime_killed' };
+  if (!tester && conv.escalated === true) return { run: false, reason: 'escalated' };
+  if (!tester && conv.aiPaused === true) return { run: false, reason: 'ai_paused' };
 
   // 4. The team's existing master AI switch. Someone turning "the AI" off must
   //    silence the funnel too — it is an AI talking to customers, whatever the
@@ -315,11 +322,16 @@ export async function shouldFunnelHandle(
   // 5. Already inside the funnel → always continue, regardless of the cutoff.
   const state = conv.funnelState;
   if (state?.stepId && !state.completed) {
-    const lastAdvanced = toMillis(state.lastAdvancedAt);
     // A client who vanished mid-flow and came back days later should not be
     // answered as though they were still on question 4 of 8. Restart clean —
     // collected answers are preserved by the engine's skipIfSet.
-    const stale = lastAdvanced > 0 && Date.now() - lastAdvanced > STALE_FUNNEL_MS;
+    //
+    // A MISSING lastAdvancedAt is treated as stale, not as fresh. The previous
+    // `lastAdvanced > 0 &&` guard silently disabled the staleness rule for any
+    // conversation whose timestamp was never written or was dropped — those
+    // resumed from a months-old step forever.
+    const lastAdvanced = toMillis(state.lastAdvancedAt) || toMillis(conv.createdAt);
+    const stale = !lastAdvanced || Date.now() - lastAdvanced > STALE_FUNNEL_MS;
     return { run: true, flow, resume: !stale };
   }
   if (state?.completed) {

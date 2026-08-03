@@ -74,7 +74,11 @@ export async function getFlow(flowId = DEFAULT_FLOW_ID): Promise<FunnelFlow | nu
 export async function getCachedFlow(): Promise<FunnelFlow | null> {
   if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.flow;
   const flow = await getFlow(DEFAULT_FLOW_ID);
-  cache = { flow, at: Date.now() };
+  // Only cache a SUCCESSFUL read. getFlow() returns null both for "no flow" and
+  // for a caught Firestore error, so caching null meant one transient read blip
+  // disabled the funnel for a full minute after Firestore had already recovered.
+  // A null is cheap to retry; a wrongly-cached one is a minute of downtime.
+  if (flow) cache = { flow, at: Date.now() };
   return flow;
 }
 

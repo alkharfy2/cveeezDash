@@ -152,6 +152,104 @@ function priceAnswerText(): string {
   );
 }
 
+/**
+ * Handle a message that is NOT an answer — a request for a human, anger, or a
+ * price question. Returns a result when it took the turn, null to continue.
+ *
+ * Runs BEFORE the gap loop and before the graph, because both of those consume
+ * the message as data and return: with this below them, "بكام؟" was stored as
+ * the client's email and "عايز أكلم حد" as their job title.
+ */
+async function handleInterrupt(
+  deps: FunnelDeps,
+  input: FunnelTurnInput,
+  prior: EngineState | null,
+  flow: FunnelFlow,
+  convRef: FirebaseFirestore.DocumentReference,
+  markSent: () => void,
+  /**
+   * Skip the price branch. Used after the teaser: at that point a price message
+   * is HAGGLING ("ينفع خصم؟"), not a question about the price — the client has
+   * already been told it. Replying "you'll see it before you pay" to someone
+   * who is already looking at their CV is nonsense, and negotiating is human
+   * territory by the owner's rule.
+   */
+  humanOnly = false,
+): Promise<FunnelTurnResult | null> {
+  if (!input.messageText.trim() || input.optionId) return null;
+  const interrupt = detectInterrupt(input.messageText);
+  if (!interrupt) return null;
+  if (interrupt === 'price' && humanOnly) return null;
+
+  if (interrupt === 'human') {
+    await deps.escalate({
+      conversationId: input.conversationId,
+      brand: 'cveeez',
+      reason: 'complex_question',
+      reasonDetails: prior
+        ? `العميل طلب التحدث مع شخص وهو في نص الفلو: "${input.messageText.slice(0, 120)}"`
+        : `أول رسالة من العميل كانت طلب تحويل أو شكوى: "${input.messageText.slice(0, 120)}"`,
+      aiSummary: prior ? summariseVars(prior.vars) : 'محادثة جديدة — مفيش بيانات مجمّعة',
+      clientPhone: input.waId,
+      clientName: input.clientName,
+    });
+    await convRef.set({ escalated: true, assignedToAi: false }, { merge: true });
+    await deliver(deps, input.waId, input.clientName, [{
+      kind: 'text',
+      text: prior
+        ? 'تمام يا فندم 🤍 هوصّلك بزميل مختص حالاً — البيانات اللي إديتهالي محفوظة ومش هتضطر تعيدها.'
+        : 'تمام يا فندم 🤍 هوصّلك بزميل مختص حالاً.',
+    }], markSent);
+    if (prior) await persistState(input.conversationId, prior, false, false, input.wamid);
+    else await convRef.set({ funnelState: { lastInboundWamid: input.wamid || null } }, { merge: true });
+    return { handled: true, escalated: true, stepId: prior?.stepId };
+  }
+
+  // ── Price ──
+  // Only the CV branch has an automated 150 price. Quoting it to someone on the
+  // LinkedIn / Portfolio / packages branch — all human-sold at higher prices —
+  // is the same bait-and-switch the flow avoids for Gulf and Europass.
+  const category = prior?.vars.serviceCategory;
+  if (category && category !== 'cv') {
+    await deps.escalate({
+      conversationId: input.conversationId,
+      brand: 'cveeez',
+      reason: 'unknown_service',
+      reasonDetails: `سؤال عن سعر خدمة بشرية (${category}): "${input.messageText.slice(0, 120)}"`,
+      aiSummary: summariseVars(prior!.vars),
+      clientPhone: input.waId,
+      clientName: input.clientName,
+    });
+    await convRef.set({ escalated: true, assignedToAi: false }, { merge: true });
+    await deliver(deps, input.waId, input.clientName, [{
+      kind: 'text',
+      text: 'سؤال مهم 👍 الخدمة دي بيحددها زميل مختص على حسب حالتك — هوصّلك بيه حالاً.',
+    }], markSent);
+    await persistState(input.conversationId, prior!, false, false, input.wamid);
+    return { handled: true, escalated: true, stepId: prior!.stepId };
+  }
+
+  const step = prior ? flow.steps.find((s) => s.id === prior.stepId) : undefined;
+  if (prior && step) {
+    await deliver(deps, input.waId, input.clientName, [
+      { kind: 'text', text: priceAnswerText() },
+      ...renderStep(step),
+    ], markSent);
+    await persistState(
+      input.conversationId,
+      { ...prior, repliesOnCurrentStep: prior.repliesOnCurrentStep + 1 },
+      false,
+      false,
+      input.wamid,
+    );
+    return { handled: true, stepId: prior.stepId };
+  }
+
+  // First message: answer the price question, then let the flow start normally.
+  await deliver(deps, input.waId, input.clientName, [{ kind: 'text', text: priceAnswerText() }], markSent);
+  return null;
+}
+
 function toEngineState(raw: unknown, flow: FunnelFlow): EngineState | null {
   const s = raw as {
     flowId?: string; flowVersion?: number; stepId?: string;
@@ -198,6 +296,26 @@ function varsToCvData(vars: Record<string, string>): CvDataInput {
     // TELLS them to type "خلاص", and that word must never reach the CV.
     achievements: pickContent(vars.achievements, vars.extras),
   };
+}
+
+/**
+ * Short stable fingerprint of the collected brief.
+ *
+ * Feeds the bridge requestId so a corrected brief produces a NEW CV instead of
+ * the cached first render. Internal `__` vars are excluded — a payment flag
+ * flipping must not invalidate an otherwise identical order.
+ */
+function hashBrief(vars: Record<string, string>): string {
+  const material = Object.keys(vars)
+    .filter((k) => !k.startsWith('__'))
+    .sort()
+    .map((k) => `${k}=${vars[k]}`)
+    .join('|');
+  let h = 0;
+  for (let i = 0; i < material.length; i++) {
+    h = (Math.imul(31, h) + material.charCodeAt(i)) | 0;
+  }
+  return (h >>> 0).toString(36);
 }
 
 /** First value that is actual content rather than a "مفيش / خلاص" reply. */
@@ -316,10 +434,16 @@ const defaultDeps: FunnelDeps = {
     if (!isBridgeConfigured()) return { sentPreview: false, error: 'bridge_not_configured' };
 
     try {
-      // Deterministic requestId: a retry of the SAME conversation at the SAME
-      // funnel completion reuses the bridge's idempotency record instead of
-      // minting a second CV the client would then be charged for twice.
-      const requestId = `wa-${ctx.conversationId}-${ctx.vars.cvTemplate || 'ats'}-${ctx.vars.cvLanguage || 'ar'}`;
+      // Deterministic requestId so a RETRY reuses the bridge's idempotency
+      // record instead of minting a second CV the client is charged for twice.
+      //
+      // It must also change when the DATA changes. Keying only on
+      // conversation+template+language meant a client who corrected their brief
+      // and asked again got the bridge's cached first render — they would pay
+      // 150 to unlock a CV that ignores the correction they just made.
+      const briefFingerprint = hashBrief(ctx.vars);
+      const requestId =
+        `wa-${ctx.conversationId}-${ctx.vars.cvTemplate || 'ats'}-${ctx.vars.cvLanguage || 'ar'}-${briefFingerprint}`;
 
       const res = await requestCvGenerate({
         requestId,
@@ -504,6 +628,13 @@ async function runActions(
         { merge: true },
       );
 
+      // A NEW generation starts a new purchase. Carrying the previous cycle's
+      // flags meant a returning client who ordered a second CV said "تمام" and
+      // got only the nudge — the payment details were never sent again and they
+      // had no way to pay.
+      delete ctx.vars[PAYMENT_SENT];
+      delete ctx.vars[AWAITING_PAYMENT];
+
       const generated = await deps.generatePreview({
         conversationId: ctx.conversationId,
         waId: ctx.waId,
@@ -648,22 +779,47 @@ export async function runFunnelTurn(
     // The teaser is out. Two things can arrive: a payment receipt (image), or
     // words. Neither belongs to the step graph, so both are handled here.
     if (prior && prior.vars[AWAITING_PAYMENT] === '1') {
-      if (input.hasMedia) {
+      // A request for a human at the moment of payment is the LAST thing to
+      // answer with a wall of bank details. The `wantsToPay` regex below matches
+      // on "عايز", so "عايز أكلم حد" and even "مش عايز" hit it — the client asks
+      // to speak to someone and gets account numbers.
+      const paymentInterrupt = await handleInterrupt(
+        deps, input, prior, flow, convRef, () => { anythingSent = true; }, /* humanOnly */ true,
+      );
+      if (paymentInterrupt) return paymentInterrupt;
+
+      // Only an IMAGE is plausibly a transfer receipt. Treating any media as one
+      // meant a voice note ("ممكن أشوفها كلها الأول؟") was answered with
+      // "وصلني الإيصال ✅" and a moderator was paged to verify a payment that
+      // does not exist — while the client was promised their CV.
+      const looksLikeReceipt =
+        input.hasMedia && !input.isAudio &&
+        (!input.mediaMime || input.mediaMime.startsWith('image'));
+
+      if (looksLikeReceipt) {
         // A screenshot at this point is almost certainly the transfer receipt.
         // Confirming it is a MONEY decision and stays human — the owner kept
         // InstaPay/VF-Cash with manual verification precisely so a person signs
         // off. The funnel's job is to hand it over with full context.
-        await deps.escalate({
-          conversationId: input.conversationId,
-          brand: 'cveeez',
-          reason: 'complex_question',
-          reasonDetails:
-            `العميل بعت إيصال دفع للسيرة المولّدة (${PREVIEW_UNLOCK_PRICE_EGP}ج). `
-            + `راجع الإيصال واضغط تأكيد الدفع عشان السيرة الكاملة تتبعت.`,
-          aiSummary: summariseVars(prior.vars),
-          clientPhone: input.waId,
-          clientName: input.clientName,
-        });
+        // Wrapped: this is the one money-critical escalate in the file. If it
+        // threw, the outer catch returned handled:false and the GENERIC AI
+        // answered a payment receipt — the worst message in the whole funnel to
+        // fall through. The client still gets their confirmation either way.
+        try {
+          await deps.escalate({
+            conversationId: input.conversationId,
+            brand: 'cveeez',
+            reason: 'complex_question',
+            reasonDetails:
+              `العميل بعت إيصال دفع للسيرة المولّدة (${PREVIEW_UNLOCK_PRICE_EGP}ج). `
+              + `راجع الإيصال واضغط تأكيد الدفع عشان السيرة الكاملة تتبعت.`,
+            aiSummary: summariseVars(prior.vars),
+            clientPhone: input.waId,
+            clientName: input.clientName,
+          });
+        } catch (err) {
+          console.error('[funnel/runtime] receipt escalation failed — client still acknowledged', err);
+        }
         await convRef.set({ awaitingPaymentReview: true, escalated: true, assignedToAi: false }, { merge: true });
         await deliver(deps, input.waId, input.clientName, [{
           kind: 'text',
@@ -673,10 +829,30 @@ export async function runFunnelTurn(
         return { handled: true, escalated: true, stepId: prior.stepId };
       }
 
+      const said = (input.messageText || '').trim();
+
+      // An empty body — an emoji reaction, a sticker, an untranscribed voice
+      // note — is not an objection. Escalating on it paged a moderator with
+      // reasonDetails: "" and flagged the thread escalated (muting the funnel)
+      // for a message that said nothing. On a live ad campaign that is a steady
+      // drip of false handoffs at the exact moment the sale matters most.
+      if (!said && !input.hasMedia) {
+        await deliver(deps, input.waId, input.clientName, [{
+          kind: 'text',
+          text: 'تحت أمرك 🤍 لو تمام ابعتلي "تمام" وهبعتلك طرق الدفع، ولو عندك أي سؤال اكتبه وأنا أرد.',
+        }], () => { anythingSent = true; });
+        await persistState(input.conversationId, prior, false, false, input.wamid);
+        return { handled: true, stepId: prior.stepId };
+      }
+
       // Any word that reads like "yes / go ahead / how do I pay" gets the
       // payment details. Anything else is a question we should not guess at.
-      const said = (input.messageText || '').trim();
-      const wantsToPay = /تمام|ماشي|موافق|اوك|أوك|ok|ايوه|أيوه|ازاي ادفع|إزاي أدفع|طرق الدفع|هدفع|ادفع|أدفع|عايز|عاوز|يلا/i.test(said);
+      //
+      // NOTE the negation guard: without it "مش عايز" matched on "عايز" and a
+      // client declining was handed the bank details.
+      const wantsToPay =
+        !/(^|\s)(مش|مب|لا|لأ)\s*(عايز|عاوز|هدفع|أدفع)/.test(said) &&
+        /تمام|ماشي|موافق|اوك|أوك|\bok\b|ايوه|أيوه|ازاي ادفع|إزاي أدفع|طرق الدفع|هدفع|ادفع|أدفع|عايز|عاوز|يلا/i.test(said);
       // Send the payment block ONCE. A client who says "تمام" twice was
       // previously re-sent the whole bank-details wall — which reads as a bot
       // repeating itself, and buries the earlier copy they were about to use.
@@ -730,21 +906,48 @@ export async function runFunnelTurn(
       return { handled: true, escalated: true, stepId: prior.stepId };
     }
 
+    // ── Interrupts (BEFORE the gap loop) ───────────────────────────────
+    // Ordering matters: the gap loop consumes the message as data and returns.
+    // With interrupts below it, "بكام؟" during a gap was stored as the client's
+    // email and "عايز أكلم حد" as their job title — the exact poisoning the
+    // interrupt handler exists to prevent, one branch earlier.
+    const interruptResult = await handleInterrupt(deps, input, prior, flow, convRef, () => { anythingSent = true; });
+    if (interruptResult) return interruptResult;
+
     // ── Gap loop ───────────────────────────────────────────────────────
     // We previously asked for missing fields. Treat this reply as the answer,
     // re-check, and only continue when the data is actually usable.
     if (prior && prior.vars[GAPS_PENDING] === '1') {
+      // A file is a perfectly natural way to answer "what's missing?" — people
+      // send their old CV, a certificate, a photo of their degree. This branch
+      // returns before the import block below, so without reading it here the
+      // file was silently dropped and the same question asked again.
+      if (input.hasMedia && input.mediaId && !input.isAudio) {
+        const imported = await deps.importCv(input.mediaId, input.mediaMime || 'application/pdf');
+        for (const [k, v] of Object.entries(imported)) {
+          if (!prior.vars[k]?.trim()) prior.vars[k] = v;
+        }
+      }
+
       const answer = (input.messageText || '').trim();
       if (answer) {
-        const gapData = varsToCvData(prior.vars);
-        const before = checkCompleteness(gapData);
-        // With exactly one blocking gap the answer is unambiguous, so file it
-        // properly. With several we cannot attribute it, so it accumulates in
-        // `extras` — Phase 3's extraction pass splits those out.
+        const before = checkCompleteness(varsToCvData(prior.vars));
         if (before.blocking.length === 1) {
-          const field = before.blocking[0].field;
-          prior.vars[field as string] = answer;
-        } else {
+          // One gap → the answer is unambiguous, file it directly.
+          prior.vars[before.blocking[0].field as string] = answer;
+        } else if (before.blocking.length > 1) {
+          // SEVERAL gaps. Dumping the reply into `extras` made this branch
+          // unwinnable: `extras` only ever feeds the OPTIONAL fields, so the
+          // blocking ones stayed empty and the client was asked the same
+          // question forever, no matter what they wrote. Split the answer
+          // across the missing fields instead — one line per gap when the
+          // client answered in lines, otherwise the whole text to each, which
+          // the generator's own extraction then sorts out.
+          const lines = answer.split(/\r?\n+/).map((l) => l.replace(/^\s*\d+[).\-\s]*/, '').trim()).filter(Boolean);
+          before.blocking.forEach((gap, i) => {
+            const value = lines.length >= before.blocking.length ? lines[i] : (lines[i] || answer);
+            if (value) prior.vars[gap.field as string] = value;
+          });
           prior.vars.extras = [prior.vars.extras, answer].filter(Boolean).join('\n');
         }
       }
@@ -764,71 +967,6 @@ export async function runFunnelTurn(
       }
 
       delete prior.vars[GAPS_PENDING];
-    }
-
-    // ── Interrupts ─────────────────────────────────────────────────────
-    // A client does not only answer questions. They ask "بكام؟", they get
-    // annoyed, they ask for a human. The funnel runs BEFORE the webhook's
-    // escalation-keyword block and returns early, so nothing downstream would
-    // ever see these — "عايز أكلم حد" would be silently stored as the client's
-    // job title and no human would ever be called.
-    //
-    // Runs on the FIRST message too. Gating this on `prior` meant someone
-    // arriving from the ad and opening with "انتوا نصابين" was handed a
-    // cheerful service menu — the worst possible reply to that message.
-    if (input.messageText.trim() && !input.optionId) {
-      const interrupt = detectInterrupt(input.messageText);
-
-      if (interrupt === 'human') {
-        await deps.escalate({
-          conversationId: input.conversationId,
-          brand: 'cveeez',
-          reason: 'complex_question',
-          reasonDetails: prior
-            ? `العميل طلب التحدث مع شخص وهو في نص الفلو: "${input.messageText.slice(0, 120)}"`
-            : `أول رسالة من العميل كانت طلب تحويل أو شكوى: "${input.messageText.slice(0, 120)}"`,
-          aiSummary: prior ? summariseVars(prior.vars) : 'محادثة جديدة — مفيش بيانات مجمّعة',
-          clientPhone: input.waId,
-          clientName: input.clientName,
-        });
-        await convRef.set({ escalated: true, assignedToAi: false }, { merge: true });
-        await deliver(deps, input.waId, input.clientName, [{
-          kind: 'text',
-          text: prior
-            ? 'تمام يا فندم 🤍 هوصّلك بزميل مختص حالاً — البيانات اللي إديتهالي محفوظة ومش هتضطر تعيدها.'
-            : 'تمام يا فندم 🤍 هوصّلك بزميل مختص حالاً.',
-        }], () => { anythingSent = true; });
-        if (prior) await persistState(input.conversationId, prior, false, false, input.wamid);
-        return { handled: true, escalated: true, stepId: prior?.stepId };
-      }
-
-      if (interrupt === 'price') {
-        // Answer, then re-ask. Saving "بكام؟" as the client's industry would
-        // both lose the question AND poison the CV.
-        //
-        // On a FIRST message there is no step to re-ask, so fall through and
-        // let the flow start normally — the answer above already addressed the
-        // question, and the welcome menu is the right next move.
-        const step = prior ? flow.steps.find((s) => s.id === prior.stepId) : undefined;
-        if (prior && step) {
-          await deliver(deps, input.waId, input.clientName, [
-            { kind: 'text', text: priceAnswerText() },
-            ...renderStep(step),
-          ], () => { anythingSent = true; });
-          await persistState(
-            input.conversationId,
-            { ...prior, repliesOnCurrentStep: prior.repliesOnCurrentStep + 1 },
-            false,
-            false,
-            input.wamid,
-          );
-          return { handled: true, stepId: prior.stepId };
-        }
-        // First message: answer the price question, then start the flow below.
-        await deliver(deps, input.waId, input.clientName, [
-          { kind: 'text', text: priceAnswerText() },
-        ], () => { anythingSent = true; });
-      }
     }
 
     // ── Read an uploaded CV ────────────────────────────────────────────
@@ -910,6 +1048,13 @@ export async function runFunnelTurn(
         const gapMessage = actionResult.extra[actionResult.extra.length - 1];
         messages.length = 0;
         if (gapMessage) messages.push(gapMessage);
+      } else if (actionResult.escalated) {
+        // Generation fell back to a human. The graph's terminal text ("فريقنا
+        // بدأ يشتغل... خلال 24 ساعة") would land on top of that handoff and
+        // contradict the earlier promise of a preview before paying — two
+        // opposing commitments in writing. The handoff message is enough.
+        messages.length = 0;
+        nextState.completed = false;
       } else if (actionResult.sentPreview) {
         // The teaser image carried its own call to action. Suppress the graph's
         // terminal text so we don't contradict it, and keep the flow ALIVE:
