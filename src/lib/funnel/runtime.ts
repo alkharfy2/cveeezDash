@@ -98,6 +98,9 @@ const GAPS_PENDING = '__gapsPending';
  */
 const GAP_FIELDS = '__gapFields';
 
+/** The CV critique goes out ONCE. Repeated, it reads as a form letter. */
+const CRITIQUE_SENT = '__critiqueSent';
+
 /**
  * A numbered list marker at the start of a line: "1)", "٢-", "3.".
  *
@@ -570,6 +573,15 @@ export interface FunnelDeps {
    * "ask the questions normally", never to a broken conversation.
    */
   importCv(mediaId: string, mimeType: string): Promise<Record<string, string>>;
+  /**
+   * A short, specific critique of the CV they just sent — or null.
+   *
+   * The strongest conversion move in 100 paid conversations: the fastest close
+   * in the whole corpus (47 minutes) was an unprompted teardown of the file the
+   * client had just uploaded. It is the only thing in the conversation that
+   * PROVES somebody read it.
+   */
+  critiqueCv(mediaId: string, mimeType: string): Promise<string | null>;
 }
 
 const defaultDeps: FunnelDeps = {
@@ -636,6 +648,21 @@ const defaultDeps: FunnelDeps = {
     }
   },
 
+  async critiqueCv(mediaId, mimeType) {
+    try {
+      if (!/pdf|word|officedocument|msword|image\/(jpe?g|png|webp)/i.test(mimeType || '')) return null;
+      const api = await import('@/lib/whatsapp-api');
+      const buffer = await api.downloadMedia(await api.getMediaUrl(mediaId));
+      if (buffer.length > 8 * 1024 * 1024) return null;
+
+      const { critiqueCvMessage } = await import('@/ai/flows/cv-critique');
+      return await critiqueCvMessage(buffer.toString('base64'), mimeType);
+    } catch (err) {
+      console.warn('[funnel/runtime] critique failed (non-fatal)', err);
+      return null;
+    }
+  },
+
   async assistTurn(input) {
     const { assistFunnelTurn } = await import('@/ai/flows/funnel-assistant');
     return assistFunnelTurn(input);
@@ -699,10 +726,22 @@ const defaultDeps: FunnelDeps = {
         'image/jpeg',
         `cv-preview-${ctx.conversationId}.jpg`,
       );
+      // The caption answers, unprompted, the two questions buyers ask MOST
+      // before paying — because in the corpus a stall on either is a lost sale:
+      //   • revisions (82% of buyers ask; several ask BEFORE paying —
+      //     "اذا في تعديلات او شي مش عاجبني هل متاح التعديل تاني")
+      //   • what they physically receive (clients expected couriers, paper and
+      //     office visits; every one who was told plainly still bought)
+      // And it names the 50/50 split, which is the single line that closed the
+      // hesitant ones: "دفع المبلغ كامل قبل عمل السي في ؟" → "تقدري تبعتي نص
+      // المبلغ" → "تمام مفيش مشكله" → paid the same minute.
+      const half = Math.round(PREVIEW_UNLOCK_PRICE_EGP / 2);
       const caption =
         `${ctx.clientName}، دي سيرتك جاهزة ✨\n`
-        + `دي معاينة مبدئية ليها — عشان تشوفها كاملة وتستلم PDF + Word.\n\n`
-        + `💰 ${PREVIEW_UNLOCK_PRICE_EGP} جنيه بس (عرض مبدئي) وتستلم PDF + Word.\n`
+        + `دي معاينة ليها — والباقي بيتفتح أول ما تدفع.\n\n`
+        + `💰 ${PREVIEW_UNLOCK_PRICE_EGP} جنيه، وتقدر تدفع ${half} دلوقتي و${half} بعد ما تستلم.\n`
+        + `📄 هتستلم PDF + Word على الواتساب هنا.\n`
+        + `✏️ وتعديلات لحد ما تبقى راضي — والـ Word معاك تعدّل فيه بنفسك في أي وقت.\n\n`
         + `ابعتلي "تمام" وهبعتلك طرق الدفع.`;
 
       const waMessageId = await api.sendMediaByIdMessage(ctx.waId, 'image', mediaId, { caption });
@@ -983,8 +1022,20 @@ async function funnelFacts(deps: FunnelDeps): Promise<string> {
   return [
     `• السيرة اللي بنعملها هنا أوتوماتيك سعرها ${PREVIEW_UNLOCK_PRICE_EGP} جنيه، والعميل بيشوف معاينة قبل ما يدفع.`,
     '• بيستلم PDF + Word.',
-    '• ATS = نسخة سادة تعدّي فلاتر الشركات الأوتوماتيكية. Standard = نسخة بتصميم للتقديم المباشر.',
-    '• لو العميل عايز يشوف نماذج جاهزة قبل ما يبدأ، قوله إن السيرة بتتعمل ببياناته هو وهيشوفها بنفسه قبل ما يدفع أي حاجة.',
+    '',
+    // ── Answers taken verbatim from conversations that CLOSED ──────────
+    // Not invented copy. Each of these is the line a human actually sent in the
+    // 100-buyer corpus immediately before the client agreed. The recurring
+    // pre-sale questions are the same six every time, and a stall on any of
+    // them is a lost sale — so the model states the answer that worked rather
+    // than improvising a new one.
+    'ردود جاهزة على الأسئلة اللي بتتكرر (استخدمها زي ما هي):',
+    '• «إيه الفرق بين ATS وStandard؟ / أنهي أحسن؟» → ATS نسخة سادة مظبوطة عشان تعدّي أنظمة الفلترة الأوتوماتيكية اللي الشركات الكبيرة بتستخدمها قبل ما بني آدم يشوف السيرة. Standard بتصميم للتقديم المباشر أو الإيميل. **ورشّح واحدة بوضوح** — العميل عايز يتقال له يختار إيه مش يتعرض عليه اختيارات.',
+    '• «ليه بـ150 وفيه ناس بتعملها بـ50؟» → إحنا شغالين على إن الـ score بتاع السيرة يعلى عشان تعدّي الفلترة وتوصل للـ HR — مش مجرد تنسيق شكل.',
+    '• «ينفع أحط صورتي؟» → نظام ATS مش بيتحط فيه صورة شخصية، وده في مصلحتك عشان متتفلترش.',
+    '• «ينفع تعديلات؟» → أيوه، تعديلات لحد ما تبقى راضي، وهتستلم نسخة Word تقدر تعدّل فيها بنفسك في أي وقت بعدين.',
+    '• «هستلمها إمتى وإزاي؟» → على الواتساب هنا، PDF + Word. **مفيش تسليم ورقي ولا مندوب ولا مكتب تيجي له ولا مكالمات تليفون** — كله أونلاين. (ولو سأل عن مكالمة: مش متاح، بس ممكن يبعت فويس.)',
+    '• «عايز أشوف نماذج الأول» → قوله إن السيرة بتتعمل ببياناته هو، وإنه هيشوفها بعينه كاملة قبل ما يدفع أي حاجة. دي أقوى إجابة عندنا وهي حقيقية.',
     '',
     'أسعار الخدمات التانية (للرجوع فقط — الفلو ده بيبيع السيرة الأوتوماتيك بس):',
     PRICING_BLOCK,
@@ -1624,11 +1675,39 @@ export async function runFunnelTurn(
     // Not when the same turn is re-prompting: the engine's own re-prompt for a
     // captionless file already says "وصلني الملف ✅", so adding this produced two
     // acknowledgements of the same upload back to back.
-    if (importedCount > 0 && !result.reprompted) {
-      messages.unshift({
-        kind: 'text',
-        text: `تمام، قريت سيرتك وفيها ${importedCount} معلومة كويسة ✅ نكمل الباقي سريعًا.`,
-      });
+    if (importedCount > 0) {
+      // ── The critique ────────────────────────────────────────────────
+      // Across 100 paid conversations this is the strongest thing anyone on the
+      // team ever did: the fastest close in the corpus (47 minutes, first
+      // message to payment) was an unprompted teardown of the CV the client had
+      // just sent — "في 5 أخطاء قاتلة... الـ Objective بيقلّل من قيمتك...
+      // تواريخ متداخلة". He replied "تفاصيل" and bought. It also recovered a
+      // sale that had already stalled on price.
+      //
+      // It works because it is the only message in the whole conversation that
+      // PROVES somebody read their file — which is what the 59% who ask to see
+      // samples are really asking for. Sent ONCE per conversation: the second
+      // time it is a form letter, which is the exact opposite of the point.
+      const critique = prior?.vars[CRITIQUE_SENT] === '1'
+        ? null
+        : await deps.critiqueCv(input.mediaId!, input.mediaMime || 'application/pdf').catch(() => null);
+
+      if (critique) {
+        nextState.vars[CRITIQUE_SENT] = '1';
+        // The critique already says "قريت سيرتك", so drop the engine's own
+        // "وصلني الملف ✅" acknowledgement — two of them read as a machine.
+        for (let i = messages.length - 1; i >= 0; i--) {
+          const m = messages[i];
+          if (m.kind === 'text' && m.text.startsWith('وصلني الملف')) messages.splice(i, 1);
+        }
+        messages.unshift({ kind: 'text', text: critique });
+      } else if (!result.reprompted) {
+        // Only when the engine did NOT already acknowledge the file itself.
+        messages.unshift({
+          kind: 'text',
+          text: `تمام، قريت سيرتك وفيها ${importedCount} معلومة كويسة ✅ نكمل الباقي سريعًا.`,
+        });
+      }
     }
 
     // ── Actions ────────────────────────────────────────────────────────

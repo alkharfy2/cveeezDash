@@ -107,6 +107,9 @@ let previewCalls = 0;
 /** What reading the client's uploaded CV is pretending to return. */
 let importResult: Record<string, string> = {};
 let importCalls = 0;
+/** The free CV teardown — the strongest conversion move in the buyer corpus. */
+let critiqueResult: string | null = null;
+let critiqueCalls = 0;
 const testDeps: Deps = {
   async sendMessage(_to, msg) {
     if (sendThrows) throw new Error('whatsapp down');
@@ -133,6 +136,7 @@ const testDeps: Deps = {
     importCalls++;
     return importResult;
   },
+  async critiqueCv() { critiqueCalls++; return critiqueResult; },
 };
 
 const runFunnelTurn: RuntimeModule['runFunnelTurn'] = (input) => rawRunFunnelTurn(input, testDeps);
@@ -166,6 +170,8 @@ function reset(conv: Record<string, unknown> = {}) {
   previewCalls = 0;
   importResult = {};
   importCalls = 0;
+  critiqueResult = null;
+  critiqueCalls = 0;
   lockHeldByOther = false;
   lockHeldAtMs = Date.now();
   lockReleases = 0;
@@ -1099,6 +1105,53 @@ async function main() {
     lockReadThrows = false;
     assert.equal(r.handled, false, 'stand down and let the normal AI answer');
     assert.equal(sent.length, 0, 'nothing may go out on a lock we do not hold');
+  });
+
+  console.log('\n── the free CV critique (the corpus\'s best closer) ──');
+
+  await test('an uploaded CV gets a critique instead of a generic acknowledgement', async () => {
+    // The fastest close across 100 paid conversations — 47 minutes, first
+    // message to payment — was an unprompted teardown of the file the client had
+    // just sent. It is the only message in the whole thread that proves someone
+    // read it.
+    reset(nearlyDone({ clientName: 'هيام' }));
+    importResult = { clientJobTitle: 'HR Specialist' };
+    critiqueResult = 'قريت سيرتك ✅ خبرتك في HR قوية\n▪️ الـ Objective عام\n▪️ تواريخ متداخلة';
+    await runFunnelTurn({
+      ...BASE, messageText: '', hasMedia: true, mediaId: 'm1', mediaMime: 'application/pdf',
+    });
+    assert.ok(sent.some((s) => s.text.includes('تواريخ متداخلة')), 'the critique must reach them');
+    assert.ok(!sent.some((s) => s.text.includes('معلومة كويسة')), 'and replace the generic line');
+  });
+
+  await test('the critique is sent ONCE — twice is a form letter', async () => {
+    reset(nearlyDone({ clientName: 'هيام', __critiqueSent: '1' }));
+    importResult = { clientJobTitle: 'HR Specialist' };
+    critiqueResult = 'قريت سيرتك ✅ ...';
+    await runFunnelTurn({
+      ...BASE, messageText: '', hasMedia: true, mediaId: 'm1', mediaMime: 'application/pdf',
+    });
+    assert.equal(critiqueCalls, 0, 'no second critique, and no second bill for it');
+  });
+
+  await test('a failed critique still acknowledges the upload', async () => {
+    reset(nearlyDone({ clientName: 'هيام' }));
+    importResult = { clientJobTitle: 'HR Specialist' };
+    critiqueResult = null;
+    await runFunnelTurn({
+      ...BASE, messageText: '', hasMedia: true, mediaId: 'm1', mediaMime: 'application/pdf',
+    });
+    // Either wording is fine — what matters is that the upload is not met with
+    // silence, which reads as having thrown their file away.
+    assert.ok(
+      sent.some((s) => s.text.includes('قريت سيرتك') || s.text.includes('وصلني الملف')),
+      'silence would read as ignoring the file',
+    );
+    // …and exactly one acknowledgement, never two.
+    assert.equal(
+      sent.filter((s) => s.text.includes('قريت سيرتك') || s.text.includes('وصلني الملف')).length,
+      1,
+    );
   });
 
   console.log('\n── an answer, or a question? (real run, 3 Aug 2026) ──');
