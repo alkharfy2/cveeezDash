@@ -97,6 +97,10 @@ let saveFailsAfter: (() => void) | null = null;
 let debounceWins = true;
 /** Taps/files skip the debounce but must still claim the "latest" stamp. */
 let markLatestCalls = 0;
+/** What the AI says about the client's message: an answer, or something else. */
+let assistVerdict: { kind: 'answer' | 'question' | 'needs_human'; reply: string } | null =
+  { kind: 'answer', reply: '' };
+let assistCalls = 0;
 /** What the cveeez.net bridge is pretending to do this test. */
 let previewResult: { sentPreview: boolean; error?: string } | null = { sentPreview: true };
 let previewCalls = 0;
@@ -120,6 +124,7 @@ const testDeps: Deps = {
   },
   async debounceText() { return debounceWins; },
   async markLatest() { markLatestCalls++; },
+  async assistTurn() { assistCalls++; return assistVerdict; },
   async generatePreview() {
     previewCalls++;
     return previewResult;
@@ -155,6 +160,8 @@ function reset(conv: Record<string, unknown> = {}) {
   saveFailsAfter = null;
   debounceWins = true;
   markLatestCalls = 0;
+  assistVerdict = { kind: 'answer', reply: '' };
+  assistCalls = 0;
   previewResult = { sentPreview: true };
   previewCalls = 0;
   importResult = {};
@@ -1092,6 +1099,113 @@ async function main() {
     lockReadThrows = false;
     assert.equal(r.handled, false, 'stand down and let the normal AI answer');
     assert.equal(sent.length, 0, 'nothing may go out on a lock we do not hold');
+  });
+
+  console.log('\n── an answer, or a question? (real run, 3 Aug 2026) ──');
+
+  await test('a question at the NAME step is not stored as the name', async () => {
+    // Verbatim from conversation 201061891345:
+    //   us      "اسم حضرتك الكامل زي ما تحب يظهر في السيرة؟"
+    //   client  "ممكن اشوف اشكال ليها"
+    //   us      "الوظيفة اللي بتقدّم عليها إيه؟"   ← it stored the question as her name
+    // She only found out from her preview: "دة مش اسمى". Paid first, and that
+    // sentence is printed where her name goes.
+    reset({
+      funnelState: {
+        flowId: 'main', flowVersion: 1, stepId: 'ask_name',
+        vars: { serviceCategory: 'cv' }, repliesOnCurrentStep: 1, stepHistory: [],
+      },
+    });
+    assistVerdict = { kind: 'question', reply: 'السيرة بتتعمل ببياناتك انت وهتشوفها قبل ما تدفع أي حاجة 🤍' };
+    const r = await runFunnelTurn({ ...BASE, messageText: 'ممكن اشوف اشكال ليها' });
+
+    assert.equal(r.stepId, 'ask_name', 'the flow must stay on the question');
+    const vars = patched('funnelState.vars') as Record<string, string> | undefined;
+    assert.ok(!vars?.clientName, 'a question must NEVER become the client name');
+    assert.ok(sent.some((s) => s.text.includes('هتشوفها قبل ما تدفع')), 'answer them');
+    assert.ok(sent.some((s) => s.text.includes('اسم حضرتك')), 'then put the question back');
+  });
+
+  await test('asking us something is not counted as being stuck', async () => {
+    reset({
+      funnelState: {
+        flowId: 'main', flowVersion: 1, stepId: 'ask_name',
+        vars: { serviceCategory: 'cv' }, repliesOnCurrentStep: 2, stepHistory: [],
+      },
+    });
+    assistVerdict = { kind: 'question', reply: 'أكيد يا فندم.' };
+    await runFunnelTurn({ ...BASE, messageText: 'ممكن اشوف اشكال ليها' });
+    assert.equal(patched('funnelState.repliesOnCurrentStep'), 2, 'engagement is not confusion');
+  });
+
+  await test('a real answer is still stored, with no extra AI round trip in the way', async () => {
+    reset({
+      funnelState: {
+        flowId: 'main', flowVersion: 1, stepId: 'ask_name',
+        vars: { serviceCategory: 'cv' }, repliesOnCurrentStep: 1, stepHistory: [],
+      },
+    });
+    assistVerdict = { kind: 'answer', reply: '' };
+    const r = await runFunnelTurn({ ...BASE, messageText: 'هدير عبدالرحمن مصطفى' });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientName, 'هدير عبدالرحمن مصطفى');
+    assert.notEqual(r.stepId, 'ask_name', 'and the flow moves on');
+  });
+
+  await test('the funnel still works when the AI is down', async () => {
+    // A dead model must never block a sale — the behaviour falls back to exactly
+    // what it was before the assistant existed.
+    reset({
+      funnelState: {
+        flowId: 'main', flowVersion: 1, stepId: 'ask_name',
+        vars: { serviceCategory: 'cv' }, repliesOnCurrentStep: 1, stepHistory: [],
+      },
+    });
+    assistVerdict = null;
+    const r = await runFunnelTurn({ ...BASE, messageText: 'هدير عبدالرحمن مصطفى' });
+    assert.equal((patched('funnelState.vars') as Record<string, string>).clientName, 'هدير عبدالرحمن مصطفى');
+    assert.notEqual(r.stepId, 'ask_name');
+  });
+
+  await test('"مش فاهمة الفرق" at a menu is explained, not escalated', async () => {
+    // 22:34:52 in the real run: a normal product question pulled her out of the
+    // funnel and paged a human, because "مش فاهم" was an escalation keyword.
+    reset({
+      funnelState: {
+        flowId: 'main', flowVersion: 1, stepId: 'cv_type',
+        vars: { serviceCategory: 'cv' }, repliesOnCurrentStep: 1, stepHistory: [],
+      },
+    });
+    assistVerdict = { kind: 'question', reply: 'ATS نسخة سادة تعدّي فلاتر الشركات، وStandard بتصميم للتقديم المباشر.' };
+    const r = await runFunnelTurn({ ...BASE, messageText: 'طيب انا مش فاهمه الفرق' });
+    assert.notEqual(r.escalated, true, 'a product question does not need a human');
+    assert.equal(escalations.length, 0);
+    assert.ok(sent.some((s) => s.text.includes('تعدّي فلاتر')), 'it gets a real answer');
+  });
+
+  await test('a client who genuinely wants a person still gets one', async () => {
+    reset({
+      funnelState: {
+        flowId: 'main', flowVersion: 1, stepId: 'ask_name',
+        vars: { serviceCategory: 'cv' }, repliesOnCurrentStep: 1, stepHistory: [],
+      },
+    });
+    assistVerdict = { kind: 'needs_human', reply: 'تمام يا فندم، زميل مختص هيرد على حضرتك حالاً.' };
+    const r = await runFunnelTurn({ ...BASE, messageText: 'انا زعلان من الخدمة وعايز اكلم مسؤول' });
+    assert.equal(r.escalated, true);
+    assert.equal(patched('escalated'), true);
+    assert.ok(!sent.some((s) => s.text.includes('اسم حضرتك')), 'do not re-ask someone waiting for a human');
+  });
+
+  await test('a tap never costs an AI call', async () => {
+    reset({
+      funnelState: {
+        flowId: 'main', flowVersion: 1, stepId: 'welcome',
+        vars: {}, repliesOnCurrentStep: 1, stepHistory: [],
+      },
+    });
+    await runFunnelTurn({ ...BASE, messageText: 'سيرة ذاتية', optionId: 'svc_cv' });
+    assert.equal(assistCalls, 0, 'a button press is unambiguous — do not pay to classify it');
   });
 
   console.log('\n── what reaches the generated CV ──');

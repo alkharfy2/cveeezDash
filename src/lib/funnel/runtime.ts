@@ -18,7 +18,10 @@ import {
   shouldFunnelHandle, funnelPreflight, FUNNEL_SENT_BY, AWAITING_PAYMENT_VAR,
   type FunnelSkipReason,
 } from './gate';
-import { startFlow, advanceFlow, renderStep, type EngineState, type OutboundMessage } from './engine';
+import {
+  startFlow, advanceFlow, renderStep, matchOption, visibleOptions,
+  type EngineState, type OutboundMessage,
+} from './engine';
 import { checkCompleteness, collectedFactKeys, answeredAsNone, type CvDataInput } from './completeness';
 import type { FunnelAction, FunnelFlow } from './schema';
 import { normalizeDigits, normalizeText } from './arabic';
@@ -535,6 +538,19 @@ export interface FunnelDeps {
    */
   markLatest(conversationId: string): Promise<void>;
   /**
+   * Is this message an ANSWER to the question we asked, or something else?
+   *
+   * The one thing the state machine cannot work out for itself. Returns null
+   * when the AI is unavailable, and the caller then behaves exactly as it did
+   * before — a dead model must never block a sale.
+   */
+  assistTurn(input: {
+    question: string;
+    clientMessage: string;
+    options?: string[];
+    facts: string;
+  }): Promise<{ kind: 'answer' | 'question' | 'needs_human'; reply: string } | null>;
+  /**
    * Build the CV on cveeez.net and send the blurred teaser + the offer.
    *
    * Returns `sentPreview: false` (rather than throwing) when the bridge is not
@@ -618,6 +634,11 @@ const defaultDeps: FunnelDeps = {
       console.warn('[funnel/runtime] CV import failed — falling back to questions', err);
       return {};
     }
+  },
+
+  async assistTurn(input) {
+    const { assistFunnelTurn } = await import('@/ai/flows/funnel-assistant');
+    return assistFunnelTurn(input);
   },
 
   async markLatest(conversationId) {
@@ -946,6 +967,28 @@ async function runActions(
   }
 
   return { extra, blockedByGaps, escalated, sentPreview };
+}
+
+/**
+ * The ONLY facts the assistant is allowed to state.
+ *
+ * Everything quotable comes from here, from the same pricing config the humans
+ * sell from — so the model can explain freely and still cannot invent a number.
+ * The March run of this very conversation is why: asked about a PORTFOLIO, the
+ * old free-form AI answered with CV prices ("من 150 لـ 300"), and the client had
+ * to correct it — "بس انا مش بسأل على سعر السيرة الذاتيه".
+ */
+async function funnelFacts(deps: FunnelDeps): Promise<string> {
+  const { PRICING_BLOCK } = await deps.pricingBlocks().catch(() => ({ PRICING_BLOCK: '' }));
+  return [
+    `• السيرة اللي بنعملها هنا أوتوماتيك سعرها ${PREVIEW_UNLOCK_PRICE_EGP} جنيه، والعميل بيشوف معاينة قبل ما يدفع.`,
+    '• بيستلم PDF + Word.',
+    '• ATS = نسخة سادة تعدّي فلاتر الشركات الأوتوماتيكية. Standard = نسخة بتصميم للتقديم المباشر.',
+    '• لو العميل عايز يشوف نماذج جاهزة قبل ما يبدأ، قوله إن السيرة بتتعمل ببياناته هو وهيشوفها بنفسه قبل ما يدفع أي حاجة.',
+    '',
+    'أسعار الخدمات التانية (للرجوع فقط — الفلو ده بيبيع السيرة الأوتوماتيك بس):',
+    PRICING_BLOCK,
+  ].join('\n');
 }
 
 /** Compact brief for the moderator who picks the conversation up. */
@@ -1491,6 +1534,67 @@ export async function runFunnelTurn(
             importedCount++;
           }
         }
+      }
+    }
+
+    // ── Is this an ANSWER, or a question? ──────────────────────────────
+    //
+    // The state machine cannot tell. It stored "ممكن اشوف اشكال ليها" as a
+    // client's NAME and walked on to the next question; she only found out when
+    // she saw her preview — "دة مش اسمى". Had she paid first, that sentence
+    // would have been printed where her name goes. No pattern separates a
+    // question from an answer here; both are just Arabic text.
+    //
+    // So: one cheap call, and only where it is actually needed —
+    //   • a free-text step, where anything typed becomes CV data, or
+    //   • a menu step whose reply matched no option, where the alternative is
+    //     the blunt "معلش مفهمتش" that answers nothing.
+    // Taps, files and empty bodies skip it entirely.
+    const currentStep = prior ? flow.steps.find((s) => s.id === prior.stepId) : undefined;
+    const typed = input.messageText.trim();
+    if (currentStep && typed.length > 1 && !input.optionId && !input.hasMedia) {
+      const isMenu = currentStep.type === 'list' || currentStep.type === 'buttons';
+      const unmatchedMenu = isMenu
+        && !matchOption(currentStep.options || [], { text: typed }, visibleOptions(currentStep));
+
+      if (currentStep.type === 'free_text' || unmatchedMenu) {
+        const assist = await deps.assistTurn({
+          question: currentStep.prompt || '',
+          clientMessage: typed,
+          options: isMenu ? (currentStep.options || []).map((o) => o.title) : undefined,
+          facts: await funnelFacts(deps),
+        }).catch(() => null);
+
+        if (assist && assist.kind !== 'answer') {
+          const escalating = assist.kind === 'needs_human';
+          if (escalating) {
+            try {
+              await deps.escalate({
+                conversationId: input.conversationId,
+                brand: 'cveeez',
+                reason: 'complex_question',
+                reasonDetails: `العميل محتاج حد في نص الفلو: "${typed.slice(0, 150)}"`,
+                aiSummary: summariseVars(prior!.vars),
+                clientPhone: input.waId,
+                clientName: input.clientName,
+              });
+              await convRef.set({ escalated: true, assignedToAi: false }, { merge: true });
+            } catch (err) {
+              console.error('[funnel/runtime] assist escalation failed', err);
+            }
+          }
+
+          // Answer them, then put the question back. NOT stored, and NOT counted
+          // as a stall — asking us something is engagement, not confusion, and
+          // counting it walked a curious client toward a handoff.
+          await deliver(deps, input.waId, input.clientName, [
+            { kind: 'text', text: assist.reply },
+            ...(escalating ? [] : renderStep(currentStep)),
+          ], () => { anythingSent = true; });
+          await persistState(input.conversationId, prior!, false, false, input.wamid);
+          return { handled: true, escalated: escalating, stepId: prior!.stepId };
+        }
+        // No verdict (AI down) or "answer" → fall through unchanged.
       }
     }
 

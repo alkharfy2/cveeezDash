@@ -59,7 +59,12 @@ export const ESCALATION_KEYWORDS = [
   'عاوز أكلم حد',
   'محتاج إنسان',
   'حد يساعدني',
-  'مش فاهم',
+  // 'مش فاهم' is NOT here. It is a request for an EXPLANATION, not for a person
+  // — and it fired on a real tester at the second step of the funnel: she asked
+  // "طيب انا مش فاهمه الفرق" between the CV types, a plain product question, and
+  // was pulled out of the flow and handed to a human at 22:34 on a Sunday night.
+  // The funnel assistant answers this now; an explicit request for a person is
+  // still covered by the phrases around it.
   'كلمني بإنسان',
   'ممكن حد بشري',
   'عايز حد يرد',
