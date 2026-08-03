@@ -107,37 +107,71 @@ const NONE_ANSWER = /^(لا|مفيش|مافيش|مفيشي|مفيش حاجه|م�
 const NONE_PHRASE = /(^|\s)(مفيش|مافيش|عنديش|معنديش|ماعنديش|معندناش|ما ?عندي|ما ?فيش|مش ?موجود|لا يوجد|ليس لدي|ليس لدى|ولا ?حاجه)(\s|$)/i;
 
 /**
- * Both lexicons are matched against NORMALISED text.
+ * "I don't know" — an answer, and one that must NEVER be printed.
  *
- * They used to run on the raw string while the engine normalised — so the exact
- * words the engine accepted as "I have none" were read here as real data.
- * "مفيـــش" (tatweel, which is how people actually type it for emphasis) missed
- * every pattern, and at seven characters it cleared the education check: the
- * client said they had nothing, the gate said generate, and the LLM was asked
- * to write a CV for someone with no education. That is the fabrication this
- * whole module exists to prevent.
+ * Separate from the "I have none" lexicon because it means something different:
+ * the client HAS a job title, they just did not tell us. Both are equally fatal
+ * if stored: the generator was handed "لا أعرف" as a job title and invented one
+ * around it.
+ */
+const DONT_KNOW = /(^|\s)(لا ?اعرف|مش ?عارف|مش ?عارفه|معرفش|ما ?اعرفش|مش ?فاكر|مش ?متاكد|مش ?عارف اقول ايه)(\s|$)/i;
+
+/**
+ * Every "not real content" test, in one place, applied to EVERY field.
+ *
+ * The phrase and don't-know matchers used to run only on the long-form fields,
+ * on the theory that a bare word inside a sentence is usually real. That was
+ * wrong in the one direction that costs money: `clientEmail = "معنديش إيميل"`
+ * satisfied the contact check AND was whitelisted as a fact, so the CV shipped
+ * with the client's email printed as "معنديش إيميل". None of these phrases
+ * appear inside a legitimate name, title, skill or qualification.
+ */
+function isNoneish(normalized: string): boolean {
+  return NONE_ANSWER.test(normalized) || NONE_PHRASE.test(normalized) || DONT_KNOW.test(normalized);
+}
+
+/**
+ * Text content: real, and made of WORDS.
+ *
+ * The letter requirement is what stops the junk that cleared every other check:
+ * `clientEducation = "2020"` (a client answering the qualification question with
+ * just their graduation year) unblocked generation and the generator invented a
+ * school; `achievements = "150000"` became "increased sales by 150,000" with no
+ * basis; a mis-fielded phone number became the client's NAME; "----" and "🙂🙂"
+ * passed as a job title. All of them are two or more characters and none of
+ * them is a word.
+ *
+ * Matched against NORMALISED text — the lexicons used to run on the raw string
+ * while the engine normalised, so "مفيـــش" (tatweel, which is how people
+ * actually type it for emphasis) missed every pattern and cleared the education
+ * check at seven characters.
  */
 function filled(v: string | undefined): boolean {
   if (!v) return false;
   const t = normalizeText(v);
   if (t.length < 2) return false;
-  return !NONE_ANSWER.test(t);
+  if (!/\p{L}/u.test(t)) return false;
+  return !isNoneish(t);
 }
 
 /**
- * Content check for the long-form fields, which also rejects a "none" said in a
- * sentence. Short answers like "Very Good" must NOT go through this — the
- * phrase matcher is deliberately only applied where a client writes prose.
+ * A phone number is the one field whose content is DIGITS, so `filled` would
+ * reject every valid value. Splitting it out rather than loosening `filled` for
+ * everyone: this field is also the reason the contact check passes for the many
+ * clients here who have no email at all, so getting it wrong blocks the funnel
+ * for all of them.
  */
-function filledProse(v: string | undefined): boolean {
-  if (!filled(v)) return false;
-  return !NONE_PHRASE.test(normalizeText(v!));
+function filledPhone(v: string | undefined): boolean {
+  if (!v) return false;
+  const t = normalizeText(v);
+  if (isNoneish(t)) return false;
+  return t.replace(/\D/g, '').length >= 8;
 }
 
 /** Explicit "I have none" — answered, so don't re-ask, but don't count as content. */
 export function answeredAsNone(v: string | undefined): boolean {
   if (!v) return false;
-  return NONE_ANSWER.test(normalizeText(v));
+  return isNoneish(normalizeText(v));
 }
 
 function hasAnyExperience(d: CvDataInput): boolean {
@@ -151,11 +185,11 @@ function hasAnyExperience(d: CvDataInput): boolean {
   // so a client who answered "I have neither" unblocked generation with zero
   // real data, and the anti-hallucination gate waved through exactly the case
   // it exists to stop.
-  return filledProse(d.clientExperience) && d.clientExperience!.trim().length >= MIN_EXPERIENCE_CHARS;
+  return filled(d.clientExperience) && d.clientExperience!.trim().length >= MIN_EXPERIENCE_CHARS;
 }
 
 function hasEducation(d: CvDataInput): boolean {
-  return filledProse(d.clientEducation) && d.clientEducation!.trim().length >= MIN_EDUCATION_CHARS;
+  return filled(d.clientEducation) && d.clientEducation!.trim().length >= MIN_EDUCATION_CHARS;
 }
 
 /**
@@ -190,7 +224,7 @@ export function checkCompleteness(d: CvDataInput): CompletenessResult {
       ask: 'خبراتك العملية (الشركة + المسمى + من سنة لسنة) أو مؤهلك الدراسي لو لسه متخرج',
     });
   }
-  if (!filled(d.clientEmail) && !filled(d.clientPhone)) {
+  if (!filled(d.clientEmail) && !filledPhone(d.clientPhone)) {
     blocking.push({ field: 'clientEmail', severity: 'blocking', ask: 'الإيميل اللي هيتحط في السيرة' });
   }
 
@@ -230,9 +264,18 @@ export function checkCompleteness(d: CvDataInput): CompletenessResult {
   // scored an identical 0 — the number carried no signal exactly where the UI
   // needs it most. A ratio stays monotonic across the whole range: clearing all
   // four blocking checks alone reaches 60, and the soft checks carry the rest.
+  //
+  // A "none" answer scores HALF. It raises no gap — we asked, they answered, and
+  // re-asking would be nagging — but counting it as fully satisfied made the
+  // score non-monotonic against the thing it is supposed to measure: a client
+  // with no skills, no LinkedIn and no achievements scored the same as one who
+  // listed all three, and "قوة السيرة" is exactly the number a moderator uses to
+  // decide whether a CV is worth sending.
+  const noneAnswered = [d.englishLevel, d.clientLinkedIn, d.achievements, d.clientCountry]
+    .filter((v) => answeredAsNone(v)).length;
   const satisfiedBlocking = BLOCKING_CHECKS - blocking.length;
-  const softPortion =
-    softApplicable > 0 ? ((softApplicable - soft.length) / softApplicable) * SOFT_WEIGHT : SOFT_WEIGHT;
+  const softSatisfied = Math.max(0, softApplicable - soft.length - noneAnswered * 0.5);
+  const softPortion = softApplicable > 0 ? (softSatisfied / softApplicable) * SOFT_WEIGHT : SOFT_WEIGHT;
   const score = Math.round((satisfiedBlocking / BLOCKING_CHECKS) * BLOCKING_WEIGHT + softPortion);
 
   return {
@@ -271,6 +314,10 @@ export function collectedFactKeys(d: CvDataInput): string[] {
   return (Object.keys(d) as (keyof CvDataInput)[]).filter((k) => {
     const v = d[k];
     if (Array.isArray(v)) return v.length > 0;
+    // The phone is the one field made of digits, and `filled` now requires a
+    // letter — without this branch the client's own number would be dropped
+    // from the whitelist and their CV would carry no contact number at all.
+    if (k === 'clientPhone') return filledPhone(v as string | undefined);
     return filled(v as string | undefined);
   });
 }

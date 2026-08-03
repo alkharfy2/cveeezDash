@@ -389,6 +389,51 @@ async function main() {
     assert.equal(vars.clientExperience, '16 - 2019 سوداتل', 'the whole line must survive');
   });
 
+  await test('a numbered answer written on ONE line is split, not blobbed', async () => {
+    // WhatsApp clients routinely type the whole numbered reply inline. Splitting
+    // on newlines alone put the entire blob in field one, left the rest empty,
+    // and the flow re-asked — forever, because the client kept answering the
+    // same (correct) way.
+    reset(nearlyDone({ __gapsPending: '1', __gapFields: 'clientName,clientJobTitle,clientEmail' }));
+    await runFunnelTurn({ ...BASE, messageText: '1) أحمد محمد 2) محاسب 3) ahmed@gmail.com' });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientName, 'أحمد محمد');
+    assert.equal(vars.clientJobTitle, 'محاسب');
+    assert.equal(vars.clientEmail, 'ahmed@gmail.com');
+  });
+
+  await test('Arabic-Indic list markers are understood and stripped', async () => {
+    // `\d` is ASCII-only, so "١) أحمد محمد" kept its prefix and the paid CV
+    // printed the numeral and bracket inside the client's name.
+    reset(nearlyDone({ __gapsPending: '1', __gapFields: 'clientName,clientJobTitle' }));
+    await runFunnelTurn({ ...BASE, messageText: '١) أحمد محمد\n٢) محاسب قانوني' });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientName, 'أحمد محمد');
+    assert.equal(vars.clientJobTitle, 'محاسب قانوني');
+  });
+
+  await test('a single gap strips its "1) " prefix', async () => {
+    // The gap message numbers its ask even when there is only one, so clients
+    // echo the number — and it was filed verbatim onto the CV's contact line.
+    reset(nearlyDone({
+      clientName: 'هيام', clientJobTitle: 'HR', clientExperience: 'سوداتل 2016-2019',
+      __gapsPending: '1', __gapFields: 'clientEmail',
+    }));
+    await runFunnelTurn({ ...BASE, messageText: '1) ahmed.mohamed@gmail.com' });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientEmail, 'ahmed.mohamed@gmail.com');
+  });
+
+  await test('the raw numbered reply does not leak onto the CV through extras', async () => {
+    // Everything that became a field was ALSO appended to `extras`, which
+    // varsToCvData maps onto achievements/skills — so the bookkeeping blob,
+    // email included, printed on the CV the client paid for.
+    reset(nearlyDone({ __gapsPending: '1', __gapFields: 'clientName,clientJobTitle,clientEmail' }));
+    await runFunnelTurn({ ...BASE, messageText: '1) أحمد محمد\n2) محاسب\n3) ahmed@gmail.com' });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.ok(!(vars.extras || '').includes('ahmed@gmail.com'), 'extras must not carry the parsed answers');
+  });
+
   await test('the asked-fields list is pinned, so an import cannot shift the answers', async () => {
     // A client can send their CV and a caption in ONE message. The import runs
     // first and fills a gap, so a freshly-recomputed list is SHORTER than the
@@ -854,6 +899,19 @@ async function main() {
     }
   });
 
+  await test('"اوكي" is a yes, not an objection', async () => {
+    // One of the most common yeses in Egypt fell through the anchored list and
+    // landed on the objection branch: a client who said YES at the payment step
+    // was never sent the bank details, a moderator was paged, and the funnel
+    // muted itself. On a night-time ad with nobody on shift that is the sale.
+    for (const said of ['اوكي', 'أوكي', 'اها', 'تمام', 'ماشي يا فندم']) {
+      reset(awaitingPayment());
+      await runFunnelTurn({ ...BASE, messageText: said });
+      assert.ok(sent.some((s) => s.text.includes('طرق الدفع')), `"${said}" must get the payment details`);
+      assert.equal(escalations.length, 0, `"${said}" must not page a human`);
+    }
+  });
+
   await test('an explicit payment question still gets the details', async () => {
     // The question guard must not swallow "how do I pay?" — the answer to that
     // question IS the payment block.
@@ -882,6 +940,39 @@ async function main() {
     await runFunnelTurn({ ...BASE, messageText: 'خلاص' });
     assert.equal(patched('escalated'), true);
     assert.equal(patched('assignedToAi'), false, 'a human must own it now');
+  });
+
+  await test('a failed generation still SPEAKS to the client', async () => {
+    // The branch wiped the outbound queue to avoid contradicting the handoff and
+    // then sent nothing at all. The client had just answered the last question
+    // of a long flow, at the moment they expected their CV, and got silence —
+    // and the conversation was now flagged escalated, so nothing automated
+    // would ever speak again either.
+    reset(nearlyDone(COMPLETE));
+    previewResult = { sentPreview: false, error: 'chromium exploded' };
+    await runFunnelTurn({ ...BASE, messageText: 'خلاص' });
+    assert.ok(sent.length > 0, 'silence at the finish line is the worst possible outcome');
+    assert.ok(
+      sent.some((s) => s.text.includes('زميل مختص')),
+      'and it must say a human is coming',
+    );
+    // Still no contradictory "we will deliver in 24h" promise.
+    assert.ok(!sent.some((s) => s.text.includes('24 ساعة')));
+  });
+
+  await test('a client answering "منصب محاسب" is not escalated', async () => {
+    // `نصب` was unanchored, and it is a substring of "منصب" — on the very step
+    // where the client types their job title. A correctly-answering client had
+    // the flow killed and the funnel muted.
+    reset({
+      funnelState: {
+        flowId: 'main', flowVersion: 1, stepId: 'ask_job_title',
+        vars: { serviceCategory: 'cv' }, repliesOnCurrentStep: 1, stepHistory: [],
+      },
+    });
+    const r = await runFunnelTurn({ ...BASE, messageText: 'منصب محاسب في شركة كبيرة' });
+    assert.notEqual(r.escalated, true, 'a job title is not a demand for a human');
+    assert.equal(escalations.length, 0);
   });
 
   await test('a lock whose age cannot be read is not stolen', async () => {

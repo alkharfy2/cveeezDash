@@ -5,6 +5,7 @@ import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, mem
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { LazyEmojiPicker } from './emoji-picker-lazy';
+import { FunnelUnlockBanner } from './funnel-unlock-banner';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
@@ -2946,6 +2947,13 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               <X className="h-3 w-3" />
             </Button>
           </div>
+        )}
+        {/* A funnel client who paid and is waiting for their file. */}
+        {(conversation as { awaitingPaymentReview?: boolean })?.awaitingPaymentReview === true && (
+          <FunnelUnlockBanner
+            conversationId={conversation.id}
+            expectedPriceEgp={(conversation as { previewPriceEgp?: number })?.previewPriceEgp}
+          />
         )}
         {/* Window expired warning */}
         {windowExpired && (

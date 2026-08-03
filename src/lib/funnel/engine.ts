@@ -95,13 +95,17 @@ const PHONE_RE = /^\+?\d[\d\s-]{7,}$/;
 /**
  * "I don't have that" — an ANSWER, not a value to validate or store as content.
  *
- * Deliberately narrow and anchored: it has to catch the client who genuinely
- * has no email without swallowing a real one.
+ * ONE list, shared with the file_upload bail-out below. They used to be written
+ * separately and drifted apart in both directions: "مش موجود" got a client past
+ * the upload step but failed the email step, looping them on "الإيميل ده مش
+ * مظبوط" until a human was paged — the same words meaning the same thing, two
+ * questions apart, with opposite results.
  */
+const NONE_ANSWER_RE =
+  /(^|\s)(لا|لاء|مفيش|مافيش|مفيشي|معنديش|ماعنديش|معنديهاش|معندناش|مش معايا|مش عندي|مش موجود|مالوش|مالقيتهاش|ضاعت|none|no|n\/a|na|skip)(\s|$)/;
+
 function isNoneAnswer(raw: string): boolean {
-  const t = normalizeText(raw);
-  return /^(لا|لاء|مفيش|مافيش|معنديش|ماعنديش|مش معايا|مش عندي|معنديش ايميل|مفيش ايميل|مالوش|none|no|n\/a|na|skip)( .{0,20})?$/.test(t)
-    || /(^|\s)(مفيش|معنديش|ماعنديش|مش عندي|مش معايا)(\s|$)/.test(t);
+  return NONE_ANSWER_RE.test(normalizeText(raw));
 }
 
 function validateAnswer(step: FunnelStep, raw: string): string | null {
@@ -172,6 +176,21 @@ export function matchOption(
   const exact = stripped.find((x) => x.t === loose);
   if (exact) return exact.o;
 
+  // NEGATED TEXT NEVER FUZZY-MATCHES — and this has to sit ABOVE containment,
+  // not just above the overlap stage.
+  //
+  // A negation flips the meaning of every word after it, so any fuzzy strategy
+  // reading those words reaches the opposite conclusion. "مش عايز حاجة تانية"
+  // CONTAINS the title "حاجة تانية", so containment happily returned the very
+  // option the client was refusing and sent them to a human. "معنديش سيرة
+  // قديمة" scores two shared words against "عندي سيرة قديمة" — the client says
+  // they have no old CV and is asked to upload it.
+  //
+  // Exact-title stays above this, so an option literally titled "لا" still works.
+  if (/(^|\s)(مش|مب|مو|لا|لاء|معرفش|مفهمتش|مفهمت|مفيش|مافيش|معنديش|ماعنديش|مانيش|ولا)(\s|$)/.test(loose)) {
+    return null;
+  }
+
   if (loose.length >= 3) {
     const contains = stripped.filter((x) => x.t.length >= 3 && (x.t.includes(loose) || loose.includes(x.t)));
     // Only accept an unambiguous hit — two candidates means we genuinely don't
@@ -187,14 +206,18 @@ export function matchOption(
   // funnel, on traffic paid for by a Facebook ad. Scoring shared words instead
   // handles the way people actually reply.
   //
-  // NEGATED TEXT NEVER FUZZY-MATCHES. Overlap is the loosest strategy here and
-  // it happily read "مش فاهم حاجة" as the "حاجة تانية" option — routing a
-  // confused client straight to a human because they used the word "حاجة" while
-  // saying they did NOT understand. A negation flips the meaning of every word
-  // after it, so the only safe move is to re-prompt.
-  if (/(^|\s)(مش|مب|مو|معرفش|مفهمتش|مفهمت|لا)(\s|$)/.test(loose)) return null;
-
-  const significant = (w: string) => /^[a-z0-9]{2,}$/.test(w) || w.length >= 3;
+  // Filler words carry no intent, and one of them is also an option title.
+  //
+  // "حاجة" is the most common filler in Egyptian Arabic AND a word in the
+  // catch-all option "حاجة تانية", so a single shared filler was enough to win
+  // outright: "في حاجة أرخص؟" — a price objection — scored 1-0 for that option
+  // and sent a customer asking about money to a human handoff instead.
+  const STOPWORDS = new Set([
+    'حاجه', 'حاجات', 'عايز', 'عاوز', 'محتاج', 'ممكن', 'كده', 'ايه', 'انا', 'احنا',
+    'ازاي', 'ليه', 'علشان', 'عشان', 'بالنسبه', 'يعني', 'بردو', 'برضو', 'شويه',
+  ]);
+  const significant = (w: string) =>
+    !STOPWORDS.has(w) && (/^[a-z0-9]{2,}$/.test(w) || w.length >= 3);
   const words = new Set(loose.split(' ').filter(significant));
   if (words.size) {
     const scored = stripped
@@ -477,13 +500,17 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
       // Let a client bail out of the upload instead of trapping them: "مفيش"
       // is a real answer and the flow has a path for it.
       const said = normalizeText(input.text || '');
-      // NO `\b` HERE. JS word boundaries are ASCII-only, and Arabic letters are
-      // not word characters — so the old `^(لا|لأ)\b` could never match ANY
-      // Arabic string. "لا" is the most natural possible answer to "عندك سيرة
-      // قديمة؟", and it looped the client on "مستني الملف 📎" until the stall
-      // rule paged a human. (`لأ` was dead too: normalizeText already folds
-      // أ→ا.)
-      if (/(^|\s)(مفيش|مافيش|مفيشي|معنديش|ماعنديش|معنديهاش|مش معايا|مش عندي|مش موجود|مالقيتهاش|ضاعت|لسه|هبعتها بعدين|skip|no)(\s|$)|^لا(\s|$)/.test(said)) {
+      // NO `\b` ANYWHERE HERE. JS word boundaries are ASCII-only, and Arabic
+      // letters are not word characters — so the old `^(لا|لأ)\b` could never
+      // match ANY Arabic string. "لا" is the most natural possible answer to
+      // "عندك سيرة قديمة؟", and it looped the client on "مستني الملف 📎" until
+      // the stall rule paged a human.
+      //
+      // Deferrals ("لسه", "هبعتها بعدين") advance too, deliberately: the old CV
+      // is a shortcut, not a requirement, and parking the flow on a file the
+      // client has already said is coming later would hold their order hostage.
+      // If it does arrive, the runtime imports it at whatever step they are on.
+      if (NONE_ANSWER_RE.test(said) || /(^|\s)(لسه|هبعتها بعدين|بعدين|هدور عليها)(\s|$)/.test(said)) {
         nextStepId = current.next;
       } else {
         return {
@@ -519,9 +546,17 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
       // An empty body after a VOICE note means transcription failed. The client
       // did answer — out loud — so "مستني رد حضرتك" reads as if we ignored them.
       // Say what actually happened and give them a way through.
+      //
+      // A FILE with no caption is the same problem: photographing an old CV or
+      // a certificate is a normal way to answer, and replying "مستني رد حضرتك"
+      // to someone who just sent one reads as though it was thrown away. (The
+      // runtime does read the file — it imports before advancing — so this is
+      // only about not appearing to ignore them.)
       const text = input.isAudio
         ? 'معلش، الرسالة الصوتية مش واضحة عندي 🙏 ممكن تكتبهالي؟'
-        : 'مستني رد حضرتك 🙏';
+        : input.hasMedia
+          ? 'وصلني الملف ✅ بس محتاج الرد مكتوب هنا عشان أظبطه صح.'
+          : 'مستني رد حضرتك 🙏';
       return {
         outbound: [{ kind: 'text', text }],
         actions: [],

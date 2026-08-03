@@ -18,6 +18,7 @@ import { shouldFunnelHandle, funnelPreflight, FUNNEL_SENT_BY, type FunnelSkipRea
 import { startFlow, advanceFlow, renderStep, type EngineState, type OutboundMessage } from './engine';
 import { checkCompleteness, collectedFactKeys, answeredAsNone, type CvDataInput } from './completeness';
 import type { FunnelAction, FunnelFlow } from './schema';
+import { normalizeDigits } from './arabic';
 
 export interface FunnelTurnInput {
   conversationId: string;
@@ -61,7 +62,7 @@ const TEXT_DEBOUNCE_MS = 6000;
  * the human-sold services (ATS from 250), and a change there must not silently
  * rewrite what the automated funnel charges.
  */
-const PREVIEW_UNLOCK_PRICE_EGP = 150;
+export const PREVIEW_UNLOCK_PRICE_EGP = 150;
 
 export interface FunnelTurnResult {
   /** True ⇒ the funnel replied; the caller MUST skip the normal AI pipeline. */
@@ -90,6 +91,61 @@ const GAPS_PENDING = '__gapsPending';
  * `mark_completeness_check` for why the two can disagree.
  */
 const GAP_FIELDS = '__gapFields';
+
+/**
+ * A numbered list marker at the start of a line: "1)", "٢-", "3.".
+ *
+ * Two things this has to get right, both learned the hard way:
+ *
+ *  - ARABIC-INDIC DIGITS. `\d` is ASCII-only in JS, and Egyptians type "١) أحمد"
+ *    constantly. Every such line fell through as unlabelled WITH its prefix
+ *    still attached, so the CV printed "١) أحمد محمد" as the client's name.
+ *
+ *  - DATES ARE NOT MARKERS. "01-2019 لحد 2024 محاسب" parsed as "item 1" whose
+ *    value is "2019 لحد 2024 محاسب" — the client's employment history filed
+ *    into whichever field happened to be first, with its start year eaten. So
+ *    `-` only counts as a separator when a SPACE follows it; ")" ":" and "."
+ *    are unambiguous and don't need one.
+ */
+const LIST_MARKER_RE = /^\s*([0-9٠-٩۰-۹]{1,2})\s*([).:：]|[-–—](?=\s))\s*(.+)$/;
+
+/**
+ * Parse a line's list marker, or decide it isn't one.
+ *
+ * `maxIndex` is what makes this safe. A number only means "item N" if we
+ * actually asked N things — otherwise "16 - 2019 سوداتل" is item 16 of a
+ * one-item list, and stripping it silently deletes the start of someone's
+ * employment dates. Belt and braces: a dash followed by a bare year is a date
+ * range every time, whatever the number.
+ */
+function parseListMarker(line: string, maxIndex: number): { idx: number; value: string } | null {
+  const m = line.match(LIST_MARKER_RE);
+  if (!m) return null;
+  const idx = Number(normalizeDigits(m[1])) - 1;
+  if (!Number.isFinite(idx) || idx < 0 || idx >= maxIndex) return null;
+  if (/^[-–—]$/.test(m[2]) && /^\d{4}(\s|$)/.test(normalizeDigits(m[3]))) return null;
+  return { idx, value: m[3].trim() };
+}
+
+function stripListMarker(line: string, maxIndex = 1): string {
+  return parseListMarker(line, maxIndex)?.value ?? line.trim();
+}
+
+/**
+ * Split a gap answer into one entry per numbered item.
+ *
+ * Splitting on newlines alone was not enough: plenty of clients type the whole
+ * numbered reply on ONE line — "1) أحمد محمد 2) محاسب 3) ahmed@gmail.com" — and
+ * the entire blob went into field one while the rest stayed empty, so the flow
+ * re-asked, they answered the same way, and it never terminated.
+ */
+function splitAnswerLines(answer: string): string[] {
+  return answer
+    .split(/\r?\n+/)
+    .flatMap((line) => line.split(/(?=(?:^|\s)[0-9٠-٩۰-۹]{1,2}\s*[).:：])/))
+    .map((l) => l.trim())
+    .filter(Boolean);
+}
 
 /**
  * Marks "the teaser is out and we are waiting for payment".
@@ -132,7 +188,11 @@ function detectInterrupt(text: string): 'human' | 'price' | null {
   //   "مش عايز"→ "مش عايز ATS عايز Standard" is a preference.
   // A false escalation ends the flow for someone who was answering correctly;
   // a missed one costs a slightly slower handoff. Precision wins.
-  if (/خدمة عملاء|خدمه عملاء|اكلم حد|أكلم حد|اكلم شخص|أكلم شخص|حد بشري|موظف حقيقي|مش عايز بوت|مش عاوز بوت|محتاج انسان|محتاج إنسان|حد يساعدني|عايز اتكلم مع حد|عاوز اتكلم مع حد|شكوى|هشتكي|نصب|نصاب|حرامي/.test(t)) {
+  // `نصب` is ANCHORED. Unanchored it is a substring of "منصب" — and this runs
+  // on the steps where the client is typing their JOB TITLE, so "منصب محاسب"
+  // escalated a client who was answering perfectly, killed the flow and muted
+  // the funnel. Exactly the trap this comment block warns about, one word later.
+  if (/خدمة عملاء|خدمه عملاء|اكلم حد|أكلم حد|اكلم شخص|أكلم شخص|حد بشري|موظف حقيقي|مش عايز بوت|مش عاوز بوت|محتاج انسان|محتاج إنسان|حد يساعدني|عايز اتكلم مع حد|عاوز اتكلم مع حد|شكوى|هشتكي|(^|\s)نصب(\s|$)|نصاب|حرامي/.test(t)) {
     return 'human';
   }
 
@@ -791,6 +851,28 @@ export async function runFunnelTurn(
     // advance it, and both reply — the client gets two questions and one of
     // their answers is written over. The wamid guard above cannot catch this:
     // the ids genuinely differ. Claim the turn atomically instead.
+    // ── Burst debounce (free text only) ────────────────────────────────
+    // BEFORE the lock, not after. A client typing three quick answers used to
+    // have the first one take the lock and sleep through the debounce, while
+    // messages two and three hit the held lock and returned having done
+    // nothing — never stamped, never queued, never answered. The holder then
+    // woke up, saw no newer message (because the others never got far enough to
+    // register one) and replied to the FIRST message only. Everything the
+    // client typed after it was dropped on the floor, including corrections.
+    //
+    // Debouncing first gives the stamp its intended meaning: every message
+    // registers, the earlier turns yield knowing a later one will answer, and
+    // exactly one turn — the latest — takes the lock.
+    //
+    // Taps skip this entirely: a button press is discrete and deserves an
+    // instant answer.
+    if (!input.optionId && !input.hasMedia && input.messageText.trim()) {
+      if (!(await deps.debounceText(input.conversationId))) {
+        // A newer message arrived and will run its own turn.
+        return { handled: true, reason: undefined };
+      }
+    }
+
     const lockRef = getAdminDb().collection('funnel_locks').doc(input.conversationId);
     let lockHeld = false;
     try {
@@ -831,17 +913,6 @@ export async function runFunnelTurn(
     releaseLock = async () => {
       if (lockHeld) await lockRef.delete().catch(() => {});
     };
-
-    // ── Burst debounce (free text only) ────────────────────────────────
-    // A client typing three quick messages would otherwise have each one
-    // consumed by a different question. Taps skip this entirely — a button
-    // press is discrete and deserves an instant answer.
-    if (!input.optionId && !input.hasMedia && input.messageText.trim()) {
-      if (!(await deps.debounceText(input.conversationId))) {
-        // A newer message arrived and will run its own turn.
-        return { handled: true, reason: undefined };
-      }
-    }
 
     const { flow, resume } = decision;
     const prior = resume ? toEngineState(conv.funnelState, flow) : null;
@@ -942,7 +1013,12 @@ export async function runFunnelTurn(
         // plain yes it obviously is.
         .replace(/(^|\s)(يا\s+)?(فندم|باشا|باشمهندس|كابتن|استاذ|أستاذ|شكرا|شكرًا|متشكر|حضرتك)(?=\s|$)/g, ' ')
         .trim();
-      const bareYes = /^(?:(?:تمام|ماشي|ماشى|موافق|موافقة|اوك|أوك|ok|okay|ايوه|أيوه|ايوة|أيوة|نعم|اه|آه|أه|يلا|يالا|حاضر|كده تمام|تمام كده)\s*)+$/i.test(stripped);
+      // "اوكي" — one of the most common yeses in Egypt — used to fall through
+      // this and land on the objection branch: a client who said YES at the
+      // payment step was never sent the bank details, a moderator was paged,
+      // and the funnel muted itself. On a night-time ad with nobody on shift,
+      // that is the whole sale. The trailing-ي variants are the point.
+      const bareYes = /^(?:(?:تمام|تمم|ماشي|ماشى|موافق|موافقه|اوك|أوك|اوكي|أوكي|اوكيه|اوكى|ok|okay|oky|ايوه|أيوه|ايوة|أيوة|ايوا|نعم|اه|آه|أه|اها|أها|يلا|يالا|حاضر|ابعت|ابعتلي|كده تمام|تمام كده)\s*)+$/i.test(stripped);
 
       const wantsToPay = !declines && (explicitPay || bareYes);
       // Send the payment block ONCE. A client who says "تمام" twice was
@@ -1041,8 +1117,12 @@ export async function runFunnelTurn(
         const gapFields = asked.length ? asked : before.blocking.map((g) => String(g.field));
 
         if (gapFields.length === 1) {
-          // One gap → the answer is unambiguous, file it directly.
-          prior.vars[gapFields[0]] = answer;
+          // One gap → the answer is unambiguous, file it directly. Still strip
+          // the list marker: the gap message NUMBERS its ask even when there is
+          // only one ("1) الإيميل اللي هيتحط في السيرة") and tells the client to
+          // answer in one message, so they echo the number. Filing it raw put
+          // "1) ahmed@gmail.com" on the contact line of a CV somebody paid for.
+          prior.vars[gapFields[0]] = stripListMarker(answer);
         } else if (gapFields.length > 1) {
           // SEVERAL gaps. Two earlier versions of this were both wrong:
           //
@@ -1062,7 +1142,7 @@ export async function runFunnelTurn(
           // So: fill only what the client actually answered, and let the gate
           // re-ask the rest. Each round strictly shrinks the list, so it still
           // terminates.
-          const raw = answer.split(/\r?\n+/).map((l) => l.trim()).filter(Boolean);
+          const raw = splitAnswerLines(answer);
           const takenByIndex = new Map<number, string>();
           const unlabelled: string[] = [];
 
@@ -1071,20 +1151,15 @@ export async function runFunnelTurn(
             // in one message, so "2) Cairo" is the common shape. Honour that
             // number: it survives a client answering out of order, or skipping
             // one they don't have.
-            const m = line.match(/^\s*(\d{1,2})\s*[).\-–:]\s*(.+)$/);
-            const idx = m ? Number(m[1]) - 1 : -1;
-            const isIndex = idx >= 0 && idx < gapFields.length;
-            if (m && isIndex && !takenByIndex.has(idx)) {
-              const value = m[2].trim();
-              if (value) takenByIndex.set(idx, value);
-            } else if (m && isIndex) {
+            const marker = parseListMarker(line, gapFields.length);
+            if (marker && !takenByIndex.has(marker.idx)) {
+              if (marker.value) takenByIndex.set(marker.idx, marker.value);
+            } else if (marker) {
               // A repeated number — the client answered "1)" twice. The prefix
               // is bookkeeping, so drop it and let the line fall through.
-              unlabelled.push(m[2].trim());
+              unlabelled.push(marker.value);
             } else {
-              // NOT a list marker. Keep the line whole: "20 - 2021" parses as
-              // "item 20" and stripping the prefix would leave "2021", quietly
-              // deleting the start of someone's employment dates.
+              // NOT a list marker. Keep the line whole — see parseListMarker.
               unlabelled.push(line);
             }
           }
@@ -1093,17 +1168,27 @@ export async function runFunnelTurn(
           // natural reading of a client who answered the list top to bottom
           // without repeating the numbers.
           let cursor = 0;
+          let consumed = 0;
           for (const value of unlabelled) {
             while (cursor < gapFields.length && takenByIndex.has(cursor)) cursor++;
             if (cursor >= gapFields.length) break;
             if (value) takenByIndex.set(cursor, value);
             cursor++;
+            consumed++;
           }
 
           for (const [i, value] of takenByIndex) {
             if (value) prior.vars[gapFields[i]] = value;
           }
-          prior.vars.extras = [prior.vars.extras, answer].filter(Boolean).join('\n');
+          // Only what did NOT become a field goes to extras. Appending the whole
+          // raw reply meant the numbered blob — "1) أحمد محمد 2) محاسب 3)
+          // ahmed@gmail.com", their EMAIL included — flowed through
+          // varsToCvData into the achievements/skills section and printed on
+          // the CV they paid for.
+          const leftovers = unlabelled.slice(consumed);
+          if (leftovers.length) {
+            prior.vars.extras = [prior.vars.extras, ...leftovers].filter(Boolean).join('\n');
+          }
         }
       }
 
@@ -1211,8 +1296,19 @@ export async function runFunnelTurn(
         // Generation fell back to a human. The graph's terminal text ("فريقنا
         // بدأ يشتغل... خلال 24 ساعة") would land on top of that handoff and
         // contradict the earlier promise of a preview before paying — two
-        // opposing commitments in writing. The handoff message is enough.
+        // opposing commitments in writing.
+        //
+        // But wiping the queue and stopping there sent the client NOTHING. They
+        // had just answered the last question of a long flow, at the exact
+        // moment they were expecting their CV, and got silence — and because
+        // the conversation is now flagged escalated, nothing automated would
+        // ever speak again either. Replace the terminal text, don't just delete
+        // it.
         messages.length = 0;
+        messages.push({
+          kind: 'text',
+          text: 'استلمت كل بياناتك ✅ زميل مختص هيراجعها ويبعتلك السيرة حالاً — مش محتاج تعيد أي حاجة.',
+        });
         nextState.completed = false;
         // Flag the CONVERSATION too. Every other escalate path in this file
         // does; this one alone did not, and it is the one that fires when the
@@ -1229,6 +1325,15 @@ export async function runFunnelTurn(
         // the client's next message is "تمام" / a payment screenshot, and it
         // must reach the funnel rather than a generic AI that knows nothing
         // about the offer or which CV it belongs to.
+        //
+        // The teaser is sent from INSIDE generatePreview, which does not go
+        // through `deliver`, so nothing had marked this turn as having spoken.
+        // A failure in any later step — persistState hiccuping — then fell to a
+        // catch that saw `anythingSent === false`, returned handled:false, and
+        // let the generic AI answer on top of the teaser image. Two voices, and
+        // a state that was never saved, so the client's "تمام" re-entered the
+        // gap loop and was filed as CV data.
+        anythingSent = true;
         messages.length = 0;
         nextState.completed = false;
         nextState.vars[AWAITING_PAYMENT] = '1';

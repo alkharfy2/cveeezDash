@@ -23,6 +23,13 @@ export function normalizeDigits(s: string): string {
 
 export function normalizeText(s: string): string {
   return normalizeDigits(s)
+    // INVISIBLE CHARACTERS FIRST. Zero-width joiners and bidi marks ride along
+    // in anything copied, pasted or forwarded — and WhatsApp is a paste-heavy
+    // medium. They survived every other rule here, so `^لا(\s|$)` failed on a
+    // "لا" carrying a trailing RLM: the client said no, the character after it
+    // was U+200F rather than whitespace, and they were asked for the file
+    // again until the stall rule paged a human.
+    .replace(/[​-‏؜﻿‪-‮⁦-⁩]/g, '')
     .trim()
     .toLowerCase()
     // Strip Arabic diacritics and tatweel — clients type both forms freely.
@@ -31,6 +38,10 @@ export function normalizeText(s: string): string {
     .replace(/[أإآ]/g, 'ا')
     .replace(/ى/g, 'ي')
     .replace(/ة/g, 'ه')
+    // Hamza seats: "مسئول"/"مسؤول", "شئون"/"شؤون".
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/ء/g, '')
     .replace(/\s+/g, ' ');
 }
 
@@ -45,6 +56,23 @@ export function normalizeText(s: string): string {
 export function normalizeLoose(s: string): string {
   return normalizeText(s)
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    // "سي في" is how the product's own name is said out loud, and it is a very
+    // common way to ask for one. Both tokens are two letters, so every
+    // length-based rule downstream discarded them and the clearest possible
+    // buy-signal matched nothing.
+    .replace(/(^|\s)سي\s*في(\s|$)/g, '$1cv$2')
+    .replace(/(^|\s)سيفي(\s|$)/g, '$1cv$2')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    // Drop the definite article from each word.
+    //
+    // "عايز السيرة الذاتية" is the single most natural way an Egyptian client
+    // asks for this product, and it matched NOTHING: containment failed because
+    // "ال" breaks the substring, and word overlap scored zero because "السيره"
+    // and "سيره" are different tokens. On paid Facebook traffic, at the first
+    // message. Only stripped when a real word is left behind, so "الف" and
+    // "الله" survive intact.
+    .split(' ')
+    .map((w) => (w.startsWith('ال') && w.length >= 5 ? w.slice(2) : w))
+    .join(' ');
 }

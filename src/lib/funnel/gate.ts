@@ -292,7 +292,18 @@ export async function shouldFunnelHandle(
 
   const tester = isTestPhone(runtime, phone);
 
-  // 3. Never speak over a human.
+  // 3. The team's existing master AI switch — still a GLOBAL stop, so it belongs
+  //    above the per-conversation ones. Reported below them, the diagnostics
+  //    page told an admin "المحادثة متصعّدة" while the entire feature was off:
+  //    a per-client excuse for a global outage, during an incident, which is the
+  //    worst possible moment to be given the wrong answer. Cached (30s), so
+  //    checking it earlier costs no extra Firestore reads.
+  //    Testers bypass it (see funnelPreflight).
+  if (!tester && !(await isGlobalAiEnabled())) {
+    return { run: false, reason: 'global_ai_disabled' };
+  }
+
+  // 4. Never speak over a human.
   //    A tester IS the human in their own thread — their past replies would
   //    silence the funnel on the very conversation they are testing. Same for
   //    `escalated` and `aiPaused`: escalation is the single most important path
@@ -306,13 +317,6 @@ export async function shouldFunnelHandle(
   if (conv.optedOut === true) return { run: false, reason: 'opted_out' };
   if (!tester && conv.escalated === true) return { run: false, reason: 'escalated' };
   if (!tester && conv.aiPaused === true) return { run: false, reason: 'ai_paused' };
-
-  // 4. The team's existing master AI switch. Someone turning "the AI" off must
-  //    silence the funnel too — it is an AI talking to customers, whatever the
-  //    settings page calls it. Testers bypass it (see funnelPreflight).
-  if (!tester && !(await isGlobalAiEnabled())) {
-    return { run: false, reason: 'global_ai_disabled' };
-  }
 
   // 5. The flow must exist, and be enabled unless this is a test number.
   const flow = await getCachedFlow();
