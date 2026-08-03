@@ -24,6 +24,10 @@ let convPatches: Record<string, unknown>[] = [];
 let escalations: Record<string, unknown>[] = [];
 let gateDecision: unknown = null;
 let preflightResult: unknown = null;
+/** Per-conversation lock state — another instance is mid-turn for this client. */
+let lockHeldByOther = false;
+let lockHeldAtMs = Date.now();
+let lockReleases = 0;
 
 const originalLoad = (Module as unknown as { _load: (...a: unknown[]) => unknown })._load;
 (Module as unknown as { _load: (...a: unknown[]) => unknown })._load = function (
@@ -35,12 +39,25 @@ const originalLoad = (Module as unknown as { _load: (...a: unknown[]) => unknown
     return { Timestamp: { now: () => ({ __ts: true, toMillis: () => Date.now() }) } };
   }
   if (request.includes('firebase-admin')) {
-    const docRef = {
+    // The runtime touches TWO collections: whatsapp_conversations and the
+    // per-conversation lock in funnel_locks. Returning one blob for both made
+    // the lock's create()/delete() silently absent.
+    const convRef = {
       get: async () => ({ exists: !!convDoc, data: () => convDoc }),
       set: async (d: Record<string, unknown>) => { convPatches.push(d); },
       update: async (d: Record<string, unknown>) => { convPatches.push(d); },
     };
-    return { getAdminDb: () => ({ collection: () => ({ doc: () => docRef }) }) };
+    const lockRef = {
+      create: async () => { if (lockHeldByOther) throw new Error('already exists'); },
+      get: async () => ({ data: () => ({ at: { toMillis: () => lockHeldAtMs } }) }),
+      set: async () => undefined,
+      delete: async () => { lockReleases++; },
+    };
+    return {
+      getAdminDb: () => ({
+        collection: (name: string) => ({ doc: () => (name === 'funnel_locks' ? lockRef : convRef) }),
+      }),
+    };
   }
   if (request.endsWith('/gate') || request.endsWith('funnel/gate')) {
     const real = originalLoad.call(this, request, ...rest) as typeof import('../funnel/gate');
@@ -90,7 +107,9 @@ const testDeps: Deps = {
     if (saveFailsAfter) saveFailsAfter();
   },
   async escalate(d) { escalations.push(d as unknown as Record<string, unknown>); },
-  async pricingBlocks() { return { PRICING_BLOCK: 'أسعار', PAYMENT_BLOCK: 'طرق الدفع' }; },
+  async pricingBlocks() {
+    return { PRICING_BLOCK: 'أسعار', PAYMENT_BLOCK: 'طرق الدفع', PAYMENT_METHODS: 'طرق الدفع' };
+  },
   async debounceText() { return debounceWins; },
   async generatePreview() {
     previewCalls++;
@@ -130,6 +149,9 @@ function reset(conv: Record<string, unknown> = {}) {
   previewCalls = 0;
   importResult = {};
   importCalls = 0;
+  lockHeldByOther = false;
+  lockHeldAtMs = Date.now();
+  lockReleases = 0;
 }
 
 const BASE = { conversationId: '201000000000', waId: '201000000000', clientName: 'Test' };
@@ -480,6 +502,39 @@ async function main() {
     assert.equal(r.stepId, 'ask_field', 'the tap must be answered immediately');
   });
 
+  console.log('\n── concurrency: one turn at a time per client ──');
+
+  await test('a second instance mid-turn stays silent instead of double-answering', async () => {
+    // A tap and a typed line arriving together land on two serverless
+    // instances. Both would read the same state, both advance it, and the
+    // client gets two questions while one of their answers is overwritten.
+    // The wamid guard cannot catch this — the ids genuinely differ.
+    reset();
+    lockHeldByOther = true;
+    lockHeldAtMs = Date.now();
+    const r = await runFunnelTurn({ ...BASE, messageText: 'أهلا', wamid: 'w-second' });
+    assert.equal(r.handled, true, 'the other turn owns the reply');
+    assert.equal(sent.length, 0, 'this one must not send');
+    assert.equal(convPatches.length, 0, 'nor advance the flow');
+  });
+
+  await test('a STALE lock from a crashed instance does not freeze the client', async () => {
+    reset();
+    lockHeldByOther = true;
+    lockHeldAtMs = Date.now() - 5 * 60_000; // long past the turn budget
+    const r = await runFunnelTurn({ ...BASE, messageText: 'أهلا' });
+    assert.equal(r.handled, true);
+    assert.ok(sent.length > 0, 'must take over rather than sit in silence');
+  });
+
+  await test('the lock is released even when the turn fails', async () => {
+    reset();
+    sendThrows = true;
+    await runFunnelTurn({ ...BASE, messageText: 'أهلا' });
+    sendThrows = false;
+    assert.equal(lockReleases, 1, 'a leaked lock would mute the client until it expires');
+  });
+
   console.log('\n── interrupts: a client mid-flow is not only answering ──');
 
   const midFlow = (stepId: string) => ({
@@ -511,7 +566,7 @@ async function main() {
     assert.ok(!r.escalated);
     const texts = sent.map((s) => s.text).join('\n');
     assert.ok(texts.includes('150'), 'must answer the question');
-    assert.ok(texts.includes('تشوفها الأول'), 'and reframe it as risk-free');
+    assert.ok(texts.includes('بعد ما تعجبك'), 'and reframe it as risk-free');
     assert.ok(texts.includes('مجال'), 'and re-ask the step');
     const vars = patched('funnelState.vars') as Record<string, string>;
     assert.equal(vars.clientIndustry, undefined, 'must not poison the CV with "بكام؟"');
@@ -536,6 +591,26 @@ async function main() {
     assert.ok(!r.escalated);
     const vars = patched('funnelState.vars') as Record<string, string>;
     assert.equal(vars.clientIndustry, 'علوم انسانية');
+  });
+
+  await test('"انتوا نصابين" as the FIRST message escalates, not a cheerful menu', async () => {
+    // Gating interrupts on prior state meant someone arriving from the ad and
+    // opening with an accusation was handed the services list — the worst
+    // possible reply to that message.
+    reset();
+    const r = await runFunnelTurn({ ...BASE, messageText: 'انتوا نصابين' });
+    assert.equal(r.escalated, true);
+    assert.equal(escalations.length, 1);
+    assert.ok(!sent.some((s) => s.kind === 'list'), 'must not send the menu');
+  });
+
+  await test('"بكام؟" as the FIRST message is answered, then the flow starts', async () => {
+    reset();
+    const r = await runFunnelTurn({ ...BASE, messageText: 'بكام؟' });
+    assert.equal(r.handled, true);
+    const texts = sent.map((s) => s.text).join('\n');
+    assert.ok(texts.includes('150'), 'answer the question they actually asked');
+    assert.ok(sent.some((s) => s.kind === 'list'), 'and still get them into the flow');
   });
 
   await test('a tapped option is never treated as an interrupt', async () => {
@@ -577,6 +652,41 @@ async function main() {
     assert.ok(texts.includes('طرق الدفع'), 'must send how to pay');
     assert.ok(texts.includes('150'), 'and restate the amount');
     assert.equal(escalations.length, 0, 'no human needed just to quote a price');
+  });
+
+  await test('an unclear reply after the teaser ALWAYS gets an answer, never silence', async () => {
+    // This branch escalated and returned without sending anything: the client
+    // asked a real question — "غالي", "ينفع أشوفها كلها؟" — and got NOTHING
+    // while a moderator was paged in the background. Silence right after
+    // showing someone a price is how a sale dies.
+    reset(awaitingPayment());
+    const r = await runFunnelTurn({ ...BASE, messageText: 'غالي شوية، ينفع خصم؟' });
+    assert.equal(r.escalated, true);
+    assert.ok(sent.length > 0, 'the client must hear something immediately');
+  });
+
+  await test('one combined extras answer satisfies skills, English and LinkedIn', async () => {
+    // ask_extras asks for all four in ONE message specifically to avoid the
+    // five-day field-by-field chase. Mapping it only to `achievements` meant
+    // the gate re-asked the other three — manufacturing the very thread the
+    // single question exists to prevent.
+    reset(nearlyDone({
+      ...COMPLETE,
+      extras: 'Excel و SQL، إنجليزي very good، linkedin.com/in/said',
+    }));
+    await runFunnelTurn({ ...BASE, messageText: 'خلاص' });
+    const asked = sent.map((s) => s.text).join('\n');
+    assert.ok(!asked.includes('مستوى الإنجليزي'), 'must not re-ask English');
+    assert.ok(!asked.includes('لينك LinkedIn'), 'must not re-ask LinkedIn');
+  });
+
+  await test("the client's WhatsApp number is used as their phone", async () => {
+    // Blocking a CV on "no contact method" while talking to them on WhatsApp is
+    // absurd, and it forced an email — quietly excluding clients without one.
+    reset({ funnelState: { flowId: 'main', flowVersion: 1, stepId: 'ask_field', vars: {}, repliesOnCurrentStep: 1, stepHistory: [] } });
+    await runFunnelTurn({ ...BASE, messageText: 'محاسبة' });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.ok(vars.clientPhone?.includes('201000000000'));
   });
 
   await test('the payment details are sent ONCE, then nudged', async () => {

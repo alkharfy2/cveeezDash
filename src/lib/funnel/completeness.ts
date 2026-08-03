@@ -33,6 +33,14 @@ export interface CvDataInput {
   clientSkills?: string;
   clientLinkedIn?: string;
   clientCountry?: string;
+  /**
+   * The client's field, from the opening discovery question.
+   *
+   * Carried through to the generator's fact whitelist — the discovery question
+   * is justified as "the answer materially improves the CV", and collecting it
+   * without wiring it through would have made that justification false.
+   */
+  clientIndustry?: string;
   /** Free-text answers the funnel collected but hasn't mapped to a field yet. */
   englishLevel?: string;
   achievements?: string;

@@ -282,6 +282,10 @@ export function scheduleAiProcessing(
             // gets asked everything anyway.
             mediaId: msg.document?.id || msg.image?.id,
             mediaMime: msg.document?.mime_type || msg.image?.mime_type,
+            // A voice note whose transcription failed arrives here with an
+            // empty body. The client DID answer — out loud — so the funnel
+            // needs to say the audio was unclear, not "I'm still waiting".
+            isAudio: msg.type === 'audio',
             wamid: typeof msg.id === 'string' ? msg.id : undefined,
           });
 

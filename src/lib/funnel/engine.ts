@@ -62,9 +62,14 @@ export interface ClientInput {
   /** Set when the inbound message carried a document/image. */
   hasMedia?: boolean;
   mediaUrl?: string;
+  /** True when the inbound message was a voice note (transcription may have failed). */
+  isAudio?: boolean;
 }
 
-const MAX_CHAIN = 25; // hard stop so a malformed flow can never spin forever
+/** Hard stop so a malformed flow can never spin forever. */
+const MAX_CHAIN = 25;
+/** Longest single free-text answer we store. Generous — no honest answer is cut. */
+const MAX_ANSWER_CHARS = 2000;
 
 function stepById(flow: FunnelFlow, id: string): FunnelStep | undefined {
   return flow.steps.find((s) => s.id === id);
@@ -389,16 +394,42 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
       }
     }
   } else if (current.type === 'free_text') {
-    const answer = (input.text || '').trim();
-    if (!answer) {
+    // A tapped option arriving at a TEXT question is a stale tap — the client
+    // double-tapped, or the network retried, and the first tap already moved
+    // the flow on. WhatsApp sends the row TITLE as the message body, so
+    // accepting it would store "سيرة ذاتية (CV) — ATS تعدّي فلاتر الشركات" as
+    // the client's industry and print it on their CV. Re-ask instead.
+    if (input.optionId) {
       return {
-        outbound: [{ kind: 'text', text: 'مستني رد حضرتك 🙏' }],
+        outbound: [...renderStep(current)],
         actions: [],
         reprompted: true,
         nextState: { ...state, vars, repliesOnCurrentStep: state.repliesOnCurrentStep + 1 },
       };
     }
-    const invalid = validateAnswer(current, answer);
+
+    const answer = (input.text || '').trim();
+    if (!answer) {
+      // An empty body after a VOICE note means transcription failed. The client
+      // did answer — out loud — so "مستني رد حضرتك" reads as if we ignored them.
+      // Say what actually happened and give them a way through.
+      const text = input.isAudio
+        ? 'معلش، الرسالة الصوتية مش واضحة عندي 🙏 ممكن تكتبهالي؟'
+        : 'مستني رد حضرتك 🙏';
+      return {
+        outbound: [{ kind: 'text', text }],
+        actions: [],
+        reprompted: true,
+        nextState: { ...state, vars, repliesOnCurrentStep: state.repliesOnCurrentStep + 1 },
+      };
+    }
+
+    // Cap what one answer can carry. A client pasting their whole life story
+    // would otherwise send thousands of characters into the generator on every
+    // subsequent call — more cost, worse output, and a Firestore document that
+    // grows without bound. Generous enough that no honest answer is cut.
+    const capped = answer.length > MAX_ANSWER_CHARS ? answer.slice(0, MAX_ANSWER_CHARS) : answer;
+    const invalid = validateAnswer(current, capped);
     if (invalid) {
       return {
         outbound: [{ kind: 'text', text: invalid }],
@@ -407,7 +438,7 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
         nextState: { ...state, vars, repliesOnCurrentStep: state.repliesOnCurrentStep + 1 },
       };
     }
-    if (current.saveAs) vars[current.saveAs] = answer;
+    if (current.saveAs) vars[current.saveAs] = capped;
     nextStepId = current.next;
   } else {
     // message / action / handoff don't consume input; the previous pass should

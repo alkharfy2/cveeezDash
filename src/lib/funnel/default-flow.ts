@@ -92,8 +92,14 @@ export const DEFAULT_FLOW: FunnelFlow = {
         { id: 'ats_en', title: 'ATS — إنجليزي', description: 'تعدّي فلاتر الشركات الآلية', next: 'promise', set: { cvTemplate: 'ats', cvLanguage: 'en' } },
         { id: 'ats_both', title: 'ATS — عربي + إنجليزي', description: 'النسختين مع بعض', next: 'promise', set: { cvTemplate: 'ats', cvLanguage: 'both' } },
         { id: 'standard', title: 'Standard بألوان وصورة', description: 'تصميم شكله أحلى للمجالات الإبداعية', next: 'promise', set: { cvTemplate: 'standard', cvLanguage: 'ar' } },
-        { id: 'gulf', title: 'Gulf CV — للخليج', description: 'عربي + إنجليزي في نفس الصفحة', next: 'promise', set: { cvTemplate: 'gulf', cvLanguage: 'both' } },
-        { id: 'europass', title: 'Europass — أوروبا', description: 'التنسيق الأوروبي المعتمد', next: 'promise', set: { cvTemplate: 'europass', cvLanguage: 'en' } },
+        // ⚠️ Gulf (500) and Europass (500) route to a HUMAN, not to the 150
+        // auto-flow. Quoting 150 for a product the price list sells at 500 is
+        // a bait-and-switch the moment a moderator corrects it — the client has
+        // our number in writing and a screenshot. The automated offer covers
+        // the ATS/Standard tier, where 150 is a genuine intro discount.
+        // Re-point these to `promise` from the settings page if that changes.
+        { id: 'gulf', title: 'Gulf CV — للخليج', description: 'عربي + إنجليزي في نفس الصفحة', next: 'handoff_specialist', set: { cvTemplate: 'gulf', cvLanguage: 'both' } },
+        { id: 'europass', title: 'Europass — أوروبا', description: 'التنسيق الأوروبي المعتمد', next: 'handoff_specialist', set: { cvTemplate: 'europass', cvLanguage: 'en' } },
         { id: 'cv_edit', title: 'تعديل سيرة موجودة', description: 'نحسّن السيرة اللي عندك', next: 'promise', set: { cvTemplate: 'ats', cvLanguage: 'ar', isEdit: 'true' } },
       ],
     },

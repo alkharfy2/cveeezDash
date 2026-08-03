@@ -32,6 +32,8 @@ export interface FunnelTurnInput {
   /** WhatsApp media id + type — used to read an uploaded CV instead of ignoring it. */
   mediaId?: string;
   mediaMime?: string;
+  /** Voice note — lets the engine say the audio was unclear rather than "I'm waiting". */
+  isAudio?: boolean;
   /**
    * The inbound message id. Used for idempotency: Meta re-delivers webhooks,
    * and without this a re-delivery replays the turn — the client gets the same
@@ -93,6 +95,14 @@ const AWAITING_PAYMENT = '__awaitingPayment';
 const PAYMENT_SENT = '__paymentSent';
 
 /**
+ * How long a per-conversation lock is honoured before being treated as
+ * abandoned. Slightly longer than the worst realistic turn (6s debounce + a
+ * Chromium render on the far side), short enough that a crashed instance cannot
+ * leave a client in silence for long.
+ */
+const LOCK_TTL_MS = 90_000;
+
+/**
  * Things a client says mid-flow that are NOT answers to the current question.
  *
  * Kept narrow on purpose. A loose match here is worse than no match: it would
@@ -129,6 +139,19 @@ function detectInterrupt(text: string): 'human' | 'price' | null {
   return null;
 }
 
+/**
+ * The one answer to "بكام؟", wherever it is asked.
+ *
+ * Written once so the price and the risk-reversal can never drift apart between
+ * the mid-flow reply and the first-message reply.
+ */
+function priceAnswerText(): string {
+  return (
+    `سؤال مهم 👍 السيرة الكاملة بـ ${PREVIEW_UNLOCK_PRICE_EGP} جنيه (عرض مبدئي) — `
+    + 'بس مش هتدفع حاجة دلوقتي: هجهزهالك وأبعتلك معاينة منها، وتدفع بعد ما تعجبك.'
+  );
+}
+
 function toEngineState(raw: unknown, flow: FunnelFlow): EngineState | null {
   const s = raw as {
     flowId?: string; flowVersion?: number; stepId?: string;
@@ -149,19 +172,27 @@ function toEngineState(raw: unknown, flow: FunnelFlow): EngineState | null {
 
 /** Map the funnel's collected vars onto the shape the completeness gate reads. */
 function varsToCvData(vars: Record<string, string>): CvDataInput {
+  // `ask_extras` deliberately asks for skills + English level + LinkedIn +
+  // achievements in ONE message, to avoid the five-day field-by-field chase.
+  // Mapping that answer only to `achievements` meant the gate still saw skills,
+  // English and LinkedIn as missing and re-asked all three — manufacturing the
+  // exact 107-message thread the single question exists to prevent.
+  const extras = pickContent(vars.extras);
+
   return {
     clientName: vars.clientName,
     clientJobTitle: vars.clientJobTitle,
     clientEmail: vars.clientEmail,
+    // Their number IS the conversation. Asking a client on WhatsApp for a phone
+    // number, or blocking a CV because they have no email, is absurd.
     clientPhone: vars.clientPhone,
     clientEducation: vars.clientEducation,
     clientExperience: vars.clientExperience,
-    clientSkills: vars.clientSkills,
-    clientLinkedIn: vars.clientLinkedIn,
+    clientIndustry: vars.clientIndustry,
+    clientSkills: pickContent(vars.clientSkills, extras),
+    clientLinkedIn: pickContent(vars.clientLinkedIn, extras),
     clientCountry: vars.clientCountry,
-    englishLevel: vars.englishLevel,
-    // The flow asks for every optional field in ONE message; whatever the client
-    // wrote lands here and counts as an answer for all of them.
+    englishLevel: pickContent(vars.englishLevel, extras),
     // The flow asks for every optional field in ONE message; whatever the
     // client wrote lands here. Dropped when it is a "none" answer — the flow
     // TELLS them to type "خلاص", and that word must never reach the CV.
@@ -196,7 +227,7 @@ export interface FunnelDeps {
     conversationId: string; brand: string; reason: 'unknown_service' | 'complex_question';
     reasonDetails: string; aiSummary: string; clientPhone: string; clientName?: string;
   }): Promise<void>;
-  pricingBlocks(): Promise<{ PRICING_BLOCK: string; PAYMENT_BLOCK: string }>;
+  pricingBlocks(): Promise<{ PRICING_BLOCK: string; PAYMENT_BLOCK: string; PAYMENT_METHODS: string }>;
   /**
    * Absorb a burst of quick messages. Resolves true if THIS turn should still
    * answer, false if a newer message arrived and will run its own turn.
@@ -244,8 +275,8 @@ const defaultDeps: FunnelDeps = {
     await createEscalation(data);
   },
   async pricingBlocks() {
-    const { PRICING_BLOCK, PAYMENT_BLOCK } = await import('@/lib/pricing-config');
-    return { PRICING_BLOCK, PAYMENT_BLOCK };
+    const { PRICING_BLOCK, PAYMENT_BLOCK, PAYMENT_METHODS_BLOCK } = await import('@/lib/pricing-config');
+    return { PRICING_BLOCK, PAYMENT_BLOCK, PAYMENT_METHODS: PAYMENT_METHODS_BLOCK };
   },
   async importCv(mediaId, mimeType) {
     try {
@@ -320,7 +351,7 @@ const defaultDeps: FunnelDeps = {
       );
       const caption =
         `${ctx.clientName}، دي سيرتك جاهزة ✨\n`
-        + `الجزء الأول واضح، والباقي بيتفتح بعد الدفع.\n\n`
+        + `دي معاينة مبدئية ليها — عشان تشوفها كاملة وتستلم PDF + Word.\n\n`
         + `💰 ${PREVIEW_UNLOCK_PRICE_EGP} جنيه بس (عرض مبدئي) وتستلم PDF + Word.\n`
         + `ابعتلي "تمام" وهبعتلك طرق الدفع.`;
 
@@ -548,6 +579,8 @@ export async function runFunnelTurn(
   // still reported as handled — under-replying beats the client receiving a
   // funnel message AND an AI reply to the same question.
   let anythingSent = false;
+  /** Set once the per-conversation lock is held; always run in `finally`. */
+  let releaseLock: (() => Promise<void>) | null = null;
 
   try {
     // Cheap global checks FIRST — no conversation read while the funnel is off.
@@ -569,6 +602,33 @@ export async function runFunnelTurn(
     if (input.wamid && priorState?.lastInboundWamid === input.wamid) {
       return { handled: true, reason: undefined, stepId: (priorState as { stepId?: string }).stepId };
     }
+
+    // ── Per-conversation lock ──────────────────────────────────────────
+    // Two DIFFERENT messages arriving together (a tap plus a typed line, say)
+    // land on two serverless instances, both read the same funnel state, both
+    // advance it, and both reply — the client gets two questions and one of
+    // their answers is written over. The wamid guard above cannot catch this:
+    // the ids genuinely differ. Claim the turn atomically instead.
+    const lockRef = getAdminDb().collection('funnel_locks').doc(input.conversationId);
+    let lockHeld = false;
+    try {
+      // create() fails if the doc exists — check-and-claim in one operation.
+      await lockRef.create({ at: Timestamp.now(), wamid: input.wamid || null });
+      lockHeld = true;
+    } catch {
+      const existing = await lockRef.get().catch(() => null);
+      const heldAt = (existing?.data()?.at as { toMillis?: () => number } | undefined)?.toMillis?.() || 0;
+      // A stale lock (crashed instance) must not freeze the conversation
+      // forever — anything older than the turn budget is treated as abandoned.
+      if (heldAt && Date.now() - heldAt < LOCK_TTL_MS) {
+        return { handled: true, reason: undefined };
+      }
+      await lockRef.set({ at: Timestamp.now(), wamid: input.wamid || null });
+      lockHeld = true;
+    }
+    releaseLock = async () => {
+      if (lockHeld) await lockRef.delete().catch(() => {});
+    };
 
     // ── Burst debounce (free text only) ────────────────────────────────
     // A client typing three quick messages would otherwise have each one
@@ -621,10 +681,16 @@ export async function runFunnelTurn(
       // previously re-sent the whole bank-details wall — which reads as a bot
       // repeating itself, and buries the earlier copy they were about to use.
       if (wantsToPay && prior.vars[PAYMENT_SENT] !== '1') {
-        const { PAYMENT_BLOCK } = await deps.pricingBlocks();
+        // Methods only. The shared PAYMENT_BLOCK closes with "ونبدأ شغل حضرتك
+        // فوراً" — correct for the human pipeline where payment comes first,
+        // and plainly wrong here: this client has already SEEN their CV.
+        const { PAYMENT_METHODS } = await deps.pricingBlocks();
         await deliver(deps, input.waId, input.clientName, [{
           kind: 'text',
-          text: `تمام يا فندم 🤍 المبلغ ${PREVIEW_UNLOCK_PRICE_EGP} جنيه.\n\n${PAYMENT_BLOCK}`,
+          text:
+            `تمام يا فندم 🤍 المبلغ ${PREVIEW_UNLOCK_PRICE_EGP} جنيه بس، واختار الطريقة الأنسب ليك:\n\n`
+            + `${PAYMENT_METHODS}\n\n`
+            + 'وابعتلي صورة الإيصال هنا، وهبعتلك السيرة كاملة PDF + Word على طول.',
         }], () => { anythingSent = true; });
         prior.vars[PAYMENT_SENT] = '1';
         await persistState(input.conversationId, prior, false, false, input.wamid);
@@ -640,8 +706,8 @@ export async function runFunnelTurn(
         return { handled: true, stepId: prior.stepId };
       }
 
-      // Something else — a question, an objection, a change request. Hand it to
-      // a human rather than have a menu engine improvise about money.
+      // Something else — a question, an objection, haggling. Hand it to a human
+      // rather than have a menu engine improvise about money.
       await deps.escalate({
         conversationId: input.conversationId,
         brand: 'cveeez',
@@ -652,6 +718,14 @@ export async function runFunnelTurn(
         clientName: input.clientName,
       });
       await convRef.set({ escalated: true, assignedToAi: false }, { merge: true });
+      // ⚠️ ALWAYS answer. This branch used to escalate and return in silence:
+      // the client asked a real question — "غالي", "ينفع أشوفها كلها الأول؟" —
+      // and got NOTHING back while a moderator was paged in the background.
+      // Silence right after showing someone a price is how a sale dies.
+      await deliver(deps, input.waId, input.clientName, [{
+        kind: 'text',
+        text: 'تمام يا فندم 🤍 خليني أرجعلك بالتفصيل — زميل مختص هيرد على حضرتك حالاً.',
+      }], () => { anythingSent = true; });
       await persistState(input.conversationId, prior, false, false, input.wamid);
       return { handled: true, escalated: true, stepId: prior.stepId };
     }
@@ -693,52 +767,67 @@ export async function runFunnelTurn(
     }
 
     // ── Interrupts ─────────────────────────────────────────────────────
-    // A client mid-flow does not only answer questions. They ask "بكام؟", they
-    // get annoyed, they ask for a human. The funnel runs BEFORE the webhook's
+    // A client does not only answer questions. They ask "بكام؟", they get
+    // annoyed, they ask for a human. The funnel runs BEFORE the webhook's
     // escalation-keyword block and returns early, so nothing downstream would
     // ever see these — "عايز أكلم حد" would be silently stored as the client's
     // job title and no human would ever be called.
-    if (prior && input.messageText.trim() && !input.optionId) {
+    //
+    // Runs on the FIRST message too. Gating this on `prior` meant someone
+    // arriving from the ad and opening with "انتوا نصابين" was handed a
+    // cheerful service menu — the worst possible reply to that message.
+    if (input.messageText.trim() && !input.optionId) {
       const interrupt = detectInterrupt(input.messageText);
+
       if (interrupt === 'human') {
         await deps.escalate({
           conversationId: input.conversationId,
           brand: 'cveeez',
           reason: 'complex_question',
-          reasonDetails: `العميل طلب التحدث مع شخص وهو في نص الفلو: "${input.messageText.slice(0, 120)}"`,
-          aiSummary: summariseVars(prior.vars),
+          reasonDetails: prior
+            ? `العميل طلب التحدث مع شخص وهو في نص الفلو: "${input.messageText.slice(0, 120)}"`
+            : `أول رسالة من العميل كانت طلب تحويل أو شكوى: "${input.messageText.slice(0, 120)}"`,
+          aiSummary: prior ? summariseVars(prior.vars) : 'محادثة جديدة — مفيش بيانات مجمّعة',
           clientPhone: input.waId,
           clientName: input.clientName,
         });
         await convRef.set({ escalated: true, assignedToAi: false }, { merge: true });
         await deliver(deps, input.waId, input.clientName, [{
           kind: 'text',
-          text: 'تمام يا فندم 🤍 هوصّلك بزميل مختص حالاً — البيانات اللي إديتهالي محفوظة ومش هتضطر تعيدها.',
+          text: prior
+            ? 'تمام يا فندم 🤍 هوصّلك بزميل مختص حالاً — البيانات اللي إديتهالي محفوظة ومش هتضطر تعيدها.'
+            : 'تمام يا فندم 🤍 هوصّلك بزميل مختص حالاً.',
         }], () => { anythingSent = true; });
-        await persistState(input.conversationId, prior, false, false, input.wamid);
-        return { handled: true, escalated: true, stepId: prior.stepId };
+        if (prior) await persistState(input.conversationId, prior, false, false, input.wamid);
+        return { handled: true, escalated: true, stepId: prior?.stepId };
       }
 
       if (interrupt === 'price') {
         // Answer, then re-ask. Saving "بكام؟" as the client's industry would
         // both lose the question AND poison the CV.
-        const step = flow.steps.find((s) => s.id === prior.stepId);
-        const reprompt: OutboundMessage[] = [{
-          kind: 'text',
-          text:
-            `سؤال مهم 👍 السيرة الكاملة بـ ${PREVIEW_UNLOCK_PRICE_EGP} جنيه (عرض مبدئي) — `
-            + 'بس مش هتدفع حاجة دلوقتي: هجهزهالك وتشوفها الأول، وتدفع بعد ما تعجبك.',
-        }];
-        if (step) reprompt.push(...renderStep(step));
-        await deliver(deps, input.waId, input.clientName, reprompt, () => { anythingSent = true; });
-        await persistState(
-          input.conversationId,
-          { ...prior, repliesOnCurrentStep: prior.repliesOnCurrentStep + 1 },
-          false,
-          false,
-          input.wamid,
-        );
-        return { handled: true, stepId: prior.stepId };
+        //
+        // On a FIRST message there is no step to re-ask, so fall through and
+        // let the flow start normally — the answer above already addressed the
+        // question, and the welcome menu is the right next move.
+        const step = prior ? flow.steps.find((s) => s.id === prior.stepId) : undefined;
+        if (prior && step) {
+          await deliver(deps, input.waId, input.clientName, [
+            { kind: 'text', text: priceAnswerText() },
+            ...renderStep(step),
+          ], () => { anythingSent = true; });
+          await persistState(
+            input.conversationId,
+            { ...prior, repliesOnCurrentStep: prior.repliesOnCurrentStep + 1 },
+            false,
+            false,
+            input.wamid,
+          );
+          return { handled: true, stepId: prior.stepId };
+        }
+        // First message: answer the price question, then start the flow below.
+        await deliver(deps, input.waId, input.clientName, [
+          { kind: 'text', text: priceAnswerText() },
+        ], () => { anythingSent = true; });
       }
     }
 
@@ -777,10 +866,18 @@ export async function runFunnelTurn(
           optionId: input.optionId,
           hasMedia: input.hasMedia,
           mediaUrl: input.mediaUrl,
+          isAudio: input.isAudio,
         })
       : startFlow(flow, toEngineState(conv.funnelState, flow)?.vars || {});
 
     const nextState = result.nextState;
+
+    // Their number IS the conversation. Blocking a CV on "we have no contact
+    // method" while talking to someone on WhatsApp is absurd, and it forced
+    // an email to be mandatory — which quietly excluded every client who
+    // doesn't have one.
+    if (!nextState.vars.clientPhone) nextState.vars.clientPhone = `+${input.waId.replace(/\D/g, '')}`;
+
     const messages: OutboundMessage[] = [...result.outbound];
 
     // Tell the client the upload actually did something. Silence here reads as
@@ -788,7 +885,7 @@ export async function runFunnelTurn(
     if (importedCount > 0) {
       messages.unshift({
         kind: 'text',
-        text: `تمام، قريت سيرتك وطلّعت منها ${importedCount} معلومة ✅ فاضل حاجات بسيطة بس.`,
+        text: `تمام، قريت سيرتك وفيها ${importedCount} معلومة كويسة ✅ نكمل الباقي سريعًا.`,
       });
     }
 
@@ -869,5 +966,9 @@ export async function runFunnelTurn(
       return { handled: true, reason: 'error' };
     }
     return { handled: false, reason: 'error' };
+  } finally {
+    // Always release. A lock left behind would block the conversation until
+    // LOCK_TTL_MS expires — a client sitting in silence for no reason.
+    if (releaseLock) await releaseLock();
   }
 }

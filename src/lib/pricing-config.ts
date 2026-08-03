@@ -4,6 +4,36 @@
  * details — never invent account numbers. Update here only.
  */
 
+/**
+ * The payment METHODS only — no framing, no closing line.
+ *
+ * Split out because the closing sentence below ("ونبدأ شغل حضرتك فوراً") is
+ * true for the human pipeline, where payment comes first, and false for the
+ * WhatsApp funnel, where the client has ALREADY been shown their CV. Sending
+ * them "we'll start working now" after they have seen the work reads as either
+ * a lie or a mistake — so the funnel composes its own closing line around this.
+ */
+export const PAYMENT_METHODS_BLOCK = `💳 طرق الدفع المتاحة — اختر الأنسب ليك:
+
+1) InstaPay
+• رابط مباشر: https://ipn.eg/S/alkharfy/instapay/2VN0Ql
+• اسم المستخدم: alkharfy@instapay
+• رقم الهاتف: 01029010778
+• صاحب الحساب: د/ خليفة محمد خليفة محمد
+
+2) فودافون كاش
+• 01065236963 (صاحب الحساب: عمرو خلف)
+• أو 01029010778 (صاحب الحساب: د/ خليفة محمد خليفة محمد)
+
+3) تحويل بنكي
+• صاحب الحساب: د/ خليفة محمد خليفة محمد
+• رقم الحساب: 8585001623208000018
+• IBAN: EG340003085850016232080000180
+• الفرع: جرجا الجديد
+
+4) فيزا / ماستر كارد (داخل أو خارج مصر)
+• صفحة سداد آمنة: https://checkouts.kashier.io/ar/paymentpage?ppLink=PP-3120277304,live`;
+
 // Customer-facing payment instructions (sent as-is when a client wants to pay).
 export const PAYMENT_BLOCK = `💳 طرق الدفع المتاحة — اختر الأنسب ليك:
 

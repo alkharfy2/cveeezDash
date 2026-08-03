@@ -406,6 +406,60 @@ test('rendered list rows never exceed what WhatsApp accepts', () => {
   }
 });
 
+console.log('\n── stale taps and voice notes ──');
+
+test('a stale tap at a TEXT question is re-asked, not stored as the answer', () => {
+  // A double-tap or a network retry delivers the option AFTER the flow already
+  // moved on. WhatsApp sends the row TITLE as the body, so accepting it would
+  // store "سيرة ذاتية (CV) — ATS تعدّي فلاتر الشركات" as the client's industry
+  // and print that on their CV.
+  const f = flow([
+    { id: 'q', type: 'free_text', prompt: 'مجالك؟', saveAs: 'clientIndustry', next: 'end' },
+    { id: 'end', type: 'message', prompt: 'تمام', isFinal: true },
+  ]);
+  const st: EngineState = { flowId: 't', flowVersion: 1, stepId: 'q', vars: {}, repliesOnCurrentStep: 1, stepHistory: [] };
+  const r = advanceFlow(f, st, { text: 'سيرة ذاتية (CV) — ATS تعدّي فلاتر الشركات', optionId: 'svc_cv' });
+  assert.equal(r.reprompted, true);
+  assert.equal(r.nextState.vars.clientIndustry, undefined, 'must not poison the CV');
+  assert.equal(r.nextState.stepId, 'q', 'must stay on the question');
+});
+
+test('a genuine typed answer at the same step is still accepted', () => {
+  const f = flow([
+    { id: 'q', type: 'free_text', prompt: 'مجالك؟', saveAs: 'clientIndustry', next: 'end' },
+    { id: 'end', type: 'message', prompt: 'تمام', isFinal: true },
+  ]);
+  const st: EngineState = { flowId: 't', flowVersion: 1, stepId: 'q', vars: {}, repliesOnCurrentStep: 1, stepHistory: [] };
+  const r = advanceFlow(f, st, { text: 'موارد بشرية' });
+  assert.equal(r.nextState.vars.clientIndustry, 'موارد بشرية');
+});
+
+test('a voice note that failed to transcribe says so, not "I am waiting"', () => {
+  // The client DID answer — out loud. "مستني رد حضرتك" reads as if we ignored
+  // them, which is exactly the moment an Egyptian client gives up on a bot.
+  const f = flow([
+    { id: 'q', type: 'free_text', prompt: 'مجالك؟', saveAs: 'clientIndustry', next: 'end' },
+    { id: 'end', type: 'message', prompt: 'تمام', isFinal: true },
+  ]);
+  const st: EngineState = { flowId: 't', flowVersion: 1, stepId: 'q', vars: {}, repliesOnCurrentStep: 1, stepHistory: [] };
+  const r = advanceFlow(f, st, { text: '', isAudio: true });
+  assert.equal(r.reprompted, true);
+  const msg = r.outbound[0];
+  assert.ok(msg.kind === 'text' && msg.text.includes('الصوتية'), 'must name the real problem');
+});
+
+test('an over-long answer is capped rather than stored whole', () => {
+  const f = flow([
+    { id: 'q', type: 'free_text', prompt: 'خبراتك؟', saveAs: 'clientExperience', next: 'end' },
+    { id: 'end', type: 'message', prompt: 'تمام', isFinal: true },
+  ]);
+  const st: EngineState = { flowId: 't', flowVersion: 1, stepId: 'q', vars: {}, repliesOnCurrentStep: 1, stepHistory: [] };
+  const r = advanceFlow(f, st, { text: 'x'.repeat(9000) });
+  const stored = r.nextState.vars.clientExperience;
+  assert.ok(stored.length <= 2000, `stored ${stored.length} chars`);
+  assert.ok(stored.length > 1000, 'but generous enough not to cut an honest answer');
+});
+
 console.log('\n── regressions from the adversarial review ──');
 
 test('a headerless list step is legal and renders an empty header', () => {
