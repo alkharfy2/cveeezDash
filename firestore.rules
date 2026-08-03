@@ -251,10 +251,15 @@ service cloud.firestore {
         isAdmin()
       );
 
-      // الإنشاء: لنفسك بس. من غير الشرط ده أي عميل كان يقدر يحقن إشعارات
-      // مزيفة في لوحة الأدمن (تنبيه "تم الدفع" مثلاً) — قناة تصيّد من العميل
-      // للموظف. إشعارات السيرفر بتتكتب بالـ Admin SDK وبتتخطى القواعد أصلاً.
-      allow create: if isAuthenticated() && request.resource.data.userId == request.auth.uid;
+      // الإنشاء: الموظفين فقط — مش "لنفسك بس".
+      //
+      // الخطر الحقيقي هو إن عميل يحقن إشعار مزيف في لوحة الأدمن ("تم الدفع"
+      // مثلاً) — قناة تصيّد من العميل للموظف. لكن موظف بيبعت إشعار لموظف تاني
+      // ده استخدام سليم وموجود فعلاً: زرار «طلب إكمال بيانات» في صفحة التاسك
+      // بيكتب إشعار بـ userId بتاع المشرف، مش بتاع المصمم اللي ضغط. شرط
+      // "لنفسك بس" كان هيكسر الزرار ده. إشعارات السيرفر بتتكتب بالـ Admin SDK
+      // وبتتخطى القواعد أصلاً.
+      allow create: if isStaff();
 
       // التحديث: المستخدم المستهدف فقط (لوضع علامة "مقروء")
       allow update: if isAuthenticated() && resource.data.userId == request.auth.uid;
@@ -283,10 +288,18 @@ service cloud.firestore {
         (
           request.resource.data.diff(resource.data).affectedKeys()
             .hasOnly(['reactions', 'resolved', 'resolvedBy', 'resolvedByName', 'resolvedAt'])
-          // ولازم يسجّل نفسه. الفرع ده كان بيسمح بأي نص في resolvedBy، يعني
-          // أي حد يقدر يكتب إن زميل تاني هو اللي حلّ التعليق — تزوير في سجل
-          // التدقيق نفسه.
-          && request.resource.data.resolvedBy == request.auth.uid
+          // لو بيغيّر resolvedBy لازم يسجّل نفسه — الفرع ده كان بيسمح بأي قيمة،
+          // يعني أي حد يقدر يكتب إن زميل تاني هو اللي حلّ التعليق (تزوير في سجل
+          // التدقيق).
+          //
+          // بس الشرط مشروط بإن الحقل نفسه بيتغيّر: إضافة رياكشن على تعليق حلّه
+          // زميل تاني بتبعت المستند كامل ومعاه resolvedBy بتاعه، وإلغاء الحل
+          // بيبعت null — الشرط المطلق كان هيمنع الاتنين.
+          && (
+            !request.resource.data.diff(resource.data).affectedKeys().hasAny(['resolvedBy'])
+            || request.resource.data.resolvedBy == request.auth.uid
+            || request.resource.data.resolvedBy == null
+          )
         )
       );
 

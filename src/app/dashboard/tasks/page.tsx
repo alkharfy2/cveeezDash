@@ -192,8 +192,14 @@ export default function MyTasksPage() {
 
   const usersQuery = useMemo(() => {
     if (!firestore) return null;
+    // NOT for clients. This lists the entire staff directory — names, phones,
+    // roles, salary mirror — and a customer viewing their own orders has no use
+    // for it. It was running for every role, so the firestore rule had to stay
+    // open to any authenticated user for this page to work; closing the rule
+    // without this would break the page for clients instead.
+    if (user?.role === 'client') return null;
     return query(collection(firestore, 'users'));
-  }, [firestore]);
+  }, [firestore, user?.role]);
 
   const { data: users, loading: usersLoading } = useCollection<UserType>(usersQuery);
   const designers = useMemo(() => filterActiveUsers((users || []).filter((u) => u.role === 'designer')), [users]);
