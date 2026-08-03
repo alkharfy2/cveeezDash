@@ -42,6 +42,10 @@ export function normalizeText(s: string): string {
     .replace(/ؤ/g, 'و')
     .replace(/ئ/g, 'ي')
     .replace(/ء/g, '')
+    // Egyptians write V as ڤ — "سي ڤي", "ڤودافون". Unfolded, neither the CV
+    // remap nor any token comparison could ever fire on it.
+    .replace(/[ڤﭬ]/g, 'ف')
+    .replace(/گ/g, 'ك')
     .replace(/\s+/g, ' ');
 }
 
@@ -60,8 +64,11 @@ export function normalizeLoose(s: string): string {
     // common way to ask for one. Both tokens are two letters, so every
     // length-based rule downstream discarded them and the clearest possible
     // buy-signal matched nothing.
-    .replace(/(^|\s)سي\s*في(\s|$)/g, '$1cv$2')
-    .replace(/(^|\s)سيفي(\s|$)/g, '$1cv$2')
+    // Article-tolerant: "عايز السي في" is as common as "عايز سي في", and "السي"
+    // is four characters so it also survived the ≥5 article strip below — the
+    // clearest possible buy-signal matched nothing at all.
+    .replace(/(^|\s)(?:ال)?سي\s*في(\s|$)/g, '$1cv$2')
+    .replace(/(^|\s)(?:ال)?سيفي(\s|$)/g, '$1cv$2')
     .replace(/\s+/g, ' ')
     .trim()
     // Drop the definite article from each word.

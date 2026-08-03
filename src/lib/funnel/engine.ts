@@ -105,7 +105,11 @@ const NONE_ANSWER_RE =
   /(^|\s)(لا|لاء|مفيش|مافيش|مفيشي|معنديش|ماعنديش|معنديهاش|معندناش|مش معايا|مش عندي|مش موجود|مالوش|مالقيتهاش|ضاعت|none|no|n\/a|na|skip)(\s|$)/;
 
 function isNoneAnswer(raw: string): boolean {
-  return NONE_ANSWER_RE.test(normalizeText(raw));
+  // normalizeLoose, not normalizeText: the pattern needs whitespace or
+  // end-of-string after the keyword, and normalizeText keeps punctuation. So
+  // "مفيش." and "معنديش!" matched nothing and looped the client on "مستني
+  // الملف 📎" — or on "الإيميل ده مش مظبوط" — until a human was paged.
+  return NONE_ANSWER_RE.test(normalizeLoose(raw));
 }
 
 function validateAnswer(step: FunnelStep, raw: string): string | null {
@@ -182,12 +186,23 @@ export function matchOption(
   // A negation flips the meaning of every word after it, so any fuzzy strategy
   // reading those words reaches the opposite conclusion. "مش عايز حاجة تانية"
   // CONTAINS the title "حاجة تانية", so containment happily returned the very
-  // option the client was refusing and sent them to a human. "معنديش سيرة
-  // قديمة" scores two shared words against "عندي سيرة قديمة" — the client says
-  // they have no old CV and is asked to upload it.
+  // option the client was refusing and sent them to a human.
   //
   // Exact-title stays above this, so an option literally titled "لا" still works.
-  if (/(^|\s)(مش|مب|مو|لا|لاء|معرفش|مفهمتش|مفهمت|مفيش|مافيش|معنديش|ماعنديش|مانيش|ولا)(\s|$)/.test(loose)) {
+  const NEGATION = /(^|\s)(مش|مب|مو|لا|لاء|معرفش|مفهمتش|مفهمت|مفيش|مافيش|عنديش|معنديش|ماعنديش|ما عنديش|ما عندي|مانيش|ولا)(\s|$)/;
+  // …except when the negation IS the answer. "مفيش مشكلة" and "مش مشكلة" are
+  // agreement, not refusal, and a blanket veto answered a client saying "no
+  // problem, go ahead" with "معلش مفهمتش".
+  const NEGATION_IS_ASSENT = /(^|\s)(مفيش مشكله|مش مشكله|ولا يهمك|مفيش مانع|مش فارقه)(\s|$)/;
+
+  if (NEGATION.test(loose) && !NEGATION_IS_ASSENT.test(loose)) {
+    // A NEGATIVE option is exactly what a negative answer wants. The shipped
+    // flow's "do you have an old CV?" buttons are "أيوه، هبعتها" and "لأ، مفيش",
+    // so a client writing "ما عنديش سيرة قديمة" — a perfectly clear no — was
+    // refused by the guard and looped on "معلش مفهمتش". When precisely one
+    // option on screen is itself a refusal, that is the answer.
+    const negativeOptions = stripped.filter((x) => NEGATION.test(x.t));
+    if (negativeOptions.length === 1) return negativeOptions[0].o;
     return null;
   }
 
@@ -215,6 +230,13 @@ export function matchOption(
   const STOPWORDS = new Set([
     'حاجه', 'حاجات', 'عايز', 'عاوز', 'محتاج', 'ممكن', 'كده', 'ايه', 'انا', 'احنا',
     'ازاي', 'ليه', 'علشان', 'عشان', 'بالنسبه', 'يعني', 'بردو', 'برضو', 'شويه',
+    // "تانية" is the ONLY scoring token left in the catch-all option "حاجة
+    // تانية" once "حاجة" is stopworded — so "عايز نسخة تانية" (a returning
+    // customer, i.e. a sale) won it outright and was dumped into the human
+    // handoff. Typing the title exactly still matches, one stage earlier.
+    'تانيه', 'تاني', 'تانى', 'اخرى', 'اخري',
+    // "عندي سؤال عن السيرة" is a question, not an answer to a menu.
+    'عندي', 'عندى', 'معايا',
   ]);
   const significant = (w: string) =>
     !STOPWORDS.has(w) && (/^[a-z0-9]{2,}$/.test(w) || w.length >= 3);
@@ -507,7 +529,7 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
     } else {
       // Let a client bail out of the upload instead of trapping them: "مفيش"
       // is a real answer and the flow has a path for it.
-      const said = normalizeText(input.text || '');
+      const said = normalizeLoose(input.text || '');
       // NO `\b` ANYWHERE HERE. JS word boundaries are ASCII-only, and Arabic
       // letters are not word characters — so the old `^(لا|لأ)\b` could never
       // match ANY Arabic string. "لا" is the most natural possible answer to
@@ -569,7 +591,16 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
         outbound: [{ kind: 'text', text }],
         actions: [],
         reprompted: true,
-        nextState: { ...state, vars, repliesOnCurrentStep: state.repliesOnCurrentStep + 1 },
+        nextState: {
+          ...state,
+          vars,
+          // A FILE is cooperation, not a stall. This audience answers with
+          // photos of certificates and old CVs constantly, and counting each one
+          // walked a client who was actively helping toward an escalation.
+          repliesOnCurrentStep: input.hasMedia
+            ? state.repliesOnCurrentStep
+            : state.repliesOnCurrentStep + 1,
+        },
       };
     }
 

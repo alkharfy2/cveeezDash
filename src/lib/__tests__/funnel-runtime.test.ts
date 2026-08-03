@@ -95,6 +95,8 @@ let sendFailsAfter: (() => void) | null = null;
 let saveFailsAfter: (() => void) | null = null;
 /** Whether this turn is still the latest message for the conversation. */
 let debounceWins = true;
+/** Taps/files skip the debounce but must still claim the "latest" stamp. */
+let markLatestCalls = 0;
 /** What the cveeez.net bridge is pretending to do this test. */
 let previewResult: { sentPreview: boolean; error?: string } | null = { sentPreview: true };
 let previewCalls = 0;
@@ -117,6 +119,7 @@ const testDeps: Deps = {
     return { PRICING_BLOCK: 'أسعار', PAYMENT_BLOCK: 'طرق الدفع', PAYMENT_METHODS: 'طرق الدفع' };
   },
   async debounceText() { return debounceWins; },
+  async markLatest() { markLatestCalls++; },
   async generatePreview() {
     previewCalls++;
     return previewResult;
@@ -151,6 +154,7 @@ function reset(conv: Record<string, unknown> = {}) {
   sendFailsAfter = null;
   saveFailsAfter = null;
   debounceWins = true;
+  markLatestCalls = 0;
   previewResult = { sentPreview: true };
   previewCalls = 0;
   importResult = {};
@@ -388,6 +392,75 @@ async function main() {
     await runFunnelTurn({ ...BASE, messageText: '16 - 2019 سوداتل' });
     const vars = patched('funnelState.vars') as Record<string, string>;
     assert.equal(vars.clientExperience, '16 - 2019 سوداتل', 'the whole line must survive');
+  });
+
+  await test('a tap claims the latest-message stamp even though it skips the debounce', async () => {
+    // Without this, a client who typed a question and then tapped a button had
+    // the tap answered first — and the text turn, waking from its debounce and
+    // still believing it was the latest message, applied their QUESTION to the
+    // step the tap had just advanced to. The CV was generated with "ايه الفرق
+    // بين ATS و Standard؟" as the client's name.
+    reset({ funnelState: { flowId: 'main', flowVersion: 1, stepId: 'welcome', vars: {}, repliesOnCurrentStep: 1, stepHistory: [] } });
+    await runFunnelTurn({ ...BASE, messageText: 'سيرة ذاتية', optionId: 'svc_cv' });
+    assert.equal(markLatestCalls, 1, 'a tap must register as the newest message');
+  });
+
+  await test('a comma-separated one-liner is split across the gaps', async () => {
+    // The most natural Egyptian answer to a numbered list arrives as ONE line,
+    // so the whole blob went into gap one and the client's NAME became the
+    // entire sentence, email included.
+    reset(nearlyDone({ __gapsPending: '1', __gapFields: 'clientName,clientJobTitle,clientEmail' }));
+    await runFunnelTurn({ ...BASE, messageText: 'أحمد محمد، محاسب، ahmed@gmail.com' });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientName, 'أحمد محمد');
+    assert.equal(vars.clientJobTitle, 'محاسب');
+    assert.equal(vars.clientEmail, 'ahmed@gmail.com');
+  });
+
+  await test('a dash-numbered one-liner is split too', async () => {
+    reset(nearlyDone({ __gapsPending: '1', __gapFields: 'clientName,clientJobTitle,clientEmail' }));
+    await runFunnelTurn({ ...BASE, messageText: '١- أحمد محمد ٢- محاسب ٣- ahmed@gmail.com' });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientName, 'أحمد محمد');
+    assert.equal(vars.clientJobTitle, 'محاسب');
+  });
+
+  await test('re-pasting everything for ONE remaining gap files only the right piece', async () => {
+    // Clients re-send their whole answer when re-asked. Storing the blob made
+    // the CV's contact line a three-line biography.
+    reset(nearlyDone({
+      clientName: 'أحمد محمد', clientJobTitle: 'محاسب', clientExperience: 'سوداتل 2016-2019',
+      __gapsPending: '1', __gapFields: 'clientEmail',
+    }));
+    await runFunnelTurn({ ...BASE, messageText: 'أحمد محمد\nمحاسب\nahmed@gmail.com' });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientEmail, 'ahmed@gmail.com');
+  });
+
+  await test('a stale numbering from an earlier round does not print on the CV', async () => {
+    // The gate renumbers a shorter list each round; clients keep using the
+    // ORIGINAL numbers. An out-of-range marker was filed verbatim.
+    reset(nearlyDone({
+      clientName: 'أحمد محمد', clientJobTitle: 'محاسب', clientExperience: 'سوداتل 2016-2019',
+      __gapsPending: '1', __gapFields: 'clientEmail',
+    }));
+    await runFunnelTurn({ ...BASE, messageText: '٣) ahmed@gmail.com' });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientEmail, 'ahmed@gmail.com', 'the stale numeral must not survive');
+  });
+
+  await test('a spare line from a gap answer does not silence the optional questions', async () => {
+    // Leftovers used to land in `extras`, which the gate fans out to satisfy
+    // skills + English + LinkedIn all at once — so one stray line marked three
+    // fields answered and the generator received all three empty.
+    reset(nearlyDone({ __gapsPending: '1', __gapFields: 'clientName,clientJobTitle,clientEmail' }));
+    await runFunnelTurn({
+      ...BASE,
+      messageText: 'أحمد محمد\nمحاسب\nahmed@gmail.com\nبكالوريوس تجارة 2019',
+    });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.ok(!vars.extras, 'a leftover must not be treated as the ask_extras answer');
+    assert.ok((vars.gapNotes || '').includes('بكالوريوس'), 'but it is still kept for the brief');
   });
 
   await test('a numbered answer written on ONE line is split, not blobbed', async () => {

@@ -315,6 +315,64 @@ export function validateFlow(flow: FunnelFlow): FlowValidationIssue[] {
         issues.push({ stepId: id, message: 'مفيش أي مسار من الخطوة دي بيوصل لنهاية — العميل هيلف في دايرة' });
       }
     }
+
+    // ── Generation must never be reachable without the data gate ──
+    //
+    // `mark_completeness_check` is what stops an LLM inventing a degree and three
+    // jobs for a real person. It is a SEPARATE step, and this graph is editable
+    // — through the settings page and by the AI flow editor — so nothing stopped
+    // someone saving a flow that walks straight from a question to generation.
+    // The runtime enforces this too (belt and braces), but a flow that would
+    // trip that guard is broken and the author should be told at save time, not
+    // by a customer who never receives their CV.
+    for (const step of flow.steps) {
+      if (!reachable.has(step.id) || step.action !== 'request_cv_generate') continue;
+
+      // Walk BACKWARDS from this step: does every route that reaches it pass a
+      // completeness check?
+      const predecessorsOf = (target: string) => flow.steps.filter(
+        (s) => s.next === target || (s.options || []).some((o) => o.next === target),
+      );
+      const seen = new Set<string>([step.id]);
+      let queue = predecessorsOf(step.id);
+      let gated = false;
+      while (queue.length && !gated) {
+        const nextQueue: typeof queue = [];
+        for (const p of queue) {
+          if (seen.has(p.id)) continue;
+          seen.add(p.id);
+          if (p.action === 'mark_completeness_check') { gated = true; break; }
+          nextQueue.push(...predecessorsOf(p.id));
+        }
+        queue = nextQueue;
+      }
+      if (!gated) {
+        issues.push({
+          stepId: step.id,
+          message: 'الخطوة دي بتولّد سيرة من غير ما يعدّي عليها فحص اكتمال البيانات — ضيف خطوة mark_completeness_check قبلها',
+        });
+      }
+    }
+
+    // ── Configuration smells that silently do nothing ──
+    for (const step of flow.steps) {
+      // A validator on a step that never reads free text is ignored at runtime,
+      // so the author believes a field is being checked when it is not.
+      if (step.validate && step.validate !== 'none' && step.type !== 'free_text') {
+        issues.push({
+          stepId: step.id,
+          message: 'التحقق (validate) بيشتغل على خطوات النص الحر بس — هيتجاهل هنا',
+        });
+      }
+      // isFinal wins at runtime, so a `next` beside it is a successor the client
+      // can never reach — and the editor draws it as though they can.
+      if (step.isFinal && step.next) {
+        issues.push({
+          stepId: step.id,
+          message: 'الخطوة نهائية ومعاها next — الخطوة اللي بعدها مش هتوصل للعميل أبداً',
+        });
+      }
+    }
   }
 
   return issues;

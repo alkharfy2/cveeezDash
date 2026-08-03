@@ -524,6 +524,105 @@ test('the ways a client says "I want a CV" all reach the CV branch', () => {
   }
 });
 
+test('a flow that generates a CV without a completeness check is rejected', () => {
+  // The gate is a SEPARATE step and this graph is editable — from the settings
+  // page and by the AI flow editor — so nothing stopped someone saving a flow
+  // that walks straight from a question to generation and hands the LLM an
+  // empty brief to invent a person from.
+  const bad = flow([
+    { id: 'a', type: 'free_text', prompt: 'اسمك؟', saveAs: 'clientName', next: 'gen' },
+    { id: 'gen', type: 'action', action: 'request_cv_generate', prompt: 'تمام', next: 'end' },
+    { id: 'end', type: 'message', prompt: 'خلاص', isFinal: true },
+  ]);
+  assert.ok(
+    validateFlow(bad).some((i) => i.message.includes('فحص اكتمال')),
+    'generating without the data gate must be refused at save time',
+  );
+
+  // The shipped flow gates it, and must stay valid.
+  assert.deepEqual(validateFlow(DEFAULT_FLOW), []);
+});
+
+test('a validator on a non-text step is flagged as doing nothing', () => {
+  const f = flow([
+    {
+      id: 'a', type: 'buttons', prompt: 'اختار', validate: 'email',
+      options: [{ id: 'x', title: 'تمام', next: 'end' }],
+    },
+    { id: 'end', type: 'message', prompt: 'خلاص', isFinal: true },
+  ]);
+  assert.ok(validateFlow(f).some((i) => i.message.includes('النص الحر')));
+});
+
+test('a negative answer picks the negative option', () => {
+  // The shipped "do you have an old CV?" buttons are "أيوه، هبعتها" and "لأ،
+  // مفيش". The negation guard vetoed ANY negated message wholesale, so a client
+  // writing a perfectly clear no was refused and looped on "معلش مفهمتش".
+  const { DEFAULT_FLOW: F } = require('../funnel/default-flow') as typeof import('../funnel/default-flow');
+  const step = F.steps.find((s) => s.id === 'has_old_cv')!;
+  const opts = step.options || [];
+  for (const said of ['ما عنديش سيرة قديمة', 'مفيش', 'لأ مش معايا', 'معنديش']) {
+    assert.equal(matchOption(opts, { text: said }, visibleOptions(step))?.id, 'no_cv', `"${said}"`);
+  }
+  // The positive one still wins on its own words.
+  assert.equal(matchOption(opts, { text: 'أيوه هبعتها دلوقتي' }, visibleOptions(step))?.id, 'yes_cv');
+});
+
+test('"مفيش مشكلة" is agreement, not a refusal', () => {
+  const f = flow([
+    { id: 'a', type: 'buttons', prompt: 'نكمل؟', options: [{ id: 'go', title: 'كمّل', next: 'end' }] },
+    { id: 'end', type: 'message', prompt: 'تمام', isFinal: true },
+  ]);
+  const step = f.steps[0];
+  assert.equal(matchOption(step.options || [], { text: 'مفيش مشكلة، كمّل' }, visibleOptions(step))?.id, 'go');
+});
+
+test('the colloquial spellings of "CV" all reach the CV branch', () => {
+  const welcome = DEFAULT_FLOW.steps.find((s) => s.id === 'welcome')!;
+  const opts = welcome.options || [];
+  for (const said of ['عايز سي في', 'عايز السي في', 'سي ڤي', 'عايز سيفي']) {
+    assert.equal(matchOption(opts, { text: said }, visibleOptions(welcome))?.id, 'svc_cv', `"${said}"`);
+  }
+});
+
+test('a returning customer asking for another copy is not dumped into the catch-all', () => {
+  // "تانية" was the only scoring token left in "حاجة تانية" once "حاجة" became
+  // a stopword, so a buy signal won it outright and ended the automated sale.
+  const welcome = DEFAULT_FLOW.steps.find((s) => s.id === 'welcome')!;
+  const opts = welcome.options || [];
+  assert.equal(matchOption(opts, { text: 'عايز نسخة تانية' }, visibleOptions(welcome)), null);
+  // Typing the option itself still works — that is matched a stage earlier.
+  assert.equal(matchOption(opts, { text: 'حاجة تانية' }, visibleOptions(welcome))?.id, 'svc_other');
+});
+
+test('a "none" answer with punctuation still gets past the upload step', () => {
+  // The lexicon needs whitespace or end-of-string after the keyword, and
+  // normalizeText keeps punctuation — so "مفيش." looped on "مستني الملف 📎".
+  const f = flow([
+    { id: 'up', type: 'file_upload', prompt: 'ابعت السيرة', saveAs: 'oldCvFile', next: 'end' },
+    { id: 'end', type: 'message', prompt: 'تمام', isFinal: true },
+  ]);
+  for (const said of ['مفيش.', 'معنديش!', 'لا.']) {
+    const r = advanceFlow(f, {
+      flowId: f.id, flowVersion: f.version, stepId: 'up', vars: {}, repliesOnCurrentStep: 1, stepHistory: [],
+    }, { text: said });
+    assert.equal(r.reprompted, undefined, `"${said}" must move on`);
+  }
+});
+
+test('answering a text question with a file is not counted as a stall', () => {
+  // This audience answers with photos of certificates constantly. Counting each
+  // one walked a cooperating client toward an escalation.
+  const f = flow([
+    { id: 'q', type: 'free_text', prompt: 'اسمك؟', saveAs: 'clientName', next: 'end' },
+    { id: 'end', type: 'message', prompt: 'تمام', isFinal: true },
+  ]);
+  const r = advanceFlow(f, {
+    flowId: f.id, flowVersion: f.version, stepId: 'q', vars: {}, repliesOnCurrentStep: 2, stepHistory: [],
+  }, { text: '', hasMedia: true });
+  assert.equal(r.nextState.repliesOnCurrentStep, 2);
+});
+
 test('a confused client is re-prompted, not routed by a stray word', () => {
   // Word overlap is the loosest strategy in the matcher, and it read "مش فاهم
   // حاجة" as the "حاجة تانية" option — sending a confused client to a human

@@ -52,20 +52,31 @@ export async function POST(request: NextRequest) {
     conversationId?: unknown; paymentRef?: unknown; amountEgp?: unknown;
   } | null;
 
-  const conversationId = String(body?.conversationId || '').replace(/\D/g, '');
+  const rawConversationId = String(body?.conversationId || '').trim();
   const paymentRef = String(body?.paymentRef || '').trim();
   const amountEgp = Number(body?.amountEgp);
 
-  if (!conversationId) {
-    return NextResponse.json({ error: 'المحادثة مطلوبة' }, { status: 400 });
+  // REJECT a malformed id, never rewrite it. Stripping non-digits meant a
+  // mistyped or mangled id could silently collapse onto a DIFFERENT existing
+  // conversation — unlocking and sending that customer's CV while the person
+  // who actually paid got nothing, with no error anywhere.
+  if (!/^\d{8,20}$/.test(rawConversationId)) {
+    return NextResponse.json({ error: 'رقم المحادثة مش صالح' }, { status: 400 });
   }
-  if (!paymentRef) {
-    // Not optional. The reference is what stops one transfer unlocking several
-    // CVs — the site claims it — and it is the audit trail for a disputed order.
-    return NextResponse.json({ error: 'رقم عملية الدفع مطلوب' }, { status: 400 });
+  const conversationId = rawConversationId;
+  if (paymentRef.length < 4) {
+    // Not optional, and not a single character. The reference is what stops one
+    // transfer unlocking several CVs — the site claims it — and it is the audit
+    // trail for a disputed order, so "-" is worse than useless.
+    return NextResponse.json({ error: 'رقم عملية الدفع مطلوب (٤ خانات على الأقل)' }, { status: 400 });
   }
-  if (!Number.isFinite(amountEgp) || amountEgp <= 0) {
-    return NextResponse.json({ error: 'المبلغ مطلوب' }, { status: 400 });
+  // Floor matches the site's own MIN_UNLOCK_EGP, so a typo fails here with a
+  // readable message instead of as an opaque schema rejection from the bridge.
+  // Not an equality check: management-approved discounts are a real thing in
+  // this business, and blocking them would push staff to work around the tool.
+  // A below-price delivery is recorded and logged instead of refused.
+  if (!Number.isFinite(amountEgp) || amountEgp < 100) {
+    return NextResponse.json({ error: 'المبلغ لازم يكون ١٠٠ جنيه على الأقل' }, { status: 400 });
   }
 
   const db = getAdminDb();
@@ -74,6 +85,40 @@ export async function POST(request: NextRequest) {
   if (!snap.exists) return NextResponse.json({ error: 'مفيش محادثة بالرقم ده' }, { status: 404 });
 
   const conv = snap.data() || {};
+
+  // ── Has this customer actually paid? ───────────────────────────────
+  // The banner only renders when `awaitingPaymentReview` is set, but the BANNER
+  // is not the security boundary — this route is, and it checked nothing beyond
+  // "a CV exists for this conversation". So any staff account (or a hijacked
+  // staff session) could POST a conversation id and hand out the full paid CV
+  // to somebody who generated a preview and never paid a pound.
+  if (conv.awaitingPaymentReview !== true) {
+    return NextResponse.json(
+      {
+        error: 'المحادثة دي مش في انتظار مراجعة دفع',
+        hint: 'العميل لازم يبعت إيصال الدفع الأول. لو دفع بطريقة تانية، سجّل الدفع على المحادثة قبل التسليم.',
+      },
+      { status: 409 },
+    );
+  }
+
+  // ── Already delivered? ─────────────────────────────────────────────
+  // No idempotency guard existed on this side at all. Two moderators with the
+  // conversation open, a stale tab, or a retry after the Firestore write failed
+  // would each re-run the whole flow: the customer receives their CV twice, and
+  // every repeat silently overwrites the payment audit trail with whatever was
+  // typed the second time.
+  if (conv.funnelCvDelivered === true) {
+    return NextResponse.json(
+      {
+        error: 'السيرة اتبعتت للعميل ده بالفعل',
+        deliveredAt: conv.funnelPaidAt || null,
+        hint: 'لو محتاج تبعتها تاني، ابعتها يدوي من المحادثة.',
+      },
+      { status: 409 },
+    );
+  }
+
   const docId = typeof conv.bridgeCvDocId === 'string' ? conv.bridgeCvDocId : '';
   if (!docId) {
     return NextResponse.json(
@@ -190,6 +235,15 @@ export async function POST(request: NextRequest) {
   if (sentToClient) {
     patch.awaitingPaymentReview = false;
     patch.funnelCvDelivered = true;
+    // A missing Word file is a PROMISE STILL OUTSTANDING, not a footnote. The
+    // client was told "PDF + Word" in writing and on the image they bought. The
+    // banner disappears the moment awaitingPaymentReview clears, so without a
+    // durable record the only trace of the failure was a console line and the
+    // customer had no way to get the file they paid for.
+    if (sendError) {
+      patch.funnelWordPending = true;
+      patch.funnelWordError = sendError;
+    }
     // Leave the funnel's own wait state behind too. `__awaitingPayment` is what
     // routes every later message into the payment branch — without clearing it,
     // a client who says "شكراً" after receiving their CV is answered with

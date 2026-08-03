@@ -377,7 +377,14 @@ export async function shouldFunnelHandle(
     // resuming from a state everyone has long forgotten.
     const awaitingPayment = state.vars?.[AWAITING_PAYMENT_VAR] === '1';
     const lastAdvanced = toMillis(state.lastAdvancedAt) || toMillis(conv.createdAt);
-    const age = lastAdvanced ? Date.now() - lastAdvanced : Infinity;
+    // A MISSING timestamp means "unknown age", and the two cases want opposite
+    // defaults. For a normal position, unknown = stale (an untimestamped state
+    // resumed a months-old step forever). For a client waiting to pay, unknown
+    // = FRESH: treating it as stale reintroduces the exact bug this branch
+    // exists to prevent — their receipt arrives, the state is dropped, and they
+    // get the welcome menu and a second 150 EGP request. Money outranks tidiness
+    // in both directions.
+    const age = lastAdvanced ? Date.now() - lastAdvanced : (awaitingPayment ? 0 : Infinity);
     const stale = awaitingPayment
       ? age > AWAITING_PAYMENT_MAX_MS
       : !lastAdvanced || age > STALE_FUNNEL_MS;

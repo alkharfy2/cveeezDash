@@ -52,8 +52,17 @@ export function FunnelUnlockBanner({ conversationId, expectedPriceEgp = 150 }: P
       // Delivered and unlocked are DIFFERENT outcomes, and the moderator has to
       // act differently on each: an unlocked-but-not-sent CV is still the
       // client's, and needs a manual re-send rather than a second payment.
-      if (data.delivered) {
-        toast({ title: 'اتبعتت للعميل ✅', description: 'السيرة الكاملة وصلت على واتساب.' });
+      if (data.delivered && data.sendError) {
+        // Delivered, but not everything. The client was promised "PDF + Word",
+        // and this banner is about to unmount — so say what is still owed
+        // rather than showing a clean tick and losing it.
+        toast({
+          title: 'الـ PDF اتبعت ✅ بس نسخة Word لأ',
+          description: `${data.sendError} — ابعتلهم نسخة Word يدوي، دي جزء من اللي دفعوا عشانه.`,
+          variant: 'destructive',
+        });
+      } else if (data.delivered) {
+        toast({ title: 'اتبعتت للعميل ✅', description: 'السيرة الكاملة وصلت على واتساب (PDF + Word).' });
       } else {
         toast({
           title: 'اتفك القفل بس الملف ماتبعتش',

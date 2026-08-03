@@ -116,6 +116,10 @@ const NONE_PHRASE = /(^|\s)(مفيش|مافيش|عنديش|معنديش|ماعن
  */
 const DONT_KNOW = /(^|\s)(لا ?اعرف|مش ?عارف|مش ?عارفه|معرفش|ما ?اعرفش|مش ?فاكر|مش ?متاكد|مش ?عارف اقول ايه)(\s|$)/i;
 
+/** Global twins of the two phrase lists, used to strip them out — see isNoneish. */
+const NONE_PHRASE_G = new RegExp(NONE_PHRASE.source, 'gi');
+const DONT_KNOW_G = new RegExp(DONT_KNOW.source, 'gi');
+
 /**
  * Every "not real content" test, in one place, applied to EVERY field.
  *
@@ -126,22 +130,46 @@ const DONT_KNOW = /(^|\s)(لا ?اعرف|مش ?عارف|مش ?عارفه|معر�
  * with the client's email printed as "معنديش إيميل". None of these phrases
  * appear inside a legitimate name, title, skill or qualification.
  */
+/**
+ * How much real text has to survive after the refusal is removed before the
+ * answer counts as content rather than a refusal.
+ *
+ * "مفيش، خريج جديد" leaves "خريج جديد" (9) — still a refusal, they are telling
+ * us they have no jobs. "مش عندي خبرات كتير بس اشتغلت فودافون من ٢٠١٩" leaves
+ * ~29 — that is a work history.
+ */
+const MIN_RESIDUAL_LETTERS = 15;
+
 function isNoneish(normalized: string): boolean {
-  // Tested against PUNCTUATION-STRIPPED text.
-  //
-  // Both patterns need `\s` or end-of-string after the keyword, and people
-  // punctuate: "مفيش، خريج جديد" (the literal answer a fresh graduate gives to
-  // "your experience, or your qualification if you've just graduated"), "مفيش!",
-  // "مفيش.". A comma is not whitespace, so every one of them sailed through as
-  // REAL work experience — long enough to clear the character floor, so the gate
-  // said generate and the LLM was asked to write a work history for someone who
-  // had just said they had none.
-  // BOTH forms. Stripping punctuation is what catches "مفيش، خريج جديد", but it
-  // also turns "N/A" into "n a", which then matches nothing — so the original
-  // normalised text is tested too and either hit counts.
+  // Tested against PUNCTUATION-STRIPPED text too. Both patterns need `\s` or
+  // end-of-string after the keyword, and people punctuate: "مفيش، خريج جديد",
+  // "مفيش!", "مفيش.". A comma is not whitespace, so those sailed through as
+  // REAL work experience. But the original normalised form is also tested,
+  // because stripping punctuation turns "N/A" into "n a", which matches nothing.
   const loose = normalizeLoose(normalized);
-  const test = (s: string) => NONE_ANSWER.test(s) || NONE_PHRASE.test(s) || DONT_KNOW.test(s);
-  return test(normalized) || test(loose);
+  if (NONE_ANSWER.test(normalized) || NONE_ANSWER.test(loose)) return true;
+
+  const hasPhrase = NONE_PHRASE.test(loose) || DONT_KNOW.test(loose)
+    || NONE_PHRASE.test(normalized) || DONT_KNOW.test(normalized);
+  if (!hasPhrase) return false;
+
+  // ⚠️ A REFUSAL ONLY COUNTS WHEN IT DOMINATES THE ANSWER.
+  //
+  // Applying the phrase lists to every field caught the junk it was meant to,
+  // and then kept going: "مش عندي خبرات كتير بس اشتغلت فودافون من ٢٠١٩" is a
+  // client telling us where they worked and since when — and it was read as "I
+  // have no experience", so the gap was raised again, and again, forever. They
+  // answer the same (correct) way each time and can never finish. Same for
+  // "مش عارف المسمى بالظبط بس أنا محاسب", which literally states the job title.
+  //
+  // So strip the refusal and look at what is left: nothing meaningful means
+  // they were declining, real text means they were qualifying.
+  const residual = loose
+    .replace(NONE_PHRASE_G, ' ')
+    .replace(DONT_KNOW_G, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (residual.match(/\p{L}/gu) || []).length < MIN_RESIDUAL_LETTERS;
 }
 
 /**
@@ -177,9 +205,16 @@ function filled(v: string | undefined): boolean {
  */
 function filledPhone(v: string | undefined): boolean {
   if (!v) return false;
+  // normalizeText already maps Arabic-Indic digits to ASCII, so "٠١٠٢٩٠١٠٧٧٨"
+  // survives the \D strip below.
   const t = normalizeText(v);
   if (isNoneish(t)) return false;
-  return t.replace(/\D/g, '').length >= 8;
+  const digits = t.replace(/\D/g, '');
+  if (digits.length < 8) return false;
+  // MOSTLY digits, not merely containing enough of them. "اتصل بعد الساعة ٥
+  // رقمي 01029010778" has eleven digits and is a sentence — and this value is
+  // printed verbatim as the contact number on a CV somebody paid for.
+  return digits.length / t.replace(/[\s+()-]/g, '').length >= 0.8;
 }
 
 /** Explicit "I have none" — answered, so don't re-ask, but don't count as content. */
@@ -215,7 +250,10 @@ function experienceMissingDates(d: CvDataInput): boolean {
   const list = d.clientExperienceList;
   if (list?.length) return list.some((e) => !e.startYear?.trim());
   if (!d.clientExperience) return false;
-  return !/\b(19|20)\d{2}\b|[٠-٩]{4}/.test(d.clientExperience);
+  // A YEAR, not any four digits. `[٠-٩]{4}` unanchored matched the "١٢٣٤" inside
+  // "راتبي ١٢٣٤٥ جنيه", so a salary counted as employment dates and the date
+  // gap was never raised.
+  return !/\b(19|20)\d{2}\b|(١٩|٢٠)[٠-٩]{2}/.test(d.clientExperience);
 }
 
 export function checkCompleteness(d: CvDataInput): CompletenessResult {

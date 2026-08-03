@@ -130,8 +130,45 @@ function parseListMarker(line: string, maxIndex: number): { idx: number; value: 
   return { idx, value: m[3].trim() };
 }
 
-function stripListMarker(line: string, maxIndex = 1): string {
-  return parseListMarker(line, maxIndex)?.value ?? line.trim();
+/**
+ * Remove a leading list marker whatever its number.
+ *
+ * Separate from parseListMarker on purpose: the index bound decides which FIELD
+ * a line belongs to, and it must not decide whether the bookkeeping prefix gets
+ * printed. Clients keep answering with the ORIGINAL numbering after the gate
+ * renumbers a shorter list — asked "3) your email" in round one and "1) your
+ * email" in round two, they still write "٣) ahmed@gmail.com" — so an
+ * out-of-range marker was filed verbatim and the CV printed the number and
+ * bracket inside the client's email address.
+ */
+function stripAnyMarker(line: string): string {
+  const m = line.match(LIST_MARKER_RE);
+  if (!m) return line.trim();
+  // The date guard still applies: "16 - 2019 سوداتل" is not item 16.
+  if (/^[-–—]$/.test(m[2]) && /^\d{4}(\s|$)/.test(normalizeDigits(m[3]))) return line.trim();
+  return m[3].trim();
+}
+
+/**
+ * File a single answer into a single known gap.
+ *
+ * A client re-pastes EVERYTHING when re-asked — "أحمد محمد\nمحاسب\nahmed@gmail.com"
+ * in reply to "1) الإيميل". The naive read stored all three lines as the email,
+ * so the CV's contact line became a three-line biography. `LIST_MARKER_RE` ends
+ * with `(.+)$`, which cannot cross a newline, so the whole blob also failed to
+ * match and kept its marker.
+ */
+function pickSingleGapValue(answer: string, field: string): string {
+  const parts = splitAnswerLines(answer).map(stripAnyMarker).filter(Boolean);
+  if (parts.length <= 1) return stripAnyMarker(answer);
+  // When we know the shape of the field, use it — an email is unmistakable.
+  if (field === 'clientEmail') {
+    const withAt = parts.find((p) => /@/.test(p));
+    if (withAt) return withAt;
+  }
+  // Otherwise the LAST piece: a client adding to what they already sent puts the
+  // new information at the end.
+  return parts[parts.length - 1];
 }
 
 /**
@@ -145,7 +182,12 @@ function stripListMarker(line: string, maxIndex = 1): string {
 function splitAnswerLines(answer: string): string[] {
   return answer
     .split(/\r?\n+/)
-    .flatMap((line) => line.split(/(?=(?:^|\s)[0-9٠-٩۰-۹]{1,2}\s*[).:：])/))
+    // Dashes split too. LIST_MARKER_RE accepts "١- أحمد" as a marker but the
+    // splitter did not, so a one-line dash-numbered reply — "١- أحمد محمد ٢-
+    // محاسب ٣- ahmed@gmail.com" — was matched as item 1 whose value is the rest
+    // of the line, and the client's name became the whole sentence. The
+    // trailing space requirement keeps date ranges ("16 - 2019") out of it.
+    .flatMap((line) => line.split(/(?=(?:^|\s)[0-9٠-٩۰-۹]{1,2}\s*(?:[).:：]|[-–—]\s))/))
     .map((l) => l.trim())
     .filter(Boolean);
 }
@@ -419,7 +461,11 @@ export function varsToCvData(vars: Record<string, string>, opts?: { forGate?: bo
     // pretending it is a structured achievement. Dropped when it is a "none"
     // answer — the flow TELLS them to type "خلاص", and that word must never
     // reach the CV.
-    achievements: pickContent(vars.achievements, extras),
+    //
+    // `gapNotes` (spare lines from a gap answer) rides along here and NOWHERE
+    // else: it must never be fanned out the way `extras` is, because nobody
+    // asked for it and it could be anything.
+    achievements: pickContent(vars.achievements, extras, vars.gapNotes),
   };
 }
 
@@ -476,6 +522,18 @@ export interface FunnelDeps {
    * answer, false if a newer message arrived and will run its own turn.
    */
   debounceText(conversationId: string): Promise<boolean>;
+  /**
+   * Register this message as the latest, WITHOUT waiting.
+   *
+   * For taps and files, which skip the debounce because a button press deserves
+   * an instant answer. They still have to claim the "latest" stamp: without it,
+   * a client who typed a question and then tapped a button had the tap answered
+   * first, and the text turn — waking from its debounce, still believing it was
+   * the latest message — applied their QUESTION to the step the tap had just
+   * advanced to. The CV was generated with "ايه الفرق بين ATS و Standard؟" as
+   * the client's name.
+   */
+  markLatest(conversationId: string): Promise<void>;
   /**
    * Build the CV on cveeez.net and send the blurred teaser + the offer.
    *
@@ -560,6 +618,11 @@ const defaultDeps: FunnelDeps = {
       console.warn('[funnel/runtime] CV import failed — falling back to questions', err);
       return {};
     }
+  },
+
+  async markLatest(conversationId) {
+    const { markPendingReply } = await import('@/lib/ai-debounce');
+    await markPendingReply(conversationId);
   },
 
   async debounceText(conversationId) {
@@ -964,6 +1027,11 @@ export async function runFunnelTurn(
         // A newer message arrived and will run its own turn.
         return { handled: true, reason: undefined };
       }
+    } else {
+      // Taps and files answer instantly, but they must still claim the stamp —
+      // otherwise a text message debouncing in the background wakes up believing
+      // it is the latest and applies itself to the state this turn advanced to.
+      await deps.markLatest(input.conversationId).catch(() => {});
     }
 
     const lockRef = getAdminDb().collection('funnel_locks').doc(input.conversationId);
@@ -1141,7 +1209,13 @@ export async function runFunnelTurn(
       //
       // NOTE the negation guard: without it "مش عايز" matched on "عايز" and a
       // client declining was handed the bank details.
-      const declines = /(^|\s)(مش|مب|لا|لأ)\s*(عايز|عاوز|هدفع|أدفع|هحول)/.test(said);
+      // ALL THREE matchers run on normalised text. `bareYes` did and the other
+      // two did not, so "هحـــول دلوقتي" — tatweel, the same emphasis pattern
+      // that broke "تمـــام" — missed the payment list entirely and a client
+      // saying "I'll transfer now" at 2am was escalated to a human who was not
+      // on shift.
+      const normSaid = normalizeText(said);
+      const declines = /(^|\s)(مش|مب|لا)\s*(عايز|عاوز|هدفع|ادفع|هحول)/.test(normSaid);
 
       // Explicit intent — the client named the ACT of paying. Wins over the
       // question guard below, because "ممكن أدفع فودافون كاش؟" is a question
@@ -1150,7 +1224,7 @@ export async function runFunnelTurn(
         // NOTE: past-tense claims (حولت / دفعت / بعتلك) are deliberately NOT
         // here — they are handled above, because they mean "the money is
         // already yours", not "tell me how to send it".
-        /طرق الدفع|وسايل الدفع|وسائل الدفع|ازاي\s*(ا|أ)?دفع|إزاي\s*(ا|أ)?دفع|هدفع|هادفع|(^|\s)(ا|أ)دفع|هحول|هاحول|انستا|إنستا|instapay|فودافون كاش|فيزا/i.test(said);
+        /طرق الدفع|وسايل الدفع|وسائل الدفع|ازاي\s*ا?دفع|هدفع|هادفع|(^|\s)ادفع|هحول|هاحول|انستا|instapay|فودافون كاش|فيزا/i.test(normSaid);
 
       // A short bare "تمام" is a yes. "تمام بس ينفع أشوفها كلها الأول؟" is a
       // QUESTION that merely opens with the same word — and substring-matching
@@ -1278,7 +1352,7 @@ export async function runFunnelTurn(
           // only one ("1) الإيميل اللي هيتحط في السيرة") and tells the client to
           // answer in one message, so they echo the number. Filing it raw put
           // "1) ahmed@gmail.com" on the contact line of a CV somebody paid for.
-          prior.vars[gapFields[0]] = stripListMarker(answer);
+          prior.vars[gapFields[0]] = pickSingleGapValue(answer, gapFields[0]);
         } else if (gapFields.length > 1) {
           // SEVERAL gaps. Two earlier versions of this were both wrong:
           //
@@ -1315,8 +1389,24 @@ export async function runFunnelTurn(
               // is bookkeeping, so drop it and let the line fall through.
               unlabelled.push(marker.value);
             } else {
-              // NOT a list marker. Keep the line whole — see parseListMarker.
-              unlabelled.push(line);
+              // Not filed BY number — but still strip the prefix. A marker whose
+              // number is out of range is bookkeeping, not content: clients keep
+              // using the ORIGINAL numbering after the gate renumbers a shorter
+              // list, so "٣) ahmed@gmail.com" was filed verbatim and printed on
+              // the CV with the numeral attached.
+              unlabelled.push(stripAnyMarker(line));
+            }
+          }
+
+          // A one-liner separated by commas is the most natural Egyptian answer
+          // to a numbered list — "أحمد محمد، محاسب، ahmed@gmail.com" — and it
+          // arrives as ONE unlabelled entry, so the whole blob went into the
+          // first gap and the client's name became the entire sentence.
+          if (unlabelled.length === 1 && gapFields.length > 1 && takenByIndex.size === 0) {
+            const byComma = unlabelled[0].split(/[،,؛;]/).map((p) => p.trim()).filter(Boolean);
+            if (byComma.length > 1) {
+              unlabelled.length = 0;
+              unlabelled.push(...byComma);
             }
           }
 
@@ -1341,9 +1431,16 @@ export async function runFunnelTurn(
           // ahmed@gmail.com", their EMAIL included — flowed through
           // varsToCvData into the achievements/skills section and printed on
           // the CV they paid for.
+          // NOT into `extras`. That var is the answer to ask_extras, and the
+          // gate fans it out to satisfy skills + English + LinkedIn at once — so
+          // a stray leftover line (a client adding "بكالوريوس تجارة 2019" as a
+          // fourth line) silently marked all three as answered, the gate never
+          // asked for them, and the generator received all three EMPTY with the
+          // degree filed under achievements. A separate var keeps the leftovers
+          // for the brief without granting them that authority.
           const leftovers = unlabelled.slice(consumed);
           if (leftovers.length) {
-            prior.vars.extras = [prior.vars.extras, ...leftovers].filter(Boolean).join('\n');
+            prior.vars.gapNotes = [prior.vars.gapNotes, ...leftovers].filter(Boolean).join('\n');
           }
         }
       }

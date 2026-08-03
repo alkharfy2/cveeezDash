@@ -329,6 +329,60 @@ test('a "none" answer never satisfies the experience or education check', () => 
   }
 });
 
+test('a refusal only counts when it DOMINATES the answer', () => {
+  // Applying the "none" phrases to every field caught the junk it was meant to
+  // — and then kept going. These are clients stating real facts who happen to
+  // open with a qualifier, and they were told the field was still missing,
+  // forever: they answer the same correct way every time and can never finish.
+  const base = { clientName: 'أحمد محمد', clientJobTitle: 'محاسب', clientEmail: 'a@b.com' };
+  for (const exp of [
+    'مش عندى خبرات كتير بس اشتغلت فودافون من ٢٠١٩',
+    'مفيش خبرة كبيرة بس اشتغلت سنتين في المقاولون العرب',
+  ]) {
+    assert.equal(
+      checkCompleteness({ ...base, clientExperience: exp }).canGenerate, true,
+      `"${exp}" states real experience`,
+    );
+  }
+  assert.equal(
+    checkCompleteness({
+      ...base,
+      clientJobTitle: 'مش عارف المسمى بالظبط بس أنا محاسب',
+      clientExperience: 'سوداتل 2016-2019',
+    }).canGenerate,
+    true,
+    'this answer literally contains the job title',
+  );
+
+  // …but the bare refusals must still block, including the punctuated one.
+  for (const exp of ['مفيش', 'مفيش، خريج جديد', 'مش عارف']) {
+    assert.equal(
+      checkCompleteness({ ...base, clientExperience: exp, clientEducation: exp }).canGenerate, false,
+      `"${exp}" is a refusal`,
+    );
+  }
+});
+
+test('a phone written in Arabic-Indic digits satisfies the contact check', () => {
+  // The contact rule is what lets the many clients here with no email finish at
+  // all, and their number is auto-filled — so getting this wrong blocks them.
+  const r = checkCompleteness({
+    clientName: 'أحمد', clientJobTitle: 'محاسب',
+    clientExperience: 'سوداتل 2016-2019', clientPhone: '٠١٠٢٩٠١٠٧٧٨',
+  });
+  assert.equal(r.canGenerate, true);
+});
+
+test('a sentence containing a phone number is not a phone number', () => {
+  // This value is printed verbatim as the contact line on a CV somebody paid for.
+  const r = checkCompleteness({
+    clientName: 'أحمد', clientJobTitle: 'محاسب',
+    clientExperience: 'سوداتل 2016-2019',
+    clientPhone: 'اتصل بعد الساعة ٥ رقمي 01029010778',
+  });
+  assert.equal(r.canGenerate, false, 'a sentence must not pass as the contact number');
+});
+
 test('a real short answer still counts', () => {
   // The mirror image: over-tightening the "none" lexicon would block honest
   // clients. A degree name alone is a complete answer.

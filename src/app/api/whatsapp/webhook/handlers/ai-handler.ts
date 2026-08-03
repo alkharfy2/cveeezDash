@@ -404,7 +404,31 @@ export function scheduleAiProcessing(
         } catch (funnelErr) {
           // FunnelStandDown is the safety bail-out, not a fault — swallow it
           // quietly and let the pipeline below take the message.
-          if (!(funnelErr instanceof FunnelStandDown)) {
+          if (funnelErr instanceof FunnelStandDown) {
+            // …but only the AI-assigned path below actually ACTS on PII,
+            // toxicity and a request for a human: those blocks are gated on
+            // `assignedToAi`. A funnel-eligible conversation that is not
+            // AI-assigned therefore got nothing at all — the client typed their
+            // card number or asked for a person, the funnel stood down, and no
+            // reply, no redaction and no escalation followed. Page a human
+            // directly for that case; the AI path handles its own.
+            if (!assignedToAi) {
+              try {
+                const { createEscalation } = await import('@/lib/escalation-service');
+                await createEscalation({
+                  conversationId,
+                  brand: 'cveeez',
+                  reason: 'complex_question',
+                  reasonDetails: 'الفلو وقف لأسباب أمان (بيانات حساسة / غضب / طلب موظف) والمحادثة مش مع الـ AI',
+                  aiSummary: messageText.slice(0, 300),
+                  clientPhone: waId || '',
+                  clientName: profileName || undefined,
+                });
+              } catch (escErr) {
+                console.error('[funnel] stand-down escalation failed', escErr);
+              }
+            }
+          } else {
             // Belt and braces: runFunnelTurn catches internally, so reaching
             // here means the dynamic import itself failed. Fall through to the AI.
             console.error('[funnel] turn threw — falling back to the AI pipeline', funnelErr);
