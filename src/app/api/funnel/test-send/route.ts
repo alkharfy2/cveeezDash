@@ -16,7 +16,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireOperator, STAFF_ROLES } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { getFlow } from '@/lib/funnel/store';
 import { DEFAULT_FLOW_ID } from '@/lib/funnel/default-flow';
@@ -116,8 +116,15 @@ export async function POST(request: NextRequest) {
       { status: 403 },
     );
   }
-  if (!staff.role) {
-    return NextResponse.json({ error: 'الرقم ده مش مسجّل لموظف' }, { status: 403 });
+  // Whitelist, not "has any role". `users` also holds CLIENT records, and a
+  // customer doc carries a role too — so a truthy check let this route send a
+  // real WhatsApp message from the business number to a paying customer,
+  // off-inbox, with no conversation record of it.
+  if (!STAFF_ROLES.includes(staff.role || '')) {
+    return NextResponse.json(
+      { error: 'الرقم ده مش لموظف — الاختبار لأرقام الفريق فقط' },
+      { status: 403 },
+    );
   }
 
   const flow = await getFlow(flowId);

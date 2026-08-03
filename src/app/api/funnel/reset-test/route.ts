@@ -49,6 +49,27 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'مفيش محادثة بالرقم ده' }, { status: 404 });
   }
 
+  // ── Second barrier: never wipe a conversation with real money in it ──
+  // Membership in testPhones was the ONLY guard. Egyptian numbers get recycled
+  // and the list is hand-edited, so one typo — or one number that now belongs
+  // to a real customer — would erase a paid client's payment review, hide them
+  // from the moderator queue, and restart the sales pitch at someone who has
+  // already paid.
+  const conv = snap.data() || {};
+  const hasRealMoney =
+    conv.awaitingPaymentReview === true ||
+    conv.paymentConfirmed === true ||
+    (Array.isArray(conv.tags) && conv.tags.includes('purchased'));
+  if (hasRealMoney) {
+    return NextResponse.json(
+      {
+        error: 'المحادثة دي فيها دفع أو مراجعة دفع — مش هيتعمل ريست عليها',
+        hint: 'لو ده رقم تجربة فعلاً، شيل علامة الدفع من المحادثة الأول.',
+      },
+      { status: 409 },
+    );
+  }
+
   // Resolve the escalations this test created, so a testing session does not
   // silently pile onto the moderators' real queue.
   let resolvedEscalations = 0;
@@ -58,10 +79,15 @@ export async function POST(request: NextRequest) {
     // and a missing index throws — which this catch would swallow, leaving test
     // escalations quietly piling onto the moderators' real queue. Twenty docs
     // is nothing to filter here.
+    // limit(100), not 20: the cap is applied BEFORE the in-memory status
+    // filter, so with 20 already-closed escalations on a well-tested number the
+    // genuinely open ones were never read — they survived the reset and piled
+    // onto the moderators' real queue, the exact failure this cleanup exists to
+    // prevent.
     const escSnap = await db
       .collection('escalations')
       .where('conversationId', '==', digits)
-      .limit(20)
+      .limit(100)
       .get();
 
     const open = escSnap.docs.filter((d) => {

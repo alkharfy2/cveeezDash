@@ -496,6 +496,12 @@ const defaultDeps: FunnelDeps = {
           bridgeMagicLink: res.magicLink,
           previewSentAt: Timestamp.now(),
           previewPriceEgp: PREVIEW_UNLOCK_PRICE_EGP,
+          // The follow-up engine segments on this. Without it every
+          // funnel lead — the ad→menu→price cohort, the highest-intent
+          // group there is — was invisible to the "got a price, didn't
+          // buy" nudge. Pure revenue left on the table.
+          hasReceivedQuote: true,
+          quoteSentAt: Timestamp.now(),
         },
         { merge: true },
       );

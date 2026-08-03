@@ -107,14 +107,32 @@ function getConfig(): { baseUrl: string; secret: string } {
  * they were only headers, an attacker could replay a captured body with a fresh
  * timestamp and the signature would still verify.
  */
-export function buildSignaturePayload(timestamp: string, nonce: string, rawBody: string): string {
-  return `${SIGNATURE_VERSION}.${timestamp}.${nonce}.${rawBody}`;
+export function buildSignaturePayload(
+  timestamp: string,
+  nonce: string,
+  rawBody: string,
+  /**
+   * The route this signature is for. Binds a signature to ONE endpoint — without
+   * it, a captured (headers, body) pair could be replayed against any bridge
+   * route whose schema the body happened to satisfy.
+   *
+   * ⚠️ Must match the path string the far side verifies with, exactly.
+   */
+  path = '',
+): string {
+  return `${SIGNATURE_VERSION}.${timestamp}.${nonce}.${path}.${rawBody}`;
 }
 
-export function signBody(secret: string, timestamp: string, nonce: string, rawBody: string): string {
+export function signBody(
+  secret: string,
+  timestamp: string,
+  nonce: string,
+  rawBody: string,
+  path = '',
+): string {
   return `${SIGNATURE_VERSION}=${crypto
     .createHmac('sha256', secret)
-    .update(buildSignaturePayload(timestamp, nonce, rawBody))
+    .update(buildSignaturePayload(timestamp, nonce, rawBody, path))
     .digest('hex')}`;
 }
 
@@ -137,7 +155,8 @@ async function callBridge<TReq, TRes>(
         'content-type': 'application/json',
         'x-bridge-timestamp': timestamp,
         'x-bridge-nonce': nonce,
-        'x-bridge-signature': signBody(secret, timestamp, nonce, rawBody),
+        // Signed WITH the path — the far side verifies against the same string.
+        'x-bridge-signature': signBody(secret, timestamp, nonce, rawBody, path),
       },
       body: rawBody,
       signal: controller.signal,

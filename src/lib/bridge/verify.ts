@@ -46,6 +46,8 @@ function safeEqual(a: string, b: string): boolean {
 export async function verifyBridgeRequest(
   headers: Headers,
   rawBody: string,
+  /** Route path this signature must be bound to — see buildSignaturePayload. */
+  path = '',
 ): Promise<BridgeVerifyResult> {
   const secret = process.env.BRIDGE_SHARED_SECRET?.trim();
   if (!secret) {
@@ -71,7 +73,7 @@ export async function verifyBridgeRequest(
 
   const expected = `${SIGNATURE_VERSION}=${crypto
     .createHmac('sha256', secret)
-    .update(buildSignaturePayload(timestamp, nonce, rawBody))
+    .update(buildSignaturePayload(timestamp, nonce, rawBody, path))
     .digest('hex')}`;
 
   if (!safeEqual(signature, expected)) {

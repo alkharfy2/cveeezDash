@@ -32,7 +32,7 @@ export async function POST(request: NextRequest) {
   // Raw text, NOT request.json() — re-serialising changes bytes and breaks HMAC.
   const rawBody = await request.text();
 
-  const verified = await verifyBridgeRequest(request.headers, rawBody);
+  const verified = await verifyBridgeRequest(request.headers, rawBody, '/api/bridge/payment-confirmed');
   if (!verified.ok) {
     return NextResponse.json(
       { error: verified.code, message: verified.message },

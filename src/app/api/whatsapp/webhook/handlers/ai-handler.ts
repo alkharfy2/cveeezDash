@@ -11,6 +11,18 @@ import {
 import { generateAutoReply, extractClientInfo, summarizeConversation } from '@/ai/flows/whatsapp-ai';
 import { isFirestoreQuotaError } from '@/lib/firestore-errors';
 
+/**
+ * Signal that the funnel is deliberately declining a message so the existing
+ * safety pipeline can own it. A sentinel rather than a `return`, because
+ * returning would skip the very handlers that need to run.
+ */
+class FunnelStandDown extends Error {
+  constructor() {
+    super('funnel stood down for safety');
+    this.name = 'FunnelStandDown';
+  }
+}
+
 function shouldHonorAiEscalation(messageText: string, replyResult: {
   suggestedAction?: string;
   conversationStage?: string;
@@ -260,6 +272,39 @@ export function scheduleAiProcessing(
       // below, which is exactly what runs today.
       if (conversationId && !handledOptOut) {
         try {
+          // ── SAFETY FIRST ────────────────────────────────────────────
+          // The funnel returns early, so anything below it never runs for a
+          // funnel-handled message. Three of those things are safety rails,
+          // not features:
+          //   • PII  — a client typing their card number mid-flow would have
+          //            got the next scripted question, no alert, and the card
+          //            sitting in plain text in the thread.
+          //   • Toxicity — an angry client would have kept receiving the
+          //            script instead of a calming reply and a human.
+          //   • "عايز أكلم حد" — the shared ESCALATION_KEYWORDS list is far
+          //            broader than the funnel's own narrow matcher.
+          // On any hit the funnel stands down entirely and the existing
+          // pipeline below handles it exactly as it does today. Bailing out is
+          // the whole point: those handlers are already correct.
+          const [{ detectAndRedactPii }, { detectToxicity }, { ESCALATION_KEYWORDS }] = await Promise.all([
+            import('@/lib/pii-protection'),
+            import('@/lib/toxicity-filter'),
+            import('@/lib/policy-templates'),
+          ]);
+          const tox = detectToxicity(messageText);
+          const lowered = messageText.trim().toLowerCase();
+          const unsafeForFunnel =
+            detectAndRedactPii(messageText).hasPii ||
+            (tox.isToxic && tox.suggestedAction !== 'continue') ||
+            ESCALATION_KEYWORDS.some((kw) => lowered.includes(kw.toLowerCase()));
+
+          if (unsafeForFunnel) {
+            // NOT a `return` — that would skip the rest of the pipeline too,
+            // which is exactly the machinery that must handle this message.
+            console.log(`[funnel] standing down for ${conversationId} — safety path owns this message`);
+            throw new FunnelStandDown();
+          }
+
           const { runFunnelTurn } = await import('@/lib/funnel/runtime');
           // The webhook flattens a tapped row into its TITLE for the AI's
           // benefit, but the funnel needs the row ID — matching on a title is
@@ -294,12 +339,57 @@ export function scheduleAiProcessing(
               `[funnel] handled ${conversationId} at step=${funnelResult.stepId}` +
               `${funnelResult.escalated ? ' (escalated)' : ''}`,
             );
+
+            // The rule-based escalation check lives far below this return — and
+            // it is the ONLY caller of the funnel_stalled rule that Phase 0 was
+            // built around. Returning early made that detector dead code: a
+            // client stuck repeating one step would never be handed to a human,
+            // which is precisely the case it exists to catch. Run it here.
+            if (!funnelResult.escalated) {
+              try {
+                const { detectEscalation, createEscalation } = await import('@/lib/escalation-service');
+                const { getFirestore: getFsF } = await import('firebase-admin/firestore');
+                const convF = await getFsF().collection('whatsapp_conversations').doc(conversationId).get();
+                const cf = convF.data() || {};
+                if (cf.escalated !== true) {
+                  const st = cf.funnelState as { completedAt?: unknown; repliesOnCurrentStep?: number } | undefined;
+                  const stall = await detectEscalation({
+                    conversationId,
+                    messageText,
+                    clientPhone: waId || '',
+                    funnel: { active: !st?.completedAt, repliesOnCurrentStep: st?.repliesOnCurrentStep || 0 },
+                    revisionRequests: (cf.revisionRequests as number | undefined) || 0,
+                  });
+                  if (stall) {
+                    await createEscalation({
+                      conversationId,
+                      brand: 'cveeez',
+                      reason: stall.reason,
+                      reasonDetails: stall.details,
+                      aiSummary: `العميل واقف في خطوة ${funnelResult.stepId} في الفلو`,
+                      clientPhone: waId || '',
+                      clientName: profileName || undefined,
+                    });
+                    await getFsF().collection('whatsapp_conversations').doc(conversationId)
+                      .set({ escalated: true, assignedToAi: false }, { merge: true });
+                    console.log(`[funnel] stalled → escalated ${conversationId} (${stall.reason})`);
+                  }
+                }
+              } catch (stallErr) {
+                console.warn('[funnel] stall check failed (non-fatal):', stallErr);
+              }
+            }
+
             return; // The client already has a reply. Do not double-answer.
           }
         } catch (funnelErr) {
-          // Belt and braces: runFunnelTurn catches internally, so reaching here
-          // means the dynamic import itself failed. Fall through to the AI.
-          console.error('[funnel] turn threw — falling back to the AI pipeline', funnelErr);
+          // FunnelStandDown is the safety bail-out, not a fault — swallow it
+          // quietly and let the pipeline below take the message.
+          if (!(funnelErr instanceof FunnelStandDown)) {
+            // Belt and braces: runFunnelTurn catches internally, so reaching
+            // here means the dynamic import itself failed. Fall through to the AI.
+            console.error('[funnel] turn threw — falling back to the AI pipeline', funnelErr);
+          }
         }
       }
 
