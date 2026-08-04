@@ -72,11 +72,21 @@ export async function POST(request: NextRequest) {
   }
   // Floor matches the site's own MIN_UNLOCK_EGP, so a typo fails here with a
   // readable message instead of as an opaque schema rejection from the bridge.
-  // Not an equality check: management-approved discounts are a real thing in
-  // this business, and blocking them would push staff to work around the tool.
-  // A below-price delivery is recorded and logged instead of refused.
-  if (!Number.isFinite(amountEgp) || amountEgp < 100) {
-    return NextResponse.json({ error: 'المبلغ لازم يكون ١٠٠ جنيه على الأقل' }, { status: 400 });
+  //
+  // It permits a 50% DEPOSIT (75 of 150), because the teaser now offers exactly
+  // that — the 50/50 split is the most frequent closer in 100 paid conversations
+  // and buyers ask for it by name. A floor of 100 would have rejected the very
+  // offer we make, which is a promise in writing the system cannot keep.
+  //
+  // Not an equality check either: management-approved discounts are real here,
+  // and blocking them pushes staff to work around the tool. A short payment is
+  // recorded with its balance rather than refused.
+  const MIN_ACCEPTED_EGP = 70;
+  if (!Number.isFinite(amountEgp) || amountEgp < MIN_ACCEPTED_EGP) {
+    return NextResponse.json(
+      { error: `المبلغ لازم يكون ${MIN_ACCEPTED_EGP} جنيه على الأقل` },
+      { status: 400 },
+    );
   }
 
   const db = getAdminDb();
@@ -224,12 +234,20 @@ export async function POST(request: NextRequest) {
   // file: leaving it set is what keeps the conversation in the moderator's
   // queue, and clearing it after a failed send would hide a client who paid
   // and received nothing.
+  // What is still owed, if this was a deposit. The 50/50 split is offered on
+  // the teaser, so a short payment is expected — and the second half is only
+  // ever collected if somebody can see it is outstanding. In the transcripts
+  // the balance was chased by hand and sometimes forgotten.
+  const quoted = typeof conv.previewPriceEgp === 'number' ? conv.previewPriceEgp : PREVIEW_UNLOCK_PRICE_EGP;
+  const balanceDue = Math.max(0, Math.round(quoted - amountEgp));
+
   const patch: Record<string, unknown> = {
     funnelPaidAt: Timestamp.now(),
     funnelPaidAmount: amountEgp,
     funnelPaymentRef: paymentRef,
     funnelPaidBy: op.name,
-    tags: FieldValue.arrayUnion('purchased'),
+    funnelBalanceDueEgp: balanceDue,
+    tags: FieldValue.arrayUnion(balanceDue > 0 ? 'partial_payment' : 'purchased'),
     updatedAt: Timestamp.now(),
   };
   if (sentToClient) {
@@ -266,6 +284,7 @@ export async function POST(request: NextRequest) {
     ok: true,
     docId,
     delivered: sentToClient,
+    balanceDueEgp: balanceDue,
     // The moderator needs to know WHICH half failed: an unlock with no file
     // sent still means the client owns the CV and can open their magic link.
     renderError,

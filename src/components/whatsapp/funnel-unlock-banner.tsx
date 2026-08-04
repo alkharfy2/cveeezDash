@@ -61,6 +61,13 @@ export function FunnelUnlockBanner({ conversationId, expectedPriceEgp = 150 }: P
           description: `${data.sendError} — ابعتلهم نسخة Word يدوي، دي جزء من اللي دفعوا عشانه.`,
           variant: 'destructive',
         });
+      } else if (data.delivered && data.balanceDueEgp > 0) {
+        // A deposit, which the teaser offers. The second half is only ever
+        // collected if somebody can see it is outstanding.
+        toast({
+          title: `اتبعتت ✅ — فاضل ${data.balanceDueEgp} جنيه`,
+          description: 'دفع مقدّم. المحادثة اتعلّمت «دفع جزئي» عشان تفتكر تحصّل الباقي.',
+        });
       } else if (data.delivered) {
         toast({ title: 'اتبعتت للعميل ✅', description: 'السيرة الكاملة وصلت على واتساب (PDF + Word).' });
       } else {
