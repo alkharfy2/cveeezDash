@@ -347,6 +347,49 @@ async function main() {
     assert.ok(!asked.includes('اتفضل سيرتك'), 'must not send the completion message');
   });
 
+  await test('filling the LAST gap builds the CV — it must not dead-end', async () => {
+    // Conversation 201550448160, 4 Aug 2026, a real paying customer:
+    //   16:46:59  us      ناقصني الحاجات دي بس: 1) الاسم الكامل
+    //   16:47:24  client  علي جاد الكريم علي
+    //   16:47:33  ——      escalation: "الفلو انتهى عند خطوة من غير تكملة"
+    // He answered everything, uploaded his CV, and got no preview at all —
+    // because parking left the flow on the terminal step, so clearing the gap
+    // walked off the end of the graph instead of back into generation.
+    reset(nearlyDone({
+      clientJobTitle: 'fullstack developer',
+      clientExperience: 'شركة محكم من 2025 لحد دلوقتي',
+      clientEducation: 'حاسبات ومعلومات 2026',
+      clientEmail: 'ali@example.com',
+      __gapsPending: '1',
+      __gapFields: 'clientName',
+      __confirmed: 'stale-so-the-summary-shows',
+    }));
+    const r = await runFunnelTurn({ ...BASE, messageText: 'علي جاد الكريم علي' });
+
+    assert.notEqual(r.escalated, true, 'answering the last question must not page a human');
+    assert.equal(escalations.length, 0);
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientName, 'علي جاد الكريم علي');
+    assert.ok(!vars.__gapsPending, 'the gap must clear');
+    // It parks on the gate step, so the NEXT turn re-runs generation rather
+    // than advancing off the end.
+    assert.ok(sent.length > 0, 'and the client must hear something back');
+  });
+
+  await test('a message after the flow has FINISHED is not a broken flow', async () => {
+    // "ها اي الاخبار في جديد ؟" from a finished client produced a live
+    // escalation reading "الفلو انتهى عند خطوة من غير تكملة".
+    reset({
+      funnelState: {
+        flowId: 'main', flowVersion: 1, stepId: 'done',
+        vars: { serviceCategory: 'cv' }, repliesOnCurrentStep: 1, stepHistory: [],
+      },
+    });
+    const r = await runFunnelTurn({ ...BASE, messageText: 'ها اي الاخبار في جديد ؟' });
+    assert.notEqual(r.escalated, true, 'a finished flow is not a broken one');
+    assert.ok(!escalations.some((e) => String(e.reasonDetails).includes('من غير تكملة')));
+  });
+
   await test('the gap loop keeps asking until the data is usable', async () => {
     reset(nearlyDone({ clientName: 'هيام' }));
     await runFunnelTurn({ ...BASE, messageText: 'خلاص' });

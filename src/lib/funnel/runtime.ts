@@ -1210,6 +1210,40 @@ async function funnelFacts(deps: FunnelDeps): Promise<string> {
   ].join('\n');
 }
 
+/**
+ * Where to park the flow while we wait on the client, so the NEXT message
+ * re-runs generation instead of walking off the end of the graph.
+ *
+ * ⚠️ THIS IS THE BUG THAT COST A REAL CUSTOMER HIS CV.
+ *
+ * From conversation 201550448160, 4 Aug 2026:
+ *
+ *   16:46:59  us      ناقصني الحاجات دي بس: 1) الاسم الكامل
+ *   16:47:24  client  علي جاد الكريم علي          ← the last missing field
+ *   16:47:33  ——      escalation: "الفلو انتهى عند خطوة من غير تكملة"
+ *   16:51:46  client  ها اي الاخبار في جديد ؟
+ *   16:51:57  ——      the same escalation again
+ *
+ * He answered every question, uploaded his CV, and supplied the one field the
+ * gate asked for. `bridgeCvDocId` was never written; no preview was ever built.
+ *
+ * The cause: parking left `stepId` wherever the action walk had reached — the
+ * terminal `done` step. So when the gap cleared, `advanceFlow` tried to advance
+ * FROM a final step, found no `next`, and took the dead-end branch. Generation
+ * was never re-attempted, because nothing pointed back at it.
+ *
+ * Parking on the step BEFORE generation instead means the next turn walks into
+ * the generate action again — which is the whole point of parking.
+ */
+function gateResumeStepId(flow: FunnelFlow, fallback: string): string {
+  const gen = flow.steps.find((s) => s.action === 'request_cv_generate');
+  if (!gen) return fallback;
+  const before = flow.steps.find(
+    (s) => s.next === gen.id || (s.options || []).some((o) => o.next === gen.id),
+  );
+  return before?.id || fallback;
+}
+
 /** Compact brief for the moderator who picks the conversation up. */
 function summariseVars(vars: Record<string, string>): string {
   const lines: string[] = [];
@@ -2000,6 +2034,7 @@ export async function runFunnelTurn(
         // terminal message, exactly like the gap loop, but WITHOUT marking
         // anything as missing.
         nextState.completed = false;
+        nextState.stepId = gateResumeStepId(flow, nextState.stepId);
         const ask = actionResult.extra[actionResult.extra.length - 1];
         messages.length = 0;
         if (ask) messages.push(ask);
@@ -2008,6 +2043,7 @@ export async function runFunnelTurn(
         // CV is on the way while we are still missing their job title.
         nextState.vars[GAPS_PENDING] = '1';
         nextState.completed = false;
+        nextState.stepId = gateResumeStepId(flow, nextState.stepId);
         // Drop anything the graph queued after the gate (the "here you go" text).
         const gapMessage = actionResult.extra[actionResult.extra.length - 1];
         messages.length = 0;

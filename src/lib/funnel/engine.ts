@@ -664,12 +664,25 @@ export function advanceFlow(flow: FunnelFlow, state: EngineState, input: ClientI
   }
 
   if (!nextStepId) {
-    // A dead end: the option had no `next` and neither did the step. The
-    // validator rejects this shape, so it means a flow was hand-edited into an
-    // invalid state — and the old behaviour was to close the funnel with an
-    // EMPTY outbound, i.e. the client taps the last option and gets absolute
-    // silence, with nobody notified. Hand over instead: a client mid-purchase
-    // must never be dropped without a word.
+    // A FINAL step has no `next` by design — that is what final means. A client
+    // writing again after the flow has ended is not a broken graph, and calling
+    // it one produced a live escalation reading "الفلو انتهى عند خطوة من غير
+    // تكملة" every time a finished client said "ها اي الاخبار في جديد ؟".
+    // Close cleanly and let the normal pipeline answer them.
+    if (current.isFinal) {
+      return {
+        outbound: [],
+        actions: [],
+        completed: true,
+        nextState: { ...state, vars, completed: true, repliesOnCurrentStep: 0 },
+      };
+    }
+    // A genuine dead end: a non-final step with nowhere to go. The validator
+    // rejects this shape, so it means a flow was hand-edited into an invalid
+    // state — and the old behaviour was to close with an EMPTY outbound, i.e.
+    // the client taps the last option and gets absolute silence with nobody
+    // notified. Hand over: a client mid-purchase must never be dropped without
+    // a word.
     return {
       outbound: [],
       actions: [],
