@@ -449,9 +449,23 @@ export async function analyzeAndProcessPayment(params: {
           try {
             const { sendTextMessage } = await import('@/lib/whatsapp-api');
             const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');
-            
-            const replyMsg = `✅ تم استلام إيصال الدفع بنجاح!\n\n💰 المبلغ: ${paymentData.amount} ${paymentData.currency}${paymentData.paymentMethod ? `\n💳 الطريقة: ${paymentData.paymentMethod}` : ''}\n\nجاري مراجعة الدفعة وسيتم تأكيدها قريباً. شكراً لك! 🙏`;
-            
+
+            // STRONG MATCH → confirm outright (owner decision 2026-08-04). The payment was already
+            // applied to the task above in an idempotent transaction, so telling the client it is
+            // still "under review" was both untrue and a dead end at 3am with no human to review it.
+            //
+            // The bar is deliberately narrow: the OCR must be high-confidence AND the amount must
+            // match an outstanding task within ±5%. Anything weaker keeps the old wording and waits
+            // for a human — we would rather make a paying customer wait than confirm a bad receipt.
+            const strongMatch =
+              paymentData.confidence === 'high' && matchedTask?.amountMatch === true && appliedNow;
+
+            const replyMsg = strongMatch
+              ? `✅ تم تأكيد الدفع، وصلنا ${paymentData.amount} ${paymentData.currency} 🙏\n\n`
+                + `بدأنا شغل حضرتك من دلوقتي، والتسليم خلال 24 ساعة.\n`
+                + `لو محتاج تضيف أي تفاصيل على الـ CV ابعتها هنا في أي وقت.`
+              : `✅ تم استلام إيصال الدفع بنجاح!\n\n💰 المبلغ: ${paymentData.amount} ${paymentData.currency}${paymentData.paymentMethod ? `\n💳 الطريقة: ${paymentData.paymentMethod}` : ''}\n\nجاري مراجعة الدفعة وسيتم تأكيدها قريباً. شكراً لك! 🙏`;
+
             const waMessageId = await sendTextMessage(clientPhone, replyMsg);
             await saveOutboundMessage({
               to: clientPhone,
@@ -460,6 +474,9 @@ export async function analyzeAndProcessPayment(params: {
               waMessageId,
               sentBy: 'payment-system',
             });
+            if (strongMatch) {
+              console.log(`[payment] auto-CONFIRMED ${paymentData.amount} for task ${matchedTask?.taskDisplayId}`);
+            }
           } catch (replyErr) {
             console.error('Payment auto-reply error (non-fatal):', replyErr);
           }

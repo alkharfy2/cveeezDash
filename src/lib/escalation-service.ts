@@ -87,6 +87,12 @@ export async function createEscalation(data: {
       escalated: true,
       escalationId: docRef.id,
       escalationReason: data.reason,
+      // CRITICAL: the AI's 24h stale-escalation auto-resume reads `escalatedAt`. This write was
+      // missing, so escAtMs was 0, the resume branch never fired, and every escalation raised
+      // through THIS function (toxicity, PII, funnel stall, funnel interrupt) muted the AI on that
+      // conversation FOREVER unless a human opened it. With the AI running the night shift alone
+      // those conversations would silently pile up. Only the keyword path set this before.
+      escalatedAt: now,
       assignedToAi: false, // CRITICAL: stop AI from replying after escalation
       // An escalation means a customer needs a HUMAN now, so put it in front of
       // everyone currently on shift rather than only its assignee. Without this the

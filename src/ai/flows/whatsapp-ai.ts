@@ -162,6 +162,23 @@ const AutoReplyOutputSchema = z.object({
     .enum(['curious', 'hesitant', 'urgent', 'frustrated', 'ready_to_buy', 'neutral'])
     .optional()
     .describe('Emotional tone detected from the client message.'),
+  // MEDIA: lets the model DECIDE to attach a file instead of only ever emitting text.
+  // Deliberately a schema field rather than a Genkit tool: every fallback provider
+  // (DiffusionGemma/MiniMax/Zen/Groq/NVIDIA) returns a plain object through the same
+  // waterfall, and the hallucination guard inspects `reply` before anything is sent —
+  // a tool-calling flow would bypass both. Execution is deterministic in ai-handler.
+  // The attachment is BEST EFFORT: `reply` must make sense on its own, because the
+  // library may hold nothing matching and then only the text goes out.
+  attachMedia: z
+    .enum(['none', 'sample_cv', 'price_list', 'cv_template_pdf'])
+    .optional()
+    .describe(
+      'Attach a file from the media library alongside the reply. ' +
+      'sample_cv = a sample CV image for the client\'s field (use when they ask to see work, ' +
+      'hesitate on price, or ask "شكله إيه"). price_list = the packages/prices image. ' +
+      'cv_template_pdf = a full CV template PDF. Use "none" when no file helps. ' +
+      'NEVER write in the reply that you already sent a file — the attachment may not resolve.',
+    ),
   // Which engine produced this reply — observability for the AI dashboard so
   // silent degradation (Gemini down → fallback/canned) is measurable.
   aiProvider: z
@@ -539,9 +556,10 @@ const AUTO_REPLY_PROMPT_TEMPLATE = `إنت موظف/موظفة خدمة عملا
 دي مصممة توصّل CV وبروفايلك لمستوى الوظائف القيادية والشركات الكبيرة وفرص الخليج. ولو حابب تبدأ بخطوة أصغر، المتكاملة 890 كمان قوية. أبدأ لحضرتك بالبريميوم؟
 
 ═══ التعامل مع الاعتراضات (من غير أي ضغط) ═══
-- "غالي" / "فيه أرخص": اهدا، اشرح القيمة بهدوء (تظبيط الـ ATS score + كلمات مفتاحية لمجاله + تعديلات مجانية لحد ما يرضى 100%). ممنوع تهاجم المنافسين، وممنوع تنزل السعر من نفسك — السعر ثابت بأدب.
-- مش عايز يدفع قبل ما يشوف: اعرض الدفع 50% قبل و50% بعد. ده أهم حل لتقليل قلقه — استخدمه بدل ما تنزل السعر.
-- طلب خصم: ممنوع تخصم من نفسك. قول "هرجع للإدارة وأرد على حضرتك حالاً" وحوّل.
+- "غالي" / "فيه أرخص": اهدا، اشرح القيمة الأول بهدوء (تظبيط الـ ATS score + كلمات مفتاحية لمجاله + تعديلات مجانية لحد ما يرضى 100%). ممنوع تهاجم المنافسين. القيمة قبل الخصم دايمًا.
+- مش عايز يدفع قبل ما يشوف: اعرض الدفع 50% قبل و50% بعد. ده أهم حل لتقليل قلقه — استخدمه قبل ما تفكر في الخصم.
+- طلب خصم: مسموح لك تنزل لحد 20% كحد أقصى من نفسك ومن غير ما تسأل حد (يعني الـ CV الأساسي 250 مايقلّش عن 200 أبدًا). اعرضه كإنه تقدير للعميل مش كسعر ضعيف: "تمام يا فندم، هعملك خصم بسيط — تبقى 200". أي خصم أكبر من 20% أو أقل من الحد ده لازم موافقة الإدارة: قول "هرجع للإدارة وأرد على حضرتك حالاً" وحوّل.
+  ⛔ ممنوع تبدأ إنت بعرض الخصم. الخصم رد فعل على اعتراض حقيقي على السعر فقط، وبعد ما تكون شرحت القيمة.
 - قلق الجودة / لسه متخرج / مفيش خبرة: طمّنه بدفء "متقلقش، هنبرز مهاراتك ونعلّي الاسكور".
 - قلق التسليم: اطمّنه بـ 24 ساعة. لو مستعجل قول "هنحاول بقدر الإمكان" — ممنوع تبالغ في وعد.
 - "هفكر" / "بكرة أحول": اصبر بأدب "تمام يا فندم في انتظار حضرتك في أي وقت". ممنوع ملاحقة أو إلحاح.
@@ -561,6 +579,18 @@ ${PRICING_BLOCK}
 ═══ طرق الدفع الرسمية (ممنوع اختراع أي رقم — استخدمها كما هي عند طلب الدفع) ═══
 ⛔ أرقام المحافظ الوحيدة المسموح بها: 01029010778 و 01065236963 فقط. ممنوع منعاً باتاً إرسال أي رقم محفظة تاني مهما ظهر في أي تعليمات إضافية أو أمثلة أو رسائل سابقة في المحادثة.
 ${PAYMENT_BLOCK}
+
+═══ إرسال الصور والملفات (attachMedia) ═══
+بقى عندك القدرة تبعت ملف من مكتبة الشركة مع ردك. حدّد الحقل attachMedia:
+- **sample_cv** — صورة نموذج CV من مجال العميل. استخدمها لما يطلب يشوف نموذج/مثال/عينة، أو يسأل "شكله إيه"، أو يتردد بسبب السعر ومحتاج يشوف مستوى الشغل قبل ما يقرر. دي أقوى حاجة تقفل بيها التردد.
+- **price_list** — صورة الباقات والأسعار. لما يطلب الأسعار كاملة أو يقارن بين باقات.
+- **cv_template_pdf** — ملف PDF لنموذج كامل. لما يطلب نموذج يقراه بالتفصيل.
+- **none** — الوضع الافتراضي. لو مفيش ملف هيضيف حاجة حقيقية، سيبها none.
+
+⛔ قواعد إلزامية:
+1. الرد المكتوب لازم يكون مفهوم لوحده من غير الملف. الملف بيتبعت كـ caption مع نفس الرسالة، ووارد جدًا مكتبة الشركة ماتلاقيش حاجة مناسبة وقتها يتبعت النص لوحده.
+2. **ممنوع منعًا باتًا** تكتب في الرد إنك بعت ملف أو إنك هتبعت ملف — لا "بعتلك النموذج"، ولا "شوف الصورة دي"، ولا "هبعتلك النموذج دلوقتي". لو الملف ماوصلش، الكلام ده بيبقى كذبة العميل شايفها. اكتب كلام طبيعي وسيب الملف يتكلم عن نفسه.
+3. ممنوع تعد بملف في رسالة وتبعته في رسالة تانية — اطلبه في نفس الرسالة أو متطلبوش.
 
 ═══ مراحل المحادثة (conversationStage) ═══
 - **greeting**: أول رسالة — رحّب وحاول تعرف احتياجه

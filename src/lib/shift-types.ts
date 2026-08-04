@@ -10,9 +10,17 @@ export interface ShiftConfig {
   adminAlertThreshold: number;
 }
 
+/**
+ * Evening starts at 16:00 (owner decision 2026-08-04, "من الساعة 4 مساءً"), moved up from 17:00.
+ * 17:00 Cairo is the single busiest hour of the whole day (105 inbound messages in the last 100
+ * conversations) and 16:00 is second at 78 — both were falling into the tail of `morning`, whose
+ * roster is empty by then. Combined with eveningAiEnabled this gives the AI an unbroken
+ * 16:00 → 08:00 window. 08:00–09:00 remains outside every shift (`shift === null`), which
+ * findBestModerator already routes to the AI, so there is no coverage hole.
+ */
 export const DEFAULT_SHIFT_CONFIG: ShiftConfig = {
-  morning: { startHour: 9, endHour: 17 },
-  evening: { startHour: 17, endHour: 24 },
+  morning: { startHour: 9, endHour: 16 },
+  evening: { startHour: 16, endHour: 24 },
   night: { startHour: 0, endHour: 8 },
   timezone: 'Africa/Cairo',
   escalationMinutes: 10,

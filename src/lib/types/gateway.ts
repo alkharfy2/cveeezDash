@@ -28,6 +28,13 @@ export interface GatewayBrand {
   bubbleClass: string;
   badgeClass: string;
   aiEnabled: boolean;
+  /**
+   * Let the AI SEND on this brand's gateway numbers, not just draft (2026-08-04).
+   * Separate from `aiEnabled` on purpose: drafting is harmless, sending is what can get a
+   * moderator's PERSONAL WhatsApp banned. Absent = off, so brands created before this feature
+   * never start auto-sending on their own. See gateway-autosend.ts for the full guard list.
+   */
+  autoSendEnabled?: boolean;
   officialChannel: 'cveeez' | 'promptmaster' | null;
   isSeed?: boolean;
   createdBy?: string;

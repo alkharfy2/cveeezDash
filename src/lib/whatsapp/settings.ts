@@ -45,6 +45,20 @@ export interface DistributionSettings {
   aiScheduleStart: string;
   aiScheduleEnd: string;
   aiScheduleTimezone: string;
+  /**
+   * EVENING AI COVER (owner decision 2026-08-04): the evening moderators quit, and 66.5% of all
+   * inbound messages plus 70% of new leads land in the 16:00–08:00 Cairo window. Previously an
+   * empty EVENING roster left conversations assigned to nobody — measurably losing customers
+   * (worst observed wait: 34.5h; six threads ended on an unanswered customer message).
+   * With this on, an empty evening roster hands the conversation to the AI, exactly as the
+   * night shift already did.
+   *
+   * Defaults TRUE because it is the whole point of the change and a missing settings doc must
+   * not silently restore the behaviour that was losing the leads. It is still gated on the AI
+   * actually being enabled — see findBestModerator, which will not hand a conversation to a
+   * switched-off AI.
+   */
+  eveningAiEnabled: boolean;
 }
 
 export async function getDistributionSettings(): Promise<DistributionSettings> {
@@ -63,9 +77,14 @@ export async function getDistributionSettings(): Promise<DistributionSettings> {
       maxUnanswered: 5,
       autoPolicySendEnabled: true,
       aiScheduleEnabled: false,
-      aiScheduleStart: '10:00',
-      aiScheduleEnd: '20:00',
+      // Defaults now MATCH the AI's actual shift (16:00→08:00, overnight wrap is supported).
+      // They used to be 10:00–20:00, which silently contradicted "the AI covers the night":
+      // turning this switch on would have muted the AI during exactly the hours distribution
+      // hands it the conversations.
+      aiScheduleStart: '16:00',
+      aiScheduleEnd: '08:00',
       aiScheduleTimezone: 'Africa/Cairo',
+      eveningAiEnabled: true,
     };
   }
   const data = snap.data()!;
@@ -79,9 +98,10 @@ export async function getDistributionSettings(): Promise<DistributionSettings> {
     maxUnanswered: typeof data.maxUnanswered === 'number' && data.maxUnanswered > 0 ? data.maxUnanswered : 5,
     autoPolicySendEnabled: data.autoPolicySendEnabled ?? true,
     aiScheduleEnabled: data.aiScheduleEnabled ?? false,
-    aiScheduleStart: data.aiScheduleStart ?? '10:00',
-    aiScheduleEnd: data.aiScheduleEnd ?? '20:00',
+    aiScheduleStart: data.aiScheduleStart ?? '16:00',
+    aiScheduleEnd: data.aiScheduleEnd ?? '08:00',
     aiScheduleTimezone: data.aiScheduleTimezone ?? 'Africa/Cairo',
+    eveningAiEnabled: data.eveningAiEnabled ?? true,
   };
 }
 

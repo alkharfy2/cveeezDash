@@ -142,9 +142,28 @@ export async function findBestModerator(
     if (roster.shift === 'night' || roster.shift === null) {
       return { id: 'AI', name: 'AI Assistant', isAi: true };
     }
-    // Morning/evening with an empty roster is an operational fault (e.g. the sole
-    // evening moderator was deactivated). Leave the conversation UNASSIGNED so it
-    // stays visible in every moderator's queue, and make the gap loud.
+    // Owner decision (2026-08-04) — REVERSES the above for the EVENING only: the evening
+    // moderators quit, and that shift carries 66.5% of inbound messages and 70% of new leads.
+    // Leaving it unassigned was measurably losing customers, so an empty evening roster now
+    // goes to the AI too.
+    //
+    // Gated on the AI being switched ON. Handing a thread to a disabled AI would be strictly
+    // WORSE than leaving it unassigned: nobody would reply AND it would no longer show up as
+    // an unassigned conversation in the moderators' queues.
+    if (roster.shift === 'evening' && settings.eveningAiEnabled) {
+      const { getWhatsAppSettings } = await import('./settings');
+      const aiSettings = await getWhatsAppSettings().catch(() => null);
+      if (aiSettings?.aiEnabled) {
+        console.log('[distribution] empty evening roster → AI cover (eveningAiEnabled)');
+        return { id: 'AI', name: 'AI Assistant', isAi: true };
+      }
+      console.error(
+        '[distribution] empty evening roster and the AI is DISABLED — leaving unassigned so it stays visible',
+      );
+    }
+    // Morning (or evening with the AI off) with an empty roster is an operational fault.
+    // Leave the conversation UNASSIGNED so it stays visible in every moderator's queue,
+    // and make the gap loud.
     console.error(
       `[distribution] no moderator rostered for the '${roster.shift}' shift — conversation left unassigned`,
     );

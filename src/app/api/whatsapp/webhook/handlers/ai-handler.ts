@@ -965,10 +965,14 @@ export function scheduleAiProcessing(
             } catch { /* non-fatal */ }
 
             // Client Profile + Industry Detection — tailor tone & content
+            // Hoisted out of the try so the AI-decided media resolver below can pick an
+            // industry-matched sample without paying for another conversation read.
+            let detectedIndustry: string | undefined;
             try {
               const { detectClientProfile, formatProfileForPrompt } = await import('@/lib/client-profile');
               const detection = detectClientProfile(conversationHistory + ' ' + messageText);
               if (detection.confidence > 0) {
+                detectedIndustry = detection.industry;
                 const profileBlock = formatProfileForPrompt(detection);
                 if (profileBlock) {
                   starredExamples = starredExamples
@@ -1138,10 +1142,23 @@ export function scheduleAiProcessing(
               } catch { /* non-fatal */ }
             }
 
-            // AI-only experiment has NO assigned human to watch the suggestion queue, so a
-            // low-confidence reply (willAutoSend=false) would leave the customer in total silence
-            // with nobody alerted. Ping admins so someone steps in. (The hallucination/loop guards
-            // below alert on their own paths; this covers the plain low-confidence case.)
+            // No human is watching the suggestion queue, so a low-confidence reply
+            // (willAutoSend=false) would leave the customer in total silence with nobody alerted.
+            // Ping admins so someone steps in. (The hallucination/loop guards below alert on their
+            // own paths; this covers the plain low-confidence case.)
+            //
+            // Widened 2026-08-04 from "AI-only experiment" to ANY conversation the AI owns: with
+            // the AI running the 16:00–08:00 shift, an ordinary AI-assigned conversation has
+            // exactly as little human supervision as an experiment one did.
+            const aiIsUnsupervised = isAiOnlyExperiment || convIsAiAssigned;
+            if (aiIsUnsupervised && !willAutoSend) {
+              // Tell the customer something rather than going quiet, and put the conversation
+              // in the morning queue. Cooldown + queueing live in the helper.
+              try {
+                const { sendHoldingReplyAndQueue } = await import('@/lib/ai-holding-reply');
+                await sendHoldingReplyAndQueue({ conversationId, waId, reason: 'low_confidence' });
+              } catch { /* non-fatal */ }
+            }
             if (isAiOnlyExperiment && !willAutoSend) {
               try {
                 // Throttle to once / 30 min per conversation so a persistently-unsure chat doesn't
@@ -1191,6 +1208,12 @@ export function scheduleAiProcessing(
                       includeAdmins: true,
                     });
                   } catch { /* non-fatal */ }
+                  // Say SOMETHING and queue for morning — an admin push is invisible to the
+                  // customer, and at 3am there is nobody to act on it.
+                  try {
+                    const { sendHoldingReplyAndQueue } = await import('@/lib/ai-holding-reply');
+                    await sendHoldingReplyAndQueue({ conversationId, waId, reason: 'hallucination_guard' });
+                  } catch { /* non-fatal */ }
                   return; // do not send the bad reply
                 }
               } catch (gErr) { console.warn('Hallucination guard failed (non-fatal):', gErr); }
@@ -1221,6 +1244,10 @@ export function scheduleAiProcessing(
                     event: 'whatsapp_low_confidence',
                     includeAdmins: true,
                   });
+                } catch { /* non-fatal */ }
+                try {
+                  const { sendHoldingReplyAndQueue } = await import('@/lib/ai-holding-reply');
+                  await sendHoldingReplyAndQueue({ conversationId, waId, reason: 'repeat_loop' });
                 } catch { /* non-fatal */ }
                 return; // do not send the repeated reply
               }
@@ -1296,9 +1323,29 @@ export function scheduleAiProcessing(
               const { sendTextMessage, sendMediaByIdMessage, uploadMedia } = await import('@/lib/whatsapp-api');
               const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');
 
+              // AI-DECIDED MEDIA: the model asked for an attachment via `attachMedia`.
+              // Resolved BEFORE sending so the reply rides along as the caption (one message,
+              // the way a human sends a sample) and so a resolution miss degrades silently to
+              // plain text — the prompt forbids the reply from claiming a file was sent, so a
+              // miss is invisible to the client rather than a broken promise.
+              let aiMediaItem: Awaited<ReturnType<typeof import('@/lib/ai-media-send').resolveAiMedia>> = null;
+              if (replyResult.attachMedia && replyResult.attachMedia !== 'none') {
+                try {
+                  const { resolveAiMedia } = await import('@/lib/ai-media-send');
+                  aiMediaItem = await resolveAiMedia(replyResult.attachMedia, {
+                    industry: detectedIndustry,
+                    brandScope: 'global',
+                  });
+                  console.log(
+                    `[ai-media] ${replyResult.attachMedia} for ${conversationId} → ` +
+                    (aiMediaItem ? `sending "${aiMediaItem.name}"` : 'no library match, text only'),
+                  );
+                } catch (mErr) { console.warn('[ai-media] resolve threw', mErr); }
+              }
+
               // VOICE REPLY: if client sent audio + voice replies enabled → reply with voice
               let waMessageId: string;
-              let messageType: 'text' | 'audio' = 'text';
+              let messageType: 'text' | 'audio' | 'image' | 'document' = 'text';
               try {
                 const { generateVoiceReply, shouldSendVoiceReply } = await import('@/lib/voice-reply');
                 if (shouldSendVoiceReply({
@@ -1316,6 +1363,16 @@ export function scheduleAiProcessing(
                   } else {
                     waMessageId = await sendTextMessage(waId, finalReply);
                   }
+                } else if (aiMediaItem) {
+                  // Media + reply as caption = one message, like a moderator sending a sample.
+                  const { sendAiMediaOfficial } = await import('@/lib/ai-media-send');
+                  const sent = await sendAiMediaOfficial(waId, aiMediaItem, finalReply);
+                  if (sent) {
+                    waMessageId = sent.waMessageId;
+                    messageType = sent.type;
+                  } else {
+                    waMessageId = await sendTextMessage(waId, finalReply);
+                  }
                 } else {
                   waMessageId = await sendTextMessage(waId, finalReply);
                 }
@@ -1327,7 +1384,19 @@ export function scheduleAiProcessing(
               await saveOutboundMessage({
                 to: waId,
                 type: messageType,
-                content: { text: finalReply }, // keep text for display + transcription record
+                content: {
+                  text: finalReply, // keep text for display + transcription record
+                  // When the AI attached a library file, record it so the dashboard renders the
+                  // actual image/document instead of a bare caption.
+                  ...(aiMediaItem && (messageType === 'image' || messageType === 'document')
+                    ? {
+                      mediaUrl: aiMediaItem.r2Url,
+                      mimeType: aiMediaItem.mimeType,
+                      fileName: aiMediaItem.name,
+                      caption: finalReply,
+                    }
+                    : {}),
+                },
                 waMessageId,
                 sentBy: aiSentBy,
                 aiProvider: replyResult.aiProvider || 'gemini', // internal badge: which engine replied
@@ -1335,6 +1404,22 @@ export function scheduleAiProcessing(
 
               // Release the debounce lock now that the reply has actually been sent.
               await clearPendingReply(conversationId);
+
+              // NIGHT-SHIFT OBSERVABILITY: one merge-increment on a per-day doc so the owner can
+              // answer "what did the AI do while I was asleep?" without scanning conversations.
+              // Same doc the holding-reply helper writes its `stuck.*` counters to.
+              try {
+                const { FieldValue: FvNight, Timestamp: TsNight } = await import('firebase-admin/firestore');
+                const { getFirestore: getFsNight } = await import('firebase-admin/firestore');
+                const dayKeyNight = new Intl.DateTimeFormat('en-CA', {
+                  timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',
+                }).format(new Date());
+                await getFsNight().collection('ai_night_activity').doc(dayKeyNight).set({
+                  sent: FvNight.increment(1),
+                  ...(messageType !== 'text' ? { [`media.${messageType}`]: FvNight.increment(1) } : {}),
+                  updatedAt: TsNight.now(),
+                }, { merge: true });
+              } catch { /* non-fatal */ }
 
               // QUOTE SIGNAL: if the auto-sent reply contains a price, flag that this lead
               // has been quoted. The smart follow-up engine uses this to build the

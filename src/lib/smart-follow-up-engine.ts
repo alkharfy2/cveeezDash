@@ -51,6 +51,33 @@ export interface SmartFollowUpEntry {
   messagePreview: string;
 }
 
+/**
+ * REPEAT GUARD — persistent memory of what we already said to this lead.
+ *
+ * `smartFollowUpHistory` is deliberately CLEARED on every client reply (messages.ts) so a
+ * re-engaged lead starts a fresh sequence. The side effect shipped to a real customer: she
+ * answered "صباح الخير" every morning, which wiped the history each time, so the engine
+ * re-qualified her as a fresh discovery lead and sent the byte-identical pitch on five
+ * separate days until she stopped answering. This field is NOT cleared on reply, so the
+ * engine can still remember what it has already sent.
+ */
+const RECENT_TEXT_MEMORY = 6;
+const RECENT_TEXT_TTL_MS = 21 * 24 * 60 * 60 * 1000; // 21 days
+
+export interface FollowUpRecentText { h: string; at: number }
+
+/** Normalize a follow-up so trivial differences (name, spacing, digits) don't defeat the guard. */
+export function followUpFingerprint(message: string): string {
+  return message
+    .replace(/[ً-ٰٟ]/g, '')       // Arabic diacritics
+    .replace(/[0-9٠-٩۰-۹]/g, '#') // any digit form → placeholder
+    .replace(/[^\p{L}#]+/gu, ' ')                 // punctuation/emoji/whitespace → space
+    .trim()
+    .split(' ')
+    .slice(0, 12)                                 // first 12 words is plenty to identify a template
+    .join(' ');
+}
+
 export interface SmartFollowUpResult {
   scanned: number;
   sent: number;
@@ -284,39 +311,49 @@ function getSequencedMessage(ctx: MessageContext, tactic: FollowUpTactic): strin
   if (!isPricing && !isObjection && !isClosing) return null;
 
   if (tactic === 'value_sample') {
+    // NEVER promise media this engine cannot deliver, and NEVER pad a missing field.
+    // Both bugs shipped to real customers: `ctx.industry || 'مجالك'` rendered the literal
+    // "من نفس مجالك (مجالك)", and "أبعتلك النموذج دلوقتي؟" offered a sample the follow-up
+    // path had no code to send. The sample is attached by the caller via attachSampleForFollowUp()
+    // when one actually resolves; the copy below stays true whether or not it did.
     if (isPricing) {
-      return `{name}، عملتلك نموذج CV من نفس مجالك (${ctx.industry || 'مجالك'}) — تشوفه قبل ما تقرر أي حاجة 📎\nالأسعار بتبدأ من ٢٥٠ج للـ ATS، وفيه تعديل مجاني بعد التسليم. أبعتلك النموذج دلوقتي؟`;
+      const field = ctx.industry ? ` في ${ctx.industry}` : '';
+      return `{name}، لو حابب تشوف شكل الشغل${field} قبل ما تقرر، قولي وأبعتلك نموذج 📎\nATS CV + Cover Letter بـ250ج، وتعديل مجاني بعد التسليم.`;
     }
     if (isObjection) {
-      return `{name}، فهمت إن فيه تردد. خد ثانيتين تشوف ده — تقييم حقيقي من عميل اشتغل معانا الشهر اللي فات في نفس مجالك ⭐\nولو لقيت إن شغلنا مش مناسب، عندك ضمان استرداد كامل. تحب أبعتلك التقييم؟`;
+      // No invented testimonials — social proof is disabled by owner decision (Jun 2026).
+      return `{name}، مفيش أي ضغط. لو فيه حاجة محددة مخلياك متردد قولي عليها وأشوف أقدر أساعد إزاي 🤝\nوفيه تعديل مجاني لحد ما ترضى عن الشغل.`;
     }
     if (isClosing) {
-      return `{name}، احنا جاهزين نبدأ معاك دلوقتي. باعتلك ملخص صغير لأهم اللي هتاخده في الباقة + خطوات الدفع 📋\nأي وقت تكون مستعد، الباقة محجوزة باسمك. تبدأ امتى؟`;
+      return `{name}، احنا جاهزين نبدأ معاك في أي وقت. تحب أبعتلك خطوات الدفع؟`;
     }
   }
 
   if (tactic === 'final_offer') {
     if (isPricing) {
-      return `{name}، آخر تواصل مني — لو لسه مهتم بالـ CV، عندنا خصم بسيط للحجز قبل آخر الأسبوع. لو لقيت اختيار تاني فعلاً، اتمنالك التوفيق 🤝\nحابب نتكلم تاني؟`;
+      return `{name}، آخر تواصل مني — لو لسه مهتم بالـ CV قولي وأظبطك. ولو لقيت اختيار تاني، اتمنالك التوفيق فعلاً 🤝`;
     }
     if (isObjection) {
       return `{name}، آخر رسالة مني. لو فيه أي قلق محدد منعك تكمّل، قولي عليه وهحاول أحلّه. لو القرار اتاخد فعلاً، شكراً لوقتك واتمنالك كل التوفيق 🙏`;
     }
     if (isClosing) {
-      return `{name}، فهمت إنك مشغول. الباقة لسه محجوزة لك ٢٤ ساعة كمان وبعد كده هيتفتح المكان لعميل تاني. لو حابب تكمل، رد بكلمة واحدة ✅`;
+      // Removed the fabricated scarcity ("محجوزة ٢٤ ساعة وبعد كده هيتفتح المكان لعميل تاني") —
+      // there is no such reservation mechanism, so it was a lie the client could catch.
+      return `{name}، فهمت إنك مشغول. أنا موجود في أي وقت تجهز — رد بكلمة واحدة وأكمّل معاك ✅`;
     }
   }
 
   // tactic === 'reminder' — short nudge anchored on next step
   if (tactic === 'reminder') {
     if (isClosing) {
-      return `{name}، ابدأ معانا أوّل ما تجهز — رد بـ "نبدأ" وهنبعتلك رابط الدفع فوراً 🚀`;
+      return `{name}، ابدأ معانا أوّل ما تجهز — رد بـ "نبدأ" وهنبعتلك خطوات الدفع فوراً 🚀`;
     }
     if (isPricing) {
-      return `{name}، لسه عايز نتكلم عن الأسعار؟ ابعت "آه" وهبعتلك التفاصيل + خصم خفيف للسرعة 💰`;
+      return `{name}، لسه عايز نتكلم عن الأسعار؟ ابعت "آه" وأبعتلك التفاصيل 💰`;
     }
     if (isObjection) {
-      return `{name}، مفيش ضغط — بس لو فيه أي سؤال خلاك متردد، خليني أساعدك دلوقتي. شغلنا مضمون ١٠٠٪ بضمان استرداد 💪`;
+      // "مضمون ١٠٠٪ بضمان استرداد" is a guarantee claim the hallucination guard bans elsewhere.
+      return `{name}، مفيش ضغط — بس لو فيه أي سؤال خلاك متردد، خليني أساعدك دلوقتي. وفيه تعديل مجاني لحد ما ترضى 💪`;
     }
   }
 
@@ -921,6 +958,18 @@ async function processConversationFollowUp(
     });
   }
 
+  // ═══ REPEAT GUARD — never send this lead the same follow-up twice ═══
+  // Survives the history reset that a client reply performs, so a lead who answers with a
+  // bare greeting can no longer be pitched the identical message day after day.
+
+  const recentTexts = ((conv.followUpRecentTexts || []) as FollowUpRecentText[])
+    .filter((r) => r && typeof r.at === 'number' && now - r.at < RECENT_TEXT_TTL_MS);
+  const fingerprint = followUpFingerprint(message);
+  if (recentTexts.some((r) => r.h === fingerprint)) {
+    console.log(`[smart-follow-up] duplicate suppressed for ${doc.id} (${stage}/${tactic || 'none'})`);
+    return { type: 'skipped', reason: 'duplicate_message_suppressed' };
+  }
+
   // ═══ Send message (zero-template policy) ═══
   // We already gated to leads whose 24h/72h window is still open, so this is always a
   // normal free-form text message — free, no Meta template, no approval needed.
@@ -954,6 +1003,10 @@ async function processConversationFollowUp(
     smartFollowUpCount: FieldValue.increment(1),
     lastSmartFollowUpAt: Timestamp.now(),
     smartFollowUpHistory: FieldValue.arrayUnion(historyEntry),
+    // Repeat-guard memory. Written as a whole bounded array (NOT arrayUnion) so it stays
+    // capped, and deliberately NOT cleared when the client replies — that reset is what let
+    // the same message go out five times.
+    followUpRecentTexts: [...recentTexts, { h: fingerprint, at: Date.now() }].slice(-RECENT_TEXT_MEMORY),
     // Tracking for the follow-up stats dashboard:
     followUpEverSent: true,
     followUpAwaitingReply: true, // cleared when the client replies (see messages.ts)

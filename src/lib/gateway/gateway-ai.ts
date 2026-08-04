@@ -194,6 +194,65 @@ export async function generateAndSaveGatewaySuggestion(
       suggestedAction: result.suggestedAction,
       aiProvider: result.aiProvider,
     });
+
+    // AUTO-SEND (owner decision 2026-08-04): the evening moderators whose personal numbers these
+    // are have quit, so a draft nobody clicks is a customer nobody answers. Every guard lives in
+    // canGatewayAutoSend and fails closed — the draft above is already saved, so a refusal here
+    // simply leaves the normal suggestion behaviour intact.
+    try {
+      const { canGatewayAutoSend, recordGatewayAutoSend, recordGatewayAutoSendFailure } =
+        await import('./gateway-autosend');
+      const decision = await canGatewayAutoSend({
+        brandId,
+        session: channelNumberId,
+        conversationId,
+        confidence: result.confidence,
+        runtimeBrands,
+      });
+      if (!decision.allowed) {
+        console.log(`[gateway-autosend] holding as suggestion for ${conversationId}: ${decision.reason}`);
+        return;
+      }
+
+      const customerPhone = (convData?.clientPhone as string | undefined) || '';
+      if (!customerPhone) {
+        console.warn(`[gateway-autosend] no clientPhone on ${conversationId} — cannot auto-send`);
+        return;
+      }
+
+      // Escalation/opt-out must block an automated send exactly as they do on the official line.
+      if (convData?.escalated === true || convData?.optedOut === true || convData?.aiPaused === true) {
+        console.log(`[gateway-autosend] ${conversationId} is escalated/paused/opted-out — suggestion only`);
+        return;
+      }
+
+      const { sendWahaText } = await import('./waha-client');
+      const { saveGatewayOutboundMessage } = await import('./save');
+      let providerMessageId: string | null = null;
+      try {
+        providerMessageId = await sendWahaText(channelNumberId, customerPhone, result.reply);
+      } catch (sendErr) {
+        await recordGatewayAutoSendFailure(channelNumberId);
+        console.error(`[gateway-autosend] send failed on ${channelNumberId}:`, sendErr);
+        return;
+      }
+
+      await saveGatewayOutboundMessage({
+        session: channelNumberId,
+        brandId,
+        channelNumberDisplay: (convData?.channelNumberDisplay as string | undefined) || null,
+        customerPhone,
+        conversationId,
+        text: result.reply,
+        providerMessageId: providerMessageId || '',
+        sentBy: 'ai-gateway',
+        sentByName: 'AI',
+      });
+      await recordGatewayAutoSend(channelNumberId, conversationId);
+      console.log(`[gateway-autosend] auto-sent on ${channelNumberId} for ${conversationId}`);
+    } catch (autoErr) {
+      console.error('[gateway-autosend] auto-send path failed (non-fatal):', autoErr);
+    }
   } catch (err) {
     console.error('[gateway-ai] suggestion generation failed (non-fatal):', err);
   }
