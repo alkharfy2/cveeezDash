@@ -101,6 +101,8 @@ let markLatestCalls = 0;
 let assistVerdict: { kind: 'answer' | 'question' | 'needs_human'; reply: string } | null =
   { kind: 'answer', reply: '' };
 let assistCalls = 0;
+/** Which field the client is fixing at the confirmation step. */
+let correctionResult: { field: string; value: string } | null = null;
 /** What the cveeez.net bridge is pretending to do this test. */
 let previewResult: { sentPreview: boolean; error?: string } | null = { sentPreview: true };
 let previewCalls = 0;
@@ -128,6 +130,7 @@ const testDeps: Deps = {
   async debounceText() { return debounceWins; },
   async markLatest() { markLatestCalls++; },
   async assistTurn() { assistCalls++; return assistVerdict; },
+  async extractCorrection() { return correctionResult; },
   async generatePreview() {
     previewCalls++;
     return previewResult;
@@ -166,6 +169,7 @@ function reset(conv: Record<string, unknown> = {}) {
   markLatestCalls = 0;
   assistVerdict = { kind: 'answer', reply: '' };
   assistCalls = 0;
+  correctionResult = null;
   previewResult = { sentPreview: true };
   previewCalls = 0;
   importResult = {};
@@ -276,9 +280,16 @@ async function main() {
     clientEducation: 'جامعة الخرطوم 2016',
     clientEmail: 'hoyam@example.com',
   };
+  /**
+   * Complete AND already approved by the client.
+   *
+   * Nothing is built until they have seen their own data and said yes, so any
+   * test about GENERATION starts from the far side of that gate.
+   */
+  const APPROVED = { ...COMPLETE, __confirmed: '1' };
 
   await test('complete data generates the teaser and does NOT bother a human', async () => {
-    reset(nearlyDone(COMPLETE));
+    reset(nearlyDone(APPROVED));
     const r = await runFunnelTurn({ ...BASE, messageText: 'Excel و HRIS' });
     assert.equal(r.handled, true);
     assert.equal(previewCalls, 1, 'the bridge must be called');
@@ -289,7 +300,7 @@ async function main() {
   await test('the brief is saved even when the bridge is unreachable', async () => {
     // Five days of chat distilled into a structured record must not depend on
     // cveeez.net being up.
-    reset(nearlyDone(COMPLETE));
+    reset(nearlyDone(APPROVED));
     previewResult = { sentPreview: false, error: 'bridge_not_configured' };
     const r = await runFunnelTurn({ ...BASE, messageText: 'خلاص' });
     assert.equal(r.handled, true);
@@ -297,7 +308,7 @@ async function main() {
   });
 
   await test('a failed render falls back to a human, with the reason attached', async () => {
-    reset(nearlyDone(COMPLETE));
+    reset(nearlyDone(APPROVED));
     previewResult = { sentPreview: false, error: 'chromium exploded' };
     const r = await runFunnelTurn({ ...BASE, messageText: 'خلاص' });
     assert.equal(r.escalated, true, 'the client must not be left waiting for a file');
@@ -861,7 +872,7 @@ async function main() {
     // The graph's terminal text is true when a HUMAN produces the CV, and
     // flatly contradictory next to an image that just said "pay 150 to
     // unlock" — the client would not know which of the two is real.
-    reset(nearlyDone(COMPLETE));
+    reset(nearlyDone(APPROVED));
     const r = await runFunnelTurn({ ...BASE, messageText: 'خلاص' });
     assert.equal(r.handled, true);
     const texts = sent.map((s) => s.text).join('\n');
@@ -1026,7 +1037,7 @@ async function main() {
     // shows as escalated to a moderator, and each new inbound retries the
     // generation, fails again, and mints another escalation — a silent flood
     // during exactly the outage the team is already handling.
-    reset(nearlyDone(COMPLETE));
+    reset(nearlyDone(APPROVED));
     previewResult = { sentPreview: false, error: 'chromium exploded' };
     await runFunnelTurn({ ...BASE, messageText: 'خلاص' });
     assert.equal(patched('escalated'), true);
@@ -1067,7 +1078,7 @@ async function main() {
     // of a long flow, at the moment they expected their CV, and got silence —
     // and the conversation was now flagged escalated, so nothing automated
     // would ever speak again either.
-    reset(nearlyDone(COMPLETE));
+    reset(nearlyDone(APPROVED));
     previewResult = { sentPreview: false, error: 'chromium exploded' };
     await runFunnelTurn({ ...BASE, messageText: 'خلاص' });
     assert.ok(sent.length > 0, 'silence at the finish line is the worst possible outcome');
@@ -1105,6 +1116,47 @@ async function main() {
     lockReadThrows = false;
     assert.equal(r.handled, false, 'stand down and let the normal AI answer');
     assert.equal(sent.length, 0, 'nothing may go out on a lock we do not hold');
+  });
+
+  console.log('\n── "here is what I understood — right?" ──');
+
+  await test('nothing is built until the client confirms their own data', async () => {
+    // The only full refund in 100 buyer conversations came from correcting data
+    // AFTER payment: "راجع المحادثه من الاول حضرتك" → "ارسل لي المبلغ".
+    reset(nearlyDone(COMPLETE));
+    await runFunnelTurn({ ...BASE, messageText: 'خلاص' });
+    assert.equal(previewCalls, 0, 'no CV before they have seen the data');
+    const shown = sent.map((s) => s.text).join('\n');
+    assert.ok(shown.includes('البيانات اللي هظبط بيها سيرتك'), 'show it back to them');
+    assert.ok(shown.includes(COMPLETE.clientName), 'with their actual answers in it');
+  });
+
+  await test('"تمام" builds the CV', async () => {
+    reset(nearlyDone({ ...COMPLETE, __confirmPending: '1' }));
+    await runFunnelTurn({ ...BASE, messageText: 'تمام' });
+    assert.equal(previewCalls, 1, 'approval starts the build');
+  });
+
+  await test('"دة مش اسمى" fixes the field instead of printing it', async () => {
+    // Verbatim from the 3 Aug test run, where a question had been stored as her
+    // name and she only found out from the preview.
+    reset(nearlyDone({ ...COMPLETE, __confirmPending: '1' }));
+    correctionResult = { field: 'clientName', value: 'هدير عبدالرحمن مصطفى' };
+    await runFunnelTurn({ ...BASE, messageText: 'دة مش اسمى، انا هدير عبدالرحمن مصطفى' });
+    const vars = patched('funnelState.vars') as Record<string, string>;
+    assert.equal(vars.clientName, 'هدير عبدالرحمن مصطفى');
+    assert.equal(previewCalls, 0, 'and it re-confirms before building');
+    assert.ok(sent.some((s) => s.text.includes('ظبطتها')));
+  });
+
+  await test('an unclear correction goes to a human, never to a guess', async () => {
+    // Overwriting the wrong field prints the mistake on a CV they are about to
+    // pay for — worse than any delay.
+    reset(nearlyDone({ ...COMPLETE, __confirmPending: '1' }));
+    correctionResult = null;
+    const r = await runFunnelTurn({ ...BASE, messageText: 'في حاجة غلط' });
+    assert.equal(r.escalated, true);
+    assert.equal(previewCalls, 0);
   });
 
   console.log('\n── the free CV critique (the corpus\'s best closer) ──');

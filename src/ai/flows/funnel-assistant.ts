@@ -92,6 +92,67 @@ const SYSTEM = `انت مساعد في شركة CVeeez المصرية بتعمل
 - متكررش السؤال في آخر ردك — النظام هيبعته لوحده بعدك.
 - لو kind = answer سيب reply فاضية "".`;
 
+const CorrectionOutputSchema = z.object({
+  field: z
+    .string()
+    .describe(
+      'Which collected field the client is correcting. One of: clientName, clientJobTitle, '
+      + 'clientExperience, clientEducation, clientEmail, clientSkills, englishLevel, '
+      + 'clientLinkedIn, achievements, clientCountry. Empty string if you cannot tell.',
+    ),
+  value: z.string().describe('The corrected value, exactly as the client gave it. Empty if unclear.'),
+});
+export type CorrectionOutput = z.infer<typeof CorrectionOutputSchema>;
+
+/**
+ * Work out which field a correction refers to, and the new value.
+ *
+ * Used only at the confirmation step, where the client has been shown their
+ * collected data and told to say what is wrong. "دة مش اسمى، انا هدير عبدالرحمن"
+ * has to become { field: clientName, value: "هدير عبدالرحمن" } — that exact
+ * sentence was written by a real tester staring at a preview built from a
+ * question stored as her name.
+ *
+ * Returns null when it cannot tell, and the caller then hands over to a human
+ * rather than guessing which field to overwrite.
+ */
+export async function extractCorrection(
+  collected: Record<string, string>,
+  clientMessage: string,
+): Promise<CorrectionOutput | null> {
+  const shown = Object.entries(collected)
+    .filter(([k, v]) => !k.startsWith('__') && v)
+    .map(([k, v]) => `${k}: ${v}`)
+    .join('\n');
+
+  const prompt = `العميل شاف البيانات اللي جمعناها منه وقال إن فيه حاجة غلط. حدد **أنهي حقل** بيصححه و**القيمة الجديدة**.
+
+البيانات المعروضة عليه:
+${shown}
+
+رسالة العميل: ${clientMessage}
+
+قواعد:
+- ارجع اسم الحقل بالإنجليزي زي ما هو فوق بالظبط.
+- القيمة الجديدة زي ما العميل كتبها بالظبط — متعيدش صياغة ومتضيفش حاجة.
+- لو مش واضح أنهي حقل، أو العميل بيتكلم عن حاجة تانية خالص، سيب field فاضي "".
+- لو العميل بيصحح أكتر من حقل، اختار الحقل الأوضح بس.`;
+
+  const pool = getGeminiAiPool(GEMINI_MODELS[0]);
+  const instances = pool.length ? pool : [ai];
+
+  for (const instance of instances.slice(0, 2)) {
+    try {
+      const { output } = await instance.generate({ output: { schema: CorrectionOutputSchema }, prompt });
+      if (!output?.field?.trim() || !output.value?.trim()) continue;
+      return output;
+    } catch (err) {
+      console.warn('[funnel-assistant] correction failed', err instanceof Error ? err.message : err);
+    }
+  }
+  return null;
+}
+
 /**
  * Decide whether the client's message answers the question, and draft a reply.
  *

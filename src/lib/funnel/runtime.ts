@@ -24,7 +24,7 @@ import {
 } from './engine';
 import { checkCompleteness, collectedFactKeys, answeredAsNone, type CvDataInput } from './completeness';
 import type { FunnelAction, FunnelFlow } from './schema';
-import { normalizeDigits, normalizeText } from './arabic';
+import { normalizeDigits, normalizeText, normalizeLoose } from './arabic';
 
 export interface FunnelTurnInput {
   conversationId: string;
@@ -100,6 +100,53 @@ const GAP_FIELDS = '__gapFields';
 
 /** The CV critique goes out ONCE. Repeated, it reads as a form letter. */
 const CRITIQUE_SENT = '__critiqueSent';
+
+/**
+ * "Here is what I understood — right?" — shown once, before anything is built.
+ *
+ * All five reviewers of the 100-buyer corpus asked for this independently, and
+ * the transcripts show why twice over:
+ *
+ *   • The ONLY full refund in the dataset came from re-asking data AFTER
+ *     payment. The client's reply was "راجع المحادثه من الاول حضرتك", then
+ *     "شكرا لك ارسل لي المبلغ على نفس الرقم".
+ *   • Our own tester watched a preview come back with a question printed where
+ *     her name should be, and wrote "دة مش اسمى".
+ *
+ * Both are the same failure: nobody checked the data with the client while it
+ * was still free to fix. The humans who closed these sales did exactly that —
+ * "برجاء مراجعة البيانات التالية للتأكيد قبل البدء".
+ */
+const CONFIRM_PENDING = '__confirmPending';
+const CONFIRMED = '__confirmed';
+
+/** Labels for the confirmation summary — the client's words, in their order. */
+const FIELD_LABELS: Array<[string, string]> = [
+  ['clientName', 'الاسم'],
+  ['clientJobTitle', 'الوظيفة'],
+  ['clientExperience', 'الخبرات'],
+  ['clientEducation', 'المؤهل'],
+  ['clientEmail', 'الإيميل'],
+  ['clientSkills', 'المهارات'],
+  ['englishLevel', 'الإنجليزي'],
+  ['clientLinkedIn', 'لينكدإن'],
+  ['clientCountry', 'الدولة'],
+];
+
+function buildConfirmMessage(vars: Record<string, string>): string {
+  const lines = FIELD_LABELS
+    .filter(([k]) => vars[k]?.trim() && !answeredAsNone(vars[k]))
+    .map(([k, label]) => `• ${label}: ${vars[k].trim().replace(/\s+/g, ' ').slice(0, 160)}`);
+
+  return [
+    'قبل ما أبدأ — دي البيانات اللي هظبط بيها سيرتك:',
+    '',
+    ...lines,
+    '',
+    'لو كله تمام ابعتلي "تمام" وهبدأ فورًا ✍️',
+    'ولو في حاجة غلط، اكتبلي الصح وأنا أظبطها.',
+  ].join('\n');
+}
 
 /**
  * A numbered list marker at the start of a line: "1)", "٢-", "3.".
@@ -582,6 +629,17 @@ export interface FunnelDeps {
    * PROVES somebody read it.
    */
   critiqueCv(mediaId: string, mimeType: string): Promise<string | null>;
+  /**
+   * At the confirmation step: which field is the client correcting, and to what?
+   *
+   * Returns null when it cannot tell — and the caller then hands over rather
+   * than guessing, because overwriting the wrong field prints the mistake on a
+   * CV somebody is about to pay for.
+   */
+  extractCorrection(
+    collected: Record<string, string>,
+    clientMessage: string,
+  ): Promise<{ field: string; value: string } | null>;
 }
 
 const defaultDeps: FunnelDeps = {
@@ -666,6 +724,11 @@ const defaultDeps: FunnelDeps = {
   async assistTurn(input) {
     const { assistFunnelTurn } = await import('@/ai/flows/funnel-assistant');
     return assistFunnelTurn(input);
+  },
+
+  async extractCorrection(collected, clientMessage) {
+    const { extractCorrection } = await import('@/ai/flows/funnel-assistant');
+    return extractCorrection(collected, clientMessage);
   },
 
   async markLatest(conversationId) {
@@ -872,9 +935,18 @@ async function runActions(
   deps: FunnelDeps,
   actions: FunnelAction[],
   ctx: { conversationId: string; waId: string; clientName?: string; vars: Record<string, string> },
-): Promise<{ extra: OutboundMessage[]; blockedByGaps: boolean; escalated: boolean; sentPreview: boolean }> {
+): Promise<{
+  extra: OutboundMessage[];
+  /** Data is MISSING — ask for it and park. */
+  blockedByGaps: boolean;
+  /** Data is complete but unapproved — show it back and park. */
+  awaitingConfirm: boolean;
+  escalated: boolean;
+  sentPreview: boolean;
+}> {
   const extra: OutboundMessage[] = [];
   let blockedByGaps = false;
+  let awaitingConfirm = false;
   let escalated = false;
   let sentPreview = false;
 
@@ -923,6 +995,18 @@ async function runActions(
       // and have it invent a whole person. The anti-hallucination rule is the
       // owner's, not the flow author's, so it is enforced where generation
       // actually happens rather than trusted to the shape of the graph.
+      // ── Check the data with the client BEFORE building anything ────
+      // Free to fix here; after payment it is a refund. See CONFIRM_PENDING.
+      if (ctx.vars[CONFIRMED] !== '1') {
+        extra.push({ kind: 'text', text: buildConfirmMessage(ctx.vars) });
+        ctx.vars[CONFIRM_PENDING] = '1';
+        // NOT blockedByGaps: nothing is missing. Reusing that flag set
+        // GAPS_PENDING, so the next reply — an approval — would have been
+        // parsed as an answer to a question nobody asked.
+        awaitingConfirm = true;
+        break;
+      }
+
       const guard = checkCompleteness(varsToCvData(ctx.vars, { forGate: true }));
       if (!guard.canGenerate) {
         console.warn('[funnel/runtime] request_cv_generate blocked — flow reached it without a completeness check');
@@ -1005,7 +1089,7 @@ async function runActions(
     }
   }
 
-  return { extra, blockedByGaps, escalated, sentPreview };
+  return { extra, blockedByGaps, awaitingConfirm, escalated, sentPreview };
 }
 
 /**
@@ -1406,6 +1490,56 @@ export async function runFunnelTurn(
     const interruptResult = await handleInterrupt(deps, input, prior, flow, convRef, () => { anythingSent = true; });
     if (interruptResult) return interruptResult;
 
+    // ── The confirmation reply ─────────────────────────────────────────
+    // They are looking at their own data. "تمام" builds it; anything else is a
+    // correction, and correcting it HERE is free — the same correction after
+    // payment produced the only refund in 100 conversations.
+    if (prior && prior.vars[CONFIRM_PENDING] === '1' && !input.hasMedia) {
+      const said = normalizeLoose(input.messageText || '');
+      const approves = /^(تمام|تمم|ماشي|اوك|أوك|ok|okay|ايوه|أيوه|ايوا|نعم|اه|اها|كله تمام|تمام كده|صح|مظبوط|يلا|كمل|ابدا)(\s|$)/.test(said);
+
+      if (approves) {
+        prior.vars[CONFIRMED] = '1';
+        delete prior.vars[CONFIRM_PENDING];
+        // Fall through: the graph re-runs the generate action, which now passes.
+      } else if (said) {
+        const fix = await deps.extractCorrection(prior.vars, input.messageText).catch(() => null);
+        if (fix && FIELD_LABELS.some(([k]) => k === fix.field)) {
+          prior.vars[fix.field] = fix.value;
+          const label = FIELD_LABELS.find(([k]) => k === fix.field)![1];
+          await deliver(deps, input.waId, input.clientName, [
+            { kind: 'text', text: `ظبطتها ✅ ${label}: ${fix.value}` },
+            { kind: 'text', text: buildConfirmMessage(prior.vars) },
+          ], () => { anythingSent = true; });
+          await persistState(input.conversationId, prior, false, false, input.wamid);
+          return { handled: true, stepId: prior.stepId };
+        }
+        // Could not tell WHICH field they mean. Guessing would overwrite the
+        // wrong one and print it on a CV they are about to pay for, so a person
+        // takes it from here.
+        try {
+          await deps.escalate({
+            conversationId: input.conversationId,
+            brand: 'cveeez',
+            reason: 'complex_question',
+            reasonDetails: `العميل عايز يعدّل بيانات قبل التوليد ومش واضح أنهي حقل: "${input.messageText.slice(0, 150)}"`,
+            aiSummary: summariseVars(prior.vars),
+            clientPhone: input.waId,
+            clientName: input.clientName,
+          });
+          await convRef.set({ escalated: true, assignedToAi: false }, { merge: true });
+        } catch (err) {
+          console.error('[funnel/runtime] confirm-correction escalation failed', err);
+        }
+        await deliver(deps, input.waId, input.clientName, [{
+          kind: 'text',
+          text: 'تمام يا فندم 🤍 زميل مختص هيظبطهالك حالاً قبل ما نبدأ.',
+        }], () => { anythingSent = true; });
+        await persistState(input.conversationId, prior, false, false, input.wamid);
+        return { handled: true, escalated: true, stepId: prior.stepId };
+      }
+    }
+
     // ── Gap loop ───────────────────────────────────────────────────────
     // We previously asked for missing fields. Treat this reply as the answer,
     // re-check, and only continue when the data is actually usable.
@@ -1722,7 +1856,15 @@ export async function runFunnelTurn(
       messages.push(...actionResult.extra);
       escalated = actionResult.escalated;
 
-      if (actionResult.blockedByGaps) {
+      if (actionResult.awaitingConfirm) {
+        // Waiting on the client to approve their own data. Park before the
+        // terminal message, exactly like the gap loop, but WITHOUT marking
+        // anything as missing.
+        nextState.completed = false;
+        const ask = actionResult.extra[actionResult.extra.length - 1];
+        messages.length = 0;
+        if (ask) messages.push(ask);
+      } else if (actionResult.blockedByGaps) {
         // Park before the terminal message — the client must not be told their
         // CV is on the way while we are still missing their job title.
         nextState.vars[GAPS_PENDING] = '1';
