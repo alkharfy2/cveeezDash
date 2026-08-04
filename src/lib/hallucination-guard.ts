@@ -31,14 +31,9 @@ const ALLOWED_PRICE_RANGES = [
 // Use a lookahead "not followed by another Arabic letter" so a standalone ج matches but the ج that
 // starts جنيه/جميل/جديد doesn't (جنيه is already its own alternative, tried first).
 const PRICE_REGEX = /(\d{2,5})\s*(?:جنيه|ج\.م|EGP|egp|le|ج(?![؀-ۿ]))/gi;
-// Second price form: the Egyptian price preposition BEFORE the number ("بـ250", "ب 200").
-// PRICE_REGEX only matches a number FOLLOWED by a currency word, so a haggled "خليها بـ180"
-// carried no marker and slipped the discount floor entirely.
-// No \b anywhere — it is an ASCII word boundary and never matches beside an Arabic letter
-// (the same trap that made the original `ج\b` unable to ever fire).
-// Verified against 15 real reply strings with zero false positives: "24 ساعة", "10 مواقع",
-// "ترضى 100%" and the package menus are all untouched because none is preceded by بـ.
-const PRICE_PREP_REGEX = /(?<![0-9])بـ?\s*(\d{2,5})(?![0-9])/g;
+// A "بـ250"-style form was added alongside this and removed with the discount floor it served.
+// It must not come back as a general price matcher: with no floor to enforce it only widens the
+// net around the 100 sanity bound, where "بـ 10 مواقع" and similar non-price numbers live.
 const FORBIDDEN_PHRASES = [
   'مضمون 100%', // Cannot guarantee outcomes
   'وظيفة مضمونة',
@@ -68,25 +63,20 @@ const QUALITY_BLOCK_PATTERNS: RegExp[] = [
   /هز[ّيى]?\s*رأس|هز[ّيى]?\s*راس|بص في المراي|انظر في المرآة/,
 ];
 
-const ABSOLUTE_MIN_PRICE = 100;
-
 /**
- * DISCOUNT FLOOR (2026-08-04) — enforced in CODE, not just in the prompt.
+ * Sanity bound only — NOT a business floor.
  *
- * The AI was given authority to discount on its own down to 20% off / never below 200 EGP, so it
- * can close a 1am price objection with no human to approve anything. That floor lived ONLY as a
- * sentence in the system prompt, which an LLM can ignore — and a haggling customer overnight is
- * exactly the pressure that makes it ignore one. The old floor of 100 would have passed it.
+ * A 200 EGP discount floor was briefly enforced here (2026-08-04) and REMOVED the same day: the
+ * owner's actual policy is that price is contextual and fully negotiable. The listed price is a
+ * reference, not a rule — the same ATS CV legitimately sells at 250 to one client and 150 to a
+ * fresh graduate, because the goal is that the customer buys and feels well treated. A hard floor
+ * turned that legitimate 150 into a BLOCKED message, which at night means a holding reply and a
+ * lost sale instead of a sale.
  *
- * The catalog has NO legitimate price between 151 and 199 (the cheapest item is the 150 EGP
- * CV edit; the next is the 200 EGP Standard CV), so that band is a dead zone and blocking it
- * costs nothing. Below 200 the only allowed value is therefore exactly 150.
- *
- * A blocked reply is not sent: it routes to a human and the client gets the holding line, so the
- * failure mode is a delayed answer rather than money given away.
+ * What stays is the original hallucination bound: a number this far outside the catalog is a model
+ * defect, not a negotiation.
  */
-const MIN_QUOTABLE_PRICE = 200;
-const ALLOWED_BELOW_MIN = new Set([150]); // تعديل/تحسين سيرة موجودة
+const ABSOLUTE_MIN_PRICE = 100;
 // Raised 2000 -> 4500: official guide now includes "وظيفتك علينا" Premium (3500) and the
 // Company Branding offer (3600, original price 4500 shown as strikethrough). Below this the
 // AI was silently blocked from ever quoting the flagship/high-tier packages.
@@ -140,21 +130,13 @@ export function validateAiReply(reply: string): GuardResult {
     }
   }
 
-  // 2. Check prices are within reasonable range.
-  //    Both price forms: "250 جنيه" (marker after) and "بـ250" (preposition before).
-  const matches = [
-    ...asciiReply.matchAll(PRICE_REGEX),
-    ...asciiReply.matchAll(PRICE_PREP_REGEX),
-  ];
+  // 2. Check prices are within the sanity range.
+  const matches = [...asciiReply.matchAll(PRICE_REGEX)];
   for (const m of matches) {
     const price = parseInt(m[1], 10);
     if (isNaN(price)) continue;
     if (price < ABSOLUTE_MIN_PRICE || price > ABSOLUTE_MAX_PRICE) {
       return { ok: false, reason: 'price_out_of_range', flaggedPrice: price };
-    }
-    // Enforce the discount floor the prompt asks for (see MIN_QUOTABLE_PRICE above).
-    if (price < MIN_QUOTABLE_PRICE && !ALLOWED_BELOW_MIN.has(price)) {
-      return { ok: false, reason: 'price_below_discount_floor', flaggedPrice: price };
     }
   }
 
