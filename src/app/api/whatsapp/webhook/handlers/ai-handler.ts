@@ -728,6 +728,19 @@ export function scheduleAiProcessing(
               return; // exit AI processing entirely, save tokens
             }
 
+            // SKIP RULE: a receipt image with a payment caption ("تم التحويل" + screenshot).
+            // The payment analyzer / night-sale path owns that turn — it will confirm, open the
+            // task, or queue for review. The generic AI answering the caption too gave the client
+            // two voices about their money within seconds of each other. Caption-less images never
+            // reach here (the messageText gate above), so this only closes the captioned case.
+            if (msg.type === 'image') {
+              const { captionLooksLikePayment } = await import('./media-handler');
+              if (captionLooksLikePayment(messageText)) {
+                console.log(`[ai-skip] payment-captioned image for ${conversationId} — analyzer owns this turn`);
+                return;
+              }
+            }
+
             // FAQ CACHE: instant fixed reply for common operational questions (saves tokens + faster)
             try {
               const { matchFaq } = await import('@/lib/faq-cache');
@@ -1286,6 +1299,18 @@ export function scheduleAiProcessing(
                   console.log(`[ai-skip] state changed during debounce for ${conversationId} (escalated/paused/optedOut) — AI silent`);
                   return;
                 }
+                // PAYMENT OWNERSHIP: the payment analyzer / night-sale answered this conversation
+                // while we were debouncing (both pipelines fire in parallel off the same webhook).
+                // Their reply is authoritative about the client's money — this generic reply would
+                // be a second, often contradictory voice seconds later ("تم تأكيد الدفع" beside
+                // "ابعتلي الإيصال"). The caption-keyword skip above catches obvious receipts
+                // up-front; this catches every remaining path because it checks what actually
+                // HAPPENED rather than guessing from the caption.
+                const paymentHandledMs = (fresh.paymentHandledAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+                if (paymentHandledMs && Date.now() - paymentHandledMs < 5 * 60_000) {
+                  console.log(`[ai-skip] payment pipeline replied ${Math.round((Date.now() - paymentHandledMs) / 1000)}s ago for ${conversationId} — AI silent`);
+                  return;
+                }
               } catch (frErr) {
                 console.error(`[ai-skip] final state re-read failed for ${conversationId}; staying silent (fail-safe):`, frErr instanceof Error ? frErr.message : frErr);
                 return;
@@ -1439,11 +1464,23 @@ export function scheduleAiProcessing(
               // has been quoted. The smart follow-up engine uses this to build the
               // "got a price/details but didn't buy" segment (no such signal existed before).
               try {
-                if (/\d{3,4}\s*(?:جنيه|ج\.م|ج|EGP)/i.test(finalReply)) {
+                // Capture the ACTUAL amounts quoted, not just the fact of a quote. The night-sale
+                // auto-close (lib/night-sale.ts) matches an incoming receipt against these numbers
+                // to decide it can safely open the task by itself — a menu reply can quote several
+                // packages (1490/890/560), so this is a list, newest reply wins outright.
+                // Arabic-Indic digits normalized first — the prompt's own examples quote prices
+                // like "٢٥٠ج", which the ASCII \d regex silently never captured.
+                const asciiReplyForQuote = finalReply.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+                const quotedAmounts = [...asciiReplyForQuote.matchAll(/(\d{3,4})\s*(?:جنيه|ج\.م|EGP|ج(?![؀-ۿ]))/gi)]
+                  .map((m) => parseInt(m[1], 10))
+                  .filter((n) => Number.isFinite(n) && n >= 100 && n <= 5000);
+                if (quotedAmounts.length) {
                   const { getFirestore: getFsQuote, Timestamp: TsQuote } = await import('firebase-admin/firestore');
                   await getFsQuote().collection('whatsapp_conversations').doc(conversationId).set({
                     hasReceivedQuote: true,
                     quoteSentAt: TsQuote.now(),
+                    lastQuotedAmounts: [...new Set(quotedAmounts)].slice(0, 8),
+                    lastQuotedAt: TsQuote.now(),
                   }, { merge: true });
                 }
               } catch { /* non-fatal */ }

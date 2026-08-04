@@ -286,6 +286,46 @@ export async function analyzeAndProcessPayment(params: {
           }
         }
 
+        // NIGHT-SALE LAST MILE: no existing task matched this payer. Before this, a brand-new
+        // customer's receipt dead-ended in "جاري مراجعة الدفعة" until morning — the AI sold and
+        // collected, then dropped the order. If the receipt is high-confidence AND the amount
+        // matches what this conversation was actually quoted (or an official catalog price),
+        // open the task + sale automatically. The module messages the client itself; the
+        // step-9 reply below stays silent for this case via its duplicate-replay guard
+        // (amountMatch=true + appliedNow=false), so the client gets exactly one confirmation.
+        if (!matchedTask && paymentData.amount && paymentData.confidence === 'high') {
+          try {
+            const { autoCreateTaskFromReceipt } = await import('./night-sale');
+            const night = await autoCreateTaskFromReceipt({
+              conversationId,
+              messageId,
+              clientName,
+              clientPhone,
+              amount: paymentData.amount,
+              currency: paymentData.currency,
+              confidence: paymentData.confidence,
+              paymentMethod: paymentData.paymentMethod || null,
+              transactionId: paymentData.transactionId || null,
+              receiptDate: paymentData.date || null,
+              receiverName: paymentData.receiverName || null,
+            });
+            if (night) {
+              matchedTask = {
+                taskId: night.taskId,
+                taskDisplayId: night.taskDisplayId,
+                clientName: clientName || '',
+                financialRemaining: night.remaining,
+                financialTotal: night.total,
+                amountMatch: true,
+                difference: 0,
+                differencePercentage: 0,
+              };
+            }
+          } catch (nightErr) {
+            console.error('[night-sale] auto-create attempt failed (falling back to review):', nightErr);
+          }
+        }
+
         // 6. Create notification for assigned moderator
         if (assignedModerator && paymentData.amount) {
           const isLow = paymentData.confidence === 'low';
@@ -451,8 +491,10 @@ export async function analyzeAndProcessPayment(params: {
         // same image) sets appliedNow=false — which used to fall through to the "جاري مراجعة
         // الدفعة" wording and told a customer their payment was still under review AFTER they had
         // already been sent a confirmation. Two contradictory messages about their money.
-        const isDuplicateReplay =
-          !appliedNow && matchedTask?.amountMatch === true && paymentData.confidence === 'high';
+        // NOT gated on confidence: step 7 applies medium-confidence matches too, so a medium
+        // replay also arrives here with appliedNow=false — the old `=== 'high'` condition let it
+        // send a second "جاري مراجعة الدفعة" on every webhook redelivery.
+        const isDuplicateReplay = !appliedNow && matchedTask?.amountMatch === true;
         if (isDuplicateReplay) {
           console.log(`[payment] duplicate receipt replay for ${conversationId} — no second reply`);
         }
@@ -485,6 +527,14 @@ export async function analyzeAndProcessPayment(params: {
               waMessageId,
               sentBy: 'payment-system',
             });
+            // Ownership stamp: the AI reply pipeline runs in PARALLEL off the same webhook and
+            // re-reads the conversation right before sending — this tells it a payment reply
+            // already went out, so it stays silent instead of adding a second voice.
+            try {
+              await db.collection('whatsapp_conversations').doc(conversationId).set(
+                { paymentHandledAt: Timestamp.now() }, { merge: true },
+              );
+            } catch { /* non-fatal */ }
             if (strongMatch) {
               console.log(`[payment] auto-CONFIRMED ${paymentData.amount} for task ${matchedTask?.taskDisplayId}`);
             }

@@ -194,6 +194,29 @@ Phases 1 and 2 are prerequisites for everything else — **do not open the eveni
 
 ---
 
+## 7.5 Night-sale last mile (added 2026-08-05)
+
+The chain used to break at the final step: a brand-new night customer's receipt matched no
+existing task, so the payment sat in "جاري مراجعة الدفعة" until morning — the AI sold and
+collected, then dropped the order. `src/lib/night-sale.ts` closes it:
+
+- **Trigger:** high-confidence receipt, EGP, no existing unpaid task, conversation not opted-out
+  and NOT in an active funnel (the funnel's 150 unlock has its own human-reviewed path).
+- **Amount trust:** must match a price this conversation was actually quoted
+  (`lastQuotedAmounts`, captured from every priced AI reply) ±5%, or a 50% deposit of one, or an
+  exact official catalog price. Matches nothing → falls back to morning review unchanged.
+- **Creates:** the `tasks` doc (priority high, 24h due, financials + `appliedPaymentMessageIds`
+  stamped at creation so the analyzer's own apply-transaction can't double-add) + the `sales`
+  record + conversation link/tag — all idempotent via a deterministic doc id derived from the
+  receipt's wamid (`.create()`, redelivery hits ALREADY_EXISTS and sends nothing).
+- **Says:** one confirmation (full or deposit wording with the exact remaining amount) + the
+  data-request checklist (with the «البيانات المطلوبة» image when the library has it).
+- **Alerts:** admin push + bell notifications ("محتاج تعيين مصمم") + `ai_night_activity` counters.
+- **Guards added around it:** the payment prefilter now also fires for conversations quoted in
+  the last 48h (a caption-less screenshot from a new customer previously skipped analysis
+  entirely), and the generic AI stands down on payment-captioned images so the client hears one
+  voice about their money.
+
 ## 8. Not done / limits of this analysis
 
 - The sample is the **most recent 100 conversations**, capped at 60 messages each — recency-biased, and long threads are truncated.

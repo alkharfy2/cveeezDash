@@ -392,15 +392,26 @@ export async function saveOutboundMessage(data: {
     // flags the lead as "quoted" so the smart follow-up engine targets them as `details_no_buy`
     // (got the price, didn't buy) instead of `cold_silent`. Previously only the bot's own
     // auto-sent prices set this, so leads a HUMAN moderator quoted were mis-segmented.
-    if (
-      data.type === 'text' &&
-      data.sentBy !== 'smart-follow-up' &&
-      !convData?.hasReceivedQuote
-    ) {
+    //
+    // The ACTUAL amounts are captured on EVERY priced reply (not just the first): the night-sale
+    // auto-close matches an incoming receipt against lastQuotedAmounts, and a customer quoted by
+    // a HUMAN at 18:00 who pays at 02:00 previously had no amounts stored at all — their receipt
+    // could only match catalog-exact or sit until morning. Newest priced reply wins, mirroring
+    // the AI path's semantics in ai-handler. Arabic-Indic digits are normalized first — a price
+    // typed as "٢٥٠ جنيه" never matched the ASCII \d regex.
+    if (data.type === 'text' && data.sentBy !== 'smart-follow-up') {
       const outText = (data.content as { text?: string })?.text || '';
-      if (/[\d٠-٩]{3,4}\s*(?:جنيه|ج\.?م|ج|EGP)/i.test(outText)) {
-        updateData.hasReceivedQuote = true;
-        updateData.quoteSentAt = now;
+      const asciiText = outText.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+      const amounts = [...asciiText.matchAll(/(\d{3,4})\s*(?:جنيه|ج\.م|EGP|ج(?![؀-ۿ]))/gi)]
+        .map((m) => parseInt(m[1], 10))
+        .filter((n) => Number.isFinite(n) && n >= 100 && n <= 5000);
+      if (amounts.length) {
+        if (!convData?.hasReceivedQuote) {
+          updateData.hasReceivedQuote = true;
+          updateData.quoteSentAt = now;
+        }
+        updateData.lastQuotedAmounts = [...new Set(amounts)].slice(0, 8);
+        updateData.lastQuotedAt = now;
       }
     }
 

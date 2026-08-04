@@ -12,6 +12,19 @@ const PAYMENT_KEYWORDS = [
 ];
 
 /**
+ * Does this image CAPTION alone read as a payment? Exported for ai-handler: when a client sends
+ * a receipt with a caption like "تم التحويل", the payment analyzer owns that turn (it confirms or
+ * queues), and the generic AI must not ALSO answer the caption — the client was getting two
+ * voices about their money ("تم التأكيد" from the analyzer beside something vaguer from the AI).
+ * Caption-only test on purpose: an outstanding-task lookup here would also silence legitimate
+ * captions on non-payment images ("دي صورتي") for any client who happens to owe a balance.
+ */
+export function captionLooksLikePayment(caption: string): boolean {
+  const lc = (caption || '').toLowerCase();
+  return PAYMENT_KEYWORDS.some((k) => lc.includes(k));
+}
+
+/**
  * Cheap pre-filter so we only run the multimodal payment analyzer on images that are
  * plausibly payment proofs. Returns true when the caption hints at payment OR the
  * client has an outstanding (unpaid/partial) task — the same signal the analyzer matches
@@ -36,6 +49,29 @@ async function looksLikePaymentImage(caption: string, waId: string): Promise<boo
         .limit(1)
         .get();
       if (!snap.empty) return true;
+    }
+
+    // QUOTED conversation → analyze. The two signals above date from when an image with no
+    // matching task was useless anyway, so skipping it only saved money. The night-sale
+    // auto-close changed that: a brand-new customer who was just quoted a price and sends the
+    // receipt WITHOUT a caption (the classic case) has no keywords and no task — this returned
+    // false and the whole feature never fired. A recent quote is exactly the "mid-purchase"
+    // signal that makes an image worth one vision call. Bounded to 48h so ancient quotes don't
+    // turn every meme into an analysis bill.
+    //
+    // ACTIVE-FUNNEL conversations are excluded from this branch: the funnel sets
+    // hasReceivedQuote for its own 150 unlock, and its receipt interrupt already answers the
+    // client ("الإيصال قيد المراجعة") — analyzing here too made the analyzer's step-9 reply a
+    // SECOND voice on the same payment. Funnel receipts stay human-reviewed, as designed.
+    const conv = await db.collection('whatsapp_conversations').doc(stripped).get();
+    const c = conv.data();
+    const funnelState = c?.funnelState as { stepId?: string; completedAt?: unknown } | undefined;
+    const funnelOwnsReceipts = (funnelState?.stepId && !funnelState.completedAt) || c?.awaitingPaymentReview === true;
+    if (c?.hasReceivedQuote === true && !funnelOwnsReceipts) {
+      const quotedAtMs = (c.lastQuotedAt as { toMillis?: () => number } | undefined)?.toMillis?.()
+        ?? (c.quoteSentAt as { toMillis?: () => number } | undefined)?.toMillis?.()
+        ?? 0;
+      if (quotedAtMs && Date.now() - quotedAtMs < 48 * 3600_000) return true;
     }
     return false;
   } catch (err) {
