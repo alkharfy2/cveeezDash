@@ -72,6 +72,12 @@ export default function WhatsAppSettingsPage() {
   const [aiScheduleEnd, setAiScheduleEnd] = useState('20:00');
   const [aiScheduleTimezone, setAiScheduleTimezone] = useState('Africa/Cairo');
 
+  // Night-shift command center (owner's quick controls)
+  const [eveningAiEnabled, setEveningAiEnabled] = useState(true);
+  const [nightSaleEnabled, setNightSaleEnabled] = useState(true);
+  const [gatewayBrands, setGatewayBrands] = useState<Array<{ id: string; label: string; aiEnabled: boolean; autoSendEnabled: boolean }>>([]);
+  const [liveStatus, setLiveStatus] = useState<{ shift?: string | null; cairoHour?: number | null; aiCoversNow?: boolean }>({});
+
   // Follow-up settings
   const [followUpEnabled, setFollowUpEnabled] = useState(false);
   const [followUps, setFollowUps] = useState<Array<{ delayHours: number; message: string }>>([
@@ -108,6 +114,10 @@ export default function WhatsAppSettingsPage() {
           setFollowUpEnabled(data.followUp.enabled ?? false);
           if (data.followUp.followUps?.length) setFollowUps(data.followUp.followUps);
         }
+        setEveningAiEnabled(data.eveningAiEnabled ?? true);
+        setNightSaleEnabled(data.nightSaleEnabled ?? true);
+        if (Array.isArray(data.gatewayBrands)) setGatewayBrands(data.gatewayBrands);
+        if (data.liveStatus) setLiveStatus(data.liveStatus);
       })
       .catch(console.error)
       .finally(() => setPageLoading(false));
@@ -130,8 +140,26 @@ export default function WhatsAppSettingsPage() {
       if (key === 'hybridAiConfidenceThreshold') setHybridAiConfidenceThreshold(value as number);
       if (key === 'autoPolicySendEnabled') setAutoPolicySendEnabled(value as boolean);
       if (key === 'aiScheduleEnabled') setAiScheduleEnabled(value as boolean);
+      if (key === 'eveningAiEnabled') setEveningAiEnabled(value as boolean);
+      if (key === 'nightSaleEnabled') setNightSaleEnabled(value as boolean);
     } catch (error) {
       console.error('Settings update error:', error);
+    }
+    setSettingsLoading(false);
+  };
+
+  // Gateway brand toggle — nested PATCH body; the server mirrors the seed on first write.
+  const toggleGatewayBrand = async (id: string, flag: 'aiEnabled' | 'autoSendEnabled', value: boolean) => {
+    setSettingsLoading(true);
+    try {
+      await apiFetch('/api/whatsapp/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ gatewayBrands: { [id]: { [flag]: value } } }),
+      });
+      setGatewayBrands((prev) => prev.map((b) => (b.id === id ? { ...b, [flag]: value } : b)));
+    } catch (error) {
+      console.error('Gateway brand toggle error:', error);
     }
     setSettingsLoading(false);
   };
@@ -195,6 +223,79 @@ export default function WhatsAppSettingsPage() {
             </Button>
           </Link>
         </div>
+      </div>
+
+      {/* 🌙 Night-shift command center — the owner's one-glance control over AI autonomy.
+          Everything here already existed as scattered Firestore fields; this card is the
+          single place to see WHO answers right now and flip each capability instantly. */}
+      <div className="bg-white dark:bg-slate-950 rounded-xl border-2 border-indigo-200 dark:border-indigo-900 p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="font-semibold text-base">🌙 قيادة الشيفت المسائي</h2>
+          <span
+            className={`text-xs px-2.5 py-1 rounded-full font-medium ${
+              liveStatus.aiCoversNow
+                ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300'
+                : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+            }`}
+          >
+            {liveStatus.aiCoversNow ? '🤖 الـ AI مستلم دلوقتي' : '👥 الفريق مستلم دلوقتي'}
+            {typeof liveStatus.cairoHour === 'number' ? ` · ${liveStatus.cairoHour}:00 القاهرة` : ''}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between py-3 border-b border-slate-100 dark:border-slate-800">
+          <div>
+            <p className="text-sm font-medium">استلام الشيفت المسائي (4م → 12م)</p>
+            <p className="text-xs text-muted-foreground">لما مفيش مودريتور مسائي، المحادثات الجديدة تروح للـ AI بدل ما تتساب من غير رد</p>
+          </div>
+          <Switch
+            checked={eveningAiEnabled}
+            onCheckedChange={(v) => toggleSetting('eveningAiEnabled', v)}
+            disabled={settingsLoading || !aiEnabled}
+          />
+        </div>
+
+        <div className="flex items-center justify-between py-3 border-b border-slate-100 dark:border-slate-800">
+          <div>
+            <p className="text-sm font-medium">البيع الليلي الأوتوماتيكي 💰</p>
+            <p className="text-xs text-muted-foreground">إيصال موثوق من عميل جديد يفتح التاسك والبيع تلقائيًا — إيقافه يرجّع كل الإيصالات لمراجعة الصبح</p>
+          </div>
+          <Switch
+            checked={nightSaleEnabled}
+            onCheckedChange={(v) => toggleSetting('nightSaleEnabled', v)}
+            disabled={settingsLoading || !aiEnabled}
+          />
+        </div>
+
+        {gatewayBrands.length > 0 && (
+          <div className="space-y-1 pt-1">
+            <p className="text-sm font-medium">أرقام البوابة (WAHA)</p>
+            <p className="text-xs text-muted-foreground pb-2">الإرسال التلقائي شغال جوّا نافذة الشيفت بس (4م→8ص) وبحد 80 رسالة/رقم/يوم</p>
+            {gatewayBrands.map((b) => (
+              <div key={b.id} className="flex items-center justify-between py-2 border-t border-slate-100 dark:border-slate-800">
+                <p className="text-sm">{b.label}</p>
+                <div className="flex items-center gap-4">
+                  <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    اقتراحات
+                    <Switch
+                      checked={b.aiEnabled}
+                      onCheckedChange={(v) => toggleGatewayBrand(b.id, 'aiEnabled', v)}
+                      disabled={settingsLoading}
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    إرسال تلقائي
+                    <Switch
+                      checked={b.autoSendEnabled}
+                      onCheckedChange={(v) => toggleGatewayBrand(b.id, 'autoSendEnabled', v)}
+                      disabled={settingsLoading || !b.aiEnabled}
+                    />
+                  </label>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* AI Settings Card */}

@@ -175,6 +175,20 @@ export async function autoCreateTaskFromReceipt(params: {
   if (!Number.isFinite(amount) || amount < 100) return null;
   if (!clientPhone) return null;
 
+  // Owner kill switch (settings page) — off means every receipt goes to morning review,
+  // without touching the rest of the AI.
+  try {
+    const { getWhatsAppSettings } = await import('./whatsapp/settings');
+    if (!(await getWhatsAppSettings()).nightSaleEnabled) {
+      console.log('[night-sale] disabled via settings — morning review');
+      return null;
+    }
+  } catch (setErr) {
+    // Fail CLOSED on money: unreadable settings cost a delayed confirmation, never a booking.
+    console.warn('[night-sale] settings unreadable — morning review', setErr);
+    return null;
+  }
+
   // Receiver check: when OCR extracted who RECEIVED the money and it is not one of our wallets,
   // this is a screenshot of someone else's transfer — the laziest possible fake. Missing/blank
   // receiver proceeds (OCR frequently misses it on real receipts).

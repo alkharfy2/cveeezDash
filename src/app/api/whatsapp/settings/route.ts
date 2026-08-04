@@ -24,7 +24,42 @@ export async function GET(request: Request) {
       getTaskTemplateMap(),
       getSmartFollowUpSettings(),
     ]);
-    return NextResponse.json({ ...aiSettings, ...distSettings, followUp: followUpSettings, taskTemplates: taskTemplateMap, smartFollowUp });
+
+    // Gateway brands (seed-merged) + live coverage status, so the settings page can show
+    // "who is answering RIGHT NOW" instead of making the owner derive it from six toggles.
+    let gatewayBrands: Array<{ id: string; label: string; aiEnabled: boolean; autoSendEnabled: boolean }> = [];
+    let liveStatus: Record<string, unknown> = {};
+    try {
+      const [{ GATEWAY_BRAND_SEEDS, resolveBrand }, { loadRuntimeGatewayBrands }] = await Promise.all([
+        import('@/lib/gateway/brands'),
+        import('@/lib/gateway/gateway-ai'),
+      ]);
+      const runtime = await loadRuntimeGatewayBrands();
+      const ids = [...new Set([...GATEWAY_BRAND_SEEDS.map((b) => b.id), ...runtime.map((b) => b.id)])];
+      gatewayBrands = ids.map((id) => {
+        const b = resolveBrand(id, runtime);
+        return { id, label: b.label, aiEnabled: b.aiEnabled === true, autoSendEnabled: b.autoSendEnabled === true };
+      });
+    } catch { /* non-fatal — page renders without the gateway section */ }
+    try {
+      const { getShiftConfig, getCurrentShiftSlot } = await import('@/lib/shift-service');
+      const slot = getCurrentShiftSlot(await getShiftConfig());
+      liveStatus = {
+        shift: slot.shift,                       // 'morning' | 'evening' | 'night' | null
+        cairoHour: slot.hour ?? null,
+        // The AI takes a shift when its roster is empty; evening additionally needs the flag.
+        aiCoversNow:
+          aiSettings.aiEnabled &&
+          (slot.shift === 'night' || slot.shift === null ||
+            (slot.shift === 'evening' && (distSettings as { eveningAiEnabled?: boolean }).eveningAiEnabled !== false)),
+      };
+    } catch { /* non-fatal */ }
+
+    return NextResponse.json({
+      ...aiSettings, ...distSettings,
+      followUp: followUpSettings, taskTemplates: taskTemplateMap, smartFollowUp,
+      gatewayBrands, liveStatus,
+    });
   } catch (error) {
     console.error('Error fetching WhatsApp settings:', error);
     return NextResponse.json({
@@ -51,6 +86,7 @@ export async function PATCH(request: NextRequest) {
     const aiUpdates: Record<string, unknown> = {};
     if (typeof aiEnabled === 'boolean') aiUpdates.aiEnabled = aiEnabled;
     if (typeof autoSendEnabled === 'boolean') aiUpdates.autoSendEnabled = autoSendEnabled;
+    if (typeof body.nightSaleEnabled === 'boolean') aiUpdates.nightSaleEnabled = body.nightSaleEnabled;
     if (typeof customInstructions === 'string') aiUpdates.customInstructions = customInstructions;
 
     const distUpdates: Record<string, unknown> = {};
@@ -70,6 +106,42 @@ export async function PATCH(request: NextRequest) {
     }
     if (typeof body.aiScheduleTimezone === 'string' && body.aiScheduleTimezone.trim()) {
       distUpdates.aiScheduleTimezone = body.aiScheduleTimezone.trim();
+    }
+    if (typeof body.eveningAiEnabled === 'boolean') distUpdates.eveningAiEnabled = body.eveningAiEnabled;
+
+    // Gateway brand toggles: { gatewayBrands: { cveeez: { aiEnabled?, autoSendEnabled? } } }.
+    // The stored doc REPLACES the code seed in resolveBrand, so a doc created here must carry the
+    // full seed fields — a doc holding only the toggled flag would make label/aiEnabled undefined
+    // and silently break the inbox badge + the AI gate (same trap apply-config avoided).
+    let gatewayPromise: Promise<unknown> | null = null;
+    if (body.gatewayBrands && typeof body.gatewayBrands === 'object') {
+      gatewayPromise = (async () => {
+        const [{ getSeedBrand }, { getAdminDb }] = await Promise.all([
+          import('@/lib/gateway/brands'),
+          import('@/lib/firebase-admin'),
+        ]);
+        const { Timestamp } = await import('firebase-admin/firestore');
+        const db = getAdminDb();
+        for (const [id, flagsRaw] of Object.entries(body.gatewayBrands as Record<string, unknown>)) {
+          const flags = flagsRaw as { aiEnabled?: unknown; autoSendEnabled?: unknown };
+          const updates: Record<string, unknown> = {};
+          if (typeof flags.aiEnabled === 'boolean') updates.aiEnabled = flags.aiEnabled;
+          if (typeof flags.autoSendEnabled === 'boolean') updates.autoSendEnabled = flags.autoSendEnabled;
+          if (!Object.keys(updates).length) continue;
+          const existing = await db.collection('gateway_brands').doc(id).get();
+          const seed = getSeedBrand(id);
+          if (!existing.exists && !seed) continue; // unknown brand id — nothing safe to mirror
+          await db.collection('gateway_brands').doc(id).set({
+            ...(existing.exists ? {} : {
+              label: seed!.label, color: seed!.color, bubbleClass: seed!.bubbleClass,
+              badgeClass: seed!.badgeClass, aiEnabled: seed!.aiEnabled,
+              officialChannel: seed!.officialChannel, isSeed: true,
+              createdBy: 'settings-page', createdAt: Timestamp.now(),
+            }),
+            ...updates,
+          }, { merge: true });
+        }
+      })();
     }
 
     const promises: Promise<void>[] = [];
@@ -108,11 +180,11 @@ export async function PATCH(request: NextRequest) {
       if (Object.keys(sfUpdates).length > 0) promises.push(updateSmartFollowUpSettings(sfUpdates));
     }
 
-    if (promises.length === 0) {
+    if (promises.length === 0 && !gatewayPromise) {
       return NextResponse.json({ error: 'لا توجد إعدادات للتحديث' }, { status: 400 });
     }
 
-    await Promise.all(promises);
+    await Promise.all(gatewayPromise ? [...promises, gatewayPromise] : promises);
     return NextResponse.json({ success: true, ...aiUpdates, ...distUpdates });
   } catch (error) {
     console.error('Error updating WhatsApp settings:', error);

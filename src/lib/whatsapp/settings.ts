@@ -5,6 +5,13 @@ import { getDb, Timestamp } from './db';
 export interface WhatsAppAISettings {
   aiEnabled: boolean;
   autoSendEnabled: boolean;
+  /**
+   * Night-sale auto-close (lib/night-sale.ts): a trusted receipt from a new customer auto-opens
+   * the task + sale. Shipped with NO kill switch of its own — the only way to stop it was
+   * killing the whole AI. Defaults true (it is the point of the night shift), but the owner can
+   * now switch just this off from the settings page.
+   */
+  nightSaleEnabled: boolean;
   customInstructions?: string;
 }
 
@@ -12,12 +19,13 @@ export async function getWhatsAppSettings(): Promise<WhatsAppAISettings> {
   const db = getDb();
   const snap = await db.collection('whatsapp_settings').doc('ai').get();
   if (!snap.exists) {
-    return { aiEnabled: false, autoSendEnabled: false };
+    return { aiEnabled: false, autoSendEnabled: false, nightSaleEnabled: true };
   }
   const data = snap.data()!;
   return {
     aiEnabled: data.aiEnabled ?? false,
     autoSendEnabled: data.autoSendEnabled ?? false,
+    nightSaleEnabled: data.nightSaleEnabled ?? true,
     customInstructions: data.customInstructions ?? undefined,
   };
 }
