@@ -55,6 +55,9 @@ export interface ConversationItem {
   brandId?: string;
   channelNumberId?: string;
   channelNumberDisplay?: string;
+  /** The AI stood down overnight, sent a holding line, and queued this for the morning. */
+  needsMorningReview?: boolean;
+  aiStuckReason?: string;
 }
 
 interface ConversationListProps {
@@ -118,6 +121,15 @@ function getInitials(name: string, phone: string): string {
 // One source of truth for the per-row tag mini-chips. The old inline ternary
 // defaulted everything unknown to '❓' — the inquiry emoji — so purchased/
 // completed/rated clients were visually mislabeled as inquiries.
+// Why the AI handed this conversation to a human overnight (see lib/ai-holding-reply.ts).
+// Shown in the row tooltip so the morning shift knows what it is walking into.
+const AI_STUCK_LABELS: Record<string, string> = {
+  hallucination_guard: 'الـ AI كاد يقول معلومة غلط فاتمنع',
+  repeat_loop: 'الـ AI كرر نفسه من غير ما يجاوب',
+  low_confidence: 'الـ AI مكانش واثق من الرد',
+  no_human_available: 'محتاجة موظف ومحدش كان متاح',
+};
+
 const TAG_EMOJI: Record<string, string> = {
   vip: '⭐',
   urgent: '🔥',
@@ -919,6 +931,17 @@ function ConversationListImpl({
                     {conv.aiPaused && (
                       <span className="flex items-center gap-0.5 text-[10px] text-orange-500 dark:text-orange-400" title="AI متوقف">
                         <BotOff className="h-3 w-3" />
+                      </span>
+                    )}
+                    {/* AI stood down overnight and told the client it would come back. Without a
+                        marker the morning shift cannot tell these apart from ordinary threads,
+                        and the customer is left holding a promise nobody knows was made. */}
+                    {conv.needsMorningReview && (
+                      <span
+                        className="text-[8px] px-1 rounded font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
+                        title={`الـ AI وقف هنا ووعد العميل يرجعله — ${AI_STUCK_LABELS[conv.aiStuckReason || ''] || 'محتاجة مراجعة'}`}
+                      >
+                        ☀️ للمراجعة
                       </span>
                     )}
                     {(conv.hasPaymentScreenshot || conv.tags?.includes('purchased') || conv.tags?.includes('completed')) && (

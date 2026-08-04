@@ -349,6 +349,11 @@ export async function saveOutboundMessage(data: {
     if (isHumanSender) {
       updateData.needsCoverage = false;
       updateData.coverageSince = null;
+      // The overnight "AI stood down here" marker is answered by exactly this: a human replying.
+      // Left set, the ☀️ badge would stay on the row forever and the morning queue would fill
+      // with conversations somebody already handled — noise that trains people to ignore it.
+      updateData.needsMorningReview = false;
+      updateData.aiStuckReason = null;
 
       // A human who answers an AI-owned (or ownerless) thread TAKES IT OVER.
       // Without this the thread stayed assignedToAi:true, so once the 6-hour
