@@ -78,6 +78,20 @@ export const DEFAULT_FLOW: FunnelFlow = {
       prompt: 'أي نوع مناسب لحضرتك؟',
       footer: 'مش متأكد؟ اختار ATS — الأكثر طلباً',
       listButtonText: 'الأنواع',
+      // ── The comparison sheet, sent BEFORE the question ────────────────
+      //
+      // Three of the most common things buyers ask are answered by this one
+      // image, and the team already sends it by hand:
+      //   • "إيه الفرق بين ATS و Standard" — 43% of buyers, 64% of them right
+      //     here at this step. Our own tester asked it in her second message:
+      //     "طيب انا مش فاهمه الفرق".
+      //   • "ممكن اشوف نماذج" — 59% of buyers, spread evenly through the thread.
+      //   • "ينفع أحط صورتي؟" — point 1 on the sheet explains why ATS has none.
+      //
+      // From the media library rather than a new asset: it is designed, it is
+      // proven, and it is what the humans who closed these sales actually send.
+      imageUrl: 'https://pub-15d88dee45b64824bb0d2fc95e5e60cb.r2.dev/media-library/1785703212666-l7yxxx.jpg',
+      imageCaption: 'دي الفروق بين النوعين 👆 ولو مش متأكد، ATS هو الأكثر طلباً.',
       // ⚠️ NO PRICES HERE, deliberately.
       //
       // The first version listed the human-service prices (250/450/500) and

@@ -562,7 +562,7 @@ function pickContent(...values: (string | undefined)[]): string | undefined {
 export interface FunnelDeps {
   sendMessage(to: string, msg: OutboundMessage): Promise<string>;
   saveOutbound(data: {
-    to: string; type: 'text' | 'interactive'; content: Record<string, unknown>;
+    to: string; type: 'text' | 'image' | 'interactive'; content: Record<string, unknown>;
     waMessageId: string; sentBy: string; clientName?: string;
   }): Promise<void>;
   escalate(data: {
@@ -650,6 +650,9 @@ const defaultDeps: FunnelDeps = {
     }
     if (msg.kind === 'buttons') {
       return api.sendInteractiveButtons(to, msg.text, msg.buttons, msg.header, msg.footer);
+    }
+    if (msg.kind === 'image') {
+      return api.sendImageMessage(to, msg.url, msg.caption);
     }
     return api.sendTextMessage(to, msg.text);
   },
@@ -879,11 +882,15 @@ async function deliver(
   for (const msg of messages) {
     const waMessageId = await deps.sendMessage(to, msg);
     onSent();
-    const text = msg.kind === 'list' ? `${msg.header}\n${msg.body}` : msg.text;
+    const text = msg.kind === 'list'
+      ? `${msg.header}\n${msg.body}`
+      : msg.kind === 'image' ? (msg.caption || '[صورة]') : msg.text;
     await deps.saveOutbound({
       to,
-      type: msg.kind === 'text' ? 'text' : 'interactive',
-      content: msg.kind === 'list' ? { text, sections: msg.sections } : { text },
+      type: msg.kind === 'text' ? 'text' : msg.kind === 'image' ? 'image' : 'interactive',
+      content: msg.kind === 'list'
+        ? { text, sections: msg.sections }
+        : msg.kind === 'image' ? { text, mediaUrl: msg.url } : { text },
       waMessageId,
       sentBy: FUNNEL_SENT_BY,
       clientName,

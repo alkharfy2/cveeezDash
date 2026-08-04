@@ -104,6 +104,15 @@ export const FunnelStepSchema = z.object({
   footer: z.string().max(WA_LIMITS.footerMax).optional(),
   /** Text on the button that opens a list ('list' steps only). */
   listButtonText: z.string().max(WA_LIMITS.listButtonTextMax).optional(),
+  /**
+   * A picture sent just before this step's question — a media-library URL.
+   *
+   * Exists because one designed image answers the three most common buyer
+   * questions better than any wording can: what ATS actually looks like, how it
+   * differs from a styled CV, and why it carries no photo.
+   */
+  imageUrl: z.string().url().optional(),
+  imageCaption: z.string().max(1024).optional(),
   options: z.array(FunnelOptionSchema).optional(),
   /** Optional grouping for 'list' steps. Absent ⇒ one implicit section. */
   sections: z.array(FunnelSectionSchema).max(WA_LIMITS.listSectionsMax).optional(),

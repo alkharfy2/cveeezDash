@@ -117,6 +117,7 @@ const testDeps: Deps = {
     if (sendThrows) throw new Error('whatsapp down');
     if (sendFailsAfter) sendFailsAfter();
     if (msg.kind === 'list') sent.push({ kind: 'list', text: `${msg.header}|${msg.body}` });
+    else if (msg.kind === 'image') sent.push({ kind: 'image', text: msg.caption || msg.url });
     else sent.push({ kind: msg.kind, text: msg.text });
     return 'wamid.1';
   },

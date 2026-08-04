@@ -28,6 +28,16 @@ export interface EngineState {
 
 export type OutboundMessage =
   | { kind: 'text'; text: string }
+  /**
+   * A picture from the team's media library, sent by URL.
+   *
+   * Three of the most common things buyers ask are answered better by one image
+   * than by any amount of text: "إيه الفرق بين ATS و Standard" (43% of buyers),
+   * "ممكن أشوف نماذج" (59%), and "ينفع أحط صورتي؟". The team already has a
+   * designed comparison sheet that answers all three at once, and sends it by
+   * hand — this lets the flow send the same one.
+   */
+  | { kind: 'image'; url: string; caption?: string }
   | {
       kind: 'buttons';
       text: string;
@@ -286,8 +296,16 @@ export function visibleOptions(step: FunnelStep): FunnelOption[] {
 export function renderStep(step: FunnelStep): OutboundMessage[] {
   const opts = step.options || [];
 
+  // A picture goes FIRST, so the client is looking at it while they read the
+  // question it explains. Sent as its own message rather than as the list's
+  // header, because WhatsApp interactive headers cap at 60 characters of text
+  // and cannot carry an image at all.
+  const lead: OutboundMessage[] = step.imageUrl
+    ? [{ kind: 'image', url: step.imageUrl, caption: step.imageCaption }]
+    : [];
+
   if (step.type === 'buttons' && opts.length) {
-    return [{
+    return [...lead, {
       kind: 'buttons',
       text: step.prompt,
       header: step.header,
@@ -310,7 +328,7 @@ export function renderStep(step: FunnelStep): OutboundMessage[] {
           rows: opts.map((o) => ({ id: o.id, title: o.title, description: o.description })),
         }];
 
-    return [{
+    return [...lead, {
       kind: 'list',
       header: step.header || '',
       body: step.prompt,

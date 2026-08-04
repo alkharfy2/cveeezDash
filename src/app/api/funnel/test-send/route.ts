@@ -74,6 +74,9 @@ async function sendOne(to: string, msg: OutboundMessage): Promise<string> {
   if (msg.kind === 'buttons') {
     return api.sendInteractiveButtons(to, msg.text, msg.buttons, msg.header, msg.footer);
   }
+  if (msg.kind === 'image') {
+    return api.sendImageMessage(to, msg.url, msg.caption);
+  }
   return api.sendTextMessage(to, msg.text);
 }
 

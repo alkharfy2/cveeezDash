@@ -12,7 +12,7 @@
 
 import assert from 'node:assert';
 import { validateFlow, parseFlow, WA_LIMITS, type FunnelFlow } from '../funnel/schema';
-import { startFlow, advanceFlow, matchOption, visibleOptions, type EngineState } from '../funnel/engine';
+import { startFlow, advanceFlow, matchOption, visibleOptions, renderStep, type EngineState } from '../funnel/engine';
 import { DEFAULT_FLOW } from '../funnel/default-flow';
 
 let passed = 0;
@@ -552,6 +552,17 @@ test('a validator on a non-text step is flagged as doing nothing', () => {
     { id: 'end', type: 'message', prompt: 'خلاص', isFinal: true },
   ]);
   assert.ok(validateFlow(f).some((i) => i.message.includes('النص الحر')));
+});
+
+test('the CV-type step leads with the comparison picture', () => {
+  // 43% of buyers ask "إيه الفرق", 64% of them right at this step — including
+  // our own tester, in her second message. One designed image answers that, the
+  // 59% who ask to see samples, AND "ينفع أحط صورتي؟" at the same time.
+  const step = DEFAULT_FLOW.steps.find((s) => s.id === 'cv_type')!;
+  const out = renderStep(step);
+  assert.equal(out[0].kind, 'image', 'the picture must come BEFORE the question');
+  assert.equal(out[1].kind, 'list', 'and the menu right after it');
+  assert.deepEqual(validateFlow(DEFAULT_FLOW), [], 'and the flow stays valid');
 });
 
 test('a negative answer picks the negative option', () => {
