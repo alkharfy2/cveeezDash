@@ -80,3 +80,15 @@ export function resolveBrand(id: string, runtime?: GatewayBrand[]): GatewayBrand
 export function isAiEnabledBrand(id: string, runtime?: GatewayBrand[]): boolean {
   return resolveBrand(id, runtime).aiEnabled === true;
 }
+
+/**
+ * AI AUTO-SEND gate: may the AI actually SEND on this brand's gateway numbers, or only draft?
+ *
+ * Resolved through resolveBrand so a seed brand can be opted in by creating/updating its
+ * `gateway_brands/{id}` document — the seeds above deliberately carry no `autoSendEnabled`, so
+ * every brand is draft-only until someone turns it on explicitly. Drafting is harmless; sending
+ * is what can get a moderator's personal WhatsApp banned, which is why it is a separate flag.
+ */
+export function isAutoSendEnabledBrand(id: string, runtime?: GatewayBrand[]): boolean {
+  return resolveBrand(id, runtime).autoSendEnabled === true;
+}

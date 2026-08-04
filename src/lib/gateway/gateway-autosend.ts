@@ -23,6 +23,8 @@
  */
 
 import { getDb, Timestamp } from '../whatsapp/db';
+import { isAutoSendEnabledBrand } from './brands';
+import type { GatewayBrand } from '../types/gateway';
 
 const LIMITS_COLLECTION = 'gateway_autosend_limits';
 
@@ -82,7 +84,7 @@ export async function canGatewayAutoSend(params: {
   session: string;
   conversationId: string;
   confidence: number;
-  runtimeBrands?: Array<{ id: string; autoSendEnabled?: boolean }>;
+  runtimeBrands?: GatewayBrand[];
 }): Promise<AutoSendDecision> {
   const { brandId, session, conversationId, confidence, runtimeBrands } = params;
 
@@ -97,10 +99,11 @@ export async function canGatewayAutoSend(params: {
     return { allowed: false, reason: 'outside_ai_shift_window' };
   }
 
-  // Brand must explicitly opt in. Absent field = off (a brand added before this feature
-  // existed must not silently start auto-sending).
-  const brand = runtimeBrands?.find((b) => b.id === brandId);
-  if (!brand?.autoSendEnabled) {
+  // Brand must explicitly opt in. Resolved through the SAME seed-merge the AI gate uses —
+  // `gateway_brands` is empty in production and every brand comes from the code seeds, so a
+  // raw lookup in `runtimeBrands` would never match and auto-send could never fire at all.
+  // Seeds carry no `autoSendEnabled`, so this stays off until someone creates the brand doc.
+  if (!isAutoSendEnabledBrand(brandId, runtimeBrands)) {
     return { allowed: false, reason: 'brand_autosend_disabled' };
   }
 
