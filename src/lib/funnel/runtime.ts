@@ -120,6 +120,9 @@ const CRITIQUE_SENT = '__critiqueSent';
 const CONFIRM_PENDING = '__confirmPending';
 const CONFIRMED = '__confirmed';
 
+/** Longest value a model-extracted correction may write into a CV field. */
+const MAX_CORRECTION_CHARS = 300;
+
 /** Labels for the confirmation summary — the client's words, in their order. */
 const FIELD_LABELS: Array<[string, string]> = [
   ['clientName', 'الاسم'],
@@ -259,11 +262,17 @@ const PAYMENT_SENT = '__paymentSent';
 
 /**
  * How long a per-conversation lock is honoured before being treated as
- * abandoned. Slightly longer than the worst realistic turn (6s debounce + a
- * Chromium render on the far side), short enough that a crashed instance cannot
- * leave a client in silence for long.
+ * abandoned.
+ *
+ * ⚠️ MUST EXCEED the webhook's own maxDuration (120s). At 90s it was BELOW it,
+ * which meant a turn that was slow but perfectly alive could have its lock
+ * stolen — and a worst-case turn is no longer theoretical now that one can
+ * chain a 6s debounce, a CV import, a critique and a Chromium render. Two live
+ * instances on one conversation is a far worse failure than a crashed one
+ * holding the lock a little longer, because the loser's `vars` write silently
+ * overwrites the winner's.
  */
-const LOCK_TTL_MS = 90_000;
+const LOCK_TTL_MS = 150_000;
 
 /**
  * Things a client says mid-flow that are NOT answers to the current question.
@@ -1503,7 +1512,16 @@ export async function runFunnelTurn(
     // payment produced the only refund in 100 conversations.
     if (prior && prior.vars[CONFIRM_PENDING] === '1' && !input.hasMedia) {
       const said = normalizeLoose(input.messageText || '');
-      const approves = /^(تمام|تمم|ماشي|اوك|أوك|ok|okay|ايوه|أيوه|ايوا|نعم|اه|اها|كله تمام|تمام كده|صح|مظبوط|يلا|كمل|ابدا)(\s|$)/.test(said);
+      // ⚠️ THE WHOLE MESSAGE, not its first word.
+      //
+      // Anchoring only the start meant "تمام بس غيّر الاسم" — "ok, but change
+      // the name" — was read as approval, the correction was thrown away, and
+      // the CV was built with the name they had just told us was wrong. That is
+      // the exact failure this whole gate exists to prevent, and it is the same
+      // prefix-matching mistake that made "تمام بس السعر غالي" look like
+      // consent to pay.
+      const approves = /^(?:(?:تمام|تمم|ماشي|ماشى|اوك|أوك|اوكي|ok|okay|ايوه|أيوه|ايوا|نعم|اه|اها|صح|مظبوط|ظبط|يلا|كمل|ابدا|كده|زي ما هي|كله)\s*)+$/
+        .test(said);
 
       if (approves) {
         prior.vars[CONFIRMED] = '1';
@@ -1511,11 +1529,14 @@ export async function runFunnelTurn(
         // Fall through: the graph re-runs the generate action, which now passes.
       } else if (said) {
         const fix = await deps.extractCorrection(prior.vars, input.messageText).catch(() => null);
-        if (fix && FIELD_LABELS.some(([k]) => k === fix.field)) {
-          prior.vars[fix.field] = fix.value;
+        // The field must be one we actually collect, and the value is capped the
+        // same way a typed answer is. This is a model deciding what to write
+        // onto a real person's CV — the narrowest possible door.
+        if (fix && FIELD_LABELS.some(([k]) => k === fix.field) && fix.value.trim()) {
+          prior.vars[fix.field] = fix.value.trim().slice(0, MAX_CORRECTION_CHARS);
           const label = FIELD_LABELS.find(([k]) => k === fix.field)![1];
           await deliver(deps, input.waId, input.clientName, [
-            { kind: 'text', text: `ظبطتها ✅ ${label}: ${fix.value}` },
+            { kind: 'text', text: `ظبطتها ✅ ${label}: ${prior.vars[fix.field]}` },
             { kind: 'text', text: buildConfirmMessage(prior.vars) },
           ], () => { anythingSent = true; });
           await persistState(input.conversationId, prior, false, false, input.wamid);
@@ -1749,7 +1770,33 @@ export async function runFunnelTurn(
       const unmatchedMenu = isMenu
         && !matchOption(currentStep.options || [], { text: typed }, visibleOptions(currentStep));
 
-      if (currentStep.type === 'free_text' || unmatchedMenu) {
+      // A CHEAP PRE-FILTER, because this call is not free.
+      //
+      // Most answers are plainly answers — "هدير عبدالرحمن مصطفى", "مترجمه",
+      // "اشتغلت فى مدرسة القمه من سنه كدة". Paying a model to confirm that is
+      // waste, and this project has already had one AI-credit scare. So the
+      // call is spent only where the message carries a marker of NOT being an
+      // answer: an interrogative, a question mark, or an "I don't understand".
+      //
+      // Every real failure from the live run is caught by this: "ممكن اشوف
+      // اشكال ليها" (ممكن), "مش فاهمه الفرق" (مش فاهم), "ممكن انت تعرض عليا
+      // انجازات" (ممكن). And a question with no marker at all simply behaves
+      // the way it did before this existed — no regression, just no rescue.
+      // Two families of marker, and the second is the one that matters most:
+      // a client in distress asking for a person. A test caught this the moment
+      // the filter was written — "انا زعلان من الخدمة وعايز اكلم مسؤول" carries
+      // no interrogative at all, and skipping the call would have filed that
+      // sentence as the client's NAME.
+      const looksLikeAQuestion =
+        /[?؟]/.test(typed)
+        || /(^|\s)(ممكن|ينفع|هل|ليه|ازاي|إزاي|امتى|إمتى|فين|مين|بكام|كام|ايه|إيه|اقدر|أقدر|عايز اعرف|عاوز اعرف|مش فاهم|مش فاهمه|مش عارف|يعني ايه|ولا)(\s|$)/
+          .test(normalizeLoose(typed))
+        || /(^|\s)(زعلان|زعلانه|متضايق|مستاء|شكوى|اشتكي|هشتكي|مسؤول|مسئول|موظف|بشري|اكلم|اتكلم|محتاج حد|عايز حد|عاوز حد|نصاب|حرامي|مش عاجبني|مش راضي|غلط)(\s|$)/
+          .test(normalizeLoose(typed));
+
+      // An unmatched menu reply always gets the call: the alternative there is
+      // the blunt "معلش مفهمتش", which answers nothing.
+      if ((currentStep.type === 'free_text' && looksLikeAQuestion) || unmatchedMenu) {
         const assist = await deps.assistTurn({
           question: currentStep.prompt || '',
           clientMessage: typed,

@@ -1138,6 +1138,27 @@ async function main() {
     assert.equal(previewCalls, 1, 'approval starts the build');
   });
 
+  await test('"تمام بس غيّر الاسم" is NOT approval', async () => {
+    // Anchoring the approval to the first word only meant a message that both
+    // agrees AND corrects was read as pure consent — the correction thrown
+    // away, and the CV built with the very field they had just flagged. Same
+    // prefix-matching mistake that made "تمام بس السعر غالي" look like consent
+    // to pay.
+    reset(nearlyDone({ ...COMPLETE, __confirmPending: '1' }));
+    correctionResult = { field: 'clientName', value: 'أحمد سيد' };
+    await runFunnelTurn({ ...BASE, messageText: 'تمام بس غيّر الاسم لأحمد سيد' });
+    assert.equal(previewCalls, 0, 'a correction must not build the CV');
+    assert.equal((patched('funnelState.vars') as Record<string, string>).clientName, 'أحمد سيد');
+  });
+
+  await test('a model-supplied correction is capped before it reaches the CV', async () => {
+    reset(nearlyDone({ ...COMPLETE, __confirmPending: '1' }));
+    correctionResult = { field: 'clientJobTitle', value: 'x'.repeat(5000) };
+    await runFunnelTurn({ ...BASE, messageText: 'الوظيفة غلط' });
+    const v = (patched('funnelState.vars') as Record<string, string>).clientJobTitle;
+    assert.ok(v.length <= 300, `a model wrote ${v.length} chars onto a CV`);
+  });
+
   await test('"دة مش اسمى" fixes the field instead of printing it', async () => {
     // Verbatim from the 3 Aug test run, where a question had been stored as her
     // name and she only found out from the preview.
@@ -1301,6 +1322,38 @@ async function main() {
     assert.equal(r.escalated, true);
     assert.equal(patched('escalated'), true);
     assert.ok(!sent.some((s) => s.text.includes('اسم حضرتك')), 'do not re-ask someone waiting for a human');
+  });
+
+  await test('a plain answer costs no AI call, a question or a complaint does', async () => {
+    // The call is not free and this project has had one AI-credit scare, so it
+    // is spent only where the message carries a marker of NOT being an answer.
+    // The balance matters in one direction more than the other: a missed
+    // question gets filed onto someone's CV, a wasted call costs a fraction of
+    // a cent.
+    const atName = {
+      funnelState: {
+        flowId: 'main', flowVersion: 1, stepId: 'ask_name',
+        vars: { serviceCategory: 'cv' }, repliesOnCurrentStep: 1, stepHistory: [],
+      },
+    };
+
+    for (const plain of ['هدير عبدالرحمن مصطفى', 'مترجمه', 'اشتغلت فى مدرسة القمه من سنه كدة']) {
+      reset(atName);
+      await runFunnelTurn({ ...BASE, messageText: plain });
+      assert.equal(assistCalls, 0, `"${plain}" is plainly an answer — do not pay to confirm it`);
+    }
+
+    for (const needsHelp of [
+      'ممكن اشوف اشكال ليها',
+      'مش فاهمه الفرق',
+      'انا زعلان من الخدمة وعايز اكلم مسؤول',
+      'ايه ده؟',
+    ]) {
+      reset(atName);
+      assistVerdict = { kind: 'question', reply: 'أكيد.' };
+      await runFunnelTurn({ ...BASE, messageText: needsHelp });
+      assert.equal(assistCalls, 1, `"${needsHelp}" must never be filed as an answer`);
+    }
   });
 
   await test('a tap never costs an AI call', async () => {
