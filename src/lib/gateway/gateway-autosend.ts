@@ -107,45 +107,71 @@ export async function canGatewayAutoSend(params: {
     return { allowed: false, reason: 'brand_autosend_disabled' };
   }
 
+  // ATOMIC CLAIM. The limits are checked AND the slot is reserved inside one transaction, and the
+  // reservation happens BEFORE the message is sent — not after.
+  //
+  // The read-then-send-then-write version had a genuine double-send window: WAHA retries the
+  // webhook, and two `after()` runs could both read an empty cooldown, both pass, and both call
+  // sendWahaText. The customer gets the message twice and a moderator's PERSONAL number emits two
+  // rapid sends — the exact behaviour that gets a number banned. Claiming first means the loser of
+  // the race sees its own cooldown entry and stands down.
+  //
+  // Cost of claiming early: if the send then fails, the slot stays consumed for the cooldown
+  // window. That is the right direction to be wrong on an unofficial transport.
   try {
     const db = getDb();
     const ref = db.collection(LIMITS_COLLECTION).doc(`${session}_${dayKey()}`);
-    const snap = await ref.get();
-    const data = snap.data() || {};
+    const { FieldValue } = await import('firebase-admin/firestore');
 
-    const haltedUntil = (data.haltedUntil as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
-    if (haltedUntil > Date.now()) {
-      return { allowed: false, reason: 'number_halted_after_failures' };
-    }
+    return await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const data = snap.data() || {};
 
-    const count = (data.count as number) || 0;
-    if (count >= DAILY_CAP) {
-      return { allowed: false, reason: `daily_cap_reached_${count}` };
-    }
+      const haltedUntil = (data.haltedUntil as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+      if (haltedUntil > Date.now()) {
+        return { allowed: false, reason: 'number_halted_after_failures' };
+      }
 
-    const lastForConv = (data.lastByConversation as Record<string, number> | undefined)?.[conversationId] ?? 0;
-    if (lastForConv && Date.now() - lastForConv < CONVERSATION_COOLDOWN_MS) {
-      return { allowed: false, reason: 'conversation_cooldown' };
-    }
+      const count = (data.count as number) || 0;
+      if (count >= DAILY_CAP) {
+        return { allowed: false, reason: `daily_cap_reached_${count}` };
+      }
 
-    return { allowed: true, reason: 'ok' };
+      const lastForConv = (data.lastByConversation as Record<string, number> | undefined)?.[conversationId] ?? 0;
+      if (lastForConv && Date.now() - lastForConv < CONVERSATION_COOLDOWN_MS) {
+        return { allowed: false, reason: 'conversation_cooldown' };
+      }
+
+      tx.set(ref, {
+        session,
+        count: FieldValue.increment(1),
+        // NESTED OBJECT, not a dotted key. set() treats "a.b" as a LITERAL field name containing a
+        // dot (only update() reads dots as a path), so the dotted form wrote a field that
+        // `data.lastByConversation?.[id]` could never read back. It also keeps working when a WAHA
+        // session name itself contains a dot, since a map KEY is not a field path.
+        lastByConversation: { [conversationId]: Date.now() },
+        updatedAt: Timestamp.now(),
+      }, { merge: true });
+
+      return { allowed: true, reason: 'ok' };
+    });
   } catch (err) {
     console.warn('[gateway-autosend] limit check failed — failing closed', err);
     return { allowed: false, reason: 'limit_check_error' };
   }
 }
 
-/** Record a successful auto-send (bumps the daily counter, clears the failure streak). */
-export async function recordGatewayAutoSend(session: string, conversationId: string): Promise<void> {
+/**
+ * Confirm a send that actually went out. The slot and the daily counter were already claimed by
+ * canGatewayAutoSend's transaction, so this only clears the failure streak.
+ */
+export async function recordGatewayAutoSend(session: string, _conversationId: string): Promise<void> {
   try {
     const db = getDb();
     const ref = db.collection(LIMITS_COLLECTION).doc(`${session}_${dayKey()}`);
-    const { FieldValue } = await import('firebase-admin/firestore');
     await ref.set({
       session,
-      count: FieldValue.increment(1),
       consecutiveFailures: 0,
-      [`lastByConversation.${conversationId}`]: Date.now(),
       updatedAt: Timestamp.now(),
     }, { merge: true });
   } catch (err) {

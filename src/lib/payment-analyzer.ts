@@ -445,7 +445,18 @@ export async function analyzeAndProcessPayment(params: {
         }
 
         // 9. Auto-reply to client confirming payment receipt
-        if (paymentData.amount && paymentData.confidence !== 'low') {
+        //
+        // The DUPLICATE case must stay silent. The task update above is idempotent via
+        // appliedPaymentMessageIds, so a retry (webhook redelivery, manual re-analysis of the
+        // same image) sets appliedNow=false — which used to fall through to the "جاري مراجعة
+        // الدفعة" wording and told a customer their payment was still under review AFTER they had
+        // already been sent a confirmation. Two contradictory messages about their money.
+        const isDuplicateReplay =
+          !appliedNow && matchedTask?.amountMatch === true && paymentData.confidence === 'high';
+        if (isDuplicateReplay) {
+          console.log(`[payment] duplicate receipt replay for ${conversationId} — no second reply`);
+        }
+        if (paymentData.amount && paymentData.confidence !== 'low' && !isDuplicateReplay) {
           try {
             const { sendTextMessage } = await import('@/lib/whatsapp-api');
             const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');

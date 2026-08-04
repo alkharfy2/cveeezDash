@@ -62,14 +62,47 @@ export interface SmartFollowUpEntry {
  * engine can still remember what it has already sent.
  */
 const RECENT_TEXT_MEMORY = 6;
-const RECENT_TEXT_TTL_MS = 21 * 24 * 60 * 60 * 1000; // 21 days
+const RECENT_TEXT_TTL_DAYS = 21;
 
-export interface FollowUpRecentText { h: string; at: number }
+/**
+ * Stored as an ARRAY OF STRINGS appended with arrayUnion, not as a rewritten array of objects.
+ *
+ * The rewrite version had a lost-update race: two overlapping cron runs both read the same
+ * `followUpRecentTexts`, both appended, and the second write clobbered the first — so the guard
+ * forgot a send that had actually gone out, and the duplicate it exists to stop went out anyway.
+ * arrayUnion appends atomically, so concurrent runs cannot erase each other's entries.
+ * Each entry is "<dayNumber>|<fingerprint>" so it can still expire without needing a nested map.
+ */
+const todayNumber = (): number => Math.floor(Date.now() / 86_400_000);
+
+export function packRecentText(fingerprint: string): string {
+  return `${todayNumber()}|${fingerprint}`;
+}
+
+/** Fingerprints still inside the TTL. Malformed/legacy entries are ignored, never throw. */
+export function liveRecentFingerprints(raw: unknown): Set<string> {
+  const out = new Set<string>();
+  if (!Array.isArray(raw)) return out;
+  const cutoff = todayNumber() - RECENT_TEXT_TTL_DAYS;
+  for (const entry of raw) {
+    if (typeof entry !== 'string') continue;
+    const i = entry.indexOf('|');
+    if (i < 0) continue;
+    const day = Number(entry.slice(0, i));
+    if (Number.isFinite(day) && day >= cutoff) out.add(entry.slice(i + 1));
+  }
+  return out;
+}
 
 /** Normalize a follow-up so trivial differences (name, spacing, digits) don't defeat the guard. */
 export function followUpFingerprint(message: string): string {
   return message
     .replace(/[ً-ٰٟ]/g, '')       // Arabic diacritics
+    // Orthographic variants must fold too, or the SAME template regenerated with a different
+    // alef/ta-marbuta spelling fingerprints differently and the duplicate sails straight through.
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
     .replace(/[0-9٠-٩۰-۹]/g, '#') // any digit form → placeholder
     .replace(/[^\p{L}#]+/gu, ' ')                 // punctuation/emoji/whitespace → space
     .trim()
@@ -962,10 +995,9 @@ async function processConversationFollowUp(
   // Survives the history reset that a client reply performs, so a lead who answers with a
   // bare greeting can no longer be pitched the identical message day after day.
 
-  const recentTexts = ((conv.followUpRecentTexts || []) as FollowUpRecentText[])
-    .filter((r) => r && typeof r.at === 'number' && now - r.at < RECENT_TEXT_TTL_MS);
+  const recentFingerprints = liveRecentFingerprints(conv.followUpRecentTexts);
   const fingerprint = followUpFingerprint(message);
-  if (recentTexts.some((r) => r.h === fingerprint)) {
+  if (recentFingerprints.has(fingerprint)) {
     console.log(`[smart-follow-up] duplicate suppressed for ${doc.id} (${stage}/${tactic || 'none'})`);
     return { type: 'skipped', reason: 'duplicate_message_suppressed' };
   }
@@ -1003,10 +1035,11 @@ async function processConversationFollowUp(
     smartFollowUpCount: FieldValue.increment(1),
     lastSmartFollowUpAt: Timestamp.now(),
     smartFollowUpHistory: FieldValue.arrayUnion(historyEntry),
-    // Repeat-guard memory. Written as a whole bounded array (NOT arrayUnion) so it stays
-    // capped, and deliberately NOT cleared when the client replies — that reset is what let
-    // the same message go out five times.
-    followUpRecentTexts: [...recentTexts, { h: fingerprint, at: Date.now() }].slice(-RECENT_TEXT_MEMORY),
+    // Repeat-guard memory. arrayUnion so two overlapping cron runs cannot clobber each other's
+    // entries (a rewritten array loses the other run's send and re-opens the duplicate).
+    // Deliberately NOT cleared when the client replies — that reset is what let the same
+    // message go out five times. Trimmed below once it grows past the memory window.
+    followUpRecentTexts: FieldValue.arrayUnion(packRecentText(fingerprint)),
     // Tracking for the follow-up stats dashboard:
     followUpEverSent: true,
     followUpAwaitingReply: true, // cleared when the client replies (see messages.ts)
@@ -1015,6 +1048,19 @@ async function processConversationFollowUp(
     tags: FieldValue.arrayUnion('followed_up_no_reply'),
     updatedAt: Timestamp.now(),
   });
+
+  // Bound the arrayUnion memory. Only rewrites when it has grown past twice the window, so this
+  // is rare; and unlike the main write, a lost update HERE can only drop already-expired entries,
+  // never a fresh one — the newest RECENT_TEXT_MEMORY are always what survives.
+  try {
+    const existing = Array.isArray(conv.followUpRecentTexts) ? conv.followUpRecentTexts.length : 0;
+    if (existing > RECENT_TEXT_MEMORY * 2) {
+      const live = [...liveRecentFingerprints(conv.followUpRecentTexts)].slice(-RECENT_TEXT_MEMORY);
+      await doc.ref.update({
+        followUpRecentTexts: [...live.map(packRecentText), packRecentText(fingerprint)],
+      });
+    }
+  } catch { /* non-fatal — an oversized array only costs a little document space */ }
 
   // Global counters for the stats dashboard (cheap: one merge-write per send).
   try {

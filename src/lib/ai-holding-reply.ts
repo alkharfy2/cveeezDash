@@ -62,11 +62,19 @@ export async function sendHoldingReplyAndQueue(params: {
     }
     if (data.optedOut === true) return { sent: false, reason: 'opted_out' };
 
-    const lastHoldingMs =
-      (data.aiHoldingReplyAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
-    const withinCooldown = lastHoldingMs && Date.now() - lastHoldingMs < HOLDING_COOLDOWN_MS;
+    // CLAIM the cooldown slot atomically BEFORE sending. Read-then-send-then-write let two
+    // concurrent runs (webhook retry, or two guards tripping on the same turn) both observe an
+    // empty cooldown and both apologise to the customer.
+    const claimed = await db.runTransaction(async (tx) => {
+      const fresh = await tx.get(convRef);
+      const lastHoldingMs =
+        (fresh.data()?.aiHoldingReplyAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+      if (lastHoldingMs && Date.now() - lastHoldingMs < HOLDING_COOLDOWN_MS) return false;
+      tx.set(convRef, { aiHoldingReplyAt: Timestamp.now() }, { merge: true });
+      return true;
+    });
 
-    if (!withinCooldown) {
+    if (claimed) {
       const { sendTextMessage } = await import('./whatsapp-api');
       const { saveOutboundMessage } = await import('./whatsapp-firestore');
       const waMessageId = await sendTextMessage(waId, HOLDING_TEXT);
@@ -86,7 +94,6 @@ export async function sendHoldingReplyAndQueue(params: {
       needsMorningReview: true,
       aiStuckReason: reason,
       aiStuckAt: Timestamp.now(),
-      ...(withinCooldown ? {} : { aiHoldingReplyAt: Timestamp.now() }),
       updatedAt: Timestamp.now(),
     }, { merge: true });
 
@@ -106,9 +113,9 @@ export async function sendHoldingReplyAndQueue(params: {
 
     console.log(
       `[ai-holding] ${conversationId} held (${reason})` +
-      (withinCooldown ? ' — message suppressed by cooldown, still queued' : ' — holding reply sent'),
+      (claimed ? ' — holding reply sent' : ' — message suppressed by cooldown, still queued'),
     );
-    return { sent: !withinCooldown, reason: withinCooldown ? 'cooldown_queued_only' : 'sent' };
+    return { sent: claimed, reason: claimed ? 'sent' : 'cooldown_queued_only' };
   } catch (err) {
     console.error('[ai-holding] failed (non-fatal):', err);
     return { sent: false, reason: 'error' };

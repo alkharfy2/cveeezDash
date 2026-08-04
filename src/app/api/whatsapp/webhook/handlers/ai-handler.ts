@@ -1346,6 +1346,11 @@ export function scheduleAiProcessing(
               // VOICE REPLY: if client sent audio + voice replies enabled → reply with voice
               let waMessageId: string;
               let messageType: 'text' | 'audio' | 'image' | 'document' = 'text';
+              // The catch below re-sends as plain text. That is correct when the MEDIA/voice
+              // attempt failed, but not when a plain-text send already reached WhatsApp and then
+              // threw (e.g. a timeout after delivery) — that would deliver the same message twice.
+              // Flipped immediately before any text send so the catch can tell the two apart.
+              let plainTextAttempted = false;
               try {
                 const { generateVoiceReply, shouldSendVoiceReply } = await import('@/lib/voice-reply');
                 if (shouldSendVoiceReply({
@@ -1361,6 +1366,7 @@ export function scheduleAiProcessing(
                     messageType = 'audio';
                     console.log(`[voice-reply] sent voice reply for ${conversationId}`);
                   } else {
+                    plainTextAttempted = true;
                     waMessageId = await sendTextMessage(waId, finalReply);
                   }
                 } else if (aiMediaItem) {
@@ -1371,13 +1377,21 @@ export function scheduleAiProcessing(
                     waMessageId = sent.waMessageId;
                     messageType = sent.type;
                   } else {
+                    plainTextAttempted = true;
                     waMessageId = await sendTextMessage(waId, finalReply);
                   }
                 } else {
+                  plainTextAttempted = true;
                   waMessageId = await sendTextMessage(waId, finalReply);
                 }
               } catch (vErr) {
+                if (plainTextAttempted) {
+                  // A plain-text send was already in flight; retrying here risks a double delivery.
+                  console.error('[ai-send] text send threw after being attempted — NOT retrying:', vErr);
+                  throw vErr;
+                }
                 console.warn('[voice-reply] fell back to text:', vErr);
+                plainTextAttempted = true;
                 waMessageId = await sendTextMessage(waId, finalReply);
               }
 
