@@ -851,14 +851,24 @@ const defaultDeps: FunnelDeps = {
       //     "اذا في تعديلات او شي مش عاجبني هل متاح التعديل تاني")
       //   • what they physically receive (clients expected couriers, paper and
       //     office visits; every one who was told plainly still bought)
-      // And it names the 50/50 split, which is the single line that closed the
-      // hesitant ones: "دفع المبلغ كامل قبل عمل السي في ؟" → "تقدري تبعتي نص
-      // المبلغ" → "تمام مفيش مشكله" → paid the same minute.
-      const half = Math.round(PREVIEW_UNLOCK_PRICE_EGP / 2);
+      //
+      // ⚠️ NO 50/50 SPLIT HERE, and that is a deliberate reversal.
+      //
+      // The split is the most frequent closer in the human transcripts, so it
+      // was added — and that was applying a finding from a DIFFERENT sales
+      // model. A deposit there buys work that has not been done yet, for a
+      // client who has seen nothing; it answers "هل يعقل أنه حضرتك تدفع الثمن
+      // قبل السلعه!". This flow answers that objection far better and earlier,
+      // by showing them their own finished CV before asking for a pound.
+      //
+      // Offering both gives away half the price for a problem already solved —
+      // and worse, the unlock DELIVERS on any accepted payment, so "75 now, 75
+      // on delivery" meant half the money for the whole product with no path
+      // left to collect the rest. The preview IS our deposit.
       const caption =
         `${ctx.clientName}، دي سيرتك جاهزة ✨\n`
         + `دي معاينة ليها — والباقي بيتفتح أول ما تدفع.\n\n`
-        + `💰 ${PREVIEW_UNLOCK_PRICE_EGP} جنيه، وتقدر تدفع ${half} دلوقتي و${half} بعد ما تستلم.\n`
+        + `💰 ${PREVIEW_UNLOCK_PRICE_EGP} جنيه بس.\n`
         + `📄 هتستلم PDF + Word على الواتساب هنا.\n`
         + `✏️ وتعديلات لحد ما تبقى راضي — والـ Word معاك تعدّل فيه بنفسك في أي وقت.\n\n`
         + `ابعتلي "تمام" وهبعتلك طرق الدفع.`;

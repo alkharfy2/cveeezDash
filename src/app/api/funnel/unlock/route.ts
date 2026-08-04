@@ -73,18 +73,33 @@ export async function POST(request: NextRequest) {
   // Floor matches the site's own MIN_UNLOCK_EGP, so a typo fails here with a
   // readable message instead of as an opaque schema rejection from the bridge.
   //
-  // It permits a 50% DEPOSIT (75 of 150), because the teaser now offers exactly
-  // that — the 50/50 split is the most frequent closer in 100 paid conversations
-  // and buyers ask for it by name. A floor of 100 would have rejected the very
-  // offer we make, which is a promise in writing the system cannot keep.
+  // ⚠️ THIS ROUTE DELIVERS. So the floor is not a "did they pay something"
+  // check — it is "have they paid enough to receive the product".
   //
-  // Not an equality check either: management-approved discounts are real here,
-  // and blocking them pushes staff to work around the tool. A short payment is
-  // recorded with its balance rather than refused.
-  const MIN_ACCEPTED_EGP = 70;
+  // It briefly sat at 70 to honour a 50/50 offer on the teaser, and that was a
+  // straight revenue hole: the route hands over the PDF and Word on any accepted
+  // amount and then refuses every later attempt (`funnelCvDelivered`), so half
+  // the money bought the whole product and the balance became structurally
+  // uncollectible. The offer has been withdrawn — the preview is this flow's
+  // deposit — and the floor is back to covering fees and rounding on a genuine
+  // full payment, not a half one.
+  //
+  // Still not an equality check: management-approved discounts are real here and
+  // blocking them pushes staff to work around the tool. A short payment is
+  // recorded with its balance and flagged, not silently accepted as full.
+  const MIN_ACCEPTED_EGP = 100;
+  const MAX_ACCEPTED_EGP = 5000;
   if (!Number.isFinite(amountEgp) || amountEgp < MIN_ACCEPTED_EGP) {
     return NextResponse.json(
       { error: `المبلغ لازم يكون ${MIN_ACCEPTED_EGP} جنيه على الأقل` },
+      { status: 400 },
+    );
+  }
+  // A ceiling too: "750" instead of "75" passed every check, zeroed the balance
+  // and booked 750 EGP received. Every fat-finger biased toward "fully paid".
+  if (amountEgp > MAX_ACCEPTED_EGP) {
+    return NextResponse.json(
+      { error: `المبلغ كبير غير معقول (${amountEgp}) — راجع الإيصال` },
       { status: 400 },
     );
   }
@@ -239,17 +254,31 @@ export async function POST(request: NextRequest) {
   // ever collected if somebody can see it is outstanding. In the transcripts
   // the balance was chased by hand and sometimes forgotten.
   const quoted = typeof conv.previewPriceEgp === 'number' ? conv.previewPriceEgp : PREVIEW_UNLOCK_PRICE_EGP;
-  const balanceDue = Math.max(0, Math.round(quoted - amountEgp));
+  // CUMULATIVE, not "the last amount typed". Overwriting meant a client who
+  // paid in two transfers had the books show only the second one — and since
+  // the site keeps the FIRST reference on its unlock record, the two systems
+  // then disagreed permanently about which transfer paid for the CV.
+  const paidBefore = typeof conv.funnelPaidAmount === 'number' ? conv.funnelPaidAmount : 0;
+  const paidTotal = Math.round(paidBefore + amountEgp);
+  const balanceDue = Math.max(0, Math.round(quoted - paidTotal));
 
   const patch: Record<string, unknown> = {
     funnelPaidAt: Timestamp.now(),
-    funnelPaidAmount: amountEgp,
+    funnelPaidAmount: paidTotal,
+    // Every reference that contributed, not just the newest — this is the audit
+    // trail for a disputed order.
+    funnelPaymentRefs: FieldValue.arrayUnion(paymentRef),
     funnelPaymentRef: paymentRef,
     funnelPaidBy: op.name,
     funnelBalanceDueEgp: balanceDue,
-    tags: FieldValue.arrayUnion(balanceDue > 0 ? 'partial_payment' : 'purchased'),
     updatedAt: Timestamp.now(),
   };
+  // Money tags only once the client actually HAS the file. Tagging a thread
+  // `purchased` while the render is broken and nothing was sent buries a paying
+  // customer who received nothing.
+  if (sentToClient) {
+    patch.tags = FieldValue.arrayUnion(balanceDue > 0 ? 'partial_payment' : 'purchased');
+  }
   if (sentToClient) {
     patch.awaitingPaymentReview = false;
     patch.funnelCvDelivered = true;
