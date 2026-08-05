@@ -223,7 +223,10 @@ export async function generateGroqReply(opts: {
 // Another independent recovery provider (integrate.api.nvidia.com). Uses
 // NVIDIA_API_KEY (no-ops without it). Override model(s) via NVIDIA_MODEL (CSV).
 const NVIDIA_BASE = 'https://integrate.api.nvidia.com/v1';
-const NVIDIA_DEFAULT_MODELS = ['qwen/qwen3.5-122b-a10b'];
+// gemma-4-31b-it leads (2026-08-05): 4-case Arabic sales head-to-head — followed the stated-budget
+// rule verbatim («هنعملهولك بـ150ج»), honest identity, clean Egyptian Arabic. ~13s warm; cold
+// starts (2min+) simply hit the timeout and fall through, which is acceptable for a fallback.
+const NVIDIA_DEFAULT_MODELS = ['google/gemma-4-31b-it', 'qwen/qwen3.5-122b-a10b'];
 
 function nvidiaModels(): string[] {
   const override = process.env.NVIDIA_MODEL;
@@ -265,7 +268,12 @@ export async function generateNvidiaReply(opts: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${apiKey}`,
         },
-        body: JSON.stringify({ model, messages, max_tokens: maxTokens, temperature, top_p: 0.95 }),
+        body: JSON.stringify({
+          model, messages, max_tokens: maxTokens, temperature, top_p: 0.95,
+          // Gemma-4 NIM defaults to thinking mode — pure latency for 1-2 sentence sales replies.
+          // Scoped to gemma-4 so other NIM models don't reject an unknown kwarg.
+          ...(model.includes('gemma-4') ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+        }),
         signal: controller.signal,
       });
       if (!res.ok) continue;

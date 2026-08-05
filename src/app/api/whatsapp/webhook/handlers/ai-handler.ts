@@ -1084,7 +1084,15 @@ export function scheduleAiProcessing(
             // their own shouldAutoSend even if it sits below a high custom
             // confidence threshold, otherwise the bot goes silent precisely
             // during the outage the fallback exists to survive.
-            const meetsConfidence = replyResult.confidence >= confidenceThreshold;
+            //
+            // That comment described an intent the code never implemented: trusted fallbacks
+            // return a FIXED confidence 0.7, and the live hybrid threshold is 0.9 — so every
+            // outage reply silently failed the gate and the bot did exactly what this comment
+            // says it must not do. Trusted fallbacks now use the base 0.5 floor; the custom
+            // threshold keeps governing Gemini, whose confidence is genuinely model-graded.
+            const isTrustedFallback =
+              replyResult.aiProvider === 'diffgemma-fallback' || replyResult.aiProvider === 'nvidia-fallback';
+            const meetsConfidence = replyResult.confidence >= (isTrustedFallback ? 0.5 : confidenceThreshold);
             const baseAutoSend = isAiOnlyExperiment
               ? meetsConfidence  // experiment: AI auto-sends regardless of global autoSend (confidence gate stays as a safety floor)
               : isHybridMode
@@ -1099,9 +1107,10 @@ export function scheduleAiProcessing(
             const ALLOW_FALLBACK_AUTOSEND = process.env.ALLOW_FALLBACK_AUTOSEND === 'true';
             // DiffusionGemma proved fast (~0.7s) + high-quality in head-to-head testing → TRUSTED to
             // auto-send like Gemini (still gated by the hallucination/quality + price-range guards
-            // below). The other LLM fallbacks (minimax = slow/timeouts, zen/nvidia/groq = unreliable
-            // Arabic) stay suggestion-only until proven.
-            const isLlmFallback = replyResult.aiProvider === 'minimax-fallback' || replyResult.aiProvider === 'zen-fallback' || replyResult.aiProvider === 'groq-fallback' || replyResult.aiProvider === 'nvidia-fallback';
+            // below). NVIDIA joined the trusted tier 2026-08-05 with gemma-4-31b-it (4-case Arabic
+            // sales head-to-head: budget rule followed verbatim, honest identity, clean output).
+            // The rest (minimax = slow/timeouts, zen/groq = unreliable Arabic) stay suggestion-only.
+            const isLlmFallback = replyResult.aiProvider === 'minimax-fallback' || replyResult.aiProvider === 'zen-fallback' || replyResult.aiProvider === 'groq-fallback';
             const suppressedFallback = isLlmFallback && !ALLOW_FALLBACK_AUTOSEND && baseAutoSend;
             const willAutoSend = baseAutoSend && !(isLlmFallback && !ALLOW_FALLBACK_AUTOSEND);
             const aiSentBy = isHybridMode ? 'ai-hybrid-reply' : 'ai-auto-reply';

@@ -221,7 +221,35 @@ async function runFallbackChain(input: AutoReplyInput, full: boolean): Promise<A
         aiProvider: 'diffgemma-fallback' as const,
       };
     }
-  } catch { /* DiffusionGemma best-effort; fall through to MiniMax */ }
+  } catch { /* DiffusionGemma best-effort; fall through to NVIDIA */ }
+
+  // Step 0.3 (always): NVIDIA NIM / gemma-4-31b-it — promoted 2026-08-05 after a 4-case Arabic
+  // sales head-to-head: followed the stated-budget rule verbatim, honest identity, clean Egyptian
+  // Arabic, no scaffold leaks. ~13s warm (fits the 20s timeout); cold starts abort and fall
+  // through. TRUSTED like DiffusionGemma: confidence 0.7 + shouldAutoSend — every send still
+  // passes the hallucination/quality/price guards.
+  try {
+    const { generateNvidiaReply } = await import('@/lib/ai-fallback');
+    const nvEarly = await generateNvidiaReply({
+      system: buildFallbackSystemPrompt(input),
+      user: buildFallbackUserMessage(input),
+      maxTokens: 600,
+      temperature: 0.5,
+    });
+    if (nvEarly?.text) {
+      console.warn(`[ai:fallback] recovered via NVIDIA model ${nvEarly.model}`);
+      return {
+        reply: nvEarly.text,
+        intent: 'inquiry',
+        confidence: 0.7,
+        shouldAutoSend: true,
+        suggestedAction: 'none',
+        conversationStage: 'support',
+        emotionalTone: 'neutral',
+        aiProvider: 'nvidia-fallback' as const,
+      };
+    }
+  } catch { /* NVIDIA best-effort; fall through to MiniMax */ }
 
   // Step 0.5 (always): MiniMax-M3 — great Arabic but erratic latency (often times out), so it sits
   // behind DiffusionGemma and only runs when that fails.
@@ -276,31 +304,7 @@ async function runFallbackChain(input: AutoReplyInput, full: boolean): Promise<A
     } catch { /* Zen fallback best-effort; fall through to Groq */ }
   }
 
-  // Step 2 (always): NVIDIA NIM — handles Arabic far better than Groq, so it goes FIRST among the
-  // always-on fallbacks. (shouldAutoSend stays false: the webhook never auto-sends LLM fallbacks
-  // unless ALLOW_FALLBACK_AUTOSEND is set — their Arabic quality is unreliable.)
-  try {
-    const { generateNvidiaReply } = await import('@/lib/ai-fallback');
-    const nv = await generateNvidiaReply({
-      system: buildFallbackSystemPrompt(input),
-      user: buildFallbackUserMessage(input),
-      maxTokens: 600,
-      temperature: 0.5,
-    });
-    if (nv?.text) {
-      console.warn(`[ai:fallback] recovered via NVIDIA model ${nv.model}`);
-      return {
-        reply: nv.text,
-        intent: 'inquiry',
-        confidence: 0.5,
-        shouldAutoSend: false,
-        suggestedAction: 'none',
-        conversationStage: 'support',
-        emotionalTone: 'neutral',
-        aiProvider: 'nvidia-fallback' as const,
-      };
-    }
-  } catch { /* NVIDIA best-effort; fall through to Groq */ }
+  // (NVIDIA moved up to Step 0.3 — trusted gemma-4-31b-it right behind DiffusionGemma.)
 
   // Step 3 (last LLM resort): Groq — fast + reliable to RESPOND, but its llama-3.3-70b produces the
   // worst Egyptian Arabic (it was the source of 100% of the catalogued garbage: insults, "هزّي
