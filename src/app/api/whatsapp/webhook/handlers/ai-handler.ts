@@ -1369,6 +1369,10 @@ export function scheduleAiProcessing(
                   aiMediaItem = await resolveAiMedia(replyResult.attachMedia, {
                     industry: detectedIndustry,
                     brandScope: 'global',
+                    // The client's own words pick the service family — a Europass request must
+                    // never be answered with an ATS sample. The reply is included because the
+                    // model often names the service it just recommended.
+                    requestHint: `${messageText} ${replyResult.reply}`,
                   });
                   console.log(
                     `[ai-media] ${replyResult.attachMedia} for ${conversationId} → ` +

@@ -42,6 +42,27 @@ function norm(s: string): string {
     .trim();
 }
 
+/**
+ * SERVICE FAMILIES — mutually-exclusive product lines. When the client's message names one
+ * (Europass, Gulf, LinkedIn…), a sample from a DIFFERENT line is worse than no boost: a client
+ * who asked to see Europass and received an ATS sample concludes we didn't listen. Members are
+ * matched after norm(), so spelling variants collapse.
+ */
+const SERVICE_FAMILIES: { id: string; keys: string[] }[] = [
+  { id: 'europass', keys: ['europass', 'اوروبي', 'يوروباس', 'يوروبas'] },
+  { id: 'gulf', keys: ['gulf', 'خليج', 'خليجي', 'مزدوج', 'السعوديه', 'سعودي', 'الامارات', 'قطر', 'الكويت', 'عمان', 'البحرين'] },
+  { id: 'linkedin', keys: ['linkedin', 'لينكد', 'بروفايل', 'profile'] },
+  { id: 'standard', keys: ['standard', 'ستاندرد', 'بالصوره', 'بصوره', 'الوان', 'ملون'] },
+];
+/** Language preference is a modifier, not an exclusive family (a Gulf sample IS bilingual). */
+const ENGLISH_KEYS = ['انجليزي', 'english', 'بالانجليزي', 'انجلش'];
+
+function familiesIn(normText: string): Set<string> {
+  const out = new Set<string>();
+  for (const f of SERVICE_FAMILIES) if (f.keys.some((k) => normText.includes(norm(k)))) out.add(f.id);
+  return out;
+}
+
 function isImage(item: MediaLibraryItem): boolean {
   return (item.mimeType || '').startsWith('image/');
 }
@@ -58,7 +79,7 @@ function isPdf(item: MediaLibraryItem): boolean {
  */
 export async function resolveAiMedia(
   kind: AiMediaKind,
-  opts: { industry?: string; brandScope?: string } = {},
+  opts: { industry?: string; brandScope?: string; requestHint?: string } = {},
 ): Promise<MediaLibraryItem | null> {
   try {
     const items = await listMediaLibrary(opts.brandScope || 'global');
@@ -68,6 +89,12 @@ export async function resolveAiMedia(
     const industryWords = norm(opts.industry || '')
       .split(/[^\p{L}]+/u)
       .filter((w) => w.length > 2);
+
+    // What the CLIENT actually asked for — the strongest signal we have. Without it, a client
+    // who asked for Europass scored every CV-tagged item equally and usually got an ATS sample.
+    const hint = norm(opts.requestHint || '');
+    const wantedFamilies = familiesIn(hint);
+    const wantsEnglish = ENGLISH_KEYS.some((k) => hint.includes(norm(k)));
 
     let best: { item: MediaLibraryItem; score: number } | null = null;
     for (const item of items) {
@@ -80,6 +107,19 @@ export async function resolveAiMedia(
       for (const t of kindTags) if (haystack.includes(t)) score += 2;
       // Industry match is what makes the sample feel hand-picked rather than generic.
       for (const w of industryWords) if (haystack.includes(w)) score += 5;
+
+      // Service-family alignment (sample_cv only — the price list has no families).
+      if (kind === 'sample_cv') {
+        const itemFamilies = familiesIn(haystack);
+        for (const f of wantedFamilies) {
+          if (itemFamilies.has(f)) score += 8;                 // asked-for line → strong boost
+          else if (itemFamilies.size > 0) score -= 6;          // a DIFFERENT exclusive line → worse than generic
+        }
+        // No family asked → prefer the generic ATS default over specialty lines, so a plain
+        // "وريني شغلكم" doesn't randomly return the LinkedIn or Europass artwork.
+        if (wantedFamilies.size === 0 && itemFamilies.size > 0) score -= 2;
+        if (wantsEnglish && (haystack.includes('انجليزي') || haystack.includes('english'))) score += 4;
+      }
 
       if (score > 0 && (!best || score > best.score)) best = { item, score };
     }
