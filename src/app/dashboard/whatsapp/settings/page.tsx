@@ -35,6 +35,15 @@ function getNowMinutesInTimeZone(timeZone: string): number | null {
   }
 }
 
+/** Is a given HH:mm inside the [start,end) window? Handles the overnight wrap (16:00→08:00). */
+function isHourInWindow(hhmm: string, start: string, end: string): boolean {
+  const t = parseHHmmToMinutes(hhmm);
+  const s = parseHHmmToMinutes(start);
+  const e = parseHHmmToMinutes(end);
+  if (t === null || s === null || e === null || s === e) return false;
+  return s < e ? t >= s && t < e : t >= s || t < e;
+}
+
 function isScheduleActiveNow(enabled: boolean, start: string, end: string, timeZone: string): boolean {
   if (!enabled) return true;
   const startMin = parseHHmmToMinutes(start);
@@ -68,8 +77,10 @@ export default function WhatsAppSettingsPage() {
   const [hybridAiConfidenceThreshold, setHybridAiConfidenceThreshold] = useState(0.5);
   const [autoPolicySendEnabled, setAutoPolicySendEnabled] = useState(true);
   const [aiScheduleEnabled, setAiScheduleEnabled] = useState(false);
-  const [aiScheduleStart, setAiScheduleStart] = useState('10:00');
-  const [aiScheduleEnd, setAiScheduleEnd] = useState('20:00');
+  // Defaults match the server's (settings.ts) — the old 10:00–20:00 pair predates the
+  // evening-AI shift and would render a window the backend never actually uses.
+  const [aiScheduleStart, setAiScheduleStart] = useState('16:00');
+  const [aiScheduleEnd, setAiScheduleEnd] = useState('08:00');
   const [aiScheduleTimezone, setAiScheduleTimezone] = useState('Africa/Cairo');
 
   // Night-shift command center (owner's quick controls)
@@ -107,8 +118,8 @@ export default function WhatsAppSettingsPage() {
         setHybridAiConfidenceThreshold(data.hybridAiConfidenceThreshold ?? 0.5);
         setAutoPolicySendEnabled(data.autoPolicySendEnabled ?? true);
         setAiScheduleEnabled(data.aiScheduleEnabled ?? false);
-        setAiScheduleStart(data.aiScheduleStart ?? '10:00');
-        setAiScheduleEnd(data.aiScheduleEnd ?? '20:00');
+        setAiScheduleStart(data.aiScheduleStart ?? '16:00');
+        setAiScheduleEnd(data.aiScheduleEnd ?? '08:00');
         setAiScheduleTimezone(data.aiScheduleTimezone ?? 'Africa/Cairo');
         if (data.followUp) {
           setFollowUpEnabled(data.followUp.enabled ?? false);
@@ -144,6 +155,40 @@ export default function WhatsAppSettingsPage() {
       if (key === 'nightSaleEnabled') setNightSaleEnabled(value as boolean);
     } catch (error) {
       console.error('Settings update error:', error);
+    }
+    setSettingsLoading(false);
+  };
+
+  /**
+   * Which of the three working-hours modes is active right now.
+   * Derived, not stored: `aiScheduleEnabled=false` IS "all day" in the backend
+   * (isAiAllowedBySchedule returns true when the schedule is off), so a separate
+   * stored mode could drift out of sync with the behaviour.
+   */
+  const schedulePreset: 'all' | 'evening' | 'custom' = !aiScheduleEnabled
+    ? 'all'
+    : aiScheduleStart === '16:00' && aiScheduleEnd === '08:00'
+      ? 'evening'
+      : 'custom';
+
+  const applySchedulePreset = async (preset: 'all' | 'evening' | 'custom') => {
+    setSettingsLoading(true);
+    try {
+      const body =
+        preset === 'all'
+          ? { aiScheduleEnabled: false }
+          : preset === 'evening'
+            ? { aiScheduleEnabled: true, aiScheduleStart: '16:00', aiScheduleEnd: '08:00', aiScheduleTimezone: 'Africa/Cairo' }
+            : { aiScheduleEnabled: true, aiScheduleStart, aiScheduleEnd, aiScheduleTimezone };
+      await apiFetch('/api/whatsapp/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      setAiScheduleEnabled(preset !== 'all');
+      if (preset === 'evening') { setAiScheduleStart('16:00'); setAiScheduleEnd('08:00'); setAiScheduleTimezone('Africa/Cairo'); }
+    } catch (error) {
+      console.error('Schedule preset error:', error);
     }
     setSettingsLoading(false);
   };
@@ -243,6 +288,90 @@ export default function WhatsAppSettingsPage() {
           </span>
         </div>
 
+        {/* WORKING HOURS — the master "when does the AI answer at all" control.
+            Presets on top because the owner thinks in shifts, not in cron windows;
+            the raw times stay available underneath for anything in between. */}
+        <div className="py-3 border-b border-slate-100 dark:border-slate-800 space-y-3">
+          <div>
+            <p className="text-sm font-medium">🕐 مواعيد تشغيل الـ AI</p>
+            <p className="text-xs text-muted-foreground">
+              بره المواعيد دي الـ AI مايردش خالص على أي محادثة — الرسايل بتستنى موظف
+            </p>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2">
+            {([
+              { key: 'all', label: 'طول اليوم', sub: '24 ساعة' },
+              { key: 'evening', label: 'الشيفت المسائي', sub: '4م → 8ص' },
+              { key: 'custom', label: 'مواعيد مخصصة', sub: 'إنت تحددها' },
+            ] as const).map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                disabled={settingsLoading || !aiEnabled}
+                onClick={() => applySchedulePreset(opt.key)}
+                className={`rounded-lg border-2 px-2 py-2.5 text-center transition disabled:opacity-50 ${
+                  schedulePreset === opt.key
+                    ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40'
+                    : 'border-slate-200 dark:border-slate-800 hover:border-indigo-300'
+                }`}
+              >
+                <span className="block text-xs font-semibold">{opt.label}</span>
+                <span className="block text-[10px] text-muted-foreground mt-0.5">{opt.sub}</span>
+              </button>
+            ))}
+          </div>
+
+          {schedulePreset !== 'all' && (
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 space-y-3 bg-slate-50/60 dark:bg-slate-900/20">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-medium">من الساعة</label>
+                  <Input type="time" value={aiScheduleStart} onChange={(e) => setAiScheduleStart(e.target.value)} className="h-8 text-sm mt-1" dir="ltr" />
+                </div>
+                <div>
+                  <label className="text-xs font-medium">إلى الساعة</label>
+                  <Input type="time" value={aiScheduleEnd} onChange={(e) => setAiScheduleEnd(e.target.value)} className="h-8 text-sm mt-1" dir="ltr" />
+                </div>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                لو وقت النهاية أصغر من البداية، الفترة بتعدّي نص الليل عادي (زي 16:00 → 08:00).
+                التوقيت: {aiScheduleTimezone || 'Africa/Cairo'}.
+              </p>
+              <Button size="sm" className="w-full h-9 text-sm" disabled={settingsLoading} onClick={saveAiSchedule}>
+                حفظ المواعيد
+              </Button>
+            </div>
+          )}
+
+          {/* The silent-failure guard: assignment (eveningAiEnabled) and permission-to-reply
+              (the schedule) are separate switches. If the evening shift is handed to an AI that
+              the schedule forbids from speaking, the customer gets nothing at all — and nothing
+              in the logs looks broken. Warn before that combination can be saved by accident. */}
+          {schedulePreset !== 'all' && eveningAiEnabled && !isHourInWindow('20:00', aiScheduleStart, aiScheduleEnd) && (
+            <div className="rounded-lg border-2 border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 px-3 py-2.5">
+              <p className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+                ⚠️ <span className="font-semibold">تعارض:</span> «استلام الشيفت المسائي» شغال، بس مواعيد التشغيل
+                ({aiScheduleStart} → {aiScheduleEnd}) مش شاملة المساء. يعني الـ AI هياخد محادثات المساء
+                <span className="font-semibold"> ومايردش عليها</span> — العميل هيستنى من غير أي رد.
+                <br />
+                الحل: وسّع المواعيد لتشمل المساء، أو اقفل «استلام الشيفت المسائي».
+              </p>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between rounded-md border border-dashed px-3 py-2">
+            <p className="text-xs text-muted-foreground">
+              {schedulePreset === 'all'
+                ? 'الـ AI متاح على مدار اليوم'
+                : `الـ AI بيرد من ${aiScheduleStart} لـ ${aiScheduleEnd}`}
+            </p>
+            <span className={`text-xs font-semibold px-2 py-1 rounded ${scheduleActiveNow ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'}`}>
+              {scheduleActiveNow ? 'شغال دلوقتي ✓' : 'مقفول دلوقتي'}
+            </span>
+          </div>
+        </div>
+
         <div className="flex items-center justify-between py-3 border-b border-slate-100 dark:border-slate-800">
           <div>
             <p className="text-sm font-medium">استلام الشيفت المسائي (4م → 12م)</p>
@@ -329,76 +458,32 @@ export default function WhatsAppSettingsPage() {
           />
         </div>
 
-        <div className="space-y-4 pt-1">
-          <div className="flex items-center justify-between py-1">
-            <div>
-              <p className="text-sm font-medium">جدولة تشغيل AI</p>
-              <p className="text-xs text-muted-foreground">تشغيل الردود التلقائية فقط داخل فترة زمنية يومية</p>
-            </div>
-            <Switch
-              checked={aiScheduleEnabled}
-              onCheckedChange={(v) => toggleSetting('aiScheduleEnabled', v)}
-              disabled={settingsLoading || !aiEnabled}
-            />
+        {/* The working-hours control lives in the command-center card at the top of this page.
+            It was duplicated here as a bare toggle + time inputs; two controls writing the same
+            three Firestore fields is how a setting ends up disagreeing with itself. */}
+        <div className="pt-1">
+          <div className="rounded-lg border border-dashed border-slate-200 dark:border-slate-800 px-3 py-2.5">
+            <p className="text-xs text-muted-foreground">
+              🕐 مواعيد تشغيل الـ AI موجودة فوق في كارت <span className="font-semibold">قيادة الشيفت المسائي</span> —
+              حاليًا: {schedulePreset === 'all' ? 'طول اليوم' : `من ${aiScheduleStart} لـ ${aiScheduleEnd}`}
+            </p>
           </div>
 
-          {aiScheduleEnabled && (
-            <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-4 space-y-3 bg-slate-50/60 dark:bg-slate-900/20">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-medium">من الساعة</label>
-                  <Input
-                    type="time"
-                    value={aiScheduleStart}
-                    onChange={(e) => setAiScheduleStart(e.target.value)}
-                    className="h-8 text-sm mt-1"
-                    dir="ltr"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-medium">إلى الساعة</label>
-                  <Input
-                    type="time"
-                    value={aiScheduleEnd}
-                    onChange={(e) => setAiScheduleEnd(e.target.value)}
-                    className="h-8 text-sm mt-1"
-                    dir="ltr"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-medium">المنطقة الزمنية (IANA)</label>
+          {schedulePreset !== 'all' && (
+            <div className="mt-3">
+              <label className="text-xs font-medium">المنطقة الزمنية (IANA)</label>
+              <div className="flex gap-2 mt-1">
                 <Input
                   value={aiScheduleTimezone}
                   onChange={(e) => setAiScheduleTimezone(e.target.value)}
                   placeholder="Africa/Cairo"
                   dir="ltr"
-                  className="h-8 text-sm mt-1"
+                  className="h-8 text-sm"
                 />
+                <Button size="sm" variant="outline" className="h-8 text-xs shrink-0" disabled={settingsLoading} onClick={saveAiSchedule}>
+                  حفظ
+                </Button>
               </div>
-
-              <div className="flex items-center justify-between rounded-md border border-dashed px-3 py-2">
-                <p className="text-xs text-muted-foreground">
-                  الحالة الآن حسب الجدول
-                </p>
-                <span className={`text-xs font-semibold px-2 py-1 rounded ${scheduleActiveNow ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'}`}>
-                  {scheduleActiveNow ? 'داخل نافذة التشغيل' : 'خارج نافذة التشغيل'}
-                </span>
-              </div>
-
-              <p className="text-[11px] text-muted-foreground">
-                هذه الجدولة تؤثر على ردود AI التلقائية فقط في واتساب الرئيسي.
-              </p>
-
-              <Button
-                size="sm"
-                className="w-full h-9 text-sm"
-                disabled={settingsLoading}
-                onClick={saveAiSchedule}
-              >
-                حفظ جدولة AI
-              </Button>
             </div>
           )}
         </div>
