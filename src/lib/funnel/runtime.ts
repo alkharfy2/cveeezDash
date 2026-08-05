@@ -19,7 +19,7 @@ import {
   type FunnelSkipReason,
 } from './gate';
 import {
-  startFlow, advanceFlow, renderStep, matchOption, visibleOptions,
+  startFlow, advanceFlow, adoptFlowAt, renderStep, matchOption, visibleOptions,
   type EngineState, type OutboundMessage,
 } from './engine';
 import { checkCompleteness, collectedFactKeys, answeredAsNone, type CvDataInput } from './completeness';
@@ -61,14 +61,32 @@ export interface FunnelTurnInput {
 const TEXT_DEBOUNCE_MS = 6000;
 
 /**
- * The intro price quoted on the teaser (owner decision: 150 EGP).
+ * LEGACY fallback price only (was the funnel's fixed 150 intro offer).
  *
- * Mirrors the constant in the site's bridge route, which prints it on the image
- * itself. Kept OUT of pricing-config on purpose — that file drives quotes for
- * the human-sold services (ATS from 250), and a change there must not silently
- * rewrite what the automated funnel charges.
+ * Owner decision 2026-08-05 (SALES_MERGE_PLAN.md): ONE negotiated price. The preview is a
+ * persuasion weapon, not a cheaper product — the price on the teaser is whatever the AI
+ * salesman actually agreed with this client (stored in vars.agreedPriceEgp at adoption),
+ * falling back to the list price of the chosen template. This constant survives only as the
+ * last-resort fallback for legacy states that carry no price context at all.
  */
 export const PREVIEW_UNLOCK_PRICE_EGP = 150;
+
+/** List prices per template — mirrors pricing-config's catalog for the CV tier. */
+const TEMPLATE_LIST_PRICE: Record<string, number> = { ats: 250, standard: 200, gulf: 500, europass: 500 };
+
+/** Var key written at adoption: the FINAL price the salesman agreed with this client. */
+export const AGREED_PRICE_VAR = 'agreedPriceEgp';
+
+/**
+ * The price this conversation's pipeline runs at.
+ * Negotiated (adoption seed) → template list price → legacy 150.
+ */
+export function resolvePipelinePrice(vars: Record<string, string> | undefined): number {
+  const agreed = parseInt(vars?.[AGREED_PRICE_VAR] || '', 10);
+  if (Number.isFinite(agreed) && agreed >= 100 && agreed <= 4500) return agreed;
+  const listed = TEMPLATE_LIST_PRICE[vars?.cvTemplate || ''];
+  return listed ?? PREVIEW_UNLOCK_PRICE_EGP;
+}
 
 export interface FunnelTurnResult {
   /** True ⇒ the funnel replied; the caller MUST skip the normal AI pipeline. */
@@ -369,9 +387,12 @@ function detectInterrupt(text: string): 'human' | 'price' | null {
  * Written once so the price and the risk-reversal can never drift apart between
  * the mid-flow reply and the first-message reply.
  */
-function priceAnswerText(): string {
+function priceAnswerText(vars?: Record<string, string>): string {
+  // The number is the CONVERSATION's price (negotiated at the sale, or the template's list
+  // price) — quoting the old fixed 150 here while the salesman agreed 250 two messages ago
+  // is exactly the two-prices-in-writing failure the merge exists to end.
   return (
-    `سؤال مهم 👍 السيرة الكاملة بـ ${PREVIEW_UNLOCK_PRICE_EGP} جنيه (عرض مبدئي) — `
+    `سؤال مهم 👍 السيرة الكاملة بـ ${resolvePipelinePrice(vars)} جنيه — `
     + 'بس مش هتدفع حاجة دلوقتي: هجهزهالك وأبعتلك معاينة منها، وتدفع بعد ما تعجبك.'
   );
 }
@@ -468,7 +489,7 @@ async function handleInterrupt(
     const next = { ...prior, vars: { ...prior.vars } };
     next.vars[GAP_FIELDS] = gaps.blocking.map((g) => String(g.field)).join(',');
     await deliver(deps, input.waId, input.clientName, [
-      { kind: 'text', text: priceAnswerText() },
+      { kind: 'text', text: priceAnswerText(prior.vars) },
       { kind: 'text', text: reAsk },
     ], markSent);
     await persistState(
@@ -484,7 +505,7 @@ async function handleInterrupt(
   const step = prior ? flow.steps.find((s) => s.id === prior.stepId) : undefined;
   if (prior && step) {
     await deliver(deps, input.waId, input.clientName, [
-      { kind: 'text', text: priceAnswerText() },
+      { kind: 'text', text: priceAnswerText(prior.vars) },
       ...renderStep(step),
     ], markSent);
     await persistState(
@@ -865,13 +886,25 @@ const defaultDeps: FunnelDeps = {
       // and worse, the unlock DELIVERS on any accepted payment, so "75 now, 75
       // on delivery" meant half the money for the whole product with no path
       // left to collect the rest. The preview IS our deposit.
+      const pipelinePrice = resolvePipelinePrice(ctx.vars);
       const caption =
         `${ctx.clientName}، دي سيرتك جاهزة ✨\n`
         + `دي معاينة ليها — والباقي بيتفتح أول ما تدفع.\n\n`
-        + `💰 ${PREVIEW_UNLOCK_PRICE_EGP} جنيه بس.\n`
+        + `💰 ${pipelinePrice} جنيه بس.\n`
         + `📄 هتستلم PDF + Word على الواتساب هنا.\n`
         + `✏️ وتعديلات لحد ما تبقى راضي — والـ Word معاك تعدّل فيه بنفسك في أي وقت.\n\n`
         + `ابعتلي "تمام" وهبعتلك طرق الدفع.`;
+
+      // PRICE IS WRITTEN BEFORE THE CLIENT SEES IT (GLM review). The unlock route's balance
+      // math reads conv.previewPriceEgp and falls back to the legacy 150 when it is missing —
+      // so if this write happened only in the post-send bookkeeping (whose failures are
+      // deliberately swallowed), a Firestore blip AFTER a delivered "250 جنيه" teaser silently
+      // recorded the sale as fully paid at 150. Money fails CLOSED: if the price cannot be
+      // recorded, the teaser is not sent this turn and the flow degrades to the human handoff.
+      await getAdminDb().collection('whatsapp_conversations').doc(ctx.conversationId).set(
+        { previewPriceEgp: pipelinePrice },
+        { merge: true },
+      );
 
       const waMessageId = await api.sendMediaByIdMessage(ctx.waId, 'image', mediaId, { caption });
 
@@ -902,7 +935,10 @@ const defaultDeps: FunnelDeps = {
             bridgeCvDocId: res.docId,
             bridgeMagicLink: res.magicLink,
             previewSentAt: Timestamp.now(),
-            previewPriceEgp: PREVIEW_UNLOCK_PRICE_EGP,
+            // The NEGOTIATED price — the unlock route reads this field for its balance math,
+            // so writing it here is what makes the whole payment chain follow the salesman's
+            // agreement instead of the retired fixed 150.
+            previewPriceEgp: resolvePipelinePrice(ctx.vars),
             // The follow-up engine segments on this. Without it every
             // funnel lead — the ad→menu→price cohort, the highest-intent
             // group there is — was invisible to the "got a price, didn't
@@ -1181,10 +1217,10 @@ async function runActions(
  * old free-form AI answered with CV prices ("من 150 لـ 300"), and the client had
  * to correct it — "بس انا مش بسأل على سعر السيرة الذاتيه".
  */
-async function funnelFacts(deps: FunnelDeps): Promise<string> {
+async function funnelFacts(deps: FunnelDeps, vars?: Record<string, string>): Promise<string> {
   const { PRICING_BLOCK } = await deps.pricingBlocks().catch(() => ({ PRICING_BLOCK: '' }));
   return [
-    `• السيرة اللي بنعملها هنا أوتوماتيك سعرها ${PREVIEW_UNLOCK_PRICE_EGP} جنيه، والعميل بيشوف معاينة قبل ما يدفع.`,
+    `• السيرة اللي بنعملها هنا سعرها ${resolvePipelinePrice(vars)} جنيه، والعميل بيشوف معاينة قبل ما يدفع.`,
     '• بيستلم PDF + Word.',
     '',
     // ── Answers taken verbatim from conversations that CLOSED ──────────
@@ -1428,7 +1464,7 @@ export async function runFunnelTurn(
             brand: 'cveeez',
             reason: 'complex_question',
             reasonDetails:
-              `العميل بعت إيصال دفع للسيرة المولّدة (${PREVIEW_UNLOCK_PRICE_EGP}ج). `
+              `العميل بعت إيصال دفع للسيرة المولّدة (${resolvePipelinePrice(prior.vars)}ج). `
               + `راجع الإيصال واضغط تأكيد الدفع عشان السيرة الكاملة تتبعت.`,
             aiSummary: summariseVars(prior.vars),
             clientPhone: input.waId,
@@ -1558,7 +1594,7 @@ export async function runFunnelTurn(
         await deliver(deps, input.waId, input.clientName, [{
           kind: 'text',
           text:
-            `تمام يا فندم 🤍 المبلغ ${PREVIEW_UNLOCK_PRICE_EGP} جنيه بس، واختار الطريقة الأنسب ليك:\n\n`
+            `تمام يا فندم 🤍 المبلغ ${resolvePipelinePrice(prior.vars)} جنيه بس، واختار الطريقة الأنسب ليك:\n\n`
             + `${PAYMENT_METHODS}\n\n`
             + 'وابعتلي صورة الإيصال هنا، وهبعتلك السيرة كاملة PDF + Word على طول.',
         }], () => { anythingSent = true; });
@@ -1900,7 +1936,7 @@ export async function runFunnelTurn(
       // An unmatched menu reply always gets the call: the alternative there is
       // the blunt "معلش مفهمتش", which answers nothing.
       if ((currentStep.type === 'free_text' && looksLikeAQuestion) || unmatchedMenu) {
-        const facts = await funnelFacts(deps);
+        const facts = await funnelFacts(deps, prior?.vars);
         const raw = await deps.assistTurn({
           question: currentStep.prompt || '',
           clientMessage: typed,
@@ -1995,7 +2031,7 @@ export async function runFunnelTurn(
       const rawCritique = prior?.vars[CRITIQUE_SENT] === '1'
         ? null
         : await deps.critiqueCv(input.mediaId!, input.mediaMime || 'application/pdf').catch(() => null);
-      const critique = rawCritique && isSafeToSend(rawCritique, await funnelFacts(deps))
+      const critique = rawCritique && isSafeToSend(rawCritique, await funnelFacts(deps, prior?.vars))
         ? rawCritique
         : (rawCritique && console.warn('[funnel/runtime] critique rejected (unverifiable figure)'), null);
 
@@ -2144,5 +2180,127 @@ export async function runFunnelTurn(
     // Always release. A lock left behind would block the conversation until
     // LOCK_TTL_MS expires — a client sitting in silence for no reason.
     if (releaseLock) await releaseLock();
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ADOPTION — the merge's handoff primitive (SALES_MERGE_PLAN.md, phase 1).
+//
+// The AI salesman sells like the human team: negotiates, sends samples, agrees
+// a price. The machinery below this line is what happens AFTER the client says
+// "تمام": collect what is still missing, gate on completeness, render the
+// blurred preview at the AGREED price, take payment, deliver. Adoption is the
+// single doorway between the two — the salesman hands the machine a seeded
+// state, and from the next inbound message the funnel's resume path owns the
+// conversation (gate.ts runs mid-flow states even while flow.enabled=false).
+// ═══════════════════════════════════════════════════════════════════════════
+
+export interface AdoptCvPipelineInput {
+  conversationId: string;
+  waId: string;
+  clientName?: string;
+  /**
+   * What the sale established. cvTemplate/cvLanguage position the flow;
+   * agreedPriceEgp drives every price surface downstream (teaser caption,
+   * price answers, previewPriceEgp, the unlock balance). Optional fields the
+   * salesman happened to learn (clientIndustry…) pre-fill `skipIfSet` steps.
+   */
+  seeds: {
+    cvTemplate: 'ats' | 'standard' | 'gulf' | 'europass';
+    cvLanguage?: 'ar' | 'en' | 'both';
+    agreedPriceEgp?: number;
+    clientIndustry?: string;
+    clientJobTitle?: string;
+    isEdit?: boolean;
+  };
+}
+
+export interface AdoptResult {
+  adopted: boolean;
+  reason?: 'kill_switch' | 'no_flow' | 'already_in_pipeline' | 'opted_out' | 'error';
+  stepId?: string;
+}
+
+/**
+ * Preferred machine entry for an adopted conversation. 'promise' tells the client they will
+ * SEE the CV before paying (the pipeline's core pitch), then auto-advances into data
+ * collection. Falls back gracefully when an owner-edited flow renamed the steps.
+ */
+const ADOPTION_ENTRY_CANDIDATES = ['promise', 'has_old_cv', 'ask_name'];
+
+export async function adoptConversationIntoCvPipeline(
+  input: AdoptCvPipelineInput,
+  deps: FunnelDeps = defaultDeps,
+): Promise<AdoptResult> {
+  try {
+    // Global stops — the same absolute switches every funnel turn respects.
+    const pre = await funnelPreflight(input.waId);
+    if (!pre.ok) {
+      return { adopted: false, reason: pre.reason === 'no_active_flow' ? 'no_flow' : 'kill_switch' };
+    }
+    const flow = pre.flow;
+
+    const convRef = getAdminDb().collection('whatsapp_conversations').doc(input.conversationId);
+    const snap = await convRef.get();
+    const conv = snap.exists ? snap.data() || {} : {};
+    if (conv.optedOut === true) return { adopted: false, reason: 'opted_out' };
+
+    // Idempotent: a conversation already inside the machine (this adoption raced a webhook
+    // retry, or the client re-committed mid-collection) is left exactly where it is.
+    const existing = conv.funnelState as { stepId?: string; completedAt?: unknown } | undefined;
+    if (existing?.stepId && !existing.completedAt) {
+      return { adopted: false, reason: 'already_in_pipeline', stepId: existing.stepId };
+    }
+
+    // NO fallback to flow.entryStepId (GLM review): the entry step is the retired welcome
+    // menu, and dropping a client who JUST agreed to buy back onto "اختار اللي محتاجه" reads
+    // as the machine forgetting the sale. If an owner edit removed every known collection
+    // entry, adoption fails cleanly and the sale continues on the classic path instead.
+    const entryStepId = ADOPTION_ENTRY_CANDIDATES.find((id) => flow.steps.some((s) => s.id === id));
+    if (!entryStepId) {
+      console.error('[funnel/adopt] no known collection entry step in the flow — adoption skipped');
+      return { adopted: false, reason: 'no_flow' };
+    }
+
+    const vars: Record<string, string> = {
+      serviceCategory: 'cv',
+      cvTemplate: input.seeds.cvTemplate,
+      cvLanguage: input.seeds.cvLanguage ?? (input.seeds.cvTemplate === 'gulf' ? 'both' : 'ar'),
+      ...(input.seeds.isEdit ? { isEdit: 'true' } : {}),
+      ...(input.seeds.clientIndustry ? { clientIndustry: input.seeds.clientIndustry } : {}),
+      ...(input.seeds.clientJobTitle ? { clientJobTitle: input.seeds.clientJobTitle } : {}),
+    };
+    const price = input.seeds.agreedPriceEgp;
+    if (typeof price === 'number' && Number.isFinite(price) && price >= 100 && price <= 4500) {
+      vars[AGREED_PRICE_VAR] = String(Math.round(price));
+    }
+
+    const r = adoptFlowAt(flow, entryStepId, vars);
+
+    // Persist FIRST, deliver second. If the send fails after persisting, the next inbound
+    // message resumes from the persisted step and re-renders the question — a repeated
+    // question beats a conversation the gate thinks is mid-flow but the client never heard of.
+    await persistState(input.conversationId, r.nextState, true, true);
+
+    let outbound = r.outbound;
+    if (r.actions.length) {
+      const acted = await runActions(deps, r.actions, {
+        conversationId: input.conversationId,
+        waId: input.waId,
+        clientName: input.clientName,
+        vars: r.nextState.vars,
+      });
+      outbound = [...outbound, ...acted.extra];
+    }
+    await deliver(deps, input.waId, input.clientName, outbound);
+
+    console.log(
+      `[funnel/adopt] ${input.conversationId} → ${r.nextState.stepId} `
+      + `(${vars.cvTemplate}/${vars.cvLanguage}${vars[AGREED_PRICE_VAR] ? ` @ ${vars[AGREED_PRICE_VAR]}ج` : ''})`,
+    );
+    return { adopted: true, stepId: r.nextState.stepId };
+  } catch (err) {
+    console.error('[funnel/adopt] failed (non-fatal — sale continues on the normal path):', err);
+    return { adopted: false, reason: 'error' };
   }
 }

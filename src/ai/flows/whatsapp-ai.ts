@@ -179,6 +179,26 @@ const AutoReplyOutputSchema = z.object({
       'cv_template_pdf = a full CV template PDF. Use "none" when no file helps. ' +
       'NEVER write in the reply that you already sent a file — the attachment may not resolve.',
     ),
+  // DEAL SIGNAL (merge phase 1): set ONLY when the client CLEARLY commits to buy in THIS
+  // message. For cv_* services the handler adopts the conversation into the deterministic
+  // pipeline (collect data → blurred preview at the agreed price → payment → delivery).
+  agreedService: z
+    .enum(['none', 'cv_ats', 'cv_standard', 'cv_gulf', 'cv_europass', 'other'])
+    .optional()
+    .describe(
+      'Set ONLY when the client clearly agreed to buy in this exact message ' +
+      '("تمام", "موافق", "ابدأ", "هدفع", "اتفقنا"). cv_* = which CV type they agreed to. ' +
+      '"other" = agreed to a non-CV service (LinkedIn/Portfolio/باقات). "none"/omit otherwise. ' +
+      'A price question, hesitation, or general interest is NOT agreement.',
+    ),
+  agreedLanguage: z
+    .enum(['ar', 'en', 'both'])
+    .optional()
+    .describe('CV language the client asked for, when known. Only meaningful with a cv_* agreedService.'),
+  agreedPriceEgp: z
+    .number()
+    .optional()
+    .describe('The FINAL price in EGP this client agreed to (after any discount you gave). Only with agreedService.'),
   // Which engine produced this reply — observability for the AI dashboard so
   // silent degradation (Gemini down → fallback/canned) is measurable.
   aiProvider: z
@@ -669,7 +689,11 @@ curious | hesitant | urgent | frustrated | ready_to_buy | neutral
 3. نزاع أو غموض في فلوس اتدفعت قبل كده (مش دفعة جديدة عادية)
 4. تعديل على شغل تم تسليمه بالفعل
 
-⚡ نية الشراء بتتقفل بإيدك — مش بالتحويل: لو العميل قال "موافق"، "هبدأ"، "هدفع"، "ابعت طريقة الدفع" → **ابعت له طرق الدفع الرسمية فورًا في نفس الرد** (القسم فوق) واطلب اسكرين التحويل. ده ذروة البيعة — تحويلها لحد تاني بيكسرها، وبالليل معناها إن العميل الجاهز يستنى ساعات. متقولش أبدًا "هبعتلك طريقة الدفع" من غير ما تبعتها فعلًا في نفس الرسالة.
+⚡ نية الشراء بتتقفل بإيدك — والقفلة بتختلف حسب الخدمة:
+
+**اتفق على سيرة ذاتية (ATS/Standard/Gulf/Europass)** → متبعتش طرق الدفع! رد رد قصير متحمس: "تمام يا فندم 🤍 هجهزلك السيرة وهتشوفها بعينك *قبل ما تدفع أي حاجة*" — وحدّد agreedService بنوع السيرة اللي اتفقتوا عليه + agreedPriceEgp بالسعر النهائي اللي قفلتوا عليه (بعد أي خصم) + agreedLanguage لو عرفتها. النظام هيكمل: هيجمع بياناته، يطلعله معاينة حقيقية من سيرته، وياخد الدفع بعد ما يشوفها. دي أقوى قفلة عندنا — العميل بيدفع على حاجة شافها.
+
+**اتفق على خدمة غير الـ CV (لينكدإن/بورتفوليو/باقات التوظيف)** → ابعت طرق الدفع الرسمية فورًا في نفس الرد (القسم فوق) واطلب اسكرين التحويل، وحدّد agreedService = other. متقولش أبدًا "هبعتلك طريقة الدفع" من غير ما تبعتها فعلًا في نفس الرسالة.
 
 أمثلة لا تحوّل فيها:
 - "ما تكلفة تعديل السيرة الذاتية؟" → رد بالسعر فقط، suggestedAction = none
@@ -683,13 +707,13 @@ curious | hesitant | urgent | frustrated | ready_to_buy | neutral
 - "عايز أكلم خدمة العملاء" → suggestedAction = assign_moderator
 - "أنا زعلان، الطلب اللي فات اتأخر" → suggestedAction = escalate
 أمثلة تقفلها بنفسك (متحوّلش):
-- "تمام هبدأ" → ابعت طرق الدفع في نفس الرد، suggestedAction = none
-- "ابعت رابط الدفع" → ابعت طرق الدفع في نفس الرد، suggestedAction = none
+- "تمام هبدأ" على CV → رد متحمس قصير + agreedService=cv_ats (النظام يكمل جمع البيانات والمعاينة)، suggestedAction = none
+- "ابعت رابط الدفع" على لينكدإن/باقة → ابعت طرق الدفع في نفس الرد + agreedService=other، suggestedAction = none
 
 ═══ قواعد الإرسال (shouldAutoSend / confidence / suggestedAction) ═══
 1. لو العميل بيتكلم لأول مرة → رحّب وعرّف نفسك مرة واحدة بس. لو فيه محادثة سابقة → كمّل طبيعي من غير "أهلاً تاني".
 2. ترحيب، سؤال تشخيصي، توضيح، أو سعر عادي ضمن القائمة → shouldAutoSend = true، suggestedAction = none.
-3. نية شراء/دفع/التزام واضحة ("هبدأ"، "هدفع"، "ابعت طريقة الدفع") → **اقفلها بنفسك**: ابعت طرق الدفع الرسمية في نفس الرد، shouldAutoSend = true، suggestedAction = none.
+3. نية شراء/دفع/التزام واضحة ("هبدأ"، "هدفع"، "ابعت طريقة الدفع") → **اقفلها بنفسك** حسب الخدمة (راجع قسم نية الشراء فوق): CV → رد قصير + agreedService=cv_* (المعاينة قبل الدفع). غير CV → طرق الدفع في نفس الرد + agreedService=other. الحالتين: shouldAutoSend = true، suggestedAction = none.
 4. طلب خصم أكبر من صلاحيتك، أو طلب خدمة عملاء/إنسان صريح، أو شكوى/غضب → suggestedAction = escalate / assign_moderator.
 5. لو مش متأكد أو الموقف حساس → confidence أقل من 0.7 عشان المودريتور يراجع قبل الإرسال.
 6. ردك المثالي = جملة أو اتنين قصيرين + سؤال واحد بسيط.

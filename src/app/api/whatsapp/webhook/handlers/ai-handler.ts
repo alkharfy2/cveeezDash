@@ -1320,6 +1320,16 @@ export function scheduleAiProcessing(
                   console.log(`[ai-skip] payment pipeline replied ${Math.round((Date.now() - paymentHandledMs) / 1000)}s ago for ${conversationId} — AI silent`);
                   return;
                 }
+                // ADOPTION OWNERSHIP (merge phase 1): the salesman handed this conversation to the
+                // CV pipeline while this turn was debouncing. The client's quick reply raced the
+                // adoption write — its funnel gate check ran against the PRE-adoption state, so it
+                // fell through to this generic path. Without this re-check the client hears the
+                // machine's question AND, ~18s later, a generic AI answer on top of it.
+                const freshFunnel = fresh.funnelState as { stepId?: string; completedAt?: unknown } | undefined;
+                if (freshFunnel?.stepId && !freshFunnel.completedAt) {
+                  console.log(`[ai-skip] conversation was adopted into the CV pipeline mid-debounce (${conversationId} @ ${freshFunnel.stepId}) — AI silent`);
+                  return;
+                }
               } catch (frErr) {
                 console.error(`[ai-skip] final state re-read failed for ${conversationId}; staying silent (fail-safe):`, frErr instanceof Error ? frErr.message : frErr);
                 return;
@@ -1456,6 +1466,54 @@ export function scheduleAiProcessing(
 
               // Release the debounce lock now that the reply has actually been sent.
               await clearPendingReply(conversationId);
+
+              // ═══ ADOPTION (merge phase 1) ═══════════════════════════════════════════
+              // The client just committed to a CV service. Hand the conversation to the
+              // deterministic pipeline: it collects the missing data, renders the blurred
+              // preview at the price THIS sale agreed, and takes payment after the client
+              // has seen their own CV. Two guards, both required:
+              //  • the LLM's structured agreedService signal (knows WHICH service), and
+              //  • a deterministic commitment regex on the client's own words (kills the
+              //    false-positive where the model marks enthusiasm as agreement).
+              // Failure is non-fatal by design — the sale continues on the classic path
+              // (the follow-up asks for data manually) rather than dying on a handoff.
+              try {
+                const agreed = replyResult.agreedService;
+                if (agreed && agreed.startsWith('cv_')) {
+                  // Two acceptable second signals beside the LLM's agreedService:
+                  //  (a) the CLIENT's own words carry a commitment form, or
+                  //  (b) the REPLY we just sent promised the preview ("هتشوفها قبل ما تدفع") —
+                  //      if that promise went out, NOT adopting strands the client with a
+                  //      promise no machine will keep, which is strictly worse than the
+                  //      false-positive (a few early data questions, easily declined).
+                  const COMMIT_RE = /هبدأ|ابدأ|أبدأ|هدفع|ادفع|أدفع|موافق|اتفقنا|جاهز|يلا نبدأ|تمام نبدأ|نبدأ|ماشي يلا|اوك نبدأ|خلاص اعمل|اعملها|اعمليها|اعملي|توكلنا|بسم الله|يلا بينا|احجزلي|سجلني|سجّلني|ابعت طريقة الدفع|ابعت رابط/;
+                  const PROMISE_RE = /هتشوفها|تشوفها بعينك|معاينة|هجهزلك السيرة/;
+                  // NEGATIVE guard (GLM review): the PROMISE_RE net exists so a correctly-detected
+                  // commitment phrased outside COMMIT_RE ("تمام يا فندم 🙏") still adopts — but it
+                  // must never fire on the model's WORST false-positive class: a question misread
+                  // as agreement. A message that is plainly asking something ("بكام؟", "؟") and
+                  // carries no commitment token is not a deal, whatever the model says.
+                  const looksLikeQuestion = /[?؟]|بكام|كام\s|ازاي|إزاي|امتى|إمتى/.test(messageText);
+                  const commit = COMMIT_RE.test(messageText);
+                  if (commit || (PROMISE_RE.test(finalReply) && !looksLikeQuestion)) {
+                    const { adoptConversationIntoCvPipeline } = await import('@/lib/funnel/runtime');
+                    const adoption = await adoptConversationIntoCvPipeline({
+                      conversationId,
+                      waId,
+                      clientName: contact?.profile?.name || undefined,
+                      seeds: {
+                        cvTemplate: agreed.replace('cv_', '') as 'ats' | 'standard' | 'gulf' | 'europass',
+                        cvLanguage: replyResult.agreedLanguage,
+                        agreedPriceEgp: typeof replyResult.agreedPriceEgp === 'number' ? replyResult.agreedPriceEgp : undefined,
+                        clientIndustry: detectedIndustry,
+                      },
+                    });
+                    console.log(`[adopt] ${conversationId}: ${adoption.adopted ? `→ ${adoption.stepId}` : `skipped (${adoption.reason})`}`);
+                  }
+                }
+              } catch (adoptErr) {
+                console.error('[adopt] failed (non-fatal):', adoptErr);
+              }
 
               // NIGHT-SHIFT OBSERVABILITY: one merge-increment on a per-day doc so the owner can
               // answer "what did the AI do while I was asleep?" without scanning conversations.

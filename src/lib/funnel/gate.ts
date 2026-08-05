@@ -237,7 +237,10 @@ export async function funnelPreflight(phone?: string): Promise<
 
   const flow = await getCachedFlow();
   if (!flow) return { ok: false, reason: 'no_active_flow' };
-  if (!flow.enabled && !isTester) return { ok: false, reason: 'no_active_flow' };
+  // NOTE (merge, 2026-08-05): `flow.enabled` is NO LONGER checked here. Preflight cannot see
+  // the conversation, and an ADOPTED conversation (the AI salesman handed it to the machine
+  // mid-thread) must keep running even while the flow is disabled for organic self-starts.
+  // The enabled check moved into shouldFunnelHandle, where it gates NEW entries only.
 
   return { ok: true, flow, isTester };
 }
@@ -340,12 +343,16 @@ export async function shouldFunnelHandle(
   if (!tester && conv.escalated === true) return { run: false, reason: 'escalated' };
   if (!tester && conv.aiPaused === true) return { run: false, reason: 'ai_paused' };
 
-  // 5. The flow must exist, and be enabled unless this is a test number.
+  // 5. The flow must exist. The `enabled` check is deliberately BELOW the resume block:
+  //    a conversation that is already inside the machine — organically or because the AI
+  //    salesman ADOPTED it mid-thread (the merge's handoff) — must keep running even while
+  //    `flow.enabled` is false. In the merged design `enabled` means "the funnel may
+  //    self-start on brand-new conversations" (the retired welcome-menu entry), not
+  //    "the machinery exists".
   const flow = await getCachedFlow();
   if (!flow) return { run: false, reason: 'no_active_flow' };
-  if (!flow.enabled && !tester) return { run: false, reason: 'no_active_flow' };
 
-  // 5. Already inside the funnel → always continue, regardless of the cutoff.
+  // 5b. Already inside the funnel → always continue, regardless of the cutoff or `enabled`.
   const state = conv.funnelState;
   if (state?.stepId && !state.completed) {
     // A client who vanished mid-flow and came back days later should not be
@@ -394,6 +401,12 @@ export async function shouldFunnelHandle(
     // Finished the funnel already — the normal AI/human path owns them now.
     return { run: false, reason: 'pre_existing_conversation' };
   }
+
+  // 5c. No existing state → this would be a NEW organic entry (the welcome menu).
+  //     Only here does `enabled` apply. With the flow disabled in production this is
+  //     the retirement of the menu-first funnel: the machine now only receives
+  //     conversations the salesman hands it.
+  if (!flow.enabled && !tester) return { run: false, reason: 'no_active_flow' };
 
   // 6. Rollout gate: new conversations only — bypassed for testers, whose own
   //    thread with the business is by definition old.

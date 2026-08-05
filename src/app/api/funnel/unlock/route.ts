@@ -319,6 +319,8 @@ export async function POST(request: NextRequest) {
     renderError,
     sendError,
     magicLink: typeof conv.bridgeMagicLink === 'string' ? conv.bridgeMagicLink : undefined,
-    expectedPriceEgp: PREVIEW_UNLOCK_PRICE_EGP,
+    // The NEGOTIATED price for this conversation (written at preview time) — the fixed
+    // constant is only the legacy fallback for states that predate the merge.
+    expectedPriceEgp: typeof conv.previewPriceEgp === 'number' ? conv.previewPriceEgp : PREVIEW_UNLOCK_PRICE_EGP,
   });
 }

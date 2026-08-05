@@ -450,6 +450,39 @@ export function startFlow(flow: FunnelFlow, vars: Record<string, string> = {}): 
 }
 
 /**
+ * Begin a flow for an ADOPTED conversation: entry at a chosen step, vars pre-seeded.
+ *
+ * The merge's handoff primitive. The AI salesman closes the agreement (service, language,
+ * negotiated price), then hands the conversation to this machine to collect what is still
+ * missing — so the entry point is NOT the welcome menu (the sale already happened) but the
+ * data-collection stretch. Every collection step carries `skipIfSet`, so whatever the sale
+ * already established is walked past automatically and the client is only asked what the
+ * machine genuinely does not know.
+ */
+export function adoptFlowAt(
+  flow: FunnelFlow,
+  entryStepId: string,
+  vars: Record<string, string> = {},
+): EngineResult {
+  const r = advanceToInputStep(flow, entryStepId, vars);
+  return {
+    outbound: r.outbound,
+    actions: r.actions,
+    handoff: r.handoff,
+    completed: r.completed,
+    nextState: {
+      flowId: flow.id,
+      flowVersion: flow.version,
+      stepId: r.stepId,
+      vars,
+      repliesOnCurrentStep: 1,
+      stepHistory: r.visited,
+      completed: r.completed,
+    },
+  };
+}
+
+/**
  * Feed a client reply into a running flow.
  *
  * `repliesOnCurrentStep` is the value the escalation rule reads: it increments
