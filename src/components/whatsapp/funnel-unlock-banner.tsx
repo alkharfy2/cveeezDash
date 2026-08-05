@@ -26,7 +26,10 @@ interface Props {
   expectedPriceEgp?: number;
 }
 
-export function FunnelUnlockBanner({ conversationId, expectedPriceEgp = 150 }: Props) {
+// Default mirrors the pipeline's own last-resort fallback (the ATS list price —
+// the fixed-150 tier was retired in merge phase 3). Real conversations carry
+// their negotiated price in previewPriceEgp, which the caller passes in.
+export function FunnelUnlockBanner({ conversationId, expectedPriceEgp = 250 }: Props) {
   const { toast } = useToast();
   const [paymentRef, setPaymentRef] = useState('');
   const [amount, setAmount] = useState(String(expectedPriceEgp));

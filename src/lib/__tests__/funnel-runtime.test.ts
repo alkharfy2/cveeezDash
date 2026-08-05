@@ -89,6 +89,9 @@ const { runFunnelTurn: rawRunFunnelTurn, varsToCvData, confirmFingerprint, resol
 // list → legacy 150). The fixtures carry cvTemplate:'ats', so assertions must
 // expect what the pipeline actually resolves, not the retired fixed 150.
 const ATS_PRICE = String(resolvePipelinePrice({ cvTemplate: 'ats' }));
+// A brand-new conversation with no template chosen yet — since the 150 tier
+// was retired (phase 3) this resolves to the ATS list price, not 150.
+const BASE_PRICE = String(resolvePipelinePrice({}));
 const { DEFAULT_FLOW } = require('../funnel/default-flow') as typeof import('../funnel/default-flow');
 const { checkCompleteness } = require('../funnel/completeness') as typeof import('../funnel/completeness');
 
@@ -302,7 +305,9 @@ async function main() {
     const r = await runFunnelTurn({ ...BASE, messageText: 'Excel و HRIS' });
     assert.equal(r.handled, true);
     assert.equal(previewCalls, 1, 'the bridge must be called');
-    assert.equal(patched('funnelReadyForProduction'), true, 'the brief is still persisted');
+    // The brief's one home is funnelState.vars (the write-only funnelCollected/
+    // funnelReadyForProduction mirror was removed in merge phase 3).
+    assert.ok(patched('funnelState.vars'), 'the brief is still persisted');
     assert.equal(escalations.length, 0, 'a human is not needed until they pay or get stuck');
   });
 
@@ -313,7 +318,8 @@ async function main() {
     previewResult = { sentPreview: false, error: 'bridge_not_configured' };
     const r = await runFunnelTurn({ ...BASE, messageText: 'خلاص' });
     assert.equal(r.handled, true);
-    assert.equal(patched('funnelReadyForProduction'), true);
+    const savedVars = patched('funnelState.vars') as Record<string, string> | undefined;
+    assert.ok(savedVars && savedVars.clientName, 'the collected answers survive in funnelState.vars');
   });
 
   await test('a failed render falls back to a human, with the reason attached', async () => {
@@ -340,7 +346,7 @@ async function main() {
     reset(nearlyDone({ clientName: 'هيام جري الله' }));
     const r = await runFunnelTurn({ ...BASE, messageText: 'خلاص' });
     assert.equal(r.handled, true);
-    assert.equal(patched('funnelReadyForProduction'), undefined, 'must NOT hand over incomplete data');
+    assert.equal(previewCalls, 0, 'must NOT hand over incomplete data');
     assert.equal(escalations.length, 0);
     assert.equal(patched('funnelState.completedAt'), undefined, 'must not mark the flow finished');
 
@@ -907,7 +913,7 @@ async function main() {
     const r = await runFunnelTurn({ ...BASE, messageText: 'بكام؟' });
     assert.equal(r.handled, true);
     const texts = sent.map((s) => s.text).join('\n');
-    assert.ok(texts.includes('150'), 'answer the question they actually asked');
+    assert.ok(texts.includes(BASE_PRICE), 'answer the question they actually asked');
     assert.ok(sent.some((s) => s.kind === 'list'), 'and still get them into the flow');
   });
 

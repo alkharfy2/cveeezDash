@@ -557,6 +557,27 @@ export function scheduleAiProcessing(
         }
       }
 
+      // ── Funnel revision requests (merge phase 3) ────────────────────────
+      // A client the funnel delivered to says "عدّلوا كذا" → priority designer
+      // task + immediate ack, and the AI stays silent this turn. Placed AFTER
+      // the escalation-keyword block on purpose: "عايز أكلم حد عشان أعدل"
+      // must reach a human, and the module itself stands down on escalated
+      // threads. Any decline falls through to the normal AI unchanged.
+      if (messageText && conversationId && !handledOptOut) {
+        try {
+          const { maybeCreateFunnelRevisionTask } = await import('@/lib/funnel/revision');
+          const handledRevision = await maybeCreateFunnelRevisionTask({
+            conversationId,
+            waId,
+            clientName: profileName || undefined,
+            messageText,
+          });
+          if (handledRevision) return; // client acked + task booked — do not double-answer
+        } catch (revErr) {
+          console.warn('[funnel-revision] check threw (non-fatal) — AI pipeline continues:', revErr);
+        }
+      }
+
       // AI processing — with double-reply guard + skip-trivial + debounce + escalation lock
       if (messageText && conversationId && !handledOptOut) {
         try {

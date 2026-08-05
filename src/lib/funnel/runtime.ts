@@ -60,26 +60,27 @@ export interface FunnelTurnInput {
  */
 const TEXT_DEBOUNCE_MS = 6000;
 
-/**
- * LEGACY fallback price only (was the funnel's fixed 150 intro offer).
- *
- * Owner decision 2026-08-05 (SALES_MERGE_PLAN.md): ONE negotiated price. The preview is a
- * persuasion weapon, not a cheaper product — the price on the teaser is whatever the AI
- * salesman actually agreed with this client (stored in vars.agreedPriceEgp at adoption),
- * falling back to the list price of the chosen template. This constant survives only as the
- * last-resort fallback for legacy states that carry no price context at all.
- */
-export const PREVIEW_UNLOCK_PRICE_EGP = 150;
-
 /** List prices per template — mirrors pricing-config's catalog for the CV tier. */
 const TEMPLATE_LIST_PRICE: Record<string, number> = { ats: 250, standard: 200, gulf: 500, europass: 500 };
+
+/**
+ * THE FIXED-150 TIER IS DEAD (owner decision 2026-08-05, SALES_MERGE_PLAN.md;
+ * retired fully in merge phase 3). ONE negotiated price: the teaser shows
+ * whatever the AI salesman actually agreed with this client
+ * (vars.agreedPriceEgp at adoption), falling back to the chosen template's
+ * list price. This constant survives ONLY as the last-resort fallback for a
+ * state with no price context at all — and it now resolves to the ATS list
+ * price, not the retired 150 intro offer. The funnel never ran on a real
+ * customer before the merge, so no live conversation depends on the old value.
+ */
+export const PREVIEW_UNLOCK_PRICE_EGP = TEMPLATE_LIST_PRICE.ats;
 
 /** Var key written at adoption: the FINAL price the salesman agreed with this client. */
 export const AGREED_PRICE_VAR = 'agreedPriceEgp';
 
 /**
  * The price this conversation's pipeline runs at.
- * Negotiated (adoption seed) → template list price → legacy 150.
+ * Negotiated (adoption seed) → template list price → ATS list price.
  */
 export function resolvePipelinePrice(vars: Record<string, string> | undefined): number {
   const agreed = parseInt(vars?.[AGREED_PRICE_VAR] || '', 10);
@@ -1133,18 +1134,11 @@ async function runActions(
         break;
       }
 
-      // The collected brief is persisted FIRST, unconditionally. Whatever
-      // happens to the render, five days of chat has been distilled into a
-      // structured record the team can work from — that value must not depend
-      // on cveeez.net being reachable.
-      await getAdminDb().collection('whatsapp_conversations').doc(ctx.conversationId).set(
-        {
-          funnelCollected: ctx.vars,
-          funnelCollectedAt: Timestamp.now(),
-          funnelReadyForProduction: true,
-        },
-        { merge: true },
-      );
+      // (funnelCollected/funnelCollectedAt/funnelReadyForProduction used to be
+      // written here "so the brief survives a render failure" — but NOTHING
+      // ever read them, and the same vars are already persisted in
+      // funnelState.vars every turn. Write-only fields removed in merge
+      // phase 3; reset-test still deletes them from old test docs.)
 
       // A NEW generation starts a new purchase. Carrying the previous cycle's
       // flags meant a returning client who ordered a second CV said "تمام" and

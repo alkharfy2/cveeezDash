@@ -1,8 +1,9 @@
 /**
  * POST /api/bridge/payment-confirmed — cveeez.net tells us a CV was paid for.
  *
- * When a WhatsApp client pays the 150 EGP unlock through Kashier, the money
- * lands in the SITE's merchant account (owner decision) while the task and all
+ * When a WhatsApp client pays their CV unlock through Kashier (at whatever
+ * price was negotiated — the fixed-150 tier is retired), the money lands in
+ * the SITE's merchant account (owner decision) while the task and all
  * reporting live here. Without this callback, `tasks.financialPaid` would
  * silently under-count every Kashier-paid CV and payroll, receivables and the
  * reports cockpit would all drift.
@@ -107,6 +108,71 @@ export async function POST(request: NextRequest) {
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : '';
     if (msg === 'TASK_NOT_FOUND') {
+      // ── Funnel purchase (merge phase 3) ──────────────────────────────
+      // For pipeline conversations the site sends taskId = the WhatsApp
+      // conversation id, and no tasks doc exists yet — this payment IS the
+      // funnel purchase, paid through Kashier instead of a transfer receipt.
+      // This was the documented Kashier-breaks-for-funnel blocker: the money
+      // landed, the route 404'd, and nothing was delivered or booked. Now it
+      // runs the SAME unlock core a verified receipt does: files in seconds,
+      // task+sale+CAPI booked, no human needed. No OCR trust bar here — the
+      // amount comes from the payment gateway, not from reading a screenshot.
+      try {
+        const convRef = db.collection('whatsapp_conversations').doc(taskId);
+        const convSnap = await convRef.get();
+        const conv = convSnap.exists ? (convSnap.data() || {}) : null;
+        if (conv && typeof conv.bridgeCvDocId === 'string' && conv.bridgeCvDocId) {
+          if (conv.funnelCvDelivered === true) {
+            // Kashier retries its webhook with a fresh body — the bridge nonce
+            // can't catch that, but the CV is already delivered and booked.
+            console.log(`[bridge/payment-confirmed] funnel ${taskId}: already delivered — idempotent ok`);
+            return NextResponse.json({ ok: true, funnel: true, alreadyApplied: true });
+          }
+          // performCvUnlock's precondition AND the safety net: if anything
+          // below fails, the client sits in the review queue with their money
+          // acknowledged, and the staff banner can finish the job.
+          await convRef.set({ awaitingPaymentReview: true }, { merge: true });
+          const { performCvUnlock } = await import('@/lib/funnel/unlock-core');
+          const res = await performCvUnlock({
+            conversationId: taskId,
+            paymentRef,
+            amountEgp: Math.round(amount),
+            byName: 'Kashier (الموقع)',
+            auto: true,
+            paymentMethod: method,
+            // The gateway charged this — IT is the deal price. Without the
+            // override, a site promo charging less than the teaser quote
+            // books the client as partial_payment for money nobody owes.
+            quotedEgp: Math.round(amount),
+          });
+          if (res.ok && res.delivered) {
+            console.log(`[bridge/payment-confirmed] funnel ${taskId}: Kashier ${amount}EGP → delivered automatically`);
+            return NextResponse.json({
+              ok: true, funnel: true, delivered: true, balanceDueEgp: res.balanceDueEgp,
+            });
+          }
+          // Money is REAL (gateway-confirmed) but delivery failed — page the
+          // team loudly; awaitingPaymentReview keeps the banner up.
+          console.error(`[bridge/payment-confirmed] funnel ${taskId}: unlock failed after Kashier payment`, res.error || res.sendError);
+          try {
+            const { sendPushToUsers } = await import('@/lib/push-fcm');
+            await sendPushToUsers({
+              userIds: [],
+              title: '🚨 دفعة Kashier وصلت والتسليم فشل',
+              body: `عميل الفانل ${taskId} دفع ${amount} ج.م أونلاين والملفات متبعتتش — افتح المحادثة واضغط تأكيد الدفع`,
+              conversationId: taskId,
+              event: 'whatsapp_low_confidence',
+              includeAdmins: true,
+            });
+          } catch { /* non-fatal */ }
+          return NextResponse.json(
+            { ok: false, funnel: true, error: res.error || 'DELIVERY_FAILED', details: res.sendError },
+            { status: 502 },
+          );
+        }
+      } catch (funnelErr) {
+        console.error('[bridge/payment-confirmed] funnel fallback failed:', funnelErr);
+      }
       return NextResponse.json({ error: 'TASK_NOT_FOUND' }, { status: 404 });
     }
     console.error('[bridge/payment-confirmed] failed:', e);

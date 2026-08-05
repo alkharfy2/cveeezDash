@@ -56,6 +56,11 @@ export interface UnlockRequest {
   /** wamid of the receipt image — stamps appliedPaymentMessageIds on the task
    *  so payment-analyzer's own apply-transaction can never double-add it. */
   receiptMessageId?: string | null;
+  /** Override the deal price. For GATEWAY payments (Kashier) the charged
+   *  amount IS the authoritative price — booking against a stale teaser quote
+   *  would tag a client who paid exactly what the site asked as
+   *  partial_payment and dun them for the difference. */
+  quotedEgp?: number;
 }
 
 export interface UnlockOutcome {
@@ -241,7 +246,9 @@ export async function performCvUnlock(req: UnlockRequest): Promise<UnlockOutcome
   }
 
   // ── Record the payment on the conversation ─────────────────────────
-  const quoted = typeof conv.previewPriceEgp === 'number' ? conv.previewPriceEgp : PREVIEW_UNLOCK_PRICE_EGP;
+  const quoted = typeof req.quotedEgp === 'number' && req.quotedEgp >= MIN_ACCEPTED_EGP && req.quotedEgp <= MAX_ACCEPTED_EGP
+    ? req.quotedEgp
+    : typeof conv.previewPriceEgp === 'number' ? conv.previewPriceEgp : PREVIEW_UNLOCK_PRICE_EGP;
   const paidBefore = typeof conv.funnelPaidAmount === 'number' ? conv.funnelPaidAmount : 0;
   // CUMULATIVE — but the SAME reference must not count twice. A retry after a
   // failed send re-runs the whole flow with the same ref; the bridge dedupes

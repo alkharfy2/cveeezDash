@@ -208,10 +208,11 @@ export async function autoCreateTaskFromReceipt(params: {
   const conv = convSnap.data() || {};
   if (conv.optedOut === true) return null;
 
-  // FUNNEL conversations are OUT. The funnel sells its own 150 EGP unlock with its own delivery
-  // path (human-reviewed unlock route), and its receipt interrupt already escalated this exact
-  // image. Without this guard the 150 payment matched the catalog's 150 CV-edit price and booked
-  // a WRONG task on top of the funnel's pending review — double-booked and mislabeled.
+  // FUNNEL conversations are OUT. The funnel sells its own unlock at the conversation's
+  // NEGOTIATED price with its own delivery path (auto-unlock → staff banner fallback), and its
+  // receipt branch already handled this exact image. Without this guard the payment could match
+  // a catalog price and book a WRONG task on top of the funnel's own — double-booked and
+  // mislabeled.
   const funnelState = conv.funnelState as { stepId?: string; completedAt?: unknown } | undefined;
   if ((funnelState?.stepId && !funnelState.completedAt) || conv.awaitingPaymentReview === true) {
     console.log(`[night-sale] ${conversationId}: active funnel/payment-review — funnel path owns this receipt`);
