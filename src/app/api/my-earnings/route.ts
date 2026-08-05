@@ -97,6 +97,7 @@ export async function GET(request: NextRequest) {
       additionalCosts?: number;
       adjustments?: Record<string, SalaryAdjustment>;
       finalized?: boolean;
+      totalMonthRevenue?: number;
       designerPayouts?: Record<string, UserPayout>;
       moderatorPayouts?: Record<string, UserPayout>;
     }) : null;
@@ -225,11 +226,16 @@ export async function GET(request: NextRequest) {
       hasSnapshot: !!salaryData,
       finalized: !!salaryData?.finalized,
       adSource,
-      // حالة الخسارة من نفس مصدر الراتب: للشهر المُعتمَد من اللقطة (netProfit المجمّد)،
+      // حالة الخسارة على مستوى الشهر — من اللقطة للشهر المُعتمَد اللي مخزّن فيه الإيراد،
       // وإلا حيّة. كانت دايماً حيّة، فشهر مُعتمَد بربح كان ممكن يوري الموظف بانر أحمر
-      // «الشهر ده طلع خسارة والنسبة بتتصفّر» فوق راتبه المعتمد اللي مش صفر — بينما
-      // المدير شايف نفس الشهر رابح.
-      isLoss: frozenBase ? (frozenBase.netProfit <= 0 && !frozenBase.isFixedSalary && frozenBase.salary <= 0) : isLoss,
+      // «الشهر ده طلع خسارة والنسبة بتتصفّر» فوق راتبه المعتمد اللي مش صفر.
+      // مش من frozenBase (نسخة سابقة استنتجتها من netProfit/salary بتوع الموظف نفسه):
+      // موظف من غير مهام في شهر مُعتمَد رابح كان netProfit=0 و salary=0 فيبان «خسارة»
+      // بالغلط. الخسارة صفة للشهر كله، فبتتحسب من إيراد الشهر المجمّد ضد نفس مجمّع
+      // التكاليف المحفوظ (totalCostPool محسوب أصلاً من اللقطة).
+      isLoss: salaryData?.finalized === true && salaryData.totalMonthRevenue != null
+        ? salaryData.totalMonthRevenue - totalCostPool < 0
+        : isLoss,
       /** باقي الخصم/السلفة اللي الراتب مكفّاش لتغطيته — الموظف يشوفه (قرار المالك). */
       unrecovered: Math.round(finalPayout.unrecovered ?? 0),
       current: {

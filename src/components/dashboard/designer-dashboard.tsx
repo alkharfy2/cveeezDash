@@ -22,6 +22,7 @@ import { collection, query, where, Timestamp, doc, onSnapshot } from "firebase/f
 import { Skeleton } from "@/components/ui/skeleton";
 import Link from "next/link";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { countsAsRevenue } from "@/lib/payroll";
 
 const MONTHLY_TARGET = 15000; // Designer monthly target
 
@@ -165,15 +166,18 @@ export default function DesignerDashboard({ user }: { user: User }) {
 
     // حساب تقديري فقط للشهور التي ليس لها بيانات محفوظة
     // المهام المدفوعة للشهر الحالي
+    // countsAsRevenue (المصدر الموحّد): يستبعد غير المدفوع والقيم السالبة والمهام الملغية.
+    // الشرط القديم `=== 0` كان بيدخّل الملغي والتصحيحات السالبة في تقدير الموظف، فيشوف
+    // رقم أعلى من اللي المحاسبة هتدفعه فعلاً — وده مصدر خناقات «التقدير كان أكبر».
     const currentMonthTasks = designerTasks.filter(task => {
-      if (!task.financialPaid || task.financialPaid === 0) return false;
+      if (!countsAsRevenue(task)) return false;
       const createdAt = task.createdAt;
       return createdAt.getFullYear() === currentYear && createdAt.getMonth() + 1 === currentMonth;
     });
-    
+
     // المهام المدفوعة للشهر السابق
     const prevMonthTasks = designerTasks.filter(task => {
-      if (!task.financialPaid || task.financialPaid === 0) return false;
+      if (!countsAsRevenue(task)) return false;
       const createdAt = task.createdAt;
       return isWithinInterval(createdAt, { start: prevMonthStart, end: prevMonthEnd });
     });
@@ -203,7 +207,7 @@ export default function DesignerDashboard({ user }: { user: User }) {
     // حساب إجمالي المدفوع للشهر الحالي
     const currentMonthTotalPaid = designerTasks
       .filter(task => {
-        if (!task.financialPaid) return false;
+        if (!countsAsRevenue(task)) return false;
         const createdAt = task.createdAt;
         return createdAt.getFullYear() === currentYear && createdAt.getMonth() + 1 === currentMonth;
       })

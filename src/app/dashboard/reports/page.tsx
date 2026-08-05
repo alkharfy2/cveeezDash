@@ -291,7 +291,9 @@ export default function ReportsPage() {
 
     const mStats = moderators.map(mo => {
       const mt = monthTasks.filter(t => t.moderatorId === mo.uid);
-      const coll = mt.reduce((s, t) => s + (t.financialPaid || 0), 0);
+      // countsAsRevenue: ترتيب «أحسن مودريتور» كان بيحسب بيعة اتلغت واترجعت فلوسها
+      // كأنها تحصيل — فممكن حد ياخد اللقب ببيع مردود.
+      const coll = mt.reduce((s, t) => s + (countsAsRevenue(t) ? (t.financialPaid || 0) : 0), 0);
       return { name: mo.name || 'موديريتور', coll, total: mt.length };
     }).filter(s => s.total > 0);
 

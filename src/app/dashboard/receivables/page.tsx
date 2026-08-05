@@ -90,6 +90,11 @@ export default function ReceivablesPage() {
     if (!tasks) return [];
     const now = new Date();
     return tasks
+      // مهمة ملغية مش دين نطارده: الشغل وقف والفلوس رجعت (قرار المالك). الاستعلام بيجيب
+      // paymentStatus in [unpaid, partial] والإلغاء ما بيغيّرش الحقل ده، فمن غير الفلتر
+      // كانت بتظهر هنا كمستحق متأخر — بينما صفحة التقارير بتستبعدها من المستحقات أصلاً،
+      // فالصفحتين كانوا بيقولوا رقمين مختلفين لنفس «إجمالي المستحقات».
+      .filter(t => t.status !== 'cancelled')
       .map(t => {
         const total = t.financialTotal || 0;
         const paid = t.financialPaid || 0;

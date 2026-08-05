@@ -22,6 +22,7 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { useCollection, useFirestore } from "@/firebase";
 import { collection, query, where, Timestamp, doc, onSnapshot } from "firebase/firestore";
 import { Skeleton } from "@/components/ui/skeleton";
+import { countsAsRevenue } from "@/lib/payroll";
 
 const MONTHLY_TARGET = 10000;
 
@@ -163,15 +164,17 @@ export default function ModeratorDashboard({ user }: { user: User }) {
 
     // حساب تقديري فقط للشهور التي ليس لها بيانات محفوظة
     // المهام المدفوعة للشهر الحالي
+    // countsAsRevenue (المصدر الموحّد): يستبعد غير المدفوع والقيم السالبة والمهام الملغية —
+    // نفس شرط المحاسبة بالحرف، عشان تقدير الموظف ما يبقاش أعلى من اللي هيتدفع فعلاً.
     const currentMonthTasks = moderatorTasks.filter(task => {
-      if (!task.financialPaid || task.financialPaid === 0) return false;
+      if (!countsAsRevenue(task)) return false;
       const createdAt = task.createdAt;
       return createdAt.getFullYear() === currentYear && createdAt.getMonth() + 1 === currentMonth;
     });
-    
+
     // المهام المدفوعة للشهر السابق
     const prevMonthTasks = moderatorTasks.filter(task => {
-      if (!task.financialPaid || task.financialPaid === 0) return false;
+      if (!countsAsRevenue(task)) return false;
       const createdAt = task.createdAt;
       return isWithinInterval(createdAt, { start: prevMonthStart, end: prevMonthEnd });
     });
@@ -193,7 +196,7 @@ export default function ModeratorDashboard({ user }: { user: User }) {
     // حساب إجمالي المدفوع للشهر الحالي
     const currentMonthTotalPaid = moderatorTasks
       .filter(task => {
-        if (!task.financialPaid) return false;
+        if (!countsAsRevenue(task)) return false;
         const createdAt = task.createdAt;
         return createdAt.getFullYear() === currentYear && createdAt.getMonth() + 1 === currentMonth;
       })
