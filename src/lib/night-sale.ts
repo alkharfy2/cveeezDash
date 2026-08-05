@@ -120,8 +120,9 @@ function packageToService(packageName: string): { type: string; language: string
   return { type, language };
 }
 
-/** OCR returns the currency in many spellings — Arabic included. Normalize before comparing. */
-function isEgp(currency: string | null | undefined): boolean {
+/** OCR returns the currency in many spellings — Arabic included. Normalize before comparing.
+ *  Exported: the funnel's auto-unlock (unlock-core.ts) applies the SAME trust bar. */
+export function isEgp(currency: string | null | undefined): boolean {
   const c = (currency || 'EGP').trim();
   if (/جنيه|ج\.?\s*م/.test(c)) return true;
   return ['EGP', 'LE', 'L.E', 'L.E.', 'EGP.'].includes(c.toUpperCase());
@@ -132,7 +133,7 @@ function isEgp(currency: string | null | undefined): boolean {
  * rejects when it can CONFIDENTLY parse a date that is clearly old — an unparseable date is
  * not evidence of anything and must not block a fresh legitimate receipt.
  */
-function receiptClearlyOld(dateStr: string | null | undefined, maxAgeDays = 7): boolean {
+export function receiptClearlyOld(dateStr: string | null | undefined, maxAgeDays = 7): boolean {
   if (!dateStr) return false;
   const normalized = dateStr.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
   let ms = Date.parse(normalized);
@@ -148,7 +149,7 @@ function receiptClearlyOld(dateStr: string | null | undefined, maxAgeDays = 7): 
 }
 
 /** The only legitimate receiver identities on our official wallets/InstaPay. */
-const RECEIVER_WHITELIST = [/خليفه|خليفة/, /alkharfy/i, /عمرو\s*خلف/];
+export const RECEIVER_WHITELIST = [/خليفه|خليفة/, /alkharfy/i, /عمرو\s*خلف/];
 
 export async function autoCreateTaskFromReceipt(params: {
   conversationId: string;

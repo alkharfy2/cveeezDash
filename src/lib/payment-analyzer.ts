@@ -1,6 +1,6 @@
 import Groq from 'groq-sdk';
 
-interface PaymentData {
+export interface PaymentData {
   amount: number | null;
   currency: string;
   confidence: 'high' | 'medium' | 'low';
@@ -118,16 +118,15 @@ async function analyzeWithGemini(dataUrl: string): Promise<string> {
 }
 
 /**
- * Analyze a payment screenshot and match with tasks.
- * Uses Groq (primary) + Gemini (fallback) — same AI logic as verify-payment.
+ * OCR ONLY — download the receipt image, extract the payment fields, parse.
+ * NO Firestore side effects, no task matching, no messaging: this is the piece
+ * the funnel's auto-unlock (unlock-core.ts) needs on its own, extracted so both
+ * paths read receipts with EXACTLY the same models and parsing quirks.
+ *
+ * Returns null when no amount could be found at all; throws when both AI
+ * providers are down (callers decide whether that is fatal or "go to a human").
  */
-export async function analyzeAndProcessPayment(params: {
-  imageUrl: string;
-  conversationId: string;
-  messageId: string;
-}): Promise<PaymentAnalysisResult> {
-  const { imageUrl, conversationId, messageId } = params;
-
+export async function extractReceiptData(imageUrl: string): Promise<PaymentData | null> {
   // 1. Download image and convert to base64 data URL (same approach as verify-payment)
   let mediaUrl = imageUrl;
   if (!imageUrl.startsWith('data:')) {
@@ -171,11 +170,11 @@ export async function analyzeAndProcessPayment(params: {
         rawText: responseText,
       };
     } else {
-      return { success: false, paymentData: null, matchedTask: null, error: 'لم يتم العثور على مبلغ في الصورة' };
+      return null;
     }
   }
 
-  const paymentData: PaymentData = {
+  return {
     amount: parsedResult.amount != null ? parseFloat(parsedResult.amount) : null,
     currency: parsedResult.currency || 'EGP',
     confidence: parsedResult.confidence || 'medium',
@@ -186,6 +185,23 @@ export async function analyzeAndProcessPayment(params: {
     date: parsedResult.date || undefined,
     rawText: parsedResult.rawText || undefined,
   };
+}
+
+/**
+ * Analyze a payment screenshot and match with tasks.
+ * Uses Groq (primary) + Gemini (fallback) — same AI logic as verify-payment.
+ */
+export async function analyzeAndProcessPayment(params: {
+  imageUrl: string;
+  conversationId: string;
+  messageId: string;
+}): Promise<PaymentAnalysisResult> {
+  const { imageUrl, conversationId, messageId } = params;
+
+  const paymentData = await extractReceiptData(imageUrl);
+  if (!paymentData) {
+    return { success: false, paymentData: null, matchedTask: null, error: 'لم يتم العثور على مبلغ في الصورة' };
+  }
 
   // 4. Store result in message metadata
   const { getFirestore, Timestamp } = await import('firebase-admin/firestore');

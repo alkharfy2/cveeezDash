@@ -83,8 +83,12 @@ const originalLoad = (Module as unknown as { _load: (...a: unknown[]) => unknown
 type RuntimeModule = typeof import('../funnel/runtime');
 type Deps = Parameters<RuntimeModule['runFunnelTurn']>[1];
 
-const { runFunnelTurn: rawRunFunnelTurn, varsToCvData, confirmFingerprint } =
+const { runFunnelTurn: rawRunFunnelTurn, varsToCvData, confirmFingerprint, resolvePipelinePrice } =
   require('../funnel/runtime') as RuntimeModule;
+// The price shown mid-flow is DYNAMIC since the merge (negotiated → template
+// list → legacy 150). The fixtures carry cvTemplate:'ats', so assertions must
+// expect what the pipeline actually resolves, not the retired fixed 150.
+const ATS_PRICE = String(resolvePipelinePrice({ cvTemplate: 'ats' }));
 const { DEFAULT_FLOW } = require('../funnel/default-flow') as typeof import('../funnel/default-flow');
 const { checkCompleteness } = require('../funnel/completeness') as typeof import('../funnel/completeness');
 
@@ -859,7 +863,7 @@ async function main() {
     const r = await runFunnelTurn({ ...BASE, messageText: 'بكام؟' });
     assert.ok(!r.escalated);
     const texts = sent.map((s) => s.text).join('\n');
-    assert.ok(texts.includes('150'), 'must answer the question');
+    assert.ok(texts.includes(ATS_PRICE), 'must answer the question');
     assert.ok(texts.includes('بعد ما تعجبك'), 'and reframe it as risk-free');
     assert.ok(texts.includes('مجال'), 'and re-ask the step');
     const vars = patched('funnelState.vars') as Record<string, string>;
@@ -944,7 +948,7 @@ async function main() {
     assert.equal(r.handled, true);
     const texts = sent.map((s) => s.text).join('\n');
     assert.ok(texts.includes('طرق الدفع'), 'must send how to pay');
-    assert.ok(texts.includes('150'), 'and restate the amount');
+    assert.ok(texts.includes(ATS_PRICE), 'and restate the amount');
     assert.equal(escalations.length, 0, 'no human needed just to quote a price');
   });
 

@@ -22,6 +22,31 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'packageId و conversationId مطلوبان' }, { status: 400 });
     }
 
+    // ── Funnel double-booking guard (merge phase 2) ────────────────────────
+    // The funnel books its own sale at unlock (sales/funnel_<conversationId>).
+    // A moderator registering the same money by hand — because they saw the
+    // receipt in the inbox — used to create a SECOND sale and a second CAPI
+    // Purchase. Block while funnel money is in flight or freshly booked;
+    // best-effort (a read failure must not stop a human registering a real
+    // sale — a rare duplicate is recoverable, a blocked sale is lost data).
+    try {
+      const convSnap = await getDb().collection('whatsapp_conversations').doc(String(conversationId)).get();
+      const c = convSnap.data() || {};
+      const fVars = (c.funnelState as { vars?: Record<string, string> } | undefined)?.vars || {};
+      if (c.awaitingPaymentReview === true || fVars.__awaitingPayment === '1') {
+        return NextResponse.json({
+          error: 'المحادثة دي فيها دفع للفانل تحت المراجعة — أكّد الدفع من بانر «تأكيد الدفع» في المحادثة بدل تسجيل بيع يدوي، عشان البيع مايتسجلش مرتين.',
+        }, { status: 409 });
+      }
+      const paidAtMs = (c.funnelPaidAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+      if (c.funnelCvDelivered === true && paidAtMs && Date.now() - paidAtMs < 24 * 3600_000) {
+        return NextResponse.json({
+          error: 'الفانل سجّل البيع ده تلقائيًا من أقل من ٢٤ ساعة (البيع والتاسك موجودين بالفعل) — لو دي بيعة تانية جديدة فعلًا، سجّلها بعد مراجعة سجل المبيعات.',
+          existingSaleId: `funnel_${conversationId}`,
+        }, { status: 409 });
+      }
+    } catch { /* guard is best-effort */ }
+
     const now = Timestamp.now();
     const ref = await getDb().collection('sales').add({
       clientName: clientName || null,

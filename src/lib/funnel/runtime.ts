@@ -1450,6 +1450,39 @@ export async function runFunnelTurn(
           .test(normalizeText(input.messageText || ''));
 
       if (looksLikeReceipt) {
+        // ── Auto-unlock first (merge phase 2) ────────────────────────────
+        // The owner's decision: instant delivery even at 3am, any doubt → human.
+        // The trust bar is night-sale's (high-confidence OCR, EGP, receiver
+        // whitelist, staleness, txn replay) PLUS a full match against THIS
+        // conversation's negotiated price. A pass renders and sends the CV in
+        // seconds and books the sale; ANY decline falls through to the exact
+        // escalation below, unchanged — the auto path can only add a faster
+        // outcome, never remove the safe one.
+        if (input.mediaId) {
+          try {
+            const { tryAutoUnlockFromReceipt } = await import('./unlock-core');
+            const auto = await tryAutoUnlockFromReceipt({
+              conversationId: input.conversationId,
+              waId: input.waId,
+              clientName: input.clientName,
+              mediaId: input.mediaId,
+              mediaMime: input.mediaMime,
+              expectedPriceEgp: resolvePipelinePrice(prior.vars),
+              receiptWamid: input.wamid,
+              onSent: () => { anythingSent = true; },
+            });
+            if (auto.outcome === 'unlocked') {
+              // NO persistState here — the core already stamped
+              // funnelState.completedAt and deleted __awaitingPayment via
+              // dot-path update. Persisting `prior` now would resurrect the
+              // awaiting-payment state on top of a finished purchase.
+              return { handled: true, stepId: prior.stepId };
+            }
+          } catch (err) {
+            console.error('[funnel/runtime] auto-unlock attempt threw — falling to human review', err);
+          }
+        }
+
         // A screenshot at this point is almost certainly the transfer receipt.
         // Confirming it is a MONEY decision and stays human — the owner kept
         // InstaPay/VF-Cash with manual verification precisely so a person signs

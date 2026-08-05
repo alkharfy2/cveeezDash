@@ -265,7 +265,10 @@ export interface GateConversation {
   createdAt?: { toMillis?: () => number } | number | null;
   funnelState?: {
     stepId?: string;
+    /** In-memory engine flag — historically never persisted; kept for callers that set it. */
     completed?: boolean;
+    /** What persistState/unlock-core actually WRITE when a flow finishes. */
+    completedAt?: { toMillis?: () => number } | number | null;
     lastAdvancedAt?: { toMillis?: () => number } | number;
     /** Collected answers + the `__`-prefixed internal flags the gate reads. */
     vars?: Record<string, string>;
@@ -354,7 +357,13 @@ export async function shouldFunnelHandle(
 
   // 5b. Already inside the funnel → always continue, regardless of the cutoff or `enabled`.
   const state = conv.funnelState;
-  if (state?.stepId && !state.completed) {
+  // `completedAt` is what persistState and unlock-core actually WRITE; the
+  // in-memory engine's `completed` boolean never reaches Firestore. Reading
+  // only `state.completed` here meant the "finished → normal path owns them"
+  // branch below could never fire, and a finished funnel (including every
+  // auto-unlocked purchase) resumed into the step graph on the next message.
+  const finished = Boolean(state?.completed || state?.completedAt);
+  if (state?.stepId && !finished) {
     // A client who vanished mid-flow and came back days later should not be
     // answered as though they were still on question 4 of 8. Restart clean —
     // collected answers are preserved by the engine's skipIfSet.
@@ -397,7 +406,7 @@ export async function shouldFunnelHandle(
       : !lastAdvanced || age > STALE_FUNNEL_MS;
     return { run: true, flow, resume: !stale };
   }
-  if (state?.completed) {
+  if (finished) {
     // Finished the funnel already — the normal AI/human path owns them now.
     return { run: false, reason: 'pre_existing_conversation' };
   }
