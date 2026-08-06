@@ -399,10 +399,35 @@ export async function saveOutboundMessage(data: {
     // could only match catalog-exact or sit until morning. Newest priced reply wins, mirroring
     // the AI path's semantics in ai-handler. Arabic-Indic digits are normalized first — a price
     // typed as "٢٥٠ جنيه" never matched the ASCII \d regex.
-    if (data.type === 'text' && data.sentBy !== 'smart-follow-up') {
+    // ⚠️ A RECEIPT IS NOT A QUOTE. Every automated "money arrived" message states an
+    // amount — "💰 المبلغ: 150 EGP", "✅ تم تأكيد الدفع (250 ج.م)" — and those were
+    // being captured here as the conversation's newest quote, overwriting the real
+    // one. Live case 201554499107 (2026-08-06): the AI quoted ٢٥٠, the client paid a
+    // 150 deposit, the payment-system confirmation then rewrote lastQuotedAmounts to
+    // [150]. That value is what night-sale matches the NEXT receipt against, so the
+    // system had quietly started validating payments against its own last payment —
+    // a feedback loop where any repeat of the deposit amount looks like full payment.
+    const REPORTS_MONEY_RECEIVED = new Set([
+      'payment-system', 'ai-night-sale', 'ai-funnel-unlock', 'funnel-auto-unlock',
+    ]);
+    // "تم استلام" alone also opens ordinary acknowledgements ("تم استلام طلبك،
+    // السعر 250 جنيه") — excluding those would drop a REAL quote. It only counts
+    // when it is about money.
+    const looksLikeReceiptConfirmation =
+      /تم استلام\s*(?:ال)?(?:مبلغ|دفع|عربون|إيصال|ايصال)|تم تأكيد الدفع|تم تأكيد استلام|وصل(?:ت|ني) الدفع|💰\s*المبلغ/.test(
+        (data.content as { text?: string })?.text || '',
+      );
+    if (
+      data.type === 'text'
+      && data.sentBy !== 'smart-follow-up'
+      && !REPORTS_MONEY_RECEIVED.has(String(data.sentBy || ''))
+      && !looksLikeReceiptConfirmation
+    ) {
       const outText = (data.content as { text?: string })?.text || '';
       const asciiText = outText.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
-      const amounts = [...asciiText.matchAll(/(\d{3,4})\s*(?:جنيه|ج\.م|EGP|ج(?![؀-ۿ]))/gi)]
+      // جني[هة]: "350جنية" (ة) is the common colloquial spelling and was silently
+      // dropped, so a price a MODERATOR revised never reached lastQuotedAmounts.
+      const amounts = [...asciiText.matchAll(/(\d{3,4})\s*(?:جني[هة]|ج\.م|EGP|ج(?![؀-ۿ]))/gi)]
         .map((m) => parseInt(m[1], 10))
         .filter((n) => Number.isFinite(n) && n >= 100 && n <= 5000);
       if (amounts.length) {

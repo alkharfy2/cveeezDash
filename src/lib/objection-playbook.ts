@@ -57,7 +57,7 @@ export const OBJECTION_PLAYBOOK: ObjectionEntry[] = [
     triggerKeywords: ['مقارنة', 'فيه مكان تاني', 'حد تاني', 'شركة تانية', 'بقارن'],
     category: 'comparison',
     recommendedReply:
-      'كويس إنك بتقارن يا فندم 👍 اللي بيميّزنا إننا بنظبط الـ CV على كلمات مجالك المفتاحية عشان يعدّي فلتر الـ ATS، وفيه تعديلات مجانية لحد ما حضرتك ترضى 100% وضمان استرداد. تحب أبعتلك نموذج من شغلنا في مجالك؟',
+      'كويس إنك بتقارن يا فندم 👍 اللي بيميّزنا إننا بنظبط الـ CV على كلمات مجالك المفتاحية عشان يعدّي فلتر الـ ATS، وبتشوف سيرتك قبل ما تدفع، وتعديلات مجانية بعد التسليم لحد ما ترضى. تحب أبعتلك نموذج من شغلنا في مجالك؟',
     rationale: 'Validates comparison + real differentiators (ATS keywords, unlimited free edits, refund) + offers a concrete sample — no fabricated client counts',
   },
 
@@ -67,7 +67,7 @@ export const OBJECTION_PLAYBOOK: ObjectionEntry[] = [
     triggerKeywords: ['موثوق', 'حقيقي', 'مش نصب', 'تاكد', 'فعلاً', 'صحيح'],
     category: 'trust',
     recommendedReply:
-      'نسيب الشغل يتكلم 🌟 فيه ضمان استرداد كامل لو مش راضي، وتعديلات مجانية لحد ما حضرتك ترضى. تحب أبعتلك نماذج وتقييمات حقيقية من عملائنا؟',
+      'نسيب الشغل يتكلم 🌟 حضرتك بتشوف سيرتك الأول وتقول رأيك وبعدين تدفع، وتعديلات مجانية بعد التسليم لحد ما ترضى. تحب أبعتلك نماذج من شغلنا؟',
     rationale: 'Risk reversal + real proof offer (samples + actual reviews) — no fabricated client counts',
   },
 
@@ -169,7 +169,7 @@ export const OBJECTION_PLAYBOOK: ObjectionEntry[] = [
     triggerKeywords: ['هيفرق معايا', 'يفرق معايا', 'هينفع معايا', 'بيجيب نتيجة فعلا', 'مش متأكد يفرق', 'اتأكد ازاي انه', 'اتأكد ان ده هيفرق'],
     category: 'doubt',
     recommendedReply:
-      'سؤال منطقي يا فندم. اللي بنعمله إن الـ CV يعدّي فلتر الـ ATS ويوصل لـ HR بكلمات مجالك المفتاحية — وفيه تعديلات مجانية لحد ما حضرتك ترضى 100% وضمان استرداد. يعني مفيش مخاطرة عليك. تحب أبعتلك نموذج من مجالك؟',
+      'سؤال منطقي يا فندم. اللي بنعمله إن الـ CV يعدّي فلتر الـ ATS ويوصل لـ HR بكلمات مجالك المفتاحية — وحضرتك شايف سيرتك قبل ما تدفع، وتعديلات مجانية بعد التسليم لحد ما ترضى. يعني مفيش مخاطرة عليك. تحب أبعتلك نموذج من مجالك؟',
     rationale: 'Efficacy doubt handled by risk reversal (unlimited edits + refund) + concrete sample offer. No guaranteed-job claim.',
   },
 ];

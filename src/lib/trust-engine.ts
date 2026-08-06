@@ -44,13 +44,33 @@ const INDUSTRY_TAGS: Record<Industry, string[]> = {
 
 /** Phrases that strongly signal a trust objection (separate from price). */
 const TRUST_OBJECTION_RE = /(نصب|محتال|موثوق|ضمان|مش واثق|مش متأكد|مين انتم|تجربة|تأكد)/i;
-const PRICE_OBJECTION_RE = /(غالي|مكلف|كتير|متطوي|مرتفع|خصم|أرخص|رخيص|مش قادر|ميزانيتي|مش معايا)/i;
+/**
+ * A bare `كتير` used to sit in this list, and Arabic has no word boundary the regex
+ * engine can see — so «يعنى مش كتير» (the client saying his current CV does not get
+ * him MANY interviews) was read as "too expensive" and answered with a guarantee
+ * card about refunds. That happened live on 2026-08-06 at 07:18, mid-discovery,
+ * before any price had even been mentioned.
+ *
+ * `كتير` now only counts when it is actually attached to money — a price noun in
+ * front of it, or the «كتير عليا / كتير أوي» complaint form. Everything else in the
+ * list is unambiguous on its own.
+ */
+const PRICE_OBJECTION_RE =
+  /(غالي|مكلف|متطوي|مرتفع|عالي|عالية|خصم|أرخص|رخيص|مش قادر|ميزانيتي|مش معايا|(?:السعر|سعره|سعرها|الرقم|المبلغ|التمن|التكلفة|الفلوس)\s*(?:ده|دي|دى|كده)?\s*كتير|كتير\s*(?:عليا|علي|عليّ|قوي|أوي|اوي))/i;
 
 export interface TrustEngineContext {
   conversationId: string;
   industry?: Industry | string;
   lastInboundText?: string;
   trustSignalsSent?: string[];
+  /**
+   * True only when THIS conversation is a CV sale (the preview-before-pay flow).
+   * The guarantee below promises "you see it before you pay", which is true for
+   * the CV pipeline and FALSE for LinkedIn/portfolio/packages — the prompt sends
+   * those clients payment methods immediately. Defaults to false: a guarantee we
+   * cannot keep is worse than a weaker one we can.
+   */
+  isCvDeal?: boolean;
 }
 
 export interface TrustEngineResult {
@@ -61,8 +81,39 @@ export interface TrustEngineResult {
   media?: MediaLibraryItem;
 }
 
-const GUARANTEE_MESSAGE =
-  '🛡️ ضمان ١٠٠٪ من CVeeez:\n• استرداد كامل لو مش راضي\n• تعديل مجاني بعد التسليم\n• شغلنا متابع من فريق متخصص لكل مجال\n\nإنت مش مغامر بأي حاجة — جودة الشغل بتتكلم عن نفسها.';
+/**
+ * The guarantee must match the POLICY THE COMPANY ACTUALLY HONOURS.
+ *
+ * It used to open with "استرداد كامل لو مش راضي" — a blanket money-back promise
+ * that the official policy card (sent by moderators in the same threads) flatly
+ * contradicts: refunds are ✅ before work starts and ✅ on a late delivery that
+ * is our fault, and ❌ once work has started or if the client changes their
+ * mind. Selling on a guarantee the business then refuses is worse than not
+ * having one — the client feels cheated at exactly the moment they paid.
+ *
+ * What is left is what is TRUE and still kills the risk: they see the CV before
+ * paying, edits are free after delivery, and the money is refundable up to the
+ * moment work begins.
+ */
+/** CV sales only — the preview line is a real promise the pipeline keeps. */
+const GUARANTEE_MESSAGE_CV =
+  '🛡️ ضمانك معانا:\n'
+  + '• تشوف سيرتك الأول وتقول رأيك، وتدفع بعدين\n'
+  + '• تعديلات مجانية بعد التسليم لحد ما تظبط\n'
+  + '• لو غيّرت رأيك قبل ما نبدأ الشغل، فلوسك ترجعلك كاملة\n\n'
+  + 'يعني إنت شايف قبل ما تدفع — مش مغامر بحاجة.';
+
+/** Everything else (LinkedIn, portfolio, packages) — those are pay-first, so the
+ *  preview line would be a fresh lie. Only claims that hold for every service. */
+const GUARANTEE_MESSAGE_GENERAL =
+  '🛡️ ضمانك معانا:\n'
+  + '• تعديلات مجانية بعد التسليم لحد ما تظبط\n'
+  + '• لو غيّرت رأيك قبل ما نبدأ الشغل، فلوسك ترجعلك كاملة\n'
+  + '• شغلنا متابع من فريق متخصص لكل مجال\n\n'
+  + 'إحنا معاك لحد ما تطلع بالشكل اللي يرضيك.';
+
+const guaranteeFor = (isCvDeal?: boolean): string =>
+  (isCvDeal ? GUARANTEE_MESSAGE_CV : GUARANTEE_MESSAGE_GENERAL);
 
 /**
  * Decide which trust signal (if any) should fire for this conversation.
@@ -83,21 +134,22 @@ export async function decideTrustSignal(ctx: TrustEngineContext): Promise<TrustE
     if (review) {
       return {
         signal: 'industry_review',
+        // Present tense — the artifact rides along as this message's caption.
         message: knownIndustry
-          ? `فاهم قلقك ١٠٠٪. ده تقييم حقيقي من عميل اشتغل معانا في نفس مجالك (${describeIndustry(industry)}) ⭐\nتحب أبعتلك تقييمات أكتر؟`
-          : 'فاهم قلقك ١٠٠٪. ده تقييم حقيقي من عميل اشتغل معانا الشهر اللي فات ⭐\nعندنا ضمان استرداد كامل لو مش راضي.',
+          ? `فاهم قلقك ١٠٠٪. ده تقييم حقيقي من عميل اشتغل معانا في نفس مجالك (${describeIndustry(industry)}) ⭐`
+          : 'فاهم قلقك ١٠٠٪. ده تقييم حقيقي من عميل اشتغل معانا الشهر اللي فات ⭐',
         media: review,
       };
     }
     // Fallback: still send a guarantee card if no review available
     if (!sent.has('guarantee_card')) {
-      return { signal: 'guarantee_card', message: GUARANTEE_MESSAGE };
+      return { signal: 'guarantee_card', message: guaranteeFor(ctx.isCvDeal) };
     }
   }
 
   // Priority 2 — Price objection without trust panic: send guarantee first.
   if (isPriceObjection && !sent.has('guarantee_card')) {
-    return { signal: 'guarantee_card', message: GUARANTEE_MESSAGE };
+    return { signal: 'guarantee_card', message: guaranteeFor(ctx.isCvDeal) };
   }
 
   // Priority 3 — Industry detected but no sample sent yet: deliver an industry-tagged sample.
@@ -106,7 +158,14 @@ export async function decideTrustSignal(ctx: TrustEngineContext): Promise<TrustE
     if (sample) {
       return {
         signal: 'industry_sample',
-        message: `هبعتلك نموذج CV من نفس مجالك (${describeIndustry(industry)}) — تشوف الـ format والـ keywords قبل ما تقرر 📎\nده شغل حقيقي من عميل سابق.`,
+        // PRESENT TENSE, deliberately. This copy used to read "هبعتلك نموذج …
+        // 📎" — a future promise — while the caller only wrote the file id into
+        // a `suggestedMedia*` field for a moderator to send by hand. At 7am,
+        // with the AI covering the shift, nobody ever sent it: the client was
+        // told a sample was coming and got nothing (live case 201554499107,
+        // 2026-08-06). The artifact is now attached to THIS message, so the
+        // wording describes what the client is already looking at.
+        message: `ده نموذج CV حقيقي من نفس مجالك (${describeIndustry(industry)}) — بص على الـ format والـ keywords 📎\nشغل عميل سابق، تشوفه وتقرر.`,
         media: sample,
       };
     }

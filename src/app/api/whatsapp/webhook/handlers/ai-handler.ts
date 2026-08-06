@@ -1113,7 +1113,38 @@ export function scheduleAiProcessing(
             // threshold keeps governing Gemini, whose confidence is genuinely model-graded.
             const isTrustedFallback =
               replyResult.aiProvider === 'diffgemma-fallback' || replyResult.aiProvider === 'nvidia-fallback';
-            const meetsConfidence = replyResult.confidence >= (isTrustedFallback ? 0.5 : confidenceThreshold);
+
+            // ⚠️ A HIGH BAR ONLY HELPS IF SOMEBODY IS BEHIND IT.
+            //
+            // The custom hybrid threshold (live: 0.9) exists so a shaky reply becomes a
+            // SUGGESTION a moderator improves instead of an auto-send. But in hybrid mode
+            // auto-send already requires the conversation to be AI-OWNED — which is exactly
+            // what distribution does when it finds NO human rostered for this shift. So the
+            // strict bar was being applied only where its own premise is false, and the
+            // "suggestion" went to a queue nobody reads.
+            //
+            // The cost was measured, not theorised (audit of 2026-08-04→06 live traffic):
+            // a client asked "كم التكلفة؟" at 01:42, the reply missed 0.9, he got the
+            // holding line "هرجعلك حالاً" and was never answered — two days later his
+            // conversation is still the only one sitting in the morning queue, one of 100
+            // flagged needsCoverage (52 of them older than a week).
+            //
+            // So: the owner's bar governs threads a human can still rescue; an unsupervised
+            // one falls back to the safety floor — the same floor trusted fallbacks use, and
+            // still gated by the hallucination/repeat/price guards below.
+            const AUTOSEND_SAFETY_FLOOR = 0.5;
+            const unsupervisedThread = isHybridMode && convIsAiAssigned;
+            const effectiveThreshold = isTrustedFallback || unsupervisedThread
+              ? Math.min(confidenceThreshold, AUTOSEND_SAFETY_FLOOR)
+              : confidenceThreshold;
+            if (unsupervisedThread && confidenceThreshold > AUTOSEND_SAFETY_FLOOR
+              && replyResult.confidence < confidenceThreshold && replyResult.confidence >= effectiveThreshold) {
+              console.log(
+                `[ai-send] ${conversationId}: confidence ${replyResult.confidence} is below the custom bar `
+                + `${confidenceThreshold} but nobody owns this thread — sending instead of queueing a suggestion nobody reads`,
+              );
+            }
+            const meetsConfidence = replyResult.confidence >= effectiveThreshold;
             const baseAutoSend = isAiOnlyExperiment
               ? meetsConfidence  // experiment: AI auto-sends regardless of global autoSend (confidence gate stays as a safety floor)
               : isHybridMode
@@ -1500,36 +1531,91 @@ export function scheduleAiProcessing(
               // (the follow-up asks for data manually) rather than dying on a handoff.
               try {
                 const agreed = replyResult.agreedService;
-                if (agreed && agreed.startsWith('cv_')) {
-                  // Two acceptable second signals beside the LLM's agreedService:
-                  //  (a) the CLIENT's own words carry a commitment form, or
-                  //  (b) the REPLY we just sent promised the preview ("هتشوفها قبل ما تدفع") —
-                  //      if that promise went out, NOT adopting strands the client with a
-                  //      promise no machine will keep, which is strictly worse than the
-                  //      false-positive (a few early data questions, easily declined).
-                  const COMMIT_RE = /هبدأ|ابدأ|أبدأ|هدفع|ادفع|أدفع|موافق|اتفقنا|جاهز|يلا نبدأ|تمام نبدأ|نبدأ|ماشي يلا|اوك نبدأ|خلاص اعمل|اعملها|اعمليها|اعملي|توكلنا|بسم الله|يلا بينا|احجزلي|سجلني|سجّلني|ابعت طريقة الدفع|ابعت رابط/;
-                  const PROMISE_RE = /هتشوفها|تشوفها بعينك|معاينة|هجهزلك السيرة/;
-                  // NEGATIVE guard (GLM review): the PROMISE_RE net exists so a correctly-detected
-                  // commitment phrased outside COMMIT_RE ("تمام يا فندم 🙏") still adopts — but it
-                  // must never fire on the model's WORST false-positive class: a question misread
-                  // as agreement. A message that is plainly asking something ("بكام؟", "؟") and
-                  // carries no commitment token is not a deal, whatever the model says.
-                  const looksLikeQuestion = /[?؟]|بكام|كام\s|ازاي|إزاي|امتى|إمتى/.test(messageText);
-                  const commit = COMMIT_RE.test(messageText);
-                  if (commit || (PROMISE_RE.test(finalReply) && !looksLikeQuestion)) {
+                const COMMIT_RE = /هبدأ|ابدأ|أبدأ|هدفع|ادفع|أدفع|موافق|اتفقنا|جاهز|يلا نبدأ|تمام نبدأ|نبدأ|ماشي يلا|اوك نبدأ|خلاص اعمل|اعملها|اعمليها|اعملي|توكلنا|بسم الله|يلا بينا|احجزلي|سجلني|سجّلني|ابعت طريقة الدفع|ابعت رابط/;
+                const PROMISE_RE = /هتشوفها|تشوفها بعينك|معاينة|هجهزلك السيرة/;
+                // NEGATIVE guard: the PROMISE_RE net must never fire on the model's worst
+                // false-positive class — a question misread as agreement.
+                const looksLikeQuestion = /[?؟]|بكام|كام\s|ازاي|إزاي|امتى|إمتى/.test(messageText);
+                const commit = COMMIT_RE.test(messageText);
+                const promiseSent = PROMISE_RE.test(finalReply) && !looksLikeQuestion;
+                const agreedCv = !!agreed && agreed.startsWith('cv_');
+
+                // ⚠️ THE PROMISE IS THE CONTRACT — it cannot depend on an LLM field.
+                //
+                // Adoption used to require `agreedService=cv_*` before it would even look at
+                // the other signals, and the only log line lived INSIDE that gate. Live case
+                // 201554499107 (2026-08-06 07:48): the client wrote "نبدأ", the AI replied
+                // "هجهزلك السيرة وهتشوفها بعينك *قبل ما تدفع أي حاجة*" — both regexes match,
+                // proven — but the model never set agreedService, so the machine never took
+                // over, NOTHING was logged, and hours later a human collected the data by hand
+                // and asked for payment up front. The client was promised a preview and
+                // charged first: the exact opposite of what we told him, in writing.
+                //
+                // Structural, not a fluke: every fallback engine (diffgemma/nvidia/minimax/
+                // zen/groq) returns a hardcoded object with no agreedService at all, so during
+                // a Gemini outage EVERY commitment hits this wall.
+                //
+                // So the sent PROMISE is now a sufficient service signal on its own — the
+                // prompt only produces that wording for a CV commitment (non-CV services keep
+                // the pay-now close), and the template is inferred from what we just said.
+                // A bare commitment with neither signal still does NOT adopt (that is the
+                // LinkedIn/portfolio false-positive class) — but it is now RECORDED.
+                if (agreedCv || promiseSent || commit) {
+                  const inferSource = `${finalReply} ${messageText}`;
+                  const inferredTemplate: 'ats' | 'standard' | 'gulf' | 'europass' =
+                    agreedCv
+                      ? (agreed!.replace('cv_', '') as 'ats' | 'standard' | 'gulf' | 'europass')
+                      : /europass|يوروباس|أوروب|اوروب/i.test(inferSource) ? 'europass'
+                        : /gulf|الخليج|خليجي|السعودية|الإمارات|الامارات/i.test(inferSource) ? 'gulf'
+                          : /standard|ستاندرد|ستاندر/i.test(inferSource) ? 'standard'
+                            : 'ats';
+                  const inferredLanguage: 'ar' | 'en' | 'both' | undefined =
+                    replyResult.agreedLanguage
+                    ?? (/لغتين|مزدوج|عربي\s*\+\s*إنجليزي|عربي وانجليزي/i.test(inferSource) ? 'both'
+                      : /english|إنجليزي|انجليزي|بالانجليزي|بالإنجليزي/i.test(inferSource) ? 'en'
+                        : undefined);
+
+                  if (agreedCv || promiseSent) {
                     const { adoptConversationIntoCvPipeline } = await import('@/lib/funnel/runtime');
                     const adoption = await adoptConversationIntoCvPipeline({
                       conversationId,
                       waId,
                       clientName: contact?.profile?.name || undefined,
                       seeds: {
-                        cvTemplate: agreed.replace('cv_', '') as 'ats' | 'standard' | 'gulf' | 'europass',
-                        cvLanguage: replyResult.agreedLanguage,
+                        cvTemplate: inferredTemplate,
+                        cvLanguage: inferredLanguage,
                         agreedPriceEgp: typeof replyResult.agreedPriceEgp === 'number' ? replyResult.agreedPriceEgp : undefined,
                         clientIndustry: detectedIndustry,
                       },
                     });
-                    console.log(`[adopt] ${conversationId}: ${adoption.adopted ? `→ ${adoption.stepId}` : `skipped (${adoption.reason})`}`);
+                    console.log(
+                      `[adopt] ${conversationId}: ${adoption.adopted ? `→ ${adoption.stepId}` : `skipped (${adoption.reason})`}`
+                      + ` | signals: agreedService=${agreed ?? 'none'} commit=${commit} promise=${promiseSent}`
+                      + ` template=${inferredTemplate}${agreedCv ? '' : ' (inferred)'}`,
+                    );
+                    // A promise went out and the pipeline still did not take it (preflight off,
+                    // opted out, no entry step). Persist it: this is the one failure that
+                    // strands a client holding a written promise, and it must be queryable
+                    // instead of living for 30 days in a log line nobody greps.
+                    if (!adoption.adopted && promiseSent) {
+                      try {
+                        const { getFirestore: getFsAdopt, Timestamp: TsAdopt } = await import('firebase-admin/firestore');
+                        await getFsAdopt().collection('whatsapp_conversations').doc(conversationId).set({
+                          adoptionMissed: {
+                            at: TsAdopt.now(), reason: adoption.reason || 'unknown',
+                            agreedService: agreed ?? null, commit, promiseSent,
+                          },
+                        }, { merge: true });
+                      } catch { /* non-fatal */ }
+                    }
+                  } else {
+                    // Commitment words with no CV signal at all — deliberately NOT adopted
+                    // (could be LinkedIn, a portfolio, or plain enthusiasm), but recorded so
+                    // "the AI closed and the machine never started" stops being invisible.
+                    console.log(
+                      `[adopt-signal] ${conversationId}: commit words but no CV signal`
+                      + ` (agreedService=${agreed ?? 'none'}) — not adopting`,
+                    );
                   }
                 }
               } catch (adoptErr) {
@@ -1562,8 +1648,12 @@ export function scheduleAiProcessing(
                 // packages (1490/890/560), so this is a list, newest reply wins outright.
                 // Arabic-Indic digits normalized first — the prompt's own examples quote prices
                 // like "٢٥٠ج", which the ASCII \d regex silently never captured.
+                // "جنية" with ة is how most Egyptians actually type it — accepting only
+                // "جنيه" silently dropped real quotes (a moderator's "350جنية" never
+                // registered, so the night-sale matcher kept comparing receipts against
+                // a stale price). Same fold as everywhere else: ة and ه are one letter here.
                 const asciiReplyForQuote = finalReply.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
-                const quotedAmounts = [...asciiReplyForQuote.matchAll(/(\d{3,4})\s*(?:جنيه|ج\.م|EGP|ج(?![؀-ۿ]))/gi)]
+                const quotedAmounts = [...asciiReplyForQuote.matchAll(/(\d{3,4})\s*(?:جني[هة]|ج\.م|EGP|ج(?![؀-ۿ]))/gi)]
                   .map((m) => parseInt(m[1], 10))
                   .filter((n) => Number.isFinite(n) && n >= 100 && n <= 5000);
                 if (quotedAmounts.length) {
@@ -1620,34 +1710,109 @@ export function scheduleAiProcessing(
                 const dbTrust = getFsTrust();
                 const convTrust = await dbTrust.collection('whatsapp_conversations').doc(conversationId).get();
                 const convTrustData = convTrust.data() || {};
+                // The guarantee card promises "you see it before you pay" — TRUE for the CV
+                // pipeline, FALSE for LinkedIn/portfolio/packages, which the prompt closes
+                // pay-first. Tell the engine which sale this is; anything unknown gets the
+                // wording that holds for every service.
+                const isCvDeal = Boolean(
+                  replyResult.agreedService?.startsWith('cv_')
+                  || (convTrustData.funnelState as { stepId?: string } | undefined)?.stepId,
+                );
                 const trustResult = await decideTrustSignal({
                   conversationId,
                   industry: (convTrustData.clientIndustry as string | undefined),
                   lastInboundText: messageText,
                   trustSignalsSent: (convTrustData.trustSignalsSent as string[] | undefined) || [],
+                  isCvDeal,
                 });
-                if (trustResult) {
+                // A deferral guard used to live here ("skip if our reply ends in a
+                // question"), and review killed it: the prompt's golden rule is that
+                // nearly EVERY reply ends in one question, and the objection that
+                // triggers a signal is only ever read from the CURRENT inbound message —
+                // so deferring meant never sending it at all. A sample image landing
+                // right after "بتشتغل في إيه؟" is what a good moderator does anyway; the
+                // 07:17 complaint was never the timing, it was that the file never came.
+                //
+                // Never a second media message in the same turn, though: if the AI
+                // already attached a file to its own reply, the client has one in hand.
+                if (trustResult && !(trustResult.media && aiMediaItem)) {
+                  // ⚠️ THE ARTIFACT IS THE POINT. This block used to send the text and
+                  // then write the file id into `suggestedMedia*` for a moderator to
+                  // deliver by hand — so at 07:17 on a shift the AI was covering alone,
+                  // a client was told "هبعتلك نموذج CV من مجالك 📎" and received
+                  // nothing at all (201554499107, 2026-08-06). The engine had already
+                  // RESOLVED the right file; only the send was missing. Media now goes
+                  // out with the message as its caption, exactly like the AI's own
+                  // attachMedia path two hundred lines above.
                   const { sendTextMessage: sendTrustText } = await import('@/lib/whatsapp-api');
-                  const trustWaId = await sendTrustText(waId, trustResult.message);
-                  await saveOutboundMessage({
-                    to: waId,
-                    type: 'text',
-                    content: { text: trustResult.message },
-                    waMessageId: trustWaId,
-                    sentBy: 'ai-trust-engine',
-                  });
-                  // If we have a media artifact, queue it via the suggestion mechanism so the
-                  // moderator/auto-pipeline can deliver it (avoids re-implementing media upload here).
+                  let trustWaId: string | null = null;
+                  let trustType: 'text' | 'image' | 'document' = 'text';
+                  let trustMedia: typeof trustResult.media | null = null;
+
                   if (trustResult.media) {
-                    await dbTrust.collection('whatsapp_conversations').doc(conversationId).set({
-                      suggestedMediaId: trustResult.media.id,
-                      suggestedMediaUrl: trustResult.media.r2Url,
-                      suggestedMediaName: trustResult.media.name,
-                      suggestedMediaAt: new Date(),
-                    }, { merge: true });
+                    const { sendAiMediaOfficial } = await import('@/lib/ai-media-send');
+                    const sentMedia = await sendAiMediaOfficial(waId, trustResult.media, trustResult.message);
+                    if (sentMedia) {
+                      trustWaId = sentMedia.waMessageId;
+                      trustType = sentMedia.type;
+                      trustMedia = trustResult.media;
+                    }
                   }
-                  await recordTrustSignalSent(conversationId, trustResult.signal);
-                  console.log(`[trust-engine] sent "${trustResult.signal}" to ${conversationId}`);
+                  // No artifact, or the send failed: the copy for a media signal
+                  // DESCRIBES a file ("ده نموذج…"), so sending it alone would be the
+                  // same broken promise in a new costume. Stay silent and leave the
+                  // signal unrecorded so it can fire properly on a later turn — only
+                  // the artifact-less guarantee card may go out as plain text.
+                  if (!trustWaId && !trustResult.media) {
+                    trustWaId = await sendTrustText(waId, trustResult.message);
+                  }
+
+                  if (trustWaId) {
+                    await saveOutboundMessage({
+                      to: waId,
+                      type: trustType,
+                      content: {
+                        text: trustResult.message,
+                        ...(trustMedia
+                          ? {
+                            caption: trustResult.message,
+                            mediaUrl: trustMedia.r2Url,
+                            mimeType: trustMedia.mimeType,
+                            fileName: trustMedia.name,
+                          }
+                          : {}),
+                      },
+                      waMessageId: trustWaId,
+                      sentBy: 'ai-trust-engine',
+                    });
+                    await recordTrustSignalSent(conversationId, trustResult.signal);
+                    console.log(
+                      `[trust-engine] sent "${trustResult.signal}" to ${conversationId}`
+                      + (trustMedia ? ` with "${trustMedia.name}"` : ' (text)'),
+                    );
+                  } else {
+                    // Retry, but not forever: a dead r2Url or an unsupported mime would
+                    // otherwise re-attempt the same doomed send on every single message
+                    // for the life of the conversation. Three strikes, then the signal is
+                    // consumed and the failure is made loud — a client who never gets a
+                    // sample is a small loss, an infinite retry loop is an outage.
+                    const fails = ((convTrustData.trustMediaFailures as number | undefined) || 0) + 1;
+                    const exhausted = fails >= 3;
+                    await dbTrust.collection('whatsapp_conversations').doc(conversationId)
+                      .set({ trustMediaFailures: fails }, { merge: true }).catch(() => {});
+                    if (exhausted) {
+                      await recordTrustSignalSent(conversationId, trustResult.signal);
+                      console.error(
+                        `[trust-engine] "${trustResult.signal}" for ${conversationId} failed to send ${fails}x`
+                        + ` (media "${trustResult.media?.name}") — giving up on this signal. Check the media library item.`,
+                      );
+                    } else {
+                      console.warn(
+                        `[trust-engine] "${trustResult.signal}" for ${conversationId} had an artifact but the send failed`
+                        + ` (attempt ${fails}/3) — nothing sent, signal NOT recorded`,
+                      );
+                    }
+                  }
                 }
               } catch (trustErr) {
                 console.warn('[trust-engine] auto-send failed (non-fatal):', trustErr);

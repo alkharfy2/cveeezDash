@@ -82,6 +82,19 @@ const AWAITING_PAYMENT_MAX_MS = 30 * 24 * 60 * 60 * 1000;
  */
 const HUMAN_SILENCE_MS = 12 * 60 * 60 * 1000;
 
+/**
+ * How long an escalation mutes the funnel. Mirrors the classic AI pipeline's own
+ * auto-resume (ai-handler.ts) deliberately — before this, only that pipeline could
+ * ever un-stick a thread and the funnel stayed loyal to the flag forever.
+ */
+const ESCALATION_AUTO_RESUME_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Shorter window for an escalation that was a SYSTEM fault and that no human ever
+ * took. Nobody was coming, so the only thing the long window buys is more silence.
+ */
+const ABANDONED_ESCALATION_MS = 60 * 60 * 1000;
+
 export interface FunnelRuntimeState {
   killed: boolean;
   killedAt?: number;
@@ -263,6 +276,12 @@ export function isTestPhone(runtime: FunnelRuntimeState, phone?: string): boolea
 /** The conversation fields the gate needs. Kept structural so callers can pass raw data. */
 export interface GateConversation {
   createdAt?: { toMillis?: () => number } | number | null;
+  /** When the thread was escalated — drives the stale-escalation resume below. */
+  escalatedAt?: { toMillis?: () => number } | number | null;
+  /** Why it was escalated: a customer request is honoured longer than a system fault. */
+  escalationReason?: string;
+  /** Still 'AI'/empty ⇒ no human ever actually took the escalation. */
+  assignedModerator?: string | null;
   funnelState?: {
     stepId?: string;
     /** In-memory engine flag — historically never persisted; kept for callers that set it. */
@@ -343,7 +362,37 @@ export async function shouldFunnelHandle(
     return { run: false, reason: 'human_in_thread' };
   }
   if (conv.optedOut === true) return { run: false, reason: 'opted_out' };
-  if (!tester && conv.escalated === true) return { run: false, reason: 'escalated' };
+  if (!tester && conv.escalated === true) {
+    // ⚠️ ESCALATION WITH NOBODY ON SHIFT USED TO MEAN SILENCE FOREVER.
+    //
+    // This check had no expiry, while the classic AI pipeline auto-resumes after
+    // 24h (ai-handler.ts) — so the flag someone else clears kept the FUNNEL, which
+    // owns the sale, muted indefinitely. Live case 201068361156 (2026-08-04): a
+    // system fault escalated her thread with an internal "الفلو انتهى عند خطوة" note,
+    // no moderator was rostered so the single notification went to admins and was
+    // missed, and she then sent SIXTEEN messages — button taps, "؟؟؟", "ابدأ من
+    // الاول" — over 48 minutes into total silence.
+    //
+    // Two windows, because two very different situations shared one flag:
+    //  • a client who ASKED for a person keeps the full 24h — resuming early would
+    //    talk over the request they made.
+    //  • a SYSTEM-FAULT escalation that no human ever picked up (assignedModerator
+    //    still 'AI' or empty) resumes after an hour. Nobody was ever coming; an
+    //    hour of silence is already worse than anything the machine might say.
+    const escAt = toMillis(conv.escalatedAt);
+    const age = escAt ? Date.now() - escAt : 0;
+    const SYSTEM_FAULT_REASONS = ['unknown_service', 'funnel_stalled', 'complex_question'];
+    const nobodyTookIt = !conv.assignedModerator || conv.assignedModerator === 'AI';
+    const systemFault = SYSTEM_FAULT_REASONS.includes(conv.escalationReason || '');
+    const resumable = escAt
+      && (age > ESCALATION_AUTO_RESUME_MS
+        || (systemFault && nobodyTookIt && age > ABANDONED_ESCALATION_MS));
+    if (!resumable) return { run: false, reason: 'escalated' };
+    console.log(
+      `[funnel/gate] resuming an escalation nobody serviced (${conv.escalationReason || 'unknown'},`
+      + ` ${Math.round(age / 60000)}m old) — silence is the worse outcome`,
+    );
+  }
   if (!tester && conv.aiPaused === true) return { run: false, reason: 'ai_paused' };
 
   // 5. The flow must exist. The `enabled` check is deliberately BELOW the resume block:

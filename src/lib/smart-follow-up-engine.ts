@@ -431,13 +431,15 @@ function getTemplatesForStage(stage: SmartFollowUpStage, profile?: string, indus
       return {
         default: `{name}، فاهم قلقك تمام. خليني أوضحلك حاجة بسيطة — ${objectionHook(profile || '')}`,
         urgent: `{name}، في عرض محدود النهارده — خصم لحد ٢٠٪ لو بدأت دلوقتي ✨`,
-        reassurance: `{name}، مش لازم تلتزم دلوقتي — بس خليني اوضحلك إيه اللي بيفرقنا: تعديل مجاني لو مش عاجبك، وضمان استرداد كامل 💯`,
+        // No blanket "استرداد كامل": the real policy refunds before work starts, not on
+        // post-delivery dissatisfaction (policy-templates.ts DELIVERY_POLICY_MESSAGE).
+        reassurance: `{name}، مش لازم تلتزم دلوقتي — بس خليني اوضحلك إيه اللي بيفرقنا: تعديلات مجانية بعد التسليم لحد ما ترضى 💯`,
       };
     case 'pricing':
       return {
         default: `{name}، لما سألت عن السعر كنت محتاج أوضحلك حاجة — الأسعار تبدأ من ٢٠٠ جنيه بس وفي ضمان تعديل مجاني 💰`,
         urgent: `{name}، عرض النهارده: ATS CV بـ ٢٥٠ جنيه بس! خلينا نبدأ 💪`,
-        reassurance: `{name}، مش هتدفع حاجة لو مش عاجبك — فيه ضمان استرداد كامل. إيه رأيك نشوف الأسعار؟ 🛡️`,
+        reassurance: `{name}، تعديلات مجانية بعد التسليم لحد ما ترضى، ولو غيّرت رأيك قبل ما نبدأ فلوسك ترجعلك. إيه رأيك نشوف الأسعار؟ 🛡️`,
       };
     case 'discovery':
       return {
@@ -474,7 +476,7 @@ function objectionHook(profile: string): string {
     case 'experienced': return 'خبرتك تستاهل CV تعكس مستواك المهني!';
     case 'executive': return 'الباقات Premium بتاعة فيها كل حاجة المحترف محتاجها!';
     case 'freelancer': return 'Portfolio + LinkedIn أقوى دليل على شغلك!';
-    default: return 'في ضمان تعديل مجاني واسترداد كامل لو مش عاجبك!';
+    default: return 'في تعديلات مجانية بعد التسليم لحد ما ترضى!';
   }
 }
 

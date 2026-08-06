@@ -57,6 +57,15 @@ export const ESCALATION_KEYWORDS = [
   'اكلم خدمة العملاء',
   'أكلم خدمة العملاء',
   'عاوز أكلم حد',
+  // ⚠️ عايز/عاوز ARE THE SAME WORD and Egyptians type both. The list carried only
+  // the و spelling, so «عايز أكلم حد» — the more common one — reached nobody. The
+  // holding message now tells clients this exact phrase, so every ي variant has to
+  // be here or the escape hatch is decoration.
+  'عايز أكلم حد',
+  'عايز اكلم حد',
+  'عاوز اكلم حد',
+  'محتاج أكلم حد',
+  'محتاج اكلم حد',
   'محتاج إنسان',
   'حد يساعدني',
   // 'مش فاهم' is NOT here. It is a request for an EXPLANATION, not for a person

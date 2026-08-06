@@ -54,10 +54,27 @@ export async function importCvFromFile(
   fileBase64: string,
   mimeType: string,
 ): Promise<CvFileImportOutput | null> {
-  const pool = getGeminiAiPool(GEMINI_MODELS[0]);
-  const instances = pool.length ? pool : [ai];
+  // ⚠️ THIS CALL CARRIES A PROMISE. The funnel asks for the old CV with
+  // «لو ابعتهالي هوفّر عليك أسئلة كتير ⚡» — so when this returns null the client
+  // is asked for their job title, experience, education and email one by one
+  // anyway, right after uploading a file containing all of it. That happened
+  // live on 2026-08-04 (conversation 201068361156: "ما انا بعتلك ال cv القديم
+  // في كل الخبرات" … "ايه ده") during the documented window where Gemini key #1
+  // was dead and key #2 was free-tier limited — and this function only ever
+  // tried the FIRST TWO keys of the PRIMARY model, with no other model and no
+  // other provider. Two dead keys were enough to break the promise every time.
+  //
+  // Now: every key on the primary model, then every key on the fallback model.
+  // Still degrades to normal questions if all of them fail — but it no longer
+  // gives up while a working combination sits unused.
+  const seen = new Set<unknown>();
+  const instances = [
+    ...getGeminiAiPool(GEMINI_MODELS[0]),
+    ...(GEMINI_MODELS[1] ? getGeminiAiPool(GEMINI_MODELS[1]) : []),
+  ].filter((i) => (seen.has(i) ? false : (seen.add(i), true)));
+  if (!instances.length) instances.push(ai);
 
-  for (const instance of instances.slice(0, 2)) {
+  for (const instance of instances) {
     try {
       const { output } = await instance.generate({
         output: { schema: CvFileImportOutputSchema },
@@ -75,5 +92,11 @@ export async function importCvFromFile(
       console.warn('[cv-import] attempt failed', err instanceof Error ? err.message : err);
     }
   }
+  // Loud on purpose: every silent null here is a client who uploaded their CV and
+  // is about to be asked everything it already contains.
+  console.error(
+    `[cv-import] ALL ${instances.length} Gemini attempts failed — the client will be asked for data `
+    + 'they already uploaded. Check the Gemini keys/billing.',
+  );
   return null;
 }

@@ -24,8 +24,26 @@ export type AiStuckReason =
   | 'low_confidence'
   | 'no_human_available';
 
+/**
+ * "هرجعلك حالاً" was a promise nothing in the system keeps.
+ *
+ * Live proof (audit of 2026-08-04→06): a client asked «كم التكلفة؟» at 01:42, got this
+ * line, and was never answered — his conversation is STILL the only entry in the morning
+ * queue two days later. The queue is a dashboard badge; no cron, no push and no
+ * auto-resume ever works it, so "حالاً" is the one word here that was certainly false.
+ *
+ * What is left is honest and still holds the client: acknowledge, and commit to the
+ * NEXT WORKING MORNING — a promise the morning-review badge can actually keep.
+ */
+// Every clause here has to be something the system actually does. An earlier draft
+// added «ولو مستعجل اكتبلي "مستعجل"» — and "مستعجل" is not an escalation keyword
+// (adding it would drag every rush-order BUYER out of the sales flow), so that
+// sentence would have been a brand-new broken promise inside the fix for broken
+// promises. What survives: an honest reason, a morning commitment the review badge
+// can keep, and the one phrase that IS wired to reach a person.
 const HOLDING_TEXT =
-  'خليني أراجع النقطة دي كويس عشان أديك معلومة مظبوطة — هرجعلك حالاً 🙏';
+  'محتاج أتأكد من النقطة دي كويس عشان مديكش معلومة غلط 🙏\n'
+  + 'هيتراجعلك عليها ويجيلك الرد أول ما الشغل يبدأ الصبح — ولو محتاج حد يكلمك دلوقتي اكتبلي "عايز أكلم حد".';
 
 /**
  * One holding message per conversation per this window. Without it, a customer who keeps typing
@@ -96,6 +114,42 @@ export async function sendHoldingReplyAndQueue(params: {
       aiStuckAt: Timestamp.now(),
       updatedAt: Timestamp.now(),
     }, { merge: true });
+
+    // ── Make the queue AUDIBLE ────────────────────────────────────────────────
+    // The client has now been told a person will come back to them in the morning.
+    // The only thing carrying that promise used to be a badge in the conversation
+    // list — and the live audit found exactly one conversation in that queue, put
+    // there at 01:42 and still unanswered two days later. A badge nobody opens is
+    // not a follow-up mechanism. Push it, bounded by the same 6h cooldown that
+    // governs the client-facing message (so this fires at most once per
+    // conversation per 6 hours, only when we actually promised something).
+    if (claimed) {
+      try {
+        const { sendPushToUsers } = await import('./push-fcm');
+        await sendPushToUsers({
+          userIds: [],
+          title: '🌙 الـAI وقف ووعد العميل بردّ الصبح',
+          body: `محادثة ${conversationId} محتاجة ردّ بشري (${reason}) — العميل مستني`,
+          conversationId,
+          event: 'whatsapp_low_confidence',
+          includeAdmins: true,
+        });
+      } catch { /* non-fatal */ }
+      try {
+        const admins = await db.collection('users').where('role', '==', 'admin').limit(3).get();
+        for (const a of admins.docs) {
+          await db.collection('notifications').add({
+            userId: a.id,
+            title: '🌙 محادثة محتاجة مراجعة الصباح',
+            message: `الـAI مقدرش يرد بثقة (${reason}) وقال للعميل إن حد هيرد عليه الصبح — المحادثة ${conversationId} مستنية.`,
+            type: 'whatsapp',
+            link: `/dashboard/whatsapp?conversation=${conversationId}`,
+            isRead: false,
+            createdAt: Timestamp.now(),
+          });
+        }
+      } catch { /* non-fatal */ }
+    }
 
     // Night-shift observability: one counter doc the dashboard can read to answer
     // "what did the AI do while I was asleep?" without scanning conversations.

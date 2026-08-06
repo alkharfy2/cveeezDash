@@ -43,7 +43,12 @@ export const FAQ_BANK: FaqEntry[] = [
   {
     id: 'guarantee',
     triggerKeywords: ['ضمان', 'لو مش عاجبني', 'لو ما رضيتش', 'استرداد', 'guarantee'],
-    reply: '🛡️ ضماناتنا:\n• تعديل مجاني لمدة ٧ أيام بعد التسليم\n• استرداد كامل لو السيرة مش عاجباك\n• ملاحظات تفصيلية من خبير HR\n\nشغلنا الجودة فيه أولوية ✨',
+    // Matches the REAL policy (policy-templates.ts DELIVERY_POLICY_MESSAGE): refunds are
+    // ✅ before work starts, ❌ after it starts or on a change of mind. This entry used to
+    // promise "استرداد كامل لو السيرة مش عاجباك" — an unconditional post-delivery refund
+    // the company does not give — and it fires BEFORE the AI on the single most likely
+    // trigger ("في ضمان؟"), so it was the loudest version of the promise we refuse.
+    reply: '🛡️ ضماناتنا:\n• تعديلين مجانيين خلال ٧ أيام بعد التسليم\n• لو غيّرت رأيك قبل ما نبدأ الشغل، فلوسك ترجعلك كاملة\n• ملاحظات تفصيلية من خبير HR\n\nشغلنا الجودة فيه أولوية ✨',
     category: 'support',
   },
   {
@@ -72,7 +77,7 @@ export const FAQ_BANK: FaqEntry[] = [
     // Honest answer — the old «وظيفتك علينا» job-guarantee package is RETIRED; never promise a job.
     // 'مضمون يجيبلي شغل'/'مضمون الاقي شغل' instead of bare 'مضمون شغل' (which over-matched 'مضمون شغلكم').
     triggerKeywords: ['تضمنولي شغل', 'هتضمنولي شغل', 'هتضمنولي وظيفة', 'يضمن شغل', 'مضمون وظيفة', 'يضمن وظيفة', 'بتضمنوا وظيفة', 'مضمون يجيبلي شغل', 'مضمون الاقي شغل', 'يجيبلي شغل اكيد', 'ضمان اني الاقي شغل', 'ضمان وظيفة'],
-    reply: 'الـ CV بيفتحلك الباب ويوصّلك للمقابلة يا فندم — والمقابلة نفسها على حضرتك 💪 اللي بنضمنه إن سيرتك تبقى في أحسن شكل ممكن يعلّي فرصتك جداً: تعديلات مجانية لحد ما ترضى 100% + استرداد لو مش عاجباك 🩵',
+    reply: 'الـ CV بيفتحلك الباب ويوصّلك للمقابلة يا فندم — والمقابلة نفسها على حضرتك 💪 اللي بنضمنه إن سيرتك تبقى في أحسن شكل ممكن يعلّي فرصتك جداً: تعديلات مجانية بعد التسليم لحد ما ترضى 🩵',
     category: 'services',
   },
   {
