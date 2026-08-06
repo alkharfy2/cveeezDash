@@ -11,6 +11,7 @@ import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
 import { useCollection, useUser, useFirestore } from '@/firebase';
+import { countsAsRevenue } from '@/lib/payroll';
 import { 
   collection, 
   addDoc, 
@@ -138,7 +139,14 @@ export default function CampaignsPage() {
         // expensive case (a wide history, a narrow window) was the one that read the most.
         // Falls back to the unfiltered query if the composite index is not deployed yet, so this
         // is safe to ship ahead of the index.
-        const fromTs = dateFrom ? Timestamp.fromDate(new Date(dateFrom)) : null;
+        // new Date('2026-07-01') = منتصف ليل UTC (03:00 بتوقيت القاهرة صيفاً)، بينما حد
+        // النهاية بيتبني بـ setHours المحلية — فمهام الساعات الأولى من أول يوم في النطاق
+        // كانت بتسقط. نبني البداية من الأجزاء عشان تبقى منتصف الليل المحلي زي النهاية.
+        const fromTs = (() => {
+          if (!dateFrom) return null;
+          const [fy, fm, fd] = dateFrom.split('-').map(Number);
+          return Timestamp.fromDate(new Date(fy, fm - 1, fd, 0, 0, 0, 0));
+        })();
         const toTs = (() => {
           if (!dateTo) return null;
           const d = new Date(dateTo);
@@ -187,7 +195,13 @@ export default function CampaignsPage() {
           stats.push({
             campaignId: campaign.id,
             totalClients: filteredTasks.length,
-            totalSales: filteredTasks.reduce((sum, task) => sum + (task.financialTotal || 0), 0),
+            // فلوس محصّلة فعلاً (countsAsRevenue + financialPaid) مش مجموع الفواتير:
+            // الرقم ده بيقرر أي حملة تاخد ميزانية، وكان بيحسب عروض أسعار ملغية
+            // ومهام محدش دفع فيها جنيه كأنها «مبيعات».
+            totalSales: filteredTasks.reduce(
+              (sum, task) => sum + (countsAsRevenue(task) ? (task.financialPaid || 0) : 0),
+              0,
+            ),
           });
         }
 

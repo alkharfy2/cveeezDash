@@ -111,15 +111,18 @@ export default function InvoicesPage() {
       totalRemaining: 0,
     };
 
+    // الفواتير الملغية برة كل المجاميع المالية: العدّاد فوق بيعرفها وبرضه كانت بتتجمع —
+    // 3 فواتير ملغية بـ5,000 كانت بتضيف 15,000 «إيراد» و«متبقي» محدش مدين بيه فعلاً.
+    const active = invoices.filter(i => i.status !== 'cancelled');
     return {
       total: invoices.length,
       draft: invoices.filter(i => i.status === 'draft').length,
       sent: invoices.filter(i => i.status === 'sent').length,
       paid: invoices.filter(i => i.status === 'paid').length,
       cancelled: invoices.filter(i => i.status === 'cancelled').length,
-      totalRevenue: invoices.reduce((sum, i) => sum + i.total, 0),
-      totalPaid: invoices.reduce((sum, i) => sum + i.paidAmount, 0),
-      totalRemaining: invoices.reduce((sum, i) => sum + i.remainingAmount, 0),
+      totalRevenue: active.reduce((sum, i) => sum + i.total, 0),
+      totalPaid: active.reduce((sum, i) => sum + i.paidAmount, 0),
+      totalRemaining: active.reduce((sum, i) => sum + i.remainingAmount, 0),
     };
   }, [invoices]);
 

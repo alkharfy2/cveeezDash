@@ -204,6 +204,13 @@ export async function GET(request: NextRequest) {
       .slice()
       .sort((a, b) => b.paid - a.paid)
       .map(t => ({ taskId: t.taskId, clientName: t.clientName, services: t.serviceNames, paid: Math.round(t.paid) }));
+    // تصحيح فرق التقريب: تقريب كل مهمة لوحدها ممكن يخلي مجموع البنود يختلف جنيه/اتنين عن
+    // «إجمالي الإيراد» المقرّب فوقه — فالكشف ما يجمعش على نفسه والموظف يستفسر. الفرق
+    // بيتضاف لأكبر بند فالمجموع يطابق الإجمالي المعروض بالظبط.
+    if (perTask.length > 0) {
+      const residual = Math.round(base.totalRevenue) - perTask.reduce((s, t) => s + t.paid, 0);
+      if (residual !== 0) perTask[0].paid += residual;
+    }
 
     // ── حضور الشهر (مكتب/بيت/النصاب/الخصم) — نفس معادلة الكرون والمدير ──
     const statusByYmd: Record<string, EmployeeAttendanceStatus | undefined> = {};

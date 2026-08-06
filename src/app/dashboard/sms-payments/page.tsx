@@ -267,7 +267,9 @@ export default function SmsPaymentsPage() {
     let cancelled = false;
     setAdSpendLoading(true);
     getAdSpendByDateRange(ymd(since), ymd(until))
-      .then((res) => { if (!cancelled) setAdSpend(res?.spend ?? null); })
+      // ×1.18: كل الصفحات الشقيقة (المحاسبة/الأرباح اليومية/التقارير) بتعرض الإعلان شامل
+      // الضريبة — الكارت هنا كان الوحيد بالرقم الخام، ففيه فجوة 18% عن نفس الشهر جنبهم.
+      .then((res) => { if (!cancelled) setAdSpend(res?.spend != null ? res.spend * 1.18 : null); })
       .catch(() => { if (!cancelled) setAdSpend(null); })
       .finally(() => { if (!cancelled) setAdSpendLoading(false); });
     return () => { cancelled = true; };

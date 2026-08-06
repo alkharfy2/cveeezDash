@@ -53,7 +53,13 @@ export async function POST(request: NextRequest) {
         paymentStatus,
         updatedAt: Timestamp.now(),
       };
-      if (method) updates.paymentMethod2 = method;
+      if (method) {
+        updates.paymentMethod2 = method;
+        // مبلغ الدفعة التانية بطريقتها — من غيره تفصيل طرق الدفع في «الأرباح اليومية»
+        // كان بيقسم إجمالي المدفوع نص-نص افتراضياً (1000 كاش + 500 فودافون كانت بتتسجل
+        // 750/750)، وده الرقم اللي بتتراجع بيه الخزنة. بيتجمع لو اتسجلت أكتر من دفعة.
+        updates.paymentAmount2 = (Number(t.paymentAmount2) || 0) + amount;
+      }
       if (receiptUrls.length) updates.payment2Urls = receiptUrls;
 
       tx.update(ref, updates);

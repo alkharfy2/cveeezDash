@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { countsAsRevenue } from '@/lib/payroll';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -342,14 +343,17 @@ export default function ClientsPage() {
   const statistics = useMemo(() => {
     if (!clientRows) return { total: 0, new: 0, inProgress: 0, done: 0, totalRevenue: 0 };
 
+    // كل الكروت من الصفوف المفلترة: الكروت فوق عنوان «قائمة العملاء (المفلترة)»، فأدمن
+    // مفلتر على أكتوبر كان بيقرا إجمالي كل الزمن على إنه إيراد أكتوبر — والإيراد كان
+    // بيحسب الملغي (فلوس رجعت) والقيم السالبة. countsAsRevenue بيستبعدهم.
     return {
-      total: clientRows.length,
-      new: clientRows.filter((r) => r.status === 'new').length,
-      inProgress: clientRows.filter((r) => r.status === 'in_progress').length,
-      done: clientRows.filter((r) => r.status === 'done').length,
-      totalRevenue: clientRows.reduce((sum, r) => sum + r.financialPaid, 0),
+      total: filteredRows.length,
+      new: filteredRows.filter((r) => r.status === 'new').length,
+      inProgress: filteredRows.filter((r) => r.status === 'in_progress').length,
+      done: filteredRows.filter((r) => r.status === 'done').length,
+      totalRevenue: filteredRows.reduce((sum, r) => sum + (countsAsRevenue(r) ? (r.financialPaid || 0) : 0), 0),
     };
-  }, [clientRows]);
+  }, [filteredRows]);
 
   const exportToCSV = () => {
     if (!filteredRows) return;

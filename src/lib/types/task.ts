@@ -280,6 +280,11 @@ export interface Task {
   conversationLinkSource?: 'manual' | 'auto' | null;
   isExternalTask?: boolean;
   deliveryLink?: string;
+  /**
+   * المبلغ المحصّل بطريقة الدفع التانية (paymentMethod2). بيتكتب من /api/tasks/add-payment
+   * ومرآة البريدج. المهام الأقدم من الحقل ده بترجع لتقسيم تقريبي نص-نص في تفصيل طرق الدفع.
+   */
+  paymentAmount2?: number;
   taskDate: Timestamp;
   createdAt: Timestamp;
   createdBy: string;

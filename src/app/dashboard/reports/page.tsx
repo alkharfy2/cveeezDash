@@ -234,7 +234,12 @@ export default function ReportsPage() {
     // (تصحيحات) والمهام الملغية كانت داخلة هنا وبس، فالصفحة دي كانت بتدي رقم «مُحصّل»
     // مختلف عن المحاسبة والأرباح اليومية لنفس الشهر.
     const collected = (arr: Task[]) => arr.reduce((s, t) => s + (countsAsRevenue(t) ? (t.financialPaid || 0) : 0), 0);
-    const invoiced = (arr: Task[]) => arr.reduce((s, t) => (t.status === 'cancelled' ? s : s + (t.financialTotal || 0)), 0);
+    // المفوتر لكل مهمة = الأكبر بين الفاتورة والمدفوع: مهمة اتقبض فيها من غير financialTotal
+    // مسجّل كانت بتدخل في المُحصّل وبس، فنسبة التحصيل كانت بتطلع فوق 100% (شوهدت 165%).
+    const invoiced = (arr: Task[]) => arr.reduce(
+      (s, t) => (t.status === 'cancelled' ? s : s + Math.max(t.financialTotal || 0, countsAsRevenue(t) ? (t.financialPaid || 0) : 0)),
+      0,
+    );
 
     const collThis = collected(thisTasks);
     const collPrev = collected(prevTasks);

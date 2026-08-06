@@ -52,7 +52,14 @@ import {
 import { ar } from 'date-fns/locale';
 import { toDate } from '@/lib/date-utils';
 import { businessYmd, businessStartOfDayMsForYmd, businessWeekday } from '@/lib/tz';
-import { countsAsRevenue } from '@/lib/payroll';
+import {
+  countsAsRevenue,
+  buildUserPayout,
+  getMonthModel,
+  type MonthAggregates,
+} from '@/lib/payroll';
+import type { User as AppUser } from '@/lib/types';
+import { doc as fsDoc, getDoc } from 'firebase/firestore';
 import { getAdSpendByDateRange } from '@/lib/facebook-ads-service';
 
 function PageSkeleton() {
@@ -158,6 +165,33 @@ export default function DailyProfitsPage() {
 
   const { data: allTasks, loading: tasksLoading } = useCollection<Task>(tasksQuery);
 
+  // الموظفون (مصممين/مودريتورات) — مطلوبين لحساب الأنصبة الحقيقية بنسبة كل موظف
+  // ومرتبه الثابت، بدل القسمة الثابتة 20/30/50 اللي كانت بتتجاهلهم.
+  const usersQuery = useMemo(() => {
+    if (!firestore || !hasAccess) return null;
+    return query(collection(firestore, 'users'), where('role', 'in', ['designer', 'moderator']));
+  }, [firestore, hasAccess]);
+  const { data: staffUsers } = useCollection<AppUser>(usersQuery);
+
+  // مصاريف الشهر الإضافية من مستند المحاسبة — المحاسبة بتحسبها ضمن التكاليف وهذا التاب
+  // كان بيتجاهلها، فـ«صافي الربح» هنا كان دايماً أعلى منه في المحاسبة لنفس الشهر.
+  // بتتقري لعرض «هذا الشهر» فقط: مبلغ شهري مالوش معنى ليوم/أسبوع.
+  const [monthAdditionalCosts, setMonthAdditionalCosts] = useState(0);
+  useEffect(() => {
+    if (!firestore || !hasAccess || dateRangeType !== 'month') { setMonthAdditionalCosts(0); return; }
+    let cancelled = false;
+    const ymd = businessYmd(Date.now());
+    const monthKey = ymd.slice(0, 7);
+    getDoc(fsDoc(firestore, 'salaries', monthKey))
+      .then(snap => {
+        if (cancelled) return;
+        const d = snap.exists() ? (snap.data() as { additionalCosts?: number }) : null;
+        setMonthAdditionalCosts(Math.max(0, d?.additionalCosts || 0));
+      })
+      .catch(() => { if (!cancelled) setMonthAdditionalCosts(0); });
+    return () => { cancelled = true; };
+  }, [firestore, hasAccess, dateRangeType]);
+
   // جلب مصروفات الإعلان من Facebook (الـ route بيتعامل مع غياب الإعداد بأمان)
   const fetchFacebookAdSpend = useCallback(async () => {
     setLoadingAdSpend(true);
@@ -205,6 +239,9 @@ export default function DailyProfitsPage() {
     });
   }, [allTasks, dateRange]);
 
+  // المرتبات الثابتة شهرية — تدخل الحساب في عرض «هذا الشهر» فقط.
+  const includeFixedSalaries = dateRangeType === 'month';
+
   // حساب الإحصائيات
   const stats = useMemo(() => {
     // إجمالي الإيرادات
@@ -226,18 +263,62 @@ export default function DailyProfitsPage() {
     // مصروف الإعلان + 18% ضريبة
     const adSpendWithVAT = adSpend * 1.18;
 
+    // مجمّع التكاليف = الإعلان شامل الضريبة + مصاريف الشهر الإضافية (لعرض الشهر) —
+    // نفس تعريف المحاسبة، فـ«صافي الربح» بقى نفس الرقم في التابين.
+    const totalCostPool = adSpendWithVAT + monthAdditionalCosts;
+
     // صافي الربح (يمكن أن يكون سالب = خسارة)
-    const netProfit = totalRevenue - adSpendWithVAT;
+    const netProfit = totalRevenue - totalCostPool;
     const isLoss = netProfit < 0;
 
-    // نسبة المودريتور (20%) - فقط إذا كان هناك ربح
-    const moderatorShare = isLoss ? 0 : netProfit * 0.2;
+    // ✅ الأنصبة الحقيقية — نفس معادلة المحاسبة بالحرف (buildUserPayout):
+    // نسبة كل موظف (المخصصة أو الافتراضية)، توزيع الإعلان بنسبة إيراد كل موظف،
+    // التصفير في الخسارة، ومكافأة التقييم. القسمة الثابتة 20/30/50 القديمة كانت
+    // بتتجاهل كل ده فبتدي «ربح مالك» مختلف عن المحاسبة على نفس الشاشة (قرار المالك:
+    // التاب يعرض الأرقام الحقيقية).
+    const model = getMonthModel(
+      Number(businessYmd(Date.now()).slice(0, 4)),
+      Number(businessYmd(Date.now()).slice(5, 7)),
+    );
+    const agg: MonthAggregates = {
+      totalMonthRevenue: totalRevenue,
+      totalCostPool,
+      adCostPerTask: tasksCount > 0 ? totalCostPool / tasksCount : 0,
+      isLoss,
+      model,
+    };
 
-    // نسبة المصمم (30%) - فقط إذا كان هناك ربح
-    const designerShare = isLoss ? 0 : netProfit * 0.3;
+    let designerShare = 0;
+    let moderatorShare = 0;
+    let fixedSalariesTotal = 0;
+    for (const u of staffUsers || []) {
+      const uid = u.uid || u.id;
+      const role = u.role as 'designer' | 'moderator';
+      const userTasks = filteredTasks.filter(t => (role === 'designer' ? t.designerId : t.moderatorId) === uid);
+      const payout = buildUserPayout({
+        userId: uid,
+        userName: u.name || '',
+        role,
+        userTasks,
+        customPercentage: u.customPercentage,
+        salaryType: u.salaryType,
+        fixedSalary: u.fixedSalary,
+        agg,
+      });
+      if (payout.isFixedSalary) {
+        // مرتب شهري — بيتحسب في عرض «هذا الشهر» فقط؛ ليوم أو أسبوع مالوش نصيب يومي حقيقي.
+        if (includeFixedSalaries) fixedSalariesTotal += payout.salary;
+      } else if (role === 'designer') {
+        designerShare += payout.salary;
+      } else {
+        moderatorShare += payout.salary;
+      }
+    }
 
-    // ربح المالك (50%) - أو الخسارة كاملة
-    const ownerProfit = isLoss ? netProfit : netProfit * 0.5;
+    // ربح المالك = الصافي − الأنصبة الفعلية (مش نسبة ثابتة) — أو الخسارة كاملة
+    const ownerProfit = isLoss
+      ? netProfit
+      : netProfit - designerShare - moderatorShare - fixedSalariesTotal;
 
     return {
       totalRevenue,
@@ -245,40 +326,52 @@ export default function DailyProfitsPage() {
       tasksCount,
       adSpend,
       adSpendWithVAT,
+      additionalCosts: monthAdditionalCosts,
       netProfit,
       isLoss,
       moderatorShare,
       designerShare,
+      fixedSalariesTotal,
+      includeFixedSalaries,
       ownerProfit,
     };
-  }, [filteredTasks, fbAdSpend, manualAdSpend]);
+  }, [filteredTasks, fbAdSpend, manualAdSpend, staffUsers, monthAdditionalCosts, includeFixedSalaries]);
 
   // تفصيل طرق الدفع
   const paymentBreakdown = useMemo((): PaymentBreakdown[] => {
     const breakdown: Record<string, { amount: number; count: number }> = {};
 
     filteredTasks.forEach((task) => {
+      if (!task.financialPaid) return;
+
+      // مبلغ الطريقة التانية: الفعلي المخزّن (paymentAmount2) لو موجود — التقسيم نص-نص
+      // يفضل fallback للمهام الأقدم من الحقل بس. القسمة العمياء كانت بتخلي مراجعة الخزنة
+      // تطارد فروقات وهمية (1000 كاش + 500 فودافون كانت بتظهر 750/750).
+      const method2Amount = task.paymentMethod2
+        ? Math.min(
+            task.financialPaid,
+            task.paymentAmount2 != null ? Math.max(0, task.paymentAmount2) : task.financialPaid / 2,
+          )
+        : 0;
+      const method1Amount = task.financialPaid - method2Amount;
+
       // الدفعة الأولى
-      if (task.paymentMethod && task.financialPaid) {
+      if (task.paymentMethod && method1Amount > 0) {
         const method = task.paymentMethod;
         if (!breakdown[method]) {
           breakdown[method] = { amount: 0, count: 0 };
         }
-        // إذا كان هناك دفعة ثانية، نقسم المبلغ
-        const amount = task.paymentMethod2
-          ? task.financialPaid / 2
-          : task.financialPaid;
-        breakdown[method].amount += amount;
+        breakdown[method].amount += method1Amount;
         breakdown[method].count += 1;
       }
 
       // الدفعة الثانية
-      if (task.paymentMethod2 && task.financialPaid) {
+      if (task.paymentMethod2 && method2Amount > 0) {
         const method = task.paymentMethod2;
         if (!breakdown[method]) {
           breakdown[method] = { amount: 0, count: 0 };
         }
-        breakdown[method].amount += task.financialPaid / 2;
+        breakdown[method].amount += method2Amount;
         breakdown[method].count += 1;
       }
     });
@@ -570,7 +663,7 @@ export default function DailyProfitsPage() {
                 <p className="text-2xl font-bold mt-1 text-orange-600">
                   {Math.round(stats.moderatorShare).toLocaleString()}
                 </p>
-                <p className="text-xs text-muted-foreground">20% من صافي الربح</p>
+                <p className="text-xs text-muted-foreground">بنسبة كل مودريتور الفعلية — نفس حساب المحاسبة</p>
               </div>
               <div className="p-3 rounded-full bg-orange-100 dark:bg-orange-900/30 text-orange-600">
                 <Wallet className="h-6 w-6" />
@@ -591,7 +684,7 @@ export default function DailyProfitsPage() {
                 <p className="text-2xl font-bold mt-1 text-purple-600">
                   {Math.round(stats.designerShare).toLocaleString()}
                 </p>
-                <p className="text-xs text-muted-foreground">30% من صافي الربح</p>
+                <p className="text-xs text-muted-foreground">بنسبة كل مصمم الفعلية — نفس حساب المحاسبة</p>
               </div>
               <div className="p-3 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-600">
                 <Wallet className="h-6 w-6" />
@@ -613,7 +706,11 @@ export default function DailyProfitsPage() {
                   {stats.isLoss ? '-' : ''}{Math.abs(Math.round(stats.ownerProfit)).toLocaleString()}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {stats.isLoss ? 'الخسارة الكاملة' : '50% من صافي الربح'}
+                  {stats.isLoss
+                    ? 'الخسارة الكاملة'
+                    : stats.includeFixedSalaries
+                      ? `الصافي بعد الأنصبة الفعلية${stats.fixedSalariesTotal > 0 ? ` والمرتبات الثابتة (${Math.round(stats.fixedSalariesTotal).toLocaleString()})` : ''}`
+                      : 'الصافي بعد الأنصبة الفعلية — غير شامل المرتبات الثابتة (شهرية)'}
                 </p>
               </div>
               <div className={`p-3 rounded-full ${stats.isLoss ? 'bg-red-100 dark:bg-red-900/30 text-red-600' : 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600'}`}>

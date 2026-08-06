@@ -219,6 +219,10 @@ export default function TeamLeaderDashboard({ user }: { user: UserType }) {
     return teamTasks
       .filter(task => {
         if (['done', 'cancelled'].includes(task.status)) return false;
+        // مهمة من غير تاريخ تسليم متتعرضش هنا: toDate(undefined) بيرجّع «دلوقتي»،
+        // فكانت بتقع جوه نافذة الـ7 أيام دايماً وتاخد شارة «عاجل» وتزق المهام
+        // اللي ليها معاد حقيقي برة أول 5.
+        if (!task.dueDate) return false;
         const dueDate = toDate(task.dueDate);
         return dueDate >= now && dueDate <= sevenDaysLater;
       })

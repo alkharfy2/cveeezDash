@@ -17,6 +17,7 @@ import { useToast } from '@/hooks/use-toast';
 import { ArrowRight, Loader2, UserPlus } from 'lucide-react';
 import Link from 'next/link';
 import { useUser } from '@/firebase';
+import { apiFetch } from '@/lib/api-client';
 
 export default function AddUserPage() {
   const { user: currentUser } = useUser();
@@ -69,7 +70,10 @@ export default function AddUserPage() {
     setLoading(true);
 
     try {
-      const res = await fetch('/api/admin/create-user', {
+      // apiFetch يرفق توكن تسجيل الدخول — الراوت بقى يتحقق من هوية المتصل نفسه،
+      // مش من adminUid مبعوت في الطلب (كانت ثغرة: أي حد يعرف uid لأدمن كان يقدر
+      // ينشئ حساب أدمن من غير تسجيل دخول أصلاً).
+      const res = await apiFetch('/api/admin/create-user', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -78,7 +82,6 @@ export default function AddUserPage() {
           password: formData.password,
           phoneNumber: formData.phoneNumber,
           role: formData.role,
-          adminUid: currentUser.uid,
         }),
       });
 

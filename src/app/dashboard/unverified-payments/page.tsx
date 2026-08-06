@@ -276,7 +276,10 @@ export default function UnverifiedPaymentsPage() {
       }
 
       const extractedAmount = result.extractedAmount;
-      const recordedAmount = task.financialPaid || task.financialTotal || 0;
+      // «المسجل» = المدفوع المسجّل فعلاً. الصيغة القديمة `financialPaid || financialTotal`
+      // كانت بتعامل «لسه متسجلش» (صفر) كأنه «دفع الفاتورة كاملة»، فإيصال عربون 2,000 على
+      // مهمة بـ5,000 كان بيتعلّم أحمر «غير متطابق −3,000» ويدخل طابور الاشتباه بالغلط.
+      const recordedAmount = Number(task.financialPaid) || 0;
       const difference = extractedAmount - recordedAmount;
       const isMatched = Math.abs(difference) < 1; // تسامح 1 جنيه
 
@@ -353,8 +356,14 @@ export default function UnverifiedPaymentsPage() {
 
   // التحقق من جميع المهام
   const verifyAllPending = async () => {
-    const pendingTasks = filteredTasks.filter(
-      t => !t.paymentVerified || t.paymentVerificationStatus === 'pending'
+    // من كل المهام اللي ليها صور دفع — مش القايمة المفلترة بالدروب-داون. الفلتر الافتراضي
+    // «غير متطابق» صفوفه كلها paymentVerified=true بحكم كتابتها، فتقاطعها مع شرط «غير
+    // متحقق» كان فاضي دايماً: الزرار بيرد «لا توجد مهام تحتاج للتحقق» والـ37 إيصال
+    // المنتظرين عمرهم ما بيتفحصوا إلا لو الأدمن غيّر الدروب-داون الأول.
+    const pendingTasks = (allTasks || []).filter(
+      t =>
+        ((t.payment1Urls && t.payment1Urls.length > 0) || (t.payment2Urls && t.payment2Urls.length > 0)) &&
+        (!t.paymentVerified || t.paymentVerificationStatus === 'pending')
     );
 
     if (pendingTasks.length === 0) {
@@ -461,7 +470,7 @@ export default function UnverifiedPaymentsPage() {
         taskRef: task.taskId || task.id.slice(-6),
         clientName: task.clientName || 'غير معروف',
         clientPhone: task.clientPhone || '',
-        amount: task.financialPaid || task.financialTotal || 0,
+        amount: Number(task.financialPaid) || 0,
         paymentMethod: 'instapay',
       }));
       
@@ -796,7 +805,7 @@ export default function UnverifiedPaymentsPage() {
                 <TableBody>
                   {paginatedTasks.map((task) => {
                     const moderator = usersMap[task.moderatorId];
-                    const recordedAmount = task.financialPaid || task.financialTotal || 0;
+                    const recordedAmount = Number(task.financialPaid) || 0;
                     const extractedAmount = task.extractedPaymentAmount || 0;
                     const difference = extractedAmount - recordedAmount;
                     const status = task.paymentVerificationStatus || 'pending';
@@ -936,10 +945,10 @@ export default function UnverifiedPaymentsPage() {
               <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-lg space-y-2">
                 <p><strong>رقم المهمة:</strong> {selectedTask.taskId}</p>
                 <p><strong>العميل:</strong> {selectedTask.clientName}</p>
-                <p><strong>المبلغ المسجل:</strong> {formatCurrency(selectedTask.financialPaid || selectedTask.financialTotal || 0)}</p>
+                <p><strong>المبلغ المسجل:</strong> {formatCurrency(Number(selectedTask.financialPaid) || 0)}</p>
                 <p><strong>المبلغ المستخرج:</strong> {formatCurrency(selectedTask.extractedPaymentAmount || 0)}</p>
                 <p className="text-red-600 font-medium">
-                  <strong>الفرق:</strong> {formatCurrency((selectedTask.extractedPaymentAmount || 0) - (selectedTask.financialPaid || selectedTask.financialTotal || 0))}
+                  <strong>الفرق:</strong> {formatCurrency((selectedTask.extractedPaymentAmount || 0) - (Number(selectedTask.financialPaid) || 0))}
                 </p>
               </div>
             )}

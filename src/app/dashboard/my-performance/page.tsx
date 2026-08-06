@@ -66,16 +66,22 @@ export default function MyPerformancePage() {
     const monthDone = done.filter((t) => t.completedAt && toDate(t.completedAt).getTime() >= monthStart.getTime()).length;
 
     let onTime = 0;
+    let measurable = 0; // مهام ليها completedAt + dueDate — هي بس اللي ينفع نحكم عليها
     let totalHours = 0;
     let hoursCount = 0;
     for (const t of done) {
-      if (t.completedAt && t.dueDate && toDate(t.completedAt).getTime() <= toDate(t.dueDate).getTime()) onTime++;
+      if (t.completedAt && t.dueDate) {
+        measurable++;
+        if (toDate(t.completedAt).getTime() <= toDate(t.dueDate).getTime()) onTime++;
+      }
       if (t.completedAt && t.createdAt) {
         const h = (toDate(t.completedAt).getTime() - toDate(t.createdAt).getTime()) / 3600000;
         if (h >= 0) { totalHours += h; hoursCount++; }
       }
     }
-    const onTimeRate = done.length > 0 ? Math.round((onTime / done.length) * 100) : 0;
+    // المقام = المهام القابلة للقياس، مش كل المكتمل: مهمة قديمة من غير تاريخ تسليم كانت
+    // بتتحسب «متأخرة» ضمنياً — مصمم سلّم 6/6 في معادهم ومعاه 4 مهام بلا تاريخ كان بيشوف 60%.
+    const onTimeRate = measurable > 0 ? Math.round((onTime / measurable) * 100) : 0;
     const avgHours = hoursCount > 0 ? Math.round(totalHours / hoursCount) : 0;
 
     return {

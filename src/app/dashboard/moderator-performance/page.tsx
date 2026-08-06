@@ -510,7 +510,11 @@ export default function ModeratorPerformancePage() {
             <Kpi title="متوسط سرعة الرد" icon={Clock} tone={teamMedianResp > 1800 ? 'bad' : 'good'}
               value={fmtTime(teamMedianResp)} sub="الوسيط (median)" />
             <Kpi title="نسبة التحويل" icon={TrendingUp} tone={teamConvRate >= 15 ? 'good' : 'warn'}
-              delta={prevData ? <Delta curr={team!.converted} prev={prevData.team.converted} /> : undefined}
+              // السهم من النسبة نفسها مش من عدد المحوّلين: 10/50=20% ثم 20/200=10% كان
+              // بيعرض 10% وجنبها سهم أخضر «+100%» — النسبة نازلة والسهم بيحتفل.
+              delta={prevData && prevData.team.pipeline > 0
+                ? <Delta curr={teamConvRate} prev={Math.round((prevData.team.converted / prevData.team.pipeline) * 100)} />
+                : undefined}
               value={`${teamConvRate}%`} sub={`${team!.converted} من ${team!.pipeline}`} />
             <Kpi title="عملاء اشتروا" icon={ShoppingBag} tone="good"
               delta={prevData ? <Delta curr={team!.buyers} prev={prevData.team.buyers} /> : undefined}

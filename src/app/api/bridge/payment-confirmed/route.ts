@@ -94,6 +94,8 @@ export async function POST(request: NextRequest) {
         financialRemaining: newRemaining,
         paymentStatus,
         paymentMethod2: method,
+        // مرآة نفس منطق /api/tasks/add-payment: مبلغ الطريقة التانية يتخزّن مش يتقدّر
+        paymentAmount2: (Number(t.paymentAmount2) || 0) + (newPaid - prevPaid),
         paymentSource: 'kashier_site',
         appliedPaymentRefs: [...appliedRefs, paymentRef],
         bridgeCvDocId: docId || t.bridgeCvDocId || null,

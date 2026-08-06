@@ -3,6 +3,7 @@ import { getApps, initializeApp, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { normalizePhoneNumberToE164 } from '@/lib/phone';
+import { requireOperator } from '@/lib/api-auth';
 
 function getAdminApp() {
   if (getApps().length > 0) return getApps()[0];
@@ -29,11 +30,24 @@ const VALID_ROLES = ['client', 'designer', 'moderator', 'admin', 'team_leader', 
 
 export async function POST(request: NextRequest) {
   try {
+    // AUTH FIRST — from the verified ID token, never from the body.
+    //
+    // The old check read `adminUid` OUT OF THE REQUEST BODY and only verified that the doc it
+    // pointed to had role 'admin' — it never verified the CALLER is that person, or that there is
+    // any session at all. Any admin uid (rendered in plain text on users/[id]/edit, and present in
+    // many payloads) was enough to POST here unauthenticated and mint a new ADMIN account.
+    // Mirrors the sibling route set-user-active, which already did this correctly.
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
+    if (op.role !== 'admin') {
+      return NextResponse.json({ error: 'غير مصرح' }, { status: 403 });
+    }
+
     const body = await request.json();
-    const { name, email, password, phoneNumber, role, adminUid } = body;
+    const { name, email, password, phoneNumber, role } = body;
 
     // Validate required fields
-    if (!name || !email || !password || !role || !adminUid) {
+    if (!name || !email || !password || !role) {
       return NextResponse.json({ error: 'جميع الحقول مطلوبة' }, { status: 400 });
     }
 
@@ -58,12 +72,6 @@ export async function POST(request: NextRequest) {
     const app = getAdminApp();
     const adminAuth = getAuth(app);
     const db = getFirestore(app);
-
-    // Verify the requesting user is an admin
-    const adminDoc = await db.collection('users').doc(adminUid).get();
-    if (!adminDoc.exists || adminDoc.data()?.role !== 'admin') {
-      return NextResponse.json({ error: 'غير مصرح' }, { status: 403 });
-    }
 
     // Create user in Firebase Auth using Admin SDK (doesn't affect current session)
     const userRecord = await adminAuth.createUser({
