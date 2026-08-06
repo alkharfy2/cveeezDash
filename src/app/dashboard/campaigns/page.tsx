@@ -555,7 +555,9 @@ export default function CampaignsPage() {
                 <div>
                   <p className="text-sm text-muted-foreground">إجمالي العملاء</p>
                   <p className="text-2xl font-bold">
-                    {campaignStats.reduce((sum, s) => sum + s.totalClients, 0)}
+                    {/* من الحملات المعروضة في الجدول تحت — مش كلها: فلترة «نشطة» كانت
+                        بتسيب أرقام الموقوفة متجمّعة فوق جدول مش شايفها */}
+                    {filteredCampaigns.reduce((sum, c) => sum + getStatsForCampaign(c.id).totalClients, 0)}
                   </p>
                 </div>
               </div>
@@ -570,7 +572,7 @@ export default function CampaignsPage() {
                 <div>
                   <p className="text-sm text-muted-foreground">إجمالي المبيعات</p>
                   <p className="text-2xl font-bold">
-                    {campaignStats.reduce((sum, s) => sum + s.totalSales, 0).toLocaleString()} ج.م
+                    {filteredCampaigns.reduce((sum, c) => sum + getStatsForCampaign(c.id).totalSales, 0).toLocaleString()} ج.م
                   </p>
                 </div>
               </div>

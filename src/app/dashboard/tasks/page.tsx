@@ -291,7 +291,10 @@ export default function MyTasksPage() {
       const toMs = new Date(dateTo).setHours(23, 59, 59, 999);
       filtered = filtered.filter((task) => {
         const dueMs = getDateValue(task.dueDate);
-        return dueMs <= toMs;
+        // dueMs > 0: مهمة من غير موعد تسليم بترجع 0 (بداية 1970)، فكانت بتعدّي شرط
+        // «إلى» دايماً وتظهر كأنها مستحقة قبل التاريخ — بينما شرط «من» بيستبعدها.
+        // نفس المهمة كانت «مستحقة» و«مش مستحقة» حسب أي فلتر مستخدم.
+        return dueMs > 0 && dueMs <= toMs;
       });
     }
 
@@ -351,8 +354,11 @@ export default function MyTasksPage() {
 
   // Ø¥Ø­ØµØ§Ø¦ÙŠØ§Øª
   const stats = useMemo(() => {
+    // بنفس استبعاد الأرشيف اللي القايمة تحت بتطبّقه — وإلا الكروت تقول «إجمالي 120»
+    // والفوتر يقول «من 117» على نفس الشاشة، والمؤرشف (المحذوف ناعماً) يفضل محسوب.
+    const visible = (tasks || []).filter((t) => !t.archived);
     const base: Record<string, number> = {
-      total: tasks?.length || 0,
+      total: visible.length,
       new: 0,
       in_progress: 0,
       submitted: 0,
@@ -361,7 +367,7 @@ export default function MyTasksPage() {
       cancelled: 0,
     };
 
-    (tasks || []).forEach((t) => {
+    visible.forEach((t) => {
       const key = t.status as TaskStatus;
       base[key] = (base[key] || 0) + 1;
     });

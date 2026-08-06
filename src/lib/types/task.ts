@@ -285,6 +285,8 @@ export interface Task {
    * ومرآة البريدج. المهام الأقدم من الحقل ده بترجع لتقسيم تقريبي نص-نص في تفصيل طرق الدفع.
    */
   paymentAmount2?: number;
+  /** حذف ناعم — بيتكتب من الأرشفة الجماعية وأداة الحذف في MCP؛ الواجهات بتخفيه. */
+  archived?: boolean;
   taskDate: Timestamp;
   createdAt: Timestamp;
   createdBy: string;

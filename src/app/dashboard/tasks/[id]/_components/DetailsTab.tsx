@@ -462,7 +462,12 @@ export function DetailsTab({
                 {user?.role !== 'designer' && (
                   <SelectItem value="revision">مطلوب تعديل</SelectItem>
                 )}
-                <SelectItem value="rejected">مرفوض</SelectItem>
+                {/* مرفوض — صلاحية مشرف/أدمن فقط: كانت من غير حارس، فالمصمم كان يقدر
+                    يرفض مهمته بنفسه — الرفض يتسجّل عليه هو في متتبع الرفض، والمهمة
+                    تخرج من عدّاد الحمل بتاعه (حالة rejected مش ضمن استعلام السعة). */}
+                {user?.role !== 'designer' && (
+                  <SelectItem value="rejected">مرفوض</SelectItem>
+                )}
                 {/* ملغي — صلاحية مشرف/أدمن فقط */}
                 {user?.role !== 'designer' && (
                   <SelectItem value="cancelled">ملغي</SelectItem>

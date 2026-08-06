@@ -530,10 +530,19 @@ export default function CreateTaskPage() {
     setLoading(true);
 
     try {
-      // حساب موعد التسليم — نافذة الـ SLA: 10 أيام لخدمة لينكدإن، وإلا أقصى وقت تسليم بين الخدمات
+      // حساب موعد التسليم — نافذة الـ SLA: 10 أيام لخدمة لينكدإن، وإلا أقصى وقت تسليم بين الخدمات.
+      //
+      // مرساة العدّاد = الأحدث بين «دلوقتي» وبداية يوم المهمة المحلي:
+      // - new Date('YYYY-MM-DD') القديمة كانت بتتفسّر منتصف ليل UTC (2-3 فجراً بتوقيتنا)،
+      //   فمهمة «3 ساعات» متعملة الساعة 11 صباحاً كانت بتتولد متأخرة 5 ساعات من أول ثانية،
+      //   وبعد منتصف الليل التاريخ الافتراضي نفسه كان بيرجع ليوم إمبارح فـ«24 ساعة» تبقى ساعة ونص.
+      // - المهمة بتاريخ اليوم: العدّاد يبدأ من لحظة الإنشاء الفعلية.
+      // - المهمة بتاريخ مستقبلي: العدّاد يبدأ من بداية اليوم ده المحلية.
       const slaHours = effectiveSlaHours(services);
-      const dueDate = new Date(taskDate);
-      dueDate.setHours(dueDate.getHours() + slaHours);
+      const [ty, tm, td] = taskDate.split('-').map(Number);
+      const taskDayLocal = new Date(ty, tm - 1, td, 0, 0, 0, 0);
+      const slaAnchorMs = Math.max(Date.now(), taskDayLocal.getTime());
+      const dueDate = new Date(slaAnchorMs + slaHours * 60 * 60 * 1000);
 
       // إنشاء أو تحديث العميل
       let clientId = selectedClient?.id;
@@ -616,7 +625,7 @@ export default function CreateTaskPage() {
         conversationLinkSource,
         isExternalTask,
         deliveryLink: '',
-        taskDate: new Date(taskDate),
+        taskDate: taskDayLocal,
         dueDate,
         createdAt: serverTimestamp(),
         createdBy: user?.uid || '',

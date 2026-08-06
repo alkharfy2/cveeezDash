@@ -100,11 +100,14 @@ export default function TimeReportsPage() {
 
   // إحصائيات عامة
   const stats = useMemo(() => {
-    const totalTime = filteredEntries.reduce((sum, e) => sum + (e.duration || 0), 0);
+    // الجلسات المكتملة بس هي اللي تدخل المتوسط: الجلسة الجارية متخزنة بـ duration=0،
+    // فكانت بتضيف 1 للمقام وصفر للبسط — جلستين ساعة + جلسة شغالة = «متوسط 40 دقيقة».
+    const finished = filteredEntries.filter(e => (e.duration || 0) > 0);
+    const totalTime = finished.reduce((sum, e) => sum + (e.duration || 0), 0);
     const totalSessions = filteredEntries.length;
     const uniqueUsers = new Set(filteredEntries.map(e => e.userId)).size;
     const uniqueTasks = new Set(filteredEntries.map(e => e.taskId)).size;
-    const averageSessionTime = totalSessions > 0 ? totalTime / totalSessions : 0;
+    const averageSessionTime = finished.length > 0 ? totalTime / finished.length : 0;
 
     return {
       totalTime,
@@ -199,8 +202,22 @@ export default function TimeReportsPage() {
   // أحدث الجلسات
   const recentSessions = filteredEntries.slice(0, 20);
 
-  // التحقق من الصلاحيات
-  const isAdmin = currentUser?.role === 'admin';
+  // التحقق من الصلاحيات — كانت محسوبة ومش مستخدمة، فأي موظف مسجّل دخول كان بيشوف
+  // ساعات كل الفريق. الصفحة إدارية: أدمن + المديرين.
+  const isAdmin =
+    currentUser?.role === 'admin' ||
+    currentUser?.role === 'team_leader' ||
+    currentUser?.role === 'designer_manager' ||
+    currentUser?.role === 'moderator_manager';
+
+  if (currentUser && !isAdmin) {
+    return (
+      <div className="flex flex-col items-center justify-center py-24 gap-3 text-center">
+        <p className="text-lg font-semibold">هذه الصفحة للإدارة فقط</p>
+        <p className="text-sm text-muted-foreground">تقارير وقت الفريق متاحة للأدمن والمديرين.</p>
+      </div>
+    );
+  }
 
   if (usersLoading || entriesLoading) {
     return (

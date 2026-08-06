@@ -55,16 +55,19 @@ export default function ShiftsPage() {
         setConfig({ ...DEFAULT_SHIFT_CONFIG, ...(cfgSnap.data() as Partial<ShiftConfig>) });
       }
 
-      // Load moderators
+      // Load moderators — فلترة النشاط client-side: where('isActive','==',true) بتخفي
+      // مودريتور مستنده ناقص الحقل (فخ Firestore الموثّق في src/lib/users.ts)، فما
+      // يظهرش في جدول الشيفتات خالص، وجدوله ما يتسجّلش أبداً — والتصعيد المبني على
+      // الشيفت يتخطاه في صمت.
       const q = query(
         collection(firestore, 'users'),
-        where('role', '==', 'moderator'),
-        where('isActive', '==', true)
+        where('role', '==', 'moderator')
       );
       const snap = await getDocs(q);
       const mods: ModeratorRow[] = [];
       snap.forEach((d) => {
         const data = d.data() as Record<string, unknown>;
+        if (data.isActive === false) return;
         if (data.isTrainee) return;
         mods.push({
           uid: (data.uid as string) || d.id,

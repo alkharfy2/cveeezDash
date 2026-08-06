@@ -160,7 +160,10 @@ export default function ActivityLogPage() {
     });
 
     return {
+      // القايمة محمّلة بحد limit(100)، فالعدّاد ده «آخر 100» مش إجمالي فعلي —
+      // كان معروض تحت مسمى «إجمالي الأنشطة» فبيقرا 100 للأبد. الواجهة بتوضّح كده.
       total: activities.length,
+      totalIsCapped: activities.length >= 100,
       today: todayActivities.length,
       tasks: activities.filter(a => a.type.startsWith('task_')).length,
       payments: activities.filter(a => a.type.startsWith('payment_')).length,
@@ -235,8 +238,8 @@ export default function ActivityLogPage() {
                 <ActivityIcon className="h-5 w-5 text-blue-600" />
               </div>
               <div>
-                <p className="text-2xl font-bold">{stats.total}</p>
-                <p className="text-xs text-muted-foreground">إجمالي الأنشطة</p>
+                <p className="text-2xl font-bold">{stats.totalIsCapped ? `${stats.total}+` : stats.total}</p>
+                <p className="text-xs text-muted-foreground">{stats.totalIsCapped ? 'آخر 100 نشاط' : 'إجمالي الأنشطة'}</p>
               </div>
             </div>
           </CardContent>

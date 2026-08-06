@@ -34,6 +34,9 @@ import {
 import { useUser, useFirestore } from '@/firebase';
 import { collection, query, where, getDocs, Timestamp } from 'firebase/firestore';
 import { cn } from '@/lib/utils';
+import { apiFetch } from '@/lib/api-client';
+import { getLivePresenceStatus } from '@/lib/moderator-presence-utils';
+import { businessYmd, businessStartOfDayMsForYmd, businessWeekday } from '@/lib/tz';
 
 // ─── Pipeline stages ───
 const PIPELINE_STAGES = [
@@ -63,6 +66,8 @@ export default function SupervisorDashboardPage() {
   const [leads, setLeads] = useState<any[]>([]);
   const [rejections, setRejections] = useState<any[]>([]);
   const [qcData, setQcData] = useState<any[]>([]);
+  // الحضور الحي من نفس مصدر لوحة «المودريتورز مباشر» — uid → آخر نبضة/ظهور التاب
+  const [presenceByUid, setPresenceByUid] = useState<Record<string, { lastHeartbeatMs: number; tabVisible: boolean }>>({});
 
   const hasAccess = user?.role === 'admin' || user?.role === 'team_leader' || user?.role === 'moderator_manager' || user?.role === 'designer_manager';
 
@@ -80,16 +85,34 @@ export default function SupervisorDashboardPage() {
         const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
         const thirtyDaysTs = Timestamp.fromDate(thirtyDaysAgo);
 
-        const [usersSnap, tasksSnap, leadsSnap, rejectionsSnap, qcSnap] = await Promise.all([
+        const [usersSnap, tasksSnap, openTasksSnap, leadsSnap, rejectionsSnap, qcSnap, liveRes] = await Promise.all([
           getDocs(query(collection(firestore, 'users'), where('isActive', '==', true))),
           getDocs(query(collection(firestore, 'tasks'), where('createdAt', '>=', thirtyDaysTs))),
+          // المهام المفتوحة بلا حد زمني: نافذة الـ30 يوم كانت بتخفي بالظبط المهام
+          // «العالقة» الأقدم — اللي الصفحة دي أصلاً معمولة عشان تكشفها. مهمة عمرها 45
+          // يوم ومتأخرة 3 أسابيع كانت بتختفي من «تاسكات عنده» و«متأخر؟».
+          getDocs(query(collection(firestore, 'tasks'), where('status', 'in', ['new', 'in_progress', 'submitted', 'to_review', 'revision', 'rejected']))).catch(() => ({ docs: [] as any[] })),
           getDocs(query(collection(firestore, 'leads'))).catch(() => ({ docs: [] })),
           getDocs(query(collection(firestore, 'rejections'), where('createdAt', '>=', thirtyDaysTs))).catch(() => ({ docs: [] })),
           getDocs(query(collection(firestore, 'conversation_quality'), where('createdAt', '>=', Timestamp.fromDate(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000))))).catch(() => ({ docs: [] })),
+          // الحضور الحقيقي — عمود «أونلاين؟» كان بيتحسب من isActive (تفعيل الحساب) فوق
+          // استعلام أصلاً مفلتر عليها: حشو دايماً «متصل» للجميع حتى الساعة 3 فجراً.
+          apiFetch('/api/moderators/live').then(r => r.json()).catch(() => null),
         ]);
 
         setUsers(usersSnap.docs.map(d => ({ id: d.id, ...d.data() })));
-        setTasks(tasksSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+        // دمج نافذة الـ30 يوم مع المفتوح الأقدم (إزالة التكرار بالمعرّف)
+        const byId = new Map<string, any>();
+        tasksSnap.docs.forEach(d => byId.set(d.id, { id: d.id, ...d.data() }));
+        openTasksSnap.docs.forEach((d: any) => byId.set(d.id, { id: d.id, ...d.data() }));
+        setTasks(Array.from(byId.values()));
+        if (liveRes?.rows) {
+          const map: Record<string, { lastHeartbeatMs: number; tabVisible: boolean }> = {};
+          for (const row of liveRes.rows as Array<{ uid: string; lastHeartbeatMs: number; tabVisible: boolean }>) {
+            map[row.uid] = { lastHeartbeatMs: row.lastHeartbeatMs, tabVisible: row.tabVisible };
+          }
+          setPresenceByUid(map);
+        }
         setLeads(leadsSnap.docs.map(d => ({ id: d.id, ...d.data() })));
         setRejections(rejectionsSnap.docs.map(d => ({ id: d.id, ...d.data() })));
         setQcData(qcSnap.docs.map(d => ({ id: d.id, ...d.data() })));
@@ -108,15 +131,25 @@ export default function SupervisorDashboardPage() {
     return ts.toDate ? ts.toDate() : new Date(ts);
   };
 
-  // ─── حسابات التواريخ ───
+  // ─── حسابات التواريخ — بتوقيت القاهرة ───
+  // كانت بحدود متصفّح المشرف: مدير على جهاز بتوقيت مختلف كان «يومه» بيبدأ ساعتين
+  // قبل/بعد يوم الشغل الفعلي، فأرقام الليل تتحسب على اليوم الغلط. والأسبوع كان بيبدأ
+  // الأحد (getDay) بينما صفحة أداء المودريتورز تبدأه السبت — توحّدوا على السبت.
   const dateRanges = useMemo(() => {
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const yesterdayStart = new Date(todayStart);
-    yesterdayStart.setDate(yesterdayStart.getDate() - 1);
-    const weekStart = new Date(todayStart);
-    weekStart.setDate(weekStart.getDate() - weekStart.getDay());
-    return { now, todayStart, yesterdayStart, weekStart };
+    const nowMs = Date.now();
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const todayYmd = businessYmd(nowMs);
+    const todayStartMs = businessStartOfDayMsForYmd(todayYmd);
+    const ORDER = ['saturday', 'sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday'];
+    const back = Math.max(0, ORDER.indexOf(businessWeekday(nowMs)));
+    // نطرح الأيام من منتصف النهار عشان التوقيت الصيفي ما يزحلقش اليوم
+    const weekStartMs = businessStartOfDayMsForYmd(businessYmd(todayStartMs + 12 * 60 * 60 * 1000 - back * DAY_MS));
+    return {
+      now: new Date(nowMs),
+      todayStart: new Date(todayStartMs),
+      yesterdayStart: new Date(businessStartOfDayMsForYmd(businessYmd(todayStartMs - 12 * 60 * 60 * 1000))),
+      weekStart: new Date(weekStartMs),
+    };
   }, []);
 
   // ─── القسم 1: أرقام اليوم ───
@@ -191,10 +224,13 @@ export default function SupervisorDashboardPage() {
         name: mod.name || mod.email || uid,
         tasksCreated: todayTasks,
         pipelineLeads: myLeads.length,
-        isOnline: mod.isActive !== false,
+        // من نبضة الحضور الفعلية (نفس منطق لوحة «مباشر») — مش من isActive
+        isOnline: presenceByUid[uid]
+          ? getLivePresenceStatus({ lastHeartbeatAt: presenceByUid[uid].lastHeartbeatMs, tabVisible: presenceByUid[uid].tabVisible }) === 'online'
+          : false,
       };
     }).sort((a, b) => b.tasksCreated - a.tasksCreated);
-  }, [moderators, tasks, leads, dateRanges.todayStart]);
+  }, [moderators, tasks, leads, dateRanges.todayStart, presenceByUid]);
 
   const designerPerformance = useMemo(() => {
     const { todayStart, weekStart } = dateRanges;

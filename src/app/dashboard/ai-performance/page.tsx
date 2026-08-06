@@ -306,7 +306,9 @@ export default function AiPerformancePage() {
               <div className="space-y-2 text-sm">
                 <HealthRow
                   label="معدل الرضا"
-                  status={!stats.ratings.positiveRate ? 'neutral' : stats.ratings.positiveRate >= 70 ? 'good' : stats.ratings.positiveRate >= 50 ? 'warn' : 'bad'}
+                  // `!positiveRate` كانت بتعامل 0% الحقيقية (كل التقييمات سلبية) كأنها
+                  // «بدون بيانات» رمادي — أسوأ نتيجة ممكنة كانت بتتعرض محايدة.
+                  status={stats.ratings.positiveRate == null ? 'neutral' : stats.ratings.positiveRate >= 70 ? 'good' : stats.ratings.positiveRate >= 50 ? 'warn' : 'bad'}
                   detail={stats.ratings.positiveRate !== null ? `${stats.ratings.positiveRate.toFixed(0)}%` : 'لم يتم التقييم بعد'}
                 />
                 <HealthRow

@@ -11,6 +11,8 @@ import { collection, query, where, getDocs, doc, updateDoc, Timestamp } from 'fi
 import { useToast } from '@/hooks/use-toast';
 import { Loader2, Save, Users, TrendingUp, Shield, AlertTriangle } from 'lucide-react';
 import type { User } from '@/lib/types';
+import { filterActiveUsers } from '@/lib/users';
+import { businessStartOfDayMs } from '@/lib/tz';
 
 interface DesignerRow {
   docId: string;
@@ -41,14 +43,16 @@ export default function DesignerCapacityPage() {
     if (!firestore) return;
 
     try {
-      // Fetch designers
+      // Fetch designers — الفلترة client-side بـ filterActiveUsers: شرط
+      // where('isActive','==',true) كان بيخفي مصمم مستنده ناقص الحقل أصلاً
+      // (الفخ الموثّق في src/lib/users.ts) — بيظهر في dropdown الإسناد ويتشال
+      // من جدول السعة، فمفيش حد يومي ولا وزن أولوية بيتحسب له.
       const designersQuery = query(
         collection(firestore, 'users'),
         where('role', '==', 'designer'),
-        where('isActive', '==', true),
       );
       const designersSnap = await getDocs(designersQuery);
-      const designerDocs = designersSnap.docs.map((d) => ({ id: d.id, ...d.data() })) as any[];
+      const designerDocs = filterActiveUsers(designersSnap.docs.map((d) => ({ id: d.id, ...d.data() })) as any[]);
 
       // Fetch active tasks
       const activeTasksQuery = query(
@@ -58,9 +62,18 @@ export default function DesignerCapacityPage() {
       const activeTasksSnap = await getDocs(activeTasksQuery);
       const activeTasks = activeTasksSnap.docs.map((d) => d.data());
 
-      // Today start
-      const todayStart = new Date();
-      todayStart.setHours(0, 0, 0, 0);
+      // مهام النهارده كلها (بأي حالة) — عدّاد «اليوم» كان بيتحسب من المهام المفتوحة بس،
+      // فمصمم خلّص 5 مهام النهارده كان بيقرا 0/5 وياخد السادسة والسابعة في نفس اليوم.
+      const todayStartMs = businessStartOfDayMs();
+      const todayTasksQuery = query(
+        collection(firestore, 'tasks'),
+        where('createdAt', '>=', Timestamp.fromMillis(todayStartMs)),
+      );
+      const todayTasksSnap = await getDocs(todayTasksQuery).catch(() => ({ docs: [] as any[] }));
+      const todayAllTasks = todayTasksSnap.docs.map((d: any) => d.data());
+
+      // Today start — بتوقيت القاهرة مش توقيت متصفّح المدير
+      const todayStart = new Date(todayStartMs);
 
       const rows: DesignerRow[] = designerDocs.map((d) => {
         const uid = d.uid;
@@ -69,8 +82,11 @@ export default function DesignerCapacityPage() {
         const priorityWeight = d.priorityWeight ?? 0;
 
         const activeCt = activeTasks.filter((t) => t.designerId === uid).length;
-        const todayCt = activeTasks.filter((t) => {
+        // من مهام النهارده بكل الحالات (ما عدا الملغي): الحد اليومي = اللي اتاخد
+        // النهارده، مش اللي لسه مفتوح منه.
+        const todayCt = todayAllTasks.filter((t) => {
           if (t.designerId !== uid) return false;
+          if (t.status === 'cancelled') return false;
           const created = t.createdAt;
           if (!created) return false;
           const dt = created.toDate ? created.toDate() : new Date(created);

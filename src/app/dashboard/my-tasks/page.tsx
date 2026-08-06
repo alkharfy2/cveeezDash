@@ -39,6 +39,9 @@ const getStatusColor = (status: string) => {
     to_review: 'bg-orange-500',
     done: 'bg-green-500',
     cancelled: 'bg-gray-500',
+    // كانوا ناقصين: المصمم كان بيشوف شارة رمادية مكتوب فيها «rejected» بالإنجليزي
+    revision: 'bg-amber-500',
+    rejected: 'bg-red-500',
   };
   return colors[status] || 'bg-gray-500';
 };
@@ -52,6 +55,8 @@ const getStatusText = (status: string) => {
     to_review: 'قيد المراجعة',
     done: 'مكتمل',
     cancelled: 'ملغي',
+    revision: 'مطلوب تعديل',
+    rejected: 'مرفوض',
   };
   return texts[status] || status;
 };
@@ -116,7 +121,9 @@ export default function MyTasksPage() {
   const filteredTasks = useMemo(() => {
     if (!tasks) return [];
 
-    let filtered = tasks;
+    // المؤرشف (المحذوف ناعماً) مستبعد — صفحة «المهام» الرئيسية بتستبعده وهنا كان
+    // بيفضل ظاهر لصاحب المهمة بس، فيشوف مهمة «اتحذفت» لسه قدامه.
+    let filtered = tasks.filter((task) => !task.archived);
 
     // تصفية حسب البحث
     if (searchQuery.trim()) {
@@ -251,6 +258,8 @@ export default function MyTasksPage() {
                 <SelectItem value="submitted">تم التسليم</SelectItem>
                 <SelectItem value="to_review">قيد المراجعة</SelectItem>
                 <SelectItem value="done">مكتمل</SelectItem>
+                <SelectItem value="revision">مطلوب تعديل</SelectItem>
+                <SelectItem value="rejected">مرفوض</SelectItem>
                 <SelectItem value="cancelled">ملغي</SelectItem>
               </SelectContent>
             </Select>

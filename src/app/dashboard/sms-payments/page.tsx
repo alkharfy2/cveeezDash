@@ -135,6 +135,11 @@ export default function SmsPaymentsPage() {
   const [matchFilter, setMatchFilter] = useState<string>('all');
   const [walletFilter, setWalletFilter] = useState<string>('all');
   const [currentPage, setCurrentPage] = useState(1);
+  // أي تغيير في الفلاتر يرجّع لأول صفحة: وإنت على صفحة 5 وفلترت لـ10 نتايج كانت
+  // الشريحة المعروضة فاضية والباجينيشن بيختفي — جدول فاضي من غير طريق رجوع.
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, dateFilter, specificDay, matchFilter, walletFilter]);
   const [selectedPayment, setSelectedPayment] = useState<SmsPayment | null>(null);
   const [showDetailDialog, setShowDetailDialog] = useState(false);
   

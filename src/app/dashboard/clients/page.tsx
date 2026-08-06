@@ -140,6 +140,11 @@ export default function ClientsPage() {
   const [dateTo, setDateTo] = useState<string>('');
   const [sortOrder, setSortOrder] = useState<string>('newest'); // newest or oldest
   const [currentPage, setCurrentPage] = useState(1);
+  // أي تغيير في الفلاتر يرجّع لأول صفحة — وإلا شريحة الصفحة الحالية ممكن تبقى فاضية
+  // والباجينيشن يختفي (totalPages بقت 1) فتفضل قدام جدول فاضي من غير طريق رجوع.
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, statusFilter, moderatorFilter, designerFilter, paymentMethodFilter, minAmount, maxAmount, dateFrom, dateTo]);
   const [imageModalOpen, setImageModalOpen] = useState(false);
   const [selectedImages, setSelectedImages] = useState<string[]>([]);
   const [modalTitle, setModalTitle] = useState('');
@@ -390,7 +395,13 @@ export default function ClientsPage() {
       r.paymentMethod || '-',
     ]);
 
-    const csv = [headers, ...rows].map((row) => row.join(',')).join('\n');
+    // تعليب CSV صحيح: اسم عميل فيه فاصلة («شركة النور، القاهرة») كان بيزحزح كل الأعمدة
+    // اللي بعده — التليفون يقع تحت «اسم العميل» والمدفوع تحت «الكلي» في الملف المصدَّر.
+    const csvCell = (v: unknown) => {
+      const s = String(v ?? '');
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const csv = [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\n');
     const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
