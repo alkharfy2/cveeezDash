@@ -181,6 +181,25 @@ export async function POST(req: NextRequest) {
     transcriptCandidates,
   );
 
+  /**
+   * Did we actually have anything NEW to read?
+   *
+   * With no conversation and no attachments, the only source left is the task's
+   * own fields — so harvest writes back exactly what was already there and
+   * looks, from the outside, like it did nothing. That is precisely what the
+   * first live run looked like to the owner, and "it seemed to do nothing" is
+   * the fastest way to lose a feature. Say it outright.
+   */
+  const hadExternalSource = messages.length > 0 || fileResult.read > 0;
+  if (!hadExternalSource) {
+    notices.push({
+      level: 'warn',
+      message:
+        'مفيش مصدر جديد نسحب منه: المهمة دي مالهاش محادثة مربوطة ولا مرفقات مقروءة. '
+        + 'اللي تحت ده بيانات المهمة نفسها. اربطها بمحادثة أو ارفع سيرة العميل القديمة وجرّب تاني.',
+    });
+  }
+
   const report = buildReport(candidates, notices, {
     messagesRead: messages.length,
     filesRead: fileResult.read,

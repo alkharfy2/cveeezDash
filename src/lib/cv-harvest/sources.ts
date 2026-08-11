@@ -29,10 +29,23 @@ import type { FieldCandidate, HarvestCandidates, HarvestField, HarvestNotice, Ha
  */
 const JUNK_LATIN = new Set(['', '-', '--', 'na', 'n/a', 'null', 'undefined', 'none']);
 
+/**
+ * Any letter or digit, in any script we handle.
+ *
+ * A value made only of punctuation carries nothing, and enumerating the
+ * punctuation is a losing game — the first real run of this feature wrote
+ * `clientLinkedIn: ".."` onto a live task, because the placeholder list had '-'
+ * and '--' but not '..'. It would equally have accepted '...', '_', '/', '—'.
+ * Ask the question the other way round: does it contain a single character that
+ * could carry meaning?
+ */
+const HAS_CONTENT = /[\p{L}\p{N}]/u;
+
 export function clean(v: unknown): string {
   if (typeof v !== 'string') return '';
   const t = v.trim();
   if (!t) return '';
+  if (!HAS_CONTENT.test(t)) return '';
   if (JUNK_LATIN.has(t.toLowerCase())) return '';
   // Normalised, Arabic-aware refusal detection — the shared lexicon.
   if (answeredAsNone(t)) return '';
