@@ -81,6 +81,12 @@ const PATCHED: Record<string, string> = {
     'imports the full `puppeteer` package (a ~200MB install this repo does not ' +
     'take). Also drops waitUntil:networkidle0, which current puppeteer-core ' +
     'type-excludes from setContent.',
+  'render/build-cv-html.ts':
+    'Picks a react-dom/server that MATCHES the React actually creating the ' +
+    'elements. Next 15 vendors its own React (19 canary) into the app graph ' +
+    'while upstream\'s webpackIgnore\'d specifier resolves the app\'s real ' +
+    'react-dom (18) — different element symbols, so every element is rejected ' +
+    'at render time in production only. Detected at runtime, not hardcoded.',
   'render/cv-html.ts':
     'Embeds fonts as data: URIs via fonts-server.ts instead of pointing ' +
     'Chromium at font URLs. Upstream fetches them over HTTP, which fails ' +

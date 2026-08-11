@@ -22,6 +22,20 @@
  *
  * Deliberately standalone: no dev server, no auth, no Firestore. If this fails,
  * it fails for a reason inside the engine, not inside the app around it.
+ *
+ * ⚠️ KNOWN BLIND SPOT — read before trusting a green run.
+ *
+ * This script runs under tsx, so there is exactly ONE React in the process
+ * (18.3.1 from node_modules) on both the element-creating and the rendering
+ * side. A built Next server is NOT like that: Next vendors its own React (19
+ * canary) into the app graph, so the two sides can disagree and every element
+ * gets rejected — see the note in render/build-cv-html.ts. That bug passed this
+ * gate cleanly and only appeared on the first production render.
+ *
+ * So this gate proves the ENGINE (Arabic shaping, fonts, PDF text layer). It
+ * does not prove the INTEGRATION. For that, build and hit the real route:
+ *   npx next build && npx next start -p 9055
+ * then call POST /api/cv/render with a staff token, or open /dashboard/cv-lab.
  */
 
 // NOTE: .ts, not .mts, deliberately. The dashboard's package.json declares no

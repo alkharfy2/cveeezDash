@@ -111,7 +111,17 @@ const nextConfig: NextConfig = {
    * over HTTP), so they must travel with the function.
    */
   outputFileTracingIncludes: {
-    '/api/cv/render': ['./public/fonts/cv-v2/**'],
+    '/api/cv/render': [
+      './public/fonts/cv-v2/**',
+      // Next's VENDORED react-dom server build. The CV renderer imports it
+      // through a computed specifier (the only way past Next's ban on a
+      // statically visible `react-dom/server`), and a specifier the bundler
+      // cannot see is equally invisible to the file tracer — so without this
+      // the module is simply absent at runtime. See the long note in
+      // src/lib/cv-v2/render/build-cv-html.ts for why the app's own
+      // react-dom cannot be used instead.
+      './node_modules/next/dist/compiled/react-dom/**',
+    ],
   },
   eslint: {
     ignoreDuringBuilds: false,

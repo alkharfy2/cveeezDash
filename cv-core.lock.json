@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-08-11T12:47:38.392Z",
+  "generatedAt": "2026-08-11T13:46:28.689Z",
   "siteRoot": "src/lib/cv-v2 @ cveeez site repo",
   "note": "SHA-256 of every mirrored engine file. Do not hand-edit files listed here — edit upstream and run `npx tsx scripts/sync-cv-core.ts pull`. Files under `patched` diverge on purpose; `dashboardOwned` have no upstream counterpart.",
   "files": {
@@ -59,7 +59,7 @@
     "render/blocks/section-titles.ts": "8df374e6b74a892bca9c8ee29fecfcfde08c8a27ed0b4b01d586d58d9335c405",
     "render/blocks/styles.ts": "b976382dfca4e1db91e3836d3067bc4569ca11a115f98145acbf20a1eb396db0",
     "render/blur-preview.ts": "d77eaa618103bb1189e28110409ce01c49ede5d31d313ab442705fe1fe0042b8",
-    "render/build-cv-html.ts": "fcb2acdc76aac6c9e674c2f69dba53b5fb86c5101fc51b960c201f28d79e01a7",
+    "render/build-cv-html.ts": "f8d3c61c0dc5b1adaaf492890101c7557e968303c8e36867e05c2a035c90847b",
     "render/cv-html.ts": "de9853d36b3f553b530e029e1606f5563a87ccdba508f795ff53bc305c1b2dbe",
     "render/direction.ts": "67757147ecdb57fb5d10846bf51c5cd158778fa55af2fc1df44cb4f429a5ed62",
     "render/docx/build-cv-docx.ts": "77fe581df0acaf9b9d5f6ebc904a96bf7e288cba791208ce8be5f29e4d3cd287",
@@ -80,6 +80,7 @@
   },
   "patched": {
     "render/blur-preview.ts": "Uses the shared launch-browser.ts instead of an inlined launcher that imports the full `puppeteer` package (a ~200MB install this repo does not take). Also drops waitUntil:networkidle0, which current puppeteer-core type-excludes from setContent.",
+    "render/build-cv-html.ts": "Picks a react-dom/server that MATCHES the React actually creating the elements. Next 15 vendors its own React (19 canary) into the app graph while upstream's webpackIgnore'd specifier resolves the app's real react-dom (18) — different element symbols, so every element is rejected at render time in production only. Detected at runtime, not hardcoded.",
     "render/cv-html.ts": "Embeds fonts as data: URIs via fonts-server.ts instead of pointing Chromium at font URLs. Upstream fetches them over HTTP, which fails silently under page.setContent (opaque origin → CORS-blocked) and would render tofu on any host with no system fonts. See fonts-server.ts."
   },
   "dashboardOwned": [
