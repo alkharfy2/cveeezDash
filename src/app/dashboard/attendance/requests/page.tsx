@@ -1,0 +1,172 @@
+'use client';
+
+// طلبات الإجازة والتظلّمات — شاشة قرار المدير.
+// الموافقة بتتنفّذ فعلاً على أيام الحضور في السيرفر (إجازة معتمدة / يوم معذور)،
+// فالقرار هنا بيغيّر المرتب مباشرة مش بس بيقفل الطلب.
+import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useUser } from '@/firebase';
+import { Loader2, Check, X, Inbox } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { useToast } from '@/hooks/use-toast';
+import { apiFetch } from '@/lib/api-client';
+import { ATTENDANCE_MANAGER_ROLES } from '@/lib/attendance/settings-types';
+
+interface Row {
+  id: string;
+  userName: string;
+  kind: 'leave' | 'appeal';
+  fromYmd: string;
+  toYmd: string;
+  dayCount: number;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected';
+  decisionNote: string | null;
+  decidedByName: string | null;
+  createdAtMs: number;
+}
+
+const STATUS_META: Record<Row['status'], { label: string; cls: string }> = {
+  pending: { label: 'بانتظار القرار', cls: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300' },
+  approved: { label: 'مقبول', cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' },
+  rejected: { label: 'مرفوض', cls: 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' },
+};
+
+export default function LeaveRequestsPage() {
+  const { user, loading: userLoading } = useUser();
+  const router = useRouter();
+  const { toast } = useToast();
+  const role = (user as { role?: string })?.role;
+
+  const [rows, setRows] = useState<Row[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (userLoading) return;
+    if (!user) router.push('/login');
+    else if (!role || !ATTENDANCE_MANAGER_ROLES.has(role)) router.push('/dashboard');
+  }, [user, userLoading, role, router]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await apiFetch('/api/attendance/leave');
+      if (!res.ok) throw new Error(String(res.status));
+      const data = (await res.json()) as { rows: Row[] };
+      setRows(data.rows || []);
+    } catch {
+      toast({ title: 'متعرفناش نحمّل الطلبات', variant: 'destructive' });
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    if (!userLoading && user && role && ATTENDANCE_MANAGER_ROLES.has(role)) void load();
+  }, [userLoading, user, role, load]);
+
+  const decide = async (id: string, decision: 'approved' | 'rejected') => {
+    setBusy(id);
+    try {
+      const res = await apiFetch('/api/attendance/leave/decide', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, decision, note: notes[id] || '' }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(data.error || String(res.status));
+      toast({
+        title: decision === 'approved' ? 'اتقبل ✅' : 'اترفض',
+        description: decision === 'approved' ? 'الأيام اتعدّلت والخصم اتشال منها.' : 'الموظف هيوصله إشعار.',
+      });
+      await load();
+    } catch (e) {
+      toast({ title: 'مانفعش', description: String(e), variant: 'destructive' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (userLoading || loading) {
+    return <div className="flex items-center justify-center py-24"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+  }
+
+  const pending = rows.filter((r) => r.status === 'pending');
+  const decided = rows.filter((r) => r.status !== 'pending');
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl sm:text-3xl font-headline font-bold">طلبات الإجازة والتظلّمات</h1>
+        <p className="text-muted-foreground">الموافقة بتشيل الخصم من الأيام على طول.</p>
+      </div>
+
+      <Card>
+        <CardHeader><CardTitle className="text-lg">بانتظار القرار ({pending.length})</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          {pending.length === 0 && (
+            <p className="text-sm text-muted-foreground flex items-center gap-2 py-6 justify-center">
+              <Inbox className="h-4 w-4" /> مفيش طلبات مستنية.
+            </p>
+          )}
+          {pending.map((r) => (
+            <div key={r.id} className="rounded-lg border p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-medium">{r.userName}</span>
+                  <span className="text-xs mr-2 rounded-full bg-muted px-2 py-0.5">
+                    {r.kind === 'appeal' ? 'تظلّم' : 'إجازة'}
+                  </span>
+                </div>
+                <span className="text-sm text-muted-foreground font-mono">
+                  {r.fromYmd}{r.toYmd !== r.fromYmd ? ` → ${r.toYmd} (${r.dayCount} يوم)` : ''}
+                </span>
+              </div>
+              <p className="text-sm">{r.reason}</p>
+              <Input
+                placeholder="ملاحظة للموظف (اختياري)"
+                value={notes[r.id] || ''}
+                onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })}
+              />
+              <div className="flex gap-2">
+                <Button size="sm" disabled={busy === r.id} onClick={() => void decide(r.id, 'approved')} className="gap-1.5">
+                  {busy === r.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} موافقة
+                </Button>
+                <Button size="sm" variant="outline" disabled={busy === r.id} onClick={() => void decide(r.id, 'rejected')} className="gap-1.5">
+                  <X className="h-4 w-4" /> رفض
+                </Button>
+              </div>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
+
+      {decided.length > 0 && (
+        <Card>
+          <CardHeader><CardTitle className="text-lg">قرارات سابقة</CardTitle></CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            {decided.slice(0, 50).map((r) => (
+              <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 border-b last:border-0 pb-2">
+                <div className="min-w-0">
+                  <span className="font-medium">{r.userName}</span>
+                  <span className="text-muted-foreground text-xs mr-2">
+                    {r.kind === 'appeal' ? 'تظلّم' : 'إجازة'} · {r.fromYmd}{r.toYmd !== r.fromYmd ? ` → ${r.toYmd}` : ''}
+                  </span>
+                  {r.decisionNote && <div className="text-xs text-muted-foreground">{r.decisionNote}</div>}
+                </div>
+                <span className={`text-xs rounded-full px-2 py-0.5 ${STATUS_META[r.status].cls}`}>
+                  {STATUS_META[r.status].label}
+                  {r.decidedByName ? ` · ${r.decidedByName}` : ''}
+                </span>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}

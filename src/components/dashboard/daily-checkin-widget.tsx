@@ -20,6 +20,7 @@ import {
   Building2, Home, Plane, AlertTriangle, Loader2, CheckCircle2, CalendarClock,
   LogOut, MapPin, MapPinOff, type LucideIcon,
 } from 'lucide-react';
+import { LeaveRequestDialog } from '@/components/dashboard/leave-request-dialog';
 import type { User } from '@/lib/types';
 
 type CheckinStatus = 'present_offline' | 'present_online' | 'leave_planned' | 'emergency';
@@ -232,6 +233,11 @@ export function DailyCheckinWidget({ user }: { user: User }) {
             <Loader2 className="h-3 w-3 animate-spin" /> بنحدّد موقعك… لو رفضت الإذن الحضور هيتسجّل برضه.
           </p>
         )}
+
+        <div className="flex flex-wrap gap-1 mt-2 pt-2 border-t">
+          <LeaveRequestDialog kind="leave" />
+          <LeaveRequestDialog kind="appeal" />
+        </div>
       </CardContent>
     </Card>
   );

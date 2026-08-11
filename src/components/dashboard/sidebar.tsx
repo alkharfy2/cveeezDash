@@ -22,7 +22,7 @@ import {
   Moon, Sun, Monitor, MessageSquareText, MessageCircle,
   Activity, AlertTriangle, Megaphone, Sparkles, ShoppingCart,
   ChevronDown, RefreshCw, ClipboardCheck, Zap, SlidersHorizontal,
-  ChevronsLeft, ChevronsRight, Bell, Calendar, CalendarRange, Flame, FileSpreadsheet, Wallet, GraduationCap,
+  ChevronsLeft, ChevronsRight, Bell, Calendar, CalendarRange, Inbox, Flame, FileSpreadsheet, Wallet, GraduationCap,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
@@ -102,6 +102,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'supervisor',              label: 'sidebar.supervisor',         icon: Users,             href: '/dashboard/supervisor',             roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
       { id: 'attendance',              label: 'sidebar.attendance',         icon: ClipboardCheck,    href: '/dashboard/attendance',             roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
       { id: 'attendance-month',        label: 'sidebar.attendance_month',   icon: CalendarRange,     href: '/dashboard/attendance/month',       roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
+      { id: 'leave-requests',          label: 'sidebar.leave_requests',     icon: Inbox,             href: '/dashboard/attendance/requests',    roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
       { id: 'rejection-tracker',    label: 'sidebar.rejection_tracker',         icon: AlertTriangle,     href: '/dashboard/rejection-tracker',      roles: ['admin', 'team_leader', 'moderator'] },
       { id: 'clients',              label: 'sidebar.clients',              icon: User,              href: '/dashboard/clients',                roles: ['admin', 'team_leader', 'designer_manager', 'moderator_manager'] },
       { id: 'templates',            label: 'sidebar.templates',       icon: MessageSquareText, href: '/dashboard/templates',              roles: ['moderator', 'admin'] },

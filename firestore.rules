@@ -934,5 +934,27 @@ service cloud.firestore {
     // Admin-SDK only: client WRITE access would let an attacker pre-claim a
     // nonce and make the matching signed request fail as a replay.
     match /bridge_nonces/{nonce} { allow read, write: if false; }
+
+    // ── نظام الحضور والخصومات (أغسطس 2026) ──────────────────────────────────
+    // التلاتة دول Admin-SDK بالكامل. الوصول من الواجهة بيمرّ على مسارات /api
+    // اللي بتتحقق من الدور — مفيش قراءة مباشرة من الكلاينت أصلاً، فالمنع هنا
+    // ما بيقفلش أي خاصية. مكتوب صراحة (زي funnel_runtime فوق) عشان الرفض يبان
+    // إنه مقصود، ومحدش "يصلّحه" بفتحه.
+    //
+    // ⚠️ القواعد التلاتة دي **مش لازمة للتشغيل** — الافتراضي في Firestore هو
+    // المنع أصلاً. نشرها توثيق، مش شرط.
+
+    // إعدادات الحضور: كل الأرقام اللي بتتحوّل لخصم في مرتبات ناس. قراءة الكلاينت
+    // ليها مقفولة لأن الصفحة بتقراها من /api/attendance/settings (مدير فقط).
+    match /attendance_settings/{docId} { allow read, write: if false; }
+
+    // عدّاد مخالفات تأخير الرد لكل موظف لكل شهر. كتابة الكلاينت كانت هتخلّي
+    // الموظف يصفّر مخالفاته بنفسه.
+    match /sla_violations/{docId} { allow read, write: if false; }
+
+    // طلبات الإجازة والتظلّم. الكتابة من /api/attendance/leave (هوية الموظف من
+    // التوكن) والقرار من /leave/decide (مدير فقط) — كتابة مباشرة كانت هتسمح
+    // للموظف يعتمد إجازته بنفسه ويشيل خصمه.
+    match /leave_requests/{docId} { allow read, write: if false; }
   }
 }
