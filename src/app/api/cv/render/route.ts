@@ -77,12 +77,24 @@ export async function POST(req: NextRequest) {
   }
 
   const profile = profileParsed.data;
-  const document = documentParsed.data;
+  /**
+   * NEVER name this `document`.
+   *
+   * A local called `document` shadows the browser global inside every
+   * `page.evaluate` callback in this file — and the callback is SERIALISED and
+   * shipped to Chromium, where the local does not exist. TypeScript is no help:
+   * `document.fonts` type-checks happily against a cast of the local, so the
+   * mistake is invisible in the editor, invisible at build time, and invisible
+   * in dev. It appears only in a minified production bundle, where terser had
+   * renamed the local to a single letter, as:
+   *     {"error":"render_failed","detail":"m is not defined"}
+   */
+  const cvDoc = documentParsed.data;
 
   // Mirror CvDocument's own default EXACTLY: a bilingual document with no
   // explicit language resolves to Arabic. Falling to English here instead would
   // print a different language than the preview showed.
-  const docLang: 'ar' | 'en' = document.language === 'bilingual' ? 'ar' : document.language;
+  const docLang: 'ar' | 'en' = cvDoc.language === 'bilingual' ? 'ar' : cvDoc.language;
   const language: 'ar' | 'en' =
     body.language === 'ar' || body.language === 'en' ? body.language : docLang || 'ar';
 
@@ -106,7 +118,7 @@ export async function POST(req: NextRequest) {
     const origin = req.nextUrl.origin;
 
     stage.push('build-html');
-    const html = await buildCvHtml({ profile, document, language, watermark: false, origin });
+    const html = await buildCvHtml({ profile, document: cvDoc, language, watermark: false, origin });
     stage.push(`html:${html.length}b fonts-inlined:${html.includes('data:font/ttf;base64,')}`);
 
     // BLANK-RENDER GUARD.
@@ -125,14 +137,14 @@ export async function POST(req: NextRequest) {
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;');
-    if (document.blocks.length === 0 || (name.length > 2 && !html.includes(name) && !html.includes(escaped))) {
+    if (cvDoc.blocks.length === 0 || (name.length > 2 && !html.includes(name) && !html.includes(escaped))) {
       return NextResponse.json(
-        { error: 'render_would_be_blank', detail: `blocks=${document.blocks.length}` },
+        { error: 'render_would_be_blank', detail: `blocks=${cvDoc.blocks.length}` },
         { status: 422 },
       );
     }
 
-    const pageSettings = resolvePageSettings(document.theme);
+    const pageSettings = resolvePageSettings(cvDoc.theme);
     stage.push('launch-browser');
     const browser = await launchCvBrowser();
     stage.push('browser-up');
@@ -142,12 +154,21 @@ export async function POST(req: NextRequest) {
       // 'load' (not networkidle0): setContent has no navigation for a network
       // to go idle around. The real guard is fonts.ready immediately below.
       await page.setContent(html, { waitUntil: 'load', timeout: 30_000 });
-      // Block until the web fonts have actually loaded. Without this Arabic
+      // Block until the web fonts have actually loaded. Without this, Arabic
       // paints in a fallback face for the first frame and the PDF ships
       // unshaped, disconnected glyphs.
-      await page.evaluate(async () => {
-        await (document as unknown as { fonts: { ready: Promise<unknown> } }).fonts.ready;
-      });
+      //
+      // Passed as a STRING, not a closure, and that is deliberate. A closure
+      // handed to page.evaluate is serialised with Function.prototype.toString
+      // and re-parsed inside Chromium — so it is not really code that runs
+      // here, it is a payload. Anything the bundler does to it travels with it:
+      // identifier renaming, helper injection, scope hoisting. A string has no
+      // identifiers for a bundler to touch, so this cannot regress the way the
+      // closure version did.
+      //
+      // `.then(() => true)` because the raw promise resolves to a FontFaceSet,
+      // which is not structured-cloneable back across the CDP boundary.
+      await page.evaluate('document.fonts.ready.then(() => true)');
       const data = await page.pdf({
         format: pageSettings.sizeKey === 'letter' ? 'Letter' : 'A4',
         printBackground: true,
@@ -173,7 +194,7 @@ export async function POST(req: NextRequest) {
         'Content-Type': 'application/pdf',
         'Content-Length': String(pdf.length),
         'Cache-Control': 'private, no-store',
-        'Content-Disposition': `inline; filename="cv-${document.preset}-${language}.pdf"`,
+        'Content-Disposition': `inline; filename="cv-${cvDoc.preset}-${language}.pdf"`,
       },
     });
   } catch (e) {
