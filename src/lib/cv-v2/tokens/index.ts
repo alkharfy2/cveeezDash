@@ -13,6 +13,55 @@ export * from './spacing';
 
 import { COLOR_PALETTES, type ColorPalette } from './colors';
 import { TYPOGRAPHY_PRESETS, type TypographyStack } from './typography';
+
+/**
+ * ⚠️ DASHBOARD PATCH — every font stack gets an Arabic family behind it.
+ *
+ * THE BUG THIS FIXES, seen in a real client PDF:
+ * The `en` half of every typography preset is a Latin-only family (Poppins,
+ * Lato, JetBrains Mono). Those fonts contain NO Arabic glyphs. An English CV
+ * whose data still holds Arabic — extremely common here, because the render
+ * layer resolves bilingual text as `en || ar`, so an Arabic-only value is used
+ * verbatim in an English document — therefore asks Chromium to draw Arabic in a
+ * font that cannot draw it.
+ *
+ * On a developer machine, and in the in-app preview, the OS quietly substitutes
+ * a system Arabic font and everything LOOKS correct. Serverless Chromium has no
+ * system fonts at all, so the same document prints rows of ▯▯▯ — and the only
+ * place that difference shows up is the delivered PDF. The preview actively
+ * lies about it.
+ *
+ * Appending a shipped Arabic family (Cairo — @font-face-registered, travels
+ * inside the function) turns a catastrophic failure into, at worst, a cosmetic
+ * one: Latin text still renders in the preset's own font because Cairo is never
+ * reached for characters the first family covers.
+ *
+ * Applied HERE, in the theme resolver, rather than by editing 21 presets: one
+ * choke point every block already goes through, one place to audit.
+ *
+ * The cveeez site has the same bug — its bridge and its own English templates
+ * print tofu for any Arabic that survives into them.
+ */
+const ARABIC_FALLBACK = 'Cairo';
+
+function stackWithFallback(pdf: string): string {
+  // Already covered — do not append twice or reorder anyone's stack.
+  if (/cairo|tajawal|amiri/i.test(pdf)) return pdf;
+  return `${pdf}, ${ARABIC_FALLBACK}`;
+}
+
+function withArabicFallback(t: TypographyStack): TypographyStack {
+  return {
+    ar: {
+      heading: { pdf: stackWithFallback(t.ar.heading.pdf) },
+      body: { pdf: stackWithFallback(t.ar.body.pdf) },
+    },
+    en: {
+      heading: { pdf: stackWithFallback(t.en.heading.pdf) },
+      body: { pdf: stackWithFallback(t.en.body.pdf) },
+    },
+  };
+}
 import {
   DENSITY_PRESETS,
   type SpacingScale,
@@ -281,7 +330,7 @@ export function resolveTheme(
 
   return {
     colors,
-    typography: TYPOGRAPHY_PRESETS[theme.typography],
+    typography: withArabicFallback(TYPOGRAPHY_PRESETS[theme.typography]),
     spacing: spacingFinal,
     layout,
     atsMode,

@@ -85,6 +85,14 @@ const NEVER_MIRROR = [
  * the upstream change needs re-applying on top of the patch.
  */
 const PATCHED: Record<string, string> = {
+  'tokens/index.ts':
+    'Appends a shipped Arabic family (Cairo) to every resolved font stack. The ' +
+    '`en` half of each typography preset is Latin-only (Poppins/Lato/JetBrains ' +
+    'Mono), and the render layer resolves bilingual text as `en || ar` — so an ' +
+    'Arabic-only value lands in an English CV and asks Chromium to draw Arabic ' +
+    'in a font with no Arabic glyphs. A dev machine substitutes a system font ' +
+    'and the preview looks fine; serverless Chromium has none and the PDF ' +
+    'prints ▯▯▯. Seen in a real client PDF. Upstream has the same bug.',
   'import/map-pdf-to-profile.ts':
     'One import path only. Upstream reads PDFImportOutput from ' +
     '@/services/cv-import/types, outside the mirrored src/lib/cv-v2 boundary; ' +

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-08-11T18:05:04.370Z",
+  "generatedAt": "2026-08-11T18:35:37.391Z",
   "siteRoot": "src/lib/cv-v2 @ cveeez site repo",
   "note": "SHA-256 of every mirrored engine file. Do not hand-edit files listed here — edit upstream and run `npx tsx scripts/sync-cv-core.ts pull`. Files under `patched` diverge on purpose; `dashboardOwned` have no upstream counterpart.",
   "files": {
@@ -83,7 +83,7 @@
     "template-catalog.ts": "d72f062953e1783818d6b2e57914603412acb8825f2ca58eb4cdbc5290a8ac54",
     "text/metrics.ts": "8300f254f2cf508f309fd66789fbc92278c17d667555f13095d3dca48268a218",
     "tokens/colors.ts": "07cde61ad075af714a8e5944632afba9853fb36ad5c77e29b21524a44884bf77",
-    "tokens/index.ts": "72100d046ffb09f1a09e74dfbe1bcdd40b7c8bcb8754d8571d5ea6c8fa0ec5f8",
+    "tokens/index.ts": "c6994c763664a18d8c8b3676d951f16b5c407793d2835a610fbf6052868899e7",
     "tokens/spacing.ts": "91e49e72b9db5fe74b9ea7a7d9e03919eaacd3c7985e267b394bc86f1362fe47",
     "tokens/typography.ts": "f129e3aa6c0f6304aa667855cf63b0aa5e8235a1c1e676f0076fe9793716720b"
   },
