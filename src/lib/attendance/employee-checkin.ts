@@ -777,7 +777,10 @@ export async function runAttendanceSweep(): Promise<SweepResult> {
   // Cheap early-exit outside every shift/designer deadline window → NO Firestore reads.
   const config = await getShiftConfig();
   const settings = await getAttendanceSettings();
-  if (!settings.systemEnabled) return { ymd, skipped: 'system-disabled' };
+  // ⚠️ `systemEnabled` مقصود إنه **قفل فلوس** بس (الإعدادات بتوعد: «سجّل ونبّه من غير
+  // خصم»). كان مربوط هنا كمان، فقفله كان بيوقّف تسجيل الغياب والتنبيهات كلها — يعني
+  // المدير اللي بيقفله عشان يراقب الأول كان بيلاقي مفيش أي غياب اتسجّل يراقبه أصلاً.
+  // القفل بيتطبّق على المبلغ في monthly-deductions مش هنا.
   if (settings.holidays.includes(ymd)) return { ymd, skipped: 'holiday' }; // أجازة رسمية للكل
   if (!sweepActive(nowMs, config, settings)) return { ymd, skipped: 'outside-window' };
 
