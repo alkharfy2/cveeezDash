@@ -17,6 +17,10 @@ import type { SalaryAdjustment, PayrollEntry, PayrollEntryType, UserPayout } fro
 import { computeMonthlyAttendance } from '@/lib/attendance/monthly';
 import type { EmployeeAttendanceStatus } from '@/lib/attendance/employee-checkin';
 import type { AttendancePolicy } from '@/lib/types/user';
+import { getAttendanceSettings } from '@/lib/attendance/settings-service';
+import { resolveSalaryTypeForMonth, type EmployeeConfigInput } from '@/lib/attendance/employee-config';
+import { computeEmployeeMonthSummary } from '@/lib/attendance/monthly-deductions';
+import { formatDayFraction, formatMinutes } from '@/lib/attendance/deductions';
 
 export const maxDuration = 30;
 
@@ -87,11 +91,16 @@ export async function GET(request: NextRequest) {
     const userData = (userSnap.data() || {}) as {
       name?: string;
       customPercentage?: number | null;
-      salaryType?: 'percentage' | 'fixed';
+      salaryType?: 'percentage' | 'fixed' | 'fixed_plus_commission';
       fixedSalary?: number;
       salaries?: Record<string, { salary?: number }>;
       attendanceProfile?: { policy?: string };
+      shiftSchedule?: unknown;
     };
+    // نوع الراتب **للشهر ده** — تغيير النوع في نص الشهر ممنوع، فالشهر الجاري بيفضل
+    // بالنوع القديم لحد ما يخلص (شوف resolveSalaryTypeForMonth).
+    const resolvedSalary = resolveSalaryTypeForMonth({ ...(userData as unknown as EmployeeConfigInput), uid, role }, monthKey);
+    const attendanceSettings = await getAttendanceSettings();
     const salaryData = salarySnap.exists ? (salarySnap.data() as {
       advertisingCost?: number;
       additionalCosts?: number;
@@ -153,8 +162,9 @@ export async function GET(request: NextRequest) {
       role,
       userTasks,
       customPercentage: userData.customPercentage,
-      salaryType: userData.salaryType,
-      fixedSalary: userData.fixedSalary,
+      salaryType: resolvedSalary.salaryType,
+      fixedSalary: resolvedSalary.fixedSalary,
+      commissionTiers: attendanceSettings.commissionTiers,
       agg,
     });
 
@@ -222,6 +232,31 @@ export async function GET(request: NextRequest) {
     const attendancePolicy: AttendancePolicy = userData.attendanceProfile?.policy === 'office_only' ? 'office_only' : 'hybrid';
     const attendance = computeMonthlyAttendance({ monthKey, policy: attendancePolicy, statusByYmd });
 
+    // ── خصومات الحضور بالتفصيل (تأخير/غياب/انصراف بدري/نقص ساعات) ──
+    // نفس المحرّك اللي بيكتب بنود payroll_entries — الأرقام اللي الموظف يشوفها هنا
+    // هي بالحرف اللي اتخصمت من مرتبه، مش حساب تاني موازي. المستندات متمرّرة من فوق
+    // عشان ما نقراش نفس الـ31 مستند مرتين.
+    const preloadedDays = attSnaps
+      .filter((s) => s.exists)
+      .map((s) => s.data() as Record<string, unknown>);
+    const deductionSummary = await computeEmployeeMonthSummary({
+      user: { ...(userData as unknown as EmployeeConfigInput), uid, role, name: userData.name },
+      monthKey,
+      settings: attendanceSettings,
+      preloadedDays,
+    });
+    const deductionDays = deductionSummary.deductions.days
+      .filter((d) => d.totalDays > 0 || d.excused || d.reasons.length > 0)
+      .map((d) => ({
+        ymd: d.ymd,
+        status: d.status,
+        days: d.totalDays,
+        daysLabel: d.totalDays > 0 ? formatDayFraction(d.totalDays) : null,
+        excused: d.excused,
+        reasons: d.reasons,
+        amount: Math.round(d.totalDays * deductionSummary.dayValue),
+      }));
+
     return NextResponse.json({
       eligible: true,
       role,
@@ -230,6 +265,37 @@ export async function GET(request: NextRequest) {
       monthLabel: `${AR_MONTHS[m - 1]} ${y}`,
       isFixedSalary: isFixed,
       fixedSalary: isFixed ? Math.round(base.salary) : null,
+      // ── نظام «مرتب ثابت + عمولة شرائح» ──
+      salaryModel: resolvedSalary.salaryType,
+      commission: base.isFixedPlusCommission
+        ? {
+            fixedBase: Math.round(base.fixedBase || 0),
+            amount: Math.round(base.commission || 0),
+            taskCount: base.commissionTaskCount || 0,
+            freeTasks: base.commissionFreeTasks || 0,
+            topPercent: base.percentage,
+            breakdown: (base.commissionBreakdown || []).map((b) => ({
+              label: b.toTask === null ? `من ${b.fromTask} وطالع` : `${b.fromTask} – ${b.toTask}`,
+              percent: b.percent,
+              tasks: b.tasks,
+              amount: Math.round(b.amount),
+            })),
+          }
+        : null,
+      // ── خصومات الحضور ──
+      attendanceDeductions: {
+        enabled: deductionSummary.deductionsEnabled,
+        dayValue: deductionSummary.dayValue,
+        totalDays: deductionSummary.deductions.totals.totalDays,
+        totalAmount: Math.round(deductionSummary.amounts.attendance),
+        lateMinutes: deductionSummary.deductions.totals.lateMinutes,
+        lateLabel: formatMinutes(deductionSummary.deductions.totals.lateMinutes),
+        absentCount: deductionSummary.deductions.totals.absentCount,
+        excusedCount: deductionSummary.deductions.totals.excusedCount,
+        slaViolations: deductionSummary.slaViolations,
+        slaAmount: Math.round(deductionSummary.amounts.sla),
+        days: deductionDays,
+      },
       hasSnapshot: !!salaryData,
       finalized: !!salaryData?.finalized,
       adSource,

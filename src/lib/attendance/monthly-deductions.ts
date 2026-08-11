@@ -70,6 +70,11 @@ export async function computeEmployeeMonthSummary(params: {
   monthKey: string;
   settings?: AttendanceSettings;
   shiftConfig?: ShiftConfig;
+  /**
+   * مستندات الشهر لو المُنادي قراها أصلاً (زي /api/my-earnings). بتوفّر قراءة تانية
+   * لنفس الـ31 مستند — مهم على مسار بيتفتح من الموظف نفسه.
+   */
+  preloadedDays?: Array<Record<string, unknown>>;
 }): Promise<EmployeeMonthSummary> {
   const db = getAdminDb();
   const { user, monthKey } = params;
@@ -81,15 +86,21 @@ export async function computeEmployeeMonthSummary(params: {
 
   const totalDays = daysInMonthKey(monthKey);
   const ymds = Array.from({ length: totalDays }, (_, i) => `${monthKey}-${String(i + 1).padStart(2, '0')}`);
-  const refs = ymds.map((ymd) => db.collection(ATTENDANCE_COLLECTION).doc(`${ymd}_${user.uid}`));
-  const snaps = await db.getAll(...refs);
 
   const byYmd = new Map<string, Record<string, unknown>>();
-  snaps.forEach((s) => {
-    if (!s.exists) return;
-    const d = s.data() as Record<string, unknown>;
-    if (typeof d.ymd === 'string') byYmd.set(d.ymd, d);
-  });
+  if (params.preloadedDays) {
+    for (const d of params.preloadedDays) {
+      if (typeof d?.ymd === 'string') byYmd.set(d.ymd, d);
+    }
+  } else {
+    const refs = ymds.map((ymd) => db.collection(ATTENDANCE_COLLECTION).doc(`${ymd}_${user.uid}`));
+    const snaps = await db.getAll(...refs);
+    snaps.forEach((s) => {
+      if (!s.exists) return;
+      const d = s.data() as Record<string, unknown>;
+      if (typeof d.ymd === 'string') byYmd.set(d.ymd, d);
+    });
+  }
 
   const shiftSchedule = (user as { shiftSchedule?: Parameters<typeof isExpectedOnDay>[1] }).shiftSchedule;
 

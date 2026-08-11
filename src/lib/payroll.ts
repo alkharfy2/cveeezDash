@@ -87,6 +87,33 @@ export interface PayrollTask {
 }
 
 /**
+ * تحويل مهام الشهر لشكل `PayrollTask` مع ختم وقت الإنشاء بالميلي ثانية.
+ *
+ * موجودة هنا عشان الشاشات التلاتة (المحاسبة، الأرباح اليومية، /api/my-earnings)
+ * تستخرج `createdAtMs` بنفس الطريقة — لو كل واحدة عملتها لوحدها، اختلاف بسيط في
+ * قراءة الـTimestamp بيغيّر ترتيب المهام وبالتالي قيمة عمولة الشرائح.
+ */
+export function toPayrollTasks<T extends { createdAt?: unknown }>(tasks: T[]): Array<T & { createdAtMs: number }> {
+  return tasks.map((t) => ({ ...t, createdAtMs: timestampToMs(t.createdAt) }));
+}
+
+/** يقبل Timestamp (client أو admin)، Date، رقم، أو نص ISO. */
+function timestampToMs(v: unknown): number {
+  if (!v) return 0;
+  if (typeof v === 'number') return v;
+  if (v instanceof Date) return v.getTime();
+  const t = v as { toMillis?: () => number; seconds?: number; _seconds?: number };
+  if (typeof t.toMillis === 'function') return t.toMillis();
+  if (typeof t.seconds === 'number') return t.seconds * 1000;
+  if (typeof t._seconds === 'number') return t._seconds * 1000;
+  if (typeof v === 'string') {
+    const ms = Date.parse(v);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  return 0;
+}
+
+/**
  * عمولة الشرائح التصاعدية: كل مهمة بتاخد نسبة الشريحة اللي وقع فيها **ترتيبها**
  * في الشهر — مش نسبة واحدة على الشهر كله (قرار المالك، أغسطس 2026).
  *

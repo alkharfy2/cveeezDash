@@ -56,8 +56,11 @@ import {
   countsAsRevenue,
   buildUserPayout,
   getMonthModel,
+  toPayrollTasks,
   type MonthAggregates,
 } from '@/lib/payroll';
+import { resolveSalaryTypeForMonth } from '@/lib/attendance/employee-config';
+import { useAttendanceSettings } from '@/hooks/use-attendance-settings';
 import type { User as AppUser } from '@/lib/types';
 import { doc as fsDoc, getDoc } from 'firebase/firestore';
 import { getAdSpendByDateRange } from '@/lib/facebook-ads-service';
@@ -172,6 +175,9 @@ export default function DailyProfitsPage() {
     return query(collection(firestore, 'users'), where('role', 'in', ['designer', 'moderator']));
   }, [firestore, hasAccess]);
   const { data: staffUsers } = useCollection<AppUser>(usersQuery);
+
+  // شرائح العمولة لنظام «ثابت + عمولة» — نفس مصدر صفحة المحاسبة وصفحة المرتب.
+  const { settings: attendanceSettings } = useAttendanceSettings(hasAccess);
 
   // مصاريف الشهر الإضافية من مستند المحاسبة — المحاسبة بتحسبها ضمن التكاليف وهذا التاب
   // كان بيتجاهلها، فـ«صافي الربح» هنا كان دايماً أعلى منه في المحاسبة لنفس الشهر.
@@ -291,23 +297,34 @@ export default function DailyProfitsPage() {
     let designerShare = 0;
     let moderatorShare = 0;
     let fixedSalariesTotal = 0;
+    const monthKeyNow = businessYmd(Date.now()).slice(0, 7);
+    const payrollTasks = toPayrollTasks(filteredTasks);
     for (const u of staffUsers || []) {
       const uid = u.uid || u.id;
       const role = u.role as 'designer' | 'moderator';
-      const userTasks = filteredTasks.filter(t => (role === 'designer' ? t.designerId : t.moderatorId) === uid);
+      const userTasks = payrollTasks.filter(t => (role === 'designer' ? t.designerId : t.moderatorId) === uid);
+      const resolved = resolveSalaryTypeForMonth(u as never, monthKeyNow);
       const payout = buildUserPayout({
         userId: uid,
         userName: u.name || '',
         role,
         userTasks,
         customPercentage: u.customPercentage,
-        salaryType: u.salaryType,
-        fixedSalary: u.fixedSalary,
+        salaryType: resolved.salaryType,
+        fixedSalary: resolved.fixedSalary,
+        commissionTiers: attendanceSettings.commissionTiers,
         agg,
       });
       if (payout.isFixedSalary) {
         // مرتب شهري — بيتحسب في عرض «هذا الشهر» فقط؛ ليوم أو أسبوع مالوش نصيب يومي حقيقي.
         if (includeFixedSalaries) fixedSalariesTotal += payout.salary;
+      } else if (payout.isFixedPlusCommission) {
+        // ثابت + عمولة: الجزء الثابت شهري (زي المرتب الثابت)، والعمولة نصيب حقيقي
+        // من ربح الفترة المعروضة — فبيتفصلوا، وإلا الشهري كان هيتحسب على اليوم.
+        if (includeFixedSalaries) fixedSalariesTotal += payout.fixedBase || 0;
+        const commission = payout.commission || 0;
+        if (role === 'designer') designerShare += commission;
+        else moderatorShare += commission;
       } else if (role === 'designer') {
         designerShare += payout.salary;
       } else {
@@ -335,7 +352,7 @@ export default function DailyProfitsPage() {
       includeFixedSalaries,
       ownerProfit,
     };
-  }, [filteredTasks, fbAdSpend, manualAdSpend, staffUsers, monthAdditionalCosts, includeFixedSalaries]);
+  }, [filteredTasks, fbAdSpend, manualAdSpend, staffUsers, monthAdditionalCosts, includeFixedSalaries, attendanceSettings]);
 
   // تفصيل طرق الدفع
   const paymentBreakdown = useMemo((): PaymentBreakdown[] => {

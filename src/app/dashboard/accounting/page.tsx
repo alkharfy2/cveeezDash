@@ -58,8 +58,11 @@ import {
   applyEntries,
   computeEntriesNet,
   countsAsRevenue,
+  toPayrollTasks,
   type MonthAggregates,
 } from '@/lib/payroll';
+import { resolveSalaryTypeForMonth } from '@/lib/attendance/employee-config';
+import { useAttendanceSettings } from '@/hooks/use-attendance-settings';
 import { toDate } from '@/lib/date-utils';
 import { businessYmd, businessStartOfDayMsForYmd } from '@/lib/tz';
 import { useToast } from '@/hooks/use-toast';
@@ -128,6 +131,10 @@ export default function AccountingPage() {
   const monthKey = `${selectedYear}-${selectedMonth.toString().padStart(2, '0')}`;
   // قيم النموذج حسب الشهر (قديم للماضي / جديد للحالي والقادم) — من المصدر الموحّد payroll.ts
   const model = useMemo(() => getMonthModel(selectedYear, selectedMonth), [selectedYear, selectedMonth]);
+
+  // شرائح العمولة (نظام «ثابت + عمولة») بتيجي من إعدادات الحضور — نفس المصدر اللي
+  // بتقرا منه صفحة «المرتب» عند الموظف، عشان الرقمين يفضلوا متطابقين.
+  const { settings: attendanceSettings, error: attendanceSettingsError } = useAttendanceSettings();
   const { isPastMonth, targetPct, vatRate, adByRevenue } = model;
   // 🔒 الشهور قبل يونيو 2026 مقفولة بنظامها القديم (للقراءة فقط) — مفيش تطبيق بأثر رجعي.
   // شهر مُعتمَد (مجمّد): للنظام الجديد بعد الضغط على "اعتماد الشهر" — يُعرض من اللقطة ومقفول.
@@ -272,39 +279,46 @@ export default function AccountingPage() {
     model,
   }), [totalMonthRevenue, totalCostPool, adCostPerTask, isLoss, model]);
 
+  // المهام مختومة بوقت الإنشاء — ترتيبها هو اللي بيحدّد شريحة العمولة لكل مهمة.
+  const payrollTasks = useMemo(() => (filteredTasks ? toPayrollTasks(filteredTasks) : []), [filteredTasks]);
+
   // حساب رواتب المصممين (نسبة أو مرتب ثابت) — نفس معادلة /api/my-earnings بالحرف
   const designerPayouts = useMemo(() => {
     if (!users || !filteredTasks) return [];
-    return users.filter(u => u.role === 'designer').map(designer =>
-      buildUserPayout({
+    return users.filter(u => u.role === 'designer').map(designer => {
+      const resolved = resolveSalaryTypeForMonth(designer as never, monthKey);
+      return buildUserPayout({
         userId: designer.uid,
         userName: designer.name || 'بدون اسم',
         role: 'designer',
-        userTasks: filteredTasks.filter(t => t.designerId === designer.uid),
+        userTasks: payrollTasks.filter(t => t.designerId === designer.uid),
         customPercentage: designer.customPercentage,
-        salaryType: designer.salaryType,
-        fixedSalary: designer.fixedSalary,
+        salaryType: resolved.salaryType,
+        fixedSalary: resolved.fixedSalary,
+        commissionTiers: attendanceSettings.commissionTiers,
         agg: monthAgg,
-      })
-    ).sort((a, b) => b.salary - a.salary);
-  }, [users, filteredTasks, monthAgg]);
+      });
+    }).sort((a, b) => b.salary - a.salary);
+  }, [users, filteredTasks, payrollTasks, monthAgg, monthKey, attendanceSettings]);
 
-  // حساب رواتب المودريتورات (نسبة أو مرتب ثابت)
+  // حساب رواتب المودريتورات (نسبة / مرتب ثابت / ثابت + عمولة شرائح)
   const moderatorPayouts = useMemo(() => {
     if (!users || !filteredTasks) return [];
-    return users.filter(u => u.role === 'moderator').map(moderator =>
-      buildUserPayout({
+    return users.filter(u => u.role === 'moderator').map(moderator => {
+      const resolved = resolveSalaryTypeForMonth(moderator as never, monthKey);
+      return buildUserPayout({
         userId: moderator.uid,
         userName: moderator.name || 'بدون اسم',
         role: 'moderator',
-        userTasks: filteredTasks.filter(t => t.moderatorId === moderator.uid),
+        userTasks: payrollTasks.filter(t => t.moderatorId === moderator.uid),
         customPercentage: moderator.customPercentage,
-        salaryType: moderator.salaryType,
-        fixedSalary: moderator.fixedSalary,
+        salaryType: resolved.salaryType,
+        fixedSalary: resolved.fixedSalary,
+        commissionTiers: attendanceSettings.commissionTiers,
         agg: monthAgg,
-      })
-    ).sort((a, b) => b.salary - a.salary);
-  }, [users, filteredTasks, monthAgg]);
+      });
+    }).sort((a, b) => b.salary - a.salary);
+  }, [users, filteredTasks, payrollTasks, monthAgg, monthKey, attendanceSettings]);
 
   // ✅ مصفوفات العرض: للشهور القديمة نعرض اللقطة المحفوظة كما هي (إن وجدت)، وإلا حساب حي بالنظام القديم.
   // المديرون يظهرون فقط من اللقطة المحفوظة (النظام الجديد بلا رواتب مديرين).
@@ -1167,6 +1181,17 @@ export default function AccountingPage() {
           تصدير كشف المرتبات (Excel)
         </Button>
       </div>
+
+      {/* ⚠️ فشل قراءة إعدادات الحضور: شرائح العمولة المعروضة وقتها افتراضية، فأي مودريتور
+          على نظام «ثابت + عمولة» ممكن يبان برقم مختلف عن صفحته. لازم يتقال بصوت عالي. */}
+      {attendanceSettingsError && (
+        <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-lg">
+          <p className="text-sm text-amber-800 dark:text-amber-200">
+            ⚠️ متعرفناش نقرا إعدادات الحضور، فشرائح العمولة المعروضة دلوقتي هي الافتراضية.
+            لو فيه مودريتور على نظام «مرتب ثابت + عمولة» متعتمدش على رقمه لحد ما الصفحة تتحمّل تاني.
+          </p>
+        </div>
+      )}
 
       {/* 🔒 بانر القفل: أرشيف (شهر قديم) أو معتمَد (مجمّد) */}
       {isReadOnly && (
