@@ -22,7 +22,7 @@ import {
   Moon, Sun, Monitor, MessageSquareText, MessageCircle,
   Activity, AlertTriangle, Megaphone, Sparkles, ShoppingCart,
   ChevronDown, RefreshCw, ClipboardCheck, Zap, SlidersHorizontal,
-  ChevronsLeft, ChevronsRight, Bell, Calendar, Flame, FileSpreadsheet, Wallet, GraduationCap,
+  ChevronsLeft, ChevronsRight, Bell, Calendar, CalendarRange, Flame, FileSpreadsheet, Wallet, GraduationCap,
   Workflow,
   type LucideIcon,
 } from "lucide-react";
@@ -82,7 +82,9 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     id: 'personal',
     title: 'sidebar.personal',
     items: [
-      { id: 'my-earnings', label: 'sidebar.my_earnings', icon: Wallet, href: '/dashboard/my-earnings', roles: ['designer', 'moderator'] },
+      // «نسبتك الان» اتشالت من القائمة بقرار المالك (أغسطس 2026) واتبدلت بصفحة «المرتب»:
+      // الموظف يشوف مرتبه وخصوماته ومكافآته، من غير أرقام إيرادات أو أرباح الشركة.
+      { id: 'salary', label: 'sidebar.salary', icon: Wallet, href: '/dashboard/salary', roles: ['designer', 'moderator'] },
       { id: 'my-performance', label: 'sidebar.my_performance', icon: Activity, href: '/dashboard/my-performance', roles: ['designer', 'team_leader', 'designer_manager'] },
     ],
   },
@@ -99,6 +101,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'academy',               label: 'sidebar.academy',                    icon: GraduationCap,     href: '/dashboard/academy',                roles: ['admin', 'team_leader', 'moderator_manager'] },
       { id: 'supervisor',              label: 'sidebar.supervisor',         icon: Users,             href: '/dashboard/supervisor',             roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
       { id: 'attendance',              label: 'sidebar.attendance',         icon: ClipboardCheck,    href: '/dashboard/attendance',             roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
+      { id: 'attendance-month',        label: 'sidebar.attendance_month',   icon: CalendarRange,     href: '/dashboard/attendance/month',       roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
       { id: 'rejection-tracker',    label: 'sidebar.rejection_tracker',         icon: AlertTriangle,     href: '/dashboard/rejection-tracker',      roles: ['admin', 'team_leader', 'moderator'] },
       { id: 'clients',              label: 'sidebar.clients',              icon: User,              href: '/dashboard/clients',                roles: ['admin', 'team_leader', 'designer_manager', 'moderator_manager'] },
       { id: 'templates',            label: 'sidebar.templates',       icon: MessageSquareText, href: '/dashboard/templates',              roles: ['moderator', 'admin'] },
