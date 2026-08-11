@@ -178,7 +178,17 @@ export async function GET(request: NextRequest) {
     const withAdj = applyAdjustment(base, adjustment);
     const finalPayout: UserPayout = applyEntries(withAdj, entries);
     const finalSalary = Math.round(finalPayout.salary);
-    const entriesNet = computeEntriesNet(entries);
+
+    // بنود الحضور التلقائية بتتفصل عن السلف/الجزاءات اليدوية.
+    //
+    // من غير الفصل ده كان نفس الخصم بيتعرض **تلاتة**: سطر «خصومات الحضور» المحسوب حيًّا،
+    // وجوّه صافي السلف والجزاءات، وتالت مرة في قايمة البنود — والصافي مطروح منه مرة
+    // واحدة بس، فالكشف ما كانش بيجمع على نفسه والموظف يفتكر إن فيه خصم مضاعف.
+    const autoEntries = entries.filter((e) => e.source === 'attendance_auto');
+    const manualEntries = entries.filter((e) => e.source !== 'attendance_auto');
+    const entriesNet = computeEntriesNet(manualEntries);
+    /** اللي **اتخصم فعلاً** من المرتب (البند المكتوب)، مش الحساب الحي. */
+    const attendancePosted = autoEntries.reduce((s, e) => s + (e.amount || 0), 0);
 
     const isFixed = !!base.isFixedSalary;
 
@@ -254,7 +264,9 @@ export async function GET(request: NextRequest) {
         daysLabel: d.totalDays > 0 ? formatDayFraction(d.totalDays) : null,
         excused: d.excused,
         reasons: d.reasons,
-        amount: Math.round(d.totalDays * deductionSummary.dayValue),
+        // صفر لو الخصم مقفول — عرض «− 200 ج» جنب يوم مش بيتخصم منه فعلاً بيخلّي
+        // الموظف يفتكر إنه اتخصم، ويجي يسأل عن فلوس اتخصمتش.
+        amount: deductionSummary.moneyOn ? Math.round(d.totalDays * deductionSummary.dayValue) : 0,
       }));
 
     return NextResponse.json({
@@ -287,6 +299,14 @@ export async function GET(request: NextRequest) {
         enabled: deductionSummary.deductionsEnabled,
         dayValue: deductionSummary.dayValue,
         totalDays: deductionSummary.deductions.totals.totalDays,
+        /** المبلغ اللي **اتخصم فعلاً** من المرتب — ده اللي الكشف بيجمع عليه. */
+        postedAmount: Math.round(attendancePosted),
+        /**
+         * الحساب الحي لحد دلوقتي. بيسبق `postedAmount` بين تشغيلة الكرون والتانية،
+         * فالفرق بينهم = خصم لسه ما اتقيّدش. بنعرضه «قيد الاعتماد» بدل ما نضيفه
+         * للصافي — الصافي لازم يفضل مطابق للمرتب الحقيقي.
+         */
+        computedAmount: Math.round(deductionSummary.amounts.attendance + deductionSummary.amounts.sla),
         totalAmount: Math.round(deductionSummary.amounts.attendance),
         lateMinutes: deductionSummary.deductions.totals.lateMinutes,
         lateLabel: formatMinutes(deductionSummary.deductions.totals.lateMinutes),
@@ -330,7 +350,8 @@ export async function GET(request: NextRequest) {
         servicesCount: base.servicesCount,
         tasksCount: userTasks.length,
       },
-      entries: entries
+      // البنود اليدوية بس — بنود الحضور التلقائية ليها قسمها المفصّل فوق.
+      entries: manualEntries
         .slice()
         .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0))
         .map(e => ({ type: e.type as PayrollEntryType, amount: Math.round(e.amount), reason: e.reason || '' })),

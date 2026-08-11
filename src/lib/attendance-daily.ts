@@ -83,8 +83,14 @@ function shiftWindows(dayStartMs: number, config: ShiftConfig): ShiftWindow[] {
   return out;
 }
 
-/** Active minutes from a list of event timestamps (union of ≤gap windows). */
-function activeMinutesFrom(timestamps: number[]): number {
+/**
+ * Active minutes from a list of event timestamps (union of ≤gap windows).
+ *
+ * Exported because the attendance day-doc backfill needs the SAME definition of
+ * "actively working" that this page shows. A second copy would mean the wallboard
+ * and the payroll disagree about the same afternoon.
+ */
+export function activeMinutesFrom(timestamps: number[]): number {
   if (timestamps.length === 0) return 0;
   const s = [...timestamps].sort((a, b) => a - b);
   let total = 0, windowStart = s[0], windowEnd = s[0];

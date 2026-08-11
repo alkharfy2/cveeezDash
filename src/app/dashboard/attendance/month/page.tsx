@@ -45,6 +45,9 @@ interface Row {
   salaryType: string;
   dayValue: number;
   deductionsEnabled: boolean;
+  moneyOn: boolean;
+  expectedDays: number;
+  hoursMeasurable: boolean;
   totals: {
     lateMinutes: number; lateLabel: string;
     earlyLeaveMinutes: number; earlyLeaveLabel: string;
@@ -123,6 +126,12 @@ export default function MonthlyAttendancePage() {
 
   const offDays = useMemo(() => new Set(data?.settings.weeklyOffDays || []), [data]);
   const isToday = monthKey === businessYmd().slice(0, 7);
+  // عدد الأيام اللي فاتت من الشهر المعروض. تحذير «النظام مش شغّال عليه» بيتقفل في
+  // أول الشهر — يومين لسه مفيهمش شغل مش دليل على إعداد ناقص.
+  const elapsedDays = useMemo(() => {
+    const today = businessYmd();
+    return (data?.calendar || []).filter((c) => c.ymd <= today).length;
+  }, [data]);
 
   const setExcused = async (excused: boolean) => {
     if (!editing) return;
@@ -202,7 +211,7 @@ export default function MonthlyAttendancePage() {
                     : row.salaryType === 'fixed' ? 'مرتب ثابت' : 'نسبة'}
                   {row.dayValue > 0 && ` · قيمة اليوم ${row.dayValue} ج`}
                 </span>
-                {!row.deductionsEnabled && (
+                {!row.moneyOn && (
                   <span className="text-[11px] rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5">تسجيل بدون خصم</span>
                 )}
               </CardTitle>
@@ -220,6 +229,21 @@ export default function MonthlyAttendancePage() {
             </div>
           </CardHeader>
           <CardContent>
+            {/* الصف اللي كل أيامه رمادية ومفيش خصم بيبان «نضيف» وهو في الحقيقة
+                **مش متتبَّع أصلاً**. أشهر سبب: مودريتور من غير جدول شيفتات — الكود
+                بيعتبره إجازة كل يوم عن قصد بدل ما يخمّن ميعاده ويغيّبه غلط. */}
+            {row.expectedDays === 0 && elapsedDays >= 3 && (
+              <div className="mb-3 flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>
+                  النظام مش شغّال على {row.name} الشهر ده — مفيش ولا يوم متوقّع منه شغل.
+                  غالبًا جدول شيفتاته مش متسجّل في <Link href="/dashboard/shifts" className="underline">صفحة الشيفتات</Link>،
+                  والمودريتور من غير جدول بيتعامل كأنه إجازة كل يوم (عشان مايتغيّبش غلط). ممكن كمان يكون
+                  «تاريخ بدء النظام» بتاعه بعد الشهر ده.
+                </span>
+              </div>
+            )}
+
             {/* الجدول بيتمدّ أفقياً جوّه حاويته — الصفحة نفسها مش المفروض تتزحلق */}
             <div className="overflow-x-auto">
               <div className="flex gap-1 min-w-max">

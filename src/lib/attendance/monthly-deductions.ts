@@ -21,6 +21,9 @@ import {
   type EmployeeConfigInput, type ResolvedSalaryType,
 } from './employee-config';
 
+/** الأدوار اللي النبضة + مجموعة الأنشطة بتقيس وجودهم — مطابقة لـ TRACKED_ROLES في مسار النبضة. */
+const HOURS_TRACKED_ROLES: ReadonlySet<string> = new Set(['moderator', 'team_leader', 'moderator_manager']);
+
 /** معرّفات ثابتة لبنود الخصم — نفس المعرّف = تحديث مش تكرار (idempotent). */
 export const attendanceEntryId = (monthKey: string, uid: string) => `att_days_${monthKey}_${uid}`;
 export const slaEntryId = (monthKey: string, uid: string) => `att_sla_${monthKey}_${uid}`;
@@ -38,6 +41,22 @@ export interface EmployeeMonthSummary {
   dayValue: number;
   tracked: boolean;
   deductionsEnabled: boolean;
+  /**
+   * هل الخصم بالفلوس شغّال فعلاً؟ = خصم الموظف مفعّل **و** القفل الرئيسي مفتوح.
+   * أي شاشة بتعرض «− كذا جنيه» لازم تسأل الحقل ده الأول: الأيام بتتحسب دايمًا
+   * (عشان المراقبة)، بس تحويلها لفلوس مشروط.
+   */
+  moneyOn: boolean;
+  /**
+   * عدد الأيام اللي النظام اعتبر إن الموظف متوقّع فيها شغل.
+   *
+   * صفر = النظام **مش شغّال عليه أصلاً**: مودريتور من غير جدول شيفتات بيتعامل كأنه
+   * إجازة كل يوم (عن قصد — مننبّهش على حد جدوله مش متسجّل)، فالنتيجة صفر غياب وصفر
+   * خصم من غير أي علامة. لازم تبان للمدير، وإلا الصف بيبان «نضيف» وهو في الحقيقة فاضي.
+   */
+  expectedDays: number;
+  /** هدف ساعات الشاشة بيتقاس لدوره ولا لأ. */
+  hoursMeasurable: boolean;
   deductions: MonthDeductionResult;
   slaViolations: number;
   /** عدد وحدات الخصم = floor(المخالفات ÷ العدد المطلوب لكل خصم). */
@@ -103,6 +122,13 @@ export async function computeEmployeeMonthSummary(params: {
 
   const shiftSchedule = (user as { shiftSchedule?: Parameters<typeof isExpectedOnDay>[1] }).shiftSchedule;
 
+  // خصم «نقص الساعات» بيتطبّق بس على الأدوار اللي وجودها **بيتقاس فعلاً**: النبضة
+  // (`/api/moderator/heartbeat`) بتتبع المودريتور وقادة الفريق بس، ومجموعة الأنشطة
+  // كلها محادثات. مصمم متحطّله ساعات هدف كان هيطلع بصفر دقيقة كل يوم ويتخصم يوم
+  // كامل يوميًا على حاجة النظام أصلًا مش بيقيسها.
+  const hoursMeasurable = HOURS_TRACKED_ROLES.has(user.role);
+  const effectiveTargetHours = hoursMeasurable ? cfg.onScreenTargetHours : 0;
+
   const days: AttendanceDayInput[] = ymds.map((ymd) => {
     const d = byYmd.get(ymd);
     const { expected } = isExpectedOnDay(user.role, shiftSchedule, ymd, shiftConfig, settings, cfg.weeklyOffDays);
@@ -126,7 +152,7 @@ export async function computeEmployeeMonthSummary(params: {
       lateMinutes: Number(d?.lateMinutes) || 0,
       earlyLeaveMinutes: Number(d?.earlyLeaveMinutes) || 0,
       onScreenMinutes: onScreen,
-      targetHours: cfg.onScreenTargetHours,
+      targetHours: effectiveTargetHours,
       excused: d?.excused === true,
       off: !expected || beforeStart || inFuture,
       autoCheckout: d?.autoCheckout === true,
@@ -152,9 +178,15 @@ export async function computeEmployeeMonthSummary(params: {
 
   // الخصم بالفلوس بيتصفّر لو الخصومات مش مفعّلة للموظف ده (موظف بالنسبة مثلاً:
   // مفيش «قيمة يوم» أصلاً نخصم منها) — التسجيل والتنبيهات بيفضلوا شغالين.
-  const enabled = cfg.deductionsEnabled && settings.systemEnabled && dv > 0;
-  const attendanceAmount = enabled ? round2(deductions.totals.totalDays * dv) : 0;
-  const slaAmount = enabled || (settings.slaEnabled && settings.slaPenaltyAmount > 0 && cfg.deductionsEnabled)
+  //
+  // القفل الرئيسي `systemEnabled` بيقفل **الاتنين**. النسخة الأولى كانت بتخلّي فرع
+  // مخالفات الرد يعدّي من غيره، يعني المالك يقفل النظام من الإعدادات ويلاقي خصومات
+  // لسه بتتكتب — والقفل اللي بيكدب أسوأ من إنه مايكونش موجود.
+  const moneyOn = cfg.deductionsEnabled && settings.systemEnabled;
+  const attendanceAmount = moneyOn && dv > 0 ? round2(deductions.totals.totalDays * dv) : 0;
+  // خصم المخالفات مبلغ ثابت، فمش محتاج «قيمة يوم» — بيشتغل حتى لموظف بالنسبة لو
+  // المدير فعّل الخصم عنده صراحة.
+  const slaAmount = moneyOn && settings.slaEnabled && settings.slaPenaltyAmount > 0
     ? round2(slaPenaltyUnits * settings.slaPenaltyAmount)
     : 0;
 
@@ -168,6 +200,9 @@ export async function computeEmployeeMonthSummary(params: {
     dayValue: round2(dv),
     tracked: cfg.tracked,
     deductionsEnabled: cfg.deductionsEnabled,
+    moneyOn,
+    expectedDays: days.filter((d) => !d.off).length,
+    hoursMeasurable,
     deductions,
     slaViolations,
     slaPenaltyUnits,
@@ -185,7 +220,13 @@ function todayYmdCairo(): string {
   }).format(new Date());
 }
 
-/** نص سبب البند اللي بيظهر في المحاسبة وفي صفحة المرتب. */
+/**
+ * نص سبب البند اللي بيظهر في المحاسبة وفي صفحة المرتب.
+ *
+ * ⚠️ إجماليات الشرائح (تأخير/انصراف/ساعات) محسوبة **قبل** السقف اليومي، والإجمالي
+ * محسوب **بعده** — فمجموع البنود ممكن يبقى أكبر من الإجمالي. النص بيقول ده صراحة
+ * بدل ما يسيب الموظف يجمع الأرقام ويلاقيها مش مظبوطة ويفتكر إن فيه غلط.
+ */
 export function attendanceEntryReason(s: EmployeeMonthSummary): string {
   const t = s.deductions.totals;
   const parts: string[] = [];
@@ -194,7 +235,9 @@ export function attendanceEntryReason(s: EmployeeMonthSummary): string {
   if (t.earlyLeaveDays > 0) parts.push(`انصراف بدري ${t.earlyLeaveDays} يوم`);
   if (t.hoursShortfallDays > 0) parts.push(`نقص ساعات ${t.hoursShortfallDays} يوم`);
   const detail = parts.length > 0 ? parts.join('، ') : 'بدون بنود';
-  return `خصم حضور: ${detail} — إجمالي ${t.totalDays} يوم × ${s.dayValue} ج`;
+  const rawSum = round2(t.lateDays + t.earlyLeaveDays + t.hoursShortfallDays + t.absentDays);
+  const capped = rawSum > t.totalDays ? ' (بعد تطبيق السقف اليومي)' : '';
+  return `خصم حضور: ${detail} — إجمالي ${t.totalDays} يوم${capped} × ${s.dayValue} ج`;
 }
 
 export function slaEntryReason(s: EmployeeMonthSummary, settings: AttendanceSettings): string {

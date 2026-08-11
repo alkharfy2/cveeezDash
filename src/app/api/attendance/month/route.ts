@@ -37,7 +37,9 @@ export async function GET(request: NextRequest) {
     const rows = await Promise.all(
       staff.map(async (user) => {
         const s = await computeEmployeeMonthSummary({ user, monthKey, settings, shiftConfig });
-        const sla = await readSlaCount(monthKey, user.uid).catch(() => ({ count: 0, recent: [] }));
+        // `recent` بس هو اللي محتاج قراءة زيادة — العدد نفسه جوّه الملخّص، فمكنش
+        // ليه لازمة نقرا نفس المستند مرتين لكل موظف في كل فتح للصفحة.
+        const sla = await readSlaCount(monthKey, user.uid).catch(() => ({ count: s.slaViolations, recent: [] }));
         return {
           uid: s.uid,
           name: s.name,
@@ -46,6 +48,9 @@ export async function GET(request: NextRequest) {
           fixedSalary: s.fixedSalary,
           dayValue: s.dayValue,
           deductionsEnabled: s.deductionsEnabled,
+          moneyOn: s.moneyOn,
+          expectedDays: s.expectedDays,
+          hoursMeasurable: s.hoursMeasurable,
           totals: {
             ...s.deductions.totals,
             lateLabel: formatMinutes(s.deductions.totals.lateMinutes),
@@ -64,7 +69,7 @@ export async function GET(request: NextRequest) {
             excused: d.excused,
             autoCheckout: d.autoCheckout,
             reasons: d.reasons,
-            amount: Math.round(d.totalDays * s.dayValue),
+            amount: s.moneyOn ? Math.round(d.totalDays * s.dayValue) : 0,
           })),
         };
       }),

@@ -164,10 +164,17 @@ export function computeMonthDeductions(params: {
       reasons,
     };
 
-    // النظام موقوف كلياً، أو المدير عذر اليوم، أو مش يوم شغل → تسجيل بلا خصم.
-    if (!s.systemEnabled || day.excused || day.off || status === 'off') {
-      if (day.excused) totals.excusedCount++;
-      if (day.excused) reasons.push('معذور — بقرار الإدارة');
+    // المدير عذر اليوم، أو مش يوم شغل → تسجيل بلا خصم.
+    //
+    // ⚠️ `systemEnabled` **مش** بيتفحص هنا عن قصد. الإعداد ده معناه «سجّل ونبّه من
+    // غير خصم فلوس»، والقفل بيتطبّق على المبلغ في `monthly-deductions`. لما كان
+    // بيقفل الحسبة نفسها، المدير اللي بيقفل النظام عشان يراقب كان بيلاقي إجمالي
+    // التأخير صفر وكل الأيام نضيفة — يعني المراقبة اللي قفل النظام عشانها اختفت.
+    if (day.excused || day.off || status === 'off') {
+      if (day.excused) {
+        totals.excusedCount++;
+        reasons.push('معذور — بقرار الإدارة');
+      }
       out.push(base);
       continue;
     }

@@ -61,7 +61,7 @@ import {
   toPayrollTasks,
   type MonthAggregates,
 } from '@/lib/payroll';
-import { resolveSalaryTypeForMonth } from '@/lib/attendance/employee-config';
+import { resolveSalaryTypeForMonth, type EmployeeConfigInput } from '@/lib/attendance/employee-config';
 import { useAttendanceSettings } from '@/hooks/use-attendance-settings';
 import { toDate } from '@/lib/date-utils';
 import { businessYmd, businessStartOfDayMsForYmd } from '@/lib/tz';
@@ -286,7 +286,7 @@ export default function AccountingPage() {
   const designerPayouts = useMemo(() => {
     if (!users || !filteredTasks) return [];
     return users.filter(u => u.role === 'designer').map(designer => {
-      const resolved = resolveSalaryTypeForMonth(designer as never, monthKey);
+      const resolved = resolveSalaryTypeForMonth(designer as unknown as EmployeeConfigInput, monthKey);
       return buildUserPayout({
         userId: designer.uid,
         userName: designer.name || 'بدون اسم',
@@ -305,7 +305,7 @@ export default function AccountingPage() {
   const moderatorPayouts = useMemo(() => {
     if (!users || !filteredTasks) return [];
     return users.filter(u => u.role === 'moderator').map(moderator => {
-      const resolved = resolveSalaryTypeForMonth(moderator as never, monthKey);
+      const resolved = resolveSalaryTypeForMonth(moderator as unknown as EmployeeConfigInput, monthKey);
       return buildUserPayout({
         userId: moderator.uid,
         userName: moderator.name || 'بدون اسم',

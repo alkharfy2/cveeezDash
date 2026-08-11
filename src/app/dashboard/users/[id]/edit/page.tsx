@@ -444,6 +444,15 @@ export default function EditUserPage() {
                       onChange={(e) => setFormData({ ...formData, attendanceTargetHours: Number(e.target.value) })}
                     />
                     <p className="text-[11px] text-muted-foreground">صفر = الخاصية مقفولة له (للشيفت المسائي غالبًا).</p>
+                    {/* وجود المصمم مش بيتقاس: النبضة بتتبع المودريتور وقادة الفريق بس،
+                        والأنشطة كلها محادثات. لو حد حط له ساعات هدف كان هيطلع بصفر
+                        دقيقة كل يوم — الكود بيتجاهله، بس المدير لازم يعرف ليه. */}
+                    {formData.attendanceTargetHours > 0
+                      && !['moderator', 'team_leader', 'moderator_manager'].includes(formData.role) && (
+                      <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                        ⚠️ ساعات الشاشة بتتقاس للمودريتور وقادة الفريق بس. الرقم ده مش هيتطبّق على الدور ده.
+                      </p>
+                    )}
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="attDeduct" className="text-sm">خصم الفلوس</Label>

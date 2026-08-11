@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
-import { businessYmd } from '@/lib/tz';
+import { businessYmd, businessStartOfDayMsForYmd } from '@/lib/tz';
 import { ATTENDANCE_COLLECTION } from '@/lib/attendance/employee-checkin';
+import { activeMinutesFrom } from '@/lib/attendance-daily';
 
 // «نسي الانصراف» — قفل تلقائي.
 //
@@ -36,8 +37,14 @@ export async function GET(req: NextRequest) {
 
     let closed = 0;
     let scanned = 0;
+    let activityStamped = 0;
 
     for (const ymd of ymds) {
+      // «الشغل الحقيقي بيثبّت الوجود» (قرار المالك) — النص التاني من قاعدة ساعات
+      // الشاشة. النبضة بتقيس التاب المفتوح والشاشة ظاهرة بس؛ من غير السطور دي كان
+      // الحقل `activityMinutes` اللي بيقراه محرّك الخصم مش بيتكتب أبدًا، يعني
+      // موظفة كانت بترد فعلًا والنبضة وقعت كانت تخسر الوقت وتتخصم عليه.
+      const activityByUid = await activityMinutesForDay(db, ymd);
       // فلترة الحالة في الكود مش في الاستعلام: `ymd + status` كان هيحتاج فهرس
       // مركّب ينشره المالك بإيده، ومستندات اليوم الواحد عددها = عدد الموظفين.
       const snap = await db.collection(ATTENDANCE_COLLECTION).where('ymd', '==', ymd).get();
@@ -45,6 +52,15 @@ export async function GET(req: NextRequest) {
       for (const doc of snap.docs) {
         scanned++;
         const d = doc.data() as Record<string, unknown>;
+
+        // ختم دقايق الشغل الحقيقي — بيتكتب لأي يوم فيه نشاط، حتى لو الموظف مسجّلش
+        // حضور (المدير بيحتاج يشوف الرقم ده وهو بيحكم على يوم).
+        const mins = activityByUid.get(String(d.uid || doc.id.split('_').slice(1).join('_')));
+        if (mins !== undefined && Math.round(mins) !== Math.round(Number(d.activityMinutes) || 0)) {
+          await doc.ref.set({ activityMinutes: mins, activityUpdatedAt: Timestamp.now() }, { merge: true });
+          activityStamped++;
+        }
+
         if (!PRESENT.includes(String(d.status))) continue;
         if (d.checkOutAtMs) continue; // سجّل انصرافه بنفسه
         const shiftEndMs = typeof d.shiftEndMs === 'number' ? (d.shiftEndMs as number) : 0;
@@ -72,9 +88,47 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({ ok: true, scanned, closed, days: ymds });
+    return NextResponse.json({ ok: true, scanned, closed, activityStamped, days: ymds });
   } catch (err) {
     console.error('[attendance-auto-checkout] error', err);
     return NextResponse.json({ error: String(err) }, { status: 500 });
   }
+}
+
+/**
+ * دقايق الشغل الفعلي لكل موظف في يوم قاهرة — من مجموعة `activities`، بنفس تعريف
+ * «شغّال فعلاً» اللي بتعرضه شاشة المودريتور المباشرة (`activeMinutesFrom`).
+ */
+async function activityMinutesForDay(
+  db: FirebaseFirestore.Firestore,
+  ymd: string,
+): Promise<Map<string, number>> {
+  const startMs = businessStartOfDayMsForYmd(ymd);
+  const endMs = startMs + DAY_MS;
+  const byUid = new Map<string, number[]>();
+
+  try {
+    const snap = await db.collection('activities')
+      .where('createdAt', '>=', new Date(startMs))
+      .where('createdAt', '<', new Date(endMs))
+      .get();
+    snap.forEach((d) => {
+      const a = d.data() as { userId?: string; entityType?: string; createdAt?: { toMillis?: () => number } };
+      if (!a.userId || a.entityType !== 'conversation') return;
+      const ms = a.createdAt?.toMillis?.() ?? 0;
+      if (ms <= 0) return;
+      const list = byUid.get(a.userId) ?? [];
+      list.push(ms);
+      byUid.set(a.userId, list);
+    });
+  } catch (e) {
+    // مجموعة الأنشطة ممكن تكون فاضية أو الفهرس ناقص — بنرجّع خريطة فاضية بدل ما
+    // نوقّف القفل التلقائي، والنبضة لوحدها تفضل مصدر الساعات.
+    console.error('[attendance-auto-checkout] activities read failed', ymd, e);
+    return new Map();
+  }
+
+  const out = new Map<string, number>();
+  byUid.forEach((timestamps, uid) => out.set(uid, activeMinutesFrom(timestamps)));
+  return out;
 }

@@ -11,7 +11,7 @@
 //
 // العدّ في مستند واحد لكل موظف لكل شهر (`sla_violations/{monthKey}_{uid}`) عن قصد:
 // استعلام بشرطين كان هيحتاج فهرس مركّب يتنشر يدوي، والقراءة الشهرية بقت مستند واحد.
-import { Timestamp, FieldValue } from 'firebase-admin/firestore';
+import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { businessYmd } from '@/lib/tz';
 import { getShiftConfig, getCurrentShiftSlot, getOnShiftModerators } from '@/lib/shift-service';
@@ -164,27 +164,41 @@ export async function runSlaSweep(): Promise<SlaSweepResult> {
   return { scanned: convs.size, warned, escalated };
 }
 
-/** عدّاد شهري لكل موظف + آخر 20 مخالفة للعرض. */
+/** أقصى عدد مخالفات محفوظة للعرض — العدّاد نفسه مش محدود. */
+const RECENT_CAP = 20;
+
+/**
+ * عدّاد شهري لكل موظف + آخر عدد محدود من المخالفات للعرض.
+ *
+ * معاملة مش `arrayUnion`: المصفوفة لازم **تتقص**. شهر فيه مئات المخالفات كان هيكبّر
+ * المستند لحد ما يقرّب من حد الميجابايت، وساعتها الكتابة بتفشل — يعني العدّاد نفسه
+ * بيقف عن الشغل بالظبط في الشهر اللي محتاجينه فيه.
+ */
 async function recordViolation(
   monthKey: string,
   uid: string,
   name: string,
   item: SlaRecent,
 ): Promise<void> {
-  const ref = getAdminDb().collection(SLA_COUNTER_COLLECTION).doc(slaCounterId(monthKey, uid));
-  await ref.set(
-    {
-      userId: uid,
-      userName: name || null,
-      monthKey,
-      count: FieldValue.increment(1),
-      updatedAt: Timestamp.now(),
-      // arrayUnion مش مناسبة هنا (بتمنع التكرار بالمساواة الكاملة وبتكبر بلا حدود)،
-      // فالقص بيتم في قراءة المدير — العنصر بياخد ختم وقت فبيتفرز.
-      recent: FieldValue.arrayUnion(item),
-    },
-    { merge: true },
-  );
+  const db = getAdminDb();
+  const ref = db.collection(SLA_COUNTER_COLLECTION).doc(slaCounterId(monthKey, uid));
+  await db.runTransaction(async (tx) => {
+    const cur = await tx.get(ref);
+    const d = cur.exists ? (cur.data() as { count?: number; recent?: SlaRecent[] }) : null;
+    const recent = Array.isArray(d?.recent) ? d.recent : [];
+    tx.set(
+      ref,
+      {
+        userId: uid,
+        userName: name || null,
+        monthKey,
+        count: (Number(d?.count) || 0) + 1,
+        updatedAt: Timestamp.now(),
+        recent: [item, ...recent].slice(0, RECENT_CAP),
+      },
+      { merge: true },
+    );
+  });
 }
 
 /** عدد مخالفات موظف في شهر — قراءة مستند واحد، بدون فهرس. */

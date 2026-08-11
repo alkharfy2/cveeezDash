@@ -59,7 +59,7 @@ import {
   toPayrollTasks,
   type MonthAggregates,
 } from '@/lib/payroll';
-import { resolveSalaryTypeForMonth } from '@/lib/attendance/employee-config';
+import { resolveSalaryTypeForMonth, type EmployeeConfigInput } from '@/lib/attendance/employee-config';
 import { useAttendanceSettings } from '@/hooks/use-attendance-settings';
 import type { User as AppUser } from '@/lib/types';
 import { doc as fsDoc, getDoc } from 'firebase/firestore';
@@ -303,7 +303,7 @@ export default function DailyProfitsPage() {
       const uid = u.uid || u.id;
       const role = u.role as 'designer' | 'moderator';
       const userTasks = payrollTasks.filter(t => (role === 'designer' ? t.designerId : t.moderatorId) === uid);
-      const resolved = resolveSalaryTypeForMonth(u as never, monthKeyNow);
+      const resolved = resolveSalaryTypeForMonth(u as unknown as EmployeeConfigInput, monthKeyNow);
       const payout = buildUserPayout({
         userId: uid,
         userName: u.name || '',

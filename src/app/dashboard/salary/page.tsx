@@ -56,6 +56,8 @@ interface SalaryData {
     enabled: boolean;
     dayValue: number;
     totalDays: number;
+    postedAmount: number;
+    computedAmount: number;
     totalAmount: number;
     lateLabel: string;
     absentCount: number;
@@ -125,7 +127,9 @@ export default function SalaryPage() {
   const c = data.current!;
   const comm = data.commission;
   const att = data.attendanceDeductions;
-  const totalDeductions = (att?.totalAmount || 0) + (att?.slaAmount || 0);
+  // الكشف بيتبني على **المقيّد** مش على الحساب الحي، عشان بنوده تجمع للصافي بالظبط.
+  const postedDeductions = att?.postedAmount || 0;
+  const pendingDeductions = Math.max(0, (att?.computedAmount || 0) - postedDeductions);
 
   return (
     <div className="space-y-6">
@@ -169,11 +173,17 @@ export default function SalaryPage() {
           )}
           {c.ratingBonus !== 0 && <Line label="مكافأة التقييمات" value={money(c.ratingBonus)} />}
           {c.adjustmentAmount !== 0 && <Line label="تعديل الإدارة" value={money(c.adjustmentAmount)} />}
-          {totalDeductions > 0 && <Line label="خصومات الحضور والرد" value={`− ${money(totalDeductions)}`} negative />}
+          {postedDeductions > 0 && <Line label="خصومات الحضور والرد" value={`− ${money(postedDeductions)}`} negative />}
           {c.entriesNet !== 0 && <Line label="سلف / جزاءات / مكافآت" value={money(c.entriesNet)} negative={c.entriesNet < 0} />}
           <div className="border-t pt-2 flex justify-between font-semibold">
             <span>الصافي</span><span>{money(c.finalSalary)}</span>
           </div>
+          {pendingDeductions > 0 && (
+            <p className="text-xs text-muted-foreground bg-muted/50 rounded p-2 mt-2">
+              فيه {money(pendingDeductions)} خصم محسوب لسه ما اتقيّدش على المرتب — بيتقيّد مع أول تشغيل يومي للنظام،
+              وساعتها الصافي فوق هينزل بالمبلغ ده.
+            </p>
+          )}
           {!!data.unrecovered && data.unrecovered > 0 && (
             <p className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 rounded p-2 mt-2">
               فيه {money(data.unrecovered)} من الخصم الشهر ده المرتب مكفّاش يغطيه — الإدارة هي اللي تقرر ترحيله للشهر الجاي.
