@@ -1,8 +1,13 @@
 'use client';
 
-// Daily office/home check-in widget shown on the dashboard home for tracked staff.
-// Writes via the secure /api/attendance/check-in route (Admin SDK); reads today's own
-// doc live (employee_attendance is client-readable by staff) to show the current status.
+// ويدجت الحضور والانصراف اليومي على الصفحة الرئيسية للموظفين المتتبَّعين.
+// الكتابة عن طريق /api/attendance/check-in و /check-out (Admin SDK)، والقراءة الحيّة
+// لمستند اليوم بتاعه هو بس (employee_attendance مقروء للموظفين).
+//
+// الموقع: لو الموظف مفعّل عنده «تحقق الموقع» بنطلب إحداثيات الجهاز ونبعتها **خام**.
+// الحكم «ده المكتب ولا لأ» بيتاخد في السيرفر — لو المتصفح هو اللي قرّر، أي طلب
+// مصنوع باليد كان هيزوّر يوم مكتب. ولو الإذن اترفض بنسجّل الحضور برضه (قرار المالك:
+// منوقّفش الشغل) بعلامة «موقع غير مؤكد» وتنبيه للإدارة.
 import { useState } from 'react';
 import { doc, type DocumentReference } from 'firebase/firestore';
 import { useFirestore, useDoc } from '@/firebase';
@@ -11,7 +16,10 @@ import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { apiFetch } from '@/lib/api-client';
 import { businessYmd, formatBusinessTime } from '@/lib/tz';
-import { Building2, Home, Plane, AlertTriangle, Loader2, CheckCircle2, CalendarClock, type LucideIcon } from 'lucide-react';
+import {
+  Building2, Home, Plane, AlertTriangle, Loader2, CheckCircle2, CalendarClock,
+  LogOut, MapPin, MapPinOff, type LucideIcon,
+} from 'lucide-react';
 import type { User } from '@/lib/types';
 
 type CheckinStatus = 'present_offline' | 'present_online' | 'leave_planned' | 'emergency';
@@ -33,15 +41,42 @@ const STATUS_LABEL: Record<string, string> = {
   pending: 'بانتظار التسجيل',
 };
 
+const PRESENT: ReadonlySet<string> = new Set(['present_offline', 'present_online']);
+
 interface TodayDoc {
   status?: string;
   checkInAt?: { toMillis?: () => number };
+  checkOutAtMs?: number;
+  locationVerified?: boolean;
+  earlyLeaveMinutes?: number;
+  workedMinutes?: number;
+}
+
+interface GeoFix { lat: number; lng: number; accuracy: number | null }
+
+/** يطلب موقع الجهاز. بيرجّع null لو اترفض/فشل — الرفض مش بيمنع التسجيل. */
+function getFix(): Promise<GeoFix | null> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
+      }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 60_000 },
+    );
+  });
 }
 
 export function DailyCheckinWidget({ user }: { user: User }) {
   const firestore = useFirestore();
   const { toast } = useToast();
-  const [busy, setBusy] = useState<CheckinStatus | null>(null);
+  const [busy, setBusy] = useState<CheckinStatus | 'checkout' | null>(null);
+  const [locating, setLocating] = useState(false);
+
+  const requireLocation = user.attendanceProfile?.requireLocation === true;
 
   const ymd = businessYmd();
   const ref = firestore ? (doc(firestore, 'employee_attendance', `${ymd}_${user.uid}`) as DocumentReference<TodayDoc>) : null;
@@ -49,29 +84,85 @@ export function DailyCheckinWidget({ user }: { user: User }) {
 
   const current = today?.status;
   const isResolved = !!current && OPTIONS.some((o) => o.status === current);
+  const isPresent = !!current && PRESENT.has(current);
   const checkInMs = today?.checkInAt?.toMillis?.();
+  const checkedOut = !!today?.checkOutAtMs;
 
   const submit = async (status: CheckinStatus) => {
     setBusy(status);
     try {
+      // الموقع بيتطلب بس للحضور الفعلي، وبس لو مفعّل للموظف — عشان منطلبش إذن
+      // الموقع من كل الناس على كل ضغطة.
+      let location: GeoFix | null = null;
+      if (requireLocation && PRESENT.has(status)) {
+        setLocating(true);
+        location = await getFix();
+        setLocating(false);
+      }
+
       const res = await apiFetch('/api/attendance/check-in', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, location }),
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string; rejected?: boolean; late?: boolean; lateMinutes?: number };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string; rejected?: boolean; late?: boolean; lateMinutes?: number;
+        location?: { verified: boolean; reasonAr: string; distanceMeters: number | null; label: string | null } | null;
+      };
       if (res.status === 409 && data.rejected) {
-        toast({ variant: 'destructive', title: 'الحضور اتقفل', description: 'اتأخرت أكتر من ساعتين عن ميعادك — كلّم الإدارة عشان يتسجّل.' });
+        toast({ variant: 'destructive', title: 'الحضور اتقفل', description: 'اتأخرت عن ميعادك أكتر من المسموح — كلّم الإدارة عشان يتسجّل.' });
         return;
       }
       if (!res.ok) throw new Error(data?.error || 'failed');
+
+      const bits = [`اتسجّل: ${STATUS_LABEL[status]}`];
+      if (data.late) bits.push(`متأخر ${data.lateMinutes} دقيقة`);
+      if (data.location) {
+        bits.push(data.location.verified
+          ? `الموقع اتأكّد ✅${data.location.label ? ` (${data.location.label})` : ''}`
+          : `⚠️ موقع غير مؤكد — ${data.location.reasonAr}`);
+      }
+      toast({ title: 'تم ✅', description: bits.join(' · ') });
+    } catch (e) {
+      toast({ variant: 'destructive', title: 'حصل خطأ', description: (e as Error)?.message || 'حاول تاني' });
+    } finally {
+      setLocating(false);
+      setBusy(null);
+    }
+  };
+
+  const checkOut = async () => {
+    setBusy('checkout');
+    try {
+      let location: GeoFix | null = null;
+      if (requireLocation) {
+        setLocating(true);
+        location = await getFix();
+        setLocating(false);
+      }
+      const res = await apiFetch('/api/attendance/check-out', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ location }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean; message?: string; error?: string;
+        workedLabel?: string; earlyLeaveLabel?: string | null;
+      };
+      if (!res.ok) {
+        toast({ variant: 'destructive', title: 'الانصراف ماتسجّلش', description: data.message || data.error || 'حاول تاني' });
+        return;
+      }
       toast({
-        title: 'تم ✅',
-        description: data.late ? `اتسجّل: ${STATUS_LABEL[status]} (متأخر ${data.lateMinutes} دقيقة)` : `اتسجّل: ${STATUS_LABEL[status]}`,
+        title: 'مع السلامة 👋',
+        description: data.earlyLeaveLabel
+          ? `اشتغلت ${data.workedLabel} — ⚠️ انصراف بدري بـ${data.earlyLeaveLabel}`
+          : `اشتغلت ${data.workedLabel}`,
       });
     } catch (e) {
       toast({ variant: 'destructive', title: 'حصل خطأ', description: (e as Error)?.message || 'حاول تاني' });
     } finally {
+      setLocating(false);
       setBusy(null);
     }
   };
@@ -81,18 +172,27 @@ export function DailyCheckinWidget({ user }: { user: User }) {
       <CardContent className="p-4">
         <div className="flex items-center gap-2 mb-3">
           <CalendarClock className="h-5 w-5 text-emerald-600" />
-          <div>
+          <div className="min-w-0">
             <h3 className="font-semibold leading-tight">تسجيل حضور النهاردة</h3>
             {isResolved ? (
-              <p className="text-xs text-emerald-600 flex items-center gap-1">
-                <CheckCircle2 className="h-3.5 w-3.5" /> {STATUS_LABEL[current!]}
-                {checkInMs ? ` · ${formatBusinessTime(checkInMs)}` : ''} — تقدر تغيّره لو عايز
+              <p className="text-xs text-emerald-600 flex items-center gap-1 flex-wrap">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> {STATUS_LABEL[current!]}
+                {checkInMs ? ` · ${formatBusinessTime(checkInMs)}` : ''}
+                {checkedOut ? ` · انصراف ${formatBusinessTime(today?.checkOutAtMs)}` : ' — تقدر تغيّره لو عايز'}
               </p>
             ) : (
               <p className="text-xs text-muted-foreground">اختار مكانك النهاردة</p>
             )}
+            {isPresent && requireLocation && (
+              <p className={`text-xs flex items-center gap-1 mt-0.5 ${today?.locationVerified ? 'text-emerald-600' : 'text-amber-600'}`}>
+                {today?.locationVerified
+                  ? <><MapPin className="h-3.5 w-3.5" /> الموقع اتأكّد</>
+                  : <><MapPinOff className="h-3.5 w-3.5" /> الموقع مش مؤكد — الإدارة هتراجعه</>}
+              </p>
+            )}
           </div>
         </div>
+
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {OPTIONS.map((o) => {
             const active = current === o.status;
@@ -112,6 +212,26 @@ export function DailyCheckinWidget({ user }: { user: User }) {
             );
           })}
         </div>
+
+        {/* الانصراف بيظهر بس بعد حضور فعلي — من غير حضور مالوش أي معنى، والسيرفر برضه بيرفضه. */}
+        {isPresent && !checkedOut && (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={busy !== null}
+            onClick={checkOut}
+            className="w-full mt-2 gap-2"
+          >
+            {busy === 'checkout' ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogOut className="h-4 w-4" />}
+            تسجيل الانصراف
+          </Button>
+        )}
+
+        {locating && (
+          <p className="text-xs text-muted-foreground mt-2 flex items-center gap-1">
+            <Loader2 className="h-3 w-3 animate-spin" /> بنحدّد موقعك… لو رفضت الإذن الحضور هيتسجّل برضه.
+          </p>
+        )}
       </CardContent>
     </Card>
   );

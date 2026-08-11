@@ -22,6 +22,7 @@ import Link from 'next/link';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { apiFetch } from '@/lib/api-client';
+import { DAYS_ORDERED, DAY_LABELS_AR, type DayOfWeek } from '@/lib/shift-types';
 import type { User, ServiceType } from '@/lib/types';
 
 function PageSkeleton() {
@@ -58,6 +59,14 @@ export default function EditUserPage() {
     attendanceMode: 'office' as 'office' | 'remote', // الوضع الافتراضي للتسجيل السريع
     attendanceTrack: true, // تتبّع الحضور
     attendancePolicy: 'hybrid' as 'office_only' | 'hybrid', // سياسة المكتب/البيت الشهرية
+    // ── نظام أغسطس 2026 ──
+    attendanceRequireLocation: false,       // التحقق من موقع الحضور بالـGPS
+    attendanceTargetHours: 0,               // هدف ساعات الشاشة اليومي (0 = مش مفعّل)
+    attendanceStartYmd: '',                 // أول يوم يشتغل عليه النظام
+    attendanceWeeklyOffDays: [] as DayOfWeek[], // إجازته الأسبوعية (فاضي = العام)
+    attendanceDeductions: 'auto' as 'auto' | 'on' | 'off', // خصم الفلوس
+    salaryType: 'percentage' as 'percentage' | 'fixed' | 'fixed_plus_commission',
+    fixedSalary: 0,
   });
   const [brandOptions, setBrandOptions] = useState<{ id: string; label: string }[]>([]);
 
@@ -106,6 +115,16 @@ export default function EditUserPage() {
             userData.attendanceProfile?.track ??
             (userData.role === 'moderator' || userData.role === 'designer'),
           attendancePolicy: userData.attendanceProfile?.policy === 'office_only' ? 'office_only' : 'hybrid',
+          attendanceRequireLocation: userData.attendanceProfile?.requireLocation === true,
+          attendanceTargetHours: userData.attendanceProfile?.onScreenTargetHours ?? 0,
+          attendanceStartYmd: userData.attendanceProfile?.startYmd || '',
+          attendanceWeeklyOffDays: userData.attendanceProfile?.weeklyOffDays || [],
+          attendanceDeductions:
+            userData.attendanceProfile?.deductionsEnabled === true ? 'on'
+            : userData.attendanceProfile?.deductionsEnabled === false ? 'off'
+            : 'auto',
+          salaryType: userData.salaryType || 'percentage',
+          fixedSalary: userData.fixedSalary ?? 0,
         });
       } catch (error: any) {
         toast({
@@ -160,11 +179,46 @@ export default function EditUserPage() {
         updateData.managerType = null;
       }
 
-      // نوع الدوام لتتبّع الحضور عبر واتساب — للأدوار التشغيلية فقط.
+      // نوع الدوام لتتبّع الحضور — للأدوار التشغيلية فقط.
       const attendanceRoles = ['moderator', 'designer', 'team_leader', 'moderator_manager', 'designer_manager'];
       updateData.attendanceProfile = attendanceRoles.includes(formData.role)
-        ? { mode: formData.attendanceMode, track: formData.attendanceTrack, policy: formData.attendancePolicy }
+        ? {
+            mode: formData.attendanceMode,
+            track: formData.attendanceTrack,
+            policy: formData.attendancePolicy,
+            requireLocation: formData.attendanceRequireLocation,
+            onScreenTargetHours: Math.max(0, Number(formData.attendanceTargetHours) || 0),
+            startYmd: formData.attendanceStartYmd || null,
+            weeklyOffDays: formData.attendanceWeeklyOffDays,
+            deductionsEnabled:
+              formData.attendanceDeductions === 'on' ? true
+              : formData.attendanceDeductions === 'off' ? false
+              : null,
+          }
         : null;
+
+      // ── نوع الراتب ────────────────────────────────────────────────────────
+      // ممنوع التغيير في نص الشهر (قرار المالك): لو النوع اتغيّر، النوع القديم
+      // بيتحفظ ومعاه أول شهر يسري فيه الجديد، فالشهر الجاري بيفضل يتحسب بالقديم
+      // لحد ما يخلص. من غير كده، تغيير يوم 20 كان هيعيد حساب الشهر كله بأثر رجعي.
+      const storedType = user?.salaryType || 'percentage';
+      const typeChanged = formData.salaryType !== storedType;
+      updateData.salaryType = formData.salaryType;
+      updateData.fixedSalary = Math.max(0, Number(formData.fixedSalary) || 0);
+      if (typeChanged) {
+        const now = new Date();
+        const nextMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+        updateData.salaryTypeEffectiveFrom =
+          `${nextMonth.getUTCFullYear()}-${String(nextMonth.getUTCMonth() + 1).padStart(2, '0')}`;
+        // لو فيه تغيير معلّق أصلاً، «القديم» يفضل هو القديم الحقيقي — مش النوع
+        // المعلّق اللي لسه ما اشتغلش يوم واحد.
+        const hasPending = !!user?.salaryTypeEffectiveFrom
+          && user.salaryTypeEffectiveFrom > `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+        if (!hasPending) {
+          updateData.prevSalaryType = storedType;
+          updateData.prevFixedSalary = user?.fixedSalary ?? 0;
+        }
+      }
 
       await updateDoc(doc(firestore, 'users', userId), updateData);
 
@@ -323,7 +377,8 @@ export default function EditUserPage() {
               <div className="space-y-3 rounded-lg border p-3 bg-slate-50 dark:bg-slate-900/40">
                 <Label>الحضور والدوام</Label>
                 <p className="text-xs text-muted-foreground">
-                  ميعاد التسجيل موحّد 10:00 صباحًا. «هايبرد» = له نصيب أيام بيت شهريًا (نص أيام الشغل) والزيادة عنه فيها خصم؛ «مكتب دائم» = أي يوم بيت فيه خصم.
+                  ميعاد الحضور بيتحدد من شيفت الموظف (صفحة الشيفتات)، والمصمم 10:00 صباحًا.
+                  سلّم التأخير والخصم والإجازات بتتظبط من <Link href="/dashboard/attendance/settings" className="underline">إعدادات الحضور</Link>.
                 </p>
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div className="space-y-1.5">
@@ -366,6 +421,133 @@ export default function EditUserPage() {
                     </label>
                   </div>
                 </div>
+
+                <div className="grid gap-3 sm:grid-cols-3 pt-2 border-t">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="attStart" className="text-sm">النظام يبدأ من يوم</Label>
+                    <Input
+                      id="attStart"
+                      type="date"
+                      value={formData.attendanceStartYmd}
+                      onChange={(e) => setFormData({ ...formData, attendanceStartYmd: e.target.value })}
+                    />
+                    <p className="text-[11px] text-muted-foreground">الأيام اللي قبله مبتتحسبش غياب ولا خصم.</p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="attHours" className="text-sm">هدف ساعات الشاشة (يومي)</Label>
+                    <Input
+                      id="attHours"
+                      type="number"
+                      min={0}
+                      step={0.5}
+                      value={formData.attendanceTargetHours}
+                      onChange={(e) => setFormData({ ...formData, attendanceTargetHours: Number(e.target.value) })}
+                    />
+                    <p className="text-[11px] text-muted-foreground">صفر = الخاصية مقفولة له (للشيفت المسائي غالبًا).</p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="attDeduct" className="text-sm">خصم الفلوس</Label>
+                    <Select
+                      value={formData.attendanceDeductions}
+                      onValueChange={(v) => setFormData({ ...formData, attendanceDeductions: v as 'auto' | 'on' | 'off' })}
+                    >
+                      <SelectTrigger id="attDeduct"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="auto">تلقائي (حسب نوع الراتب)</SelectItem>
+                        <SelectItem value="on">مفعّل</SelectItem>
+                        <SelectItem value="off">تسجيل وتنبيهات بس</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <p className="text-[11px] text-muted-foreground">
+                      «تلقائي» = مفعّل لأصحاب «ثابت + عمولة» بس، لأن الخصم محتاج قيمة يوم من مرتب ثابت.
+                    </p>
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <Checkbox
+                    checked={formData.attendanceRequireLocation}
+                    onCheckedChange={(checked) => setFormData({ ...formData, attendanceRequireLocation: checked === true })}
+                  />
+                  <span className="text-sm">التحقق من موقع الحضور بالـGPS</span>
+                </label>
+
+                <div className="space-y-1.5">
+                  <Label className="text-sm">إجازته الأسبوعية</Label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {DAYS_ORDERED.map((day) => {
+                      const on = formData.attendanceWeeklyOffDays.includes(day);
+                      return (
+                        <Button
+                          key={day}
+                          type="button"
+                          size="sm"
+                          variant={on ? 'default' : 'outline'}
+                          onClick={() => setFormData({
+                            ...formData,
+                            attendanceWeeklyOffDays: on
+                              ? formData.attendanceWeeklyOffDays.filter((d) => d !== day)
+                              : [...formData.attendanceWeeklyOffDays, day],
+                          })}
+                        >
+                          {DAY_LABELS_AR[day]}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">سيبها فاضية عشان يمشي على الإجازة العامة للشركة.</p>
+                </div>
+              </div>
+            )}
+
+            {/* نظام الراتب — للمصمم والمودريتور */}
+            {['moderator', 'designer'].includes(formData.role) && (
+              <div className="space-y-3 rounded-lg border p-3 bg-amber-50/60 dark:bg-amber-950/20">
+                <Label>نظام الراتب</Label>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="salaryType" className="text-sm">النوع</Label>
+                    <Select
+                      value={formData.salaryType}
+                      onValueChange={(v) => setFormData({ ...formData, salaryType: v as typeof formData.salaryType })}
+                    >
+                      <SelectTrigger id="salaryType"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="percentage">نسبة من صافي الربح</SelectItem>
+                        <SelectItem value="fixed">مرتب ثابت</SelectItem>
+                        <SelectItem value="fixed_plus_commission">مرتب ثابت + عمولة شرائح</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {formData.salaryType !== 'percentage' && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="fixedSalary" className="text-sm">المرتب الثابت الشهري (جنيه)</Label>
+                      <Input
+                        id="fixedSalary"
+                        type="number"
+                        min={0}
+                        value={formData.fixedSalary}
+                        onChange={(e) => setFormData({ ...formData, fixedSalary: Number(e.target.value) })}
+                      />
+                      <p className="text-[11px] text-muted-foreground">
+                        قيمة اليوم (اللي بيتخصم منها) = المرتب ÷ أيام الشهر بعد طرح الإجازات الأسبوعية.
+                      </p>
+                    </div>
+                  )}
+                </div>
+                {/* تغيير النوع ممنوع في نص الشهر — الرسالة دي بتقول للمدير ده قبل ما يحفظ،
+                    مش بعد ما يستغرب إن الشهر الجاري ما اتغيّرش. */}
+                {user && formData.salaryType !== (user.salaryType || 'percentage') && (
+                  <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-100 dark:bg-amber-900/40 rounded p-2">
+                    ⚠️ تغيير نوع الراتب بيسري من <strong>أول الشهر الجاي</strong>. الشهر الجاري هيخلص بالنظام القديم —
+                    التغيير في نص الشهر ممنوع عشان الشهر ما يتحسبش بأثر رجعي.
+                  </p>
+                )}
+                {user?.salaryTypeEffectiveFrom && (
+                  <p className="text-xs text-muted-foreground">
+                    فيه تغيير معلّق بيبدأ من الشهر: <strong>{user.salaryTypeEffectiveFrom}</strong>
+                  </p>
+                )}
               </div>
             )}
 
