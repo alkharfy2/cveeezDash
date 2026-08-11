@@ -11,6 +11,7 @@ import type { ShiftConfig } from '@/lib/shift-types';
 import { getAttendanceSettings } from './settings-service';
 import type { AttendanceSettings } from './settings-types';
 import { ATTENDANCE_COLLECTION, isExpectedOnDay, type EmployeeAttendanceStatus } from './employee-checkin';
+import { readSlaCount } from './sla';
 import {
   computeMonthDeductions, dayValue, daysInMonthKey,
   type AttendanceDayInput, type MonthDeductionResult,
@@ -19,8 +20,6 @@ import {
   resolveEmployeeConfig, resolveSalaryTypeForMonth,
   type EmployeeConfigInput, type ResolvedSalaryType,
 } from './employee-config';
-
-export const SLA_VIOLATIONS_COLLECTION = 'sla_violations';
 
 /** معرّفات ثابتة لبنود الخصم — نفس المعرّف = تحديث مش تكرار (idempotent). */
 export const attendanceEntryId = (monthKey: string, uid: string) => `att_days_${monthKey}_${uid}`;
@@ -136,17 +135,12 @@ export async function computeEmployeeMonthSummary(params: {
 
   const deductions = computeMonthDeductions({ days, settings });
 
-  // مخالفات الرد المسجّلة للشهر ده.
+  // مخالفات الرد المسجّلة للشهر ده — مستند عدّاد واحد (بدون فهرس مركّب).
   let slaViolations = 0;
   try {
-    const snap = await db.collection(SLA_VIOLATIONS_COLLECTION)
-      .where('userId', '==', user.uid)
-      .where('monthKey', '==', monthKey)
-      .count()
-      .get();
-    slaViolations = snap.data().count;
+    slaViolations = (await readSlaCount(monthKey, user.uid)).count;
   } catch {
-    // المجموعة ممكن تكون لسه فاضية/الفهرس ناقص — مخالفات صفر أأمن من رمي الشهر كله.
+    // المجموعة ممكن تكون لسه فاضية — مخالفات صفر أأمن من رمي الشهر كله.
   }
 
   const perUnit = Math.max(1, settings.slaViolationsPerPenalty);
