@@ -22,6 +22,8 @@ import { normalizePhoneForConversationId, isLidJid } from '@/lib/gateway/normali
 import { resolveLidToPhone, sendWahaText } from '@/lib/gateway/waha-client';
 import { sendPushToUsers } from '@/lib/push-fcm';
 import { classifyAttendanceIntent, type AttendanceIntent } from './keywords';
+import { getAttendanceSettings } from './settings-service';
+import { verifyLocation, LOCATION_REASON_AR, type AttendanceSettings, type LocationVerdict } from './settings-types';
 import { getShiftConfig } from '@/lib/shift-service';
 import type { ShiftConfig, WeekSchedule, DayOfWeek } from '@/lib/shift-types';
 import type { WahaWebhookEnvelope, WahaMessagePayload } from '@/lib/types/gateway';
@@ -44,11 +46,15 @@ const ATTENDANCE_NUMBER = (process.env.ATTENDANCE_WHATSAPP_NUMBER || '').trim();
 
 // Check-in deadline is PER-EMPLOYEE: moderators from their scheduled shift start
 // (morning/evening/night via ShiftConfig), everyone else a fixed office hour.
-// After the deadline: on-time within GRACE, then "late" up to the cutoff, then CLOSED (→ absent).
+// After the deadline: on-time within the grace window, then "late" up to the cutoff, then CLOSED.
+//
+// ⚠️ The grace / cutoff / extension windows now come from `attendance_settings` so the
+// manager can retune them from the dashboard (owner decision, Aug 2026). They used to be
+// the constants GRACE_MIN=15 / LATE_CUTOFF_MIN=120 / LATE_EXTENSION_MIN=15 — the defaults
+// in DEFAULT_ATTENDANCE_SETTINGS keep behaviour identical until someone edits them, EXCEPT
+// grace which drops 15→9 so the "on time" flag agrees with the deduction ladder (a 12-minute
+// check-in cannot be shown green and still cost a quarter day).
 const DESIGNER_DEADLINE_HOUR = 10;      // designers + shift-less staff
-const GRACE_MIN = 15;                   // on-time buffer after the deadline
-const LATE_CUTOFF_MIN = 120;            // after this the check-in is CLOSED → stays absent (manager can override)
-const LATE_EXTENSION_MIN = 15;          // مد ربع ساعة (self-service extra grace)
 const MIN = 60_000;
 
 const STAFF_ROLES = ['moderator', 'designer', 'team_leader', 'moderator_manager', 'designer_manager', 'admin'];
@@ -70,6 +76,9 @@ interface StaffRef {
   shiftSchedule?: WeekSchedule; // moderators: per-day shifts → deadline; designers have none
   tracked: boolean;
   ambiguous: boolean; // same phone number on 2+ staff docs → can't attribute a check-in
+  weeklyOffDays?: DayOfWeek[]; // per-employee weekly off; empty/absent ⇒ the company-wide setting
+  requireLocation: boolean;    // office check-in must be GPS-verified
+  startYmd?: string;           // the system only applies from this Cairo date onward
 }
 
 /** Minimal tracked-employee shape for the monthly penalty cron + reports. */
@@ -110,13 +119,19 @@ async function loadStaff(force = false): Promise<{ list: StaffRef[]; byPhone: Ma
     if (u.isActive === false) return;
     const e164 = safeNormalizePhone(u.phoneNumber as string | undefined);
     if (!e164) return;
-    const ap = u.attendanceProfile as { mode?: string; track?: boolean; policy?: string } | undefined;
+    const ap = u.attendanceProfile as {
+      mode?: string; track?: boolean; policy?: string;
+      requireLocation?: boolean; weeklyOffDays?: DayOfWeek[]; startYmd?: string;
+    } | undefined;
     const mode: WorkMode = ap?.mode === 'remote' ? 'remote' : 'office';
     const policy: AttendancePolicy = ap?.policy === 'office_only' ? 'office_only' : 'hybrid';
     const role = String(u.role);
     const autoTrack = role === 'moderator' || role === 'designer';
     const tracked = ap?.track === false ? false : ap?.track === true ? true : autoTrack;
     raw.push({
+      weeklyOffDays: Array.isArray(ap?.weeklyOffDays) && ap.weeklyOffDays.length > 0 ? ap.weeklyOffDays : undefined,
+      requireLocation: ap?.requireLocation === true,
+      startYmd: typeof ap?.startYmd === 'string' && ap.startYmd ? ap.startYmd : undefined,
       uid: (u.uid as string) || d.id,
       name: (u.name as string) || 'زميلنا',
       role,
@@ -158,36 +173,85 @@ function weekdayForYmd(ymd: string): DayOfWeek {
   return businessWeekday(Date.UTC(y, m - 1, d, 12)); // noon UTC → correct Cairo weekday (DST-safe)
 }
 
-/** Deadline hour for an employee on a weekday; null = OFF (Friday, off-shift, or unconfigured moderator). */
-function deadlineHourFor(role: string, shiftSchedule: WeekSchedule | undefined, weekday: DayOfWeek, config: ShiftConfig): number | null {
-  if (weekday === 'friday') return null; // global weekly off-day (agrees with the sweep + monthly)
+/** The scheduled shift bounds for an employee on a weekday; null = OFF. */
+function shiftHoursFor(
+  role: string,
+  shiftSchedule: WeekSchedule | undefined,
+  weekday: DayOfWeek,
+  ymd: string,
+  config: ShiftConfig,
+  settings: AttendanceSettings,
+  weeklyOffDays?: DayOfWeek[],
+): { startHour: number; endHour: number } | null {
+  // Weekly off-day + official holidays are configurable now (per employee, falling back to
+  // the company-wide list). Friday used to be hard-coded in three places.
+  const offDays = weeklyOffDays && weeklyOffDays.length > 0 ? weeklyOffDays : settings.weeklyOffDays;
+  if (offDays.includes(weekday)) return null;
+  if (settings.holidays.includes(ymd)) return null;
+
   if (shiftSchedule) {
     const day = shiftSchedule[weekday];
     if (!day) return null; // scheduled worker, off today
-    const hours: number[] = [];
-    if (day.morning) hours.push(config.morning.startHour);
-    if (day.evening) hours.push(config.evening.startHour);
-    if (day.night && config.night) hours.push(config.night.startHour);
-    if (hours.length === 0) return null;
-    return Math.min(...hours); // earliest scheduled shift
+    const spans: Array<{ startHour: number; endHour: number }> = [];
+    if (day.morning) spans.push(config.morning);
+    if (day.evening) spans.push(config.evening);
+    if (day.night && config.night) spans.push(config.night);
+    if (spans.length === 0) return null;
+    // Earliest start, latest end — a moderator on two shifts is expected from the first
+    // start to the last end, which is what check-out needs to judge an early leave.
+    return {
+      startHour: Math.min(...spans.map((s) => s.startHour)),
+      endHour: Math.max(...spans.map((s) => s.endHour)),
+    };
   }
   // No schedule set: a moderator's shift is unknown → treat as OFF (don't guess 10:00 and wrongly
   // absent an evening/night moderator whose grid was never saved). Designers/others → fixed hour.
-  return role === 'moderator' ? null : DESIGNER_DEADLINE_HOUR;
+  if (role === 'moderator') return null;
+  return { startHour: DESIGNER_DEADLINE_HOUR, endHour: config.morning.endHour };
 }
 
-/** { off, deadlineMs } for an employee on a Cairo day. off ⇒ not expected (no absence). */
-function employeeDeadline(role: string, shiftSchedule: WeekSchedule | undefined, ymd: string, config: ShiftConfig): { off: boolean; deadlineMs: number } {
-  const hour = deadlineHourFor(role, shiftSchedule, weekdayForYmd(ymd), config);
-  if (hour === null) return { off: true, deadlineMs: 0 };
-  return { off: false, deadlineMs: businessStartOfDayMsForYmd(ymd) + hour * 3_600_000 };
+/** Deadline hour for an employee on a weekday; null = OFF. */
+function deadlineHourFor(
+  role: string, shiftSchedule: WeekSchedule | undefined, weekday: DayOfWeek, ymd: string,
+  config: ShiftConfig, settings: AttendanceSettings, weeklyOffDays?: DayOfWeek[],
+): number | null {
+  return shiftHoursFor(role, shiftSchedule, weekday, ymd, config, settings, weeklyOffDays)?.startHour ?? null;
+}
+
+/** { off, deadlineMs, endMs } for an employee on a Cairo day. off ⇒ not expected (no absence). */
+function employeeDeadline(
+  role: string, shiftSchedule: WeekSchedule | undefined, ymd: string,
+  config: ShiftConfig, settings: AttendanceSettings, weeklyOffDays?: DayOfWeek[],
+): { off: boolean; deadlineMs: number; endMs: number } {
+  const span = shiftHoursFor(role, shiftSchedule, weekdayForYmd(ymd), ymd, config, settings, weeklyOffDays);
+  if (!span) return { off: true, deadlineMs: 0, endMs: 0 };
+  const dayStart = businessStartOfDayMsForYmd(ymd);
+  // endHour 24 (evening shift) lands on the next Cairo midnight — that is the intended
+  // instant, and businessStartOfDayMsForYmd + 24h is DST-correct here because Egypt's
+  // transitions happen at midnight, never mid-shift.
+  return { off: false, deadlineMs: dayStart + span.startHour * 3_600_000, endMs: dayStart + span.endHour * 3_600_000 };
+}
+
+/**
+ * هل الموظف ده متوقّع منه شغل في اليوم ده؟ (يوم إجازة أسبوعية، أجازة رسمية، أو مش
+ * على شيفت ⇒ لأ). مُصدَّرة عشان محرّك الخصومات الشهري يسأل نفس السؤال بنفس المنطق —
+ * أي نسخة تانية من القاعدة دي معناها إن الغياب هيتحسب في مكان ومش هيتحسب في التاني.
+ */
+export function isExpectedOnDay(
+  role: string, shiftSchedule: WeekSchedule | undefined, ymd: string,
+  config: ShiftConfig, settings: AttendanceSettings, weeklyOffDays?: DayOfWeek[],
+): { expected: boolean; startHour: number | null; endHour: number | null } {
+  const span = shiftHoursFor(role, shiftSchedule, weekdayForYmd(ymd), ymd, config, settings, weeklyOffDays);
+  return span
+    ? { expected: true, startHour: span.startHour, endHour: span.endHour }
+    : { expected: false, startHour: null, endHour: null };
 }
 
 type Timing = 'ontime' | 'late' | 'closed';
-function classifyTiming(deadlineMs: number, nowMs: number, lateExtendedUntilMs: number): Timing {
-  const graceEnd = Math.max(deadlineMs + GRACE_MIN * MIN, lateExtendedUntilMs || 0);
+function classifyTiming(deadlineMs: number, nowMs: number, lateExtendedUntilMs: number, settings: AttendanceSettings): Timing {
+  const graceEnd = Math.max(deadlineMs + settings.graceMinutes * MIN, lateExtendedUntilMs || 0);
   if (nowMs <= graceEnd) return 'ontime';
-  if (nowMs <= deadlineMs + LATE_CUTOFF_MIN * MIN) return 'late';
+  if (nowMs <= deadlineMs + settings.lateCutoffMinutes * MIN) return 'late';
   return 'closed';
 }
 
@@ -198,11 +262,11 @@ function cairoMinuteOfDay(nowMs: number): number {
 }
 
 /** The sweep only needs Firestore work near a shift/designer deadline (through the cutoff). */
-function sweepActive(nowMs: number, config: ShiftConfig): boolean {
+function sweepActive(nowMs: number, config: ShiftConfig, settings: AttendanceSettings): boolean {
   const now = cairoMinuteOfDay(nowMs);
   const starts = [config.morning.startHour, config.evening.startHour, DESIGNER_DEADLINE_HOUR];
   if (config.night) starts.push(config.night.startHour);
-  const windowMin = GRACE_MIN + LATE_CUTOFF_MIN + 30; // deadline .. cutoff + buffer
+  const windowMin = settings.graceMinutes + settings.lateCutoffMinutes + 30; // deadline .. cutoff + buffer
   return starts.some((h) => now >= h * 60 && now <= h * 60 + windowMin);
 }
 
@@ -321,7 +385,8 @@ async function recordCheckin(
 
   const now = Timestamp.now();
   const config = await getShiftConfig();
-  const dl = employeeDeadline(emp.role, emp.shiftSchedule, ctx.ymd, config);
+  const settings = await getAttendanceSettings();
+  const dl = employeeDeadline(emp.role, emp.shiftSchedule, ctx.ymd, config, settings, emp.weeklyOffDays);
 
   // Resolve a bare "حاضر" to the employee's expected mode.
   const status: EmployeeAttendanceStatus =
@@ -380,8 +445,8 @@ async function recordCheckin(
     // Anchor to the LATER of (deadline, previous extension, now) so a request sent AFTER the
     // deadline still yields a real +15 min grace instead of an already-past extension. But CAP it
     // at the absolute cutoff so stacked extensions can never let someone evade the absent mark.
-    let until = Math.max(dl.off ? ctx.nowMs : dl.deadlineMs, prevUntil, ctx.nowMs) + LATE_EXTENSION_MIN * MIN;
-    if (!dl.off) until = Math.min(until, dl.deadlineMs + LATE_CUTOFF_MIN * MIN);
+    let until = Math.max(dl.off ? ctx.nowMs : dl.deadlineMs, prevUntil, ctx.nowMs) + settings.lateExtensionMinutes * MIN;
+    if (!dl.off) until = Math.min(until, dl.deadlineMs + settings.lateCutoffMinutes * MIN);
     await ref.set(
       {
         ...base,
@@ -403,7 +468,7 @@ async function recordCheckin(
   let lateMinutes = 0;
   if ((status === 'present_offline' || status === 'present_online') && !dl.off) {
     const lu = typeof existing?.lateExtendedUntilMs === 'number' ? (existing.lateExtendedUntilMs as number) : 0;
-    const timing = classifyTiming(dl.deadlineMs, ctx.nowMs, lu);
+    const timing = classifyTiming(dl.deadlineMs, ctx.nowMs, lu, settings);
     if (timing === 'closed') {
       await ref.set(touch, { merge: true }); // record the attempt only; don't set present
       return { reason: 'closed', replyText: CLOSED_REPLY };
@@ -457,7 +522,15 @@ export async function recordCheckinForUser(params: {
   phone?: string | null;
   nowMs?: number;
   shiftSchedule?: WeekSchedule;
-}): Promise<{ status: EmployeeAttendanceStatus; wasLateCorrection: boolean; rejected?: boolean; late?: boolean; lateMinutes?: number }> {
+  weeklyOffDays?: DayOfWeek[];
+  /** Raw GPS fix from the browser. NEVER trust a client-computed "I'm at the office". */
+  location?: { lat: number; lng: number; accuracy?: number | null } | null;
+  /** This employee's office check-in is supposed to be GPS-verified. */
+  requireLocation?: boolean;
+}): Promise<{
+  status: EmployeeAttendanceStatus; wasLateCorrection: boolean; rejected?: boolean;
+  late?: boolean; lateMinutes?: number; location?: LocationVerdict;
+}> {
   const db = getAdminDb();
   const nowMs = params.nowMs ?? Date.now();
   const ymd = businessYmd(nowMs);
@@ -475,15 +548,29 @@ export async function recordCheckinForUser(params: {
     return { status: params.status, wasLateCorrection: false, rejected: true };
   }
 
+  const settings = await getAttendanceSettings();
+
+  // Location verdict is computed HERE, on the server, from the raw fix. The browser only
+  // reports coordinates — if it decided "verified" itself, one crafted request would forge
+  // an office day. (A spoofed GPS extension can still lie about the coordinates; that limit
+  // is inherent to browser geolocation and was accepted by the owner.)
+  let locationVerdict: LocationVerdict | undefined;
+  const isPresent = params.status === 'present_offline' || params.status === 'present_online';
+  if (isPresent && (params.requireLocation || params.location)) {
+    locationVerdict = verifyLocation(params.location, settings);
+  }
+
   // Timing (present only): CLOSED past the cutoff → reject (don't set present).
   let late = false;
   let lateMinutes = 0;
-  if (params.status === 'present_offline' || params.status === 'present_online') {
+  let shiftEndMs = 0;
+  if (isPresent) {
     const config = await getShiftConfig();
-    const dl = employeeDeadline(params.role, params.shiftSchedule, ymd, config);
+    const dl = employeeDeadline(params.role, params.shiftSchedule, ymd, config, settings, params.weeklyOffDays);
+    shiftEndMs = dl.endMs;
     if (!dl.off) {
       const lu = typeof existing?.lateExtendedUntilMs === 'number' ? (existing.lateExtendedUntilMs as number) : 0;
-      const timing = classifyTiming(dl.deadlineMs, nowMs, lu);
+      const timing = classifyTiming(dl.deadlineMs, nowMs, lu, settings);
       if (timing === 'closed') {
         await ref.set(
           { uid: params.uid, name: params.name, role: params.role, ymd, updatedAt: now, history: FieldValue.arrayUnion({ at: now, intent: params.source, status: 'rejected_closed', text: '' }) },
@@ -516,8 +603,29 @@ export async function recordCheckinForUser(params: {
     lateMinutes: late ? lateMinutes : FieldValue.delete(),
     history: FieldValue.arrayUnion({ at: now, intent: params.source, status: params.status, text: '' }),
   };
+  if (shiftEndMs > 0) write.shiftEndMs = shiftEndMs; // انصراف: نهاية الشيفت المتوقّعة
+  if (locationVerdict) {
+    write.locationVerified = locationVerdict.verified;
+    write.locationReason = locationVerdict.reason;
+    write.locationDistanceMeters = locationVerdict.distanceMeters ?? FieldValue.delete();
+    write.locationLabel = locationVerdict.locationLabel ?? FieldValue.delete();
+    // الإحداثيات الخام بتتحفظ عشان المدير يقدر يراجع نزاع — مش عشان الحسبة.
+    write.locationFix = params.location
+      ? { lat: params.location.lat, lng: params.location.lng, accuracy: params.location.accuracy ?? null }
+      : FieldValue.delete();
+  }
   if (wasAbsent) write.lateCorrection = true;
   await ref.set(write, { merge: true });
+
+  // حضور «من المكتب» من غير تأكيد موقع لموظف مطلوب منه التأكيد: بيتسجّل عادي (قرار
+  // المالك — مننعش الشغل)، بس المدير لازم يعرف عشان يحكم بنفسه.
+  if (params.requireLocation && locationVerdict && !locationVerdict.verified) {
+    await notifyManagers(
+      '📍 حضور بموقع غير مؤكد',
+      `${params.name} (${roleLabel(params.role)}) سجّل حضور والموقع مش متأكد — ${LOCATION_REASON_AR[locationVerdict.reason]}.`,
+      params.uid,
+    );
+  }
 
   if (wasAbsent) {
     await notifyManagers(
@@ -526,7 +634,70 @@ export async function recordCheckinForUser(params: {
       params.uid,
     );
   }
-  return { status: params.status, wasLateCorrection: wasAbsent, late, lateMinutes: late ? lateMinutes : 0 };
+  return { status: params.status, wasLateCorrection: wasAbsent, late, lateMinutes: late ? lateMinutes : 0, location: locationVerdict };
+}
+
+/**
+ * تسجيل الانصراف. بيكتب على نفس مستند اليوم، وبيحسب دقايق الانصراف البدري مقارنة
+ * بنهاية شيفت الموظف.
+ *
+ * انصراف من غير حضور مرفوض — لأنه كان هيخلّي اليوم «موجود بصفر دقيقة»، وده أسوأ من
+ * ما يتسجّلش أصلاً: الغياب بيختفي والخصم بيبقى صفر.
+ */
+export async function recordCheckoutForUser(params: {
+  uid: string;
+  name: string;
+  role: string;
+  source: string;
+  nowMs?: number;
+  shiftSchedule?: WeekSchedule;
+  weeklyOffDays?: DayOfWeek[];
+  location?: { lat: number; lng: number; accuracy?: number | null } | null;
+}): Promise<
+  | { ok: true; earlyLeaveMinutes: number; workedMinutes: number }
+  | { ok: false; error: 'not-checked-in' | 'already-checked-out' }
+> {
+  const db = getAdminDb();
+  const nowMs = params.nowMs ?? Date.now();
+  const ymd = businessYmd(nowMs);
+  const ref = db.collection(ATTENDANCE_COLLECTION).doc(`${ymd}_${params.uid}`);
+  const snap = await ref.get();
+  const existing = snap.exists ? (snap.data() as Record<string, unknown>) : null;
+  const status = existing?.status as EmployeeAttendanceStatus | undefined;
+
+  if (!existing || !status || !['present_offline', 'present_online'].includes(status)) {
+    return { ok: false, error: 'not-checked-in' };
+  }
+  if (existing.checkOutAtMs) return { ok: false, error: 'already-checked-out' };
+
+  const config = await getShiftConfig();
+  const settings = await getAttendanceSettings();
+  const dl = employeeDeadline(params.role, params.shiftSchedule, ymd, config, settings, params.weeklyOffDays);
+  // نهاية الشيفت المخزّنة وقت الحضور هي المرجع؛ لو مش موجودة (تسجيل قديم) نحسبها دلوقتي.
+  const endMs = typeof existing.shiftEndMs === 'number' ? (existing.shiftEndMs as number) : dl.endMs;
+  const earlyLeaveMinutes = endMs > 0 && nowMs < endMs ? Math.max(1, Math.round((endMs - nowMs) / MIN)) : 0;
+
+  const checkInMs = (existing.checkInAt as Timestamp | undefined)?.toMillis() ?? nowMs;
+  const workedMinutes = Math.max(0, Math.round((nowMs - checkInMs) / MIN));
+  const now = Timestamp.now();
+
+  await ref.set(
+    {
+      checkOutAt: now,
+      checkOutAtMs: nowMs,
+      checkOutSource: params.source,
+      earlyLeaveMinutes,
+      workedMinutes,
+      checkOutLocationFix: params.location
+        ? { lat: params.location.lat, lng: params.location.lng, accuracy: params.location.accuracy ?? null }
+        : FieldValue.delete(),
+      updatedAt: now,
+      history: FieldValue.arrayUnion({ at: now, intent: params.source, status: 'checked_out', text: '' }),
+    },
+    { merge: true },
+  );
+
+  return { ok: true, earlyLeaveMinutes, workedMinutes };
 }
 
 // ---- Inbound webhook entry point (from the WAHA route) --------------------------
@@ -603,16 +774,23 @@ export async function runAttendanceSweep(): Promise<SweepResult> {
   const nowMs = Date.now();
   const ymd = businessYmd(nowMs);
 
-  if (!ATTENDANCE_SESSION) return { ymd, skipped: 'not-configured' };
-  if (businessWeekday(nowMs) === 'friday') return { ymd, skipped: 'friday' };
-
   // Cheap early-exit outside every shift/designer deadline window → NO Firestore reads.
   const config = await getShiftConfig();
-  if (!sweepActive(nowMs, config)) return { ymd, skipped: 'outside-window' };
+  const settings = await getAttendanceSettings();
+  if (!settings.systemEnabled) return { ymd, skipped: 'system-disabled' };
+  if (settings.holidays.includes(ymd)) return { ymd, skipped: 'holiday' }; // أجازة رسمية للكل
+  if (!sweepActive(nowMs, config, settings)) return { ymd, skipped: 'outside-window' };
 
   const { list } = await loadStaff(true); // fresh: pick up new hires / shift changes immediately
-  const tracked = list.filter((s) => s.tracked);
-  if (tracked.length === 0) return { ymd, skipped: 'no-tracked' };
+  // مين متوقّع منه شغل النهاردة أصلاً؟ الفلترة دي بقت **قبل** استعلام اليوم عن قصد:
+  // إجازة الأسبوع بقت لكل موظف على حدة، فالخروج المبكر العام على «الجمعة» مابقاش
+  // صح — وبدونه كنا هنعمل استعلام على employee_attendance كل دقيقة يوم الإجازة.
+  const tracked = list.filter(
+    (s) => s.tracked && !s.ambiguous
+      && (!s.startYmd || ymd >= s.startYmd)
+      && !employeeDeadline(s.role, s.shiftSchedule, ymd, config, settings, s.weeklyOffDays).off,
+  );
+  if (tracked.length === 0) return { ymd, skipped: 'nobody-expected' };
 
   const db = getAdminDb();
   const snap = await db.collection(ATTENDANCE_COLLECTION).where('ymd', '==', ymd).get();
@@ -627,17 +805,15 @@ export async function runAttendanceSweep(): Promise<SweepResult> {
 
   for (const emp of tracked) {
     try {
-      if (emp.ambiguous) continue; // duplicate phone — don't remind/absent (can't attribute)
-
-      const { off, deadlineMs } = employeeDeadline(emp.role, emp.shiftSchedule, ymd, config);
-      if (off) continue; // not scheduled today → not expected
+      // off / ambiguous / before-start already filtered out above.
+      const { deadlineMs } = employeeDeadline(emp.role, emp.shiftSchedule, ymd, config, settings, emp.weeklyOffDays);
 
       // Fast skip from the (stale) batch read to avoid a transaction per employee every tick.
       const doc = byUid.get(emp.uid);
       const status = doc?.status as EmployeeAttendanceStatus | undefined;
       if (status && TERMINAL.has(status)) continue; // already resolved
       const staleUntil = typeof doc?.lateExtendedUntilMs === 'number' ? (doc.lateExtendedUntilMs as number) : 0;
-      if (nowMs < Math.max(deadlineMs + GRACE_MIN * MIN, staleUntil)) continue; // not due for a nudge yet
+      if (nowMs < Math.max(deadlineMs + settings.graceMinutes * MIN, staleUntil)) continue; // not due for a nudge yet
 
       const ref = db.collection(ATTENDANCE_COLLECTION).doc(`${ymd}_${emp.uid}`);
 
@@ -650,8 +826,8 @@ export async function runAttendanceSweep(): Promise<SweepResult> {
         const st = d?.status as EmployeeAttendanceStatus | undefined;
         if (st && TERMINAL.has(st)) return 'none'; // present/leave/emergency/absent already
         const lu = typeof d?.lateExtendedUntilMs === 'number' ? (d.lateExtendedUntilMs as number) : 0;
-        const graceEnd = Math.max(deadlineMs + GRACE_MIN * MIN, lu);
-        const cutoff = deadlineMs + LATE_CUTOFF_MIN * MIN;
+        const graceEnd = Math.max(deadlineMs + settings.graceMinutes * MIN, lu);
+        const cutoff = deadlineMs + settings.lateCutoffMinutes * MIN;
         const rMs = typeof d?.reminderSentAtMs === 'number' ? (d.reminderSentAtMs as number) : null;
         if (nowMs >= cutoff) {
           tx.set(ref, {
@@ -673,18 +849,21 @@ export async function runAttendanceSweep(): Promise<SweepResult> {
         return 'none';
       });
 
+      // الواتساب بقى **اختياري**: التسجيل الأساسي بقى من الداش بورد، فلو رقم الواتساب
+      // مش متظبط لازم الغياب والتنبيهات يفضلوا شغالين. الجملة `if (!ATTENDANCE_SESSION)
+      // return` اللي كانت فوق كانت بتوقّف الكنس كله — يعني مفيش غياب بيتسجّل خالص.
       if (action === 'remind') {
-        await sendAttendanceText(ATTENDANCE_SESSION, emp.digits, buildReminderMessage(emp.name));
+        if (ATTENDANCE_SESSION) await sendAttendanceText(ATTENDANCE_SESSION, emp.digits, buildReminderMessage(emp.name));
         await sendPushToUsers({
           userIds: [emp.uid],
           title: '⏰ سجّل حضورك',
-          body: 'متنسيش تبعت حضورك على واتساب النهاردة.',
+          body: 'متنسيش تسجّل حضورك النهاردة من الداش بورد.',
           event: 'employee_absent',
           link: '/dashboard',
         });
         reminded++;
       } else if (action === 'absent') {
-        await sendAttendanceText(ATTENDANCE_SESSION, emp.digits, confirmText('absent'));
+        if (ATTENDANCE_SESSION) await sendAttendanceText(ATTENDANCE_SESSION, emp.digits, confirmText('absent'));
         await notifyManagers('🚫 غياب موظف', `${emp.name} (${roleLabel(emp.role)}) اتسجّل غياب النهاردة بعد ما معملش حضور.`, emp.uid);
         absented++;
       }

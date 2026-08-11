@@ -2,48 +2,88 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireStaff } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { recordCheckinForUser } from '@/lib/attendance/employee-checkin';
+import { getAttendanceSettings } from '@/lib/attendance/settings-service';
+import { resolveEmployeeConfig } from '@/lib/attendance/employee-config';
+import { LOCATION_REASON_AR } from '@/lib/attendance/settings-types';
 import type { WeekSchedule } from '@/lib/shift-types';
+import type { EmployeeConfigInput } from '@/lib/attendance/employee-config';
 
 // POST /api/attendance/check-in — the logged-in employee records THEIR OWN daily check-in
 // from the dashboard button. Identity comes from the verified token (op.uid), never the body.
 // Writes employee_attendance via the Admin SDK (that collection is rules write:false).
+//
+// The body may carry a RAW GPS fix ({lat,lng,accuracy}). The verdict ("is this the office?")
+// is computed server-side from the company's configured coordinates — the client never gets
+// to assert it.
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const ALLOWED = new Set(['present_offline', 'present_online', 'leave_planned', 'emergency']);
 
+interface CheckInBody {
+  status?: string;
+  location?: { lat?: unknown; lng?: unknown; accuracy?: unknown } | null;
+}
+
 export async function POST(request: NextRequest) {
   const op = await requireStaff(request);
   if (op instanceof NextResponse) return op; // 401/403 from the guard
 
-  const body = (await request.json().catch(() => ({}))) as { status?: string };
+  const body = (await request.json().catch(() => ({}))) as CheckInBody;
   const status = String(body?.status || '');
   if (!ALLOWED.has(status)) {
     return NextResponse.json({ error: 'bad-status' }, { status: 400 });
   }
 
-  // Gate on tracking + read the expected mode (same logic as loadStaff).
   const userSnap = await getAdminDb().collection('users').doc(op.uid).get();
   const u = (userSnap.exists ? userSnap.data() : {}) as Record<string, unknown>;
-  const ap = u.attendanceProfile as { mode?: string; track?: boolean } | undefined;
-  const autoTrack = op.role === 'moderator' || op.role === 'designer';
-  const tracked = ap?.track === false ? false : ap?.track === true ? true : autoTrack;
-  if (!tracked) return NextResponse.json({ error: 'not-tracked' }, { status: 403 });
-  const expectedMode: 'office' | 'remote' = ap?.mode === 'remote' ? 'remote' : 'office';
+  const settings = await getAttendanceSettings();
+  const cfg = resolveEmployeeConfig({ ...(u as unknown as EmployeeConfigInput), uid: op.uid, role: op.role }, settings);
+  if (!cfg.tracked) return NextResponse.json({ error: 'not-tracked' }, { status: 403 });
 
   const res = await recordCheckinForUser({
     uid: op.uid,
     name: (u.name as string) || op.name,
     role: op.role,
     status: status as 'present_offline' | 'present_online' | 'leave_planned' | 'emergency',
-    expectedMode,
+    expectedMode: cfg.expectedMode,
     source: 'dashboard',
     shiftSchedule: u.shiftSchedule as WeekSchedule | undefined,
+    weeklyOffDays: cfg.weeklyOffDays,
+    requireLocation: cfg.requireLocation,
+    location: parseFix(body.location),
   });
 
   // Past the cutoff → the check-in is closed (stays absent, needs a manager override).
   if (res.rejected) {
     return NextResponse.json({ ok: false, rejected: true, error: 'closed' }, { status: 409 });
   }
-  return NextResponse.json({ ok: true, status: res.status, late: res.late, lateMinutes: res.lateMinutes });
+  return NextResponse.json({
+    ok: true,
+    status: res.status,
+    late: res.late,
+    lateMinutes: res.lateMinutes,
+    // The employee sees the location outcome immediately — an unverified office day that
+    // silently reaches the manager as a flag would look like an accusation out of nowhere.
+    location: res.location
+      ? {
+          verified: res.location.verified,
+          reason: res.location.reason,
+          reasonAr: LOCATION_REASON_AR[res.location.reason],
+          distanceMeters: res.location.distanceMeters,
+          label: res.location.locationLabel,
+        }
+      : null,
+  });
+}
+
+/** يقبل الإحداثيات الخام بس — أي حكم على «ده المكتب ولا لأ» بيتاخد في السيرفر. */
+function parseFix(raw: CheckInBody['location']): { lat: number; lng: number; accuracy: number | null } | null {
+  if (!raw) return null;
+  const lat = Number(raw.lat);
+  const lng = Number(raw.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  const acc = Number(raw.accuracy);
+  return { lat, lng, accuracy: Number.isFinite(acc) ? acc : null };
 }

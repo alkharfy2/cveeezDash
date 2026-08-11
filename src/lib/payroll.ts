@@ -1,7 +1,16 @@
 // مصدر وحيد لمعادلة الرواتب (نسبة / مرتب ثابت).
 // تستخدمه صفحة المحاسبة (الحساب الحيّ للأدمن) و /api/my-earnings (صفحة الموظف "نسبتك الان")
 // عشان رقم الموظف يطابق رقم المدير بالظبط — ممنوع تكرار المعادلة في مكانين.
-import type { UserPayout, SalaryAdjustment, PayrollEntry, PayrollEntryType } from './types/financial';
+import type { UserPayout, SalaryAdjustment, PayrollEntry, PayrollEntryType, CommissionTierBreakdown } from './types/financial';
+import type { CommissionTier } from './attendance/settings-types';
+
+/**
+ * أنواع الراتب:
+ *  - percentage            = نسبة من صافي الربح (النظام الأصلي: مصمم 30% / مودريتور 20%)
+ *  - fixed                 = مرتب ثابت بلا عمولة
+ *  - fixed_plus_commission = مرتب ثابت + عمولة شرائح على عدد التاسكات (نظام أغسطس 2026)
+ */
+export type SalaryType = 'percentage' | 'fixed' | 'fixed_plus_commission';
 
 // النسب الافتراضية للنظام الجديد: المصمم 30% + المودريتور 20% من صافي الربح (الباقي 50% للمالك)
 export const DEFAULT_DESIGNER_PERCENTAGE = 30;
@@ -69,6 +78,74 @@ export interface PayrollTask {
   financialPaid?: number;
   services?: unknown[];
   clientFeedback?: { rating?: number } | null;
+  /**
+   * وقت إنشاء المهمة — **مطلوب لعمولة الشرائح** لأن النسبة بتتحدد بترتيب المهمة
+   * في الشهر («التاسك رقم 22 بتاعك»). من غيره الترتيب بيبقى ترتيب الاستعلام،
+   * وده معناه إن نفس الشهر ممكن يطلع عمولتين مختلفتين في صفحتين مختلفتين.
+   */
+  createdAtMs?: number;
+}
+
+/**
+ * عمولة الشرائح التصاعدية: كل مهمة بتاخد نسبة الشريحة اللي وقع فيها **ترتيبها**
+ * في الشهر — مش نسبة واحدة على الشهر كله (قرار المالك، أغسطس 2026).
+ *
+ * `taskNetProfits` = صافي ربح كل مهمة (بعد نصيبها من الإعلان) **مرتّبة زمنياً**.
+ * المهام قبل أول شريحة (1..fromTask−1) عمولتها صفر — مغطّاة بالمرتب الثابت.
+ */
+export function computeTieredCommission(
+  taskNetProfits: number[],
+  tiers: CommissionTier[],
+): { commission: number; taskCount: number; freeTasks: number; topPercent: number; breakdown: CommissionTierBreakdown[] } {
+  const sorted = [...tiers].sort((a, b) => a.fromTask - b.fromTask);
+  const freeTasks = sorted.length > 0 ? Math.max(0, sorted[0].fromTask - 1) : taskNetProfits.length;
+
+  const acc = new Map<number, CommissionTierBreakdown>();
+  let commission = 0;
+  let topPercent = 0;
+
+  taskNetProfits.forEach((net, i) => {
+    const position = i + 1; // ترتيب المهمة في الشهر (1-based)
+    const tier = sorted.find((t) => position >= t.fromTask && (t.toTask === null || position <= t.toTask));
+    if (!tier || !(tier.percent > 0)) return;
+
+    const base = Math.max(0, net);
+    const amount = base * (tier.percent / 100);
+    commission += amount;
+    if (tier.percent > topPercent) topPercent = tier.percent;
+
+    const row = acc.get(tier.fromTask) ?? {
+      percent: tier.percent, fromTask: tier.fromTask, toTask: tier.toTask,
+      tasks: 0, base: 0, amount: 0,
+    };
+    row.tasks += 1;
+    row.base += base;
+    row.amount += amount;
+    acc.set(tier.fromTask, row);
+  });
+
+  return {
+    commission,
+    taskCount: taskNetProfits.length,
+    freeTasks,
+    topPercent,
+    breakdown: [...acc.values()].sort((a, b) => a.fromTask - b.fromTask),
+  };
+}
+
+/**
+ * صافي ربح كل مهمة على حدة، بنفس معادلة توزيع الإعلان المستخدمة على مستوى الموظف
+ * في `buildUserPayout` — فمجموع الأنصبة دي بيساوي نصيب الموظف بالظبط، والفرق بين
+ * «إجمالي العمولة» و«صافي ربحه» ما بيبقاش فيه تسريب.
+ */
+function perTaskNetProfits(tasks: PayrollTask[], agg: MonthAggregates): number[] {
+  return tasks.map((t) => {
+    const paid = t.financialPaid || 0;
+    const adShare = agg.model.adByRevenue
+      ? (agg.totalMonthRevenue > 0 ? agg.totalCostPool * (paid / agg.totalMonthRevenue) : 0)
+      : agg.adCostPerTask;
+    return Math.max(0, paid - adShare);
+  });
 }
 
 // المُجمّعات على مستوى الشهر (تُحسب مرة واحدة وتُمرَّر لكل موظف).
@@ -86,8 +163,10 @@ export interface BuildUserPayoutParams {
   role: 'designer' | 'moderator';
   userTasks: PayrollTask[];          // مهام هذا الموظف المدفوعة لهذا الشهر فقط
   customPercentage?: number | null;
-  salaryType?: 'percentage' | 'fixed';
+  salaryType?: SalaryType;
   fixedSalary?: number;
+  /** شرائح العمولة من إعدادات الحضور — مطلوبة لـ salaryType === 'fixed_plus_commission'. */
+  commissionTiers?: CommissionTier[];
   agg: MonthAggregates;
 }
 
@@ -112,6 +191,45 @@ export function buildUserPayout(p: BuildUserPayoutParams): UserPayout {
   const netProfit = Math.max(0, totalRevenue - adCost);
 
   const defaultPct = p.role === 'designer' ? model.designerPct : model.moderatorPct;
+
+  // ── مرتب ثابت + عمولة شرائح (نظام أغسطس 2026 للمودريتور) ──────────────────────
+  //    الثابت بيتدفع كامل حتى في شهر الخسارة (زي فرع الثابت تحت)، والعمولة بتتصفّر
+  //    في الخسارة زي أي نسبة (نفس قاعدة zeroOnLoss). خصومات الحضور مش هنا — بتتطبّق
+  //    فوق الناتج ده كبنود payroll_entries عن طريق applyEntries، عشان تظهر مفصّلة
+  //    للموظف والمدير وتفضل قابلة للإعفاء اليدوي.
+  //
+  //    ملاحظة: مكافأة التقييمات (±1% من صافي الربح) **مش** مطبّقة على النظام ده — هي
+  //    مصمّمة لموظف دخله كله نسبة، وعلى مرتب ثابت كانت هتضيف تأرجح كبير مش متفق عليه.
+  if (!model.isPastMonth && p.salaryType === 'fixed_plus_commission') {
+    const fixed = Math.max(0, p.fixedSalary || 0);
+    const ordered = [...p.userTasks].sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0));
+    const tiers = p.commissionTiers ?? [];
+    const comm = (model.zeroOnLoss && agg.isLoss) || tiers.length === 0
+      ? { commission: 0, taskCount: ordered.length, freeTasks: 0, topPercent: 0, breakdown: [] }
+      : computeTieredCommission(perTaskNetProfits(ordered, agg), tiers);
+
+    return {
+      userId: p.userId,
+      userName: p.userName || 'بدون اسم',
+      servicesCount,
+      totalRevenue,
+      advertisingCost: adCost,
+      netProfit,
+      salary: fixed + comm.commission,
+      percentage: comm.topPercent,
+      defaultPercentage: defaultPct,
+      isCustomPercentage: false,
+      isFixedPlusCommission: true,
+      fixedBase: fixed,
+      commission: comm.commission,
+      commissionTaskCount: comm.taskCount,
+      commissionFreeTasks: comm.freeTasks,
+      commissionBreakdown: comm.breakdown,
+      ratingBonus: 0,
+      ratingExcellent: 0,
+      ratingNegative: 0,
+    };
+  }
 
   // ── مرتب ثابت (مثل سارة ناصر): مبلغ شهري ثابت، لا نسبة، ولا يُصفّر في شهر الخسارة.
   //    (النظام القديم لا يدعم الثابت — يُرجَّع للنسبة القديمة.)

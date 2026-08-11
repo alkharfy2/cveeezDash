@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { getFirestore, Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { getShiftConfig, getCurrentShiftSlot } from '@/lib/shift-service';
 import { isFirestoreQuotaError, FIRESTORE_QUOTA_MESSAGE } from '@/lib/firestore-errors';
+import { businessYmd } from '@/lib/tz';
+import { ATTENDANCE_COLLECTION } from '@/lib/attendance/employee-checkin';
 import type { WeekSchedule } from '@/lib/shift-types';
 
 export const runtime = 'nodejs';
@@ -34,6 +36,13 @@ interface HeartbeatBody {
 }
 
 const TRACKED_ROLES = new Set(['moderator', 'team_leader', 'moderator_manager']);
+
+/**
+ * أقصى فجوة بين نبضتين لسه بتتحسب «قعدة متصلة» — النبضة كل ~3 دقايق، فالسقف ده
+ * بيسمح بنبضة ضايعة واحدة. لاب توب اتقفل ساعتين بيرجع بنبضة فجوتها ساعتين، ومن
+ * غير السقف كان هياخد الساعتين دول وجود على الشاشة.
+ */
+const MAX_PRESENCE_GAP_MS = 6 * 60_000;
 
 // Per-user cache of the (rarely changing) identity fields this route needs. Without it every beat
 // paid a `users/{uid}` read on top of the presence read+write — and with one beat per moderator per
@@ -133,6 +142,30 @@ export async function POST(req: NextRequest) {
       activeConversationId: body.activeConversationId ?? prev.activeConversationId ?? null,
       updatedAt: now,
     }, { merge: true });
+
+    // ── وجود على الشاشة (الشيفت المسائي) ──────────────────────────────────────
+    // بنجمّع دقايق «التاب مفتوح والشاشة ظاهرة» على مستند حضور اليوم نفسه، لأن
+    // moderator_presence بيحمل الحالة اللحظية بس — مفيش سجل تاريخي نقدر نبني منه
+    // ساعات شهر فات. الزيادة ذرّية (increment) فنبضتين متوازيتين مش هيدوسوا بعض،
+    // والدقايق دي هي مدخل خصم «نقص الساعات».
+    const prevBeatMs = (prev.lastHeartbeatAt as Timestamp | undefined)?.toMillis?.() ?? 0;
+    const nowMs = now.toMillis();
+    if (status === 'online' && prevBeatMs > 0) {
+      const gap = nowMs - prevBeatMs;
+      // نفس اليوم بالقاهرة فقط — نبضة عابرة لمنتصف الليل مش هنوزّعها على يومين.
+      if (gap > 0 && gap <= MAX_PRESENCE_GAP_MS && businessYmd(prevBeatMs) === businessYmd(nowMs)) {
+        const ymd = businessYmd(nowMs);
+        await db.collection(ATTENDANCE_COLLECTION).doc(`${ymd}_${decoded.uid}`).set(
+          {
+            uid: decoded.uid,
+            ymd,
+            onScreenMinutes: FieldValue.increment(gap / 60_000),
+            onScreenUpdatedAt: now,
+          },
+          { merge: true },
+        );
+      }
+    }
 
     return NextResponse.json({ ok: true, tracked: true, status, scheduledShift: shift, isOnScheduledShift });
   } catch (err) {

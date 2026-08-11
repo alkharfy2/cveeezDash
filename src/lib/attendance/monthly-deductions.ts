@@ -1,0 +1,270 @@
+// تجميع شهر كامل لموظف واحد: يقرا مستندات الحضور، يحوّلها لمدخلات المحرّك النقي،
+// ويطلع الأيام المخصومة + الفلوس + بنود payroll_entries المطلوبة.
+//
+// المصدر الوحيد اللي بتقرا منه تلات جهات: كرون الخصم الشهري، صفحة الحضور عند المدير،
+// وصفحة «المرتب» عند الموظف. الحسبة النقية نفسها في `deductions.ts` — الملف ده مسؤول
+// عن القراءة من Firestore وربط الإعدادات ببعضها بس.
+import { Timestamp } from 'firebase-admin/firestore';
+import { getAdminDb } from '@/lib/firebase-admin';
+import { getShiftConfig } from '@/lib/shift-service';
+import type { ShiftConfig } from '@/lib/shift-types';
+import { getAttendanceSettings } from './settings-service';
+import type { AttendanceSettings } from './settings-types';
+import { ATTENDANCE_COLLECTION, isExpectedOnDay, type EmployeeAttendanceStatus } from './employee-checkin';
+import {
+  computeMonthDeductions, dayValue, daysInMonthKey,
+  type AttendanceDayInput, type MonthDeductionResult,
+} from './deductions';
+import {
+  resolveEmployeeConfig, resolveSalaryTypeForMonth,
+  type EmployeeConfigInput, type ResolvedSalaryType,
+} from './employee-config';
+
+export const SLA_VIOLATIONS_COLLECTION = 'sla_violations';
+
+/** معرّفات ثابتة لبنود الخصم — نفس المعرّف = تحديث مش تكرار (idempotent). */
+export const attendanceEntryId = (monthKey: string, uid: string) => `att_days_${monthKey}_${uid}`;
+export const slaEntryId = (monthKey: string, uid: string) => `att_sla_${monthKey}_${uid}`;
+/** بند النظام القديم (نصاب أيام البيت) — بيتشال لأصحاب النظام الجديد. */
+export const legacyQuotaEntryId = (monthKey: string, uid: string) => `attendance_${monthKey}_${uid}`;
+
+export interface EmployeeMonthSummary {
+  uid: string;
+  name: string;
+  role: string;
+  monthKey: string;
+  salaryType: ResolvedSalaryType;
+  fixedSalary: number;
+  /** قيمة اليوم بالجنيه (0 لو مفيش مرتب ثابت). */
+  dayValue: number;
+  tracked: boolean;
+  deductionsEnabled: boolean;
+  deductions: MonthDeductionResult;
+  slaViolations: number;
+  /** عدد وحدات الخصم = floor(المخالفات ÷ العدد المطلوب لكل خصم). */
+  slaPenaltyUnits: number;
+  amounts: {
+    attendance: number; // خصم أيام الحضور بالجنيه
+    sla: number;        // خصم مخالفات الرد بالجنيه
+    total: number;
+  };
+}
+
+function tsToMs(v: unknown): number {
+  const t = v as { toMillis?: () => number; seconds?: number; _seconds?: number } | null;
+  if (!t) return 0;
+  if (typeof t.toMillis === 'function') return t.toMillis();
+  if (typeof t.seconds === 'number') return t.seconds * 1000;
+  if (typeof t._seconds === 'number') return t._seconds * 1000;
+  return 0;
+}
+
+/**
+ * يقرا مستندات الشهر لموظف واحد ويرجّع الملخّص الكامل.
+ *
+ * القراءة بـ`getAll` على معرّفات محسوبة (مش استعلام) عن قصد: المستندات معرّفها
+ * `{ymd}_{uid}` فمفيش داعي لفهرس، والتكلفة ثابتة = عدد أيام الشهر.
+ */
+export async function computeEmployeeMonthSummary(params: {
+  user: EmployeeConfigInput & { name?: string };
+  monthKey: string;
+  settings?: AttendanceSettings;
+  shiftConfig?: ShiftConfig;
+}): Promise<EmployeeMonthSummary> {
+  const db = getAdminDb();
+  const { user, monthKey } = params;
+  const settings = params.settings ?? (await getAttendanceSettings());
+  const shiftConfig = params.shiftConfig ?? (await getShiftConfig());
+
+  const cfg = resolveEmployeeConfig(user, settings, monthKey);
+  const { salaryType, fixedSalary } = resolveSalaryTypeForMonth(user, monthKey);
+
+  const totalDays = daysInMonthKey(monthKey);
+  const ymds = Array.from({ length: totalDays }, (_, i) => `${monthKey}-${String(i + 1).padStart(2, '0')}`);
+  const refs = ymds.map((ymd) => db.collection(ATTENDANCE_COLLECTION).doc(`${ymd}_${user.uid}`));
+  const snaps = await db.getAll(...refs);
+
+  const byYmd = new Map<string, Record<string, unknown>>();
+  snaps.forEach((s) => {
+    if (!s.exists) return;
+    const d = s.data() as Record<string, unknown>;
+    if (typeof d.ymd === 'string') byYmd.set(d.ymd, d);
+  });
+
+  const shiftSchedule = (user as { shiftSchedule?: Parameters<typeof isExpectedOnDay>[1] }).shiftSchedule;
+
+  const days: AttendanceDayInput[] = ymds.map((ymd) => {
+    const d = byYmd.get(ymd);
+    const { expected } = isExpectedOnDay(user.role, shiftSchedule, ymd, shiftConfig, settings, cfg.weeklyOffDays);
+
+    // قبل تاريخ بدء النظام على الموظف ده = مش يوم شغل بالنسبة للخصم (بس بيفضل معروض).
+    const beforeStart = !!cfg.startYmd && ymd < cfg.startYmd;
+    // بكرة وما بعده — الشهر الجاري لسه بيجري، ومينفعش يوم لسه ماجاش يتحسب غياب.
+    const inFuture = ymd > todayYmdCairo();
+
+    // «قاعدة أون سكرين» بتتحسب بالأكرم من الاتنين: دقايق التاب المفتوح (من النبضة)
+    // أو دقايق الشغل الحقيقي المسجّلة. الشغل بيثبّت الوجود (قرار المالك) — يعني
+    // موظفة كانت بترد فعلاً وقت ما النبضة وقعت مش المفروض تخسر الوقت ده.
+    const onScreen = Math.max(
+      Number(d?.onScreenMinutes) || 0,
+      Number(d?.activeMinutes) || 0,
+    );
+
+    return {
+      ymd,
+      status: d?.status as EmployeeAttendanceStatus | undefined,
+      lateMinutes: Number(d?.lateMinutes) || 0,
+      earlyLeaveMinutes: Number(d?.earlyLeaveMinutes) || 0,
+      onScreenMinutes: onScreen,
+      targetHours: cfg.onScreenTargetHours,
+      excused: d?.excused === true,
+      off: !expected || beforeStart || inFuture,
+      autoCheckout: d?.autoCheckout === true,
+    };
+  });
+
+  const deductions = computeMonthDeductions({ days, settings });
+
+  // مخالفات الرد المسجّلة للشهر ده.
+  let slaViolations = 0;
+  try {
+    const snap = await db.collection(SLA_VIOLATIONS_COLLECTION)
+      .where('userId', '==', user.uid)
+      .where('monthKey', '==', monthKey)
+      .count()
+      .get();
+    slaViolations = snap.data().count;
+  } catch {
+    // المجموعة ممكن تكون لسه فاضية/الفهرس ناقص — مخالفات صفر أأمن من رمي الشهر كله.
+  }
+
+  const perUnit = Math.max(1, settings.slaViolationsPerPenalty);
+  const slaPenaltyUnits = settings.slaEnabled ? Math.floor(slaViolations / perUnit) : 0;
+
+  const dv = salaryType === 'fixed_plus_commission' || salaryType === 'fixed'
+    ? dayValue(fixedSalary, monthKey, cfg.weeklyOffDays)
+    : 0;
+
+  // الخصم بالفلوس بيتصفّر لو الخصومات مش مفعّلة للموظف ده (موظف بالنسبة مثلاً:
+  // مفيش «قيمة يوم» أصلاً نخصم منها) — التسجيل والتنبيهات بيفضلوا شغالين.
+  const enabled = cfg.deductionsEnabled && settings.systemEnabled && dv > 0;
+  const attendanceAmount = enabled ? round2(deductions.totals.totalDays * dv) : 0;
+  const slaAmount = enabled || (settings.slaEnabled && settings.slaPenaltyAmount > 0 && cfg.deductionsEnabled)
+    ? round2(slaPenaltyUnits * settings.slaPenaltyAmount)
+    : 0;
+
+  return {
+    uid: user.uid,
+    name: user.name || 'بدون اسم',
+    role: user.role,
+    monthKey,
+    salaryType,
+    fixedSalary,
+    dayValue: round2(dv),
+    tracked: cfg.tracked,
+    deductionsEnabled: cfg.deductionsEnabled,
+    deductions,
+    slaViolations,
+    slaPenaltyUnits,
+    amounts: { attendance: attendanceAmount, sla: slaAmount, total: round2(attendanceAmount + slaAmount) },
+  };
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function todayYmdCairo(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+}
+
+/** نص سبب البند اللي بيظهر في المحاسبة وفي صفحة المرتب. */
+export function attendanceEntryReason(s: EmployeeMonthSummary): string {
+  const t = s.deductions.totals;
+  const parts: string[] = [];
+  if (t.absentCount > 0) parts.push(`غياب ${t.absentCount} يوم (${t.absentDays} يوم خصم)`);
+  if (t.lateDays > 0) parts.push(`تأخير ${t.lateDays} يوم`);
+  if (t.earlyLeaveDays > 0) parts.push(`انصراف بدري ${t.earlyLeaveDays} يوم`);
+  if (t.hoursShortfallDays > 0) parts.push(`نقص ساعات ${t.hoursShortfallDays} يوم`);
+  const detail = parts.length > 0 ? parts.join('، ') : 'بدون بنود';
+  return `خصم حضور: ${detail} — إجمالي ${t.totalDays} يوم × ${s.dayValue} ج`;
+}
+
+export function slaEntryReason(s: EmployeeMonthSummary, settings: AttendanceSettings): string {
+  return `خصم تأخير الرد: ${s.slaViolations} مخالفة (كل ${settings.slaViolationsPerPenalty} مخالفة = ${settings.slaPenaltyAmount} ج)`;
+}
+
+/**
+ * كتابة/تحديث/حذف بنود الخصم لموظف في شهر. بيحترم الإعفاء اليدوي (waived) زي كرون
+ * النصاب القديم بالظبط، وبيمسح البند لو الخصم بقى صفر عشان ما يفضلش أثر قديم.
+ */
+export async function upsertDeductionEntries(
+  s: EmployeeMonthSummary,
+  settings: AttendanceSettings,
+): Promise<{ attendance: 'set' | 'cleared' | 'waived' | 'noop'; sla: 'set' | 'cleared' | 'waived' | 'noop' }> {
+  const db = getAdminDb();
+
+  async function apply(id: string, amount: number, reason: string) {
+    const ref = db.collection('payroll_entries').doc(id);
+    const existing = await ref.get();
+    if (existing.exists && existing.data()?.waived === true) return 'waived' as const;
+    if (amount > 0) {
+      await ref.set(
+        {
+          userId: s.uid,
+          monthKey: s.monthKey,
+          type: 'penalty',
+          amount,
+          reason,
+          source: 'attendance_auto',
+          createdAt: (existing.exists ? existing.data()?.createdAt : null) ?? Timestamp.now(),
+          updatedAt: Timestamp.now(),
+          createdBy: 'system',
+          createdByName: 'نظام الحضور',
+        },
+        { merge: true },
+      );
+      return 'set' as const;
+    }
+    if (existing.exists) {
+      await ref.delete();
+      return 'cleared' as const;
+    }
+    return 'noop' as const;
+  }
+
+  const attendance = await apply(attendanceEntryId(s.monthKey, s.uid), s.amounts.attendance, attendanceEntryReason(s));
+  const sla = await apply(slaEntryId(s.monthKey, s.uid), s.amounts.sla, slaEntryReason(s, settings));
+
+  // النظام الجديد بيلغي خصم نصاب أيام البيت (قرار المالك) — لو فيه بند قديم متعلّق
+  // بالموظف ده نشيله، وإلا كان هيتخصم مرتين على نفس السلوك.
+  if (s.salaryType === 'fixed_plus_commission') {
+    const legacy = db.collection('payroll_entries').doc(legacyQuotaEntryId(s.monthKey, s.uid));
+    const snap = await legacy.get();
+    if (snap.exists && snap.data()?.waived !== true) await legacy.delete();
+  }
+
+  return { attendance, sla };
+}
+
+/** كل الموظفين اللي النظام بيتتبعهم (قراءة طازة — بيستخدمها الكرون). */
+export async function loadTrackedEmployees(settings: AttendanceSettings): Promise<Array<EmployeeConfigInput & { name: string; shiftSchedule?: unknown }>> {
+  const snap = await getAdminDb().collection('users').where('isActive', '==', true).get();
+  const out: Array<EmployeeConfigInput & { name: string; shiftSchedule?: unknown }> = [];
+  snap.forEach((d) => {
+    const u = d.data() as Record<string, unknown>;
+    const user = {
+      ...(u as unknown as EmployeeConfigInput),
+      uid: (u.uid as string) || d.id,
+      role: String(u.role || ''),
+      name: (u.name as string) || 'بدون اسم',
+      shiftSchedule: u.shiftSchedule,
+    };
+    if (resolveEmployeeConfig(user, settings).tracked) out.push(user);
+  });
+  return out;
+}
+
+export { tsToMs };

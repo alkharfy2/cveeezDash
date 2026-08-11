@@ -2,17 +2,27 @@ import { NextRequest, NextResponse } from 'next/server';
 import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { businessYmd } from '@/lib/tz';
-import { getTrackedStaff, type EmployeeAttendanceStatus } from '@/lib/attendance/employee-checkin';
+import { getShiftConfig } from '@/lib/shift-service';
+import { type EmployeeAttendanceStatus } from '@/lib/attendance/employee-checkin';
 import { computeMonthlyAttendance } from '@/lib/attendance/monthly';
+import { getAttendanceSettings } from '@/lib/attendance/settings-service';
+import { resolveEmployeeConfig } from '@/lib/attendance/employee-config';
+import {
+  computeEmployeeMonthSummary, upsertDeductionEntries, loadTrackedEmployees,
+  legacyQuotaEntryId,
+} from '@/lib/attendance/monthly-deductions';
 import type { AttendancePolicy } from '@/lib/types/user';
 
-// Daily: recompute the office/home monthly quota for the CURRENT Cairo month and upsert each
-// tracked employee's attendance PENALTY as a `payroll_entries` doc (type 'penalty', deterministic
-// id attendance_{monthKey}_{uid} → idempotent; amount 0 → the prior auto penalty is removed).
-// That entry feeds the salary math + «نسبتك الان» automatically. Runs 18:00 UTC (within the Cairo
-// day, so the last-of-month run still captures that day). NEVER touches a finalized month, and
-// RESPECTS a manager waiver (waived:true). Also reconciles orphans: clears an auto penalty for
-// anyone no longer tracked (deactivated / track=false / duplicate-phone) so no stale deduction lingers.
+// كرون يومي: يعيد حساب خصومات الحضور للشهر الجاري (بتوقيت القاهرة) ويكتبها كبنود
+// `payroll_entries` بمعرّفات ثابتة → idempotent، وبتغذّي المرتب وصفحة «المرتب» تلقائياً.
+//
+// نظامين شغالين جنب بعض عن قصد:
+//   • النظام الجديد (salaryType = fixed_plus_commission): سلّم تأخير/غياب/انصراف/ساعات
+//     من `attendance_settings`، والخصم = أيام × قيمة اليوم. وبيلغي بند النصاب القديم.
+//   • النظام القديم (نسبة / مرتب ثابت): نصاب أيام البيت 200ج/يوم زي ما هو — عشان
+//     تغيير النظام ما يمسّش حد لسه على الاتفاق القديم (زي دينا).
+//
+// مبيلمسش شهر معتمد (finalized)، وبيحترم الإعفاء اليدوي (waived).
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -38,12 +48,15 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ ok: true, monthKey, skippedFinalized: true });
     }
 
-    const totalDays = daysInMonth(monthKey);
-    const staff = await getTrackedStaff();
+    const settings = await getAttendanceSettings();
+    const shiftConfig = await getShiftConfig();
+    const staff = await loadTrackedEmployees(settings);
     const trackedUids = new Set(staff.map((s) => s.uid));
 
-    // Compute + upsert/delete one employee's penalty entry. Respects a manager waiver.
-    async function applyFor(uid: string, policy: AttendancePolicy): Promise<'penalized' | 'cleared' | 'waived' | 'noop'> {
+    const totalDays = daysInMonth(monthKey);
+
+    /** النظام القديم: نصاب أيام البيت (200ج لكل يوم فوق النصاب). */
+    async function applyLegacyQuota(uid: string, policy: AttendancePolicy): Promise<string> {
       const refs = Array.from({ length: totalDays }, (_, i) =>
         db.collection('employee_attendance').doc(`${monthKey}-${String(i + 1).padStart(2, '0')}_${uid}`),
       );
@@ -55,9 +68,9 @@ export async function GET(req: NextRequest) {
         if (dd.ymd) statusByYmd[dd.ymd] = dd.status as EmployeeAttendanceStatus;
       });
       const agg = computeMonthlyAttendance({ monthKey, policy, statusByYmd });
-      const entryRef = db.collection('payroll_entries').doc(`attendance_${monthKey}_${uid}`);
+      const entryRef = db.collection('payroll_entries').doc(legacyQuotaEntryId(monthKey, uid));
       const existing = await entryRef.get();
-      if (existing.exists && existing.data()?.waived === true) return 'waived'; // honor manager waiver
+      if (existing.exists && existing.data()?.waived === true) return 'waived';
       if (agg.penalty > 0) {
         await entryRef.set(
           {
@@ -82,22 +95,33 @@ export async function GET(req: NextRequest) {
       return 'noop';
     }
 
-    let penalized = 0;
-    let cleared = 0;
-    let waived = 0;
+    let newModel = 0;
+    let legacy = 0;
+    let totalDeducted = 0;
+    const errors: string[] = [];
+
     for (const emp of staff) {
       try {
-        const r = await applyFor(emp.uid, emp.policy);
-        if (r === 'penalized') penalized++;
-        else if (r === 'cleared') cleared++;
-        else if (r === 'waived') waived++;
+        const summary = await computeEmployeeMonthSummary({ user: emp, monthKey, settings, shiftConfig });
+        if (summary.salaryType === 'fixed_plus_commission' || summary.deductionsEnabled) {
+          await upsertDeductionEntries(summary, settings);
+          totalDeducted += summary.amounts.total;
+          newModel++;
+        } else {
+          const cfg = resolveEmployeeConfig(emp, settings, monthKey);
+          const policy: AttendancePolicy = emp.attendanceProfile?.policy === 'office_only' ? 'office_only' : 'hybrid';
+          void cfg;
+          await applyLegacyQuota(emp.uid, policy);
+          legacy++;
+        }
       } catch (e) {
         console.error('[attendance-monthly] per-employee error', emp.uid, e);
+        errors.push(emp.uid);
       }
     }
 
-    // Reconcile orphans: an auto penalty for someone no longer tracked must be cleared
-    // (track=false / deactivated / ambiguous). Honor waivers. One month-scoped query, no index.
+    // Reconcile orphans: an auto entry for someone no longer tracked must be cleared
+    // (track=false / deactivated). Honors waivers. One month-scoped query, no index.
     let orphansCleared = 0;
     try {
       const monthEntries = await db.collection('payroll_entries').where('monthKey', '==', monthKey).get();
@@ -112,7 +136,11 @@ export async function GET(req: NextRequest) {
       console.error('[attendance-monthly] reconcile error', e);
     }
 
-    return NextResponse.json({ ok: true, monthKey, tracked: staff.length, penalized, cleared, waived, orphansCleared });
+    return NextResponse.json({
+      ok: true, monthKey, tracked: staff.length,
+      newModel, legacy, totalDeducted: Math.round(totalDeducted), orphansCleared,
+      errors: errors.length ? errors : undefined,
+    });
   } catch (err) {
     console.error('[attendance-monthly] error', err);
     return NextResponse.json({ error: String(err) }, { status: 500 });

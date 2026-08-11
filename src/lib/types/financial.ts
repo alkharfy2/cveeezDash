@@ -26,6 +26,16 @@ export interface PaymentVerificationLog {
   updatedAt: Timestamp;
 }
 
+// سطر واحد من تفصيل عمولة الشرائح (نظام المرتب الثابت + العمولة، أغسطس 2026).
+export interface CommissionTierBreakdown {
+  percent: number;
+  fromTask: number;
+  toTask: number | null;
+  tasks: number;   // عدد مهام الموظف اللي وقعت في الشريحة دي
+  base: number;    // مجموع صافي ربحها بعد الإعلان
+  amount: number;  // base × percent%
+}
+
 // خصم/إضافة يدوية على راتب موظف لشهر معيّن (موجب = إضافة، سالب = خصم)
 export interface SalaryAdjustment {
   mode: 'amount' | 'percent';
@@ -52,6 +62,13 @@ export interface UserPayout {
   ratingExcellent?: number; // عدد التقييمات الممتازة في الشهر
   ratingNegative?: number; // عدد التقييمات السلبية في الشهر
   isFixedSalary?: boolean; // موظف بمرتب ثابت (لا نسبة) — salary = المرتب الثابت
+  // ── نظام «مرتب ثابت + عمولة شرائح» (أغسطس 2026) ──────────────────────────────
+  isFixedPlusCommission?: boolean;
+  fixedBase?: number;              // الجزء الثابت من الراتب
+  commission?: number;             // إجمالي عمولة الشرائح (مدمجة في salary)
+  commissionTaskCount?: number;    // عدد مهام الشهر المحسوبة
+  commissionFreeTasks?: number;    // المهام قبل أول شريحة (عمولتها صفر)
+  commissionBreakdown?: CommissionTierBreakdown[];
   /**
    * الجزء من الخصم/السلفة اللي الراتب مكفّاش لتغطيته الشهر ده.
    *
