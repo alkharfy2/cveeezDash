@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
+import { apiFetch } from '@/lib/api-client';
 import { Sparkles, Loader2, CheckCircle } from 'lucide-react';
 
 interface AIConversationDialogProps {
@@ -38,7 +39,9 @@ export function AIConversationDialog({ onDataExtracted }: AIConversationDialogPr
     setAnalyzing(true);
 
     try {
-      const response = await fetch('/api/analyze-conversation', {
+      // apiFetch, not fetch: the route now requires a staff identity, and
+      // apiFetch is what attaches the Firebase ID token.
+      const response = await apiFetch('/api/analyze-conversation', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

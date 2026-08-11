@@ -72,6 +72,7 @@ import { ScopedConversation } from '@/components/whatsapp/scoped-conversation';
 import { TaskComments } from '@/components/tasks/TaskComments';
 import { FilePreviewModal } from '@/components/tasks/FilePreviewModal';
 import { TransferTaskDialog } from '@/components/tasks/TransferTaskDialog';
+import { HarvestReviewDialog } from '@/components/tasks/HarvestReviewDialog';
 import { createInvoiceFromTask } from '@/lib/invoice-service';
 import { ExportTaskPDFButton } from '@/components/dashboard/export-pdf-button';
 import { DetailsTab, FilesTab, DeliveryTab, FinancialTab } from './_components';
@@ -1115,6 +1116,27 @@ export default function TaskDetailsPage() {
                     )}
                   </Button>
                 </>
+              )}
+
+              {/* «اسحب البيانات» — deliberately placed BEFORE «توليد السيرة».
+                  That is the order of the job: gather what the client already
+                  told us, then build. Tasks born from QuickCreate, the funnel
+                  or a night sale arrive with every client field null, and until
+                  now the only way to fill them was to read the chat and retype
+                  it. */}
+              {(user?.role === 'designer' || user?.role === 'moderator' || user?.role === 'admin'
+                || user?.role === 'team_leader' || user?.role === 'moderator_manager'
+                || user?.role === 'designer_manager') && (
+                <HarvestReviewDialog
+                  taskId={task.id}
+                  conversationId={whatsappConvId || task.conversationId}
+                  onSaved={(written) => {
+                    // The page holds the task in local state (no live snapshot),
+                    // so patch it rather than leaving the form showing stale
+                    // values the moderator just replaced.
+                    setTask((prev: any) => (prev ? { ...prev, ...written } : prev));
+                  }}
+                />
               )}
 
               {(user?.role === 'designer' || user?.role === 'moderator' || user?.role === 'admin') && (

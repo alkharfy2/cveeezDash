@@ -2,10 +2,22 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
 import { getGeminiKey } from '@/lib/gemini-keys';
+import { requireStaff } from '@/lib/api-auth';
 
 export async function POST(request: NextRequest) {
   const limited = rateLimit(getClientIp(request), { maxRequests: 10, windowMs: 60_000 });
   if (limited) return limited;
+
+  // This route was UNAUTHENTICATED: an IP rate limit was the only thing between
+  // the open internet and a Gemini call on our key pool. 10 requests/minute per
+  // IP is not a defence — it is a rate card, and this project has already had a
+  // Gemini key run dry. Anyone could also feed it arbitrary text and read the
+  // model's answer, which makes it a free proxy to our paid quota.
+  //
+  // Its single caller is the moderator-facing AIConversationDialog, which is
+  // behind the dashboard login anyway, so requiring staff costs nothing.
+  const op = await requireStaff(request);
+  if (op instanceof NextResponse) return op;
 
   try {
     const { conversation } = await request.json();

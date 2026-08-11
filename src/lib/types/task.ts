@@ -252,6 +252,24 @@ export interface Task {
   clientLinkedIn?: string;
   clientCountry?: string;
   clientBirthYear?: number;
+  /**
+   * Three CV inputs the system has always collected but never had anywhere to
+   * put. The funnel gathers them into `funnelState.vars`, and the CV-file
+   * importer returns them from an uploaded PDF, but `Task` had no home for
+   * them — so every path that produced a task dropped them on the floor, and
+   * the moderator re-asked the client for information they had already given.
+   *
+   * `clientIndustry` in particular was being LOST SILENTLY: it is part of
+   * `CvDataInput` and the site's bridge schema strips unknown keys without
+   * complaining, so nothing ever reported the loss.
+   *
+   * Optional and additive — no existing task needs a backfill, and the
+   * Firestore rules for `tasks` gate delivery and financial fields only, not a
+   * field whitelist, so writing these needs no rules change.
+   */
+  clientIndustry?: string;
+  englishLevel?: string;
+  achievements?: string;
   services: Service[];
   designerId: string;
   moderatorId: string;
