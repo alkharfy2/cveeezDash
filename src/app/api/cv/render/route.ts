@@ -109,12 +109,13 @@ export async function POST(req: NextRequest) {
   const stage: string[] = [];
 
   try {
-    // Absolute origin, NOT a relative path. Chromium loads the @font-face TTFs
-    // over HTTP from this origin, and it has no system fonts and no notion of
-    // "the current site" — a relative URL resolves to nothing, every family
-    // falls back, and Arabic prints as tofu. Critically, that failure throws
-    // NOTHING: the render succeeds and produces a broken document. This one
-    // argument is the single most dangerous line in the file.
+    // Used ONLY to resolve the watermark logo — the fonts do not come from
+    // here. They are embedded as data: URIs (render/fonts-server.ts) precisely
+    // so that nothing about this render depends on a reachable, correctly-
+    // configured origin. Do not "restore" URL-based fonts on the strength of
+    // this argument existing: over HTTP they are CORS-blocked under
+    // page.setContent and fall back silently to tofu on any host without system
+    // fonts. Reproduce with GATE_NO_CORS=1 npx tsx scripts/cv-gate.ts.
     const origin = req.nextUrl.origin;
 
     stage.push('build-html');
