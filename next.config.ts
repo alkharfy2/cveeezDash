@@ -89,6 +89,30 @@ const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: false,
   },
+  /**
+   * Keep the headless-Chromium pair OUT of the webpack bundle.
+   *
+   * @sparticuz/chromium ships a ~50MB brotli-packed binary that it unpacks to
+   * /tmp at runtime and resolves by filesystem path. Bundling it rewrites those
+   * paths and the launch fails at RUNTIME with an opaque executablePath error —
+   * not at build time. puppeteer-core must stay external for the same reason.
+   *
+   * Next traces per-route, so this weight lands only in the one CV render
+   * function, not in every serverless function in the app.
+   */
+  serverExternalPackages: ['puppeteer-core', '@sparticuz/chromium'],
+  /**
+   * Ship the CV fonts INSIDE the render function.
+   *
+   * Next does not bundle `public/` into serverless functions — the CDN serves
+   * it — so `fs.readFileSync('public/fonts/...')` works locally and throws on
+   * Vercel. The render path reads these TTFs from disk to embed them as data:
+   * URIs (see src/lib/cv-v2/render/fonts-server.ts for why they are not fetched
+   * over HTTP), so they must travel with the function.
+   */
+  outputFileTracingIncludes: {
+    '/api/cv/render': ['./public/fonts/cv-v2/**'],
+  },
   eslint: {
     ignoreDuringBuilds: false,
   },

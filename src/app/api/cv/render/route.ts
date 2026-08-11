@@ -1,0 +1,168 @@
+/**
+ * POST /api/cv/render — Profile + Document → a real PDF, rendered in-house.
+ *
+ * This is the dashboard's own render backend. It exists because the dashboard
+ * had NO way to produce a genuine CV: the only PDF capability in the repo is
+ * jspdf + html2canvas, which rasterises the page into an image. An image has no
+ * text layer, so an applicant tracking system extracts nothing from it — an
+ * "ATS CV" produced that way is unreadable by the exact software it is named
+ * after. That is not a quality gap, it is a broken product.
+ *
+ * ENGINE: the CV is server-rendered to HTML by the SAME React component tree
+ * that draws the on-screen preview (src/lib/cv-v2/render), then printed by
+ * headless Chromium. Two consequences, both load-bearing:
+ *
+ *   1. Arabic shapes correctly. The browser's text engine does bidi and
+ *      cursive joining properly; PDF-primitive renderers do not (react-pdf's
+ *      Arabic ligature bug is still open upstream). This is why the site
+ *      migrated off react-pdf onto Chromium, and why we inherit that choice
+ *      rather than re-litigate it.
+ *   2. The PDF cannot drift from the preview, because there is only one
+ *      renderer. What the moderator approves on screen is what the client gets.
+ *
+ * NOT a copy of the site's /api/cv-v2/render-pdf: that route is the paid
+ * consumer export path and is ~70% entitlement logic (watermark tiers, template
+ * paywall, a 3-download lifetime cap, per-CV unlocks). None of that applies to
+ * a moderator producing a CV the client already bought through a human. We call
+ * `buildCvHtml`, which the site extracted for exactly this reason.
+ */
+
+import { NextRequest, NextResponse } from 'next/server';
+import { requireStaff } from '@/lib/api-auth';
+import { ProfileSchema, DocumentSchema } from '@/lib/cv-v2/schema';
+import { buildCvHtml } from '@/lib/cv-v2/render/build-cv-html';
+import { launchCvBrowser } from '@/lib/cv-v2/render/launch-browser';
+import { resolvePageSettings } from '@/lib/cv-v2/tokens';
+
+export const runtime = 'nodejs';
+export const maxDuration = 60;
+
+/**
+ * A CV profile + document is a few KB. Anything past this is not a CV, and
+ * checking the header costs nothing compared to booting Chromium for it.
+ */
+const MAX_BODY_BYTES = 1_000_000;
+
+export async function POST(req: NextRequest) {
+  const op = await requireStaff(req);
+  if (op instanceof NextResponse) return op;
+
+  if (Number(req.headers.get('content-length') || 0) > MAX_BODY_BYTES) {
+    return NextResponse.json({ error: 'payload_too_large' }, { status: 413 });
+  }
+
+  let body: { profile?: unknown; document?: unknown; language?: unknown; atsMode?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'bad_json' }, { status: 400 });
+  }
+
+  const profileParsed = ProfileSchema.safeParse(body.profile);
+  if (!profileParsed.success) {
+    return NextResponse.json(
+      { error: 'invalid_profile', details: profileParsed.error.flatten() },
+      { status: 400 },
+    );
+  }
+  const documentParsed = DocumentSchema.safeParse(body.document);
+  if (!documentParsed.success) {
+    return NextResponse.json(
+      { error: 'invalid_document', details: documentParsed.error.flatten() },
+      { status: 400 },
+    );
+  }
+
+  const profile = profileParsed.data;
+  const document = documentParsed.data;
+
+  // Mirror CvDocument's own default EXACTLY: a bilingual document with no
+  // explicit language resolves to Arabic. Falling to English here instead would
+  // print a different language than the preview showed.
+  const docLang: 'ar' | 'en' = document.language === 'bilingual' ? 'ar' : document.language;
+  const language: 'ar' | 'en' =
+    body.language === 'ar' || body.language === 'en' ? body.language : docLang || 'ar';
+
+  try {
+    // Absolute origin, NOT a relative path. Chromium loads the @font-face TTFs
+    // over HTTP from this origin, and it has no system fonts and no notion of
+    // "the current site" — a relative URL resolves to nothing, every family
+    // falls back, and Arabic prints as tofu. Critically, that failure throws
+    // NOTHING: the render succeeds and produces a broken document. This one
+    // argument is the single most dangerous line in the file.
+    const origin = req.nextUrl.origin;
+
+    const html = await buildCvHtml({ profile, document, language, watermark: false, origin });
+
+    // BLANK-RENDER GUARD.
+    //
+    // A structurally valid Document with no blocks renders a perfectly valid,
+    // perfectly EMPTY sheet: the markup parses, the screenshot succeeds, every
+    // error path stays quiet, and the client receives a blank page. The site
+    // shipped exactly that bug once. So ask the question no other step asks —
+    // is there actually a CV in here?
+    const name = (profile.fullName?.ar || profile.fullName?.en || '').trim();
+    // renderToStaticMarkup ESCAPES its output, so a name containing & < > "
+    // ("Ahmed & Co", "O'Brien <consultant>") never appears verbatim. Comparing
+    // raw text alone would declare those perfectly good CVs empty.
+    const escaped = name
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+    if (document.blocks.length === 0 || (name.length > 2 && !html.includes(name) && !html.includes(escaped))) {
+      return NextResponse.json(
+        { error: 'render_would_be_blank', detail: `blocks=${document.blocks.length}` },
+        { status: 422 },
+      );
+    }
+
+    const pageSettings = resolvePageSettings(document.theme);
+    const browser = await launchCvBrowser();
+    let pdf: Buffer;
+    try {
+      const page = await browser.newPage();
+      // 'load' (not networkidle0): setContent has no navigation for a network
+      // to go idle around. The real guard is fonts.ready immediately below.
+      await page.setContent(html, { waitUntil: 'load', timeout: 30_000 });
+      // Block until the web fonts have actually loaded. Without this Arabic
+      // paints in a fallback face for the first frame and the PDF ships
+      // unshaped, disconnected glyphs.
+      await page.evaluate(async () => {
+        await (document as unknown as { fonts: { ready: Promise<unknown> } }).fonts.ready;
+      });
+      const data = await page.pdf({
+        format: pageSettings.sizeKey === 'letter' ? 'Letter' : 'A4',
+        printBackground: true,
+        preferCSSPageSize: true,
+        displayHeaderFooter: false,
+        // Margins are owned entirely by the CSS @page rules wrapCvHtml emits.
+        // Puppeteer's `margin` option would OVERPOWER those rules, so setting
+        // it to zero here is what lets the stylesheet win — not an absence of
+        // margins.
+        margin: { top: '0', bottom: '0', left: '0', right: '0' },
+      });
+      pdf = Buffer.from(data);
+    } finally {
+      // A leaked Chromium survives into the next invocation on a warm
+      // serverless container and eventually exhausts its memory.
+      await browser.close().catch(() => {});
+    }
+
+    return new NextResponse(new Uint8Array(pdf), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Length': String(pdf.length),
+        'Cache-Control': 'private, no-store',
+        'Content-Disposition': `inline; filename="cv-${document.preset}-${language}.pdf"`,
+      },
+    });
+  } catch (e) {
+    // Surface the message (never the stack) so a failed render is diagnosable
+    // in production without server-log access.
+    const detail = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300);
+    console.error('[cv render] failed', e);
+    return NextResponse.json({ error: 'render_failed', detail }, { status: 500 });
+  }
+}

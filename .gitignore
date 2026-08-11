@@ -43,3 +43,9 @@ MCP_ACCESS.local.md
 
 # Cloud Functions build output
 functions/lib/
+
+.vercel
+.env*.local
+
+# Phase 0 CV render gate artefacts (scripts/cv-gate.ts) — regenerate, don't commit
+.cv-gate-out/

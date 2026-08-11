@@ -1,0 +1,111 @@
+/**
+ * Headless-Chromium launcher — DASHBOARD-OWNED, not mirrored from the site.
+ *
+ * The site's own render routes each inline a `launchBrowser()` whose local
+ * branch does `await import('puppeteer')` — the full package, which downloads
+ * its own ~200MB Chromium on install. The dashboard deliberately does NOT take
+ * that dependency: it would add 200MB to every `npm ci` (local and CI) purely
+ * so a developer can render a PDF on their own machine, when every developer
+ * already has a Chrome or an Edge installed.
+ *
+ * So: puppeteer-core everywhere, and the local branch resolves a browser that
+ * is already on the machine. Serverless is unchanged from the site — the exact
+ * @sparticuz/chromium pairing that is proven in cveeez.net production.
+ *
+ * ⚠️ This file is the reason `blur-preview.ts` is a PATCHED mirror file rather
+ * than a byte-identical one (see scripts/sync-cv-core.mts). If the site ever
+ * unifies its launchers, re-check that patch.
+ */
+
+import fs from 'fs';
+import puppeteerCore, { type Browser } from 'puppeteer-core';
+import chromium from '@sparticuz/chromium';
+
+/**
+ * Disables Chromium's font hinting so glyph positioning is resolution
+ * independent — the printed PDF then matches the on-screen preview instead of
+ * picking up the render host's subpixel grid. Carried over verbatim from the
+ * site's launchers; it is load-bearing for preview/print parity.
+ */
+const SHARED_ARGS = ['--font-render-hinting=none'];
+
+function isServerless(): boolean {
+  return !!process.env.VERCEL || !!process.env.AWS_LAMBDA_FUNCTION_NAME;
+}
+
+/**
+ * Candidate paths for an already-installed browser, most-preferred first.
+ *
+ * Chrome before Edge only because the site's production renders run on
+ * Chromium, so a developer eyeballing Arabic shaping locally should be looking
+ * at the same engine. Both are Chromium — this is about matching production,
+ * not about capability.
+ */
+function localBrowserCandidates(): string[] {
+  const env = process.env.CHROME_EXECUTABLE_PATH?.trim();
+  const pf = process.env['ProgramFiles'] || 'C:\\Program Files';
+  const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const local = process.env['LOCALAPPDATA'] || '';
+
+  return [
+    // An explicit override always wins — the escape hatch for anyone whose
+    // browser lives somewhere this list does not guess.
+    ...(env ? [env] : []),
+    // Windows
+    `${pf}\\Google\\Chrome\\Application\\chrome.exe`,
+    `${pf86}\\Google\\Chrome\\Application\\chrome.exe`,
+    ...(local ? [`${local}\\Google\\Chrome\\Application\\chrome.exe`] : []),
+    `${pf}\\Microsoft\\Edge\\Application\\msedge.exe`,
+    `${pf86}\\Microsoft\\Edge\\Application\\msedge.exe`,
+    // macOS
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    // Linux
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+  ];
+}
+
+function resolveLocalBrowser(): string {
+  const found = localBrowserCandidates().find((p) => {
+    try {
+      return fs.existsSync(p);
+    } catch {
+      return false;
+    }
+  });
+  if (!found) {
+    throw new Error(
+      'No local Chrome/Edge found for PDF rendering. Install Google Chrome, ' +
+        'or set CHROME_EXECUTABLE_PATH to a Chromium binary. ' +
+        '(Production is unaffected — Vercel uses @sparticuz/chromium.)',
+    );
+  }
+  return found;
+}
+
+/**
+ * Launch a browser that works BOTH on Vercel and on a developer machine.
+ *
+ * Callers MUST `await browser.close()` in a `finally`. A leaked Chromium on a
+ * serverless host survives into the next invocation on that warm container and
+ * eventually exhausts its memory.
+ */
+export async function launchCvBrowser(): Promise<Browser> {
+  if (isServerless()) {
+    return puppeteerCore.launch({
+      args: [...chromium.args, ...SHARED_ARGS],
+      executablePath: await chromium.executablePath(),
+      headless: true,
+    });
+  }
+
+  return puppeteerCore.launch({
+    headless: true,
+    executablePath: resolveLocalBrowser(),
+    // --no-sandbox is required in containers and harmless on a dev box; the
+    // page content is our own server-rendered markup, never untrusted input.
+    args: ['--no-sandbox', '--disable-setuid-sandbox', ...SHARED_ARGS],
+  });
+}
