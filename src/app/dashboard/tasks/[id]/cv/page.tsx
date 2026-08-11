@@ -1,0 +1,327 @@
+'use client';
+
+/**
+ * «أنشئ الخدمة» — the CV for a task, rendered live inside the dashboard.
+ *
+ * Phase 2 is deliberately READ-ONLY. It answers "what will this client get?"
+ * before any editing exists, because that is the question a moderator can
+ * already act on: pick a template, see the ATS score, spot what is missing, go
+ * back and harvest more. Editing lands in phase 3 on top of the same document.
+ *
+ * Everything here is LOCAL. The preview is the same React tree the PDF renderer
+ * prints, so switching templates is instant, costs no network round trip, no
+ * Gemini call and no Firestore read — and what is on screen cannot disagree
+ * with the printed file, because there is only one renderer.
+ */
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import { CvDocument } from '@/lib/cv-v2/render/CvDocument';
+import { cvFontFaceCss } from '@/lib/cv-v2/render/fonts';
+import { computeAtsScore } from '@/lib/cv-v2/ats-score';
+import { DocumentSchema, type Document as CvDoc, type Profile } from '@/lib/cv-v2/schema';
+import { PRESETS, AVAILABLE_PRESET_IDS } from '@/lib/cv-v2/presets';
+import { apiFetch } from '@/lib/api-client';
+import { useToast } from '@/hooks/use-toast';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import {
+  AlertTriangle, ArrowRight, Check, Download, FileText, Loader2, RefreshCw, Sparkles,
+} from 'lucide-react';
+
+/** Arabic names for the presets, so the picker is not a list of slugs. */
+const PRESET_LABEL: Record<string, string> = {
+  'classic-professional': 'كلاسيكي احترافي',
+  'modern-two-column': 'حديث — عمودين',
+  'executive': 'تنفيذي',
+  'executive-bars': 'تنفيذي بأشرطة',
+  'creative': 'إبداعي',
+  'creative-modern': 'إبداعي حديث',
+  'minimal-pro': 'بسيط احترافي',
+  'saudi-formal': 'خليجي رسمي',
+  'eu-format': 'Europass أوروبي',
+  'academic': 'أكاديمي',
+  'tech-startup': 'تقني / ستارت أب',
+  'canadian-clean': 'كندي نظيف',
+  'bilingual-diplomat': 'ثنائي اللغة',
+  'editorial-gazette': 'إيديتوريال',
+  'monaco-elite': 'موناكو',
+  'night-onyx': 'أونكس داكن',
+  'portfolio-grid': 'بورتفوليو',
+  'rose-soft': 'وردي هادئ',
+  'side-stripe-blue': 'شريط جانبي أزرق',
+  'split-magazine': 'مجلة مقسّمة',
+  'trio-corporate': 'كوربوريت',
+};
+
+export default function TaskCvPage() {
+  const params = useParams();
+  const router = useRouter();
+  const { toast } = useToast();
+  const taskId = String(params?.id || '');
+
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [docId, setDocId] = useState<string | null>(null);
+  const [document_, setDocument] = useState<CvDoc | null>(null);
+  const [language, setLanguage] = useState<'ar' | 'en'>('ar');
+
+  const create = useCallback(async (opts?: { force?: boolean; preset?: string }) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await apiFetch('/api/cv/create', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskId, force: opts?.force, preset: opts?.preset }),
+      });
+      if (!res.ok) {
+        const raw = await res.text().catch(() => '');
+        let msg = '';
+        try { msg = JSON.parse(raw).error || ''; } catch { /* html error page */ }
+        throw new Error(
+          res.status === 403 ? 'مش مسموح لك تشتغل على المهمة دي' : msg || `فشل الإنشاء (${res.status})`,
+        );
+      }
+      const json = await res.json();
+      setDocId(json.docId);
+      setDocument(json.document);
+      const doc = json.document as CvDoc;
+      setLanguage(doc.language === 'en' ? 'en' : 'ar');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      setLoading(false);
+    }
+  }, [taskId]);
+
+  useEffect(() => { void create(); }, [create]);
+
+  /**
+   * Switching template is a LOCAL reparse, not a server call.
+   *
+   * A preset is a complete Document, so swapping one in means taking its
+   * layout/theme/blocks and keeping this document's identity and profile. Doing
+   * it through the API would cost a round trip per click and turn "compare 21
+   * templates" into a minute of waiting.
+   */
+  const applyPreset = useCallback((presetId: string) => {
+    if (!document_) return;
+    const preset = PRESETS[presetId as keyof typeof PRESETS];
+    if (!preset) return;
+    const next = DocumentSchema.safeParse({
+      ...preset,
+      id: document_.id,
+      userId: document_.userId,
+      profileId: document_.profileId,
+      type: 'cv',
+      title: document_.title,
+      language: document_.language,
+      preset: presetId,
+      profile: document_.profile,
+      isPublic: false,
+      createdAt: document_.createdAt,
+      updatedAt: new Date().toISOString(),
+    });
+    if (next.success) setDocument(next.data);
+    else toast({ variant: 'destructive', title: 'القالب ده مش شغال', description: presetId });
+  }, [document_, toast]);
+
+  const profile = document_?.profile as Profile | undefined;
+
+  const ats = useMemo(() => {
+    if (!profile || !document_) return null;
+    try {
+      return computeAtsScore(profile, document_);
+    } catch {
+      // A scoring crash must never take the preview down — the CV is the
+      // product, the score is advice.
+      return null;
+    }
+  }, [profile, document_]);
+
+  const downloadPdf = useCallback(async () => {
+    if (!document_ || !profile) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch('/api/cv/render?debug=1', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profile, document: document_, language }),
+      });
+      if (!res.ok) {
+        const raw = await res.text().catch(() => '');
+        throw new Error(raw.slice(0, 400));
+      }
+      const url = URL.createObjectURL(await res.blob());
+      window.open(url, '_blank');
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (e) {
+      toast({ variant: 'destructive', title: 'فشل توليد الـPDF', description: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
+    }
+  }, [document_, profile, language, toast]);
+
+  return (
+    <div className="space-y-4" dir="rtl">
+      <style dangerouslySetInnerHTML={{ __html: cvFontFaceCss() }} />
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-teal-100 dark:bg-teal-900">
+            <Sparkles className="h-5 w-5 text-teal-600 dark:text-teal-400" />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold">السيرة الذاتية</h1>
+            <p className="text-sm text-muted-foreground">
+              {document_?.title || 'جاري التحضير…'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="ghost" onClick={() => router.push(`/dashboard/tasks/${taskId}`)}>
+            <ArrowRight className="ml-2 h-4 w-4" />
+            رجوع للمهمة
+          </Button>
+          <Button variant="outline" onClick={() => setLanguage((l) => (l === 'ar' ? 'en' : 'ar'))} disabled={!document_}>
+            {language === 'ar' ? 'English' : 'عربي'}
+          </Button>
+          <Button variant="outline" onClick={() => void create({ force: true })} disabled={busy}>
+            <RefreshCw className="ml-2 h-4 w-4" />
+            أعِد الإنشاء
+          </Button>
+          <Button onClick={downloadPdf} disabled={busy || !document_}>
+            {busy ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <Download className="ml-2 h-4 w-4" />}
+            PDF
+          </Button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {loading && (
+        <div className="flex flex-col items-center gap-3 py-16">
+          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+          <p className="text-sm text-muted-foreground">بنجهّز السيرة من بيانات المهمة…</p>
+        </div>
+      )}
+
+      {document_ && !loading && (
+        <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
+          {/* ── Side panel: templates + ATS ── */}
+          <div className="space-y-4">
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">القوالب ({AVAILABLE_PRESET_IDS.length})</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="grid max-h-[300px] grid-cols-2 gap-2 overflow-y-auto pl-1">
+                  {AVAILABLE_PRESET_IDS.map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => applyPreset(id)}
+                      className={`rounded-md border p-2 text-right text-xs transition hover:border-primary ${
+                        document_.preset === id ? 'border-primary bg-primary/5 ring-1 ring-primary' : ''
+                      }`}
+                    >
+                      <span className="flex items-center justify-between gap-1">
+                        <span className="truncate">{PRESET_LABEL[id] || id}</span>
+                        {document_.preset === id && <Check className="h-3 w-3 shrink-0 text-primary" />}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+
+            {ats && (
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="flex items-center justify-between text-base">
+                    <span>تقييم ATS</span>
+                    <Badge
+                      className={
+                        ats.tier === 'green'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+                          : ats.tier === 'amber'
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                            : 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300'
+                      }
+                    >
+                      {ats.total}/100
+                    </Badge>
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {ats.fixes.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">مفيش ملاحظات — السيرة متوافقة.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="text-xs font-medium">أهم التحسينات</p>
+                      {/* Ranked by the points each fix is worth, which is what
+                          makes the list actionable: a moderator with five
+                          minutes should spend them on the +9, not the +1. */}
+                      {ats.fixes.slice(0, 6).map((f) => (
+                        <div key={f.ruleId} className="flex items-start justify-between gap-2 rounded-md border bg-muted/40 p-2 text-xs">
+                          <span className="font-medium">{f.labelAr || f.labelEn}</span>
+                          <Badge
+                            variant="outline"
+                            className={`shrink-0 ${
+                              f.severity === 'high'
+                                ? 'border-red-400/60 text-red-700 dark:text-red-300'
+                                : f.severity === 'med'
+                                  ? 'border-amber-400/60 text-amber-700 dark:text-amber-300'
+                                  : 'border-border text-muted-foreground'
+                            }`}
+                          >
+                            +{f.points}
+                          </Badge>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
+            {docId && (
+              <p className="text-center text-[11px] text-muted-foreground">
+                <FileText className="ml-1 inline h-3 w-3" />
+                مستند رقم {docId.slice(0, 8)}
+              </p>
+            )}
+          </div>
+
+          {/* ── The CV itself ──
+              dir="ltr" is REQUIRED: the CV canvas mirrors itself manually for
+              Arabic, so an rtl ancestor applies the mirroring twice and flips
+              every two-column row back. Same reason the printed HTML shell is
+              <html dir="ltr">. */}
+          <Card>
+            <CardContent className="overflow-x-auto p-4" dir="ltr">
+              <div style={{ width: 794, margin: '0 auto', background: '#fff' }}>
+                <CvDocument
+                  profile={profile!}
+                  document={document_}
+                  languageOverride={language}
+                  showWatermark={false}
+                />
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -47,8 +47,17 @@ const SITE_ROOT =
 const SRC_ROOT = path.join(SITE_ROOT, 'src', 'lib', 'cv-v2');
 
 /** Directories mirrored wholesale. Everything else in the engine is NOT taken. */
-const MIRRORED_DIRS = ['schema', 'render', 'tokens', 'presets', 'fixtures', 'blocks'];
-const MIRRORED_FILES = ['document-content.ts', 'index.ts'];
+const MIRRORED_DIRS = [
+  'schema', 'render', 'tokens', 'presets', 'fixtures', 'blocks',
+  // Phase 2 — the quality engines. Pure functions over Profile + Document with
+  // zero external imports, which is why they cross the boundary untouched.
+  'ats-score', 'lint', 'mena', 'text',
+  // Phase 2 — the Task/funnel → Profile mapper. Carries Arabic script detection
+  // and bilingual placement fixes that took production incidents to find; a
+  // second copy of that logic is the last thing this project needs.
+  'import',
+];
+const MIRRORED_FILES = ['document-content.ts', 'index.ts', 'template-catalog.ts'];
 
 /**
  * Never mirrored, and why.
@@ -76,6 +85,11 @@ const NEVER_MIRROR = [
  * the upstream change needs re-applying on top of the patch.
  */
 const PATCHED: Record<string, string> = {
+  'import/map-pdf-to-profile.ts':
+    'One import path only. Upstream reads PDFImportOutput from ' +
+    '@/services/cv-import/types, outside the mirrored src/lib/cv-v2 boundary; ' +
+    'the type is vendored next to it as ./types instead of dragging a whole ' +
+    'services/ tree across.',
   'render/blur-preview.ts':
     'Uses the shared launch-browser.ts instead of an inlined launcher that ' +
     'imports the full `puppeteer` package (a ~200MB install this repo does not ' +

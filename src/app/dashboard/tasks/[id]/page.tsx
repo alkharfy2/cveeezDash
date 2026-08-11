@@ -1139,6 +1139,21 @@ export default function TaskDetailsPage() {
                 />
               )}
 
+              {/* «أنشئ الخدمة» — builds the CV from the task's data and opens
+                  the live preview. Sits right after «اسحب البيانات» because
+                  that is the order of the work: gather, then build. */}
+              {(user?.role === 'designer' || user?.role === 'moderator' || user?.role === 'admin'
+                || user?.role === 'team_leader' || user?.role === 'moderator_manager'
+                || user?.role === 'designer_manager') && (
+                <Button
+                  onClick={() => router.push(`/dashboard/tasks/${task.id}/cv`)}
+                  className="border-0 bg-gradient-to-r from-teal-600 to-emerald-600 text-white hover:from-teal-700 hover:to-emerald-700"
+                >
+                  <Sparkles className="mr-2 h-4 w-4" />
+                  أنشئ الخدمة
+                </Button>
+              )}
+
               {(user?.role === 'designer' || user?.role === 'moderator' || user?.role === 'admin') && (
                 <Button
                   onClick={() => {

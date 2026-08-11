@@ -1,0 +1,199 @@
+/**
+ * Harvested client data → a cv-v2 `Profile` the renderer can draw.
+ *
+ * Deliberately routed through `mapPdfToProfile` rather than hand-built. That
+ * mapper is what the site's WhatsApp bridge uses, and it carries fixes that
+ * took production incidents to find: Arabic/Latin script detection (including
+ * the Arabic presentation-forms range), which side of a bilingual field a value
+ * belongs on, and dropping list entries that are entirely blank instead of
+ * letting an empty row reach the page. Re-deriving any of that here would be a
+ * second, worse copy of a solved problem.
+ *
+ * NO THIRD DATA SHAPE. `CvDataInput` is already the profile contract this
+ * system agreed on — the funnel collects into it, the completeness gate scores
+ * it, harvest fills it, and it mirrors `Task`'s own field names. This file is a
+ * translation, not a new model.
+ */
+
+import { mapPdfToProfile } from '@/lib/cv-v2/import/map-pdf-to-profile';
+import { emptyProfile } from '@/lib/cv-v2/fixtures/empty-profile';
+import type { Profile } from '@/lib/cv-v2/schema';
+import type { CvDataInput } from '@/lib/funnel/completeness';
+import type { Experience } from '@/lib/types/task';
+
+/** Split a free-text list the way clients actually write one. */
+function splitList(v: string | undefined, limit: number): string[] {
+  if (!v) return [];
+  return v
+    // Arabic comma, Latin comma, newline, middot, pipe, bullet — a client
+    // separates skills with whatever is under their thumb.
+    .split(/[،,\n·|•]/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, limit);
+}
+
+/** `Experience` (month/year strings) → the mapper's date shape. */
+function toDate(month?: string, year?: string): string | null {
+  const m = (month || '').trim();
+  const y = (year || '').trim();
+  if (!m && !y) return null;
+  return [m, y].filter(Boolean).join(' ');
+}
+
+export interface BuildProfileInput {
+  ownerId: string;
+  data: CvDataInput;
+  /** Structured experience from the task, when a moderator entered it. */
+  experienceList?: Experience[];
+  /** Falls back into contact.phone when the data carries none. */
+  fallbackPhone?: string;
+}
+
+export function buildProfileFromHarvest(input: BuildProfileInput): Profile {
+  const d = input.data;
+
+  const experiences = (input.experienceList || [])
+    .filter((e) => e && (e.jobTitle || e.companyName))
+    .map((e) => ({
+      jobTitle: e.jobTitle || null,
+      company: e.companyName || null,
+      location: null,
+      startDate: toDate(e.startMonth, e.startYear),
+      endDate: e.isCurrent ? 'Present' : toDate(e.endMonth, e.endYear),
+      responsibilities: e.notes ? [e.notes] : [],
+    }));
+
+  /**
+   * FREE-TEXT EXPERIENCE MUST REACH THE PAGE.
+   *
+   * Most tasks have no `clientExperienceList` — they have a paragraph the
+   * client typed or that was pulled out of their old CV. An earlier version
+   * passed that text as `unmappedSections`, copying the site's bridge. It is a
+   * NO-OP: `mapPdfToProfile` never reads that key and `Profile` has no such
+   * field, so the text was silently dropped. Measured on a real task: 491
+   * characters of genuine experience vanished, the CV rendered with an empty
+   * experience section, and the ATS scorer said «سيرتك شبه فارغة» — 23/100.
+   * The site's own bridge has the same hole.
+   *
+   * So the paragraph becomes ONE experience entry:
+   *   - jobTitle from the task, because we actually know it
+   *   - company, location and dates NULL — we do not know them, and guessing
+   *     "title, company, from-to" out of prose produces confident nonsense
+   *   - the lines as responsibilities, which is where prose renders correctly
+   *
+   * It is honest (nothing invented), it renders under the right heading, and
+   * phase 3's editor is where a human splits it into real rows.
+   */
+  const freeLines = (text?: string): string[] =>
+    (text || '')
+      .split(/\r?\n|(?<=[.؟!])\s{2,}/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 1)
+      .slice(0, 30);
+
+  if (!experiences.length) {
+    const bullets = [...freeLines(d.clientExperience), ...freeLines(d.achievements)];
+    if (bullets.length) {
+      experiences.push({
+        jobTitle: d.clientJobTitle || null,
+        company: null,
+        location: null,
+        startDate: null,
+        endDate: null,
+        responsibilities: bullets,
+      });
+    }
+  } else if (d.achievements?.trim()) {
+    // Structured roles already exist — achievements ride on the most recent one
+    // rather than becoming a phantom job with no dates.
+    experiences[0].responsibilities = [
+      ...experiences[0].responsibilities,
+      ...freeLines(d.achievements),
+    ];
+  }
+
+  const education = d.clientEducation?.trim()
+    ? [{
+        degree: d.clientEducation.trim(),
+        institution: null,
+        field: null,
+        startDate: null,
+        endDate: null,
+        gpa: null,
+        description: null,
+      }]
+    : [];
+
+  const languages = d.englishLevel?.trim()
+    ? [{ name: 'English', proficiency: d.englishLevel.trim() }]
+    : [];
+
+  const partial = mapPdfToProfile({
+    fullName: d.clientName || null,
+    jobTitle: d.clientJobTitle || null,
+    // NEVER fabricated. A summary invented here would be the one part of the CV
+    // no human ever said, printed in the most prominent block on the page. The
+    // AI writer (phase 3) composes it from the collected facts, with the
+    // moderator approving.
+    summary: null,
+    contactInfo: {
+      email: d.clientEmail || null,
+      phone: d.clientPhone || input.fallbackPhone || null,
+      location: d.clientCountry || null,
+      linkedin: d.clientLinkedIn || null,
+      // Not collected by any of our channels — null, never a guess.
+      website: null,
+      github: null,
+    },
+    experiences,
+    education,
+    skills: splitList(d.clientSkills, 40),
+    projects: [],
+    certifications: [],
+    languages,
+    // Collected by nothing upstream. Left empty for the editor rather than
+    // inferred, so a blank section is an honest blank.
+    awards: [],
+    courses: [],
+    volunteer: [],
+    publications: [],
+    references: [],
+    interests: [],
+    personalInfo: {
+      nationality: null,
+      dateOfBirth: null,
+      dateOfBirthCalendar: 'unknown',
+      maritalStatus: null,
+      residence: d.clientCountry || null,
+      visaStatus: null,
+    },
+    // 1.0 — these values were APPROVED by a moderator in the harvest dialog,
+    // not guessed by an extractor. Confidence describes how the profile was
+    // obtained, and a human tick is the strongest provenance we have.
+    confidence: 1,
+    // Required by the input type, and a DEAD FIELD in practice: the mapper
+    // never reads it and Profile has no home for it. Empty, because the free
+    // text it used to carry now becomes a real experience entry above — see the
+    // long note there. Do not "restore" content here thinking it will render.
+    unmappedSections: [],
+  } as Parameters<typeof mapPdfToProfile>[0]);
+
+  /**
+   * No bilingual "mirroring", deliberately.
+   *
+   * mapPdfToProfile writes each value to ONE side by detected script
+   * ({ ar: 'محمد', en: '' }), which looks like it would render an English CV
+   * blank for an Arabic-speaking client — the most common case we have. It does
+   * not: the render layer resolves bilingual text as `en || ar` and vice versa,
+   * so the populated side is used whichever language the document is in.
+   * Copying one side onto the other would add no content and would destroy the
+   * signal about which script a value is natively in.
+   */
+  return {
+    ...emptyProfile(input.ownerId),
+    ...partial,
+    id: `profile-${input.ownerId}`,
+    userId: input.ownerId,
+  } as Profile;
+}
