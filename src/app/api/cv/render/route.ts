@@ -28,6 +28,9 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+// Used only by the ?debug=1 payload, to report which React the server graph
+// actually got — the exact mismatch that broke the first production render.
+import React from 'react';
 import { requireStaff } from '@/lib/api-auth';
 import { ProfileSchema, DocumentSchema } from '@/lib/cv-v2/schema';
 import { buildCvHtml } from '@/lib/cv-v2/render/build-cv-html';
@@ -83,6 +86,16 @@ export async function POST(req: NextRequest) {
   const language: 'ar' | 'en' =
     body.language === 'ar' || body.language === 'en' ? body.language : docLang || 'ar';
 
+  /**
+   * How far the render got before it threw.
+   *
+   * Every stage below can fail with a message that names no stage — a bundling
+   * ReferenceError, a Chromium spawn failure and a font read error all surface
+   * as one bare sentence. Knowing WHICH step was in flight turns that into a
+   * located bug.
+   */
+  const stage: string[] = [];
+
   try {
     // Absolute origin, NOT a relative path. Chromium loads the @font-face TTFs
     // over HTTP from this origin, and it has no system fonts and no notion of
@@ -92,7 +105,9 @@ export async function POST(req: NextRequest) {
     // argument is the single most dangerous line in the file.
     const origin = req.nextUrl.origin;
 
+    stage.push('build-html');
     const html = await buildCvHtml({ profile, document, language, watermark: false, origin });
+    stage.push(`html:${html.length}b fonts-inlined:${html.includes('data:font/ttf;base64,')}`);
 
     // BLANK-RENDER GUARD.
     //
@@ -118,7 +133,9 @@ export async function POST(req: NextRequest) {
     }
 
     const pageSettings = resolvePageSettings(document.theme);
+    stage.push('launch-browser');
     const browser = await launchCvBrowser();
+    stage.push('browser-up');
     let pdf: Buffer;
     try {
       const page = await browser.newPage();
@@ -143,6 +160,7 @@ export async function POST(req: NextRequest) {
         margin: { top: '0', bottom: '0', left: '0', right: '0' },
       });
       pdf = Buffer.from(data);
+      stage.push(`pdf:${pdf.length}b`);
     } finally {
       // A leaked Chromium survives into the next invocation on a warm
       // serverless container and eventually exhausts its memory.
@@ -159,10 +177,38 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (e) {
-    // Surface the message (never the stack) so a failed render is diagnosable
-    // in production without server-log access.
-    const detail = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300);
     console.error('[cv render] failed', e);
+    const detail = e instanceof Error ? e.message.slice(0, 300) : String(e).slice(0, 300);
+
+    // `?debug=1` adds the stack and the progress markers.
+    //
+    // Safe to expose: this route is already behind requireStaff, so the reader
+    // is an authenticated employee, and a stack from our own server is strictly
+    // less sensitive than the client CVs this same route renders. It exists
+    // because production render failures are otherwise a single unlocatable
+    // sentence ("m is not defined") — `vercel logs` only streams live, so
+    // reproducing means catching the error as it happens, which is not a
+    // debugging workflow anyone can rely on.
+    if (req.nextUrl.searchParams.get('debug') === '1') {
+      return NextResponse.json(
+        {
+          error: 'render_failed',
+          detail,
+          name: e instanceof Error ? e.name : typeof e,
+          stack: e instanceof Error ? (e.stack || '').split('\n').slice(0, 18) : [],
+          stage,
+          env: {
+            node: process.version,
+            platform: process.platform,
+            serverless: !!process.env.AWS_LAMBDA_FUNCTION_NAME,
+            reactElementSymbol: String(
+              (React.createElement('i', null) as unknown as { $$typeof?: symbol }).$$typeof,
+            ),
+          },
+        },
+        { status: 500 },
+      );
+    }
     return NextResponse.json({ error: 'render_failed', detail }, { status: 500 });
   }
 }

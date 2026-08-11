@@ -29,8 +29,20 @@ import chromium from '@sparticuz/chromium';
  */
 const SHARED_ARGS = ['--font-render-hinting=none'];
 
+/**
+ * Are we actually running on a serverless host?
+ *
+ * `AWS_LAMBDA_FUNCTION_NAME` is set only by a real Lambda, so it is the
+ * trustworthy signal. `VERCEL` is NOT: this repo keeps a committed `.env.vercel`
+ * containing `VERCEL="1"`, which Next loads locally — so the naive check made a
+ * developer's `next start` try to spawn the Lambda Chromium from a Windows temp
+ * path and die with a bare ENOENT. Treat `VERCEL` as corroborating evidence
+ * only, and never on a desktop platform.
+ */
 function isServerless(): boolean {
-  return !!process.env.VERCEL || !!process.env.AWS_LAMBDA_FUNCTION_NAME;
+  if (process.env.AWS_LAMBDA_FUNCTION_NAME) return true;
+  if (!process.env.VERCEL) return false;
+  return process.platform !== 'win32' && process.platform !== 'darwin';
 }
 
 /**

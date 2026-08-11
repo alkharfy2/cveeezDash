@@ -94,7 +94,13 @@ const PATCHED: Record<string, string> = {
     'render tofu on any host with no system fonts. See fonts-server.ts.',
 };
 
-/** Dashboard-owned additions that have no upstream counterpart. */
+/**
+ * Dashboard-owned additions that have no upstream counterpart.
+ *
+ * EXCLUDED from the mirror set — they live inside the mirrored directories but
+ * are ours, so hashing them as "mirrored" would fail the drift gate every time
+ * we legitimately edit our own code, which is how a useful gate gets disabled.
+ */
 const DASHBOARD_OWNED = ['render/launch-browser.ts', 'render/fonts-server.ts'];
 
 function sha256(file: string): string {
@@ -109,6 +115,7 @@ function walkMirrored(root: string): string[] {
       const full = path.join(abs, entry.name);
       const rel = path.relative(root, full).split(path.sep).join('/');
       if (NEVER_MIRROR.some((n) => rel === n || rel.startsWith(`${n}/`) || entry.name === n)) continue;
+      if (DASHBOARD_OWNED.includes(rel)) continue;
       if (entry.isDirectory()) visit(full);
       else if (/\.tsx?$/.test(entry.name)) out.push(rel);
     }

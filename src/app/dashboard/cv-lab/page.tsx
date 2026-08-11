@@ -97,14 +97,24 @@ export default function CvLabPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await apiFetch('/api/cv/render', {
+      // ?debug=1 — the route answers a failure with its stack and the stage it
+      // died in instead of one unlocatable sentence. Staff-only either way.
+      const res = await apiFetch('/api/cv/render?debug=1', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ profile, document: document_, language }),
       });
       if (!res.ok) {
         const text = await res.text();
-        throw new Error(`${res.status}: ${text.slice(0, 400)}`);
+        // Pretty-print the debug payload — a wall of escaped JSON on one line is
+        // unreadable, and the stack is the whole point of asking for it.
+        let pretty = text.slice(0, 3000);
+        try {
+          pretty = JSON.stringify(JSON.parse(text), null, 2);
+        } catch {
+          /* not JSON — show it raw */
+        }
+        throw new Error(`${res.status}\n${pretty}`);
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -180,7 +190,17 @@ export default function CvLabPage() {
           <CardTitle className="text-base">المعاينة الحية (DOM — نفس الشجرة اللي بتتطبع)</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="overflow-x-auto rounded-md border bg-neutral-100 p-4 dark:bg-neutral-900">
+          {/* dir="ltr" is REQUIRED and is not a typo.
+              The CV canvas is force-set LTR and mirrors itself manually for
+              Arabic — flipping flex-direction, text-align and margins in the
+              block styles, with unicode-bidi:plaintext on every text span so
+              each paragraph still resolves its own direction. Rendering it
+              inside a dir="rtl" ancestor applies that mirroring a SECOND time,
+              which flips every two-column row back to LTR: job title on the
+              left, date on the right. The server HTML shell does exactly this
+              (cv-html.ts emits `<html dir="ltr">`), so the preview must match
+              or it stops predicting the PDF. */}
+          <div className="overflow-x-auto rounded-md border bg-neutral-100 p-4 dark:bg-neutral-900" dir="ltr">
             <div style={{ width: 794, margin: '0 auto', background: '#fff' }}>
               <CvDocument
                 profile={profile}
