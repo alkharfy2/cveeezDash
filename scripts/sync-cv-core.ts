@@ -56,6 +56,12 @@ const MIRRORED_DIRS = [
   // and bilingual placement fixes that took production incidents to find; a
   // second copy of that logic is the last thing this project needs.
   'import',
+  // Phase 3 — the AI writing contract. Only the PURE part is mirrored:
+  // enrich-plan.ts is zod + arithmetic and nothing else. The site's client.ts
+  // (browser shim bound to its own auth), enrich-stream.ts (an NDJSON stream
+  // this app has no primitive for) and command-ops.ts (771 lines that need an
+  // editor store to apply into — dead code until phase 4) are NOT mirrored.
+  'ai',
 ];
 const MIRRORED_FILES = ['document-content.ts', 'index.ts', 'template-catalog.ts'];
 

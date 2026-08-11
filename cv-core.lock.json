@@ -1,8 +1,9 @@
 {
-  "generatedAt": "2026-08-11T18:35:37.391Z",
+  "generatedAt": "2026-08-11T19:36:09.352Z",
   "siteRoot": "src/lib/cv-v2 @ cveeez site repo",
   "note": "SHA-256 of every mirrored engine file. Do not hand-edit files listed here — edit upstream and run `npx tsx scripts/sync-cv-core.ts pull`. Files under `patched` diverge on purpose; `dashboardOwned` have no upstream counterpart.",
   "files": {
+    "ai/enrich-plan.ts": "6c409ea2f788f260d6e5fefafd1598f9b359dd56d15a5304f90276cf17b7d899",
     "ats-score/index.ts": "056247d69d6d837c2b1046ce839c4974e239238150a86834b80fcc803781c2f2",
     "ats-score/rules.ts": "6ace527ec41a453f503f4c01cee6baecffb1df22b5e04f32c33e80bb268a34a5",
     "ats-score/scorer.ts": "ecb11710beacfd5aff7d09bbfc4b744e8822ed17ea1f6d65fa7d5d05908c6d5a",
@@ -88,6 +89,7 @@
     "tokens/typography.ts": "f129e3aa6c0f6304aa667855cf63b0aa5e8235a1c1e676f0076fe9793716720b"
   },
   "patched": {
+    "tokens/index.ts": "Appends a shipped Arabic family (Cairo) to every resolved font stack. The `en` half of each typography preset is Latin-only (Poppins/Lato/JetBrains Mono), and the render layer resolves bilingual text as `en || ar` — so an Arabic-only value lands in an English CV and asks Chromium to draw Arabic in a font with no Arabic glyphs. A dev machine substitutes a system font and the preview looks fine; serverless Chromium has none and the PDF prints ▯▯▯. Seen in a real client PDF. Upstream has the same bug.",
     "import/map-pdf-to-profile.ts": "One import path only. Upstream reads PDFImportOutput from @/services/cv-import/types, outside the mirrored src/lib/cv-v2 boundary; the type is vendored next to it as ./types instead of dragging a whole services/ tree across.",
     "render/blur-preview.ts": "Uses the shared launch-browser.ts instead of an inlined launcher that imports the full `puppeteer` package (a ~200MB install this repo does not take). Also drops waitUntil:networkidle0, which current puppeteer-core type-excludes from setContent.",
     "render/build-cv-html.ts": "Picks a react-dom/server that MATCHES the React actually creating the elements. Next 15 vendors its own React (19 canary) into the app graph while upstream's webpackIgnore'd specifier resolves the app's real react-dom (18) — different element symbols, so every element is rejected at render time in production only. Detected at runtime, not hardcoded.",
