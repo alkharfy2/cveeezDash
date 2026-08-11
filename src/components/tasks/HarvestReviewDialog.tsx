@@ -28,6 +28,17 @@ import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
 import { apiFetch } from '@/lib/api-client';
+/**
+ * The SAME gate the server scores with, re-run in the browser.
+ *
+ * Imported rather than reimplemented: checkCompleteness is a pure function with
+ * no server-only dependency (a type import plus the Arabic normaliser), and the
+ * project forbids duplicating helpers that already live in src/lib. Running it
+ * here is what makes the score track the moderator's ACTUAL picks instead of
+ * freezing on the server's pre-selection — the difference between a number and
+ * a live answer to "did I get everything?".
+ */
+import { checkCompleteness, type CvDataInput } from '@/lib/funnel/completeness';
 import {
   AlertTriangle,
   Check,
@@ -133,6 +144,17 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
   const [picked, setPicked] = useState<Record<string, string>>({});
   /** Fields the moderator explicitly unticked — excluded from the write. */
   const [dropped, setDropped] = useState<Set<string>>(new Set());
+  /**
+   * Set after a successful save. The dialog then shows WHAT WAS WRITTEN and
+   * what is still empty, instead of closing.
+   *
+   * Closing on success felt tidy and left the moderator with a toast reading
+   * "12 حقل اتحفظ" and no way to answer the only question that matters: which
+   * twelve, and is anything still missing? The whole feature is a trust
+   * exercise — a machine filled in a client's CV data — and it has to end with
+   * evidence, not a count.
+   */
+  const [saved, setSaved] = useState<{ written: string[]; missing: string[] } | null>(null);
 
   const run = useCallback(async () => {
     setLoading(true);
@@ -181,16 +203,46 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
 
   const openAndRun = useCallback(() => {
     setOpen(true);
+    setSaved(null);
     void run();
   }, [run]);
 
+  /**
+   * EVERY field, including the ones nothing was found for.
+   *
+   * An earlier version listed only fields that had candidates, which answered
+   * the wrong question: a moderator staring at six rows cannot tell whether the
+   * other six were empty in the sources or simply not shown, so "did it get
+   * everything?" is unanswerable — which is exactly what the owner asked after
+   * the first real run. An empty row states the absence, and doubles as a place
+   * to type the value in by hand.
+   */
   const rows = useMemo(() => {
     if (!report) return [];
-    return FIELD_ORDER.filter((f) => (report.candidates[f]?.length || 0) > 0).map((f) => ({
+    return FIELD_ORDER.map((f) => ({
       field: f as string,
       candidates: report.candidates[f] || [],
     }));
   }, [report]);
+
+  /** What will actually be written, given every pick, edit and untick. */
+  const effective = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const { field } of rows) {
+      if (dropped.has(field)) continue;
+      const v = (picked[field] || '').trim();
+      if (v) out[field] = v;
+    }
+    return out;
+  }, [rows, picked, dropped]);
+
+  /** Live, not the server's frozen score for its own suggestion. */
+  const liveGate = useMemo(() => checkCompleteness(effective as CvDataInput), [effective]);
+
+  const missingNow = useMemo(
+    () => FIELD_ORDER.filter((f) => !effective[f]).map((f) => FIELD_LABEL[f] || f),
+    [effective],
+  );
 
   const save = useCallback(async () => {
     if (!report) return;
@@ -238,12 +290,14 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
         );
       }
 
-      toast({
-        title: 'تم الحفظ',
-        description: `اتحفظ ${Object.keys(payload).length} حقل في المهمة`,
-      });
+      const written = Object.keys(payload);
+      // Recomputed from the payload, not from `missingNow`: what is missing is
+      // a property of what was SAVED, and the two must not be able to drift.
+      const stillMissing = FIELD_ORDER.filter((f) => !payload[f]).map((f) => FIELD_LABEL[f] || f);
+      setSaved({ written: written.map((f) => FIELD_LABEL[f] || f), missing: stillMissing });
+
+      toast({ title: 'تم الحفظ', description: `اتحفظ ${written.length} حقل في المهمة` });
       onSaved?.(payload as Record<string, string>);
-      setOpen(false);
     } catch (e) {
       toast({
         variant: 'destructive',
@@ -290,24 +344,68 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
             </div>
           )}
 
-          {report && !loading && (
+          {/* ── After a successful save: the receipt ── */}
+          {saved && (
+            <div className="space-y-3">
+              <div className="rounded-lg border border-emerald-300/60 bg-emerald-50 p-3 dark:bg-emerald-950/30">
+                <div className="mb-2 flex items-center gap-2 text-sm font-medium text-emerald-900 dark:text-emerald-200">
+                  <Check className="h-4 w-4" />
+                  اتسجّل في المهمة ({saved.written.length} حقل)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {saved.written.map((f) => (
+                    <Badge key={f} className="bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
+                      {f}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+
+              {saved.missing.length > 0 && (
+                <div className="rounded-lg border border-amber-300/60 bg-amber-50 p-3 dark:bg-amber-950/30">
+                  <div className="mb-2 flex items-center gap-2 text-sm font-medium text-amber-900 dark:text-amber-200">
+                    <AlertTriangle className="h-4 w-4" />
+                    لسه ناقص ({saved.missing.length})
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {saved.missing.map((f) => (
+                      <Badge key={f} variant="outline" className="border-amber-400/60 text-amber-800 dark:text-amber-300">
+                        {f}
+                      </Badge>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-xs text-amber-800/80 dark:text-amber-300/70">
+                    دي حقول ملقيناش ليها قيمة في المحادثة ولا المرفقات — اكتبها بإيدك من «تعديل»
+                    أو اطلبها من العميل.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {report && !loading && !saved && (
             <>
-              {/* Summary strip */}
+              {/* Summary strip — the score is LIVE, recomputed from the current
+                  picks, so it answers "will this be enough?" not "was the
+                  server's first guess enough?". */}
               <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 p-3 text-xs">
                 <Badge variant="secondary">{report.stats.messagesRead} رسالة</Badge>
                 <Badge variant="secondary">{report.stats.filesRead} ملف اتقرا</Badge>
                 <Badge
                   className={
-                    report.completeness.canGenerate
+                    liveGate.canGenerate
                       ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
                       : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
                   }
                 >
-                  اكتمال البيانات {report.completeness.score}%
+                  اكتمال البيانات {liveGate.score}%
                 </Badge>
-                {!report.completeness.canGenerate && (
+                <Badge variant="outline">
+                  {Object.keys(effective).length} / {FIELD_ORDER.length} حقل
+                </Badge>
+                {missingNow.length > 0 && (
                   <span className="text-amber-700 dark:text-amber-400">
-                    ناقص: {report.completeness.blocking.join(' • ')}
+                    فاضي: {missingNow.join(' • ')}
                   </span>
                 )}
               </div>
@@ -334,7 +432,7 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
                 </div>
               )}
 
-              {rows.length === 0 ? (
+              {Object.keys(report.candidates).length === 0 ? (
                 <div className="py-10 text-center text-sm text-muted-foreground">
                   ملقيناش أي بيانات. جرّب تربط المهمة بمحادثة، أو ارفع سيرة العميل القديمة في المرفقات.
                 </div>
@@ -355,7 +453,7 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
                           <label className="flex items-center gap-2 text-sm font-medium">
                             <input
                               type="checkbox"
-                              checked={!isDropped}
+                              checked={!isDropped && !!current.trim()}
                               onChange={(e) => {
                                 setDropped((prev) => {
                                   const next = new Set(prev);
@@ -368,11 +466,17 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
                             />
                             {FIELD_LABEL[field] || field}
                           </label>
-                          {candidates.length > 1 && (
+                          {candidates.length > 1 ? (
                             <span className="text-[11px] text-muted-foreground">
                               {candidates.length} مصادر
                             </span>
-                          )}
+                          ) : candidates.length === 0 ? (
+                            /* States the absence. Without this row the moderator
+                               cannot tell "nothing was found" from "not shown". */
+                            <span className="text-[11px] text-amber-700 dark:text-amber-400">
+                              ملقيناش قيمة — اكتبها بإيدك
+                            </span>
+                          ) : null}
                         </div>
 
                         {LONG_FIELDS.has(field) ? (
@@ -439,16 +543,27 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
 
           <DialogFooter className="gap-2 sm:justify-between">
             <span className="text-xs text-muted-foreground">
-              {report ? `${selectedCount} حقل هيتحفظ` : ''}
+              {saved ? '' : report ? `${selectedCount} حقل هيتحفظ` : ''}
             </span>
             <div className="flex gap-2">
-              <Button variant="ghost" onClick={() => setOpen(false)} disabled={saving}>
-                إلغاء
-              </Button>
-              <Button onClick={save} disabled={saving || loading || selectedCount === 0} className="gap-2">
-                {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-                احفظ في المهمة
-              </Button>
+              {saved ? (
+                <>
+                  <Button variant="ghost" onClick={openAndRun} disabled={loading}>
+                    اسحب تاني
+                  </Button>
+                  <Button onClick={() => setOpen(false)}>تمام</Button>
+                </>
+              ) : (
+                <>
+                  <Button variant="ghost" onClick={() => setOpen(false)} disabled={saving}>
+                    إلغاء
+                  </Button>
+                  <Button onClick={save} disabled={saving || loading || selectedCount === 0} className="gap-2">
+                    {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+                    احفظ في المهمة
+                  </Button>
+                </>
+              )}
             </div>
           </DialogFooter>
         </DialogContent>
