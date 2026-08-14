@@ -79,6 +79,21 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json({ error: 'bad_json' }, { status: 400 });
   }
+  // AUTHORISE BEFORE VALIDATING.
+  //
+  // Order matters here, not just tidiness: full validation first means an
+  // anonymous caller gets a 400 with `error.flatten()` attached, which hands
+  // them the entire expected shape of the payload and confirms the route
+  // exists. Every other route in this feature answers an unauthenticated
+  // request with a bare 401, and this one now matches.
+  const taskId = typeof (raw as { taskId?: unknown })?.taskId === 'string'
+    ? (raw as { taskId: string }).taskId.trim()
+    : '';
+  if (!taskId) return NextResponse.json({ error: 'taskId مطلوب' }, { status: 400 });
+
+  const actor = await requireTaskActorOrSecret(req, taskId);
+  if (actor instanceof NextResponse) return actor;
+
   const parsed = BodySchema.safeParse(raw);
   if (!parsed.success) {
     return NextResponse.json(
@@ -87,9 +102,6 @@ export async function POST(req: NextRequest) {
     );
   }
   const body = parsed.data;
-
-  const actor = await requireTaskActorOrSecret(req, body.taskId);
-  if (actor instanceof NextResponse) return actor;
 
   const db = getAdminDb();
   const taskSnap = await db.collection('tasks').doc(body.taskId).get();
