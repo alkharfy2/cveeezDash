@@ -49,3 +49,6 @@ functions/lib/
 
 # Phase 0 CV render gate artefacts (scripts/cv-gate.ts) — regenerate, don't commit
 .cv-gate-out/
+
+# Delegated-run transcripts (.claude/kilo) — noisy, regenerate per run
+.claude/kilo/logs/
