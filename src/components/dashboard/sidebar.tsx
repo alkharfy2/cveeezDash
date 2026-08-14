@@ -75,7 +75,6 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'my-tasks',     label: 'nav.my_tasks',         icon: CheckSquare,      href: '/dashboard/my-tasks',       roles: ['moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'] },
       { id: 'calendar',     label: 'sidebar.calendar',       icon: Calendar,         href: '/dashboard/calendar',       roles: ['admin', 'moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'] },
       { id: 'moderators-live', label: 'sidebar.moderators_live', icon: Activity,      href: '/dashboard/moderators-live', roles: ALL },
-      { id: 'cv-ai',        label: 'sidebar.cv_ai',    icon: Sparkles,         href: '/dashboard/cv-ai',          roles: MANAGEMENT },
     ],
   },
   {

@@ -77,7 +77,6 @@ import { createInvoiceFromTask } from '@/lib/invoice-service';
 import { ExportTaskPDFButton } from '@/components/dashboard/export-pdf-button';
 import { DetailsTab, FilesTab, DeliveryTab, FinancialTab } from './_components';
 import { QCChecklistTab } from '@/components/qc-checklist/qc-checklist-tab';
-import { CvWriter } from '@/components/cv-writer/cv-writer';
 import { RejectionModal } from '@/components/rejection/rejection-modal';
 import { RejectionHistory } from '@/components/rejection/rejection-history';
 import { ClientFeedback } from '@/components/tasks/ClientFeedback';
@@ -1154,37 +1153,6 @@ export default function TaskDetailsPage() {
                 </Button>
               )}
 
-              {(user?.role === 'designer' || user?.role === 'moderator' || user?.role === 'admin') && (
-                <Button
-                  onClick={() => {
-                    // Designers can't open the standalone /dashboard/cv-ai page (role-gated)
-                    // → switch to the in-task CV writer tab instead.
-                    if (user?.role === 'designer') {
-                      setActiveTab('cv-ai');
-                      return;
-                    }
-                    const params = new URLSearchParams({
-                      taskId: task.taskId,
-                      taskDocId: task.id,
-                      moderatorId: task.moderatorId,
-                      clientName: task.clientName,
-                      clientJobTitle: task.clientJobTitle || '',
-                      clientPhone: task.clientPhone,
-                      clientEmail: task.clientEmail || '',
-                      clientAddress: task.clientAddress || '',
-                      clientEducation: task.clientEducation || '',
-                      clientSkills: task.clientSkills || '',
-                      clientExperience: task.clientExperience || '',
-                      notes: task.notes || '',
-                    });
-                    router.push(`/dashboard/cv-ai?${params.toString()}`);
-                  }}
-                  className="bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white border-0"
-                >
-                  <Sparkles className="h-4 w-4 mr-2" />
-                  {t('task.generate_cv')}
-                </Button>
-              )}
 
               {/* WhatsApp Conversation Link Button - visible to moderators and designers */}
               {(user?.role === 'admin' || user?.role === 'moderator' || user?.role === 'designer' || user?.role === 'team_leader' || user?.role === 'designer_manager' || user?.role === 'moderator_manager') && (
@@ -1253,7 +1221,6 @@ export default function TaskDetailsPage() {
           <TabsTrigger value="files" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">الملفات</TabsTrigger>
           <TabsTrigger value="delivery-qc" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">التسليم والجودة</TabsTrigger>
           <TabsTrigger value="financial" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">المالية</TabsTrigger>
-          <TabsTrigger value="cv-ai" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">كاتب CV</TabsTrigger>
           {/* Internal discussion — never for the customer. taskComments is now
               staff-only in firestore.rules, so rendering this tab for a client
               would show them a permission error on their own order page. */}
@@ -1374,13 +1341,7 @@ export default function TaskDetailsPage() {
         </TabsContent>
 
         {/* Tab 5: كاتب السيرة الذاتية AI */}
-        <TabsContent value="cv-ai" className="space-y-6">
-          <CvWriter
-            task={task}
-            onCvGenerated={(cv) => setTask({ ...task, generatedCV: cv })}
-            onAutoQcComplete={(result) => setTask({ ...task, autoQcResult: result })}
-          />
-        </TabsContent>
+
 
         {/* Tab 6: التعليقات + تقييم العميل — staff only, see the trigger above */}
         <TabsContent value="comments" className="space-y-6">

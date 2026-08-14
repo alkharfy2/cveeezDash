@@ -22,6 +22,7 @@ import { computeAtsScore } from '@/lib/cv-v2/ats-score';
 import { DocumentSchema, type Document as CvDoc, type Profile } from '@/lib/cv-v2/schema';
 import { PRESETS, AVAILABLE_PRESET_IDS } from '@/lib/cv-v2/presets';
 import { apiFetch } from '@/lib/api-client';
+import { WriteReviewDialog } from '@/components/cv/WriteReviewDialog';
 import { useToast } from '@/hooks/use-toast';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -191,6 +192,7 @@ export default function TaskCvPage() {
           <Button variant="outline" onClick={() => setLanguage((l) => (l === 'ar' ? 'en' : 'ar'))} disabled={!document_}>
             {language === 'ar' ? 'English' : 'عربي'}
           </Button>
+          <WriteReviewDialog taskId={taskId} language={language} onApplied={() => void create()} />
           <Button variant="outline" onClick={() => void create({ force: true })} disabled={busy}>
             <RefreshCw className="ml-2 h-4 w-4" />
             أعِد الإنشاء
