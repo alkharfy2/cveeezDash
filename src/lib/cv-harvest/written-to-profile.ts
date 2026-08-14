@@ -70,6 +70,64 @@ export function normalizeEndDate(raw: string | null | undefined, language: 'en' 
   return { endDate: v, isCurrent: false };
 }
 
+
+/** Does this string contain Arabic script? */
+function hasArabic(s: string): boolean {
+  return /[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]/.test(s);
+}
+
+/**
+ * A few place names the funnel stores in Arabic, mapped to what a reader of an
+ * English CV expects. Deliberately tiny and explicit: a general translator here
+ * would be another AI call on the delivery path, and a wrong guess about a place
+ * name is worse than leaving it out.
+ */
+const AR_PLACE_EN: Record<string, string> = {
+  'مصر': 'Egypt', 'القاهرة': 'Cairo', 'الجيزة': 'Giza',
+  'الاسكندرية': 'Alexandria', 'الإسكندرية': 'Alexandria',
+  'السعودية': 'Saudi Arabia', 'الرياض': 'Riyadh', 'جدة': 'Jeddah',
+  'الامارات': 'UAE', 'الإمارات': 'UAE', 'دبي': 'Dubai',
+  'ابوظبي': 'Abu Dhabi', 'أبوظبي': 'Abu Dhabi',
+  'الكويت': 'Kuwait', 'قطر': 'Qatar', 'الدوحة': 'Doha',
+  'الاردن': 'Jordan', 'الأردن': 'Jordan', 'عمان': 'Amman',
+};
+
+/**
+ * Bilingual value for a place, given ONE source string.
+ *
+ * Mirroring blindly is what put «مصر» on the `.en` side of a real client's
+ * ENGLISH CV. If the source is Arabic we look it up; an unknown Arabic place
+ * leaves `.en` EMPTY rather than printing Arabic in a Latin font — a missing
+ * city is a small loss, a row of ▯▯▯ is a broken document.
+ */
+function place(raw: string | null | undefined): BilingualText {
+  const v = (raw || '').trim();
+  if (!v) return bi();
+  if (!hasArabic(v)) return { en: v, ar: v };
+  return { en: AR_PLACE_EN[v] || '', ar: v };
+}
+
+/** Fragments a comma-split of a client's own dump produces that are not skills. */
+const NOT_A_SKILL = /^(internships?|training|courses?|references?|available on request|تدريب|دورات)$/i;
+
+/**
+ * Is this a skill, or a sentence that fell out of a comma split?
+ *
+ * A skill is a NAME. A real client's CV printed 'Ability to stand on weaknesses
+ * Points and rectify if any' and 'Internships' in its Skills grid, which is what
+ * makes a document look machine-made. The word cap is generous on purpose —
+ * 'Wide Knowledge of Retail Banking Industry (Assets - Liabilities)' is real.
+ */
+function looksLikeSkill(raw: string): boolean {
+  const s = raw.trim();
+  if (s.length < 2 || s.length > 70) return false;
+  if (NOT_A_SKILL.test(s)) return false;
+  if (s.split(/\s+/).length > 9) return false;
+  // A sentence, not a label: punctuation with more words after it.
+  if (/[.!?؟]\s*\S/.test(s)) return false;
+  return true;
+}
+
 export interface AssembleInput {
   ownerId: string;
   language: 'en' | 'ar' | 'bilingual';
@@ -83,7 +141,25 @@ export interface AssembleInput {
     skills: string[];
     education: Array<{ degree?: string | null; institution?: string | null; endDate?: string | null }>;
     languages?: Array<{ name: string; proficiency?: string | null }>;
+    /**
+     * Certifications and courses were being dropped on the floor here. A real
+     * client's «I.C.D.L», «Judicial science Diploma from Tanta university» and
+     * «Amaze Your Customer Workshop» never reached the profile, so they were
+     * swept into Skills instead and the whole Certifications section rendered
+     * empty on a CV the client had already paid for.
+     */
+    certifications?: Array<{ name?: string | null; issuer?: string | null; date?: string | null }>;
+    courses?: Array<{ name?: string | null; provider?: string | null; date?: string | null }>;
   };
+  /**
+   * The client's English level as the TASK recorded it.
+   *
+   * Carried separately because the structuring pass only reports languages it
+   * finds stated as a list, and a WhatsApp answer to «مستوى الإنجليزي؟» is not a
+   * list — so without this the Languages section silently disappears even
+   * though the answer is sitting on the task.
+   */
+  englishLevel?: string | null;
   contact?: {
     email?: string | null;
     phone?: string | null;
@@ -141,6 +217,26 @@ export function assembleProfileFromWritten(input: AssembleInput): Profile {
       description: bi(),
     }));
 
+  const certifications = (structured.certifications || [])
+    .filter((c) => (c.name || '').trim())
+    .map((c) => ({
+      id: genId('cert'),
+      name: filled(bi(c.name, c.name)),
+      issuer: filled(bi(c.issuer, c.issuer)),
+      date: (c.date || '').trim(),
+      url: '',
+    }));
+
+  const courses = (structured.courses || [])
+    .filter((c) => (c.name || '').trim())
+    .map((c) => ({
+      id: genId('course'),
+      name: filled(bi(c.name, c.name)),
+      provider: filled(bi(c.provider, c.provider)),
+      date: (c.date || '').trim(),
+      url: '',
+    }));
+
   // Structured skills first (they came from the client's own words), then the
   // writer's new suggestions, deduped case-insensitively on the English side.
   const seen = new Set<string>();
@@ -148,6 +244,7 @@ export function assembleProfileFromWritten(input: AssembleInput): Profile {
   const pushSkill = (en: string, ar: string) => {
     const key = (en || ar).trim().toLowerCase();
     if (!key || seen.has(key)) return;
+    if (!looksLikeSkill(en || ar)) return;
     seen.add(key);
     skills.push({ id: genId('skill'), name: filled(bi(en, ar)), level: 'none' as const });
   };
@@ -161,6 +258,17 @@ export function assembleProfileFromWritten(input: AssembleInput): Profile {
       name: filled(bi(l.name, l.name)),
       proficiency: filled(bi(l.proficiency, l.proficiency)),
     }));
+
+  // English from the task, when the structuring pass did not already report it.
+  const hasEnglish = languages.some((l) => /english|الانجليز|الإنجليز/i.test(l.name.en || l.name.ar));
+  const lvl = (input.englishLevel || '').trim();
+  if (!hasEnglish && lvl) {
+    languages.push({
+      id: genId('lang'),
+      name: { en: 'English', ar: 'الإنجليزية' },
+      proficiency: { en: hasArabic(lvl) ? '' : lvl, ar: lvl },
+    });
+  }
 
   const base = emptyProfile(input.ownerId);
   // Parsed through the REAL schema rather than cast. A cast let an `isCurrent`
@@ -180,12 +288,14 @@ export function assembleProfileFromWritten(input: AssembleInput): Profile {
     experiences,
     education,
     skills,
+    certifications,
+    courses,
     languages,
     contact: {
       ...base.contact,
       email: (input.contact?.email || '').trim(),
       phone: (input.contact?.phone || '').trim(),
-      location: filled(bi(input.contact?.location, input.contact?.location)),
+      location: place(input.contact?.location),
       linkedin: (input.contact?.linkedin || '').trim(),
     },
   });

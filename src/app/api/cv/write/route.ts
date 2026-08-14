@@ -158,6 +158,8 @@ export async function POST(req: NextRequest) {
     knownEntities: roles.map((r) => r.company || '').filter(Boolean),
     knownRoleIds: roles.map((r) => r.id),
     rolesWithCompany: new Set(roles.filter((r) => !!r.company).map((r) => r.id)),
+    knownRoles: roles.map((r) => ({ id: r.id, jobTitle: r.jobTitle, startDate: r.startDate, endDate: r.endDate })),
+    knownBulletCounts: Object.fromEntries(roles.map((r) => [r.id, r.existing.length])),
     output: written,
   });
 

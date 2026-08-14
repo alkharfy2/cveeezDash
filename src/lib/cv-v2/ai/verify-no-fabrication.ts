@@ -22,7 +22,7 @@
 
 import { toAsciiDigits, METRIC_PATTERNS } from '@/lib/cv-v2/text/metrics';
 
-export type ViolationKind = 'metric' | 'entity' | 'count';
+export type ViolationKind = 'metric' | 'entity' | 'count' | 'title' | 'date' | 'bulletLoss';
 
 export interface Violation {
   kind: ViolationKind;
@@ -105,6 +105,21 @@ export interface VerifyInput {
    * a company appearing on any other role is an invention. See checkEntity.
    */
   rolesWithCompany?: Set<string>;
+  /**
+   * The role titles and dates as the STRUCTURING pass read them, keyed by role id.
+   *
+   * Added after a client comparison found a generated CV had renamed a role and
+   * moved its dates by four months, and this checker reported everything clean —
+   * because it only ever looked at metrics, employers and array length. It was
+   * giving false confidence about the exact things that went wrong.
+   */
+  knownRoles?: Array<{ id: string; jobTitle: string | null; startDate: string | null; endDate: string | null }>;
+  /**
+   * Bullet counts per role BEFORE the write, so a rewrite cannot quietly drop
+   * information. Three specific bullets collapsing into one generic sentence is
+   * data loss, not editing.
+   */
+  knownBulletCounts?: Record<string, number>;
 }
 
 export interface VerifyResult {
@@ -158,6 +173,72 @@ export function verifyNoFabrication(input: VerifyInput): VerifyResult {
     });
   };
 
+  /**
+   * Did the writer RENAME a role rather than translate it?
+   *
+   * The distinction matters and is checkable. When the structured title is
+   * already Latin, no translation is needed, so the English output should be
+   * recognisably the same title — a real client's "Customer Service
+   * Representative (Fraud Monitoring & Call Center)" came back as "Call Center",
+   * which is not a rewording, it is a demotion. When the structured title is
+   * Arabic, any English rendering is legitimate and this stays silent.
+   */
+  const checkTitle = (
+    written: string | undefined,
+    known: string | null,
+    path: string,
+  ) => {
+    const w = (written || '').trim();
+    const k = (known || '').trim();
+    if (!w || !k) return;
+    // Arabic source ⇒ translation expected ⇒ nothing to compare literally.
+    if (/[؀-ۿ]/.test(k)) return;
+
+    const words = (s: string) =>
+      new Set(normForMatch(s).split(/[^a-z0-9]+/).filter((t) => t.length > 2));
+    const kw = words(k);
+    const ww = words(w);
+    if (kw.size === 0) return;
+    let shared = 0;
+    for (const t of kw) if (ww.has(t)) shared++;
+    // Losing more than half the original title's words is a different job.
+    if (shared * 2 >= kw.size) return;
+
+    violations.push({
+      kind: 'title',
+      path,
+      token: w,
+      message: `المسمى اتغيّر: «${k}» بقى «${w}» — ده مش إعادة صياغة`,
+    });
+  };
+
+  /**
+   * Every date in the output must be one the source actually stated.
+   *
+   * The assembler already takes dates from the structuring pass rather than the
+   * writer, so the writer cannot move them — but the STRUCTURING pass can
+   * misread a chat, and on a real client it turned "Jan 2026 – Apr 2026" into
+   * "April 2026 – August 2026". Nothing downstream questioned it. A wrong
+   * employment date on a CV is the kind of error an employer verifies.
+   */
+  const checkDate = (raw: string | null, path: string) => {
+    const v = (raw || '').trim();
+    if (!v) return;
+    if (/^(present|حتى الآن|حتى الان)$/i.test(v)) return;
+    const n = normForMatch(v);
+    if (source.includes(n)) return;
+    // Try the parts too: a source saying "Sep/2020" legitimately becomes
+    // "Sep 2020", and demanding the joined form would flag correct output.
+    const parts = n.split(/[^a-z0-9]+/).filter((p) => p.length > 2);
+    if (parts.length && parts.every((p) => source.includes(p))) return;
+    violations.push({
+      kind: 'date',
+      path,
+      token: v,
+      message: `التاريخ «${v}» مش مذكور في كلام العميل — ممنوع نخمّن تواريخ شغل`,
+    });
+  };
+
   checkMetrics(input.output.summary?.en, 'summary.en');
   checkMetrics(input.output.summary?.ar, 'summary.ar');
 
@@ -185,6 +266,28 @@ export function verifyNoFabrication(input: VerifyInput): VerifyResult {
     const hadCompany = !!input.rolesWithCompany?.has(r.id);
     checkEntity(r.company?.en, `roles[${i}].company.en`, hadCompany);
     checkEntity(r.company?.ar, `roles[${i}].company.ar`, hadCompany);
+
+    const src = input.knownRoles?.find((k) => k.id === r.id);
+    if (src) {
+      checkTitle(r.jobTitle?.en, src.jobTitle, `roles[${i}].jobTitle.en`);
+      checkDate(src.startDate, `roles[${i}].startDate`);
+      checkDate(src.endDate, `roles[${i}].endDate`);
+    }
+
+    // BULLET-LOSS GUARD. A role that arrived with detail must not come back
+    // with less of it — three specific bullets collapsing into one generic
+    // sentence is information destroyed, and it reads as an improvement.
+    const had = input.knownBulletCounts?.[r.id] ?? 0;
+    const now = (r.bullets || []).length;
+    if (had > 0 && now < had) {
+      violations.push({
+        kind: 'bulletLoss',
+        path: `roles[${i}].bullets`,
+        token: `${now} < ${had}`,
+        message: `الوظيفة دي كان فيها ${had} نقطة ورجعت ${now} — فيه معلومات ضاعت`,
+      });
+    }
+
     for (const [j, b] of (r.bullets || []).entries()) {
       checkMetrics(b.en, `roles[${i}].bullets[${j}].en`);
       checkMetrics(b.ar, `roles[${i}].bullets[${j}].ar`);

@@ -19,6 +19,7 @@ import { z } from 'zod';
 import { DocumentSchema } from '@/lib/cv-v2/schema';
 import { CV_DOCUMENTS } from '@/lib/cv-harvest/cv-documents';
 import { assembleProfileFromWritten } from '@/lib/cv-harvest/written-to-profile';
+import { pruneEmptyBlocks } from '@/lib/cv-harvest/prune-empty-blocks';
 import type { WriteOutput } from '@/ai/flows/cv-write-content';
 
 export const runtime = 'nodejs';
@@ -64,6 +65,16 @@ const BodySchema = z.object({
       name: z.string(),
       proficiency: z.string().nullable().default(null),
     })).max(12).default([]),
+    certifications: z.array(z.object({
+      name: z.string().nullable().default(null),
+      issuer: z.string().nullable().default(null),
+      date: z.string().nullable().default(null),
+    })).max(20).default([]),
+    courses: z.array(z.object({
+      name: z.string().nullable().default(null),
+      provider: z.string().nullable().default(null),
+      date: z.string().nullable().default(null),
+    })).max(20).default([]),
   }),
   excludeRoleIds: z.array(z.string()).max(12).default([]),
   excludeBulletPaths: z.array(z.string()).max(120).default([]),
@@ -133,6 +144,9 @@ export async function POST(req: NextRequest) {
     jobTitle: body.jobTitle || String(task.clientJobTitle || ''),
     written: body.written as WriteOutput,
     structured: body.structured,
+    // From the TASK, not the model: a WhatsApp answer to «مستوى الإنجليزي؟»
+    // is never a list, so the structuring pass never reports it as a language.
+    englishLevel: String(task.englishLevel || '') || undefined,
     contact: {
       email: String(task.clientEmail || ''),
       phone: String(task.clientPhone || task.clientWhatsapp || ''),
@@ -143,10 +157,15 @@ export async function POST(req: NextRequest) {
     excludeBulletPaths: body.excludeBulletPaths,
   });
 
-  // Keep the document's template, theme and blocks; swap only the profile and
-  // the language. Re-parsed so a malformed merge can never reach the renderer.
+  // Hide sections the profile has no data for. A preset ships every block it
+  // might need; printing the empty ones is what pushed a real client's CV onto
+  // a second page that was 80% white.
+  const pruned = pruneEmptyBlocks({ ...docData.document, profile }, profile);
+
+  // Keep the document's template and theme; swap the profile, the language and
+  // the pruned block list. Re-parsed so a malformed merge cannot reach the renderer.
   const nextDoc = DocumentSchema.safeParse({
-    ...docData.document,
+    ...pruned.document,
     profile,
     profileId: profile.id,
     language: body.language,
@@ -177,6 +196,9 @@ export async function POST(req: NextRequest) {
     docId: docRef.id,
     document: nextDoc.data,
     rolesWritten: profile.experiences.length,
+    // Named, not silent: a moderator who expected a Certifications section needs
+    // to know it was hidden for lack of data, not lost in a bug.
+    hiddenSections: pruned.hidden,
     skillsWritten: profile.skills.length,
   });
 }
