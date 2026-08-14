@@ -18,6 +18,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const LEAVE_COLLECTION = 'leave_requests';
+const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 export async function POST(request: NextRequest) {
   const op = await requireStaff(request);
@@ -31,76 +32,97 @@ export async function POST(request: NextRequest) {
   };
   const id = String(body.id || '');
   const decision = body.decision === 'approved' ? 'approved' : body.decision === 'rejected' ? 'rejected' : null;
-  if (!id || !decision) return NextResponse.json({ error: 'bad-input' }, { status: 400 });
+  if (!id || !ID_RE.test(id) || !decision) return NextResponse.json({ error: 'bad-input' }, { status: 400 });
 
   const db = getAdminDb();
   const ref = db.collection(LEAVE_COLLECTION).doc(id);
-  const snap = await ref.get();
-  if (!snap.exists) return NextResponse.json({ error: 'not-found' }, { status: 404 });
-
-  const req = snap.data() as {
-    userId: string; userName?: string; kind: 'leave' | 'appeal';
-    fromYmd: string; toYmd: string; status: string;
-  };
-  if (req.status !== 'pending') {
-    return NextResponse.json({ error: 'already-decided', status: req.status }, { status: 409 });
-  }
-
   const now = Timestamp.now();
   const note = String(body.note || '').slice(0, 300);
 
-  if (decision === 'approved') {
-    const days = businessYmdRange(req.fromYmd, req.toYmd);
-    // كتابة على التوالي مش batch: العدد صغير (≤60 يوم) والـmerge لازم يحافظ على
-    // باقي حقول اليوم (وقت الحضور، الموقع، ساعات الشاشة) بدل ما يدوسها.
-    for (const ymd of days) {
-      const dayRef = db.collection(ATTENDANCE_COLLECTION).doc(`${ymd}_${req.userId}`);
-      if (req.kind === 'appeal') {
-        await dayRef.set(
-          {
-            uid: req.userId, ymd,
-            excused: true,
-            excusedBy: op.name || op.uid,
-            excusedNote: note || 'تظلّم مقبول',
-            excusedAt: now,
-            updatedAt: now,
-            history: FieldValue.arrayUnion({ at: now, intent: 'appeal_approved', status: 'excused', text: op.name || op.uid }),
-          },
-          { merge: true },
-        );
-      } else {
-        await dayRef.set(
-          {
-            uid: req.userId, ymd,
-            status: 'leave_planned',
-            source: 'leave_approved',
-            overrideBy: op.name || op.uid,
-            // اليوم بقى إجازة معتمدة، فأي خصم كان متسجّل عليه ملوش لازمة.
-            markedAbsentAt: FieldValue.delete(),
-            markedAbsentAtMs: FieldValue.delete(),
-            late: false,
-            lateMinutes: FieldValue.delete(),
-            earlyLeaveMinutes: FieldValue.delete(),
-            updatedAt: now,
-            history: FieldValue.arrayUnion({ at: now, intent: 'leave_approved', status: 'leave_planned', text: op.name || op.uid }),
-          },
-          { merge: true },
-        );
+  const result = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return { ok: false as const, code: 'not-found' as const };
+
+    const req = snap.data() as {
+      userId: string; userName?: string; kind: 'leave' | 'appeal';
+      fromYmd: string; toYmd: string; status: string;
+    };
+    if (op.uid === req.userId) {
+      return { ok: false as const, code: 'self-decision' as const };
+    }
+    if (req.status !== 'pending') {
+      return { ok: false as const, code: 'already-decided' as const, status: req.status };
+    }
+
+    if (decision === 'approved') {
+      const days = businessYmdRange(req.fromYmd, req.toYmd);
+      // القرار وأيام الحضور بيتكتبوا في transaction واحدة عشان السباق أو الخطأ مايسيبهمش مختلفين.
+      for (const ymd of days) {
+        const dayRef = db.collection(ATTENDANCE_COLLECTION).doc(`${ymd}_${req.userId}`);
+        if (req.kind === 'appeal') {
+          tx.set(
+            dayRef,
+            {
+              uid: req.userId, ymd,
+              excused: true,
+              excusedBy: op.name || op.uid,
+              excusedNote: note || 'تظلّم مقبول',
+              excusedAt: now,
+              updatedAt: now,
+              history: FieldValue.arrayUnion({ at: now, intent: 'appeal_approved', status: 'excused', text: op.name || op.uid }),
+            },
+            { merge: true },
+          );
+        } else {
+          tx.set(
+            dayRef,
+            {
+              uid: req.userId, ymd,
+              status: 'leave_planned',
+              source: 'leave_approved',
+              overrideBy: op.name || op.uid,
+              // اليوم بقى إجازة معتمدة، فأي خصم كان متسجّل عليه ملوش لازمة.
+              markedAbsentAt: FieldValue.delete(),
+              markedAbsentAtMs: FieldValue.delete(),
+              late: false,
+              lateMinutes: FieldValue.delete(),
+              earlyLeaveMinutes: FieldValue.delete(),
+              updatedAt: now,
+              history: FieldValue.arrayUnion({ at: now, intent: 'leave_approved', status: 'leave_planned', text: op.name || op.uid }),
+            },
+            { merge: true },
+          );
+        }
       }
     }
+
+    tx.set(
+      ref,
+      {
+        status: decision,
+        decidedBy: op.uid,
+        decidedByName: op.name || op.uid,
+        decidedAt: now,
+        decisionNote: note || null,
+        updatedAt: now,
+      },
+      { merge: true },
+    );
+
+    return { ok: true as const, req };
+  });
+
+  if (!result.ok) {
+    if (result.code === 'not-found') {
+      return NextResponse.json({ error: 'not-found' }, { status: 404 });
+    }
+    if (result.code === 'self-decision') {
+      return NextResponse.json({ error: 'self-decision' }, { status: 403 });
+    }
+    return NextResponse.json({ error: 'already-decided', status: result.status }, { status: 409 });
   }
 
-  await ref.set(
-    {
-      status: decision,
-      decidedBy: op.uid,
-      decidedByName: op.name || op.uid,
-      decidedAt: now,
-      decisionNote: note || null,
-      updatedAt: now,
-    },
-    { merge: true },
-  );
+  const req = result.req;
 
   await sendPushToUsers({
     userIds: [req.userId],

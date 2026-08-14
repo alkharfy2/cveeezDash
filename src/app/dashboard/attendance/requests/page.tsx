@@ -16,6 +16,7 @@ import { ATTENDANCE_MANAGER_ROLES } from '@/lib/attendance/settings-types';
 
 interface Row {
   id: string;
+  userId: string;
   userName: string;
   kind: 'leave' | 'appeal';
   fromYmd: string;
@@ -27,6 +28,15 @@ interface Row {
   decidedByName: string | null;
   createdAtMs: number;
 }
+
+/** أخطاء السيرفر بالعربي — المدير كان بيشوف كود إنجليزي خام في الـ toast. */
+const DECIDE_ERRORS: Record<string, string> = {
+  'self-decision': 'مينفعش تقرّر في طلبك إنت — لازم مدير تاني.',
+  'already-decided': 'الطلب ده اتقرّر فيه قبل كده — حدّث الصفحة.',
+  'not-found': 'الطلب مش موجود — يمكن اتمسح.',
+  'bad-input': 'بيانات الطلب مش سليمة.',
+  forbidden: 'مالكش صلاحية القرار ده.',
+};
 
 const STATUS_META: Record<Row['status'], { label: string; cls: string }> = {
   pending: { label: 'بانتظار القرار', cls: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300' },
@@ -78,7 +88,7 @@ export default function LeaveRequestsPage() {
         body: JSON.stringify({ id, decision, note: notes[id] || '' }),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) throw new Error(data.error || String(res.status));
+      if (!res.ok) throw new Error(DECIDE_ERRORS[data.error || ''] || data.error || String(res.status));
       toast({
         title: decision === 'approved' ? 'اتقبل ✅' : 'اترفض',
         description: decision === 'approved' ? 'الأيام اتعدّلت والخصم اتشال منها.' : 'الموظف هيوصله إشعار.',
@@ -132,14 +142,19 @@ export default function LeaveRequestsPage() {
                 value={notes[r.id] || ''}
                 onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })}
               />
-              <div className="flex gap-2">
-                <Button size="sm" disabled={busy === r.id} onClick={() => void decide(r.id, 'approved')} className="gap-1.5">
-                  {busy === r.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} موافقة
-                </Button>
-                <Button size="sm" variant="outline" disabled={busy === r.id} onClick={() => void decide(r.id, 'rejected')} className="gap-1.5">
-                  <X className="h-4 w-4" /> رفض
-                </Button>
-              </div>
+              {/* السيرفر بيرفض إن حد يقرّر على طلبه هو — فمنعرضش زراير بتفشل دايمًا. */}
+              {r.userId === user?.uid ? (
+                <p className="text-sm text-muted-foreground">ده طلبك إنت — لازم مدير تاني يقرّر فيه.</p>
+              ) : (
+                <div className="flex gap-2">
+                  <Button size="sm" disabled={busy === r.id} onClick={() => void decide(r.id, 'approved')} className="gap-1.5">
+                    {busy === r.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} موافقة
+                  </Button>
+                  <Button size="sm" variant="outline" disabled={busy === r.id} onClick={() => void decide(r.id, 'rejected')} className="gap-1.5">
+                    <X className="h-4 w-4" /> رفض
+                  </Button>
+                </div>
+              )}
             </div>
           ))}
         </CardContent>
