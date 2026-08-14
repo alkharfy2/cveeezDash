@@ -26,6 +26,8 @@
 
 import { z, type Genkit } from 'genkit';
 import { makeRotatingGeminiOp } from '@/ai/gemini-rotation';
+import { runStructuredWithFallback } from '@/lib/cv-v2/ai/structured-fallback';
+import { CV_STRUCTURE_MODELS } from '@/lib/cv-v2/ai/models';
 import { PDFImportOutputSchema, type PDFImportOutput } from '@/lib/cv-v2/import/types';
 
 const StructureInputSchema = z.object({
@@ -37,6 +39,39 @@ const StructureInputSchema = z.object({
   targetJobTitle: z.string().optional(),
 });
 export type StructureInput = z.infer<typeof StructureInputSchema>;
+
+/**
+ * The reduced shape the FALLBACK provider is asked for — see `fallbackSchema`
+ * below. Everything here is a field the CV pipeline actually reads; everything
+ * omitted is filled by the real schema's defaults.
+ */
+const LenientStructureSchema = z.object({
+  fullName: z.string().nullish(),
+  jobTitle: z.string().nullish(),
+  summary: z.string().nullish(),
+  email: z.string().nullish(),
+  phone: z.string().nullish(),
+  location: z.string().nullish(),
+  linkedin: z.string().nullish(),
+  experiences: z.array(z.object({
+    jobTitle: z.string().nullish(),
+    company: z.string().nullish(),
+    startDate: z.string().nullish(),
+    endDate: z.string().nullish(),
+    responsibilities: z.array(z.string()).nullish().transform((v) => v ?? []),
+  })).nullish(),
+  education: z.array(z.object({
+    degree: z.string().nullish(),
+    institution: z.string().nullish(),
+    endDate: z.string().nullish(),
+  })).nullish(),
+  skills: z.array(z.string()).nullish(),
+  languages: z.array(z.object({
+    name: z.string(),
+    proficiency: z.string().nullish(),
+  })).nullish(),
+  confidence: z.number().nullish(),
+});
 
 /**
  * Added to the site's prompt because the source is a conversation, not a
@@ -145,6 +180,8 @@ Return a structured object matching the output schema.`,
 const run = makeRotatingGeminiOp<StructureInput, PDFImportOutput>(
   definePromptFor,
   'cv-structure-from-text',
+  // Flash ladder: this call transcribes, it does not judge. See ai/models.ts.
+  CV_STRUCTURE_MODELS,
 );
 
 /**
@@ -157,10 +194,98 @@ const run = makeRotatingGeminiOp<StructureInput, PDFImportOutput>(
 export async function structureCvFromText(input: StructureInput): Promise<PDFImportOutput | null> {
   const parsed = StructureInputSchema.safeParse(input);
   if (!parsed.success) return null;
-  try {
-    return await run(parsed.data);
-  } catch (e) {
-    console.error('[cv-structure] failed', e);
-    return null;
-  }
+  const i = parsed.data;
+
+  return runStructuredWithFallback<PDFImportOutput>({
+    label: 'cv-structure',
+    primary: () => run(i),
+    schema: PDFImportOutputSchema,
+    /**
+     * What the fallback is actually asked for.
+     *
+     * Measured twice on real data: llama-3.3-70b produced a correct extraction
+     * both times and was rejected both times over two fields NOTHING
+     * downstream reads — `certifications[0]` / `courses[0]` returned as a
+     * string instead of an object, and a null where `dateOfBirthCalendar`
+     * wanted an enum. A whole CV thrown away over decoration.
+     *
+     * So the degraded path asks only for what the pipeline consumes. Fewer
+     * required fields, fewer ways for a weaker model to trip, and the rest is
+     * filled below by the real schema's own defaults.
+     */
+    fallbackSchema: LenientStructureSchema,
+    adapt: (lenient) => {
+      const l = lenient as z.infer<typeof LenientStructureSchema>;
+      // Parsed through the REAL schema so the result is indistinguishable from
+      // the primary path's — every consumer sees one shape, always.
+      return PDFImportOutputSchema.parse({
+        fullName: l.fullName ?? null,
+        jobTitle: l.jobTitle ?? null,
+        summary: l.summary ?? null,
+        contactInfo: {
+          email: l.email ?? null,
+          phone: l.phone ?? null,
+          location: l.location ?? null,
+          linkedin: l.linkedin ?? null,
+          website: null,
+          github: null,
+        },
+        experiences: (l.experiences ?? []).map((e) => ({
+          jobTitle: e.jobTitle ?? null,
+          company: e.company ?? null,
+          location: null,
+          startDate: e.startDate ?? null,
+          endDate: e.endDate ?? null,
+          responsibilities: e.responsibilities ?? [],
+        })),
+        education: (l.education ?? []).map((e) => ({
+          degree: e.degree ?? null,
+          institution: e.institution ?? null,
+          field: null,
+          startDate: null,
+          endDate: e.endDate ?? null,
+          gpa: null,
+          description: null,
+        })),
+        skills: l.skills ?? [],
+        languages: (l.languages ?? []).map((x) => ({ name: x.name, proficiency: x.proficiency ?? null })),
+        // Sections the degraded path does not ask for. Empty is honest: the
+        // moderator adds them, and nothing is invented to fill a gap.
+        projects: [], certifications: [], awards: [], courses: [],
+        volunteer: [], publications: [], references: [], interests: [],
+        personalInfo: {
+          nationality: null, dateOfBirth: null, dateOfBirthCalendar: 'unknown',
+          maritalStatus: null, residence: l.location ?? null, visaStatus: null,
+        },
+        confidence: l.confidence ?? 0.6,
+        unmappedSections: [],
+      });
+    },
+    // The Handlebars template above cannot be reused off-Genkit, so the replay
+    // carries the same RULES as plain text. They are deliberately the short
+    // form: a fallback that reproduces the full prompt would drift from it
+    // silently, and the rules below are the ones that decide correctness.
+    system:
+      'You are a CV parsing specialist. You return ONLY a JSON object matching the requested schema — no preamble, no markdown fences. '
+      + 'NEVER invent information: absent fields are null or []. Preserve each value in its original language and do not translate proper nouns. '
+      + 'Dates keep the client\'s wording but ALWAYS use Latin digits (٢٠١٧ → 2017). '
+      + 'One line can be a whole job («محاسب خزينه من ٢٠١٧ إلى ٢٠١٩» → jobTitle + startDate + endDate, company null — never invent an employer). '
+      + 'Our own team\'s messages, prices and questions are not CV content. Placeholders like «في الصور» or «[عدد السنوات]» are notes, not data. '
+      + 'A stated total («خبرة ٩ سنين») is not a job. Order experiences newest first and set confidence honestly (0 if this is not a career document).',
+    user:
+      `Heading language: ${i.language}\n`
+      + (i.targetJobTitle ? `Target job title: ${i.targetJobTitle}\n` : '')
+      + `\nRaw text:\n"""\n${i.rawText}\n"""\n\n`
+      // Deliberately asks for the REDUCED shape only — matching
+      // LenientStructureSchema. Requesting the full 19-field object is what
+      // made this path fail twice on decoration nothing reads.
+      + 'Return JSON with EXACTLY these keys and nothing else: '
+      + 'fullName, jobTitle, summary, email, phone, location, linkedin, '
+      + 'experiences[{jobTitle, company, startDate, endDate, responsibilities[]}], '
+      + 'education[{degree, institution, endDate}], '
+      + 'skills[] (array of plain strings), '
+      + 'languages[{name, proficiency}], '
+      + 'confidence (0-1). '
+      + 'Use null for unknown strings and [] for unknown arrays. Do NOT add any other key.',
+  });
 }

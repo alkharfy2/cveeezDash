@@ -47,8 +47,22 @@ function isInvalidKeyError(error: unknown): boolean {
 export function makeRotatingGeminiOp<I, O>(
   define: (ai: Genkit, idx: number) => (input: I) => Promise<O>,
   label: string,
+  /**
+   * Model ladder for THIS operation, strongest first. Defaults to the app-wide
+   * GEMINI_MODELS.
+   *
+   * Per-operation models exist because one global default cannot be right for
+   * every job. Most flows here are classification or short replies, where Flash
+   * is both sufficient and cheap. Writing a client's CV is not that: it is the
+   * product the client pays for, and the difference between a Flash summary and
+   * a Pro one is the difference between a CV that reads written and one that
+   * reads generated. Spending a Pro call there costs a fraction of one percent
+   * of the sale, while spending Pro on every classification call would be
+   * waste.
+   */
+  models: readonly string[] = GEMINI_MODELS,
 ): (input: I) => Promise<O> {
-  const perModel = GEMINI_MODELS.map((model) => ({
+  const perModel = models.map((model) => ({
     model,
     flows: getGeminiAiPool(model).map((aiInstance, i) => define(aiInstance, i)),
   }));

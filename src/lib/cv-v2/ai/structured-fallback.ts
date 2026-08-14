@@ -1,0 +1,181 @@
+/**
+ * Run a structured (schema-validated) AI call that survives an exhausted Gemini.
+ *
+ * WHY THIS EXISTS, measured rather than assumed: the Gemini key pool has ONE
+ * key on the free tier, whose ceiling is 20 requests/day. The CV pipeline
+ * spends 2 per task (structure + write) and harvest spends up to 5 more, so the
+ * daily budget is roughly three clients. A live run hit
+ * `generate_content_free_tier_requests, limit: 20` mid-test and every model in
+ * the rotation was blocked at once — because rotating KEYS does nothing when the
+ * quota belongs to the project, not the key.
+ *
+ * Fixing that properly is a billing decision, not a code change. What code CAN
+ * do is stop treating Gemini as the only option. Groq is already configured
+ * here, is free at a far higher ceiling, and supports a real JSON mode.
+ *
+ * The pattern is the site's gateway, reduced to what this app needs: try the
+ * strong provider first; on failure, render the same instruction as plain text
+ * and replay it against an OpenAI-compatible model in JSON mode; validate the
+ * result against the SAME zod schema either way, and give the model exactly one
+ * retry with the validator's own complaints fed back to it.
+ *
+ * FAIL CLOSED. If nothing validates, this returns null and the caller degrades
+ * to "do it by hand". A half-parsed CV is worse than an honest failure.
+ */
+
+import type { z } from 'genkit';
+import { generateGroqReply } from '@/lib/ai-fallback';
+
+export interface StructuredFallbackOpts<T> {
+  /** For logs. */
+  label: string;
+  /** The primary attempt — the Gemini rotation. May throw. */
+  primary: () => Promise<T>;
+  /** System instruction for the text replay. Must mention JSON. */
+  system: string;
+  /** The full user payload for the text replay. */
+  user: string;
+  /**
+   * The contract both paths must satisfy.
+   *
+   * Typed on the OUTPUT only. Schemas here use `.default()` heavily, which makes
+   * a field's input type `T | undefined` while its output is `T` — so the
+   * one-argument `ZodType<T>` (which pins input and output together) rejects
+   * every real schema in this codebase.
+   */
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+  /**
+   * A REDUCED schema for the fallback path, plus a mapper up to the real one.
+   *
+   * Measured, not theoretical: asked for the full 19-field extraction shape,
+   * llama-3.3-70b came back correct except for two fields nothing downstream
+   * even reads — `courses[0]` as a string instead of an object, and a null
+   * where an enum was required. A whole CV was thrown away over decoration.
+   *
+   * A fallback is a DEGRADED path by definition, so it should ask for less:
+   * only the fields the pipeline actually consumes, with the rest filled in
+   * here. Fewer required fields, fewer ways for a weaker model to trip.
+   */
+  fallbackSchema?: z.ZodType<unknown, z.ZodTypeDef, unknown>;
+  adapt?: (lenient: unknown) => T;
+  maxTokens?: number;
+}
+
+/** Models wrap JSON in ```json fences often enough to handle it here. */
+function stripFences(s: string): string {
+  const t = s.trim();
+  const fenced = t.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/);
+  return (fenced ? fenced[1] : t).trim();
+}
+
+/**
+ * Pull the first balanced JSON object out of a reply.
+ *
+ * Cheaper and more forgiving than demanding a clean response: models prepend
+ * "Here is the JSON:" often, and losing an otherwise perfect extraction to a
+ * preamble would be an expensive kind of strict.
+ */
+function extractJson(s: string): unknown | null {
+  const text = stripFences(s);
+  try {
+    return JSON.parse(text);
+  } catch {
+    /* fall through to brace scanning */
+  }
+  const start = text.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === '\\') esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') inStr = true;
+    else if (c === '{') depth++;
+    else if (c === '}') {
+      depth--;
+      if (depth === 0) {
+        try {
+          return JSON.parse(text.slice(start, i + 1));
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export async function runStructuredWithFallback<T>(opts: StructuredFallbackOpts<T>): Promise<T | null> {
+  // ── 1. The strong path ────────────────────────────────────────────────────
+  try {
+    return await opts.primary();
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    // Only the message, never the stack: Gemini errors embed the key/attempt
+    // inventory and this gets logged in production.
+    console.warn(`[${opts.label}] primary failed, falling back — ${msg.slice(0, 160)}`);
+  }
+
+  // ── 2. Text replay against Groq, in JSON mode ─────────────────────────────
+  let lastIssues = '';
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const user = attempt === 0
+      ? opts.user
+      : `${opts.user}\n\n⚠️ Your previous reply did not match the required schema. Fix EXACTLY these problems and return the corrected JSON only:\n${lastIssues}`;
+
+    const reply = await generateGroqReply({
+      system: opts.system,
+      user,
+      json: true,
+      // CV payloads are large; the default 800 truncates them into invalid JSON.
+      maxTokens: opts.maxTokens ?? 8000,
+      temperature: 0.3,
+      timeoutMs: 45_000,
+    });
+    if (!reply) {
+      console.warn(`[${opts.label}] groq returned nothing (attempt ${attempt + 1})`);
+      continue;
+    }
+
+    // CV_AI_DEBUG=1 dumps the raw reply. A schema failure with no visible
+    // output is undiagnosable, and this path only runs when the primary
+    // provider is already down — exactly when you cannot afford guesswork.
+    if (process.env.CV_AI_DEBUG === '1') {
+      console.warn(`[${opts.label}] raw groq reply (${reply.text.length} chars):\n${reply.text.slice(0, 1200)}`);
+    }
+
+    const json = extractJson(reply.text);
+    if (json === null) {
+      lastIssues = 'The reply was not valid JSON at all. Return ONLY a JSON object.';
+      continue;
+    }
+
+    // Validate against the REDUCED schema when one is given — see the note on
+    // `fallbackSchema`. The adapter fills everything the lenient shape omits.
+    const validator = opts.fallbackSchema ?? opts.schema;
+    const parsed = validator.safeParse(json);
+    if (parsed.success) {
+      console.info(`[${opts.label}] recovered via groq/${reply.model} (attempt ${attempt + 1})`);
+      return opts.adapt ? opts.adapt(parsed.data) : (parsed.data as T);
+    }
+
+    // Feed the validator's OWN complaints back — a generic "try again" wastes
+    // the retry, while naming the paths fixes it most of the time.
+    lastIssues = parsed.error.issues
+      .slice(0, 12)
+      .map((i) => `- ${i.path.join('.') || '(root)'}: ${i.message}`)
+      .join('\n');
+    // The issues go in the LOG too, not just back to the model. Without them a
+    // fallback failure is unactionable: "failed schema" says nothing about
+    // whether the model is close or hopeless.
+    console.warn(`[${opts.label}] groq output failed schema (attempt ${attempt + 1}):\n${lastIssues}`);
+  }
+
+  return null;
+}

@@ -1,0 +1,172 @@
+/**
+ * POST /api/cv/write — «اكتب السيرة»
+ *
+ * The full writing pipeline in one request: STRUCTURE the client's raw text
+ * into roles, WRITE the summary/bullets/skills from them, then VERIFY the
+ * result against the source before anyone sees it.
+ *
+ * Returns a PROPOSAL. Nothing is written to the task or the document until the
+ * moderator approves it in the review dialog — the same contract the harvest
+ * button keeps, for the same reason: this output goes to a paying client.
+ */
+
+import { NextRequest, NextResponse } from 'next/server';
+import { requireTaskActorOrSecret } from '@/lib/api-auth';
+import { getAdminDb } from '@/lib/firebase-admin';
+import { rateLimit, getClientIp } from '@/lib/rate-limiter';
+import { structureCvFromText } from '@/ai/flows/cv-structure-from-text';
+import { writeCvContent } from '@/ai/flows/cv-write-content';
+import { verifyNoFabrication } from '@/lib/cv-v2/ai/verify-no-fabrication';
+import { flattenTranscript } from '@/lib/cv-harvest/sources';
+import { resolveConversation } from '@/lib/cv-harvest/resolve-conversation';
+
+export const runtime = 'nodejs';
+/** Two sequential Gemini calls, each able to take ~30s on a cold model. */
+export const maxDuration = 120;
+
+const MAX_MESSAGES = 200;
+const MAX_RAW_CHARS = 30_000;
+
+export async function POST(req: NextRequest) {
+  const limited = rateLimit(getClientIp(req), { maxRequests: 6, windowMs: 60_000 });
+  if (limited) return limited;
+
+  let body: { taskId?: string; language?: string };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'bad_json' }, { status: 400 });
+  }
+  const taskId = (body.taskId || '').trim();
+  if (!taskId) return NextResponse.json({ error: 'taskId مطلوب' }, { status: 400 });
+
+  const actor = await requireTaskActorOrSecret(req, taskId);
+  if (actor instanceof NextResponse) return actor;
+
+  const db = getAdminDb();
+  const snap = await db.collection('tasks').doc(taskId).get();
+  if (!snap.exists) return NextResponse.json({ error: 'المهمة غير موجودة' }, { status: 404 });
+  const t = snap.data() as Record<string, unknown>;
+
+  // ── Gather the source of truth ────────────────────────────────────────────
+  const parts: string[] = [];
+  const add = (label: string, v: unknown) => {
+    const s = typeof v === 'string' ? v.trim() : '';
+    if (s) parts.push(`${label}: ${s}`);
+  };
+  add('الاسم', t.clientName);
+  add('المسمى الوظيفي', t.clientJobTitle);
+  add('المجال', t.clientIndustry);
+  add('الإيميل', t.clientEmail);
+  add('التليفون', t.clientPhone);
+  add('الدولة', t.clientCountry);
+  add('لينكدإن', t.clientLinkedIn);
+  add('التعليم', t.clientEducation);
+  add('الخبرة', t.clientExperience);
+  add('المهارات', t.clientSkills);
+  add('مستوى الإنجليزي', t.englishLevel);
+  add('الإنجازات', t.achievements);
+  add('ملاحظات', t.notes);
+
+  let messagesRead = 0;
+  const convId = String(t.conversationId || '').trim();
+  if (convId) {
+    const resolved = await resolveConversation(db, convId);
+    if (resolved) {
+      const msgs = await db
+        .collection(resolved.messagesCollection)
+        .where('conversationId', '==', convId)
+        .orderBy('timestamp', 'desc')
+        .limit(MAX_MESSAGES)
+        .get();
+      messagesRead = msgs.size;
+      const transcript = flattenTranscript(msgs.docs.reverse().map((d) => ({ id: d.id, ...d.data() })));
+      if (transcript) parts.push(`\n--- المحادثة ---\n${transcript}`);
+    }
+  }
+
+  let rawText = parts.join('\n');
+  if (rawText.length > MAX_RAW_CHARS) rawText = rawText.slice(-MAX_RAW_CHARS);
+  if (rawText.trim().length < 40) {
+    return NextResponse.json(
+      { error: 'مفيش بيانات كفاية — اسحب البيانات الأول أو اربط المهمة بمحادثة' },
+      { status: 422 },
+    );
+  }
+
+  const language: 'en' | 'ar' = body.language === 'ar' ? 'ar' : 'en';
+
+  // ── 1. STRUCTURE ──────────────────────────────────────────────────────────
+  const structured = await structureCvFromText({
+    rawText,
+    language,
+    targetJobTitle: String(t.clientJobTitle || '') || undefined,
+  });
+  if (!structured) {
+    return NextResponse.json(
+      { error: 'فشل تحليل البيانات — غالباً رصيد Gemini خلص. جرّب تاني بعد شوية.' },
+      { status: 503 },
+    );
+  }
+  if (structured.confidence === 0) {
+    return NextResponse.json(
+      { error: 'البيانات دي مش سيرة ذاتية — مفيش خبرات نقدر نكتب منها' },
+      { status: 422 },
+    );
+  }
+
+  // Stable ids so the writer's echo can be mapped back, and so the COUNT guard
+  // has something to compare against.
+  const roles = (structured.experiences || []).slice(0, 10).map((e, i) => ({
+    id: `r${i}`,
+    jobTitle: e.jobTitle ?? null,
+    company: e.company ?? null,
+    startDate: e.startDate ?? null,
+    endDate: e.endDate ?? null,
+    existing: (e.responsibilities || []).filter(Boolean).map(String).slice(0, 6),
+  }));
+
+  if (roles.length === 0) {
+    return NextResponse.json(
+      { error: 'ملقيناش أي خبرة عملية نكتب عنها — راجع بيانات المهمة' },
+      { status: 422 },
+    );
+  }
+
+  // ── 2. WRITE ──────────────────────────────────────────────────────────────
+  const written = await writeCvContent({
+    fullName: structured.fullName || String(t.clientName || ''),
+    jobTitle: structured.jobTitle || String(t.clientJobTitle || ''),
+    industry: String(t.clientIndustry || '') || undefined,
+    language,
+    roles,
+    existingSkills: (structured.skills || []).map(String).slice(0, 60),
+    sourceText: rawText,
+  });
+  if (!written) {
+    return NextResponse.json(
+      { error: 'فشلت الكتابة — غالباً رصيد Gemini خلص. الهيكلة نجحت، جرّب تاني بعد شوية.' },
+      { status: 503 },
+    );
+  }
+
+  // ── 3. VERIFY ─────────────────────────────────────────────────────────────
+  // Prompts ask; this checks. Anything unverifiable reaches the moderator
+  // flagged and pre-unchecked.
+  const verdict = verifyNoFabrication({
+    sourceText: rawText,
+    knownEntities: roles.map((r) => r.company || '').filter(Boolean),
+    knownRoleIds: roles.map((r) => r.id),
+    rolesWithCompany: new Set(roles.filter((r) => !!r.company).map((r) => r.id)),
+    output: written,
+  });
+
+  return NextResponse.json({
+    ok: true,
+    structured: { roles, skills: structured.skills || [], education: structured.education || [], confidence: structured.confidence },
+    written,
+    violations: verdict.violations,
+    flaggedPaths: [...verdict.flaggedPaths],
+    stats: { messagesRead, rawChars: rawText.length, roleCount: roles.length },
+  });
+}
