@@ -12,7 +12,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { requireTaskActorOrSecret } from '@/lib/api-auth';
+import { requireStaff, requireTaskActorOrSecret } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
 import { FieldValue } from 'firebase-admin/firestore';
@@ -29,11 +29,24 @@ export async function GET(req: NextRequest) {
   const docId = (req.nextUrl.searchParams.get('docId') || '').trim();
   if (!docId) return NextResponse.json({ error: 'docId مطلوب' }, { status: 400 });
 
+  /**
+   * TWO-STAGE AUTHORISATION, and the order is the point.
+   *
+   * The task-scoped check needs the document's taskId, which needs a read — so
+   * a naive implementation reads first and authorises second. That hands an
+   * anonymous caller a Firestore read AND an existence oracle: 404 versus 403
+   * tells them whether a given docId is real. A cheap staff check first costs
+   * nothing and closes both.
+   */
+  const staff = await requireStaff(req);
+  if (staff instanceof NextResponse) return staff;
+
   const db = getAdminDb();
   const snap = await db.collection(CV_DOCUMENTS).doc(docId).get();
   if (!snap.exists) return NextResponse.json({ error: 'المستند غير موجود' }, { status: 404 });
   const data = snap.data() as Record<string, unknown>;
 
+  // Now the real gate: operators on any task, designers only on their own.
   const actor = await requireTaskActorOrSecret(req, String(data.taskId || ''));
   if (actor instanceof NextResponse) return actor;
 
@@ -61,6 +74,10 @@ export async function PATCH(req: NextRequest) {
 
   const docId = (body.docId || '').trim();
   if (!docId) return NextResponse.json({ error: 'docId مطلوب' }, { status: 400 });
+
+  // Same two-stage rule as GET — cheap identity check before any read.
+  const staffW = await requireStaff(req);
+  if (staffW instanceof NextResponse) return staffW;
 
   const db = getAdminDb();
   const ref = db.collection(CV_DOCUMENTS).doc(docId);
