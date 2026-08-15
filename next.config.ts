@@ -111,6 +111,21 @@ const nextConfig: NextConfig = {
    * over HTTP), so they must travel with the function.
    */
   outputFileTracingIncludes: {
+    // The ported editor's own export routes need exactly what /api/cv/render
+    // needs, for exactly the same reasons — and getting this wrong does not
+    // fail the build, it 500s the download button in production.
+    '/api/cv-v2/render-pdf': [
+      './public/fonts/cv-v2/**',
+      './node_modules/next/dist/compiled/react-dom/**',
+    ],
+    '/api/cv-v2/export-cover-letter': [
+      './public/fonts/cv-v2/**',
+      './node_modules/next/dist/compiled/react-dom/**',
+    ],
+    '/api/cv-v2/export-docx': [
+      './public/fonts/cv-v2/**',
+      './node_modules/next/dist/compiled/react-dom/**',
+    ],
     '/api/cv/render': [
       './public/fonts/cv-v2/**',
       // Next's VENDORED react-dom server build. The CV renderer imports it
