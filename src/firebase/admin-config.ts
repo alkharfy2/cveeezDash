@@ -12,7 +12,7 @@
  * request, and the error names neither this file nor the real cause.
  */
 
-import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
+import { getAdminApp, getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
 import type { Auth } from 'firebase-admin/auth';
 import type { Firestore } from 'firebase-admin/firestore';
 
@@ -26,5 +26,12 @@ export const adminDb: Firestore = new Proxy({} as Firestore, {
 export const adminAuth: Auth = new Proxy({} as Auth, {
   get(_t, prop, receiver) {
     return Reflect.get(getAdminAuth() as unknown as object, prop, receiver);
+  },
+});
+
+/** The Admin app itself —  needs it to reach a bucket. */
+export const adminApp = new Proxy({} as ReturnType<typeof getAdminApp>, {
+  get(_t, prop, receiver) {
+    return Reflect.get(getAdminApp() as unknown as object, prop, receiver);
   },
 });

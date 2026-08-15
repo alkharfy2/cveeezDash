@@ -40,10 +40,20 @@ export type StructuredPrompt<I> = (
 ) => Promise<{ output?: unknown } | undefined>;
 
 export interface LadderBudget {
-  /** Accepted and ignored — see the header. */
+  /**
+   * All accepted and IGNORED — see the header. These are per-attempt timeouts
+   * and provider-ladder tuning for the site's gateway; this adapter rotates
+   * Gemini keys and falls back to Groq instead. Typed loosely (readonly arrays,
+   * open index) so a flow can pass whatever upstream passes without an edit.
+   */
   perAttemptMs?: number;
+  attemptTimeoutMs?: number;
   totalMs?: number;
-  providers?: string[];
+  totalBudgetMs?: number;
+  maxAttempts?: number;
+  maxFatalPerProvider?: number;
+  providers?: readonly string[];
+  [k: string]: unknown;
 }
 
 export interface RunPromptOptions extends LadderBudget {
