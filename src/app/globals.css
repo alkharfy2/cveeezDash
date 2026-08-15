@@ -138,6 +138,25 @@ html {
     --chart-4: 43 74% 66%;
     --chart-5: 27 87% 67%;
     --radius: 0.5rem;
+
+    /* Brand teal ramp (drives cvteal-*), ported with the cv-v2 editor.
+     * 600 = #008080 exactly; the rest step lightness ~evenly so 500→600→700
+     * hovers read as real changes. NOT redefined under .dark on purpose — the
+     * editor picks its own step per theme (dark:bg-cvteal-950/20 etc.). */
+    --teal-50: 177 52% 96%;
+    --teal-100: 177 50% 91%;
+    --teal-200: 178 46% 82%;
+    --teal-300: 179 42% 66%;
+    --teal-400: 179 45% 46%;
+    --teal-500: 180 72% 32%;
+    --teal-600: 180 100% 25.1%;
+    --teal-700: 181 92% 20%;
+    --teal-800: 181 78% 16%;
+    --teal-900: 182 66% 13%;
+    --teal-950: 183 62% 8%;
+
+    --ai: 262 83% 58%;
+    --ai-foreground: 0 0% 100%;
     --sidebar-background: 220 17% 95%;
     --sidebar-foreground: 222.2 47.4% 11.2%;
     --sidebar-primary: 160 84% 39%;

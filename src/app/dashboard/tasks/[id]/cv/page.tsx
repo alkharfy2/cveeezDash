@@ -28,7 +28,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import {
-  AlertTriangle, ArrowRight, Check, Download, FileText, Loader2, RefreshCw, Sparkles,
+  AlertTriangle, ArrowRight, Check, Download, FileText, Loader2, Pencil, RefreshCw, Sparkles,
 } from 'lucide-react';
 
 /** Arabic names for the presets, so the picker is not a list of slugs. */
@@ -193,6 +193,16 @@ export default function TaskCvPage() {
             {language === 'ar' ? 'English' : 'عربي'}
           </Button>
           <WriteReviewDialog taskId={taskId} language={language} onApplied={() => void create()} />
+          {/* The real cveeez editor, ported. Everything on this page is a
+              read-only preview; that is where the CV is actually edited. */}
+          <Button
+            onClick={() => router.push(`/dashboard/tasks/${taskId}/cv/edit?id=${docId}`)}
+            disabled={!docId}
+            className="border-0 bg-gradient-to-r from-teal-600 to-emerald-600 text-white hover:from-teal-700 hover:to-emerald-700"
+          >
+            <Pencil className="ml-2 h-4 w-4" />
+            افتح المحرر
+          </Button>
           <Button variant="outline" onClick={() => void create({ force: true })} disabled={busy}>
             <RefreshCw className="ml-2 h-4 w-4" />
             أعِد الإنشاء

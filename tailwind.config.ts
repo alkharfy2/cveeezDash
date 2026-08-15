@@ -25,6 +25,28 @@ export default {
         code: ['monospace'],
       },
       colors: {
+        // Brand teal scale (#008080 family), ported with the cv-v2 editor. Bound
+        // to CSS vars so it adapts to dark mode, and deliberately NOT Tailwind's
+        // built-in `teal-*` — that is a different hue, and the CV editor's
+        // chrome would stop matching the templates it previews.
+        cvteal: {
+          50: 'hsl(var(--teal-50))',
+          100: 'hsl(var(--teal-100))',
+          200: 'hsl(var(--teal-200))',
+          300: 'hsl(var(--teal-300))',
+          400: 'hsl(var(--teal-400))',
+          500: 'hsl(var(--teal-500))',
+          600: 'hsl(var(--teal-600))',
+          700: 'hsl(var(--teal-700))',
+          800: 'hsl(var(--teal-800))',
+          900: 'hsl(var(--teal-900))',
+          950: 'hsl(var(--teal-950))',
+        },
+        // AI-feature accent (violet) — reserved for AI actions and badges.
+        ai: {
+          DEFAULT: 'hsl(var(--ai))',
+          foreground: 'hsl(var(--ai-foreground))',
+        },
         background: 'hsl(var(--background))',
         foreground: 'hsl(var(--foreground))',
         card: {
