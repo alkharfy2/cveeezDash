@@ -19,6 +19,7 @@
  */
 
 import { useUser } from '@/firebase';
+import { auth } from '@/firebase/config';
 
 export interface CvEditorAuthUser {
   uid: string;
@@ -26,9 +27,12 @@ export interface CvEditorAuthUser {
   displayName: string | null;
   /**
    * Five ported call sites do `await user.getIdToken()` to authenticate a fetch.
-   * Exposed so those files port unedited — and delegated to the live Firebase
-   * user rather than cached, because a token is short-lived and a stale one
-   * fails the request it was fetched for.
+   *
+   * ⚠️ It MUST NOT delegate to the object `useUser()` returns. That object is
+   * rebuilt from localStorage for a fast first paint, so it carries a user's
+   * DATA and none of a FirebaseUser's METHODS — calling getIdToken on it throws
+   * `a.getIdToken is not a function`, which is exactly how the PDF button
+   * failed in production. The token comes from the live Auth instance instead.
    */
   getIdToken: (forceRefresh?: boolean) => Promise<string>;
 }
@@ -41,7 +45,11 @@ export function useAuth(): { user: CvEditorAuthUser | null; loading: boolean } {
       uid: user.uid,
       email: user.email ?? null,
       displayName: user.displayName ?? user.name ?? null,
-      getIdToken: (forceRefresh?: boolean) => user.getIdToken(forceRefresh),
+      getIdToken: async (forceRefresh?: boolean) => {
+        const live = auth.currentUser;
+        if (!live) throw new Error('لازم تسجّل دخول تاني — الجلسة انتهت');
+        return live.getIdToken(forceRefresh);
+      },
     },
     loading: loading,
   };
