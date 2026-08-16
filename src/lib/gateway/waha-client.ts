@@ -233,7 +233,13 @@ export async function sendWahaText(session: string, phone: string, text: string)
     const res = await wahaPost('/api/sendText', { session, chatId, text }, 15000);
     // Only a non-ok HTTP status is a real failure. If res.ok, the message WAS delivered — an odd/
     // non-JSON body must NOT throw (that would 502 → client retry → double-send). Phase-2 review M5.
-    if (!res.ok) throw new Error(`sendText failed: HTTP ${res.status}`);
+    // Carry WAHA's own reason forward. A bare status hid the one error that actually matters here —
+    // 422 "Session ... does not exist" after a number is re-linked — behind a generic "send failed".
+    if (!res.ok) {
+      let detail = '';
+      try { detail = (await res.text()).slice(0, 300); } catch { /* body unreadable */ }
+      throw new Error(`sendText failed: HTTP ${res.status}${detail ? ` — ${detail}` : ''}`);
+    }
     try {
       const data = (await res.json()) as { id?: { _serialized?: string } | string };
       messageId = typeof data.id === 'string' ? data.id : data.id?._serialized ?? null;

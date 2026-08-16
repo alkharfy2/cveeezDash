@@ -91,6 +91,18 @@ export async function POST(request: NextRequest) {
     messageId = await sendWahaText(session, phone, text);
   } catch (e) {
     console.error('[waha-send] send failed', e);
+    // Deleting + re-adding a number mints a NEW random session name, but every existing conversation
+    // still carries the OLD one in its doc id — so WAHA answers 422 "Session ... does not exist" and
+    // EVERY reply on that number's whole history fails. This happened to number 63 (325 threads) and
+    // read as a generic "فشل إرسال الرسالة" for three days. Name the real cause instead.
+    if (/does not exist/i.test(e instanceof Error ? e.message : '')) {
+      return NextResponse.json(
+        {
+          error: `جلسة الرقم ${conv.channelNumberDisplay ?? ''} (${session}) مش موجودة على البوابة — الرقم اتشال واتضاف تاني فاتغيّر اسم جلسته، والمحادثات القديمة لسه مربوطة بالاسم القديم. لازم يترجع الرقم باسم جلسته الأصلي.`,
+        },
+        { status: 409 },
+      );
+    }
     return NextResponse.json({ error: 'send failed' }, { status: 502 });
   }
 
