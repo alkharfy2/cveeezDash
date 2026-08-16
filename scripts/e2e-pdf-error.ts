@@ -64,11 +64,25 @@ async function main() {
     args: ['--no-sandbox'],
   });
   const page = await browser.newPage();
+  const DL = path.join(OUT, 'pdf-check');
+  fs.rmSync(DL, { recursive: true, force: true });
+  fs.mkdirSync(DL, { recursive: true });
+  const cdp = await page.createCDPSession();
+  await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: DL, eventsEnabled: true });
 
   try {
     await login(page, email, password);
+    // Go through the EDITOR, not the preview page. They call different routes
+    // (/api/cv-v2/render-pdf vs /api/cv/render) and only the preview one has
+    // been seen working — a green sweep on one says nothing about the other.
     await page.goto(`${BASE}/dashboard/tasks/${taskId}/cv`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
-    await sleep(18_000);
+    await sleep(20_000);
+    await page.evaluate(() => {
+      const b = [...document.querySelectorAll('button, a')].find((e) => (e.textContent || '').includes('افتح المحرر'));
+      (b as HTMLElement)?.click();
+    });
+    await sleep(20_000);
+    console.log('at', page.url().replace(BASE, ''));
 
     // Click the real button and read the real response. Reconstructing the
     // request by hand would test my reconstruction, not the app.
@@ -88,16 +102,50 @@ async function main() {
       (b as HTMLElement)?.click();
     });
     await sleep(8_000);
-    // Answer the mixed-language dialog if it appeared.
-    await page.evaluate(() => {
+    // Answer the mixed-language dialog by choosing ARABIC. English is the
+    // recommended button and the easy pass; Arabic is the path that breaks —
+    // it needs the embedded fonts, and when they are missing it does not error,
+    // it silently prints boxes.
+    const choice = await page.evaluate(() => {
       const b = [...document.querySelectorAll('button')]
-        .find((x) => /نزّلها بالإنجليزي|موصى به|تأكيد/.test(x.textContent || ''));
-      (b as HTMLElement)?.click();
+        .find((x) => /استمر بالعربي|بالعربي كما هو/.test(x.textContent || ''));
+      if (!b) return null;
+      (b as HTMLElement).click();
+      return (b.textContent || '').trim();
     });
-    await sleep(40_000);
+    console.log('language choice:', choice ?? '(no dialog — document is single-language)');
+    await sleep(45_000);
 
     console.log('\n══ PDF ROUTE RESPONSES ══');
     bodies.length ? bodies.forEach((b) => console.log(`  ${b}`)) : console.log('  (no PDF request was made)');
+
+    // A 200 is not the deliverable; the file is. Check that the glyphs a client
+    // would see are actually carried in it.
+    console.log('\n══ THE FILE ══');
+    const got = fs.readdirSync(DL).filter((f) => f.endsWith('.pdf'));
+    if (!got.length) {
+      console.log('  ✗ no PDF on disk');
+    } else {
+      for (const f of got) {
+        const buf = fs.readFileSync(path.join(DL, f));
+        const s = buf.toString('latin1');
+        const embedded = (s.match(/\/FontFile\d?/g) || []).length;
+        const fonts = [...new Set([...s.matchAll(/\/BaseFont\s*\/([A-Za-z0-9+#-]+)/g)].map((m) => m[1]))];
+        console.log(`  ${f}  ${(buf.length / 1024).toFixed(0)} KB`);
+        console.log(`    pages    : ${(s.match(/\/Type\s*\/Page[^sR]/g) || []).length}`);
+        console.log(`    embedded : ${embedded} FontFile stream(s) ${embedded ? '✅' : '✗ glyphs would render as boxes'}`);
+        console.log(`    faces    : ${fonts.slice(0, 6).join(', ') || '(none)'}`);
+        // Deliberately NOT judging Arabic from font names. This check used to
+        // report "NO Arabic face — expect boxes" on a file whose Arabic was
+        // flawless: the Arabic face is embedded as a subsetted CID font, whose
+        // /BaseFont name carries neither "Cairo" nor "Arabic" nor anything else
+        // worth matching. A name-based verdict on a client deliverable is a
+        // false alarm waiting to happen — so look at it instead:
+        if (/-ar\.pdf$/.test(f)) {
+          console.log(`    arabic   : run \`npx tsx scripts/look-at-pdf.ts "${path.join(DL, f)}"\` and LOOK`);
+        }
+      }
+    }
     await page.screenshot({ path: path.join(OUT, 'pdf-error.png') as `${string}.png` });
   } catch (e) {
     console.error('FAILED:', e instanceof Error ? e.message : e);

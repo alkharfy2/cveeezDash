@@ -86,6 +86,14 @@ async function dismiss(page: Page) {
 
 async function login(page: Page, email: string, password: string) {
   await page.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await sleep(6_000);
+  // The Chrome profile is persistent, so a repeat run arrives already
+  // authenticated and /login redirects away before the form renders. Waiting
+  // for an input that will never exist failed the whole sweep at step one.
+  if (!page.url().includes('/login')) {
+    record('login', true, 'already signed in');
+    return;
+  }
   await page.waitForSelector('input[type="email"], input[name="email"]', { timeout: 30_000 });
   await sleep(2_500);
   const fill = (sel: string, val: string) =>
