@@ -4,7 +4,7 @@ import { apiFetch } from '@/lib/api-client';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useUser } from '@/firebase';
 import { useRouter } from 'next/navigation';
-import { Loader2, Plus, Trash2, RefreshCw, Link2, Tag, ArrowLeft, Power } from 'lucide-react';
+import { Loader2, Plus, Trash2, RefreshCw, Link2, Tag, ArrowLeft, Power, RotateCw, QrCode } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -34,6 +34,7 @@ export default function GatewayNumbersPage() {
   const [brands, setBrands] = useState<GwBrand[]>([]);
   const [loading, setLoading] = useState(true);
   const [restarting, setRestarting] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null); // session name mid-action (per-row spinner)
   const [msg, setMsg] = useState<string | null>(null);
 
   // add-number flow
@@ -138,10 +139,60 @@ export default function GatewayNumbersPage() {
 
   const cancelAdd = () => { setPending(null); setQr(null); setPairCode(null); stopPolling(); };
 
+  // Recover a dropped number WITHOUT changing its session name. «حذف + إضافة» was the only path
+  // before this, and it mints a new random session name — which orphans every conversation the
+  // number owns (it cost number 63 its 325 threads). restart keeps the login; logout re-scans a QR.
+  const reconnect = async (name: string, mode: 'restart' | 'logout') => {
+    if (mode === 'logout' && !confirm(
+      'إعادة ربط الرقم؟\n\nهتحتاج تمسح QR من موبايل الرقم نفسه.\nكل المحادثات والتاريخ هيفضلوا مربوطين بالرقم زي ما هم.',
+    )) return;
+    setBusy(name);
+    setMsg(mode === 'restart' ? '🔄 جارٍ إعادة تشغيل الرقم…' : '🔄 جارٍ تجهيز إعادة الربط…');
+    try {
+      const res = await apiFetch('/api/waha/sessions/reconnect', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, mode }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) { setMsg(d.error || 'فشلت العملية'); return; }
+      if (d.needsScan) {
+        setPending(name); setQr(null); setPairCode(null);
+        startScanPolling(name);
+        setMsg('امسح الـ QR من موبايل الرقم — المحادثات هتفضل مربوطة زي ما هي.');
+      } else {
+        setMsg('✅ اتعمل إعادة تشغيل للرقم — استنى ثواني لحد ما يرجع WORKING.');
+        setTimeout(load, 6000);
+      }
+    } catch {
+      setMsg('تعذّر الاتصال بالخادم.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // Delete = retire the number for good. The server refuses (409) while conversations still point at
+  // it and reports how many, so the real cost is shown before anything is destroyed.
   const removeNumber = async (name: string) => {
-    if (!confirm(`حذف الرقم ${name}؟ ده هيفصله نهائيًا.`)) return;
-    await apiFetch(`/api/waha/sessions?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
-    load();
+    if (!confirm(`حذف الرقم ${name}؟`)) return;
+    setBusy(name);
+    try {
+      let res = await apiFetch(`/api/waha/sessions?name=${encodeURIComponent(name)}`, { method: 'DELETE' });
+      if (res.status === 409) {
+        const d = await res.json().catch(() => ({}));
+        if (!confirm(`⚠️ ${d.error}\n\nمتأكد إنك عايز تكمل الحذف نهائيًا؟`)) { setMsg('تم إلغاء الحذف.'); return; }
+        res = await apiFetch(`/api/waha/sessions?name=${encodeURIComponent(name)}&force=1`, { method: 'DELETE' });
+      }
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        setMsg(d.error || 'فشل حذف الرقم');
+        return;
+      }
+      load();
+    } catch {
+      setMsg('تعذّر الاتصال بالخادم.');
+    } finally {
+      setBusy(null);
+    }
   };
 
   const addBrand = async () => {
@@ -307,9 +358,32 @@ export default function GatewayNumbersPage() {
                       </div>
                       <div className="text-[11px] text-muted-foreground">{s.me || 'لم يُربط بعد'} · {s.engine || 'WEBJS'}</div>
                     </div>
-                    <Button variant="ghost" size="icon" onClick={() => removeNumber(s.name)} title="حذف">
-                      <Trash2 className="h-4 w-4 text-red-500" />
-                    </Button>
+                    {/* Recovery ladder, cheapest first: restart (no QR) → re-link (QR, same name) →
+                        delete (retire for good). Only the last one loses the number's history. */}
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {busy === s.name && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+                      <Button
+                        variant="ghost" size="icon" disabled={busy === s.name || restarting}
+                        onClick={() => reconnect(s.name, 'restart')}
+                        title="إعادة تشغيل الرقم — لو وقع أو الرسايل وقفت. من غير QR، والمحادثات متتأثرش."
+                      >
+                        <RotateCw className="h-4 w-4 text-amber-500" />
+                      </Button>
+                      <Button
+                        variant="ghost" size="icon" disabled={busy === s.name || restarting}
+                        onClick={() => reconnect(s.name, 'logout')}
+                        title="إعادة ربط الرقم بمسح QR — بيحافظ على كل المحادثات. استخدمها بدل الحذف والإضافة."
+                      >
+                        <QrCode className="h-4 w-4 text-cyan-500" />
+                      </Button>
+                      <Button
+                        variant="ghost" size="icon" disabled={busy === s.name || restarting}
+                        onClick={() => removeNumber(s.name)}
+                        title="حذف الرقم نهائيًا — بيفصل كل محادثاته. للتقاعد النهائي فقط."
+                      >
+                        <Trash2 className="h-4 w-4 text-red-500" />
+                      </Button>
+                    </div>
                   </div>
                 );
               })}

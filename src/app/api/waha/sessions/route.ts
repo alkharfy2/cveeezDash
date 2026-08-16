@@ -125,13 +125,51 @@ export async function POST(request: NextRequest) {
   }
 }
 
-// DELETE /api/waha/sessions?name=... — full teardown (unlink + remove config + our doc).
+// DELETE /api/waha/sessions?name=...[&force=1] — full teardown (unlink + remove config + our doc).
+//
+// GUARDED: deleting a session that still owns conversations is what orphaned number 63's 325 threads
+// (Aug-16-2026). Conversation ids are `{sessionName}__{phone}`, and re-adding the same phone mints a
+// NEW random name — so the history can never re-attach and every reply 422s. Deleting is therefore
+// ONLY for retiring a number for good; to recover a dropped one use /api/waha/sessions/reconnect,
+// which keeps the name. Enforced server-side (not just in the dialog) so no caller can skip it.
 export async function DELETE(request: NextRequest) {
   const auth = await requireOperator(request);
   if (auth instanceof NextResponse) return auth;
   if (!isAdmin(auth)) return NextResponse.json({ error: 'admin only' }, { status: 403 });
   const name = request.nextUrl.searchParams.get('name') || '';
   if (!name) return NextResponse.json({ error: 'name required' }, { status: 400 });
+
+  if (request.nextUrl.searchParams.get('force') !== '1') {
+    // A failed count must NOT silently open the gate — treat it as "unknown, refuse" and say so.
+    let convCount: number | null = null;
+    try {
+      const agg = await getAdminDb()
+        .collection('gateway_conversations')
+        .where('channelNumberId', '==', name)
+        .count()
+        .get();
+      convCount = agg.data().count;
+    } catch (e) {
+      console.error('[waha-sessions] conversation count failed', e);
+    }
+    if (convCount === null) {
+      return NextResponse.json(
+        { error: 'تعذّر التأكد من عدد المحادثات المرتبطة بالرقم — حاول تاني قبل الحذف.' },
+        { status: 503 },
+      );
+    }
+    if (convCount > 0) {
+      return NextResponse.json(
+        {
+          error: `الرقم ده عليه ${convCount} محادثة. حذفه هيفصلها نهائيًا عن الرقم — ولو ضفت نفس الرقم تاني هيتعمله اسم جلسة جديد والمحادثات دي مش هترجع تتربط بيه، والرد عليها هيفشل. لو الرقم بس واقع أو مش شغال، استخدم «إعادة تشغيل» أو «إعادة ربط» بدل الحذف.`,
+          conversationCount: convCount,
+          requiresForce: true,
+        },
+        { status: 409 },
+      );
+    }
+  }
+
   try {
     await wahaSessionApi('DELETE', `/api/sessions/${encodeURIComponent(name)}`, undefined, 20000);
   } catch (e) {
