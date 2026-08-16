@@ -92,13 +92,18 @@ export async function saveGatewayInboundMessage(
 
   // ---- brand from gateway_sessions (authoritative); metadata.brandId is only a hint ----
   let brandId = env.metadata?.brandId || 'unknown';
-  let channelNumberDisplay: string | null = null;
+  // Seed the label from the envelope. Removing a number in the dashboard DELETES its
+  // gateway_sessions doc, and the session.status handler then recreates a BARE one (name/status/jid
+  // only — no label, no brandId). Reading the doc alone therefore returned null and every message on
+  // that number silently lost its «63» badge. WAHA sends the label on every event, so prefer the
+  // stored doc but never fall below what the envelope already told us.
+  let channelNumberDisplay: string | null = env.metadata?.label || null;
   try {
     const sess = await db.collection('gateway_sessions').doc(session).get();
     if (sess.exists) {
       const sd = sess.data() as { brandId?: string; label?: string; phone?: string } | undefined;
       if (sd?.brandId) brandId = sd.brandId;
-      channelNumberDisplay = sd?.label || sd?.phone || null;
+      channelNumberDisplay = sd?.label || sd?.phone || channelNumberDisplay;
     }
   } catch {
     /* best-effort */
@@ -263,13 +268,14 @@ export async function saveGatewayPhoneOutbound(
   const dedupKey = gatewayDedupKey(session, p.id);
 
   let brandId = env.metadata?.brandId || 'unknown';
-  let channelNumberDisplay: string | null = null;
+  // Envelope label as the floor — see the inbound path above for why the stored doc can be bare.
+  let channelNumberDisplay: string | null = env.metadata?.label || null;
   try {
     const sess = await db.collection('gateway_sessions').doc(session).get();
     if (sess.exists) {
       const sd = sess.data() as { brandId?: string; label?: string; phone?: string } | undefined;
       if (sd?.brandId) brandId = sd.brandId;
-      channelNumberDisplay = sd?.label || sd?.phone || null;
+      channelNumberDisplay = sd?.label || sd?.phone || channelNumberDisplay;
     }
   } catch { /* best-effort */ }
 
@@ -385,14 +391,14 @@ export async function saveHistoricalGatewayMessage(
   if ((await db.collection('gateway_messages').doc(dedupKey).get()).exists) return 'duplicate'; // cheap pre-check
 
   let brandId = ctx?.brandId || env.metadata?.brandId || 'unknown';
-  let channelNumberDisplay: string | null = ctx?.channelNumberDisplay ?? null;
+  let channelNumberDisplay: string | null = ctx?.channelNumberDisplay ?? env.metadata?.label ?? null;
   if (!ctx) {
     try {
       const sess = await db.collection('gateway_sessions').doc(session).get();
       if (sess.exists) {
         const sd = sess.data() as { brandId?: string; label?: string; phone?: string } | undefined;
         if (sd?.brandId) brandId = sd.brandId;
-        channelNumberDisplay = sd?.label || sd?.phone || null;
+        channelNumberDisplay = sd?.label || sd?.phone || channelNumberDisplay;
       }
     } catch { /* best-effort */ }
   }
