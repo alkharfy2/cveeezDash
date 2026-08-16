@@ -51,6 +51,17 @@ export interface BuildCvHtmlOptions {
   /** Draw the free-tier watermark badge. */
   watermark?: boolean;
   origin?: string;
+  /**
+   * ⚠️ DASHBOARD PATCH — upstream hardcodes atsMode:false here.
+   *
+   * The editor ships an "ATS Mode" toggle whose whole purpose is that the
+   * PRINTED file matches it: in ATS mode the visual-only renderings (skill
+   * bars, donuts, QR codes, decorative shapes) fall back to plain text an
+   * applicant tracking system can actually extract. Hardcoding false meant a
+   * moderator could turn ATS mode on, watch the preview change, and download a
+   * PDF that ignored it.
+   */
+  atsMode?: boolean;
 }
 
 /**
@@ -132,7 +143,7 @@ export async function buildCvHtml(opts: BuildCvHtmlOptions): Promise<string> {
       // The HTML shell owns the watermark; the React tree must not draw a
       // second (legacy) one on top of it.
       showWatermark: false,
-      atsMode: false,
+      atsMode: opts.atsMode === true,
     }),
   );
 
