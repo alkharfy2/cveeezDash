@@ -84,6 +84,39 @@ const withPWA = withPWAInit({
   },
 });
 
+/**
+ * Files every CV render/export function needs INSIDE its own bundle.
+ *
+ * Next traces per-route from what the bundler can see, and this render path is
+ * built out of three things it cannot see. Each omission fails the same way —
+ * a clean build, a clean typecheck, and a 500 the first time a moderator
+ * clicks Download:
+ *
+ *  1. `public/fonts/cv-v2/**` — Next does not bundle public/ into functions
+ *     (the CDN serves it). The renderer reads these TTFs from disk to inline
+ *     them as data: URIs, because fetching them over HTTP is CORS-blocked
+ *     under setContent and degrades silently to tofu.
+ *
+ *  2. `next/dist/compiled/react-dom/**` — imported through a computed
+ *     specifier, the only way past Next's ban on a statically visible
+ *     `react-dom/server`. A specifier the bundler cannot see is equally
+ *     invisible to the tracer.
+ *
+ *  3. `next/dist/compiled/react/**` — the one that actually bit. react-dom's
+ *     server build does `require('next/dist/compiled/react')` from inside a
+ *     PRE-COMPILED CommonJS file, so shipping react-dom alone yields a
+ *     function that dies with "Cannot find module 'next/dist/compiled/react'".
+ *     Found only by reading the failing route's own response body — the sweep
+ *     could see nothing but "500".
+ *
+ * One shared list, because four copies is four chances to fix three of them.
+ */
+const CV_RENDER_TRACED_FILES = [
+  './public/fonts/cv-v2/**',
+  './node_modules/next/dist/compiled/react-dom/**',
+  './node_modules/next/dist/compiled/react/**',
+];
+
 const nextConfig: NextConfig = {
   // output: 'export', // Disabled - using Firebase App Hosting instead
   typescript: {
@@ -101,42 +134,12 @@ const nextConfig: NextConfig = {
    * function, not in every serverless function in the app.
    */
   serverExternalPackages: ['puppeteer-core', '@sparticuz/chromium'],
-  /**
-   * Ship the CV fonts INSIDE the render function.
-   *
-   * Next does not bundle `public/` into serverless functions — the CDN serves
-   * it — so `fs.readFileSync('public/fonts/...')` works locally and throws on
-   * Vercel. The render path reads these TTFs from disk to embed them as data:
-   * URIs (see src/lib/cv-v2/render/fonts-server.ts for why they are not fetched
-   * over HTTP), so they must travel with the function.
-   */
+  /** See CV_RENDER_TRACED_FILES above for what each entry is and why. */
   outputFileTracingIncludes: {
-    // The ported editor's own export routes need exactly what /api/cv/render
-    // needs, for exactly the same reasons — and getting this wrong does not
-    // fail the build, it 500s the download button in production.
-    '/api/cv-v2/render-pdf': [
-      './public/fonts/cv-v2/**',
-      './node_modules/next/dist/compiled/react-dom/**',
-    ],
-    '/api/cv-v2/export-cover-letter': [
-      './public/fonts/cv-v2/**',
-      './node_modules/next/dist/compiled/react-dom/**',
-    ],
-    '/api/cv-v2/export-docx': [
-      './public/fonts/cv-v2/**',
-      './node_modules/next/dist/compiled/react-dom/**',
-    ],
-    '/api/cv/render': [
-      './public/fonts/cv-v2/**',
-      // Next's VENDORED react-dom server build. The CV renderer imports it
-      // through a computed specifier (the only way past Next's ban on a
-      // statically visible `react-dom/server`), and a specifier the bundler
-      // cannot see is equally invisible to the file tracer — so without this
-      // the module is simply absent at runtime. See the long note in
-      // src/lib/cv-v2/render/build-cv-html.ts for why the app's own
-      // react-dom cannot be used instead.
-      './node_modules/next/dist/compiled/react-dom/**',
-    ],
+    '/api/cv-v2/render-pdf': CV_RENDER_TRACED_FILES,
+    '/api/cv-v2/export-cover-letter': CV_RENDER_TRACED_FILES,
+    '/api/cv-v2/export-docx': CV_RENDER_TRACED_FILES,
+    '/api/cv/render': CV_RENDER_TRACED_FILES,
   },
   eslint: {
     ignoreDuringBuilds: false,

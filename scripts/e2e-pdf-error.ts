@@ -1,0 +1,109 @@
+/**
+ * Print the SERVER's own reason for a failing PDF render.
+ *
+ *   npx tsx scripts/e2e-pdf-error.ts <email> <password> <taskDocId>
+ *
+ * The sweep can only see a status code, and "500" is not a diagnosis. Both PDF
+ * routes return `{ error, detail }` on failure, so this logs in as a real user,
+ * calls them with a real document and a real ID token, and prints the body.
+ *
+ * Fast on purpose: no editor, no AI tools, no waiting on model calls.
+ */
+
+import fs from 'fs';
+import path from 'path';
+import puppeteer, { type Page } from 'puppeteer-core';
+
+const BASE = process.env.E2E_BASE || 'https://cveeez-dashboard.vercel.app';
+const OUT = path.join(__dirname, '..', '.e2e-out');
+
+function chromePath(): string {
+  const c = [
+    `${process.env['ProgramFiles']}\\Google\\Chrome\\Application\\chrome.exe`,
+    `${process.env['ProgramFiles(x86)']}\\Google\\Chrome\\Application\\chrome.exe`,
+    `${process.env['LOCALAPPDATA']}\\Google\\Chrome\\Application\\chrome.exe`,
+  ].find((p) => { try { return fs.existsSync(p); } catch { return false; } });
+  if (!c) throw new Error('no Chrome found');
+  return c;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function login(page: Page, email: string, password: string) {
+  await page.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await sleep(6_000);
+  // The profile is persistent, so an already-authenticated run is redirected
+  // off /login before the form exists. Typing into that absent form threw
+  // "Illegal invocation" — a null receiver, not an app fault.
+  if (!page.url().includes('/login')) {
+    console.log('already signed in');
+    return;
+  }
+  await page.waitForSelector('input[type="email"]', { timeout: 30_000 });
+  await sleep(2_500);
+  const fill = (sel: string, val: string) =>
+    page.evaluate((s, v) => {
+      const el = document.querySelector(s) as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(el, v);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }, sel, val);
+  await fill('input[type="email"]', email);
+  await fill('input[type="password"]', password);
+  await sleep(400);
+  await page.click('button[type="submit"]');
+  for (let i = 0; i < 40 && page.url().includes('/login'); i++) await sleep(1_000);
+}
+
+async function main() {
+  const [email, password, taskId] = process.argv.slice(2);
+  const browser = await puppeteer.launch({
+    executablePath: chromePath(),
+    headless: false,
+    defaultViewport: { width: 1400, height: 900 },
+    userDataDir: path.join(OUT, 'chrome-profile'),
+    args: ['--no-sandbox'],
+  });
+  const page = await browser.newPage();
+
+  try {
+    await login(page, email, password);
+    await page.goto(`${BASE}/dashboard/tasks/${taskId}/cv`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await sleep(18_000);
+
+    // Click the real button and read the real response. Reconstructing the
+    // request by hand would test my reconstruction, not the app.
+    const bodies: string[] = [];
+    page.on('response', async (res) => {
+      const u = res.url();
+      if (!u.includes('/api/cv/render') && !u.includes('/api/cv-v2/render-pdf')) return;
+      if (res.status() < 400) { bodies.push(`${res.status()} ${u.replace(BASE, '')} — OK`); return; }
+      const body = await res.text().catch(() => '<unreadable>');
+      bodies.push(`${res.status()} ${u.replace(BASE, '')}\n      ${body.slice(0, 600)}`);
+    });
+
+    await page.evaluate(() => {
+      const b = [...document.querySelectorAll('button, a')]
+        .filter((e) => /(^|\s)PDF/.test((e.textContent || '').trim()))
+        .sort((a, c) => (a.textContent || '').length - (c.textContent || '').length)[0];
+      (b as HTMLElement)?.click();
+    });
+    await sleep(8_000);
+    // Answer the mixed-language dialog if it appeared.
+    await page.evaluate(() => {
+      const b = [...document.querySelectorAll('button')]
+        .find((x) => /نزّلها بالإنجليزي|موصى به|تأكيد/.test(x.textContent || ''));
+      (b as HTMLElement)?.click();
+    });
+    await sleep(40_000);
+
+    console.log('\n══ PDF ROUTE RESPONSES ══');
+    bodies.length ? bodies.forEach((b) => console.log(`  ${b}`)) : console.log('  (no PDF request was made)');
+    await page.screenshot({ path: path.join(OUT, 'pdf-error.png') as `${string}.png` });
+  } catch (e) {
+    console.error('FAILED:', e instanceof Error ? e.message : e);
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
+main().then(() => process.exit(0));

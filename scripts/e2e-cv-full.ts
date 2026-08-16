@@ -165,15 +165,26 @@ async function main() {
     record('create service', created?.status === 200, created ? `${created.status}` : 'no /api/cv/create call');
     await shot(page, 'f03-cv-page');
 
-    // Template switching is local — judged by the DOM, not the network.
-    const tmplBefore = await page.evaluate(() => document.body.innerText.slice(0, 400));
-    await page.evaluate(() => {
-      const b = [...document.querySelectorAll('button')].find((x) => /خليجي رسمي|تنفيذي/.test(x.textContent || ''));
-      (b as HTMLElement)?.click();
+    // Template switching is local — judged by the DOM, not the network. Measure
+    // the PREVIEW's own markup: the first run compared page text and saw "no
+    // change" because a new template restyles the CV without rewriting the
+    // header chrome those first characters came from.
+    const previewHtml = () =>
+      page.evaluate(() => {
+        const el = document.querySelector('[class*="preview"], [data-cv-preview], main');
+        return (el?.innerHTML || '').length + '|' + (el?.getAttribute('style') || '');
+      });
+    const tmplBefore = await previewHtml();
+    const switched = await page.evaluate(() => {
+      const b = [...document.querySelectorAll('button')].find((x) => /خليجي رسمي|تنفيذي|عصري|كلاسيكي/.test(x.textContent || ''));
+      if (!b) return false;
+      (b as HTMLElement).click();
+      return true;
     });
-    await sleep(4_000);
-    const tmplAfter = await page.evaluate(() => document.body.innerText.slice(0, 400));
-    record('switch template', tmplBefore !== tmplAfter, tmplBefore !== tmplAfter ? 'preview changed' : 'no visible change');
+    await sleep(5_000);
+    const tmplAfter = await previewHtml();
+    record('switch template', switched && tmplBefore !== tmplAfter,
+      !switched ? 'no template button found' : tmplBefore !== tmplAfter ? 'preview markup changed' : 'preview identical');
     await shot(page, 'f04-template');
 
     // ── 3. The AI writer ───────────────────────────────────────────────────
@@ -221,8 +232,40 @@ async function main() {
       m = Date.now();
       const found = await clickText(page, t.label);
       await sleep(6_000);
-      await dismiss(page);          // answer any dialog the click raised
-      await sleep(22_000);          // let the work finish
+
+      /**
+       * Press the panel's own action button.
+       *
+       * The toolbar button only OPENS a tool; the model call fires when the
+       * user clicks "حلّل" / "أنشئ" inside it. The first sweep reported six
+       * tools as "no API call" purely because the test closed each panel the
+       * moment it opened — the panels were fine.
+       *
+       * Rather than hardcode nine panel-specific selectors, take the buttons
+       * that did not exist a moment ago and press the one that reads like a
+       * verb. New-since-open is what makes this specific to the panel.
+       */
+      const ran = await page.evaluate(() => {
+        // Search INSIDE the open panel only. A document-wide search pressed the
+        // dashboard sidebar's "إنشاء سريع" every single time — the tools were
+        // never actually run, and all nine looked broken.
+        const panel = document.querySelector(
+          '[role="dialog"], [data-state="open"][class*="sheet"], aside[class*="panel"]',
+        );
+        if (!panel) return null;
+        const verbs = /^(حلّل|حلل|أنشئ|انشئ|ابدأ|فحص|قيّم|قيم|اكتب|ولّد|ولد|طابق|حسّن|حسن|تحليل|رفع|اختر)/;
+        const el = [...panel.querySelectorAll('button')]
+          .filter((b) => {
+            const r = b.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 && !(b as HTMLButtonElement).disabled;
+          })
+          .find((b) => verbs.test((b.textContent || '').trim()));
+        if (!el) return null;
+        (el as HTMLElement).click();
+        return (el.textContent || '').trim().slice(0, 30);
+      });
+      if (ran) console.log(`     ↳ pressed "${ran}"`);
+      await sleep(30_000);          // a real model call, not a stub
       const calls = since(m).filter((c) => c.path.startsWith(t.expect));
       const good = calls.filter((c) => c.status < 400);
       const bad = calls.filter((c) => c.status >= 400);
@@ -239,20 +282,27 @@ async function main() {
     }
 
     // ── 6. Editing persists ────────────────────────────────────────────────
+    // Type into the CV itself. The fields are contentEditable, not <input> —
+    // the first run searched for inputs, found none, edited nothing, and then
+    // called the resulting silence a broken autosave.
     m = Date.now();
-    await page.evaluate(() => {
-      const inp = [...document.querySelectorAll('input[type="text"], textarea')]
-        .find((e) => (e as HTMLInputElement).value?.length > 2) as HTMLInputElement | undefined;
-      if (!inp) return;
-      Object.getOwnPropertyDescriptor(
-        inp.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value',
-      )?.set?.call(inp, `${inp.value} ✎`);
-      inp.dispatchEvent(new Event('input', { bubbles: true }));
+    const typed = await page.evaluate(() => {
+      const el = [...document.querySelectorAll('[contenteditable="true"]')]
+        .find((e) => (e.textContent || '').trim().length > 2) as HTMLElement | undefined;
+      if (!el) return false;
+      el.focus();
+      return true;
     });
-    await sleep(12_000);
-    const saved = since(m).find((c) => c.path === '/api/cv/document');
-    record('edit → autosave', saved !== undefined && saved.status < 400,
-      saved ? `PATCH ${saved.status}` : 'no save call');
+    if (typed) await page.keyboard.type(' ✎');
+    await sleep(15_000); // the debounce plus the write
+
+    // The toolbar's own save badge is the honest signal — it is what the
+    // moderator reads to decide whether their work is safe.
+    const badge = await page.evaluate(() =>
+      document.body.innerText.match(/محفوظ[^\n]{0,20}/)?.[0] || '');
+    const saveCall = since(m).find((c) => c.path.includes('/api/cv/document') && c.status < 400);
+    record('edit → autosave', typed && (saveCall !== undefined || /محفوظ/.test(badge)),
+      !typed ? 'no editable field found' : `badge "${badge || 'none'}"; call ${saveCall?.status ?? 'none'}`);
     await shot(page, 'f08-after-edit');
   } catch (e) {
     record('RUN', false, e instanceof Error ? e.message : String(e));
