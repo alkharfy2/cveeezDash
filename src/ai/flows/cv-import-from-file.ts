@@ -23,8 +23,27 @@ const CvFileImportOutputSchema = z.object({
   clientEmail: z.string().describe('Email address. Empty if absent.'),
   clientPhone: z.string().describe('Phone number. Empty if absent.'),
   clientEducation: z.string().describe('Education as one line per qualification: degree, institution, years.'),
-  clientExperience: z.string().describe('Experience as one line per role: title, company, from-to. Newest first.'),
-  clientSkills: z.string().describe('Skills, comma separated. Empty if absent.'),
+  /**
+   * KEEP THE BULLETS. "One line per role" threw away the entire body of the
+   * CV: a real client's document listed seven roles with ~25 accomplishment
+   * bullets under them, and every bullet was discarded at extraction — the
+   * generated CV came out as a list of employers with nothing said about the
+   * work. Those bullets ARE the product.
+   */
+  clientExperience: z.string().describe(
+    'Experience, newest first. For each role write a header line as '
+    + '"Job Title | Company | From - To", then each accomplishment on its own '
+    + 'line starting with "- ". Copy every bullet the CV gives; do not '
+    + 'summarise, merge or drop any.',
+  ),
+  // ONE PER LINE, like education and experience above — not comma separated.
+  // Asking for commas loses the boundaries whenever a skill contains one, and
+  // real ones constantly do: "Preparing bid documents, rules, and
+  // specifications" came back as three skills, one of which was "rules".
+  clientSkills: z.string().describe(
+    'Skills, ONE PER LINE. A single skill often contains commas — keep it on its '
+    + 'own line and never break it apart. Empty if absent.',
+  ),
   clientLinkedIn: z.string().describe('LinkedIn URL. Empty if absent.'),
   clientCountry: z.string().describe('Country of residence. Empty if absent.'),
   englishLevel: z.string().describe('English level as stated on the CV. Empty if absent.'),

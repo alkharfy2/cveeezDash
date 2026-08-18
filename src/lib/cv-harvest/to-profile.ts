@@ -21,16 +21,54 @@ import type { Profile } from '@/lib/cv-v2/schema';
 import type { CvDataInput } from '@/lib/funnel/completeness';
 import type { Experience } from '@/lib/types/task';
 
-/** Split a free-text list the way clients actually write one. */
+/**
+ * Split a free-text list the way clients actually write one.
+ *
+ * Commas are the LAST resort, not the first, because a skill routinely contains
+ * one. Splitting a real harvested value on every comma produced this, on a CV
+ * that went to a client:
+ *
+ *   "Preparing bid documents, rules, and specifications"
+ *     → "Preparing bid documents" · "rules" · "and specifications"
+ *   "Preparing, reviewing, and checking invoices and price difference statements"
+ *     → "Preparing" · "reviewing" · "and checking invoices…"
+ *
+ * A skills grid containing the single word "rules" is the clearest possible
+ * signal that a machine wrote the CV. So: trust an explicit separator when the
+ * writer gave one, and when only commas are available, glue the fragments that
+ * are plainly continuations back onto the item they were torn from.
+ */
 function splitList(v: string | undefined, limit: number): string[] {
   if (!v) return [];
-  return v
-    // Arabic comma, Latin comma, newline, middot, pipe, bullet — a client
-    // separates skills with whatever is under their thumb.
-    .split(/[،,\n·|•]/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .slice(0, limit);
+
+  // A newline, bullet, pipe or middot is an unambiguous "next item" — nobody
+  // puts one mid-skill. If the writer used one, believe them and stop.
+  const explicit = v.split(/[\n·|•]/).map((s) => s.trim()).filter(Boolean);
+  if (explicit.length > 1) return explicit.slice(0, limit);
+
+  const parts = v.split(/[،,]/).map((s) => s.trim()).filter(Boolean);
+  if (parts.length < 2) return parts.slice(0, limit);
+
+  // "autocad, excel, word" is a lowercase LIST, not a broken sentence — the
+  // continuation rule below must not collapse it into one entry. Only treat
+  // case as meaningful when the value actually mixes both.
+  const mixedCase = parts.some((p) => /^[A-Z]/.test(p)) && parts.some((p) => /^[a-z]/.test(p));
+
+  const out: string[] = [];
+  for (const part of parts) {
+    const isContinuation =
+      out.length > 0 && (
+        // "and specifications", "or equivalent", "و التسليم" — a conjunction
+        // opening an item means the comma before it was serial, not a boundary.
+        /^(and|or|و|أو)\s/i.test(part)
+        // "…, rules, …" — a lowercase start inside an otherwise capitalised
+        // list is the tail of the previous phrase.
+        || (mixedCase && /^[a-z]/.test(part))
+      );
+    if (isContinuation) out[out.length - 1] += `, ${part}`;
+    else out.push(part);
+  }
+  return out.slice(0, limit);
 }
 
 /** `Experience` (month/year strings) → the mapper's date shape. */
@@ -91,6 +129,48 @@ export function buildProfileFromHarvest(input: BuildProfileInput): Profile {
       .map((s) => s.trim())
       .filter((s) => s.length > 1)
       .slice(0, 30);
+
+  /**
+   * Recover SEPARATE roles from the extractor's "Title | Company | Dates"
+   * header lines, with their "- " bullets attached to the role above them.
+   *
+   * Without this, seven jobs collapse into one entry whose responsibilities are
+   * a list of employer names — which is how the first real CV came out. Returns
+   * [] when the text has no headers, so genuinely shapeless prose still takes
+   * the honest single-entry path below rather than being forced into a table.
+   */
+  const parseRoles = (text?: string): typeof experiences => {
+    const lines = freeLines(text);
+    const roles: typeof experiences = [];
+    for (const line of lines) {
+      const bullet = line.match(/^[-•*‣·]\s*(.+)$/);
+      if (bullet) {
+        // A bullet before any header has no role to belong to; the caller's
+        // fallback will pick the text up as prose.
+        if (roles.length) roles[roles.length - 1].responsibilities.push(bullet[1].trim());
+        continue;
+      }
+      const parts = line.split('|').map((s) => s.trim()).filter(Boolean);
+      // One field means no header structure at all — not a role, just a line.
+      if (parts.length < 2) continue;
+      const [jobTitle, company, dates] = parts;
+      // Dates stay as written. Parsing "Nov 2018 - Present" into start/end here
+      // would guess at formats the renderer already handles as free text, and a
+      // wrong date on a CV is worse than an unparsed one.
+      roles.push({
+        jobTitle: jobTitle || null,
+        company: company || null,
+        location: null,
+        startDate: dates || null,
+        endDate: null,
+        responsibilities: [],
+      });
+    }
+    // A header with nothing under it and no company is not worth a row.
+    return roles.filter((r) => r.jobTitle || r.company);
+  };
+
+  if (!experiences.length) experiences.push(...parseRoles(d.clientExperience));
 
   if (!experiences.length) {
     const bullets = [...freeLines(d.clientExperience), ...freeLines(d.achievements)];
