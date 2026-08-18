@@ -106,9 +106,32 @@ export function fromFunnelVars(conv: Record<string, unknown> | null): HarvestCan
 
 // ── 2. What the task already holds ──────────────────────────────────────────
 
+/**
+ * What the task already holds — separating what a HUMAN put there from what a
+ * previous run of this same feature put there.
+ *
+ * `harvestedFields` is written by the apply route and names exactly the fields
+ * harvest itself filled. Those are echoes of an earlier extraction, not a
+ * moderator's knowledge, so they are emitted as `task-echo` and rank below a
+ * fresh read of the client's file. See SOURCE_PRECEDENCE for what this fixed.
+ */
 export function fromTask(task: Record<string, unknown>): HarvestCandidates {
   const out: HarvestCandidates = {};
-  addAll(out, task as CvDataInput, 'task', 'مسجّل في المهمة', 0.9);
+  const harvested = new Set(
+    Array.isArray(task.harvestedFields) ? (task.harvestedFields as unknown[]).map(String) : [],
+  );
+
+  // Split the task into two views so each half carries the right provenance.
+  // Field-by-field rather than wholesale: a task routinely mixes both, with a
+  // name typed at QuickCreate sitting beside an experience block harvest wrote.
+  const human: Record<string, unknown> = {};
+  const echo: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(task)) {
+    (harvested.has(k) ? echo : human)[k] = v;
+  }
+
+  addAll(out, human as CvDataInput, 'task', 'مسجّل في المهمة', 0.9);
+  addAll(out, echo as CvDataInput, 'task-echo', 'من سحب سابق للمهمة', 0.6);
   return out;
 }
 

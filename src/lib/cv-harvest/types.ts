@@ -43,16 +43,39 @@ export type HarvestField = keyof CvDataInput;
  *                extraction, so it can misread a layout.
  * - `transcript` inferred from the chat by an LLM. Last, always: it is the only
  *                source that can invent something that was never said.
+ * - `task-echo`  a task field a PREVIOUS HARVEST wrote (it is listed in the
+ *                task's own `harvestedFields`). It looks identical to `task`
+ *                but the reasoning above does not hold: no human typed it, so
+ *                it must not outrank a fresh read of the source document.
  */
-export type HarvestSource = 'funnel' | 'task' | 'file' | 'transcript';
+export type HarvestSource = 'funnel' | 'task' | 'file' | 'task-echo' | 'transcript';
 
-export const SOURCE_PRECEDENCE: HarvestSource[] = ['funnel', 'task', 'file', 'transcript'];
+/**
+ * `task-echo` sits BELOW `file` on purpose.
+ *
+ * With it ranked as plain `task`, harvest could never correct a field it had
+ * itself filled: its own earlier output outranked the file it was re-reading,
+ * so every re-run re-suggested the identical value. Measured on a live task —
+ * after the skills and experience extractors were fixed, a re-harvest returned
+ * the old broken text character for character, because the stale task value
+ * shadowed the new file read. The first harvest's mistakes were permanent.
+ *
+ * Still above `transcript`: a previous extraction from the client's own CV is
+ * better evidence than an LLM's reading of chat.
+ *
+ * A moderator who edited a harvested field is demoted here too, since nothing
+ * records per-field edits. That is the mild failure: BOTH values are shown as
+ * chips in the review dialog, so only the pre-selection changes and one click
+ * restores it — where the old behaviour silently made the CV unfixable.
+ */
+export const SOURCE_PRECEDENCE: HarvestSource[] = ['funnel', 'task', 'file', 'task-echo', 'transcript'];
 
 /** Arabic labels for the review table. */
 export const SOURCE_LABEL: Record<HarvestSource, string> = {
   funnel: 'إجابة العميل',
   task: 'المهمة',
   file: 'ملف مرفوع',
+  'task-echo': 'المهمة (من سحب سابق)',
   transcript: 'المحادثة',
 };
 

@@ -1,0 +1,113 @@
+/**
+ * Run ONLY the harvest button, and apply its report.
+ *
+ *   npx tsx scripts/e2e-harvest.ts <email> <password> <taskDocId>
+ *
+ * Split out of the full sweep because verifying a harvest fix should not cost
+ * eight minutes of AI calls — and because the first attempt at verifying one
+ * ran against a build that had not finished deploying, which looks exactly
+ * like a fix that did not work.
+ */
+
+import fs from 'fs';
+import path from 'path';
+import puppeteer, { type Page } from 'puppeteer-core';
+
+const BASE = process.env.E2E_BASE || 'https://cveeez-dashboard.vercel.app';
+const OUT = path.join(__dirname, '..', '.e2e-out');
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function chromePath(): string {
+  const c = [
+    // Forward slashes on purpose: Node accepts them on Windows, and they
+    // survive being written through a shell heredoc, which ate the backslashes
+    // and silently produced "C:\Program FilesGoogleChrome…".
+    `${process.env['ProgramFiles']}/Google/Chrome/Application/chrome.exe`,
+    `${process.env['ProgramFiles(x86)']}/Google/Chrome/Application/chrome.exe`,
+    `${process.env['LOCALAPPDATA']}/Google/Chrome/Application/chrome.exe`,
+  ].find((p) => { try { return fs.existsSync(p); } catch { return false; } });
+  if (!c) throw new Error('no Chrome found');
+  return c;
+}
+
+async function main() {
+  const [email, password, taskId] = process.argv.slice(2);
+  const browser = await puppeteer.launch({
+    executablePath: chromePath(),
+    headless: false,
+    defaultViewport: { width: 1500, height: 950 },
+    userDataDir: path.join(OUT, 'chrome-profile'),
+    args: ['--no-sandbox'],
+  });
+  const page: Page = await browser.newPage();
+  const calls: string[] = [];
+  page.on('response', (r) => {
+    if (r.url().includes('/api/cv/harvest')) calls.push(`${r.status()} ${r.url().replace(BASE, '').split('?')[0]}`);
+  });
+
+  try {
+    await page.goto(`${BASE}/login`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await sleep(6_000);
+    if (page.url().includes('/login')) {
+      const fill = (sel: string, val: string) =>
+        page.evaluate((s, v) => {
+          const el = document.querySelector(s) as HTMLInputElement;
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(el, v);
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        }, sel, val);
+      await page.waitForSelector('input[type="email"]', { timeout: 30_000 });
+      await sleep(2_000);
+      await fill('input[type="email"]', email);
+      await fill('input[type="password"]', password);
+      await page.click('button[type="submit"]');
+      for (let i = 0; i < 40 && page.url().includes('/login'); i++) await sleep(1_000);
+    }
+
+    await page.goto(`${BASE}/dashboard/tasks/${taskId}`, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    await sleep(12_000);
+
+    const opened = await page.evaluate(() => {
+      const b = [...document.querySelectorAll('button, a')].find((e) => (e.textContent || '').includes('اسحب البيانات'));
+      if (!b) return false;
+      (b as HTMLElement).click();
+      return true;
+    });
+    console.log('harvest button:', opened);
+    await sleep(75_000); // reads the PDF through a model — genuinely slow
+    await page.screenshot({ path: path.join(OUT, 'harvest-report.png') as `${string}.png` });
+
+    // Read the report's own field values. The whole question is WHAT was
+    // extracted, and a screenshot only shows the two fields that happen to be
+    // scrolled into view.
+    const fields = await page.evaluate(() => {
+      const dialog = document.querySelector('[role="dialog"]') || document.body;
+      return [...dialog.querySelectorAll('textarea, input[type="text"]')]
+        .map((el) => (el as HTMLInputElement).value)
+        .filter((v) => v && v.trim().length > 1);
+    });
+    console.log('\n══ EXTRACTED VALUES ══');
+    fields.forEach((v) => console.log(`  • ${v.replace(/\n/g, '\n    ')}`));
+
+    // Apply the report, which is what writes the fields back onto the task.
+    const applied = await page.evaluate(() => {
+      // "احفظ في المهمة" — matched anywhere, not anchored. An earlier anchored
+      // pattern missed it because the word starts with the alif of the
+      // imperative, and the run silently saved nothing.
+      const b = [...document.querySelectorAll('button')]
+        .find((e) => /احفظ|طبّق|طبق|اعتمد/.test((e.textContent || '').trim()));
+      if (!b) return null;
+      (b as HTMLElement).click();
+      return (b.textContent || '').trim();
+    });
+    console.log('applied via:', applied ?? '(no apply button found)');
+    await sleep(12_000);
+    await page.screenshot({ path: path.join(OUT, 'harvest-applied.png') as `${string}.png` });
+    console.log('harvest calls:', calls.join(', ') || '(none)');
+  } catch (e) {
+    console.error('FAILED:', e instanceof Error ? e.message : e);
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
+main().then(() => process.exit(0));
