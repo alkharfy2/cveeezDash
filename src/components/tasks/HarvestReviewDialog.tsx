@@ -45,13 +45,27 @@ import {
   Download,
   FileText,
   Info,
+  History,
   Loader2,
   MessageSquare,
   Sparkles,
   User,
 } from 'lucide-react';
 
-type HarvestSource = 'funnel' | 'task' | 'file' | 'transcript';
+/**
+ * IMPORTED, not redeclared.
+ *
+ * This file used to carry its own copy of this union. Adding a source on the
+ * server therefore did not fail the build here — it produced
+ * `SOURCE_META[source] === undefined`, and destructuring that threw inside the
+ * render, so the whole task page fell to the error boundary with «حدث خطأ غير
+ * متوقع» while the API happily returned 200.
+ *
+ * A duplicated type cannot protect anything. With the real union imported, the
+ * next added source is a compile error in SOURCE_META, which is where it should
+ * be caught.
+ */
+import type { HarvestSource } from '@/lib/cv-harvest/types';
 
 interface FieldCandidate {
   value: string;
@@ -122,6 +136,14 @@ const SOURCE_META: Record<HarvestSource, { label: string; className: string; Ico
     label: 'من المحادثة',
     className: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
     Icon: Sparkles,
+  },
+  // A value an earlier harvest wrote onto the task. Deliberately muted: it is
+  // the one source that is only ever an echo of this feature's own past output,
+  // so it should never look as authoritative as something a human typed.
+  'task-echo': {
+    label: 'من سحب سابق',
+    className: 'bg-slate-100 text-slate-600 dark:bg-slate-800/60 dark:text-slate-400',
+    Icon: History,
   },
 };
 
