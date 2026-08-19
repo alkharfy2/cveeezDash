@@ -52,3 +52,8 @@ functions/lib/
 
 # Delegated-run transcripts (.claude/kilo) — noisy, regenerate per run
 .claude/kilo/logs/
+
+# Browser-driven test output: screenshots, downloaded PDFs, and a full Chrome
+# profile. A `git add -A` swept the profile into a commit once (2251 files);
+# none of it belongs in the repo.
+.e2e-out/
