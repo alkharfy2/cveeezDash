@@ -44,8 +44,33 @@ async function main() {
   });
   const page: Page = await browser.newPage();
   const calls: string[] = [];
-  page.on('response', (r) => {
-    if (r.url().includes('/api/cv/harvest')) calls.push(`${r.status()} ${r.url().replace(BASE, '').split('?')[0]}`);
+  /**
+   * The report body, not just the status.
+   *
+   * A run that reads no file still returns 200 with the task's own old values
+   * pre-selected, which is indistinguishable from a successful harvest by
+   * looking at the dialog — and it is exactly what happened. The report carries
+   * `notices` (why a file was skipped) and a `source` per candidate, which is
+   * the difference between "the fix did not deploy" and "the extractor threw".
+   */
+  interface HarvestReport {
+    candidates?: Record<string, { value: string; source: string; origin: string }[]>;
+    notices?: { level: string; message: string }[];
+    stats?: Record<string, unknown>;
+  }
+  // A one-element box rather than a `let`. Control-flow analysis cannot see the
+  // async response listener assigning it, so it narrows the binding to `null`
+  // and every read below becomes an error on type `never`.
+  const captured: { report: HarvestReport | null } = { report: null };
+
+  page.on('response', async (r) => {
+    const u = r.url();
+    if (!u.includes('/api/cv/harvest')) return;
+    calls.push(`${r.status()} ${u.replace(BASE, '').split('?')[0]}`);
+    if (u.endsWith('/api/cv/harvest') && r.status() === 200) {
+      const body = await r.json().catch(() => null);
+      if (body?.report) captured.report = body.report;
+    }
   });
 
   try {
@@ -90,6 +115,22 @@ async function main() {
     });
     console.log('\n══ EXTRACTED VALUES ══');
     fields.forEach((v) => console.log(`  • ${v.replace(/\n/g, '\n    ')}`));
+
+    // The diagnosis lives here, not in the dialog.
+    const rep = captured.report;
+    if (rep) {
+      console.log('\n══ STATS ══');
+      console.log(' ', JSON.stringify(rep.stats));
+      console.log('\n══ NOTICES ══');
+      (rep.notices || []).forEach((n) => console.log(`  [${n.level}] ${n.message}`));
+      console.log('\n══ WHERE EACH VALUE CAME FROM ══');
+      for (const [field, cands] of Object.entries(rep.candidates || {})) {
+        const srcs = cands.map((c) => c.source).join(', ');
+        console.log(`  ${field.padEnd(20)} ${srcs}`);
+      }
+    } else {
+      console.log('\n(no report body captured)');
+    }
 
     // Apply the report, which is what writes the fields back onto the task.
     const applied = await page.evaluate(() => {

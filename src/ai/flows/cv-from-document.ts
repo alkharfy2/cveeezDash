@@ -161,6 +161,24 @@ const cvFromDocumentFlow = ai.defineFlow(
 
 export async function structureCVFromDocument(
   input: CvFromDocumentInput,
+  /**
+   * Widen the ladder when the CALLER has a bigger window than the import route.
+   *
+   * The defaults are sized for a 60 s function; harvest runs at maxDuration 120
+   * and holds back 30 s, so it can afford more keys. Left at the defaults it
+   * spent its whole 45 s budget on the first attempt — and with a dead key in
+   * the pool (a documented, recurring state here) that meant
+   * "cv-from-document: every provider failed" and a harvest that read no files
+   * at all, while the flat extractor beside it read the same PDF fine.
+   */
+  budget?: Partial<typeof CV_FROM_DOCUMENT_BUDGET>,
 ): Promise<PDFImportOutput> {
-  return cvFromDocumentFlow(input);
+  if (!budget) return cvFromDocumentFlow(input);
+  // Direct, because the budget is not part of the model input and has no
+  // business travelling through the flow's Zod schema.
+  return runStructuredPrompt(cvFromDocumentPrompt, input, PDFImportOutputSchema, {
+    operation: 'cv-from-document',
+    ...CV_FROM_DOCUMENT_BUDGET,
+    ...budget,
+  });
 }

@@ -10,6 +10,7 @@
 import { answeredAsNone, type CvDataInput } from '@/lib/funnel/completeness';
 import { varsToCvData } from '@/lib/funnel/runtime';
 import { structureCVFromDocument } from '@/ai/flows/cv-from-document';
+import { importCvFromFile } from '@/ai/flows/cv-import-from-file';
 import { looksLikeCvExtraction, structuredToCvData } from './structured-to-cv-data';
 import { R2_PUBLIC_URL } from '@/lib/r2';
 import type { FieldCandidate, HarvestCandidates, HarvestField, HarvestNotice, HarvestSource } from './types';
@@ -241,24 +242,60 @@ async function readOneFile(
      * measured run on a real client's CV lost ~25 accomplishment bullets, the
      * entire summary, and the boundaries between skills.
      */
-    const parsed = await structureCVFromDocument({
-      fileDataUrl: `data:${mime};base64,${buf.toString('base64')}`,
-      // Transcribe in the CV s own language. Harvest is a READ: translating here
-      // would put words on the task that the client never wrote, and the
-      // editor s own language tools are where a deliberate switch belongs.
-      language: 'en',
-    });
-    if (!parsed) {
+    const dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
+
+    let parsed: Awaited<ReturnType<typeof structureCVFromDocument>> | null = null;
+    try {
+      parsed = await structureCVFromDocument(
+        {
+          fileDataUrl: dataUrl,
+          // Transcribe in the CV's OWN language. Harvest is a read: translating
+          // here would put words on the task the client never wrote, and the
+          // editor's language tools are where a deliberate switch belongs.
+          language: 'en',
+        },
+        // Shorter attempts, more of them. Harvest holds a 90 s window, and the
+        // failure mode here is a dead key rather than a slow model — so trying
+        // four keys at 30 s beats burning 40 s on the first one.
+        { attemptTimeoutMs: 30_000, totalBudgetMs: 55_000, maxAttempts: 4 },
+      );
+    } catch (e) {
+      notices.push({
+        level: 'warn',
+        message: `القراءة المفصّلة فشلت لـ${ref.label} — رجعنا للقراءة المبسّطة`,
+      });
+      console.warn('[harvest] structured read failed', ref.label, e);
+    }
+
+    if (parsed && looksLikeCvExtraction(parsed)) {
+      return { data: structuredToCvData(parsed), label: ref.label };
+    }
+
+    /**
+     * FALL BACK RATHER THAN READ NOTHING.
+     *
+     * The structured extractor is the better reader — roles keep their bullets,
+     * skills keep their boundaries, the summary survives. But it is Gemini-only
+     * (a media prompt cannot run on the text-only fallback providers), so when
+     * the key pool is exhausted it returns nothing at all. Without this the
+     * switch to it made harvest strictly WORSE than the flat extractor it
+     * replaced: measured on a live task, `filesRead: 0` where the old path had
+     * read the same PDF successfully.
+     *
+     * Better data when we can get it; the old data when we cannot; never none.
+     */
+    const flat = await importCvFromFile(buf.toString('base64'), mime).catch(() => null);
+    if (!flat) {
       notices.push({ level: 'warn', message: `فشلت قراءة ${ref.label}` });
       return null;
     }
     // A payment receipt or a national ID would otherwise contribute a "name"
     // and a "country" that belong to a document nobody asked us to read.
-    if (!looksLikeCvExtraction(parsed)) {
+    if (!flat.isCv) {
       notices.push({ level: 'info', message: `${ref.label} مش سيرة ذاتية — اتجاهل` });
       return null;
     }
-    return { data: structuredToCvData(parsed), label: ref.label };
+    return { data: flat as CvDataInput, label: ref.label };
   } catch (e) {
     notices.push({
       level: 'warn',
