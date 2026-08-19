@@ -66,6 +66,9 @@ export async function POST(req: NextRequest) {
   add('المهارات', t.clientSkills);
   add('مستوى الإنجليزي', t.englishLevel);
   add('الإنجازات', t.achievements);
+  // The summary from the client's OWN CV — source material to write a BETTER
+  // one from, never to copy. The client is paying for an improvement on it.
+  add('الملخص الحالي في سيرته (للاسترشاد، اكتب أفضل منه)', t.clientSummary);
   add('ملاحظات', t.notes);
 
   let messagesRead = 0;

@@ -82,26 +82,27 @@ interface HarvestReport {
   completeness: { canGenerate: boolean; score: number; blocking: string[]; soft: string[] };
 }
 
-const FIELD_ORDER = [
-  'clientName', 'clientJobTitle', 'clientIndustry', 'clientPhone', 'clientEmail',
-  'clientLinkedIn', 'clientCountry', 'clientExperience', 'clientEducation',
-  'clientSkills', 'englishLevel', 'achievements',
-] as const;
+/**
+ * IMPORTED, for the same reason HarvestSource is.
+ *
+ * These were local copies of the server's own lists, and a copy silently goes
+ * stale: a field added to the harvest was collected, saved to the task, and
+ * then simply never rendered here — no error, no gap, just a value the
+ * moderator was never shown and could not approve. Importing them means the
+ * dialog can only ever display exactly what the harvest can produce.
+ */
+import { FIELD_ORDER, FIELD_LABEL } from '@/lib/cv-harvest/types';
 
-const FIELD_LABEL: Record<string, string> = {
-  clientName: 'الاسم',
-  clientJobTitle: 'المسمى الوظيفي',
-  clientIndustry: 'المجال',
-  clientPhone: 'التليفون',
-  clientEmail: 'الإيميل',
-  clientLinkedIn: 'لينكدإن',
-  clientCountry: 'الدولة',
-  clientExperience: 'الخبرة',
-  clientEducation: 'التعليم',
-  clientSkills: 'المهارات',
-  englishLevel: 'مستوى الإنجليزي',
-  achievements: 'الإنجازات',
-};
+/**
+ * Arabic label for a field key, falling back to the key itself.
+ *
+ * The imported map is keyed to the real field union, while several call sites
+ * hold a plain `string` that came back over the wire. Showing the raw key for
+ * something unlabelled is the honest failure: a moderator sees "clientFoo" and
+ * asks, where `undefined` would render as an empty row they would never notice.
+ */
+const labelFor = (field: string): string =>
+  (FIELD_LABEL as Record<string, string>)[field] || field;
 
 /** Fields whose answers are paragraphs, not words. */
 const LONG_FIELDS = new Set(['clientExperience', 'clientEducation', 'clientSkills', 'achievements']);
@@ -262,7 +263,7 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
   const liveGate = useMemo(() => checkCompleteness(effective as CvDataInput), [effective]);
 
   const missingNow = useMemo(
-    () => FIELD_ORDER.filter((f) => !effective[f]).map((f) => FIELD_LABEL[f] || f),
+    () => FIELD_ORDER.filter((f) => !effective[f]).map((f) => labelFor(f)),
     [effective],
   );
 
@@ -315,8 +316,8 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
       const written = Object.keys(payload);
       // Recomputed from the payload, not from `missingNow`: what is missing is
       // a property of what was SAVED, and the two must not be able to drift.
-      const stillMissing = FIELD_ORDER.filter((f) => !payload[f]).map((f) => FIELD_LABEL[f] || f);
-      setSaved({ written: written.map((f) => FIELD_LABEL[f] || f), missing: stillMissing });
+      const stillMissing = FIELD_ORDER.filter((f) => !payload[f]).map((f) => labelFor(f));
+      setSaved({ written: written.map((f) => labelFor(f)), missing: stillMissing });
 
       toast({ title: 'تم الحفظ', description: `اتحفظ ${written.length} حقل في المهمة` });
       onSaved?.(payload as Record<string, string>);
@@ -486,7 +487,7 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
                               }}
                               className="h-4 w-4 accent-primary"
                             />
-                            {FIELD_LABEL[field] || field}
+                            {labelFor(field)}
                           </label>
                           {candidates.length > 1 ? (
                             <span className="text-[11px] text-muted-foreground">

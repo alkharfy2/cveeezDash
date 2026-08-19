@@ -38,6 +38,9 @@ async function main() {
     defaultViewport: { width: 1500, height: 950 },
     userDataDir: path.join(OUT, 'chrome-profile'),
     args: ['--no-sandbox'],
+    // The harvest reads a PDF through a model; the default 30s protocol timeout
+    // fires mid-run and reports an empty result that looks like a broken button.
+    protocolTimeout: 240_000,
   });
   const page: Page = await browser.newPage();
   const calls: string[] = [];
@@ -73,7 +76,7 @@ async function main() {
       return true;
     });
     console.log('harvest button:', opened);
-    await sleep(75_000); // reads the PDF through a model — genuinely slow
+    await sleep(120_000); // reads the PDF through a model — genuinely slow
     await page.screenshot({ path: path.join(OUT, 'harvest-report.png') as `${string}.png` });
 
     // Read the report's own field values. The whole question is WHAT was

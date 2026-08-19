@@ -143,6 +143,7 @@ export const FIELD_ORDER: HarvestField[] = [
   'clientSkills',
   'englishLevel',
   'achievements',
+  'clientSummary',
 ];
 
 export const FIELD_LABEL: Record<HarvestField, string> = {
@@ -159,4 +160,5 @@ export const FIELD_LABEL: Record<HarvestField, string> = {
   clientSkills: 'المهارات',
   englishLevel: 'مستوى الإنجليزي',
   achievements: 'الإنجازات',
+  clientSummary: 'الملخص الحالي (من سيرته)',
 };

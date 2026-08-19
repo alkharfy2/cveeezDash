@@ -43,6 +43,10 @@ const WRITABLE = new Set([
   'clientName', 'clientJobTitle', 'clientIndustry', 'clientPhone', 'clientEmail',
   'clientLinkedIn', 'clientCountry', 'clientExperience', 'clientEducation',
   'clientSkills', 'englishLevel', 'achievements',
+  // The client's OWN summary, kept as raw material for the writer. Not
+  // rendered onto the CV — to-profile still refuses to print a summary no
+  // human approved.
+  'clientSummary',
 ]);
 
 /** A CV field is prose, not a novel. Bounds a malicious or runaway payload. */

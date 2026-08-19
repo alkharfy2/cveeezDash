@@ -45,6 +45,16 @@ export interface CvDataInput {
   /** Free-text answers the funnel collected but hasn't mapped to a field yet. */
   englishLevel?: string;
   achievements?: string;
+  /**
+   * The professional summary as it appears on the client's OWN CV.
+   *
+   * Raw material for the writer, never copied onto the generated CV. The client
+   * is paying for a better summary than the one they already have, and
+   * `to-profile` still refuses to put one on the page that no human approved.
+   * Before this field existed the richest paragraph in the source document was
+   * read and then dropped on the floor.
+   */
+  clientSummary?: string;
 }
 
 export type GapSeverity = 'blocking' | 'soft';

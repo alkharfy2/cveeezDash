@@ -11,6 +11,8 @@
       "Bash(npx tsc *)",
       "Bash(npx next *)",
       "Bash(curl -s -o /dev/null -w \"%{http_code}\" \"https://console.firebase.google.com/project/studio-6081280168-927e3/firestore/indexes\")",
+      "Bash(opencode run *)",
+      "PowerShell(opencode run *)",
       "WebSearch"
     ]
   }

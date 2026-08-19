@@ -1,0 +1,42 @@
+2026/08/18-22:21:58.188 5a50 Reusing MANIFEST D:\نهائي\cveeezDash-main\.e2e-out\chrome-profile\Default\IndexedDB\https_cveeez-dashboard.vercel.app_0.indexeddb.leveldb/MANIFEST-000001
+2026/08/18-22:21:58.188 5a50 Recovering log #291
+2026/08/18-22:21:58.190 5a50 Reusing old log D:\نهائي\cveeezDash-main\.e2e-out\chrome-profile\Default\IndexedDB\https_cveeez-dashboard.vercel.app_0.indexeddb.leveldb/000291.log 
+2026/08/18-22:21:59.176 41f4 Level-0 table #303: started
+2026/08/18-22:21:59.225 41f4 Level-0 table #303: 48937 bytes OK
+2026/08/18-22:21:59.231 41f4 Delete type=0 #291
+2026/08/18-22:21:59.232 6104 Manual compaction at level-0 from '\x00!\x00\x00\x00' @ 72057594037927935 : 1 .. '\x00"\x00\x00\x00' @ 0 : 0; will stop at (end)
+2026/08/18-22:21:59.970 47e0 Compacting 1@1 + 8@2 files
+2026/08/18-22:22:00.128 47e0 Generated table #304@1: 33162 keys, 2187790 bytes
+2026/08/18-22:22:00.236 47e0 Generated table #305@1: 31080 keys, 2222805 bytes
+2026/08/18-22:22:00.301 47e0 Generated table #306@1: 3546 keys, 2157933 bytes
+2026/08/18-22:22:00.355 47e0 Generated table #307@1: 3181 keys, 2154631 bytes
+2026/08/18-22:22:00.412 47e0 Generated table #308@1: 908 keys, 2138179 bytes
+2026/08/18-22:22:00.461 47e0 Generated table #309@1: 888 keys, 2138703 bytes
+2026/08/18-22:22:00.536 47e0 Generated table #310@1: 16227 keys, 2166066 bytes
+2026/08/18-22:22:00.608 47e0 Generated table #311@1: 17551 keys, 1258723 bytes
+2026/08/18-22:22:00.609 47e0 Compacted 1@1 + 8@2 files => 16424830 bytes
+2026/08/18-22:22:00.612 47e0 compacted to: files[ 0 0 8 0 0 0 0 ]
+2026/08/18-22:22:00.613 47e0 Delete type=2 #293
+2026/08/18-22:22:00.613 47e0 Delete type=2 #294
+2026/08/18-22:22:00.613 47e0 Delete type=2 #295
+2026/08/18-22:22:00.613 47e0 Delete type=2 #296
+2026/08/18-22:22:00.613 47e0 Delete type=2 #297
+2026/08/18-22:22:00.613 47e0 Delete type=2 #298
+2026/08/18-22:22:00.613 47e0 Delete type=2 #299
+2026/08/18-22:22:00.613 47e0 Delete type=2 #300
+2026/08/18-22:22:00.613 47e0 Delete type=2 #303
+2026/08/18-22:22:06.899 6104 Level-0 table #313: started
+2026/08/18-22:22:06.906 6104 Level-0 table #313: 91849 bytes OK
+2026/08/18-22:22:06.910 6104 Delete type=0 #302
+2026/08/18-22:22:06.910 6104 Manual compaction at level-0 from '\x00"\x00\x00\x00' @ 72057594037927935 : 1 .. '\x00#\x00\x00\x00' @ 0 : 0; will stop at (end)
+2026/08/18-22:22:06.914 6104 Compacting 1@1 + 8@2 files
+2026/08/18-22:22:07.013 6104 Generated table #314@1: 33157 keys, 2187595 bytes
+2026/08/18-22:22:07.102 6104 Generated table #315@1: 31082 keys, 2223516 bytes
+2026/08/18-22:22:07.179 6104 Generated table #316@1: 3546 keys, 2157933 bytes
+2026/08/18-22:22:07.235 6104 Generated table #317@1: 3181 keys, 2154631 bytes
+2026/08/18-22:22:07.330 6104 Generated table #318@1: 908 keys, 2138179 bytes
+2026/08/18-22:22:07.408 6104 Generated table #319@1: 888 keys, 2138703 bytes
+2026/08/18-22:22:07.485 6104 Generated table #320@1: 16227 keys, 2166030 bytes
+2026/08/18-22:22:07.553 6104 Generated table #321@1: 17683 keys, 1273276 bytes
+2026/08/18-22:22:07.553 6104 Compacted 1@1 + 8@2 files => 16439863 bytes
+2026/08/18-22:22:07.555 6104 compacted to: files[ 0 0 8 0 0 0 0 ]

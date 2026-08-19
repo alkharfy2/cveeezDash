@@ -9,7 +9,8 @@
 
 import { answeredAsNone, type CvDataInput } from '@/lib/funnel/completeness';
 import { varsToCvData } from '@/lib/funnel/runtime';
-import { importCvFromFile } from '@/ai/flows/cv-import-from-file';
+import { structureCVFromDocument } from '@/ai/flows/cv-from-document';
+import { looksLikeCvExtraction, structuredToCvData } from './structured-to-cv-data';
 import { R2_PUBLIC_URL } from '@/lib/r2';
 import type { FieldCandidate, HarvestCandidates, HarvestField, HarvestNotice, HarvestSource } from './types';
 
@@ -81,7 +82,7 @@ function addAll(
   const fields: HarvestField[] = [
     'clientName', 'clientJobTitle', 'clientEmail', 'clientPhone', 'clientEducation',
     'clientExperience', 'clientSkills', 'clientLinkedIn', 'clientCountry',
-    'clientIndustry', 'englishLevel', 'achievements',
+    'clientIndustry', 'englishLevel', 'achievements', 'clientSummary',
   ];
   for (const f of fields) add(into, f, (data as Record<string, unknown>)[f], source, origin, confidence);
 }
@@ -230,19 +231,34 @@ async function readOneFile(
       return null;
     }
 
-    const parsed = await importCvFromFile(buf.toString('base64'), mime);
+    /**
+     * The STRUCTURED extractor, not the flat one.
+     *
+     * `structureCVFromDocument` reads the file visually (PDF or image, scanned,
+     * Arabic or bilingual) and returns roles with their bullet points, skills
+     * as a list, and the summary transcribed in full. The flat
+     * `importCvFromFile` used here before returned comma-joined strings, and a
+     * measured run on a real client's CV lost ~25 accomplishment bullets, the
+     * entire summary, and the boundaries between skills.
+     */
+    const parsed = await structureCVFromDocument({
+      fileDataUrl: `data:${mime};base64,${buf.toString('base64')}`,
+      // Transcribe in the CV s own language. Harvest is a READ: translating here
+      // would put words on the task that the client never wrote, and the
+      // editor s own language tools are where a deliberate switch belongs.
+      language: 'en',
+    });
     if (!parsed) {
       notices.push({ level: 'warn', message: `فشلت قراءة ${ref.label}` });
       return null;
     }
-    // The importer's own guard. A payment receipt or a national ID would
-    // otherwise contribute a "name" and a "country" that belong to a document
-    // nobody asked us to read.
-    if (!parsed.isCv) {
+    // A payment receipt or a national ID would otherwise contribute a "name"
+    // and a "country" that belong to a document nobody asked us to read.
+    if (!looksLikeCvExtraction(parsed)) {
       notices.push({ level: 'info', message: `${ref.label} مش سيرة ذاتية — اتجاهل` });
       return null;
     }
-    return { data: parsed as CvDataInput, label: ref.label };
+    return { data: structuredToCvData(parsed), label: ref.label };
   } catch (e) {
     notices.push({
       level: 'warn',
