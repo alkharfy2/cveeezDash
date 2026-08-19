@@ -116,6 +116,14 @@ async function main() {
     console.log('\n══ EXTRACTED VALUES ══');
     fields.forEach((v) => console.log(`  • ${v.replace(/\n/g, '\n    ')}`));
 
+    // Written to disk as well as printed: the interesting values are long, and
+    // reading them through a terminal tail has twice now cut off the exact
+    // field the run was checking.
+    if (captured.report) {
+      fs.writeFileSync(path.join(OUT, 'harvest-report.json'), JSON.stringify(captured.report, null, 2));
+      console.log('full report ->', path.join(OUT, 'harvest-report.json'));
+    }
+
     // The diagnosis lives here, not in the dialog.
     const rep = captured.report;
     if (rep) {

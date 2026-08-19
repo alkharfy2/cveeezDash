@@ -197,6 +197,8 @@ const FETCH_TIMEOUT_MS = 20_000;
 async function readOneFile(
   ref: FileRef,
   notices: HarvestNotice[],
+  /** Absolute stop time for the whole harvest, shared with fromFiles. */
+  deadlineMs?: number,
 ): Promise<{ data: CvDataInput; label: string } | null> {
   if (!isOwnR2Url(ref.url)) {
     notices.push({ level: 'warn', message: `تخطّينا ${ref.label} — رابط من مصدر غير موثوق` });
@@ -244,8 +246,25 @@ async function readOneFile(
      */
     const dataUrl = `data:${mime};base64,${buf.toString('base64')}`;
 
+    /**
+     * SHARE the remaining time with the fallback instead of spending it all.
+     *
+     * A fixed 55 s budget here was self-defeating: the harvest's whole window is
+     * ~90 s, so a structured read that used its full allowance left the flat
+     * fallback too little time to finish, and a run that should have degraded
+     * gracefully reported "فشلت قراءة" and contributed nothing at all. Measured
+     * twice on the same PDF — once it fell back successfully, once it did not.
+     *
+     * So the structured attempt gets at most HALF of what is actually left, and
+     * is skipped entirely when there is not enough for both. A worse read beats
+     * no read.
+     */
+    const remainingMs = deadlineMs ? deadlineMs - Date.now() : 90_000;
+    const structuredMs = Math.min(35_000, Math.floor(remainingMs / 2));
+    const worthTrying = structuredMs >= 15_000;
+
     let parsed: Awaited<ReturnType<typeof structureCVFromDocument>> | null = null;
-    try {
+    if (worthTrying) try {
       parsed = await structureCVFromDocument(
         {
           fileDataUrl: dataUrl,
@@ -254,10 +273,16 @@ async function readOneFile(
           // editor's language tools are where a deliberate switch belongs.
           language: 'en',
         },
-        // Shorter attempts, more of them. Harvest holds a 90 s window, and the
-        // failure mode here is a dead key rather than a slow model — so trying
-        // four keys at 30 s beats burning 40 s on the first one.
-        { attemptTimeoutMs: 30_000, totalBudgetMs: 55_000, maxAttempts: 4 },
+        // Short attempts, several of them, inside whatever share was computed
+        // above. The failure mode here is a DEAD KEY, not a slow model — so
+        // three quick tries across different keys beat one long wait on the
+        // first, which is how a 40 s default spent an entire budget proving one
+        // key was still dead.
+        {
+          attemptTimeoutMs: Math.max(12_000, Math.floor(structuredMs / 3)),
+          totalBudgetMs: structuredMs,
+          maxAttempts: 4,
+        },
       );
     } catch (e) {
       notices.push({
@@ -348,7 +373,7 @@ export async function fromFiles(
       });
       break;
     }
-    const got = await readOneFile(take[i], notices);
+    const got = await readOneFile(take[i], notices, deadlineMs);
     if (!got) continue;
     read++;
     // 0.85: an extraction from the client's real CV is strong evidence, but it
