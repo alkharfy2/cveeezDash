@@ -108,19 +108,27 @@ async function main() {
     // which reads exactly like the auto-write never fired. It fires
     // immediately; it is the model that takes a minute, plus a 20 s retry when
     // the first attempt hits a busy pool.
-    const deadline = Date.now() + 200_000;
-    let sawWrite = false;
+    /**
+     * Wait on the PAGE's own indicator, not on the response list.
+     *
+     * `calls` records responses, so an in-flight request is invisible to it —
+     * the previous version waited 200 s, saw no write RESPONSE, and reported
+     * "no write call" while the header was plainly showing «بنعيد صياغة
+     * السيرة» in the very screenshot it captured. The request had not come
+     * back yet, which is the one state that mattered.
+     *
+     * The route now allows 300 s and the client adds a 20 s retry, so the
+     * ceiling here is above both. The header is the signal the page itself
+     * trusts, so trust the same one.
+     */
+    const deadline = Date.now() + 330_000;
     while (Date.now() < deadline) {
       await sleep(5_000);
-      const done = calls.some((c) => c.includes('/api/cv/write/apply'));
-      sawWrite = sawWrite || calls.some((c) => c.includes('/api/cv/write'));
-      // Applied, or the header stopped saying it is working.
-      if (done) break;
-      if (sawWrite) {
-        const stillWriting = await page.evaluate(() =>
-          /بنعيد صياغة السيرة/.test(document.body.innerText));
-        if (!stillWriting) break;
-      }
+      if (calls.some((c) => c.includes('/api/cv/write/apply'))) break;
+      const writing = await page.evaluate(() =>
+        /بنعيد صياغة السيرة/.test(document.body.innerText));
+      // Started and finished — either applied, or given up and left the draft.
+      if (!writing && calls.some((c) => c.includes('/api/cv/write'))) break;
     }
 
 
