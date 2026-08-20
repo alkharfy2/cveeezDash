@@ -24,7 +24,7 @@
  */
 
 import type { z } from 'genkit';
-import { generateGroqReply } from '@/lib/ai-fallback';
+import { generateGroqReply, generateZenReply } from '@/lib/ai-fallback';
 
 export interface StructuredFallbackOpts<T> {
   /** For logs. */
@@ -122,24 +122,48 @@ export async function runStructuredWithFallback<T>(opts: StructuredFallbackOpts<
     console.warn(`[${opts.label}] primary failed, falling back — ${msg.slice(0, 160)}`);
   }
 
-  // ── 2. Text replay against Groq, in JSON mode ─────────────────────────────
+  // ── 2. Text replay against whichever fallback gateway is configured ──────
   let lastIssues = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     const user = attempt === 0
       ? opts.user
       : `${opts.user}\n\n⚠️ Your previous reply did not match the required schema. Fix EXACTLY these problems and return the corrected JSON only:\n${lastIssues}`;
 
-    const reply = await generateGroqReply({
-      system: opts.system,
-      user,
-      json: true,
-      // CV payloads are large; the default 800 truncates them into invalid JSON.
-      maxTokens: opts.maxTokens ?? 8000,
-      temperature: 0.3,
-      timeoutMs: 45_000,
-    });
+    /**
+     * Groq, then Zen — whichever is actually configured.
+     *
+     * This path was Groq-only, and GROQ_API_KEY is not set on this project, so
+     * `generateGroqReply` returned null on the first line every time. The
+     * "fallback" could not run at all: /api/cv/write answered 503 with
+     * «غالباً رصيد Gemini خلص» while /api/whatsapp/ai-health reported gemini
+     * healthy AND zen healthy. Nothing was out of credit; the one provider
+     * wired in here simply did not exist.
+     *
+     * Zen is the project's other gateway and it fronts a large catalogue
+     * (Claude, GPT, Gemini) — strictly more capable than the single Groq model
+     * this was built around. It has no JSON mode, which costs nothing here:
+     * the brace-matching extractor below was already written because models
+     * prepend prose to their JSON.
+     */
+    const reply =
+      (await generateGroqReply({
+        system: opts.system,
+        user,
+        json: true,
+        // CV payloads are large; the default 800 truncates them into invalid JSON.
+        maxTokens: opts.maxTokens ?? 8000,
+        temperature: 0.3,
+        timeoutMs: 45_000,
+      })) ||
+      (await generateZenReply({
+        system: `${opts.system}\n\nReturn ONLY valid JSON. No markdown fence, no commentary.`,
+        user,
+        maxTokens: opts.maxTokens ?? 8000,
+        temperature: 0.3,
+        timeoutMs: 45_000,
+      }));
     if (!reply) {
-      console.warn(`[${opts.label}] groq returned nothing (attempt ${attempt + 1})`);
+      console.warn(`[${opts.label}] no fallback provider available (attempt ${attempt + 1})`);
       continue;
     }
 
