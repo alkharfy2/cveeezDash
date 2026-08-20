@@ -153,7 +153,17 @@ export function buildProfileFromHarvest(input: BuildProfileInput): Profile {
       const parts = line.split('|').map((s) => s.trim()).filter(Boolean);
       // One field means no header structure at all — not a role, just a line.
       if (parts.length < 2) continue;
-      const [jobTitle, company, dates] = parts;
+      /**
+       * '—' is the writer's POSITIONAL placeholder for a field the CV did not
+       * state, and it must not survive into the profile.
+       *
+       * It exists so "Title | — | Dates" cannot be misread as "Title |
+       * Company"; keeping the slot is what makes the header unambiguous. But it
+       * was rendering literally, so a client's CV printed a bare dash where
+       * every date after the first job should be — which reads exactly like the
+       * software failed, because it did.
+       */
+      const [jobTitle, company, dates] = parts.map((p) => (p === '—' || p === '-' ? '' : p));
       // Dates stay as written. Parsing "Nov 2018 - Present" into start/end here
       // would guess at formats the renderer already handles as free text, and a
       // wrong date on a CV is worse than an unparsed one.

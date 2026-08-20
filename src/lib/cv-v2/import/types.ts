@@ -96,7 +96,11 @@ const ExperienceSchema = z.object({
   jobTitle: z.string().nullable().default(null).describe('Job title as written, or null if the entry has none.'),
   company: z.string().nullable().default(null).describe('Employer name, or null (e.g. self-employed / freelance blocks).'),
   location: z.string().nullable().default(null).describe('City/country of the role, or null.'),
-  startDate: z.string().nullable().default(null).describe('Start date as written in CV (e.g. "Jan 2020", "2018"), or null.'),
+  // A DURATION counts as a date here. Plenty of real CVs date a role only as
+  // "(6 months)" or "(4 years)" — Egyptian and Gulf CVs constantly do — and
+  // with nowhere to put that, the model dropped it. The role then printed with
+  // no date at all, silently losing information the client had written down.
+  startDate: z.string().nullable().default(null).describe('Start date as written in CV (e.g. "Jan 2020", "2018"). If the CV gives only a DURATION for the role ("6 months", "4 years"), put that here exactly as written. Null only if the CV says nothing about when.'),
   endDate: z.string().nullable().default(null).describe('End date or "Present" if current, or null.'),
   responsibilities: z.array(z.string()).default([]).describe('Each bullet point as a separate string. Preserve verbs (Built, Led, Designed). [] if the entry is a bare title/date line.'),
 });
