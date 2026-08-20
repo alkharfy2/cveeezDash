@@ -90,11 +90,29 @@ export default function TaskCvPage() {
   const autoWrite = useCallback(async (docLanguage: 'ar' | 'en') => {
     setWriting(true);
     try {
-      const res = await apiFetch('/api/cv/write', {
+      /**
+       * One retry, and only for 503.
+       *
+       * 503 from this route means the model pool had no capacity at that
+       * instant — measured live: the same task returned 503 and then 200 a
+       * minute later. Giving up on the first one hands the client a
+       * transcription because of a few seconds of contention. Anything else
+       * (422 "not enough data", 403) is a real answer and retrying it would
+       * just spend another paid call to be told the same thing.
+       */
+      let res = await apiFetch('/api/cv/write', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ taskId }),
       });
+      if (res.status === 503) {
+        await new Promise((r) => setTimeout(r, 20_000));
+        res = await apiFetch('/api/cv/write', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ taskId }),
+        });
+      }
       if (!res.ok) return; // The manual button stays; no need to alarm anyone.
       const json = await res.json();
       if (!json?.written || (json.violations?.length ?? 0) > 0) return;
