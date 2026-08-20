@@ -69,6 +69,61 @@ export default function TaskCvPage() {
   const [document_, setDocument] = useState<CvDoc | null>(null);
   const [language, setLanguage] = useState<'ar' | 'en'>('ar');
 
+  /** Set while the CV is being written, so the page can say so. */
+  const [writing, setWriting] = useState(false);
+
+  /**
+   * Write the freshly-created CV, and apply it when nothing was flagged.
+   *
+   * The document harvest produces is the client's own CV re-typeset: the
+   * bullets are their words, copied. That is a reformat, and they are paying
+   * for a rewrite — which was sitting one manual, easily-missed click away.
+   *
+   * The fabrication check still decides. /api/cv/write returns a PROPOSAL plus
+   * `violations` from a verifier that catches invented employers, roles and
+   * numbers. Clean proposals are applied straight to the DRAFT — a document the
+   * moderator still opens, edits and approves before anything reaches a client,
+   * behind a delivery gate that is separately payment-locked. Anything flagged
+   * is left alone for «اكتب السيرة بالذكاء» to show, because a violation is
+   * exactly the case a human must look at.
+   */
+  const autoWrite = useCallback(async (docLanguage: 'ar' | 'en') => {
+    setWriting(true);
+    try {
+      const res = await apiFetch('/api/cv/write', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskId }),
+      });
+      if (!res.ok) return; // The manual button stays; no need to alarm anyone.
+      const json = await res.json();
+      if (!json?.written || (json.violations?.length ?? 0) > 0) return;
+
+      const applied = await apiFetch('/api/cv/write/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        // `language` is passed explicitly. The apply route defaults it, and a
+        // default that disagrees with the document would rewrite an English CV
+        // in Arabic. It comes in as an argument rather than from `language`
+        // state, which has not necessarily flushed by the time this runs.
+        body: JSON.stringify({
+          taskId,
+          language: docLanguage,
+          written: json.written,
+          structured: json.structured,
+        }),
+      });
+      if (!applied.ok) return;
+      const out = await applied.json();
+      if (out?.document) setDocument(out.document as CvDoc);
+    } catch {
+      // Best-effort. A failed auto-write leaves the transcription in place,
+      // which is worse but not broken, and the manual path is untouched.
+    } finally {
+      setWriting(false);
+    }
+  }, [taskId]);
+
   const create = useCallback(async (opts?: { force?: boolean; preset?: string }) => {
     setBusy(true);
     setError(null);
@@ -91,13 +146,19 @@ export default function TaskCvPage() {
       setDocument(json.document);
       const doc = json.document as CvDoc;
       setLanguage(doc.language === 'en' ? 'en' : 'ar');
+
+      // A BRAND-NEW document is a transcription of the client's old CV, and a
+      // transcription is not what they paid for. Write it immediately, without
+      // waiting for someone to know that «اكتب السيرة بالذكاء» is the button
+      // that turns a reformat into a rewrite.
+      if (json.reused === false) void autoWrite(doc.language === 'en' ? 'en' : 'ar');
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
       setLoading(false);
     }
-  }, [taskId]);
+  }, [taskId, autoWrite]);
 
   useEffect(() => { void create(); }, [create]);
 
@@ -179,7 +240,17 @@ export default function TaskCvPage() {
           <div>
             <h1 className="text-xl font-bold">السيرة الذاتية</h1>
             <p className="text-sm text-muted-foreground">
-              {document_?.title || 'جاري التحضير…'}
+              {/* Say what is happening. The auto-write takes the better part of
+                  a minute, and a preview that silently rewrites itself
+                  afterwards looks like a glitch rather than the work. */}
+              {writing ? (
+                <span className="inline-flex items-center gap-2 text-primary">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  بنعيد صياغة السيرة بالذكاء… (المسودة دي منقولة من سيرته القديمة)
+                </span>
+              ) : (
+                document_?.title || 'جاري التحضير…'
+              )}
             </p>
           </div>
         </div>
