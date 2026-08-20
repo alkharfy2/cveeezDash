@@ -22,7 +22,11 @@ import { resolveConversation } from '@/lib/cv-harvest/resolve-conversation';
 
 export const runtime = 'nodejs';
 /** Two sequential Gemini calls, each able to take ~30s on a cold model. */
-export const maxDuration = 120;
+// TWO sequential model operations (structure, then write), each with a
+// fallback ladder behind it. At 120 the platform killed the function mid-write
+// with a 504. Pro allows 300; the page runs this in the background with its own
+// progress line, so the ceiling costs nothing when the models are fast.
+export const maxDuration = 300;
 
 const MAX_MESSAGES = 200;
 const MAX_RAW_CHARS = 30_000;
@@ -159,8 +163,10 @@ export async function POST(req: NextRequest) {
     sourceText: rawText,
   });
   if (!written) {
+    // Same rule as the structuring failure above: report what happened, not a
+    // guessed cause. "Gemini credit ran out" was wrong here too.
     return NextResponse.json(
-      { error: 'فشلت الكتابة — غالباً رصيد Gemini خلص. الهيكلة نجحت، جرّب تاني بعد شوية.' },
+      { error: 'الهيكلة نجحت لكن الصياغة فشلت. جرّب تاني — ولو فضلت، شوف /api/whatsapp/ai-health' },
       { status: 503 },
     );
   }

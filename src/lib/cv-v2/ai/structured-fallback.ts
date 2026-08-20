@@ -111,6 +111,17 @@ function extractJson(s: string): unknown | null {
   return null;
 }
 
+/**
+ * Per-attempt ceiling for the fallback gateway.
+ *
+ * Sized so TWO sequential structured operations plus their retries fit inside a
+ * route's window. /api/cv/write runs exactly two (structure, then write), and
+ * at 45s x 2 attempts x 2 operations the platform killed the function with a
+ * 504 before the second one finished — the write succeeded at the model and
+ * was thrown away at the gateway.
+ */
+const FALLBACK_TIMEOUT_MS = 30_000;
+
 export async function runStructuredWithFallback<T>(opts: StructuredFallbackOpts<T>): Promise<T | null> {
   // ── 1. The strong path ────────────────────────────────────────────────────
   try {
@@ -153,14 +164,14 @@ export async function runStructuredWithFallback<T>(opts: StructuredFallbackOpts<
         // CV payloads are large; the default 800 truncates them into invalid JSON.
         maxTokens: opts.maxTokens ?? 8000,
         temperature: 0.3,
-        timeoutMs: 45_000,
+        timeoutMs: FALLBACK_TIMEOUT_MS,
       })) ||
       (await generateZenReply({
         system: `${opts.system}\n\nReturn ONLY valid JSON. No markdown fence, no commentary.`,
         user,
         maxTokens: opts.maxTokens ?? 8000,
         temperature: 0.3,
-        timeoutMs: 45_000,
+        timeoutMs: FALLBACK_TIMEOUT_MS,
       }));
     if (!reply) {
       console.warn(`[${opts.label}] no fallback provider available (attempt ${attempt + 1})`);

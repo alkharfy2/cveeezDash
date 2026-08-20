@@ -102,7 +102,26 @@ async function main() {
     console.log(`toolbar ready: ${ready}`);
 
     // The interception above already forced the rebuild during page load.
-    await sleep(45_000);
+    //
+    // WAIT FOR THE WRITE, don't guess at it. A fixed 45 s window closed before
+    // /api/cv/write had answered and the run reported no write call at all —
+    // which reads exactly like the auto-write never fired. It fires
+    // immediately; it is the model that takes a minute, plus a 20 s retry when
+    // the first attempt hits a busy pool.
+    const deadline = Date.now() + 200_000;
+    let sawWrite = false;
+    while (Date.now() < deadline) {
+      await sleep(5_000);
+      const done = calls.some((c) => c.includes('/api/cv/write/apply'));
+      sawWrite = sawWrite || calls.some((c) => c.includes('/api/cv/write'));
+      // Applied, or the header stopped saying it is working.
+      if (done) break;
+      if (sawWrite) {
+        const stillWriting = await page.evaluate(() =>
+          /بنعيد صياغة السيرة/.test(document.body.innerText));
+        if (!stillWriting) break;
+      }
+    }
 
 
     await page.screenshot({ path: path.join(OUT, 'regenerated.png') as `${string}.png` });
