@@ -106,8 +106,20 @@ export async function POST(req: NextRequest) {
     targetJobTitle: String(t.clientJobTitle || '') || undefined,
   });
   if (!structured) {
+    /**
+     * Do NOT name a cause this route cannot see.
+     *
+     * This used to read «غالباً رصيد Gemini خلص». It was wrong, confidently,
+     * for a whole debugging session: the health endpoint reported Gemini and
+     * Zen both healthy, and the real fault was that the fallback ladder called
+     * a provider (Groq) with no key configured. A guessed cause in an error
+     * message is worse than no cause — it sends whoever reads it to the wrong
+     * place, and they trust it because the software said so.
+     */
     return NextResponse.json(
-      { error: 'فشل تحليل البيانات — غالباً رصيد Gemini خلص. جرّب تاني بعد شوية.' },
+      {
+        error: 'فشلت صياغة السيرة. جرّب تاني بعد دقيقة — ولو فضلت تفشل، شوف /api/whatsapp/ai-health',
+      },
       { status: 503 },
     );
   }
