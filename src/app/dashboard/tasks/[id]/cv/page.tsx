@@ -115,7 +115,31 @@ export default function TaskCvPage() {
       }
       if (!res.ok) return; // The manual button stays; no need to alarm anyone.
       const json = await res.json();
-      if (!json?.written || (json.violations?.length ?? 0) > 0) return;
+      if (!json?.written) return;
+
+      /**
+       * Block on FABRICATION. Do not block on editing.
+       *
+       * The checker reports six kinds. Five of them — metric, entity, title,
+       * date, count — mean the writer put something on the page that is not in
+       * the source, and no draft carrying one of those should be applied
+       * without a human looking.
+       *
+       * `bulletLoss` is different: it fires when a role comes back with fewer
+       * bullets than it started with. That is what a CV writer DOES — six weak
+       * duties become three strong achievements, and a recruiter skims three.
+       * Measured on a real task, every single violation was bulletLoss (6→3,
+       * 3→2, 4→3, 4→3, 2→1), so gating on "any violation" meant the rewrite
+       * could never reach a CV, ever, and the client always got the
+       * transcription. The function is called verifyNoFabrication; counting
+       * bullets is not what it is for.
+       *
+       * Everything still shows in the review dialog either way.
+       */
+      const fabrications = (json.violations ?? []).filter(
+        (v: { kind?: string }) => v?.kind !== 'bulletLoss',
+      );
+      if (fabrications.length > 0) return;
 
       const applied = await apiFetch('/api/cv/write/apply', {
         method: 'POST',
