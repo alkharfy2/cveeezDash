@@ -85,7 +85,10 @@ export async function cvV2AuditResume(input: AuditInput): Promise<AuditOutput> {
 
 const auditPrompt = ai.definePrompt({
   name: 'cvV2AuditResumePrompt',
-  model: 'googleai/gemini-2.5-flash',
+  // NO pinned model. The rotation supplies one per attempt from this flow's
+  // ladder; pinning here overrode it and nailed every call to gemini-2.5-flash,
+  // which production's keys answer 404 on: 'no longer available to new users …
+  // use models/gemini-3.6-flash'.
   input: { schema: AuditInputSchema },
   output: { schema: AuditOutputSchema },
   prompt: `You are a senior CV reviewer for the Saudi/Gulf and global markets. You audit a candidate's CV and return a structured quality score + actionable improvements.

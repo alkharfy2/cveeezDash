@@ -72,7 +72,10 @@ export async function cvV2AtsMatch(input: AtsMatchInput): Promise<AtsMatchOutput
 
 const atsPrompt = ai.definePrompt({
   name: 'cvV2AtsMatchPrompt',
-  model: 'googleai/gemini-2.5-flash',
+  // NO pinned model. The rotation supplies one per attempt from this flow's
+  // ladder; pinning here overrode it and nailed every call to gemini-2.5-flash,
+  // which production's keys answer 404 on: 'no longer available to new users …
+  // use models/gemini-3.6-flash'.
   input: { schema: AtsMatchInputSchema },
   output: { schema: AtsMatchOutputSchema },
   prompt: `You are an ATS (Applicant Tracking System) analyst. You compare a candidate's CV to a target job description and produce a match report.

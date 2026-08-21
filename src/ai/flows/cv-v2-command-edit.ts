@@ -227,7 +227,10 @@ const PromptOutputSchema = z.object({
 
 const commandPrompt = ai.definePrompt({
   name: 'cvV2CommandEdit',
-  model: 'googleai/gemini-2.5-flash',
+  // NO pinned model. The rotation supplies one per attempt from this flow's
+  // ladder; pinning here overrode it and nailed every call to gemini-2.5-flash,
+  // which production's keys answer 404 on: 'no longer available to new users …
+  // use models/gemini-3.6-flash'.
   input: { schema: PromptInputSchema },
   output: { schema: PromptOutputSchema },
   prompt: `You are the editing engine of a bilingual (English + Arabic) CV builder. The user gives you an instruction in their own words; you translate it into a precise list of EDIT OPERATIONS on their existing CV. You NEVER rewrite the whole CV and you NEVER invent facts.

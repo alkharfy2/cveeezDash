@@ -62,7 +62,10 @@ export async function cvV2SuggestSkills(input: SuggestSkillsInput): Promise<Sugg
 
 const suggestPrompt = ai.definePrompt({
   name: 'cvV2SuggestSkillsPrompt',
-  model: 'googleai/gemini-2.5-flash',
+  // NO pinned model. The rotation supplies one per attempt from this flow's
+  // ladder; pinning here overrode it and nailed every call to gemini-2.5-flash,
+  // which production's keys answer 404 on: 'no longer available to new users …
+  // use models/gemini-3.6-flash'.
   input: { schema: SuggestSkillsInputSchema },
   output: { schema: SuggestSkillsOutputSchema },
   prompt: `You are a CV skills advisor. Given a candidate's work history, suggest up to 5-10 SPECIFIC skills they should add to their CV that are EVIDENCED by their experiences. If the CV already covers everything the experiences support, return an EMPTY suggestions array — do NOT pad with unjustified skills.
