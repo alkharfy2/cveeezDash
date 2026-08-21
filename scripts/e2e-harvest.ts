@@ -42,6 +42,11 @@ async function main() {
     // fires mid-run and reports an empty result that looks like a broken button.
     protocolTimeout: 240_000,
   });
+  // Delete last run's report FIRST. Reading a stale one silently reported
+  // another client's data as this client's — the single most dangerous kind of
+  // wrong answer a test can give.
+  fs.rmSync(path.join(OUT, 'harvest-report.json'), { force: true });
+
   const page: Page = await browser.newPage();
   const calls: string[] = [];
   /**

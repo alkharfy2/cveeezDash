@@ -117,7 +117,29 @@ export async function POST(req: NextRequest) {
       const convPhone = conversationPhone(resolved, conversationId);
       if (taskPhone && convPhone) {
         if (!samePhoneNumber(convPhone, taskPhone)) {
-          return err('conversation_mismatch', 'المحادثة دي مش بتاعة عميل المهمة', 403);
+          /**
+           * SKIP the conversation. Do not abort the harvest.
+           *
+           * This used to return 403 and read nothing at all — including the CV
+           * the client uploaded onto THIS task, which no conversation is
+           * involved in. Found on a live task where a human had linked a
+           * conversation manually and the numbers differed (task 011507…,
+           * conversation 011412…), which is ordinary: people message from a
+           * second phone constantly.
+           *
+           * The guard's purpose is intact — the mismatched thread contributes
+           * nothing, so a mistyped id still cannot pour another client's
+           * details into this task. Refusing the whole feature over it was the
+           * part that was wrong.
+           */
+          notices.push({
+            level: 'warn',
+            message:
+              'المحادثة المربوطة رقمها مختلف عن رقم العميل في المهمة — تجاهلناها وقرأنا المرفقات بس. '
+              + 'راجع الربط لو ده مش متوقع.',
+          });
+          conv = null;
+          messages = [];
         }
       } else {
         notices.push({
@@ -128,13 +150,17 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      const msgSnap = await db
-        .collection(resolved.messagesCollection)
-        .where('conversationId', '==', conversationId)
-        .orderBy('timestamp', 'desc')
-        .limit(MAX_MESSAGES)
-        .get();
-      messages = msgSnap.docs.reverse().map((d) => ({ id: d.id, ...d.data() }));
+      // `conv` is cleared above when the thread failed the identity check, and
+      // reading its messages anyway would put back exactly what was rejected.
+      if (conv) {
+        const msgSnap = await db
+          .collection(resolved.messagesCollection)
+          .where('conversationId', '==', conversationId)
+          .orderBy('timestamp', 'desc')
+          .limit(MAX_MESSAGES)
+          .get();
+        messages = msgSnap.docs.reverse().map((d) => ({ id: d.id, ...d.data() }));
+      }
     }
   }
 
