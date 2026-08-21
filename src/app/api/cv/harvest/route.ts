@@ -116,30 +116,42 @@ export async function POST(req: NextRequest) {
       const taskPhone = String(task.clientWhatsapp || task.clientPhone || '').trim();
       const convPhone = conversationPhone(resolved, conversationId);
       if (taskPhone && convPhone) {
+        /**
+         * A MANUAL link outranks a phone comparison.
+         *
+         * Clients routinely message from a different number than the one they
+         * want printed on the CV — a work phone, a spouse's phone, a second
+         * line — so a mismatch is ordinary, not suspicious. When a moderator
+         * pressed «ربط مهمة» they were looking at both sides and decided; this
+         * route comparing two strings knows strictly less than they did.
+         *
+         * The guard still does its job where it can actually help: an `auto`
+         * link was made BY a phone match, so a phone that no longer matches
+         * means the basis for that link is gone.
+         *
+         * Either way the harvest continues. It used to return 403 and read
+         * nothing at all — including the CV the client uploaded onto THIS task,
+         * which no conversation is involved in. Found on a live task the first
+         * time this was run against a second real client.
+         */
+        const linkedByHuman = String(task.conversationLinkSource || '') === 'manual';
         if (!samePhoneNumber(convPhone, taskPhone)) {
-          /**
-           * SKIP the conversation. Do not abort the harvest.
-           *
-           * This used to return 403 and read nothing at all — including the CV
-           * the client uploaded onto THIS task, which no conversation is
-           * involved in. Found on a live task where a human had linked a
-           * conversation manually and the numbers differed (task 011507…,
-           * conversation 011412…), which is ordinary: people message from a
-           * second phone constantly.
-           *
-           * The guard's purpose is intact — the mismatched thread contributes
-           * nothing, so a mistyped id still cannot pour another client's
-           * details into this task. Refusing the whole feature over it was the
-           * part that was wrong.
-           */
-          notices.push({
-            level: 'warn',
-            message:
-              'المحادثة المربوطة رقمها مختلف عن رقم العميل في المهمة — تجاهلناها وقرأنا المرفقات بس. '
-              + 'راجع الربط لو ده مش متوقع.',
-          });
-          conv = null;
-          messages = [];
+          if (linkedByHuman) {
+            notices.push({
+              level: 'info',
+              message:
+                'رقم المحادثة مختلف عن رقم العميل في المهمة — عادي، وموديريتور ربطها يدوي، فقرأناها.',
+            });
+          } else {
+            notices.push({
+              level: 'warn',
+              message:
+                'المحادثة اتربطت أوتوماتيك برقم مابقاش مطابق لرقم العميل — تجاهلناها وقرأنا المرفقات بس. '
+                + 'اربطها يدوي لو هي فعلاً بتاعة نفس العميل.',
+            });
+            conv = null;
+            messages = [];
+          }
         }
       } else {
         notices.push({
