@@ -59,6 +59,8 @@ export interface StructuredFallbackOpts<T> {
   fallbackSchema?: z.ZodType<unknown, z.ZodTypeDef, unknown>;
   adapt?: (lenient: unknown) => T;
   maxTokens?: number;
+  /** Override the ceiling on the primary rotation. Defaults to 90s. */
+  primaryBudgetMs?: number;
 }
 
 /** Models wrap JSON in ```json fences often enough to handle it here. */
@@ -122,10 +124,41 @@ function extractJson(s: string): unknown | null {
  */
 const FALLBACK_TIMEOUT_MS = 30_000;
 
+/**
+ * Ceiling on the PRIMARY attempt, i.e. the Gemini key/model rotation.
+ *
+ * The rotation walks every model x every key with no clock of its own. On a
+ * healthy key that is invisible — measured at 29 s to structure a real CV and
+ * 42 s to write one. In production, where several keys fail slowly,
+ * /api/cv/write burned its ENTIRE 300 s function and returned 504 with nothing
+ * actually broken: the ladder simply had permission to run forever.
+ *
+ * 90 s is sized from those measurements: ample for a slow-but-working key,
+ * while letting BOTH stages plus their fallbacks finish inside the route.
+ *
+ * This lives here, not in the gateway adapter, because this is the one function
+ * all three callers share — cv-structure-from-text and cv-write-content call it
+ * directly and never touch the gateway. Bounding it there fixed nothing, which
+ * is why the 504 survived that attempt.
+ */
+const PRIMARY_BUDGET_MS = Number(process.env.CV_PRIMARY_BUDGET_MS) || 90_000;
+
 export async function runStructuredWithFallback<T>(opts: StructuredFallbackOpts<T>): Promise<T | null> {
   // ── 1. The strong path ────────────────────────────────────────────────────
   try {
-    return await opts.primary();
+    const budget = opts.primaryBudgetMs ?? PRIMARY_BUDGET_MS;
+    let timer: ReturnType<typeof setTimeout>;
+    // Losing this race does not cancel the rotation — Genkit exposes no abort
+    // here — but it frees the caller to fall back, which is the whole point.
+    return await Promise.race([
+      opts.primary(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`${opts.label}: primary exceeded ${budget}ms`)),
+          budget,
+        );
+      }),
+    ]).finally(() => clearTimeout(timer));
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     // Only the message, never the stack: Gemini errors embed the key/attempt

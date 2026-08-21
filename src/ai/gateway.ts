@@ -41,11 +41,14 @@ export type StructuredPrompt<I> = (
 
 export interface LadderBudget {
   /**
-   * `totalMs` and `totalBudgetMs` are HONOURED: they bound the whole key/model
-   * rotation — see runStructuredPrompt. The rest are still accepted and
-   * ignored; they tune the site gateway's per-attempt behaviour, which this
-   * adapter does not implement. Typed loosely so a flow can pass whatever
-   * upstream passes without an edit.
+   * Accepted and ignored — these tune the site gateway's per-attempt ladder,
+   * which this adapter does not implement.
+   *
+   * The ceiling that DOES apply lives in runStructuredWithFallback
+   * (PRIMARY_BUDGET_MS), because that is the one function every caller shares:
+   * cv-structure-from-text and cv-write-content call it directly and never come
+   * through here at all. Bounding the rotation in this file changed nothing,
+   * and the 504 survived it.
    */
   perAttemptMs?: number;
   attemptTimeoutMs?: number;
@@ -98,56 +101,10 @@ export async function runStructuredPrompt<I, S extends ZodType>(
     label,
   );
 
-  /**
-   * A REAL ceiling on the rotation. These knobs used to be documented as
-   * "accepted and IGNORED".
-   *
-   * The rotation walks every model x every key with no clock. Locally that is
-   * invisible — one healthy key answers in 9 s. In production, where several
-   * keys fail slowly, /api/cv/write burned its ENTIRE 300 s function and
-   * returned 504, while the same two operations measured 71 s against a working
-   * key. Nothing was broken; the ladder simply had permission to run forever.
-   *
-   * Callers were already passing budgets and reasoning about them (harvest sizes
-   * one from its own remaining deadline). Honouring them costs one wrapper and
-   * turns those numbers from decoration into the contract they read as.
-   */
-  /**
-   * A DEFAULT ceiling, not just an honoured override.
-   *
-   * No CV flow passes a budget today, so honouring the option alone would have
-   * changed nothing — the rotation would still be free to run until the
-   * platform killed the function, which is exactly the 504 this is fixing.
-   *
-   * 90 s is sized from measurement, not taste: structuring the real task text
-   * took 29 s and writing it 42 s against a healthy key. 90 s leaves ample room
-   * for a slow-but-working key while still letting TWO of these plus their
-   * fallbacks finish inside /api/cv/write's 300 s ceiling.
-   */
-  const budgetMs = opts.totalBudgetMs ?? opts.totalMs ?? 90_000;
-  const runBounded = (): Promise<O> => {
-    if (!budgetMs || budgetMs <= 0) return run(input);
-    // A function, not a pre-started promise: the fallback decides WHEN the
-    // primary runs, and racing an already-running call would start the clock
-    // before it was asked to.
-    let timer: ReturnType<typeof setTimeout>;
-    return Promise.race([
-      run(input),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`${label}: rotation exceeded ${budgetMs}ms`)),
-          budgetMs,
-        );
-      }),
-      // Losing the race does not cancel the rotation — Genkit has no abort here
-      // — but it does free the caller to fall back, which is the point. Clear
-      // the timer so a fast success does not hold the event loop open.
-    ]).finally(() => clearTimeout(timer));
-  };
-
   const result = await runStructuredWithFallback<O>({
     label,
-    primary: runBounded,
+    // Bounded inside runStructuredWithFallback, which every caller shares.
+    primary: () => run(input),
     // The text replay needs the prompt as prose. Genkit prompt objects do not
     // expose their rendered template, so the fallback carries the input as JSON
     // and relies on the schema to shape the answer. Weaker than upstream's
