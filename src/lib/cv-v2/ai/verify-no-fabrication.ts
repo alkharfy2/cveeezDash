@@ -253,9 +253,21 @@ export function verifyNoFabrication(input: VerifyInput): VerifyResult {
     if (/^(present|حتى الآن|حتى الان)$/i.test(v)) return;
     const n = normForMatch(v);
     if (source.includes(n)) return;
-    // Try the parts too: a source saying "Sep/2020" legitimately becomes
-    // "Sep 2020", and demanding the joined form would flag correct output.
-    const parts = n.split(/[^a-z0-9]+/).filter((p) => p.length > 2);
+    /**
+     * Try the parts too: a source saying "Sep/2020" legitimately becomes
+     * "Sep 2020", and demanding the joined form would flag correct output.
+     *
+     * The split is UNICODE-AWARE. It was `[^a-z0-9]+`, which discards Arabic
+     * entirely — «1 سنة» reduced to ["1"], the length filter dropped that too,
+     * and an empty parts list fell straight through to a violation. Every
+     * Arabic date was unverifiable by construction, and durations made it
+     * visible: four roles on a live Arabic CV were flagged for dates the
+     * client had written down.
+     *
+     * Same failure this project has recorded before — a Latin-only character
+     * class silently excludes the language half the clients write in.
+     */
+    const parts = n.split(/[^\p{L}\p{N}]+/u).filter((p) => p.length > 1);
     if (parts.length && parts.every((p) => source.includes(p))) return;
     violations.push({
       kind: 'date',
