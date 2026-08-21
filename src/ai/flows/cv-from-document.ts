@@ -73,7 +73,7 @@ The user sent these instructions together with the file. They may ask you to: ed
 3c. **Languages: preserve the order they appear on the page.** Arabic CVs usually list Arabic first; do not reorder them.
 4. **Don't translate proper nouns** — names, companies, universities, technologies, job titles — keep as written.
 5. **Bullets → array entries.** One responsibility = one string; don't split mid-sentence.
-6. **Dates as-written.** Keep "يناير 2024 – حتى الآن" / "2012 – 2014" as-is; don't normalize.
+6. **Dates as-written.** Keep "يناير 2024 – حتى الآن" / "2012 – 2014" as-is; don't normalize. A DURATION IS A DATE: when a role gives only a length — "(6 months)", "(4 years)", "سنتين" — put that string in startDate exactly as written. Dropping it leaves the role with no date at all, which is information the client wrote down and a scorer penalises.
 7. **Current role** → endDate "Present" / "حتى الآن" matching the document.
 8. **Order experiences/education most-recent-first.**
 9. **confidence (0-1):** 0.9+ clean & fully captured; 0.7–0.9 mostly captured with some guessed boundaries; <0.7 messy/low-quality scan. Be honest.

@@ -73,7 +73,7 @@ The user sent these instructions together with the CV. They may ask you to: edit
 
 4. **Bullet points → array entries.** A responsibility like "Built APIs in Node.js" stays as a single string. Don't split mid-sentence.
 
-5. **Dates as-written.** If the CV says "Jan 2020 - Present" keep it as such — don't normalize to ISO. The downstream editor will format.
+5. **Dates as-written.** If the CV says "Jan 2020 - Present" keep it as such — don't normalize to ISO. The downstream editor will format. A DURATION IS A DATE: when a role gives only a length — "(6 months)", "(4 years)", "سنتين" — put that string in startDate exactly as written. Dropping it leaves the role with no date at all, which is information the client wrote down and a scorer penalises.
 
 6. **Current job = endDate: "Present"** (English) or "حتى الآن" (Arabic) — match what the CV says.
 
