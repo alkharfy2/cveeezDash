@@ -158,13 +158,34 @@ export default function TaskCvPage() {
       if (!applied.ok) return;
       const out = await applied.json();
       if (out?.document) setDocument(out.document as CvDoc);
+
+      /**
+       * SURFACE the writer's questions, which auto-applying otherwise buries.
+       *
+       * The writer returns `needsInput` — short Egyptian-Arabic questions for
+       * whatever was too thin to write well. The review dialog shows them, and
+       * skipping that dialog is exactly what auto-apply does, so they vanished.
+       *
+       * They matter more than they look: the largest single ATS gain on a
+       * measured CV was "add a number to 12 bullets" (+10), and the writer is
+       * correctly forbidden from inventing one. That gap can only be closed by
+       * asking the client — which is what these questions are for.
+       */
+      const asks: { question?: string }[] = json.written?.needsInput ?? [];
+      if (asks.length) {
+        toast({
+          title: 'اتكتبت — بس فيه حاجات تسأل العميل عنها',
+          description: asks.slice(0, 4).map((q, i) => `${i + 1}. ${q.question}`).join('\n'),
+          duration: 15_000,
+        });
+      }
     } catch {
       // Best-effort. A failed auto-write leaves the transcription in place,
       // which is worse but not broken, and the manual path is untouched.
     } finally {
       setWriting(false);
     }
-  }, [taskId]);
+  }, [taskId, toast]);
 
   const create = useCallback(async (opts?: { force?: boolean; preset?: string }) => {
     setBusy(true);

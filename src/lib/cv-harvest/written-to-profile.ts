@@ -237,19 +237,32 @@ export function assembleProfileFromWritten(input: AssembleInput): Profile {
       url: '',
     }));
 
-  // Structured skills first (they came from the client's own words), then the
-  // writer's new suggestions, deduped case-insensitively on the English side.
+  /**
+   * WRITTEN skills first, and a hard cap.
+   *
+   * The writer returns 5-12 entries it can point to evidence for; the
+   * structured pass returns whatever the source listed, duties included. Taking
+   * the raw list first meant the curated entries queued behind it and the CV
+   * came out with 23 skills — past the 20 an ATS scorer wants, and padded with
+   * things like "Preparing bid documents", which is a duty, not a skill.
+   *
+   * So the evidenced ones lead, the raw list fills any gap, and the whole thing
+   * stops at 20. A skills grid is read at a glance; a longer one is not a
+   * fuller picture, it is a worse one.
+   */
+  const MAX_SKILLS = 20;
   const seen = new Set<string>();
   const skills: Profile['skills'] = [];
   const pushSkill = (en: string, ar: string) => {
+    if (skills.length >= MAX_SKILLS) return;
     const key = (en || ar).trim().toLowerCase();
     if (!key || seen.has(key)) return;
     if (!looksLikeSkill(en || ar)) return;
     seen.add(key);
     skills.push({ id: genId('skill'), name: filled(bi(en, ar)), level: 'none' as const });
   };
-  for (const s of structured.skills || []) pushSkill(s, s);
   for (const s of written.skills || []) pushSkill(s.en, s.ar);
+  for (const s of structured.skills || []) pushSkill(s, s);
 
   const languages = (structured.languages || [])
     .filter((l) => l.name?.trim())
