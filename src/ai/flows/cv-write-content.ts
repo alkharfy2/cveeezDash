@@ -182,7 +182,11 @@ const run = makeRotatingGeminiOp<WriteInput, WriteOutput>(
 );
 
 /** Returns null on failure — a failed write degrades to "write it by hand". */
-export async function writeCvContent(input: WriteInput): Promise<WriteOutput | null> {
+export async function writeCvContent(
+  input: WriteInput,
+  /** Ceiling on the key rotation — see the note in cv-structure-from-text. */
+  opts?: { primaryBudgetMs?: number },
+): Promise<WriteOutput | null> {
   const parsed = WriteInputSchema.safeParse(input);
   if (!parsed.success) {
     console.error('[cv-write] bad input', parsed.error.flatten());
@@ -212,6 +216,7 @@ export async function writeCvContent(input: WriteInput): Promise<WriteOutput | n
 
   return runStructuredWithFallback<WriteOutput>({
     label: 'cv-write',
+    primaryBudgetMs: opts?.primaryBudgetMs,
     primary: () => run(i),
     schema: WriteOutputSchema,
     // A full bilingual CV is large, but 8K invited a truncated (and therefore

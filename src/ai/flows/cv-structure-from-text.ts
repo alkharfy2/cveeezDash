@@ -193,13 +193,19 @@ const run = makeRotatingGeminiOp<StructureInput, PDFImportOutput>(
  * moderator structures it by hand", never to a broken page. The caller reports
  * the failure; it does not pretend the client has no experience.
  */
-export async function structureCvFromText(input: StructureInput): Promise<PDFImportOutput | null> {
+export async function structureCvFromText(
+  input: StructureInput,
+  /** Ceiling on the key rotation. NOT part of the Zod input: it is transport
+   * tuning, and anything in that schema is rendered into the model prompt. */
+  opts?: { primaryBudgetMs?: number },
+): Promise<PDFImportOutput | null> {
   const parsed = StructureInputSchema.safeParse(input);
   if (!parsed.success) return null;
   const i = parsed.data;
 
   return runStructuredWithFallback<PDFImportOutput>({
     label: 'cv-structure',
+    primaryBudgetMs: opts?.primaryBudgetMs,
     primary: () => run(i),
     schema: PDFImportOutputSchema,
     /**

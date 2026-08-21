@@ -21,17 +21,23 @@ import { flattenTranscript } from '@/lib/cv-harvest/sources';
 import { resolveConversation } from '@/lib/cv-harvest/resolve-conversation';
 
 export const runtime = 'nodejs';
-/** Two sequential Gemini calls, each able to take ~30s on a cold model. */
-// TWO sequential model operations (structure, then write), each with a
-// fallback ladder behind it. At 120 the platform killed the function mid-write
-// with a 504. Pro allows 300; the page runs this in the background with its own
-// progress line, so the ceiling costs nothing when the models are fast.
+/**
+ * TWO sequential model operations (structure, then write), each with a key
+ * rotation and a fallback ladder behind it.
+ *
+ * At 120 the platform killed the function mid-write with a 504. Pro allows 300,
+ * and the two stages divide it between themselves from the clock rather than
+ * from fixed constants — see the budget note below. The page runs this in the
+ * background behind its own progress line, so a high ceiling costs nothing when
+ * the models are fast.
+ */
 export const maxDuration = 300;
 
 const MAX_MESSAGES = 200;
 const MAX_RAW_CHARS = 30_000;
 
 export async function POST(req: NextRequest) {
+  const startedAt = Date.now();
   const limited = rateLimit(getClientIp(req), { maxRequests: 6, windowMs: 60_000 });
   if (limited) return limited;
 
@@ -103,12 +109,30 @@ export async function POST(req: NextRequest) {
 
   const language: 'en' | 'ar' = body.language === 'ar' ? 'ar' : 'en';
 
+  /**
+   * SHARE the request's real remaining time between the two stages.
+   *
+   * A fixed per-stage budget cannot be right for both a warm key pool and a
+   * contended one, and guessing at it cost three deploys. Measured against the
+   * production keys, structuring takes 22-40 s and writing 34-56 s — but the
+   * rotation needs longer when it has to walk past exhausted keys, and a 60 s
+   * cap killed it mid-search while there was still a minute of function left.
+   *
+   * So: reserve a slice for Firestore, the fabrication check and the response,
+   * then give STRUCTURE up to 45% of what remains and WRITE whatever is
+   * actually left when it starts. Slow keys get the time they need; a stage
+   * that overruns still cannot eat the whole function.
+   */
+  const RESERVE_MS = 25_000;
+  const deadline = startedAt + (maxDuration * 1000) - RESERVE_MS;
+  const structureBudget = Math.max(30_000, Math.floor((deadline - Date.now()) * 0.45));
+
   // ── 1. STRUCTURE ──────────────────────────────────────────────────────────
   const structured = await structureCvFromText({
     rawText,
     language,
     targetJobTitle: String(t.clientJobTitle || '') || undefined,
-  });
+  }, { primaryBudgetMs: structureBudget });
   if (!structured) {
     /**
      * Do NOT name a cause this route cannot see.
@@ -161,7 +185,7 @@ export async function POST(req: NextRequest) {
     roles,
     existingSkills: (structured.skills || []).map(String).slice(0, 60),
     sourceText: rawText,
-  });
+  }, { primaryBudgetMs: Math.max(30_000, deadline - Date.now()) });
   if (!written) {
     // Same rule as the structuring failure above: report what happened, not a
     // guessed cause. "Gemini credit ran out" was wrong here too.
