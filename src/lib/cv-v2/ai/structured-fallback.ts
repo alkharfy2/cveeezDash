@@ -59,7 +59,7 @@ export interface StructuredFallbackOpts<T> {
   fallbackSchema?: z.ZodType<unknown, z.ZodTypeDef, unknown>;
   adapt?: (lenient: unknown) => T;
   maxTokens?: number;
-  /** Override the ceiling on the primary rotation. Defaults to 90s. */
+  /** Override the ceiling on the primary rotation. See the arithmetic below. */
   primaryBudgetMs?: number;
 }
 
@@ -117,12 +117,10 @@ function extractJson(s: string): unknown | null {
  * Per-attempt ceiling for the fallback gateway.
  *
  * Sized so TWO sequential structured operations plus their retries fit inside a
- * route's window. /api/cv/write runs exactly two (structure, then write), and
- * at 45s x 2 attempts x 2 operations the platform killed the function with a
- * 504 before the second one finished — the write succeeded at the model and
- * was thrown away at the gateway.
+ * route's window, with headroom. See THE ARITHMETIC below for the sum this
+ * number has to satisfy.
  */
-const FALLBACK_TIMEOUT_MS = 30_000;
+const FALLBACK_TIMEOUT_MS = Number(process.env.CV_FALLBACK_TIMEOUT_MS) || 25_000;
 
 /**
  * Ceiling on the PRIMARY attempt, i.e. the Gemini key/model rotation.
@@ -133,15 +131,34 @@ const FALLBACK_TIMEOUT_MS = 30_000;
  * /api/cv/write burned its ENTIRE 300 s function and returned 504 with nothing
  * actually broken: the ladder simply had permission to run forever.
  *
- * 90 s is sized from those measurements: ample for a slow-but-working key,
- * while letting BOTH stages plus their fallbacks finish inside the route.
+ * Sized from those measurements: ample for a slow-but-working key, while
+ * letting BOTH stages plus their fallbacks finish inside the route. The exact
+ * sum is spelled out under THE ARITHMETIC below.
  *
  * This lives here, not in the gateway adapter, because this is the one function
  * all three callers share — cv-structure-from-text and cv-write-content call it
  * directly and never touch the gateway. Bounding it there fixed nothing, which
  * is why the 504 survived that attempt.
  */
-const PRIMARY_BUDGET_MS = Number(process.env.CV_PRIMARY_BUDGET_MS) || 90_000;
+const PRIMARY_BUDGET_MS = Number(process.env.CV_PRIMARY_BUDGET_MS) || 60_000;
+
+/**
+ * THE ARITHMETIC, written down so it stops drifting.
+ *
+ * /api/cv/write is the tightest caller: maxDuration 300 s, and it runs TWO of
+ * these end to end (structure, then write). Worst case per operation is the
+ * primary budget plus every fallback attempt:
+ *
+ *     primary 60 + (fallback 25 x 2 attempts) = 110 s
+ *     two operations                          = 220 s
+ *     headroom for Firestore, verification, network = 80 s
+ *
+ * The previous numbers (90 + 30x2 = 150 each) summed to exactly 300 — the
+ * route's own ceiling, with zero headroom — and production returned 504 at
+ * exactly 300 s, twice. The ceiling was working; the budget just filled it.
+ *
+ * If either constant changes, redo this sum.
+ */
 
 export async function runStructuredWithFallback<T>(opts: StructuredFallbackOpts<T>): Promise<T | null> {
   // ── 1. The strong path ────────────────────────────────────────────────────
