@@ -2,9 +2,14 @@
  * Which Gemini model writes a client's CV, and why.
  *
  * ── Measured, not assumed ──────────────────────────────────────────────────
- * Queried against this project's own API key (36 models support
- * generateContent). The strongest available are gemini-3.1-pro-preview,
- * gemini-3.6-flash, gemini-3.5-flash, gemini-3-flash-preview and gemini-2.5-pro.
+ * Queried against this project's PRODUCTION keys. What they can actually call:
+ * gemini-3.1-pro-preview, gemini-3.6-flash, gemini-3.5-flash — plus the moving
+ * aliases gemini-pro-latest / gemini-flash-latest, which each ladder ends with
+ * so a pinned version going dead can never leave it with nothing.
+ *
+ * The whole 2.5 line is retired for keys created after it: models.list still
+ * returns it, generateContent answers 404. Verify with a real call, never with
+ * the catalogue.
  *
  * ── The cost argument, in the only units that matter here ──────────────────
  * A CV order sells for 250-450 EGP. One CV costs roughly 12K input + 5K output
@@ -50,21 +55,27 @@ function ladder(envVar: string, fallback: string[]): string[] {
  */
 export const CV_STRUCTURE_MODELS = ladder('CV_STRUCTURE_MODELS', [
   /**
-   * NO gemini-3.6-flash. It is not reachable on the DIRECT Google API this
-   * project calls — it is a name from the Zen gateway's catalogue — and every
-   * request spent ~31 s discovering that before falling through.
+   * 3.6-flash FIRST, and the 2.5 line is gone. Google's own 404 says why:
    *
-   * Measured on the same 8-line fixture:
-   *   [3.6-flash, 2.5-flash, 2.5-lite] → 39.5 s
-   *   [2.5-flash]                      → 8.8 s   (identical output, conf 0.95)
+   *   "This model models/gemini-2.5-flash is no longer available to new users.
+   *    Please update your code to use models/gemini-3.6-flash"
    *
-   * /api/cv/write runs TWO of these calls, so the phantom entry alone cost a
-   * minute per CV. That is what pushed the route past its limit and returned
-   * 504 — the models were working the whole time and the ladder was waiting on
-   * one that could never answer.
+   * This looked contradictory for an hour. Measured against a LOCAL key — an
+   * old one — dropping 3.6 took the call from 39.5 s to 8.8 s, so I dropped it,
+   * and removed the only model production's six (newer) keys can reach. The
+   * 503s that followed were mine.
+   *
+   * Note that `models.list` still RETURNS 2.5-flash for those keys. Listing a
+   * model proves nothing about being allowed to call it.
    */
-  'googleai/gemini-2.5-flash',
-  'googleai/gemini-2.5-flash-lite',
+  'googleai/gemini-3.6-flash',
+  'googleai/gemini-3.5-flash',
+  // A MOVING alias, deliberately last: it always points at Google's current
+  // flash model, so this ladder cannot go fully dead the way a pinned version
+  // did. 2.5-flash is gone from here entirely — it is still LISTED for these
+  // keys but generateContent answers 404 'no longer available to new users',
+  // so listing it proves nothing.
+  'googleai/gemini-flash-latest',
 ]);
 
 /**
@@ -77,9 +88,9 @@ export const CV_STRUCTURE_MODELS = ladder('CV_STRUCTURE_MODELS', [
  */
 export const CV_WRITE_MODELS = ladder('CV_WRITE_MODELS', [
   'googleai/gemini-3.1-pro-preview',
-  'googleai/gemini-2.5-pro',
-  // gemini-3.6-flash removed here too — see the note in the structure ladder.
-  // A phantom entry costs its ~31 s on THIS call as well, and this is the
-  // second of the two the write route makes.
-  'googleai/gemini-2.5-flash',
+  'googleai/gemini-pro-latest',
+  // Flash below Pro is not a preference, it is what keeps the feature alive
+  // when the Pro quota is spent — and the moving alias is the floor.
+  'googleai/gemini-3.6-flash',
+  'googleai/gemini-flash-latest',
 ]);

@@ -19,8 +19,8 @@ function normModel(m: string): string {
 // quota-exhausted — it has SEPARATE free-tier quota and far fewer 503s, so replies
 // keep working instead of failing. Both overridable via env (GEMINI_MODEL /
 // GEMINI_FALLBACK_MODEL) with NO code change.
-export const PRIMARY_GEMINI_MODEL = normModel(process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash');
-export const FALLBACK_GEMINI_MODEL = normModel(process.env.GEMINI_FALLBACK_MODEL?.trim() || 'gemini-2.5-flash-lite');
+export const PRIMARY_GEMINI_MODEL = normModel(process.env.GEMINI_MODEL?.trim() || 'gemini-3.6-flash');
+export const FALLBACK_GEMINI_MODEL = normModel(process.env.GEMINI_FALLBACK_MODEL?.trim() || 'gemini-flash-latest');
 export const GEMINI_MODELS = PRIMARY_GEMINI_MODEL === FALLBACK_GEMINI_MODEL
   ? [PRIMARY_GEMINI_MODEL]
   : [PRIMARY_GEMINI_MODEL, FALLBACK_GEMINI_MODEL];

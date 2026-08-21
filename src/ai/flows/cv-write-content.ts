@@ -94,7 +94,9 @@ export type WriteOutput = z.infer<typeof WriteOutputSchema>;
 function definePromptFor(aiInstance: Genkit, idx: number) {
   const prompt = aiInstance.definePrompt({
     name: `cvWriteContent_${idx}`,
-    model: 'googleai/gemini-2.5-flash',
+    // NO pinned model. The rotation supplies one per attempt from this flow's
+    // ladder (CV_*_MODELS); pinning here overrode that and nailed every call to
+    // gemini-2.5-flash, which production's keys answer 404 on.
     input: { schema: WriteInputSchema },
     output: { schema: WriteOutputSchema },
     prompt: `You are a senior CV writing expert for the Egyptian and Gulf professional markets. Write this candidate's CV content in ONE pass, producing bilingual (English + Arabic) output for every section.
