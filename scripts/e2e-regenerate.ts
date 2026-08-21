@@ -45,6 +45,16 @@ async function main() {
   // whether the work must be split across requests.
   const started = new Map<string, number>();
   page.on('request', (r) => { if (r.url().includes('/api/cv/')) started.set(r.url(), Date.now()); });
+  // The write's own violations. 'wrote but did not apply' is the gate doing its
+  // job OR a false positive, and only the reasons tell you which.
+  page.on('response', async (r) => {
+    if (!r.url().endsWith('/api/cv/write') || r.status() !== 200) return;
+    const b = await r.json().catch(() => null);
+    const v = b?.violations ?? [];
+    console.log('violations:', v.length);
+    for (const x of v.slice(0, 8)) console.log('   -', JSON.stringify(x).slice(0, 200));
+  });
+
   page.on('response', (r) => {
     const u = r.url();
     if (!u.includes('/api/cv/')) return;

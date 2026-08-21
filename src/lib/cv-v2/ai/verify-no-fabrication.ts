@@ -133,10 +133,36 @@ export function verifyNoFabrication(input: VerifyInput): VerifyResult {
   const source = normForMatch(input.sourceText);
   const knownEntities = input.knownEntities.map(normForMatch).filter(Boolean);
 
+  /**
+   * Is every FIGURE in this metric present in the source?
+   *
+   * The phrase comparison alone cannot survive a translation, and the writer
+   * always produces both language sides. Measured on a live Arabic CV: the
+   * client's own summary said «خبرة تزيد عن 11 عامًا», the writer rendered the
+   * English side as "over 11 years", and the checker looked for that English
+   * phrase in an Arabic source, did not find it, and flagged a correctly
+   * transcribed fact.
+   *
+   * That is not a small annoyance — a metric violation blocks the whole
+   * rewrite, so it meant NO Arabic CV could ever auto-apply.
+   *
+   * Comparing the digits keeps what the guard is actually for. An invented
+   * "increased revenue by 30%" still has no 30 in the source and still gets
+   * flagged; a faithfully translated 11 does not. It cannot catch a figure
+   * moved from one claim to another, which the phrase check could not reliably
+   * catch either.
+   */
+  const figuresAreTraceable = (metric: string): boolean => {
+    const digits = toAsciiDigits(metric).match(/\d+(?:[.,]\d+)?/g);
+    if (!digits?.length) return false;
+    return digits.every((d) => source.includes(d));
+  };
+
   const checkMetrics = (text: string | undefined, path: string) => {
     if (!text) return;
     for (const metric of extractMetrics(text)) {
       if (source.includes(normForMatch(metric))) continue;
+      if (figuresAreTraceable(metric)) continue;
       violations.push({
         kind: 'metric',
         path,
