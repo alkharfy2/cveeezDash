@@ -43,12 +43,38 @@ const JUNK_LATIN = new Set(['', '-', '--', 'na', 'n/a', 'null', 'undefined', 'no
  */
 const HAS_CONTENT = /[\p{L}\p{N}]/u;
 
+/**
+ * TEMPLATE PLACEHOLDERS a client never replaced.
+ *
+ * Clients download a CV template, fill in some of it, and send it. Measured on
+ * a live task: the extractor faithfully read `YOUR NAME` off the page and it
+ * became this client's name. Faithful is exactly the problem — the placeholder
+ * really is what the document says, so nothing downstream has any reason to
+ * doubt it, and it prints on a CV that goes to a paying customer.
+ *
+ * Matched whole-value only. A CV legitimately containing the words "your name"
+ * inside a sentence is not a placeholder, and a substring match would eat it.
+ */
+const PLACEHOLDER = new RegExp(
+  '^(?:'
+  + 'your\\s*(?:full\\s*)?name(?:\\s*here)?|full\\s*name|first\\s*last|name\\s*here'
+  + '|your\\s*(?:job\\s*)?title(?:\\s*here)?|job\\s*title|position\\s*here'
+  + '|your\\s*email(?:\\s*here)?|email(?:\\s*address)?\\s*here|email@example\\.com|example@(?:example|email)\\.com'
+  + '|your\\s*phone(?:\\s*number)?|phone\\s*(?:number\\s*)?here|123[-\\s]?456[-\\s]?7890|0{6,}'
+  + '|lorem\\s*ipsum.*'
+  + '|اسمك(?:\\s*هنا)?|الاسم\\s*هنا|اكتب\\s*اسمك|المسمى\\s*الوظيفي\\s*هنا|بريدك\\s*الإلكتروني'
+  + ')$',
+  'iu',
+);
+
 export function clean(v: unknown): string {
   if (typeof v !== 'string') return '';
   const t = v.trim();
   if (!t) return '';
   if (!HAS_CONTENT.test(t)) return '';
   if (JUNK_LATIN.has(t.toLowerCase())) return '';
+  // A template's own filler, which reads as real data to everything downstream.
+  if (PLACEHOLDER.test(t)) return '';
   // Normalised, Arabic-aware refusal detection — the shared lexicon.
   if (answeredAsNone(t)) return '';
   return t;
