@@ -40,9 +40,17 @@ async function main() {
   const page: Page = await browser.newPage();
 
   const calls: string[] = [];
+  // Time each call. A 504 tells you the platform gave up; only the ELAPSED time
+  // tells you what ceiling it gave up at, which is the number that decides
+  // whether the work must be split across requests.
+  const started = new Map<string, number>();
+  page.on('request', (r) => { if (r.url().includes('/api/cv/')) started.set(r.url(), Date.now()); });
   page.on('response', (r) => {
     const u = r.url();
-    if (u.includes('/api/cv/')) calls.push(`${r.status()} ${u.replace(BASE, '').split('?')[0]}`);
+    if (!u.includes('/api/cv/')) return;
+    const t0 = started.get(u);
+    const secs = t0 ? ` (${((Date.now() - t0) / 1000).toFixed(0)}s)` : '';
+    calls.push(`${r.status()} ${u.replace(BASE, '').split('?')[0]}${secs}`);
   });
 
   /**
