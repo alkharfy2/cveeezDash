@@ -191,11 +191,35 @@ export async function POST(req: NextRequest) {
   // NOTE: read-only. These arrays are rewritten wholesale by the task page on
   // every upload, so a background writer here would clobber a concurrent one.
   pushTaskFiles(task.oldCvUrls, 'old_cv');
-  pushTaskFiles(task.certificatesUrls, 'certificates');
-  pushTaskFiles(task.imagesUrls, 'images');
+
+  const certificateFiles: FileRef[] = [];
+  const pushInto = (into: FileRef[], urls: unknown, folder: string) => {
+    if (!Array.isArray(urls)) return;
+    for (const u of urls) {
+      if (typeof u !== 'string' || !u) continue;
+      into.push({ url: u, label: `${folder}/${u.split('/').pop() || 'file'}` });
+    }
+  };
+  pushInto(certificateFiles, task.certificatesUrls, 'certificates');
+  pushInto(certificateFiles, task.imagesUrls, 'images');
 
   const chatFiles = mediaFromMessages(messages, notices);
-  const allFiles = [...taskFiles, ...chatFiles];
+
+  /**
+   * Order by how likely a file is to BE a CV, because only MAX_FILES of them
+   * get read and each one costs a paid multimodal call.
+   *
+   * Measured on a live task: the client had no `old_cv` but four certificates,
+   * and the certificates consumed the entire budget of four. The extractor then
+   * correctly rejected all four as "not a CV" — and the nine files in the chat,
+   * which is where the CV would have been, never got a turn. Result: 80
+   * messages read, thirteen files present, zero experience harvested.
+   *
+   * `certificates/` and `images/` are what a moderator files a degree scan or a
+   * national ID under. They are the LEAST likely to be a résumé and the most
+   * likely to be rejected, so they go last rather than first.
+   */
+  const allFiles = [...taskFiles, ...chatFiles, ...certificateFiles];
 
   // ── Run the sources ───────────────────────────────────────────────────────
   const transcript = flattenTranscript(messages);
