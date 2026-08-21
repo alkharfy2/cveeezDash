@@ -311,15 +311,33 @@ export function Toolbar() {
       setGuestPromptOpen(true);
       return;
     }
-    // Mixed-language guard: if the chosen language isn't the CV's dominant
-    // language, the PDF would come out half-translated. Ask via a designed
-    // modal (not a blocking browser confirm) before printing.
+    /**
+     * The DOCUMENT's language decides, not the interface's.
+     *
+     * This printed `language` — the editor's UI language, which is Arabic for
+     * every Arabic-speaking moderator. On an English order it produced a
+     * fully-translated ARABIC PDF while the preview beside it showed English:
+     * the client would have received a CV in the wrong language, and the one
+     * rule this renderer is built on is that the screen and the file cannot
+     * disagree.
+     *
+     * The dominant-language guard did not catch it. After the AI rewrite the
+     * profile carries BOTH sides of every field, so there is no dominant
+     * language to compare against, the guard stays silent, and the mismatch
+     * ships quietly. A bilingual profile is exactly when the document's own
+     * declared language is the only thing that knows the answer.
+     */
+    const docLang = document.language;
+    const target: 'ar' | 'en' = docLang === 'ar' || docLang === 'en' ? docLang : language;
+
+    // Still ask when the CV's CONTENT leans the other way — that is a real
+    // half-translated export and worth a human decision.
     const dominant = dominantBilingualLang(profile);
-    if ((dominant === 'ar' || dominant === 'en') && dominant !== language) {
-      setLangGuard({ dominant, chosen: language });
+    if ((dominant === 'ar' || dominant === 'en') && dominant !== target) {
+      setLangGuard({ dominant, chosen: target });
       return;
     }
-    void performDownload(language);
+    void performDownload(target);
   };
 
   // Small icon button, theme-aware (the bar is bg-card in both modes now).

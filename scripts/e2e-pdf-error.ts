@@ -107,8 +107,12 @@ async function main() {
     // it needs the embedded fonts, and when they are missing it does not error,
     // it silently prints boxes.
     const choice = await page.evaluate(() => {
+      // English: the language the CV is actually WRITTEN in. Exporting the
+      // Arabic variant and diffing it against an English source CV compares two
+      // different documents — which is what made the first comparison report
+      // 151 'lost' terms that were plainly on the page.
       const b = [...document.querySelectorAll('button')]
-        .find((x) => /استمر بالعربي|بالعربي كما هو/.test(x.textContent || ''));
+        .find((x) => /نزّلها بالإنجليزي|موصى به/.test(x.textContent || ''));
       if (!b) return null;
       (b as HTMLElement).click();
       return (b.textContent || '').trim();
