@@ -11,10 +11,9 @@
  * The renderer already has a tighter `compact` density; nothing was choosing it.
  *
  * Choosing it for EVERYONE would be wrong — a one-page CV rendered compact just
- * looks cramped — so this MEASURES instead. It lays the document out, asks the
- * browser how tall the content actually is, and only when the overflow is a
- * small tail (a fraction of a page rather than a real page of content) does it
- * re-render tighter. A CV with genuinely three pages of history keeps them.
+ * looks cramped — so this PRINTS IT BOTH WAYS and keeps the tighter one only
+ * when it actually saved a page. A CV with genuinely three pages of history
+ * keeps all three.
  */
 
 import type { Profile, Document as CvDoc } from '@/lib/cv-v2/schema';
@@ -34,17 +33,18 @@ export interface RenderCvPdfOptions {
 }
 
 /**
- * How much of a trailing page counts as "a spill worth squeezing out".
+ * Page count, read from the PDF itself.
  *
- * 0.35 of a page ≈ a heading plus a few lines. Above that there is real content
- * on the last page and tightening the whole CV to save it would be trading a
- * readable document for a shorter one.
+ * Every page object carries `/Type /Page`. The trailing negative class excludes
+ * `/Pages` (the tree node, which appears once and would inflate the count).
  */
-const SPILL_THRESHOLD = 0.35;
+function countPdfPages(buf: Buffer): number {
+  return (buf.toString('latin1').match(/\/Type\s*\/Page[^sR]/g) || []).length;
+}
 
 export interface RenderCvPdfResult {
   pdf: Buffer;
-  /** Measured page count as a fraction, e.g. 2.14 = two pages and a sliver. */
+  /** Printed page count of the PDF that is being returned. */
   pages: number;
   /** Whether the fit pass re-rendered tighter. */
   squeezed: boolean;
@@ -68,20 +68,12 @@ export async function renderCvPdf(opts: RenderCvPdfOptions): Promise<RenderCvPdf
   try {
     const page = await browser.newPage();
 
-    /**
-     * Make the viewport the PAPER, so a measurement means something.
-     *
-     * The first version compared content height against
-     * `documentElement.clientHeight` — which is the BROWSER viewport, not the
-     * printed page, so the ratio was unrelated to page count and the fit pass
-     * never fired. Sizing the viewport to the sheet (mm → CSS px at 96dpi)
-     * makes one viewport height equal exactly one printed page.
-     */
+    // Lay out at PAPER size (mm → CSS px at 96dpi), so media queries and any
+    // viewport-relative units resolve the way they will on the sheet.
     const MM_TO_PX = 96 / 25.4;
-    const paperPx = Math.round(pageSettings.heightMm * MM_TO_PX);
     await page.setViewport({
       width: Math.round(pageSettings.widthMm * MM_TO_PX),
-      height: paperPx,
+      height: Math.round(pageSettings.heightMm * MM_TO_PX),
     });
 
     const layout = async (doc: CvDoc) => {
@@ -110,32 +102,40 @@ export async function renderCvPdf(opts: RenderCvPdfOptions): Promise<RenderCvPdf
     await layout(opts.document);
 
     /**
-     * Measure the spill, then decide.
+     * Measure the PRINTED PAGE COUNT, not the content height.
      *
-     * scrollHeight is the laid-out content height and the @page box gives the
-     * printable height, so their ratio is the page count as a fraction — 2.08
-     * means two pages and a sliver.
+     * The first two attempts measured `scrollHeight` against the sheet. That
+     * cannot work: scrollHeight is the CONTINUOUS height, while pagination
+     * inserts breaks and refuses to split blocks, so a document measuring 1.98
+     * pages printed as three. Measured, on this CV, exactly that.
+     *
+     * So render it and count. Then render it tighter and count again, and keep
+     * the tighter one ONLY if it actually saved a page. That cannot make a CV
+     * worse — it never lengthens one, and it never tightens a CV that gains
+     * nothing from it — and it needs no threshold to be tuned.
+     *
+     * The second render costs a few seconds and only happens for multi-page
+     * documents, which is where the problem lives.
      */
-    const contentPx = (await page.evaluate(
-      'document.documentElement.scrollHeight',
-    )) as number;
-    const pages = contentPx / paperPx;
-    const spill = pages - Math.floor(pages);
+    let pdf = Buffer.from(await print());
+    let pages = countPdfPages(pdf);
+    let squeezed = false;
 
-    // Only a TRAILING sliver, and only when there is a previous page for it to
-    // fold back into — a single page that is 30% full is simply a short CV.
-    const worthSqueezing = pages > 1 && spill > 0 && spill < SPILL_THRESHOLD;
-    const alreadyTight = opts.document.theme?.density === 'compact';
-
-    const squeezed = worthSqueezing && !alreadyTight;
-    if (squeezed) {
+    if (pages > 1 && opts.document.theme?.density !== 'compact') {
       await layout({
         ...opts.document,
         theme: { ...opts.document.theme, density: 'compact' },
       });
+      const tight = Buffer.from(await print());
+      const tightPages = countPdfPages(tight);
+      if (tightPages < pages) {
+        pdf = tight;
+        pages = tightPages;
+        squeezed = true;
+      }
     }
 
-    return { pdf: Buffer.from(await print()), pages, squeezed };
+    return { pdf, pages, squeezed };
   } finally {
     // A leaked Chromium survives into the next invocation on a warm container.
     await browser.close().catch(() => {});
