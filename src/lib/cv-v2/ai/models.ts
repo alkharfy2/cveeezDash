@@ -49,7 +49,20 @@ function ladder(envVar: string, fallback: string[]): string[] {
  * repeated on every retry, and its job is transcription, not judgement.
  */
 export const CV_STRUCTURE_MODELS = ladder('CV_STRUCTURE_MODELS', [
-  'googleai/gemini-3.6-flash',
+  /**
+   * NO gemini-3.6-flash. It is not reachable on the DIRECT Google API this
+   * project calls — it is a name from the Zen gateway's catalogue — and every
+   * request spent ~31 s discovering that before falling through.
+   *
+   * Measured on the same 8-line fixture:
+   *   [3.6-flash, 2.5-flash, 2.5-lite] → 39.5 s
+   *   [2.5-flash]                      → 8.8 s   (identical output, conf 0.95)
+   *
+   * /api/cv/write runs TWO of these calls, so the phantom entry alone cost a
+   * minute per CV. That is what pushed the route past its limit and returned
+   * 504 — the models were working the whole time and the ladder was waiting on
+   * one that could never answer.
+   */
   'googleai/gemini-2.5-flash',
   'googleai/gemini-2.5-flash-lite',
 ]);
@@ -65,6 +78,8 @@ export const CV_STRUCTURE_MODELS = ladder('CV_STRUCTURE_MODELS', [
 export const CV_WRITE_MODELS = ladder('CV_WRITE_MODELS', [
   'googleai/gemini-3.1-pro-preview',
   'googleai/gemini-2.5-pro',
-  'googleai/gemini-3.6-flash',
+  // gemini-3.6-flash removed here too — see the note in the structure ladder.
+  // A phantom entry costs its ~31 s on THIS call as well, and this is the
+  // second of the two the write route makes.
   'googleai/gemini-2.5-flash',
 ]);
