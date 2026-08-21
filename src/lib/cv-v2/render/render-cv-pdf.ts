@@ -42,7 +42,15 @@ export interface RenderCvPdfOptions {
  */
 const SPILL_THRESHOLD = 0.35;
 
-export async function renderCvPdf(opts: RenderCvPdfOptions): Promise<Buffer> {
+export interface RenderCvPdfResult {
+  pdf: Buffer;
+  /** Measured page count as a fraction, e.g. 2.14 = two pages and a sliver. */
+  pages: number;
+  /** Whether the fit pass re-rendered tighter. */
+  squeezed: boolean;
+}
+
+export async function renderCvPdf(opts: RenderCvPdfOptions): Promise<RenderCvPdfResult> {
   const pageSettings = resolvePageSettings(opts.document.theme);
   const format = pageSettings.sizeKey === 'letter' ? ('Letter' as const) : ('A4' as const);
 
@@ -119,14 +127,15 @@ export async function renderCvPdf(opts: RenderCvPdfOptions): Promise<Buffer> {
     const worthSqueezing = pages > 1 && spill > 0 && spill < SPILL_THRESHOLD;
     const alreadyTight = opts.document.theme?.density === 'compact';
 
-    if (worthSqueezing && !alreadyTight) {
+    const squeezed = worthSqueezing && !alreadyTight;
+    if (squeezed) {
       await layout({
         ...opts.document,
         theme: { ...opts.document.theme, density: 'compact' },
       });
     }
 
-    return Buffer.from(await print());
+    return { pdf: Buffer.from(await print()), pages, squeezed };
   } finally {
     // A leaked Chromium survives into the next invocation on a warm container.
     await browser.close().catch(() => {});

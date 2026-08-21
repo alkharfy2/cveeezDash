@@ -67,7 +67,7 @@ export async function POST(req: NextRequest) {
     body.language === 'ar' || body.language === 'en' ? body.language : docLang || 'ar';
 
   try {
-    const pdf = await renderCvPdf({
+    const { pdf, pages, squeezed } = await renderCvPdf({
       profile,
       document: cvDoc,
       language,
@@ -87,6 +87,9 @@ export async function POST(req: NextRequest) {
         'Content-Type': 'application/pdf',
         'Content-Length': String(pdf.length),
         'Cache-Control': 'private, no-store',
+        // The fit pass's own numbers. Without them a page that did not collapse
+        // is indistinguishable from a fit pass that never ran.
+        'X-Cv-Fit': `pages=${pages.toFixed(2)};squeezed=${squeezed}`,
         'Content-Disposition': `attachment; filename="${name}-${cvDoc.preset}-${language}.pdf"`,
       },
     });

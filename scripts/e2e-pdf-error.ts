@@ -90,7 +90,13 @@ async function main() {
     page.on('response', async (res) => {
       const u = res.url();
       if (!u.includes('/api/cv/render') && !u.includes('/api/cv-v2/render-pdf')) return;
-      if (res.status() < 400) { bodies.push(`${res.status()} ${u.replace(BASE, '')} — OK`); return; }
+      if (res.status() < 400) {
+        // The fit pass reports its own measurement here; a page that did not
+        // collapse looks identical to a fit pass that never ran without it.
+        const fit = res.headers()['x-cv-fit'];
+        bodies.push(`${res.status()} ${u.replace(BASE, '')} — OK${fit ? ` [${fit}]` : ''}`);
+        return;
+      }
       const body = await res.text().catch(() => '<unreadable>');
       bodies.push(`${res.status()} ${u.replace(BASE, '')}\n      ${body.slice(0, 600)}`);
     });
