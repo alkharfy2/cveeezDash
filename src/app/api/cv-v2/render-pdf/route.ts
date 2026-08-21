@@ -29,9 +29,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireStaff } from '@/lib/api-auth';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
 import { ProfileSchema, DocumentSchema } from '@/lib/cv-v2/schema';
-import { buildCvHtml } from '@/lib/cv-v2/render/build-cv-html';
-import { launchCvBrowser } from '@/lib/cv-v2/render/launch-browser';
-import { resolvePageSettings } from '@/lib/cv-v2/tokens';
+import { renderCvPdf } from '@/lib/cv-v2/render/render-cv-pdf';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -69,7 +67,7 @@ export async function POST(req: NextRequest) {
     body.language === 'ar' || body.language === 'en' ? body.language : docLang || 'ar';
 
   try {
-    const html = await buildCvHtml({
+    const pdf = await renderCvPdf({
       profile,
       document: cvDoc,
       language,
@@ -81,30 +79,6 @@ export async function POST(req: NextRequest) {
       atsMode: body.atsMode === true,
       origin: req.nextUrl.origin,
     });
-
-    const pageSettings = resolvePageSettings(cvDoc.theme);
-    const browser = await launchCvBrowser();
-    let pdf: Buffer;
-    try {
-      const page = await browser.newPage();
-      await page.setContent(html, { waitUntil: 'load', timeout: 30_000 });
-      // Block until the web fonts are loaded, or Arabic paints in a fallback
-      // face for the first frame and the PDF ships unshaped glyphs.
-      await page.evaluate('document.fonts.ready.then(() => true)');
-      const data = await page.pdf({
-        format: pageSettings.sizeKey === 'letter' ? 'Letter' : 'A4',
-        printBackground: true,
-        preferCSSPageSize: true,
-        displayHeaderFooter: false,
-        // Margins belong to the CSS @page rules wrapCvHtml emits; puppeteer's
-        // own margin option would override them.
-        margin: { top: '0', bottom: '0', left: '0', right: '0' },
-      });
-      pdf = Buffer.from(data);
-    } finally {
-      // A leaked Chromium survives into the next invocation on a warm container.
-      await browser.close().catch(() => {});
-    }
 
     const name = (profile.fullName?.en || profile.fullName?.ar || 'cv').replace(/[^\w؀-ۿ-]+/g, '-');
     return new NextResponse(new Uint8Array(pdf), {
