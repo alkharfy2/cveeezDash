@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
+import { PRIMARY_GEMINI_MODEL } from '@/ai/genkit';
 import { getGeminiKey } from '@/lib/gemini-keys';
 import { requireStaff } from '@/lib/api-auth';
 
@@ -29,10 +30,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Use Gemini 2.5 Flash — rotate across the key pool to spread rate limits.
+    // Rotate across the key pool to spread rate limits. The MODEL comes from
+    // the shared default: Google 404s the 2.5 line for recently-created keys
+    // and retires it for everyone on 2026-10-16, so pinning one here dates it.
     const genAI = new GoogleGenerativeAI(getGeminiKey());
     const model = genAI.getGenerativeModel({
-      model: 'gemini-2.5-flash',
+      model: PRIMARY_GEMINI_MODEL.replace(/^googleai\//, ''),
       generationConfig: {
         temperature: 0.7,
         topP: 0.8,

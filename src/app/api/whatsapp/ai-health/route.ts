@@ -5,6 +5,7 @@
 // GET /api/whatsapp/ai-health  → { ok, gemini, zen, groq, zenModels, recentFailures }
 
 import { NextRequest, NextResponse } from 'next/server';
+import { GEMINI_MODELS } from '@/ai/genkit';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 
@@ -30,10 +31,21 @@ async function probeGemini(): Promise<{ ok: boolean; ms: number; error?: string;
   const key = process.env.GOOGLE_GENAI_API_KEY || process.env.GEMINI_API_KEY || '';
   const t0 = Date.now();
   if (!key) return { ok: false, ms: 0, error: 'GEMINI_API_KEY missing' };
-  // Mirror the reply path: gemini-2.5-flash flaps with 503 "high demand", so the real
-  // service stays up via the lite fallback. Report healthy if EITHER model answers, so
-  // a transient primary 503 doesn't raise a false "Gemini down" alarm.
-  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  /**
+   * Mirror the reply path by READING its ladder, not by restating it.
+   *
+   * Hardcoding models here made this probe answer a different question than the
+   * one being asked. It reported «gemini: ok» for hours while every real call
+   * was returning 404, because it tested gemini-2.5-flash against the first key
+   * while the rotation used newer keys that Google has already cut off from the
+   * 2.5 line. A health check that does not exercise production's own
+   * configuration is worse than no health check: it argues against the
+   * evidence, and it was believed over the evidence for most of a day.
+   *
+   * Still healthy if ANY model in the ladder answers — a transient 503 on the
+   * strongest one is not an outage.
+   */
+  const models = GEMINI_MODELS.map((m) => m.replace(/^googleai\//, ''));
   let lastErr = '';
   for (const model of models) {
     try {

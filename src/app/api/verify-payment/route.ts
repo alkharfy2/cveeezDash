@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import Groq from 'groq-sdk';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
+import { FALLBACK_GEMINI_MODEL } from '@/ai/genkit';
+
+/**
+ * Vision model for reading a payment receipt. See payment-analyzer.ts — the
+ * same reasoning, and the same reason not to pin it: a dead model here stops
+ * payments being verified.
+ */
+const GEMINI_VISION_MODEL = FALLBACK_GEMINI_MODEL.replace(/^googleai\//, '');
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -104,7 +112,7 @@ async function analyzeWithGemini(imageUrl: string): Promise<string> {
 
   const response = await fetch(
     // gemini-2.0-flash free-tier limit is 0 (always 429); 2.5-flash-lite works + supports vision.
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${apiKey}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_VISION_MODEL}:generateContent?key=${apiKey}`,
     {
       method: 'POST',
       headers: {

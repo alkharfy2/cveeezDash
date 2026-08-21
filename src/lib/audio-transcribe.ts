@@ -1,11 +1,16 @@
 import { GoogleGenerativeAI, type GenerativeModel } from '@google/generative-ai';
 import Groq, { toFile } from 'groq-sdk';
 import { getGeminiKey, getGeminiKeys } from '@/lib/gemini-keys';
+import { PRIMARY_GEMINI_MODEL } from '@/ai/genkit';
 
 function getModel(): GenerativeModel | null {
   const apiKey = getGeminiKey(); // rotate across the key pool
   if (!apiKey) return null;
-  return new GoogleGenerativeAI(apiKey).getGenerativeModel({ model: 'gemini-2.5-flash' });
+  // The shared default, not a pin. Google already 404s the 2.5 line for keys
+  // created recently, and retires it for everyone on 2026-10-16, so a
+  // hardcoded model here is a dated bomb under a live customer feature.
+  const model = PRIMARY_GEMINI_MODEL.replace(/^googleai\//, '');
+  return new GoogleGenerativeAI(apiKey).getGenerativeModel({ model });
 }
 
 const AUDIO_FETCH_TIMEOUT_MS = 25_000;

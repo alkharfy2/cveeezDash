@@ -1,4 +1,15 @@
 import Groq from 'groq-sdk';
+import { FALLBACK_GEMINI_MODEL } from '@/ai/genkit';
+
+/**
+ * Vision model for reading a payment receipt.
+ *
+ * Read from the shared ladder, never pinned. Google already 404s the whole 2.5
+ * line for recently-created keys and retires it for everyone on 2026-10-16, and
+ * a dead model HERE does not degrade quietly — it stops payments being
+ * verified, which stops orders.
+ */
+const GEMINI_VISION_MODEL = FALLBACK_GEMINI_MODEL.replace(/^googleai\//, '');
 
 export interface PaymentData {
   amount: number | null;
@@ -90,7 +101,7 @@ async function analyzeWithGemini(dataUrl: string): Promise<string> {
 
   const response = await fetch(
     // gemini-2.0-flash has a free-tier limit of 0 (always 429); 2.5-flash-lite works on free tier.
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=${apiKey}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_VISION_MODEL}:generateContent?key=${apiKey}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

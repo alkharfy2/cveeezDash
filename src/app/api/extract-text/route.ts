@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { FALLBACK_GEMINI_MODEL } from '@/ai/genkit';
 import { ai } from '@/ai/genkit';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
 import { requireStaff } from '@/lib/api-auth';
@@ -102,8 +103,10 @@ export async function POST(request: NextRequest) {
       // for images (Groq can't take raw PDFs, so a PDF failure surfaces as-is).
       try {
         const result = await ai.generate({
-          // gemini-2.0-flash free-tier limit is 0 (always 429); 2.5-flash-lite works + supports vision.
-          model: 'googleai/gemini-2.5-flash-lite',
+          // The shared FALLBACK model: a vision-capable, cheap tier. Pinned
+          // 2.5-flash-lite here until Google began 404ing the whole 2.5 line
+          // for newer keys, ahead of its 2026-10-16 retirement.
+          model: FALLBACK_GEMINI_MODEL,
           prompt: [
             { text: ocrPrompt },
             { media: { url: `data:${mimeType};base64,${base64}`, contentType: mimeType } },
