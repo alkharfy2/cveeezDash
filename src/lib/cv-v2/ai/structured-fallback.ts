@@ -149,16 +149,41 @@ const PRIMARY_BUDGET_MS = Number(process.env.CV_PRIMARY_BUDGET_MS) || 60_000;
  * these end to end (structure, then write). Worst case per operation is the
  * primary budget plus every fallback attempt:
  *
- *     primary 60 + (fallback 25 x 2 attempts) = 110 s
+ *     primary 60 + (fallback 25 x 2 attempts) = 110 s   <- 25 is now REAL
  *     two operations                          = 220 s
  *     headroom for Firestore, verification, network = 80 s
  *
- * The previous numbers (90 + 30x2 = 150 each) summed to exactly 300 — the
- * route's own ceiling, with zero headroom — and production returned 504 at
- * exactly 300 s, twice. The ceiling was working; the budget just filled it.
+ * The fallback figure only became true once the provider call was wrapped in a
+ * wall-clock deadline: generateZenReply applies its timeoutMs PER MODEL and
+ * walks up to eight of them, so "25 s" was really up to 200 s. Three rounds of
+ * retuning these numbers all still ended in a 504 at exactly 300 s, because the
+ * arithmetic was out by a factor of eight, not because the ceiling was missing.
  *
  * If either constant changes, redo this sum.
  */
+
+/**
+ * Per-MODEL timeout handed to the provider clients.
+ *
+ * `generateZenReply` walks up to EIGHT models internally and applies its
+ * `timeoutMs` to each one, so that argument is a per-model figure, not a budget
+ * for the call. Passing 25 s there bought up to 200 s — the reason three
+ * rounds of "fix the budget" all still ended in a 504 at exactly 300 s.
+ */
+const PER_MODEL_TIMEOUT_MS = 10_000;
+
+/** Resolve to null if `p` has not settled in `ms` — a real wall-clock ceiling. */
+async function withDeadline<T>(p: Promise<T>, ms: number): Promise<T | null> {
+  let timer: ReturnType<typeof setTimeout>;
+  try {
+    return await Promise.race([
+      p,
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); }),
+    ]);
+  } finally {
+    clearTimeout(timer!);
+  }
+}
 
 export async function runStructuredWithFallback<T>(opts: StructuredFallbackOpts<T>): Promise<T | null> {
   // ── 1. The strong path ────────────────────────────────────────────────────
@@ -206,23 +231,26 @@ export async function runStructuredWithFallback<T>(opts: StructuredFallbackOpts<
      * the brace-matching extractor below was already written because models
      * prepend prose to their JSON.
      */
-    const reply =
-      (await generateGroqReply({
-        system: opts.system,
-        user,
-        json: true,
-        // CV payloads are large; the default 800 truncates them into invalid JSON.
-        maxTokens: opts.maxTokens ?? 8000,
-        temperature: 0.3,
-        timeoutMs: FALLBACK_TIMEOUT_MS,
-      })) ||
-      (await generateZenReply({
-        system: `${opts.system}\n\nReturn ONLY valid JSON. No markdown fence, no commentary.`,
-        user,
-        maxTokens: opts.maxTokens ?? 8000,
-        temperature: 0.3,
-        timeoutMs: FALLBACK_TIMEOUT_MS,
-      }));
+    const reply = await withDeadline(
+      (async () =>
+        (await generateGroqReply({
+          system: opts.system,
+          user,
+          json: true,
+          // CV payloads are large; the default 800 truncates them into invalid JSON.
+          maxTokens: opts.maxTokens ?? 8000,
+          temperature: 0.3,
+          timeoutMs: PER_MODEL_TIMEOUT_MS,
+        })) ||
+        (await generateZenReply({
+          system: `${opts.system}\n\nReturn ONLY valid JSON. No markdown fence, no commentary.`,
+          user,
+          maxTokens: opts.maxTokens ?? 8000,
+          temperature: 0.3,
+          timeoutMs: PER_MODEL_TIMEOUT_MS,
+        })))(),
+      FALLBACK_TIMEOUT_MS,
+    );
     if (!reply) {
       console.warn(`[${opts.label}] no fallback provider available (attempt ${attempt + 1})`);
       continue;
