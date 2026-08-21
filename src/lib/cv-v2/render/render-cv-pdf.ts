@@ -60,6 +60,22 @@ export async function renderCvPdf(opts: RenderCvPdfOptions): Promise<Buffer> {
   try {
     const page = await browser.newPage();
 
+    /**
+     * Make the viewport the PAPER, so a measurement means something.
+     *
+     * The first version compared content height against
+     * `documentElement.clientHeight` — which is the BROWSER viewport, not the
+     * printed page, so the ratio was unrelated to page count and the fit pass
+     * never fired. Sizing the viewport to the sheet (mm → CSS px at 96dpi)
+     * makes one viewport height equal exactly one printed page.
+     */
+    const MM_TO_PX = 96 / 25.4;
+    const paperPx = Math.round(pageSettings.heightMm * MM_TO_PX);
+    await page.setViewport({
+      width: Math.round(pageSettings.widthMm * MM_TO_PX),
+      height: paperPx,
+    });
+
     const layout = async (doc: CvDoc) => {
       await page.setContent(await html(doc), { waitUntil: 'load', timeout: 30_000 });
       // Block until the web fonts have loaded. Without this, Arabic paints in a
@@ -92,18 +108,18 @@ export async function renderCvPdf(opts: RenderCvPdfOptions): Promise<Buffer> {
      * printable height, so their ratio is the page count as a fraction — 2.08
      * means two pages and a sliver.
      */
-    const spill = await page.evaluate(`(() => {
-      const h = document.documentElement.scrollHeight;
-      const page = document.documentElement.clientHeight;
-      if (!h || !page) return 0;
-      const pages = h / page;
-      return pages - Math.floor(pages);
-    })()`) as number;
+    const contentPx = (await page.evaluate(
+      'document.documentElement.scrollHeight',
+    )) as number;
+    const pages = contentPx / paperPx;
+    const spill = pages - Math.floor(pages);
 
-    const pagesOver = spill > 0 && spill < SPILL_THRESHOLD;
+    // Only a TRAILING sliver, and only when there is a previous page for it to
+    // fold back into — a single page that is 30% full is simply a short CV.
+    const worthSqueezing = pages > 1 && spill > 0 && spill < SPILL_THRESHOLD;
     const alreadyTight = opts.document.theme?.density === 'compact';
 
-    if (pagesOver && !alreadyTight) {
+    if (worthSqueezing && !alreadyTight) {
       await layout({
         ...opts.document,
         theme: { ...opts.document.theme, density: 'compact' },
