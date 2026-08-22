@@ -123,9 +123,37 @@ export interface ImageProps {
   style?: RNStyle;
 }
 
+/**
+ * SSRF LOCK on every image this renderer emits.
+ *
+ * `profile.photoUrl` is `z.string()` with no URL validation, and the PDF route
+ * renders whatever `document` the caller POSTs. When Chromium prints that page
+ * it FETCHES each `<img src>` — from inside the serverless function, on our
+ * network, with our egress. An unvalidated URL there is a request forger:
+ * point it at cloud metadata or an internal host and the server makes the call.
+ *
+ * This is the same guard, for the same reason, that `isOwnR2Url` already
+ * applies to harvest's file reads (see cv-harvest/sources.ts). A prefix lock on
+ * our own bucket rather than a blocklist of private ranges, because a blocklist
+ * is a guessing game against DNS rebinding and redirects.
+ *
+ * `data:` is allowed: it carries its own bytes and causes no request. Anything
+ * else renders as no image rather than as a fetch — a missing avatar is a
+ * cosmetic problem, an outbound call to an attacker's host is not.
+ */
+function safeImageSrc(raw: string): string {
+  const url = raw.trim();
+  if (!url) return '';
+  if (url.startsWith('data:image/')) return url;
+  const base = (process.env.NEXT_PUBLIC_R2_PUBLIC_URL || '').trim();
+  if (base && url.startsWith(base)) return url;
+  return '';
+}
+
 export function Image({ src, source, style }: ImageProps) {
   const css = rnStyleToCss(style as never);
-  const url = src ?? source ?? '';
+  const url = safeImageSrc(src ?? source ?? '');
+  if (!url) return null;
   // objectFit cover matches react-pdf's default image scaling for avatars.
   // eslint-disable-next-line @next/next/no-img-element
   return <img alt="" src={url} style={{ objectFit: 'cover', ...css }} />;
