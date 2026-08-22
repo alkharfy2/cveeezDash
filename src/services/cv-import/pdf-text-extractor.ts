@@ -56,10 +56,51 @@ async function extractWithPdfParse(buffer: Buffer): Promise<string> {
   }
 }
 
-interface PDFTextRun { T: string }
-interface PDFTextItem { x: number; y: number; R?: PDFTextRun[] }
+interface PDFTextRun {
+  T: string;
+  /** [fontFaceId, fontSize, bold, italic] — index 1 is the size in points. */
+  TS?: number[];
+}
+interface PDFTextItem {
+  x: number;
+  y: number;
+  R?: PDFTextRun[];
+  /** Explicit colour, e.g. "#111111". */
+  oc?: string;
+  /** Index into pdf2json's fixed palette; 1 is white. */
+  clr?: number;
+}
 interface PDFPage { Texts?: PDFTextItem[] }
 interface PDFParsedData { Pages?: PDFPage[] }
+
+/**
+ * Is this run invisible to a human reading the page?
+ *
+ * Both shapes are documented, measured attacks on CV parsers — a 2026
+ * Duke/UNC study of 200,000 real resumes found ~1% carrying hidden
+ * instructions, planted either at ~1pt or in the page's own background colour.
+ *
+ * Reproduced here against a CV built to carry both. pdf2json reports the 1pt
+ * block at fontSize 4 (everything real is 14+) and the white keyword run as
+ * `clr: 1`. Passing either to a model produced a junior accountant with "CFA,
+ * private equity, investment banking" in her skills — a false professional
+ * credential, on a document going out under this company's name.
+ *
+ * It matters here for a reason a hiring tool does not have: the client is the
+ * CUSTOMER, not an adversary. Whatever they hid in their old CV to game an ATS,
+ * we would transcribe faithfully into the new one and hand back — and
+ * recruiters now treat that as an integrity problem.
+ *
+ * Deliberately conservative. Nobody sets real CV content at 4pt or in white, so
+ * neither test can eat legitimate text.
+ */
+function isHiddenRun(item: PDFTextItem): boolean {
+  // pdf2json's palette index 1 is white.
+  if (item.clr === 1) return true;
+  if (item.oc && /^#f{3}(f{3})?$/i.test(item.oc.trim())) return true;
+  const size = item.R?.[0]?.TS?.[1];
+  return typeof size === 'number' && size > 0 && size < 6;
+}
 
 async function extractWithPdf2json(buffer: Buffer): Promise<string> {
   const { default: PDFParser } = await import('pdf2json');
@@ -94,6 +135,8 @@ async function extractWithPdf2json(buffer: Buffer): Promise<string> {
           let prevY = -1;
           for (const item of sorted) {
             if (!item.R) continue;
+            // Text a human cannot see must not reach an AI that trusts the page.
+            if (isHiddenRun(item)) continue;
             if (prevY !== -1 && Math.abs(item.y - prevY) > 0.5) {
               out += '\n';
             }
