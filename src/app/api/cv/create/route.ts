@@ -89,18 +89,24 @@ export async function POST(req: NextRequest) {
   if (!taskSnap.exists) return NextResponse.json({ error: 'المهمة غير موجودة' }, { status: 404 });
   const task = taskSnap.data() as Record<string, unknown>;
 
-  // ── Reuse the existing document unless a new one is explicitly asked for ──
-  if (!body.force) {
-    const existing = await db
-      .collection(CV_DOCUMENTS)
-      .where('taskId', '==', taskId)
-      .orderBy('updatedAt', 'desc')
-      .limit(1)
-      .get();
-    if (!existing.empty) {
-      const d = existing.docs[0];
-      return NextResponse.json({ ok: true, docId: d.id, reused: true, document: d.data().document });
-    }
+  /**
+   * Look the task's document up ONCE.
+   *
+   * Both paths need it: without `force` it is returned as-is, and with `force`
+   * its id is reused so a rebuild replaces the document rather than orphaning
+   * it (see the note further down). Querying twice cost a second Firestore read
+   * on every press for the same answer.
+   */
+  const existingForTask = await db
+    .collection(CV_DOCUMENTS)
+    .where('taskId', '==', taskId)
+    .orderBy('updatedAt', 'desc')
+    .limit(1)
+    .get();
+
+  if (!body.force && !existingForTask.empty) {
+    const d = existingForTask.docs[0];
+    return NextResponse.json({ ok: true, docId: d.id, reused: true, document: d.data().document });
   }
 
   const data: CvDataInput = {
@@ -118,7 +124,25 @@ export async function POST(req: NextRequest) {
     achievements: task.achievements as string,
   };
 
-  const docRef = db.collection(CV_DOCUMENTS).doc();
+  /**
+   * REBUILD IN PLACE. One document per task, forever.
+   *
+   * `doc()` always minted a fresh id, so «أعد الإنشاء» ORPHANED the previous
+   * document instead of replacing it. Measured on live data: 48 documents for
+   * 19 tasks — 29 redundant, one task carrying 21.
+   *
+   * The orphans are not merely clutter. `create` only ever returns the newest,
+   * so nothing can reach them again through the app — but the editor addresses
+   * a document by id in its URL, so a moderator with an older tab open keeps
+   * editing a CV that will never be delivered, with no sign anything is wrong.
+   *
+   * Reusing the id means a rebuild is a rebuild: the content is replaced, which
+   * is what the button says, and every existing link still opens the document
+   * that will actually ship.
+   */
+  const docRef = existingForTask.empty
+    ? db.collection(CV_DOCUMENTS).doc()
+    : existingForTask.docs[0].ref;
   const profile = buildProfileFromHarvest({
     ownerId: docRef.id,
     data,
@@ -162,6 +186,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const isRebuild = !existingForTask.empty;
   await docRef.set({
     taskId,
     taskDisplayId: task.taskId || null,
@@ -169,9 +194,9 @@ export async function POST(req: NextRequest) {
     conversationId: task.conversationId || null,
     brand: task.brand || null,
     document: parsed.data,
-    createdBy: actor.uid,
-    createdByName: actor.name,
-    createdAt: FieldValue.serverTimestamp(),
+    // A rebuild replaces the CONTENT, not the document's history: keep the
+    // original author and creation time so provenance survives.
+    ...(isRebuild ? {} : { createdAt: FieldValue.serverTimestamp(), createdBy: actor.uid, createdByName: actor.name }),
     lastEditedBy: actor.uid,
     lastEditedByName: actor.name,
     updatedAt: FieldValue.serverTimestamp(),
