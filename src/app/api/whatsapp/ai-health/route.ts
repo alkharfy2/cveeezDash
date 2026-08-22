@@ -106,7 +106,25 @@ async function probeNvidia(): Promise<{ ok: boolean; ms: number; error?: string;
   if (!process.env.NVIDIA_API_KEY) return { ok: false, ms: 0, error: 'NVIDIA_API_KEY missing' };
   try {
     const { generateNvidiaReply } = await import('@/lib/ai-fallback');
-    const r = await generateNvidiaReply({ system: 'You are a health probe.', user: 'Reply with: OK', maxTokens: 5, timeoutMs: 12_000 });
+    /**
+     * Ask for something CONCRETE, and leave room to answer.
+     *
+     * This probed with `user: 'Reply with: OK', maxTokens: 5` and reported
+     * `nvidia: false` while the provider was working perfectly. Measured on the
+     * live key: the diffusion model returns an EMPTY completion for a trivial
+     * instruction (HTTP 200, finish_reason stop, zero content) and answers the
+     * same request phrased as a real task in 1.3 s.
+     *
+     * Second time this endpoint has argued against the evidence by testing
+     * something production never does — the Gemini probe did it with a retired
+     * model. A probe has to look like the work.
+     */
+    const r = await generateNvidiaReply({
+      system: 'You return JSON only.',
+      user: 'Return ONLY this JSON object, no prose: {"ok": true}',
+      maxTokens: 64,
+      timeoutMs: 12_000,
+    });
     return r?.text
       ? { ok: true, ms: Date.now() - t0, model: r.model }
       : { ok: false, ms: Date.now() - t0, error: 'no reply (NVIDIA model failed)' };
