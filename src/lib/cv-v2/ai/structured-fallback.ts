@@ -1,17 +1,16 @@
 /**
  * Run a structured (schema-validated) AI call that survives an exhausted Gemini.
  *
- * WHY THIS EXISTS, measured rather than assumed: the Gemini key pool has ONE
- * key on the free tier, whose ceiling is 20 requests/day. The CV pipeline
- * spends 2 per task (structure + write) and harvest spends up to 5 more, so the
- * daily budget is roughly three clients. A live run hit
- * `generate_content_free_tier_requests, limit: 20` mid-test and every model in
- * the rotation was blocked at once — because rotating KEYS does nothing when the
- * quota belongs to the project, not the key.
+ * WHY THIS EXISTS, measured Aug-2026: the Gemini free tier allows FIVE calls
+ * per day PER MODEL — not the 20 this note used to claim. Measured by running
+ * one flow twice a minute apart: a full summary in 11 s, then 429
+ * RESOURCE_EXHAUSTED on every key in the pool. A CV costs ~3 calls, so the free
+ * tier funds roughly a dozen CVs a day for the whole business, and rotating
+ * KEYS does nothing because the quota belongs to the PROJECT.
  *
  * Fixing that properly is a billing decision, not a code change. What code CAN
- * do is stop treating Gemini as the only option. Groq is already configured
- * here, is free at a far higher ceiling, and supports a real JSON mode.
+ * do is stop treating Gemini as the only option, so this walks Groq, then Zen,
+ * then NVIDIA — whichever is configured — before giving up.
  *
  * The pattern is the site's gateway, reduced to what this app needs: try the
  * strong provider first; on failure, render the same instruction as plain text
@@ -24,7 +23,7 @@
  */
 
 import type { z } from 'genkit';
-import { generateGroqReply, generateZenReply } from '@/lib/ai-fallback';
+import { generateGroqReply, generateZenReply, generateNvidiaReply } from '@/lib/ai-fallback';
 
 export interface StructuredFallbackOpts<T> {
   /** For logs. */
@@ -244,6 +243,26 @@ export async function runStructuredWithFallback<T>(opts: StructuredFallbackOpts<
         })) ||
         (await generateZenReply({
           system: `${opts.system}\n\nReturn ONLY valid JSON. No markdown fence, no commentary.`,
+          user,
+          maxTokens: opts.maxTokens ?? 8000,
+          temperature: 0.3,
+          timeoutMs: PER_MODEL_TIMEOUT_MS,
+        })) ||
+        /**
+         * NVIDIA last, and only because it is measurably fast at this exact job.
+         *
+         * Probed on this project's own key (scripts/probe-nvidia.mts):
+         * diffusiongemma-26b returned strict JSON in 2.8 s. It wraps the object
+         * in a ```json fence, which costs nothing here — the brace extractor
+         * above was written for exactly that habit.
+         *
+         * A third gateway is not redundancy for its own sake. Gemini's free
+         * tier is FIVE calls per day per model, measured, so on any busy day
+         * the primary is simply gone and everything downstream depends on
+         * whatever else answers.
+         */
+        (await generateNvidiaReply({
+          system: `${opts.system}\n\nReturn ONLY valid JSON. No commentary.`,
           user,
           maxTokens: opts.maxTokens ?? 8000,
           temperature: 0.3,

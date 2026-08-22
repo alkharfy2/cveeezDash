@@ -226,7 +226,28 @@ const NVIDIA_BASE = 'https://integrate.api.nvidia.com/v1';
 // gemma-4-31b-it leads (2026-08-05): 4-case Arabic sales head-to-head — followed the stated-budget
 // rule verbatim («هنعملهولك بـ150ج»), honest identity, clean Egyptian Arabic. ~13s warm; cold
 // starts (2min+) simply hit the timeout and fall through, which is acceptable for a fallback.
-const NVIDIA_DEFAULT_MODELS = ['google/gemma-4-31b-it', 'qwen/qwen3.5-122b-a10b'];
+/**
+ * Ordered by MEASURED availability, not by parameter count.
+ *
+ * Probed against this project's own NVIDIA keys (scripts/probe-nvidia.mts):
+ *
+ *   diffusiongemma-26b   2.8 s text JSON, 2.5 s reading a real CV image
+ *   gemma-4-31b          no response at all — 150 s of streaming, zero tokens
+ *   deepseek-v4-flash    same, with and without its thinking flag
+ *
+ * gemma-4 used to head this list, which meant every call spent its whole
+ * timeout on a model the free tier does not currently serve before reaching one
+ * that does. All three are LISTED by /v1/models on all three keys — the
+ * catalogue is not availability, exactly as with Gemini's retired 2.5 line.
+ *
+ * The dead entries stay, last: they cost one timeout each if the fast one is
+ * ever down, and they come back without a deploy if NVIDIA starts serving them.
+ */
+const NVIDIA_DEFAULT_MODELS = [
+  'google/diffusiongemma-26b-a4b-it',
+  'google/gemma-4-31b-it',
+  'qwen/qwen3.5-122b-a10b',
+];
 
 function nvidiaModels(): string[] {
   const override = process.env.NVIDIA_MODEL;
