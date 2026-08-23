@@ -8,15 +8,21 @@
  * typed their history in three long WhatsApp messages and never uploaded
  * anything — is invisible to every other source.
  *
- * Reuses the existing `extractClientInfo` flow rather than adding a second
- * extraction prompt: it already knows the CVeeez service list, already runs on
- * the rotating Gemini key pool, and already returns Arabic-aware output. A
- * parallel prompt would be a second thing to keep in sync with the service
- * catalogue, and the catalogue is a closed union that pricing and payroll match
- * literally.
+ * Structured with the SAME reader a CV file goes through, so a client who typed
+ * their history into WhatsApp gets the same shape as one who uploaded a PDF —
+ * roles with their own bullets, one skill per line. It used to run only
+ * `extractClientInfo`, the sales webhook's general reader, whose contract is a
+ * "brief summary" and one comma-separated line of skills; a task with no
+ * uploaded CV therefore received none of the structural work the file path got.
+ *
+ * `extractClientInfo` remains the fallback. It is tuned for a sales thread that
+ * may barely discuss a CV, and it is better than nothing when the structurer
+ * finds no career in the conversation at all.
  */
 
 import { extractClientInfo } from '@/ai/flows/whatsapp-ai';
+import { structureCVFromPDFText } from '@/ai/flows/cv-from-pdf-text';
+import { looksLikeCvExtraction, structuredToCvData } from './structured-to-cv-data';
 import { clean } from './sources';
 import type { HarvestCandidates, HarvestField, HarvestNotice } from './types';
 
@@ -49,17 +55,6 @@ export async function fromTranscript(
     });
   }
 
-  let info: Awaited<ReturnType<typeof extractClientInfo>>;
-  try {
-    info = await extractClientInfo({ messages: text });
-  } catch (e) {
-    notices.push({
-      level: 'warn',
-      message: `تعذّر تحليل المحادثة: ${e instanceof Error ? e.message.slice(0, 80) : 'خطأ غير معروف'}`,
-    });
-    return out;
-  }
-
   // 0.6 across the board — visibly below every human-entered source, so the
   // dialog pre-selects a transcript guess ONLY when nothing better exists.
   const push = (field: HarvestField, value: string | undefined) => {
@@ -80,6 +75,55 @@ export async function fromTranscript(
       confidence: 0.6,
     });
   };
+
+  /**
+   * STRUCTURE the chat, the same way a CV file is structured.
+   *
+   * `extractClientInfo` is the sales webhook's general-purpose reader: it
+   * returns `experience` as a "brief summary" and `skills` as one
+   * comma-separated line. That is the flat shape every structural fix this
+   * month was made to escape — pipe headers, per-role bullets, one skill per
+   * line — so a task WITHOUT an uploaded CV silently received none of them.
+   *
+   * That is not a rare corner. Measured on a live order (an ATS CV, English,
+   * paid): no `oldCvUrls` at all, everything harvested from WhatsApp, and the
+   * result was one collapsed role plus a skills field that ran courses,
+   * computer literacy, languages, soft skills and HOBBIES together in a single
+   * blob.
+   *
+   * A transcript is text, and `structureCVFromPDFText` structures CV text — so
+   * both sources now produce the same shape, and everything downstream stops
+   * caring where the data came from. `extractClientInfo` stays the fallback:
+   * it is tuned for a sales chat that may barely mention a CV, and it is
+   * better than nothing when the structurer finds no career in the thread.
+   */
+  let info: Awaited<ReturnType<typeof extractClientInfo>> | null = null;
+  try {
+    const structured = await structureCVFromPDFText({ cvText: text, language: 'en' } as never);
+    if (structured && looksLikeCvExtraction(structured)) {
+      const asData = structuredToCvData(structured);
+      for (const [field, value] of Object.entries(asData)) {
+        push(field as HarvestField, typeof value === 'string' ? value : undefined);
+      }
+      return out;
+    }
+  } catch (e) {
+    notices.push({
+      level: 'info',
+      message: `الهيكلة من المحادثة فشلت — رجعنا للقراءة المبسّطة (${e instanceof Error ? e.message.slice(0, 60) : 'خطأ'})`,
+    });
+  }
+
+  try {
+    info = await extractClientInfo({ messages: text });
+  } catch (e) {
+    notices.push({
+      level: 'warn',
+      message: `تعذّر تحليل المحادثة: ${e instanceof Error ? e.message.slice(0, 80) : 'خطأ غير معروف'}`,
+    });
+    return out;
+  }
+
 
   push('clientName', info.name);
   push('clientJobTitle', info.jobTitle);
