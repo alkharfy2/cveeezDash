@@ -37,8 +37,30 @@ interface Profile {
   experiences?: Role[];
 }
 
-const snap = await db.collection('cv_documents').orderBy('updatedAt', 'desc').limit(300).get();
-console.log(`scanned ${snap.size} cv_documents\n`);
+const all = await db.collection('cv_documents').orderBy('updatedAt', 'desc').limit(300).get();
+
+/**
+ * Count only the document that would actually be DELIVERED for each task.
+ *
+ * `create` used to mint a new id on every rebuild, so tasks carry orphaned
+ * copies — 48 documents across 19 tasks when this was written. Only the newest
+ * is reachable through the app, so counting the rest inflates every defect
+ * figure with CVs nobody will open, and makes remediation look unfinished when
+ * it is done. Ordered newest-first already, so the first sighting of a taskId
+ * is the live one.
+ */
+const seen = new Set<string>();
+const snap = {
+  size: 0,
+  docs: all.docs.filter((d) => {
+    const t = String(d.data()?.taskId || d.id);
+    if (seen.has(t)) return false;
+    seen.add(t);
+    return true;
+  }),
+};
+snap.size = snap.docs.length;
+console.log(`${all.size} documents -> ${snap.size} live (newest per task)\n`);
 
 let noSummary = 0, shreddedSkills = 0, oneRoleDump = 0, noBullets = 0, placeholderName = 0, tooManySkills = 0;
 const worst: string[] = [];
