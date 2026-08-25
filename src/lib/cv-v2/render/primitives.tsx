@@ -145,9 +145,37 @@ function safeImageSrc(raw: string): string {
   const url = raw.trim();
   if (!url) return '';
   if (url.startsWith('data:image/')) return url;
+
   const base = (process.env.NEXT_PUBLIC_R2_PUBLIC_URL || '').trim();
-  if (base && url.startsWith(base)) return url;
-  return '';
+  if (!base) return '';
+  try {
+    /**
+     * Compare the HOST, never the string prefix.
+     *
+     * `startsWith(base)` looked like a lock and was decorative. Both of these
+     * passed it, and both fetch an attacker's server:
+     *
+     *   https://<base>.attacker.dev/payload.png   — a longer hostname
+     *   https://<base>@evil.com/x.png             — <base> is userinfo; the
+     *                                               real host is evil.com
+     *
+     * Parsing gives the browser's own answer to "what host will this actually
+     * contact", which is the only question that matters here.
+     */
+    const u = new URL(url);
+    const allowed = new URL(base);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+    if (u.host === allowed.host) return url;
+    // Refusing is right; refusing INVISIBLY is not. A photo that renders as
+    // nothing with no trace is indistinguishable from a bug in the template,
+    // and someone would go looking in the wrong place for it.
+    console.warn(`[cv-v2] image refused — host not on our bucket: ${u.host}`);
+    return '';
+  } catch {
+    // Not a parseable absolute URL — including protocol-relative "//host/x",
+    // which a browser would resolve against the page and fetch.
+    return '';
+  }
 }
 
 export function Image({ src, source, style }: ImageProps) {

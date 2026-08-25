@@ -140,8 +140,25 @@ export async function POST(req: NextRequest) {
    * is what the button says, and every existing link still opens the document
    * that will actually ship.
    */
+  /**
+   * A DERIVED id, not a random one, for the first document of a task.
+   *
+   * Reusing the id above fixed rebuilds, but the very first build could still
+   * orphan: the lookup and the write are seconds apart (harvest and the model
+   * run in between), so a double-click — or two moderators on the same task —
+   * has both requests see "no document yet" and both mint their own. That is
+   * the same defect the note above describes, entering through the one door it
+   * left open, and a transaction cannot close it because the expensive work
+   * happens in the middle.
+   *
+   * `task_<taskId>` makes the answer independent of timing: concurrent builds
+   * address the SAME document, the later one overwrites the earlier with
+   * equivalent content, and one task can never end up with two CVs again.
+   * Documents already created with random ids keep them and are still found by
+   * the query above, so nothing existing moves.
+   */
   const docRef = existingForTask.empty
-    ? db.collection(CV_DOCUMENTS).doc()
+    ? db.collection(CV_DOCUMENTS).doc(`task_${taskId}`)
     : existingForTask.docs[0].ref;
   const profile = buildProfileFromHarvest({
     ownerId: docRef.id,
@@ -187,7 +204,26 @@ export async function POST(req: NextRequest) {
   }
 
   const isRebuild = !existingForTask.empty;
+
+  /**
+   * Keep ONE step of undo across a rebuild.
+   *
+   * Rebuilding in place is correct — it is what the button promises — but it
+   * also means a good CV is one press away from being replaced by a worse one,
+   * and the harvest and the writer are model calls that do not produce the same
+   * output twice. Before this, that press was final.
+   *
+   * One level, not a version history: it answers "undo that rebuild", which is
+   * the thing a moderator actually needs, without turning every press into
+   * unbounded growth. Skipped when the snapshot is large enough to threaten
+   * Firestore's 1MB document ceiling — losing undo is a nuisance, a write that
+   * starts failing is an outage.
+   */
+  const prior = isRebuild ? existingForTask.docs[0].data()?.document : undefined;
+  const priorFits = prior !== undefined && JSON.stringify(prior).length < 400_000;
+
   await docRef.set({
+    ...(priorFits ? { previousDocument: prior, previousDocumentAt: FieldValue.serverTimestamp() } : {}),
     taskId,
     taskDisplayId: task.taskId || null,
     clientName: task.clientName || null,

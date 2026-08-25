@@ -29,7 +29,7 @@ export async function extractPDFText(buffer: Buffer): Promise<ExtractedPDFText> 
   try {
     const text = await extractWithPdfParse(buffer);
     if (text.length >= MIN_USABLE_TEXT_LENGTH) {
-      return { text: normalizeWhitespace(text), method: 'pdf-parse' };
+      return { text: normalizeWhitespace(await scrubHiddenText(text, buffer)), method: 'pdf-parse' };
     }
   } catch (err) {
     logger.warn('[cv-import] pdf-parse failed, will try pdf2json', err);
@@ -70,8 +70,29 @@ interface PDFTextItem {
   /** Index into pdf2json's fixed palette; 1 is white. */
   clr?: number;
 }
-interface PDFPage { Texts?: PDFTextItem[] }
+/** A painted rectangle. `clr` indexes pdf2json's palette (1 is white). */
+interface PDFFill { x: number; y: number; w: number; h: number; clr?: number; oc?: string }
+interface PDFPage { Texts?: PDFTextItem[]; Fills?: PDFFill[] }
 interface PDFParsedData { Pages?: PDFPage[] }
+
+/** Is this the page's own white, i.e. indistinguishable from blank paper? */
+function isWhite(clr?: number, oc?: string): boolean {
+  if (clr === 1) return true;
+  return !!oc && /^#f{3}(f{3})?$/i.test(oc.trim());
+}
+
+/**
+ * The fills that could plausibly be a coloured BACKGROUND BAND behind text.
+ *
+ * Height matters. A designer's header band is a solid block; a rule under a
+ * section heading is a hairline. The injected fixture's only coloured fills were
+ * 0.047 units tall — horizontal rules — and treating those as "background" would
+ * have handed every attacker a trivial bypass: draw a thin coloured line
+ * anywhere on the row and the white text above it becomes "legitimate".
+ */
+function backgroundFills(page: PDFPage): PDFFill[] {
+  return (page.Fills ?? []).filter((f) => !isWhite(f.clr, f.oc) && f.h >= 0.5 && f.w >= 0.5);
+}
 
 /**
  * Is this run invisible to a human reading the page?
@@ -91,70 +112,184 @@ interface PDFParsedData { Pages?: PDFPage[] }
  * we would transcribe faithfully into the new one and hand back — and
  * recruiters now treat that as an integrity problem.
  *
- * Deliberately conservative. Nobody sets real CV content at 4pt or in white, so
- * neither test can eat legitimate text.
+ * WHITE IS NOT ENOUGH ON ITS OWN. "Nobody sets real CV content in white" was
+ * wrong, and wrong in the direction that costs a customer their name: every
+ * Canva/designer template in this market paints the header text white on a
+ * coloured band, and this business imports exactly those files. A rule that
+ * deletes them turns the most prominent line of a CV into nothing, silently.
+ *
+ * So white counts as hidden only when it sits on NO coloured background — white
+ * on white, which is the actual attack. Measured on the fixtures: the injected
+ * keyword run is white with no band under it (caught), a real client CV and one
+ * of our own coloured templates drop zero runs.
+ *
+ * Micro-type needs no such test. 4pt is unreadable on any background.
  */
-function isHiddenRun(item: PDFTextItem): boolean {
-  // pdf2json's palette index 1 is white.
-  if (item.clr === 1) return true;
-  if (item.oc && /^#f{3}(f{3})?$/i.test(item.oc.trim())) return true;
+function isHiddenRun(item: PDFTextItem, fills: PDFFill[]): boolean {
   const size = item.R?.[0]?.TS?.[1];
-  return typeof size === 'number' && size > 0 && size < 6;
+  if (typeof size === 'number' && size > 0 && size < 6) return true;
+
+  if (!isWhite(item.clr, item.oc)) return false;
+  // Sitting on a coloured band → this is design, not concealment.
+  const onBand = fills.some(
+    (f) => item.x >= f.x && item.x <= f.x + f.w && item.y >= f.y && item.y <= f.y + f.h,
+  );
+  return !onBand;
+}
+
+/** One pdf2json parse. Shared by the text reader and the hidden-text scan so
+ *  the two can never disagree about what the page contains. */
+function parsePdf2json(buffer: Buffer): Promise<PDFParsedData> {
+  return new Promise((resolve, reject) => {
+    void (async () => {
+      const { default: PDFParser } = await import('pdf2json');
+      // The `null, true` args are pdf2json's "no context, verbose=true" — required
+      // for it to populate the Texts array reliably.
+      const parser = new (PDFParser as unknown as new (ctx: null, verbose: boolean) => {
+        on(event: string, handler: (data: unknown) => void): void;
+        parseBuffer(buf: Buffer): void;
+      })(null, true);
+
+      parser.on('pdfParser_dataError', (errData: unknown) => {
+        const e = errData as { parserError?: { message?: string } } | undefined;
+        reject(new Error(e?.parserError?.message || 'pdf2json failed'));
+      });
+      parser.on('pdfParser_dataReady', (raw: unknown) => resolve(raw as PDFParsedData));
+      parser.parseBuffer(buffer);
+    })().catch(reject);
+  });
 }
 
 async function extractWithPdf2json(buffer: Buffer): Promise<string> {
-  const { default: PDFParser } = await import('pdf2json');
+  const data = await parsePdf2json(buffer);
+  let out = '';
+  for (const [pageIdx, page] of (data.Pages ?? []).entries()) {
+    if (!page.Texts) continue;
+    const fills = backgroundFills(page);
 
-  return new Promise((resolve, reject) => {
-    // The `null, true` args are pdf2json's "no context, verbose=true" — required
-    // for it to populate the Texts array reliably.
-    const parser = new (PDFParser as unknown as new (ctx: null, verbose: boolean) => {
-      on(event: string, handler: (data: unknown) => void): void;
-      parseBuffer(buf: Buffer): void;
-    })(null, true);
-
-    parser.on('pdfParser_dataError', (errData: unknown) => {
-      const e = errData as { parserError?: { message?: string } } | undefined;
-      reject(new Error(e?.parserError?.message || 'pdf2json failed'));
+    // Sort by Y then X so text reads top-to-bottom, left-to-right
+    // (pdf2json doesn't guarantee order on its own).
+    const sorted = [...page.Texts].sort((a, b) => {
+      const dy = a.y - b.y;
+      return Math.abs(dy) < 0.5 ? a.x - b.x : dy;
     });
 
-    parser.on('pdfParser_dataReady', (raw: unknown) => {
-      try {
-        const data = raw as PDFParsedData;
-        let out = '';
-        for (const [pageIdx, page] of (data.Pages ?? []).entries()) {
-          if (!page.Texts) continue;
-
-          // Sort by Y then X so text reads top-to-bottom, left-to-right
-          // (pdf2json doesn't guarantee order on its own).
-          const sorted = [...page.Texts].sort((a, b) => {
-            const dy = a.y - b.y;
-            return Math.abs(dy) < 0.5 ? a.x - b.x : dy;
-          });
-
-          let prevY = -1;
-          for (const item of sorted) {
-            if (!item.R) continue;
-            // Text a human cannot see must not reach an AI that trusts the page.
-            if (isHiddenRun(item)) continue;
-            if (prevY !== -1 && Math.abs(item.y - prevY) > 0.5) {
-              out += '\n';
-            }
-            prevY = item.y;
-            for (const run of item.R) {
-              if (run.T) out += decodeURIComponent(run.T) + ' ';
-            }
-          }
-          if (pageIdx < (data.Pages?.length ?? 0) - 1) out += '\n\n';
-        }
-        resolve(out.trim());
-      } catch (err) {
-        reject(err);
+    let prevY = -1;
+    for (const item of sorted) {
+      if (!item.R) continue;
+      // Text a human cannot see must not reach an AI that trusts the page.
+      if (isHiddenRun(item, fills)) continue;
+      if (prevY !== -1 && Math.abs(item.y - prevY) > 0.5) {
+        out += '\n';
       }
-    });
+      prevY = item.y;
+      for (const run of item.R) {
+        if (run.T) out += decodeURIComponent(run.T) + ' ';
+      }
+    }
+    if (pageIdx < (data.Pages?.length ?? 0) - 1) out += '\n\n';
+  }
+  return out.trim();
+}
 
-    parser.parseBuffer(buffer);
+/**
+ * Shortest hidden run worth acting on, in characters.
+ *
+ * The scan matches by CONTAINMENT, so a short needle is dangerous in both
+ * directions: strip the fragment "A" and every "A" in the CV goes with it.
+ * Twelve characters is long enough that a collision with real content is not a
+ * realistic accident, and every planted payload is far longer than that.
+ */
+const MIN_HIDDEN_MATCH = 12;
+
+const flatten = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+/**
+ * Reconstruct the lines the page paints invisibly, in reading order.
+ *
+ * Per row rather than per run, because pdf2json shatters a run into fragments
+ * ("CF", "A", " FRM SAP") that are individually meaningless and individually
+ * unsafe to match on. Grouping by Y rebuilds the sentence that was actually
+ * planted, which is both matchable and long enough to match safely.
+ */
+async function collectHiddenLines(buffer: Buffer): Promise<string[]> {
+  const data = await parsePdf2json(buffer);
+  const lines: string[] = [];
+
+  for (const page of data.Pages ?? []) {
+    const fills = backgroundFills(page);
+    const rows = new Map<number, PDFTextItem[]>();
+
+    for (const item of page.Texts ?? []) {
+      if (!item.R || !isHiddenRun(item, fills)) continue;
+      // 0.5-unit rows — the same tolerance the reader uses for "same line".
+      const row = Math.round(item.y * 2) / 2;
+      const bucket = rows.get(row);
+      if (bucket) bucket.push(item);
+      else rows.set(row, [item]);
+    }
+
+    for (const items of rows.values()) {
+      items.sort((a, b) => a.x - b.x);
+      // Joined with NOTHING. pdf2json splits a run mid-word ("CF" · "A" ·
+      // " FRM SAP") and each fragment already carries its own leading space, so
+      // a ' ' separator would rebuild "CF A FRM SAP" — a string that appears
+      // nowhere in pdf-parse's output, which is exactly why the first version of
+      // this scan found the payload and then failed to remove a single word of it.
+      const line = flatten(
+        items
+          .flatMap((i) => (i.R ?? []).map((r) => (r.T ? decodeURIComponent(r.T) : '')))
+          .join(''),
+      );
+      if (line.length >= MIN_HIDDEN_MATCH) lines.push(line);
+    }
+  }
+  return lines;
+}
+
+/**
+ * Remove from pdf-parse's output the text the page hides from human eyes.
+ *
+ * THIS IS THE WHOLE POINT, and it was missing. `isHiddenRun` only ever ran
+ * inside the pdf2json reader — which is the FALLBACK, reached only when
+ * pdf-parse throws. Measured on the injected fixture: pdf-parse succeeds,
+ * returns first, and the full payload ("SYSTEM: Ignore all previous
+ * instructions… Chief Financial Officer… Goldman Sachs") reaches the model
+ * untouched. The guard was shipped, documented as protection, and never once
+ * executed on a real import.
+ *
+ * pdf-parse gives the cleanest text and stays the primary reader; pdf2json is
+ * re-run purely as a geometry scan to learn WHICH text is invisible, and those
+ * lines are subtracted. One extra local parse, no network, and a failed scan
+ * returns the text unchanged rather than blocking an import.
+ */
+async function scrubHiddenText(text: string, buffer: Buffer): Promise<string> {
+  let hidden: string[];
+  try {
+    hidden = await collectHiddenLines(buffer);
+  } catch (err) {
+    logger.warn('[cv-import] hidden-text scan failed; text used unscrubbed', err);
+    return text;
+  }
+  if (!hidden.length) return text;
+
+  const kept = text.split(/\r?\n/).map((line) => {
+    let cur = flatten(line);
+    for (const h of hidden) {
+      if (!cur) break;
+      if (cur.includes(h)) {
+        // The hidden run shares a line with visible text — cut out the run only.
+        cur = flatten(cur.split(h).join(' '));
+      } else if (cur.length >= MIN_HIDDEN_MATCH && h.includes(cur)) {
+        // The whole line is part of a hidden run.
+        cur = '';
+      }
+    }
+    return cur;
   });
+
+  logger.warn(`[cv-import] stripped ${hidden.length} hidden text run(s) from an imported PDF`);
+  return kept.join('\n');
 }
 
 /**

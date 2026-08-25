@@ -60,6 +60,19 @@ function splitList(v: string | undefined, limit: number): string[] {
       out.length > 0 && (
         // "and specifications", "or equivalent", "و التسليم" — a conjunction
         // opening an item means the comma before it was serial, not a boundary.
+        //
+        // The SPACE is required, and that deliberately excludes Arabic's
+        // attached waw ("والمواصفات"). Tempting to add, and wrong: the same
+        // surface form carries both meanings, and the one this would break is
+        // the commoner of the two.
+        //
+        //   «إعداد مستندات، والقواعد، والمواصفات»  -> ONE skill, split today
+        //   «أوتوكاد، وإكسل، وبريمافيرا»            -> THREE skills, correct today
+        //
+        // English has case to tell them apart; Arabic has nothing here. Since
+        // the structured extractor now emits one skill per LINE, comma-splitting
+        // only ever sees legacy or hand-typed data — so the safe default is to
+        // split, and merging would corrupt correct lists to rescue stale ones.
         /^(and|or|و|أو)\s/i.test(part)
         // "…, rules, …" — a lowercase start inside an otherwise capitalised
         // list is the tail of the previous phrase.

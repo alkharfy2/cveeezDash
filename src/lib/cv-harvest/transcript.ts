@@ -105,7 +105,25 @@ export async function fromTranscript(
       for (const [field, value] of Object.entries(asData)) {
         push(field as HarvestField, typeof value === 'string' ? value : undefined);
       }
-      return out;
+      /**
+       * Return only on a RESULT WORTH KEEPING, not merely on a call that
+       * returned.
+       *
+       * The structurer covers a superset of the fields the chat reader does, so
+       * a rich result makes the second call pure cost. But `looksLikeCvExtraction`
+       * asks whether the output is CV-SHAPED, not whether it is full — a thread
+       * where the client mentioned one job title and their city passes it and
+       * yields two fields. Returning there threw away the reader that is
+       * actually tuned for conversational asides ("أنا من السعودية", an email
+       * typed mid-chat), for no reason other than that the first call did not
+       * throw.
+       *
+       * Both sets of candidates can coexist: `push` appends, the dialog shows
+       * each with its origin, and a moderator picks. So the only thing at stake
+       * is one model call, spent solely on the thin results that need it.
+       */
+      const filled = Object.keys(out).length;
+      if (filled >= 5 && out.clientName && out.clientExperience) return out;
     }
   } catch (e) {
     notices.push({
