@@ -139,7 +139,27 @@ export default function TaskCvPage() {
       const fabrications = (json.violations ?? []).filter(
         (v: { kind?: string }) => v?.kind !== 'bulletLoss',
       );
-      if (fabrications.length > 0) return;
+      /**
+       * REFUSING IS RIGHT. REFUSING IN SILENCE IS NOT.
+       *
+       * Every exit in this function used to be a bare `return`, and each one
+       * leaves the raw transcription on screen looking finished — same fonts,
+       * same template, complete. Nothing distinguishes "the writer improved
+       * this" from "the writer was rejected and you are looking at the client's
+       * own old CV reformatted", which is not what they paid for.
+       *
+       * Measured consequence: five live English orders shipped as raw Arabic
+       * transcriptions, every one of them with the writer never applied.
+       */
+      if (fabrications.length > 0) {
+        toast({
+          variant: 'destructive',
+          title: 'الكتابة اتّرفضت — الذكاء كتب حاجة مش في المصدر',
+          description: `${fabrications.length} مخالفة. السيرة اللي قدامك هي نسخة العميل القديمة مش إعادة كتابة — افتح «اكتب السيرة بالذكاء» وراجع.`,
+          duration: 20_000,
+        });
+        return;
+      }
 
       const applied = await apiFetch('/api/cv/write/apply', {
         method: 'POST',
@@ -155,7 +175,15 @@ export default function TaskCvPage() {
           structured: json.structured,
         }),
       });
-      if (!applied.ok) return;
+      if (!applied.ok) {
+        toast({
+          variant: 'destructive',
+          title: 'الكتابة نجحت بس الحفظ فشل',
+          description: `الحفظ رجع ${applied.status}. اللي قدامك النسخة القديمة — جرّب «اكتب السيرة بالذكاء» تاني.`,
+          duration: 15_000,
+        });
+        return;
+      }
       const out = await applied.json();
       if (out?.document) setDocument(out.document as CvDoc);
 
@@ -197,9 +225,15 @@ export default function TaskCvPage() {
           duration: 20_000,
         });
       }
-    } catch {
-      // Best-effort. A failed auto-write leaves the transcription in place,
-      // which is worse but not broken, and the manual path is untouched.
+    } catch (e) {
+      // Best-effort, and SAID OUT LOUD. Leaving the transcription in place is
+      // the safe behaviour; leaving it in place without a word is how it ships.
+      toast({
+        variant: 'destructive',
+        title: 'الكتابة بالذكاء ماتمّتش',
+        description: `${e instanceof Error ? e.message.slice(0, 70) : 'خطأ'} — اللي قدامك نسخة العميل القديمة، مش إعادة كتابة.`,
+        duration: 15_000,
+      });
     } finally {
       setWriting(false);
     }
@@ -227,6 +261,20 @@ export default function TaskCvPage() {
       setDocument(json.document);
       const doc = json.document as CvDoc;
       setLanguage(doc.language === 'en' ? 'en' : 'ar');
+
+      // Raw harvest output can already be in the wrong language before the
+      // writer ever runs — that is the shape every measured case had. Surfaced
+      // at creation as well as after writing, because a document that is never
+      // written would otherwise never be checked.
+      const newMism = json.languageMismatch as { arabicValues: number; totalValues: number } | null;
+      if (newMism) {
+        toast({
+          variant: 'destructive',
+          title: 'الطلب إنجليزي بس البيانات عربي',
+          description: `${newMism.arabicValues} من ${newMism.totalValues} قيمة عربية. «اكتب السيرة بالذكاء» هي اللي هتترجمها — متسلّمش قبلها.`,
+          duration: 20_000,
+        });
+      }
 
       // A BRAND-NEW document is a transcription of the client's old CV, and a
       // transcription is not what they paid for. Write it immediately, without

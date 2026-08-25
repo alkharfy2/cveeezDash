@@ -18,6 +18,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { DocumentSchema } from '@/lib/cv-v2/schema';
 import { PRESETS, AVAILABLE_PRESET_IDS } from '@/lib/cv-v2/presets';
 import { buildProfileFromHarvest } from '@/lib/cv-harvest/to-profile';
+import { detectLanguageMismatch } from '@/lib/cv-harvest/written-to-profile';
 import { CV_DOCUMENTS } from '@/lib/cv-harvest/cv-documents';
 import type { CvDataInput } from '@/lib/funnel/completeness';
 
@@ -239,5 +240,23 @@ export async function POST(req: NextRequest) {
     renderCount: 0,
   });
 
-  return NextResponse.json({ ok: true, docId: docRef.id, reused: false, document: parsed.data });
+  return NextResponse.json({
+    ok: true,
+    docId: docRef.id,
+    reused: false,
+    document: parsed.data,
+    /**
+     * CHECKED HERE TOO, and here is where it actually matters.
+     *
+     * The same check was first added only to /api/cv/write/apply. Measured
+     * against live data immediately afterwards: all five English orders that
+     * came out in Arabic had `aiWrittenAt` unset — the writer had never run on
+     * any of them. They are raw harvest output, they never touch the apply
+     * route, and the check could not have fired on a single one of the
+     * documents it was written for.
+     *
+     * A guard on a path the affected case does not take is not a guard.
+     */
+    languageMismatch: detectLanguageMismatch(parsed.data.profile, parsed.data.language),
+  });
 }
