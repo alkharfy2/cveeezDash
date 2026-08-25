@@ -56,6 +56,71 @@ export function normForMatch(s: string): string {
 }
 
 /**
+ * Month names as a client might write them, indexed by month number.
+ *
+ * English name, English abbreviation, and the two Arabic naming systems both
+ * Egypt and the Gulf use — a Cairo client writes «يناير» and a Levantine one
+ * «كانون الثاني», and a CV crosses those markets constantly. Values are already
+ * normalised the way `normForMatch` normalises (ة→ه, ى→ي, alef folded).
+ */
+const MONTH_FORMS: string[][] = [
+  ['january', 'jan', 'يناير', 'كانون الثاني'],
+  ['february', 'feb', 'فبراير', 'شباط'],
+  ['march', 'mar', 'مارس', 'اذار'],
+  ['april', 'apr', 'ابريل', 'نيسان'],
+  ['may', 'مايو', 'ايار'],
+  ['june', 'jun', 'يونيو', 'يونيه', 'حزيران'],
+  ['july', 'jul', 'يوليو', 'يوليه', 'تموز'],
+  ['august', 'aug', 'اغسطس', 'اب'],
+  ['september', 'sep', 'sept', 'سبتمبر', 'ايلول'],
+  ['october', 'oct', 'اكتوبر', 'تشرين الاول'],
+  ['november', 'nov', 'نوفمبر', 'تشرين الثاني'],
+  ['december', 'dec', 'ديسمبر', 'كانون الاول'],
+];
+
+/** The month a normalised date string names, 1-12, or null. */
+function monthOf(normalised: string): number | null {
+  for (const [i, forms] of MONTH_FORMS.entries()) {
+    // Word-boundary-free on purpose: \b does not work against Arabic letters,
+    // and a bare `includes` would match "mar" inside "march" harmlessly here
+    // because the longest form is tried within the same month's own list.
+    if (forms.some((f) => normalised.includes(f))) return i + 1;
+  }
+  // "10/2025", "10-2025", "2025/10" — a bare month number beside a year.
+  const m = normalised.match(/(?:^|[^0-9])(0?[1-9]|1[0-2])\s*[/\-.]\s*(19|20)\d{2}/)
+    ?? normalised.match(/(19|20)\d{2}\s*[/\-.]\s*(0?[1-9]|1[0-2])(?:[^0-9]|$)/);
+  if (m) return Number(m[1].length === 4 ? m[2] : m[1]);
+  return null;
+}
+
+/**
+ * Does the source state this date, however the client chose to write it?
+ *
+ * The year must appear — a year the client never mentioned is a fabricated
+ * date, and that is the thing worth blocking a CV over. The month only has to
+ * appear in SOME form: as its English name, its abbreviation, either Arabic
+ * name, or as a number beside that year. A date with no month is verified by
+ * its year alone, which is all the client gave.
+ */
+function dateStatedInSource(raw: string, source: string): boolean {
+  const n = normForMatch(raw);
+  const year = n.match(/(19|20)\d{2}/)?.[0];
+  if (!year || !source.includes(year)) return false;
+
+  const month = monthOf(n);
+  if (month === null) return true; // year-only date, and the year checks out
+
+  const forms = MONTH_FORMS[month - 1];
+  if (forms.some((f) => source.includes(f))) return true;
+  // The month as a number next to that year, in either order.
+  const mm = String(month);
+  const padded = mm.padStart(2, '0');
+  return new RegExp(
+    `(?:${mm}|${padded})\\s*[/\\-.]\\s*${year}|${year}\\s*[/\\-.]\\s*(?:${mm}|${padded})`,
+  ).test(source);
+}
+
+/**
  * Numbers that carry no claim.
  *
  * Years and small counts show up constantly in ordinary prose ("2 years",
@@ -253,6 +318,32 @@ export function verifyNoFabrication(input: VerifyInput): VerifyResult {
     if (/^(present|حتى الآن|حتى الان)$/i.test(v)) return;
     const n = normForMatch(v);
     if (source.includes(n)) return;
+
+    /**
+     * COMPARE THE DATE, NOT THE SPELLING OF IT.
+     *
+     * A literal match asks the client to have written the date in the same
+     * words the structuring pass chose — and for an English CV that pass is
+     * asked to output English month names, while the client typed Arabic. So
+     * the check fired on correct output for three of the four ways a real date
+     * is actually written:
+     *
+     *   client «شهر ١٠ / ٢٠٢٥»   → "October 2025"   flagged
+     *   client «10/2025»          → "Oct 2025"       flagged
+     *   client «أكتوبر ٢٠٢٥»      → "October 2025"   flagged
+     *   client "October 2025"     → "October 2025"   passed
+     *
+     * A `date` violation blocks the whole rewrite, so an Egyptian or Gulf
+     * client writing a date the ordinary way had their CV silently refused and
+     * shipped as the raw transcription they arrived with. That is the same
+     * shape as every other guard this project has had to narrow: it fired on a
+     * CATEGORY — dates not typed in English — not on wrong dates.
+     *
+     * So resolve both sides to (month, year) and ask whether the SOURCE states
+     * that month and year in any of its forms. A fabricated date still fails,
+     * because the client never wrote that year, or never that month.
+     */
+    if (dateStatedInSource(v, source)) return;
     /**
      * Try the parts too: a source saying "Sep/2020" legitimately becomes
      * "Sep 2020", and demanding the joined form would flag correct output.
