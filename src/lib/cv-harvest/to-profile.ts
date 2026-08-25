@@ -117,7 +117,7 @@ const ASKS_US =
 const MENTIONS_THE_DOCUMENT =
   /(^|\s)(cv|c\.?v\.?|السي\s*في|السيره|السيرة|سيرتي|سيره ذاتيه|سيرة ذاتية)(\s|$)/i;
 
-function isInstructionToUs(line: string): boolean {
+export function isInstructionToUs(line: string): boolean {
   const s = line.trim();
   if (ASKS_US.test(s)) return true;
   // A line about the document that is too short to be a job description.
