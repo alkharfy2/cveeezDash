@@ -26,6 +26,7 @@ import {
   getClient,
   isAllowedRedirectUri,
   isStaticToken,
+  redirectUriMatchesRegistered,
   resourceToRole,
   type McpRole,
 } from '@/lib/mcp/oauth';
@@ -99,40 +100,6 @@ function resolveRole(params: AuthorizeParams): McpRole {
   return 'viewer';
 }
 
-function isLoopbackHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return host === 'localhost' || host === '127.0.0.1' || host === '::1';
-}
-
-/**
- * Registered-redirect comparison. Exact match on scheme + host + path; the port
- * is ignored for loopback addresses only, as required by RFC 8252 §7.3 (Claude
- * Code picks an ephemeral port at runtime).
- */
-function redirectUriAllowed(candidate: string, registered: string[]): boolean {
-  let want: URL;
-  try {
-    want = new URL(candidate);
-  } catch {
-    return false;
-  }
-  if (want.hash.length > 0) return false;
-
-  return registered.some((entry) => {
-    let have: URL;
-    try {
-      have = new URL(entry);
-    } catch {
-      return false;
-    }
-    if (have.protocol !== want.protocol) return false;
-    if (have.hostname.toLowerCase() !== want.hostname.toLowerCase()) return false;
-    if (have.pathname !== want.pathname) return false;
-    if (!isLoopbackHost(want.hostname) && have.port !== want.port) return false;
-    return true;
-  });
-}
-
 type Validation =
   | { kind: 'fatal'; title: string; detail: string }
   | { kind: 'redirectable'; error: string; description: string }
@@ -168,7 +135,7 @@ async function validate(params: AuthorizeParams): Promise<Validation> {
       detail: `العنوان ${params.redirectUri} غير مسموح به، ولن يتم التحويل إليه.`,
     };
   }
-  if (!redirectUriAllowed(params.redirectUri, client.redirectUris)) {
+  if (!redirectUriMatchesRegistered(params.redirectUri, client.redirectUris)) {
     return {
       kind: 'fatal',
       title: 'عنوان إعادة توجيه غير مُسجَّل',

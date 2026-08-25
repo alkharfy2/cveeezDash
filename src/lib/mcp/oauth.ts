@@ -210,13 +210,56 @@ function isLoopbackHostname(hostname: string): boolean {
 }
 
 /**
- * Host allowlist for redirect URIs. Registration and code-mint accept ONLY:
- *   (a) https on an approved Claude host — `claude.ai`, `www.claude.ai`, `claude.com`,
- *       `www.claude.com`, or any `*.claude.ai` / `*.claude.com` subdomain; or
- *   (b) http on a loopback host — `localhost`, `127.0.0.1`, `[::1]`/`::1` (any port).
- * A fragment is always rejected (RFC 6749 §3.1.2). Everything else is refused, so a
- * self-registered client can never turn our consent page into a token-phishing
- * endpoint pointed at an attacker-controlled redirect.
+ * Redirect-URI host allowlist, configurable via the `ALLOWED_OAUTH_REDIRECT_HOSTS`
+ * environment variable (comma-separated bare hosts). This is what lets connectors
+ * other than Claude — ChatGPT, Gemini, … — register without a code change: add their
+ * redirect host to the env var and redeploy. When the env var is unset/empty, the
+ * default below is used.
+ */
+const DEFAULT_ALLOWED_REDIRECT_HOSTS = [
+  'claude.ai',
+  'claude.com',
+  'chatgpt.com',
+  'chat.openai.com',
+  'openai.com',
+];
+
+/** Reduce a configured entry to a bare lowercase host (tolerates a pasted URL or port). */
+function normalizeAllowedHost(entry: string): string {
+  let h = entry.trim().toLowerCase();
+  if (!h) return '';
+  if (h.includes('://')) {
+    try {
+      h = new URL(h).hostname.toLowerCase();
+    } catch {
+      return '';
+    }
+  }
+  h = h.replace(/\/.*$/, ''); // strip any path
+  h = h.replace(/:\d+$/, ''); // strip any port
+  return h;
+}
+
+/** The current allowed redirect hosts: ALLOWED_OAUTH_REDIRECT_HOSTS, else the default. */
+function allowedRedirectHosts(): string[] {
+  const raw = (process.env.ALLOWED_OAUTH_REDIRECT_HOSTS || '').trim();
+  const list = raw
+    ? raw.split(',').map(normalizeAllowedHost).filter((h) => h.length > 0)
+    : [];
+  return list.length > 0 ? list : DEFAULT_ALLOWED_REDIRECT_HOSTS;
+}
+
+/**
+ * Host allowlist for redirect URIs. Registration, the consent page and code-mint accept:
+ *   (a) an https URL whose host EXACTLY EQUALS, or is a subdomain of, one of the configured
+ *       allowed hosts (see `allowedRedirectHosts` / ALLOWED_OAUTH_REDIRECT_HOSTS); or
+ *   (b) an http URL on a loopback host — `localhost`, `127.0.0.1`, `[::1]`/`::1` (any port),
+ *       for local development.
+ * Validation is HOST-ONLY (never the path — connectors like OpenAI change their callback
+ * path), and a fragment (#) is always rejected (RFC 6749 §3.1.2). Matching is exact-host or
+ * subdomain, never an open wildcard, so `evilchatgpt.com` and `chatgpt.com.evil.com` are
+ * both refused. Everything else is denied, so a self-registered client can never turn our
+ * consent page into a token-phishing endpoint pointed at an attacker-controlled host.
  */
 export function isAllowedRedirectUri(uri: string): boolean {
   if (typeof uri !== 'string' || !uri.trim()) return false;
@@ -231,10 +274,7 @@ export function isAllowedRedirectUri(uri: string): boolean {
   const host = parsed.hostname.toLowerCase();
 
   if (parsed.protocol === 'https:') {
-    if (host === 'claude.ai' || host === 'www.claude.ai' || host === 'claude.com' || host === 'www.claude.com') {
-      return true;
-    }
-    return host.endsWith('.claude.ai') || host.endsWith('.claude.com');
+    return allowedRedirectHosts().some((allowed) => host === allowed || host.endsWith('.' + allowed));
   }
 
   if (parsed.protocol === 'http:') {
@@ -245,12 +285,15 @@ export function isAllowedRedirectUri(uri: string): boolean {
 }
 
 /**
- * Component-wise match of a candidate redirect against a client's registered set:
- * scheme + host + path must be identical; the port is ignored for loopback hosts only
- * (RFC 8252 §7.3 — Claude Code binds an ephemeral localhost port at runtime, so an
- * exact-string compare would reject its callback). A fragment on the candidate is
- * rejected. Registration, the authorize consent page, and code-mint all rely on this
- * one definition so they can never disagree.
+ * Match a candidate redirect against a client's registered set.
+ *   - Non-loopback: EXACT match on the canonical URI (scheme + host + port + path + query
+ *     all identical). A connector like ChatGPT registers one fixed callback and re-sends
+ *     it verbatim, so nothing looser is needed, and an exact match closes the door on a
+ *     registered-but-then-mutated redirect being reused for a different endpoint.
+ *   - Loopback (RFC 8252 §7.3): the port is ignored (Claude Code binds an ephemeral
+ *     localhost port at runtime), matching scheme + host + path only.
+ * A fragment on the candidate is rejected. Registration, the authorize consent page, and
+ * code-mint all rely on this one definition so they can never disagree.
  */
 export function redirectUriMatchesRegistered(candidate: string, registered: string[]): boolean {
   let want: URL;
@@ -261,6 +304,9 @@ export function redirectUriMatchesRegistered(candidate: string, registered: stri
   }
   if (want.hash.length > 0) return false;
 
+  const wantIsLoopback = isLoopbackHostname(want.hostname);
+  const wantCanonical = want.toString();
+
   return registered.some((entry) => {
     let have: URL;
     try {
@@ -268,11 +314,16 @@ export function redirectUriMatchesRegistered(candidate: string, registered: stri
     } catch {
       return false;
     }
-    if (have.protocol !== want.protocol) return false;
-    if (have.hostname.toLowerCase() !== want.hostname.toLowerCase()) return false;
-    if (have.pathname !== want.pathname) return false;
-    if (!isLoopbackHostname(want.hostname) && have.port !== want.port) return false;
-    return true;
+    if (!wantIsLoopback) {
+      // Exact canonical string match for a real (non-loopback) redirect.
+      return have.toString() === wantCanonical;
+    }
+    // Loopback: scheme + host + path, port ignored.
+    return (
+      have.protocol === want.protocol &&
+      have.hostname.toLowerCase() === want.hostname.toLowerCase() &&
+      have.pathname === want.pathname
+    );
   });
 }
 
@@ -285,7 +336,7 @@ function assertValidRedirectUri(uri: unknown): string {
   if (!isAllowedRedirectUri(trimmed)) {
     throw oauthError(
       'invalid_redirect_uri',
-      `redirect_uri must be https on an approved Claude host, or http on loopback (localhost/127.0.0.1/[::1]), with no fragment: ${uri}`,
+      `redirect_uri must be an https URL on an allowed host (configured via ALLOWED_OAUTH_REDIRECT_HOSTS), or http on loopback (localhost/127.0.0.1/[::1]), with no fragment: ${uri}`,
     );
   }
   return new URL(trimmed).toString();

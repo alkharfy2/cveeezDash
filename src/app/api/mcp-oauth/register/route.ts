@@ -87,7 +87,7 @@ export async function POST(req: Request): Promise<Response> {
       {
         error: 'invalid_redirect_uri',
         error_description:
-          'redirect_uris must be a non-empty array of https URLs on an allowed host (claude.ai / claude.com) or http loopback URLs, without a fragment.',
+          'redirect_uris must be a non-empty array of https URLs on an allowed host, or http loopback URLs, without a fragment. Allowed hosts are configured via the ALLOWED_OAUTH_REDIRECT_HOSTS environment variable.',
       },
       400,
     );
