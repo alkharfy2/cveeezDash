@@ -222,6 +222,8 @@ const DEFAULT_ALLOWED_REDIRECT_HOSTS = [
   'chatgpt.com',
   'chat.openai.com',
   'openai.com',
+  // Google / Gemini custom-connector OAuth redirect host.
+  'oauth-redirect.googleusercontent.com',
 ];
 
 /** Reduce a configured entry to a bare lowercase host (tolerates a pasted URL or port). */
