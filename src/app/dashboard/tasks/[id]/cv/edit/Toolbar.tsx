@@ -92,6 +92,17 @@ export function Toolbar() {
   // (no uid / no doc id) can't snapshot to Firestore, so the confirm modal is
   // their only guard (unchanged).
   const handleReset = async () => {
+    /**
+     * Did the checkpoint actually land?
+     *
+     * The toast below promised "you can restore the previous version" no matter
+     * what happened above it — and the save it depends on was rejected by
+     * firestore.rules on every single attempt, so that promise was never once
+     * true. A moderator reset the editor, read that they were covered, and had
+     * lost the work outright. Saving now works, but a failed save must never
+     * again be reported as a successful one.
+     */
+    let checkpointed = false;
     if (user?.uid && document.id) {
       try {
         await saveVersion(user.uid, document.id, {
@@ -101,6 +112,7 @@ export function Toolbar() {
           document,
           source: 'manual',
         });
+        checkpointed = true;
       } catch {
         // Best-effort — never block the reset over a failed checkpoint.
       }
@@ -108,12 +120,22 @@ export function Toolbar() {
     reset();
     setResetOpen(false);
     if (user?.uid && document.id) {
-      toast({
-        title: isAr ? 'تمت إعادة الضبط' : 'Editor reset',
-        description: isAr
-          ? 'تقدر تسترجع النسخة القديمة من سجل النسخ.'
-          : 'You can restore the previous version from Version History.',
-      });
+      toast(
+        checkpointed
+          ? {
+              title: isAr ? 'تمت إعادة الضبط' : 'Editor reset',
+              description: isAr
+                ? 'تقدر تسترجع النسخة القديمة من سجل النسخ.'
+                : 'You can restore the previous version from Version History.',
+            }
+          : {
+              variant: 'destructive',
+              title: isAr ? 'تمت إعادة الضبط بدون نسخة احتياطية' : 'Reset without a checkpoint',
+              description: isAr
+                ? 'مقدرناش نحفظ نسخة قبل إعادة الضبط — النسخة القديمة مش موجودة في السجل.'
+                : 'The pre-reset snapshot could not be saved — there is nothing to restore.',
+            },
+      );
     }
   };
 

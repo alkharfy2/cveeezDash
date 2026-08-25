@@ -34,6 +34,9 @@ type Tone = CoverLetterInput['tone'];
 export function CoverLetterPanel() {
   const profile = useEditor((s) => s.profile);
   const language = useEditor((s) => s.language);
+  // A letter is stored under the CV it was written for, so the save needs the
+  // document id — not the author's uid, which the server derives from the token.
+  const docId = useEditor((s) => s.document.id);
   const { user } = useAuth();
   const { allowed, openPaywall } = useEntitlement('ai_cover_letter');
   // Saving cover letters to the cloud is a gated feature — Free tier can
@@ -153,7 +156,7 @@ export function CoverLetterPanel() {
         createdAt,
         updatedAt: now,
       };
-      await saveCoverLetter(user.uid, letter);
+      await saveCoverLetter(docId, letter);
       setSavedId(id);
       setSavedCreatedAt(createdAt);
       setSaveStatus('saved');
