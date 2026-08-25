@@ -179,6 +179,24 @@ export default function TaskCvPage() {
           duration: 15_000,
         });
       }
+
+      /**
+       * An English order that came out in Arabic — say so.
+       *
+       * The bilingual mirror fills an empty English side from the Arabic one,
+       * so an English CV built from Arabic source data renders complete and
+       * looks finished. It reached clients that way. Nothing detected it, so
+       * the only reader who ever noticed was the client.
+       */
+      const mism = out?.languageMismatch as { arabicValues: number; totalValues: number } | null;
+      if (mism) {
+        toast({
+          variant: 'destructive',
+          title: 'الطلب إنجليزي بس السيرة طلعت عربي',
+          description: `${mism.arabicValues} من ${mism.totalValues} قيمة اتكتبت بالعربي. البيانات المجمّعة عربية ومفيش خطوة ترجمة — راجعها قبل التسليم.`,
+          duration: 20_000,
+        });
+      }
     } catch {
       // Best-effort. A failed auto-write leaves the transcription in place,
       // which is worse but not broken, and the manual path is untouched.

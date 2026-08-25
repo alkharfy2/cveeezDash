@@ -71,6 +71,105 @@ export function normalizeEndDate(raw: string | null | undefined, language: 'en' 
 }
 
 
+/**
+ * Is this English document actually written in Arabic?
+ *
+ * `filled()` above copies the Arabic side onto an empty English one, on purpose
+ * — a reader seeing Arabic beats a blank line or a row of ▯. But nothing in the
+ * system ever NOTICED when that happened to a whole document, and the failure
+ * is the one the owner reported from live orders: an English CV that comes out
+ * entirely in Arabic, every time it is rebuilt. The source data was Arabic, no
+ * translation step exists, and the mirror quietly made it look deliberate.
+ *
+ * A PROPORTION, never a single hit. An English CV routinely carries an Arabic
+ * proper noun — a company or a university that has no English name — and
+ * flagging those would fire on almost every real Egyptian CV, which is the same
+ * mistake as a guard that blocks an entire category. What is diagnostic is that
+ * MOST of the English side is Arabic: that is not a proper noun, that is an
+ * untranslated document.
+ *
+ * Only English documents are checked. Latin text inside an Arabic CV is normal
+ * (job titles, tools, company names) and says nothing about translation.
+ *
+ * Reports; does not block. The moderator can still ship it — sometimes an
+ * Arabic CV under an English order is what the client actually wanted — but
+ * they now find out before the client does.
+ */
+export interface LanguageMismatch {
+  /** Values whose English side is Arabic. */
+  arabicValues: number;
+  /** Values examined. */
+  totalValues: number;
+  /** A few of the offending values, for the message. */
+  samples: string[];
+}
+
+export function detectLanguageMismatch(
+  profile: unknown,
+  language: 'en' | 'ar' | 'bilingual',
+): LanguageMismatch | null {
+  if (language !== 'en') return null;
+
+  let arabicValues = 0;
+  let totalValues = 0;
+  const samples: string[] = [];
+
+  /**
+   * Walks the profile generically looking for `{en, ar}` pairs rather than
+   * naming fields. The schema gains sections regularly (courses, languages,
+   * certifications…) and a hand-listed set would silently stop covering the new
+   * ones — the defect this whole check exists to catch.
+   */
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+
+    const obj = node as Record<string, unknown>;
+    if (typeof obj.en === 'string' && typeof obj.ar === 'string') {
+      const en = obj.en.trim();
+      const ar = obj.ar.trim();
+      // Empty on both sides is an absent field, not a language problem.
+      if (!en && !ar) return;
+      totalValues++;
+      /**
+       * TWO ways a value ends up Arabic on an English page, and the first is
+       * the common one.
+       *
+       * An EMPTY English side is not a blank on the page — the render layer
+       * resolves bilingual text as `en || ar`, so it prints the Arabic. That is
+       * the shape every harvest-built document has: mapPdfToProfile files an
+       * Arabic value under `ar` and leaves `en` untouched.
+       *
+       * A FILLED English side carrying Arabic is the writer path, where
+       * `filled()` has already mirrored it across.
+       *
+       * The first version of this check only looked for the second, so it
+       * examined a handful of values on a document made almost entirely of the
+       * first, fell under the minimum, and reported nothing — on exactly the
+       * documents it was written to catch. Measured against live data: 20
+       * English orders, zero flagged, and the check was the reason.
+       */
+      if (!en || hasArabic(en)) {
+        arabicValues++;
+        if (samples.length < 3) samples.push((ar || en).slice(0, 40));
+      }
+      return;
+    }
+    Object.values(obj).forEach(walk);
+  };
+  walk(profile);
+
+  // Under ten values there is not enough of a document to judge, and a short CV
+  // with two Arabic company names would otherwise read as 100% untranslated.
+  if (totalValues < 10) return null;
+  return arabicValues / totalValues >= 0.5
+    ? { arabicValues, totalValues, samples }
+    : null;
+}
+
 /** Does this string contain Arabic script? */
 function hasArabic(s: string): boolean {
   return /[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]/.test(s);

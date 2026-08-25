@@ -18,7 +18,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { DocumentSchema } from '@/lib/cv-v2/schema';
 import { CV_DOCUMENTS } from '@/lib/cv-harvest/cv-documents';
-import { assembleProfileFromWritten } from '@/lib/cv-harvest/written-to-profile';
+import { assembleProfileFromWritten, detectLanguageMismatch } from '@/lib/cv-harvest/written-to-profile';
 import { pruneEmptyBlocks } from '@/lib/cv-harvest/prune-empty-blocks';
 import type { WriteOutput } from '@/ai/flows/cv-write-content';
 
@@ -200,5 +200,16 @@ export async function POST(req: NextRequest) {
     // to know it was hidden for lack of data, not lost in a bug.
     hiddenSections: pruned.hidden,
     skillsWritten: profile.skills.length,
+    /**
+     * An English order that came out in Arabic.
+     *
+     * There is no translation step between harvest and the writer, so Arabic
+     * source data produces an Arabic CV under an English order — and the
+     * bilingual mirror made that look intentional rather than broken. Returned
+     * as information, not as a failure: the document is still written and
+     * saved, because a moderator refusing it is a decision and an empty editor
+     * is not.
+     */
+    languageMismatch: detectLanguageMismatch(profile, body.language),
   });
 }
