@@ -84,6 +84,46 @@ function splitList(v: string | undefined, limit: number): string[] {
   return out.slice(0, limit);
 }
 
+/**
+ * Is this line the client TALKING TO US, rather than describing their work?
+ *
+ * The harvest reads the WhatsApp thread, and a client's messages carry both —
+ * their history and their revision requests, in the same breath. Nothing
+ * separated them, so the requests were filed as job responsibilities and
+ * PRINTED ON THE CV. Measured on live documents: 3 of 31 shipped this way,
+ * with bullets reading
+ *
+ *   «و عايز السي في يركز علي شغل الاستيل»   (I want the CV to focus on steel)
+ *   «و زودلي الكود السعودي»                  (add the Saudi code for me)
+ *   «ده السي في»                             (this is the CV)
+ *
+ * under a real client's employment history.
+ *
+ * TWO NARROW RULES, deliberately not one broad one.
+ *
+ * The obvious rule — "drop any line mentioning a CV" — is wrong in this
+ * business specifically. An HR or recruitment client has legitimate bullets
+ * about screening CVs, and this company writes CVs for HR people. So a mention
+ * of the document is only damning when the line is too short to be describing a
+ * job at all («ده السي في» is ten characters).
+ *
+ * The other rule is the request itself: a first-person want, or an imperative
+ * aimed at us. No responsibility on any CV has ever begun "I want" — that form
+ * only appears when someone is talking to the person building it.
+ */
+const ASKS_US =
+  /(^|\s)(عايز|عاوز|عازي|نفسي|ياريت|يا ريت|لو سمحت|من فضلك|رجاء|برجاء|ممكن تعمل|ممكن تحط|زودل|زوّدل|ضيفل|ضيّفل|شيلل|غيرل|غيّرل|عدلل|عدّلل|اعملل|حطل|راجعل)/;
+
+const MENTIONS_THE_DOCUMENT =
+  /(^|\s)(cv|c\.?v\.?|السي\s*في|السيره|السيرة|سيرتي|سيره ذاتيه|سيرة ذاتية)(\s|$)/i;
+
+function isInstructionToUs(line: string): boolean {
+  const s = line.trim();
+  if (ASKS_US.test(s)) return true;
+  // A line about the document that is too short to be a job description.
+  return s.length <= 30 && MENTIONS_THE_DOCUMENT.test(s);
+}
+
 /** `Experience` (month/year strings) → the mapper's date shape. */
 function toDate(month?: string, year?: string): string | null {
   const m = (month || '').trim();
@@ -141,6 +181,7 @@ export function buildProfileFromHarvest(input: BuildProfileInput): Profile {
       .split(/\r?\n|(?<=[.؟!])\s{2,}/)
       .map((s) => s.trim())
       .filter((s) => s.length > 1)
+      .filter((s) => !isInstructionToUs(s))
       .slice(0, 30);
 
   /**
