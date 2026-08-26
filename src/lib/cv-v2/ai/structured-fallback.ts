@@ -217,8 +217,13 @@ export async function runStructuredWithFallback<T>(opts: StructuredFallbackOpts<
     /**
      * Groq, then Zen — whichever is actually configured.
      *
-     * This path was Groq-only, and GROQ_API_KEY is not set on this project, so
-     * `generateGroqReply` returned null on the first line every time. The
+     * This path was Groq-only, and `generateGroqReply` returned null on the
+     * first line every time — the Groq key was unusable, and the diagnosis of
+     * WHY it was unusable moved twice (unset, then set with stray whitespace;
+     * see the .trim() at its own call site). Do not read this paragraph as a
+     * current statement about which keys exist: production carries GROQ,
+     * OPENCODE_ZEN and NVIDIA keys today, and a local run without them will
+     * report "no fallback provider available" for that reason alone. The
      * "fallback" could not run at all: /api/cv/write answered 503 with
      * «غالباً رصيد Gemini خلص» while /api/whatsapp/ai-health reported gemini
      * healthy AND zen healthy. Nothing was out of credit; the one provider

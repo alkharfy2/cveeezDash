@@ -207,24 +207,43 @@ export async function POST(req: NextRequest) {
   const isRebuild = !existingForTask.empty;
 
   /**
-   * Keep ONE step of undo across a rebuild.
+   * Keep a step of undo across a rebuild — as a VERSION, where the moderator
+   * can actually see it.
    *
-   * Rebuilding in place is correct — it is what the button promises — but it
-   * also means a good CV is one press away from being replaced by a worse one,
-   * and the harvest and the writer are model calls that do not produce the same
-   * output twice. Before this, that press was final.
+   * Rebuilding in place is correct; it is what the button promises. But it also
+   * means a good CV is one press away from being replaced by a worse one, and
+   * the harvest and the writer are model calls that do not produce the same
+   * output twice.
    *
-   * One level, not a version history: it answers "undo that rebuild", which is
-   * the thing a moderator actually needs, without turning every press into
-   * unbounded growth. Skipped when the snapshot is large enough to threaten
-   * Firestore's 1MB document ceiling — losing undo is a nuisance, a write that
-   * starts failing is an outage.
+   * The first version of this wrote the old document to a `previousDocument`
+   * field. That was a safety net with no way to reach it: nothing in the editor
+   * reads that field, so "you can undo" meant "somebody can run a script". The
+   * same half-a-feature this file's own history is full of.
+   *
+   * Version history is the undo the moderator already has a panel for, and it
+   * works now (see /api/cv/versions — it was refused by firestore.rules on
+   * every write until today). Marked `manual` so the auto-snapshot trimmer
+   * never discards it. Best-effort: a failed snapshot must not block a rebuild
+   * the moderator asked for, and the rebuild is still the thing they pressed.
    */
-  const prior = isRebuild ? existingForTask.docs[0].data()?.document : undefined;
-  const priorFits = prior !== undefined && JSON.stringify(prior).length < 400_000;
+  const prior = isRebuild ? existingForTask.docs[0].data() : undefined;
+  if (prior?.document && JSON.stringify(prior.document).length < 400_000) {
+    try {
+      await docRef.collection('versions').doc(`v-rebuild-${Date.now().toString(36)}`).set({
+        profile: prior.document.profile ?? null,
+        document: prior.document,
+        label: `قبل إعادة الإنشاء · ${new Date().toLocaleString('ar-EG')}`,
+        source: 'manual',
+        createdAt: new Date().toISOString(),
+        savedBy: actor.uid,
+        savedByName: actor.name ?? null,
+      });
+    } catch (e) {
+      console.warn('[cv/create] pre-rebuild snapshot failed', e);
+    }
+  }
 
   await docRef.set({
-    ...(priorFits ? { previousDocument: prior, previousDocumentAt: FieldValue.serverTimestamp() } : {}),
     taskId,
     taskDisplayId: task.taskId || null,
     clientName: task.clientName || null,
