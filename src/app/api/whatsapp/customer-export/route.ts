@@ -122,12 +122,26 @@ export async function POST(request: NextRequest) {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(msgRows.length ? msgRows : [{ note: 'no messages' }]), 'Messages');
     const buf = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
 
+    /**
+     * `\p{L}` keeps ARABIC letters, and a Content-Disposition value cannot hold
+     * them — header values are ByteStrings, so the first Arabic character
+     * throws "Cannot convert argument to a ByteString … value of 1585 … greater
+     * than 255" and the whole export fails. Nearly every customer here has an
+     * Arabic name, so this path failed for nearly every customer.
+     *
+     * RFC 6266/5987: an ASCII-only `filename` for old clients, and `filename*`
+     * carrying the real name as percent-encoded UTF-8. The downloaded file
+     * still shows the Arabic name.
+     */
     const safeName = String(clientName).replace(/[^\p{L}\p{N}_-]+/gu, '_').slice(0, 40) || 'customer';
+    const asciiName = String(clientName).replace(/[^\w-]+/g, '_').slice(0, 40).replace(/^_+|_+$/g, '') || 'customer';
     return new NextResponse(new Uint8Array(buf), {
       status: 200,
       headers: {
         'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename="customer_${safeName}_${conversationId}.xlsx"`,
+        'Content-Disposition':
+          `attachment; filename="customer_${asciiName}_${conversationId}.xlsx"; ` +
+          `filename*=UTF-8''${encodeURIComponent(`customer_${safeName}_${conversationId}.xlsx`)}`,
       },
     });
   } catch (err) {

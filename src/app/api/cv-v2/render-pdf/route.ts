@@ -80,7 +80,33 @@ export async function POST(req: NextRequest) {
       origin: req.nextUrl.origin,
     });
 
-    const name = (profile.fullName?.en || profile.fullName?.ar || 'cv').replace(/[^\w؀-ۿ-]+/g, '-');
+    /**
+     * AN HTTP HEADER CANNOT HOLD ARABIC.
+     *
+     * The previous line kept Arabic letters on purpose (`[^\w؀-ۿ-]`) and put
+     * them straight into Content-Disposition. Header values are ByteStrings, so
+     * the first Arabic character throws:
+     *
+     *   Cannot convert argument to a ByteString because the character at
+     *   index 22 has a value of 1585 which is greater than 255
+     *
+     * 1585 is «ر». The whole response then failed, and since most clients here
+     * have an Arabic name and no English side, PDF download was broken for
+     * almost every real CV — while Word kept working, because export-docx had
+     * already solved this and this route did not copy it.
+     *
+     * RFC 6266/5987: a plain `filename` for old clients, ASCII only, and
+     * `filename*` carrying the real UTF-8 name percent-encoded. Browsers prefer
+     * `filename*`, so the client still gets «سارة أحمد.pdf».
+     */
+    const rawName = (profile.fullName?.en || profile.fullName?.ar || 'cv').trim();
+    const base = `${rawName}-${cvDoc.preset}-${language}`;
+    const asciiBase =
+      base
+        .replace(/[^\w-]+/g, '-')
+        .replace(/-{2,}/g, '-')
+        .replace(/^-+|-+$/g, '') || `cv-${cvDoc.preset}-${language}`;
+    const utf8Name = encodeURIComponent(`${base}.pdf`);
     return new NextResponse(new Uint8Array(pdf), {
       status: 200,
       headers: {
@@ -90,7 +116,7 @@ export async function POST(req: NextRequest) {
         // The fit pass's own numbers. Without them a page that did not collapse
         // is indistinguishable from a fit pass that never ran.
         'X-Cv-Fit': `pages=${pages.toFixed(2)};squeezed=${squeezed}`,
-        'Content-Disposition': `attachment; filename="${name}-${cvDoc.preset}-${language}.pdf"`,
+        'Content-Disposition': `attachment; filename="${asciiBase}.pdf"; filename*=UTF-8''${utf8Name}`,
       },
     });
   } catch (e) {
