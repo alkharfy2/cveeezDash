@@ -206,11 +206,31 @@ const NO_ACTIVITY_LOG_NOTE =
 /* ------------------------------------------------------------------ */
 
 export function registerWriteTools(server: McpServer): void {
+  // Every tool in this file mutates the database (create/update/assign/…), none is
+  // destructive or read-only. Inject a COMPLETE, explicit annotation set into each one:
+  // clients classify a tool's operation type from these hints, and an absent/partial set
+  // makes that classification non-deterministic (Notion, for one, then rejects the tool
+  // with "operation type has changed since the last admin approval"). `register` below is
+  // a thin wrapper over server.registerTool that adds the annotations; all calls use it.
+  const WRITE_ANN = {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  };
+  const rawRegisterTool = server.registerTool.bind(server);
+  const register = ((name: string, config: Record<string, unknown>, handler: unknown) =>
+    (rawRegisterTool as (n: string, c: unknown, h: unknown) => unknown)(
+      name,
+      { annotations: WRITE_ANN, ...config },
+      handler,
+    )) as typeof server.registerTool;
+
   /* ---------------------------------------------------------------- */
   /* Tasks                                                             */
   /* ---------------------------------------------------------------- */
 
-  server.registerTool(
+  register(
     'create_task',
     {
       title: 'Create a task (customer order)',
@@ -346,7 +366,7 @@ export function registerWriteTools(server: McpServer): void {
       }),
   );
 
-  server.registerTool(
+  register(
     'update_task',
     {
       title: 'Update a task',
@@ -405,7 +425,7 @@ export function registerWriteTools(server: McpServer): void {
       }),
   );
 
-  server.registerTool(
+  register(
     'assign_task',
     {
       title: 'Assign a task to a designer and/or moderator',
@@ -448,7 +468,7 @@ export function registerWriteTools(server: McpServer): void {
       }),
   );
 
-  server.registerTool(
+  register(
     'add_task_comment',
     {
       title: 'Add a comment to a task',
@@ -495,7 +515,7 @@ export function registerWriteTools(server: McpServer): void {
   /* Clients                                                           */
   /* ---------------------------------------------------------------- */
 
-  server.registerTool(
+  register(
     'update_client',
     {
       title: 'Update a customer record',
@@ -558,7 +578,7 @@ export function registerWriteTools(server: McpServer): void {
   /* Leads                                                             */
   /* ---------------------------------------------------------------- */
 
-  server.registerTool(
+  register(
     'create_lead',
     {
       title: 'Create a sales lead',
@@ -605,7 +625,7 @@ export function registerWriteTools(server: McpServer): void {
       }),
   );
 
-  server.registerTool(
+  register(
     'update_lead',
     {
       title: 'Update a sales lead',
@@ -653,7 +673,7 @@ export function registerWriteTools(server: McpServer): void {
   /* Conversations                                                     */
   /* ---------------------------------------------------------------- */
 
-  server.registerTool(
+  register(
     'assign_conversation',
     {
       title: 'Assign an inbox conversation to a moderator',
@@ -702,7 +722,7 @@ export function registerWriteTools(server: McpServer): void {
       }),
   );
 
-  server.registerTool(
+  register(
     'set_conversation_tags',
     {
       title: 'Set, add or remove conversation tags',
@@ -742,7 +762,7 @@ export function registerWriteTools(server: McpServer): void {
       }),
   );
 
-  server.registerTool(
+  register(
     'add_conversation_note',
     {
       title: 'Add an internal note to a conversation',
@@ -779,7 +799,7 @@ export function registerWriteTools(server: McpServer): void {
       }),
   );
 
-  server.registerTool(
+  register(
     'update_conversation_status',
     {
       title: 'Change a conversation status',
@@ -808,7 +828,7 @@ export function registerWriteTools(server: McpServer): void {
   /* Escalations & notifications                                       */
   /* ---------------------------------------------------------------- */
 
-  server.registerTool(
+  register(
     'resolve_escalation',
     {
       title: 'Assign or resolve an AI→human escalation',
@@ -856,7 +876,7 @@ export function registerWriteTools(server: McpServer): void {
       }),
   );
 
-  server.registerTool(
+  register(
     'create_notification',
     {
       title: 'Create an in-app notification',

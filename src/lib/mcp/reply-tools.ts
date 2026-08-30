@@ -70,7 +70,7 @@ export function registerReplyTools(server: McpServer, role: McpRole): void {
           .max(4000)
           .describe('The exact text to send to the customer. This is delivered verbatim — double-check names, prices and numbers before sending.'),
       },
-      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     ({ channel, conversationId, message }) =>
       guarded(async () => {

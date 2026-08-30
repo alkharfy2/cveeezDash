@@ -370,7 +370,7 @@ function registerBusinessTools(server: McpServer): void {
           .optional()
           .describe("Inclusive range end, 'YYYY-MM-DD' (UTC). Defaults to the last day of the current month."),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ from, to }) =>
       guarded(async () => {
@@ -519,7 +519,7 @@ function registerBusinessTools(server: McpServer): void {
         limit: z.number().int().optional().describe('Max tasks to return. Default 25, max 200.'),
         cursor: z.string().optional().describe('The `nextCursor` (last task id) from the previous page.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) =>
       guarded(async () => {
@@ -619,7 +619,7 @@ function registerBusinessTools(server: McpServer): void {
         taskId: z.string().describe('Firestore document id of the task (tasks/{taskId}).'),
         commentLimit: z.number().int().optional().describe('How many of the newest comments to include. Default 20, max 100.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ taskId, commentLimit }) =>
       guarded(async () => {
@@ -669,7 +669,7 @@ function registerBusinessTools(server: McpServer): void {
         limit: z.number().int().optional().describe('Max clients to return. Default 25, max 200.'),
         cursor: z.string().optional().describe('The `nextCursor` (last client id) from the previous page.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) =>
       guarded(async () => {
@@ -750,7 +750,7 @@ function registerBusinessTools(server: McpServer): void {
           ),
         perSection: z.number().int().optional().describe('Max rows per related section (tasks/invoices/sales/leads). Default 20, max 50.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ phone, perSection }) =>
       guarded(async () => {
@@ -858,7 +858,7 @@ function registerBusinessTools(server: McpServer): void {
         limit: z.number().int().optional().describe('Max leads to return. Default 25, max 200.'),
         cursor: z.string().optional().describe('The `nextCursor` (last lead id) from the previous page.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) =>
       guarded(async () => {
@@ -947,7 +947,7 @@ function registerInboxTools(server: McpServer): void {
         limit: z.number().int().optional().describe('Max threads to return. Default 25, max 200.'),
         cursor: z.string().optional().describe('The `nextCursor` (last conversation id) from the previous page.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) =>
       guarded(async () => {
@@ -1037,7 +1037,7 @@ function registerInboxTools(server: McpServer): void {
           ),
         noteLimit: z.number().int().optional().describe('Max notes to include. Default 20, max 100.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ channel, conversationId, noteLimit }) =>
       guarded(async () => {
@@ -1088,7 +1088,7 @@ function registerInboxTools(server: McpServer): void {
         direction: z.enum(MESSAGE_DIRECTIONS).optional().describe("'inbound' = from the customer, 'outbound' = sent by staff/AI."),
         includeDeleted: z.boolean().optional().describe('Include soft-deleted docs. Default false.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ channel, conversationId, limit, before, direction, includeDeleted }) =>
       guarded(async () => {
@@ -1158,7 +1158,7 @@ function registerInboxTools(server: McpServer): void {
         limit: z.number().int().optional().describe('Max escalations. Default 25, max 200.'),
         cursor: z.string().optional().describe('The `nextCursor` from the previous page.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) =>
       guarded(async () => {
@@ -1219,7 +1219,7 @@ function registerMoneyTools(server: McpServer): void {
         limit: z.number().int().optional().describe('Max payments. Default 25, max 200.'),
         cursor: z.string().optional().describe('The `nextCursor` from the previous page.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) =>
       guarded(async () => {
@@ -1280,7 +1280,7 @@ function registerMoneyTools(server: McpServer): void {
         limit: z.number().int().optional().describe('Max invoices. Default 25, max 200.'),
         cursor: z.string().optional().describe('The `nextCursor` from the previous page.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) =>
       guarded(async () => {
@@ -1340,7 +1340,7 @@ function registerMoneyTools(server: McpServer): void {
       inputSchema: {
         month: z.string().describe("Payroll month as 'YYYY-MM' (this is the salaries document id, e.g. '2026-07')."),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ month }) =>
       guarded(async () => {
@@ -1387,7 +1387,7 @@ function registerTeamTools(server: McpServer): void {
         limit: z.number().int().optional().describe('Max users. Default 25, max 200.'),
         cursor: z.string().optional().describe('The `nextCursor` (last uid) from the previous page.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) =>
       guarded(async () => {
@@ -1443,7 +1443,7 @@ function registerTeamTools(server: McpServer): void {
         limit: z.number().int().optional().describe('Max attendance rows. Default 25, max 200.'),
         cursor: z.string().optional().describe('The `nextCursor` from the previous page.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) =>
       guarded(async () => {
@@ -1530,7 +1530,7 @@ function registerTeamTools(server: McpServer): void {
         limit: z.number().int().optional().describe('Max activities. Default 25, max 200.'),
         cursor: z.string().optional().describe('The `nextCursor` from the previous page.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args) =>
       guarded(async () => {
@@ -1598,7 +1598,7 @@ function registerTeamTools(server: McpServer): void {
         to: z.string().optional().describe("Inclusive range end, 'YYYY-MM-DD' (UTC). Defaults to today."),
         uid: z.string().optional().describe('Restrict the output to a single moderator uid.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ from, to, uid }) =>
       guarded(async () => {

@@ -562,7 +562,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
             'Optional case-insensitive substring filter matched against each collection name and purpose, e.g. "task", "whatsapp", "payment". Omit to list everything.',
           ),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ domain }: { domain?: string }) =>
       guarded(async () => {
@@ -613,7 +613,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
           .describe('How many documents to sample for shape inference. Default 3, max 10.'),
         parentPath: parentPathField,
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({
       collection,
@@ -719,7 +719,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
             'Only return these fields (Firestore projection). Strongly recommended on wide documents — it keeps results small and avoids truncation. The "deleted" field is always fetched internally for filtering.',
           ),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args: {
       collection: string;
@@ -759,7 +759,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
         id: z.string().describe('Document id (a single path segment — must not contain "/").'),
         parentPath: parentPathField,
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async ({ collection, id, parentPath }: { collection: string; id: string; parentPath?: string }) =>
       guarded(async () => {
@@ -824,7 +824,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
           .optional()
           .describe('Only return these fields (Firestore projection). Ignored when countOnly is true.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (args: {
       collection: string;

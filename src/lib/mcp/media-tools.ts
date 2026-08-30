@@ -369,7 +369,7 @@ export function registerMediaReadTools(server: McpServer): void {
         folderId: z.string().optional().describe('A catalog folder id to list only that folder\'s items. Omit for loose items.'),
         limit: z.number().int().optional().describe('Max items to return. Default 100, max 200.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     ({ scope, folderId, limit }) =>
       guarded(async () => {
@@ -407,7 +407,7 @@ export function registerMediaReadTools(server: McpServer): void {
       inputSchema: {
         scope: z.string().optional().describe('Library scope: "global" (default) or a gateway brand id.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     ({ scope }) =>
       guarded(async () => {
@@ -442,7 +442,7 @@ export function registerMediaReadTools(server: McpServer): void {
       inputSchema: {
         taskId: z.string().min(1).describe('Firestore document id of the task (tasks/{taskId}).'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     ({ taskId }) =>
       guarded(async () => {
@@ -515,7 +515,7 @@ export function registerMediaReadTools(server: McpServer): void {
           .describe('The conversation id (official/sales = phone digits, gateway = "session__phone", messenger = PSID).'),
         limit: z.number().int().optional().describe('Max media items to return. Default 50, max 100.'),
       },
-      annotations: { readOnlyHint: true, openWorldHint: false },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     ({ channel, conversationId, limit }) =>
       guarded(async () => {
@@ -634,7 +634,7 @@ export function registerMediaSendTools(server: McpServer, role: McpRole): void {
           .optional()
           .describe('Force the media type instead of inferring it from the mime.'),
       },
-      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     ({ channel, conversationId, mediaLibraryId, mediaUrl, mimeType, fileName, caption, type }) =>
       guarded(async () => {
@@ -847,7 +847,7 @@ export function registerMediaSendTools(server: McpServer, role: McpRole): void {
         scope: z.string().optional().describe('Library scope: "global" (default) or a gateway brand id.'),
         folderId: z.string().optional().describe('Optional catalog folder id to place the item in.'),
       },
-      annotations: { readOnlyHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     ({ url, name, tags, scope, folderId }) =>
       guarded(async () => {
@@ -880,7 +880,7 @@ export function registerMediaSendTools(server: McpServer, role: McpRole): void {
         scope: z.string().optional().describe('Library scope: "global" (default) or a gateway brand id.'),
         folderId: z.string().optional().describe('Optional catalog folder id to place the item in.'),
       },
-      annotations: { readOnlyHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     ({ base64, name, mimeType, tags, scope, folderId }) =>
       guarded(async () => {
