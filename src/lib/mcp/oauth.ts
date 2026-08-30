@@ -224,6 +224,8 @@ const DEFAULT_ALLOWED_REDIRECT_HOSTS = [
   'openai.com',
   // Google / Gemini custom-connector OAuth redirect host.
   'oauth-redirect.googleusercontent.com',
+  // Notion custom-MCP OAuth callback (redirect is https://app.notion.com/workflows/mcp/oauth/callback).
+  'notion.com',
 ];
 
 /** Reduce a configured entry to a bare lowercase host (tolerates a pasted URL or port). */
