@@ -202,6 +202,40 @@ export async function PATCH(request: NextRequest) {
         );
         break;
       }
+      case 'setStage': {
+        // ── تعديل يدوي لمرحلة العميل ────────────────────────────────────────
+        // بيكتب `stageOverride` مش `stage`: الاشتقاق (pipeline-stage.ts) بيفضل
+        // شغال تحته، والتعديل بيغلبه. لو كتبنا المرحلة مباشرة، عميل اتنقل
+        // لـ«يفكر» وبعدين اشترى فعلاً كان هيفضل «يفكر» للأبد ويكدب على معدل
+        // التحويل.
+        //
+        // مجموعة `leads` اتشالت — المحادثة هي السجل. شوف ترويسة pipeline-stage.ts.
+        const VALID = ['new', 'in_conversation', 'thinking', 'lost'];
+        const stage = String(body.stage || '');
+        if (stage === 'sold') {
+          // البيع بيتسجّل من «سجّل بيع» عشان يتكتب في `sales` وتتبعت لميتا
+          // ويتقفل على البايع. تعليم المرحلة من هنا كان هيخلي رقم البورد يفرق
+          // عن رقم المحاسبة.
+          return NextResponse.json(
+            { error: 'البيع بيتسجّل من نافذة «سجّل بيع» مش من هنا' },
+            { status: 400 },
+          );
+        }
+        if (!VALID.includes(stage)) {
+          return NextResponse.json({ error: 'bad-stage' }, { status: 400 });
+        }
+        const { getFirestore: getFsStage, Timestamp: TsStage } = await import('firebase-admin/firestore');
+        await getFsStage().collection('whatsapp_conversations').doc(conversationId).set({
+          stageOverride: stage,
+          stageOverrideAt: TsStage.now(),
+          stageOverrideBy: op.name || op.uid,
+          // سبب الخسارة بيتمسح لما المحادثة تخرج من «خسارة» — سبب قديم على
+          // عميل رجع بيبقى تضليل مباشر للمودريتور اللي هيفتحه.
+          lostReason: stage === 'lost' ? (String(body.lostReason || '') || 'غير محدد') : null,
+          updatedAt: TsStage.now(),
+        }, { merge: true });
+        return NextResponse.json({ success: true, stage });
+      }
       case 'unlockOwnership': {
         // ── فك الحصرية (للمدير بس) ─────────────────────────────────────────
         // الحصرية المطلقة معناها إن عميل مشتري بيستنى صاحب محادثته مهما طال

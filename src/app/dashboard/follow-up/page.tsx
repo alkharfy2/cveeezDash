@@ -1,69 +1,80 @@
 'use client';
 
+// بورد متابعة العملاء — بيقرا **المحادثات** مباشرة.
+//
+// مجموعة `leads` اتشالت (أغسطس 2026). كانت تمثيل تاني لنفس العميل، وبالأرقام
+// المقاسة على الإنتاج:
+//   · 1,423 lead مقابل 9,863 محادثة → **86% من العملاء عمرهم ما دخلوا البورد**
+//   · 89% من الـleads `assignedModerator` فاضي → `pipeline`/`converted` كانوا
+//     صفر لكل مودريتور في تقارير الأداء
+//   · «31% تحويل» كان 435÷1,423 — المقام ناقص 86%. الحقيقي ~4.4%
+//   · البورد كان بيقرا الـ1,423 كلهم بلا `limit` وبلا فهرس
+//
+// دلوقتي المرحلة بتتشتق من المحادثة (`pipeline-stage.ts`) مع تعديل يدوي يغلبها،
+// فالتغطية 100% بحكم البناء ومفيش خطوة يدوية تتنسى.
+//
+// زرار «عميل محتمل جديد» اتشال: مكانش ليه معنى غير إنه يعمل صف مالوش محادثة،
+// وقياس الإنتاج قال إن **مفيش ولا lead واحد اتعمل يدوي** — كلهم `source:
+// 'whatsapp'`. البورد بقى مرآة للإنبوكس مش دفتر منفصل.
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { Plus, Filter, Users, TrendingUp, Clock, XCircle } from 'lucide-react';
+import { Filter, Users, TrendingUp, Clock, XCircle, RefreshCw, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
+  Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from '@/components/ui/dialog';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from '@/components/ui/select';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import { Textarea } from '@/components/ui/textarea';
 import { PipelineBoard } from '@/components/follow-up/PipelineBoard';
 import { useFirebaseApp, useUser } from '@/firebase';
-import { getFirestore } from 'firebase/firestore';
+import { getFirestore, collection, query, where, getDocs, Timestamp } from 'firebase/firestore';
 import {
-  getAllLeads,
-  createLead,
-  updateLead,
-  moveLead,
-  deleteLead,
-} from '@/lib/follow-up-service';
-import { LEAD_STAGES, LEAD_SOURCES } from '@/lib/types';
-import type { Lead, LeadStage, LeadSource, ServiceType } from '@/lib/types';
-import { useQuickCreate } from '@/contexts/QuickCreateContext';
+  getBoardCards, setStageOverride, computeBoardStats, type BoardCard,
+} from '@/lib/pipeline-board';
+import { BOARD_WINDOW_DAYS, type PipelineStage } from '@/lib/whatsapp/pipeline-stage';
 import { useToast } from '@/hooks/use-toast';
-import { collection, query, where, getDocs } from 'firebase/firestore';
-import type { User } from '@/lib/types';
+import { useQuickCreate } from '@/contexts/QuickCreateContext';
 import { filterActiveUsers } from '@/lib/users';
+import type { Lead, User } from '@/lib/types';
 
-const SERVICE_TYPES: ServiceType[] = [
-  'سيرة ذاتية (ATS)',
-  'سيرة ذاتية (Standard)',
-  'تحسين بروفايل لينكدإن',
-  'سيرة ذاتية بنمط Europass',
-  'بورتفوليو أعمال',
-  'تنسيق وتجهيز 10 مواقع توظيف',
-  'تعديل/تحسين السيرة',
-  'سيرة ذاتية بنمط الخليج',
+const LOST_REASONS = ['السعر مرتفع', 'اختار منافس', 'مش محتاج دلوقتي', 'مارودش', 'أخرى'];
+
+/** نوافذ العرض. «كل الوقت» محدودة بسقف صلب جوّه `getBoardCards`. */
+const WINDOWS: Array<{ value: string; label: string; days: number }> = [
+  { value: '14', label: 'آخر 14 يوم', days: 14 },
+  { value: '30', label: 'آخر شهر', days: 30 },
+  { value: '90', label: 'آخر 3 شهور', days: 90 },
+  { value: '0', label: 'كل الوقت', days: 0 },
 ];
 
-const LOST_REASONS = [
-  'السعر مرتفع',
-  'عدم الرد',
-  'اختار منافس',
-  'لم يعد مهتماً',
-  'أخرى',
-];
+/**
+ * تحويل كارت البورد لشكل `Lead` اللي مكوّنات العرض بتفهمه.
+ *
+ * مكوّنات البورد (`PipelineBoard`/`LeadCard`) اتسابت زي ما هي عن قصد: هي رسم
+ * بحت، وتغيير مصدر البيانات مالوش لازمة يلمسها. الحقول اللي كانت للـlead بس
+ * (`expectedAmount`, `notes`, `followUpCount`) بتتملي بقيم فاضية — القياس على
+ * الإنتاج قال إنها مكانتش مليانة أصلاً في ولا مستند.
+ */
+function toLeadShape(c: BoardCard): Lead {
+  return {
+    id: c.id,
+    clientName: c.clientName,
+    clientPhone: c.clientPhone,
+    stage: c.stage,
+    source: 'whatsapp',
+    assignedModerator: c.assignedModerator,
+    assignedModeratorName: c.assignedModeratorName,
+    lostReason: c.lostReason,
+    followUpCount: 0,
+    whatsappConversationId: c.id,
+    lastContactDate: c.lastMessageAt ?? undefined,
+    createdAt: (c.lastMessageAt ?? Timestamp.now()),
+    updatedAt: (c.lastMessageAt ?? Timestamp.now()),
+    createdBy: 'system',
+  } as Lead;
+}
 
 export default function FollowUpPage() {
   const app = useFirebaseApp();
@@ -72,205 +83,81 @@ export default function FollowUpPage() {
   const { toast } = useToast();
   const { openQuickCreate } = useQuickCreate();
 
-  const [leads, setLeads] = useState<Lead[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [cards, setCards] = useState<BoardCard[]>([]);
   const [moderators, setModerators] = useState<User[]>([]);
-
-  // Filters
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [windowValue, setWindowValue] = useState(String(BOARD_WINDOW_DAYS));
   const [filterModerator, setFilterModerator] = useState<string>('all');
-  const [filterSource, setFilterSource] = useState<string>('all');
-
-  // Add/Edit dialog
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingLead, setEditingLead] = useState<Lead | null>(null);
-  const [formData, setFormData] = useState({
-    clientName: '',
-    clientPhone: '',
-    clientEmail: '',
-    source: 'facebook' as LeadSource,
-    assignedModerator: '',
-    expectedPackage: '' as string,
-    expectedAmount: '',
-    notes: '',
-  });
-  const [formLoading, setFormLoading] = useState(false);
-
-  // Lost reason dialog
-  const [lostDialogLeadId, setLostDialogLeadId] = useState<string | null>(null);
+  const [lostDialogId, setLostDialogId] = useState<string | null>(null);
   const [lostReason, setLostReason] = useState('');
 
-  // Fetch leads
-  const fetchLeads = useCallback(async () => {
+  const windowDays = useMemo(
+    () => WINDOWS.find((w) => w.value === windowValue)?.days ?? BOARD_WINDOW_DAYS,
+    [windowValue],
+  );
+
+  // قراءة مرة واحدة، مش listener حي: مستند المحادثة بيتكتب ~9 مرات لكل رسالة
+  // واردة، فبورد مشترك عليه كان هيعيد الرسم 9 مرات لكل رسالة على كل الكروت.
+  const load = useCallback(async (silent = false) => {
+    if (silent) setRefreshing(true); else setLoading(true);
     try {
-      const data = await getAllLeads(firestore);
-      setLeads(data);
+      setCards(await getBoardCards(firestore, windowDays));
     } catch (err) {
-      console.error('Error fetching leads:', err);
+      console.error('[follow-up] load failed', err);
+      toast({ variant: 'destructive', title: 'فشل تحميل البورد' });
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
-  }, [firestore]);
+  }, [firestore, windowDays, toast]);
+
+  useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
-    fetchLeads();
-  }, [fetchLeads]);
-
-  // Fetch moderators
-  useEffect(() => {
-    const fetchModerators = async () => {
+    (async () => {
       try {
-        const q = query(
+        const snap = await getDocs(query(
           collection(firestore, 'users'),
-          where('role', 'in', ['moderator', 'admin', 'team_leader', 'moderator_manager'])
-        );
-        const snap = await getDocs(q);
+          where('role', 'in', ['moderator', 'admin', 'team_leader', 'moderator_manager']),
+        ));
         setModerators(filterActiveUsers(snap.docs.map((d) => ({ id: d.id, ...d.data() } as User))));
       } catch (err) {
-        console.error('Error fetching moderators:', err);
+        console.error('[follow-up] moderators failed', err);
       }
-    };
-    fetchModerators();
+    })();
   }, [firestore]);
 
-  // Filtered leads
-  const filteredLeads = useMemo(() => {
-    return leads.filter((l) => {
-      if (filterModerator !== 'all' && l.assignedModerator !== filterModerator) return false;
-      if (filterSource !== 'all' && l.source !== filterSource) return false;
-      return true;
-    });
-  }, [leads, filterModerator, filterSource]);
+  const filtered = useMemo(
+    () => (filterModerator === 'all'
+      ? cards
+      : cards.filter((c) => c.assignedModerator === filterModerator)),
+    [cards, filterModerator],
+  );
 
-  // Summary stats
-  const stats = useMemo(() => {
-    const total = filteredLeads.length;
-    const newCount = filteredLeads.filter((l) => l.stage === 'new').length;
-    const inConv = filteredLeads.filter((l) => l.stage === 'in_conversation').length;
-    const sold = filteredLeads.filter((l) => l.stage === 'sold').length;
-    const lost = filteredLeads.filter((l) => l.stage === 'lost').length;
-    const conversionRate = total > 0 ? Math.round((sold / total) * 100) : 0;
-    return { total, newCount, inConv, sold, lost, conversionRate };
-  }, [filteredLeads]);
+  const stats = useMemo(() => computeBoardStats(filtered), [filtered]);
+  const leadShaped = useMemo(() => filtered.map(toLeadShape), [filtered]);
 
-  // --- Handlers ---
-
-  const handleOpenAdd = () => {
-    setEditingLead(null);
-    setFormData({
-      clientName: '',
-      clientPhone: '',
-      clientEmail: '',
-      source: 'facebook',
-      assignedModerator: user?.uid || '',
-      expectedPackage: '',
-      expectedAmount: '',
-      notes: '',
-    });
-    setDialogOpen(true);
-  };
-
-  const handleOpenEdit = (lead: Lead) => {
-    setEditingLead(lead);
-    setFormData({
-      clientName: lead.clientName,
-      clientPhone: lead.clientPhone,
-      clientEmail: lead.clientEmail || '',
-      source: lead.source,
-      assignedModerator: lead.assignedModerator,
-      expectedPackage: lead.expectedPackage || '',
-      expectedAmount: lead.expectedAmount ? String(lead.expectedAmount) : '',
-      notes: lead.notes || '',
-    });
-    setDialogOpen(true);
-  };
-
-  const handleSave = async () => {
-    if (!formData.clientName.trim() || !formData.clientPhone.trim()) {
-      toast({ variant: 'destructive', title: 'الاسم ورقم الهاتف مطلوبان' });
-      return;
-    }
-    setFormLoading(true);
+  const move = async (id: string, stage: PipelineStage, extra?: { lostReason?: string }) => {
+    // تحديث متفائل: البورد بيتحرك فورًا، ولو الكتابة فشلت بنرجّع الحالة من
+    // السيرفر بدل ما نسيب الكارت في عمود هو مش فيه فعلاً.
+    const prev = cards;
+    setCards((cs) => cs.map((c) => (c.id === id
+      ? { ...c, stage, isOverridden: true, lostReason: extra?.lostReason }
+      : c)));
     try {
-      const moderatorUser = moderators.find((m) => m.uid === formData.assignedModerator);
-      if (editingLead) {
-        await updateLead(firestore, editingLead.id, {
-          clientName: formData.clientName.trim(),
-          clientPhone: formData.clientPhone.trim(),
-          clientEmail: formData.clientEmail.trim() || undefined,
-          source: formData.source,
-          assignedModerator: formData.assignedModerator,
-          assignedModeratorName: moderatorUser?.name,
-          expectedPackage: (formData.expectedPackage as ServiceType) || undefined,
-          expectedAmount: formData.expectedAmount ? Number(formData.expectedAmount) : undefined,
-          notes: formData.notes.trim() || undefined,
-        });
-        toast({ title: 'تم تحديث العميل المحتمل' });
-      } else {
-        await createLead(firestore, {
-          clientName: formData.clientName.trim(),
-          clientPhone: formData.clientPhone.trim(),
-          clientEmail: formData.clientEmail.trim() || undefined,
-          source: formData.source,
-          assignedModerator: formData.assignedModerator || user?.uid || '',
-          assignedModeratorName: moderatorUser?.name || user?.name,
-          expectedPackage: formData.expectedPackage || undefined,
-          expectedAmount: formData.expectedAmount ? Number(formData.expectedAmount) : undefined,
-          notes: formData.notes.trim() || undefined,
-          createdBy: user?.uid || '',
-        });
-        toast({ title: 'تم إضافة عميل محتمل جديد' });
-      }
-      setDialogOpen(false);
-      await fetchLeads();
+      await setStageOverride(firestore, id, stage, {
+        lostReason: extra?.lostReason,
+        byName: (user as { name?: string } | null)?.name || undefined,
+      });
     } catch (err) {
-      console.error('Error saving lead:', err);
-      toast({ variant: 'destructive', title: 'حدث خطأ أثناء الحفظ' });
-    } finally {
-      setFormLoading(false);
+      setCards(prev);
+      toast({
+        variant: 'destructive',
+        title: 'فشل النقل',
+        description: err instanceof Error ? err.message : undefined,
+      });
     }
-  };
-
-  const handleMoveLead = async (leadId: string, newStage: LeadStage, extra?: { lostReason?: string }) => {
-    try {
-      await moveLead(firestore, leadId, newStage, extra);
-      setLeads((prev) =>
-        prev.map((l) =>
-          l.id === leadId
-            ? { ...l, stage: newStage, ...(extra?.lostReason ? { lostReason: extra.lostReason } : {}) }
-            : l
-        )
-      );
-    } catch (err) {
-      console.error('Error moving lead:', err);
-      toast({ variant: 'destructive', title: 'حدث خطأ أثناء نقل العميل' });
-    }
-  };
-
-  const handleDeleteLead = async (leadId: string) => {
-    try {
-      await deleteLead(firestore, leadId);
-      setLeads((prev) => prev.filter((l) => l.id !== leadId));
-      toast({ title: 'تم حذف العميل المحتمل' });
-    } catch (err) {
-      console.error('Error deleting lead:', err);
-      toast({ variant: 'destructive', title: 'حدث خطأ أثناء الحذف' });
-    }
-  };
-
-  const handleCreateTask = (lead: Lead) => {
-    openQuickCreate({
-      clientName: lead.clientName,
-      clientPhone: lead.clientPhone,
-      expectedAmount: lead.expectedAmount,
-      serviceType: lead.expectedPackage,
-    });
-  };
-
-  const handleLostReasonSubmit = async () => {
-    if (!lostDialogLeadId || !lostReason) return;
-    await handleMoveLead(lostDialogLeadId, 'lost', { lostReason });
-    setLostDialogLeadId(null);
-    setLostReason('');
   };
 
   if (loading) {
@@ -283,228 +170,113 @@ export default function FollowUpPage() {
 
   return (
     <div className="space-y-6 p-4 md:p-6">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold">متابعة العملاء</h1>
-          <p className="text-sm text-muted-foreground">إدارة العملاء المحتملين ومتابعة المبيعات</p>
+          <p className="text-sm text-muted-foreground">
+            كل محادثة بتظهر هنا تلقائيًا — مفيش خطوة إضافة يدوية.
+          </p>
         </div>
-        <Button onClick={handleOpenAdd}>
-          <Plus className="h-4 w-4 ml-2" />
-          عميل محتمل جديد
+        <Button variant="outline" onClick={() => load(true)} disabled={refreshing}>
+          {refreshing ? <Loader2 className="h-4 w-4 ml-2 animate-spin" /> : <RefreshCw className="h-4 w-4 ml-2" />}
+          تحديث
         </Button>
       </div>
 
-      {/* Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
-        <Card>
-          <CardContent className="p-3 text-center">
-            <Users className="h-5 w-5 mx-auto mb-1 text-blue-500" />
-            <p className="text-2xl font-bold">{stats.total}</p>
-            <p className="text-xs text-muted-foreground">إجمالي</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-3 text-center">
-            <Clock className="h-5 w-5 mx-auto mb-1 text-amber-500" />
-            <p className="text-2xl font-bold">{stats.newCount + stats.inConv}</p>
-            <p className="text-xs text-muted-foreground">نشط</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-3 text-center">
-            <TrendingUp className="h-5 w-5 mx-auto mb-1 text-green-500" />
-            <p className="text-2xl font-bold">{stats.sold}</p>
-            <p className="text-xs text-muted-foreground">تم البيع</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-3 text-center">
-            <XCircle className="h-5 w-5 mx-auto mb-1 text-red-500" />
-            <p className="text-2xl font-bold">{stats.lost}</p>
-            <p className="text-xs text-muted-foreground">خسارة</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-3 text-center">
-            <TrendingUp className="h-5 w-5 mx-auto mb-1 text-purple-500" />
-            <p className="text-2xl font-bold">{stats.conversionRate}%</p>
-            <p className="text-xs text-muted-foreground">معدل التحويل</p>
-          </CardContent>
-        </Card>
+        <StatCard icon={<Users className="h-4 w-4 text-blue-500" />} label="إجمالي" value={stats.total} />
+        <StatCard icon={<Clock className="h-4 w-4 text-amber-500" />} label="نشط"
+          value={stats.byStage.new + stats.byStage.in_conversation + stats.byStage.thinking} />
+        <StatCard icon={<TrendingUp className="h-4 w-4 text-green-500" />} label="تم البيع" value={stats.byStage.sold} />
+        <StatCard icon={<XCircle className="h-4 w-4 text-red-500" />} label="خسارة" value={stats.byStage.lost} />
+        <StatCard
+          icon={<TrendingUp className="h-4 w-4 text-purple-500" />}
+          label="معدل التحويل"
+          value={`${stats.conversionRate.toFixed(1)}%`}
+          hint="على كل المحادثات في الفترة"
+        />
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-2">
-          <Filter className="h-4 w-4 text-muted-foreground" />
-          <Select value={filterModerator} onValueChange={setFilterModerator}>
-            <SelectTrigger className="w-[160px] h-8 text-xs">
-              <SelectValue placeholder="المودريتور" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">الكل</SelectItem>
-              {moderators.map((m) => (
-                <SelectItem key={m.uid} value={m.uid}>
-                  {m.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <Select value={filterSource} onValueChange={setFilterSource}>
-          <SelectTrigger className="w-[140px] h-8 text-xs">
-            <SelectValue placeholder="المصدر" />
-          </SelectTrigger>
+      <div className="flex flex-wrap items-center gap-2">
+        <Filter className="h-4 w-4 text-muted-foreground" />
+        <Select value={windowValue} onValueChange={setWindowValue}>
+          <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">كل المصادر</SelectItem>
-            {(Object.entries(LEAD_SOURCES) as [LeadSource, string][]).map(([key, label]) => (
-              <SelectItem key={key} value={key}>
-                {label}
-              </SelectItem>
+            {WINDOWS.map((w) => <SelectItem key={w.value} value={w.value}>{w.label}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <Select value={filterModerator} onValueChange={setFilterModerator}>
+          <SelectTrigger className="w-48"><SelectValue placeholder="كل المودريتورز" /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">كل المودريتورز</SelectItem>
+            {moderators.map((m) => (
+              <SelectItem key={m.uid || m.id} value={m.uid || m.id}>{m.name || m.email}</SelectItem>
             ))}
           </SelectContent>
         </Select>
       </div>
 
-      {/* Pipeline Board */}
       <PipelineBoard
-        leads={filteredLeads}
-        onMoveLead={handleMoveLead}
-        onEditLead={handleOpenEdit}
-        onDeleteLead={handleDeleteLead}
-        onCreateTask={handleCreateTask}
-        lostReasonPrompt={(id) => {
-          setLostDialogLeadId(id);
-          setLostReason('');
+        leads={leadShaped}
+        onMoveLead={(id, stage) => void move(id, stage as PipelineStage)}
+        onEditLead={(lead) => { window.location.href = `/dashboard/whatsapp?conversation=${lead.id}`; }}
+        onDeleteLead={() => {
+          // مفيش حذف: الكارت مرآة لمحادثة حقيقية. اللي المودريتور عايزه هنا هو
+          // «شيلها من قدامي» = انقلها لـ«خسارة»، وده موجود بالسحب.
+          toast({
+            title: 'مفيش حذف من هنا',
+            description: 'الكارت ده محادثة حقيقية. لو خلصت، انقلها لـ«خسارة».',
+          });
         }}
+        onCreateTask={(lead) => openQuickCreate({
+          clientName: lead.clientName,
+          clientPhone: lead.clientPhone,
+        })}
+        lostReasonPrompt={(id) => setLostDialogId(id)}
       />
 
-      {/* Add/Edit Lead Dialog */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="max-w-md" dir="rtl">
-          <DialogHeader>
-            <DialogTitle>{editingLead ? 'تعديل عميل محتمل' : 'عميل محتمل جديد'}</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <Label>الاسم *</Label>
-                <Input
-                  value={formData.clientName}
-                  onChange={(e) => setFormData((p) => ({ ...p, clientName: e.target.value }))}
-                  placeholder="اسم العميل"
-                />
-              </div>
-              <div>
-                <Label>رقم الهاتف *</Label>
-                <Input
-                  value={formData.clientPhone}
-                  onChange={(e) => setFormData((p) => ({ ...p, clientPhone: e.target.value }))}
-                  placeholder="01xxxxxxxxx"
-                  dir="ltr"
-                />
-              </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <Label>المصدر</Label>
-                <Select
-                  value={formData.source}
-                  onValueChange={(v) => setFormData((p) => ({ ...p, source: v as LeadSource }))}
-                >
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {(Object.entries(LEAD_SOURCES) as [LeadSource, string][]).map(([key, label]) => (
-                      <SelectItem key={key} value={key}>{label}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <Label>المودريتور</Label>
-                <Select
-                  value={formData.assignedModerator}
-                  onValueChange={(v) => setFormData((p) => ({ ...p, assignedModerator: v }))}
-                >
-                  <SelectTrigger><SelectValue placeholder="اختر" /></SelectTrigger>
-                  <SelectContent>
-                    {moderators.map((m) => (
-                      <SelectItem key={m.uid} value={m.uid}>{m.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <Label>الباقة المتوقعة</Label>
-                <Select
-                  value={formData.expectedPackage}
-                  onValueChange={(v) => setFormData((p) => ({ ...p, expectedPackage: v }))}
-                >
-                  <SelectTrigger><SelectValue placeholder="اختياري" /></SelectTrigger>
-                  <SelectContent>
-                    {SERVICE_TYPES.map((s) => (
-                      <SelectItem key={s} value={s}>{s}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <Label>المبلغ المتوقع</Label>
-                <Input
-                  type="number"
-                  value={formData.expectedAmount}
-                  onChange={(e) => setFormData((p) => ({ ...p, expectedAmount: e.target.value }))}
-                  placeholder="ج.م"
-                  dir="ltr"
-                />
-              </div>
-            </div>
-            <div>
-              <Label>ملاحظات</Label>
-              <Textarea
-                value={formData.notes}
-                onChange={(e) => setFormData((p) => ({ ...p, notes: e.target.value }))}
-                placeholder="ملاحظات..."
-                rows={2}
-              />
-            </div>
+      <Dialog open={!!lostDialogId} onOpenChange={(o) => !o && setLostDialogId(null)}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>سبب الخسارة</DialogTitle></DialogHeader>
+          <div className="space-y-2">
+            <Label className="text-sm">اختار السبب</Label>
+            <Select value={lostReason} onValueChange={setLostReason}>
+              <SelectTrigger><SelectValue placeholder="اختار..." /></SelectTrigger>
+              <SelectContent>
+                {LOST_REASONS.map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}
+              </SelectContent>
+            </Select>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>إلغاء</Button>
-            <Button onClick={handleSave} disabled={formLoading}>
-              {formLoading ? 'جاري الحفظ...' : editingLead ? 'تحديث' : 'إضافة'}
+            <Button variant="outline" onClick={() => setLostDialogId(null)}>إلغاء</Button>
+            <Button
+              disabled={!lostReason}
+              onClick={async () => {
+                if (!lostDialogId || !lostReason) return;
+                await move(lostDialogId, 'lost', { lostReason });
+                setLostDialogId(null);
+                setLostReason('');
+              }}
+            >
+              تأكيد
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      {/* Lost Reason Dialog */}
-      <Dialog open={!!lostDialogLeadId} onOpenChange={(v) => { if (!v) setLostDialogLeadId(null); }}>
-        <DialogContent className="max-w-sm" dir="rtl">
-          <DialogHeader>
-            <DialogTitle>سبب الخسارة</DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            {LOST_REASONS.map((reason) => (
-              <Button
-                key={reason}
-                variant={lostReason === reason ? 'default' : 'outline'}
-                className="w-full justify-start"
-                onClick={() => setLostReason(reason)}
-              >
-                {reason}
-              </Button>
-            ))}
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setLostDialogLeadId(null)}>إلغاء</Button>
-            <Button onClick={handleLostReasonSubmit} disabled={!lostReason}>تأكيد</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
+  );
+}
+
+function StatCard({ icon, label, value, hint }: {
+  icon: React.ReactNode; label: string; value: string | number; hint?: string;
+}) {
+  return (
+    <Card>
+      <CardContent className="p-4">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">{icon}{label}</div>
+        <p className="text-2xl font-bold mt-1">{value}</p>
+        {hint && <p className="text-[10px] text-muted-foreground mt-0.5">{hint}</p>}
+      </CardContent>
+    </Card>
   );
 }

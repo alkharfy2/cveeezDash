@@ -12,6 +12,7 @@
 // (matches dayKey) so a daily rollup lines up exactly with a live single-day query.
 
 import { Firestore, Timestamp } from 'firebase-admin/firestore';
+import { pipelineStage } from '@/lib/whatsapp/pipeline-stage';
 
 export const LATE_THRESHOLD_SEC = 30 * 60; // 30 minutes
 export const UPSELL_THRESHOLD = 250;       // ATS base-price proxy
@@ -211,21 +212,24 @@ export async function aggregateRaw(db: Firestore, startMs: number, endMs: number
     cell.revenue += total;
   }
 
-  // 3) Leads
-  const leadsSnap = await db.collection('leads')
-    .where('createdAt', '>=', startTs).where('createdAt', '<=', endTs).get()
-    .catch(() => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] }));
-  for (const d of leadsSnap.docs) {
-    const l = d.data();
-    const uid = l.assignedModerator as string;
-    const agg = uid ? mods.get(uid) : undefined;
-    if (!agg) continue;
-    agg.pipeline++;
-    if (l.stage === 'sold') {
-      agg.converted++;
-      touchDaily(dayKey(toMs(l.createdAt)), uid).converted++;
-    }
-  }
+  // 3) Pipeline — من **المحادثات** مش من مجموعة `leads` (اتشالت، أغسطس 2026).
+  //
+  // القديم كان بيقرا `leads` ويعمل `if (!uid) continue`. المقاس على الإنتاج:
+  // 1,268 من 1,423 lead كان `assignedModerator` فيهم **فاضي**، فالشرط ده كان
+  // بيتخطى 89% منهم — وعشان كده `pipeline` و`converted` كانوا **صفر لكل
+  // مودريتور** في كل التقارير. وحتى الـ11% الباقيين مكانوش بيمثلوا غير 14% من
+  // العملاء أصلاً.
+  //
+  // دلوقتي المصدر هو المحادثة نفسها: `assignedModerator` عليها بيتكتب من مسار
+  // التوزيع، والمرحلة بتتشتق (`pipelineStage`). التغطية 100% بحكم البناء.
+  //
+  // القراءة بتستخدم نفس استعلام المحادثات في الخطوة (4) تحت — بس هي بتفلتر على
+  // `firstMessageAt` وإحنا محتاجين اللي **اتباعوا** في الفترة كمان، فبنعدّ من
+  // نفس الـsnapshot بدل استعلام تاني.
+  //
+  // ملاحظة: `converted` هنا = محادثات مرحلتها 'sold'. `buyers` فوق بيتحسب من
+  // التاسكات المدفوعة. الرقمين ممكن يفرقوا شوية (بيع بلا تاسك، أو تاسك بلا
+  // محادثة مربوطة) وده مقصود — مش نفس السؤال.
 
   // 4) Conversations (response time / late / active)
   const convSnap = await db.collection('whatsapp_conversations')
@@ -242,6 +246,12 @@ export async function aggregateRaw(db: Firestore, startMs: number, endMs: number
     if (rt > 0) {
       agg.responseTimes.push(rt);
       if (rt > LATE_THRESHOLD_SEC) agg.lateCount++;
+    }
+    // Pipeline + conversion (كان بيتقرا من `leads` وبيطلع صفر للكل — شوف (3) فوق).
+    agg.pipeline++;
+    if (pipelineStage(c as Parameters<typeof pipelineStage>[0]) === 'sold') {
+      agg.converted++;
+      touchDaily(dayKey(toMs(c.firstMessageAt)), uid).converted++;
     }
   }
 

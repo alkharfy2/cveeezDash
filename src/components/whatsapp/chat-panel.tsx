@@ -47,6 +47,7 @@ import { cn } from '@/lib/utils';
 import { collection, query, where, orderBy, onSnapshot, getDocs, limitToLast } from 'firebase/firestore';
 import { useFirestore, useUser } from '@/firebase';
 import { ModeratorActivityHelpers } from '@/lib/activity-logger';
+import { pipelineStage } from '@/lib/whatsapp/pipeline-stage';
 import { setActiveConversation } from '@/lib/active-conversation-signal';
 import { validateModeratorMessage } from '@/lib/moderator-message-validation';
 import type { ConversationItem } from './conversation-list';
@@ -431,17 +432,13 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
         })
         .catch(() => {});
 
-      // Load lead status for this conversation
-      apiFetch(`${chConfig.leadStatusEndpoint}?conversationId=${conversation.id}`)
-        .then((r) => r.json())
-        .then((data) => {
-          if (cancelled) return;
-          if (data.lead) {
-            setLeadId(data.lead.id);
-            setLeadStage(data.lead.stage);
-          }
-        })
-        .catch(() => {});
+      // مرحلة العميل بتتشتق **محليًا** من المحادثة اللي إحنا فاتحينها أصلاً.
+      //
+      // قبل كده كان فيه نداء شبكة لكل فتح محادثة عشان يجيب مستند `lead`
+      // منفصل — ومجموعة `leads` اتشالت (شوف pipeline-stage.ts). النتيجة: نداء
+      // أقل لكل فتحة، ومرحلة موجودة **دايمًا** بدل ما تكون فاضية لـ86% من
+      // العملاء اللي محدش ضغط لهم زرار «+ عميل محتمل».
+      setLeadStage(pipelineStage(conversation as Parameters<typeof pipelineStage>[0]));
 
       // Load starred message IDs. Cached per CHANNEL: this list is channel-wide, but the effect is
       // keyed on the open conversation, so without the cache every conversation switch re-fetched
@@ -823,53 +820,34 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     return () => document.removeEventListener('keydown', handleGlobalKeyDown);
   }, []);
 
-  // Create lead for this conversation (stage: new)
-  const handleCreateLead = async () => {
-    if (!conversation || leadLoading) return;
-    setLeadLoading(true);
-    try {
-      const res = await apiFetch(chConfig.leadStatusEndpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          conversationId: conversation.id,
-          clientName: conversation.clientName || conversation.clientPhone,
-          clientPhone: conversation.clientPhone,
-        }),
-      });
-      const data = await res.json();
-      if (data.lead) {
-        setLeadId(data.lead.id);
-        setLeadStage(data.lead.stage);
-      } else {
-        toast({ title: 'فشل إنشاء العميل المحتمل — حاول تاني', variant: 'destructive' });
-      }
-    } catch (error) {
-      console.error('Create lead error:', error);
-      toast({ title: 'فشل إنشاء العميل المحتمل — حاول تاني', variant: 'destructive' });
-    }
-    setLeadLoading(false);
-  };
-
-  // Change lead stage
+  /**
+   * تغيير مرحلة العميل — بيكتب `stageOverride` على **المحادثة**.
+   *
+   * مجموعة `leads` اتشالت (أغسطس 2026): كانت تمثيل تاني لنفس العميل، و86% من
+   * العملاء عمرهم ما دخلوها لأن إنشاء الـlead كان محتاج ضغطة زرار. دلوقتي
+   * المرحلة بتتشتق من المحادثة تلقائيًا، والدالة دي هي التصحيح اليدوي فوقها.
+   *
+   * مفيش خطوة «إنشاء» خلاص — كل محادثة موجودة في المسار بحكم وجودها.
+   */
   const handleChangeLeadStage = async (newStage: string) => {
-    if (!leadId || leadLoading) return;
+    if (!conversation || leadLoading) return;
     if (newStage === 'lost') {
       setLostDialogOpen(true);
       return;
     }
     if (newStage === 'sold') {
-      // "تم البيع" is just a stage with no amount field — auto-open the sale
-      // dialog so the amount gets recorded (which fires the Purchase to Meta).
-      // The stage itself is still saved below.
+      // «تم البيع» بيتسجّل من نافذة البيع بس — هي اللي بتكتب في `sales`،
+      // وبتبعت Purchase لميتا، وبتقفل المحادثة على البايع. المرحلة نفسها
+      // بتتشتق من `ownerLocked` بعدها لوحدها، فمفيش داعي نكتبها هنا.
       setSaleDialogOpen(true);
+      return;
     }
     setLeadLoading(true);
     try {
-      const res = await apiFetch(chConfig.leadStatusEndpoint, {
+      const res = await apiFetch('/api/whatsapp/conversations', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ leadId, stage: newStage }),
+        body: JSON.stringify({ conversationId: conversation.id, action: 'setStage', stage: newStage }),
       });
       if (res.ok) {
         setLeadStage(newStage);
@@ -887,13 +865,18 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
 
   // Confirm lost with reason
   const handleConfirmLost = async () => {
-    if (!leadId || leadLoading) return;
+    if (!conversation || leadLoading) return;
     setLeadLoading(true);
     try {
-      const res = await apiFetch(chConfig.leadStatusEndpoint, {
+      const res = await apiFetch('/api/whatsapp/conversations', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ leadId, stage: 'lost', lostReason: lostReason || 'غير محدد' }),
+        body: JSON.stringify({
+          conversationId: conversation.id,
+          action: 'setStage',
+          stage: 'lost',
+          lostReason: lostReason || 'غير محدد',
+        }),
       });
       if (res.ok) {
         setLeadStage('lost');
@@ -1903,18 +1886,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   ))}
                 </DropdownMenuContent>
               </DropdownMenu>
-            ) : (
-              <Button
-                variant="outline"
-                size="icon"
-                className="h-6 w-6 text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20"
-                onClick={handleCreateLead}
-                disabled={leadLoading}
-                title="إضافة كعميل محتمل"
-              >
-                {leadLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Plus className="h-3 w-3" />}
-              </Button>
-            )}
+            ) : null}
           </div>
           {/* ربط المحادثة بمهمة موجودة */}
           {chConfig.enableTasks && (
@@ -2046,17 +2018,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   ))}
                 </DropdownMenuContent>
               </DropdownMenu>
-            ) : (
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 text-xs gap-1 text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20"
-                onClick={handleCreateLead}
-                disabled={leadLoading}
-              >
-                {leadLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : '+ عميل محتمل'}
-              </Button>
-            )}
+            ) : null}
           </div>
           {/* ربط المحادثة بمهمة موجودة */}
           {chConfig.enableTasks && (
