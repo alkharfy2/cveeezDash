@@ -23,7 +23,6 @@ import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { apiFetch } from '@/lib/api-client';
 import { DAYS_ORDERED, DAY_LABELS_AR, type DayOfWeek } from '@/lib/shift-types';
-import type { OfficeLocation } from '@/lib/attendance/settings-types';
 import type { User, ServiceType } from '@/lib/types';
 
 function PageSkeleton() {
@@ -72,7 +71,7 @@ export default function EditUserPage() {
      * بيتحفظ من هنا كان بياخد صفر ثابت («الخاصية مقفولة») والاشتقاق من الشيفت
      * عمره ما كان هيتطبّق على حد.
      */
-    attendanceHoursMode: 'auto' as 'auto' | 'custom',
+    attendanceTargetHoursMode: 'auto' as 'auto' | 'custom',
     attendanceTargetHours: 0,               // هدف ساعات الشاشة اليومي (لما المود = custom)
     attendanceStartYmd: '',                 // أول يوم يشتغل عليه النظام
     attendanceWeeklyOffDays: [] as DayOfWeek[], // إجازته الأسبوعية (فاضي = العام)
@@ -147,8 +146,10 @@ export default function EditUserPage() {
           attendanceRequireLocation: userData.attendanceProfile?.requireLocation === true,
           attendanceAllowedLocationIds: userData.attendanceProfile?.allowedLocationIds || [],
           // رقم مخزّن = تجاوز صريح؛ null/مش موجود = تلقائي من الشيفت.
-          attendanceHoursMode:
-            typeof userData.attendanceProfile?.onScreenTargetHours === 'number' ? 'custom' : 'auto',
+          // `Number.isFinite` مش زيادة: مستند فيه NaN محفوظ بالغلط كان هيعدّي
+          // كـ«رقم» ويقفل الاشتقاق على الموظف ده من غير ما يبان سبب.
+          attendanceTargetHoursMode:
+            Number.isFinite(userData.attendanceProfile?.onScreenTargetHours) ? 'custom' : 'auto',
           attendanceTargetHours: userData.attendanceProfile?.onScreenTargetHours ?? 0,
           attendanceStartYmd: userData.attendanceProfile?.startYmd || '',
           attendanceWeeklyOffDays: userData.attendanceProfile?.weeklyOffDays || [],
@@ -227,7 +228,7 @@ export default function EditUserPage() {
               : [],
             // null = تلقائي حسب الشيفت. رقم = تجاوز صريح (والصفر تجاوز صريح كمان،
             // وهو الطريقة الوحيدة لقفل الخاصية عن موظف معيّن).
-            onScreenTargetHours: formData.attendanceHoursMode === 'auto'
+            onScreenTargetHours: formData.attendanceTargetHoursMode === 'auto'
               ? null
               : Math.max(0, Number(formData.attendanceTargetHours) || 0),
             startYmd: formData.attendanceStartYmd || null,
@@ -478,8 +479,8 @@ export default function EditUserPage() {
                   <div className="space-y-1.5">
                     <Label htmlFor="attHoursMode" className="text-sm">هدف ساعات الشاشة (يومي)</Label>
                     <Select
-                      value={formData.attendanceHoursMode}
-                      onValueChange={(v) => setFormData({ ...formData, attendanceHoursMode: v as 'auto' | 'custom' })}
+                      value={formData.attendanceTargetHoursMode}
+                      onValueChange={(v) => setFormData({ ...formData, attendanceTargetHoursMode: v as 'auto' | 'custom' })}
                     >
                       <SelectTrigger id="attHoursMode"><SelectValue /></SelectTrigger>
                       <SelectContent>
@@ -487,7 +488,7 @@ export default function EditUserPage() {
                         <SelectItem value="custom">رقم مخصص</SelectItem>
                       </SelectContent>
                     </Select>
-                    {formData.attendanceHoursMode === 'custom' && (
+                    {formData.attendanceTargetHoursMode === 'custom' && (
                       <Input
                         id="attHours"
                         type="number"
@@ -503,7 +504,7 @@ export default function EditUserPage() {
                     {/* وجود المصمم مش بيتقاس: النبضة بتتبع المودريتور وقادة الفريق بس،
                         والأنشطة كلها محادثات. لو حد حط له ساعات هدف كان هيطلع بصفر
                         دقيقة كل يوم — الكود بيتجاهله، بس المدير لازم يعرف ليه. */}
-                    {formData.attendanceHoursMode === 'custom' && formData.attendanceTargetHours > 0
+                    {formData.attendanceTargetHoursMode === 'custom' && formData.attendanceTargetHours > 0
                       && !['moderator', 'team_leader', 'moderator_manager'].includes(formData.role) && (
                       <p className="text-[11px] text-amber-700 dark:text-amber-300">
                         ⚠️ ساعات الشاشة بتتقاس للمودريتور وقادة الفريق بس. الرقم ده مش هيتطبّق على الدور ده.
@@ -537,44 +538,41 @@ export default function EditUserPage() {
                   <span className="text-sm">التحقق من موقع الحضور بالـGPS</span>
                 </label>
 
-                {/* الأماكن المسموح التسجيل منها — الشيفت المسائي بيتسجّل من البيت،
-                    وبيت كل مودريتور مكان مختلف. من غير التقييد ده أي حد يقدر
-                    يسجّل من بيت زميله، لأن التحقق بيقبل أقرب مكان من القايمة كلها. */}
                 {formData.attendanceRequireLocation && (
-                  <div className="space-y-1.5 ps-6">
+                  <div className="space-y-1.5 rounded-lg border p-3 bg-slate-50 dark:bg-slate-900/40">
                     <Label className="text-sm">الأماكن المسموح التسجيل منها</Label>
-                    {locationsFailed ? (
-                      <p className="text-[11px] text-amber-700 dark:text-amber-300">
-                        ⚠️ مقدرناش نحمّل الأماكن. الاختيار الحالي محفوظ زي ما هو — جرّب تعمل تحديث للصفحة.
-                      </p>
-                    ) : officeLocations.length === 0 ? (
-                      <p className="text-[11px] text-muted-foreground">
-                        مفيش أماكن متسجّلة في إعدادات الحضور.
-                      </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      مفيش أي اختيار = أي مكان مسجّل في الإعدادات. اختار مكان أو أكتر عشان تقصره عليها.
+                    </p>
+                    {attendanceLocations.length === 0 ? (
+                      <p className="text-xs text-muted-foreground">مفيش أماكن متسجّلة في إعدادات الحضور.</p>
                     ) : (
-                      <div className="flex flex-col gap-1.5">
-                        {officeLocations.map((loc) => {
-                          const on = formData.attendanceAllowedLocationIds.includes(loc.id);
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        {attendanceLocations.map((loc) => {
+                          const checked = formData.attendanceAllowedLocationIds.includes(loc.id);
                           return (
-                            <label key={loc.id} className="flex items-center gap-2 cursor-pointer">
-                              <Checkbox
-                                checked={on}
-                                onCheckedChange={(checked) => setFormData({
-                                  ...formData,
-                                  attendanceAllowedLocationIds: checked === true
-                                    ? [...formData.attendanceAllowedLocationIds, loc.id]
-                                    : formData.attendanceAllowedLocationIds.filter((id) => id !== loc.id),
-                                })}
-                              />
-                              <span className="text-sm">{loc.label}</span>
-                            </label>
+                            <button
+                              type="button"
+                              key={loc.id}
+                              onClick={() => setFormData((f) => ({
+                                ...f,
+                                attendanceAllowedLocationIds: checked
+                                  ? f.attendanceAllowedLocationIds.filter((x) => x !== loc.id)
+                                  : [...f.attendanceAllowedLocationIds, loc.id],
+                              }))}
+                              className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition ${
+                                checked
+                                  ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                                  : 'border-slate-300 dark:border-slate-700'
+                              }`}
+                            >
+                              <Checkbox checked={checked} className="pointer-events-none h-3.5 w-3.5" />
+                              {loc.label}
+                            </button>
                           );
                         })}
                       </div>
                     )}
-                    <p className="text-[11px] text-muted-foreground">
-                      مفيش أي اختيار = أي مكان مسجّل. اختار مكان أو أكتر عشان تقصره عليها.
-                    </p>
                   </div>
                 )}
 
