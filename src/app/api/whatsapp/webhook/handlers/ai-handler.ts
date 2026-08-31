@@ -1645,24 +1645,18 @@ export function scheduleAiProcessing(
                 // auto-close (lib/night-sale.ts) matches an incoming receipt against these numbers
                 // to decide it can safely open the task by itself — a menu reply can quote several
                 // packages (1490/890/560), so this is a list, newest reply wins outright.
-                // Arabic-Indic digits normalized first — the prompt's own examples quote prices
-                // like "٢٥٠ج", which the ASCII \d regex silently never captured.
-                // "جنية" with ة is how most Egyptians actually type it — accepting only
-                // "جنيه" silently dropped real quotes (a moderator's "350جنية" never
-                // registered, so the night-sale matcher kept comparing receipts against
-                // a stale price). Same fold as everywhere else: ة and ه are one letter here.
-                const asciiReplyForQuote = finalReply.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
-                const quotedAmounts = [...asciiReplyForQuote.matchAll(/(\d{3,4})\s*(?:جني[هة]|ج\.م|EGP|ج(?![؀-ۿ]))/gi)]
-                  .map((m) => parseInt(m[1], 10))
-                  .filter((n) => Number.isFinite(n) && n >= 100 && n <= 5000);
+                // المنطق اتنقل لـ`src/lib/whatsapp/quote-detect.ts` عشان مسار الرد
+                // البشري يستخدم **نفس** القاعدة. كان هنا inline وبيشتغل على ردود
+                // الـAI بس، فعميل سعّرله بني آدم مكانش بيتعلّم «وصله سعر» — لا في
+                // البورد ولا في مطابقة إيصالات `night-sale`.
+                const { extractQuotedAmounts, quoteUpdate } = await import('@/lib/whatsapp/quote-detect');
+                const quotedAmounts = extractQuotedAmounts(finalReply);
                 if (quotedAmounts.length) {
                   const { getFirestore: getFsQuote, Timestamp: TsQuote } = await import('firebase-admin/firestore');
-                  await getFsQuote().collection('whatsapp_conversations').doc(conversationId).set({
-                    hasReceivedQuote: true,
-                    quoteSentAt: TsQuote.now(),
-                    lastQuotedAmounts: [...new Set(quotedAmounts)].slice(0, 8),
-                    lastQuotedAt: TsQuote.now(),
-                  }, { merge: true });
+                  await getFsQuote().collection('whatsapp_conversations').doc(conversationId).set(
+                    quoteUpdate(quotedAmounts, TsQuote.now()),
+                    { merge: true },
+                  );
                 }
               } catch { /* non-fatal */ }
 

@@ -3,6 +3,7 @@ import { getMessagePreview, mimeToExtension, stripUndefined, parseMessageContent
 import { findClientByPhone } from './conversations';
 import { isLocked, BUYER_COVERAGE_GRACE_MS, type OwnableConversation } from './ownership';
 import { relayInboundToOwner } from './owner-relay';
+import { extractQuotedAmounts, quoteUpdate } from './quote-detect';
 import type { WhatsAppMessageType, WhatsAppMessageStatus } from '../types';
 
 // Returns true if a NEW inbound message was saved, false if it was a no-op/duplicate (already
@@ -411,6 +412,29 @@ export async function saveOutboundMessage(data: {
     // recency signal the engine uses (mirrors the webhook's 6h handoff guard). AI/system senders are
     // excluded (they all start with 'ai' or end with '-system', plus the few named automations).
     if (isHumanSender) updateData.lastHumanReplyAt = now;
+
+    // ── كشف السعر في رد المودريتور البشري ────────────────────────────────────
+    //
+    // `hasReceivedQuote` كان بيتحط من مسار الـAI **بس**. القياس على الإنتاج بعد
+    // تحويل البورد للاشتقاق: 144 من 194 محادثة بانت «في محادثة» وأغلبها عملاء
+    // وصلهم سعر فعلاً من بني آدم — فبانوا كأنهم لسه في أول الطريق.
+    //
+    // والضرر التاني أهم: `night-sale` بيطابق الإيصال الوارد مع
+    // `lastQuotedAmounts` عشان يفتح التاسك أوتوماتيك. عميل سعّرله مودريتور
+    // بشري مكانش عنده أرقام يطابق عليها، فالمطابقة التلقائية كانت شغالة
+    // لعملاء الـAI بس.
+    //
+    // هنا بالذات لأنها **نقطة الاختناق**: كل رد بشري بيعدّي من الدالة دي —
+    // الداشبورد، وخط المبيعات، وأدوات MCP، وتحويل الواتساب. حطها في أي مكان
+    // تاني وهتفوت مسار.
+    //
+    // مزلاج: بيتحط ومش بيتشال. رسالة بعدين من غير سعر مش بتلغي إن العميل شاف سعر.
+    if (isHumanSender && data.type === 'text') {
+      const quoted = extractQuotedAmounts((data.content as { text?: string })?.text || '');
+      if (quoted.length > 0) {
+        Object.assign(updateData, quoteUpdate(quoted, now));
+      }
+    }
 
     if (!convData?.firstResponseAt) {
       updateData.firstResponseAt = now;
