@@ -313,6 +313,7 @@ export default function DailyProfitsPage() {
         salaryType: resolved.salaryType,
         fixedSalary: resolved.fixedSalary,
         commissionTiers: attendanceSettings.commissionTiers,
+        commissionMode: attendanceSettings.commissionMode,
         agg,
       });
       if (payout.isFixedSalary) {

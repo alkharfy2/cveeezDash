@@ -165,6 +165,7 @@ export async function GET(request: NextRequest) {
       salaryType: resolvedSalary.salaryType,
       fixedSalary: resolvedSalary.fixedSalary,
       commissionTiers: attendanceSettings.commissionTiers,
+      commissionMode: attendanceSettings.commissionMode,
       agg,
     });
 

@@ -27,6 +27,16 @@ export const OLD_TARGET_SALARY_PERCENTAGE = 60;
 // تاريخ بداية تطبيق النظام الجديد (سنة*12 + شهر) = يونيو 2026
 export const NEW_MODEL_FROM_YM = 2026 * 12 + 6;
 
+/**
+ * أول شهر بتتحسب فيه العمولة **بالشرايح** (نسبة واحدة على الشهر كله حسب عدد
+ * التاسكات) = سبتمبر 2026، قرار المالك.
+ *
+ * يونيو–أغسطس 2026 اتحسبوا واتدفعوا بالنظام **التصاعدي** (كل تاسك بنسبة شريحته).
+ * لو خلّينا الوضع الجديد يسري عليهم، فتح صفحة المحاسبة على شهر قديم كان هيطلع رقم
+ * مختلف عن اللي الموظف قبضه فعلاً — نفس الفخ اللي `NEW_MODEL_FROM_YM` موجود عشانه.
+ */
+export const SLAB_COMMISSION_FROM_YM = 2026 * 12 + 9;
+
 export interface MonthModel {
   isPastMonth: boolean;
   designerPct: number;
@@ -35,6 +45,8 @@ export interface MonthModel {
   vatRate: number;     // 0.18 للجديد، 0 للقديم
   zeroOnLoss: boolean; // تصفير النسبة في شهر الخسارة (الجديد فقط)
   adByRevenue: boolean; // توزيع الإعلان بنسبة إيراد كل موظف (الجديد)، أو بالتساوي على المهام (القديم)
+  /** الشهر ده بيقبل عمولة الشرايح؟ (سبتمبر 2026 وطالع) */
+  slabCommissionAllowed: boolean;
 }
 
 /** قيم النموذج حسب الشهر (قديم للماضي / جديد للحالي والقادم). */
@@ -48,6 +60,7 @@ export function getMonthModel(year: number, month: number): MonthModel {
     vatRate: isPastMonth ? 0 : VAT_RATE,
     zeroOnLoss: !isPastMonth,
     adByRevenue: !isPastMonth,
+    slabCommissionAllowed: (year * 12 + month) >= SLAB_COMMISSION_FROM_YM,
   };
 }
 
@@ -161,6 +174,51 @@ export function computeTieredCommission(
 }
 
 /**
+ * عمولة **الشرايح** (النظام الحالي، سبتمبر 2026): عدد تاسكات الشهر بيحدّد شريحة
+ * واحدة، ونسبتها بتتطبّق على صافي ربح الشهر **كله** — مش على كل تاسك بنسبة شريحته.
+ *
+ * الفرق عن `computeTieredCommission` مش تفصيلة: موظف عمل 60 تاسك بياخد 3% على
+ * الستين كلهم هنا، بينما التصاعدي كان بيديه 1% على أول 15 و2% على اللي بعدهم وهكذا.
+ *
+ * ⚠️ الشرايح دي **حافة حادة** عن قصد (قرار المالك): تاسك واحد زيادة على حد الشريحة
+ * بيرفع نسبة الشهر كله. عشان كده `countsAsRevenue` + فلترة المهام قبل ما توصل هنا
+ * هي خط الدفاع الوحيد ضد تقسيم طلب واحد لتاسكين آخر الشهر.
+ */
+export function computeSlabCommission(
+  taskNetProfits: number[],
+  tiers: CommissionTier[],
+): { commission: number; taskCount: number; freeTasks: number; topPercent: number; breakdown: CommissionTierBreakdown[] } {
+  const sorted = [...tiers].sort((a, b) => a.fromTask - b.fromTask);
+  const count = taskNetProfits.length;
+  const freeTasks = sorted.length > 0 ? Math.max(0, sorted[0].fromTask - 1) : count;
+
+  const tier = sorted.find((t) => count >= t.fromTask && (t.toTask === null || count <= t.toTask));
+  if (!tier || !(tier.percent > 0)) {
+    return { commission: 0, taskCount: count, freeTasks, topPercent: 0, breakdown: [] };
+  }
+
+  // الأساس = مجموع صافي ربح كل المهام، مش بس اللي فوق حد الشريحة. الجدول بيقول
+  // «نسبة العمولة المستحقة من صافي المبيعات» — يعني على الشهر كله لما العدد يتحقق.
+  const base = taskNetProfits.reduce((sum, n) => sum + Math.max(0, n), 0);
+  const commission = base * (tier.percent / 100);
+
+  return {
+    commission,
+    taskCount: count,
+    freeTasks,
+    topPercent: tier.percent,
+    breakdown: [{
+      percent: tier.percent,
+      fromTask: tier.fromTask,
+      toTask: tier.toTask,
+      tasks: count,
+      base,
+      amount: commission,
+    }],
+  };
+}
+
+/**
  * صافي ربح كل مهمة على حدة، بنفس معادلة توزيع الإعلان المستخدمة على مستوى الموظف
  * في `buildUserPayout` — فمجموع الأنصبة دي بيساوي نصيب الموظف بالظبط، والفرق بين
  * «إجمالي العمولة» و«صافي ربحه» ما بيبقاش فيه تسريب.
@@ -194,6 +252,12 @@ export interface BuildUserPayoutParams {
   fixedSalary?: number;
   /** شرائح العمولة من إعدادات الحضور — مطلوبة لـ salaryType === 'fixed_plus_commission'. */
   commissionTiers?: CommissionTier[];
+  /**
+   * طريقة قراءة الشرائح، من `attendance_settings.commissionMode`.
+   * غير موجودة = `slab` (النظام الحالي). الشهور قبل `SLAB_COMMISSION_FROM_YM`
+   * بتتجاهلها وبتفضل تصاعدية غصب — شوف `model.slabCommissionAllowed`.
+   */
+  commissionMode?: 'slab' | 'progressive';
   agg: MonthAggregates;
 }
 
@@ -231,9 +295,13 @@ export function buildUserPayout(p: BuildUserPayoutParams): UserPayout {
     const fixed = Math.max(0, p.fixedSalary || 0);
     const ordered = [...p.userTasks].sort((a, b) => (a.createdAtMs ?? 0) - (b.createdAtMs ?? 0));
     const tiers = p.commissionTiers ?? [];
+    // الشرايح مسموحة من سبتمبر 2026 بس؛ الشهور اللي قبله بتفضل تصاعدية مهما كان
+    // الإعداد، عشان مرتب اتدفع خلاص ما يتغيّرش لما حد يفتح الشهر تاني.
+    const useSlab = model.slabCommissionAllowed && (p.commissionMode ?? 'slab') === 'slab';
+    const computeCommission = useSlab ? computeSlabCommission : computeTieredCommission;
     const comm = (model.zeroOnLoss && agg.isLoss) || tiers.length === 0
       ? { commission: 0, taskCount: ordered.length, freeTasks: 0, topPercent: 0, breakdown: [] }
-      : computeTieredCommission(perTaskNetProfits(ordered, agg), tiers);
+      : computeCommission(perTaskNetProfits(ordered, agg), tiers);
 
     return {
       userId: p.userId,

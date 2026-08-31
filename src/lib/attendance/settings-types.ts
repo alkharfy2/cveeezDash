@@ -30,6 +30,19 @@ export interface LateTier {
   deductionDays: number;
 }
 
+/**
+ * شريحة غياب: من الغياب رقم `fromAbsence` في الشهر فأكتر → `deductionDays` يوم خصم.
+ * مرتّبة تصاعدياً، وآخر شريحة بتفضل سارية على كل غياب بعديها.
+ *
+ * سلّم المالك (أغسطس 2026): غياب 1 و2 = يومين لكل واحد، ومن التالت وطالع = 4 أيام.
+ * الشكل ده بيوسّع `absentFirstDays`/`absentRepeatDays` القديمين اللي مكانوش بيعرفوا
+ * غير درجتين — «الأولى» و«أي حاجة بعدها» — فما كانش ينفع يعبّروا عن 2/2/4.
+ */
+export interface AbsentTier {
+  fromAbsence: number;
+  deductionDays: number;
+}
+
 // ── شرائح العمولة ───────────────────────────────────────────────────────────
 /**
  * شريحة عمولة على ترتيب التاسك في الشهر (1-based، شامل الطرفين).
@@ -59,6 +72,24 @@ export interface AttendanceSettings {
   graceMinutes: number;
   /** مرتّبة تصاعدياً. أول شريحة لازم تبدأ بعد graceMinutes. */
   lateTiers: LateTier[];
+
+  // ── بنك التأخير الشهري ──────────────────────────────────────────────────
+  /**
+   * «هنديها ساعة على إجمالي الشهر» (قرار المالك، أغسطس 2026).
+   *
+   * التأخير الخفيف — من بعد السماح لحد `lateBankBandMaxMinutes` — مش بيتخصم على
+   * طول: بياكل من رصيد شهري بالدقايق. طول ما فيه رصيد اليوم بيعدّي بلا خصم؛ أول ما
+   * الرصيد يخلص، أي تأخير جديد في نفس النطاق بيتخصم من سلّم `lateTiers` زي أي تأخير.
+   *
+   * النطاق بيقف عند `lateBankBandMaxMinutes` عن قصد: التأخير الكبير (بعد النطاق ده)
+   * بيتخصم فوراً ومبياكلش من الرصيد. لو كان بياكل منه، تأخير واحد ساعتين كان هيبلع
+   * رصيد الشهر كله ويحوّل السماح لعقوبة مستخبية على باقي الشهر.
+   *
+   * 0 = البنك مقفول (سلوك النظام قبل أغسطس 2026).
+   */
+  lateBankMonthlyMinutes: number;
+  /** آخر دقيقة تأخير لسه بتاكل من الرصيد. أوحش من كده = خصم فوري بالسلّم. */
+  lateBankBandMaxMinutes: number;
   /** بعد الحد ده الحضور بيتقفل ويفضل غياب (يحتاج تدخل المدير). */
   lateCutoffMinutes: number;
   /** «مد ربع ساعة» — سماح إضافي يطلبه الموظف بنفسه. */
@@ -70,9 +101,15 @@ export interface AttendanceSettings {
   autoCheckoutPenaltyDays: number;
 
   // الغياب
-  /** أول يوم غياب في الشهر. */
+  /**
+   * سلّم الغياب بالشرائح — بيحل محل `absentFirstDays`/`absentRepeatDays`.
+   * الحقلين القدام لسه موجودين للترحيل بس (`mergeAttendanceSettings` بيبني منهم
+   * سلّم درجتين لو المستند المحفوظ لسه ما اتحدّثش).
+   */
+  absentTiers: AbsentTier[];
+  /** @deprecated اتبدل بـ`absentTiers` — موجود للترحيل من المستندات القديمة. */
   absentFirstDays: number;
-  /** من تاني يوم غياب في نفس الشهر وطالع. */
+  /** @deprecated اتبدل بـ`absentTiers` — موجود للترحيل من المستندات القديمة. */
   absentRepeatDays: number;
   /**
    * سقف خصم اليوم الواحد من (تأخير + انصراف بدري + نقص ساعات).
@@ -107,6 +144,17 @@ export interface AttendanceSettings {
 
   // العمولة
   commissionTiers: CommissionTier[];
+  /**
+   * إزاي الشرائح بتتقرا (قرار المالك، سبتمبر 2026):
+   *  - `slab`        = **النظام الحالي**. عدد تاسكات الشهر بيحدّد شريحة واحدة، ونسبتها
+   *                    بتتطبّق على صافي ربح الشهر كله. اللي في جدول المالك بالحرف.
+   *  - `progressive` = النظام القديم (يونيو–أغسطس 2026). كل تاسك بياخد نسبة الشريحة
+   *                    اللي وقع فيها **ترتيبه** هو.
+   *
+   * الشهور اللي قبل `SLAB_COMMISSION_FROM_YM` بتتحسب `progressive` غصب مهما كان
+   * الإعداد ده — تغيير الطريقة بأثر رجعي كان هيعيد كتابة مرتبات اتدفعت خلاص.
+   */
+  commissionMode: 'slab' | 'progressive';
 }
 
 export const DEFAULT_ATTENDANCE_SETTINGS: AttendanceSettings = {
@@ -115,18 +163,34 @@ export const DEFAULT_ATTENDANCE_SETTINGS: AttendanceSettings = {
   locations: [],
   maxGpsAccuracyMeters: 200,
 
-  graceMinutes: 9,
+  // سلّم المالك (أغسطس 2026) لشيفت بيبدأ 9:00 —
+  //   لحد 9:20 (20د)    → مفيش خصم خالص
+  //   9:21–9:30 (21–30) → من رصيد البنك الشهري، وبعد ما يخلص ربع يوم
+  //   9:31–10:00 (31–60) → ربع يوم
+  //   10:01–11:00 (61–120) → نص يوم
+  //   بعد 11:00 (121+)   → يوم كامل
+  graceMinutes: 20,
   lateTiers: [
-    { fromMinutes: 10, deductionDays: 0.25 },
-    { fromMinutes: 60, deductionDays: 0.5 },
-    { fromMinutes: 120, deductionDays: 1 },
+    { fromMinutes: 31, deductionDays: 0.25 },
+    { fromMinutes: 61, deductionDays: 0.5 },
+    { fromMinutes: 121, deductionDays: 1 },
   ],
-  lateCutoffMinutes: 120,
+  lateBankMonthlyMinutes: 60,
+  lateBankBandMaxMinutes: 30,
+  // ⚠️ لازم يفضل **أكبر** من آخر شريحة تأخير (121). الحد ده بيقفل تسجيل الحضور
+  // ويسيب اليوم غياب، فلو فضل 120 زي الأول، شريحة «يوم كامل» عمرها ما كانت هتشتغل:
+  // اللي بيجي 11:05 كان هيتقفل عليه التسجيل ويتحسب غياب (يومين) بدل يوم واحد.
+  lateCutoffMinutes: 240,
   lateExtensionMinutes: 15,
 
   earlyLeaveEnabled: true,
   autoCheckoutPenaltyDays: 0,
 
+  // غياب 1 و2 = يومين لكل واحد، ومن التالت وطالع = 4 أيام (قرار المالك).
+  absentTiers: [
+    { fromAbsence: 1, deductionDays: 2 },
+    { fromAbsence: 3, deductionDays: 4 },
+  ],
   absentFirstDays: 2,
   absentRepeatDays: 4,
   maxDailyDeductionDays: 1,
@@ -144,12 +208,18 @@ export const DEFAULT_ATTENDANCE_SETTINGS: AttendanceSettings = {
   weeklyOffDays: ['friday'],
   holidays: [],
 
+  // جدول المالك (أغسطس 2026) — أقل من 25 تاسك = مفيش عمولة، والسقف 7%.
+  // 115–129 و«130 أو أكتر» نسبتهم واحدة (7%) فاتدمجوا في شريحة مفتوحة واحدة.
   commissionTiers: [
-    { fromTask: 22, toTask: 50, percent: 3 },
-    { fromTask: 51, toTask: 100, percent: 5 },
-    { fromTask: 101, toTask: 150, percent: 6 },
-    { fromTask: 151, toTask: null, percent: 7 },
+    { fromTask: 25, toTask: 39, percent: 1 },
+    { fromTask: 40, toTask: 54, percent: 2 },
+    { fromTask: 55, toTask: 69, percent: 3 },
+    { fromTask: 70, toTask: 84, percent: 4 },
+    { fromTask: 85, toTask: 99, percent: 5 },
+    { fromTask: 100, toTask: 114, percent: 6 },
+    { fromTask: 115, toTask: null, percent: 7 },
   ],
+  commissionMode: 'slab',
 };
 
 /**
@@ -163,11 +233,26 @@ export function mergeAttendanceSettings(raw: Partial<AttendanceSettings> | null 
   // مصفوفة فاضية = اختيار صريح؛ مصفوفة غير موجودة/غلط = ارجع للافتراضي.
   if (!Array.isArray(raw.lateTiers) || raw.lateTiers.length === 0) out.lateTiers = DEFAULT_ATTENDANCE_SETTINGS.lateTiers;
   if (!Array.isArray(raw.commissionTiers) || raw.commissionTiers.length === 0) out.commissionTiers = DEFAULT_ATTENDANCE_SETTINGS.commissionTiers;
+  // ترحيل سلّم الغياب: مستند محفوظ قبل أغسطس 2026 عنده الرقمين القدام بس. بنبني منهم
+  // سلّم درجتين بنفس معناهم بالظبط (الأولى / أي حاجة بعدها) — مش بنفرض عليه سلّم
+  // المالك الجديد، لأن ده كان هيغيّر خصم شهر شغّال من غير ما حد يطلب.
+  if (!Array.isArray(raw.absentTiers) || raw.absentTiers.length === 0) {
+    out.absentTiers = (typeof raw.absentFirstDays === 'number' || typeof raw.absentRepeatDays === 'number')
+      ? [
+          { fromAbsence: 1, deductionDays: raw.absentFirstDays ?? DEFAULT_ATTENDANCE_SETTINGS.absentFirstDays },
+          { fromAbsence: 2, deductionDays: raw.absentRepeatDays ?? DEFAULT_ATTENDANCE_SETTINGS.absentRepeatDays },
+        ]
+      : DEFAULT_ATTENDANCE_SETTINGS.absentTiers;
+  }
+  if (raw.commissionMode !== 'slab' && raw.commissionMode !== 'progressive') {
+    out.commissionMode = DEFAULT_ATTENDANCE_SETTINGS.commissionMode;
+  }
   if (!Array.isArray(raw.locations)) out.locations = [];
   if (!Array.isArray(raw.holidays)) out.holidays = [];
   if (!Array.isArray(raw.weeklyOffDays)) out.weeklyOffDays = DEFAULT_ATTENDANCE_SETTINGS.weeklyOffDays;
   // الشرائح لازم تكون مرتّبة عشان دوال البحث تحت تشتغل صح مهما كان ترتيب الإدخال.
   out.lateTiers = [...out.lateTiers].sort((a, b) => a.fromMinutes - b.fromMinutes);
+  out.absentTiers = [...out.absentTiers].sort((a, b) => a.fromAbsence - b.fromAbsence);
   out.commissionTiers = [...out.commissionTiers].sort((a, b) => a.fromTask - b.fromTask);
   return out;
 }
@@ -193,10 +278,35 @@ export function earlyLeaveDeductionDays(earlyMinutes: number, s: AttendanceSetti
 
 /**
  * خصم يوم غياب واحد — `priorAbsences` = عدد أيام الغياب اللي قبله في نفس الشهر.
- * أول غياب = absentFirstDays، وأي غياب بعده = absentRepeatDays (قرار المالك).
+ * بيرجّع شريحة الغياب رقم `priorAbsences + 1` من `absentTiers` (آخر شريحة بتفضل
+ * سارية على كل اللي بعدها).
  */
 export function absentDeductionDays(priorAbsences: number, s: AttendanceSettings): number {
-  return priorAbsences <= 0 ? s.absentFirstDays : s.absentRepeatDays;
+  const n = Math.max(0, priorAbsences) + 1; // ترتيب الغياب ده في الشهر (1-based)
+  const tiers = s.absentTiers;
+  if (!tiers || tiers.length === 0) {
+    // مفيش سلّم متسجّل — ارجع للحقلين القدام بدل ما نطلع صفر ونلغي الخصم بالسكوت.
+    return n <= 1 ? s.absentFirstDays : s.absentRepeatDays;
+  }
+  let days = tiers[0].deductionDays;
+  for (const t of tiers) {
+    if (n >= t.fromAbsence) days = t.deductionDays;
+    else break; // مرتّبة تصاعدياً
+  }
+  return days;
+}
+
+/**
+ * التأخير الخفيف اللي بياكل من الرصيد الشهري بدل ما يتخصم.
+ *
+ * بيرجّع الدقايق اللي المفروض تتخصم من الرصيد — صفر لو التأخير جوّه السماح أصلاً
+ * (مفيش حاجة تتخصم) أو أكبر من نطاق البنك (بيتخصم فوراً بالسلّم ومبياكلش رصيد).
+ */
+export function lateBankableMinutes(lateMinutes: number, s: AttendanceSettings): number {
+  if (!(s.lateBankMonthlyMinutes > 0)) return 0;
+  if (lateMinutes <= s.graceMinutes) return 0;
+  if (lateMinutes > s.lateBankBandMaxMinutes) return 0;
+  return lateMinutes - s.graceMinutes;
 }
 
 /** خصم نقص ساعات الأون سكرين بالـ«جزء من اليوم» (بعد السماح). */

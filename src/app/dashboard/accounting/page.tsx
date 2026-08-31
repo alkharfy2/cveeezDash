@@ -296,6 +296,7 @@ export default function AccountingPage() {
         salaryType: resolved.salaryType,
         fixedSalary: resolved.fixedSalary,
         commissionTiers: attendanceSettings.commissionTiers,
+        commissionMode: attendanceSettings.commissionMode,
         agg: monthAgg,
       });
     }).sort((a, b) => b.salary - a.salary);
@@ -315,6 +316,7 @@ export default function AccountingPage() {
         salaryType: resolved.salaryType,
         fixedSalary: resolved.fixedSalary,
         commissionTiers: attendanceSettings.commissionTiers,
+        commissionMode: attendanceSettings.commissionMode,
         agg: monthAgg,
       });
     }).sort((a, b) => b.salary - a.salary);

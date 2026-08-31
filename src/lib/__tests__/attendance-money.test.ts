@@ -12,12 +12,13 @@
  */
 
 import assert from 'node:assert';
-import { computeTieredCommission } from '../payroll';
+import { computeTieredCommission, computeSlabCommission, getMonthModel, SLAB_COMMISSION_FROM_YM } from '../payroll';
 import {
   DEFAULT_ATTENDANCE_SETTINGS,
   lateDeductionDays,
   absentDeductionDays,
   hoursShortfallDeductionDays,
+  lateBankableMinutes,
   verifyLocation,
   mergeAttendanceSettings,
   type AttendanceSettings,
@@ -32,71 +33,126 @@ function ok(name: string, fn: () => void) {
   console.log(`  ✓ ${name}`);
 }
 
-// ── عمولة الشرائح ────────────────────────────────────────────────────────────
-console.log('\nعمولة الشرائح (تصاعدية — كل مهمة بنسبة شريحتها)');
+// ── عمولة الشرايح (النظام الحالي — سبتمبر 2026) ──────────────────────────────
+// جدول المالك: <25 = 0% · 25–39 = 1% · 40–54 = 2% · 55–69 = 3% · 70–84 = 4%
+//              85–99 = 5% · 100–114 = 6% · 115+ = 7% (السقف)
+console.log('\nعمولة الشرايح (نسبة واحدة على الشهر كله حسب عدد التاسكات)');
 
-ok('أول 21 مهمة عمولتها صفر', () => {
-  const r = computeTieredCommission(Array(21).fill(400), S.commissionTiers);
+ok('أقل من 25 تاسك = مفيش عمولة', () => {
+  const r = computeSlabCommission(Array(24).fill(400), S.commissionTiers);
   assert.strictEqual(r.commission, 0);
-  assert.strictEqual(r.freeTasks, 21);
+  assert.strictEqual(r.freeTasks, 24);
 });
 
-ok('120 مهمة × 400 صافي = 1,828 ج (مش 2,376 ولا 2,880)', () => {
-  const r = computeTieredCommission(Array(120).fill(400), S.commissionTiers);
-  // 22–50: 29×400×3% = 348 | 51–100: 50×400×5% = 1000 | 101–120: 20×400×6% = 480
-  assert.strictEqual(Math.round(r.commission), 1828);
-  assert.strictEqual(r.topPercent, 6);
-  // النسبة الواحدة على المهام من 22 كانت هتدي 2376 — التأكيد ده هو اللي بيمنع
-  // إن حد يحوّلها لنسبة مسطحة بالغلط.
-  assert.notStrictEqual(Math.round(r.commission), 2376);
+ok('التاسك رقم 25 بيفعّل 1% على المبلغ **كله** مش على التاسك الأخير', () => {
+  const r = computeSlabCommission(Array(25).fill(400), S.commissionTiers);
+  // 25 × 400 = 10,000 صافي → 1% = 100 (مش 4 ج على تاسك واحد)
+  assert.strictEqual(Math.round(r.commission), 100);
+  assert.strictEqual(r.topPercent, 1);
 });
 
-ok('المهمة رقم 22 بالظبط هي أول مهمة فيها عمولة', () => {
-  const at21 = computeTieredCommission(Array(21).fill(1000), S.commissionTiers).commission;
-  const at22 = computeTieredCommission(Array(22).fill(1000), S.commissionTiers).commission;
-  assert.strictEqual(at21, 0);
-  assert.strictEqual(Math.round(at22), 30); // 1000 × 3%
+ok('الفرق بين الشرايح والتصاعدي حقيقي مش تقريبي', () => {
+  const net = Array(60).fill(400); // 60 تاسك × 400 = 24,000
+  const slab = computeSlabCommission(net, S.commissionTiers).commission;
+  const prog = computeTieredCommission(net, S.commissionTiers).commission;
+  assert.strictEqual(Math.round(slab), 720); // 24,000 × 3%
+  assert.ok(prog < slab, 'التصاعدي لازم يطلع أقل — كل تاسك بنسبة شريحته الأدنى');
 });
 
-ok('الشريحة المفتوحة (151+) بتشتغل على كل الزيادة', () => {
-  const r = computeTieredCommission(Array(200).fill(100), S.commissionTiers);
-  const top = r.breakdown.find((b) => b.percent === 7);
-  assert.ok(top, 'الشريحة 7% لازم تظهر');
-  assert.strictEqual(top!.tasks, 50); // 151..200
+ok('⚠️ الحافة الحادة عند حد الشريحة موثّقة — تاسك واحد بيغيّر الشهر كله', () => {
+  const at114 = computeSlabCommission(Array(114).fill(350), S.commissionTiers).commission;
+  const at115 = computeSlabCommission(Array(115).fill(350), S.commissionTiers).commission;
+  assert.strictEqual(Math.round(at114), 2394); // 39,900 × 6%
+  assert.strictEqual(Math.round(at115), 2818); // 40,250 × 7%
+  // التاسك رقم 115 لوحده قيمته 424 ج. الرقم ده مش غلط — هو نتيجة قرار المالك،
+  // ومكتوب هنا عشان أي حد يقرا الكود يعرف إن الحافز ده مقصود ومحتاج حراسة على
+  // مستوى «إيه اللي بيتعدّ تاسك» (countsAsRevenue)، مش على مستوى المعادلة.
+  assert.ok(at115 - at114 > 400);
 });
 
-ok('صافي الربح السالب بيتحسب صفر مش بيقلّل العمولة', () => {
-  const r = computeTieredCommission([...Array(21).fill(0), -5000, 1000], S.commissionTiers);
-  assert.strictEqual(Math.round(r.commission), 30); // المهمة السالبة = 0، والتانية 1000×3%
+ok('السقف 7% — 130 تاسك أو 500 تاسك نفس النسبة', () => {
+  const at130 = computeSlabCommission(Array(130).fill(100), S.commissionTiers);
+  const at500 = computeSlabCommission(Array(500).fill(100), S.commissionTiers);
+  assert.strictEqual(at130.topPercent, 7);
+  assert.strictEqual(at500.topPercent, 7);
 });
 
-ok('مجموع تفصيل الشرائح = إجمالي العمولة', () => {
-  const r = computeTieredCommission(Array(175).fill(333), S.commissionTiers);
+ok('صافي الربح السالب بيتحسب صفر مش بيقلّل الأساس', () => {
+  const r = computeSlabCommission([...Array(24).fill(1000), -50_000], S.commissionTiers);
+  assert.strictEqual(Math.round(r.commission), 240); // 24,000 × 1% — السالب اتصفّر
+});
+
+ok('مجموع تفصيل الشرايح = إجمالي العمولة', () => {
+  const r = computeSlabCommission(Array(90).fill(333), S.commissionTiers);
   const sum = r.breakdown.reduce((s, b) => s + b.amount, 0);
   assert.ok(Math.abs(sum - r.commission) < 0.001);
+});
+
+ok('الشهور قبل سبتمبر 2026 ممنوعة من الشرايح (مرتب اتدفع ما يتغيّرش)', () => {
+  assert.strictEqual(getMonthModel(2026, 8).slabCommissionAllowed, false);
+  assert.strictEqual(getMonthModel(2026, 9).slabCommissionAllowed, true);
+  assert.strictEqual(SLAB_COMMISSION_FROM_YM, 2026 * 12 + 9);
 });
 
 // ── سلّم التأخير ─────────────────────────────────────────────────────────────
 console.log('\nسلّم التأخير');
 
-ok('1–9 دقيقة سماح، 10 دقايق ربع يوم', () => {
+// شيفت 9:00 → السماح 20 دقيقة (9:20)، وبعده السلّم:
+//   31–60 (9:31–10:00) ربع · 61–120 (10:01–11:00) نص · 121+ (بعد 11:00) يوم
+ok('لحد 9:20 مفيش خصم خالص', () => {
   assert.strictEqual(lateDeductionDays(0, S), 0);
-  assert.strictEqual(lateDeductionDays(9, S), 0);
-  assert.strictEqual(lateDeductionDays(10, S), 0.25);
+  assert.strictEqual(lateDeductionDays(20, S), 0);
 });
 
-ok('حدود الشرائح بالظبط: 59 ربع / 60 نص / 119 نص / 120 يوم', () => {
-  assert.strictEqual(lateDeductionDays(59, S), 0.25);
-  assert.strictEqual(lateDeductionDays(60, S), 0.5);
-  assert.strictEqual(lateDeductionDays(119, S), 0.5);
-  assert.strictEqual(lateDeductionDays(120, S), 1);
+ok('حدود الشرائح بالظبط: 30 صفر / 31 ربع / 60 ربع / 61 نص / 120 نص / 121 يوم', () => {
+  // 21–30 مالهاش خصم مباشر — دي منطقة البنك الشهري (تحت). السلّم بيبدأ من 31.
+  assert.strictEqual(lateDeductionDays(30, S), 0);
+  assert.strictEqual(lateDeductionDays(31, S), 0.25);
+  assert.strictEqual(lateDeductionDays(60, S), 0.25);
+  assert.strictEqual(lateDeductionDays(61, S), 0.5);
+  assert.strictEqual(lateDeductionDays(120, S), 0.5);
+  assert.strictEqual(lateDeductionDays(121, S), 1);
   assert.strictEqual(lateDeductionDays(600, S), 1);
 });
 
-ok('الغياب: يومين أول مرة، 4 أيام كل مرة بعدها', () => {
-  assert.strictEqual(absentDeductionDays(0, S), 2);
-  assert.strictEqual(absentDeductionDays(1, S), 4);
-  assert.strictEqual(absentDeductionDays(7, S), 4);
+ok('حد قفل التسجيل أكبر من آخر شريحة — «يوم كامل» لازم تكون قابلة للحدوث', () => {
+  // لو الحدين اتساووا (زي ما كانوا 120/120)، اللي بييجي 11:05 كان بيتقفل عليه
+  // التسجيل ويتحسب غياب بيومين بدل يوم واحد، وشريحة الـ121 ما كانتش هتشتغل أبداً.
+  const lastTier = S.lateTiers[S.lateTiers.length - 1].fromMinutes;
+  assert.ok(S.lateCutoffMinutes > lastTier, `القفل (${S.lateCutoffMinutes}) لازم > آخر شريحة (${lastTier})`);
+});
+
+ok('الغياب: يومين للأول والتاني، و4 أيام من التالت وطالع', () => {
+  assert.strictEqual(absentDeductionDays(0, S), 2); // الغياب رقم 1
+  assert.strictEqual(absentDeductionDays(1, S), 2); // الغياب رقم 2
+  assert.strictEqual(absentDeductionDays(2, S), 4); // الغياب رقم 3
+  assert.strictEqual(absentDeductionDays(7, S), 4); // وأي غياب بعده
+});
+
+ok('مستند محفوظ قديم بيترحّل لسلّم درجتين بنفس معناه — مش بيتفرض عليه الجديد', () => {
+  const legacy = mergeAttendanceSettings({ absentFirstDays: 1, absentRepeatDays: 3 });
+  assert.strictEqual(absentDeductionDays(0, legacy), 1);
+  assert.strictEqual(absentDeductionDays(1, legacy), 3);
+  assert.strictEqual(absentDeductionDays(9, legacy), 3);
+});
+
+// ── بنك التأخير الشهري ───────────────────────────────────────────────────────
+console.log('\nبنك التأخير الشهري (60 دقيقة، نطاق 21–30)');
+
+ok('التأخير جوّه السماح مبياكلش من الرصيد', () => {
+  assert.strictEqual(lateBankableMinutes(20, S), 0);
+});
+
+ok('21–30 دقيقة بتاكل الزيادة على السماح بس', () => {
+  assert.strictEqual(lateBankableMinutes(21, S), 1);
+  assert.strictEqual(lateBankableMinutes(30, S), 10);
+});
+
+ok('التأخير الكبير مبياكلش من الرصيد — بيتخصم فوراً', () => {
+  // لو كان بياكل، تأخير واحد ساعتين كان هيبلع رصيد الشهر كله ويحوّل
+  // السماح لعقوبة مستخبية على باقي الشهر.
+  assert.strictEqual(lateBankableMinutes(31, S), 0);
+  assert.strictEqual(lateBankableMinutes(120, S), 0);
 });
 
 ok('نقص الساعات: سماح نص ساعة، والنقص الكامل يوم واحد بحد أقصى', () => {
@@ -128,16 +184,47 @@ ok('الغياب بره السقف — يومين بيفضلوا يومين', ()
 });
 
 ok('تكرار الغياب بيتحسب بالترتيب الزمني مهما كان ترتيب الإدخال', () => {
-  const forward = computeMonthDeductions({
-    days: [day('2026-09-01', { status: 'absent' }), day('2026-09-05', { status: 'absent' })],
-    settings: S,
-  });
-  const reversed = computeMonthDeductions({
-    days: [day('2026-09-05', { status: 'absent' }), day('2026-09-01', { status: 'absent' })],
-    settings: S,
-  });
-  assert.strictEqual(forward.totals.totalDays, 6); // 2 + 4
-  assert.strictEqual(reversed.totals.totalDays, 6);
+  const three = ['2026-09-01', '2026-09-05', '2026-09-09'].map((d) => day(d, { status: 'absent' }));
+  const forward = computeMonthDeductions({ days: three, settings: S });
+  const reversed = computeMonthDeductions({ days: [...three].reverse(), settings: S });
+  assert.strictEqual(forward.totals.totalDays, 8); // 2 + 2 + 4
+  assert.strictEqual(reversed.totals.totalDays, 8);
+});
+
+ok('بنك التأخير: أول 6 تأخيرات خفيفة مجانية، والسابع بيتخصم', () => {
+  // 10 دقايق فوق السماح × 6 أيام = 60 دقيقة = الرصيد كله.
+  const days = Array.from({ length: 7 }, (_, i) =>
+    day(`2026-09-${String(i + 1).padStart(2, '0')}`, { lateMinutes: 30 }));
+  const r = computeMonthDeductions({ days, settings: S });
+  assert.strictEqual(r.totals.lateBankUsedMinutes, 60);
+  assert.strictEqual(r.totals.lateBankRemainingMinutes, 0);
+  assert.strictEqual(r.totals.totalDays, 0.25); // اليوم السابع بس
+});
+
+ok('البنك كامل-أو-لا-شيء لليوم — مفيش خصم مرتين على نفس التأخير', () => {
+  // الرصيد الباقي 5 دقايق واليوم محتاج 10 → اليوم بيتخصم بالسلّم والرصيد ما بيتلمسش.
+  const s: AttendanceSettings = mergeAttendanceSettings({ ...S, lateBankMonthlyMinutes: 5 });
+  const r = computeMonthDeductions({ days: [day('2026-09-01', { lateMinutes: 30 })], settings: s });
+  assert.strictEqual(r.totals.lateBankUsedMinutes, 0);
+  assert.strictEqual(r.totals.lateBankRemainingMinutes, 5, 'الرصيد ما اتصرفش');
+  assert.strictEqual(r.totals.totalDays, 0.25);
+});
+
+ok('التأخير الكبير مبيمسّش الرصيد', () => {
+  const r = computeMonthDeductions({ days: [day('2026-09-01', { lateMinutes: 90 })], settings: S });
+  assert.strictEqual(r.totals.lateBankRemainingMinutes, 60);
+  assert.strictEqual(r.totals.totalDays, 0.5);
+});
+
+ok('البنك بيتصرف بالترتيب الزمني مهما كان ترتيب الإدخال', () => {
+  const days = Array.from({ length: 7 }, (_, i) =>
+    day(`2026-09-${String(i + 1).padStart(2, '0')}`, { lateMinutes: 30 }));
+  const forward = computeMonthDeductions({ days, settings: S });
+  const reversed = computeMonthDeductions({ days: [...days].reverse(), settings: S });
+  assert.strictEqual(forward.totals.totalDays, reversed.totals.totalDays);
+  // ونفس اليوم بالظبط هو اللي اتخصم — مش بس نفس الإجمالي.
+  const lateDay = (r: typeof forward) => r.days.find((d) => d.totalDays > 0)!.ymd;
+  assert.strictEqual(lateDay(forward), lateDay(reversed));
 });
 
 ok('«معذور» بيصفّر اليوم وبيطلعه من عدّاد التكرار', () => {

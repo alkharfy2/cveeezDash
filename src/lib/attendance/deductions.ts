@@ -19,6 +19,7 @@ import {
   earlyLeaveDeductionDays,
   absentDeductionDays,
   hoursShortfallDeductionDays,
+  lateBankableMinutes,
 } from './settings-types';
 import type { EmployeeAttendanceStatus } from './employee-checkin';
 
@@ -67,6 +68,10 @@ export interface MonthDeductionTotals {
   absentCount: number;
   absentDays: number;
   excusedCount: number;
+  /** دقايق التأخير الخفيف اللي اتغطّت من الرصيد الشهري (بدل ما تتخصم). */
+  lateBankUsedMinutes: number;
+  /** الباقي من الرصيد الشهري بالدقايق. */
+  lateBankRemainingMinutes: number;
   /** إجمالي الأيام المخصومة (جزئي + غياب). */
   totalDays: number;
 }
@@ -140,10 +145,16 @@ export function computeMonthDeductions(params: {
     hoursShortfallDays: 0,
     absentCount: 0, absentDays: 0,
     excusedCount: 0,
+    lateBankUsedMinutes: 0,
+    lateBankRemainingMinutes: Math.max(0, s.lateBankMonthlyMinutes),
     totalDays: 0,
   };
 
   let priorAbsences = 0;
+  // رصيد التأخير الشهري، بيتصرف **بالترتيب الزمني** — عشان اليوم اللي بيستهلك آخر
+  // دقيقة في الرصيد يبقى هو نفسه في كل شاشة. لو الترتيب اتغيّر، نفس الشهر كان
+  // هيطلع خصم مختلف عند المدير وعند الموظف.
+  let lateBankLeft = Math.max(0, s.lateBankMonthlyMinutes);
 
   for (const day of sorted) {
     const status = (day.off ? 'off' : day.status ?? 'pending') as EmployeeAttendanceStatus | 'off';
@@ -204,11 +215,30 @@ export function computeMonthDeductions(params: {
     // ── يوم حضور: تأخير + انصراف بدري + نقص ساعات، والمجموع محكوم بسقف اليوم ──
     let partial = 0;
 
-    const lateDays = lateDeductionDays(lateMinutes, s);
+    // بنك التأخير الشهري: تأخير خفيف (بعد السماح ولحد نطاق البنك) بياكل من الرصيد
+    // بدل ما يتخصم. الرصيد بيتصرف كامل-أو-لا-شيء لليوم الواحد: لو الباقي أقل من
+    // اللي اليوم محتاجه، اليوم بيتخصم بالسلّم والرصيد ما بيتلمسش. الترتيب ده مقصود —
+    // لو كنا خصمنا «جزء» من الرصيد وسبنا اليوم يتخصم كمان، كان الموظف هيدفع مرتين
+    // على نفس التأخير: مرة من رصيده ومرة من مرتبه.
+    const bankable = lateBankableMinutes(lateMinutes, s);
+    const coveredByBank = bankable > 0 && bankable <= lateBankLeft;
+    if (coveredByBank) {
+      lateBankLeft -= bankable;
+      totals.lateBankUsedMinutes += bankable;
+      reasons.push(`تأخير ${lateMinutes} دقيقة — مغطّى من رصيد الشهر (باقي ${lateBankLeft} دقيقة)`);
+    }
+
+    // ⚠️ نطاق البنك (21–30) بيقع **تحت** أول شريحة في السلّم (31)، فلو الرصيد خلص
+    // كان `lateDeductionDays` هيرجّع صفر والتأخير ده يبقى مجاني للأبد — والبنك يبقى
+    // بلا معنى. بعد ما الرصيد يخلص، التأخير في النطاق ده بياخد **أول شريحة** في
+    // السلّم (ربع يوم) زي ما اتفق، مش صفر.
+    const postBankDays = bankable > 0 && s.lateTiers.length > 0 ? s.lateTiers[0].deductionDays : 0;
+    const lateDays = coveredByBank ? 0 : Math.max(lateDeductionDays(lateMinutes, s), postBankDays);
     if (lateDays > 0) {
       partial += lateDays;
       totals.lateDays += lateDays;
-      reasons.push(`تأخير ${lateMinutes} دقيقة (${formatDayFraction(lateDays)})`);
+      const bankNote = bankable > 0 ? ' — الرصيد الشهري خلص' : '';
+      reasons.push(`تأخير ${lateMinutes} دقيقة (${formatDayFraction(lateDays)})${bankNote}`);
     }
     totals.lateMinutes += lateMinutes;
 
@@ -241,6 +271,7 @@ export function computeMonthDeductions(params: {
   }
 
   // إجماليات الشرائح فوق دي قبل السقف؛ المجموع الحقيقي هو مجموع الأيام بعد السقف.
+  totals.lateBankRemainingMinutes = lateBankLeft;
   totals.totalDays = round2(out.reduce((sum, d) => sum + d.totalDays, 0));
   totals.lateDays = round2(totals.lateDays);
   totals.earlyLeaveDays = round2(totals.earlyLeaveDays);
