@@ -299,6 +299,42 @@ ok('مفيش موقع (إذن مرفوض) ≠ بره النطاق', () => {
   assert.strictEqual(verifyLocation(null, withOffice).reason, 'no-fix');
 });
 
+// ── تقييد الأماكن لكل موظف (الشيفت المسائي من البيت) ────────────────────────
+const twoHomes: AttendanceSettings = mergeAttendanceSettings({
+  ...S,
+  locations: [
+    { id: 'home_a', label: 'بيت أ', lat: 30.0444, lng: 31.2357, radiusMeters: 150 },
+    { id: 'home_b', label: 'بيت ب', lat: 31.2001, lng: 29.9187, radiusMeters: 150 }, // إسكندرية
+  ],
+});
+
+ok('🔒 موظف مربوط ببيته ميعدّيش من بيت زميله', () => {
+  const atHomeB = { lat: 31.2001, lng: 29.9187, accuracy: 20 };
+  // من غير تقييد: بيعدّي، لأن الدالة بتقبل **أقرب** مكان من القايمة كلها.
+  assert.strictEqual(verifyLocation(atHomeB, twoHomes).verified, true);
+  // بالتقييد: مرفوض — وده الفرق بين نظام حضور ونظام شكلي.
+  const v = verifyLocation(atHomeB, twoHomes, ['home_a']);
+  assert.strictEqual(v.verified, false);
+  assert.strictEqual(v.reason, 'out-of-range');
+  assert.strictEqual(v.locationId, 'home_a', 'المسافة لازم تتقاس لمكانه هو');
+});
+
+ok('الموظف بيعدّي من مكانه هو', () => {
+  const v = verifyLocation({ lat: 30.0444, lng: 31.2357, accuracy: 20 }, twoHomes, ['home_a']);
+  assert.strictEqual(v.verified, true);
+});
+
+ok('قايمة فاضية = أي مكان مسجّل (السلوك القديم للمكتب المشترك)', () => {
+  assert.strictEqual(verifyLocation({ lat: 31.2001, lng: 29.9187 }, twoHomes, []).verified, true);
+  assert.strictEqual(verifyLocation({ lat: 31.2001, lng: 29.9187 }, twoHomes, null).verified, true);
+});
+
+ok('موظف مربوط بمكان اتمسح = إعداد ناقص مش مخالفة', () => {
+  // «بره النطاق» كان هيبان كأن الموظف بيغش، والحقيقة إن المدير مسح المكان.
+  const v = verifyLocation({ lat: 30.0444, lng: 31.2357 }, twoHomes, ['deleted_place']);
+  assert.strictEqual(v.reason, 'no-locations-configured');
+});
+
 ok('مفيش مكتب متسجّل = إعداد ناقص مش مخالفة', () => {
   assert.strictEqual(verifyLocation({ lat: 30, lng: 31, accuracy: 5 }, S).reason, 'no-locations-configured');
 });

@@ -527,6 +527,8 @@ export async function recordCheckinForUser(params: {
   location?: { lat: number; lng: number; accuracy?: number | null } | null;
   /** This employee's office check-in is supposed to be GPS-verified. */
   requireLocation?: boolean;
+  /** الأماكن المسموح لهذا الموظف التسجيل منها (بالـid). فاضية = أي مكان مسجّل. */
+  allowedLocationIds?: string[] | null;
 }): Promise<{
   status: EmployeeAttendanceStatus; wasLateCorrection: boolean; rejected?: boolean;
   late?: boolean; lateMinutes?: number; location?: LocationVerdict;
@@ -557,7 +559,7 @@ export async function recordCheckinForUser(params: {
   let locationVerdict: LocationVerdict | undefined;
   const isPresent = params.status === 'present_offline' || params.status === 'present_online';
   if (isPresent && (params.requireLocation || params.location)) {
-    locationVerdict = verifyLocation(params.location, settings);
+    locationVerdict = verifyLocation(params.location, settings, params.allowedLocationIds);
   }
 
   // Timing (present only): CLOSED past the cutoff → reject (don't set present).

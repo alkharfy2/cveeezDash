@@ -33,6 +33,13 @@ interface HeartbeatBody {
   activeConversationId?: string | null;
   /** Client signals offline (e.g. beforeunload via sendBeacon). */
   goingOffline?: boolean;
+  /** مفيش أي حركة من المستخدم من ربع ساعة (قرار المالك، أغسطس 2026). */
+  idle?: boolean;
+  /**
+   * عيّنة لوكيشن خام أثناء الشيفت (كل ساعة). الحكم «ده مكانه ولا لأ» بيتاخد هنا
+   * على السيرفر — المتصفح بيبعت إحداثيات وبس، زي مسار تسجيل الحضور بالظبط.
+   */
+  location?: { lat?: unknown; lng?: unknown; accuracy?: unknown } | null;
 }
 
 const TRACKED_ROLES = new Set(['moderator', 'team_leader', 'moderator_manager']);
@@ -48,7 +55,18 @@ const MAX_PRESENCE_GAP_MS = 6 * 60_000;
 // paid a `users/{uid}` read on top of the presence read+write — and with one beat per moderator per
 // few minutes all day, that read was pure repetition of the same answer. A role change takes up to
 // TTL to affect presence tracking, which is harmless.
-interface CachedUser { role: string; name: string; email: string; shiftSchedule?: WeekSchedule }
+interface CachedUser {
+  role: string;
+  name: string;
+  email: string;
+  shiftSchedule?: WeekSchedule;
+  /**
+   * مطلوب لعيّنة اللوكيشن كل ساعة — `requireLocation` و`allowedLocationIds`
+   * جوّاه. من غيره `resolveEmployeeConfig` بترجّع requireLocation:false لكل حد،
+   * والتحقق كان هيتخطى بالسكوت وهو شغّال في الإعدادات.
+   */
+  attendanceProfile?: Record<string, unknown> | null;
+}
 const userCache = new Map<string, { at: number; value: CachedUser | null }>();
 const USER_TTL_MS = 5 * 60_000;
 
@@ -71,6 +89,7 @@ async function loadUser(
     name: String(d.name || d.displayName || fallbackEmail || ''),
     email: String(d.email || fallbackEmail || ''),
     shiftSchedule: d.shiftSchedule as WeekSchedule | undefined,
+    attendanceProfile: (d.attendanceProfile as Record<string, unknown> | undefined) ?? null,
   };
   userCache.set(uid, { at: Date.now(), value });
   return value;
@@ -150,20 +169,81 @@ export async function POST(req: NextRequest) {
     // والدقايق دي هي مدخل خصم «نقص الساعات».
     const prevBeatMs = (prev.lastHeartbeatAt as Timestamp | undefined)?.toMillis?.() ?? 0;
     const nowMs = now.toMillis();
+    const idle = body.idle === true;
     if (status === 'online' && prevBeatMs > 0) {
       const gap = nowMs - prevBeatMs;
       // نفس اليوم بالقاهرة فقط — نبضة عابرة لمنتصف الليل مش هنوزّعها على يومين.
       if (gap > 0 && gap <= MAX_PRESENCE_GAP_MS && businessYmd(prevBeatMs) === businessYmd(nowMs)) {
         const ymd = businessYmd(nowMs);
+        // ⚠️ الخمول بيوقّف عدّاد الساعات، مش بينبّه وبس (قرار المالك، أغسطس 2026).
+        //
+        // `onScreenMinutes` هو مدخل خصم «نقص الساعات» — يعني رقم بنخصم عليه فلوس.
+        // وهو كان بيتحسب من «التاب ظاهر» بس، فتاب مفتوح على شاشة تانية كان بيجيب
+        // 7 ساعات كاملة من غير ما حد يشتغل. لو خلّينا الخمول إشعار بس، الرقم كان
+        // هيفضل قابل للتزوير بإنك تسيب الصفحة مفتوحة — والتنبيه يبقى إزعاج بلا أثر.
+        //
+        // الدقايق الخاملة بتتسجّل في `idleMinutes` مش بتتلغي: المدير محتاج يشوف
+        // الفرق بين «قاعد 3 ساعات نصهم خمول» و«قعد ساعة ونص بس» — دول حالتين
+        // مختلفتين تماماً وبنفس الرقم لو رمينا الخمول.
+        const minutes = gap / 60_000;
         await db.collection(ATTENDANCE_COLLECTION).doc(`${ymd}_${decoded.uid}`).set(
           {
             uid: decoded.uid,
             ymd,
-            onScreenMinutes: FieldValue.increment(gap / 60_000),
+            ...(idle
+              ? { idleMinutes: FieldValue.increment(minutes) }
+              : { onScreenMinutes: FieldValue.increment(minutes) }),
             onScreenUpdatedAt: now,
           },
           { merge: true },
         );
+      }
+    }
+
+    // ── عيّنة اللوكيشن أثناء الشيفت ───────────────────────────────────────────
+    // الحكم بيتاخد على السيرفر من إحداثيات الشركة المسجّلة، والمتصفح بيبعت
+    // الإحداثيات الخام بس — نفس قاعدة مسار تسجيل الحضور. لو المتصفح هو اللي
+    // بيقرر «أنا في المكتب»، أي حد يزوّرها بطلب HTTP واحد.
+    //
+    // best-effort عن قصد: النبضة وظيفتها الأساسية «مين أونلاين»، وفشل قراءة
+    // إعدادات الحضور ما يصحّش يخلّي الموظف يبان offline.
+    const fix = parseFix(body.location);
+    if (fix && !idle) {
+      try {
+        const { getAttendanceSettings } = await import('@/lib/attendance/settings-service');
+        const { resolveEmployeeConfig } = await import('@/lib/attendance/employee-config');
+        const { verifyLocation } = await import('@/lib/attendance/settings-types');
+        const settings = await getAttendanceSettings();
+        const cfg = resolveEmployeeConfig(
+          {
+            uid: decoded.uid,
+            role,
+            attendanceProfile: userData.attendanceProfile as Parameters<typeof resolveEmployeeConfig>[0]['attendanceProfile'],
+          },
+          settings,
+        );
+        if (cfg.requireLocation) {
+          const verdict = verifyLocation(fix, settings, cfg.allowedLocationIds);
+          const ymd = businessYmd(nowMs);
+          await db.collection(ATTENDANCE_COLLECTION).doc(`${ymd}_${decoded.uid}`).set(
+            {
+              uid: decoded.uid,
+              ymd,
+              // آخر عيّنة + عدّاد العيّنات اللي طلعت بره النطاق. العدّاد هو اللي
+              // بيفرّق بين قراءة GPS وحشة مرة واحدة وبين حد سايب الشيفت فعلاً —
+              // آخر عيّنة لوحدها كانت هتدين أو تبرّي على أساس لحظة واحدة.
+              lastLocationAt: now,
+              lastLocationVerified: verdict.verified,
+              lastLocationReason: verdict.reason,
+              lastLocationDistanceMeters: verdict.distanceMeters,
+              locationSamples: FieldValue.increment(1),
+              ...(verdict.verified ? {} : { locationMisses: FieldValue.increment(1) }),
+            },
+            { merge: true },
+          );
+        }
+      } catch (locErr) {
+        console.error('[heartbeat] location sample failed (non-fatal)', locErr);
       }
     }
 
@@ -178,4 +258,15 @@ export async function POST(req: NextRequest) {
       { status: quota ? 503 : 500 },
     );
   }
+}
+
+/** إحداثيات خام بس — أي حكم على «ده مكانه ولا لأ» بيتاخد في السيرفر. */
+function parseFix(raw: HeartbeatBody['location']): { lat: number; lng: number; accuracy: number | null } | null {
+  if (!raw) return null;
+  const lat = Number(raw.lat);
+  const lng = Number(raw.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  const acc = Number(raw.accuracy);
+  return { lat, lng, accuracy: Number.isFinite(acc) ? acc : null };
 }

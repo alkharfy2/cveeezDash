@@ -356,17 +356,30 @@ export interface LocationVerdict {
 export function verifyLocation(
   fix: { lat: number; lng: number; accuracy?: number | null } | null | undefined,
   s: AttendanceSettings,
+  /**
+   * الأماكن المسموح للموظف ده يسجّل منها. فاضية/غير موجودة = أي مكان مسجّل
+   * (السلوك القديم — مناسب لمكتب مشترك).
+   *
+   * ⚠️ الحقل ده هو اللي بيمنع ثغرة الشيفت المسائي: النظام الجديد بيسجّل **بيت**
+   * كل مودريتور كـ«مكان»، والدالة دي بتقبل **أقرب** مكان من القايمة كلها — يعني
+   * من غير التقييد ده، مودريتور يقدر يسجّل حضور من بيت زميله ويعدّي.
+   */
+  allowedLocationIds?: string[] | null,
 ): LocationVerdict {
   if (!fix || !Number.isFinite(fix.lat) || !Number.isFinite(fix.lng)) {
     return { verified: false, locationId: null, locationLabel: null, distanceMeters: null, reason: 'no-fix' };
   }
-  if (s.locations.length === 0) {
-    // مفيش مكاتب متسجّلة لسه → مينفعش نقول «بره النطاق»، ده إعداد ناقص مش مخالفة.
+  const allowed = Array.isArray(allowedLocationIds) && allowedLocationIds.length > 0
+    ? s.locations.filter((l) => allowedLocationIds.includes(l.id))
+    : s.locations;
+  if (allowed.length === 0) {
+    // مفيش مكاتب متسجّلة لسه (أو الموظف مربوط بمكان اتمسح) → مينفعش نقول «بره
+    // النطاق»، ده إعداد ناقص مش مخالفة.
     return { verified: false, locationId: null, locationLabel: null, distanceMeters: null, reason: 'no-locations-configured' };
   }
 
   let best: { loc: OfficeLocation; dist: number } | null = null;
-  for (const loc of s.locations) {
+  for (const loc of allowed) {
     const dist = distanceMeters(fix, loc);
     if (!best || dist < best.dist) best = { loc, dist };
   }

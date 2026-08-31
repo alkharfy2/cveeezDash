@@ -24,6 +24,7 @@ export interface EmployeeConfigInput {
     track?: boolean;
     policy?: string;
     requireLocation?: boolean;
+    allowedLocationIds?: string[];
     onScreenTargetHours?: number;
     weeklyOffDays?: DayOfWeek[];
     startYmd?: string;
@@ -37,6 +38,14 @@ export interface ResolvedEmployeeConfig {
   tracked: boolean;
   /** الحضور من المكتب لازم يتأكد بالـGPS؟ */
   requireLocation: boolean;
+  /**
+   * الأماكن اللي الموظف ده مسموح يسجّل منها (بالـid). فاضية = أي مكان مسجّل.
+   *
+   * الشيفت المسائي بيتسجّل من البيت، وبيت كل مودريتور مكان مختلف — فمن غير
+   * التقييد ده كان أي حد يقدر يعدّي من بيت أي زميل، لأن `verifyLocation` بتقبل
+   * **أقرب** مكان من القايمة كلها.
+   */
+  allowedLocationIds: string[];
   /** هدف ساعات الشاشة اليومي (0 = مش مفعّل). */
   onScreenTargetHours: number;
   /** إجازته الأسبوعية (بتاعته لو متحدّدة، وإلا العامة). */
@@ -104,6 +113,7 @@ export function resolveEmployeeConfig(
     uid: u.uid,
     tracked,
     requireLocation: ap?.requireLocation === true,
+    allowedLocationIds: Array.isArray(ap?.allowedLocationIds) ? ap.allowedLocationIds : [],
     onScreenTargetHours: Math.max(0, Number(ap?.onScreenTargetHours) || 0),
     weeklyOffDays,
     startYmd: typeof ap?.startYmd === 'string' && ap.startYmd ? ap.startYmd : null,

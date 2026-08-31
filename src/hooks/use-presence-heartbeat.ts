@@ -4,6 +4,14 @@ import { useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { getAuth } from 'firebase/auth';
 import { getActiveConversation } from '@/lib/active-conversation-signal';
+import {
+  trackActivity,
+  isIdle,
+  sampleLocationSilently,
+  shouldSampleLocation,
+  IDLE_AFTER_MS,
+  type ActivityTracker,
+} from '@/lib/attendance/presence-signals';
 
 // 3min visible (was 60s, originally 30s). Each beat costs a Firestore read + write per moderator,
 // and at 60s this endpoint alone was roughly half the project's entire 20k/day write allowance —
@@ -30,6 +38,34 @@ interface Options {
  * The server tracks only users with role moderator / team_leader / moderator_manager.
  * Non-tracked roles get a no-op response.
  */
+/**
+ * تنبيه الموظف إنه مش نشط من ربع ساعة.
+ *
+ * إشعار متصفح لو الإذن متدي، وإلا عنوان التاب بيرمش — التاب هو الحتة الوحيدة
+ * اللي بتوصل لموظف سايب الصفحة على شاشة تانية، وهي بالظبط الحالة اللي التنبيه
+ * ده موجود عشانها. لو استخدمنا toast جوّه الصفحة كان محدش هيشوفه.
+ */
+function notifyIdle() {
+  const text = '⏸️ إنت مش نشط من ربع ساعة — وقت الشاشة موقوف';
+  try {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      new Notification('cveeez', { body: text, tag: 'idle-warning' });
+      return;
+    }
+  } catch { /* بعض المتصفحات بترمي جوّه iframe — نكمل للبديل */ }
+
+  // البديل: رمش عنوان التاب 10 مرات ورجّعه زي ما كان.
+  const original = document.title;
+  let flips = 0;
+  const id = setInterval(() => {
+    document.title = flips % 2 === 0 ? '⏸️ مش نشط' : original;
+    if (++flips >= 10) {
+      clearInterval(id);
+      document.title = original;
+    }
+  }, 1_000);
+}
+
 export function usePresenceHeartbeat({ activeConversationId }: Options = {}) {
   const pathname = usePathname();
   const overrideRef = useRef<string | null | undefined>(activeConversationId);
@@ -55,6 +91,13 @@ export function usePresenceHeartbeat({ activeConversationId }: Options = {}) {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
+    // تتبّع النشاط البشري. ده مش رفاهية: `onScreenMinutes` (اللي خصم نقص
+    // الساعات مبني عليه) بيتحسب من «التاب ظاهر»، وتاب مفتوح على شاشة تانية كان
+    // بيجيب 7 ساعات كاملة من غير شغل. السيرفر بيوقّف العدّاد لما يشوف idle.
+    const activity: ActivityTracker = trackActivity();
+    let lastLocationSampleMs = 0;
+    let idleNotifiedAt = 0;
+
     async function send(goingOffline = false) {
       if (cancelled) return;
       try {
@@ -64,11 +107,32 @@ export function usePresenceHeartbeat({ activeConversationId }: Options = {}) {
         const token = await user.getIdToken();
         if (!token) return;
 
+        const now = Date.now();
+        const idle = !goingOffline && isIdle(activity.lastActivityMs(), now);
+
+        // تنبيه الموظف إنه مش نشط — مرة واحدة كل فترة خمول، مش كل نبضة.
+        // بننبّه من غير ما نحسبه غشاش: أغلب الوقت ده تاب اتنسي مفتوح.
+        if (idle && now - idleNotifiedAt > IDLE_AFTER_MS) {
+          idleNotifiedAt = now;
+          notifyIdle();
+        }
+        if (!idle) idleNotifiedAt = 0;
+
+        // عيّنة لوكيشن كل ساعة — صامتة تماماً (بتترفض لوحدها لو الإذن مش
+        // متدي). بتتخطى وقت الخمول: مفيش قيمة من إثبات مكان تاب سايب.
+        let location = null;
+        if (!goingOffline && !idle && shouldSampleLocation(lastLocationSampleMs, now)) {
+          lastLocationSampleMs = now; // بنعلّم قبل المحاولة عشان الفشل ما يعملش لوب
+          location = await sampleLocationSilently();
+        }
+
         const payload = {
           tabVisible: document.visibilityState === 'visible',
           currentPage: window.location.pathname || pathnameRef.current || '',
           activeConversationId: readActiveConv(),
           goingOffline,
+          idle,
+          location,
         };
 
         await fetch('/api/moderator/heartbeat', {
@@ -148,6 +212,7 @@ export function usePresenceHeartbeat({ activeConversationId }: Options = {}) {
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
+      activity.stop();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('pagehide', onBeforeUnload);

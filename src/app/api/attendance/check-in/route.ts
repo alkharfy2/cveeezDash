@@ -51,6 +51,9 @@ export async function POST(request: NextRequest) {
     shiftSchedule: u.shiftSchedule as WeekSchedule | undefined,
     weeklyOffDays: cfg.weeklyOffDays,
     requireLocation: cfg.requireLocation,
+    // الأماكن المسموح بيها للموظف ده تحديداً. الشيفت المسائي من البيت وبيت كل
+    // مودريتور مكان مختلف — من غير التقييد ده كان أي حد يعدّي من بيت زميله.
+    allowedLocationIds: cfg.allowedLocationIds,
     location: parseFix(body.location),
   });
 
