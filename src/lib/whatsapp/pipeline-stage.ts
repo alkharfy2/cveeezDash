@@ -105,13 +105,31 @@ export function deriveStage(
   return 'new';
 }
 
-/** المرحلة الفعلية = حكم البني آدم لو موجود، وإلا الاشتقاق. */
+/**
+ * المرحلة الفعلية = حكم البني آدم لو موجود، وإلا الاشتقاق.
+ *
+ * ⚠️ **باستثناء البيع**: البيع المسجّل **حقيقة** مش رأي — محفوظ في `sales`
+ * و`tasks` واتبعت لميتا واتقفلت المحادثة عليه. فهو بيغلب أي تعديل يدوي.
+ *
+ * الاستثناء ده مش نظري: ترحيل مجموعة `leads` بيكتب `stageOverride: 'thinking'`
+ * على 243 محادثة. من غيره، أي واحد فيهم يشتري بكرة كان هيفضل ظاهر «يفكر»
+ * للأبد — والبيع يختفي من معدل التحويل، وهو الرقم اللي الشغل ده كله اتعمل
+ * عشان يبقى صادق. ونفس الشيء لو مودريتور علّم «يفكر» بالغلط وبعدين باع.
+ *
+ * الاتجاه التاني مسموح: مودريتور يقدر يعلّم محادثة مباعة «خسارة» (استرجاع
+ * فلوس مثلاً) — الفرق إن ده حكم على واقعة جديدة، مش تعديل قديم بايت.
+ */
 export function pipelineStage(
   c: StageableConversation,
   now: number = Date.now(),
 ): PipelineStage {
-  if (c.stageOverride && PIPELINE_STAGES.includes(c.stageOverride)) return c.stageOverride;
-  return deriveStage(c, now);
+  const override = c.stageOverride && PIPELINE_STAGES.includes(c.stageOverride)
+    ? c.stageOverride
+    : null;
+  const derived = deriveStage(c, now);
+  // البيع بيغلب تعديل قديم — إلا لو التعديل نفسه بيقول «خسارة» (استرجاع).
+  if (derived === 'sold' && override !== 'lost') return 'sold';
+  return override ?? derived;
 }
 
 /** هل المرحلة دي محتاجة شغل من مودريتور؟ (أعمدة البورد الافتراضية) */

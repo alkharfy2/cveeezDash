@@ -30,9 +30,24 @@
  * · بيكتب نسخة JSON كاملة من الـleads قبل أي حذف.
  * · بيقف لو المحادثة المرتبطة مش موجودة (مش بيخترع مستند).
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
+// `@next/env` حزمة CommonJS، فالاستيراد المسمّى (`import { loadEnvConfig }`)
+// بيفشل وقت التشغيل في ملف .mts. الاستيراد الافتراضي هو اللي بيعدّي الـinterop.
+import nextEnv from '@next/env';
 import { cert, initializeApp, getApps } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
+
+// محمّل Next نفسه — بيقرا .env.local و.env بنفس ترتيب أولوية التطبيق.
+//
+// ⚠️ كان هنا محلّل مكتوب بالإيد وكان **بيفشل بالكامل** على الملفات الحقيقية:
+// `.env.local` هنا CRLF، وفي regex بتاع JS الرمز `.` ما بيطابقش `\r`، فالنمط
+// `^([A-Z0-9_]+)=(.*)$` كان بيفشل على كل سطر — والنتيجة «محتاج
+// FIREBASE_PROJECT_ID» رغم إنه موجود في الملف.
+//
+// ومكانش هيقف عند كده: المفتاح الخاص سطر واحد بـ1755 حرف بين علامتين
+// تنصيص، والاقتباس والهروب فيه محتاجين محلّل حقيقي. CLAUDE.md بيقول ما
+// نكررش helper موجود — و`@next/env` موجود في المشروع أصلاً.
+nextEnv.loadEnvConfig(process.cwd(), true, { info: () => {}, error: console.error });
 
 const APPLY = process.argv.includes('--apply');
 const DELETE = process.argv.includes('--delete');
@@ -55,14 +70,6 @@ function initAdmin() {
     }),
   });
 }
-
-// تحميل .env.local لو موجود (السكريبت بيتشغل يدوي من الجهاز).
-try {
-  for (const line of readFileSync('.env.local', 'utf8').split('\n')) {
-    const m = line.match(/^([A-Z0-9_]+)=(.*)$/);
-    if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
-  }
-} catch { /* مفيش .env.local — الاعتماد على متغيرات البيئة */ }
 
 async function main() {
   initAdmin();

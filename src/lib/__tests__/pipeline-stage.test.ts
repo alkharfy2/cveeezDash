@@ -89,6 +89,19 @@ console.log('\nالتعديل اليدوي');
 ok('حكم المودريتور بيغلب الاشتقاق', () => {
   // الدالة مش هتعرف إن العميل قال في مكالمة إنه هيفكر، ولا إن الرقم غلط.
   assert.strictEqual(pipelineStage(conv({ stageOverride: 'thinking' }), NOW), 'thinking');
+  assert.strictEqual(pipelineStage(conv({ hasReceivedQuote: true, stageOverride: 'new' }), NOW), 'new');
+});
+
+ok('🔴 البيع بيغلب أي تعديل يدوي قديم', () => {
+  // الترحيل من `leads` بيكتب stageOverride:'thinking' على 243 محادثة. من غير
+  // الاستثناء ده، أي واحد فيهم يشتري بكرة كان هيفضل «يفكر» للأبد والبيع
+  // يختفي من معدل التحويل — وهو الرقم اللي الشغل كله اتعمل عشان يصدق.
+  assert.strictEqual(pipelineStage(conv({ ownerLocked: true, stageOverride: 'thinking' }), NOW), 'sold');
+  assert.strictEqual(pipelineStage(conv({ tags: ['completed'], stageOverride: 'new' }), NOW), 'sold');
+});
+
+ok('«خسارة» اليدوية بتغلب البيع — استرجاع فلوس', () => {
+  // الاتجاه ده مسموح لأنه حكم على واقعة **جديدة**، مش تعديل قديم بايت.
   assert.strictEqual(pipelineStage(conv({ ownerLocked: true, stageOverride: 'lost' }), NOW), 'lost');
 });
 

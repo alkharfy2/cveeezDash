@@ -57,3 +57,6 @@ functions/lib/
 # profile. A `git add -A` swept the profile into a commit once (2251 files);
 # none of it belongs in the repo.
 .e2e-out/
+
+# نسخ احتياطية من سكريبت ترحيل leads — فيها بيانات عملاء
+leads-backup-*.json
