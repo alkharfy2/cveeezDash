@@ -90,6 +90,27 @@ ok('التغطية بتاعت شخص واحد — مش بتفتح المحادث
   assert.strictEqual(canSeeConversation(covered, { uid: 'third', role: 'moderator' }), false);
 });
 
+ok('🔴 مودريتورين غطّوا نفس المحادثة — الاتنين بيفضلوا شايفين', () => {
+  // `coveredBy` كان **نص واحد**، فالتاني كان بيدوس على الأول والأول يفقد
+  // المحادثة بعد ما رد عليها بالظبط — نفس الباگ راجع من باب تاني.
+  const covered = { assignedModerator: 'other', coveredBy: ['me', 'zeyad'] };
+  assert.strictEqual(canSeeConversation(covered, ME), true);
+  assert.strictEqual(canSeeConversation(covered, { uid: 'zeyad', role: 'moderator' }), true);
+  assert.strictEqual(canSeeConversation(covered, { uid: 'third', role: 'moderator' }), false);
+});
+
+ok('الشكل القديم (نص) لسه مقبول في القراءة', () => {
+  // مستندات اتكتبت في أول ساعات قبل التحويل لمصفوفة. من غير القبول ده كانوا
+  // هيفقدوا محادثاتهم فجأة عند النشر.
+  assert.strictEqual(canSeeConversation({ assignedModerator: 'other', coveredBy: 'me' }, ME), true);
+});
+
+ok('التغطية بتنتهي مع تغيير الملكية', () => {
+  // assignModerator و lockOwnership بيكتبوا `coveredBy: []`.
+  assert.strictEqual(canSeeConversation({ assignedModerator: 'other', coveredBy: [] }, ME), false);
+  assert.strictEqual(canSeeConversation({ assignedModerator: 'other', coveredBy: null }, ME), false);
+});
+
 ok('صاحبها بيفضل شايفها طول الوقت', () => {
   const covered = { assignedModerator: 'other', needsCoverage: false, coveredBy: 'me' };
   assert.strictEqual(canSeeConversation(covered, { uid: 'other', role: 'moderator' }), true);

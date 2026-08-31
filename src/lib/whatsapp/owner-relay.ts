@@ -22,7 +22,7 @@
 // رسالته له. أول ما الهدف يتغيّر بنقوله صراحة «دلوقتي بترد على: فلان» — من
 // غير الإعلان ده كان ممكن يرد على عميل وهو فاكر إنه بيرد على اللي قبله.
 import { getAdminDb } from '@/lib/firebase-admin';
-import { Timestamp } from 'firebase-admin/firestore';
+import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { sendWahaText } from '@/lib/gateway/waha-client';
 import { safeNormalizePhone } from '@/lib/phone';
 import { isLiveOnline } from '@/lib/moderator-presence-utils';
@@ -47,6 +47,8 @@ export interface RelayTarget {
   clientName: string;
   clientPhone: string;
   updatedAt: Timestamp;
+  /** العملاء المستنيين رد من الموظف ده (JSON لكل واحد). بيتفضّى بعد أول رد. */
+  pending?: string[];
 }
 
 /** الميزة شغّالة؟ (خط الموظفين متظبّط) */
@@ -111,14 +113,24 @@ export async function relayInboundToOwner(params: {
     clientName,
     clientPhone,
     updatedAt: Timestamp.now(),
-  } satisfies RelayTarget, { merge: true });
+    // ── سجل العملاء المستنيين رد من الموظف ده ────────────────────────────────
+    // `relay_targets` بيحمل **هدف واحد**. عميلين مختلفين بيبعتوا لنفس المودريتور
+    // وهو بره: الهدف بيتغيّر للتاني، وردّه — اللي هو كاتبه للأول — كان بيروح
+    // **للتاني**. يعني رسالة عميل تروح لعميل غيره. ده تسريب بيانات مش بس غلطة
+    // توجيه.
+    //
+    // القايمة دي بتخلي `relayReplyToClient` يعرف إن فيه أكتر من واحد مستني،
+    // فيرفض الرد ويقول للمودريتور يفتح الداشبورد. بتتفضّى أول ما يرد فعلاً.
+    pending: FieldValue.arrayUnion(JSON.stringify({ id: conversationId, name: clientName })),
+  }, { merge: true });
 
   return true;
 }
 
 export type RelayReplyResult =
   | { ok: true; conversationId: string; clientName: string }
-  | { ok: false; reason: 'no-target' | 'stale-target' | 'send-failed' };
+  | { ok: false; reason: 'no-target' | 'stale-target' | 'send-failed' }
+  | { ok: false; reason: 'ambiguous'; names: string[] };
 
 /**
  * رد المودريتور من واتساب → العميل.
@@ -138,6 +150,24 @@ export async function relayReplyToClient(params: {
 
   const ageMs = Date.now() - (target.updatedAt?.toMillis?.() ?? 0);
   if (ageMs > RELAY_TARGET_TTL_MS) return { ok: false, reason: 'stale-target' };
+
+  // ⚠️ أكتر من عميل مستني رد من نفس المودريتور؟ ما ينفعش نخمّن.
+  //
+  // الهدف بيتحدّث لآخر واحد بعت، فلو ردّه كان مكتوب للأول كان هيروح للتاني —
+  // رسالة عميل تروح لعميل غيره. الرفض هنا مكلّف شوية (المودريتور لازم يفتح
+  // الداشبورد) بس البديل تسريب بيانات بين عملاء.
+  const pendingRaw = Array.isArray(target.pending) ? target.pending : [];
+  const pendingIds = new Set<string>();
+  const pendingNames: string[] = [];
+  for (const p of pendingRaw) {
+    try {
+      const o = JSON.parse(String(p)) as { id?: string; name?: string };
+      if (o.id && !pendingIds.has(o.id)) { pendingIds.add(o.id); pendingNames.push(o.name || o.id); }
+    } catch { /* صف تالف — نتجاهله */ }
+  }
+  if (pendingIds.size > 1) {
+    return { ok: false, reason: 'ambiguous', names: pendingNames.slice(0, 5) };
+  }
 
   // بنبعت **وبنسجّل** — الاتنين. لو بعتنا لواتساب من غير تسجيل، الرسالة كانت
   // هتوصل للعميل من غير أي أثر في النظام: لا الإدارة تشوفها، ولا التقارير
@@ -160,6 +190,10 @@ export async function relayReplyToClient(params: {
     console.error('[owner-relay] reply send failed', e);
     return { ok: false, reason: 'send-failed' };
   }
+
+  // الرد وصل → الانتظار خلص. من غير التفضية دي، القايمة كانت هتكبر لحد ما
+  // أي رد بعد كده يترفض بـambiguous للأبد.
+  await snap!.ref.update({ pending: [] }).catch(() => {});
 
   return { ok: true, conversationId: target.conversationId, clientName: target.clientName };
 }

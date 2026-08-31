@@ -398,10 +398,13 @@ export async function saveOutboundMessage(data: {
       const owner = (convData?.ownerLocked === true && convData?.ownerModerator)
         ? (convData.ownerModerator as string)
         : (convData?.assignedModerator as string | undefined);
+      // ⚠️ `arrayUnion` مش إسناد: مودريتورين بيردوا في نفس اللحظة كانوا
+      // بيدوسوا على بعض، والأول **يفقد** المحادثة بعد ما رد عليها بالظبط —
+      // نفس الباگ اللي الحقل ده اتعمل عشانه، راجع من باب تاني.
       if (owner && owner !== 'AI' && owner !== sb) {
-        updateData.coveredBy = sb;              // غريب اتدخّل → يفضل شايفها
+        updateData.coveredBy = FieldValue.arrayUnion(sb);  // غريب اتدخّل → يفضل شايفها
       } else if (owner === sb) {
-        updateData.coveredBy = null;            // صاحبها رجع → التغطية انتهت
+        updateData.coveredBy = [];              // صاحبها رجع → التغطية انتهت
       }
       // The overnight "AI stood down here" marker is answered by exactly this: a human replying.
       // Left set, the ☀️ badge would stay on the row forever and the morning queue would fill

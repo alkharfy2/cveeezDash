@@ -749,6 +749,24 @@ export async function handleAttendanceInbound(
     // شاف الرسالة قبل التصنيف، كلمة زي «حاضر» كانت هتتبعت لعميل بدل ما تسجّل
     // حضور — وأسوأ حاجة ممكنة إن الموظف يفتكر إنه سجّل وهو مسجّلش.
     const body = (payload.body || '').trim();
+    // ── حارس ضد إرسال غلطة إملائية لعميل ──────────────────────────────────
+    //
+    // الفرع ده بيشتغل لما التصنيف ما يعرفش الرسالة. مشكلته إن موظف بيكتب
+    // «خاضر» بدل «حاضر» — أو أي كلمة حضور بغلطة — كانت رسالته **هتتبعت لعميل
+    // حقيقي**، والنظام يأكدله «✅ اتبعتت لفلان». يعني كلمة داخلية تروح للعميل.
+    //
+    // كلمات الحضور كلها قصيرة وكلمة واحدة. رد حقيقي على عميل نادر جداً يكون
+    // كلمة واحدة قصيرة كده، فبنرفض الحالة دي ونطلب توضيح بدل ما نخاطر.
+    const words = body.split(/\s+/).filter(Boolean);
+    const looksLikeCheckinTypo = words.length === 1 && body.length <= 12;
+    if (looksLikeCheckinTypo) {
+      after(() => sendAttendanceText(
+        session, digits,
+        `مش فاهم «${body}» 🤔\n\nلو قصدك تسجّل حضور اكتب: *حاضر*\n`
+        + 'ولو بتردّ على عميل، ابعت رسالة كاملة أو ردّ من الداشبورد.',
+      ));
+      return { handled: true, reason: 'ambiguous-short-word' };
+    }
     if (body) {
       const { relayReplyToClient } = await import('@/lib/whatsapp/owner-relay');
       const r = await relayReplyToClient({ uid: emp.uid, text: body })
@@ -775,6 +793,15 @@ export async function handleAttendanceInbound(
       if (r && r.reason === 'send-failed') {
         after(() => sendAttendanceText(session, digits, '⚠️ الرسالة مااتبعتتش للعميل. جرّب من الداشبورد.'));
         return { handled: true, reason: 'relay-failed' };
+      }
+      if (r && r.reason === 'ambiguous') {
+        // أكتر من عميل مستني رد. الإرسال هنا كان معناه رسالة عميل تروح لعميل غيره.
+        after(() => sendAttendanceText(
+          session, digits,
+          `عندك أكتر من عميل مستني رد (${r.names.join('، ')}).\n\n`
+          + 'مبعتّهاش عشان ما تروحش للعميل الغلط — افتح الداشبورد وردّ على كل واحد.',
+        ));
+        return { handled: true, reason: 'relay-ambiguous' };
       }
       // 'no-target' → مفيش عميل مستني رد منه؛ نكمل لرسالة المساعدة العادية.
     }

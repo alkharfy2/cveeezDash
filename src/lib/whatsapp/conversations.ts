@@ -65,6 +65,16 @@ export async function assignModerator(
     // assignedToAi — leaving it true let the bot keep replying on top of the moderator
     // it was just handed to. Setting it here fixes every assignment path at once.
     assignedToAi: false,
+    // ── تنضيف أعلام التغطية مع تغيير الملكية ───────────────────────────────
+    // المحادثة بقى ليها صاحب جديد، فأي «انتظار» أو «تغطية» قديمة انتهت. من
+    // غير المسح ده كان بيحصل حاجتين:
+    //   · `needsCoverage: true` بيفضل، فالمحادثة تفضل ظاهرة **لكل** المودريتورز
+    //     رغم إنها اتوزّعت لواحد بعينه — يعني الحصرية بتتسرّب بالصمت.
+    //   · `coveredBy` بيفضل، فاللي غطّاها قبل كده يفضل شايفها للأبد حتى بعد ما
+    //     بقت ملك حد تاني.
+    needsCoverage: false,
+    coverageSince: null,
+    coveredBy: [],
     updatedAt: Timestamp.now(),
   });
 }
@@ -275,6 +285,10 @@ export async function lockConversationOwnership(params: {
     // القفل بيبدأ نضيف: أي انتظار قديم اتقفل بالبيع نفسه.
     needsCoverage: false,
     coverageSince: null,
+    // وأي تغطية قديمة بتنتهي بالبيع كمان. من غير السطر ده، زميل غطّى المحادثة
+    // **قبل** البيع كان بيفضل شايفها بعد البيع للأبد — وده يناقض «الحصرية
+    // المطلقة بعد الشراء» اللي المالك طلبها بالنص.
+    coveredBy: [],
     updatedAt: Timestamp.now(),
   }, { merge: true });
 

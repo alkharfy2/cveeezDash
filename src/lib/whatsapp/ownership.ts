@@ -74,10 +74,19 @@ export interface OwnableConversation {
    * (بقصد — عشان تخرج من طابور التغطية) فالمحادثة **تختفي من عنده** وهو في
    * نص الكلام. يبقى بعت رسالة لعميل ومش قادر يشوف رده.
    *
-   * بيفضل متسجّل لحد ما **صاحبها الأصلي** يرد — ساعتها هو رجع وخلاص.
+   * بيتمسح لما: صاحبها الأصلي يرد · المحادثة تتعاد توزيعها · تتقفل ببيع.
    * الملكية وحساب البيع ما بيتغيروش خالص: دي صلاحية رؤية بس.
+   *
+   * ⚠️ **مصفوفة** مش نص واحد. أول نسخة كانت نص، وده كان بيكسر حالتين:
+   *   · مودريتورين يردوا على نفس المحادثة في نفس اللحظة → آخر واحد يكتب
+   *     بيدوس على الأول، والأول **يفقد** المحادثة بعد ما رد عليها بالظبط
+   *     (نفس الباگ اللي `coveredBy` اتعمل عشانه، راجع من باب تاني).
+   *   · واحد يغطي النهاردة وواحد بكرة → الأول يختفي منه الشغل.
+   * الكتابة بـ`arrayUnion` فمفيش سباق أصلاً.
+   *
+   * النص القديم مقبول في القراءة عشان المستندات اللي اتكتبت في أول ساعات.
    */
-  coveredBy?: string | null;
+  coveredBy?: string[] | string | null;
   /**
    * القناة. القنوات غير الرسمية (بوابة/ماسنجر/مبيعات) **مفيهاش نموذج ملكية**:
    * `ownerLocked` و`needsCoverage` بيتكتبوا على `whatsapp_conversations` بس.
@@ -96,6 +105,19 @@ export interface Viewer {
 
 export function isSupervisor(role: string | null | undefined): boolean {
   return SUPERVISOR_ROLES.has(String(role ?? ''));
+}
+
+/**
+ * هل الشخص ده غطّى المحادثة دي؟
+ *
+ * بيقبل الشكلين: مصفوفة (الحالي) ونص واحد (مستندات أول ساعات قبل التحويل
+ * لمصفوفة). من غير قبول النص، المودريتورز اللي غطّوا في الفترة دي كانوا
+ * هيفقدوا محادثاتهم فجأة عند النشر — نفس الباگ اللي بنصلحه.
+ */
+export function isCoveredBy(c: OwnableConversation, uid: string): boolean {
+  const cov = c.coveredBy;
+  if (!cov || !uid) return false;
+  return Array.isArray(cov) ? cov.includes(uid) : cov === uid;
 }
 
 /** المالك الفعلي: القفل بعد البيع بيغلب التعيين الجاري. */
@@ -137,7 +159,7 @@ export function canSeeConversation(c: OwnableConversation, v: Viewer): boolean {
   if (c.escalated === true) return true;
   // اللي غطّى المحادثة بيفضل شايفها. من غير السطر ده، الرد بنفسه بيخفي
   // المحادثة عن اللي رد — لأن `needsCoverage` بتتمسح مع أول رد بشري.
-  if (c.coveredBy && c.coveredBy === v.uid) return true;
+  if (isCoveredBy(c, v.uid)) return true;
 
   const owner = ownerOf(c);
   if (!owner) return true;          // بلا صاحب — متاحة للّي يلقطها

@@ -2,12 +2,22 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
 import { getLastSeenMs, isLiveOnline } from '@/lib/moderator-presence-utils';
-import { isReleasable, isLocked, OFFLINE_HANDOFF_MS, type OwnableConversation } from '@/lib/whatsapp/ownership';
+import { isReleasable, isLocked, OFFLINE_HANDOFF_MS, BUYER_COVERAGE_GRACE_MS, type OwnableConversation } from '@/lib/whatsapp/ownership';
 import { findBestModerator } from '@/lib/whatsapp/distribution';
 import { assignModerator, addConversationNote } from '@/lib/whatsapp-firestore';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+
+/**
+ * أقصى عدد تحويلات في التشغيلة الواحدة.
+ *
+ * كل تحويل بيكلّف استعلام توزيع كامل، والكرون بيجري كل 5 دقايق — يعني 240
+ * تحويل في الساعة، أكتر بكتير من أي حِمل حقيقي (أعلى يوم في أغسطس كان 136
+ * تاسك للفريق كله). السقف موجود عشان يمنع انفجار تكلفة في يوم شاذ، ومش
+ * متوقّع يتلمس في التشغيل العادي.
+ */
+const MAX_RELEASES_PER_RUN = 20;
 
 /**
  * تحرير محادثات المودريتور اللي خرج (سياسة المالك، أغسطس 2026).
@@ -70,10 +80,15 @@ export async function GET(req: NextRequest) {
     let scanned = 0;
     let released = 0;
     let skippedLocked = 0;
+    let openedForCoverage = 0;
+    let deferred = 0;
     const moves: string[] = [];
 
     for (const d of snap.docs) {
       const conv = d.data() as OwnableConversation & {
+        lastMessageDirection?: string;
+        coverageSince?: { toMillis?: () => number };
+        needsCoverage?: boolean;
         assignedModeratorName?: string;
         lastMessageAt?: { toMillis?: () => number };
       };
@@ -87,7 +102,30 @@ export async function GET(req: NextRequest) {
       if (!owner || owner === 'AI') continue;
       scanned++;
 
-      if (isLocked(conv)) { skippedLocked++; continue; }
+      // ── المشتري المستني (المحادثة مقفولة) ──────────────────────────────────
+      //
+      // المقفولة عمرها ما تتعاد توزيعها — الملكية والعمولة لصاحبها. بس مهلة
+      // النص ساعة كانت بتتحسب **على الرسايل الواردة بس**: العميل يبعت رسالة
+      // واحدة الساعة 9 بالليل ويستنى، ومحدش يبعت تاني، فالمهلة عمرها ما بتعدّي
+      // والمحادثة تفضل حصرية للأبد. يعني المشتري يستنى للصبح — وده بالظبط
+      // اللي المهلة اتعملت عشان تمنعه.
+      //
+      // الكرون هو المكان الصح للفحص ده لأنه بيجري بالوقت مش بالحدث.
+      if (isLocked(conv)) {
+        skippedLocked++;
+        const waitingSince = conv.coverageSince?.toMillis?.() ?? 0;
+        const inboundLast = conv.lastMessageDirection === 'inbound';
+        if (
+          inboundLast
+          && waitingSince > 0
+          && now - waitingSince >= BUYER_COVERAGE_GRACE_MS
+          && conv.needsCoverage !== true
+        ) {
+          await d.ref.update({ needsCoverage: true, updatedAt: Timestamp.now() });
+          openedForCoverage++;
+        }
+        continue;
+      }
 
       const { online, lastSeen } = await presenceOf(owner);
       // أونلاين دلوقتي = المحادثة بتاعته، خلاص. الفحص ده قبل `isReleasable` عشان
@@ -97,6 +135,16 @@ export async function GET(req: NextRequest) {
 
       // بندوّر على بديل **قبل** ما نفك التعيين. لو فكّينا الأول وملقيناش حد،
       // كنا هنسيب العميل بلا صاحب خالص — أسوأ من إنه مع مودريتور خارج شوية.
+      //
+      // ⚠️ النداء ده بيعمل استعلام توزيع كامل (قراءة المستخدمين + عدّ التراكم
+      // لكل مودريتور على شيفت). من غير سقف، 120 محادثة مؤهلة في تشغيلة واحدة
+      // = 120 استعلام — على مشروع اتقفل قبل كده بسبب استهلاك Firestore.
+      //
+      // والأخطر من التكلفة: في وضع «الأقل حملاً» عدّادات الحمل مش بتلحق
+      // تتحدث بين النداءات المتتالية، فالباتش كله كان ممكن يروح **لنفس
+      // الشخص**. السقف بيحوّل الانفجار ده لدفعة صغيرة كل 5 دقايق، وبين
+      // التشغيلتين العدّادات بتستقر فالتوزيع بيرجع عادل.
+      if (released >= MAX_RELEASES_PER_RUN) { deferred++; continue; }
       const next = await findBestModerator('cveeez').catch(() => null);
       if (!next || next.isAi || next.id === owner) continue;
 
@@ -119,7 +167,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (released > 0) console.log(`[ownership-handoff] ${released} محادثة اتحوّلت`, moves);
-    return NextResponse.json({ ok: true, scanned, released, skippedLocked });
+    return NextResponse.json({ ok: true, scanned, released, skippedLocked, openedForCoverage, deferred });
   } catch (err) {
     console.error('[ownership-handoff] error', err);
     return NextResponse.json({ error: String(err) }, { status: 500 });
