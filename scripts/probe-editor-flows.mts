@@ -16,6 +16,8 @@
 import 'dotenv/config';
 
 const { cvV2GenerateSummary } = await import('../src/ai/flows/cv-v2-generate-summary.ts');
+const { cvV2SuggestSkills } = await import('../src/ai/flows/cv-v2-suggest-skills.ts');
+const { cvV2TranslateText } = await import('../src/ai/flows/cv-v2-translate-text.ts');
 
 async function run(label: string, fn: () => Promise<unknown>) {
   const t = Date.now();
@@ -36,6 +38,17 @@ await run('generate-summary', () => cvV2GenerateSummary({
     topAccomplishments: ['Coordinated site works across contractors'],
   }],
   topSkills: ['AutoCAD', 'Primavera'],
+} as never));
+
+await run('suggest-skills', () => cvV2SuggestSkills({
+  jobTitleEn: 'Civil Engineer', jobTitleAr: 'مهندسة مدنية',
+  experiences: [{ jobTitle: 'Project Coordinator', company: 'Al-Tabarak', responsibilities: ['Coordinated site works'] }],
+  existingSkills: ['AutoCAD'],
+} as never));
+
+await run('translate', () => cvV2TranslateText({
+  text: 'Prepared shop drawings and material submittals',
+  from: 'en', to: 'ar', fieldKind: 'bullet',
 } as never));
 
 process.exit(0);

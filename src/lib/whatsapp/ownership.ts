@@ -64,6 +64,13 @@ export interface OwnableConversation {
    * ما ينقل الملكية — شوف `canSeeConversation` و`BUYER_COVERAGE_GRACE_MS`.
    */
   needsCoverage?: boolean;
+  /** محادثة متصعّدة — بتظهر للكل عشان حد يلحقها. */
+  escalated?: boolean;
+  /**
+   * القناة. القنوات غير الرسمية (بوابة/ماسنجر/مبيعات) **مفيهاش نموذج ملكية**:
+   * `ownerLocked` و`needsCoverage` بيتكتبوا على `whatsapp_conversations` بس.
+   */
+  channel?: string;
   /** آخر مرة اتحوّلت فيها المحادثة يدويًا (لعرض «متحوّلة من … إلى …»). */
   transferredFrom?: string | null;
   transferredFromName?: string | null;
@@ -102,6 +109,21 @@ export function isLocked(c: OwnableConversation): boolean {
  */
 export function canSeeConversation(c: OwnableConversation, v: Viewer): boolean {
   if (isSupervisor(v.role)) return true;
+
+  // ⚠️ الاستثناءين دول كانوا **بره الدالة**، inline في فلتر القايمة بس — والحارس
+  // اللي بيمنع فتح محادثة مش بتاعتك مكانش عارف بيهم. النتيجة اللي شوفتها
+  // بالمتصفح: الصف بيبان في القايمة، وأول ما تدوس عليه بيتقفل فورًا ويرجّعك
+  // لـ«اختر محادثة للبدء» — من غير أي رسالة خطأ.
+  //
+  // وده مكانش هيقف عند المتصعّدة: **كل** محادثات البوابة والماسنجر والمبيعات
+  // بتاعت أي زميل كانت هتبقى ظاهرة ومستحيل تتفتح، لأن القنوات دي مالهاش
+  // نموذج ملكية أصلاً فالحارس كان بيقيسها بمقياس القناة الرسمية.
+  //
+  // القاعدة دلوقتي **كلها هنا**: أي مكان بيسأل «يشوفها؟» أو «يفتحها؟» بينادي
+  // نفس الدالة، فمستحيل يختلفوا تاني.
+  if (c.channel && c.channel !== 'cveeez') return true;
+  if (c.escalated === true) return true;
+
   const owner = ownerOf(c);
   if (!owner) return true;          // بلا صاحب — متاحة للّي يلقطها
   if (owner === 'AI') return true;  // الـAI بيسلّم لشيفت الصبح

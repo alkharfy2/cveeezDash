@@ -786,11 +786,10 @@ export default function WhatsAppInboxPage() {
     // بتسمح لأي مودريتور يقرا المجموعة. شوف ترويسة `src/lib/whatsapp/ownership.ts`.
     if (userRole === 'moderator' && userId && !hasSearch) {
       merged = merged.filter(c => {
-        // القناة الرسمية بس. البوابة/ماسنجر/المبيعات مفيهمش آلية ملكية أصلاً
-        // (`ownerLocked` و`needsCoverage` بيتكتبوا على whatsapp_conversations بس)،
-        // فتطبيق فلتر ملكية عليهم كان هيخفي عملاء زميل من غير أي حاجة ترجّعهم.
-        if (c.channel !== 'cveeez') return true;
-        if ((c as { escalated?: boolean }).escalated) return true;
+        // ⚠️ استثناءات القناة والتصعيد كانت مكتوبة هنا inline، والحارس اللي
+        // بيمنع **فتح** محادثة مش بتاعتك مكانش عارف بيها — فالصف كان يبان
+        // ويتقفل أول ما تدوس عليه. اتنقلوا جوّه `canSeeConversation` نفسها،
+        // فالقايمة والفتح بينادوا نفس القاعدة بالحرف.
         if (!canSeeConversation(c as OwnableConversation, { uid: userId, role: userRole })) return false;
         // «محادثاتي بس» بقى تصفية فوق الحصرية: يخفي كمان اللي لسه بلا صاحب
         // واللي بتاعت الـAI، فالمودريتور يركّز على شغله هو.
