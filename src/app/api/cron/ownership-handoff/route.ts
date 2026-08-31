@@ -36,10 +36,22 @@ export async function GET(req: NextRequest) {
   try {
     const db = getAdminDb();
     const now = Date.now();
-    const activeCutoff = Timestamp.fromMillis(now - 24 * 60 * 60 * 1000);
+    const activeCutoff = now - 24 * 60 * 60 * 1000;
 
+    // ── ليه `unreadCount > 0` مش `lastMessageAt >= 24h` ────────────────────────
+    //
+    // 1. التكلفة: الفلترة على آخر 24 ساعة بترجّع كل المحادثات النشطة (مئات)، وده
+    //    ×144 تشغيلة في اليوم = عشرات الآلاف من القراءات يوميًا على مشروع اتقفل
+    //    قبل كده بسبب استهلاك Firestore. `unreadCount > 0` بيرجّع بس اللي فيها
+    //    عميل مستني — عدد صغير عن قصد (ده نفس المقياس اللي حارس التراكم بيستخدمه).
+    //
+    // 2. الصح: إعادة توزيع محادثة ساكتة مبتعملش حاجة. اللي محتاج مودريتور جديد
+    //    هو العميل اللي باعت ومحدش رد عليه — وده بالظبط `unreadCount > 0`.
+    //
+    // فهرس مفرد (تلقائي في Firestore) — مفيش فهرس مركّب لازم يتنشر عشان يشتغل.
+    // فلترة الـ24 ساعة بتتعمل في الذاكرة على النتيجة الصغيرة دي.
     const snap = await db.collection('whatsapp_conversations')
-      .where('lastMessageAt', '>=', activeCutoff)
+      .where('unreadCount', '>', 0)
       .get();
 
     // حالة الحضور مقروءة **مرة واحدة** لكل مودريتور. القراءة جوّه اللوب كانت
@@ -61,7 +73,15 @@ export async function GET(req: NextRequest) {
     const moves: string[] = [];
 
     for (const d of snap.docs) {
-      const conv = d.data() as OwnableConversation & { assignedModeratorName?: string };
+      const conv = d.data() as OwnableConversation & {
+        assignedModeratorName?: string;
+        lastMessageAt?: { toMillis?: () => number };
+      };
+      // محادثة ساكتة من أكتر من يوم: العميل مش مستني رد دلوقتي، وتحويلها بيبعت
+      // إشعار لمودريتور على حاجة قديمة.
+      const lastMs = conv.lastMessageAt?.toMillis?.() ?? 0;
+      if (lastMs < activeCutoff) continue;
+
       const owner = conv.assignedModerator;
       // بلا صاحب أو بتاعت الـAI = مش شغل الكرون ده (التوزيع العادي بيتعامل معاها).
       if (!owner || owner === 'AI') continue;

@@ -85,7 +85,10 @@ export async function relayInboundToOwner(params: {
   }
 
   const clientName = conv.clientName || 'عميل';
-  const clientPhone = conv.clientPhone || '';
+  // معرّف المحادثة **هو** رقم العميل بالأرقام (`stripPlus(waId)`)، فهو البديل
+  // الصحيح لو `clientPhone` ناقص على مستند قديم. من غير البديل ده كان رد
+  // المودريتور هيتبعت لسلسلة فاضية ويفشل بصمت.
+  const clientPhone = conv.clientPhone || conversationId;
 
   // الهدف اتغيّر؟ لازم نقوله صراحة قبل ما يرد.
   const targetRef = db.collection(RELAY_TARGETS_COLLECTION).doc(ownerUid);

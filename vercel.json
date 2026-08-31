@@ -38,7 +38,7 @@
     },
     {
       "path": "/api/cron/ownership-handoff",
-      "schedule": "*/10 * * * *"
+      "schedule": "*/5 * * * *"
     }
   ]
 }
