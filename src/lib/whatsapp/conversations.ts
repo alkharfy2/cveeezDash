@@ -221,3 +221,62 @@ export async function deleteConversationNote(
   const db = getDb();
   await db.doc(`${conversationsCollection}/${conversationId}/notes/${noteId}`).delete();
 }
+
+/**
+ * قفل ملكية المحادثة على المودريتور اللي باع (سياسة الحصرية، أغسطس 2026).
+ *
+ * المصدر **الوحيد** للقفل. فيه تلات مسارات بتعمل بيع — التسجيل اليدوي
+ * (`register-sale`)، وفتح الفانل (`funnel/unlock-core`)، وبيع الليل
+ * (`night-sale`) — وأول نسخة قفلت المسار اليدوي بس، فالعملاء اللي اشتروا
+ * أوتوماتيك (وده الليل كله والفانل) مكانش ليهم حصرية أصلاً.
+ *
+ * `ownerUid` اختياري لأن الفانل بيحمل **اسم** المؤكِّد مش uid. لما ما يبقاش
+ * موجود بناخد صاحب المحادثة الحالي — وهو الشخص الصح فعلاً: هو اللي كان ماسك
+ * العميل لحد ما دفع.
+ *
+ * ما بيقفلش على 'AI' ولا على محادثة بلا صاحب: بيع الليل الأوتوماتيكي مالوش
+ * بايع بشري، وقفله على الـAI كان هيمنع شيفت الصبح من إنه يلقط العميل — وهو
+ * بالظبط اللي المفروض يستلمه.
+ */
+export async function lockConversationOwnership(params: {
+  conversationId: string;
+  ownerUid?: string | null;
+  ownerName?: string | null;
+  reason: 'sale' | 'funnel' | 'night-sale' | 'transfer';
+  conversationsCollection?: string;
+}): Promise<{ locked: boolean; ownerUid?: string; reason?: string }> {
+  const db = getDb();
+  const col = params.conversationsCollection || 'whatsapp_conversations';
+  const ref = db.collection(col).doc(params.conversationId);
+
+  let uid = (params.ownerUid || '').trim();
+  let name = params.ownerName || null;
+
+  if (!uid) {
+    const snap = await ref.get();
+    if (!snap.exists) return { locked: false, reason: 'no-conversation' };
+    const d = snap.data() || {};
+    const assigned = (d.assignedModerator as string | undefined) || '';
+    if (!assigned || assigned === 'AI') return { locked: false, reason: 'no-human-owner' };
+    uid = assigned;
+    name = name || (d.assignedModeratorName as string | undefined) || null;
+  }
+
+  await ref.set({
+    ownerModerator: uid,
+    ownerModeratorName: name,
+    ownerLocked: true,
+    ownerLockedAt: Timestamp.now(),
+    ownerLockedReason: params.reason,
+    assignedModerator: uid,
+    assignedModeratorName: name,
+    // المحادثة بقت لبني آدم — الـAI ما يكملش رد فوقه.
+    assignedToAi: false,
+    // القفل بيبدأ نضيف: أي انتظار قديم اتقفل بالبيع نفسه.
+    needsCoverage: false,
+    coverageSince: null,
+    updatedAt: Timestamp.now(),
+  }, { merge: true });
+
+  return { locked: true, ownerUid: uid };
+}

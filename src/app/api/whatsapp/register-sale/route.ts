@@ -83,30 +83,21 @@ export async function POST(request: NextRequest) {
     //
     // best-effort عن قصد: البيع اتسجّل خلاص وفلوس العميل اتحسبت، ففشل القفل
     // ما يصحّش يرجّع خطأ للبايع ويخلّيه يسجّل البيع تاني.
-    const owner = String(createdBy || '').trim();
-    if (owner) {
-      try {
-        await getDb().collection('whatsapp_conversations').doc(String(conversationId)).set({
-          ownerModerator: owner,
-          ownerModeratorName: createdByName || null,
-          ownerLocked: true,
-          ownerLockedAt: now,
-          ownerLockedReason: 'sale',
-          assignedModerator: owner,
-          assignedModeratorName: createdByName || null,
-          // المحادثة بقت لبني آدم — الـAI ما يكملش رد فوقه.
-          assignedToAi: false,
-          // مقفولة = عمرها ما تتعرض كـ«محتاجة تغطية» لباقي الفريق. لو سبناها true
-          // من رسالة قديمة، القفل كان هيبقى شكلي: هي مقفولة بس لسه بتظهر للكل.
-          needsCoverage: false,
-          coverageSince: null,
-          updatedAt: now,
-        }, { merge: true });
-      } catch (lockErr) {
-        console.error(`[register-sale] ownership lock failed for ${conversationId}:`, lockErr);
+    try {
+      const { lockConversationOwnership } = await import('@/lib/whatsapp-firestore');
+      // `createdBy` = البايع الفعلي. البيع ممكن يتسجّل من واحد غير المعيّن حاليًا،
+      // ووقتها هو صاحب الحق — والدالة بترجع لصاحب المحادثة لو مبعتش uid.
+      const r = await lockConversationOwnership({
+        conversationId: String(conversationId),
+        ownerUid: String(createdBy || '').trim() || null,
+        ownerName: createdByName || null,
+        reason: 'sale',
+      });
+      if (!r.locked) {
+        console.warn(`[register-sale] sale ${ref.id}: conversation ${conversationId} left UNLOCKED — ${r.reason}`);
       }
-    } else {
-      console.warn(`[register-sale] sale ${ref.id} has no createdBy — conversation ${conversationId} left UNLOCKED`);
+    } catch (lockErr) {
+      console.error(`[register-sale] ownership lock failed for ${conversationId}:`, lockErr);
     }
 
     // Fire the CAPI Purchase (deduped by sale id) when there's a real amount.

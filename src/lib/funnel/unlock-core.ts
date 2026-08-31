@@ -451,6 +451,15 @@ export async function performCvUnlock(req: UnlockRequest): Promise<UnlockOutcome
     await convRef.set({ linkedTaskId: taskDocId }, { merge: true });
   } catch { /* non-fatal */ }
 
+  // قفل الحصرية على البايع (سياسة المالك، أغسطس 2026). الفانل بيحمل اسم المؤكِّد
+  // مش uid، فالدالة بتاخد صاحب المحادثة الحالي — وهو الشخص الصح: هو اللي كان
+  // ماسك العميل لحد ما دفع. فتح أوتوماتيكي على محادثة بتاعت الـAI ما بيقفلش،
+  // عشان شيفت الصبح يقدر يلقط العميل.
+  try {
+    const { lockConversationOwnership } = await import('@/lib/whatsapp-firestore');
+    await lockConversationOwnership({ conversationId, reason: 'funnel' });
+  } catch (lockErr) { console.warn('[funnel/unlock-core] ownership lock failed (non-fatal):', lockErr); }
+
   // Meta CAPI Purchase — deduped by eventId, so a retry cannot double-fire.
   try {
     const { sendConversationPurchase } = await import('@/lib/whatsapp/purchase-capi');

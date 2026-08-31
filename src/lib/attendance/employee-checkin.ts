@@ -754,7 +754,15 @@ export async function handleAttendanceInbound(
       const r = await relayReplyToClient({ uid: emp.uid, text: body })
         .catch((e) => { console.error('[owner-relay] reply failed', e); return null; });
       if (r?.ok) {
-        after(() => sendAttendanceText(session, digits, `✅ اتبعتت لـ${r.clientName}`));
+        // التأكيد بيعرض **النص اللي اتبعت** مش بس اسم العميل. الخطر الحقيقي هنا
+        // إن المودريتور يكتب حاجة لخط الموظفين (رد على حاجة تانية) وهي تروح
+        // لعميل من غير ما ياخد باله. عرض النص بيخلي الغلط يبان في ثانية ويلحق
+        // يصلّحه، بدل ما يكتشفه بعدين من شكوى العميل.
+        const echo = body.length > 60 ? `${body.slice(0, 60)}…` : body;
+        after(() => sendAttendanceText(
+          session, digits,
+          `✅ اتبعت لـ${r.clientName}:\n«${echo}»\n\nلو ده مش قصدك، افتح الداشبورد وصحّح فورًا.`,
+        ));
         return { handled: true, reason: 'relay-reply' };
       }
       if (r && r.reason === 'stale-target') {

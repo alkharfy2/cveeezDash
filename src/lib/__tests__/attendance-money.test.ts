@@ -33,65 +33,79 @@ function ok(name: string, fn: () => void) {
   console.log(`  ✓ ${name}`);
 }
 
-// ── عمولة الشرايح (النظام الحالي — سبتمبر 2026) ──────────────────────────────
+// ── العمولة التصاعدية (النظام المعتمد) ───────────────────────────────────────
 // جدول المالك: <25 = 0% · 25–39 = 1% · 40–54 = 2% · 55–69 = 3% · 70–84 = 4%
 //              85–99 = 5% · 100–114 = 6% · 115+ = 7% (السقف)
-console.log('\nعمولة الشرايح (نسبة واحدة على الشهر كله حسب عدد التاسكات)');
+//
+// **تصاعدي**: كل تاسك بياخد نسبة الشريحة اللي وقع فيها ترتيبه هو — مش نسبة
+// واحدة على الشهر كله. ده تصحيح المالك بعد ما الشرايح (slab) اتجرّبت.
+console.log('\nالعمولة التصاعدية (كل تاسك بنسبة شريحته)');
 
 ok('أقل من 25 تاسك = مفيش عمولة', () => {
-  const r = computeSlabCommission(Array(24).fill(400), S.commissionTiers);
+  const r = computeTieredCommission(Array(24).fill(400), S.commissionTiers);
   assert.strictEqual(r.commission, 0);
   assert.strictEqual(r.freeTasks, 24);
 });
 
-ok('التاسك رقم 25 بيفعّل 1% على المبلغ **كله** مش على التاسك الأخير', () => {
-  const r = computeSlabCommission(Array(25).fill(400), S.commissionTiers);
-  // 25 × 400 = 10,000 صافي → 1% = 100 (مش 4 ج على تاسك واحد)
-  assert.strictEqual(Math.round(r.commission), 100);
-  assert.strictEqual(r.topPercent, 1);
+ok('التاسك رقم 25 بياخد 1% على **نفسه** بس', () => {
+  const at24 = computeTieredCommission(Array(24).fill(400), S.commissionTiers).commission;
+  const at25 = computeTieredCommission(Array(25).fill(400), S.commissionTiers).commission;
+  assert.strictEqual(at24, 0);
+  assert.strictEqual(Math.round(at25), 4); // 400 × 1% — مش 100 (اللي هي الشهر كله)
 });
 
-ok('الفرق بين الشرايح والتصاعدي حقيقي مش تقريبي', () => {
-  const net = Array(60).fill(400); // 60 تاسك × 400 = 24,000
-  const slab = computeSlabCommission(net, S.commissionTiers).commission;
-  const prog = computeTieredCommission(net, S.commissionTiers).commission;
-  assert.strictEqual(Math.round(slab), 720); // 24,000 × 3%
-  assert.ok(prog < slab, 'التصاعدي لازم يطلع أقل — كل تاسك بنسبة شريحته الأدنى');
+ok('100 تاسك × 400 صافي = 924 ج بالتفصيل', () => {
+  const r = computeTieredCommission(Array(100).fill(400), S.commissionTiers);
+  // 25–39: 15×400×1% = 60 | 40–54: 15×400×2% = 120 | 55–69: 15×400×3% = 180
+  // 70–84: 15×400×4% = 240 | 85–99: 15×400×5% = 300 | 100: 1×400×6% = 24
+  assert.strictEqual(Math.round(r.commission), 924);
+  assert.strictEqual(r.topPercent, 6);
 });
 
-ok('⚠️ الحافة الحادة عند حد الشريحة موثّقة — تاسك واحد بيغيّر الشهر كله', () => {
-  const at114 = computeSlabCommission(Array(114).fill(350), S.commissionTiers).commission;
-  const at115 = computeSlabCommission(Array(115).fill(350), S.commissionTiers).commission;
-  assert.strictEqual(Math.round(at114), 2394); // 39,900 × 6%
-  assert.strictEqual(Math.round(at115), 2818); // 40,250 × 7%
-  // التاسك رقم 115 لوحده قيمته 424 ج. الرقم ده مش غلط — هو نتيجة قرار المالك،
-  // ومكتوب هنا عشان أي حد يقرا الكود يعرف إن الحافز ده مقصود ومحتاج حراسة على
-  // مستوى «إيه اللي بيتعدّ تاسك» (countsAsRevenue)، مش على مستوى المعادلة.
-  assert.ok(at115 - at114 > 400);
+ok('⚠️ التصاعدي بيلغي الحافة الحادة — تاسك واحد ما بيغيّرش الشهر كله', () => {
+  // ده السبب الرئيسي لرفض الشرايح: عند 115 تاسك، الشرايح كانت بتخلي تاسك واحد
+  // قيمته ~424 ج (حافز مباشر لتقسيم طلب لتاسكين آخر الشهر). التصاعدي بيخلي
+  // التاسك ده قيمته نسبته هو بس.
+  const at114 = computeTieredCommission(Array(114).fill(350), S.commissionTiers).commission;
+  const at115 = computeTieredCommission(Array(115).fill(350), S.commissionTiers).commission;
+  const jump = at115 - at114;
+  assert.ok(jump < 30, `القفزة لازم تكون صغيرة، طلعت ${jump}`);
+  assert.strictEqual(Math.round(jump), Math.round(350 * 0.07)); // 24.5 = نسبة التاسك ده بس
 });
 
-ok('السقف 7% — 130 تاسك أو 500 تاسك نفس النسبة', () => {
-  const at130 = computeSlabCommission(Array(130).fill(100), S.commissionTiers);
-  const at500 = computeSlabCommission(Array(500).fill(100), S.commissionTiers);
-  assert.strictEqual(at130.topPercent, 7);
-  assert.strictEqual(at500.topPercent, 7);
+ok('الشريحة المفتوحة (115+) بتشتغل على كل الزيادة', () => {
+  const r = computeTieredCommission(Array(200).fill(100), S.commissionTiers);
+  const top = r.breakdown.find((b) => b.percent === 7);
+  assert.ok(top, 'الشريحة 7% لازم تظهر');
+  assert.strictEqual(top!.tasks, 86); // 115..200
 });
 
-ok('صافي الربح السالب بيتحسب صفر مش بيقلّل الأساس', () => {
-  const r = computeSlabCommission([...Array(24).fill(1000), -50_000], S.commissionTiers);
-  assert.strictEqual(Math.round(r.commission), 240); // 24,000 × 1% — السالب اتصفّر
+ok('صافي الربح السالب بيتحسب صفر مش بيقلّل العمولة', () => {
+  const r = computeTieredCommission([...Array(24).fill(0), -50_000, 1000], S.commissionTiers);
+  assert.strictEqual(Math.round(r.commission), 10); // السالب = 0، والتاني 1000×1%
 });
 
-ok('مجموع تفصيل الشرايح = إجمالي العمولة', () => {
-  const r = computeSlabCommission(Array(90).fill(333), S.commissionTiers);
+ok('مجموع تفصيل الشرائح = إجمالي العمولة', () => {
+  const r = computeTieredCommission(Array(175).fill(333), S.commissionTiers);
   const sum = r.breakdown.reduce((s, b) => s + b.amount, 0);
   assert.ok(Math.abs(sum - r.commission) < 0.001);
 });
 
-ok('الشهور قبل سبتمبر 2026 ممنوعة من الشرايح (مرتب اتدفع ما يتغيّرش)', () => {
+ok('الوضع الافتراضي تصاعدي — الشرايح متروكة كخيار مش مفعّل', () => {
+  assert.strictEqual(S.commissionMode, 'progressive');
+});
+
+ok('لو حد فعّل الشرايح، الشهور قبل سبتمبر 2026 محميّة', () => {
   assert.strictEqual(getMonthModel(2026, 8).slabCommissionAllowed, false);
   assert.strictEqual(getMonthModel(2026, 9).slabCommissionAllowed, true);
   assert.strictEqual(SLAB_COMMISSION_FROM_YM, 2026 * 12 + 9);
+});
+
+ok('الشرايح لسه شغالة كدالة لو المالك رجعلها', () => {
+  // مش بنمسح `computeSlabCommission` — هي خيار في الإعدادات، والاختبار ده
+  // بيمنع إن حد يشيلها وهو فاكر إنها كود ميت.
+  const r = computeSlabCommission(Array(60).fill(400), S.commissionTiers);
+  assert.strictEqual(Math.round(r.commission), 720); // 24,000 × 3%
 });
 
 // ── سلّم التأخير ─────────────────────────────────────────────────────────────

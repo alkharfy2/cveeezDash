@@ -1,7 +1,7 @@
 import { getDb, normalizePhone, stripPlus, Timestamp, FieldValue, type MessageContent } from './db';
 import { getMessagePreview, mimeToExtension, stripUndefined, parseMessageContent } from './message-helpers';
 import { findClientByPhone } from './conversations';
-import { isLocked, type OwnableConversation } from './ownership';
+import { isLocked, BUYER_COVERAGE_GRACE_MS, type OwnableConversation } from './ownership';
 import { relayInboundToOwner } from './owner-relay';
 import type { WhatsAppMessageType, WhatsAppMessageStatus } from '../types';
 
@@ -115,18 +115,27 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
       convUpdate.needsCoverage = true;
       convUpdate.coverageSince = now;
     } else if (isLocked(prevConv as OwnableConversation)) {
-      // ── محادثة مقفولة على مشتري (سياسة الحصرية، أغسطس 2026) ────────────────
-      // العميل ده اشترى من المودريتور ده، فالمحادثة بتاعته وحده مهما كان الوقت.
-      // `needsCoverage` كان بالظبط عكس السياسة دي: هو اللي بيفتح المحادثة لكل
-      // اللي على الشيفت لما صاحبها يكون بره. بنقفله صراحة هنا، وبدل ما نفتحها
-      // للفريق بنبعت الرسالة لواتساب صاحبها (`relayInboundToOwner` تحت).
+      // ── محادثة مقفولة على مشتري (سياسة المالك، أغسطس 2026) ─────────────────
+      // العميل ده اشترى من المودريتور ده، فالمحادثة **ملكه** مهما كان الوقت:
+      // البيع والعمولة والتقارير بتفضل باسمه، و`ownerModerator` ما بيتغيّرش.
       //
-      // شبكة الأمان القديمة اتشالت بقرار المالك بعد ما اتعرض عليه الخطر
-      // التشغيلي صراحة: صاحب المحادثة لو مرض أو ساب الشغل، عملاؤه بيستنوه
-      // لحد ما المدير يفك القفل يدويًا من زرار «فك الحصرية».
-      convUpdate.needsCoverage = false;
-      convUpdate.coverageSince = null;
-      // ...وبدل ما نفتحها للفريق، بنبعت الرسالة لواتساب صاحبها لو مش أونلاين.
+      // لكن الحصرية المطلقة كانت معناها إن مشتري بيبعت 9 بالليل يستنى للصبح —
+      // وده عكس «رحلة سهلة وسلسة». الحل الوسط: بنسيبها حصرية أول نص ساعة
+      // (`BUYER_COVERAGE_GRACE_MS`) وخلالها بتتبعت لواتساب صاحبها؛ بعدها بتتفتح
+      // **للرد** لكل اللي على الشيفت — تغطية مش نقل ملكية.
+      //
+      // العدّاد بيبدأ من **أول رسالة مش مردود عليها**، مش من كل رسالة: عميل بيبعت
+      // 5 رسايل ورا بعض كان هيصفّر المهلة كل مرة ويفضل مستني للأبد.
+      const coverageSinceMs = (prevConv.coverageSince as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+      const waitingMs = coverageSinceMs > 0 ? now.toMillis() - coverageSinceMs : 0;
+      if (coverageSinceMs === 0) {
+        // أول رسالة في موجة الانتظار دي — نبدأ العدّاد وهي لسه حصرية.
+        convUpdate.needsCoverage = false;
+        convUpdate.coverageSince = now;
+      } else if (waitingMs >= BUYER_COVERAGE_GRACE_MS) {
+        convUpdate.needsCoverage = true; // عدّى النص ساعة → افتحها للتغطية
+      }
+      // ...وفي كل الحالات بنبعت الرسالة لواتساب صاحبها لو مش أونلاين.
       // fire-and-forget عن قصد: وصول رسالة العميل للنظام أهم من التحويل، فلازم
       // فشل واتساب (أو خط الموظفين مقفول) ما يوقّفش حفظ الرسالة.
       void relayInboundToOwner({

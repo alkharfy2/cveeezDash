@@ -384,6 +384,14 @@ export async function autoCreateTaskFromReceipt(params: {
     }, { merge: true });
   } catch { /* non-fatal */ }
 
+  // قفل الحصرية — بس لو المحادثة عليها مودريتور بشري. بيع الليل الأوتوماتيكي
+  // غالبًا بيحصل على محادثة بتاعت الـAI، ووقتها **مفيش قفل** عن قصد: شيفت الصبح
+  // هو اللي المفروض يستلم العميل ده، وقفله على الـAI كان هيخفيه عنهم.
+  try {
+    const { lockConversationOwnership } = await import('./whatsapp-firestore');
+    await lockConversationOwnership({ conversationId, reason: 'night-sale' });
+  } catch (lockErr) { console.warn('[night-sale] ownership lock failed (non-fatal):', lockErr); }
+
   // Meta CAPI Purchase — register-sale fires this for every human-registered sale; night sales
   // must not be invisible to ads optimization. Best-effort, deduped upstream via sale_<id>.
   try {

@@ -38,6 +38,18 @@ const SUPERVISOR_ROLES: ReadonlySet<string> = new Set([
  */
 export const OFFLINE_HANDOFF_MS = 5 * 60_000;
 
+/**
+ * مهلة التغطية للعميل **المشتري** (قرار المالك، أغسطس 2026 — تعديل على الحصرية المطلقة).
+ *
+ * الحصرية المطلقة كانت معناها إن مشتري بيبعت الساعة 9 بالليل يستنى صاحب محادثته
+ * لحد الصبح. المالك وافق على حل وسط: **الملكية** تفضل حصرية للأبد (البيع وعمولته
+ * ليه هو)، لكن بعد نص ساعة من غير رد، اللي على الشيفت يقدر **يغطّي** — يرد وخلاص.
+ *
+ * الفرق بين «تغطية» و«ملكية» هو كل الحكاية: `ownerModerator` ما بيتغيّرش، فالبيع
+ * والعمولة والتقارير كلها بتفضل منسوبة لصاحبها. اللي بيتفتح هو الرد بس.
+ */
+export const BUYER_COVERAGE_GRACE_MS = 30 * 60_000;
+
 /** الحد الأدنى من حقول المحادثة المطلوبة هنا — شكل بنيوي مش نوع كامل. */
 export interface OwnableConversation {
   assignedModerator?: string | null;
@@ -47,6 +59,11 @@ export interface OwnableConversation {
    */
   ownerModerator?: string | null;
   ownerLocked?: boolean;
+  /**
+   * العميل مستني ومحدش رد. بيفتح المحادثة **للرد** لكل اللي على الشيفت من غير
+   * ما ينقل الملكية — شوف `canSeeConversation` و`BUYER_COVERAGE_GRACE_MS`.
+   */
+  needsCoverage?: boolean;
   /** آخر مرة اتحوّلت فيها المحادثة يدويًا (لعرض «متحوّلة من … إلى …»). */
   transferredFrom?: string | null;
   transferredFromName?: string | null;
@@ -88,7 +105,19 @@ export function canSeeConversation(c: OwnableConversation, v: Viewer): boolean {
   const owner = ownerOf(c);
   if (!owner) return true;          // بلا صاحب — متاحة للّي يلقطها
   if (owner === 'AI') return true;  // الـAI بيسلّم لشيفت الصبح
-  return owner === v.uid;
+  if (owner === v.uid) return true;
+  // ── التغطية ────────────────────────────────────────────────────────────────
+  // العميل مستني ومحدش رد عليه في الوقت المسموح. `needsCoverage` هو العلامة
+  // الوحيدة اللي بتترفع في الحالة دي (من مسار الرسالة الواردة، ومن زرار «فك
+  // الحصرية» عند المدير).
+  //
+  // ⚠️ السطر ده كان ناقص في أول نسخة، وده كان بيكسر حاجتين مع بعض:
+  //   1. شبكة التغطية للعملاء اللي لسه ما اشتروش اتلغت بالكامل — الفلتر القديم
+  //      كان مكتوب جنبه تحذير صريح إن `needsCoverage` لازم يعدّي.
+  //   2. زرار «فك الحصرية» بقى بلا أثر: هو بيرفع `needsCoverage` ويشيل القفل،
+  //      لكن `ownerOf` بترجع لـ`assignedModerator` (اللي لسه هو نفس الشخص)،
+  //      فالمحادثة تفضل حصرية له والمدير يشوف رسالة نجاح كاذبة.
+  return c.needsCoverage === true;
 }
 
 /**
