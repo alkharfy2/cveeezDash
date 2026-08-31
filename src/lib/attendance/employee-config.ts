@@ -4,8 +4,29 @@
 // من غير ما يجرّ معاه Firestore. كل مكان بيسأل «هي مطلوب منها حضور؟ / خصمها شغال؟ /
 // نوع راتبها الشهر ده إيه؟» لازم يعدّي من هنا — الإجابات دي كانت متناثرة في 4 أماكن
 // وكل واحد بيحسب الافتراضي بطريقة مختلفة شوية.
-import type { DayOfWeek } from '../shift-types';
+import { SHIFT_TARGET_HOURS, type DayOfWeek, type ShiftName, type WeekSchedule } from '../shift-types';
 import type { AttendanceSettings } from './settings-types';
+
+/**
+ * الشيفت الغالب على موظف من جدوله الأسبوعي — الشيفت اللي بيشتغله في أكتر أيام.
+ *
+ * بيستخدم لتحديد هدف الساعات (صباحي 8 / مسائي 7). التعادل بيروح للصباحي عن قصد:
+ * هو الأطول، والغلط في اتجاه «مطالب بساعة زيادة» بيتصلّح بشكوى، والغلط في
+ * الاتجاه التاني بيعدّي من غير ما حد ياخد باله.
+ */
+export function dominantShift(schedule?: WeekSchedule | null): ShiftName | null {
+  if (!schedule) return null;
+  const counts: Record<ShiftName, number> = { morning: 0, evening: 0, night: 0 };
+  for (const day of Object.values(schedule)) {
+    if (!day) continue;
+    for (const name of ['morning', 'evening', 'night'] as ShiftName[]) {
+      if (day[name] === true) counts[name]++;
+    }
+  }
+  const best = (['morning', 'evening', 'night'] as ShiftName[])
+    .reduce((a, b) => (counts[b] > counts[a] ? b : a), 'morning');
+  return counts[best] > 0 ? best : null;
+}
 
 export type ResolvedSalaryType = 'percentage' | 'fixed' | 'fixed_plus_commission';
 
@@ -14,6 +35,8 @@ export interface EmployeeConfigInput {
   uid: string;
   role: string;
   isActive?: boolean;
+  /** جدول الشيفتات الأسبوعي — بيحدد هدف الساعات لو المدير ما حطّش رقم صريح. */
+  shiftSchedule?: WeekSchedule | null;
   salaryType?: string | null;
   fixedSalary?: number | null;
   salaryTypeEffectiveFrom?: string | null;
@@ -114,13 +137,44 @@ export function resolveEmployeeConfig(
     tracked,
     requireLocation: ap?.requireLocation === true,
     allowedLocationIds: Array.isArray(ap?.allowedLocationIds) ? ap.allowedLocationIds : [],
-    onScreenTargetHours: Math.max(0, Number(ap?.onScreenTargetHours) || 0),
+    // هدف الساعات: الرقم الصريح للموظف أولاً، وإلا اللي شيفته بيقول (8 صباحي /
+    // 7 مسائي). الاشتقاق ده هو اللي بيخلّي إضافة موظف جديد ما تحتاجش خطوة
+    // إعداد منفصلة يتنسى فيها الرقم فيطلع صفر — وصفر معناه «الخاصية مقفولة»،
+    // يعني موظف بيعدّي الشهر كله من غير أي مساءلة عن ساعاته.
+    onScreenTargetHours: resolveTargetHours(u, ap, monthKey),
     weeklyOffDays,
     startYmd: typeof ap?.startYmd === 'string' && ap.startYmd ? ap.startYmd : null,
     deductionsEnabled,
     expectedMode: ap?.mode === 'remote' ? 'remote' : 'office',
   };
 }
+
+/**
+ * هدف ساعات الشاشة اليومي لموظف.
+ *
+ * الترتيب: رقم صريح في بروفايله → هدف شيفته الغالب → صفر (الخاصية مقفولة).
+ * صفر صريح من المدير بيتحترم — هو الطريقة الوحيدة لقفل الخاصية عن موظف معيّن.
+ */
+function resolveTargetHours(
+  u: EmployeeConfigInput,
+  ap: EmployeeConfigInput['attendanceProfile'],
+  monthKey?: string,
+): number {
+  const explicit = ap?.onScreenTargetHours;
+  if (typeof explicit === 'number' && Number.isFinite(explicit)) return Math.max(0, explicit);
+  // ⚠️ الاشتقاق من الشيفت بيبدأ من سبتمبر 2026 بس.
+  //
+  // قبل كده الافتراضي كان صفر (الخاصية مقفولة)، فلو خلّينا الاشتقاق يسري على
+  // الشهور اللي فاتت، فتح شهر قديم في المحاسبة كان هيولّد خصم «نقص ساعات» على
+  // ناس النظام أصلاً مكانش بيقيسهم — خصم اتخلق من تغيير كود، مش من سلوك.
+  // نفس القاعدة المطبّقة على عمولة الشرايح (SLAB_COMMISSION_FROM_YM).
+  if (monthKey && monthKey < SHIFT_TARGET_HOURS_FROM_MONTH) return 0;
+  const shift = dominantShift(u.shiftSchedule);
+  return shift ? SHIFT_TARGET_HOURS[shift] : 0;
+}
+
+/** أول شهر بيتطبّق فيه اشتقاق هدف الساعات من الشيفت (قرار المالك، أغسطس 2026). */
+export const SHIFT_TARGET_HOURS_FROM_MONTH = '2026-09';
 
 /** هل النظام شغال على الموظف ده في اليوم ده؟ (قبل تاريخ البدء = لأ) */
 export function isWithinStart(cfg: ResolvedEmployeeConfig, ymd: string): boolean {

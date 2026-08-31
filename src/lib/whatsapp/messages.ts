@@ -2,6 +2,7 @@ import { getDb, normalizePhone, stripPlus, Timestamp, FieldValue, type MessageCo
 import { getMessagePreview, mimeToExtension, stripUndefined, parseMessageContent } from './message-helpers';
 import { findClientByPhone } from './conversations';
 import { isLocked, type OwnableConversation } from './ownership';
+import { relayInboundToOwner } from './owner-relay';
 import type { WhatsAppMessageType, WhatsAppMessageStatus } from '../types';
 
 // Returns true if a NEW inbound message was saved, false if it was a no-op/duplicate (already
@@ -125,6 +126,14 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
       // لحد ما المدير يفك القفل يدويًا من زرار «فك الحصرية».
       convUpdate.needsCoverage = false;
       convUpdate.coverageSince = null;
+      // ...وبدل ما نفتحها للفريق، بنبعت الرسالة لواتساب صاحبها لو مش أونلاين.
+      // fire-and-forget عن قصد: وصول رسالة العميل للنظام أهم من التحويل، فلازم
+      // فشل واتساب (أو خط الموظفين مقفول) ما يوقّفش حفظ الرسالة.
+      void relayInboundToOwner({
+        conversationId,
+        conversation: { ...prevConv, ...convUpdate } as Parameters<typeof relayInboundToOwner>[0]['conversation'],
+        text: preview,
+      }).catch((e) => console.error('[owner-relay] inbound relay failed', e));
     } else if (ownerUid !== 'AI') {
       // AI-owned threads are deliberately excluded: every moderator's listener
       // already includes 'AI', so they are visible without the flag.

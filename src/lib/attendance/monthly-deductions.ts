@@ -298,9 +298,11 @@ export async function upsertDeductionEntries(
 }
 
 /** كل الموظفين اللي النظام بيتتبعهم (قراءة طازة — بيستخدمها الكرون). */
-export async function loadTrackedEmployees(settings: AttendanceSettings): Promise<Array<EmployeeConfigInput & { name: string; shiftSchedule?: unknown }>> {
+export async function loadTrackedEmployees(settings: AttendanceSettings): Promise<Array<EmployeeConfigInput & { name: string }>> {
   const snap = await getAdminDb().collection('users').where('isActive', '==', true).get();
-  const out: Array<EmployeeConfigInput & { name: string; shiftSchedule?: unknown }> = [];
+  // `shiftSchedule` بقى جزء من EmployeeConfigInput نفسه (بيحدد هدف الساعات)،
+  // فالتعريف الزائد بـunknown اللي كان هنا بقى بيتعارض معاه.
+  const out: Array<EmployeeConfigInput & { name: string }> = [];
   snap.forEach((d) => {
     const u = d.data() as Record<string, unknown>;
     const user = {
@@ -308,7 +310,7 @@ export async function loadTrackedEmployees(settings: AttendanceSettings): Promis
       uid: (u.uid as string) || d.id,
       role: String(u.role || ''),
       name: (u.name as string) || 'بدون اسم',
-      shiftSchedule: u.shiftSchedule,
+      shiftSchedule: u.shiftSchedule as EmployeeConfigInput['shiftSchedule'],
     };
     if (resolveEmployeeConfig(user, settings).tracked) out.push(user);
   });

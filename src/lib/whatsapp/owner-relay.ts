@@ -1,0 +1,162 @@
+// Server-only. تحويل رسايل العميل المشتري لواتساب المودريتور صاحب المحادثة،
+// والرد منها.
+//
+// ── ليه موجودة ───────────────────────────────────────────────────────────────
+// سياسة الحصرية (أغسطس 2026) بتقول إن العميل اللي اشترى محادثته ملك المودريتور
+// اللي باعله وحده. ده شال شبكة الأمان القديمة (`needsCoverage`) اللي كانت بتفتح
+// المحادثة لكل اللي على الشيفت لما صاحبها يكون بره — والمالك اتعرض عليه الخطر
+// ده صراحة واختار الحصرية المطلقة.
+//
+// التحويل ده هو البديل: العميل بيبعت، والمودريتور بياخدها على واتساب بتاعه حتى
+// لو مش فاتح الداشبورد، وبيرد من نفس المكان. من غيره الحصرية المطلقة كانت
+// هتساوي «العميل يستنى للصبح» حرفياً.
+//
+// ── الخط المستخدم ────────────────────────────────────────────────────────────
+// نفس سيشن WAHA بتاع الحضور (ATTENDANCE_WAHA_SESSION). ده خط الموظفين أصلاً:
+// أرقامهم متسجّلة عليه، وبيكلّموه كل يوم لتسجيل الحضور. رقم جديد كان معناه
+// توفير رقم + تسخينه + إقناع كل موظف يحفظه — من غير أي مكسب.
+//
+// ── إزاي الرد بيرجع للعميل الصح ──────────────────────────────────────────────
+// المودريتور عنده محادثة واحدة مع خط الموظفين، فلازم نعرف هو بيرد على مين.
+// بنحتفظ بـ«الهدف الحالي» لكل موظف في `relay_targets/{uid}`: آخر عميل اتحوّلت
+// رسالته له. أول ما الهدف يتغيّر بنقوله صراحة «دلوقتي بترد على: فلان» — من
+// غير الإعلان ده كان ممكن يرد على عميل وهو فاكر إنه بيرد على اللي قبله.
+import { getAdminDb } from '@/lib/firebase-admin';
+import { Timestamp } from 'firebase-admin/firestore';
+import { sendWahaText } from '@/lib/gateway/waha-client';
+import { safeNormalizePhone } from '@/lib/phone';
+import { isLiveOnline } from '@/lib/moderator-presence-utils';
+import { isLocked, type OwnableConversation } from './ownership';
+
+const ATTENDANCE_SESSION = (process.env.ATTENDANCE_WAHA_SESSION || '').trim();
+
+export const RELAY_TARGETS_COLLECTION = 'relay_targets';
+
+/**
+ * بعد أد إيه الهدف بيعتبر «بايت» فمنقبلش رد عليه.
+ *
+ * مودريتور بيرد الصبح على رسالة وصلته بالليل غالباً بيرد على حاجة تانية خالص،
+ * والعميل الأصلي ممكن يكون اتحل موضوعه. بنطلب منه يفتح الداشبورد بدل ما نبعت
+ * رسالة لعميل على أساس نية مش مؤكدة.
+ */
+export const RELAY_TARGET_TTL_MS = 6 * 60 * 60 * 1000;
+
+export interface RelayTarget {
+  uid: string;
+  conversationId: string;
+  clientName: string;
+  clientPhone: string;
+  updatedAt: Timestamp;
+}
+
+/** الميزة شغّالة؟ (خط الموظفين متظبّط) */
+export function isRelayConfigured(): boolean {
+  return ATTENDANCE_SESSION.length > 0;
+}
+
+/**
+ * بيحوّل رسالة عميل لواتساب صاحب المحادثة — لو المحادثة مقفولة وهو مش أونلاين.
+ *
+ * بيرجّع `false` من غير أي أثر لو أي شرط ناقص. المنادي (مسار الرسالة الواردة)
+ * ما ينتظرش النتيجة ولا يفشل عليها: وصول رسالة العميل للنظام أهم من التحويل.
+ */
+export async function relayInboundToOwner(params: {
+  conversationId: string;
+  conversation: OwnableConversation & { clientName?: string; clientPhone?: string };
+  text: string;
+}): Promise<boolean> {
+  if (!isRelayConfigured()) return false;
+  const { conversation: conv, conversationId } = params;
+  if (!isLocked(conv)) return false;
+
+  const ownerUid = conv.ownerModerator as string;
+  const db = getAdminDb();
+
+  // أونلاين = شايف الرسالة قدامه على الداشبورد. تحويلها لواتساب وقتها إزعاج
+  // مش خدمة — وهو بالظبط اللي بيخلي الناس تكتم الخط وتفوّت اللي مهم.
+  const presence = await db.collection('moderator_presence').doc(ownerUid).get().catch(() => null);
+  if (isLiveOnline(presence?.exists ? presence.data() : null)) return false;
+
+  const userSnap = await db.collection('users').doc(ownerUid).get().catch(() => null);
+  const phone = safeNormalizePhone(userSnap?.data()?.phoneNumber as string | undefined);
+  if (!phone) {
+    console.warn(`[owner-relay] ${ownerUid} مالوش رقم واتساب — الرسالة مش هتتحوّل`);
+    return false;
+  }
+
+  const clientName = conv.clientName || 'عميل';
+  const clientPhone = conv.clientPhone || '';
+
+  // الهدف اتغيّر؟ لازم نقوله صراحة قبل ما يرد.
+  const targetRef = db.collection(RELAY_TARGETS_COLLECTION).doc(ownerUid);
+  const prevTarget = (await targetRef.get().catch(() => null))?.data() as RelayTarget | undefined;
+  const switched = prevTarget?.conversationId !== conversationId;
+
+  const header = switched
+    ? `📩 رسالة من عميلك *${clientName}*\n_(ردّك على الرسالة دي هيروح له. لتغيير العميل افتح الداشبورد.)_`
+    : `📩 *${clientName}*`;
+
+  const sent = await sendWahaText(ATTENDANCE_SESSION, phone, `${header}\n\n${params.text}`)
+    .catch((e) => { console.error('[owner-relay] send failed', e); return null; });
+  if (!sent) return false;
+
+  // الهدف بيتكتب **بعد** نجاح الإرسال. لو كتبناه قبل، رسالة فشلت كانت هتخلّي
+  // رد المودريتور على الرسالة اللي قبلها يروح لعميل هو أصلاً ما شافش رسالته.
+  await targetRef.set({
+    uid: ownerUid,
+    conversationId,
+    clientName,
+    clientPhone,
+    updatedAt: Timestamp.now(),
+  } satisfies RelayTarget, { merge: true });
+
+  return true;
+}
+
+export type RelayReplyResult =
+  | { ok: true; conversationId: string; clientName: string }
+  | { ok: false; reason: 'no-target' | 'stale-target' | 'send-failed' };
+
+/**
+ * رد المودريتور من واتساب → العميل.
+ *
+ * بيتنادى من مسار الرسايل الواردة على خط الموظفين، **بعد** ما نظام الحضور يقول
+ * إن الرسالة دي مش تسجيل حضور. الترتيب ده مهم: لو التحويل شاف الرسالة الأول،
+ * كلمة «حاضر» كانت هتتبعت لعميل بدل ما تسجّل حضور.
+ */
+export async function relayReplyToClient(params: {
+  uid: string;
+  text: string;
+}): Promise<RelayReplyResult> {
+  const db = getAdminDb();
+  const snap = await db.collection(RELAY_TARGETS_COLLECTION).doc(params.uid).get().catch(() => null);
+  const target = snap?.exists ? (snap.data() as RelayTarget) : null;
+  if (!target?.conversationId) return { ok: false, reason: 'no-target' };
+
+  const ageMs = Date.now() - (target.updatedAt?.toMillis?.() ?? 0);
+  if (ageMs > RELAY_TARGET_TTL_MS) return { ok: false, reason: 'stale-target' };
+
+  // بنبعت **وبنسجّل** — الاتنين. لو بعتنا لواتساب من غير تسجيل، الرسالة كانت
+  // هتوصل للعميل من غير أي أثر في النظام: لا الإدارة تشوفها، ولا التقارير
+  // تعدّها، ولا المودريتور يلاقيها لما يفتح الداشبورد فيرد نفس الكلام تاني.
+  try {
+    const { sendTextMessage } = await import('@/lib/whatsapp-api');
+    const { saveOutboundMessage } = await import('./messages');
+    const waMessageId = await sendTextMessage(target.clientPhone, params.text);
+    await saveOutboundMessage({
+      to: target.clientPhone,
+      type: 'text',
+      content: { text: params.text },
+      waMessageId,
+      // منسوبة للمودريتور نفسه — هو اللي كتبها فعلاً، فبتتحسب رد بشري وبتمسح
+      // علامة الانتظار عن العميل زي أي رد من الداشبورد.
+      sentBy: params.uid,
+      clientName: target.clientName,
+    });
+  } catch (e) {
+    console.error('[owner-relay] reply send failed', e);
+    return { ok: false, reason: 'send-failed' };
+  }
+
+  return { ok: true, conversationId: target.conversationId, clientName: target.clientName };
+}

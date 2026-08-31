@@ -743,6 +743,33 @@ export async function handleAttendanceInbound(
 
   const intent = classifyAttendanceIntent(payload.body || '');
   if (!intent) {
+    // ── مش تسجيل حضور: يمكن يكون رد على عميل محوّل ─────────────────────────
+    //
+    // الترتيب هنا **مقصود ولازم يفضل**: كلمات الحضور بتتفحص الأول. لو التحويل
+    // شاف الرسالة قبل التصنيف، كلمة زي «حاضر» كانت هتتبعت لعميل بدل ما تسجّل
+    // حضور — وأسوأ حاجة ممكنة إن الموظف يفتكر إنه سجّل وهو مسجّلش.
+    const body = (payload.body || '').trim();
+    if (body) {
+      const { relayReplyToClient } = await import('@/lib/whatsapp/owner-relay');
+      const r = await relayReplyToClient({ uid: emp.uid, text: body })
+        .catch((e) => { console.error('[owner-relay] reply failed', e); return null; });
+      if (r?.ok) {
+        after(() => sendAttendanceText(session, digits, `✅ اتبعتت لـ${r.clientName}`));
+        return { handled: true, reason: 'relay-reply' };
+      }
+      if (r && r.reason === 'stale-target') {
+        after(() => sendAttendanceText(
+          session, digits,
+          'آخر رسالة محوّلة ليك بقالها أكتر من 6 ساعات، فمبعتّهاش عشان ما تروحش لعميل غلط. افتح الداشبورد وردّ من هناك.',
+        ));
+        return { handled: true, reason: 'relay-stale' };
+      }
+      if (r && r.reason === 'send-failed') {
+        after(() => sendAttendanceText(session, digits, '⚠️ الرسالة مااتبعتتش للعميل. جرّب من الداشبورد.'));
+        return { handled: true, reason: 'relay-failed' };
+      }
+      // 'no-target' → مفيش عميل مستني رد منه؛ نكمل لرسالة المساعدة العادية.
+    }
     after(() => sendAttendanceText(session, digits, buildHelpMessage(emp.name)));
     return { handled: true, reason: 'help' };
   }

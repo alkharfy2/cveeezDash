@@ -11,20 +11,45 @@ export interface ShiftConfig {
 }
 
 /**
- * Evening starts at 16:00 (owner decision 2026-08-04, "من الساعة 4 مساءً"), moved up from 17:00.
- * 17:00 Cairo is the single busiest hour of the whole day (105 inbound messages in the last 100
- * conversations) and 16:00 is second at 78 — both were falling into the tail of `morning`, whose
- * roster is empty by then. Combined with eveningAiEnabled this gives the AI an unbroken
- * 16:00 → 08:00 window. 08:00–09:00 remains outside every shift (`shift === null`), which
- * findBestModerator already routes to the AI, so there is no coverage hole.
+ * مواعيد الشيفتات (قرار المالك، أغسطس 2026):
+ *   صباحي  9:00 → 17:00  — من المكتب، إجازة الجمعة، 8 ساعات
+ *   مسائي 17:00 → 24:00  — من البيت، 7 ساعات
+ *   ليلي   0:00 → 8:00   — الـAI لوحده
+ *
+ * ⚠️ التغيير ده بيرجّع المسائي من 16:00 لـ17:00. الـ16:00 كان قرار أغسطس 4 لما
+ * المودريتورز المسائيين ساب الشغل والساعة دي كانت من أزحم ساعات اليوم بلا حد —
+ * فاتحوّلت للـAI. دلوقتي في فريق مسائي فعلي بيبدأ 5، والساعة 16:00–17:00 رجعت
+ * للشيفت الصباحي اللي بيمتد لـ5.
+ *
+ * الفجوة 08:00–09:00 لسه بره كل الشيفتات (`shift === null`)، و`findBestModerator`
+ * بيوجّهها للـAI — مفيش ثقب تغطية.
+ *
+ * ⚠️ ده الافتراضي بس. لو فيه مستند محفوظ في `shift_settings/config` هو اللي
+ * بيغلب — لازم يتظبط من صفحة الشيفتات كمان، وإلا التغيير ده مش هيبان في الإنتاج.
  */
 export const DEFAULT_SHIFT_CONFIG: ShiftConfig = {
-  morning: { startHour: 9, endHour: 16 },
-  evening: { startHour: 16, endHour: 24 },
+  morning: { startHour: 9, endHour: 17 },
+  evening: { startHour: 17, endHour: 24 },
   night: { startHour: 0, endHour: 8 },
   timezone: 'Africa/Cairo',
   escalationMinutes: 10,
   adminAlertThreshold: 3,
+};
+
+/**
+ * هدف ساعات الشاشة لكل شيفت (قرار المالك، أغسطس 2026).
+ *
+ * الصباحي 9→5 = 8 ساعات كاملة، والمسائي 5→12 = 7. الرقمين مختلفين لأن الشيفتين
+ * مختلفين في الطول أصلاً — رقم واحد للاتنين كان هيخصم من موظف الصباح على ساعة
+ * هو أصلاً مش مطالب بيها، أو يسيب موظف المساء بساعة مجانية.
+ *
+ * ده الافتراضي حسب الشيفت؛ `attendanceProfile.onScreenTargetHours` لكل موظف
+ * بيغلبه لو المدير حطّه صراحة.
+ */
+export const SHIFT_TARGET_HOURS: Record<ShiftName, number> = {
+  morning: 8,
+  evening: 7,
+  night: 0, // الـAI بيغطّي الليل — مفيش بني آدم مطالب بساعات
 };
 
 export type DaySchedule = Partial<Record<ShiftName, boolean>>;
