@@ -1,0 +1,107 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getAdminDb } from '@/lib/firebase-admin';
+import { Timestamp } from 'firebase-admin/firestore';
+import { getLastSeenMs, isLiveOnline } from '@/lib/moderator-presence-utils';
+import { isReleasable, isLocked, OFFLINE_HANDOFF_MS, type OwnableConversation } from '@/lib/whatsapp/ownership';
+import { findBestModerator } from '@/lib/whatsapp/distribution';
+import { assignModerator, addConversationNote } from '@/lib/whatsapp-firestore';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+/**
+ * تحرير محادثات المودريتور اللي خرج (سياسة المالك، أغسطس 2026).
+ *
+ * «المحادثة تتحول لمودريتور أون لاين بعد ما صاحبها يخرج بـ5 دقايق» — بس للعملاء
+ * اللي **لسه ما اشتروش**. اللي اشترى محادثته مقفولة على البايع للأبد
+ * (`ownerLocked`) والكرون ده عمره ما يلمسها.
+ *
+ * ── ليه كرون مش على مسار الرسالة الواردة؟ ────────────────────────────────────
+ * لأن المطلوب «بعد ما يخرج»، مش «لما العميل يبعت». عميل بعت رسالته الأخيرة الساعة
+ * 4:55 والمودريتور خرج 5:00 مكانش هيتحرك أبداً لو ربطنا التحرير برسالة جديدة —
+ * وهو بالظبط العميل المستني.
+ *
+ * التكلفة: بيقرا المحادثات النشطة في آخر 24 ساعة اللي ليها صاحب بشري. الفلترة
+ * على `lastMessageAt` مش على الحالة عن قصد — `status` بيتكتب مرة وما بيتمسحش
+ * (8,660 من 8,768 محادثة 'active')، فأي حاجة مبنية عليه بتقرا الأرشيف كله.
+ *
+ * التشغيل المقترح: كل 5 دقايق (cron-job.org — Vercel Hobby/Pro بيحد الكرونات).
+ */
+export async function GET(req: NextRequest) {
+  const authHeader = req.headers.get('authorization');
+  if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+    return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
+  }
+
+  try {
+    const db = getAdminDb();
+    const now = Date.now();
+    const activeCutoff = Timestamp.fromMillis(now - 24 * 60 * 60 * 1000);
+
+    const snap = await db.collection('whatsapp_conversations')
+      .where('lastMessageAt', '>=', activeCutoff)
+      .get();
+
+    // حالة الحضور مقروءة **مرة واحدة** لكل مودريتور. القراءة جوّه اللوب كانت
+    // هتعمل قراءة لكل محادثة — والمودريتور الواحد عنده عشرات المحادثات.
+    const presenceCache = new Map<string, { online: boolean; lastSeen: number }>();
+    const presenceOf = async (uid: string) => {
+      const hit = presenceCache.get(uid);
+      if (hit) return hit;
+      const p = await db.collection('moderator_presence').doc(uid).get().catch(() => null);
+      const doc = p?.exists ? p.data() : null;
+      const val = { online: isLiveOnline(doc, now), lastSeen: getLastSeenMs(doc) };
+      presenceCache.set(uid, val);
+      return val;
+    };
+
+    let scanned = 0;
+    let released = 0;
+    let skippedLocked = 0;
+    const moves: string[] = [];
+
+    for (const d of snap.docs) {
+      const conv = d.data() as OwnableConversation & { assignedModeratorName?: string };
+      const owner = conv.assignedModerator;
+      // بلا صاحب أو بتاعت الـAI = مش شغل الكرون ده (التوزيع العادي بيتعامل معاها).
+      if (!owner || owner === 'AI') continue;
+      scanned++;
+
+      if (isLocked(conv)) { skippedLocked++; continue; }
+
+      const { online, lastSeen } = await presenceOf(owner);
+      // أونلاين دلوقتي = المحادثة بتاعته، خلاص. الفحص ده قبل `isReleasable` عشان
+      // نوفّر الحسبة على الحالة الشائعة (معظم المحادثات بتاعت ناس شغالة).
+      if (online) continue;
+      if (!isReleasable(conv, lastSeen, now)) continue;
+
+      // بندوّر على بديل **قبل** ما نفك التعيين. لو فكّينا الأول وملقيناش حد،
+      // كنا هنسيب العميل بلا صاحب خالص — أسوأ من إنه مع مودريتور خارج شوية.
+      const next = await findBestModerator('cveeez').catch(() => null);
+      if (!next || next.isAi || next.id === owner) continue;
+
+      await assignModerator(d.id, next.id, next.name);
+      await db.collection('whatsapp_conversations').doc(d.id).update({
+        transferredFrom: owner,
+        transferredFromName: conv.assignedModeratorName || null,
+        transferredAt: Timestamp.now(),
+        transferReason: 'owner_offline',
+      });
+      await addConversationNote(
+        d.id,
+        `↪️ تحويل تلقائي: ${conv.assignedModeratorName || 'صاحب المحادثة'} خرج من أكتر من `
+        + `${Math.round(OFFLINE_HANDOFF_MS / 60_000)} دقايق — المحادثة راحت لـ${next.name}`,
+        'system',
+        'نظام',
+      );
+      released++;
+      moves.push(`${d.id}: ${owner} → ${next.id}`);
+    }
+
+    if (released > 0) console.log(`[ownership-handoff] ${released} محادثة اتحوّلت`, moves);
+    return NextResponse.json({ ok: true, scanned, released, skippedLocked });
+  } catch (err) {
+    console.error('[ownership-handoff] error', err);
+    return NextResponse.json({ error: String(err) }, { status: 500 });
+  }
+}

@@ -2,6 +2,7 @@ import { getDb, Timestamp } from './db';
 import { getDistributionSettings, type DistributionSettings } from './settings';
 import { assignModerator } from './conversations';
 import { canAccessBrand } from './brand-access';
+import { isLocked, type OwnableConversation } from './ownership';
 
 // `brand` (optional): only assign to moderators allowed on that brand. Omit = any moderator (legacy).
 export async function findBestModerator(
@@ -279,6 +280,27 @@ export async function autoAssignConversation(
   conversationId: string,
   brand?: string, // restrict to moderators allowed on this brand (official cveeez path passes 'cveeez')
 ): Promise<{ id: string; name: string; isAi?: boolean } | null> {
+  // ── حارس القفل (سياسة الحصرية، أغسطس 2026) ────────────────────────────────
+  // العميل اللي اشترى محادثته ملك المودريتور اللي باعله، ومفيش توزيع تلقائي بيلمسها.
+  //
+  // الحارس هنا مش في المنادي عن قصد: ده نقطة الاختناق الوحيدة لكل توزيع تلقائي،
+  // فأي مسار جديد يتكتب بكرة بيبقى محمي من غير ما حد يفتكر. المسارات الحالية
+  // بتتفادى المقفولة صدفة (شرطها `!assignedModerator` والمقفولة عندها صاحب)،
+  // والصدفة دي مش ضمان.
+  const db = getDb();
+  try {
+    const snap = await db.collection('whatsapp_conversations').doc(conversationId).get();
+    const conv = (snap.data() || {}) as OwnableConversation & { ownerModeratorName?: string };
+    if (isLocked(conv)) {
+      console.log(`[distribution] ${conversationId} مقفولة على ${conv.ownerModerator} — مفيش إعادة توزيع`);
+      return { id: conv.ownerModerator as string, name: conv.ownerModeratorName || 'صاحب المحادثة' };
+    }
+  } catch (err) {
+    // فشل القراءة ما يصحّش يوقف التوزيع كله — بس لازم يبان، لأنه معناه إن محادثة
+    // مقفولة ممكن تعدّي الحارس دلوقتي.
+    console.error(`[distribution] lock check failed for ${conversationId} — proceeding unguarded`, err);
+  }
+
   const moderator = await findBestModerator(brand);
   if (!moderator) return null;
 

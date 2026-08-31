@@ -4,6 +4,9 @@ import { getConversations, markConversationRead, assignModerator, setConversatio
 import { sendLeadEvent } from '@/lib/facebook-conversions';
 import { sendConversationPurchase } from '@/lib/whatsapp/purchase-capi';
 
+/** الأدوار اللي بتقدر تفك حصرية محادثة مقفولة على مودريتور (action: unlockOwnership). */
+const MANAGER_ROLES: ReadonlySet<string> = new Set(['admin', 'team_leader', 'moderator_manager']);
+
 // GET /api/whatsapp/conversations — fetch conversation list
 export async function GET(request: Request) {
   try {
@@ -153,23 +156,89 @@ export async function PATCH(request: NextRequest) {
         if (!moderatorId || !moderatorName) {
           return NextResponse.json({ error: 'moderatorId و moderatorName مطلوبان' }, { status: 400 });
         }
-        await assignModerator(conversationId, moderatorId, moderatorName);
-        // Clear AI assignment when transferring to moderator
-        const { getFirestore: getFsTrans } = await import('firebase-admin/firestore');
+        const { getFirestore: getFsTrans, Timestamp: TsTrans } = await import('firebase-admin/firestore');
         const dbTrans = getFsTrans();
-        await dbTrans.collection('whatsapp_conversations').doc(conversationId).update({
+
+        // ── التحويل هو الطريق **الوحيد** لنقل ملكية محادثة (سياسة الحصرية) ────
+        // بنقرا الصاحب الحالي قبل الكتابة عشان نسجّل «متحوّلة من … إلى …» زي ما
+        // المالك طلب. من غير القراءة دي كان التحويل بيمسح أثره: المحادثة بتظهر
+        // عند الجديد كأنها بتاعته من الأول، ومحدش يعرف إنها اتحوّلت ولا من مين.
+        const convRef = dbTrans.collection('whatsapp_conversations').doc(conversationId);
+        const prevSnap = await convRef.get();
+        const prev = (prevSnap.data() || {}) as Record<string, unknown>;
+        const prevOwner = (prev.ownerLocked === true && prev.ownerModerator)
+          ? (prev.ownerModerator as string)
+          : ((prev.assignedModerator as string | undefined) || null);
+        const prevOwnerName = (prev.ownerModeratorName || prev.assignedModeratorName || null) as string | null;
+
+        await assignModerator(conversationId, moderatorId, moderatorName);
+
+        const wasLocked = prev.ownerLocked === true;
+        await convRef.update({
           assignedToAi: false,
+          transferredFrom: prevOwner,
+          transferredFromName: prevOwnerName,
+          transferredAt: TsTrans.now(),
+          // القفل بيتنقل مع الملكية، مش بيتفك. العميل المشتري بيفضل حصري —
+          // بس بقى حصري للمودريتور الجديد. لو كنا فكينا القفل، أول رسالة من
+          // العميل كانت هتفتح المحادثة لكل الفريق تاني وتلغي الحصرية بالتحويل.
+          ...(wasLocked ? {
+            ownerModerator: moderatorId,
+            ownerModeratorName: moderatorName,
+            ownerLockedAt: TsTrans.now(),
+            ownerLockedReason: 'transfer',
+          } : {}),
         });
+
         const { transferNote, transferredBy } = body;
-        if (transferNote) {
-          await addConversationNote(
-            conversationId,
-            `🔄 تم التحويل بواسطة ${transferredBy || 'خدمة العملاء'}: ${transferNote}`,
-            'system',
-            'نظام'
-          );
-        }
+        const fromLabel = prevOwnerName || 'بدون صاحب';
+        await addConversationNote(
+          conversationId,
+          `🔄 تحويل من ${fromLabel} إلى ${moderatorName}${wasLocked ? ' (محادثة مقفولة — الملكية اتنقلت)' : ''}`
+            + `${transferNote ? ` — ${transferNote}` : ''}`
+            + `${transferredBy ? ` · بواسطة ${transferredBy}` : ''}`,
+          'system',
+          'نظام'
+        );
         break;
+      }
+      case 'unlockOwnership': {
+        // ── فك الحصرية (للمدير بس) ─────────────────────────────────────────
+        // الحصرية المطلقة معناها إن عميل مشتري بيستنى صاحب محادثته مهما طال
+        // الوقت. ده قرار المالك بعد ما اتعرض عليه الخطر صراحة — والزرار ده هو
+        // المخرج التشغيلي الوحيد لما الصاحب يمرض أو يسيب الشغل.
+        //
+        // مقصور على الأدمن/المدير عن قصد: لو المودريتور قدر يفك القفل بنفسه،
+        // مكانش القفل هيبقى قفل — أي حد كان هيفك حصرية زميله وياخد عميله.
+        if (!MANAGER_ROLES.has(op.role)) {
+          return NextResponse.json({ error: 'فك الحصرية للإدارة فقط' }, { status: 403 });
+        }
+        const { getFirestore: getFsUnlock, Timestamp: TsUnlock } = await import('firebase-admin/firestore');
+        const dbUnlock = getFsUnlock();
+        const refUnlock = dbUnlock.collection('whatsapp_conversations').doc(conversationId);
+        const snapUnlock = await refUnlock.get();
+        if (!snapUnlock.exists) {
+          return NextResponse.json({ error: 'المحادثة غير موجودة' }, { status: 404 });
+        }
+        const prevOwnerName = (snapUnlock.data()?.ownerModeratorName as string | undefined) || 'صاحبها';
+        await refUnlock.update({
+          ownerLocked: false,
+          ownerUnlockedAt: TsUnlock.now(),
+          ownerUnlockedBy: op.uid,
+          ownerUnlockedByName: op.name || null,
+          // بتفتح للتغطية فوراً — مش مستنيين رسالة جديدة من العميل عشان تبان.
+          // ده بالظبط سبب وجود الزرار: العميل مستني دلوقتي.
+          needsCoverage: true,
+          coverageSince: TsUnlock.now(),
+          updatedAt: TsUnlock.now(),
+        });
+        await addConversationNote(
+          conversationId,
+          `🔓 الإدارة فكّت حصرية المحادثة (كانت مقفولة على ${prevOwnerName}) — بقت متاحة لكل اللي على الشيفت`,
+          'system',
+          'نظام',
+        );
+        return NextResponse.json({ success: true, unlocked: true });
       }
       case 'transferFromAi': {
         // Transfer conversation from AI to a moderator

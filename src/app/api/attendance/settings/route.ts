@@ -6,6 +6,7 @@ import {
   mergeAttendanceSettings,
   type AttendanceSettings,
   type LateTier,
+  type AbsentTier,
   type CommissionTier,
   type OfficeLocation,
 } from '@/lib/attendance/settings-types';
@@ -95,6 +96,17 @@ function sanitize(
     (out as Record<string, unknown>)[key] = n;
   }
 
+  if (b.lateBankMonthlyMinutes !== undefined) {
+    const n = num(b.lateBankMonthlyMinutes, 0, 1440);
+    if (n === null) return { error: 'bad-late-bank' };
+    out.lateBankMonthlyMinutes = n;
+  }
+  if (b.lateBankBandMaxMinutes !== undefined) {
+    const n = num(b.lateBankBandMaxMinutes, 1, 1440);
+    if (n === null) return { error: 'bad-late-bank' };
+    out.lateBankBandMaxMinutes = n;
+  }
+
   if (b.slaOwnerWhatsapp !== undefined) {
     const raw = String(b.slaOwnerWhatsapp || '').trim();
     if (raw && !/^\+?\d{8,15}$/.test(raw.replace(/[\s-]/g, ''))) return { error: 'bad-whatsapp' };
@@ -152,6 +164,29 @@ function sanitize(
     out.lateTiers = tiers;
   }
 
+  if (b.absentTiers !== undefined) {
+    if (!Array.isArray(b.absentTiers) || b.absentTiers.length === 0) return { error: 'bad-absent-tiers' };
+    const tiers: AbsentTier[] = [];
+    const seen = new Set<number>();
+    for (const raw of b.absentTiers) {
+      const t = raw as Partial<AbsentTier>;
+      const from = num(t.fromAbsence, 1, 100);
+      const days = num(t.deductionDays, 0, 30);
+      if (from === null || days === null) return { error: 'bad-absent-tiers' };
+      if (seen.has(from)) return { error: 'bad-absent-tiers' };
+      seen.add(from);
+      tiers.push({ fromAbsence: from, deductionDays: days });
+    }
+    tiers.sort((a, b2) => a.fromAbsence - b2.fromAbsence);
+    if (tiers[0].fromAbsence !== 1) return { error: 'absent-tier-must-start-at-1' };
+    out.absentTiers = tiers;
+  }
+
+  if (b.commissionMode !== undefined) {
+    if (b.commissionMode !== 'slab' && b.commissionMode !== 'progressive') return { error: 'bad-commission-mode' };
+    out.commissionMode = b.commissionMode;
+  }
+
   if (b.commissionTiers !== undefined) {
     if (!Array.isArray(b.commissionTiers) || b.commissionTiers.length === 0) return { error: 'bad-commission-tiers' };
     const tiers: CommissionTier[] = [];
@@ -180,6 +215,17 @@ function sanitize(
   const lastTier = merged.lateTiers[merged.lateTiers.length - 1];
   if (lastTier && merged.lateCutoffMinutes < lastTier.fromMinutes) return { error: 'cutoff-before-last-tier' };
   if (merged.lateTiers[0].fromMinutes <= merged.graceMinutes) return { error: 'tier-below-grace' };
+  // فحوصات البنك بتتطبّق بس لما البنك يكون شغّال. لو المدير قفل البنك (رصيد = 0)
+  // قيمة النطاق بقت بلا معنى، وكان بيرفض حفظ إعدادات سليمة عشان رقم مش بيتقرا أصلاً.
+  if (merged.lateBankMonthlyMinutes > 0) {
+    if (merged.lateBankBandMaxMinutes <= merged.graceMinutes) return { error: 'late-bank-band-below-grace' };
+    // النطاق لازم يقف **قبل** أول شريحة خصم. لو اتداخلوا، نفس الدقيقة يبقى ليها
+    // معنيين متناقضين — «تتغطّى من الرصيد» و«تتخصم ربع يوم» — والإعداد ده مستحيل
+    // المدير يقصده، بس شكله في الشاشة عادي تمامًا.
+    if (merged.lateBankBandMaxMinutes >= merged.lateTiers[0].fromMinutes) {
+      return { error: 'late-bank-band-overlaps-tier' };
+    }
+  }
   if (merged.slaEscalateMinutes < merged.slaWarnMinutes) return { error: 'escalate-before-warn' };
 
   return { value: out };

@@ -39,6 +39,12 @@ const ERROR_AR: Record<string, string> = {
   'bad-location-coords': 'إحداثيات أو نصف قطر غير صالح.',
   'all-days-off': 'مينفعش كل أيام الأسبوع تبقى إجازة.',
   'bad-whatsapp': 'رقم واتساب غير صالح.',
+  'bad-late-bank': 'رصيد التأخير الشهري أو نطاق البنك مش صالح — لازم يكونوا بين 0 و1440 دقيقة.',
+  'bad-absent-tiers': 'شرائح الغياب لازم تكون مصفوفة صحيحة، وكل شريحة فيها رقم غياب وأيام خصم صالحين.',
+  'absent-tier-must-start-at-1': 'أول شريحة غياب لازم تبدأ من الغياب رقم 1 — غير كده أول غياب في الشهر مش هيتخصم.',
+  'bad-commission-mode': 'نظام العمولة لازم يكون «شرايح» أو «تصاعدي» بس.',
+  'late-bank-band-below-grace': 'نطاق البنك لازم يكون أكبر من مدة السماح — غير كده الرصيد مش هيستخدم أبداً.',
+  'late-bank-band-overlaps-tier': 'نطاق البنك لازم ينتهي قبل أول شريحة خصم — غير كده نفس الدقيقة تتغطّى من الرصيد وتتخصم في نفس الوقت.',
 };
 
 export default function AttendanceSettingsPage() {
@@ -291,6 +297,21 @@ export default function AttendanceSettingsPage() {
             <NumberField label="«مد ربع ساعة» (دقيقة)" hint="السماح الإضافي اللي الموظف يطلبه بنفسه." value={s.lateExtensionMinutes} onChange={(v) => set('lateExtensionMinutes', v)} />
           </div>
 
+          <div className="grid gap-4 sm:grid-cols-2">
+            <NumberField
+              label="رصيد التأخير الشهري (دقيقة)"
+              hint="التأخير الخفيف بياكل من الرصيد ده بدل ما يتخصم. أول ما يخلص، التأخير بياخد أول شريحة في السلّم. صفر = البنك مقفول."
+              value={s.lateBankMonthlyMinutes}
+              onChange={(v) => set('lateBankMonthlyMinutes', v)}
+            />
+            <NumberField
+              label="نطاق البنك — آخر دقيقة تأخير (دقيقة)"
+              hint="التأخير الأكبر من كده بيتخصم فوراً بالسلّم ومبياكلش من الرصيد."
+              value={s.lateBankBandMaxMinutes}
+              onChange={(v) => set('lateBankBandMaxMinutes', v)}
+            />
+          </div>
+
           <div className="space-y-2">
             <Label>شرائح الخصم</Label>
             {s.lateTiers.map((tier, i) => (
@@ -363,9 +384,48 @@ export default function AttendanceSettingsPage() {
           <CardTitle className="text-lg">الغياب</CardTitle>
           <CardDescription>العدّاد بيتصفّر أول كل شهر. زر «معذور» في جدول الحضور بيشيل أي يوم من الحسبة.</CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-3">
-          <NumberField label="أول يوم غياب في الشهر (أيام خصم)" value={s.absentFirstDays} onChange={(v) => set('absentFirstDays', v)} step={0.25} />
-          <NumberField label="كل غياب بعده (أيام خصم)" value={s.absentRepeatDays} onChange={(v) => set('absentRepeatDays', v)} step={0.25} />
+        <CardContent className="space-y-4">
+          <div className="space-y-2">
+            <Label>شرائح الغياب</Label>
+            {s.absentTiers.map((tier, i) => (
+              <div key={i} className="flex items-center gap-2 flex-wrap">
+                <span className="text-sm text-muted-foreground">من الغياب رقم</span>
+                <Input
+                  type="number" min={1} className="w-24" value={tier.fromAbsence}
+                  onChange={(e) => setS((p) => {
+                    const absentTiers = [...p.absentTiers];
+                    absentTiers[i] = { ...absentTiers[i], fromAbsence: Number(e.target.value) };
+                    return { ...p, absentTiers };
+                  })}
+                />
+                <span className="text-sm text-muted-foreground">أيام الخصم</span>
+                <Input
+                  type="number" min={0} step="0.25" className="w-24" value={tier.deductionDays}
+                  onChange={(e) => setS((p) => {
+                    const absentTiers = [...p.absentTiers];
+                    absentTiers[i] = { ...absentTiers[i], deductionDays: Number(e.target.value) };
+                    return { ...p, absentTiers };
+                  })}
+                />
+                <span className="text-sm text-muted-foreground">({formatDayFraction(tier.deductionDays)} من اليوم)</span>
+                <Button
+                  variant="ghost" size="icon" aria-label="حذف الشريحة"
+                  onClick={() => setS((p) => ({ ...p, absentTiers: p.absentTiers.filter((_, idx) => idx !== i) }))}
+                >
+                  <Trash2 className="h-4 w-4 text-destructive" />
+                </Button>
+              </div>
+            ))}
+            <Button
+              variant="outline" size="sm" className="gap-2"
+              onClick={() => setS((p) => {
+                const last = p.absentTiers[p.absentTiers.length - 1];
+                return { ...p, absentTiers: [...p.absentTiers, { fromAbsence: last ? last.fromAbsence + 1 : 1, deductionDays: last ? last.deductionDays : 0 }] };
+              })}
+            >
+              <Plus className="h-4 w-4" /> إضافة شريحة
+            </Button>
+          </div>
           <NumberField
             label="سقف خصم اليوم الواحد (أيام)"
             hint="بيحكم التأخير + الانصراف البدري + نقص الساعات مع بعض. الغياب خارج السقف."
@@ -496,6 +556,21 @@ export default function AttendanceSettingsPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
+          <div>
+            <Label className="text-sm">نظام حساب العمولة</Label>
+            <select
+              value={s.commissionMode}
+              onChange={(e) => set('commissionMode', e.target.value as 'slab' | 'progressive')}
+              className="flex h-9 w-full max-w-xs rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <option value="slab">شرايح (نسبة واحدة على الشهر كله)</option>
+              <option value="progressive">تصاعدي (كل تاسك بنسبة شريحته)</option>
+            </select>
+            <p className="text-xs text-muted-foreground mt-1">
+              الشرايح هي النظام الحالي. الشهور قبل سبتمبر 2026 بتتحسب تصاعدي دايمًا مهما كان الاختيار ده.
+            </p>
+          </div>
+
           {s.commissionTiers.map((tier, i) => (
             <div key={i} className="flex items-center gap-2 flex-wrap">
               <span className="text-sm text-muted-foreground">من مهمة</span>

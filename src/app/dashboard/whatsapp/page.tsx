@@ -14,6 +14,7 @@ import { JumpToConversation } from '@/components/whatsapp/jump-to-conversation';
 import { Button } from '@/components/ui/button';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
 import { conversationBrand } from '@/lib/whatsapp/brand-access';
+import { canSeeConversation, ownerOf, type OwnableConversation } from '@/lib/whatsapp/ownership';
 import Link from 'next/link';
 
 const ALLOWED_ROLES = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
@@ -768,30 +769,32 @@ export default function WhatsAppInboxPage() {
       const allowed = allowedBrandsKey.split(',');
       merged = merged.filter(c => allowed.includes(conversationBrand(c.channel, (c as { brandId?: string }).brandId)));
     }
-    // Moderator "my conversations" filter: assigned to me OR unassigned
-    // (so they can pick up new ones). Conversations assigned to another
-    // moderator or to 'AI' are hidden while the toggle is on.
-    // Search is deliberately EXEMPT from this scope: a moderator looking up a
-    // customer by phone/name must find them even when the thread belongs to a
-    // colleague (a customer calls, or a colleague asks them to check something).
-    // Without this, search silently returned "لا توجد نتائج" for most of the inbox.
-    if (myConvsOnly && userRole === 'moderator' && userId && !hasSearch) {
+    // ── الحصرية (سياسة المالك، أغسطس 2026) ──────────────────────────────────
+    // المودريتور بيشوف محادثاته هو بس + اللي بلا صاحب + بتاعت الـAI. مش سويتش
+    // اختياري زي الأول — قاعدة. `myConvsOnly` بقى بيتحكم في **التصفية الإضافية**
+    // بس (يخفي حتى اللي بلا صاحب)، مش في أصل الحصرية.
+    //
+    // البحث لسه مستثنى: مودريتور بيدوّر على عميل برقمه لازم يلاقيه حتى لو
+    // المحادثة بتاعت زميله (العميل بيتصل، أو زميل بيطلب منه يشوف حاجة). من غير
+    // الاستثناء ده البحث كان بيرجّع «لا توجد نتائج» على معظم الإنبوكس.
+    //
+    // ⚠️ ده تقييد عرض، مش تقييد قراءة: الاستعلام نفسه غير مقيّد وقواعد Firestore
+    // بتسمح لأي مودريتور يقرا المجموعة. شوف ترويسة `src/lib/whatsapp/ownership.ts`.
+    if (userRole === 'moderator' && userId && !hasSearch) {
       merged = merged.filter(c => {
-        // Official channel ONLY. Gateway/messenger/sales have no coverage mechanism
-        // (needsCoverage is written only on whatsapp_conversations) and sales even uses
-        // a different field name — so applying an ownership filter there just hid a
-        // colleague's customers with nothing to surface them again. Those collections
-        // are small; the performance win comes from scoping the official query.
+        // القناة الرسمية بس. البوابة/ماسنجر/المبيعات مفيهمش آلية ملكية أصلاً
+        // (`ownerLocked` و`needsCoverage` بيتكتبوا على whatsapp_conversations بس)،
+        // فتطبيق فلتر ملكية عليهم كان هيخفي عملاء زميل من غير أي حاجة ترجّعهم.
         if (c.channel !== 'cveeez') return true;
-        const assigned = (c as { assignedModerator?: string }).assignedModerator;
-        // AI-owned and escalated threads belong in every moderator's queue — the AI
-        // owns everything that arrives overnight, and those are exactly the leads the
-        // morning shift must pick up. Excluding them hid ~28% of live traffic.
-        if (assigned === 'AI' || (c as { escalated?: boolean }).escalated) return true;
-        // Shift coverage: owner is off-shift and the customer is waiting. Must survive
-        // this filter or the coverage listener's whole point is undone here.
-        if ((c as { needsCoverage?: boolean }).needsCoverage) return true;
-        return assigned === userId || !assigned;
+        if ((c as { escalated?: boolean }).escalated) return true;
+        if (!canSeeConversation(c as OwnableConversation, { uid: userId, role: userRole })) return false;
+        // «محادثاتي بس» بقى تصفية فوق الحصرية: يخفي كمان اللي لسه بلا صاحب
+        // واللي بتاعت الـAI، فالمودريتور يركّز على شغله هو.
+        if (myConvsOnly) {
+          const owner = ownerOf(c as OwnableConversation);
+          return owner === userId;
+        }
+        return true;
       });
     }
     // Admin-only: show only the selected moderator's conversations
@@ -817,7 +820,14 @@ export default function WhatsAppInboxPage() {
       const brand = conversationBrand(selectedConv.channel, (selectedConv as { brandId?: string }).brandId);
       if (!allowed.includes(brand)) setSelectedConv(null);
     }
-  }, [selectedConv, user, userRole]);
+    // حارس الحصرية على **الفتح**، مش على العرض بس. الفلتر فوق بيشيل المحادثة من
+    // القايمة، لكن `?conversation=<id>` بيختار المحادثة من غير ما يعدّي على القايمة
+    // أصلاً — ولينك زي ده بيتبعت في الإشعارات وبيتنسخ بين الزمايل. من غير الحارس ده
+    // كانت الحصرية بتتلف حواليها بلصق رابط.
+    if (userId && !canSeeConversation(selectedConv as OwnableConversation, { uid: userId, role: userRole })) {
+      setSelectedConv(null);
+    }
+  }, [selectedConv, user, userRole, userId]);
 
   // useCallback on all three handlers is what makes the React.memo on
   // ConversationList / ChatPanel actually do anything — a fresh arrow function per

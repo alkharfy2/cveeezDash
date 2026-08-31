@@ -1,6 +1,7 @@
 import { getDb, normalizePhone, stripPlus, Timestamp, FieldValue, type MessageContent } from './db';
 import { getMessagePreview, mimeToExtension, stripUndefined, parseMessageContent } from './message-helpers';
 import { findClientByPhone } from './conversations';
+import { isLocked, type OwnableConversation } from './ownership';
 import type { WhatsAppMessageType, WhatsAppMessageStatus } from '../types';
 
 // Returns true if a NEW inbound message was saved, false if it was a no-op/duplicate (already
@@ -112,6 +113,18 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
       // coverage queue until somebody actually answers.
       convUpdate.needsCoverage = true;
       convUpdate.coverageSince = now;
+    } else if (isLocked(prevConv as OwnableConversation)) {
+      // ── محادثة مقفولة على مشتري (سياسة الحصرية، أغسطس 2026) ────────────────
+      // العميل ده اشترى من المودريتور ده، فالمحادثة بتاعته وحده مهما كان الوقت.
+      // `needsCoverage` كان بالظبط عكس السياسة دي: هو اللي بيفتح المحادثة لكل
+      // اللي على الشيفت لما صاحبها يكون بره. بنقفله صراحة هنا، وبدل ما نفتحها
+      // للفريق بنبعت الرسالة لواتساب صاحبها (`relayInboundToOwner` تحت).
+      //
+      // شبكة الأمان القديمة اتشالت بقرار المالك بعد ما اتعرض عليه الخطر
+      // التشغيلي صراحة: صاحب المحادثة لو مرض أو ساب الشغل، عملاؤه بيستنوه
+      // لحد ما المدير يفك القفل يدويًا من زرار «فك الحصرية».
+      convUpdate.needsCoverage = false;
+      convUpdate.coverageSince = null;
     } else if (ownerUid !== 'AI') {
       // AI-owned threads are deliberately excluded: every moderator's listener
       // already includes 'AI', so they are visible without the flag.

@@ -35,6 +35,10 @@
     {
       "path": "/api/cron/attendance-auto-checkout",
       "schedule": "0 9 * * *"
+    },
+    {
+      "path": "/api/cron/ownership-handoff",
+      "schedule": "*/10 * * * *"
     }
   ]
 }

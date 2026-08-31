@@ -72,6 +72,43 @@ export async function POST(request: NextRequest) {
       updatedAt: now,
     });
 
+    // ── قفل الملكية على البايع (سياسة الحصرية، أغسطس 2026) ──────────────────
+    // من دلوقتي المحادثة دي بتاعت المودريتور ده وحده: مش هتتعاد توزيعها تلقائيًا،
+    // ومش هتظهر لأي مودريتور تاني، ولو هو مش أونلاين رسايل العميل بتتحوّل لواتساب
+    // بتاعه بدل ما تتفتح لباقي الفريق.
+    //
+    // بنقفل على `createdBy` (اللي سجّل البيع فعلاً) مش على `assignedModerator`:
+    // البيع ممكن يتسجّل من واحد غير المعيّن حاليًا — وقتها البايع هو صاحب الحق،
+    // وده كمان بيصلّح التعيين لو كان لسه على 'AI' من الليل.
+    //
+    // best-effort عن قصد: البيع اتسجّل خلاص وفلوس العميل اتحسبت، ففشل القفل
+    // ما يصحّش يرجّع خطأ للبايع ويخلّيه يسجّل البيع تاني.
+    const owner = String(createdBy || '').trim();
+    if (owner) {
+      try {
+        await getDb().collection('whatsapp_conversations').doc(String(conversationId)).set({
+          ownerModerator: owner,
+          ownerModeratorName: createdByName || null,
+          ownerLocked: true,
+          ownerLockedAt: now,
+          ownerLockedReason: 'sale',
+          assignedModerator: owner,
+          assignedModeratorName: createdByName || null,
+          // المحادثة بقت لبني آدم — الـAI ما يكملش رد فوقه.
+          assignedToAi: false,
+          // مقفولة = عمرها ما تتعرض كـ«محتاجة تغطية» لباقي الفريق. لو سبناها true
+          // من رسالة قديمة، القفل كان هيبقى شكلي: هي مقفولة بس لسه بتظهر للكل.
+          needsCoverage: false,
+          coverageSince: null,
+          updatedAt: now,
+        }, { merge: true });
+      } catch (lockErr) {
+        console.error(`[register-sale] ownership lock failed for ${conversationId}:`, lockErr);
+      }
+    } else {
+      console.warn(`[register-sale] sale ${ref.id} has no createdBy — conversation ${conversationId} left UNLOCKED`);
+    }
+
     // Fire the CAPI Purchase (deduped by sale id) when there's a real amount.
     let capiSent = false;
     const value = Number(finalAmount) || 0;
