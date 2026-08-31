@@ -1,4 +1,5 @@
 import type { Service } from '@/lib/types';
+import { taskInternalSlaHours } from '@/lib/service-routing';
 
 /**
  * Deadline / SLA urgency helper — shared across task lists, the designer
@@ -63,6 +64,25 @@ export function servicesIncludeLinkedIn(services?: Service[] | null): boolean {
 export function effectiveSlaHours(services?: Service[] | null): number {
   if (servicesIncludeLinkedIn(services)) return LINKEDIN_SLA_HOURS;
   return parseDeliveryHours(services);
+}
+
+/**
+ * الهدف **الداخلي** بالساعات — مستقل تماماً عن `effectiveSlaHours`.
+ *
+ * `effectiveSlaHours` هو الوعد اللي العميل سمعه (3–72 ساعة، أو 10 أيام للينكدإن)
+ * وهو اللي `dueDate` مبني عليه. الهدف الداخلي هو اللي الإدارة بتقيس بيه الفريق
+ * (ساعتين للسيرة الذاتية، قرار المالك أغسطس 2026).
+ *
+ * الفصل بينهم مقصود ولازم يفضل: لو خلّينا `dueDate` نفسه ساعتين، كنا هنكون
+ * وعدنا العميل بحاجة والنظام بيقيس عليها — وخدمة «التسليم المستعجل 3 ساعات
+ * (+400 ج)» اللي لسه متباعة كانت هتبقى **أبطأ** من العادي. الهامش بين الوعد
+ * والهدف هو شبكة الأمان.
+ *
+ * null = مفيش هدف داخلي مخصوص لنوع الخدمة ده.
+ */
+export function internalTargetHours(services?: Service[] | null): number | null {
+  if (!Array.isArray(services) || services.length === 0) return null;
+  return taskInternalSlaHours(services);
 }
 
 /** ms → "2ي 3س" / "4س 20د" / "35د" / "<1د". */

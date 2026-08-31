@@ -27,7 +27,8 @@ import { SmartAssignment } from '@/components/tasks/SmartAssignment';
 import { ConversationLinkField, EMPTY_CONVERSATION_LINK, type ConversationLinkValue } from '@/components/tasks/ConversationLinkField';
 import { findConversationByPhone } from '@/lib/conversation-link';
 import { useQuickCreate } from '@/contexts/QuickCreateContext';
-import { effectiveSlaHours } from '@/lib/sla';
+import { effectiveSlaHours, internalTargetHours } from '@/lib/sla';
+import { taskNeedsDesigner } from '@/lib/service-routing';
 import { filterActiveUsers } from '@/lib/users';
 
 export default function CreateTaskPage() {
@@ -417,16 +418,23 @@ export default function CreateTaskPage() {
       toast({ variant: 'destructive', title: 'خطأ', description: 'رقم التليفون مطلوب' });
       return;
     }
-    if (!designerId) {
-      toast({ variant: 'destructive', title: 'خطأ', description: 'يجب اختيار مصمم' });
-      return;
-    }
     if (!moderatorId) {
       toast({ variant: 'destructive', title: 'خطأ', description: 'يجب اختيار مشرف' });
       return;
     }
     if (services.length === 0) {
       toast({ variant: 'destructive', title: 'خطأ', description: 'يجب إضافة خدمة واحدة على الأقل' });
+      return;
+    }
+    // المصمم مطلوب حسب **نوع الخدمة** (قرار المالك، أغسطس 2026) — مش على طول.
+    // السيرة الذاتية والبورتفوليو المودريتور بينفّذهم بنفسه، فطلب مصمم عليهم كان
+    // بيجبر الناس تختار مصمم عشوائي عشان الفورم يحفظ، وبعدين تفضل التاسكات
+    // منسوبة لمصمم عمره ما لمسها — وده بيسمّم تقارير المصممين والتوزيع الذكي.
+    // ⚠️ الترتيب مهم: الفحص ده لازم يكون **بعد** فحص `services.length` — لستة
+    // خدمات فاضية بترجّع «مش محتاج مصمم» فكانت هتعدّي من غير مصمم ومن غير خدمات.
+    const needsDesigner = taskNeedsDesigner(services);
+    if (needsDesigner && !designerId) {
+      toast({ variant: 'destructive', title: 'خطأ', description: 'الخدمة دي محتاجة مصمم خارجي' });
       return;
     }
     if (!financialTotal || !financialPaid) {
@@ -543,6 +551,12 @@ export default function CreateTaskPage() {
       const taskDayLocal = new Date(ty, tm - 1, td, 0, 0, 0, 0);
       const slaAnchorMs = Math.max(Date.now(), taskDayLocal.getTime());
       const dueDate = new Date(slaAnchorMs + slaHours * 60 * 60 * 1000);
+      // الهدف الداخلي (ساعتين للسيرة الذاتية) — بيتخزّن جنب `dueDate` مش بدله.
+      // `dueDate` هو الوعد اللي العميل سمعه؛ ده اللي الإدارة بتقيس بيه الفريق.
+      const internalHours = internalTargetHours(services);
+      const internalTargetAt = internalHours !== null
+        ? new Date(slaAnchorMs + internalHours * 60 * 60 * 1000)
+        : null;
 
       // إنشاء أو تحديث العميل
       let clientId = selectedClient?.id;
@@ -601,8 +615,11 @@ export default function CreateTaskPage() {
         clientCountry: clientCountry || null,
         clientBirthYear: clientBirthYear ? parseInt(clientBirthYear) : null,
         services,
-        designerId,
+        // مفيش مصمم للسيرة الذاتية والبورتفوليو — نص فاضي مش uid عشوائي، عشان
+        // تقارير المصممين وحساب الحمل ما ينسبوش شغل لحد عمره ما لمسه.
+        designerId: needsDesigner ? designerId : '',
         moderatorId,
+        internalTargetAt,
         status: 'new',
         priority, // User-selected priority
         paymentStatus, // Calculated payment status
@@ -657,14 +674,16 @@ export default function CreateTaskPage() {
         }
       }
 
-      // إرسال إشعارات للمصمم والمشرف
+      // إرسال إشعارات للمصمم والمشرف.
+      // بنبعت uid المصمم بس لو التاسك محتاجه فعلاً — من غير الشرط ده الإشعار كان
+      // هيتكتب على userId فاضي، فيتخزّن مستند إشعار محدش يقدر يقراه.
       try {
         await notifyTaskCreated(
           firestore,
           docRef.id,
           taskId,
           clientName,
-          designerId,
+          needsDesigner ? designerId : '',
           moderatorId
         );
       } catch (notifError) {
@@ -870,6 +889,7 @@ export default function CreateTaskPage() {
               onDesignerChange={setDesignerId}
               onModeratorChange={setModeratorId}
               serviceType={services[0]?.type}
+              needsDesigner={taskNeedsDesigner(services)}
             />
             <div className="max-w-xs">
               <Label htmlFor="priority">الأولوية *</Label>

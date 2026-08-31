@@ -158,9 +158,15 @@ export const SALE_PACKAGES: SalePackage[] = [
   { id: 'offer_job_hunter_pro', name: 'عرض: Job Hunter Pro', price: 1320, group: 'عروض الخصم' },
   { id: 'offer_executive', name: 'عرض: Executive Package', price: 1600, group: 'عروض الخصم' },
   { id: 'offer_company_branding', name: 'عرض: Company Branding', price: 3600, group: 'عروض الخصم' },
-  // Legacy ids kept so old `sales` rows still resolve a name.
-  { id: 'job_for_you_basic', name: 'وظيفتك علينا — Basic (قديمة)', price: 2500, group: 'قديمة' },
-  { id: 'job_for_you_premium', name: 'وظيفتك علينا — Premium (قديمة)', price: 3500, group: 'قديمة' },
+  // 🎯 «وظيفتك علينا» — رجعت بقرار المالك (أغسطس 2026) بنفس أسعارها القديمة.
+  //
+  // ⚠️ الاسم رجع، **الوعد لأ**. الـAI لسه ممنوع بالكود يوعد بوظيفة أو يضمن توظيف
+  // (`hallucination-guard.ts` و`field-knowledge.ts` و`faq-cache.ts` و
+  // `funnel/default-flow.ts` و`funnel-editor.ts`). الباقة بتتوصف بمكوّناتها
+  // الفعلية — سيرة ذاتية + Cover + لينكدإن + مواقع + بورتفوليو + متابعة —
+  // ومحدش بيقول للعميل «هنجيبلك شغل».
+  { id: 'job_for_you_basic', name: 'وظيفتك علينا — Basic', price: 2500, group: 'وظيفتك علينا' },
+  { id: 'job_for_you_premium', name: 'وظيفتك علينا — Premium', price: 3500, group: 'وظيفتك علينا' },
   { id: 'basic', name: 'الأساسية — Standard CV (لغة واحدة)', price: 200, group: 'قديمة' },
   { id: 'advanced', name: 'المتقدمة — ATS + Cover Letter (لغة واحدة)', price: 250, group: 'قديمة' },
   { id: 'vip', name: 'VIP — ATS + Cover Letter (لغتين)', price: 450, group: 'قديمة' },

@@ -8,17 +8,32 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { X, Plus } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import type { Service, ServiceType, LanguageType, DeliveryTimeType } from '@/lib/types';
+import { serviceOwner } from '@/lib/service-routing';
 
+// مرتّبة حسب **مين ينفّذها** عشان اللي بيملا الفورم يشوف على طول هل هيحتاج
+// يختار مصمم خارجي ولا لأ. التوجيه نفسه في `src/lib/service-routing.ts`.
 const SERVICE_TYPES: ServiceType[] = [
+  // شغل المودريتور
   'سيرة ذاتية (ATS)',
   'سيرة ذاتية (Standard)',
-  'تحسين بروفايل لينكدإن',
   'سيرة ذاتية بنمط Europass',
-  'بورتفوليو أعمال',
-  'تنسيق وتجهيز 10 مواقع توظيف',
-  'تعديل/تحسين السيرة',
   'سيرة ذاتية بنمط الخليج',
+  'تعديل/تحسين السيرة',
+  'بورتفوليو أعمال',
+  // شغل مصمم خارجي
+  'تحسين بروفايل لينكدإن',
+  'لاندنج بيدج',
+  'تنسيق وتجهيز 10 مواقع توظيف',
+  // باقة مركّبة (الاتنين)
+  'وظيفتك علينا',
 ];
+
+/** بادچ صغير جنب كل نوع يقول مين ينفّذه — بيمنع اختيار المصمم الغلط. */
+const OWNER_LABEL: Record<ReturnType<typeof serviceOwner>, string> = {
+  moderator: 'المودريتور',
+  designer: 'مصمم خارجي',
+  both: 'مودريتور + مصمم',
+};
 
 const LANGUAGES: LanguageType[] = [
   'عربي',
@@ -96,7 +111,12 @@ export function ServicesCard({ services, addService, removeService, updateServic
                     <SelectContent>
                       {SERVICE_TYPES.map((type) => (
                         <SelectItem key={type} value={type}>
-                          {type}
+                          <span className="flex items-center gap-2">
+                            {type}
+                            <span className="text-[10px] text-muted-foreground">
+                              · {OWNER_LABEL[serviceOwner(type)]}
+                            </span>
+                          </span>
                         </SelectItem>
                       ))}
                     </SelectContent>

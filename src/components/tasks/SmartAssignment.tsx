@@ -21,6 +21,13 @@ interface SmartAssignmentProps {
   onModeratorChange: (moderatorId: string) => void;
   serviceType?: ServiceType;
   disabled?: boolean;
+  /**
+   * التاسك ده محتاج مصمم خارجي أصلاً؟ (قرار المالك، أغسطس 2026)
+   *
+   * السيرة الذاتية والبورتفوليو المودريتور بينفّذهم بنفسه، فاختيار المصمم بيتخفي
+   * بالكامل. غير موجود = true عشان أي منادي قديم يفضل شغّال زي ما هو.
+   */
+  needsDesigner?: boolean;
 }
 
 export function SmartAssignment({
@@ -30,6 +37,7 @@ export function SmartAssignment({
   onModeratorChange,
   serviceType,
   disabled = false,
+  needsDesigner = true,
 }: SmartAssignmentProps) {
   const firestore = useFirestore();
   const [designers, setDesigners] = useState<DesignerScore[]>([]);
@@ -39,6 +47,19 @@ export function SmartAssignment({
   const [showDetails, setShowDetails] = useState(false);
 
   const loadAssignment = useCallback(async () => {
+    // تاسك من غير مصمم = مفيش داعي للحسبة أصلاً.
+    // `calculateSmartAssignment` بيقرا **كل** التاسكات النشطة + المكتملة في 30 يوم
+    // + كل حالات الرفض عشان يحسب الدرجات. ده آلاف القراءات على فورم السيرة
+    // الذاتية اللي أصلاً مش هيعرض مصمم — وهي أكتر خدمة بتتعمل.
+    if (!needsDesigner) {
+      setDesigners([]);
+      setRecommended(null);
+      // بنمسح أي مصمم كان متختار قبل ما المستخدم يغيّر نوع الخدمة، وإلا التاسك
+      // بيتحفظ منسوب لمصمم اختاره الفورم تلقائي والمستخدم عمره ما شافه.
+      if (selectedDesignerId) onDesignerChange('');
+      setLoading(false);
+      return;
+    }
     try {
       setLoading(true);
       const result = await calculateSmartAssignment(firestore, serviceType);
@@ -54,7 +75,7 @@ export function SmartAssignment({
     } finally {
       setLoading(false);
     }
-  }, [firestore, serviceType, selectedDesignerId, onDesignerChange]);
+  }, [firestore, serviceType, selectedDesignerId, onDesignerChange, needsDesigner]);
 
   const loadModerators = useCallback(async () => {
     try {
@@ -92,9 +113,15 @@ export function SmartAssignment({
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {/* Designer Selection with Smart Scoring */}
-        <div className="space-y-2">
+      <div className={cn('grid grid-cols-1 gap-4', needsDesigner && 'md:grid-cols-2')}>
+        {/* Designer Selection with Smart Scoring — hidden entirely for
+            moderator-only services (CV / portfolio). */}
+        {!needsDesigner && (
+          <div className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
+            الخدمة دي المودريتور بينفّذها بنفسه — مفيش مصمم.
+          </div>
+        )}
+        <div className={cn('space-y-2', !needsDesigner && 'hidden')}>
           <div className="flex items-center justify-between">
             <Label htmlFor="designerId">
               المصمم *

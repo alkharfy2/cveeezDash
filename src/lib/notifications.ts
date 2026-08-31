@@ -127,19 +127,28 @@ export async function notifyTaskCreated(
   designerId: string,
   moderatorId: string
 ): Promise<void> {
-  // Notify designer (assigned to them)
-  await createNotification({
-    firestore,
-    userId: designerId,
-    title: 'مهمة جديدة تم تعيينها لك',
-    message: `تم تعيين مهمة جديدة لك: ${clientName}`,
-    body: `رقم المهمة: #${taskDisplayId.slice(-8)}`,
-    link: `/dashboard/tasks/${taskId}`,
-    type: 'task',
-    taskId,
-    pushEvent: 'task_assigned',
-    pushIncludeAdmins: true,
-  });
+  // Notify designer (assigned to them).
+  //
+  // `designerId` is now legitimately EMPTY for CV / portfolio tasks — the moderator
+  // does those personally (owner decision, Aug 2026), so there is no designer to
+  // notify. Guarded here rather than at the call site so every caller is covered:
+  // an empty userId writes a notification document nobody can ever read, and it
+  // would also fire the designer's WhatsApp alert below against no phone number.
+  const hasDesigner = designerId.trim().length > 0;
+  if (hasDesigner) {
+    await createNotification({
+      firestore,
+      userId: designerId,
+      title: 'مهمة جديدة تم تعيينها لك',
+      message: `تم تعيين مهمة جديدة لك: ${clientName}`,
+      body: `رقم المهمة: #${taskDisplayId.slice(-8)}`,
+      link: `/dashboard/tasks/${taskId}`,
+      type: 'task',
+      taskId,
+      pushEvent: 'task_assigned',
+      pushIncludeAdmins: true,
+    });
+  }
 
   // Notify moderator (creator)
   await createNotification({
@@ -158,17 +167,19 @@ export async function notifyTaskCreated(
   // details + (تم الاستلام / رفض المهمة) buttons. The server route reads the task
   // doc and resolves the designer's phone. Fire-and-forget with the operator's ID
   // token (so no server secret reaches the browser); never blocks task creation.
-  try {
-    const idToken = await getAuth().currentUser?.getIdToken();
-    if (idToken) {
-      fetch('/api/whatsapp/task-assign', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-        body: JSON.stringify({ taskId }),
-      }).catch(() => {});
+  if (hasDesigner) {
+    try {
+      const idToken = await getAuth().currentUser?.getIdToken();
+      if (idToken) {
+        fetch('/api/whatsapp/task-assign', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+          body: JSON.stringify({ taskId }),
+        }).catch(() => {});
+      }
+    } catch {
+      /* non-fatal — in-app + FCM notifications above already fired */
     }
-  } catch {
-    /* non-fatal — in-app + FCM notifications above already fired */
   }
 }
 
