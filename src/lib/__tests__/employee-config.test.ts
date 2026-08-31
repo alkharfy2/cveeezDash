@@ -103,6 +103,26 @@ ok('⚠️ الشهور قبل سبتمبر 2026 هدفها صفر — مفيش 
   assert.strictEqual(SHIFT_TARGET_HOURS_FROM_MONTH, '2026-09');
 });
 
+ok('🔴 الرقم الصريح كمان مقفول على سبتمبر — مفيش تسرّب رجعي', () => {
+  // النسخة الأولى كانت بتفحص الرقم الصريح **قبل** حارس الشهر، فمدير يحط
+  // 8 ساعات النهاردة كان بيولّد خصم «نقص ساعات» على يونيو — مرتب اتدفع خلاص.
+  const cfg = resolveEmployeeConfig(
+    mod({ shiftSchedule: morningWeek, attendanceProfile: { onScreenTargetHours: 8 } }),
+    S, '2026-06',
+  );
+  assert.strictEqual(cfg.onScreenTargetHours, 0);
+});
+
+ok('صفر متخزّن كنص لسه بيقفل الخاصية', () => {
+  // `typeof === "number"` كان بيفشل على "0" فيقع على الاشتقاق — يعني الصفر
+  // الصريح (الطريقة الوحيدة لاستثناء موظف) كان بيتحوّل لـ8 ساعات وخصم.
+  const cfg = resolveEmployeeConfig(
+    mod({ shiftSchedule: morningWeek, attendanceProfile: { onScreenTargetHours: '0' as never } }),
+    S, '2026-09',
+  );
+  assert.strictEqual(cfg.onScreenTargetHours, 0);
+});
+
 ok('موظف بلا جدول شيفتات = صفر مش 8', () => {
   const cfg = resolveEmployeeConfig(mod({}), S, '2026-09');
   assert.strictEqual(cfg.onScreenTargetHours, 0);

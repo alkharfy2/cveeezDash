@@ -160,15 +160,27 @@ function resolveTargetHours(
   ap: EmployeeConfigInput['attendanceProfile'],
   monthKey?: string,
 ): number {
-  const explicit = ap?.onScreenTargetHours;
-  if (typeof explicit === 'number' && Number.isFinite(explicit)) return Math.max(0, explicit);
-  // ⚠️ الاشتقاق من الشيفت بيبدأ من سبتمبر 2026 بس.
+  // ⚠️ خاصية هدف الساعات كلها بتبدأ من سبتمبر 2026 — الفحص ده **قبل** أي حاجة
+  // تانية عن قصد.
   //
-  // قبل كده الافتراضي كان صفر (الخاصية مقفولة)، فلو خلّينا الاشتقاق يسري على
-  // الشهور اللي فاتت، فتح شهر قديم في المحاسبة كان هيولّد خصم «نقص ساعات» على
-  // ناس النظام أصلاً مكانش بيقيسهم — خصم اتخلق من تغيير كود، مش من سلوك.
-  // نفس القاعدة المطبّقة على عمولة الشرايح (SLAB_COMMISSION_FROM_YM).
+  // قبل كده الافتراضي كان صفر (الخاصية مقفولة عمليًا). النسخة الأولى من الحارس
+  // ده كانت بعد فحص الرقم الصريح، فرقم صريح كان بيسرّب بأثر رجعي: المدير يحط
+  // 8 ساعات النهاردة، وفتح شهر يونيو في المحاسبة يولّد خصم «نقص ساعات» على
+  // مرتب اتدفع خلاص — خصم اتخلق من إعداد جديد مش من سلوك الموظف.
+  //
+  // النقل ده آمن دلوقتي: قِست الإنتاج، **صفر موظف** عنده رقم صريح، فمفيش أي
+  // شهر محسوب هيتغيّر. لو كان فيه، كان لازم ترحيل بدل تغيير القاعدة.
   if (monthKey && monthKey < SHIFT_TARGET_HOURS_FROM_MONTH) return 0;
+
+  // `Number(...)` مش `typeof`: قيمة متخزّنة كنص ("0" من واجهة أو من MCP) كانت
+  // بتفشل فحص النوع وتقع على الاشتقاق — يعني صفر صريح (الطريقة الوحيدة لقفل
+  // الخاصية عن موظف) كان بيتحوّل لـ8 ساعات وخصم مالوش أساس.
+  const explicitNum = Number(ap?.onScreenTargetHours);
+  if (ap?.onScreenTargetHours !== null && ap?.onScreenTargetHours !== undefined
+      && Number.isFinite(explicitNum)) {
+    return Math.max(0, explicitNum);
+  }
+
   const shift = dominantShift(u.shiftSchedule);
   return shift ? SHIFT_TARGET_HOURS[shift] : 0;
 }
