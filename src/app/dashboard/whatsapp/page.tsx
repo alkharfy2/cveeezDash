@@ -67,6 +67,10 @@ function convSignature(c: ConversationItem): string {
     (x.status as string) ?? '',
     (x.aiPaused as boolean) ?? false,
     (x.assignedModeratorId as string) ?? '',
+    // الملكية: من غيرها محادثة بتتقفل وهي مفتوحة قدام المدير مكانش هيبان عليها
+    // القفل ولا زرار «فك الحصرية» غير لما يقفلها ويفتحها تاني.
+    (x.assignedModerator as string) ?? '',
+    (x.ownerLocked as boolean) ?? false,
     (x.serviceWindowExpiresAt as { seconds?: number } | undefined)?.seconds ?? 0,
     ((x.tags as string[]) ?? []).join(','),
   ].join('|');

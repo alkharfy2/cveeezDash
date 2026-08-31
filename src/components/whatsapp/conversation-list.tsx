@@ -58,6 +58,17 @@ export interface ConversationItem {
   /** The AI stood down overnight, sent a holding line, and queued this for the morning. */
   needsMorningReview?: boolean;
   aiStuckReason?: string;
+  // ── الملكية الحصرية (سياسة المالك، أغسطس 2026) ──────────────────────────
+  // العميل اللي اشترى محادثته بتتقفل على المودريتور اللي باعله.
+  // `assignedModerator` (بلا Id) هو الاسم الحقيقي للحقل في Firestore —
+  // `assignedModeratorId` فوق مشتق منه في مسار القراءة.
+  assignedModerator?: string;
+  ownerModerator?: string;
+  ownerModeratorName?: string;
+  ownerLocked?: boolean;
+  /** اتحوّلت من مين (يدوي أو تلقائي بعد خروج صاحبها). */
+  transferredFrom?: string;
+  transferredFromName?: string;
 }
 
 interface ConversationListProps {

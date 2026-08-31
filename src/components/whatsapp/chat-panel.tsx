@@ -45,7 +45,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { collection, query, where, orderBy, onSnapshot, getDocs, limitToLast } from 'firebase/firestore';
-import { useFirestore } from '@/firebase';
+import { useFirestore, useUser } from '@/firebase';
 import { ModeratorActivityHelpers } from '@/lib/activity-logger';
 import { setActiveConversation } from '@/lib/active-conversation-signal';
 import { validateModeratorMessage } from '@/lib/moderator-message-validation';
@@ -65,6 +65,7 @@ const InternalNotes = dynamic(() => import('./internal-notes').then((m) => m.Int
 const ListMessageBuilder = dynamic(() => import('./list-message-builder').then((m) => m.ListMessageBuilder), { ssr: false });
 const CtaUrlButton = dynamic(() => import('./cta-url-button').then((m) => m.CtaUrlButton), { ssr: false });
 const TransferDialog = dynamic(() => import('./transfer-dialog').then((m) => m.TransferDialog), { ssr: false });
+const UnlockOwnershipButton = dynamic(() => import('./unlock-ownership-button').then((m) => m.UnlockOwnershipButton), { ssr: false });
 const VoiceRecorder = dynamic(() => import('./voice-recorder').then((m) => m.VoiceRecorder), { ssr: false });
 const CopilotSuggestButton = dynamic(() => import('./copilot-panel').then((m) => m.CopilotSuggestButton), { ssr: false });
 const MistakeGuardBanner = dynamic(() => import('./copilot-panel').then((m) => m.MistakeGuardBanner), { ssr: false });
@@ -163,6 +164,11 @@ function writeDraft(key: string, text: string): void {
 
 function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel = 'cveeez' }: ChatPanelProps) {
   const firestore = useFirestore();
+  // دور المستخدم — بيتحكم في ظهور زرار «فك الحصرية» (الإدارة بس). الفرض
+  // الحقيقي في الـAPI؛ الإخفاء هنا راحة واجهة مش حماية.
+  const { user: currentUser } = useUser();
+  const canUnlockOwnership = ['admin', 'team_leader', 'moderator_manager']
+    .includes((currentUser as { role?: string } | null)?.role ?? '');
   const router = useRouter();
   const { toast } = useToast();
   const chConfig = CHANNELS[channel];
@@ -2246,6 +2252,12 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               currentModeratorId={conversation.assignedModeratorId}
               channel={channel}
             />
+            {conversation.ownerLocked && canUnlockOwnership && (
+              <UnlockOwnershipButton
+                conversationId={conversation.id}
+                ownerName={conversation.ownerModeratorName}
+              />
+            )}
             {chConfig.enableRegisterSale && (
               <RegisterSaleDialog
                 clientName={conversation.clientName || 'غير معروف'}
@@ -3514,6 +3526,15 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               />
               <span className="text-sm font-medium">تحويل لموديريتر آخر</span>
             </div>
+            {conversation.ownerLocked && canUnlockOwnership && (
+              <div className="flex items-center gap-3 px-3 py-2 rounded-lg">
+                <UnlockOwnershipButton
+                  conversationId={conversation.id}
+                  ownerName={conversation.ownerModeratorName}
+                />
+                <span className="text-sm font-medium">فك حصرية المحادثة</span>
+              </div>
+            )}
             {chConfig.enableRegisterSale && (
               <div className="flex items-center gap-3 px-3 py-2 rounded-lg">
                 <RegisterSaleDialog
