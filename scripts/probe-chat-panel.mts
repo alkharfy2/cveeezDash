@@ -52,7 +52,7 @@ try {
   await new Promise((r) => setTimeout(r, 15_000));
 
   const welcome = () => page.evaluate(() => /اختر محادثة للبدء/.test(document.body.innerText));
-  check('شاشة الترحيب ظاهرة قبل الفتح', await welcome());
+  check('محادثة بلال اتفتحت بالرابط المباشر', !(await welcome()));
 
   // ── نلاقي صف حقيقي بإحداثياته ─────────────────────────────────────────────
   // الصف = عنصر جوّه قايمة المحادثات، طوله معقول، وفيه وقت (٠٩:١٨ م).
@@ -81,7 +81,8 @@ try {
     console.log(`   📸 ${OUT}/07-chat-open.png`);
 
     const stillWelcome = await welcome();
-    check('المحادثة اتفتحت فعلاً (شاشة الترحيب اختفت)', !stillWelcome);
+    check('🔴 صف زميل ظاهر في القايمة **بيتفتح** كمان', !stillWelcome,
+      'كان بيتقفل فورًا — القايمة والحارس كانوا بقاعدتين مختلفتين');
 
     const t = await page.evaluate(() => document.body.innerText);
     check('زرار «+ عميل محتمل» مش موجود', !/\+\s*عميل محتمل/.test(t));
