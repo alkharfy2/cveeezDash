@@ -8,7 +8,7 @@ import { computeMonthlyAttendance } from '@/lib/attendance/monthly';
 import { getAttendanceSettings } from '@/lib/attendance/settings-service';
 import { resolveEmployeeConfig } from '@/lib/attendance/employee-config';
 import {
-  computeEmployeeMonthSummary, upsertDeductionEntries, loadTrackedEmployees,
+  computeEmployeeMonthSummary, upsertDeductionEntries, upsertRatingEntry, loadTrackedEmployees,
   legacyQuotaEntryId,
 } from '@/lib/attendance/monthly-deductions';
 import type { AttendancePolicy } from '@/lib/types/user';
@@ -107,7 +107,19 @@ export async function GET(req: NextRequest) {
           await upsertDeductionEntries(summary, settings);
           totalDeducted += summary.amounts.total;
           newModel++;
-        } else {
+        }
+        // بند تقييم المحادثات مستقل عن نوع الراتب عن قصد: هو مش «خصم حضور»
+        // محتاج قيمة يوم من مرتب ثابت — هو مبلغ ثابت (50 ج للوحدة) بيتطبّق على
+        // أي مودريتور بيتقيّم. ربطه بنوع الراتب كان هيستثني اللي على النسبة من
+        // نظام الجودة كله من غير سبب.
+        if (summary.tracked) {
+          try {
+            await upsertRatingEntry(monthKey, emp.uid);
+          } catch (rErr) {
+            console.error('[attendance-monthly] rating entry failed', emp.uid, rErr);
+          }
+        }
+        if (!(summary.salaryType === 'fixed_plus_commission' || summary.deductionsEnabled)) {
           const cfg = resolveEmployeeConfig(emp, settings, monthKey);
           const policy: AttendancePolicy = emp.attendanceProfile?.policy === 'office_only' ? 'office_only' : 'hybrid';
           void cfg;
@@ -127,7 +139,11 @@ export async function GET(req: NextRequest) {
       const monthEntries = await db.collection('payroll_entries').where('monthKey', '==', monthKey).get();
       for (const d of monthEntries.docs) {
         const e = d.data() as { userId?: string; source?: string; waived?: boolean };
-        if (e.source === 'attendance_auto' && e.waived !== true && e.userId && !trackedUids.has(e.userId)) {
+        // `rating_auto` لازم يبقى هنا كمان: بند التقييم بيتكتب بنفس منطق
+        // الـidempotency، فلو موظف اتشال من التتبع (أو اتعطّل) وبنده اتساب،
+        // كان هيفضل في مرتبه للأبد ومحدش بيمسحه.
+        const AUTO_SOURCES = ['attendance_auto', 'rating_auto'];
+        if (AUTO_SOURCES.includes(e.source || '') && e.waived !== true && e.userId && !trackedUids.has(e.userId)) {
           await d.ref.delete();
           orphansCleared++;
         }

@@ -20,6 +20,7 @@ import {
   resolveEmployeeConfig, resolveSalaryTypeForMonth,
   type EmployeeConfigInput, type ResolvedSalaryType,
 } from './employee-config';
+import { tallyRatings, settleRatings, ratingEntryReason } from '../conversation-rating';
 
 /** الأدوار اللي النبضة + مجموعة الأنشطة بتقيس وجودهم — مطابقة لـ TRACKED_ROLES في مسار النبضة. */
 const HOURS_TRACKED_ROLES: ReadonlySet<string> = new Set(['moderator', 'team_leader', 'moderator_manager']);
@@ -27,6 +28,8 @@ const HOURS_TRACKED_ROLES: ReadonlySet<string> = new Set(['moderator', 'team_lea
 /** معرّفات ثابتة لبنود الخصم — نفس المعرّف = تحديث مش تكرار (idempotent). */
 export const attendanceEntryId = (monthKey: string, uid: string) => `att_days_${monthKey}_${uid}`;
 export const slaEntryId = (monthKey: string, uid: string) => `att_sla_${monthKey}_${uid}`;
+/** بند تقييم المحادثات — **ممكن يبقى موجب** (مكافأة)، بعكس باقي البنود هنا. */
+export const ratingEntryId = (monthKey: string, uid: string) => `rating_${monthKey}_${uid}`;
 /** بند النظام القديم (نصاب أيام البيت) — بيتشال لأصحاب النظام الجديد. */
 export const legacyQuotaEntryId = (monthKey: string, uid: string) => `attendance_${monthKey}_${uid}`;
 
@@ -318,3 +321,81 @@ export async function loadTrackedEmployees(settings: AttendanceSettings): Promis
 }
 
 export { tsToMs };
+
+// ── تقييم المحادثات → فلوس ────────────────────────────────────────────────────
+
+/**
+ * تجميع تقييمات مودريتور في شهر، وتحويلها لبند مرتب.
+ *
+ * البند ده **ممكن يبقى موجب** — بعكس كل بنود الملف ده اللي كلها خصومات. عشان
+ * كده بيتكتب بنوع `bonus` أو `penalty` حسب الإشارة، مش دايمًا `penalty`.
+ *
+ * المصدر `conversation_quality` (اللي كرون التقييم بيكتب فيه) مش المحادثات
+ * نفسها: المحادثة بتحمل آخر درجة بس، والمودريتور ممكن يكون اتغيّر عليها بتحويل
+ * — فالتقييم لازم ينسب للّي كان ماسكها وقت التقييم.
+ */
+export async function computeMonthRatings(monthKey: string, uid: string) {
+  const db = getAdminDb();
+  const [y, m] = monthKey.split('-').map(Number);
+  const from = Timestamp.fromMillis(Date.UTC(y, m - 1, 1));
+  const to = Timestamp.fromMillis(Date.UTC(y, m, 1));
+
+  const snap = await db.collection('conversation_quality')
+    .where('moderatorId', '==', uid)
+    .where('createdAt', '>=', from)
+    .where('createdAt', '<', to)
+    .get();
+
+  const rows: Array<{ aiScore?: number | null; clientRating?: number | null }> = [];
+  for (const d of snap.docs) {
+    const q = d.data();
+    rows.push({
+      aiScore: (q.scores as { score?: number } | undefined)?.score ?? null,
+      // تقييم العميل بيتكتب على مستند التقييم لما يوصل (بيغلب درجة الـAI).
+      clientRating: typeof q.clientRating === 'number' ? q.clientRating : null,
+    });
+  }
+
+  const totals = tallyRatings(rows);
+  const settlement = settleRatings(totals);
+  return { totals, settlement };
+}
+
+/**
+ * كتابة/تحديث/حذف بند التقييم لموظف في شهر. بيحترم الإعفاء اليدوي زي باقي البنود.
+ */
+export async function upsertRatingEntry(
+  monthKey: string,
+  uid: string,
+): Promise<{ action: 'set' | 'cleared' | 'waived' | 'noop'; amount: number }> {
+  const db = getAdminDb();
+  const { totals, settlement } = await computeMonthRatings(monthKey, uid);
+  const ref = db.collection('payroll_entries').doc(ratingEntryId(monthKey, uid));
+  const existing = await ref.get();
+  if (existing.exists && existing.data()?.waived === true) {
+    return { action: 'waived', amount: 0 };
+  }
+
+  if (settlement.netUnits === 0) {
+    if (existing.exists) { await ref.delete(); return { action: 'cleared', amount: 0 }; }
+    return { action: 'noop', amount: 0 };
+  }
+
+  // `amount` في payroll_entries دايمًا **موجب**، والاتجاه بيتحدد بالـtype
+  // (`computeEntriesNet` بتجمع الـbonus وتطرح الباقي). كتابة مبلغ سالب هنا كانت
+  // هتتقرا كخصم مضاعف.
+  await ref.set({
+    userId: uid,
+    monthKey,
+    type: settlement.netUnits > 0 ? 'bonus' : 'penalty',
+    amount: Math.abs(settlement.amount),
+    reason: ratingEntryReason(totals, settlement),
+    source: 'rating_auto',
+    createdAt: (existing.exists ? existing.data()?.createdAt : null) ?? Timestamp.now(),
+    updatedAt: Timestamp.now(),
+    createdBy: 'system',
+    createdByName: 'نظام تقييم المحادثات',
+  }, { merge: true });
+
+  return { action: 'set', amount: settlement.amount };
+}

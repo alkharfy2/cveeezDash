@@ -39,6 +39,10 @@
     {
       "path": "/api/cron/ownership-handoff",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/conversation-qc",
+      "schedule": "0 */3 * * *"
     }
   ]
 }

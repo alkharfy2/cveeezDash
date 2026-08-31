@@ -280,6 +280,32 @@ export async function saveFeedbackRating(
     await addConversationTags(conversationId, ['rated']);
   } catch { /* non-fatal */ }
 
+  // ── رأي العميل بيغلب تقييم الـAI (قرار المالك، أغسطس 2026) ──────────────────
+  // بنكتبه على مستند التقييم نفسه (`conversation_quality`) مش على المحادثة بس،
+  // لأن حسبة المرتب بتقرا من هناك — المحادثة بتحمل آخر حالة، ومستند التقييم
+  // بيحمل مين كان ماسكها وقت التقييم. من غير الكتابة دي كان تقييم العميل يظهر
+  // في الإنبوكس ومايأثرش على مليم.
+  //
+  // بنحدّث **كل** مستندات التقييم للمحادثة دي: عادةً واحد، وأكتر من واحد معناه
+  // إن المحادثة اتقيّمت مرتين (تحويل بين مودريتورين مثلاً) — ووقتها رأي العميل
+  // ينطبق على الاتنين، وهو أعدل من إننا نختار واحد عشوائي.
+  try {
+    const qcSnap = await db.collection('conversation_quality')
+      .where('conversationId', '==', conversationId)
+      .get();
+    await Promise.all(qcSnap.docs.map((d) => d.ref.update({
+      clientRating: rating,
+      clientRatingAt: now,
+    })));
+    if (qcSnap.empty) {
+      // لسه ما اتقيّمتش بالـAI. الكرون بيقيّمها بعدين وبيقرا `feedbackRating` من
+      // المحادثة، فالرأي مش بيضيع — بس نسجّل الحالة عشان تبان لو تكررت.
+      console.log(`[feedback] ${conversationId} rated by client before AI QC ran`);
+    }
+  } catch (e) {
+    console.error('[feedback] failed to propagate client rating to QC docs', e);
+  }
+
   const convSnap = await convRef.get();
   const conv = convSnap.data();
   await db.collection('whatsapp_feedback').add({
