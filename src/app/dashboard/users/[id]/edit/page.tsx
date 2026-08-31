@@ -544,11 +544,18 @@ export default function EditUserPage() {
                     <p className="text-[11px] text-muted-foreground">
                       مفيش أي اختيار = أي مكان مسجّل في الإعدادات. اختار مكان أو أكتر عشان تقصره عليها.
                     </p>
-                    {attendanceLocations.length === 0 ? (
+                    {/* فشل التحميل بيتقال صراحة: قايمة فاضية من غير سبب بتبان كأن
+                        الشركة مالهاش أماكن، فالمدير بيروح يضيفها من تاني ويلاقي
+                        نفسه كرّرها. */}
+                    {locationsFailed ? (
+                      <p className="text-xs text-amber-700 dark:text-amber-300">
+                        ⚠️ مقدرناش نحمّل الأماكن. الاختيار المحفوظ زي ما هو — اعمل تحديث للصفحة.
+                      </p>
+                    ) : officeLocations.length === 0 ? (
                       <p className="text-xs text-muted-foreground">مفيش أماكن متسجّلة في إعدادات الحضور.</p>
                     ) : (
                       <div className="flex flex-wrap gap-2 pt-1">
-                        {attendanceLocations.map((loc) => {
+                        {officeLocations.map((loc) => {
                           const checked = formData.attendanceAllowedLocationIds.includes(loc.id);
                           return (
                             <button
