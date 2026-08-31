@@ -67,6 +67,18 @@ export interface OwnableConversation {
   /** محادثة متصعّدة — بتظهر للكل عشان حد يلحقها. */
   escalated?: boolean;
   /**
+   * المودريتور اللي **غطّى** المحادثة فعلاً — رد على عميل مش بتاعه.
+   *
+   * ⚠️ الحقل ده هو اللي بيمنع أسوأ سيناريو في نظام الحصرية: المودريتور يشوف
+   * محادثة محتاجة تغطية، يرد على العميل، وأول ما يرد `needsCoverage` بتتمسح
+   * (بقصد — عشان تخرج من طابور التغطية) فالمحادثة **تختفي من عنده** وهو في
+   * نص الكلام. يبقى بعت رسالة لعميل ومش قادر يشوف رده.
+   *
+   * بيفضل متسجّل لحد ما **صاحبها الأصلي** يرد — ساعتها هو رجع وخلاص.
+   * الملكية وحساب البيع ما بيتغيروش خالص: دي صلاحية رؤية بس.
+   */
+  coveredBy?: string | null;
+  /**
    * القناة. القنوات غير الرسمية (بوابة/ماسنجر/مبيعات) **مفيهاش نموذج ملكية**:
    * `ownerLocked` و`needsCoverage` بيتكتبوا على `whatsapp_conversations` بس.
    */
@@ -123,6 +135,9 @@ export function canSeeConversation(c: OwnableConversation, v: Viewer): boolean {
   // نفس الدالة، فمستحيل يختلفوا تاني.
   if (c.channel && c.channel !== 'cveeez') return true;
   if (c.escalated === true) return true;
+  // اللي غطّى المحادثة بيفضل شايفها. من غير السطر ده، الرد بنفسه بيخفي
+  // المحادثة عن اللي رد — لأن `needsCoverage` بتتمسح مع أول رد بشري.
+  if (c.coveredBy && c.coveredBy === v.uid) return true;
 
   const owner = ownerOf(c);
   if (!owner) return true;          // بلا صاحب — متاحة للّي يلقطها

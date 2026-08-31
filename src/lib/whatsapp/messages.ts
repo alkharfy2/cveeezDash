@@ -381,6 +381,28 @@ export async function saveOutboundMessage(data: {
     if (isHumanSender) {
       updateData.needsCoverage = false;
       updateData.coverageSince = null;
+
+      // ── مين غطّى المحادثة (سياسة الحصرية) ────────────────────────────────
+      //
+      // مسح `needsCoverage` فوق مقصود — العميل اتردّ عليه فخرج من طابور
+      // التغطية. بس مع الحصرية بقى ليه أثر جانبي خطير: المودريتور اللي رد
+      // على عميل **مش بتاعه** كان بيفقد المحادثة من قايمته **بمجرد ما يرد**،
+      // لأن العلامة الوحيدة اللي كانت بتوريهاله اتشالت. يعني يبعت رسالة
+      // لعميل ومايقدرش يشوف رده. (المالك مسكها بنفسه على الإنتاج.)
+      //
+      // `coveredBy` بيسجّل مين اتدخّل، و`canSeeConversation` بتحترمه — فاللي
+      // رد يفضل شايف المحادثة لحد ما صاحبها الأصلي يرجع يرد.
+      //
+      // ⚠️ دي صلاحية **رؤية** بس: `ownerModerator` و`assignedModerator` وحساب
+      // البيع ما بيتغيروش، فالعمولة تفضل لصاحبها زي ما المالك طلب.
+      const owner = (convData?.ownerLocked === true && convData?.ownerModerator)
+        ? (convData.ownerModerator as string)
+        : (convData?.assignedModerator as string | undefined);
+      if (owner && owner !== 'AI' && owner !== sb) {
+        updateData.coveredBy = sb;              // غريب اتدخّل → يفضل شايفها
+      } else if (owner === sb) {
+        updateData.coveredBy = null;            // صاحبها رجع → التغطية انتهت
+      }
       // The overnight "AI stood down here" marker is answered by exactly this: a human replying.
       // Left set, the ☀️ badge would stay on the row forever and the morning queue would fill
       // with conversations somebody already handled — noise that trains people to ignore it.

@@ -71,6 +71,30 @@ ok('التغطية بتفتح محادثة زميل', () => {
   assert.strictEqual(canSeeConversation({ assignedModerator: 'other', needsCoverage: true }, ME), true);
 });
 
+console.log('\n🔴 التغطية بعد الرد (الباگ اللي المالك مسكه على الإنتاج)');
+
+ok('اللي غطّى بيفضل شايف المحادثة بعد ما يرد', () => {
+  // السيناريو الحقيقي: بلال الوحيد أونلاين، بيشوف محادثة زميله عن طريق
+  // `needsCoverage`، بيرد على العميل — والرد نفسه بيمسح العلامة. من غير
+  // `coveredBy` المحادثة كانت **بتختفي من عنده وهو في نص الكلام**، فيبقى
+  // بعت رسالة لعميل ومش قادر يشوف رده.
+  const beforeReply = { assignedModerator: 'other', needsCoverage: true };
+  assert.strictEqual(canSeeConversation(beforeReply, ME), true, 'شايفها قبل ما يرد');
+
+  const afterReply = { assignedModerator: 'other', needsCoverage: false, coveredBy: 'me' };
+  assert.strictEqual(canSeeConversation(afterReply, ME), true, 'ولازم يفضل شايفها بعد ما يرد');
+});
+
+ok('التغطية بتاعت شخص واحد — مش بتفتح المحادثة للكل', () => {
+  const covered = { assignedModerator: 'other', needsCoverage: false, coveredBy: 'me' };
+  assert.strictEqual(canSeeConversation(covered, { uid: 'third', role: 'moderator' }), false);
+});
+
+ok('صاحبها بيفضل شايفها طول الوقت', () => {
+  const covered = { assignedModerator: 'other', needsCoverage: false, coveredBy: 'me' };
+  assert.strictEqual(canSeeConversation(covered, { uid: 'other', role: 'moderator' }), true);
+});
+
 console.log('\nالقفل بعد البيع');
 
 ok('القفل بيغلب التعيين الجاري', () => {
