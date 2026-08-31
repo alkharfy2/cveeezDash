@@ -35,6 +35,7 @@ import { useUser, useFirestore } from '@/firebase';
 import { collection, query, where, getDocs, Timestamp } from 'firebase/firestore';
 import { cn } from '@/lib/utils';
 import { apiFetch } from '@/lib/api-client';
+import { pipelineStage } from '@/lib/whatsapp/pipeline-stage';
 import { getLivePresenceStatus } from '@/lib/moderator-presence-utils';
 import { businessYmd, businessStartOfDayMsForYmd, businessWeekday } from '@/lib/tz';
 
@@ -92,7 +93,14 @@ export default function SupervisorDashboardPage() {
           // «العالقة» الأقدم — اللي الصفحة دي أصلاً معمولة عشان تكشفها. مهمة عمرها 45
           // يوم ومتأخرة 3 أسابيع كانت بتختفي من «تاسكات عنده» و«متأخر؟».
           getDocs(query(collection(firestore, 'tasks'), where('status', 'in', ['new', 'in_progress', 'submitted', 'to_review', 'revision', 'rejected']))).catch(() => ({ docs: [] as any[] })),
-          getDocs(query(collection(firestore, 'leads'))).catch(() => ({ docs: [] })),
+          // مجموعة `leads` اتشالت (أغسطس 2026) — المحادثة هي السجل، والمرحلة
+          // بتتشتق منها. الاستعلام مقصور على نفس نافذة الـ30 يوم بتاعت الصفحة:
+          // القديم كان بيقرا الـ1,423 lead **كلهم** بلا حد، والمجموعة الجديدة
+          // 9,863 مستند فقراءتها كلها كانت هتبقى كارثة.
+          getDocs(query(
+            collection(firestore, 'whatsapp_conversations'),
+            where('lastMessageAt', '>=', thirtyDaysTs),
+          )).catch(() => ({ docs: [] })),
           getDocs(query(collection(firestore, 'rejections'), where('createdAt', '>=', thirtyDaysTs))).catch(() => ({ docs: [] })),
           getDocs(query(collection(firestore, 'conversation_quality'), where('createdAt', '>=', Timestamp.fromDate(new Date(Date.now() - 7 * 24 * 60 * 60 * 1000))))).catch(() => ({ docs: [] })),
           // الحضور الحقيقي — عمود «أونلاين؟» كان بيتحسب من isActive (تفعيل الحساب) فوق
@@ -113,7 +121,18 @@ export default function SupervisorDashboardPage() {
           }
           setPresenceByUid(map);
         }
-        setLeads(leadsSnap.docs.map(d => ({ id: d.id, ...d.data() })));
+        // المرحلة بتتشتق هنا مرة واحدة، فباقي الصفحة (عدّادات المراحل،
+        // «يفكر من زمان»، تحويل كل مودريتور) بتشتغل زي ما هي من غير تغيير.
+        setLeads(leadsSnap.docs.map((d: any) => {
+          const c = d.data();
+          return {
+            id: d.id,
+            ...c,
+            stage: pipelineStage(c),
+            // الصفحة بتقيس «بقاله قد إيه في المرحلة دي» من `updatedAt`.
+            updatedAt: c.stageOverrideAt || c.lastMessageAt || c.updatedAt,
+          };
+        }));
         setRejections(rejectionsSnap.docs.map(d => ({ id: d.id, ...d.data() })));
         setQcData(qcSnap.docs.map(d => ({ id: d.id, ...d.data() })));
       } catch (error) {

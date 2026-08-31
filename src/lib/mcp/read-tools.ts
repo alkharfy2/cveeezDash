@@ -775,14 +775,13 @@ function registerBusinessTools(server: McpServer): void {
         ].slice(0, 10);
         const cap = Math.min(Math.max(perSection ?? 20, 1), 50);
 
-        const [clientSnap, taskSnap, invoiceSnap, saleSnap, leadSnap, officialSnap, salesSnap, gatewaySnap] =
+        const [clientSnap, taskSnap, invoiceSnap, saleSnap, officialSnap, salesSnap, gatewaySnap] =
           await Promise.all([
             db.collection('clients').where('phone', 'in', variants).limit(5).get(),
             // Index: clientPhone ASC, createdAt DESC — 'in' + orderBy uses the same composite index.
             db.collection('tasks').where('clientPhone', 'in', variants).orderBy('createdAt', 'desc').limit(cap).get(),
             db.collection('invoices').where('clientPhone', 'in', variants).limit(cap).get(),
             db.collection('sales').where('clientPhone', 'in', variants).limit(cap).get(),
-            db.collection('leads').where('clientPhone', 'in', variants).limit(cap).get(),
             db.collection('whatsapp_conversations').doc(digits).get(),
             db.collection('sales_whatsapp_conversations').doc(digits).get(),
             db.collection('gateway_conversations').where('clientPhone', 'in', variants).limit(10).get(),
@@ -833,86 +832,13 @@ function registerBusinessTools(server: McpServer): void {
           tasks: mapAll(taskSnap.docs, 'tasks'),
           invoices: mapAll(invoiceSnap.docs, 'invoices'),
           sales: mapAll(saleSnap.docs, 'sales'),
-          leads: mapAll(leadSnap.docs, 'leads'),
+
           conversations: threads,
           note: 'Related sections are a recent subset — capped, and not strictly ordered where no composite index exists (tasks are createdAt DESC; invoices/sales/leads are unordered). Soft-deleted/archived rows are excluded. Use the dedicated tools for full paging.',
         };
       }),
   );
 
-  server.registerTool(
-    'get_leads',
-    {
-      title: 'List sales leads',
-      description:
-        'Read the `leads` sales pipeline (official channel). The `leads` collection has NO composite indexes, so at most one equality filter runs inside Firestore and everything else is applied in memory over the most recent 500 scanned docs. ' +
-        'When you pass `from`/`to` the query is ordered by createdAt DESC; when you filter by stage/source/moderator without dates, rows come back in document-id order, NOT chronological order. ' +
-        'Stages: new -> in_conversation -> thinking -> sold | lost.',
-      inputSchema: {
-        stage: z.enum(LEAD_STAGES).optional().describe('Pipeline stage.'),
-        assignedModerator: z.string().optional().describe('Firebase uid stored in leads.assignedModerator.'),
-        source: z.enum(LEAD_SOURCES).optional().describe('Where the lead came from.'),
-        from: z.string().optional().describe("Inclusive createdAt lower bound, 'YYYY-MM-DD' (UTC)."),
-        to: z.string().optional().describe("Inclusive createdAt upper bound, 'YYYY-MM-DD' (UTC)."),
-        includeDeleted: z.boolean().optional().describe('Include soft-deleted docs. Default false.'),
-        limit: z.number().int().optional().describe('Max leads to return. Default 25, max 200.'),
-        cursor: z.string().optional().describe('The `nextCursor` (last lead id) from the previous page.'),
-      },
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    },
-    async (args) =>
-      guarded(async () => {
-        const db = getAdminDb();
-        const col = db.collection('leads');
-        const meta = metaFor('leads');
-        const fromTs = args.from ? dayStartTs(args.from, 'from') : undefined;
-        const toTs = args.to ? dayEndTs(args.to, 'to') : undefined;
-
-        let query: Query;
-        let plan: string;
-        const memoryFilters: Array<RowFilter | undefined> = [];
-
-        if (fromTs || toTs) {
-          let base: Query = col;
-          if (fromTs) base = base.where('createdAt', '>=', fromTs);
-          if (toTs) base = base.where('createdAt', '<=', toTs);
-          query = base.orderBy('createdAt', 'desc');
-          plan = 'createdAt RANGE ORDER BY createdAt DESC';
-          memoryFilters.push(
-            eqFilter('stage', args.stage),
-            eqFilter('assignedModerator', args.assignedModerator),
-            eqFilter('source', args.source),
-          );
-        } else if (args.stage) {
-          query = col.where('stage', '==', args.stage);
-          plan = 'stage == ? (document-id order)';
-          memoryFilters.push(eqFilter('assignedModerator', args.assignedModerator), eqFilter('source', args.source));
-        } else if (args.assignedModerator) {
-          query = col.where('assignedModerator', '==', args.assignedModerator);
-          plan = 'assignedModerator == ? (document-id order)';
-          memoryFilters.push(eqFilter('source', args.source));
-        } else if (args.source) {
-          query = col.where('source', '==', args.source);
-          plan = 'source == ? (document-id order)';
-        } else {
-          query = col.orderBy('createdAt', 'desc');
-          plan = 'ORDER BY createdAt DESC';
-        }
-
-        const filter = allOf(memoryFilters);
-        const page = await fetchPage({
-          query,
-          cursorSource: col,
-          meta,
-          limit: args.limit,
-          cursor: args.cursor,
-          includeDeleted: args.includeDeleted,
-          filter,
-          wideScan: Boolean(filter),
-        });
-        return { ...page, queryPlan: plan, inMemoryFilters: Boolean(filter) };
-      }),
-  );
 }
 
 // ── Inbox / conversations ───────────────────────────────────────────────────

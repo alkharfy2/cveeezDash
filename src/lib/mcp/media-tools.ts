@@ -682,7 +682,7 @@ export function registerMediaSendTools(server: McpServer, role: McpRole): void {
           const clientName = typeof data.clientName === 'string' ? data.clientName : undefined;
 
           const api = await import('@/lib/whatsapp-api');
-          const { saveOutboundMessage, moveLeadToInConversation } = await import('@/lib/whatsapp-firestore');
+          const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');
           let waMessageId: string;
           if (mediaType === 'image') {
             waMessageId = await api.sendImageMessage(to, url, cap);
@@ -712,7 +712,6 @@ export function registerMediaSendTools(server: McpServer, role: McpRole): void {
               }),
             'official media',
           );
-          moveLeadToInConversation(to).catch(() => {});
           return {
             sent: true,
             channel,
@@ -764,7 +763,6 @@ export function registerMediaSendTools(server: McpServer, role: McpRole): void {
               }),
             'sales media',
           );
-          import('@/lib/whatsapp-firestore').then(({ moveLeadToInConversation }) => moveLeadToInConversation(to)).catch(() => {});
           return {
             sent: true,
             channel,

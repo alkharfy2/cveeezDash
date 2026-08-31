@@ -88,14 +88,13 @@ export function registerReplyTools(server: McpServer, role: McpRole): void {
           const clientName = typeof data.clientName === 'string' ? data.clientName : undefined;
 
           const { sendTextMessage } = await import('@/lib/whatsapp-api');
-          const { saveOutboundMessage, moveLeadToInConversation } = await import('@/lib/whatsapp-firestore');
+          const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');
           const waMessageId = await sendTextMessage(to, text);
           const logged = await saveAfterSend(
             () => saveOutboundMessage({ to, type: 'text', content: { text }, waMessageId, sentBy: MCP_SENDER, clientName }),
             'official',
           );
           // Advance the lead new -> in_conversation, exactly like the dashboard send route. Best-effort.
-          moveLeadToInConversation(to).catch(() => {});
           return {
             sent: true,
             channel,
@@ -124,7 +123,6 @@ export function registerReplyTools(server: McpServer, role: McpRole): void {
             () => saveSalesOutboundMessage({ to, type: 'text', content: { text }, waMessageId, sentBy: MCP_SENDER, clientName }),
             'sales',
           );
-          import('@/lib/whatsapp-firestore').then(({ moveLeadToInConversation }) => moveLeadToInConversation(to)).catch(() => {});
           return {
             sent: true,
             channel,

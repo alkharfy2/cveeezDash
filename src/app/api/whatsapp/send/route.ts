@@ -10,7 +10,7 @@ import {
   sendInteractiveList,
   sendCtaUrlButton,
 } from '@/lib/whatsapp-api';
-import { saveOutboundMessage, moveLeadToInConversation } from '@/lib/whatsapp-firestore';
+import { saveOutboundMessage } from '@/lib/whatsapp-firestore';
 import { requireOperator } from '@/lib/api-auth';
 import { rateLimit } from '@/lib/rate-limiter';
 import { isFirestoreQuotaError, toOperatorErrorMessage } from '@/lib/firestore-errors';
@@ -154,11 +154,10 @@ export async function POST(request: NextRequest) {
       clientName,
     });
 
-    // Auto-move lead from "new" to "in_conversation" when moderator replies
-    const conversationId = to.replace(/\+/g, '');
-    moveLeadToInConversation(conversationId).catch((err) =>
-      console.error('Auto-move lead error (non-fatal):', err)
-    );
+    // نقل «جديد» → «في محادثة» بقى تلقائي بالاشتقاق: `saveOutboundMessage` فوق
+    // بتكتب `lastHumanReplyAt`، و`pipeline-stage.ts` بيقرا منها. مفيش نداء
+    // منفصل ولا كتابة زيادة — والمرحلة بتتحدث لكل المحادثات مش للـ14% اللي
+    // كان ليهم مستند lead.
 
     return NextResponse.json({
       success: true,

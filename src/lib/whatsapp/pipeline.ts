@@ -4,7 +4,11 @@ import { saveOutboundMessage } from './messages';
 import type { WhatsAppMessageType } from '../types';
 import { SAFETY_BUFFER_MS } from '../smart-follow-up-engine';
 
-// ====== Client & Lead Creation ======
+// ====== Client Creation ======
+//
+// ⚠️ CRUD مجموعة `leads` كان هنا واتشال (أغسطس 2026): كان تمثيل تاني لنفس
+// العميل بيغطي 14% منهم بس. المرحلة بقت تتشتق من المحادثة —
+// شوف `src/lib/whatsapp/pipeline-stage.ts`.
 
 export async function createClientFromWhatsApp(data: {
   name: string;
@@ -43,102 +47,6 @@ export async function createClientFromWhatsApp(data: {
 
   const docRef = await db.collection('clients').add(cleanedData);
   return docRef.id;
-}
-
-export async function createLeadFromWhatsApp(data: {
-  clientName: string;
-  clientPhone: string;
-  clientEmail?: string;
-  assignedModerator: string;
-  assignedModeratorName?: string;
-  conversationId: string;
-  notes?: string;
-}): Promise<string> {
-  const db = getDb();
-  const now = Timestamp.now();
-
-  const existingSnap = await db.collection('leads')
-    .where('whatsappConversationId', '==', data.conversationId)
-    .limit(1)
-    .get();
-
-  if (!existingSnap.empty) return existingSnap.docs[0].id;
-
-  const leadData: Record<string, unknown> = {
-    clientName: data.clientName,
-    clientPhone: normalizePhone(data.clientPhone),
-    stage: 'new',
-    source: 'whatsapp',
-    assignedModerator: data.assignedModerator,
-    followUpCount: 0,
-    whatsappConversationId: data.conversationId,
-    createdAt: now,
-    updatedAt: now,
-    createdBy: 'system-auto',
-  };
-
-  if (data.clientEmail) leadData.clientEmail = data.clientEmail;
-  if (data.assignedModeratorName) leadData.assignedModeratorName = data.assignedModeratorName;
-  if (data.notes) leadData.notes = data.notes;
-
-  const docRef = await db.collection('leads').add(leadData);
-
-  await db.collection('whatsapp_conversations').doc(data.conversationId).update({
-    leadId: docRef.id,
-    updatedAt: now,
-  });
-
-  return docRef.id;
-}
-
-export async function linkConversationToLead(conversationId: string, leadId: string): Promise<void> {
-  const db = getDb();
-  await db.collection('whatsapp_conversations').doc(conversationId).update({
-    leadId,
-    updatedAt: Timestamp.now(),
-  });
-}
-
-export async function getLeadByConversation(conversationId: string): Promise<Record<string, unknown> | null> {
-  const db = getDb();
-  const snap = await db.collection('leads')
-    .where('whatsappConversationId', '==', conversationId)
-    .limit(1)
-    .get();
-  if (snap.empty) return null;
-  return { id: snap.docs[0].id, ...snap.docs[0].data() };
-}
-
-export async function updateLeadStage(
-  leadId: string,
-  newStage: string,
-  extra?: { lostReason?: string }
-): Promise<void> {
-  const db = getDb();
-  const now = Timestamp.now();
-  const updates: Record<string, unknown> = { stage: newStage, updatedAt: now };
-  if (newStage === 'lost' && extra?.lostReason) {
-    updates.lostReason = extra.lostReason;
-  }
-  if (newStage === 'in_conversation' || newStage === 'thinking') {
-    updates.lastContactDate = now;
-  }
-  await db.collection('leads').doc(leadId).update(updates);
-}
-
-export async function moveLeadToInConversation(conversationId: string): Promise<void> {
-  const db = getDb();
-  const snap = await db.collection('leads')
-    .where('whatsappConversationId', '==', conversationId)
-    .where('stage', '==', 'new')
-    .limit(1)
-    .get();
-  if (snap.empty) return;
-  await snap.docs[0].ref.update({
-    stage: 'in_conversation',
-    lastContactDate: Timestamp.now(),
-    updatedAt: Timestamp.now(),
-  });
 }
 
 // ====== Auto Follow-Up Processing ======

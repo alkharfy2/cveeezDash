@@ -145,13 +145,8 @@ export async function POST(request: NextRequest) {
       clientName,
     });
 
-    // Auto-move lead from "new" to "in_conversation" when moderator replies
-    const conversationId = to.replace(/\+/g, '');
-    import('@/lib/whatsapp-firestore').then(({ moveLeadToInConversation }) =>
-      moveLeadToInConversation(conversationId).catch((err: unknown) =>
-        console.error('Auto-move lead error (non-fatal):', err)
-      )
-    );
+    // «جديد» → «في محادثة» بقى بالاشتقاق من `lastHumanReplyAt` اللي
+    // `saveOutboundMessage` بتكتبها — شوف `src/lib/whatsapp/pipeline-stage.ts`.
 
     return NextResponse.json({ success: true, messageId: waMessageId });
   } catch (error) {

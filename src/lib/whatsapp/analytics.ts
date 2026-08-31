@@ -1,6 +1,7 @@
 import { getDb, normalizePhone, stripPlus, Timestamp } from './db';
 import { findClientByPhone, linkToClient } from './conversations';
 import { saveOutboundMessage } from './messages';
+import { pipelineStage } from './pipeline-stage';
 
 // ====== WhatsApp Analytics ======
 
@@ -120,19 +121,19 @@ export async function getWhatsAppAnalytics(startDate?: Date, endDate?: Date): Pr
     if (d.status === 'auto_sent') aiAutoSentCount++;
   });
 
+  // «العملاء المحتملين» = المحادثات اللي بدأت في الفترة.
+  //
+  // كان بيعدّ مستندات `leads` (اتشالت، أغسطس 2026). المشكلة مكانتش في المجموعة
+  // بس: الـlead مكانش بيتعمل غير بضغطة زرار أو بقرار من الـAI، فالرقم ده كان
+  // بيقول «14% من العملاء» ويتعرض على إنه العملاء كلهم. دلوقتي كل محادثة عميل
+  // محتمل بحكم وجودها — الرقم بقى حقيقي (وأكبر بكتير).
   let leadsCreated = 0;
   try {
-    const leadsSnap = await db.collection('leads').where('source', '==', 'whatsapp').get();
-    leadsSnap.docs.forEach(doc => {
-      const d = doc.data();
-      const leadCreated = d.createdAt;
-      if (leadCreated) {
-        const leadTime = leadCreated.toDate ? leadCreated.toDate().getTime() : new Date(leadCreated).getTime();
-        if (startTs && leadTime < startTs.toDate().getTime()) return;
-        if (endTs && leadTime > endTs.toDate().getTime()) return;
-      }
-      leadsCreated++;
-    });
+    let q = db.collection('whatsapp_conversations') as FirebaseFirestore.Query;
+    if (startTs) q = q.where('firstMessageAt', '>=', startTs);
+    if (endTs) q = q.where('firstMessageAt', '<=', endTs);
+    const convsSnap = await q.count().get();
+    leadsCreated = convsSnap.data().count;
   } catch {
     leadsCreated = 0;
   }
@@ -182,12 +183,18 @@ export async function getClientForConversation(
     }
   }
 
-  if (convData.leadId) {
-    const leadDoc = await db.collection('leads').doc(convData.leadId as string).get();
-    if (leadDoc.exists) {
-      lead = { id: leadDoc.id, ...leadDoc.data() };
-    }
-  }
+  // مجموعة `leads` اتشالت — المحادثة هي السجل. بنرجّع «lead» مشتقّ بنفس الشكل
+  // عشان المنادين ما يتكسروش، لكن مصدره المحادثة نفسها.
+  lead = {
+    id: convDoc.id,
+    clientName: convData.clientName,
+    clientPhone: convData.clientPhone,
+    stage: pipelineStage(convData as Parameters<typeof pipelineStage>[0]),
+    assignedModerator: convData.assignedModerator || '',
+    assignedModeratorName: convData.assignedModeratorName || '',
+    lostReason: convData.lostReason,
+    whatsappConversationId: convDoc.id,
+  };
 
   return { conversation: { id: convDoc.id, ...convData }, client, lead };
 }

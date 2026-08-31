@@ -5,7 +5,6 @@ import {
   autoAssignConversation,
   saveAiSuggestion,
   createClientFromWhatsApp,
-  createLeadFromWhatsApp,
   isAiAllowedBySchedule,
 } from '@/lib/whatsapp-firestore';
 import { generateAutoReply, extractClientInfo, summarizeConversation } from '@/ai/flows/whatsapp-ai';
@@ -1957,24 +1956,16 @@ export function scheduleAiProcessing(
                   });
                 }
 
-                const { getFirestore: getFs } = await import('firebase-admin/firestore');
-                const db2 = getFs();
-                const convDoc = await db2.collection('whatsapp_conversations').doc(conversationId).get();
-                const convInfo = convDoc.data();
-                const moderatorId = convInfo?.assignedModerator || '';
-                const moderatorName = convInfo?.assignedModeratorName || '';
-
-                await createLeadFromWhatsApp({
-                  clientName,
-                  clientPhone,
-                  clientEmail: extractResult.email || undefined,
-                  assignedModerator: moderatorId,
-                  assignedModeratorName: moderatorName,
-                  conversationId,
-                  notes: `تم الإنشاء تلقائياً - النية: ${replyResult.intent}`,
-                });
-
-                console.log(`Auto-created lead for conversation ${conversationId}`);
+                // مجموعة `leads` اتشالت (أغسطس 2026). كان بيتعمل هنا مستند lead
+                // لما الـAI يقول `create_lead` — وده كان **أحد سببين** بس لدخول
+                // العميل مسار المتابعة (التاني زرار يدوي)، فالنتيجة إن 86% من
+                // العملاء عمرهم ما دخلوه، و89% من اللي دخلوا `assignedModerator`
+                // فيهم فاضي لأن المحادثة وقتها لسه مكانش ليها صاحب.
+                //
+                // دلوقتي كل محادثة في المسار بحكم وجودها، والمرحلة بتتشتق
+                // (`pipeline-stage.ts`). العميل اتسجّل في `clients` فوق، وده
+                // كان الجزء المفيد الوحيد من الفرع ده.
+                console.log(`[ai] client captured for conversation ${conversationId} (intent: ${replyResult.intent})`);
               }
 
               // Handle escalation — AI suggested or rule-based detection
