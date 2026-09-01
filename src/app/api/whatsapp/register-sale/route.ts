@@ -87,11 +87,47 @@ export async function POST(request: NextRequest) {
       const { lockConversationOwnership } = await import('@/lib/whatsapp-firestore');
       // `createdBy` = البايع الفعلي. البيع ممكن يتسجّل من واحد غير المعيّن حاليًا،
       // ووقتها هو صاحب الحق — والدالة بترجع لصاحب المحادثة لو مبعتش uid.
+      // ⚠️ **مجموعة القناة الصح**، مش الافتراضية.
+      //
+      // البيع بيتسجّل من أربع قنوات، وكل واحدة مجموعتها. من غير التمرير ده كان
+      // بيع البوابة بيروح يقفل في `whatsapp_conversations` بمعرّف محادثة بوابة —
+      // فيخلق مستند وهمي هناك ويسيب المحادثة الحقيقية مفتوحة. اتكشف على
+      // الإنتاج: الشارة فضلت «جديد» بعد تسجيل بيع ناجح.
+      // `getChannelById` مش `getChannelConfig`: القيمة جاية من الطلب فممكن تكون
+      // أي حاجة، والتانية بترجّع undefined بصمت على مفتاح مش معروف.
+      const { getChannelById } = await import('@/lib/channel-config');
+      const convCollection = getChannelById(String(channel || 'cveeez'))
+        ?.conversationsCollection || 'whatsapp_conversations';
+
+      // ⚠️ القفل بيروح لصاحب المحادثة، مش لللي ضغط الزرار.
+      //
+      // `createdBy` هو اللي سجّل البيع — وده صح للتدقيق. لكن لو **مدير** سجّل
+      // بيع على محادثة مودريتور (حالة عادية)، القفل كان بيروح للمدير: العميل
+      // يبقى «ملك» المدير، ويختفي من عند المودريتور اللي شغال عليه فعلاً.
+      // اتكشف على الإنتاج: البيع اتسجّل بـuid الأدمن وباسم «Marwa Nasser» —
+      // الاتنين مختلفين، لأن نافذة البيع بتاخد الـuid من اللي داخل والاسم من
+      // المحادثة.
+      //
+      // بنسيب `ownerUid` فاضي عمدًا لو اللي سجّل مش صاحب المحادثة: الدالة
+      // ساعتها بترجع لـ`assignedModerator` من المستند نفسه — وده الصح دايمًا.
+      // `ownerUid: null` معناه «اقرا صاحبها من المستند» — الاسم والـuid مع بعض،
+      // فمفيش خطر إنهم يتخلطوا. بنمرّر المسجّل بس لو المحادثة **مالهاش صاحب**.
+      const registrar = String(createdBy || '').trim();
+      const convOwner = String(
+        (await getDb().collection(convCollection).doc(String(conversationId)).get()
+          .then((s) => s.data()?.assignedModerator).catch(() => null)) || '',
+      ).trim();
+      const hasHumanOwner = !!convOwner && convOwner !== 'AI';
+      if (hasHumanOwner && registrar && convOwner !== registrar) {
+        console.log(`[register-sale] ${registrar} سجّل بيع على محادثة ${convOwner} — القفل راح لصاحبها`);
+      }
+
       const r = await lockConversationOwnership({
         conversationId: String(conversationId),
-        ownerUid: String(createdBy || '').trim() || null,
-        ownerName: createdByName || null,
+        ownerUid: hasHumanOwner ? null : (registrar || null),
+        ownerName: hasHumanOwner ? null : (createdByName || null),
         reason: 'sale',
+        conversationsCollection: convCollection,
       });
       if (!r.locked) {
         console.warn(`[register-sale] sale ${ref.id}: conversation ${conversationId} left UNLOCKED — ${r.reason}`);

@@ -246,9 +246,29 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   const [aiPaused, setAiPaused] = useState(false);
   const [pauseLoading, setPauseLoading] = useState(false);
 
-  // Lead status state
+  // ── مرحلة العميل ──────────────────────────────────────────────────────────
+  //
+  // ⚠️ **مشتقّة، مش مخزّنة.** كانت `useState` بتتحط مرة واحدة في إفكت معلّق على
+  // `conversation?.id` — يعني بتتحسب وقت فتح المحادثة وبس. النتيجة اللي المالك
+  // شافها: يسجّل بيع، `ownerLocked` بيبقى true في قاعدة البيانات، والشارة تفضل
+  // «جديد» لحد ما يقفل المحادثة ويفتحها تاني.
+  //
+  // دلوقتي `useMemo` على المحادثة نفسها: أي تغيير في المستند (والـlistener
+  // بيوصله لأن `convSignature` فيها `ownerLocked`) بيعيد الحساب فورًا.
+  //
+  // `stageOptimistic` للتعديل اليدوي بس: بيوري النتيجة قبل ما السيرفر يرد،
+  // وبيتصفّر مع كل محادثة جديدة وبعد ما الاشتقاق يلحق.
   const [leadId, setLeadId] = useState<string | null>(null);
-  const [leadStage, setLeadStage] = useState<string | null>(null);
+  const [stageOptimistic, setStageOptimistic] = useState<string | null>(null);
+  const derivedStage = useMemo(
+    () => (conversation ? pipelineStage(conversation as Parameters<typeof pipelineStage>[0]) : null),
+    [conversation],
+  );
+  const leadStage = stageOptimistic ?? derivedStage;
+  const setLeadStage = setStageOptimistic;
+  // أول ما البيانات الحقيقية توصل (الاشتقاق اتغيّر)، بنسيب التفاؤل. من غير ده،
+  // تعديل يدوي فشل على السيرفر كان هيفضل معروض صح على الشاشة للأبد.
+  useEffect(() => { setStageOptimistic(null); }, [derivedStage]);
   const [leadLoading, setLeadLoading] = useState(false);
   const [lostDialogOpen, setLostDialogOpen] = useState(false);
   // Auto-opened register-sale dialog when the lead stage is set to "تم البيع"
@@ -438,7 +458,9 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       // منفصل — ومجموعة `leads` اتشالت (شوف pipeline-stage.ts). النتيجة: نداء
       // أقل لكل فتحة، ومرحلة موجودة **دايمًا** بدل ما تكون فاضية لـ86% من
       // العملاء اللي محدش ضغط لهم زرار «+ عميل محتمل».
-      setLeadStage(pipelineStage(conversation as Parameters<typeof pipelineStage>[0]));
+      // القيمة الحقيقية بتتحسب في `derivedStage` تحت (useMemo) عشان تتحدّث لما
+      // المحادثة نفسها تتغيّر. السطر ده بيصفّر أي تعديل متفائل من محادثة فاتت.
+      setStageOptimistic(null);
 
       // Load starred message IDs. Cached per CHANNEL: this list is channel-wide, but the effect is
       // keyed on the open conversation, so without the cache every conversation switch re-fetched

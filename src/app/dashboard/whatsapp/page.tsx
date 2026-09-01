@@ -71,6 +71,12 @@ function convSignature(c: ConversationItem): string {
     // القفل ولا زرار «فك الحصرية» غير لما يقفلها ويفتحها تاني.
     (x.assignedModerator as string) ?? '',
     (x.ownerLocked as boolean) ?? false,
+    // الحقول اللي المرحلة بتتشتق منها. من غيرها، تسجيل بيع أو تغيير مرحلة
+    // بيتكتب في قاعدة البيانات والشارة في لوحة المحادثة تفضل على القيمة
+    // القديمة — لأن `setSelectedConv` مش بيتنفّذ أصلاً لما التوقيع ما يتغيّرش.
+    (x.stageOverride as string) ?? '',
+    (x.hasReceivedQuote as boolean) ?? false,
+    (x.optedOut as boolean) ?? false,
     (x.serviceWindowExpiresAt as { seconds?: number } | undefined)?.seconds ?? 0,
     ((x.tags as string[]) ?? []).join(','),
   ].join('|');

@@ -262,9 +262,20 @@ export async function lockConversationOwnership(params: {
   let uid = (params.ownerUid || '').trim();
   let name = params.ownerName || null;
 
+  // ⚠️ المحادثة **لازم** تكون موجودة — الفحص ده كان جوّه `if (!uid)` بس.
+  //
+  // اللي حصل على الإنتاج: بيع اتسجّل على محادثة بوابة (`gateway_conversations`)
+  // من غير تمرير المجموعة، فالدالة راحت على `whatsapp_conversations`، ولأن
+  // `ownerUid` كان موجود عدّت الفحص على طول و`set(..., {merge:true})` **خلقت
+  // مستند وهمي** بمعرّف محادثة بوابة في المجموعة الغلط. النتيجة: المحادثة
+  // الحقيقية عمرها ما اتقفلت، الشارة فضلت «جديد»، وفي المجموعة صف زبالة.
+  const snap = await ref.get();
+  if (!snap.exists) {
+    console.error(`[lockOwnership] المحادثة ${params.conversationId} مش موجودة في ${col} — مفيش قفل`);
+    return { locked: false, reason: 'no-conversation' };
+  }
+
   if (!uid) {
-    const snap = await ref.get();
-    if (!snap.exists) return { locked: false, reason: 'no-conversation' };
     const d = snap.data() || {};
     const assigned = (d.assignedModerator as string | undefined) || '';
     if (!assigned || assigned === 'AI') return { locked: false, reason: 'no-human-owner' };
