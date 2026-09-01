@@ -80,7 +80,12 @@ export async function relayInboundToOwner(params: {
   if (isLiveOnline(presence?.exists ? presence.data() : null)) return false;
 
   const userSnap = await db.collection('users').doc(ownerUid).get().catch(() => null);
-  const phone = safeNormalizePhone(userSnap?.data()?.phoneNumber as string | undefined);
+  // ⚠️ **أرقام بس** — `sendWahaText` بتبني `${phone}@c.us` من غير أي تنضيف.
+  // `safeNormalizePhone` بترجّع E.164 بعلامة زائد (`+201…`)، فتمرير الناتج زي ما
+  // هو كان بيولّد `+201…@c.us` — معرّف غير صالح، وWAHA بترجّع HTTP 500 بخطأ
+  // puppeteer غامض مالوش أي علاقة بالسبب. باقي الكود (نظام الحضور) بيمرّر
+  // `emp.digits` أصلاً؛ ده كان الفرق الوحيد.
+  const phone = safeNormalizePhone(userSnap?.data()?.phoneNumber as string | undefined)?.replace(/\D/g, '');
   if (!phone) {
     console.warn(`[owner-relay] ${ownerUid} مالوش رقم واتساب — الرسالة مش هتتحوّل`);
     return false;
@@ -101,7 +106,17 @@ export async function relayInboundToOwner(params: {
     ? `📩 رسالة من عميلك *${clientName}*\n_(ردّك على الرسالة دي هيروح له. لتغيير العميل افتح الداشبورد.)_`
     : `📩 *${clientName}*`;
 
-  const sent = await sendWahaText(ATTENDANCE_SESSION, phone, `${header}\n\n${params.text}`)
+  // اسم السيشن بيتحل وقت الإرسال مش من متغير البيئة مباشرة: أسماء WAHA عشوائية
+  // وبتتغيّر لما الرقم يترجع من لوحة البوابة، والاسم البايت بيرجّع 422 صامتة.
+  // (اتكشف على الإنتاج — شوف `attendance/resolve-session.ts`.)
+  const { resolveAttendanceSession } = await import('@/lib/attendance/resolve-session');
+  const session = await resolveAttendanceSession();
+  if (!session) {
+    console.error('[owner-relay] مفيش سيشن صالح لخط الموظفين — الرسالة مش هتتحوّل');
+    return false;
+  }
+
+  const sent = await sendWahaText(session, phone, `${header}\n\n${params.text}`)
     .catch((e) => { console.error('[owner-relay] send failed', e); return null; });
   if (!sent) return false;
 

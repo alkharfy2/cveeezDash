@@ -25,6 +25,7 @@ import { classifyAttendanceIntent, type AttendanceIntent } from './keywords';
 import { getAttendanceSettings } from './settings-service';
 import { verifyLocation, LOCATION_REASON_AR, type AttendanceSettings, type LocationVerdict } from './settings-types';
 import { getShiftConfig } from '@/lib/shift-service';
+import { resolveAttendanceSession } from './resolve-session';
 import type { ShiftConfig, WeekSchedule, DayOfWeek } from '@/lib/shift-types';
 import type { WahaWebhookEnvelope, WahaMessagePayload } from '@/lib/types/gateway';
 import type { AttendancePolicy } from '@/lib/types/user';
@@ -920,7 +921,8 @@ export async function runAttendanceSweep(): Promise<SweepResult> {
       // مش متظبط لازم الغياب والتنبيهات يفضلوا شغالين. الجملة `if (!ATTENDANCE_SESSION)
       // return` اللي كانت فوق كانت بتوقّف الكنس كله — يعني مفيش غياب بيتسجّل خالص.
       if (action === 'remind') {
-        if (ATTENDANCE_SESSION) await sendAttendanceText(ATTENDANCE_SESSION, emp.digits, buildReminderMessage(emp.name));
+        const sweepSession = await resolveAttendanceSession();
+        if (sweepSession) await sendAttendanceText(sweepSession, emp.digits, buildReminderMessage(emp.name));
         await sendPushToUsers({
           userIds: [emp.uid],
           title: '⏰ سجّل حضورك',
@@ -930,7 +932,8 @@ export async function runAttendanceSweep(): Promise<SweepResult> {
         });
         reminded++;
       } else if (action === 'absent') {
-        if (ATTENDANCE_SESSION) await sendAttendanceText(ATTENDANCE_SESSION, emp.digits, confirmText('absent'));
+        const absentSession = await resolveAttendanceSession();
+        if (absentSession) await sendAttendanceText(absentSession, emp.digits, confirmText('absent'));
         await notifyManagers('🚫 غياب موظف', `${emp.name} (${roleLabel(emp.role)}) اتسجّل غياب النهاردة بعد ما معملش حضور.`, emp.uid);
         absented++;
       }
