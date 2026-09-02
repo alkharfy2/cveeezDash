@@ -14,7 +14,7 @@ import { JumpToConversation } from '@/components/whatsapp/jump-to-conversation';
 import { Button } from '@/components/ui/button';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
 import { conversationBrand } from '@/lib/whatsapp/brand-access';
-import { canSeeConversation, ownerOf, type OwnableConversation } from '@/lib/whatsapp/ownership';
+import { canSeeConversation, canKeepOpen, ownerOf, type OwnableConversation } from '@/lib/whatsapp/ownership';
 import Link from 'next/link';
 
 const ALLOWED_ROLES = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
@@ -759,10 +759,23 @@ export default function WhatsAppInboxPage() {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [searchQuery, userRole]);
 
-  // Boolean, not the raw string: the merge only cares WHETHER a search is active, so
-  // depending on searchQuery itself rebuilt and re-sorted the merged array on every
-  // keystroke and broke the memo on ConversationList for no reason.
-  const hasSearch = searchQuery.trim().length > 0;
+  /**
+   * هل ده بحث **برقم**؟ ده الاستثناء الوحيد اللي بيكسر الحصرية.
+   *
+   * قيمة منطقية مش النص الخام: الميمو مهتم بـ**هل** الاستثناء شغال بس، فالاعتماد
+   * على `searchQuery` نفسه كان بيعيد بناء وترتيب المصفوفة المدموجة مع كل ضغطة
+   * زرار ويكسر الميمو بتاع `ConversationList` من غير أي داعي.
+   *
+   * ⚠️ كان `searchQuery.trim().length > 0` — أي نص. يعني حرف واحد في خانة البحث
+   * كان بيلغي الحصرية بالكامل، والبحث بيطابق الاسم ونص آخر رسالة كمان، فأي
+   * مودريتور يكتب «ا» ويتصفح إنبوكس الشركة كله. الغرض المكتوب للاستثناء كان
+   * حالة واحدة بس:
+   * «العميل بيتصل وأنا بدوّر عليه برقمه» — ودي اللي فضلت شغالة.
+   *
+   * 6 أرقام = أقصر حاجة تعتبر بحث برقم فعلاً (آخر 6 من الموبايل)، وفي نفس الوقت
+   * أطول من أي رقم جوّه اسم أو رسالة.
+   */
+  const isPhoneLookup = searchQuery.replace(/\D/g, '').length >= 6;
 
   // Merge and sort conversations from all channels
   const allConversations = useMemo(() => {
@@ -796,7 +809,7 @@ export default function WhatsAppInboxPage() {
     //
     // ⚠️ ده تقييد عرض، مش تقييد قراءة: الاستعلام نفسه غير مقيّد وقواعد Firestore
     // بتسمح لأي مودريتور يقرا المجموعة. شوف ترويسة `src/lib/whatsapp/ownership.ts`.
-    if (userRole === 'moderator' && userId && !hasSearch) {
+    if (userRole === 'moderator' && userId && !isPhoneLookup) {
       merged = merged.filter(c => {
         // ⚠️ استثناءات القناة والتصعيد كانت مكتوبة هنا inline، والحارس اللي
         // بيمنع **فتح** محادثة مش بتاعتك مكانش عارف بيها — فالصف كان يبان
@@ -823,7 +836,7 @@ export default function WhatsAppInboxPage() {
     // presence heartbeat writes users/{uid}, which re-fires the useUser snapshot with
     // a brand-new object identity. Depending on `user` therefore rebuilt and re-sorted
     // this whole array ~720×/day for data that never changed.
-  }, [conversations, salesConversations, messengerConversations, gatewayConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, allowedBrandsKey, hasSearch, searchResults]);
+  }, [conversations, salesConversations, messengerConversations, gatewayConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, allowedBrandsKey, isPhoneLookup, searchResults]);
 
   // Per-brand access guard (Phase-6): a scoped moderator can NEVER open a conversation outside their
   // brands — including via a ?conversation= deep-link that bypasses the filtered list. Covers every
@@ -839,10 +852,18 @@ export default function WhatsAppInboxPage() {
     // القايمة، لكن `?conversation=<id>` بيختار المحادثة من غير ما يعدّي على القايمة
     // أصلاً — ولينك زي ده بيتبعت في الإشعارات وبيتنسخ بين الزمايل. من غير الحارس ده
     // كانت الحصرية بتتلف حواليها بلصق رابط.
-    if (userId && !canSeeConversation(selectedConv as OwnableConversation, { uid: userId, role: userRole })) {
+    // ⚠️ الحارس ده كان **مختلف عن الفلتر فوق**: الفلتر عنده استثناء البحث والحارس
+    // مالوش. النتيجة أثناء أي بحث: الصف يبان في القايمة، وأول ما تدوس عليه يتقفل
+    // ويرجّعك لـ«اختر محادثة للبدء» من غير أي رسالة — نفس الباگ اللي الملف ده
+    // اتكتب عشانه بالظبط، بس داخل من باب البحث بدل باب القناة والتصعيد.
+    // الاتنين دلوقتي على نفس الشرط بالحرف.
+    //
+    // و`canKeepOpen` مش `canSeeConversation`: المحادثة المفتوحة قدامه مش بتتقفل
+    // لمجرد إن عمر التغطية عدّى وهو بيكتب — العمر بيمنع الظهور، مش بيسحب من إيد حد.
+    if (userId && !isPhoneLookup && !canKeepOpen(selectedConv as OwnableConversation, { uid: userId, role: userRole })) {
       setSelectedConv(null);
     }
-  }, [selectedConv, user, userRole, userId]);
+  }, [selectedConv, user, userRole, userId, isPhoneLookup]);
 
   // useCallback on all three handlers is what makes the React.memo on
   // ConversationList / ChatPanel actually do anything — a fresh arrow function per

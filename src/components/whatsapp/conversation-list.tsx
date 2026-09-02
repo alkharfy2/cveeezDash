@@ -831,8 +831,8 @@ function ConversationListImpl({
               // ليه الصف ده ظاهر لي؟ نفس الدالة اللي بتفلتر القايمة بالظبط، فالشارة
               // مستحيل تختلف عن سبب الظهور الحقيقي. المشرف بيتستثنى: هو شايف كل حاجة
               // فكل صف كان هيتوصم «تغطية» — والقايمة بتوريله اسم صاحبها أصلاً.
-              const coverage = userId && userRole === 'moderator'
-                && isCoverageView(visibilityReason(conv as OwnableConversation, { uid: userId, role: userRole }));
+              const coverage = Boolean(userId) && userRole === 'moderator'
+                && isCoverageView(visibilityReason(conv as OwnableConversation, { uid: userId!, role: userRole }));
               return (
               <div
                 key={conv.id + (conv.channel || '')}

@@ -14,7 +14,7 @@
 import assert from 'node:assert';
 import {
   canSeeConversation, ownerOf, isLocked, isReleasable, shouldRelayToOwner,
-  visibilityReason, isCoverageView, isHumanSender,
+  visibilityReason, isCoverageView, isHumanSender, canKeepOpen,
   OFFLINE_HANDOFF_MS, BUYER_COVERAGE_GRACE_MS, COVERAGE_TTL_MS,
 } from '../whatsapp/ownership';
 
@@ -151,6 +151,29 @@ ok('بلا صاحب / AI مش «تغطية» — دي مش بتاعة حد أص�
 
 ok('المخفية سببها `null`', () => {
   assert.strictEqual(visibilityReason({ assignedModerator: 'other' }, ME), null);
+});
+
+console.log('\nالمحادثة المفتوحة ما بتتقفلش في وش صاحبها (canKeepOpen)');
+
+ok('🔴 عمر التغطية مش بيسحب محادثة من إيد حد فاتحها', () => {
+  // الحارس بيشتغل على كل تحديث بيوصل للمستند. محادثة تغطية مفتوحة + عدّى عليها
+  // العمر + جت أي كتابة خلفية = الشاشة كانت هتتقفل وهو بيكتب رد.
+  const now = 1_800_000_000_000;
+  const stale = {
+    assignedModerator: 'other',
+    needsCoverage: true,
+    lastMessageAt: { seconds: (now - COVERAGE_TTL_MS - 60_000) / 1000 },
+  };
+  assert.strictEqual(canSeeConversation(stale, ME, now), false, 'مش بتظهر في القايمة');
+  assert.strictEqual(canKeepOpen(stale, ME), true, 'بس المفتوحة ما بتتقفلش');
+});
+
+ok('canKeepOpen مش بيفتح باب خلفي لمحادثة زميل', () => {
+  // لينك `?conversation=` بيتنسخ بين الزمايل. محادثة بلا أي علامة تغطية تفضل
+  // مرفوضة — وإلا الحصرية بتتلف حواليها بلصق رابط.
+  assert.strictEqual(canKeepOpen({ assignedModerator: 'other' }, ME), false);
+  assert.strictEqual(canKeepOpen({ assignedModerator: 'other', channel: 'gateway' }, ME), false);
+  assert.strictEqual(canKeepOpen({ assignedModerator: 'me' }, ME), true);
 });
 
 console.log('\nمين بني آدم ومين أوتوميشن');

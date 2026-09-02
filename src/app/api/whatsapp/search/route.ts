@@ -30,6 +30,10 @@ const FIELDS = [
   'unreadCount', 'status', 'tags', 'assignedModerator', 'assignedModeratorName',
   'assignedModeratorId', 'clientClassification', 'brandId', 'escalated', 'aiPaused',
   'serviceWindowExpiresAt',
+  // حقول الملكية. من غيرها نتيجة البحث بتوصل بلا `ownerLocked`/`coveredBy`، يعني
+  // `ownerOf` بترجع للتعيين الجاري بدل المالك المقفول، والمودريتور اللي **بيغطّي**
+  // محادثة كان بيلاقيها مخفية في نتايج البحث رغم إنها ظاهرة له في القايمة.
+  'ownerModerator', 'ownerModeratorName', 'ownerLocked', 'needsCoverage', 'coveredBy',
 ];
 
 const PER_COLLECTION_LIMIT = 15;
