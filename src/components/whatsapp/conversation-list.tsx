@@ -16,6 +16,7 @@ import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
 import { resolveBrand } from '@/lib/gateway/brands';
 import { avatarColor } from '@/lib/whatsapp/avatar-color';
 import { useGatewayBrands } from '@/lib/gateway/use-gateway-brands';
+import { isCoverageView, visibilityReason, type OwnableConversation } from '@/lib/whatsapp/ownership';
 import { NewConversationDialog } from './new-conversation-dialog';
 
 export interface ConversationItem {
@@ -69,6 +70,13 @@ export interface ConversationItem {
   /** اتحوّلت من مين (يدوي أو تلقائي بعد خروج صاحبها). */
   transferredFrom?: string;
   transferredFromName?: string;
+  // ── التغطية ──────────────────────────────────────────────────────────────
+  // الحقول دي كانت ناقصة من النوع خالص، فالصف مكانش عنده أي طريقة يفرّق بين
+  // «محادثتي» و«محادثة زميلي ظاهرة لي عشان أغطّي» — المودريتور بيشوف شغل حد
+  // تاني من غير ما يعرف إنه شغل حد تاني ولا مين صاحبه.
+  needsCoverage?: boolean;
+  coveredBy?: string[] | string | null;
+  escalated?: boolean;
 }
 
 interface ConversationListProps {
@@ -84,6 +92,8 @@ interface ConversationListProps {
   channelFilter?: 'all' | WhatsAppChannel;
   onChannelFilterChange?: (filter: 'all' | WhatsAppChannel) => void;
   userId?: string;
+  /** لازم مع `userId` عشان الصف يحسب سبب الظهور ويرسم شارة «تغطية». */
+  userRole?: string;
   currentChannel?: WhatsAppChannel;
   onNewConversation?: (conversationId: string, channel: WhatsAppChannel) => void;
   onQuickReply?: (conversationId: string, phone: string, text: string) => void;
@@ -268,6 +278,7 @@ function ConversationListImpl({
   channelFilter,
   onChannelFilterChange,
   userId,
+  userRole,
   currentChannel,
   onNewConversation,
   onQuickReply,
@@ -817,6 +828,11 @@ function ConversationListImpl({
               const chConfig = conv.channel ? CHANNELS[conv.channel] : null;
               // Gateway rows show the BRAND badge (name + color) + a 🔗 gateway marker + the number.
               const gwBrand = conv.channel === 'gateway' ? resolveBrand(conv.brandId || 'unknown', gatewayBrands) : null;
+              // ليه الصف ده ظاهر لي؟ نفس الدالة اللي بتفلتر القايمة بالظبط، فالشارة
+              // مستحيل تختلف عن سبب الظهور الحقيقي. المشرف بيتستثنى: هو شايف كل حاجة
+              // فكل صف كان هيتوصم «تغطية» — والقايمة بتوريله اسم صاحبها أصلاً.
+              const coverage = userId && userRole === 'moderator'
+                && isCoverageView(visibilityReason(conv as OwnableConversation, { uid: userId, role: userRole }));
               return (
               <div
                 key={conv.id + (conv.channel || '')}
@@ -934,8 +950,37 @@ function ConversationListImpl({
                     </p>
                   </div>
                   <div className="flex items-center gap-1 mt-0.5">
+                    {/* التغطية: المودريتور بيشوف محادثة **مش بتاعته** عشان العميل مستني.
+                        من غير الشارة دي كان بيرد على عميل حد تاني وهو فاكرها بتاعته —
+                        وده اللي المالك شافه: «رسايل مودريتور بتاعت حد بتظهر لحد تاني».
+                        الاسم جنبها مقصود: اللي بيغطّي محتاج يعرف يرجّع لمين. */}
+                    {coverage && (
+                      <span
+                        className="text-[9px] px-1 rounded font-semibold shrink-0 bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300"
+                        title={`تغطية — المحادثة دي بتاعة ${conv.ownerModeratorName || conv.assignedModeratorName || 'زميل'}، ظاهرة لك عشان العميل مستني رد. الملكية والعمولة بتفضل لصاحبها.`}
+                      >
+                        🤝 تغطية
+                      </span>
+                    )}
+                    {/* متصعّدة: بطّلت تكون سبب ظهور (شوف ownership.ts) لكن فضلت
+                        معلومة مهمة — العميل طلب بني آدم أو الـAI وقف عن الرد. */}
+                    {conv.escalated && (
+                      <span
+                        className="text-[9px] px-1 rounded font-semibold shrink-0 bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300"
+                        title="متصعّدة — العميل محتاج موظف بشري والـ AI واقف عن الرد"
+                      >
+                        ⚠️ متصعّدة
+                      </span>
+                    )}
                     {conv.assignedModeratorName && (
-                      <p className="text-[11px] text-blue-500 dark:text-blue-400 truncate">
+                      <p className={cn(
+                        'text-[11px] truncate',
+                        // لما تكون تغطية، الاسم ده بتاع **حد تاني** — اللون الأزرق
+                        // (نفس لون «محادثتي») كان بيقرا كأنه اسمك إنت.
+                        coverage
+                          ? 'text-orange-600 dark:text-orange-400'
+                          : 'text-blue-500 dark:text-blue-400',
+                      )}>
                         ← {conv.assignedModeratorName}
                       </p>
                     )}

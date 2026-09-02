@@ -12,6 +12,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { resolveLidToPhone } from './waha-client';
 import { supersedeGatewaySuggestions } from './gateway-ai';
+import { isHumanSender } from '@/lib/whatsapp/ownership';
 import {
   normalizePhoneForConversationId,
   isLidJid,
@@ -541,7 +542,16 @@ export async function saveGatewayOutboundMessage(opts: {
       status: 'active',
     };
     if (convSnap.exists) {
-      tx.set(convRef, { ...common, messageCount: FieldValue.increment(1) }, { merge: true });
+      // ── استلام الملكية بالرد (سبتمبر 2026) ────────────────────────────────
+      // البوابة بقى عليها حصرية زي القناة الرسمية، فمحادثة **بلا صاحب** بتفضل
+      // ظاهرة للكل لحد ما حد يرد. أول رد بشري بياخدها، وساعتها بتختفي من عند
+      // الباقيين — نفس قاعدة `saveOutboundMessage` بالحرف عشان القناتين ما
+      // يختلفوش. محادثة ليها صاحب بالفعل ما بتتلمسش: الملكية عمرها ما تتنقل
+      // في السر.
+      const takeover = !convSnap.data()?.assignedModerator && isHumanSender(opts.sentBy)
+        ? { assignedModerator: opts.sentBy, assignedModeratorName: opts.sentByName ?? null }
+        : {};
+      tx.set(convRef, stripUndef({ ...common, ...takeover, messageCount: FieldValue.increment(1) }), { merge: true });
     } else {
       tx.set(convRef, stripUndef({
         ...common,

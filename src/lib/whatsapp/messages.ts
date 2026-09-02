@@ -1,7 +1,7 @@
 import { getDb, normalizePhone, stripPlus, Timestamp, FieldValue, type MessageContent } from './db';
 import { getMessagePreview, mimeToExtension, stripUndefined, parseMessageContent } from './message-helpers';
 import { findClientByPhone } from './conversations';
-import { isLocked, BUYER_COVERAGE_GRACE_MS, type OwnableConversation } from './ownership';
+import { isLocked, isHumanSender, BUYER_COVERAGE_GRACE_MS, type OwnableConversation } from './ownership';
 import { relayInboundToOwner } from './owner-relay';
 import { extractQuotedAmounts, quoteUpdate } from './quote-detect';
 import type { WhatsAppMessageType, WhatsAppMessageStatus } from '../types';
@@ -360,9 +360,11 @@ export async function saveOutboundMessage(data: {
     const convData = convSnap.data();
     // Is this a real person replying, as opposed to the AI or an automation? Used
     // both for lastHumanReplyAt below and for clearing the coverage queue.
+    // اتنقلت لـ`ownership.ts` عشان مسار البوابة يستخدم نفس التعريف بالحرف —
+    // القناتين بقى عليهم نفس نموذج الملكية، فلازم يجاوبوا نفس الإجابة على
+    // «ده بني آدم رد ولا أوتوميشن؟».
     const sb = data.sentBy || '';
-    const isHumanSender = !data.automated && !!sb && !sb.startsWith('ai') && !sb.endsWith('-system') &&
-      !['smart-follow-up', 'cross-sell', 'broadcast', 'scheduled', 'auto-follow-up', 'system'].includes(sb);
+    const isHumanReply = isHumanSender(sb, data.automated);
 
     const updateData: Record<string, unknown> = {
       lastMessage: preview,
@@ -378,7 +380,7 @@ export async function saveOutboundMessage(data: {
     // queue, and because it also flips lastMessageDirection to 'outbound' the
     // shift-escalation cron — which only scans inbound-last threads — could never put
     // them back. They would stay invisible to every moderator indefinitely.
-    if (isHumanSender) {
+    if (isHumanReply) {
       updateData.needsCoverage = false;
       updateData.coverageSince = null;
 
@@ -436,7 +438,7 @@ export async function saveOutboundMessage(data: {
     // handling human. A chat-panel reply doesn't set aiPaused/escalated, so this timestamp is the
     // recency signal the engine uses (mirrors the webhook's 6h handoff guard). AI/system senders are
     // excluded (they all start with 'ai' or end with '-system', plus the few named automations).
-    if (isHumanSender) updateData.lastHumanReplyAt = now;
+    if (isHumanReply) updateData.lastHumanReplyAt = now;
 
     // ── كشف السعر في رد المودريتور البشري ────────────────────────────────────
     //
@@ -454,7 +456,7 @@ export async function saveOutboundMessage(data: {
     // تاني وهتفوت مسار.
     //
     // مزلاج: بيتحط ومش بيتشال. رسالة بعدين من غير سعر مش بتلغي إن العميل شاف سعر.
-    if (isHumanSender && data.type === 'text') {
+    if (isHumanReply && data.type === 'text') {
       const quoted = extractQuotedAmounts((data.content as { text?: string })?.text || '');
       if (quoted.length > 0) {
         Object.assign(updateData, quoteUpdate(quoted, now));

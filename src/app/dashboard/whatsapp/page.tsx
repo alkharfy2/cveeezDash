@@ -77,6 +77,12 @@ function convSignature(c: ConversationItem): string {
     (x.stageOverride as string) ?? '',
     (x.hasReceivedQuote as boolean) ?? false,
     (x.optedOut as boolean) ?? false,
+    // حقول التغطية. من غيرها، محادثة بتتحوّل من «تغطية» لـ«بتاعتي» (أو العكس)
+    // بتفضل شايلة الشارة القديمة — التوقيع ما بيتغيّرش فـ`setSelectedConv` ما
+    // بتتنفّذش أصلاً. نفس فخ `ownerLocked` اللي فوق.
+    (x.needsCoverage as boolean) ?? false,
+    (x.escalated as boolean) ?? false,
+    ((x.coveredBy as string[] | string | null | undefined) ?? []).toString(),
     (x.serviceWindowExpiresAt as { seconds?: number } | undefined)?.seconds ?? 0,
     ((x.tags as string[]) ?? []).join(','),
   ].join('|');
@@ -956,6 +962,7 @@ export default function WhatsAppInboxPage() {
           channelFilter={channelFilter}
           onChannelFilterChange={setChannelFilter}
           userId={userId}
+          userRole={userRole}
           currentChannel={channelFilter !== 'all' ? channelFilter : 'cveeez'}
           onNewConversation={handleNewConversation}
           monthFilter={monthFilter}

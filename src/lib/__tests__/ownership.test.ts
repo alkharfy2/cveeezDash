@@ -14,7 +14,8 @@
 import assert from 'node:assert';
 import {
   canSeeConversation, ownerOf, isLocked, isReleasable, shouldRelayToOwner,
-  OFFLINE_HANDOFF_MS, BUYER_COVERAGE_GRACE_MS,
+  visibilityReason, isCoverageView, isHumanSender,
+  OFFLINE_HANDOFF_MS, BUYER_COVERAGE_GRACE_MS, COVERAGE_TTL_MS,
 } from '../whatsapp/ownership';
 
 let passed = 0;
@@ -49,26 +50,121 @@ ok('المدير بيشوف كل حاجة', () => {
   assert.strictEqual(canSeeConversation({ assignedModerator: 'other', ownerLocked: true, ownerModerator: 'other' }, BOSS), true);
 });
 
-console.log('\nالاستثناءات اللي كانت بره الدالة (الباگ)');
+console.log('\nالقنوات (سبتمبر 2026 — البوابة انضمت للحصرية)');
 
-ok('🔴 محادثة زميل **متصعّدة** تظهر — وتتفتح', () => {
-  // كانت بتعدّي فلتر القايمة inline وبيرفضها حارس الفتح.
-  assert.strictEqual(canSeeConversation({ assignedModerator: 'other', escalated: true }, ME), true);
+ok('🔴 البوابة بقى عليها ملكية — أرقام الموظفين الشخصية', () => {
+  // كانت `channel !== 'cveeez'` → ظاهرة للكل بلا أي فحص: 787 محادثة على أرقام
+  // واتساب شخصية كل مودريتور شايف بتاعت التاني، رغم إن `assignedModerator`
+  // متسجّل عليها من `assignGatewayConversation`.
+  assert.strictEqual(canSeeConversation({ assignedModerator: 'other', channel: 'gateway' }, ME), false);
+  assert.strictEqual(canSeeConversation({ assignedModerator: 'me', channel: 'gateway' }, ME), true);
+  assert.strictEqual(canSeeConversation({ channel: 'gateway' }, ME), true, 'بلا صاحب لسه متاحة للّي يلقطها');
 });
 
-ok('🔴 قنوات البوابة/الماسنجر/المبيعات مالهاش نموذج ملكية', () => {
-  // ده كان الأخطر: كل محادثات الزمايل على القنوات دي كانت تبان ومتتفتحش.
-  assert.strictEqual(canSeeConversation({ assignedModerator: 'other', channel: 'gateway' }, ME), true);
+ok('الماسنجر وبرومبت ماستر لسه مشتركين (قرار المالك)', () => {
   assert.strictEqual(canSeeConversation({ assignedModerator: 'other', channel: 'messenger' }, ME), true);
-  assert.strictEqual(canSeeConversation({ assignedModerator: 'other', channel: 'sales' }, ME), true);
+  assert.strictEqual(canSeeConversation({ assignedModerator: 'other', channel: 'promptmaster' }, ME), true);
 });
 
 ok('القناة الرسمية لسه محكومة بالحصرية', () => {
   assert.strictEqual(canSeeConversation({ assignedModerator: 'other', channel: 'cveeez' }, ME), false);
 });
 
+console.log('\nالتصعيد بطّل يكون باب رؤية');
+
+ok('🔴 `escalated` لوحده مش بيفتح محادثة زميل', () => {
+  // كان `if (c.escalated === true) return true` — والعَلَم ده عمره ما بيتمسح
+  // لما بني آدم يرد، فـ423 محادثة على الإنتاج بقت عامة للأبد.
+  assert.strictEqual(canSeeConversation({ assignedModerator: 'other', escalated: true }, ME), false);
+});
+
+ok('التصعيد لسه بيوصل — عن طريق `needsCoverage`', () => {
+  // كل مسار تصعيد في المشروع بيرفع الاتنين مع بعض، والفرق إن دي بتتمسح مع
+  // أول رد بشري. فشبكة الأمان اتحافظ عليها، بس بقى ليها نهاية.
+  assert.strictEqual(
+    canSeeConversation({ assignedModerator: 'other', escalated: true, needsCoverage: true }, ME),
+    true,
+  );
+});
+
 ok('التغطية بتفتح محادثة زميل', () => {
   assert.strictEqual(canSeeConversation({ assignedModerator: 'other', needsCoverage: true }, ME), true);
+});
+
+console.log('\nعمر التغطية (بتموت بعد 24 ساعة من آخر رسالة)');
+
+ok('🔴 محادثة سكتت من يومين بترجع لصاحبها', () => {
+  const now = 1_800_000_000_000;
+  const stale = {
+    assignedModerator: 'other',
+    needsCoverage: true,
+    lastMessageAt: { seconds: (now - COVERAGE_TTL_MS - 60_000) / 1000 },
+  };
+  assert.strictEqual(canSeeConversation(stale, ME, now), false);
+  assert.strictEqual(canSeeConversation(stale, BOSS, now), true, 'المدير لسه شايفها');
+});
+
+ok('عميل لسه بيكتب بيفضل مكشوف للتغطية', () => {
+  const now = 1_800_000_000_000;
+  const live = {
+    assignedModerator: 'other',
+    needsCoverage: true,
+    lastMessageAt: { seconds: (now - 60_000) / 1000 },
+  };
+  assert.strictEqual(canSeeConversation(live, ME, now), true);
+});
+
+ok('مستند من غير `lastMessageAt` ما بيتخفيش', () => {
+  // بيانات ناقصة مش سبب نخفي عميل.
+  assert.strictEqual(canSeeConversation({ assignedModerator: 'other', needsCoverage: true }, ME), true);
+});
+
+ok('العمر بيطبّق على `coveredBy` كمان', () => {
+  const now = 1_800_000_000_000;
+  const stale = {
+    assignedModerator: 'other',
+    coveredBy: ['me'],
+    lastMessageAt: { seconds: (now - COVERAGE_TTL_MS - 60_000) / 1000 },
+  };
+  assert.strictEqual(canSeeConversation(stale, ME, now), false);
+});
+
+console.log('\nسبب الظهور (اللي الشارة بتترسم منه)');
+
+ok('صاحبها مش بيتوصم «تغطية»', () => {
+  // لو الترتيب اتقلب، صاحب المحادثة كان هيشوف شارة «بتغطي حد» على شغله هو.
+  assert.strictEqual(visibilityReason({ assignedModerator: 'me', needsCoverage: true }, ME), 'owner');
+  assert.strictEqual(isCoverageView(visibilityReason({ assignedModerator: 'me', needsCoverage: true }, ME)), false);
+});
+
+ok('اللي بيغطّي بيتوصم «تغطية»', () => {
+  assert.strictEqual(visibilityReason({ assignedModerator: 'other', needsCoverage: true }, ME), 'coverage');
+  assert.strictEqual(visibilityReason({ assignedModerator: 'other', coveredBy: ['me'] }, ME), 'covered');
+  assert.strictEqual(isCoverageView(visibilityReason({ assignedModerator: 'other', needsCoverage: true }, ME)), true);
+});
+
+ok('بلا صاحب / AI مش «تغطية» — دي مش بتاعة حد أصلاً', () => {
+  assert.strictEqual(visibilityReason({}, ME), 'unassigned');
+  assert.strictEqual(visibilityReason({ assignedModerator: 'AI' }, ME), 'ai');
+  assert.strictEqual(isCoverageView(visibilityReason({ assignedModerator: 'AI' }, ME)), false);
+});
+
+ok('المخفية سببها `null`', () => {
+  assert.strictEqual(visibilityReason({ assignedModerator: 'other' }, ME), null);
+});
+
+console.log('\nمين بني آدم ومين أوتوميشن');
+
+ok('الـuid بني آدم، والأوتوميشن لأ', () => {
+  assert.strictEqual(isHumanSender('ZNsoZkD5FMOUOvDqASIR6QlXaT32'), true);
+  assert.strictEqual(isHumanSender('ai-gateway'), false, 'الـAI بتاع البوابة');
+  assert.strictEqual(isHumanSender('ai-auto-reply'), false);
+  assert.strictEqual(isHumanSender('escalation-system'), false);
+  assert.strictEqual(isHumanSender('smart-follow-up'), false);
+  assert.strictEqual(isHumanSender('broadcast'), false);
+  assert.strictEqual(isHumanSender(''), false);
+  assert.strictEqual(isHumanSender(undefined), false);
+  assert.strictEqual(isHumanSender('someuid', true), false, 'automated بيغلب');
 });
 
 console.log('\n🔴 التغطية بعد الرد (الباگ اللي المالك مسكه على الإنتاج)');
