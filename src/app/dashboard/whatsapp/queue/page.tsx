@@ -11,6 +11,7 @@ import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ArrowRight, Flame, Zap, ThermometerSun, Snowflake, MessageCircle, RefreshCw, Clock, Building2, GraduationCap, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { canSeeConversation, type OwnableConversation, type Viewer } from '@/lib/whatsapp/ownership';
 
 const ALLOWED_ROLES = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
 
@@ -33,6 +34,12 @@ interface QueueConversation {
   escalated?: boolean;
   status?: string;
   tags?: string[];
+  // حقول الملكية — لازمة عشان `canSeeConversation` تشتغل صح على الصفحة دي.
+  assignedModerator?: string;
+  ownerModerator?: string;
+  ownerLocked?: boolean;
+  needsCoverage?: boolean;
+  coveredBy?: string[] | string;
 }
 
 const LEVEL_CONFIG: Record<LeadLevel, {
@@ -149,6 +156,13 @@ export default function LeadTriagePage() {
             escalated: data.escalated as boolean | undefined,
             status: data.status as string | undefined,
             tags: (data.tags as string[] | undefined) || [],
+            // حقول الملكية. الصفحة دي بتقرا نفس المجموعة وبتعرض **نص آخر رسالة**،
+            // فلازم تعدّي على نفس قاعدة الحصرية بتاعت الإنبوكس بالحرف.
+            assignedModerator: data.assignedModerator as string | undefined,
+            ownerModerator: data.ownerModerator as string | undefined,
+            ownerLocked: data.ownerLocked as boolean | undefined,
+            needsCoverage: data.needsCoverage as boolean | undefined,
+            coveredBy: data.coveredBy as string[] | string | undefined,
           };
         });
         setConversations(items);
@@ -163,9 +177,21 @@ export default function LeadTriagePage() {
   }, [firestore, refreshTick]);
 
   // Bucket by lead level. Hide closed leads (sold/lost tags).
+  // هوية المشاهد لقاعدة الحصرية. المشرفين بيشوفوا كل حاجة زي الإنبوكس.
+  const viewer: Viewer | null = useMemo(() => {
+    const uid = (user as { uid?: string } | null)?.uid;
+    const role = (user as { role?: string } | null)?.role;
+    return uid && role ? { uid, role } : null;
+  }, [user]);
+
   const buckets = useMemo(() => {
     const by: Record<LeadLevel, QueueConversation[]> = { on_fire: [], hot: [], warm: [], cold: [] };
     for (const c of conversations) {
+      // الحصرية. الصفحة دي بتقرا نفس المجموعة **من غير أي فلتر ملكية** وبتعرض
+      // نص آخر رسالة، فمودريتور كان بيفتح «ترتيب أولوية المحادثات» من القايمة
+      // الجانبية ويقرا أحدث 150 محادثة في الشركة — اسم العميل ورقمه ونص آخر
+      // رسالة بعتها. نفس قاعدة الإنبوكس بالحرف.
+      if (viewer && !canSeeConversation(c as OwnableConversation, viewer)) continue;
       const tags = c.tags || [];
       if (tags.includes('purchased') || tags.includes('completed') || tags.includes('lost')) continue;
       if (c.escalated) continue; // Already with a human moderator handling escalation
@@ -187,7 +213,7 @@ export default function LeadTriagePage() {
       });
     }
     return by;
-  }, [conversations]);
+  }, [conversations, viewer]);
 
   const totalActive = buckets.on_fire.length + buckets.hot.length + buckets.warm.length + buckets.cold.length;
 

@@ -1,13 +1,14 @@
 // Admin-only export of WhatsApp conversation messages to a real .xlsx file
 // for manual offline AI review. Pure data export — no AI/API consumption.
 //
-// POST { adminUid, from, to, moderatorId? }  ->  .xlsx attachment
+// POST { from, to, moderatorId? }  ->  .xlsx attachment   (هوية الطالب من التوكن، مش من الجسم)
 //   from/to: YYYY-MM-DD (inclusive day range, Africa/Cairo)
 
 import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import * as XLSX from 'xlsx';
+import { requireOperator } from '@/lib/api-auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -43,23 +44,31 @@ function fmt(ts: unknown): string {
 
 export async function POST(req: NextRequest) {
   try {
-    const { adminUid, from, to, moderatorId, moderatorIds } = await req.json();
+    // ⚠️ الأمان هنا كان **مكسور تمامًا**: الروت كان بياخد `adminUid` من **جسم
+    // الطلب** ويسأل «هل الـuid ده أدمن؟». يعني اللي بيطلب هو اللي بيختار هويته.
+    // مفيش توكن كان بيتقرا ولا بيتتحقق منه أصلاً — فأي حد يعرف uid أي أدمن
+    // (ومجموعة `users` مقروءة لكل الموظفين) كان يقدر يسحب 50,000 رسالة من كل
+    // المحادثات بـ`fetch` واحد، من غير ما يكون مسجّل دخول من الأساس.
+    //
+    // `requireOperator` بيتحقق من التوكن فعلاً وبيرجّع الـuid **المتحقَّق منه**
+    // ودوره وحالة تفعيله. الدور بيتقاس على ده، مش على أي حاجة جاية من العميل.
+    const op = await requireOperator(req);
+    if (op instanceof NextResponse) return op;
+    if (op.role !== 'admin') {
+      return NextResponse.json({ error: 'التصدير للأدمن فقط' }, { status: 403 });
+    }
+
+    const { from, to, moderatorId, moderatorIds } = await req.json();
     // Accept a single id (legacy) or an array; empty = all moderators.
     const modSet = new Set<string>(
       [...(Array.isArray(moderatorIds) ? moderatorIds : []), ...(moderatorId ? [moderatorId] : [])]
         .filter(Boolean),
     );
-    if (!adminUid || !from || !to) {
-      return NextResponse.json({ error: 'adminUid, from, to required' }, { status: 400 });
+    if (!from || !to) {
+      return NextResponse.json({ error: 'from, to required' }, { status: 400 });
     }
 
     const db = getFirestore(getAdmin());
-
-    // Auth: caller must be an admin.
-    const adminDoc = await db.collection('users').doc(adminUid).get();
-    if (!adminDoc.exists || adminDoc.data()?.role !== 'admin') {
-      return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-    }
 
     const start = Timestamp.fromDate(new Date(`${from}T00:00:00+02:00`));
     const end = Timestamp.fromDate(new Date(`${to}T23:59:59+02:00`));

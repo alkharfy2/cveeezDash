@@ -2231,11 +2231,16 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               fromAd={!!conversation.ctwaClid}
             />
             <InternalNotes conversationId={conversation.id} userId={userId} channel={channel} />
-            <TransferDialog
-              conversationId={conversation.id}
-              currentModeratorId={conversation.assignedModeratorId}
-              channel={channel}
-            />
+            {/* نقل الملكية للإدارة بس. الزرار كان ظاهر لكل مودريتور، وهو
+                بينده روت  اللي بينقل حتى المحادثات المقفولة ببيع —
+                يعني كان بيدوس على حارس «فك الحصرية» اللي تحته بسطرين بالظبط. */}
+            {canUnlockOwnership && (
+              <TransferDialog
+                conversationId={conversation.id}
+                currentModeratorId={conversation.assignedModeratorId}
+                channel={channel}
+              />
+            )}
             {conversation.ownerLocked && canUnlockOwnership && (
               <UnlockOwnershipButton
                 conversationId={conversation.id}
@@ -3503,12 +3508,16 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               <span className="text-sm font-medium">ملاحظات داخلية</span>
             </div>
             <div className="flex items-center gap-3 px-3 py-2 rounded-lg">
-              <TransferDialog
-                conversationId={conversation.id}
-                currentModeratorId={conversation.assignedModeratorId}
-                channel={channel}
-              />
-              <span className="text-sm font-medium">تحويل لموديريتر آخر</span>
+              {canUnlockOwnership && (
+                <>
+                  <TransferDialog
+                    conversationId={conversation.id}
+                    currentModeratorId={conversation.assignedModeratorId}
+                    channel={channel}
+                  />
+                  <span className="text-sm font-medium">تحويل لموديريتر آخر</span>
+                </>
+              )}
             </div>
             {conversation.ownerLocked && canUnlockOwnership && (
               <div className="flex items-center gap-3 px-3 py-2 rounded-lg">

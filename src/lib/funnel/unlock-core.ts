@@ -50,6 +50,11 @@ export interface UnlockRequest {
   amountEgp: number;
   /** Who confirmed the money — a staff name, or the machine's identity. */
   byName: string;
+  /**
+   * uid اللي أكّد الفلوس. **مطلوب في مسار الموظف** — بيتكتب كـ`sentBy` وبالتالي
+   * بيبقى صاحب المحادثة. `byName` للعرض بس (شوف `sentBy` تحت).
+   */
+  byUid?: string;
   /** True when the machine (not a person) verified the receipt. */
   auto?: boolean;
   paymentMethod?: string | null;
@@ -191,7 +196,21 @@ export async function performCvUnlock(req: UnlockRequest): Promise<UnlockOutcome
       // the funnel+AI for 12h) and reassign the thread to a non-existent
       // "moderator", orphaning the client right after their purchase. The
       // staff path SHOULD read as human: a person really did press the button.
-      const sentBy = req.auto ? 'ai-funnel-unlock' : `staff:${req.byName}`;
+      // ⚠️ كان `staff:${req.byName}` — **اسم عربي للعرض** مش uid. والاسم ده
+      // بيعدّي من `isHumanSender`، ومحادثات الفانل مملوكة لـ'AI'، فـ
+      // `saveOutboundMessage` كان بيكتب `assignedModerator: 'staff:محمد جرجس'`
+      // وبعدها `lockConversationOwnership` بيقفلها على نفس النص.
+      //
+      // النتيجة على عميل **دافع وتم تسليمه**: `ownerOf` بترجع نص مش بتاع أي
+      // مستخدم، فالمحادثة تبقى مخفية عن كل المودريتورز — بما فيهم اللي باع —
+      // والصف لسه مكتوب عليه «AI (الفلو)» فمحدش يعرف. والتعليق اللي فوق كان
+      // بيوصف الكارثة دي بالحرف («orphaning the client right after their
+      // purchase») وبيحمي منها في مسار الـauto بس.
+      //
+      // الـuid بيحقق الغرضين: بيتقرا كبني آدم (فبيختم `lastHumanReplyAt` ويسكّت
+      // الفانل 12 ساعة زي ما المفروض)، وفي نفس الوقت ملكية صحيحة لشخص حقيقي.
+      // من غير uid بنرجع لهوية الآلة — أحسن من إننا نيتّم عميل دافع.
+      const sentBy = req.auto || !req.byUid ? 'ai-funnel-unlock' : req.byUid;
 
       const send = async (b64: string, mime: string, filename: string, caption?: string) => {
         const mediaId = await api.uploadMedia(Buffer.from(b64, 'base64'), mime, filename);

@@ -8,6 +8,7 @@ import { Loader2, Download, FileSpreadsheet } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { isActiveUser } from '@/lib/users';
+import { apiFetch } from '@/lib/api-client';
 
 const ALLOWED_ROLES = ['admin'];
 
@@ -70,10 +71,10 @@ export default function ConversationsExportPage() {
     setBusy(true);
     setMsg(null);
     try {
-      const res = await fetch('/api/admin/conversations-export', {
+      const res = await apiFetch('/api/admin/conversations-export', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ adminUid: uid, from, to, moderatorIds: [...selectedMods] }),
+        body: JSON.stringify({ from, to, moderatorIds: [...selectedMods] }),
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));

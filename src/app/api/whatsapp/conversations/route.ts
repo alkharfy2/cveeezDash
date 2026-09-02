@@ -40,6 +40,10 @@ export async function PATCH(request: NextRequest) {
         if (!moderatorId || !moderatorName) {
           return NextResponse.json({ error: 'moderatorId و moderatorName مطلوبان' }, { status: 400 });
         }
+        // نقل الملكية للإدارة بس — شوف التعليق على `transfer` تحت.
+        if (!MANAGER_ROLES.has(op.role) && moderatorId !== op.uid) {
+          return NextResponse.json({ error: 'تعيين محادثة لشخص تاني للإدارة فقط' }, { status: 403 });
+        }
         await assignModerator(conversationId, moderatorId, moderatorName);
         break;
       case 'toggleAiPause': {
@@ -155,6 +159,15 @@ export async function PATCH(request: NextRequest) {
       case 'transfer': {
         if (!moderatorId || !moderatorName) {
           return NextResponse.json({ error: 'moderatorId و moderatorName مطلوبان' }, { status: 400 });
+        }
+        // ⚠️ ده كان `requireOperator` وبس — يعني أي مودريتور كان يقدر ينده الروت
+        // ده بنفسه وينقل ملكية محادثة زميله **المقفولة ببيع** لنفسه، وياخد العميل
+        // والعمولة. وده كان بيدوس على الحارس اللي تحت بـ60 سطر بالظبط: فك الحصرية
+        // مقصور على الإدارة عشان «لو المودريتور قدر يفك القفل بنفسه، مكانش القفل
+        // هيبقى قفل» — والتحويل كان بيوصل لنفس النتيجة من باب مفتوح.
+        // وأسوأ حاجة إن الملاحظة اللي بتتكتب تحت بتسجّل السرقة كأنها تحويل شرعي.
+        if (!MANAGER_ROLES.has(op.role)) {
+          return NextResponse.json({ error: 'تحويل المحادثات للإدارة فقط' }, { status: 403 });
         }
         const { getFirestore: getFsTrans, Timestamp: TsTrans } = await import('firebase-admin/firestore');
         const dbTrans = getFsTrans();

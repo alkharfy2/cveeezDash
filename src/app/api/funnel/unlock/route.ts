@@ -40,6 +40,7 @@ export async function POST(request: NextRequest) {
     paymentRef: String(body?.paymentRef || '').trim(),
     amountEgp: Number(body?.amountEgp),
     byName: op.name,
+    byUid: op.uid,   // الملكية بتتكتب من ده — الاسم للعرض بس
   });
 
   if (!res.ok) {

@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
-import { getAuth } from 'firebase-admin/auth';
 import { getClientForConversation } from '@/lib/whatsapp/analytics';
 import * as XLSX from 'xlsx';
+import { requireOperator } from '@/lib/api-auth';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -55,9 +55,13 @@ export async function POST(request: NextRequest) {
     const app = getAdminApp();
     const db = getFirestore(app);
 
-    const idToken = request.headers.get('authorization')?.replace('Bearer ', '');
-    if (!idToken) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    await getAuth(app).verifyIdToken(idToken);
+    // ⚠️ ده كان بيتحقق من التوكن وبيرمي النتيجة في الأرض: مفيش فحص دور ولا ملكية.
+    // يعني **أي** حساب مسجّل دخول — بما فيهم حساب عميل بدور `client` — كان يقدر
+    // يبعت `{conversationId}` وياخد ملف إكسل فيه بيانات العميل كاملة و1000 رسالة
+    // من المحادثة والتاسكات بأسعارها. ولأن رقم المحادثة هو **رقم موبايل العميل**،
+    // كان ينفع يتمشّى على النطاق ويسحب قاعدة العملاء كلها.
+    const op = await requireOperator(request);
+    if (op instanceof NextResponse) return op;
 
     const body = await request.json().catch(() => ({}));
     const { conversationId } = body;
