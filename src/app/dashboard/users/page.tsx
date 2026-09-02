@@ -71,6 +71,7 @@ import {
   CheckCircle2,
   Ban,
   Loader2,
+  RefreshCw,
   ArrowUpDown,
   UserCheck,
 } from 'lucide-react';
@@ -385,6 +386,46 @@ export default function UsersPage() {
   const { data: currentUserData, loading: currentUserLoading } = useCollection<UserType>(currentUserQuery);
   const currentUser = currentUserData?.[0];
   const isAdmin = currentUser?.role === 'admin';
+
+  /**
+   * إعادة توزيع محادثات الموظفين اللي مبقوش شغالين.
+   *
+   * خطوتين عن قصد: تجربة بلا كتابة الأول عشان الأدمن يشوف كام محادثة وكام عميل
+   * مستني، وبعدين تأكيد. ده مش زرار بيتداس بالغلط — بيغيّر ملكية مئات المحادثات.
+   */
+  const [reassigning, setReassigning] = useState(false);
+  const reassignOrphaned = useCallback(async () => {
+    setReassigning(true);
+    try {
+      const preview = await apiFetch('/api/admin/reassign-orphaned').then(r => r.json());
+      if (!preview?.ok) throw new Error(preview?.error || 'فشل الفحص');
+      if (preview.planned === 0) {
+        toast({ title: 'مفيش حاجة تتوزّع', description: 'كل المحادثات مع موظفين شغالين.' });
+        return;
+      }
+      const ok = window.confirm(
+        `${preview.orphanedTotal} محادثة مع موظفين مش شغالين، منهم ${preview.customersWaiting} عميل مستني رد.\n\n`
+        + `هيتوزّع ${preview.planned} محادثة على ${preview.activeModerators} مودريتور نشط.\n\n`
+        + 'العمولة والإيراد مش هيتغيروا — دي بتتحسب من سجل المبيعات مش من ملكية المحادثة.\n\n'
+        + 'تكمّل؟',
+      );
+      if (!ok) return;
+      const res = await apiFetch('/api/admin/reassign-orphaned?dry=0', { method: 'POST' }).then(r => r.json());
+      if (!res?.ok) throw new Error(res?.error || 'فشل التوزيع');
+      toast({
+        title: `تم توزيع ${res.written} محادثة`,
+        description: `على ${res.activeModerators} مودريتور. كل محادثة عليها سجل «متحوّلة من».`,
+      });
+    } catch (e) {
+      toast({
+        variant: 'destructive',
+        title: 'فشل التوزيع',
+        description: e instanceof Error ? e.message : 'خطأ غير متوقع',
+      });
+    } finally {
+      setReassigning(false);
+    }
+  }, [toast]);
   const myUid = user?.uid;
 
   // All users (live).
@@ -682,6 +723,20 @@ export default function UsersPage() {
           <Button variant="outline" onClick={exportToCSV} className="min-h-[42px]">
             <Download className="h-4 w-4 ml-2" />
             تصدير CSV
+          </Button>
+          {/* محادثات الموظفين الخارجين. التعطيل بقى بيوزّعها أوتوماتيك، بس ده
+              الردم الأثري لأي حد اتعطّل قبل كده — ومخرج يدوي لو التوزيع اللحظي
+              فشل. بيبدأ بتجربة بلا كتابة عشان الأدمن يشوف الرقم الأول. */}
+          <Button
+            variant="outline"
+            onClick={reassignOrphaned}
+            disabled={reassigning}
+            className="min-h-[42px]"
+          >
+            {reassigning
+              ? <Loader2 className="h-4 w-4 ml-2 animate-spin" />
+              : <RefreshCw className="h-4 w-4 ml-2" />}
+            توزيع محادثات الخارجين
           </Button>
           <Button onClick={() => router.push('/dashboard/users/add')} className="min-h-[42px]">
             <UserPlus className="h-4 w-4 ml-2" />

@@ -153,35 +153,15 @@ ok('المخفية سببها `null`', () => {
   assert.strictEqual(visibilityReason({ assignedModerator: 'other' }, ME), null);
 });
 
-console.log('\nصاحبها ساب الشغل — أخطر فشل: مخفية عن الكل');
+console.log('\nصاحبها ساب الشغل — بيتحل بإعادة التوزيع مش بالمشاركة');
 
-const ACTIVE = new Set(['me', 'other']);
-const ME_A = { uid: 'me', role: 'moderator', activeOwners: ACTIVE as ReadonlySet<string> };
-
-ok('🔴 محادثة صاحبها متعطّل بترجع للبركة المشتركة', () => {
-  // على الإنتاج (2 سبتمبر 2026): 380 من 800 محادثة صاحبها موظف متعطّل، و42
-  // منهم العميل مستني رد — من ضمنهم عميلة **دافعة** بعتت في نفس اليوم.
-  assert.strictEqual(canSeeConversation({ assignedModerator: 'quit-guy' }, ME_A), true);
-  assert.strictEqual(visibilityReason({ assignedModerator: 'quit-guy' }, ME_A), 'orphaned');
-});
-
-ok('البوابة كمان — ودي أهم واحدة، لأنها مالهاش تغطية خالص', () => {
-  // مفيش سطر واحد في المشروع بيكتب `needsCoverage` على gateway_conversations،
-  // فمن غير الباب ده محادثة بوابة صاحبها ساب الشغل مخفية عن الكل للأبد.
-  assert.strictEqual(
-    canSeeConversation({ assignedModerator: 'quit-guy', channel: 'gateway' }, ME_A),
-    true,
-  );
-});
-
-ok('الموظف النشط لسه محتفظ بحصريته', () => {
-  assert.strictEqual(canSeeConversation({ assignedModerator: 'other' }, ME_A), false);
-  assert.strictEqual(canSeeConversation({ assignedModerator: 'me' }, ME_A), true);
-});
-
-ok('من غير `activeOwners` الفحص بيتخطى (مش بيفتح كل حاجة)', () => {
-  // القايمة لسه بتتحمّل → ما نفتحش نص الإنبوكس للحظة على «يتيمة».
+ok('محادثة صاحبها متعطّل بتفضل مخفية — البركة المشتركة اتشالت بقرار المالك', () => {
+  // نسخة سابقة كانت بترجّعها للكل (سبب ظهور `orphaned`). المالك رفض أي بركة
+  // مشتركة، فالحل الحقيقي بقى في `lib/whatsapp/reassign-orphaned.ts`: المحادثة
+  // بتتوزّع على مودريتور شغال **لحظة التعطيل**. الاختبار ده بيثبّت إن مفيش باب
+  // مشترك رجع من ورا.
   assert.strictEqual(canSeeConversation({ assignedModerator: 'quit-guy' }, ME), false);
+  assert.strictEqual(canSeeConversation({ assignedModerator: 'quit-guy', channel: 'gateway' }, ME), false);
 });
 
 console.log('\nالمحادثة المفتوحة ما بتتقفلش في وش صاحبها (canKeepOpen)');

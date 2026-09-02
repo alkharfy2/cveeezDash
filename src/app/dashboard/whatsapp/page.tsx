@@ -293,15 +293,9 @@ export default function WhatsAppInboxPage() {
     if (userRole === 'moderator') setMyConvsOnly(false);
   }, [userRole]);
 
-  // Active moderators — one-time read, no live listener.
-  //
-  // ⚠️ كان `userRole !== 'admin'` يعني مقصور على الأدمن (بيستخدمه في فلتر
-  // «اعرض شغل مودريتور معيّن»). بقى بيتحمّل لكل المودريتورز كمان لأن مجموعة
-  // الـuids النشطة هي شبكة الأمان اللي بتمنع أسوأ فشل في نظام الحصرية: محادثة
-  // صاحبها ساب الشغل تفضل مخفية عن الكل للأبد (شوف `activeOwners` في
-  // `ownership.ts`). قراءة واحدة لكل فتح صفحة على ~38 مستند مستخدم.
+  // Admin-only: load active moderators once (one-time read, no live listener).
   useEffect(() => {
-    if (!firestore || !userRole) return;
+    if (!firestore || userRole !== 'admin') return;
     let cancelled = false;
     (async () => {
       try {
@@ -319,23 +313,6 @@ export default function WhatsAppInboxPage() {
     })();
     return () => { cancelled = true; };
   }, [firestore, userRole]);
-
-  /**
-   * مجموعة أصحاب المحادثات المسموح لهم يفضلوا ماسكينها.
-   *
-   * المودريتورز النشطين + **المشاهد نفسه**: الأدوار الإدارية (أدمن/قائد فريق)
-   * بتردّ على محادثات وبتاخد ملكيتها من `saveOutboundMessage`، وهي مش في قايمة
-   * المودريتورز — فمن غير إضافة المشاهد كان الأدمن يفقد محادثاته هو.
-   *
-   * `undefined` طول ما القايمة لسه بتتحمّل: `visibilityReason` بتتخطى الفحص
-   * ساعتها بدل ما تفتح نص الإنبوكس للحظة على «يتيمة» وهي مش يتيمة.
-   */
-  const activeOwners = useMemo(() => {
-    if (activeModerators.length === 0) return undefined;
-    const s = new Set(activeModerators.map(m => m.id));
-    if (userId) s.add(userId);
-    return s as ReadonlySet<string>;
-  }, [activeModerators, userId]);
 
   // Real-time conversations listener (Cveeez) — platform-aware + ownership-scoped
   useEffect(() => {
@@ -846,7 +823,7 @@ export default function WhatsAppInboxPage() {
         // بيمنع **فتح** محادثة مش بتاعتك مكانش عارف بيها — فالصف كان يبان
         // ويتقفل أول ما تدوس عليه. اتنقلوا جوّه `canSeeConversation` نفسها،
         // فالقايمة والفتح بينادوا نفس القاعدة بالحرف.
-        if (!canSeeConversation(c as OwnableConversation, { uid: userId, role: userRole, activeOwners })) return false;
+        if (!canSeeConversation(c as OwnableConversation, { uid: userId, role: userRole })) return false;
         // «محادثاتي بس» بقى تصفية فوق الحصرية: يخفي كمان اللي لسه بلا صاحب
         // واللي بتاعت الـAI، فالمودريتور يركّز على شغله هو.
         if (myConvsOnly) {
@@ -867,7 +844,7 @@ export default function WhatsAppInboxPage() {
     // presence heartbeat writes users/{uid}, which re-fires the useUser snapshot with
     // a brand-new object identity. Depending on `user` therefore rebuilt and re-sorted
     // this whole array ~720×/day for data that never changed.
-  }, [conversations, salesConversations, messengerConversations, gatewayConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, allowedBrandsKey, isPhoneLookup, searchResults, activeOwners]);
+  }, [conversations, salesConversations, messengerConversations, gatewayConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, allowedBrandsKey, isPhoneLookup, searchResults]);
 
   // Per-brand access guard (Phase-6): a scoped moderator can NEVER open a conversation outside their
   // brands — including via a ?conversation= deep-link that bypasses the filtered list. Covers every
@@ -891,10 +868,10 @@ export default function WhatsAppInboxPage() {
     //
     // و`canKeepOpen` مش `canSeeConversation`: المحادثة المفتوحة قدامه مش بتتقفل
     // لمجرد إن عمر التغطية عدّى وهو بيكتب — العمر بيمنع الظهور، مش بيسحب من إيد حد.
-    if (userId && !isPhoneLookup && !canKeepOpen(selectedConv as OwnableConversation, { uid: userId, role: userRole, activeOwners })) {
+    if (userId && !isPhoneLookup && !canKeepOpen(selectedConv as OwnableConversation, { uid: userId, role: userRole })) {
       setSelectedConv(null);
     }
-  }, [selectedConv, user, userRole, userId, isPhoneLookup, activeOwners]);
+  }, [selectedConv, user, userRole, userId, isPhoneLookup]);
 
   // useCallback on all three handlers is what makes the React.memo on
   // ConversationList / ChatPanel actually do anything — a fresh arrow function per

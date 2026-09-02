@@ -65,5 +65,28 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  return NextResponse.json({ success: true, authUpdated: true });
+  // ── محادثات الموظف الخارج ───────────────────────────────────────────────
+  // التعطيل بيقفل الحساب، بس محادثاته بتفضل مكتوبة باسمه — و`ownerOf` بترجع uid
+  // مش بتاع حد شغال، فمفيش مودريتور بيطابقه والمحادثة تبقى **مخفية عن الجميع**.
+  // ده اتقاس على الإنتاج: 380 من 800 محادثة في نافذة الإنبوكس صاحبها متعطّل،
+  // و42 منهم عميل مستني رد — من ضمنهم عميلة دافعة بتشتكي من التأخير.
+  //
+  // بنعيد التوزيع هنا عشان الفجوة بين «اتعطّل» و«محادثاته لقت صاحب» تبقى صفر،
+  // بدل ما نستنى الأدمن يفتكر يشغّل الروت بإيده.
+  //
+  // مش بنفشّل التعطيل لو ده وقع: قفل الحساب هو المطلوب الأساسي وقد اتنفّذ خلاص،
+  // والتوزيع ينفع يتعاد من `/api/admin/reassign-orphaned` في أي وقت.
+  let reassigned: number | null = null;
+  if (!isActive) {
+    try {
+      const { reassignOrphanedConversations } = await import('@/lib/whatsapp/reassign-orphaned');
+      const r = await reassignOrphanedConversations({ dryRun: false, onlyOwner: uid, db });
+      reassigned = r.written;
+      console.log(`[set-user-active] ${uid} اتعطّل — ${r.written} محادثة اتوزّعت`);
+    } catch (e) {
+      console.error('[set-user-active] reassign failed (non-fatal)', e);
+    }
+  }
+
+  return NextResponse.json({ success: true, authUpdated: true, reassigned });
 }

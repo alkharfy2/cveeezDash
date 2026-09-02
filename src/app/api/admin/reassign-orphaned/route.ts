@@ -1,0 +1,48 @@
+/**
+ * إعادة توزيع محادثات الموظفين اللي مبقوش شغالين — الواجهة الإدارية.
+ * كل المنطق في `src/lib/whatsapp/reassign-orphaned.ts` عشان مسار التعطيل ينده
+ * نفس الكود بالحرف بدل نسخة تانية.
+ *
+ * GET             — تجربة (عدّ وتقرير، مفيش أي كتابة)
+ * POST ?dry=0     — التنفيذ الفعلي
+ */
+import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from '@/lib/api-auth';
+import { getAdminDb } from '@/lib/firebase-admin';
+import { reassignOrphanedConversations } from '@/lib/whatsapp/reassign-orphaned';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 300;
+
+export async function GET(req: NextRequest) {
+  return run(req, true);
+}
+
+export async function POST(req: NextRequest) {
+  return run(req, req.nextUrl.searchParams.get('dry') !== '0');
+}
+
+async function run(req: NextRequest, dry: boolean) {
+  const op = await requireOperator(req);
+  if (op instanceof NextResponse) return op;
+  if (op.role !== 'admin') {
+    return NextResponse.json({ error: 'إعادة التوزيع للأدمن فقط' }, { status: 403 });
+  }
+
+  try {
+    const onlyOwner = req.nextUrl.searchParams.get('owner') || undefined;
+    const result = await reassignOrphanedConversations({ dryRun: dry, onlyOwner, db: getAdminDb() });
+    return NextResponse.json({
+      ok: true,
+      ...result,
+      note: dry
+        ? 'تجربة بس — مفيش أي كتابة حصلت. ابعت POST بـ?dry=0 للتنفيذ.'
+        : 'اتنفّذ. كل محادثة عليها transferredFrom + transferReason=owner_inactive.',
+    });
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    console.error('[reassign-orphaned] error:', error);
+    return NextResponse.json({ error }, { status: 500 });
+  }
+}
