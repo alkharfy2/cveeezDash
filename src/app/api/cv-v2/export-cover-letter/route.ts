@@ -48,6 +48,7 @@ async function launchBrowser() {
   });
 }
 import { wrapCvHtml } from '@/lib/cv-v2/render/cv-html';
+import { loadStaticMarkupRenderer } from '@/lib/cv-v2/render/static-markup';
 import { ProfileSchema } from '@/lib/cv-v2/schema';
 import type { Profile } from '@/lib/cv-v2';
 import { adminAuth } from '@/firebase/admin-config';
@@ -137,14 +138,22 @@ export async function POST(req: NextRequest) {
     const showWatermark = ent.features.pdf_no_watermark !== true;
 
     const origin = req.nextUrl.origin;
-    // Next's app bundler rejects `react-dom/server` anywhere it can statically
-    // see it — including a literal dynamic import. A COMPUTED specifier can't
-    // be traced by Turbopack, so this is the working escape hatch for
-    // SSR-to-string inside a Node Route Handler (server-only, safe here).
-    const rdsSpecifier = ['react-dom', 'server'].join('/');
-    const { renderToStaticMarkup } = (await import(
-      /* webpackIgnore: true */ /* turbopackIgnore: true */ rdsSpecifier
-    )) as typeof import('react-dom/server');
+    /**
+     * Load a react-dom/server that speaks the SAME element dialect as the React
+     * that builds the tree below — see loadStaticMarkupRenderer's own note.
+     *
+     * This route used to hardcode the computed `react-dom/server` specifier,
+     * which under a built Next app resolves node_modules' React 18 renderer
+     * while the app graph's React is Next's vendored 19. React 19 stamps
+     * elements `Symbol.for('react.transitional.element')`, React 18 expects
+     * `Symbol.for('react.element')`, so every element was rejected and the
+     * route answered 500 with the detail the panel then displayed verbatim:
+     * "Objects are not valid as a React child (found: object with keys
+     * {$$typeof, type, key, ref, props})". That is why cover-letter PDF
+     * download was dead in production while the CV PDF (which already used the
+     * shared loader) worked.
+     */
+    const { renderToStaticMarkup } = await loadStaticMarkupRenderer();
     // Watermark is drawn by wrapCvHtml as a position:fixed corner badge, which
     // Chromium print mode repeats on every page. We pass showWatermark:false to
     // CoverLetterDocument so its inner tree doesn't draw its own (legacy)

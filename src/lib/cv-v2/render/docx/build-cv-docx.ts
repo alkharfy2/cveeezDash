@@ -86,10 +86,52 @@ const PAGE_MARGIN_TWIPS = 1080; // 0.75in — ATS-friendly per 2026 Jobscan guid
 // actual page size (same synchronous-build contract as docIsRtl below).
 let tabRightPos = PAGE_TWIPS.a4.width - 2 * PAGE_MARGIN_TWIPS;
 
+/** Does this string contain Arabic script? (0600-06FF and supplemental.) */
+function hasArabic(text: string): boolean {
+  return /[؀-ۿ]/.test(text);
+}
+
 /** Pick the right font based on whether a string contains Arabic. */
 function fontFor(text: string): string {
-  // Arabic Unicode range: 0600-06FF (and supplemental)
-  return /[؀-ۿ]/.test(text) ? FONTS.arabic : FONTS.latin;
+  return hasArabic(text) ? FONTS.arabic : FONTS.latin;
+}
+
+/**
+ * COMPLEX-SCRIPT run properties for Arabic text. This is what stops Word
+ * printing an Arabic name backwards.
+ *
+ * Word does not infer run direction from the characters. A run with no
+ * `<w:rtl/>` is laid out as a left-to-right run, so an Arabic string comes out
+ * in visual reverse ("رؤى جمال" printed as "جمال رؤى") and any punctuation at a
+ * run boundary — the "الجنسية: مصري" colon — lands on the wrong side. The
+ * paragraph-level `bidirectional` flag alone does NOT fix it: that sets the
+ * paragraph's base direction, while `w:rtl` sets the RUN's.
+ *
+ * `w:rtl` has a second consequence that has to be handled in the same place:
+ * once a run is complex-script, Word reads its size from `w:szCs` and its bold
+ * from `w:bCs`, ignoring the Latin `w:sz`/`w:b`. Setting rightToLeft without
+ * mirroring those would have silently dropped every Arabic run to Word's
+ * default 10pt complex-script size — the 22pt name included.
+ *
+ * Latin runs are returned untouched: flagging an email address or a phone
+ * number RTL would reverse THOSE.
+ */
+function complexScriptProps(text: string, opts: Partial<IRunOptions>): Partial<IRunOptions> {
+  if (!hasArabic(text)) return opts;
+  return {
+    ...opts,
+    rightToLeft: true,
+    ...(opts.size !== undefined ? { sizeComplexScript: opts.size } : {}),
+    ...(opts.bold !== undefined ? { boldComplexScript: opts.bold } : {}),
+  };
+}
+
+/**
+ * The one TextRun factory. Everything in this file goes through it so a run can
+ * never be built without the complex-script treatment above.
+ */
+function textRun(text: string, opts: Partial<IRunOptions> = {}): TextRun {
+  return new TextRun({ text, font: fontFor(text), ...complexScriptProps(text, opts) });
 }
 
 /**
@@ -114,27 +156,13 @@ function hrefFor(value: string | null | undefined, kind: 'url' | 'email' = 'url'
 function hyperlink(text: string, url: string, opts: Partial<IRunOptions> = {}): ExternalHyperlink {
   return new ExternalHyperlink({
     link: url,
-    children: [
-      new TextRun({
-        text,
-        font: fontFor(text),
-        size: SIZES.body,
-        style: 'Hyperlink',
-        ...opts,
-      }),
-    ],
+    children: [textRun(text, { size: SIZES.body, style: 'Hyperlink', ...opts })],
   });
 }
 
 /** Helper: build a single TextRun with sensible defaults. */
 function run(text: string, opts: Partial<IRunOptions> = {}): TextRun {
-  return new TextRun({
-    text,
-    font: fontFor(text),
-    size: SIZES.body,
-    color: COLORS.body,
-    ...opts,
-  });
+  return textRun(text, { size: SIZES.body, color: COLORS.body, ...opts });
 }
 
 /** Section heading — same renderer for every section so they're visually identical. */
@@ -179,9 +207,7 @@ function sectionHeading(label: string): Paragraph {
     spacing: { before: 280, after: 120 },
     ...rtlParaProps(),
     children: [
-      new TextRun({
-        text: label.toUpperCase(),
-        font: fontFor(label),
+      textRun(label.toUpperCase(), {
         size: SIZES.sectionHeading,
         bold: true,
         color: COLORS.heading,
@@ -227,14 +253,7 @@ function titleDatesPara(
             ]
           : []),
         ...(dates
-          ? [
-              new TextRun({
-                text: `\t${dates}`,
-                font: fontFor(dates),
-                size: SIZES.small,
-                color: COLORS.muted,
-              }),
-            ]
+          ? [textRun(`\t${dates}`, { size: SIZES.small, color: COLORS.muted })]
           : []),
       ],
     }),
@@ -347,34 +366,30 @@ export async function buildCvDocx(
   // ── Header — name, title, contact (always first, before the ordered body) ──
   const name = pickBilingual(profile.fullName, language) || (isAr ? 'سيرة ذاتية' : 'Curriculum Vitae');
   const jobTitle = pickBilingual(profile.jobTitle, language);
+  /**
+   * The three header paragraphs are CENTRED, so they cannot use rtlParaProps()
+   * (which stamps alignment: START). They still need the paragraph-level
+   * `bidirectional` flag on an Arabic document — without it the paragraph's
+   * base direction is LTR, which decides where the neutral characters between
+   * runs land: the "  •  " separators in the contact line, and any punctuation
+   * beside the name. Every other paragraph in the file already sets it.
+   */
+  const centredParaProps = docIsRtl
+    ? { alignment: AlignmentType.CENTER, bidirectional: true }
+    : { alignment: AlignmentType.CENTER };
   children.push(
     new Paragraph({
-      alignment: AlignmentType.CENTER,
+      ...centredParaProps,
       spacing: { after: 60 },
-      children: [
-        new TextRun({
-          text: name,
-          font: fontFor(name),
-          size: SIZES.name,
-          bold: true,
-          color: COLORS.heading,
-        }),
-      ],
+      children: [textRun(name, { size: SIZES.name, bold: true, color: COLORS.heading })],
     }),
   );
   if (jobTitle) {
     children.push(
       new Paragraph({
-        alignment: AlignmentType.CENTER,
+        ...centredParaProps,
         spacing: { after: 80 },
-        children: [
-          new TextRun({
-            text: jobTitle,
-            font: fontFor(jobTitle),
-            size: SIZES.jobTitle,
-            color: COLORS.muted,
-          }),
-        ],
+        children: [textRun(jobTitle, { size: SIZES.jobTitle, color: COLORS.muted })],
       }),
     );
   }
@@ -402,12 +417,7 @@ export async function buildCvDocx(
     contactChildren.push(
       url
         ? hyperlink(text, url, { size: SIZES.small })
-        : new TextRun({
-            text,
-            font: fontFor(text),
-            size: SIZES.small,
-            color: COLORS.muted,
-          }),
+        : textRun(text, { size: SIZES.small, color: COLORS.muted }),
     );
   };
   if (profile.contact.email) pushContact(profile.contact.email, hrefFor(profile.contact.email, 'email'));
@@ -421,7 +431,7 @@ export async function buildCvDocx(
   if (contactChildren.length > 0) {
     children.push(
       new Paragraph({
-        alignment: AlignmentType.CENTER,
+        ...centredParaProps,
         spacing: { after: 200 },
         children: contactChildren,
       }),
@@ -758,12 +768,7 @@ export async function buildCvDocx(
             new Paragraph({
               alignment: AlignmentType.CENTER,
               children: [
-                new TextRun({
-                  text: wmText,
-                  font: fontFor(wmText),
-                  size: 14, // 7pt
-                  color: '9CA3AF',
-                }),
+                textRun(wmText, { size: 14 /* 7pt */, color: '9CA3AF' }),
               ],
             }),
           ],
@@ -782,7 +787,15 @@ export async function buildCvDocx(
         {
           id: 'Normal',
           name: 'Normal',
-          run: { size: SIZES.body, color: COLORS.body, font: FONTS.latin },
+          // sizeComplexScript mirrors size for the same reason every Arabic run
+          // sets it explicitly: an RTL run takes its size from w:szCs, so a
+          // style that only sets w:sz leaves Arabic at Word's 10pt default.
+          run: {
+            size: SIZES.body,
+            sizeComplexScript: SIZES.body,
+            color: COLORS.body,
+            font: FONTS.latin,
+          },
           paragraph: { spacing: { line: 280, after: 80 } },
         },
       ],

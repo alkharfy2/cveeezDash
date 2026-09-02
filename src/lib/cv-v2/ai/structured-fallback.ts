@@ -23,6 +23,7 @@
  */
 
 import type { z } from 'genkit';
+import { zodToJsonSchema } from 'zod-to-json-schema';
 import { generateGroqReply, generateZenReply, generateNvidiaReply } from '@/lib/ai-fallback';
 
 export interface StructuredFallbackOpts<T> {
@@ -168,8 +169,45 @@ const PRIMARY_BUDGET_MS = Number(process.env.CV_PRIMARY_BUDGET_MS) || 60_000;
  * `timeoutMs` to each one, so that argument is a per-model figure, not a budget
  * for the call. Passing 25 s there bought up to 200 s — the reason three
  * rounds of "fix the budget" all still ended in a 504 at exactly 300 s.
+ *
+ * 18 s, not 10. Measured against the live Zen account: of the eight models it
+ * exposes, exactly ONE answers — ling-3.0-flash-fin-free, in ~2 s for a trivial
+ * prompt but longer than 10 s for a real CV payload at maxTokens 5000-8000. At
+ * 10 s that single working model was aborted MID-GENERATION on every real call,
+ * and the walk then spent the rest of the budget on two models that hang until
+ * they are cut off. The whole fallback reported "no fallback provider
+ * available" while having a working provider it kept hanging up on.
+ *
+ * Still bounded by FALLBACK_TIMEOUT_MS above, so a slow chain cannot run away.
  */
-const PER_MODEL_TIMEOUT_MS = 10_000;
+const PER_MODEL_TIMEOUT_MS = Number(process.env.CV_FALLBACK_PER_MODEL_MS) || 18_000;
+
+/**
+ * TELL THE FALLBACK MODEL WHAT SHAPE TO RETURN.
+ *
+ * The primary path gets the schema for free — Genkit sends it as the model's
+ * structured-output contract. The text replay got NOTHING: `system` said
+ * "matching the requested schema" and `user` carried the input, so the model
+ * had to guess the wrapper. Measured on a real suggest-skills call with Gemini
+ * fully exhausted, the fallback came back with a perfectly good list of skills
+ * and failed validation on one line — `- suggestions: Required` — because
+ * nothing had ever said the array lives under `suggestions`. The retry then
+ * spent a second paid call to be told the same thing.
+ *
+ * Rendering the zod schema as JSON Schema costs a few hundred tokens and closes
+ * that gap. Capped, because a fallback prompt is not the place to spend the
+ * context window: an over-long schema is truncated and the model still has the
+ * top-level keys, which is the part it was missing.
+ */
+function describeSchema(schema: z.ZodType<unknown, z.ZodTypeDef, unknown>): string {
+  try {
+    const json = JSON.stringify(zodToJsonSchema(schema as never, { $refStrategy: 'none' }));
+    return json.length > 6_000 ? `${json.slice(0, 6_000)}…(truncated)` : json;
+  } catch {
+    // Never let schema introspection be the reason a fallback cannot run.
+    return '';
+  }
+}
 
 /** Resolve to null if `p` has not settled in `ms` — a real wall-clock ceiling. */
 async function withDeadline<T>(p: Promise<T>, ms: number): Promise<T | null> {
@@ -208,6 +246,14 @@ export async function runStructuredWithFallback<T>(opts: StructuredFallbackOpts<
   }
 
   // ── 2. Text replay against whichever fallback gateway is configured ──────
+  // The validator the reply will actually be measured against — the reduced
+  // one when the caller supplied it, so we never describe a stricter shape than
+  // we intend to enforce.
+  const schemaJson = describeSchema(opts.fallbackSchema ?? opts.schema);
+  const system = schemaJson
+    ? `${opts.system}\n\nReturn a JSON object matching EXACTLY this JSON Schema — every required key, and no wrapper around it:\n${schemaJson}`
+    : opts.system;
+
   let lastIssues = '';
   for (let attempt = 0; attempt < 2; attempt++) {
     const user = attempt === 0
@@ -238,7 +284,7 @@ export async function runStructuredWithFallback<T>(opts: StructuredFallbackOpts<
     const reply = await withDeadline(
       (async () =>
         (await generateGroqReply({
-          system: opts.system,
+          system,
           user,
           json: true,
           // CV payloads are large; the default 800 truncates them into invalid JSON.
@@ -247,7 +293,7 @@ export async function runStructuredWithFallback<T>(opts: StructuredFallbackOpts<
           timeoutMs: PER_MODEL_TIMEOUT_MS,
         })) ||
         (await generateZenReply({
-          system: `${opts.system}\n\nReturn ONLY valid JSON. No markdown fence, no commentary.`,
+          system: `${system}\n\nReturn ONLY valid JSON. No markdown fence, no commentary.`,
           user,
           maxTokens: opts.maxTokens ?? 8000,
           temperature: 0.3,
@@ -267,7 +313,7 @@ export async function runStructuredWithFallback<T>(opts: StructuredFallbackOpts<
          * whatever else answers.
          */
         (await generateNvidiaReply({
-          system: `${opts.system}\n\nReturn ONLY valid JSON. No commentary.`,
+          system: `${system}\n\nReturn ONLY valid JSON. No commentary.`,
           user,
           maxTokens: opts.maxTokens ?? 8000,
           temperature: 0.3,

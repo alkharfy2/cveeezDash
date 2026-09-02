@@ -20,6 +20,7 @@ import { CvDocument } from '@/lib/cv-v2/render/CvDocument';
 import { cvFontFaceCss } from '@/lib/cv-v2/render/fonts';
 import { computeAtsScore } from '@/lib/cv-v2/ats-score';
 import { DocumentSchema, type Document as CvDoc, type Profile } from '@/lib/cv-v2/schema';
+import { dominantBilingualLang } from '@/lib/cv-v2/schema/bilingual';
 import { PRESETS, AVAILABLE_PRESET_IDS } from '@/lib/cv-v2/presets';
 import { apiFetch } from '@/lib/api-client';
 import { WriteReviewDialog } from '@/components/cv/WriteReviewDialog';
@@ -334,6 +335,65 @@ export default function TaskCvPage() {
     }
   }, [profile, document_]);
 
+  /**
+   * The language button changes the CV's language — it does not just relabel
+   * the preview.
+   *
+   * It used to do only the second thing: flip `languageOverride` on the
+   * renderer. Two consequences, both of which read as "the language switch is
+   * broken", because they are:
+   *
+   *   1. NOTHING WAS SAVED. `document.language` still said the old one, so the
+   *      editor, the .docx export and a later re-open all disagreed with what
+   *      the moderator had just chosen and watched change on screen.
+   *   2. NOTHING WAS TRANSLATED, silently. Every field is bilingual and
+   *      `pickBilingual` falls back to the other side when the requested one is
+   *      empty — so switching to English on an Arabic-only profile renders
+   *      English HEADINGS over Arabic content and looks finished. That is the
+   *      mixed CV in the screenshots.
+   *
+   * The write is what fixes (1). For (2) the honest thing is to SAY SO: this
+   * page is a read-only preview and cannot translate a CV — the per-field
+   * translate buttons in «افتح المحرر» can, and «اكتب السيرة بالذكاء» writes in
+   * the document's language. Silence here is what let a half-Arabic "English"
+   * CV reach a client.
+   */
+  const switchLanguage = useCallback(async () => {
+    if (!document_ || !profile) return;
+    const next: 'ar' | 'en' = language === 'ar' ? 'en' : 'ar';
+    setLanguage(next);
+
+    const side = dominantBilingualLang(profile);
+    if (side !== 'mixed' && side !== next) {
+      toast({
+        variant: 'destructive',
+        title: next === 'en' ? 'المعاينة إنجليزي بس المحتوى عربي' : 'المعاينة عربي بس المحتوى إنجليزي',
+        description:
+          'الأزرار دي بتغيّر لغة السيرة مش بتترجمها. العناوين هتتغيّر والكلام هيفضل زي ما هو — '
+          + 'استخدم «اكتب السيرة بالذكاء» أو أزرار الترجمة جوه المحرر قبل التسليم.',
+        duration: 15_000,
+      });
+    }
+
+    // Persist, so the editor / DOCX / next open agree with what is on screen.
+    if (!docId) return;
+    try {
+      const res = await apiFetch('/api/cv/document', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ docId, document: { ...document_, language: next } }),
+      });
+      if (!res.ok) throw new Error(String(res.status));
+      setDocument({ ...document_, language: next });
+    } catch (e) {
+      toast({
+        variant: 'destructive',
+        title: 'اللغة اتغيّرت في المعاينة بس ماتحفظتش',
+        description: `${e instanceof Error ? e.message.slice(0, 60) : 'خطأ'} — المحرر لسه هيفتح باللغة القديمة.`,
+      });
+    }
+  }, [document_, profile, language, docId, toast]);
+
   const downloadPdf = useCallback(async () => {
     if (!document_ || !profile) return;
     setBusy(true);
@@ -389,7 +449,7 @@ export default function TaskCvPage() {
             <ArrowRight className="ml-2 h-4 w-4" />
             رجوع للمهمة
           </Button>
-          <Button variant="outline" onClick={() => setLanguage((l) => (l === 'ar' ? 'en' : 'ar'))} disabled={!document_}>
+          <Button variant="outline" onClick={() => void switchLanguage()} disabled={!document_}>
             {language === 'ar' ? 'English' : 'عربي'}
           </Button>
           <WriteReviewDialog taskId={taskId} language={language} onApplied={() => void create()} />

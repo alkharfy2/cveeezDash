@@ -199,8 +199,8 @@ export function AtsScorePanel({ result, language, onClose }: Props) {
                     {/* Blurred peek of the next fix so the locked content
                         looks real, not just an empty box. */}
                     <div className="select-none px-3 pt-3 opacity-40 blur-[2px]">
-                      <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50/70 p-2.5 text-xs">
-                        <span className="inline-flex h-6 min-w-10 items-center justify-center rounded bg-white px-1.5 text-[11px] font-bold">
+                      <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50/70 p-2.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-100">
+                        <span className="inline-flex h-6 min-w-10 items-center justify-center rounded bg-white px-1.5 text-[11px] font-bold text-foreground shadow-sm dark:bg-black/40">
                           +{result.fixes[FREE_TIER_VISIBLE_FIXES]?.points ?? 4}
                         </span>
                         <span className="flex-1 leading-relaxed">

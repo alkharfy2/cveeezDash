@@ -277,7 +277,7 @@ export function CoverLetterPanel() {
                     value={companyAr}
                     onChange={(e) => setCompanyAr(e.target.value)}
                     placeholder={isAr ? 'مثل: شركة الاتصالات' : 'e.g. شركة الاتصالات'}
-                    className="w-full rounded border border-input px-2 py-1 text-sm focus:border-blue-500 focus:outline-none"
+                    className="w-full rounded border border-input bg-muted px-2 py-1 text-sm text-foreground placeholder:text-muted-foreground/70 focus:border-blue-500 focus:bg-card focus:outline-none"
                   />
                 </div>
                 <div className="space-y-1">
@@ -289,7 +289,7 @@ export function CoverLetterPanel() {
                     value={companyEn}
                     onChange={(e) => setCompanyEn(e.target.value)}
                     placeholder="e.g. STC, Aramco"
-                    className="w-full rounded border border-input px-2 py-1 text-sm focus:border-blue-500 focus:outline-none"
+                    className="w-full rounded border border-input bg-muted px-2 py-1 text-sm text-foreground placeholder:text-muted-foreground/70 focus:border-blue-500 focus:bg-card focus:outline-none"
                   />
                 </div>
               </div>
@@ -307,7 +307,7 @@ export function CoverLetterPanel() {
                       : 'Paste the job posting here. The AI will tailor the letter to it.'
                   }
                   rows={4}
-                  className="w-full rounded border border-input px-2 py-1 text-sm focus:border-blue-500 focus:outline-none"
+                  className="w-full rounded border border-input bg-muted px-2 py-1 text-sm text-foreground placeholder:text-muted-foreground/70 focus:border-blue-500 focus:bg-card focus:outline-none"
                 />
               </div>
 

@@ -60,7 +60,15 @@ import type { CommandEditInput } from '@/ai/flows/cv-v2-command-edit';
 import { getEnrichMode } from '@/lib/cv-v2/ai/enrich-stream';
 
 export const runtime = 'nodejs';
-export const maxDuration = 60;
+/**
+ * 120 s, not 60: 60 was Vercel HOBBY's hard ceiling, and this project is on
+ * Pro. The number matters because the flow's own budget has to fit under it —
+ * a Gemini rotation across six keys and three models, and then a
+ * cross-provider replay when that rotation comes up empty. At 60 s there was
+ * no arrangement of those that left the replay any room, so a dead Gemini was
+ * a dead feature.
+ */
+export const maxDuration = 120;
 
 /**
  * Cap on the serialized input — a FINAL abuse guard (token-bomb / memory).
@@ -70,12 +78,18 @@ export const maxDuration = 60;
 const MAX_INPUT_BYTES = 32_000;
 
 /**
- * Internal deadline for flow execution — comfortably below maxDuration (60s)
- * so the catch/refund path ALWAYS runs before the platform kills the function.
- * Without it, a slow provider ladder blew past 60s and the pre-charged quota
- * (up to 32 units for enrich) was never refunded.
+ * Internal deadline for flow execution — comfortably below maxDuration so the
+ * catch/refund path ALWAYS runs before the platform kills the function.
+ * Without it, a slow provider ladder blew past the ceiling and the pre-charged
+ * quota (up to 32 units for enrich) was never refunded.
+ *
+ * It also has to be BIGGER than everything it contains, which at 45 s it was
+ * not: the Gemini rotation alone was allowed 60 s, so the deadline fired first
+ * every time and the cross-provider fallback beneath it never ran. The budget
+ * now reads primary 35 s + up to two 25 s fallback attempts = 85 s < 90 s.
+ * If any of those three numbers changes, redo this sum.
  */
-const FLOW_DEADLINE_MS = 45_000;
+const FLOW_DEADLINE_MS = 90_000;
 
 /** Race a flow against the internal deadline. Timeout errors carry
  *  `code: 'ai_timeout'` so the catch block can answer with a clean 504. */

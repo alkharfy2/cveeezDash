@@ -189,7 +189,7 @@ export function AtsMatchPanel() {
                       : 'Paste the full job description here — supports Arabic and English.'
                   }
                   rows={6}
-                  className="w-full rounded border border-input px-2 py-1 text-sm focus:border-blue-500 focus:outline-none"
+                  className="w-full rounded border border-input bg-muted px-2 py-1 text-sm text-foreground placeholder:text-muted-foreground/70 focus:border-blue-500 focus:bg-card focus:outline-none"
                 />
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] text-muted-foreground">

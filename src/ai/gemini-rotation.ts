@@ -45,7 +45,15 @@ function isInvalidKeyError(error: unknown): boolean {
  * keys or the lite fallback keeps replies working.
  */
 export function makeRotatingGeminiOp<I, O>(
-  define: (ai: Genkit, idx: number) => (input: I) => Promise<O>,
+  /**
+   * `model` is passed as a third argument for callers whose operation is NOT a
+   * flow built on the given Genkit instance. `@/ai/gateway` is the case: its
+   * prompts are already bound to the module-level `ai`, so the instance handed
+   * in here is unusable and the only way it can honour the rotation is to pass
+   * the model (and the matching key) per CALL. Existing callers that build a
+   * flow on `ai` simply ignore the extra argument.
+   */
+  define: (ai: Genkit, idx: number, model: string) => (input: I) => Promise<O>,
   label: string,
   /**
    * Model ladder for THIS operation, strongest first. Defaults to the app-wide
@@ -64,7 +72,7 @@ export function makeRotatingGeminiOp<I, O>(
 ): (input: I) => Promise<O> {
   const perModel = models.map((model) => ({
     model,
-    flows: getGeminiAiPool(model).map((aiInstance, i) => define(aiInstance, i)),
+    flows: getGeminiAiPool(model).map((aiInstance, i) => define(aiInstance, i, model)),
   }));
 
   return async (input: I): Promise<O> => {
@@ -97,6 +105,26 @@ export function makeRotatingGeminiOp<I, O>(
             const why = isGeminiQuotaError(error) ? 'quota/rate limit' : 'invalid/forbidden key';
             console.warn(`[ai:gemini] ${label} ${model} key #${idx} ${why} — trying next key`);
             continue; // advance to the next key (separate quota)
+          }
+
+          /**
+           * A caller can mark its own failure as worth another attempt.
+           *
+           * `@/ai/gateway` validates the model's output INSIDE the operation so
+           * a malformed object counts as a failed attempt rather than a
+           * successful call with unusable data — but that only works if the
+           * rotation actually advances. It used to rethrow here, so the very
+           * first schema miss ended the ladder on its first model and the
+           * remaining models never ran. No cooldown is set: the KEY is fine,
+           * only this attempt's output was.
+           */
+          if ((error as { retryable?: boolean })?.retryable === true) {
+            // The reason is in the message (empty output / which schema paths
+            // failed / attempt timeout). Without it these lines were
+            // indistinguishable and said nothing about what to fix.
+            const why = error instanceof Error ? error.message.slice(0, 160) : String(error).slice(0, 160);
+            console.warn(`[ai:gemini] ${label} ${model} key #${idx} unusable — ${why} — trying next`);
+            continue;
           }
 
           throw error; // genuine non-recoverable error → let the caller decide

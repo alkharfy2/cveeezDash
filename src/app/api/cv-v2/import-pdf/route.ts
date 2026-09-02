@@ -72,23 +72,45 @@ export const runtime = 'nodejs';
  * for 175-357 s, so a slow multimodal call was STRUCTURALLY guaranteed to be
  * killed by the platform — mid-flight, after the AI quota had been charged and
  * before the catch/refund path could run. The user paid a credit for a 504.
- * The fix is to make the ladder FIT the platform ceiling, not to assume a
- * bigger one: 60 s is Vercel Hobby's hard maximum (a larger maxDuration fails
- * the deployment there) and is what every other route in this app targets.
  *
- *   maxDuration                       60 s
- *   ├─ multimodal ladder (cv-from-document)    ≤ 45 s  (40 s attempt, gemini)
- *   ├─ text-fallback ladder (cv-from-pdf-text) ≤ 25 s
+ * Two things were wrong, and fixing only one left the symptom in place:
+ *
+ *  1. The ladder budgets the flows compute (`totalBudgetMs`) were passed to
+ *     `runStructuredPrompt` and DISCARDED there — documented as "accepted and
+ *     ignored". So "≤ 45 s" was never true of anything; the multimodal call ran
+ *     under the shared 60 s primary ceiling plus two 25 s fallback attempts.
+ *     The gateway now honours the number, so the arithmetic below is real.
+ *  2. 60 s was Vercel HOBBY's hard maximum. This project is on Pro, where the
+ *     ceiling is 300 s — the value this comment has always prescribed for it.
+ *     Keeping 60 s meant a slow-but-working import was killed with no response
+ *     at all, which the browser surfaces as a bare fetch TypeError and the
+ *     panel shows as «ما قدرناش نوصل للخادم» — a network error message for
+ *     something that was never a network problem.
+ *
+ *   maxDuration                                        300 s
+ *   ├─ multimodal ladder (cv-from-document)   ≤ 45 s + ≤ 50 s cross-provider
+ *   ├─ text-fallback ladder (cv-from-pdf-text) ≤ 25 s + ≤ 50 s cross-provider
  *   └─ storage download + pdf-parse + map + cleanup + refund   ~ headroom
  *
- * Both ladders are env-tunable, so upgrading to Vercel Pro is a config change:
- * set maxDuration to 300 here and raise CV_IMPORT_ATTEMPT_TIMEOUT_MS /
- * CV_IMPORT_TOTAL_BUDGET_MS (see cv-from-document.ts) — no logic change.
+ * Both ladders stay env-tunable (CV_IMPORT_ATTEMPT_TIMEOUT_MS /
+ * CV_IMPORT_TOTAL_BUDGET_MS, see cv-from-document.ts) — no logic change needed
+ * to retune them.
  */
-export const maxDuration = 60;
+export const maxDuration = 300;
 
-/** Total wall-clock we allow ourselves before refusing to start the text fallback. */
-const FALLBACK_DEADLINE_MS = 30_000;
+/**
+ * Total wall-clock we allow ourselves before refusing to start the text
+ * fallback.
+ *
+ * At 30 s against a 45 s multimodal budget this was unreachable BY
+ * CONSTRUCTION: the only way to arrive here is for the multimodal path to have
+ * failed, and failing on a timeout means at least 45 s have already gone. So
+ * the text fallback — the whole reason a scanned or glyph-mangled PDF has a
+ * second chance — could only ever run when the model failed FAST. Sized now
+ * against the real 300 s ceiling, leaving room for the text ladder plus its own
+ * cross-provider fallback.
+ */
+const FALLBACK_DEADLINE_MS = 180_000;
 
 /** Magic-byte sniff → MIME, or null if it's not a supported CV file. */
 function sniffFileType(buf: Buffer): string | null {

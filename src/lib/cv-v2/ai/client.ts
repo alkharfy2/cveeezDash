@@ -87,9 +87,17 @@ function messageFor(code: string, status: number): string {
   }
 }
 
-/** Total client-side budget per AI call — the server's internal deadline is
- *  45s, so 60s only fires when the connection itself is wedged. */
-const CALL_TIMEOUT_MS = 60_000;
+/**
+ * Total client-side budget per AI call.
+ *
+ * Must stay ABOVE the server's own deadline (90s in /api/cv-v2/ai), or the
+ * browser gives up on a request the server is still working on and the user
+ * sees a timeout for a call that was about to succeed. At 60s against a 45s
+ * server deadline that headroom was 15s; the server budget has since grown to
+ * fit a six-key rotation plus a cross-provider fallback, and this grew with it.
+ * Past this point the connection itself is wedged.
+ */
+const CALL_TIMEOUT_MS = 100_000;
 
 async function callFlow<TOut>(flow: string, input: unknown): Promise<TOut> {
   const user = auth.currentUser;

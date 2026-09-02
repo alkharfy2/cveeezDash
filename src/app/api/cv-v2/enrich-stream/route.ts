@@ -47,17 +47,27 @@ import {
 } from '@/lib/cv-v2/ai/enrich-stream';
 
 export const runtime = 'nodejs';
-export const maxDuration = 60;
+/**
+ * «تحسين شامل» is the one AI action that legitimately needs minutes, not
+ * seconds: multi mode fans out to 6-14 sub-calls, each of which may walk a
+ * model ladder and then a cross-provider fallback before it lands. At 60 s the
+ * run was structurally unable to finish whenever Gemini was slow — the panel
+ * reached "3/6 · 50%" and then reported ai_timeout, which is exactly what was
+ * measured in production. Unlike the single-shot flows there is no 60 s client
+ * abort to respect here: the NDJSON stream keeps reporting progress, so a
+ * longer window is time the user can watch rather than time they wait blind.
+ */
+export const maxDuration = 120;
 
 /** Final abuse guard — measured AFTER sliceEnrichInput (see /api/cv-v2/ai). */
 const MAX_INPUT_BYTES = 32_000;
 
 /**
- * Internal deadline — comfortably below maxDuration (60s) so the error/refund
- * branch always runs (and flushes its final NDJSON event) before the platform
- * kills the function mid-reservation.
+ * Internal deadline — comfortably below maxDuration so the error/refund branch
+ * always runs (and flushes its final NDJSON event) before the platform kills
+ * the function mid-reservation.
  */
-const FLOW_DEADLINE_MS = 45_000;
+const FLOW_DEADLINE_MS = 90_000;
 
 async function withDeadline<T>(run: () => Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;

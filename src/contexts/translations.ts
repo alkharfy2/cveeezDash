@@ -379,7 +379,6 @@ export const translations: Record<Language, Record<string, string>> = {
 
     // Sidebar
     'sidebar.main': 'القائمة الرئيسية',
-    'sidebar.calendar': 'التقويم',
     'sidebar.cv_ai': 'كاتب CV AI',
     'sidebar.personal': 'أدواتي',
     'sidebar.my_earnings': 'نسبتك الان',
@@ -395,7 +394,6 @@ export const translations: Record<Language, Record<string, string>> = {
     'sidebar.moderators_live': 'المودريتورز',
     'sidebar.moderators_attendance': 'انضباط المودريتورز',
     'sidebar.supervisor': 'لوحة المشرفة',
-    'sidebar.rejection_tracker': 'متتبع الرفض',
     'sidebar.clients': 'العملاء',
     'sidebar.templates': 'قوالب الرسائل',
     'sidebar.academy': 'أكاديمية المودريتور',
@@ -798,7 +796,6 @@ export const translations: Record<Language, Record<string, string>> = {
 
     // Sidebar
     'sidebar.main': 'Main Menu',
-    'sidebar.calendar': 'Calendar',
     'sidebar.cv_ai': 'CV AI Writer',
     'sidebar.personal': 'My Tools',
     'sidebar.my_earnings': 'Your Earnings Now',
@@ -814,7 +811,6 @@ export const translations: Record<Language, Record<string, string>> = {
     'sidebar.moderators_live': 'Moderators',
     'sidebar.moderators_attendance': 'Moderators Attendance',
     'sidebar.supervisor': 'Supervisor Board',
-    'sidebar.rejection_tracker': 'Rejection Tracker',
     'sidebar.clients': 'Clients',
     'sidebar.templates': 'Message Templates',
     'sidebar.academy': 'Moderator Academy',

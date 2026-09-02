@@ -104,7 +104,12 @@ export async function generateZenReply(opts: {
   temperature?: number;
   timeoutMs?: number;
 }): Promise<ZenReply | null> {
-  const apiKey = process.env.OPENCODE_ZEN_API_KEY;
+  // .trim() for the same reason every other key read in this file has it: a key
+  // added over stdin (`vercel env add`) carries a trailing newline, and the
+  // provider then answers 401 for a key that is otherwise correct. This one read
+  // was the only one still missing it — and it is the only fallback provider
+  // currently answering, so it is the one that matters most.
+  const apiKey = process.env.OPENCODE_ZEN_API_KEY?.trim();
   if (!apiKey) return null;
 
   const { system, user, maxTokens = 600, temperature = 0.6, timeoutMs = 15000 } = opts;
