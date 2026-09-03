@@ -20,6 +20,22 @@ export const dynamic = 'force-dynamic';
 const MAX_RELEASES_PER_RUN = 20;
 
 /**
+ * مهلة «صاحبها لسه بيشتغل عليها» — مقاسة من آخر رد بشري على المحادثة نفسها.
+ *
+ * ليه ده موجود أصلاً: القرار كله كان متعلّق بنبضة المتصفح (`lastHeartbeatAt`)،
+ * ونبضة المتصفح **مش** مقياس أمين لـ«المودريتور خرج». النبضة كل 3 دقايق من تاب
+ * مفتوح، والمتصفح على الموبايل بيجمّد المؤقتات أول ما التاب يروح للخلفية أو
+ * الشاشة تقفل. القياس على الإنتاج (3 سبتمبر 2026، الساعة 20:58 القاهرة): 3 من 4
+ * مودريتورز على شيفت المسا نبضتهم من ثواني و`tabVisible: false`، و86 محادثة
+ * عليها `transferReason: 'owner_offline'` — منها 17 في يوم واحد، و4 اتسحبوا من
+ * مودريتورة واحدة في نص ساعة وهي شغالة.
+ *
+ * آخر رد بشري هو الدليل الوحيد اللي مش بيكدب هنا: مودريتور ردّ من 10 دقايق
+ * موجود، مهما قالت النبضة.
+ */
+const RECENT_REPLY_GRACE_MS = 15 * 60_000;
+
+/**
  * تحرير محادثات المودريتور اللي خرج (سياسة المالك، أغسطس 2026).
  *
  * «المحادثة تتحول لمودريتور أون لاين بعد ما صاحبها يخرج بـ5 دقايق» — بس للعملاء
@@ -82,6 +98,8 @@ export async function GET(req: NextRequest) {
     let skippedLocked = 0;
     let openedForCoverage = 0;
     let deferred = 0;
+    let answered = 0;
+    let ownerActive = 0;
     const moves: string[] = [];
 
     for (const d of snap.docs) {
@@ -91,6 +109,7 @@ export async function GET(req: NextRequest) {
         needsCoverage?: boolean;
         assignedModeratorName?: string;
         lastMessageAt?: { toMillis?: () => number };
+        lastHumanReplyAt?: { toMillis?: () => number };
       };
       // محادثة ساكتة من أكتر من يوم: العميل مش مستني رد دلوقتي، وتحويلها بيبعت
       // إشعار لمودريتور على حاجة قديمة.
@@ -127,6 +146,20 @@ export async function GET(req: NextRequest) {
         continue;
       }
 
+      // ── هل فيه عميل مستني أصلاً؟ ──────────────────────────────────────────
+      // `unreadCount > 0` هو استعلام **المرشحين** (رخيص وفيه فهرس)، مش القرار.
+      // العدّاد بيتصفّر بفتح المحادثة — ومن سبتمبر 2026 بالرد البشري كمان — لكن
+      // آلاف المستندات القديمة لسه شايلاه مرفوع بعد ما اتردّ عليها فعلاً. آخر
+      // رسالة صادرة معناها إن حد ردّ خلاص، ومفيش حد مستني عشان نحوّله.
+      if (conv.lastMessageDirection !== 'inbound') { answered++; continue; }
+
+      // صاحبها ردّ من شوية → سيبه يكمّل. الفحص ده **قبل** النبضة عن قصد: النبضة
+      // بتقول «بره» بعد 5 دقايق، وهي بتتأخر لأسباب مالهاش علاقة بإن المودريتور
+      // سايب شغله (تاب في الخلفية، شاشة موبايل قافلة، نت ضعيف). الرد نفسه دليل
+      // أقوى من النبضة على إنه قاعد على المحادثة دي بالذات.
+      const lastReplyMs = conv.lastHumanReplyAt?.toMillis?.() ?? 0;
+      if (lastReplyMs > 0 && now - lastReplyMs < RECENT_REPLY_GRACE_MS) { ownerActive++; continue; }
+
       const { online, lastSeen } = await presenceOf(owner);
       // أونلاين دلوقتي = المحادثة بتاعته، خلاص. الفحص ده قبل `isReleasable` عشان
       // نوفّر الحسبة على الحالة الشائعة (معظم المحادثات بتاعت ناس شغالة).
@@ -154,6 +187,17 @@ export async function GET(req: NextRequest) {
         transferredFromName: conv.assignedModeratorName || null,
         transferredAt: Timestamp.now(),
         transferReason: 'owner_offline',
+        // ⚠️ `assignModerator` بيصفّر `coveredBy` — وده صح في التحويل **اليدوي**:
+        // مدير نقل المحادثة بقرار، فاللي قبله خلاص. لكن التحويل ده تلقائي ومبني
+        // على نبضة متصفح، وصاحبها القديم ممكن يكون قاعد فاتح المحادثة دلوقتي
+        // بيكتب — والحصرية بتشيلها من تحت إيده من غير أي رسالة ولا أثر. دي
+        // بالظبط شكوى المودريتورز («برد على حد وبعدها الرسالة تختفي»).
+        //
+        // بنسيبه **شايف** بس: الملكية والبيع والعمولة راحوا للجديد فعلاً
+        // (`ownerOf` بترجع الجديد)، والقديم بيشوفها بشارة «🤝 تغطية» وبيقدر
+        // يقفل كلامه. العلامة بتموت لوحدها بعد 24 ساعة من آخر رسالة
+        // (`COVERAGE_TTL_MS`) فمفيش تراكم دائم.
+        coveredBy: [owner],
       });
       await addConversationNote(
         d.id,
@@ -167,7 +211,12 @@ export async function GET(req: NextRequest) {
     }
 
     if (released > 0) console.log(`[ownership-handoff] ${released} محادثة اتحوّلت`, moves);
-    return NextResponse.json({ ok: true, scanned, released, skippedLocked, openedForCoverage, deferred });
+    return NextResponse.json({
+      ok: true, scanned, released, skippedLocked, openedForCoverage, deferred,
+      // `answered` = عدّاد قراءة قديم على محادثة اتردّ عليها · `ownerActive` = صاحبها
+      // ردّ من أقل من ربع ساعة. الاتنين كانوا بيتحوّلوا قبل كده.
+      answered, ownerActive,
+    });
   } catch (err) {
     console.error('[ownership-handoff] error', err);
     return NextResponse.json({ error: String(err) }, { status: 500 });

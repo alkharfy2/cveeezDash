@@ -39,6 +39,14 @@ const LIST_LIMIT_COMPACT = 150;
 const LIST_LIMIT_MONTH = 2000;
 
 /**
+ * سقف ليسنر «محادثاتي» المضاف (مودريتور بس، القناة الرسمية + البوابة).
+ *
+ * مش نافذة زمنية — دي محادثات الشخص نفسه، وبيمتلك عشرات مش مئات، فالاستعلام
+ * بيرجّع اللي موجود فعلاً والسقف موجود كحزام أمان لا أكتر.
+ */
+const MY_CONVS_LIMIT = 150;
+
+/**
  * True for phone-sized clients. `Capacitor.isNativePlatform()` alone was wrong: a moderator opening
  * the dashboard in the phone's BROWSER got the desktop path and downloaded 4x1000 conversations
  * onto a handset — 6% of production traffic was doing exactly that.
@@ -701,6 +709,54 @@ export default function WhatsAppInboxPage() {
     return () => unsub();
   }, [firestore, monthFilter, userLoading]);
 
+  // ── «محادثاتي» — ليسنر **مضاف** فوق نافذة الأحدث ──────────────────────────
+  //
+  // الليسنرز اللي فوق بتجيب **الأحدث عالميًا** (400 على الويب، ومن امبارح بحد 150
+  // على الموبايل) وبعدين الحصرية بتتطبّق في المتصفح. ده كان سليم أيام ما كل واحد
+  // بيشوف كل حاجة — النافذة كانت «أحدث» وخلاص، زي ما مكتوب فوق. مع الحصرية بقى
+  // معناها حاجة تانية خالص: المودريتور بيشوف **نصيبه هو** من الـ400، وأي عميل
+  // بتاعه سكت أطول من عمر النافذة بيختفي من عنده هو بالذات والمدير شايفه عادي.
+  // القياس (3 سبتمبر 2026): أحدث 200 محادثة رسمية بتغطي 5 أيام بس، يعني الـ400
+  // ≈ عشر أيام على الويب، ويومين على الموبايل. ودي شكوى «مش بيظهرله الرسايل
+  // بتاعته» بالحرف.
+  //
+  // ⚠️ ده **مش** رجوع لتقييد الاستعلام اللي اترجع في 26 يوليو 2026 (شوف التعليق
+  // الطويل فوق). ده استعلام إضافي بيضيف مستندات ومستحيل يخفي أي حاجة: لو فشل
+  // (فهرس ناقص مثلاً) الإنبوكس بيفضل زي ما هو بالظبط — عشان كده الخطأ بيتسجّل وبس.
+  //
+  // فهرس `(assignedModerator ASC, lastMessageAt DESC)` منشور فعلاً على
+  // `whatsapp_conversations` (اتجرّب على الإنتاج)؛ نظيره على `gateway_conversations`
+  // اتضاف لـ`firestore.indexes.json` ومحتاج نشر يدوي — لحد ما يتنشر، ذراع البوابة
+  // بس هي اللي بتسجّل خطأ والباقي شغال.
+  const [myConversations, setMyConversations] = useState<ConversationItem[]>([]);
+  useEffect(() => {
+    if (!firestore || userLoading || userRole !== 'moderator' || !userId) {
+      setMyConversations([]);
+      return;
+    }
+    // خريطة واحدة للقناتين: مفيش تصادم في الـid — الرسمي رقم تليفون مجرّد
+    // والبوابة `${session}__${phone}`.
+    const mine = new Map<string, ConversationItem>();
+    const channels: Array<[string, WhatsAppChannel]> = [
+      ['whatsapp_conversations', 'cveeez'],
+      ['gateway_conversations', 'gateway'],
+    ];
+    const subs = channels.map(([col, channel]) => onSnapshot(
+      query(
+        collection(firestore, col),
+        where('assignedModerator', '==', userId),
+        orderBy('lastMessageAt', 'desc'),
+        limit(MY_CONVS_LIMIT),
+      ),
+      (snapshot) => {
+        applySnapshot(mine, snapshot, channel);
+        setMyConversations(Array.from(mine.values()));
+      },
+      (error) => console.error(`[inbox] my-conversations listener (${col}) failed`, error),
+    ));
+    return () => subs.forEach((unsub) => unsub());
+  }, [firestore, userLoading, userRole, userId]);
+
   // Deep-link fallback. A ?conversation= target that sits OUTSIDE a moderator's
   // scoped listener — which is exactly what an escalation push for a colleague's
   // thread is — never lands in any cache, so the auto-select in the snapshot
@@ -788,13 +844,19 @@ export default function WhatsAppInboxPage() {
   // Merge and sort conversations from all channels
   const allConversations = useMemo(() => {
     let merged = [...conversations, ...salesConversations, ...messengerConversations, ...gatewayConversations];
-    if (searchResults.length > 0) {
-      // Server hits fill the gaps the scoped listeners can't cover. Live listener docs
-      // win on collision — they are fresher and carry every field.
+    if (myConversations.length > 0 || searchResults.length > 0) {
+      // Live listener docs win on collision — they are fresher and carry every field.
       const seen = new Set(merged.map((c) => `${c.id}|${c.channel}`));
-      for (const r of searchResults) {
-        if (!seen.has(`${r.id}|${r.channel}`)) merged.push(r);
-      }
+      const add = (c: ConversationItem) => {
+        const key = `${c.id}|${c.channel}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        merged.push(c);
+      };
+      // محادثات المودريتور نفسه اللي وقعت بره نافذة الأحدث.
+      myConversations.forEach(add);
+      // Server hits fill the gaps the recency window can't cover.
+      searchResults.forEach(add);
     }
     merged.sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
     if (channelFilter !== 'all') {
@@ -844,7 +906,7 @@ export default function WhatsAppInboxPage() {
     // presence heartbeat writes users/{uid}, which re-fires the useUser snapshot with
     // a brand-new object identity. Depending on `user` therefore rebuilt and re-sorted
     // this whole array ~720×/day for data that never changed.
-  }, [conversations, salesConversations, messengerConversations, gatewayConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, allowedBrandsKey, isPhoneLookup, searchResults]);
+  }, [conversations, salesConversations, messengerConversations, gatewayConversations, myConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, allowedBrandsKey, isPhoneLookup, searchResults]);
 
   // Per-brand access guard (Phase-6): a scoped moderator can NEVER open a conversation outside their
   // brands — including via a ?conversation= deep-link that bypasses the filtered list. Covers every

@@ -892,6 +892,20 @@
       ]
     },
     {
+      "collectionGroup": "gateway_conversations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "assignedModerator",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "lastMessageAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "cv_documents",
       "queryScope": "COLLECTION",
       "fields": [

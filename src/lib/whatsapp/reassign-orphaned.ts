@@ -23,6 +23,21 @@ import { getFirestore, Timestamp, type Firestore } from 'firebase-admin/firestor
 /** سقف لكل تشغيلة عشان ما نضربش حد الكتابة ولا نعمل دفعة ضخمة مرة واحدة. */
 const MAX_WRITES = 2000;
 
+/**
+ * هل الشخص ده مجدوَل على أي شيفت أصلاً؟
+ *
+ * الشكل: `{ saturday: { morning: true, evening: false }, ... }`. الجدول الفاضي
+ * (`{}`) أو الغايب معناه إنه عمره ما يدخل طابور التوزيع العادي — وهي حالة حقيقية
+ * على الإنتاج مش نظرية.
+ */
+function hasAnyShift(schedule: unknown): boolean {
+  if (!schedule || typeof schedule !== 'object') return false;
+  return Object.values(schedule as Record<string, unknown>).some(
+    day => !!day && typeof day === 'object'
+      && Object.values(day as Record<string, unknown>).some(on => on === true),
+  );
+}
+
 /** القنوات اللي عليها ملكية. الماسنجر وبرومبت ماستر مشتركين فمالهمش لازمة هنا. */
 const COLLECTIONS = ['whatsapp_conversations', 'gateway_conversations'] as const;
 
@@ -72,7 +87,7 @@ export async function reassignOrphanedConversations(opts: {
 
   // 1) مين شغال دلوقتي — دول اللي هياخدوا.
   const usersSnap = await db.collection('users').get();
-  const activeModerators: Array<{ id: string; name: string; brands: string[] }> = [];
+  const activeModerators: Array<{ id: string; name: string; brands: string[]; rostered: boolean }> = [];
   const knownUids = new Set<string>();
   for (const d of usersSnap.docs) {
     const u = d.data();
@@ -83,6 +98,7 @@ export async function reassignOrphanedConversations(opts: {
         id: uid,
         name: (u.name as string) || uid,
         brands: Array.isArray(u.allowedBrands) ? (u.allowedBrands as string[]) : [],
+        rostered: hasAnyShift(u.shiftSchedule),
       });
     }
   }
@@ -140,8 +156,23 @@ export async function reassignOrphanedConversations(opts: {
   // 4) توزيع متوازن على الأقل حملاً. **مش** `findBestModerator`: ده بيختار حسب
   //    الشيفت، وتشغيلة بالليل أو يوم جمعة كانت هتلاقي الطابور فاضي وترجع الـAI —
   //    والتوزيع ده لازم يشتغل في أي وقت، وبينده كمان لحظة تعطيل الموظف.
-  const eligibleFor = (brandId: string | null) =>
-    activeModerators.filter(m => m.brands.length === 0 || !brandId || m.brands.includes(brandId));
+  const eligibleFor = (brandId: string | null) => {
+    const byBrand = activeModerators.filter(
+      m => m.brands.length === 0 || !brandId || m.brands.includes(brandId),
+    );
+    // ── شكوى المالك (سبتمبر 2026): «في رسايل بتظهر لحد بره الشيفت بتاعه» ────
+    // التوزيع العادي (`findBestModerator`) شيفت-بيسد، لكن إعادة التوزيع دي كانت
+    // بتوزّع على **كل** مودريتور نشط. القياس ساعتها: 3 من 11 مودريتور نشط
+    // `shiftSchedule` بتاعهم فاضي خالص — يعني عمرهم ما يدخلوا طابور التوزيع
+    // العادي، ومع ذلك كانوا بياخدوا شغل من هنا (8 محادثات في آخر 200).
+    //
+    // بنستبعد اللي **مالوش جدول خالص** بس — مش اللي مش على شيفت اللحظة دي: النداء
+    // ده بيتنفّذ من التعطيل في أي وقت (بالليل، يوم جمعة) ومحدش بيبقى مجدول ساعتها،
+    // فالفلترة على شيفت اللحظة كانت هتفضّي البركة وترجّع المحادثات مخفية عن الكل —
+    // نفس الباگ اللي الملف ده اتعمل عشانه.
+    const rostered = byBrand.filter(m => m.rostered);
+    return rostered.length > 0 ? rostered : byBrand;
+  };
 
   const assignedCount = new Map<string, number>(activeModerators.map(m => [m.id, 0]));
   const plan: Array<{ cand: Candidate; to: string; toName: string }> = [];
