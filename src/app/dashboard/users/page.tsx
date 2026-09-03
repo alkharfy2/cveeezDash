@@ -394,6 +394,7 @@ export default function UsersPage() {
    * مستني، وبعدين تأكيد. ده مش زرار بيتداس بالغلط — بيغيّر ملكية مئات المحادثات.
    */
   const [reassigning, setReassigning] = useState(false);
+  const [reassignProgress, setReassignProgress] = useState(0);
   const reassignOrphaned = useCallback(async () => {
     setReassigning(true);
     try {
@@ -404,17 +405,26 @@ export default function UsersPage() {
         return;
       }
       const ok = window.confirm(
-        `${preview.orphanedTotal} محادثة مع موظفين مش شغالين، منهم ${preview.customersWaiting} عميل مستني رد.\n\n`
-        + `هيتوزّع ${preview.planned} محادثة على ${preview.activeModerators} مودريتور نشط.\n\n`
+        `${preview.orphanedTotal} محادثة بلا صاحب شغّال، منهم ${preview.customersWaiting} عميل مستني رد.\n\n`
+        + `هتتوزّع على ${preview.activeModerators} مودريتور نشط.\n\n`
         + 'العمولة والإيراد مش هيتغيروا — دي بتتحسب من سجل المبيعات مش من ملكية المحادثة.\n\n'
         + 'تكمّل؟',
       );
       if (!ok) return;
-      const res = await apiFetch('/api/admin/reassign-orphaned?dry=0', { method: 'POST' }).then(r => r.json());
-      if (!res?.ok) throw new Error(res?.error || 'فشل التوزيع');
+      // كل تشغيلة بتكتب 2000 محادثة كحد أقصى (سقف الدفعة). أول مرة اتشغّل الزرار
+      // على الإنتاج كان فيه ~6800 محادثة، فوقف عند 2000 والباقي فضل مكانه والمالك
+      // مكانش يعرف. بنلفّ لحد ما يخلص بدل ما نسيبه يفتكر إنه خلص وهو لأ.
+      let total = 0;
+      for (let round = 0; round < 12; round++) {
+        const res = await apiFetch('/api/admin/reassign-orphaned?dry=0', { method: 'POST' }).then(r => r.json());
+        if (!res?.ok) throw new Error(res?.error || 'فشل التوزيع');
+        total += res.written;
+        if (res.written === 0) break;
+        setReassignProgress(total);
+      }
       toast({
-        title: `تم توزيع ${res.written} محادثة`,
-        description: `على ${res.activeModerators} مودريتور. كل محادثة عليها سجل «متحوّلة من».`,
+        title: `تم توزيع ${total} محادثة`,
+        description: 'كل محادثة عليها سجل «متحوّلة من» باسم صاحبها الأصلي.',
       });
     } catch (e) {
       toast({
@@ -424,6 +434,7 @@ export default function UsersPage() {
       });
     } finally {
       setReassigning(false);
+      setReassignProgress(0);
     }
   }, [toast]);
   const myUid = user?.uid;
@@ -736,7 +747,7 @@ export default function UsersPage() {
             {reassigning
               ? <Loader2 className="h-4 w-4 ml-2 animate-spin" />
               : <RefreshCw className="h-4 w-4 ml-2" />}
-            توزيع محادثات الخارجين
+            {reassigning && reassignProgress > 0 ? `جارٍ التوزيع… ${reassignProgress}` : 'توزيع محادثات الخارجين'}
           </Button>
           <Button onClick={() => router.push('/dashboard/users/add')} className="min-h-[42px]">
             <UserPlus className="h-4 w-4 ml-2" />

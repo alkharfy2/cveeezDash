@@ -52,10 +52,20 @@ interface Candidate {
 /**
  * @param onlyOwner لو اتبعت، بنعيد توزيع محادثات الشخص ده بس — ده المسار اللي
  *   بينده من التعطيل نفسه، فالفجوة بين «اتعطّل» و«محادثاته اتوزّعت» بتقرب من صفر.
+ * @param includeUnowned كمان ناخد المحادثات اللي **مالهاش صاحب خالص**.
+ *   دي مش يتيمة بمعنى «صاحبها ساب الشغل» — دي عمرها ما اتوزّعت من الأساس
+ *   (`assignGatewayConversation` ما اشتغلش عليها، أو التوزيع لقى الطابور فاضي).
+ *   `visibilityReason` بترجع لها 'unassigned' يعني **ظاهرة لكل المودريتورز** —
+ *   وده بالظبط اللي المالك رفضه. القياس ساعتها: 209 محادثة بوابة + 793 رسمي.
+ *
+ *   ⚠️ ده بينضّف الموجود بس. باب 'unassigned' في `ownership.ts` **بيفضل مفتوح**
+ *   عن قصد: العميل الجديد بيوصل بلا صاحب للحظة قبل ما التوزيع يمسكه، ولو قفلناه
+ *   كان هيبقى مخفي عن الكل — نفس الباگ اللي إحنا بنصلحه من أول الشغل.
  */
 export async function reassignOrphanedConversations(opts: {
   dryRun: boolean;
   onlyOwner?: string;
+  includeUnowned?: boolean;
   db?: Firestore;
 }): Promise<ReassignResult> {
   const db = opts.db ?? getFirestore();
@@ -80,8 +90,8 @@ export async function reassignOrphanedConversations(opts: {
     throw new Error('مفيش مودريتور نشط ياخد المحادثات');
   }
 
-  // 2) المرشحين: كل محادثة صاحبها مش مودريتور نشط.
-  //    الـ'AI' وبلا صاحب مش شغل الملف ده — التوزيع العادي بيتعامل معاهم.
+  // 2) المرشحين: كل محادثة صاحبها مش مودريتور نشط، وكمان اللي مالهاش صاحب خالص
+  //    لو `includeUnowned`. محادثات الـAI بس هي اللي بنسيبها — دي شغّالة فعلاً.
   const activeIds = new Set(activeModerators.map(m => m.id));
   const candidates: Candidate[] = [];
   const byOwner = new Map<string, number>();
@@ -97,20 +107,28 @@ export async function reassignOrphanedConversations(opts: {
       const owner = (c.ownerLocked === true && c.ownerModerator)
         ? (c.ownerModerator as string)
         : (c.assignedModerator as string | undefined);
-      if (!owner || owner === 'AI') continue;
-      if (activeIds.has(owner)) continue;              // صاحبها لسه شغال — سيبها
-      if (opts.onlyOwner && owner !== opts.onlyOwner) continue;
+      // بلا صاحب: بناخدها بس لما نكون بننضّف عمومًا (مش وإحنا بنفرّغ شخص بعينه).
+      if (!owner) {
+        if (!opts.includeUnowned || opts.onlyOwner) continue;
+      } else {
+        if (owner === 'AI') continue;                  // الـAI شغّال عليها — سيبها
+        if (activeIds.has(owner)) continue;            // صاحبها لسه شغال — سيبها
+        if (opts.onlyOwner && owner !== opts.onlyOwner) continue;
+      }
+      const formerOwner = owner || '(بلا صاحب)';
       candidates.push({
         id: d.id,
         collection: col,
-        owner,
+        owner: formerOwner,
         ownerName: (c.assignedModeratorName as string) || (c.ownerModeratorName as string) || null,
         brandId: (c.brandId as string) || null,
         locked: c.ownerLocked === true,
         lastMessageMs: (c.lastMessageAt as Timestamp | undefined)?.toMillis?.() ?? 0,
         waiting: c.lastMessageDirection === 'inbound',
       });
-      byOwner.set(owner, (byOwner.get(owner) || 0) + 1);
+      // ⚠️ `formerOwner` مش `owner`: الأخيرة `undefined` في حالة «بلا صاحب»،
+      // وكانت هتحط مفتاح undefined في التقرير وتبوّظ العدّ.
+      byOwner.set(formerOwner, (byOwner.get(formerOwner) || 0) + 1);
     }
   }
 
@@ -157,7 +175,9 @@ export async function reassignOrphanedConversations(opts: {
           transferredFrom: cand.owner,
           transferredFromName: cand.ownerName,
           transferredAt: Timestamp.now(),
-          transferReason: 'owner_inactive',
+          // السبب لازم يكون صادق: 'unassigned_backfill' معناها المحادثة عمرها ما
+          // اتوزّعت، مش إن صاحبها ساب الشغل. التقارير بتفرّق بين الاتنين.
+          transferReason: cand.owner === '(بلا صاحب)' ? 'unassigned_backfill' : 'owner_inactive',
           updatedAt: Timestamp.now(),
         };
         // المقفولة ببيع: القفل لازم يتنقل كمان، وإلا `ownerOf` هترجع الموظف

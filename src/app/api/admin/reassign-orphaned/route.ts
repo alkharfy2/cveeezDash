@@ -32,13 +32,14 @@ async function run(req: NextRequest, dry: boolean) {
 
   try {
     const onlyOwner = req.nextUrl.searchParams.get('owner') || undefined;
-    const result = await reassignOrphanedConversations({ dryRun: dry, onlyOwner, db: getAdminDb() });
+    const includeUnowned = req.nextUrl.searchParams.get('unowned') !== '0';
+    const result = await reassignOrphanedConversations({ dryRun: dry, onlyOwner, includeUnowned, db: getAdminDb() });
     return NextResponse.json({
       ok: true,
       ...result,
       note: dry
         ? 'تجربة بس — مفيش أي كتابة حصلت. ابعت POST بـ?dry=0 للتنفيذ.'
-        : 'اتنفّذ. كل محادثة عليها transferredFrom + transferReason=owner_inactive.',
+        : 'اتنفّذ. كل محادثة عليها transferredFrom + transferReason.',
     });
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e);
