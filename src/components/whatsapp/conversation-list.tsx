@@ -548,15 +548,25 @@ function ConversationListImpl({
               placeholder="بحث بالاسم أو الرقم..."
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              className="ps-9 h-9 text-sm"
+              className="ps-9 pe-8 h-9 text-sm rounded-lg bg-slate-100/70 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700/80 focus-visible:ring-emerald-500"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                className="absolute top-1/2 -translate-y-1/2 end-2.5 p-1 rounded-full text-muted-foreground hover:text-foreground hover:bg-slate-200/60 dark:hover:bg-slate-700/60 transition-colors"
+                title="مسح البحث"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
           {/* Filters toggle — collapses the secondary filters on ALL screens so more conversations show */}
           <Button
             variant={hasActiveFilter ? 'default' : 'outline'}
             size="sm"
             className={cn(
-              'shrink-0 h-9 px-2.5 relative gap-1',
+              'shrink-0 h-9 px-2.5 relative gap-1 rounded-lg',
               hasActiveFilter && 'bg-emerald-600 hover:bg-emerald-700 text-white'
             )}
             onClick={() => setFiltersOpen(v => !v)}
@@ -572,7 +582,7 @@ function ConversationListImpl({
             <Button
               variant="outline"
               size="icon"
-              className="shrink-0 h-9 w-9 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-900/30"
+              className="shrink-0 h-9 w-9 rounded-lg text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-900/30"
               onClick={() => setNewConvOpen(true)}
               title="محادثة جديدة"
             >
@@ -581,31 +591,97 @@ function ConversationListImpl({
           )}
         </div>
 
+        {/* Quick Filter Segmented Bar */}
+        <div className="grid grid-cols-4 gap-1 p-0.5 bg-slate-100 dark:bg-slate-850 rounded-lg text-xs select-none">
+          <button
+            type="button"
+            onClick={() => {
+              setUnreadOnly(false);
+              setHotNotPurchased(false);
+              onMineOnlyChange?.(false);
+            }}
+            className={cn(
+              'py-1 text-center font-medium rounded-md transition-all',
+              !unreadOnly && !hotNotPurchased && !mineOnly
+                ? 'bg-white dark:bg-slate-700 text-foreground shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            الكل
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setUnreadOnly(!unreadOnly);
+              setHotNotPurchased(false);
+            }}
+            className={cn(
+              'py-1 text-center font-medium rounded-md transition-all flex items-center justify-center gap-1',
+              unreadOnly
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            غير مقروء
+          </button>
+          {onMineOnlyChange && (
+            <button
+              type="button"
+              onClick={() => {
+                onMineOnlyChange(!mineOnly);
+              }}
+              className={cn(
+                'py-1 text-center font-medium rounded-md transition-all',
+                mineOnly
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              محادثاتي
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setHotNotPurchased(!hotNotPurchased);
+              setUnreadOnly(false);
+            }}
+            className={cn(
+              'py-1 text-center font-medium rounded-md transition-all flex items-center justify-center gap-0.5',
+              hotNotPurchased
+                ? 'bg-red-600 text-white shadow-xs'
+                : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            🔥 ساخن
+          </button>
+        </div>
+
         {/* Channel/brand filter — ALWAYS visible (primary filter, one compact row) */}
         {onChannelFilterChange && (
-            <div className="flex gap-1 flex-wrap">
-              {([
-                { id: 'all' as const, label: 'الكل', color: '' },
-                { id: 'cveeez' as const, label: '🔵 سيفيز', color: 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border-blue-300' },
-                { id: 'promptmaster' as const, label: '🟠 برومبت', color: 'bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-300 border-orange-300' },
-                { id: 'messenger' as const, label: '🟣 ماسنجر', color: 'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 border-purple-300' },
-                { id: 'gateway' as const, label: '🔗 بوابة', color: 'bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 border-cyan-300' },
-              ]).map(ch => (
-                <button
-                  key={ch.id}
-                  onClick={() => onChannelFilterChange(ch.id)}
-                  className={cn(
-                    'px-2 py-0.5 rounded text-[11px] border transition-all',
-                    channelFilter === ch.id
-                      ? (ch.color || 'bg-slate-200 dark:bg-slate-700 font-medium border-slate-300')
-                      : 'border-transparent text-muted-foreground hover:bg-slate-100 dark:hover:bg-slate-800'
-                  )}
-                >
-                  {ch.label}
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="flex gap-1 flex-wrap pt-0.5">
+            {([
+              { id: 'all' as const, label: 'الكل', color: '' },
+              { id: 'cveeez' as const, label: '🔵 سيفيز', color: 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border-blue-300' },
+              { id: 'promptmaster' as const, label: '🟠 برومبت', color: 'bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-300 border-orange-300' },
+              { id: 'messenger' as const, label: '🟣 ماسنجر', color: 'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 border-purple-300' },
+              { id: 'gateway' as const, label: '🔗 بوابة', color: 'bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 border-cyan-300' },
+            ]).map(ch => (
+              <button
+                key={ch.id}
+                onClick={() => onChannelFilterChange(ch.id)}
+                className={cn(
+                  'px-2 py-0.5 rounded-md text-[11px] border transition-all',
+                  channelFilter === ch.id
+                    ? (ch.color || 'bg-slate-200 dark:bg-slate-700 font-semibold border-slate-300 dark:border-slate-600')
+                    : 'border-transparent text-muted-foreground hover:bg-slate-100 dark:hover:bg-slate-800'
+                )}
+              >
+                {ch.label}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Secondary filters — collapsible on ALL screens (default closed) so more conversations show */}
         <div className={cn('space-y-1.5 sm:space-y-2', !filtersOpen && 'hidden')}>
@@ -953,8 +1029,8 @@ function ConversationListImpl({
                         if (!waiting) {
                           return (
                             <span className={cn(
-                              'text-[11px] shrink-0',
-                              conv.unreadCount > 0 ? 'text-emerald-600 dark:text-emerald-400 font-medium' : 'text-muted-foreground'
+                              'text-[11px] shrink-0 font-medium',
+                              conv.unreadCount > 0 ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-muted-foreground'
                             )}>
                               {formatTime(conv.lastMessageAt)}
                             </span>
@@ -962,7 +1038,7 @@ function ConversationListImpl({
                         }
                         return (
                           <span
-                            className={cn('text-[11px] shrink-0 font-semibold tabular-nums', waiting.className)}
+                            className={cn('text-[10px] px-1.5 py-0.5 rounded-full font-bold tabular-nums shrink-0', waiting.className)}
                             title={`العميل مستني رد من ${waiting.label}`}
                           >
                             ⏱ {waiting.label}
@@ -971,25 +1047,25 @@ function ConversationListImpl({
                       })()}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 mt-0.5">
+                  <div className="flex items-center gap-2 mt-1">
                     <p className={cn(
-                      'text-xs truncate',
-                      conv.unreadCount > 0 ? 'text-foreground font-medium' : 'text-muted-foreground'
+                      'text-xs truncate leading-snug',
+                      conv.unreadCount > 0 ? 'text-slate-800 dark:text-slate-200 font-medium' : 'text-slate-500 dark:text-slate-400'
                     )}>
                       {conv.lastMessageDirection === 'outbound' && (
-                        <span className="text-emerald-600 dark:text-emerald-400">← </span>
+                        <span className="text-emerald-600 dark:text-emerald-400 font-semibold">← </span>
                       )}
                       {conv.lastMessage || '...'}
                     </p>
                   </div>
-                  <div className="flex items-center gap-1 mt-0.5">
+                  <div className="flex items-center gap-1 mt-1.5 flex-wrap">
                     {/* التغطية: المودريتور بيشوف محادثة **مش بتاعته** عشان العميل مستني.
                         من غير الشارة دي كان بيرد على عميل حد تاني وهو فاكرها بتاعته —
                         وده اللي المالك شافه: «رسايل مودريتور بتاعت حد بتظهر لحد تاني».
                         الاسم جنبها مقصود: اللي بيغطّي محتاج يعرف يرجّع لمين. */}
                     {coverage && (
                       <span
-                        className="text-[9px] px-1 rounded font-semibold shrink-0 bg-orange-100 text-orange-800 dark:bg-orange-900/40 dark:text-orange-300"
+                        className="text-[9px] px-1.5 py-0.5 rounded-md font-semibold shrink-0 bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300 border border-orange-200/60 dark:border-orange-900/60 shadow-2xs"
                         title={`تغطية — المحادثة دي بتاعة ${conv.ownerModeratorName || conv.assignedModeratorName || 'زميل'}، ظاهرة لك عشان العميل مستني رد. الملكية والعمولة بتفضل لصاحبها.`}
                       >
                         🤝 تغطية
@@ -999,7 +1075,7 @@ function ConversationListImpl({
                         معلومة مهمة — العميل طلب بني آدم أو الـAI وقف عن الرد. */}
                     {conv.escalated && (
                       <span
-                        className="text-[9px] px-1 rounded font-semibold shrink-0 bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300"
+                        className="text-[9px] px-1.5 py-0.5 rounded-md font-semibold shrink-0 bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300 border border-red-200/60 dark:border-red-900/60 shadow-2xs"
                         title="متصعّدة — العميل محتاج موظف بشري والـ AI واقف عن الرد"
                       >
                         ⚠️ متصعّدة
@@ -1007,18 +1083,18 @@ function ConversationListImpl({
                     )}
                     {conv.assignedModeratorName && (
                       <p className={cn(
-                        'text-[11px] truncate',
+                        'text-[10.5px] truncate font-medium',
                         // لما تكون تغطية، الاسم ده بتاع **حد تاني** — اللون الأزرق
                         // (نفس لون «محادثتي») كان بيقرا كأنه اسمك إنت.
                         coverage
                           ? 'text-orange-600 dark:text-orange-400'
-                          : 'text-blue-500 dark:text-blue-400',
+                          : 'text-blue-600 dark:text-blue-400',
                       )}>
                         ← {conv.assignedModeratorName}
                       </p>
                     )}
                     {conv.aiPaused && (
-                      <span className="flex items-center gap-0.5 text-[10px] text-orange-500 dark:text-orange-400" title="AI متوقف">
+                      <span className="flex items-center gap-0.5 text-[10px] text-orange-500 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/50 px-1 py-0.5 rounded border border-orange-200/50" title="AI متوقف">
                         <BotOff className="h-3 w-3" />
                       </span>
                     )}
@@ -1027,33 +1103,33 @@ function ConversationListImpl({
                         and the customer is left holding a promise nobody knows was made. */}
                     {conv.needsMorningReview && (
                       <span
-                        className="text-[8px] px-1 rounded font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
+                        className="text-[8.5px] px-1.5 py-0.5 rounded-md font-medium bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-200/60"
                         title={`الـ AI وقف هنا ووعد العميل يرجعله — ${AI_STUCK_LABELS[conv.aiStuckReason || ''] || 'محتاجة مراجعة'}`}
                       >
                         ☀️ للمراجعة
                       </span>
                     )}
                     {(conv.hasPaymentScreenshot || conv.tags?.includes('purchased') || conv.tags?.includes('completed')) && (
-                      <span className="flex items-center gap-0.5 text-[10px] text-green-600 dark:text-green-400" title={`إيصال دفع${conv.lastPaymentAmount ? ` — ${conv.lastPaymentAmount} ${conv.lastPaymentCurrency || 'EGP'}` : ''}`}>
-                        <Banknote className="h-3 w-3" />
+                      <span className="flex items-center gap-0.5 text-[9.5px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-1.5 py-0.5 rounded border border-emerald-200/60" title={`إيصال دفع${conv.lastPaymentAmount ? ` — ${conv.lastPaymentAmount} ${conv.lastPaymentCurrency || 'EGP'}` : ''}`}>
+                        <Banknote className="h-3 w-3 text-emerald-600" />
                         {conv.lastPaymentAmount && <span>{conv.lastPaymentAmount}</span>}
                       </span>
                     )}
                     {conv.tags && conv.tags.length > 0 && (
                       <div className="flex gap-0.5">
                         {conv.tags.slice(0, 3).map(t => (
-                          <span key={t} className="text-[8px] px-1 rounded bg-slate-100 dark:bg-slate-800" title={t}>
+                          <span key={t} className="text-[9px] px-1 py-0.2 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200/50 dark:border-slate-700/50" title={t}>
                             {TAG_EMOJI[t] || '🏷️'}
                           </span>
                         ))}
                       </div>
                     )}
                     {conv.clientClassification && conv.clientClassification !== 'unclassified' && (
-                      <span className={cn('text-[8px] px-1 rounded font-medium',
-                        conv.clientClassification === 'hot' && 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
-                        conv.clientClassification === 'warm' && 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400',
-                        conv.clientClassification === 'cold' && 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400',
-                        conv.clientClassification === 'urgent' && 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400',
+                      <span className={cn('text-[9px] px-1.5 py-0.5 rounded-md font-semibold border shadow-2xs',
+                        conv.clientClassification === 'hot' && 'bg-red-50 text-red-700 border-red-200/80 dark:bg-red-950/50 dark:text-red-300 dark:border-red-900/60',
+                        conv.clientClassification === 'warm' && 'bg-yellow-50 text-yellow-700 border-yellow-200/80 dark:bg-yellow-950/50 dark:text-yellow-300 dark:border-yellow-900/60',
+                        conv.clientClassification === 'cold' && 'bg-slate-50 text-slate-600 border-slate-200/80 dark:bg-slate-850 dark:text-slate-400 dark:border-slate-700',
+                        conv.clientClassification === 'urgent' && 'bg-purple-50 text-purple-700 border-purple-200/80 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-900/60',
                       )}>
                         {conv.clientClassification === 'hot' ? '🔥 ساخن' : conv.clientClassification === 'warm' ? '🟡 دافئ' : conv.clientClassification === 'cold' ? '🔵 بارد' : '⚡ عاجل'}
                       </span>

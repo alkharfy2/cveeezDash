@@ -802,3 +802,27 @@ button, a[role="button"], [role="button"] {
     max-width: 88% !important;
   }
 }
+
+/* WhatsApp chat background wallpaper texture */
+.wa-chat-bg {
+  background-color: #efeae2;
+  background-image: radial-gradient(#0000000e 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.dark .wa-chat-bg {
+  background-color: #0b141a;
+  background-image: radial-gradient(#ffffff0a 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* WhatsApp message bubble subtle shadow */
+.wa-bubble {
+  position: relative;
+  box-shadow: 0 1px 1.5px rgba(11, 20, 26, 0.1);
+}
+
+.dark .wa-bubble {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+

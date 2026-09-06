@@ -42,6 +42,8 @@ import {
   Plus,
   Download,
   Link2,
+  Banknote,
+  Copy,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { collection, query, where, orderBy, onSnapshot, getDocs, limitToLast } from 'firebase/firestore';
@@ -1961,46 +1963,126 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
           </Button>
         </div>
 
-        {/* Row 1 — Desktop: Back + Avatar + Name + Lead */}
-        <div className="hidden md:flex items-center gap-2">
-          {showBackButton && (
-            <Button variant="ghost" size="icon" className="shrink-0 h-8 w-8" onClick={onBack} title="رجوع" aria-label="رجوع لقائمة المحادثات">
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-          )}
-          <Avatar className="h-9 w-9 shrink-0">
-            <AvatarFallback
-              className="text-xs font-semibold"
-              style={avatarColor({ brandColor: gatewayBrand?.color, channel, seed: conversation.clientPhone || conversation.clientName || conversation.id })}
-            >
-              {conversation.clientName
-                ? conversation.clientName.slice(0, 2).toUpperCase()
-                : (conversation.clientPhone || '').slice(-2)}
-            </AvatarFallback>
-          </Avatar>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h3 className="font-medium text-sm truncate">
-                {conversation.clientName || conversation.clientPhone}
-              </h3>
-              {channel !== 'cveeez' && (
-                <span className={cn('px-1.5 py-0 rounded text-[9px] font-medium shrink-0', chConfig.badgeClass)}>
-                  {chConfig.label}
-                </span>
-              )}
+        {/* Desktop Single-Row Header */}
+        <div className="hidden md:flex items-center justify-between gap-3 min-w-0">
+          {/* Left Cluster: Client identity, Avatar, Phone copy, 24h & Brand badge */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            {showBackButton && (
+              <Button variant="ghost" size="icon" className="shrink-0 h-8 w-8" onClick={onBack} title="رجوع" aria-label="رجوع لقائمة المحادثات">
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            )}
+            <div className="relative shrink-0">
+              <Avatar className={cn(
+                'h-10 w-10',
+                !windowExpired && 'ring-2 ring-emerald-500/60 ring-offset-1 ring-offset-background'
+              )}>
+                <AvatarFallback
+                  className="text-xs font-semibold"
+                  style={avatarColor({ brandColor: gatewayBrand?.color, channel, seed: conversation.clientPhone || conversation.clientName || conversation.id })}
+                >
+                  {conversation.clientName
+                    ? conversation.clientName.slice(0, 2).toUpperCase()
+                    : (conversation.clientPhone || '').slice(-2)}
+                </AvatarFallback>
+              </Avatar>
+              <span className={cn(
+                'absolute -bottom-0.5 -end-0.5 w-3 h-3 rounded-full border-2 border-white dark:border-slate-950',
+                conversation.status === 'active' ? 'bg-emerald-500' :
+                conversation.status === 'waiting' ? 'bg-amber-500' : 'bg-slate-400'
+              )} title={conversation.status === 'active' ? 'مفتوحة' : conversation.status === 'waiting' ? 'في انتظار' : 'محلولة'} />
             </div>
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Phone className="h-3 w-3 shrink-0" />
-              <span dir="ltr" className="truncate">{conversation.clientPhone}</span>
+
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h3 className="font-semibold text-sm truncate text-foreground leading-tight">
+                  {conversation.clientName || conversation.clientPhone}
+                </h3>
+                {gatewayBrand ? (
+                  <span
+                    className={cn('px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 shadow-2xs', gatewayBrand.isSeed && gatewayBrand.badgeClass)}
+                    style={!gatewayBrand.isSeed ? { backgroundColor: `${gatewayBrand.color}22`, color: gatewayBrand.color } : undefined}
+                  >
+                    {gatewayBrand.label} 🔗{conversation.channelNumberDisplay ? ` · ${conversation.channelNumberDisplay}` : ''}
+                  </span>
+                ) : chConfig && channel !== 'cveeez' && (
+                  <span className={cn('px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 shadow-2xs', chConfig.badgeClass)}>
+                    {chConfig.label}
+                  </span>
+                )}
+                {!windowExpired ? (
+                  <Badge variant="outline" className="text-[10px] h-4 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800">
+                    24h ✓
+                  </Badge>
+                ) : (
+                  <Badge variant="outline" className="text-[10px] h-4 bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300 border-red-200 dark:border-red-800">
+                    النافذة مغلقة
+                  </Badge>
+                )}
+              </div>
+              <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (conversation.clientPhone) {
+                      navigator.clipboard.writeText(conversation.clientPhone);
+                      toast({ title: 'تم نسخ الرقم 📋', description: conversation.clientPhone });
+                    }
+                  }}
+                  className="flex items-center gap-1 hover:text-foreground transition-colors group/copy"
+                  title="اضغط لنسخ رقم الهاتف"
+                >
+                  <Phone className="h-3 w-3 shrink-0 text-slate-400 group-hover/copy:text-emerald-500" />
+                  <span dir="ltr" className="font-mono text-[11px]">{conversation.clientPhone}</span>
+                  <Copy className="h-2.5 w-2.5 opacity-0 group-hover/copy:opacity-100 transition-opacity" />
+                </button>
+                {conversation.assignedModeratorName && (
+                  <span className="text-[11px] text-slate-400">· 👤 {conversation.assignedModeratorName}</span>
+                )}
+              </div>
             </div>
           </div>
-          <CopilotSuggestButton
-            conversationId={conversation.id}
-            clientName={conversation.clientName || undefined}
-            onUseReply={(t) => { setText(t); inputRef.current?.focus(); }}
-            onSendReply={(t) => handleSend(t)}
-          />
-          <div className="shrink-0">
+
+          {/* Middle Cluster: Copilot & AI Toggle Pill */}
+          <div className="hidden lg:flex items-center gap-1 bg-slate-100/80 dark:bg-slate-850/80 border border-slate-200/80 dark:border-slate-800/80 rounded-full px-2 py-0.5">
+            <CopilotSuggestButton
+              conversationId={conversation.id}
+              clientName={conversation.clientName || undefined}
+              onUseReply={(t) => { setText(t); inputRef.current?.focus(); }}
+              onSendReply={(t) => handleSend(t)}
+            />
+            <div className="w-px h-4 bg-slate-300 dark:bg-slate-700" />
+            <Button
+              variant="ghost"
+              size="sm"
+              className={cn(
+                'h-7 px-2 text-xs gap-1.5 rounded-full transition-all',
+                aiPaused
+                  ? 'text-orange-600 dark:text-orange-400 hover:bg-orange-100 dark:hover:bg-orange-950/40'
+                  : 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-950/40'
+              )}
+              onClick={handleToggleAiPause}
+              disabled={pauseLoading}
+              title={aiPaused ? 'تشغيل الـ AI' : 'إيقاف الـ AI مؤقتاً'}
+            >
+              {pauseLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : aiPaused ? (
+                <>
+                  <BotOff className="h-3.5 w-3.5" />
+                  <span className="text-[11px]">AI موقوف</span>
+                </>
+              ) : (
+                <>
+                  <Bot className="h-3.5 w-3.5" />
+                  <span className="text-[11px]">AI نشط</span>
+                </>
+              )}
+            </Button>
+          </div>
+
+          {/* Right Cluster: Lead Stage, Register Sale, Client Info, More Actions */}
+          <div className="flex items-center gap-1.5 shrink-0">
             {leadStage ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -2008,246 +2090,51 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                     variant="outline"
                     size="sm"
                     className={cn(
-                      'h-7 text-xs gap-1 border',
+                      'h-8 px-2.5 text-xs gap-1.5 font-medium border rounded-lg transition-all',
                       LEAD_STAGE_CONFIG[leadStage]?.bgColor,
                       LEAD_STAGE_CONFIG[leadStage]?.color
                     )}
                     disabled={leadLoading}
                   >
                     {leadLoading ? (
-                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <>
-                        {LEAD_STAGE_CONFIG[leadStage]?.label || leadStage}
-                        <ChevronDown className="h-3 w-3" />
+                        <span className="h-2 w-2 rounded-full bg-current" />
+                        <span>{LEAD_STAGE_CONFIG[leadStage]?.label || leadStage}</span>
+                        <ChevronDown className="h-3 w-3 opacity-60" />
                       </>
                     )}
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
+                <DropdownMenuContent align="end" className="w-40">
                   {Object.entries(LEAD_STAGE_CONFIG).map(([key, config]) => (
                     <DropdownMenuItem
                       key={key}
                       onClick={() => handleChangeLeadStage(key)}
-                      className={cn(
-                        'text-xs',
-                        key === leadStage && 'font-bold',
-                        config.color
-                      )}
+                      className={cn('text-xs flex items-center justify-between cursor-pointer', key === leadStage && 'font-bold bg-muted', config.color)}
                       disabled={key === leadStage}
                     >
-                      {config.label}
+                      <span>{config.label}</span>
+                      {key === leadStage && <CheckCircle2 className="h-3.5 w-3.5" />}
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : null}
-          </div>
-          {/* ربط المحادثة بمهمة موجودة */}
-          {chConfig.enableTasks && (
-            <div className="shrink-0">
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 text-xs gap-1 text-violet-600 dark:text-violet-400 border-violet-200 dark:border-violet-800 bg-violet-50 dark:bg-violet-900/20"
-                onClick={() => setTaskLinkOpen(true)}
-                title="ربط المحادثة بمهمة موجودة"
-              >
-                <Link2 className="h-3 w-3" />
-                ربط مهمة
-              </Button>
-            </div>
-          )}
-        </div>
 
-        {/* Row 2 — Desktop: Service badge + Action buttons */}
-        <div className="hidden md:flex items-center justify-between gap-2 flex-wrap lg:flex-nowrap">
-          <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-            {!windowExpired ? (
-              <Badge variant="outline" className="text-[10px] h-4 bg-emerald-50 text-emerald-600 dark:bg-emerald-900/20 dark:text-emerald-400 border-emerald-200 dark:border-emerald-800">
-                نافذة مفتوحة
-              </Badge>
-            ) : (
-              <Badge variant="outline" className="text-[10px] h-4 bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400 border-red-200 dark:border-red-800">
-                النافذة مغلقة
-              </Badge>
-            )}
-            {conversation.feedbackRating && (
-              <Badge variant="outline" className={`text-[10px] h-4 ${
-                conversation.feedbackRating >= 5 ? 'bg-green-50 text-green-600 dark:bg-green-900/20 dark:text-green-400 border-green-200 dark:border-green-800' :
-                conversation.feedbackRating >= 3 ? 'bg-amber-50 text-amber-600 dark:bg-amber-900/20 dark:text-amber-400 border-amber-200 dark:border-amber-800' :
-                'bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400 border-red-200 dark:border-red-800'
-              }`}>
-                {conversation.feedbackRating >= 5 ? '⭐ ممتاز' : conversation.feedbackRating >= 3 ? '👍 جيد' : '👎 ضعيف'}
-              </Badge>
-            )}
-            {conversation.clientClassification && conversation.clientClassification !== 'unclassified' && (
-              <Badge variant="outline" className={`text-[10px] h-4 ${
-                conversation.clientClassification === 'hot' ? 'bg-red-50 text-red-600 dark:bg-red-900/20 dark:text-red-400 border-red-200 dark:border-red-800' :
-                conversation.clientClassification === 'warm' ? 'bg-yellow-50 text-yellow-600 dark:bg-yellow-900/20 dark:text-yellow-400 border-yellow-200 dark:border-yellow-800' :
-                conversation.clientClassification === 'cold' ? 'bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border-slate-200 dark:border-slate-800' :
-                'bg-purple-50 text-purple-600 dark:bg-purple-900/20 dark:text-purple-400 border-purple-200 dark:border-purple-800'
-              }`} title={conversation.classificationReason || ''}>
-                {conversation.clientClassification === 'hot' ? '🔥 ساخن' : conversation.clientClassification === 'warm' ? '🟡 دافئ' : conversation.clientClassification === 'cold' ? '🔵 بارد' : '⚡ عاجل'}
-              </Badge>
-            )}
-            {chConfig.enableTasks && linkedTaskId && (
+            {chConfig.enableRegisterSale && (
               <Button
                 variant="outline"
                 size="sm"
-                className="h-4 px-2 text-[10px] gap-1 text-violet-600 dark:text-violet-400 border-violet-200 dark:border-violet-800 bg-violet-50 dark:bg-violet-900/20"
-                onClick={() => router.push(`/dashboard/tasks/${linkedTaskId}`)}
+                onClick={() => setSaleDialogOpen(true)}
+                className="h-8 px-2.5 text-xs gap-1.5 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 bg-emerald-50/80 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 rounded-lg font-medium"
               >
-                <ClipboardList className="h-3 w-3" />
-                المهمة
+                <Banknote className="h-3.5 w-3.5 text-emerald-600" />
+                <span>تسجيل بيع</span>
               </Button>
             )}
-            {/* Conversation QC Badge */}
-            {convQc && (
-              <Button
-                variant="outline"
-                size="sm"
-                className={`h-4 px-2 text-[10px] gap-1 cursor-pointer ${
-                  convQc.score >= 5 ? 'text-green-600 dark:text-green-400 border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20' :
-                  convQc.score >= 3 ? 'text-amber-600 dark:text-amber-400 border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20' :
-                  'text-red-600 dark:text-red-400 border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20'
-                }`}
-                onClick={() => setConvQcOpen(true)}
-              >
-                <ShieldCheck className="h-3 w-3" />
-                QC {convQc.score}/6
-              </Button>
-            )}
-            {/* Conversation QC Trigger Button */}
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-4 px-2 text-[10px] gap-1 text-indigo-600 dark:text-indigo-400 border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-900/20"
-              disabled={convQcLoading || messages.length < 2}
-              onClick={async () => {
-                setConvQcLoading(true);
-                try {
-                  const textMsgs = messages
-                    .filter(m => m.content?.text && m.type === 'text')
-                    .map(m => ({
-                      direction: m.direction,
-                      text: m.content.text!,
-                      timestamp: new Date(m.timestamp.seconds * 1000).toISOString(),
-                    }));
-                  const res = await fetch('/api/conversation-qc', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      messages: textMsgs,
-                      moderatorName: conversation?.assignedModeratorName || 'غير محدد',
-                      channel,
-                    }),
-                  });
-                  const data = await res.json();
-                  if (data.result) {
-                    setConvQc(data.result);
-                    setConvQcOpen(true);
-                  } else {
-                    toast({ variant: 'destructive', title: 'خطأ', description: data.error || 'فشل تحليل المحادثة' });
-                  }
-                } catch {
-                  toast({ variant: 'destructive', title: 'خطأ', description: 'فشل الاتصال بخدمة التحليل' });
-                } finally {
-                  setConvQcLoading(false);
-                }
-              }}
-            >
-              {convQcLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <ShieldCheck className="h-3 w-3" />}
-              {convQcLoading ? 'جاري التحليل...' : 'تقييم المحادثة'}
-            </Button>
-          </div>
-          <div className="flex items-center gap-0.5 flex-wrap">
-            <Button
-              variant="ghost"
-              size="icon"
-              className={cn(
-                'h-7 w-7',
-                aiPaused
-                  ? 'text-orange-500 dark:text-orange-400 bg-orange-50 dark:bg-orange-900/20'
-                  : 'text-emerald-600 dark:text-emerald-400'
-              )}
-              onClick={handleToggleAiPause}
-              disabled={pauseLoading}
-              title={aiPaused ? 'تشغيل AI لهذه المحادثة' : 'إيقاف AI لهذه المحادثة'}
-            >
-              {pauseLoading ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : aiPaused ? (
-                <BotOff className="h-3.5 w-3.5" />
-              ) : (
-                <Bot className="h-3.5 w-3.5" />
-              )}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7"
-              onClick={handleExtractInfo}
-              disabled={extractLoading}
-              title="استخراج بيانات العميل"
-            >
-              {extractLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserSearch className="h-3.5 w-3.5" />}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-purple-600 dark:text-purple-400"
-              onClick={handleAiSuggest}
-              disabled={aiLoading}
-              title="اقتراح رد ذكي"
-            >
-              {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-indigo-500"
-              onClick={handleSummarize}
-              disabled={summaryLoading || !messages.length}
-              title="ملخص المحادثة"
-            >
-              {summaryLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5" />}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-teal-600 dark:text-teal-400"
-              onClick={handleDownloadConversation}
-              disabled={downloadLoading}
-              title="تحميل المحادثة كاملة (PDF)"
-            >
-              {downloadLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-            </Button>
-            <ClientInfoPanel
-              conversationId={conversation.id}
-              channel={channel}
-              linkedTaskId={linkedTaskId}
-              qcScore={convQc?.score ?? null}
-              source={conversation.source}
-              fromAd={!!conversation.ctwaClid}
-            />
-            <InternalNotes conversationId={conversation.id} userId={userId} channel={channel} />
-            {/* نقل الملكية للإدارة بس. الزرار كان ظاهر لكل مودريتور، وهو
-                بينده روت  اللي بينقل حتى المحادثات المقفولة ببيع —
-                يعني كان بيدوس على حارس «فك الحصرية» اللي تحته بسطرين بالظبط. */}
-            {canUnlockOwnership && (
-              <TransferDialog
-                conversationId={conversation.id}
-                currentModeratorId={conversation.assignedModeratorId}
-                channel={channel}
-              />
-            )}
-            {conversation.ownerLocked && canUnlockOwnership && (
-              <UnlockOwnershipButton
-                conversationId={conversation.id}
-                ownerName={conversation.ownerModeratorName}
-              />
-            )}
+
             {chConfig.enableRegisterSale && (
               <RegisterSaleDialog
                 clientName={conversation.clientName || 'غير معروف'}
@@ -2262,133 +2149,130 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 onOpenChange={setSaleDialogOpen}
               />
             )}
-            {/* Transfer from AI button — only visible when conversation is AI-assigned */}
-            {conversation.assignedToAi && (
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7 text-violet-600 dark:text-violet-400 bg-violet-50 dark:bg-violet-900/20 hover:bg-violet-100 dark:hover:bg-violet-900/40"
-                onClick={handleTransferFromAi}
-                disabled={transferFromAiLoading}
-                title="نقل المحادثة من AI لخدمة العملاء"
-              >
-                {transferFromAiLoading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <span className="text-xs">🙋</span>
-                )}
-              </Button>
-            )}
-            {/* Tag Popover */}
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-7 w-7" title="تاغات">
-                  <Tag className="h-3.5 w-3.5" />
+
+            <ClientInfoPanel
+              conversationId={conversation.id}
+              channel={channel}
+              linkedTaskId={linkedTaskId}
+              qcScore={convQc?.score ?? null}
+              source={conversation.source}
+              fromAd={!!conversation.ctwaClid}
+            />
+
+            {/* More Actions Dropdown (Desktop) */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-8 w-8 rounded-lg text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  title="المزيد من الإجراءات"
+                >
+                  <MoreVertical className="h-4 w-4" />
                 </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-48 p-2">
-                <p className="text-xs font-medium mb-2">تصنيف المحادثة</p>
-                {[
-                  { id: 'vip', label: '⭐ VIP' },
-                  { id: 'urgent', label: '🔥 عاجل' },
-                  { id: 'sales', label: '💰 مبيعات' },
-                  { id: 'support', label: '🛟 دعم' },
-                  { id: 'inquiry', label: '❓ استفسار' },
-                  { id: 'purchased', label: '💳 اشترى' },
-                  { id: 'completed', label: '✅ مكتملة' },
-                  { id: 'bad_client', label: '❌ عميل خاطئ' },
-                ].map(tag => (
-                  <button
-                    key={tag.id}
-                    onClick={async () => {
-                      const current = conversation?.tags || [];
-                      const next = current.includes(tag.id) ? current.filter((t: string) => t !== tag.id) : [...current, tag.id];
-                      const res = await apiFetch(chConfig.conversationsEndpoint, {
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56 p-1.5 space-y-1">
+                <DropdownMenuItem
+                  onClick={() => setSearchOpen(!searchOpen)}
+                  className="text-xs flex items-center gap-2 py-1.5 cursor-pointer"
+                >
+                  <Search className="h-3.5 w-3.5 text-slate-500" />
+                  <span>بحث في الرسائل</span>
+                </DropdownMenuItem>
+
+                {chConfig.enableTasks && (
+                  <DropdownMenuItem
+                    onClick={() => setTaskLinkOpen(true)}
+                    className="text-xs flex items-center gap-2 py-1.5 cursor-pointer"
+                  >
+                    <Link2 className="h-3.5 w-3.5 text-violet-500" />
+                    <span>ربط بمهمة</span>
+                  </DropdownMenuItem>
+                )}
+
+                <DropdownMenuItem
+                  onClick={handleExtractInfo}
+                  disabled={extractLoading}
+                  className="text-xs flex items-center gap-2 py-1.5 cursor-pointer"
+                >
+                  {extractLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserSearch className="h-3.5 w-3.5 text-blue-500" />}
+                  <span>استخراج بيانات العميل</span>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem
+                  onClick={handleSummarize}
+                  disabled={summaryLoading || !messages.length}
+                  className="text-xs flex items-center gap-2 py-1.5 cursor-pointer"
+                >
+                  {summaryLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileText className="h-3.5 w-3.5 text-indigo-500" />}
+                  <span>ملخص المحادثة</span>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem
+                  onClick={handleDownloadConversation}
+                  disabled={downloadLoading}
+                  className="text-xs flex items-center gap-2 py-1.5 cursor-pointer"
+                >
+                  {downloadLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5 text-teal-500" />}
+                  <span>تحميل المحادثة PDF</span>
+                </DropdownMenuItem>
+
+                <div className="h-px bg-slate-100 dark:bg-slate-800 my-1" />
+
+                {/* Status selector inside dropdown */}
+                <div className="px-2 py-1 flex items-center justify-between gap-1 text-xs">
+                  <span className="text-muted-foreground">حالة المحادثة:</span>
+                  <Select
+                    value={conversation?.status || 'active'}
+                    onValueChange={async (val) => {
+                      await apiFetch(chConfig.conversationsEndpoint, {
                         method: 'PATCH',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ conversationId: conversation?.id, action: 'updateTags', tags: next }),
-                      }).catch(() => null);
-                      const result = res ? await res.json().catch(() => ({})) : {};
-                      if (!res || !res.ok) {
-                        toast({ title: 'فشل حفظ التصنيف ⚠️', description: 'تأكد من الاتصال وحاول مرة أخرى', variant: 'destructive' });
-                        return;
-                      }
-                      if (result.feedbackSent) {
-                        toast({ title: 'تم إرسال طلب تقييم للعميل ⭐' });
-                      } else if (result.feedbackReason === 'already_sent') {
-                        toast({ title: 'طلب التقييم تم إرساله مسبقاً ✅', description: 'شيل تاغ مكتملة وارجعه لو عايز تبعت تاني' });
-                      } else if (result.feedbackReason === 'error') {
-                        toast({ title: 'فشل إرسال طلب التقييم ⚠️', variant: 'destructive' });
-                      }
-                      if (result.capiEvent === 'Lead' && result.capiSent === true) {
-                        toast({ title: 'تم إرسال Lead event لفيسبوك 💳' });
-                      } else if (result.capiEvent === 'Purchase' && result.capiSent === true) {
-                        toast({ title: 'تم إرسال Purchase event كامل لفيسبوك ✅' });
-                      } else if (result.capiSent === false) {
-                        const skipped = typeof result.capiError === 'string' && /skip|value/i.test(result.capiError);
-                        toast(skipped ? {
-                          title: 'تم حفظ الحالة ✅',
-                          description: 'مفيش مبلغ بيع مسجّل للمحادثة — فما اتبعتش عملية شراء لفيسبوك. سجّل البيع (المبلغ) عشان يتبعت ويتحسب في الإعلانات.',
-                        } : {
-                          title: 'تم حفظ الـ tag — لكن إرسال فيسبوك فشل',
-                          description: result.capiError || 'تأكد من صلاحية CAPI_ACCESS_TOKEN في إعدادات Vercel',
-                          variant: 'destructive',
-                        });
-                      }
+                        body: JSON.stringify({ conversationId: conversation?.id, action: 'updateStatus', status: val }),
+                      });
                     }}
-                    className={cn('w-full text-left text-xs px-2 py-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2',
-                      conversation?.tags?.includes(tag.id) && 'bg-slate-100 dark:bg-slate-800 font-medium'
-                    )}
                   >
-                    {tag.label}
-                  </button>
-                ))}
-              </PopoverContent>
-            </Popover>
-            {/* Status Selector */}
-            <Select
-              value={conversation?.status || 'active'}
-              onValueChange={async (val) => {
-                await apiFetch(chConfig.conversationsEndpoint, {
-                  method: 'PATCH',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ conversationId: conversation?.id, action: 'updateStatus', status: val }),
-                });
-              }}
-            >
-              <SelectTrigger className="h-7 w-auto text-[10px] border-none shadow-none gap-1 px-2">
-                <span className={cn(
-                  'w-2 h-2 rounded-full',
-                  conversation?.status === 'active' ? 'bg-green-500' :
-                  conversation?.status === 'waiting' ? 'bg-amber-500' : 'bg-slate-400'
-                )} />
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="active"><span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-green-500" /> مفتوحة</span></SelectItem>
-                <SelectItem value="waiting"><span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-amber-500" /> في انتظار</span></SelectItem>
-                <SelectItem value="resolved"><span className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full bg-slate-400" /> محلولة</span></SelectItem>
-              </SelectContent>
-            </Select>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20"
-              onClick={handleDeleteConversation}
-              disabled={deleteLoading}
-              title="حذف المحادثة"
-            >
-              {deleteLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7"
-              onClick={() => setSearchOpen(!searchOpen)}
-              title="بحث في الرسائل"
-            >
-              <Search className="h-3.5 w-3.5" />
-            </Button>
+                    <SelectTrigger className="h-6 w-24 text-[11px]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="active">🟢 مفتوحة</SelectItem>
+                      <SelectItem value="waiting">🟡 في انتظار</SelectItem>
+                      <SelectItem value="resolved">⚫ محلولة</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="h-px bg-slate-100 dark:bg-slate-800 my-1" />
+
+                <DropdownMenuItem
+                  onClick={handleDeleteConversation}
+                  disabled={deleteLoading}
+                  className="text-xs flex items-center gap-2 py-1.5 cursor-pointer text-red-600 dark:text-red-400 focus:bg-red-50 dark:focus:bg-red-950/40"
+                >
+                  {deleteLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                  <span>حذف المحادثة</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            {/* Hidden dialog triggers so states still open properly */}
+            <div className="hidden">
+              <InternalNotes conversationId={conversation.id} userId={userId} channel={channel} />
+              {canUnlockOwnership && (
+                <TransferDialog
+                  conversationId={conversation.id}
+                  currentModeratorId={conversation.assignedModeratorId}
+                  channel={channel}
+                />
+              )}
+              {conversation.ownerLocked && canUnlockOwnership && (
+                <UnlockOwnershipButton
+                  conversationId={conversation.id}
+                  ownerName={conversation.ownerModeratorName}
+                />
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -2604,7 +2488,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       </div>
 
       {/* Messages */}
-      <ScrollArea ref={scrollRef} className="flex-1 bg-[#efeae2] dark:bg-slate-900/80">
+      <ScrollArea ref={scrollRef} className="flex-1 wa-chat-bg">
         {loading ? (
           <div className="p-4 space-y-4">
             {Array.from({ length: 4 }).map((_, i) => (
@@ -2656,8 +2540,8 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             {groupedMessages.map((group) => (
               <div key={group.date}>
                 {/* Date separator */}
-                <div className="flex justify-center my-3">
-                  <span className="text-[11px] bg-white/80 dark:bg-slate-800/80 text-muted-foreground px-3 py-1 rounded-md shadow-sm">
+                <div className="flex justify-center my-3 sticky top-2 z-10">
+                  <span className="text-[11px] font-medium bg-white/90 dark:bg-[#182229]/90 text-slate-600 dark:text-slate-300 px-3.5 py-1 rounded-full shadow-xs border border-black/5 dark:border-white/5 backdrop-blur-sm select-none">
                     {group.date}
                   </span>
                 </div>
@@ -2694,20 +2578,20 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                       )}
                       <div
                         className={cn(
-                          'wa-bubble rounded-lg px-3 py-1.5 shadow-sm max-w-[85%] sm:max-w-[78%] md:max-w-[70%] break-words overflow-hidden',
+                          'wa-bubble rounded-2xl px-3.5 py-2 max-w-[85%] sm:max-w-[78%] md:max-w-[70%] break-words overflow-hidden transition-all duration-150',
                           msg.direction === 'outbound'
                             ? (msg.sentBy === 'ai-auto-reply' || msg.sentBy === 'ai-hybrid-reply')
-                              ? 'bg-violet-100 dark:bg-violet-900/40 text-violet-950 dark:text-violet-50 border border-violet-300 dark:border-violet-700'
+                              ? 'bg-violet-100 dark:bg-violet-950/60 text-violet-950 dark:text-violet-50 border border-violet-300/60 dark:border-violet-700/60 rounded-bl-xs'
                               : msg.sentBy === 'escalation-system'
-                                ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-950 dark:text-amber-50 border border-amber-300 dark:border-amber-700'
+                                ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-950 dark:text-amber-50 border border-amber-300/60 dark:border-amber-700/60 rounded-bl-xs'
                                 : channel === 'promptmaster'
-                                  ? 'bg-[#ffe4c9] dark:bg-orange-900/40 text-slate-900 dark:text-slate-100'
-                                  : 'bg-[#d9fdd3] dark:bg-emerald-900/40 text-slate-900 dark:text-slate-100'
+                                  ? 'bg-[#ffe4c9] dark:bg-orange-950/60 text-slate-900 dark:text-slate-100 border border-orange-200/50 dark:border-orange-900/40 rounded-bl-xs'
+                                  : 'bg-[#d9fdd3] dark:bg-[#005c4b] text-slate-900 dark:text-emerald-50 border border-emerald-200/40 dark:border-emerald-700/30 rounded-bl-xs'
                             // Gateway INBOUND bubbles carry the brand tint (a "different color" vs the
                             // official white incoming bubble — R4); outbound stays neutral so direction is clear.
                             : gatewayBrand
-                              ? cn(gatewayBrand.bubbleClass, 'text-slate-900 dark:text-slate-100')
-                              : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100',
+                              ? cn(gatewayBrand.bubbleClass, 'text-slate-900 dark:text-slate-100 rounded-br-xs')
+                              : 'bg-white dark:bg-[#202c33] text-slate-900 dark:text-slate-100 border border-black/5 dark:border-white/5 rounded-br-xs',
                           searchResults.some(r => r.id === msg.id) && 'ring-2 ring-amber-400/50',
                           searchResults[searchIndex]?.id === msg.id && 'ring-2 ring-amber-500 bg-amber-50/30 dark:bg-amber-900/20',
                         )}

@@ -1015,46 +1015,59 @@ export default function WhatsAppInboxPage() {
     )}>
       {/* Header with settings link (admin only) — hidden on mobile when chat is open */}
       {userRole === 'admin' && !mobileShowChat && (
-        <div className="flex items-center justify-between px-2 sm:px-3 py-1 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 rounded-t-lg shrink-0">
-          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-            <Sparkles className="h-4 w-4 text-purple-500 shrink-0" />
-            <span className="text-xs sm:text-sm font-medium truncate">واتساب CVeeez</span>
+        <div className="flex items-center justify-between px-3 py-1.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/80 dark:bg-slate-900/80 backdrop-blur-md rounded-t-xl shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="h-6 w-6 rounded-lg bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center shadow-xs">
+              <Sparkles className="h-3.5 w-3.5 text-white" />
+            </div>
+            <span className="text-xs sm:text-sm font-semibold tracking-tight text-slate-800 dark:text-slate-200">
+              واتساب CVeeez
+            </span>
+            <span className="hidden sm:inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 font-medium">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+              مباشر
+            </span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
             <Link href="/dashboard/whatsapp/numbers">
-              <Button variant="ghost" size="icon" className="h-8 w-8" title="أرقام وبراندات البوابة">
-                <Link2 className="h-4 w-4 text-cyan-600" />
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs gap-1.5 text-slate-600 dark:text-slate-400 hover:text-cyan-600 hover:bg-cyan-50 dark:hover:bg-cyan-950/40 rounded-lg" title="أرقام وبراندات البوابة">
+                <Link2 className="h-3.5 w-3.5 text-cyan-600" />
+                <span className="hidden lg:inline">الأرقام</span>
               </Button>
             </Link>
             <Link href="/dashboard/whatsapp/catalog">
-              <Button variant="ghost" size="icon" className="h-8 w-8" title="كتالوج الصور (الفولدرات)">
-                <ImageIcon className="h-4 w-4 text-pink-600" />
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs gap-1.5 text-slate-600 dark:text-slate-400 hover:text-pink-600 hover:bg-pink-50 dark:hover:bg-pink-950/40 rounded-lg" title="كتالوج الصور (الفولدرات)">
+                <ImageIcon className="h-3.5 w-3.5 text-pink-600" />
+                <span className="hidden lg:inline">الكتالوج</span>
               </Button>
             </Link>
             <Link href="/dashboard/whatsapp/campaigns">
-              <Button variant="ghost" size="icon" className="h-8 w-8" title="حملات البوابة (أدمن)">
-                <Megaphone className="h-4 w-4 text-amber-600" />
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs gap-1.5 text-slate-600 dark:text-slate-400 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg" title="حملات البوابة (أدمن)">
+                <Megaphone className="h-3.5 w-3.5 text-amber-600" />
+                <span className="hidden lg:inline">الحملات</span>
               </Button>
             </Link>
             <Link href="/dashboard/whatsapp/follow-up-settings">
-              <Button variant="ghost" size="icon" className="h-8 w-8" title="المتابعة الذكية">
-                <Zap className="h-4 w-4 text-emerald-600" />
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs gap-1.5 text-slate-600 dark:text-slate-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 rounded-lg" title="المتابعة الذكية">
+                <Zap className="h-3.5 w-3.5 text-emerald-600" />
+                <span className="hidden lg:inline">المتابعة الذكية</span>
               </Button>
             </Link>
             <Link href="/dashboard/whatsapp/settings">
-              <Button variant="ghost" size="icon" className="h-8 w-8" title="الإعدادات">
-                <Settings2 className="h-4 w-4" />
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs gap-1.5 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 rounded-lg" title="الإعدادات">
+                <Settings2 className="h-3.5 w-3.5" />
+                <span className="hidden lg:inline">الإعدادات</span>
               </Button>
             </Link>
           </div>
         </div>
       )}
 
-      <div className="flex flex-1 min-h-0 rounded-b-lg border border-slate-200 dark:border-slate-800 overflow-hidden bg-white dark:bg-slate-950">
+      <div className="flex flex-1 min-h-0 rounded-b-xl border border-slate-200/80 dark:border-slate-800/80 overflow-hidden bg-white dark:bg-slate-950 shadow-xs">
         {/* Conversation List — hidden on mobile when chat is open */}
       <div
         className={cn(
-          'w-full md:w-[340px] lg:w-[380px] border-e border-slate-200 dark:border-slate-800 shrink-0',
+          'w-full md:w-[350px] lg:w-[390px] xl:w-[410px] border-e border-slate-200/80 dark:border-slate-800/80 shrink-0 bg-white dark:bg-slate-950',
           mobileShowChat ? 'hidden md:flex md:flex-col' : 'flex flex-col'
         )}
       >

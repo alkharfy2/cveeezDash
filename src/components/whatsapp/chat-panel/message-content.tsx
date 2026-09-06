@@ -1,7 +1,7 @@
 'use client';
 // Presentational message renderers extracted verbatim from chat-panel.tsx
 // (Phase 2 decomposition) — no behavior change.
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Check,
   CheckCheck,
@@ -16,6 +16,9 @@ import {
   MapPin,
   Loader2,
   FileAudio,
+  Play,
+  Pause,
+  Copy,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { apiFetch } from '@/lib/api-client';
@@ -49,7 +52,7 @@ export function StatusIcon({ status }: { status: string }) {
     case 'delivered':
       return <CheckCheck className="h-3 w-3 text-slate-400" />;
     case 'read':
-      return <CheckCheck className="h-3 w-3 text-blue-500" />;
+      return <CheckCheck className="h-3 w-3 text-[#53bdeb]" />;
     case 'failed':
       return <AlertCircle className="h-3 w-3 text-red-500" />;
     default:
@@ -65,6 +68,133 @@ export function StatusIcon({ status }: { status: string }) {
 // the point at which no request can still be in flight.
 const inFlightTranscriptions = new Set<string>();
 const transcriptionResults = new Map<string, string>();
+
+function VoiceMessagePlayer({ src }: { src: string }) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [playbackRate, setPlaybackRate] = useState<number>(1);
+
+  const togglePlay = () => {
+    if (!audioRef.current) return;
+    if (isPlaying) {
+      audioRef.current.pause();
+    } else {
+      audioRef.current.play().catch(() => {});
+    }
+  };
+
+  const handleTimeUpdate = () => {
+    if (audioRef.current) {
+      setCurrentTime(audioRef.current.currentTime);
+    }
+  };
+
+  const handleLoadedMetadata = () => {
+    if (audioRef.current) {
+      setDuration(audioRef.current.duration || 0);
+    }
+  };
+
+  const handleEnded = () => {
+    setIsPlaying(false);
+    setCurrentTime(0);
+  };
+
+  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const time = Number(e.target.value);
+    setCurrentTime(time);
+    if (audioRef.current) {
+      audioRef.current.currentTime = time;
+    }
+  };
+
+  const toggleSpeed = () => {
+    const nextRate = playbackRate === 1 ? 1.5 : playbackRate === 1.5 ? 2 : 1;
+    setPlaybackRate(nextRate);
+    if (audioRef.current) {
+      audioRef.current.playbackRate = nextRate;
+    }
+  };
+
+  const formatTime = (secs: number) => {
+    if (isNaN(secs) || !isFinite(secs)) return '0:00';
+    const m = Math.floor(secs / 60);
+    const s = Math.floor(secs % 60);
+    return `${m}:${s < 10 ? '0' : ''}${s}`;
+  };
+
+  const progressPercent = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+
+  return (
+    <div className="flex items-center gap-2.5 w-full min-w-[220px] max-w-sm py-1 select-none" dir="ltr">
+      <audio
+        ref={audioRef}
+        src={src}
+        preload="metadata"
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
+        onTimeUpdate={handleTimeUpdate}
+        onLoadedMetadata={handleLoadedMetadata}
+        onEnded={handleEnded}
+      />
+      <button
+        type="button"
+        onClick={togglePlay}
+        className="w-9 h-9 shrink-0 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center shadow-sm transition-all active:scale-95"
+        title={isPlaying ? 'إيقاف مؤقت' : 'تشغيل'}
+      >
+        {isPlaying ? <Pause className="w-4 h-4 fill-white" /> : <Play className="w-4 h-4 fill-white translate-x-0.5" />}
+      </button>
+
+      <div className="flex-1 flex flex-col justify-center gap-1 min-w-0">
+        <div className="relative w-full h-2 flex items-center">
+          <input
+            type="range"
+            min={0}
+            max={duration || 100}
+            step="0.1"
+            value={currentTime}
+            onChange={handleSeek}
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
+          />
+          <div className="w-full h-1.5 bg-muted/60 dark:bg-muted/40 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-emerald-500 rounded-full transition-all"
+              style={{ width: `${progressPercent}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between text-[11px] text-muted-foreground font-mono font-medium px-0.5">
+          <span>{formatTime(currentTime)}</span>
+          <span>{duration > 0 ? formatTime(duration) : '--:--'}</span>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        onClick={toggleSpeed}
+        className="px-1.5 py-0.5 rounded text-[11px] font-mono font-bold bg-muted/60 hover:bg-muted text-foreground/80 transition-colors shrink-0"
+        title="تغيير سرعة التشغيل"
+      >
+        {playbackRate}x
+      </button>
+
+      <a
+        href={src}
+        download
+        target="_blank"
+        rel="noopener noreferrer"
+        className="p-1 rounded text-muted-foreground hover:text-foreground transition-colors shrink-0"
+        title="تحميل المقطع الصوتي"
+      >
+        <Download className="w-3.5 h-3.5" />
+      </a>
+    </div>
+  );
+}
 
 export function MessageContent({ msg, channel = 'cveeez' }: { msg: MessageItem; channel?: WhatsAppChannel }) {
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -206,64 +336,63 @@ export function MessageContent({ msg, channel = 'cveeez' }: { msg: MessageItem; 
       );
     case 'audio':
       return (
-        <div className="flex flex-col gap-1 min-w-[200px]">
-          <div className="flex items-center gap-2">
+        <div className="flex flex-col gap-1 min-w-[240px]">
           {msg.content.mediaUrl ? (
-            <div className="flex items-center gap-2 w-full">
-              <audio src={msg.content.mediaUrl} controls className="w-full h-8" preload="metadata" />
-              <a
-                href={msg.content.mediaUrl}
-                download
-                target="_blank"
-                rel="noopener noreferrer"
-                className="shrink-0 text-blue-500 hover:text-blue-600"
-                title="تحميل"
-              >
-                <Download className="h-3.5 w-3.5" />
-              </a>
-            </div>
+            <VoiceMessagePlayer src={msg.content.mediaUrl} />
           ) : (
-            <>
-              <Mic className="h-4 w-4 shrink-0" />
-              <span className="text-sm opacity-70">رسالة صوتية</span>
-            </>
+            <div className="flex items-center gap-2 py-1 text-sm opacity-80">
+              <Mic className="h-4 w-4 shrink-0 text-emerald-500" />
+              <span>رسالة صوتية</span>
+            </div>
           )}
-          </div>
           {(msg.content.transcription || localTranscript) ? (
-            <p
+            <div
               role="status"
-              className="text-xs text-muted-foreground whitespace-pre-wrap break-words msg-bidi border-t border-border/40 pt-1 mt-0.5"
+              className="text-xs text-muted-foreground whitespace-pre-wrap break-words msg-bidi border-t border-border/30 pt-1.5 mt-1 bg-black/5 dark:bg-white/5 rounded-md p-2"
             >
-              📝 {msg.content.transcription || localTranscript}
-            </p>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="font-semibold text-[11px] text-foreground/80 flex items-center gap-1">
+                  📝 تفريغ نصي
+                </span>
+                <button
+                  type="button"
+                  onClick={() => navigator.clipboard.writeText(msg.content.transcription || localTranscript || '')}
+                  className="text-[10px] text-muted-foreground hover:text-foreground inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                  title="نسخ النص"
+                >
+                  <Copy className="h-3 w-3" /> نسخ
+                </button>
+              </div>
+              <p className="leading-relaxed">{msg.content.transcription || localTranscript}</p>
+            </div>
           ) : (
             // Only offer the button where it can actually work: every channel but the gateway needs
             // the audio already re-hosted (no stored url ⇒ a guaranteed 422), while a gateway
             // message can still have its bytes pulled from WAHA on demand. This also keeps the
             // button off outbound AI voice replies, which are audio-typed but carry no media.
             (msg.content.mediaUrl || channel === 'gateway') && (
-              <div className="border-t border-border/40 pt-1 mt-0.5">
+              <div className="border-t border-border/30 pt-1.5 mt-1">
                 <button
                   type="button"
                   onClick={handleTranscribe}
                   disabled={transcribing}
                   aria-busy={transcribing}
                   title="تحويل الرسالة الصوتية إلى نص"
-                  className="inline-flex items-center gap-1 text-[11px] text-blue-500 hover:text-blue-600 disabled:opacity-60 disabled:cursor-wait"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 disabled:opacity-60 disabled:cursor-wait px-2 py-1 rounded hover:bg-emerald-500/10 transition-colors"
                 >
                   {transcribing ? (
                     <>
-                      <Loader2 className="h-3 w-3 animate-spin" /> جارٍ التفريغ…
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" /> جارٍ التفريغ…
                     </>
                   ) : (
                     <>
-                      <FileAudio className="h-3 w-3" />
-                      {transcribeError || msg.transcriptionStatus === 'failed' ? 'أعد محاولة التفريغ' : 'فرّغ الصوت'}
+                      <FileAudio className="h-3.5 w-3.5" />
+                      {transcribeError || msg.transcriptionStatus === 'failed' ? 'أعد محاولة التفريغ' : 'تفريغ النص بالذكاء الاصطناعي'}
                     </>
                   )}
                 </button>
                 {transcribeError && (
-                  <p role="alert" className="text-[10px] text-red-500 msg-bidi mt-0.5">{transcribeError}</p>
+                  <p role="alert" className="text-[11px] text-red-500 msg-bidi mt-1">{transcribeError}</p>
                 )}
               </div>
             )
