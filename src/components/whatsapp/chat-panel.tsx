@@ -44,6 +44,7 @@ import {
   Link2,
   Banknote,
   Copy,
+  UserCheck,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { collection, query, where, orderBy, onSnapshot, getDocs, limitToLast } from 'firebase/firestore';
@@ -82,6 +83,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
 } from '@/components/ui/dropdown-menu';
 import {
   Dialog,
@@ -1436,6 +1440,41 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     setTransferFromAiLoading(false);
   };
 
+  // Conversation QC evaluation
+  const handleConvQc = async () => {
+    if (convQcLoading || messages.length < 2) return;
+    setConvQcLoading(true);
+    try {
+      const textMsgs = messages
+        .filter(m => m.content?.text && m.type === 'text')
+        .map(m => ({
+          direction: m.direction,
+          text: m.content.text!,
+          timestamp: new Date(m.timestamp.seconds * 1000).toISOString(),
+        }));
+      const res = await fetch('/api/conversation-qc', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: textMsgs,
+          moderatorName: conversation?.assignedModeratorName || 'غير محدد',
+          channel,
+        }),
+      });
+      const data = await res.json();
+      if (data.result) {
+        setConvQc(data.result);
+        setConvQcOpen(true);
+      } else {
+        toast({ variant: 'destructive', title: 'خطأ', description: data.error || 'فشل تحليل المحادثة' });
+      }
+    } catch {
+      toast({ variant: 'destructive', title: 'خطأ', description: 'فشل الاتصال بخدمة التحليل' });
+    } finally {
+      setConvQcLoading(false);
+    }
+  };
+
   // AI: Translate message
   const handleTranslate = async (msgId: string, text: string) => {
     if (translations[msgId]) return; // already translated
@@ -2159,6 +2198,23 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               fromAd={!!conversation.ctwaClid}
             />
 
+            <InternalNotes conversationId={conversation.id} userId={userId} channel={channel} />
+
+            {canUnlockOwnership && (
+              <TransferDialog
+                conversationId={conversation.id}
+                currentModeratorId={conversation.assignedModeratorId}
+                channel={channel}
+              />
+            )}
+
+            {conversation.ownerLocked && canUnlockOwnership && (
+              <UnlockOwnershipButton
+                conversationId={conversation.id}
+                ownerName={conversation.ownerModeratorName}
+              />
+            )}
+
             {/* More Actions Dropdown (Desktop) */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -2209,6 +2265,26 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 </DropdownMenuItem>
 
                 <DropdownMenuItem
+                  onClick={handleConvQc}
+                  disabled={convQcLoading || messages.length < 2}
+                  className="text-xs flex items-center gap-2 py-1.5 cursor-pointer"
+                >
+                  {convQcLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5 text-indigo-500" />}
+                  <span>تقييم جودة المحادثة (QC)</span>
+                </DropdownMenuItem>
+
+                {conversation.assignedToAi && (
+                  <DropdownMenuItem
+                    onClick={handleTransferFromAi}
+                    disabled={transferFromAiLoading}
+                    className="text-xs flex items-center gap-2 py-1.5 cursor-pointer text-emerald-600 dark:text-emerald-400"
+                  >
+                    {transferFromAiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UserCheck className="h-3.5 w-3.5" />}
+                    <span>استلام المحادثة من الـ AI</span>
+                  </DropdownMenuItem>
+                )}
+
+                <DropdownMenuItem
                   onClick={handleDownloadConversation}
                   disabled={downloadLoading}
                   className="text-xs flex items-center gap-2 py-1.5 cursor-pointer"
@@ -2219,29 +2295,51 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
 
                 <div className="h-px bg-slate-100 dark:bg-slate-800 my-1" />
 
-                {/* Status selector inside dropdown */}
-                <div className="px-2 py-1 flex items-center justify-between gap-1 text-xs">
-                  <span className="text-muted-foreground">حالة المحادثة:</span>
-                  <Select
-                    value={conversation?.status || 'active'}
-                    onValueChange={async (val) => {
-                      await apiFetch(chConfig.conversationsEndpoint, {
-                        method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ conversationId: conversation?.id, action: 'updateStatus', status: val }),
-                      });
-                    }}
-                  >
-                    <SelectTrigger className="h-6 w-24 text-[11px]">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="active">🟢 مفتوحة</SelectItem>
-                      <SelectItem value="waiting">🟡 في انتظار</SelectItem>
-                      <SelectItem value="resolved">⚫ محلولة</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
+                {/* Submenu for Conversation Status */}
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger className="text-xs flex items-center gap-2 py-1.5 cursor-pointer">
+                    <span className="h-2 w-2 rounded-full bg-slate-400" />
+                    <span>حالة المحادثة ({conversation?.status === 'active' ? 'مفتوحة' : conversation?.status === 'waiting' ? 'انتظار' : 'محلولة'})</span>
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="w-36">
+                    <DropdownMenuItem
+                      onClick={async () => {
+                        await apiFetch(chConfig.conversationsEndpoint, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ conversationId: conversation?.id, action: 'updateStatus', status: 'active' }),
+                        });
+                      }}
+                      className={cn('text-xs cursor-pointer', conversation?.status === 'active' && 'font-bold bg-muted')}
+                    >
+                      🟢 مفتوحة
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={async () => {
+                        await apiFetch(chConfig.conversationsEndpoint, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ conversationId: conversation?.id, action: 'updateStatus', status: 'waiting' }),
+                        });
+                      }}
+                      className={cn('text-xs cursor-pointer', conversation?.status === 'waiting' && 'font-bold bg-muted')}
+                    >
+                      🟡 في انتظار
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onClick={async () => {
+                        await apiFetch(chConfig.conversationsEndpoint, {
+                          method: 'PATCH',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ conversationId: conversation?.id, action: 'updateStatus', status: 'resolved' }),
+                        });
+                      }}
+                      className={cn('text-xs cursor-pointer', conversation?.status === 'resolved' && 'font-bold bg-muted')}
+                    >
+                      ⚫ محلولة
+                    </DropdownMenuItem>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
 
                 <div className="h-px bg-slate-100 dark:bg-slate-800 my-1" />
 
@@ -3326,38 +3424,9 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             </button>
             {/* QC trigger */}
             <button
-              onClick={async () => {
+              onClick={() => {
                 setMoreOpen(false);
-                setConvQcLoading(true);
-                try {
-                  const textMsgs = messages
-                    .filter(m => m.content?.text && m.type === 'text')
-                    .map(m => ({
-                      direction: m.direction,
-                      text: m.content.text!,
-                      timestamp: new Date(m.timestamp.seconds * 1000).toISOString(),
-                    }));
-                  const res = await fetch('/api/conversation-qc', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      messages: textMsgs,
-                      moderatorName: conversation?.assignedModeratorName || 'غير محدد',
-                      channel,
-                    }),
-                  });
-                  const data = await res.json();
-                  if (data.result) {
-                    setConvQc(data.result);
-                    setConvQcOpen(true);
-                  } else {
-                    toast({ variant: 'destructive', title: 'خطأ', description: data.error || 'فشل تحليل المحادثة' });
-                  }
-                } catch {
-                  toast({ variant: 'destructive', title: 'خطأ', description: 'فشل الاتصال بخدمة التحليل' });
-                } finally {
-                  setConvQcLoading(false);
-                }
+                handleConvQc();
               }}
               disabled={convQcLoading || messages.length < 2}
               className="w-full flex items-center gap-3 px-3 py-3 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 text-right"

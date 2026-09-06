@@ -107,6 +107,7 @@ function VoiceMessagePlayer({ src }: { src: string }) {
 
   const handleLoadedMetadata = () => {
     if (audioRef.current) {
+      setDuration(audioRef.current.duration || 0);
       const d = audioRef.current.duration;
       if (isFinite(d) && !isNaN(d) && d > 0) {
         setDuration(d);

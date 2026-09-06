@@ -615,6 +615,8 @@ function ConversationListImpl({
           <button
             type="button"
             onClick={() => {
+              setUnreadOnly(!unreadOnly);
+              setHotNotPurchased(false);
               const next = !unreadOnly;
               setUnreadOnly(next);
               if (next) {
@@ -635,6 +637,7 @@ function ConversationListImpl({
             <button
               type="button"
               onClick={() => {
+                onMineOnlyChange(!mineOnly);
                 const next = !mineOnly;
                 onMineOnlyChange(next);
                 if (next) {
@@ -655,6 +658,8 @@ function ConversationListImpl({
           <button
             type="button"
             onClick={() => {
+              setHotNotPurchased(!hotNotPurchased);
+              setUnreadOnly(false);
               const next = !hotNotPurchased;
               setHotNotPurchased(next);
               if (next) {
