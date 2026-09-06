@@ -397,6 +397,29 @@ function ConversationListImpl({
 
   const filtered = useMemo(() => {
     let result = conversations;
+    // ── البحث برقم بيتخطّى كل الفلاتر ────────────────────────────────────────
+    //
+    // الفلاتر تحت كانت بتتطبّق **قبل** البحث، فالبحث كان بيدوّر جوّه النتيجة
+    // المفلترة بس. النتيجة العملية: مودريتور سايب شارة «غير مقروء» أو تصنيف أو
+    // تاج مفتوحة (وهي جوّه بوب-أوفر، مش قدام عينه)، يكتب رقم العميل، ويطلعله
+    // «لا توجد نتائج» — فيفتكر إن العميل مش في النظام أصلاً. دي كانت شكوى
+    // متكررة: «العميل بيقول بيكلمنا وإحنا مش لاقيينه».
+    //
+    // 6 أرقام = نفس عتبة `isPhoneLookup` في الصفحة اللي بتكسر بيها الحصرية —
+    // القاعدتين لازم يتفقوا، وإلا الصف يعدّي من واحدة ويقع في التانية.
+    const searchDigits = deferredSearchQuery
+      .replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660))
+      .replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x06F0))
+      .replace(/\D/g, '');
+    const isPhoneQuery = searchDigits.length >= 6;
+    if (isPhoneQuery) {
+      const qd = searchDigits;
+      // الـid كمان مش الحقل بس: في القناة الرسمية الـid هو الرقم نفسه، وفيه
+      // مستندات قديمة `clientPhone` فيها ناقص — المطابقة على الاتنين بتغطيها.
+      return conversations.filter(
+        c => c.clientPhone?.replace(/\D/g, '').includes(qd) || c.id.replace(/\D/g, '').includes(qd),
+      );
+    }
     // Clamp: only apply if the selected number is still present, so switching to an official channel
     // (which has no gateway numbers) can't filter its list down to empty (Phase-2 review H3).
     if (selectedNumberId && gatewayNumbers.some((n) => n.id === selectedNumberId)) {
