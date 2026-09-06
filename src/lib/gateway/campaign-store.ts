@@ -99,6 +99,33 @@ export function validateCampaignInput(input: CreateCampaignInput): string[] {
   return errors;
 }
 
+/**
+ * بيشيل أي حقل قيمته `undefined` قبل الكتابة على Firestore.
+ *
+ * ⚠️ ده مش تجميل — ده إصلاح باگ حصل فعلاً: الواجهة مش بتبعت `tiers` (الشرايح
+ * اختيارية)، فالراوت كان بيحط `tiers: undefined` في كائن الجمهور، و Firestore
+ * Admin **بيرمي استثناء** على أي `undefined` (الإعداد `ignoreUndefinedProperties`
+ * مش مفعّل في المشروع). النتيجة كانت 503 «تعذّر إنشاء الحملة» من غير أي تفسير
+ * للأدمن — الحملة مكانتش بتتعمل خالص.
+ *
+ * التنضيف هنا (عند حدود الكتابة) بدل ما نعالج كل حقل على حدة، عشان أي حقل
+ * اختياري يتضاف بعدين ما يوقعش نفس الوقعة.
+ */
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((v) => stripUndefinedDeep(v)) as unknown as T;
+  }
+  if (value && typeof value === 'object' && !(value instanceof Date) && !('toDate' in value)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v === undefined) continue;
+      out[k] = stripUndefinedDeep(v);
+    }
+    return out as T;
+  }
+  return value;
+}
+
 export async function createCampaign(input: CreateCampaignInput): Promise<GatewayCampaign> {
   const db = getAdminDb();
   const ref = db.collection(CAMPAIGNS_COLLECTION).doc();
@@ -127,7 +154,7 @@ export async function createCampaign(input: CreateCampaignInput): Promise<Gatewa
     finishedAt: null,
     haltedReason: null,
   };
-  await ref.set(campaign);
+  await ref.set(stripUndefinedDeep(campaign));
   return campaign;
 }
 

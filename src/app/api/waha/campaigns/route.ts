@@ -100,7 +100,14 @@ export async function POST(request: NextRequest) {
     }).catch(() => { /* التسجيل مايوقفش الإنشاء */ });
     return NextResponse.json({ ok: true, campaign });
   } catch (e) {
+    // ⚠️ الرسالة المبهمة كانت المشكلة نفسها: أول فشل حقيقي (كتابة `undefined`
+    // على Firestore) ظهر للأدمن كـ«تعذّر إنشاء الحملة» من غير أي دليل، وماكانش
+    // فيه طريقة يعرف منها إيه اللي حصل غير قراءة لوجات Vercel.
     console.error('[campaigns] create failed', e);
-    return NextResponse.json({ error: 'تعذّر إنشاء الحملة' }, { status: 503 });
+    const detail = e instanceof Error ? e.message.slice(0, 200) : '';
+    return NextResponse.json(
+      { error: detail ? `تعذّر إنشاء الحملة: ${detail}` : 'تعذّر إنشاء الحملة' },
+      { status: 503 },
+    );
   }
 }
