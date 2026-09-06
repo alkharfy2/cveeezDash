@@ -1,0 +1,562 @@
+/**
+ * محرّك إرسال حملات البوابة — نبضة واحدة كل نداء كرون.
+ *
+ * ⚠️ ده الملف الوحيد في الميزة اللي **بيبعت لعملاء حقيقيين**. كل حارس هنا موجود
+ * عشان سيناريو محدد، والتعليقات بتقول السيناريو ده إيه. متشيلش حارس من غير ما
+ * تقرا سببه.
+ *
+ * القاعدة الحاكمة: **رسالة واحدة لكل نبضة**. مفيش حلقة إرسال، مفيش دفعات. النبضة
+ * بتاخد مستلم واحد، تبعتله، وتقفل الباب لحد النبضة الجاية. ده اللي بيخلي الإيقاع
+ * البشري مضمون حتى لو الكرون اتنده كذا مرة بالغلط.
+ */
+
+import { getAdminDb } from '@/lib/firebase-admin';
+import { Timestamp } from 'firebase-admin/firestore';
+import { sendWahaText, sendWahaMedia, isWahaConfigured } from './waha-client';
+import { saveGatewayOutboundMessage } from './save';
+import { findLiveSessionForLabel, isSessionMissingError } from './session-heal';
+import { claimNumberSendSlot, cairoHour, cairoWeekday, recordGatewayAutoSendFailure } from './gateway-autosend';
+import { renderCampaignMessage } from './campaign-template';
+import { bumpCampaignStats, CAMPAIGNS_COLLECTION, RECIPIENTS_SUBCOLLECTION, setCampaignStatus } from './campaign-store';
+import { ACTIVE_CONVERSATION_MS, CAMPAIGN_COOLDOWN_MS } from './campaign-audience';
+import { normalizePhoneForConversationId } from './normalize';
+import type { GatewayCampaign, GatewayCampaignRecipient } from '../types/gateway-campaigns';
+
+const PACER_COLLECTION = 'gateway_campaign_pacer';
+const PACER_DOC = 'global';
+
+/** أقصى عدد مستلمين نتخطاهم في نبضة واحدة قبل ما نسيب الباقي للنبضة الجاية. */
+const MAX_SKIPS_PER_TICK = 8;
+/** نسبة الفشل اللي بتوقف الحملة كلها — كارثة صامتة مايصحش تكمل. */
+const FAILURE_RATE_HALT = 0.1;
+/** أقل عدد محاولات قبل ما نحكم بنسبة الفشل (عشان أول فشلين مايوقفوش حملة سليمة). */
+const FAILURE_RATE_MIN_SAMPLE = 10;
+
+export interface TickResult {
+  sent: number;
+  skipped: number;
+  failed: number;
+  reason: string;
+  campaignId?: string;
+  session?: string;
+}
+
+const idle = (reason: string): TickResult => ({ sent: 0, skipped: 0, failed: 0, reason });
+
+/**
+ * نبضة واحدة. بترجّع سبب واضح لما ما تبعتش — التشخيص من غير لوج هو اللي بيخلي
+ * حملة واقفة تعدّي يومين من غير ما حد ياخد باله.
+ */
+export async function runCampaignTick(): Promise<TickResult> {
+  if (process.env.GATEWAY_CAMPAIGNS_DISABLED === 'true') return idle('env_kill_switch');
+  if (!isWahaConfigured()) return idle('waha_not_configured');
+
+  const db = getAdminDb();
+  const pacerRef = db.collection(PACER_COLLECTION).doc(PACER_DOC);
+
+  // ── 1) فحص مبدئي رخيص للإيقاع ────────────────────────────────────────────
+  // قراءة واحدة بتوفّر باقي النبضة لما يكون لسه بدري. **مش** ضمانة — الضمانة
+  // الحقيقية هي الحجز الذرّي في الخطوة 3.
+  const pacerSnap = await pacerRef.get().catch(() => null);
+  const pacer = (pacerSnap?.data() || {}) as { fleetNextSendAt?: number; lastBySession?: Record<string, number> };
+  if ((pacer.fleetNextSendAt || 0) > Date.now()) {
+    return idle(`fleet_gap_${Math.ceil(((pacer.fleetNextSendAt || 0) - Date.now()) / 1000)}s`);
+  }
+
+  // ── 2) الحملة اللي دورها ──────────────────────────────────────────────────
+  // ⚠️ **من غير `orderBy`** عن قصد. `status == 'running'` + `orderBy('createdAt')`
+  // بيطلب فهرس مركّب، ونشر الفهارس في المشروع ده خطوة يدوية بتتأخر — وكل مرة
+  // اتأخرت، الكرون اللي محتاجها كان بيرمي 500 بصمت لأيام. فلتر مساواة واحد
+  // بيشتغل بالفهرس التلقائي، والترتيب بيتعمل في الذاكرة: عدد الحملات الشغالة
+  // بالعشرات كحد أقصى (حملة واحدة لكل رقم)، فالترتيب هنا مجاني عمليًا.
+  const runningSnap = await db
+    .collection(CAMPAIGNS_COLLECTION)
+    .where('status', '==', 'running')
+    .limit(25)
+    .get();
+  if (runningSnap.empty) return idle('no_running_campaigns');
+
+  // الأقدم الأول — الحملة اللي بدأت بدري تخلص الأول بدل ما الجديدة تزاحمها
+  const runningDocs = runningSnap.docs.slice().sort((a, b) => {
+    const am = (a.data().createdAt as Timestamp | undefined)?.toMillis?.() ?? 0;
+    const bm = (b.data().createdAt as Timestamp | undefined)?.toMillis?.() ?? 0;
+    return am - bm;
+  });
+
+  const hour = cairoHour();
+  if (hour < 0) return idle('cairo_hour_unknown'); // مش عارفين الوقت → مانبعتش
+
+  for (const doc of runningDocs) {
+   // حملة واحدة بترمي خطأ مايصحش تمنع باقي الحملات من الشغل في النبضة دي،
+   // ومايصحش كمان تسيب فجوة الفليت محجوزة على الفاضي.
+   try {
+    const campaign = doc.data() as GatewayCampaign;
+
+    const { start, end } = campaign.pacing.allowedHours;
+    if (hour < start || hour >= end) continue;
+    if (campaign.pacing.allowedWeekdays?.length) {
+      const wd = cairoWeekday();
+      if (wd < 0 || !campaign.pacing.allowedWeekdays.includes(wd)) continue;
+    }
+    const sessions = campaign.sessions || [];
+    if (sessions.length === 0) continue;
+
+    // المستلمين اللي علقوا في «sending» بيرجعوا للطابور قبل أي حاجة
+    await reapStuckClaims(campaign.id);
+
+    // ── 3) حجز فجوة الفليت **ذرّيًا** ────────────────────────────────────────
+    //
+    // ⚠️ الفحص في الخطوة 1 لوحده مش كفاية وده باگ حقيقي مش نظري: Vercel ممكن
+    // ينده الكرون مرتين (إعادة محاولة، أو جدولة مزدوجة)، والاتنين يقروا نفس
+    // `fleetNextSendAt` القديم ويعدّوا، فتطلع رسالتين ورا بعض من رقم شخصي —
+    // وهو بالظبط نمط التسارع اللي الميزة دي كلها متبنية عشان تتجنبه.
+    // الحجز هنا معاملة: بيقرا ويكتب في خطوة واحدة، فواحد بس بيكسب.
+    const gapSec = campaign.pacing.minGapSec
+      + Math.floor(Math.random() * Math.max(1, campaign.pacing.maxGapSec - campaign.pacing.minGapSec + 1));
+    const wonFleetSlot = await claimFleetSlot(pacerRef, gapSec);
+    if (!wonFleetSlot) return idle('fleet_gap_lost_race');
+
+    // من هنا ورايح إحنا **الوحيدين** اللي بيبعتوا. أي خروج من غير إرسال لازم
+    // يرجّع الفجوة، وإلا كل نبضة فاشلة بتأخّر الحملة عشر دقايق على الفاضي.
+    let outcome: TickResult | null = null;
+    for (let hop = 0; hop < sessions.length; hop++) {
+      const idx = ((campaign.rotationIndex || 0) + hop) % sessions.length;
+      const session = sessions[idx];
+
+      const lastOnSession = pacer.lastBySession?.[session] || 0;
+      if (lastOnSession && Date.now() - lastOnSession < campaign.pacing.perNumberMinGapSec * 1000) continue;
+
+      try {
+        outcome = await sendOneForSession(campaign, session, pacerRef, pacer);
+      } catch (e) {
+        // أي خطأ غير متوقع جوّه الإرسال: بنسجّله ونكمل للرقم اللي بعده بدل ما
+        // نرمي الاستثناء لبرّه ونسيب فجوة الفليت محجوزة.
+        console.error('[campaign-engine] session send threw', campaign.id, session, e);
+        outcome = { sent: 0, skipped: 0, failed: 0, reason: 'session_threw', campaignId: campaign.id, session };
+      }
+      if (outcome) {
+        // خطوة العجلة بتتحرك بعد كل محاولة — عشان الرقم اللي بعت ما ياخدش الدور
+        // تاني قبل باقي الأرقام، حتى لو الإرسال فشل.
+        await doc.ref.update({ rotationIndex: (idx + 1) % sessions.length }).catch(() => {});
+        break;
+      }
+      // مفيش مستلمين على الرقم ده — جرّب الرقم اللي بعده في نفس النبضة
+    }
+
+    if (outcome && outcome.sent > 0) return outcome;
+
+    // مبعتناش: رجّع الفجوة عشان النبضة الجاية تلاقي الباب مفتوح
+    await releaseFleetSlot(pacerRef);
+    if (outcome) return outcome;
+
+    // كل أرقام الحملة خلصت مستلمين → خلاص الحملة (لو مفيش حاجة معلّقة)
+    await completeIfDrained(campaign);
+   } catch (e) {
+    console.error('[campaign-engine] campaign iteration threw', doc.id, e);
+    // الفجوة ممكن تكون اتحجزت قبل ما يرمي — بنرجّعها عشان النبضة الجاية ماتقفش
+    await releaseFleetSlot(pacerRef);
+   }
+  }
+
+  return idle('nothing_due');
+}
+
+/**
+ * حجز فجوة الفليت في معاملة واحدة. `true` معناها إحنا اللي كسبنا الدور.
+ * بيدفع `fleetNextSendAt` للأمام **قبل** الإرسال — الاتجاه الآمن: أسوأ حالة
+ * تأخير، مش رسالتين ورا بعض.
+ */
+async function claimFleetSlot(ref: FirebaseFirestore.DocumentReference, gapSec: number): Promise<boolean> {
+  try {
+    return await getAdminDb().runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const next = (snap.data()?.fleetNextSendAt as number) || 0;
+      if (next > Date.now()) return false;
+      tx.set(ref, { fleetNextSendAt: Date.now() + gapSec * 1000, updatedAt: Timestamp.now() }, { merge: true });
+      return true;
+    });
+  } catch (e) {
+    // مش قادرين نتأكد إننا لوحدنا → مانبعتش. الفشل هنا مقفول عن قصد.
+    console.error('[campaign-engine] fleet claim failed', e);
+    return false;
+  }
+}
+
+/** بيرجّع الفجوة لما النبضة ما بعتتش حاجة. */
+async function releaseFleetSlot(ref: FirebaseFirestore.DocumentReference): Promise<void> {
+  try {
+    await ref.set({ fleetNextSendAt: 0 }, { merge: true });
+  } catch (e) {
+    console.error('[campaign-engine] fleet release failed', e);
+  }
+}
+
+/**
+ * المستلمين اللي اتحجزوا وماكملوش.
+ *
+ * الحجز بيحوّل الحالة لـ`sending` **قبل** الإرسال. لو العملية ماتت في النص
+ * (مهلة Vercel، إعادة نشر، كراش)، المستلم بيفضل `sending` للأبد ومحدش بياخد باله
+ * — الحملة بتقل واحد كل مرة من غير أي رسالة خطأ. بنرجّعهم للطابور بعد 15 دقيقة.
+ *
+ * الرقم ده أطول بكتير من أطول إرسال ممكن (~30ث)، فمستحيل نسحب مستلم من تحت
+ * نبضة شغالة فعلاً.
+ */
+const STUCK_CLAIM_MS = 15 * 60 * 1000;
+
+async function reapStuckClaims(campaignId: string): Promise<void> {
+  try {
+    const db = getAdminDb();
+    const snap = await db
+      .collection(CAMPAIGNS_COLLECTION).doc(campaignId)
+      .collection(RECIPIENTS_SUBCOLLECTION)
+      .where('status', '==', 'sending')
+      .limit(20)
+      .get();
+    if (snap.empty) return;
+    const cutoff = Date.now() - STUCK_CLAIM_MS;
+    let requeued = 0;
+    let recovered = 0;
+    for (const d of snap.docs) {
+      const data = d.data() as { claimedAt?: Timestamp; conversationId?: string };
+      const claimedAt = data.claimedAt?.toMillis?.() ?? 0;
+      if (claimedAt && claimedAt > cutoff) continue; // لسه في وقتها
+
+      // ⚠️ **متعملش requeue على طول.** الحجز بيحصل قبل الإرسال، فالمستلم العالق
+      // ممكن يكون واتساب **استلم رسالته فعلاً** والعملية ماتت قبل ما تسجّل النجاح.
+      // إرجاعه للطابور ساعتها = رسالة تانية لنفس العميل، وهي أسوأ حاجة ممكن
+      // نعملها. فبنسأل الأول: فيه رسالة صادرة على المحادثة دي بعد لحظة الحجز؟
+      const delivered = await outboundExistsSince(data.conversationId, claimedAt);
+      if (delivered === null) {
+        // مش عارفين (فشل القراءة) → سيبه عالق لحد النبضة الجاية. الانتظار أأمن
+        // من التخمين في الاتجاهين.
+        continue;
+      }
+      if (delivered) {
+        await d.ref.update({ status: 'sent', recoveredAt: Timestamp.now() }).catch(() => {});
+        await bumpCampaignStats(campaignId, { pending: -1, sent: 1 });
+        recovered++;
+      } else {
+        await d.ref.update({ status: 'pending', claimedAt: null }).catch(() => {});
+        requeued++;
+      }
+    }
+    if (requeued || recovered) {
+      console.warn(`[campaign-engine] حجوزات عالقة في ${campaignId}: ${requeued} رجعوا للطابور، ${recovered} اتأكد إنهم اتبعتوا`);
+    }
+  } catch (e) {
+    console.error('[campaign-engine] reap failed', e);
+  }
+}
+
+/**
+ * فيه رسالة صادرة على المحادثة دي بعد اللحظة الفلانية؟
+ *  `true`  = اتبعتت فعلاً (المستلم العالق يتحسب ناجح)
+ *  `false` = مفيش (آمن نرجّعه للطابور)
+ *  `null`  = مش عارفين (فشل قراءة) — المنادي لازم يستنى، ما يخمّنش
+ */
+async function outboundExistsSince(conversationId: string | undefined, sinceMs: number): Promise<boolean | null> {
+  if (!conversationId || !sinceMs) return null;
+  try {
+    const snap = await getAdminDb()
+      .collection('gateway_messages')
+      .where('conversationId', '==', conversationId)
+      .where('timestamp', '>=', Timestamp.fromMillis(sinceMs - 60_000)) // هامش لفروق الساعة
+      .limit(5)
+      .get();
+    return snap.docs.some((d) => (d.data() as { direction?: string }).direction === 'outbound');
+  } catch (e) {
+    console.error('[campaign-engine] outbound lookup failed', e);
+    return null;
+  }
+}
+
+/** بيحاول يبعت لمستلم واحد على الرقم ده. `null` معناها مفيش مستلمين مستنيين. */
+async function sendOneForSession(
+  campaign: GatewayCampaign,
+  session: string,
+  pacerRef: FirebaseFirestore.DocumentReference,
+  pacer: { lastBySession?: Record<string, number> },
+): Promise<TickResult | null> {
+  const db = getAdminDb();
+  const recipientsRef = db
+    .collection(CAMPAIGNS_COLLECTION).doc(campaign.id)
+    .collection(RECIPIENTS_SUBCOLLECTION);
+
+  let skipped = 0;
+  for (let attempt = 0; attempt < MAX_SKIPS_PER_TICK; attempt++) {
+    // ── حجز ذرّي: pending → sending ────────────────────────────────────────
+    // القراءة والحجز في معاملة واحدة. لو نبضتين اشتغلوا بالتوازي (كرون اتنده
+    // مرتين، أو إعادة محاولة من Vercel)، واحدة بس بتاخد المستلم. من غير ده،
+    // العميل بياخد نفس الإعلان مرتين.
+    const claimed = await db.runTransaction(async (tx) => {
+      const q = recipientsRef
+        .where('sessionAssigned', '==', session)
+        .where('status', '==', 'pending')
+        .limit(1);
+      const snap = await tx.get(q);
+      if (snap.empty) return null;
+      const d = snap.docs[0];
+      tx.update(d.ref, { status: 'sending', claimedAt: Timestamp.now() });
+      return { ref: d.ref, data: d.data() as GatewayCampaignRecipient };
+    }).catch((e) => {
+      console.error('[campaign-engine] claim failed', e);
+      return null;
+    });
+
+    if (!claimed) return skipped > 0 ? { sent: 0, skipped, failed: 0, reason: 'all_skipped', campaignId: campaign.id, session } : null;
+
+    const r = claimed.data;
+
+    // ── إعادة التحقق **وقت الإرسال** ───────────────────────────────────────
+    // الفلاتر اتطبقت وقت البناء، والبناء ممكن يكون بقاله أسبوع. العميل ممكن يكون
+    // كلمنا امبارح، أو قال «قف»، أو بقى عنده مهمة. الفحص هنا هو اللي بيمنع
+    // «إعلان وسط محادثة شغالة» — أسوأ حاجة الحملة دي ممكن تعملها.
+    const skipReason = await revalidateRecipient(r, campaign);
+    if (skipReason) {
+      await claimed.ref.update({ status: 'skipped', skipReason, skippedAt: Timestamp.now() }).catch(() => {});
+      await bumpCampaignStats(campaign.id, { pending: -1, skipped: 1 });
+      skipped++;
+      continue;
+    }
+
+    // ── الرسم **قبل** حجز الخانة ───────────────────────────────────────────
+    // رسم فاضي معناه تخطي، ومايصحش تخطي ياكل من رصيد الرقم اليومي.
+    const variant = campaign.variants[r.variantIndex] || campaign.variants[0];
+    const salutation = campaign.salutations[r.salutationIndex] ?? campaign.salutations[0] ?? null;
+    const rendered = renderCampaignMessage({
+      variant,
+      salutation,
+      // الاسم الخام بيتنضّف جوه الراسم — بنمرره زي ما هو عشان منطق التنضيف
+      // يفضل في مكان واحد.
+      rawName: (r as GatewayCampaignRecipient & { rawName?: string | null }).rawName ?? r.name,
+      seed: r.seed,
+    });
+    if (!rendered.text) {
+      await claimed.ref.update({ status: 'skipped', skipReason: 'empty_render' }).catch(() => {});
+      await bumpCampaignStats(campaign.id, { pending: -1, skipped: 1 });
+      skipped++;
+      continue;
+    }
+
+    // ── حجز خانة الرقم — آخر خطوة قبل الإرسال ───────────────────────────────
+    //
+    // الترتيب ده مقصود: العدّاد اليومي مشترك مع الـAI، ولو حجزناه قبل التحقق
+    // والرسم، كل نبضة على مستلم متخطّي أو قالب فاضي كانت بتاكل من رصيد الرقم من
+    // غير ما تبعت حاجة — فالرقم يوصل لسقفه وهو مبعتش.
+    const slot = await claimNumberSendSlot({
+      session,
+      dailyCap: campaign.pacing.perNumberDailyCap,
+      minGapMs: campaign.pacing.perNumberMinGapSec * 1000,
+      kind: 'campaign',
+    });
+    if (!slot.allowed) {
+      // رجّع المستلم للطابور: هو صالح، الرقم بس هو اللي مش فاضي دلوقتي
+      await claimed.ref.update({ status: 'pending', claimedAt: null }).catch(() => {});
+      return { sent: 0, skipped, failed: 0, reason: `slot_denied_${slot.reason}`, campaignId: campaign.id, session };
+    }
+
+    const imageUrl = variant.imageUrl || campaign.imageUrl || null;
+    let messageId: string | null = null;
+    let sentSession = session;
+
+    try {
+      messageId = await deliver(session, r.address, rendered.text, imageUrl);
+    } catch (e) {
+      // شيل رقم وضيفه تاني = اسم جلسة جديد، والمستلمين لسه شايلين القديم. بندوّر
+      // على الجلسة الحيّة بنفس الليبل بدل ما نفشل الحملة كلها.
+      if (isSessionMissingError(e)) {
+        const live = await findLiveSessionForLabel(undefined, session);
+        if (live) {
+          try {
+            messageId = await deliver(live, r.address, rendered.text, imageUrl);
+            sentSession = live;
+          } catch (e2) {
+            return await failRecipient(claimed.ref, campaign, session, e2, skipped);
+          }
+        } else {
+          return await failRecipient(claimed.ref, campaign, session, e, skipped);
+        }
+      } else {
+        return await failRecipient(claimed.ref, campaign, session, e, skipped);
+      }
+    }
+
+    // ── نجح الإرسال ────────────────────────────────────────────────────────
+    await claimed.ref.update({
+      status: 'sent',
+      providerMessageId: messageId || null,
+      sentAt: Timestamp.now(),
+      error: null,
+    }).catch(() => {});
+    await bumpCampaignStats(campaign.id, { pending: -1, sent: 1 });
+
+    // المرآة المحلية: الرسالة تظهر في الإنبوكس زي أي رسالة صادرة.
+    // `sentBy` منتهي بـ`-system` عن قصد → `isHumanSender` بترجّع false، فالحملة
+    // مبتخطفش ملكية المحادثة من المودريتور.
+    try {
+      await saveGatewayOutboundMessage({
+        session: sentSession,
+        brandId: campaign.brandId,
+        customerPhone: normalizePhoneForConversationId(r.phone),
+        customerLid: r.address.includes('@lid') ? r.address : null,
+        conversationId: r.conversationId,
+        text: rendered.text,
+        providerMessageId: messageId || '',
+        sentBy: 'campaign-system',
+        sentByName: `حملة: ${campaign.name}`,
+        ...(imageUrl ? { mediaType: 'image' as const, mediaUrl: imageUrl, caption: rendered.text } : {}),
+      });
+    } catch (e) {
+      console.error('[campaign-engine] outbound mirror failed (message WAS delivered)', e);
+    }
+
+    // سياق الحملة على المحادثة: من غيره الـAI مش هيفهم لما العميل يرد «٢».
+    try {
+      await db.collection('gateway_conversations').doc(r.conversationId).set({
+        lastCampaign: {
+          id: campaign.id,
+          name: campaign.name,
+          variantIndex: r.variantIndex,
+          buttons: variant.buttons || [],
+          sentAt: Timestamp.now(),
+        },
+      }, { merge: true });
+    } catch (e) {
+      console.error('[campaign-engine] lastCampaign write failed', e);
+    }
+
+    await advancePacer(pacerRef, campaign, sentSession, pacer);
+    return { sent: 1, skipped, failed: 0, reason: 'sent', campaignId: campaign.id, session: sentSession };
+  }
+
+  return { sent: 0, skipped, failed: 0, reason: 'skip_budget_exhausted', campaignId: campaign.id, session };
+}
+
+/** بيبعت نص أو صورة+كابشن. رسالة واحدة في الحالتين — أقل إرسال = أقل إشارة سبام. */
+async function deliver(session: string, address: string, text: string, imageUrl: string | null): Promise<string | null> {
+  if (imageUrl) {
+    return sendWahaMedia(session, address, 'image', imageUrl, 'campaign.jpg', 'image/jpeg', text);
+  }
+  return sendWahaText(session, address, text);
+}
+
+async function failRecipient(
+  ref: FirebaseFirestore.DocumentReference,
+  campaign: GatewayCampaign,
+  session: string,
+  err: unknown,
+  skipped: number,
+): Promise<TickResult> {
+  const message = err instanceof Error ? err.message.slice(0, 300) : 'send failed';
+  console.error('[campaign-engine] send failed', campaign.id, session, message);
+  await ref.update({ status: 'failed', error: message, failedAt: Timestamp.now() }).catch(() => {});
+  await bumpCampaignStats(campaign.id, { pending: -1, failed: 1 });
+  // نفس عدّاد الفشل اللي بيوقف الـAI — 3 فشل متتالي على رقم = وقف 6 ساعات
+  await recordGatewayAutoSendFailure(session).catch(() => {});
+  await haltIfFailing(campaign.id);
+  return { sent: 0, skipped, failed: 1, reason: 'send_failed', campaignId: campaign.id, session };
+}
+
+/**
+ * تسجيل آخر إرسال على الرقم. فجوة الفليت نفسها **اتحجزت قبل الإرسال** في
+ * `claimFleetSlot` — الحجز المسبق هو اللي بيمنع نبضتين متوازيتين من الإرسال ورا
+ * بعض، فما ينفعش نأجّله لبعد الإرسال.
+ */
+async function advancePacer(
+  pacerRef: FirebaseFirestore.DocumentReference,
+  _campaign: GatewayCampaign,
+  session: string,
+  pacer: { lastBySession?: Record<string, number> },
+): Promise<void> {
+  try {
+    // `update()` بمفتاح منقّط = **مسار حقل**، فبنكتب الرقم ده بس ومش بنلمس باقي
+    // الأرقام. النسخة القديمة كانت بتعمل spread لنسخة قديمة من الخريطة اتقريت في
+    // أول النبضة، فكانت ممكن تمسح توقيت رقم تاني اتكتب في الوقت ده.
+    // (أسماء الجلسات `gw_..._hex` مفيهاش نقط، فالمسار آمن.)
+    await pacerRef.update({
+      [`lastBySession.${session}`]: Date.now(),
+      updatedAt: Timestamp.now(),
+    });
+    // نحدّث النسخة اللي في الذاكرة كمان عشان باقي النبضة تشوف الجديد
+    if (pacer.lastBySession) pacer.lastBySession[session] = Date.now();
+  } catch (e) {
+    console.error('[campaign-engine] pacer update failed', e);
+  }
+}
+
+/**
+ * إعادة التحقق قبل الإرسال مباشرة. بترجّع سبب التخطي أو `null` لو الطريق فاضي.
+ */
+async function revalidateRecipient(
+  r: GatewayCampaignRecipient,
+  campaign: GatewayCampaign,
+): Promise<string | null> {
+  const db = getAdminDb();
+  const now = Date.now();
+
+  // قايمة «قف» المشتركة مع الحملات الرسمية
+  if (r.phone) {
+    try {
+      const opt = await db.collection('broadcast_optouts').doc(r.phone).get();
+      if (opt.exists) return 'opted_out';
+    } catch { /* أفضل جهد */ }
+  }
+
+  try {
+    const conv = await db.collection('gateway_conversations').doc(r.conversationId).get();
+    if (conv.exists) {
+      const c = conv.data() as Record<string, unknown>;
+      if (c.optedOut === true || c.campaignOptedOut === true) return 'opted_out';
+
+      const lastMs = (c.lastMessageAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+      if (lastMs && now - lastMs < ACTIVE_CONVERSATION_MS) return 'active_conversation';
+
+      const lc = c.lastCampaign as { id?: string; sentAt?: { toMillis?: () => number } } | undefined;
+      const lcMs = lc?.sentAt?.toMillis?.() ?? 0;
+      // نفس الحملة مش بتتحسب ضد نفسها (لو المستلم اتبنى مرتين بالغلط)، بس أي
+      // حملة تانية قريبة بتمنع الإرسال.
+      if (lcMs && now - lcMs < CAMPAIGN_COOLDOWN_MS && lc?.id !== campaign.id) return 'recent_campaign';
+    }
+  } catch (e) {
+    // فشل القراءة = مش عارفين حالة العميل. **بنتخطى** — مانبعتش على المجهول.
+    console.error('[campaign-engine] revalidate read failed', e);
+    return 'revalidate_failed';
+  }
+
+  return null;
+}
+
+/** بيوقف الحملة لو نسبة الفشل عدّت الحد — كارثة صامتة مايصحش تكمل. */
+async function haltIfFailing(campaignId: string): Promise<void> {
+  try {
+    const snap = await getAdminDb().collection(CAMPAIGNS_COLLECTION).doc(campaignId).get();
+    const c = snap.data() as GatewayCampaign | undefined;
+    if (!c) return;
+    const attempts = (c.stats.sent || 0) + (c.stats.failed || 0);
+    if (attempts < FAILURE_RATE_MIN_SAMPLE) return;
+    if ((c.stats.failed || 0) / attempts >= FAILURE_RATE_HALT) {
+      await setCampaignStatus(campaignId, 'halted', {
+        haltedReason: `نسبة فشل ${Math.round(((c.stats.failed || 0) / attempts) * 100)}% — الحملة وقفت أوتوماتيك`,
+      });
+    }
+  } catch (e) {
+    console.error('[campaign-engine] halt check failed', e);
+  }
+}
+
+/** بيقفل الحملة لما مايبقاش فيه مستلمين مستنيين. */
+async function completeIfDrained(campaign: GatewayCampaign): Promise<void> {
+  try {
+    const pending = await getAdminDb()
+      .collection(CAMPAIGNS_COLLECTION).doc(campaign.id)
+      .collection(RECIPIENTS_SUBCOLLECTION)
+      .where('status', 'in', ['pending', 'sending'])
+      .limit(1)
+      .get();
+    if (pending.empty) {
+      await setCampaignStatus(campaign.id, 'completed');
+    }
+  } catch (e) {
+    console.error('[campaign-engine] completion check failed', e);
+  }
+}

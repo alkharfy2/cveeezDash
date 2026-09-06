@@ -595,6 +595,21 @@ service cloud.firestore {
     match /gateway_lid_map/{lid} {
       allow read, write: if false; // server-only (contains phone↔lid PII mapping)
     }
+    // حملات البوابة — قراءة للأدمن بس (بيانات جهات اتصال أرقام شخصية)،
+    // والكتابة كلها Admin SDK من الراوتس زي باقي مجموعات gateway_*.
+    match /gateway_campaigns/{campaignId} {
+      allow read: if isAdmin();
+      allow write: if false;
+      match /recipients/{recipientId} {
+        allow read: if isAdmin();
+        allow write: if false;
+      }
+    }
+    // منظّم الإيقاع: سيرفر بس — مفيش أي سبب المتصفح يقراه أو يكتبه
+    match /gateway_campaign_pacer/{id} {
+      allow read, write: if false;
+    }
+
     match /gateway_quarantine/{id} {
       allow read: if isAdmin();
       allow write: if false; // Admin SDK only

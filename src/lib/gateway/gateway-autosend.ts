@@ -40,7 +40,7 @@ const HALT_DURATION_MS = 6 * 60 * 60 * 1000;
 const MIN_CONFIDENCE = 0.7;
 
 /** Cairo local hour (UTC+3, no DST in Egypt since 2015 — matches shift-service's assumption). */
-function cairoHour(now: Date = new Date()): number {
+export function cairoHour(now: Date = new Date()): number {
   try {
     const h = new Intl.DateTimeFormat('en-GB', {
       timeZone: 'Africa/Cairo', hour: '2-digit', hour12: false,
@@ -57,6 +57,76 @@ export function isInAiShiftWindow(now: Date = new Date()): boolean {
   const h = cairoHour(now);
   if (h < 0) return false; // could not determine → fail closed
   return h >= 16 || h < 8;
+}
+
+/** يوم الأسبوع بتوقيت القاهرة (0=الأحد … 6=السبت)، أو -1 لو تعذّر. */
+export function cairoWeekday(now: Date = new Date()): number {
+  try {
+    const name = new Intl.DateTimeFormat('en-US', { timeZone: 'Africa/Cairo', weekday: 'short' }).format(now);
+    const idx = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(name);
+    return idx;
+  } catch {
+    return -1; // مش عارفين → المنادي بيفشل مقفول
+  }
+}
+
+/**
+ * حجز خانة إرسال على رقم — **العدّاد اليومي مشترك بين الـAI والحملات**.
+ *
+ * السبب: الحظر بينزل على **الرقم**، مش على الميزة اللي بعتت. لو كل ميزة عملت
+ * عدّادها الخاص، رقم عليه AI بيبعت 80 وحملة بتبعت 30 يبقى بعت 110 في اليوم
+ * ومحدش واخد باله. نفس المستند، نفس الحد.
+ *
+ * الحجز **ذرّي وقبل الإرسال**: لو الكرون اتنده مرتين بالتوازي، واحد بس بياخد
+ * الخانة والتاني بيقف. تكلفة الغلط هنا (خانة اتحجزت وفشل الإرسال) أرخص بكتير من
+ * رسالتين متتاليتين من رقم شخصي.
+ */
+export async function claimNumberSendSlot(params: {
+  session: string;
+  /** السقف اليومي المطلوب — بياخد الأصغر بينه وبين سقف الـAI. */
+  dailyCap: number;
+  /** أقل فجوة بين إرسالين على نفس الرقم (ملي ثانية). */
+  minGapMs: number;
+  /** بيتسجّل في العدّاد الفرعي عشان التقارير تفرق بين مصدر ومصدر. */
+  kind: 'ai' | 'campaign';
+}): Promise<AutoSendDecision> {
+  const { session, dailyCap, minGapMs, kind } = params;
+  if (!session) return { allowed: false, reason: 'no_session' };
+  try {
+    const db = getDb();
+    const ref = db.collection(LIMITS_COLLECTION).doc(`${session}_${dayKey()}`);
+    const { FieldValue } = await import('firebase-admin/firestore');
+
+    return await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const data = snap.data() || {};
+
+      const haltedUntil = (data.haltedUntil as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+      if (haltedUntil > Date.now()) return { allowed: false, reason: 'number_halted_after_failures' };
+
+      const count = (data.count as number) || 0;
+      const cap = Math.min(dailyCap, DAILY_CAP);
+      if (count >= cap) return { allowed: false, reason: `daily_cap_reached_${count}/${cap}` };
+
+      const lastAny = (data.lastSendAt as number) || 0;
+      if (lastAny && Date.now() - lastAny < minGapMs) {
+        return { allowed: false, reason: 'number_min_gap' };
+      }
+
+      tx.set(ref, {
+        session,
+        count: FieldValue.increment(1),
+        [`${kind}Count`]: FieldValue.increment(1),
+        lastSendAt: Date.now(),
+        updatedAt: Timestamp.now(),
+      }, { merge: true });
+
+      return { allowed: true, reason: 'ok' };
+    });
+  } catch (err) {
+    console.warn('[gateway-autosend] slot claim failed — failing closed', err);
+    return { allowed: false, reason: 'limit_check_error' };
+  }
 }
 
 function dayKey(now: Date = new Date()): string {

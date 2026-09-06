@@ -3,6 +3,7 @@
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
 import { normalizePhoneForConversationId, isLidJid, toWahaChatId } from './normalize';
+import type { WahaChatOverviewRow } from '../types/gateway-campaigns';
 
 const WAHA_BASE = (process.env.WAHA_BASE_URL || '').trim().replace(/\/+$/, '');
 const WAHA_KEY = (process.env.WAHA_API_KEY || '').trim();
@@ -67,6 +68,95 @@ export async function wahaListChats(session: string, limit = 300): Promise<strin
   } catch {
     return [];
   }
+}
+
+/**
+ * قايمة محادثات الجلسة **كاملة** مع بياناتها — بترقيم صفحات حقيقي.
+ *
+ * `wahaListChats` فوق مثبّتة على `limit=300` ومن غير `offset`، فبترجّع أحدث 300
+ * بس وبترمي كل حاجة تانية. القياس الفعلي يوم 6 سبتمبر طلّع **629 محادثة على رقم
+ * 38 لوحده** (والداش بورد شايف 63)، يعني السقف ده كان بيخفي أغلب الجمهور.
+ *
+ * الاستخدام: بناء جمهور الحملات. **قراءة بس** — مفيش أي إرسال، فمفيش خطر حظر.
+ * بيرجّع الأفراد بس (`@c.us` / `@lid`)؛ الجروبات والقنوات وقوايم البث بتتشال.
+ */
+export async function wahaListChatOverviews(
+  session: string,
+  opts: { pageSize?: number; maxPages?: number; timeoutMs?: number } = {},
+): Promise<{ rows: WahaChatOverviewRow[]; truncated: boolean; error: string | null }> {
+  const pageSize = Math.min(200, Math.max(20, opts.pageSize ?? 100));
+  const maxPages = Math.max(1, opts.maxPages ?? 30);
+  const timeoutMs = opts.timeoutMs ?? 25000;
+  const rows: WahaChatOverviewRow[] = [];
+  const seen = new Set<string>();
+
+  for (let page = 0; page < maxPages; page++) {
+    const offset = page * pageSize;
+    let res: Response;
+    try {
+      res = await wahaFetch(
+        `/api/${encodeURIComponent(session)}/chats/overview?limit=${pageSize}&offset=${offset}`,
+        timeoutMs,
+      );
+    } catch (e) {
+      // صفحة وقعت في النص: نرجّع اللي جمعناه ومعاه العلامة إنه ناقص — **مش** نرجّع
+      // قايمة ناقصة كأنها كاملة، عشان محدش يبني حملة على جمهور مبتور من غير ما يعرف.
+      return { rows, truncated: true, error: e instanceof Error ? e.message : 'fetch failed' };
+    }
+    if (!res.ok) {
+      return { rows, truncated: page > 0, error: `HTTP ${res.status}` };
+    }
+    let data: unknown;
+    try {
+      data = await res.json();
+    } catch {
+      return { rows, truncated: true, error: 'bad json' };
+    }
+    if (!Array.isArray(data) || data.length === 0) {
+      return { rows, truncated: false, error: null };
+    }
+
+    for (const raw of data as Array<Record<string, unknown>>) {
+      const row = normalizeChatOverviewRow(raw);
+      if (!row) continue;
+      if (seen.has(row.chatId)) continue;
+      seen.add(row.chatId);
+      rows.push(row);
+    }
+
+    // صفحة ناقصة = آخر صفحة. WAHA بيرجّع أقل من `limit` عند النهاية.
+    if (data.length < pageSize) return { rows, truncated: false, error: null };
+  }
+  // خلصنا الصفحات المسموحة والداتا لسه ماخلصتش
+  return { rows, truncated: true, error: null };
+}
+
+/** بيطبّع صف `/chats/overview` — بيرجّع `null` لأي حاجة مش محادثة فرد. */
+function normalizeChatOverviewRow(raw: Record<string, unknown>): WahaChatOverviewRow | null {
+  const idField = raw.id as { _serialized?: string } | string | undefined;
+  const chatId = typeof idField === 'string' ? idField : idField?._serialized || '';
+  if (!chatId) return null;
+  // أفراد بس: الجروبات (@g.us) والقنوات (@newsletter) وقوايم البث (@broadcast) بره
+  if (!chatId.endsWith('@c.us') && !chatId.endsWith('@lid')) return null;
+
+  const chat = (raw._chat as Record<string, unknown> | undefined) || {};
+  if (chat.isGroup === true) return null;
+
+  const last = (raw.lastMessage as Record<string, unknown> | undefined) || null;
+  const tsRaw = last?.timestamp ?? chat.timestamp;
+  const lastMessageTs = typeof tsRaw === 'number' && Number.isFinite(tsRaw) ? tsRaw : null;
+  const nameRaw = raw.name ?? chat.name;
+  const name = typeof nameRaw === 'string' && nameRaw.trim() ? nameRaw.trim() : null;
+
+  return {
+    chatId,
+    name,
+    lastMessageTs,
+    lastMessageFromMe: last && typeof last.fromMe === 'boolean' ? (last.fromMe as boolean) : null,
+    isGroup: false,
+    archived: chat.archived === true,
+    unreadCount: typeof chat.unreadCount === 'number' ? (chat.unreadCount as number) : 0,
+  };
 }
 
 /** History sync: the most-recent `limit` messages of a chat (payload shape == the webhook's). */

@@ -43,6 +43,10 @@
     {
       "path": "/api/cron/conversation-qc",
       "schedule": "0 */3 * * *"
+    },
+    {
+      "path": "/api/cron/gateway-campaign-tick",
+      "schedule": "*/5 * * * *"
     }
   ]
 }
