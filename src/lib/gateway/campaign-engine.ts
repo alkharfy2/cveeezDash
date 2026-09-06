@@ -18,7 +18,7 @@ import { findLiveSessionForLabel, isSessionMissingError } from './session-heal';
 import { claimNumberSendSlot, cairoHour, cairoWeekday, recordGatewayAutoSendFailure } from './gateway-autosend';
 import { renderCampaignMessage } from './campaign-template';
 import { bumpCampaignStats, CAMPAIGNS_COLLECTION, RECIPIENTS_SUBCOLLECTION, setCampaignStatus } from './campaign-store';
-import { ACTIVE_CONVERSATION_MS, CAMPAIGN_COOLDOWN_MS } from './campaign-audience';
+import { ACTIVE_CONVERSATION_MS, CAMPAIGN_COOLDOWN_MS, loadGlobalExclusionSets, loadOwnAddressKeys, audienceKey } from './campaign-audience';
 import { normalizePhoneForConversationId } from './normalize';
 import type { GatewayCampaign, GatewayCampaignRecipient } from '../types/gateway-campaigns';
 
@@ -143,6 +143,11 @@ export async function runCampaignTick(): Promise<TickResult> {
       // مفيش مستلمين على الرقم ده — جرّب الرقم اللي بعده في نفس النبضة
     }
 
+    // سبب آخر نبضة بيتسجّل على الحملة عشان الأدمن يشوف **ليه** واقفة.
+    // من غيره، حملة مضبوطة غلط (سقف يومي خلص، أو فجوة الرقم أطول من فجوة
+    // الفليت) بتفضل «شغالة» بصفر إرسال لساعات والواجهة مش بتقول أي حاجة.
+    await recordTick(doc.ref, outcome?.reason ?? 'no_recipients_ready');
+
     if (outcome && outcome.sent > 0) return outcome;
 
     // مبعتناش: رجّع الفجوة عشان النبضة الجاية تلاقي الباب مفتوح
@@ -159,6 +164,15 @@ export async function runCampaignTick(): Promise<TickResult> {
   }
 
   return idle('nothing_due');
+}
+
+/** بيسجّل نتيجة آخر نبضة على الحملة — تشخيص للأدمن من غير ما يفتح اللوجات. */
+async function recordTick(ref: FirebaseFirestore.DocumentReference, reason: string): Promise<void> {
+  try {
+    await ref.update({ lastTickReason: reason, lastTickAt: Timestamp.now() });
+  } catch {
+    /* تشخيص — فشله مايوقفش الحملة */
+  }
 }
 
 /**
@@ -216,6 +230,7 @@ async function reapStuckClaims(campaignId: string): Promise<void> {
     const cutoff = Date.now() - STUCK_CLAIM_MS;
     let requeued = 0;
     let recovered = 0;
+    let unknown = 0;
     for (const d of snap.docs) {
       const data = d.data() as { claimedAt?: Timestamp; conversationId?: string };
       const claimedAt = data.claimedAt?.toMillis?.() ?? 0;
@@ -228,7 +243,9 @@ async function reapStuckClaims(campaignId: string): Promise<void> {
       const delivered = await outboundExistsSince(data.conversationId, claimedAt);
       if (delivered === null) {
         // مش عارفين (فشل القراءة) → سيبه عالق لحد النبضة الجاية. الانتظار أأمن
-        // من التخمين في الاتجاهين.
+        // من التخمين في الاتجاهين — بس لازم يبان في اللوج، وإلا مستلم عالق
+        // بيفضل عالق للأبد من غير أي أثر.
+        unknown++;
         continue;
       }
       if (delivered) {
@@ -240,8 +257,8 @@ async function reapStuckClaims(campaignId: string): Promise<void> {
         requeued++;
       }
     }
-    if (requeued || recovered) {
-      console.warn(`[campaign-engine] حجوزات عالقة في ${campaignId}: ${requeued} رجعوا للطابور، ${recovered} اتأكد إنهم اتبعتوا`);
+    if (requeued || recovered || unknown) {
+      console.warn(`[campaign-engine] حجوزات عالقة في ${campaignId}: ${requeued} رجعوا للطابور، ${recovered} اتأكد إنهم اتبعتوا، ${unknown} مش متأكدين (هيتعادوا النبضة الجاية)`);
     }
   } catch (e) {
     console.error('[campaign-engine] reap failed', e);
@@ -494,12 +511,37 @@ async function revalidateRecipient(
   const db = getAdminDb();
   const now = Date.now();
 
-  // قايمة «قف» المشتركة مع الحملات الرسمية
+  // ── الحراسات العامة، **لحظة الإرسال** ────────────────────────────────────
+  //
+  // ⚠️ ما ينفعش نكتفي بفحصها وقت البناء. الحملة بتتبني مرة وبتفضل شغالة **أيام**،
+  // والدنيا بتتغيّر جوّه المدة دي: موظف جديد يتضاف، رقم جديد يتربط بالبوابة،
+  // عميل يفتح مهمة. كلهم كانوا هياخدوا رسالة تسويقية لأن القايمة اتبنت قبل ما
+  // يحصل ده. المجموعات دي مكيّشة 60 ثانية فالتكلفة قراءة واحدة كل دقيقة على
+  // الأكتر، والنبضة بترسل رسالة واحدة كل 10-20 دقيقة.
+  const addrKey = audienceKey(r.address);
+  const phoneKey = r.phone ? `ph:${normalizePhoneForConversationId(r.phone) || r.phone}` : null;
+  const keys = [phoneKey, addrKey].filter(Boolean) as string[];
+
+  try {
+    const [globals, own] = await Promise.all([loadGlobalExclusionSets(), loadOwnAddressKeys()]);
+    if (keys.some((k) => own.keys.has(k))) return 'own_company_number';
+    if (keys.some((k) => globals.staff.has(k))) return 'staff_number';
+    if (keys.some((k) => globals.optOuts.has(k))) return 'opted_out';
+    if (keys.some((k) => globals.openTasks.keys.has(k)) || globals.openTasks.convIds.has(r.conversationId)) {
+      return 'open_task';
+    }
+  } catch (e) {
+    // مش عارفين الحالة → **مانبعتش**. تخطّي مستلم أرخص من رسالة لموظف أو لرقمنا.
+    console.error('[campaign-engine] global guards read failed', e);
+    return 'guards_unavailable';
+  }
+
+  // قايمة «قف» — فحص مباشر بالمستند كمان (بيمسك اللي اتضاف بعد آخر تكييش)
   if (r.phone) {
     try {
       const opt = await db.collection('broadcast_optouts').doc(r.phone).get();
       if (opt.exists) return 'opted_out';
-    } catch { /* أفضل جهد */ }
+    } catch { /* أفضل جهد — الفحص المكيّش فوق غطّى الحالة الغالبة */ }
   }
 
   try {

@@ -23,6 +23,7 @@ interface Campaign {
   pacing: { minGapSec: number; maxGapSec: number; perNumberDailyCap: number; allowedHours: { start: number; end: number } };
   stats: { total: number; pending: number; sent: number; failed: number; skipped: number; replied: number };
   haltedReason?: string | null;
+  lastTickReason?: string | null;
 }
 interface PreviewSample { tier: string; usedName: boolean; length: number; text: string; salutation: string | null }
 interface PreviewResult {
@@ -64,6 +65,24 @@ const TIER_LABEL: Record<string, string> = {
   outbound_last: '🟡 إحنا آخر واحد بعتنا',
   no_history: '🟠 مفيش تاريخ رسايل',
 };
+
+/** ترجمة أسباب النبضة لكلام مفهوم — التشخيص لازم يبان في الواجهة مش في اللوجات. */
+const TICK_REASON_LABEL: Record<string, string> = {
+  sent: '✅ اتبعتت',
+  no_recipients_ready: 'مفيش مستلم جاهز دلوقتي',
+  all_skipped: 'كل اللي جه دوره اتخطى (نشط / قال قف / عنده مهمة)',
+  skip_budget_exhausted: 'تخطينا كتير في نبضة واحدة — بيكمّل في اللي بعدها',
+  send_failed: '⚠️ آخر إرسال فشل',
+  session_threw: '⚠️ خطأ غير متوقع على الرقم',
+};
+
+function describeTickReason(reason: string): string {
+  if (reason.startsWith('slot_denied_daily_cap')) return 'الرقم وصل سقفه اليومي — هيكمّل بكرة';
+  if (reason.startsWith('slot_denied_number_min_gap')) return 'مستني فجوة الرقم تعدّي';
+  if (reason.startsWith('slot_denied_number_halted')) return '⚠️ الرقم موقوف بعد فشل متكرر';
+  if (reason.startsWith('slot_denied')) return `الرقم مش فاضي (${reason.replace('slot_denied_', '')})`;
+  return reason;
+}
 
 const EMPTY_VARIANT = (i: number): Variant => ({ id: `v${i}`, text: '', buttons: [] });
 
@@ -128,10 +147,19 @@ export default function GatewayCampaignsPage() {
   const estimatedDays = useMemo(() => {
     if (!preview?.total) return null;
     const hoursPerDay = Math.max(1, hourEnd - hourStart);
-    const avgGapMin = (minGap + maxGap) / 2 / 60;
-    const perDay = Math.max(1, Math.floor((hoursPerDay * 60) / avgGapMin));
+    const numbers = Math.max(1, labels.length);
+    // ⚠️ **الفجوتين مع بعض** بيحكموا المعدّل، مش فجوة الفليت لوحدها:
+    // فيه فجوة على مستوى الفليت (10-20د) وفجوة على نفس الرقم (30د افتراضي).
+    // برقم واحد، فجوة الرقم هي المسيطرة — والتقدير القديم كان بيحسب بفجوة
+    // الفليت بس فبيقول «يوم» والحقيقة يومين. والسقف اليومي بيقصّ الاتنين.
+    const fleetGapMin = (minGap + maxGap) / 2 / 60;
+    const perNumberGapMin = 30; // perNumberMinGapSec الافتراضي
+    const effectiveGapMin = Math.max(fleetGapMin, perNumberGapMin / numbers);
+    const byPace = Math.floor((hoursPerDay * 60) / effectiveGapMin);
+    const byCap = dailyCap * numbers;
+    const perDay = Math.max(1, Math.min(byPace, byCap));
     return Math.ceil(preview.total / perDay);
-  }, [preview?.total, hourStart, hourEnd, minGap, maxGap]);
+  }, [preview?.total, hourStart, hourEnd, minGap, maxGap, labels.length, dailyCap]);
 
   const runPreview = async () => {
     if (labels.length === 0) { setErr('اختار رقم واحد على الأقل'); return; }
@@ -476,6 +504,14 @@ export default function GatewayCampaignsPage() {
                 {c.haltedReason && (
                   <div className="mt-2 rounded bg-red-50 p-2 text-[11px] text-red-700 dark:bg-red-950/30 dark:text-red-300">
                     ⛔ {c.haltedReason}
+                  </div>
+                )}
+
+                {/* ليه الحملة واقفة؟ من غير السطر ده، حملة مضبوطة غلط بتفضل
+                    «شغالة» بصفر إرسال لساعات والواجهة مش بتقول أي حاجة. */}
+                {c.status === 'running' && c.lastTickReason && (
+                  <div className="mt-2 text-[11px] text-muted-foreground">
+                    آخر محاولة: {TICK_REASON_LABEL[c.lastTickReason] || describeTickReason(c.lastTickReason)}
                   </div>
                 )}
 

@@ -104,6 +104,9 @@ export interface GatewayCampaign {
   startedAt?: Timestamp | null;
   finishedAt?: Timestamp | null;
   haltedReason?: string | null;
+  /** سبب آخر نبضة — تشخيص «ليه الحملة واقفة» في الواجهة. */
+  lastTickReason?: string | null;
+  lastTickAt?: Timestamp | null;
 }
 
 export type GatewayCampaignRecipientStatus =

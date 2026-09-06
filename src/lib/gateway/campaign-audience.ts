@@ -170,7 +170,7 @@ let _globalSetsCache: {
   openTasks: { keys: Set<string>; convIds: Set<string> };
 } | null = null;
 
-async function loadGlobalExclusionSets(): Promise<{
+export async function loadGlobalExclusionSets(): Promise<{
   optOuts: Set<string>;
   staff: Set<string>;
   openTasks: { keys: Set<string>; convIds: Set<string> };
@@ -199,7 +199,7 @@ async function loadGlobalExclusionSets(): Promise<{
  * الأربعة في الإنتاج (63 و38) — يعني الاعتماد على Firestore لوحدها كان بيسيب
  * نص أرقامنا بره الفلتر. WAHA بيرجّع `me.id` لكل جلسة شغالة دايمًا.
  */
-async function loadOwnAddressKeys(): Promise<{ keys: Set<string>; names: Set<string> }> {
+export async function loadOwnAddressKeys(): Promise<{ keys: Set<string>; names: Set<string> }> {
   const keys = new Set<string>();
   /**
    * الأسماء الظاهرة (`pushName`) لأرقامنا — حارس تاني ضروري.
