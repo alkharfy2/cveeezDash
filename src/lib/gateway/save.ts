@@ -12,7 +12,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { resolveLidToPhone } from './waha-client';
 import { supersedeGatewaySuggestions } from './gateway-ai';
-import { isHumanSender } from '@/lib/whatsapp/ownership';
+import { isHumanSender, coverageOnInbound, type OwnableConversation } from '@/lib/whatsapp/ownership';
 import {
   normalizePhoneForConversationId,
   isLidJid,
@@ -232,6 +232,27 @@ export async function saveGatewayInboundMessage(
     channelNumberId: session,
     channelNumberDisplay,
   });
+  // ── تغطية الشيفت على البوابة (سبتمبر 2026) ─────────────────────────────────
+  //
+  // البوابة بقى عليها حصرية من سبتمبر، بس **من غير أي شبكة أمان**: محادثة
+  // متعيّنة لمودريتور صباحي بتفضل مخفية عن شيفت المسا بالكامل مهما العميل بعت،
+  // لأن مفيش سطر واحد كان بيكتب `needsCoverage` على `gateway_conversations`
+  // (كان مكتوب صراحةً في ترويسة `reassign-orphaned.ts`). وده كان بالظبط
+  // «لسه في رسايل مش ظاهرة لينا» من شيفت المسا: نص المحادثات النشطة بالليل
+  // صاحبها من الصبح.
+  //
+  // بنقرا طاقم الشيفت **قبل** الترانزاكشن: النتيجة مكاشة في الذاكرة 60 ثانية
+  // فدي مش قراءة لكل رسالة، والترانزاكشن بيفضل من غير أي انتظار خارجي جوّاه.
+  //
+  // ⚠️ فجوة معروفة: عميل بعت 15:55 وما بعتش تاني بيفضل غير ظاهر لشيفت المسا
+  // لحد ما يبعت رسالة جديدة — القناة الرسمية عندها كرون بيعيد الحساب على حدود
+  // الشيفت (`escalation-check`) والبوابة لسه مالهاش الفهرس المركّب اللي
+  // الاستعلام ده محتاجه. أول رسالة من العميل بتصلّح الحالة لوحدها.
+  const onShiftUids = await import('@/lib/shift-service')
+    .then(m => m.getOnShiftModeratorSet())
+    .then(r => r.uids)
+    .catch(() => null);
+
   const wasDuplicate = await db.runTransaction(async (tx) => {
     // all reads before any writes (Firestore rule)
     const msgSnap = await tx.get(msgRef);
@@ -241,9 +262,15 @@ export async function saveGatewayInboundMessage(
     if (!convSnap.exists) {
       tx.set(convRef, { ...commonConv, firstMessageAt: msgTimestamp, createdAt: now, unreadCount: 1, messageCount: 1 });
     } else {
+      // نفس قاعدة القناة الرسمية بالحرف — نداء واحد مشترك عشان القناتين عمرهم
+      // ما يختلفوا (`coverageOnInbound` في `ownership.ts`). `null` = ما تلمسش.
+      const shouldCover = coverageOnInbound(convSnap.data() as OwnableConversation, onShiftUids);
+      const coverage = shouldCover === null
+        ? {}
+        : { needsCoverage: shouldCover, coverageSince: shouldCover ? now : null };
       tx.set(
         convRef,
-        { ...commonConv, unreadCount: FieldValue.increment(1), messageCount: FieldValue.increment(1) },
+        { ...commonConv, ...coverage, unreadCount: FieldValue.increment(1), messageCount: FieldValue.increment(1) },
         { merge: true },
       );
     }
@@ -394,7 +421,12 @@ export async function saveGatewayPhoneOutbound(
       // (an out-of-order history import must not overwrite a newer live message).
       const existingLastMs = (convSnap.data()?.lastMessageAt as Timestamp | undefined)?.toMillis?.() || 0;
       const isNewest = tsMs >= existingLastMs;
-      tx.set(convRef, { ...identity, ...(isNewest ? summary : {}), messageCount: FieldValue.increment(1) }, { merge: true });
+      // حد رد من التليفون نفسه = العميل اتردّ عليه، فانتظار التغطية خلص.
+      // `coveredBy` ما بتتلمسش: مفيش uid هنا نسجّله، والرد من التليفون مش
+      // بيدّي حد صلاحية رؤية جديدة. مربوطة بـ`isNewest` عشان استيراد أرشيف
+      // قديم ما يقفلش انتظار قايم دلوقتي.
+      const coverage = isNewest ? { needsCoverage: false, coverageSince: null } : {};
+      tx.set(convRef, { ...identity, ...(isNewest ? summary : {}), ...coverage, messageCount: FieldValue.increment(1) }, { merge: true });
     }
     return false;
   });
@@ -592,7 +624,25 @@ export async function saveGatewayOutboundMessage(opts: {
       const takeover = !convSnap.data()?.assignedModerator && isHumanSender(opts.sentBy)
         ? { assignedModerator: opts.sentBy, assignedModeratorName: opts.sentByName ?? null }
         : {};
-      tx.set(convRef, stripUndef({ ...common, ...takeover, messageCount: FieldValue.increment(1) }), { merge: true });
+      // ── إنهاء التغطية بالرد (نفس `saveOutboundMessage` بالحرف) ──────────────
+      // الرد البشري بينهي الانتظار، بس **لازم** اللي رد يفضل شايف المحادثة:
+      // من غير `coveredBy` المودريتور اللي بيغطّي بيفقد المحادثة في نفس اللحظة
+      // اللي بيرد فيها — يبعت رسالة لعميل وما يقدرش يشوف رده. دي شكوى متسجّلة
+      // على القناة الرسمية واتصلّحت هناك؛ البوابة كانت لسه من غيرها.
+      // الـAI والأوتوميشن مش رد (`isHumanSender`) فعمرهم ما يقفلوا الانتظار.
+      const owner = convSnap.data()?.assignedModerator as string | undefined;
+      const coverage = isHumanSender(opts.sentBy)
+        ? {
+          needsCoverage: false,
+          coverageSince: null,
+          ...(owner && owner !== 'AI' && owner !== opts.sentBy
+            ? { coveredBy: FieldValue.arrayUnion(opts.sentBy) }   // غريب اتدخّل → يفضل شايفها
+            : owner === opts.sentBy
+              ? { coveredBy: [] }                                  // صاحبها رجع → التغطية انتهت
+              : {}),
+        }
+        : {};
+      tx.set(convRef, stripUndef({ ...common, ...takeover, ...coverage, messageCount: FieldValue.increment(1) }), { merge: true });
     } else {
       tx.set(convRef, stripUndef({
         ...common,
@@ -631,7 +681,17 @@ export async function assignGatewayConversation(conversationId: string, brandId:
     const mod = await findBestModerator(brandId, 'gateway_conversations');
     if (!mod || mod.isAi) return;
     await ref.set(
-      { assignedModerator: mod.id, assignedModeratorName: mod.name, updatedAt: Timestamp.now() },
+      {
+        assignedModerator: mod.id,
+        assignedModeratorName: mod.name,
+        // بقى ليها صاحب على الشيفت → أي انتظار تغطية قديم انتهى. نفس تنضيف
+        // `assignModerator` في القناة الرسمية: من غيره العلامة بتفضل مرفوعة
+        // فالمحادثة تفضل ظاهرة لكل المودريتورز رغم إنها اتوزّعت لواحد بعينه.
+        needsCoverage: false,
+        coverageSince: null,
+        coveredBy: [],
+        updatedAt: Timestamp.now(),
+      },
       { merge: true },
     );
   } catch (e) {

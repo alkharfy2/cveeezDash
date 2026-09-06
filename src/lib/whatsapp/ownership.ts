@@ -138,8 +138,10 @@ export interface OwnableConversation {
    */
   coveredBy?: string[] | string | null;
   /**
-   * القناة. القنوات غير الرسمية (بوابة/ماسنجر/مبيعات) **مفيهاش نموذج ملكية**:
-   * `ownerLocked` و`needsCoverage` بيتكتبوا على `whatsapp_conversations` بس.
+   * القناة. الماسنجر وبرومبت ماستر **مفيهمش نموذج ملكية** (مساحة مشتركة).
+   * البوابة عليها ملكية من سبتمبر 2026، و`needsCoverage` بقت بتتكتب عليها كمان
+   * من نفس الشهر (`coverageOnInbound` في مسار `gateway/save.ts`). `ownerLocked`
+   * لسه على `whatsapp_conversations` بس.
    */
   channel?: string;
   /** آخر مرة اتحوّلت فيها المحادثة يدويًا (لعرض «متحوّلة من … إلى …»). */
@@ -311,6 +313,45 @@ export function visibilityReason(
 /** هل الصف ده شغل حد تاني والمشاهد بيغطّيه؟ (بيرسم شارة «🤝 تغطية»). */
 export function isCoverageView(reason: VisibilityReason | null): boolean {
   return reason === 'coverage' || reason === 'covered';
+}
+
+/**
+ * علامة التغطية المفروض تتكتب على محادثة **لسه واصلها رسالة من العميل دلوقتي**.
+ * `null` معناها «ما تلمسش العلامة».
+ *
+ * القاعدة دي كانت مكتوبة في مسار الرسايل الرسمي بس، والبوابة معندهاش نسخة منها
+ * خالص — يعني محادثة بوابة صاحبها مودريتور صباحي بتفضل **مخفية عن شيفت المسا
+ * بالكامل** مهما العميل بعت (ده مكتوب صراحةً في ترويسة `reassign-orphaned.ts`
+ * وهي بالظبط شكوى «لسه في رسايل مش ظاهرة لينا»). اتنقلت هنا عشان القناتين
+ * يجاوبوا نفس الإجابة بالحرف.
+ *
+ * ── ليه بنسأل عن `coveredBy` كمان؟ ──────────────────────────────────────────
+ * من غير السطر ده المحادثة بتفضل **تنطّ**: العميل يبعت → العلامة ترفع → تبان
+ * لكل اللي على الشيفت · زميل يرد → العلامة تنزل → تختفي من عند الباقيين ·
+ * العميل يبعت تاني → ترجع تبان… وهكذا مع كل رسالة. ودي شكوى «محادثات بتظهر
+ * وتختفي» اللي جاية من شيفت المسا بس — لأن المسا هو الشيفت اللي بيشوف محادثات
+ * ناس مش على الشيفت (الصباحي)، فالبركة دي مالهاش وجود الصبح أصلاً.
+ * دلوقتي: أول ما حد يغطّي فعلاً وهو على الشيفت، المحادثة بتبقى بتاعته هو —
+ * بيشوفها بسبب `covered`، والباقيين بيرتاحوا منها.
+ *
+ * ⚠️ مش خطر إخفاء: لو اللي غطّى سكت، `escalation-check` بيرفع العلامة تاني بعد
+ * `escalationMinutes` (١٥ دقيقة على الإنتاج) لأنه بيحسبها من الصاحب الأصلي بس.
+ */
+export function coverageOnInbound(
+  c: OwnableConversation,
+  onShiftUids: ReadonlySet<string> | null,
+): boolean | null {
+  // مفيش صاحب بشري = المحادثة ظاهرة للكل أصلاً (`unassigned` / `ai`).
+  const owner = c.assignedModerator;
+  if (!owner || owner === 'AI') return null;
+  // الشيفت مش معروف (فشل قراءة الإعدادات) → سيب العلامة زي ما هي. `true` قديمة
+  // مش مؤذية (بتفضل ظاهرة)، لكن `false` غلط بتخفي عميل مستني عن اللي يقدر يرد.
+  if (!onShiftUids) return null;
+  if (onShiftUids.has(owner)) return false;
+  const cov = c.coveredBy;
+  const covering = Array.isArray(cov) ? cov : (cov ? [cov] : []);
+  if (covering.some(uid => onShiftUids.has(uid))) return false;
+  return true;
 }
 
 /**

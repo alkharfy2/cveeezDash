@@ -1,7 +1,7 @@
 import { getDb, normalizePhone, stripPlus, Timestamp, FieldValue, type MessageContent } from './db';
 import { getMessagePreview, mimeToExtension, stripUndefined, parseMessageContent } from './message-helpers';
 import { findClientByPhone } from './conversations';
-import { isLocked, isHumanSender, BUYER_COVERAGE_GRACE_MS, type OwnableConversation } from './ownership';
+import { isLocked, isHumanSender, coverageOnInbound, BUYER_COVERAGE_GRACE_MS, type OwnableConversation } from './ownership';
 import { relayInboundToOwner } from './owner-relay';
 import { extractQuotedAmounts, quoteUpdate } from './quote-detect';
 import type { WhatsAppMessageType, WhatsAppMessageStatus } from '../types';
@@ -150,8 +150,14 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
       try {
         const { getOnShiftModeratorSet } = await import('@/lib/shift-service');
         const { uids } = await getOnShiftModeratorSet();
-        convUpdate.needsCoverage = !uids.has(ownerUid);
-        convUpdate.coverageSince = uids.has(ownerUid) ? null : now;
+        // القاعدة نفسها بقت في `ownership.ts` عشان البوابة تنادي نفس السطر —
+        // وهي كمان بتحترم `coveredBy` دلوقتي فالمحادثة ما تفضلش تنطّ في وش
+        // الشيفت مع كل رسالة بعد ما حد استلمها فعلاً (شوف `coverageOnInbound`).
+        const shouldCover = coverageOnInbound(prevConv as OwnableConversation, uids);
+        if (shouldCover !== null) {
+          convUpdate.needsCoverage = shouldCover;
+          convUpdate.coverageSince = shouldCover ? now : null;
+        }
       } catch {
         /* Shift lookup unavailable — leave the flag untouched rather than guessing.
            A stale true is harmless (it just stays visible); a wrong false would hide

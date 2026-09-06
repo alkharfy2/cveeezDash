@@ -173,6 +173,8 @@ export default function WhatsAppInboxPage() {
   // snapshot handlers skip no-op setSelectedConv calls.
   const selectedSigRef = useRef<string | null>(null);
   const pendingNewConvRef = useRef<{ id: string; channel: WhatsAppChannel } | null>(null);
+  // مفتاح المحادثة اللي عدّت حارس الحصرية **عند فتحها**. شوف الحارس نفسه تحت.
+  const openGuardKeyRef = useRef<string | null>(null);
 
   const userRole = (user as { role?: string })?.role;
   const userId = (user as { uid?: string })?.uid || '';
@@ -912,11 +914,16 @@ export default function WhatsAppInboxPage() {
   // brands — including via a ?conversation= deep-link that bypasses the filtered list. Covers every
   // selection path in one place.
   useEffect(() => {
-    if (!selectedConv || userRole !== 'moderator') return;
+    // اتقفلت → الحارس يرجع يفحص من أول وجديد لو اتفتحت تاني.
+    if (!selectedConv) { openGuardKeyRef.current = null; return; }
+    if (userRole !== 'moderator') return;
     const allowed = (user as { allowedBrands?: string[] } | null)?.allowedBrands;
     if (Array.isArray(allowed) && allowed.length > 0) {
       const brand = conversationBrand(selectedConv.channel, (selectedConv as { brandId?: string }).brandId);
-      if (!allowed.includes(brand)) setSelectedConv(null);
+      // حد البراند بيتفحص على **كل** تحديث عن قصد — ده حد صلاحيات حقيقي
+      // (المودريتور المقيّد بعلامة تجارية) مش علامة تشغيلية بتتقلب في اليوم
+      // عشرين مرة، فمينفعش يستفيد من التثبيت اللي تحت.
+      if (!allowed.includes(brand)) { setSelectedConv(null); return; }
     }
     // حارس الحصرية على **الفتح**، مش على العرض بس. الفلتر فوق بيشيل المحادثة من
     // القايمة، لكن `?conversation=<id>` بيختار المحادثة من غير ما يعدّي على القايمة
@@ -930,9 +937,27 @@ export default function WhatsAppInboxPage() {
     //
     // و`canKeepOpen` مش `canSeeConversation`: المحادثة المفتوحة قدامه مش بتتقفل
     // لمجرد إن عمر التغطية عدّى وهو بيكتب — العمر بيمنع الظهور، مش بيسحب من إيد حد.
+    //
+    // ── والحارس بيقيس **مرة واحدة عند الفتح** (سبتمبر 2026) ───────────────────
+    // `canKeepOpen` كان بيتنفّذ على كل تحديث بيوصل للمستند، و`convSignature`
+    // شايلة `needsCoverage` — يعني أي كتابة على العلامة دي كانت بتعيد الفحص.
+    // السيناريو اللي المودريتورز اشتكوا منه بالحرف («المحادثة بتظهر وتختفي»):
+    // مودريتورة فاتحة محادثة تغطية وبتكتب رد · زميلتها ترد عليها الأول ·
+    // `saveOutboundMessage` بتنزّل `needsCoverage` وتحط الزميلة بس في
+    // `coveredBy` · الشاشة تتقفل في وش الأولى وهي في نص الكلمة، من غير أي
+    // رسالة. ودي حالة شيفت المسا بالذات، لأنه الشيفت الوحيد اللي بيشتغل على
+    // بركة تغطية (محادثات ناس الصباحي).
+    //
+    // الحارس لسه بيمنع **الفتح** المش مسموح (اللينك المنسوخ، الإشعار، الديب
+    // لينك) — ده بيتفحص أول ما المفتاح يتغيّر. اللي اتشال هو إعادة القفل بعد
+    // ما بقت مفتوحة قدامه شرعًا.
+    const openKey = `${selectedConv.id}|${selectedConv.channel || 'cveeez'}`;
+    if (openGuardKeyRef.current === openKey) return;
     if (userId && !isPhoneLookup && !canKeepOpen(selectedConv as OwnableConversation, { uid: userId, role: userRole })) {
       setSelectedConv(null);
+      return;
     }
+    openGuardKeyRef.current = openKey;
   }, [selectedConv, user, userRole, userId, isPhoneLookup]);
 
   // useCallback on all three handlers is what makes the React.memo on

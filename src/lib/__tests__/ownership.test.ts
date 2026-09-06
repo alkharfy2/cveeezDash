@@ -14,7 +14,7 @@
 import assert from 'node:assert';
 import {
   canSeeConversation, ownerOf, isLocked, isReleasable, shouldRelayToOwner,
-  visibilityReason, isCoverageView, isHumanSender, canKeepOpen,
+  visibilityReason, isCoverageView, isHumanSender, canKeepOpen, coverageOnInbound,
   OFFLINE_HANDOFF_MS, BUYER_COVERAGE_GRACE_MS, COVERAGE_TTL_MS,
 } from '../whatsapp/ownership';
 
@@ -277,6 +277,48 @@ ok('التحويل لواتساب للمشتري بس ولما صاحبها بر
 ok('المهل هي اللي المالك اتفق عليها', () => {
   assert.strictEqual(OFFLINE_HANDOFF_MS, 5 * 60_000);
   assert.strictEqual(BUYER_COVERAGE_GRACE_MS, 30 * 60_000);
+});
+
+console.log('\nعلامة التغطية وقت وصول رسالة (القناتين)');
+
+const ON_SHIFT = new Set(['evening1', 'evening2']);
+
+ok('صاحبها على الشيفت → مفيش تغطية', () => {
+  assert.strictEqual(coverageOnInbound({ assignedModerator: 'evening1' }, ON_SHIFT), false);
+});
+
+ok('صاحبها بره الشيفت → تتفتح للتغطية', () => {
+  assert.strictEqual(coverageOnInbound({ assignedModerator: 'morning1' }, ON_SHIFT), true);
+});
+
+ok('بلا صاحب أو بتاعت الـAI → ما نلمسش العلامة (ظاهرة للكل أصلاً)', () => {
+  assert.strictEqual(coverageOnInbound({}, ON_SHIFT), null);
+  assert.strictEqual(coverageOnInbound({ assignedModerator: 'AI' }, ON_SHIFT), null);
+});
+
+ok('الشيفت مش معروف → ما نلمسش العلامة', () => {
+  assert.strictEqual(coverageOnInbound({ assignedModerator: 'morning1' }, null), null);
+});
+
+ok('🔁 اللي غطّى ولسه على الشيفت بيمنع المحادثة إنها تنطّ للباقيين', () => {
+  // ودي شكوى «بتظهر وتختفي»: من غير السطر ده كل رسالة من العميل كانت بترفع
+  // العلامة تاني فالمحادثة تبان لكل الشيفت رغم إن حد ماسكها فعلاً.
+  assert.strictEqual(
+    coverageOnInbound({ assignedModerator: 'morning1', coveredBy: ['evening2'] }, ON_SHIFT),
+    false,
+  );
+  assert.strictEqual(
+    coverageOnInbound({ assignedModerator: 'morning1', coveredBy: 'evening2' }, ON_SHIFT),
+    false,
+    'الشكل النصي القديم مقبول برضه',
+  );
+});
+
+ok('اللي غطّى مشي (بره الشيفت) → المحادثة ترجع للتغطية', () => {
+  assert.strictEqual(
+    coverageOnInbound({ assignedModerator: 'morning1', coveredBy: ['morning2'] }, ON_SHIFT),
+    true,
+  );
 });
 
 console.log(`\n✅ ${passed} حالة عدّت.`);
