@@ -7,7 +7,7 @@
  * POST ?dry=0     — التنفيذ الفعلي
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireOperatorOrSecret } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { reassignOrphanedConversations } from '@/lib/whatsapp/reassign-orphaned';
 
@@ -24,7 +24,10 @@ export async function POST(req: NextRequest) {
 }
 
 async function run(req: NextRequest, dry: boolean) {
-  const op = await requireOperator(req);
+  // بيقبل سر السيرفر كمان (زي باقي المهام الإدارية اللي بتتشغّل من كرون): العملية
+  // دي بتتنفّذ لحظة تعطيل موظف ومن التشغيل اليدوي، والاتنين محتاجين نفس المسار.
+  // `requireOperatorOrSecret` بترجّع دور admin للسر، فالحارس تحت بيعدّي.
+  const op = await requireOperatorOrSecret(req);
   if (op instanceof NextResponse) return op;
   if (op.role !== 'admin') {
     return NextResponse.json({ error: 'إعادة التوزيع للأدمن فقط' }, { status: 403 });
@@ -33,7 +36,12 @@ async function run(req: NextRequest, dry: boolean) {
   try {
     const onlyOwner = req.nextUrl.searchParams.get('owner') || undefined;
     const includeUnowned = req.nextUrl.searchParams.get('unowned') !== '0';
-    const result = await reassignOrphanedConversations({ dryRun: dry, onlyOwner, includeUnowned, db: getAdminDb() });
+    // `?unownedOnly=1` = وزّع اللي **مالوش صاحب خالص** بس، وسيب أرشيف الخارجين.
+    // الفرق مش تفصيلة: 1,019 مقابل 6,184 محادثة على الإنتاج (6 سبتمبر 2026).
+    const onlyUnowned = req.nextUrl.searchParams.get('unownedOnly') === '1';
+    const result = await reassignOrphanedConversations({
+      dryRun: dry, onlyOwner, includeUnowned, onlyUnowned, db: getAdminDb(),
+    });
     return NextResponse.json({
       ok: true,
       ...result,

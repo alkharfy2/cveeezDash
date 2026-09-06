@@ -81,6 +81,16 @@ export async function reassignOrphanedConversations(opts: {
   dryRun: boolean;
   onlyOwner?: string;
   includeUnowned?: boolean;
+  /**
+   * المحادثات اللي **مالهاش صاحب خالص** بس — من غير محادثات الموظفين الخارجين.
+   *
+   * الفرق بين الاتنين ضخم على الإنتاج (6 سبتمبر 2026): 1,019 محادثة بلا صاحب
+   * مقابل 6,184 لو ضمّينا أرشيف كل اللي ساب الشغل. الأولانية بتظهر لكل
+   * المودريتورز دلوقتي (بركة مشتركة، وهو اللي المالك رافضه)، والتانية قرار
+   * تشغيلي أكبر بيحط مئات المحادثات القديمة على كل موظف حالي.
+   * الفصل بينهم بيخلي «وزّع اللي مش بتاع حد» عملية محدودة وواضحة الأثر.
+   */
+  onlyUnowned?: boolean;
   db?: Firestore;
 }): Promise<ReassignResult> {
   const db = opts.db ?? getFirestore();
@@ -127,6 +137,7 @@ export async function reassignOrphanedConversations(opts: {
       if (!owner) {
         if (!opts.includeUnowned || opts.onlyOwner) continue;
       } else {
+        if (opts.onlyUnowned) continue;                // بنوزّع اللي بلا صاحب بس
         if (owner === 'AI') continue;                  // الـAI شغّال عليها — سيبها
         if (activeIds.has(owner)) continue;            // صاحبها لسه شغال — سيبها
         if (opts.onlyOwner && owner !== opts.onlyOwner) continue;
