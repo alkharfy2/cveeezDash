@@ -21,10 +21,12 @@
  *
  * قراءة بحتة — مفيش أي كتابة. متاح لأي operator: ده بحث **برقم**، وهو نفس
  * الاستثناء المسموح بيه في `/api/whatsapp/search` (العميل بيتصل والمودريتور
- * محتاج يلاقيه حتى لو المحادثة بتاعت زميله).
+ * محتاج يلاقيه حتى لو المحادثة بتاعت زميله). وبيقبل كمان سر السيرفر
+ * (`CRON_SECRET` / `INTERNAL_API_SECRET`) عشان المالك يقدر يشغّله بـcurl من غير
+ * ما يطلّع توكن من المتصفح — أداة تشخيص محدش يقدر يشغّلها مبتشخّصش حاجة.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireOperatorOrSecret } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { safeNormalizePhone } from '@/lib/phone';
 import { Timestamp } from 'firebase-admin/firestore';
@@ -63,7 +65,7 @@ function toIso(ts: unknown): string | null {
 }
 
 export async function GET(req: NextRequest) {
-  const op = await requireOperator(req);
+  const op = await requireOperatorOrSecret(req);
   if (op instanceof NextResponse) return op;
 
   const raw = (req.nextUrl.searchParams.get('phone') || '').trim();
