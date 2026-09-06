@@ -50,6 +50,55 @@ export function buildGatewayConversationId(sessionName: string, normalizedPhone:
   return `${sessionName}__${normalizedPhone}`;
 }
 
+/**
+ * أرقام الـ@lid المجرّدة (`"202086985822288@lid"` → `"202086985822288"`).
+ * بترجع `null` لأي حاجة مش lid — فمستحيل رقم تليفون يعدّي من هنا بالغلط.
+ */
+export function lidDigits(raw: string | null | undefined): string | null {
+  if (!isLidJid(raw)) return null;
+  const digits = String(raw).split('@')[0].replace(/\D/g, '');
+  return digits.length >= 6 ? digits : null;
+}
+
+/**
+ * مفتاح محادثة على **عنوان lid** بدل رقم.
+ *
+ * ── ليه ده موجود (6 سبتمبر 2026) ────────────────────────────────────────────
+ * النموذج الأصلي كان: أي `@lid` يتحوّل لرقم عن طريق `/lids/{lid}` بتاع WAHA،
+ * واللي ما يتحوّلش يروح للحجر الصحي. الافتراض ده وقع في الإنتاج: واتساب حوّل
+ * العنونة لـLID، و**399 من كل 400 محادثة** على أرقام البوابة بقت `@lid`، و WAHA
+ * بيرد `HTTP 200 {"pn": null}` — يعني الـendpoint شغال بس الرقم نفسه مش متاح.
+ * النتيجة كانت 19 رسالة من 9 عملاء (من ضمنهم «لية مش بتردوا على الرسايل»
+ * و«هيكلفني كام») متحجّرة ومحدش شافها ولا اتنبّه ليها.
+ *
+ * فالمحادثة بقت بتتفتح على الـlid نفسه لما الرقم مش متاح. العميل بيبان في
+ * الإنبوكس باسمه الظاهر على واتساب والمودريتور بيرد عادي — الرد بيروح على نفس
+ * الـlid (`toWahaChatId` بتعدّيه زي ما هو).
+ *
+ * ⚠️ البادئة `lid_` **مقصودة**: أرقام التليفون بتتخزّن أرقام مجرّدة، فالبادئة
+ * بتخلي المفتاحين ما يتلخبطوش أبدًا، وبتخلي أي كود بيقرا الـid يعرف على طول إن
+ * ده مش رقم. وده بيحافظ على قاعدة Phase-0 الأصلية: **lid عمره ما يتخزّن في خانة
+ * رقم** (`clientPhone` بتفضل `null` هنا، والـlid بيتخزّن في `clientLid`).
+ */
+export function buildGatewayLidConversationId(sessionName: string, lid: string): string {
+  return `${sessionName}__lid_${lidDigits(lid) ?? 'unknown'}`;
+}
+
+/**
+ * عنوان الإرسال لمحادثة بوابة: الرقم لو موجود، وإلا الـlid.
+ *
+ * نقطة واحدة عشان مسار النص ومسار الميديا ما يختلفوش — كانوا الاتنين بيقروا
+ * `clientPhone` بس، فمحادثة الـlid كانت هترجّع 422 «conversation missing
+ * session/phone» على كل رد، والمودريتور يشوف العميل في الإنبوكس ومايقدرش يرد عليه.
+ */
+export function gatewaySendAddress(
+  conv: { clientPhone?: string | null; clientLid?: string | null } | null | undefined,
+): string | null {
+  const phone = normalizePhoneForConversationId(conv?.clientPhone);
+  if (phone) return phone;
+  return conv?.clientLid && isLidJid(conv.clientLid) ? conv.clientLid : null;
+}
+
 /** Idempotency key / message doc id (§8.3). Includes the source number so the same human
  *  texting two of our numbers is not collapsed. Write with docRef.create() (atomic). */
 export function gatewayDedupKey(sessionName: string, providerMessageId: string): string {
@@ -57,7 +106,12 @@ export function gatewayDedupKey(sessionName: string, providerMessageId: string):
 }
 
 /** WAHA chatId for sends: digits only + @c.us, no '+' / no leading '00'.
- *  Phase 0 verified: send with @c.us; WAHA resolves it to the contact's @lid internally. */
-export function toWahaChatId(normalizedPhone: string): string {
-  return `${normalizedPhone}@c.us`;
+ *  Phase 0 verified: send with @c.us; WAHA resolves it to the contact's @lid internally.
+ *
+ *  ⚠️ وبيعدّي الـ`@lid` زي ما هو: محادثات الـlid (اللي WAHA مش عارف رقمها) مالهاش
+ *  رقم أصلاً، فالإرسال لازم يروح على نفس العنوان اللي الرسالة جت منه. من غير
+ *  السطر ده كان هيتبني `"<lid>@lid@c.us"` وكل رد على العملاء دول يفشل. */
+export function toWahaChatId(normalizedPhoneOrLid: string): string {
+  if (isLidJid(normalizedPhoneOrLid)) return normalizedPhoneOrLid;
+  return `${normalizedPhoneOrLid}@c.us`;
 }

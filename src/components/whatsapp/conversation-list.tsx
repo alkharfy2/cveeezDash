@@ -22,7 +22,17 @@ import { NewConversationDialog } from './new-conversation-dialog';
 export interface ConversationItem {
   id: string;
   clientName: string;
-  clientPhone: string;
+  /**
+   * ⚠️ ممكن تكون فاضية على قناة البوابة.
+   *
+   * كان النوع `string` وده كان **كذب على الواقع**: محادثات البوابة اللي عنوانها
+   * `@lid` (واتساب مش بيكشف رقمها) مالهاش رقم أصلاً. النوع الكاذب ده كان بيخفي
+   * 17 استدعاء غير محمي لـ`clientPhone.replace(...)` في لوحة المحادثة — أول ما
+   * محادثة من غير رقم تتفتح كانت هتكسر الشاشة في وش المودريتور.
+   */
+  clientPhone: string | null;
+  /** عنوان الـlid لما مفيش رقم — شوف `buildGatewayLidConversationId`. */
+  clientLid?: string | null;
   lastMessage: string;
   lastMessageAt: { seconds: number } | null;
   lastMessageDirection: 'inbound' | 'outbound';
@@ -350,7 +360,7 @@ function ConversationListImpl({
     if (windowExpired) return;
     setQuickReplySending(true);
     try {
-      const phone = quickReplyTarget.clientPhone.replace(/\D/g, '');
+      const phone = (quickReplyTarget.clientPhone || '').replace(/\D/g, '');
       if (onQuickReply) {
         onQuickReply(quickReplyTarget.id, phone, text);
       } else {
@@ -891,7 +901,7 @@ function ConversationListImpl({
                       className="text-xs font-semibold"
                       style={avatarColor({ brandColor: gwBrand?.color, channel: conv.channel, seed: conv.clientPhone || conv.clientName || conv.id })}
                     >
-                      {getInitials(conv.clientName, conv.clientPhone)}
+                      {getInitials(conv.clientName, conv.clientPhone || '')}
                     </AvatarFallback>
                   </Avatar>
                   <span className={cn(

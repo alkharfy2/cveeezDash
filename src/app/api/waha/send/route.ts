@@ -4,7 +4,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
 import { sendWahaText } from '@/lib/gateway/waha-client';
 import { saveGatewayOutboundMessage } from '@/lib/gateway/save';
-import { normalizePhoneForConversationId } from '@/lib/gateway/normalize';
+import { normalizePhoneForConversationId, gatewaySendAddress } from '@/lib/gateway/normalize';
 import { isAlreadyExistsError, toOperatorErrorMessage } from '@/lib/firestore-errors';
 
 export const dynamic = 'force-dynamic';
@@ -76,19 +76,23 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'conversation not found' }, { status: 404 });
   }
   const conv = convSnap.data() as {
-    channelNumberId?: string; clientPhone?: string; brandId?: string; channelNumberDisplay?: string;
+    channelNumberId?: string; clientPhone?: string | null; clientLid?: string | null;
+    brandId?: string; channelNumberDisplay?: string;
   };
 
   const session = String(conv.channelNumberId || '');
+  // الرقم لو موجود، وإلا عنوان الـlid — عملاء واتساب اللي WAHA مش كاشف رقمهم
+  // محادثتهم مفتوحة على الـlid، والرد لازم يمشي على نفس العنوان.
+  const address = gatewaySendAddress(conv);
   const phone = normalizePhoneForConversationId(conv.clientPhone);
-  if (!session || !phone) {
+  if (!session || !address) {
     return NextResponse.json({ error: 'conversation missing session/phone' }, { status: 422 });
   }
   const brandId = conv.brandId || 'unknown';
 
   let messageId: string | null = null;
   try {
-    messageId = await sendWahaText(session, phone, text);
+    messageId = await sendWahaText(session, address, text);
   } catch (e) {
     console.error('[waha-send] send failed', e);
     // Deleting + re-adding a number mints a NEW random session name, but every existing conversation
@@ -112,6 +116,7 @@ export async function POST(request: NextRequest) {
       brandId,
       channelNumberDisplay: conv.channelNumberDisplay ?? null,
       customerPhone: phone,
+      customerLid: conv.clientLid ?? null,
       conversationId,
       text,
       providerMessageId: messageId || '',

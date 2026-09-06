@@ -5,7 +5,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
 import { sendWahaMedia } from '@/lib/gateway/waha-client';
 import { saveGatewayOutboundMessage } from '@/lib/gateway/save';
-import { normalizePhoneForConversationId } from '@/lib/gateway/normalize';
+import { normalizePhoneForConversationId, gatewaySendAddress } from '@/lib/gateway/normalize';
 import { isAlreadyExistsError, toOperatorErrorMessage } from '@/lib/firestore-errors';
 
 export const dynamic = 'force-dynamic';
@@ -120,11 +120,14 @@ export async function POST(request: NextRequest) {
   }
   if (!convSnap.exists) return NextResponse.json({ error: 'conversation not found' }, { status: 404 });
   const conv = convSnap.data() as {
-    channelNumberId?: string; clientPhone?: string; brandId?: string; channelNumberDisplay?: string;
+    channelNumberId?: string; clientPhone?: string | null; clientLid?: string | null;
+    brandId?: string; channelNumberDisplay?: string;
   };
   const session = String(conv.channelNumberId || '');
+  // نفس قاعدة مسار النص: الرقم لو موجود، وإلا عنوان الـlid.
+  const address = gatewaySendAddress(conv);
   const phone = normalizePhoneForConversationId(conv.clientPhone);
-  if (!session || !phone) return NextResponse.json({ error: 'conversation missing session/phone' }, { status: 422 });
+  if (!session || !address) return NextResponse.json({ error: 'conversation missing session/phone' }, { status: 422 });
   const brandId = conv.brandId || 'unknown';
 
   const mediaType: 'image' | 'video' | 'audio' | 'document' =
@@ -161,7 +164,7 @@ export async function POST(request: NextRequest) {
 
   let messageId: string | null = null;
   try {
-    messageId = await sendWahaMedia(session, phone, mediaType, url, fileName || `file.${mediaType}`, mime, caption);
+    messageId = await sendWahaMedia(session, address, mediaType, url, fileName || `file.${mediaType}`, mime, caption);
   } catch (e) {
     console.error('[waha-send-media] send failed', e);
     return NextResponse.json({ error: 'send failed' }, { status: 502 });
@@ -173,6 +176,7 @@ export async function POST(request: NextRequest) {
       brandId,
       channelNumberDisplay: conv.channelNumberDisplay ?? null,
       customerPhone: phone,
+      customerLid: conv.clientLid ?? null,
       conversationId,
       text: '',
       providerMessageId: messageId || '',

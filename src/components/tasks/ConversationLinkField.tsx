@@ -65,7 +65,7 @@ export function ConversationLinkField({ firestore, value, onChange, clientPhone,
     const qDigits = q.replace(/\D/g, '');
     return conversations.filter((c) => {
       const nameHit = c.clientName.toLowerCase().includes(q);
-      const phoneHit = qDigits.length > 0 && c.clientPhone.replace(/\D/g, '').includes(qDigits);
+      const phoneHit = qDigits.length > 0 && (c.clientPhone || '').replace(/\D/g, '').includes(qDigits);
       return nameHit || phoneHit;
     });
   }, [conversations, search]);

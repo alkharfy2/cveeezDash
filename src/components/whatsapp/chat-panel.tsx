@@ -941,7 +941,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          to: conversation.clientPhone.replace(/\+/g, ''),
+          to: (conversation.clientPhone || '').replace(/\+/g, ''),
           type: 'typing',
           content: { messageId: lastInbound.id },
           sentBy: userId,
@@ -953,7 +953,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   // Reaction handler
   const handleReaction = async (msg: MessageItem, emoji: string) => {
     if (!conversation) return;
-    const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
+    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
     try {
       await apiFetch(chConfig.sendEndpoint, {
         method: 'POST',
@@ -1067,7 +1067,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     setGuardPendingText(null);
 
     setSending(true);
-    const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
+    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
     // Measure response time vs last inbound — fed into the activity log on success.
     const lastInbound = messagesRef.current.slice().reverse().find((m) => m.direction === 'inbound');
     const responseTimeSec = lastInbound?.timestamp ? (() => {
@@ -1198,7 +1198,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     }
     setScheduleSending(true);
     try {
-      const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
+      const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
       const res = await apiFetch('/api/whatsapp/scheduled', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1358,7 +1358,8 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       }
       const { downloadConversationPdf } = await import('@/lib/whatsapp-chat-pdf');
       await downloadConversationPdf({
-        conversation,
+        // محادثة البوابة بلا رقم: النوع بتاع الـPDF بيقبل undefined مش null.
+        conversation: { ...conversation, clientPhone: conversation.clientPhone ?? undefined },
         messages: all,
         channelLabel: chConfig.label,
         brandColor: chConfig.color,
@@ -1498,7 +1499,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     if (!conversation || sending) return;
     if (channel === 'gateway') { toast({ title: 'القوالب غير مدعومة على البوابة — نص فقط', variant: 'destructive' }); return; }
     setSending(true);
-    const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
+    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
     try {
       const res = await apiFetch(chConfig.sendEndpoint, {
         method: 'POST',
@@ -1524,7 +1525,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   const handleSendList = async (data: { header: string; body: string; footer: string; buttonText: string; sections: Array<{ title: string; rows: Array<{ id: string; title: string; description?: string }> }> }) => {
     if (!conversation || windowExpired) return;
     if (channel === 'gateway') { toast({ title: 'القوائم غير مدعومة على البوابة — نص فقط', variant: 'destructive' }); return; }
-    const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
+    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
     await apiFetch(chConfig.sendEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1541,7 +1542,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   const handleSendCtaUrl = async (data: { text: string; buttonText: string; url: string; header?: string; footer?: string }) => {
     if (!conversation || windowExpired) return;
     if (channel === 'gateway') { toast({ title: 'أزرار الروابط غير مدعومة على البوابة — نص فقط', variant: 'destructive' }); return; }
-    const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
+    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
     await apiFetch(chConfig.sendEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1559,7 +1560,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     if (!conversation || sending || windowExpired) return;
     if (channel === 'gateway') { toast({ title: 'الرسائل الصوتية غير مدعومة على البوابة — نص فقط', variant: 'destructive' }); return; }
     setSending(true);
-    const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
+    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
     const formData = new FormData();
     formData.append('file', new File([audioBlob], 'voice.ogg', { type: audioBlob.type }));
     formData.append('to', phoneDigits);
@@ -1581,7 +1582,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   const handleSendImage = async (imageUrl: string, caption?: string) => {
     if (!conversation || sending || windowExpired) return;
     setSending(true);
-    const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
+    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
     try {
       await apiFetch(chConfig.sendEndpoint, {
         method: 'POST',
@@ -1604,7 +1605,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   const handleSendDocument = async (documentUrl: string, fileName: string, caption?: string) => {
     if (!conversation || sending || windowExpired) return;
     setSending(true);
-    const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
+    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
     try {
       await apiFetch(chConfig.sendEndpoint, {
         method: 'POST',
@@ -1642,7 +1643,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     }
 
     setSending(true);
-    const phoneDigits = conversation.clientPhone.replace(/\+/g, '');
+    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
 
     try {
       // Compress images >1MB client-side to stay under Vercel's 4.5MB body limit.
@@ -1841,7 +1842,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               >
                 {conversation.clientName
                   ? conversation.clientName.slice(0, 2).toUpperCase()
-                  : conversation.clientPhone.slice(-2)}
+                  : (conversation.clientPhone || '').slice(-2)}
               </AvatarFallback>
             </Avatar>
             {/* Window status indicator — small dot on avatar instead of full badge */}
@@ -1974,7 +1975,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             >
               {conversation.clientName
                 ? conversation.clientName.slice(0, 2).toUpperCase()
-                : conversation.clientPhone.slice(-2)}
+                : (conversation.clientPhone || '').slice(-2)}
             </AvatarFallback>
           </Avatar>
           <div className="flex-1 min-w-0">
@@ -2473,7 +2474,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
                   body: JSON.stringify({
                     mediaLibraryId: mediaId,
-                    to: conversation.clientPhone.replace(/\+/g, ''),
+                    to: (conversation.clientPhone || '').replace(/\+/g, ''),
                   }),
                 });
                 if (!res.ok) {
@@ -2685,7 +2686,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                               >
                                 {conversation.clientName
                                   ? conversation.clientName.slice(0, 2).toUpperCase()
-                                  : conversation.clientPhone.slice(-2)}
+                                  : (conversation.clientPhone || '').slice(-2)}
                               </AvatarFallback>
                             </Avatar>
                           ) : null}
@@ -3058,7 +3059,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             {/* Media library: official → shared 'global' lib via the Cloud number; gateway → the
                 brand's PRIVATE lib, delivered through WAHA (/api/waha/send-media). */}
             <MediaLibrary
-              conversationPhone={conversation.clientPhone.replace(/\+/g, '')}
+              conversationPhone={(conversation.clientPhone || '').replace(/\+/g, '')}
               disabled={sending || windowExpired}
               scope={gatewayBrand?.id || 'global'}
               gatewayConversationId={channel === 'gateway' ? conversation.id : undefined}
@@ -3129,7 +3130,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               </div>
               <div className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-pink-50 dark:bg-pink-900/20">
                 <MediaLibrary
-                  conversationPhone={conversation.clientPhone.replace(/\+/g, '')}
+                  conversationPhone={(conversation.clientPhone || '').replace(/\+/g, '')}
                   disabled={sending || windowExpired}
                   scope={gatewayBrand?.id || 'global'}
                   gatewayConversationId={channel === 'gateway' ? conversation.id : undefined}
@@ -3334,7 +3335,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
           onOpenChange={setTaskLinkOpen}
           firestore={firestore}
           conversationId={conversation.id}
-          clientPhone={conversation.clientPhone}
+          clientPhone={conversation.clientPhone ?? undefined}
           onLinked={(id) => setLinkedTaskId(id)}
         />
       )}

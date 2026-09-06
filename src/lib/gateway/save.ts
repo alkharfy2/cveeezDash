@@ -18,6 +18,8 @@ import {
   isLidJid,
   isNonCustomerJid,
   buildGatewayConversationId,
+  buildGatewayLidConversationId,
+  lidDigits,
   gatewayDedupKey,
 } from './normalize';
 import type { WahaWebhookEnvelope, WahaMessagePayload } from '@/lib/types/gateway';
@@ -59,7 +61,10 @@ export type GatewaySaveResult =
       conversationId: string;
       brandId: string;
       channelNumberId: string;
-      customerPhone: string;
+      /** الرقم لو WAHA عرف يحلّه — `null` لعميل عنوانه lid بس (شوف `buildGatewayLidConversationId`). */
+      customerPhone: string | null;
+      /** عنوان الـlid الكامل لما الرقم مش متاح — هو ده اللي بيتبعت عليه الرد. */
+      customerLid?: string | null;
       messageDocId: string;
       providerMessageId: string;
       needsMedia: boolean;
@@ -117,7 +122,18 @@ export async function saveGatewayInboundMessage(
     ? await resolveLidToPhone(session, rawFrom)
     : normalizePhoneForConversationId(rawFrom);
 
-  if (!customerPhone) {
+  // ── العنوان البديل لما الرقم مش متاح (6 سبتمبر 2026) ──────────────────────
+  // WAHA بيرد `HTTP 200 {"pn": null}` لأغلب الـlids دلوقتي — الـendpoint شغال
+  // بس واتساب مش بيكشف الرقم. القياس على الإنتاج ساعتها: 399 من كل 400 محادثة
+  // على أرقام البوابة عنوانها `@lid`، و19 رسالة من 9 عملاء اتحجّرت ومحدش شافها
+  // (من ضمنهم عميلة كتبت «لية مش بتردوا على الرسايل»، وتلاتة بيسألوا عن السعر).
+  //
+  // فبقى عندنا عنوانين: الرقم لو اتحلّ، وإلا الـlid نفسه. الحجر الصحي بقى
+  // للحالة اللي **مفيش فيها أي عنوان صالح** بس (جروب/بث/JID مكسور) — وهي
+  // الحالة اللي اتعمل عشانها أصلاً.
+  const customerLid = lidDigits(rawFrom) ? String(rawFrom) : null;
+
+  if (!customerPhone && !customerLid) {
     // Quarantine — never key a conversation on an unresolved lid; never silently drop (review H1).
     // Do NOT consume the message id here so a later retry can still resolve + thread it.
     // We deliberately do NOT catch this write: returning saved:false makes the route reply 200
@@ -140,7 +156,9 @@ export async function saveGatewayInboundMessage(
     return { saved: false, reason: 'quarantined_unresolved_from' };
   }
 
-  const conversationId = buildGatewayConversationId(session, customerPhone);
+  const conversationId = customerPhone
+    ? buildGatewayConversationId(session, customerPhone)
+    : buildGatewayLidConversationId(session, customerLid as string);
   const now = Timestamp.now();
   const tsMs = p.timestamp ? p.timestamp * 1000 : Date.now();
   const msgTimestamp = Timestamp.fromMillis(tsMs);
@@ -166,7 +184,8 @@ export async function saveGatewayInboundMessage(
   const messageData = stripUndef({
     id: dedupKey,
     conversationId,
-    from: customerPhone,
+    // الرقم لو اتحلّ، وإلا عنوان الـlid زي ما جه — عشان الرد يلاقي عنوان يمشي عليه.
+    from: customerPhone ?? customerLid,
     to: env.me?.id ? String(env.me.id).split('@')[0] : session,
     direction: 'inbound',
     type: messageType,
@@ -193,8 +212,15 @@ export async function saveGatewayInboundMessage(
   const preview = messageType === 'text' ? text.slice(0, 120) : `[${messageType}]`;
   const commonConv = stripUndef({
     id: conversationId,
-    clientName: senderName || customerPhone,
-    clientPhone: `+${customerPhone}`,
+    // الاسم الظاهر على واتساب هو كل اللي عندنا عن عميل بلا رقم — من غيره الصف
+    // بيبان فاضي في الإنبوكس والمودريتور ما يعرفش هو بيكلم مين.
+    clientName: senderName || customerPhone || 'عميل واتساب (بلا رقم)',
+    // ⚠️ قاعدة Phase-0 محفوظة بالحرف: الـlid **عمره ما** يتخزّن في خانة الرقم.
+    // مفيش رقم = `clientPhone` بتفضل فاضية، والعنوان بيتخزّن في `clientLid`.
+    clientPhone: customerPhone ? `+${customerPhone}` : null,
+    clientLid: customerLid ?? undefined,
+    // عَلَم للبحث لاحقًا: المحادثات اللي محتاجة رقم لو WAHA كشفه بعدين.
+    phonePending: customerPhone ? undefined : true,
     lastMessage: preview,
     lastMessageAt: msgTimestamp,
     lastMessageDirection: 'inbound',
@@ -233,6 +259,7 @@ export async function saveGatewayInboundMessage(
     brandId,
     channelNumberId: session,
     customerPhone,
+    customerLid,
     messageDocId: dedupKey,
     providerMessageId: p.id,
     needsMedia,
@@ -283,9 +310,15 @@ export async function saveGatewayPhoneOutbound(
   const customerPhone = isLidJid(rawTo)
     ? await resolveLidToPhone(session, rawTo)
     : normalizePhoneForConversationId(rawTo);
-  if (!customerPhone) return { saved: false, reason: 'unresolved_to' }; // outbound → skip (not quarantined)
+  // نفس قاعدة المسار الوارد: الرقم لو اتحلّ، وإلا الـlid. من غير ده كان رد
+  // المودريتور من موبايله على عميل بلا رقم **ما يظهرش في المحادثة** — يبقى الفريق
+  // شايف سؤال العميل ومش شايف الرد اللي اتبعتله.
+  const customerLid = lidDigits(rawTo) ? String(rawTo) : null;
+  if (!customerPhone && !customerLid) return { saved: false, reason: 'unresolved_to' }; // skip (not quarantined)
 
-  const conversationId = buildGatewayConversationId(session, customerPhone);
+  const conversationId = customerPhone
+    ? buildGatewayConversationId(session, customerPhone)
+    : buildGatewayLidConversationId(session, customerLid as string);
   const now = Timestamp.now();
   const tsMs = p.timestamp ? p.timestamp * 1000 : Date.now();
   const msgTimestamp = Timestamp.fromMillis(tsMs);
@@ -306,7 +339,7 @@ export async function saveGatewayPhoneOutbound(
     id: dedupKey,
     conversationId,
     from: session,
-    to: customerPhone,
+    to: customerPhone ?? customerLid,
     direction: 'outbound',
     type: messageType,
     content,
@@ -338,7 +371,12 @@ export async function saveGatewayPhoneOutbound(
   });
   const identity = stripUndef({
     id: conversationId,
-    clientPhone: `+${customerPhone}`,
+    // ⚠️ `identity` بيتدمج على **كل** رسالة صادرة. لو الرقم مش متاح كان هيكتب
+    // النص `"+null"` في خانة الرقم على طول المحادثة — أسوأ من إنه فاضي، لأنه
+    // بيبان كأنه رقم حقيقي في الواجهة وفي البحث.
+    clientPhone: customerPhone ? `+${customerPhone}` : null,
+    clientLid: customerLid ?? undefined,
+    phonePending: customerPhone ? undefined : true,
     transport: 'gateway',
     brandId,
     channelNumberId: session,
@@ -350,7 +388,7 @@ export async function saveGatewayPhoneOutbound(
     if (msgSnap.exists) return true;
     tx.set(msgRef, messageData);
     if (!convSnap.exists) {
-      tx.set(convRef, { ...identity, ...summary, clientName: customerPhone, firstMessageAt: msgTimestamp, createdAt: now, messageCount: 1 });
+      tx.set(convRef, { ...identity, ...summary, clientName: customerPhone || 'عميل واتساب (بلا رقم)', firstMessageAt: msgTimestamp, createdAt: now, messageCount: 1 });
     } else {
       // Recency guard: only refresh the last-message summary if THIS is the newest message so far
       // (an out-of-order history import must not overwrite a newer live message).
@@ -476,7 +514,10 @@ export async function saveGatewayOutboundMessage(opts: {
   session: string;
   brandId: string;
   channelNumberDisplay?: string | null;
-  customerPhone: string;
+  /** رقم العميل، أو `null` لو المحادثة على عنوان lid (WAHA مش كاشف الرقم). */
+  customerPhone: string | null;
+  /** عنوان الـlid الكامل — بيتستخدم كعنوان الإرسال والتخزين لما مفيش رقم. */
+  customerLid?: string | null;
   conversationId: string;
   text: string;
   providerMessageId: string;
@@ -514,7 +555,7 @@ export async function saveGatewayOutboundMessage(opts: {
     id: dedupKey,
     conversationId: opts.conversationId,
     from: opts.session,
-    to: opts.customerPhone,
+    to: opts.customerPhone ?? opts.customerLid,
     direction: 'outbound',
     type: isMedia ? opts.mediaType : 'text',
     content,
@@ -556,7 +597,9 @@ export async function saveGatewayOutboundMessage(opts: {
       tx.set(convRef, stripUndef({
         ...common,
         id: opts.conversationId,
-        clientPhone: `+${opts.customerPhone}`,
+        clientPhone: opts.customerPhone ? `+${opts.customerPhone}` : null,
+        clientLid: opts.customerLid ?? undefined,
+        phonePending: opts.customerPhone ? undefined : true,
         transport: 'gateway',
         brandId: opts.brandId,
         channelNumberId: opts.session,
