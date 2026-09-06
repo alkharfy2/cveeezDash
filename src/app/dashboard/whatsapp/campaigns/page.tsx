@@ -77,6 +77,14 @@ const TICK_REASON_LABEL: Record<string, string> = {
 };
 
 function describeTickReason(reason: string): string {
+  // «برّه الوقت» هي أكتر حالة بتخلي الأدمن يسأل «ليه مبعتتش؟» — لازم تقول
+  // الساعة الحالية والنافذة المسموحة، مش بس «برّه الوقت».
+  const hours = reason.match(/^outside_hours_(\d+)_of_(\d+)-(\d+)$/);
+  if (hours) {
+    return `⏳ برّه ساعات الإرسال — الساعة دلوقتي ${hours[1]} والمسموح من ${hours[2]} لـ ${hours[3]} (بتوقيت القاهرة). هتبدأ لوحدها.`;
+  }
+  if (reason === 'outside_allowed_days') return '⏳ النهاردة مش من الأيام المسموحة';
+  if (reason === 'no_live_sessions') return '⛔ مفيش رقم شغّال للحملة دي';
   if (reason.startsWith('slot_denied_daily_cap')) return 'الرقم وصل سقفه اليومي — هيكمّل بكرة';
   if (reason.startsWith('slot_denied_number_min_gap')) return 'مستني فجوة الرقم تعدّي';
   if (reason.startsWith('slot_denied_number_halted')) return '⚠️ الرقم موقوف بعد فشل متكرر';

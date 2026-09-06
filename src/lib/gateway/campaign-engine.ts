@@ -92,14 +92,27 @@ export async function runCampaignTick(): Promise<TickResult> {
    try {
     const campaign = doc.data() as GatewayCampaign;
 
+    // ⚠️ الأسباب دي **لازم تتسجّل** قبل الـ`continue`.
+    // أول حملة حقيقية اتشغّلت 21:43 (برّه نافذة 10–21)، فكل نبضة كانت بتعدّي من
+    // هنا من غير ما تكتب حاجة — والواجهة فضلت تقول «شغالة · 0 اتبعت» من غير أي
+    // تفسير، والمالك اضطر يسأل. السبب المعروض هو الفرق بين «واقفة» و«مستنية».
     const { start, end } = campaign.pacing.allowedHours;
-    if (hour < start || hour >= end) continue;
+    if (hour < start || hour >= end) {
+      await recordTick(doc.ref, `outside_hours_${hour}_of_${start}-${end}`);
+      continue;
+    }
     if (campaign.pacing.allowedWeekdays?.length) {
       const wd = cairoWeekday();
-      if (wd < 0 || !campaign.pacing.allowedWeekdays.includes(wd)) continue;
+      if (wd < 0 || !campaign.pacing.allowedWeekdays.includes(wd)) {
+        await recordTick(doc.ref, 'outside_allowed_days');
+        continue;
+      }
     }
     const sessions = campaign.sessions || [];
-    if (sessions.length === 0) continue;
+    if (sessions.length === 0) {
+      await recordTick(doc.ref, 'no_live_sessions');
+      continue;
+    }
 
     // المستلمين اللي علقوا في «sending» بيرجعوا للطابور قبل أي حاجة
     await reapStuckClaims(campaign.id);
