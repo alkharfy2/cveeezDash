@@ -6,6 +6,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { sendWahaMedia } from '@/lib/gateway/waha-client';
 import { saveGatewayOutboundMessage } from '@/lib/gateway/save';
 import { normalizePhoneForConversationId, gatewaySendAddress } from '@/lib/gateway/normalize';
+import { findLiveSessionForLabel, isSessionMissingError } from '@/lib/gateway/session-heal';
 import { isAlreadyExistsError, toOperatorErrorMessage } from '@/lib/firestore-errors';
 
 export const dynamic = 'force-dynamic';
@@ -163,16 +164,32 @@ export async function POST(request: NextRequest) {
   }
 
   let messageId: string | null = null;
+  let sentSession = session;
   try {
     messageId = await sendWahaMedia(session, address, mediaType, url, fileName || `file.${mediaType}`, mime, caption);
   } catch (e) {
-    console.error('[waha-send-media] send failed', e);
-    return NextResponse.json({ error: 'send failed' }, { status: 502 });
+    // نفس معالجة الجلسة المتغيّر اسمها اللي في مسار النص — لازم الاتنين يتصرفوا
+    // نفس التصرف، وإلا الرد بالنص يشتغل والملف يفشل على نفس المحادثة بالظبط.
+    const live = isSessionMissingError(e)
+      ? await findLiveSessionForLabel(conv.channelNumberDisplay, session)
+      : null;
+    if (!live) {
+      console.error('[waha-send-media] send failed', e);
+      return NextResponse.json({ error: 'send failed' }, { status: 502 });
+    }
+    console.warn(`[waha-send-media] ${session} مش موجودة — إعادة المحاولة على ${live}`);
+    try {
+      messageId = await sendWahaMedia(live, address, mediaType, url, fileName || `file.${mediaType}`, mime, caption);
+      sentSession = live;
+    } catch (e2) {
+      console.error('[waha-send-media] retry on live session failed', e2);
+      return NextResponse.json({ error: 'send failed' }, { status: 502 });
+    }
   }
 
   try {
     await saveGatewayOutboundMessage({
-      session,
+      session: sentSession,
       brandId,
       channelNumberDisplay: conv.channelNumberDisplay ?? null,
       customerPhone: phone,

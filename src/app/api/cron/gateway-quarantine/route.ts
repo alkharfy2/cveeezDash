@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { saveGatewayInboundMessage } from '@/lib/gateway/save';
+import { findLiveSessionForNumber } from '@/lib/gateway/session-heal';
 import type { WahaWebhookEnvelope, WahaMessagePayload } from '@/lib/types/gateway';
 
 export const dynamic = 'force-dynamic';
@@ -37,11 +38,27 @@ async function run(request: NextRequest): Promise<NextResponse> {
         dropped++;
         continue;
       }
+      // ── الجلسة اللي اتغيّر اسمها ────────────────────────────────────────
+      // رسالة اتحجزت على جلسة اتشالت بعدين (الرقم اتشال واتضاف تاني) عمرها ما
+      // هتخرج من الحجر: `resolveLidToPhone` بينده WAHA بالاسم القديم، WAHA يرد
+      // 422، والكود يعتبره خطأ مؤقت ويعيد المحاولة للأبد. حصل فعلاً مع رقم 38
+      // (رسالتين لعميل اسمه Ahmed، متعلقين من 11 أغسطس).
+      // بنحوّلها للجلسة الحيّة لنفس الرقم قبل إعادة التشغيل.
+      let session = d.session;
+      const liveNow = await db.collection('gateway_sessions').doc(session).get().catch(() => null);
+      if (!liveNow?.exists) {
+        const ourNumber = (d.payload as { to?: string } | undefined)?.to;
+        const live = await findLiveSessionForNumber(String(ourNumber || ''));
+        if (live) {
+          console.warn(`[cron/gateway-quarantine] ${session} اتشالت — إعادة التشغيل على ${live}`);
+          session = live;
+        }
+      }
       const env: WahaWebhookEnvelope<WahaMessagePayload> = {
         id: `requeue_${doc.id}`,
         timestamp: Date.now(),
         event: 'message',
-        session: d.session,
+        session,
         metadata: {},
         me: null,
         payload: d.payload,

@@ -5,6 +5,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { sendWahaText } from '@/lib/gateway/waha-client';
 import { saveGatewayOutboundMessage } from '@/lib/gateway/save';
 import { normalizePhoneForConversationId, gatewaySendAddress } from '@/lib/gateway/normalize';
+import { findLiveSessionForLabel, isSessionMissingError } from '@/lib/gateway/session-heal';
 import { isAlreadyExistsError, toOperatorErrorMessage } from '@/lib/firestore-errors';
 
 export const dynamic = 'force-dynamic';
@@ -91,28 +92,48 @@ export async function POST(request: NextRequest) {
   const brandId = conv.brandId || 'unknown';
 
   let messageId: string | null = null;
+  let sentSession = session;
   try {
     messageId = await sendWahaText(session, address, text);
   } catch (e) {
-    console.error('[waha-send] send failed', e);
     // Deleting + re-adding a number mints a NEW random session name, but every existing conversation
     // still carries the OLD one in its doc id — so WAHA answers 422 "Session ... does not exist" and
     // EVERY reply on that number's whole history fails. This happened to number 63 (325 threads) and
-    // read as a generic "فشل إرسال الرسالة" for three days. Name the real cause instead.
-    if (/does not exist/i.test(e instanceof Error ? e.message : '')) {
-      return NextResponse.json(
-        {
-          error: `جلسة الرقم ${conv.channelNumberDisplay ?? ''} (${session}) مش موجودة على البوابة — الرقم اتشال واتضاف تاني فاتغيّر اسم جلسته، والمحادثات القديمة لسه مربوطة بالاسم القديم. لازم يترجع الرقم باسم جلسته الأصلي.`,
-        },
-        { status: 409 },
-      );
+    // read as a generic "فشل إرسال الرسالة" for three days, and again to number 38 (64 threads).
+    //
+    // بدل ما نرمي الخطأ في وش المودريتور: ندوّر على الجلسة الحيّة لنفس الرقم
+    // (بالليبل) ونبعت عليها. المحادثة بتفضل بمفتاحها القديم والرسالة بتوصل.
+    if (isSessionMissingError(e)) {
+      const live = await findLiveSessionForLabel(conv.channelNumberDisplay, session);
+      if (live) {
+        console.warn(`[waha-send] ${session} مش موجودة — إعادة المحاولة على ${live} (رقم ${conv.channelNumberDisplay})`);
+        try {
+          messageId = await sendWahaText(live, address, text);
+          sentSession = live;
+        } catch (e2) {
+          console.error('[waha-send] retry on live session failed', e2);
+          return NextResponse.json({ error: 'send failed' }, { status: 502 });
+        }
+      } else {
+        console.error('[waha-send] send failed', e);
+        return NextResponse.json(
+          {
+            error: `جلسة الرقم ${conv.channelNumberDisplay ?? ''} (${session}) مش موجودة على البوابة، ومفيش جلسة شغّالة تانية بنفس الرقم — الرقم محتاج يترجع من صفحة «أرقام وبراندات البوابة».`,
+          },
+          { status: 409 },
+        );
+      }
+    } else {
+      console.error('[waha-send] send failed', e);
+      return NextResponse.json({ error: 'send failed' }, { status: 502 });
     }
-    return NextResponse.json({ error: 'send failed' }, { status: 502 });
   }
 
   try {
     await saveGatewayOutboundMessage({
-      session,
+      // الجلسة اللي الرسالة **اتبعتت** عليها فعلاً — عشان مفتاح منع التكرار يطابق
+      // الصدى اللي هيرجع من WAHA بعدين. المحادثة نفسها بتتحدد بـconversationId.
+      session: sentSession,
       brandId,
       channelNumberDisplay: conv.channelNumberDisplay ?? null,
       customerPhone: phone,

@@ -214,9 +214,15 @@ export async function generateAndSaveGatewaySuggestion(
         return;
       }
 
+      // ── عنوان الإرسال: الرقم لو موجود، وإلا الـlid ─────────────────────────
+      // كان بيطلب `clientPhone` وبس، فمحادثات الـlid (اللي WAHA مش كاشف رقمها)
+      // كان بيتخطاها من غير رد — والعميل ده بالذات هو اللي كان مختفي أصلاً.
+      // نفس الدالة اللي مسار المودريتور بيستخدمها، فمستحيل يختلفوا.
+      const { gatewaySendAddress } = await import('./normalize');
       const customerPhone = (convData?.clientPhone as string | undefined) || '';
-      if (!customerPhone) {
-        console.warn(`[gateway-autosend] no clientPhone on ${conversationId} — cannot auto-send`);
+      const address = gatewaySendAddress(convData as { clientPhone?: string | null; clientLid?: string | null });
+      if (!address) {
+        console.warn(`[gateway-autosend] no phone/lid on ${conversationId} — cannot auto-send`);
         return;
       }
 
@@ -230,7 +236,7 @@ export async function generateAndSaveGatewaySuggestion(
       const { saveGatewayOutboundMessage } = await import('./save');
       let providerMessageId: string | null = null;
       try {
-        providerMessageId = await sendWahaText(channelNumberId, customerPhone, result.reply);
+        providerMessageId = await sendWahaText(channelNumberId, address, result.reply);
       } catch (sendErr) {
         await recordGatewayAutoSendFailure(channelNumberId);
         console.error(`[gateway-autosend] send failed on ${channelNumberId}:`, sendErr);
@@ -241,7 +247,8 @@ export async function generateAndSaveGatewaySuggestion(
         session: channelNumberId,
         brandId,
         channelNumberDisplay: (convData?.channelNumberDisplay as string | undefined) || null,
-        customerPhone,
+        customerPhone: customerPhone || null,
+        customerLid: (convData?.clientLid as string | undefined) ?? null,
         conversationId,
         text: result.reply,
         providerMessageId: providerMessageId || '',
