@@ -365,7 +365,7 @@ async function sendOneForSession(
       // شيل رقم وضيفه تاني = اسم جلسة جديد، والمستلمين لسه شايلين القديم. بندوّر
       // على الجلسة الحيّة بنفس الليبل بدل ما نفشل الحملة كلها.
       if (isSessionMissingError(e)) {
-        const live = await findLiveSessionForLabel(undefined, session);
+        const live = await findLiveSessionForLabel(r.numberLabel, session);
         if (live) {
           try {
             messageId = await deliver(live, r.address, rendered.text, imageUrl);

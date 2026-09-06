@@ -126,6 +126,8 @@ export interface GatewayCampaignRecipient {
   name: string | null;
   /** اسم الجلسة اللي هتبعت — بيتحدد وقت البناء. */
   sessionAssigned: string;
+  /** ليبل الرقم (63/99/…) — بيستخدم للإصلاح لو الجلسة اتغيّر اسمها. */
+  numberLabel?: string;
   tier: AudienceTier;
   variantIndex: number;
   salutationIndex: number;

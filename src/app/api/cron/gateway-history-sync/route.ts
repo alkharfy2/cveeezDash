@@ -3,7 +3,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { wahaListChats, wahaFetchChatMessages } from '@/lib/gateway/waha-client';
 import { saveHistoricalGatewayMessage } from '@/lib/gateway/save';
-import { isAttendanceSessionName } from '@/lib/attendance/employee-checkin';
+import { resolveAttendanceSessionNames } from '@/lib/attendance/employee-checkin';
 import type { WahaMessagePayload, WahaWebhookEnvelope } from '@/lib/types/gateway';
 
 export const dynamic = 'force-dynamic';
@@ -42,8 +42,12 @@ async function run(request: NextRequest): Promise<NextResponse> {
   // customers with employee check-ins, and the walker can't tell them apart — importing it
   // would surface employees' check-in threads as customer conversations. Its live customer
   // messages still arrive normally via the webhook (which only intercepts staff check-ins).
+  // الاستثناء بيتحل **بالرقم** مش باسم الجلسة: اسم الجلسة بيتغيّر لما الرقم يتشال
+  // ويترجع، والمتغيّر بيفضل على الاسم القديم — وساعتها الاستثناء بيتكسر بصمت
+  // وخيوط تسجيل حضور الموظفين بتتسحب كمحادثات عملاء.
+  const attendanceSessions = await resolveAttendanceSessionNames();
   const working = sessions.filter(
-    (s) => (!s.status || s.status === 'WORKING' || s.status === 'STARTING') && !isAttendanceSessionName(s.name),
+    (s) => (!s.status || s.status === 'WORKING' || s.status === 'STARTING') && !attendanceSessions.has(s.name),
   );
   if (working.length === 0) return NextResponse.json({ ok: true, note: 'no working sessions' });
 

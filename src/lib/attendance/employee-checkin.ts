@@ -105,6 +105,53 @@ export function isAttendanceSessionName(name: string | null | undefined): boolea
   return !!name && !!ATTENDANCE_SESSION && name === ATTENDANCE_SESSION;
 }
 
+/**
+ * أسماء جلسات WAHA اللي بتخص رقم الحضور — **متحلّة بالرقم، مش باسم الجلسة**.
+ *
+ * ⚠️ ليه ده موجود (6 سبتمبر 2026): `isAttendanceSessionName` فوق بتقارن باسم
+ * الجلسة الجاي من `ATTENDANCE_WAHA_SESSION`. شيل رقم من الداشبورد وضيفه تاني =
+ * اسم جلسة عشوائي جديد، والمتغيّر بيفضل على الاسم القديم. وده حصل فعلاً: المتغيّر
+ * لسه `gw_cveeez_45f977a6` والجلسة الحيّة لرقم 501 بقت `gw_cveeez_169079f5`،
+ * فالمقارنة بقت بترجّع `false` دايمًا و**الاستثناء اتكسر بصمت**: كرون الباك فيل
+ * بقى ممكن يسحب خيوط تسجيل حضور الموظفين ويعرضها كمحادثات عملاء.
+ *
+ * الحل: الرقم (`ATTENDANCE_WHATSAPP_NUMBER`) هو المرجع الثابت اللي مبيتغيّرش لما
+ * الجلسة تتعمل من أول. بنلف على `gateway_sessions` وناخد أي جلسة `jid`/`phone`
+ * بتاعها بيطابق الرقم ده — بالإضافة لاسم المتغيّر (لو لسه صح).
+ *
+ * مكاش (5 دقايق): الدالة دي بتتنده من كرون بيشتغل كل شوية، ومحتاجاش قراءة كل مرة.
+ */
+let _attendanceSessionsCache: { at: number; names: Set<string> } | null = null;
+const ATTENDANCE_SESSIONS_TTL_MS = 5 * 60 * 1000;
+
+export async function resolveAttendanceSessionNames(): Promise<Set<string>> {
+  if (_attendanceSessionsCache && Date.now() - _attendanceSessionsCache.at < ATTENDANCE_SESSIONS_TTL_MS) {
+    return _attendanceSessionsCache.names;
+  }
+  const names = new Set<string>();
+  if (ATTENDANCE_SESSION) names.add(ATTENDANCE_SESSION);
+
+  if (ATTENDANCE_NUMBER) {
+    try {
+      const snap = await getAdminDb().collection('gateway_sessions').get();
+      for (const doc of snap.docs) {
+        const d = doc.data() as { jid?: string | null; phone?: string | null };
+        for (const raw of [d.jid, d.phone]) {
+          if (raw && samePhoneNumber(String(raw), ATTENDANCE_NUMBER)) names.add(doc.id);
+        }
+      }
+    } catch (e) {
+      // فشل القراءة → بنرجّع اللي عندنا من الـenv من غير كاش، عشان المحاولة
+      // الجاية تعيد الحل بدل ما تثبّت نتيجة ناقصة لخمس دقايق.
+      console.error('[attendance] resolve session names failed', e);
+      return names;
+    }
+  }
+
+  _attendanceSessionsCache = { at: Date.now(), names };
+  return names;
+}
+
 // ---- Cached staff lookup (avoid a Firestore read on every inbound webhook) ------
 let _staffCache: { at: number; list: StaffRef[]; byPhone: Map<string, StaffRef> } | null = null;
 const STAFF_TTL_MS = 5 * MIN;

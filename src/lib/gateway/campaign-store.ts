@@ -276,6 +276,10 @@ async function buildRecipientsLocked(campaignId: string, campaign: GatewayCampai
       name: entry.name,
       rawName: entry.rawName,
       sessionAssigned: entry.sessionAssigned,
+      // الليبل (63/99/501/38) لازم يتخزّن مع المستلم: لو الرقم اتشال واترجع وسط
+      // الحملة، اسم الجلسة بيتغيّر والإصلاح التلقائي بيدوّر على الجلسة الحيّة
+      // **بالليبل**. من غيره كان بيرجّع null وكل الباقي يفشل.
+      numberLabel: entry.numberLabel,
       tier: entry.tier,
       variantIndex: i % V,
       salutationIndex: Math.floor(i / V) % S,

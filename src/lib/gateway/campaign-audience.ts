@@ -390,6 +390,23 @@ export async function buildCampaignAudience(
     if (!sessionsByLabel.has(label)) warnings.push(`الرقم «${label}» مالوش جلسة مسجّلة`);
   }
 
+  // رقم الحضور (dual-mode: عملاء + تسجيل حضور الموظفين) — تحذير صريح.
+  // فلتر أرقام الموظفين بيمسك اللي عنده رقم مسجّل في `users`، بس الرقم ده قايمة
+  // شاتاته مخلوطة بطبيعتها فالمراجعة البشرية عليه مش اختيارية.
+  try {
+    const { resolveAttendanceSessionNames } = await import('@/lib/attendance/employee-checkin');
+    const attendance = await resolveAttendanceSessionNames();
+    for (const [label, list] of sessionsByLabel) {
+      if (list.some((s) => attendance.has(s.name))) {
+        warnings.push(
+          `⚠️ الرقم «${label}» هو رقم الحضور والانصراف — قايمة شاتاته فيها موظفين. راجع المستلمين واحد واحد قبل التشغيل.`,
+        );
+      }
+    }
+  } catch {
+    /* التحذير تحسين — فشله مايوقفش البناء */
+  }
+
   const [known, globals, ownKeys] = await Promise.all([
     loadKnownConversations(allSessionNames),
     loadGlobalExclusionSets(),

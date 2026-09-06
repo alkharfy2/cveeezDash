@@ -592,7 +592,10 @@ function ConversationListImpl({
         </div>
 
         {/* Quick Filter Segmented Bar */}
-        <div className="grid grid-cols-4 gap-1 p-0.5 bg-slate-100 dark:bg-slate-850 rounded-lg text-xs select-none">
+        <div className={cn(
+          'grid gap-1 p-0.5 bg-slate-100 dark:bg-slate-850 rounded-lg text-xs select-none',
+          onMineOnlyChange ? 'grid-cols-4' : 'grid-cols-3'
+        )}>
           <button
             type="button"
             onClick={() => {
@@ -612,8 +615,12 @@ function ConversationListImpl({
           <button
             type="button"
             onClick={() => {
-              setUnreadOnly(!unreadOnly);
-              setHotNotPurchased(false);
+              const next = !unreadOnly;
+              setUnreadOnly(next);
+              if (next) {
+                setHotNotPurchased(false);
+                onMineOnlyChange?.(false);
+              }
             }}
             className={cn(
               'py-1 text-center font-medium rounded-md transition-all flex items-center justify-center gap-1',
@@ -628,7 +635,12 @@ function ConversationListImpl({
             <button
               type="button"
               onClick={() => {
-                onMineOnlyChange(!mineOnly);
+                const next = !mineOnly;
+                onMineOnlyChange(next);
+                if (next) {
+                  setUnreadOnly(false);
+                  setHotNotPurchased(false);
+                }
               }}
               className={cn(
                 'py-1 text-center font-medium rounded-md transition-all',
@@ -643,8 +655,12 @@ function ConversationListImpl({
           <button
             type="button"
             onClick={() => {
-              setHotNotPurchased(!hotNotPurchased);
-              setUnreadOnly(false);
+              const next = !hotNotPurchased;
+              setHotNotPurchased(next);
+              if (next) {
+                setUnreadOnly(false);
+                onMineOnlyChange?.(false);
+              }
             }}
             className={cn(
               'py-1 text-center font-medium rounded-md transition-all flex items-center justify-center gap-0.5',

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { apiFetch } from '@/lib/api-client';
+import { cn } from '@/lib/utils';
 import type { WhatsAppChannel } from '@/lib/channel-config';
 import type { MessageItem } from './types';
 
@@ -76,6 +77,15 @@ function VoiceMessagePlayer({ src }: { src: string }) {
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
 
+  // Safety cleanup: pause audio if component unmounts while playing
+  useEffect(() => {
+    return () => {
+      if (audioRef.current) {
+        audioRef.current.pause();
+      }
+    };
+  }, []);
+
   const togglePlay = () => {
     if (!audioRef.current) return;
     if (isPlaying) {
@@ -88,12 +98,19 @@ function VoiceMessagePlayer({ src }: { src: string }) {
   const handleTimeUpdate = () => {
     if (audioRef.current) {
       setCurrentTime(audioRef.current.currentTime);
+      // Chromium bug: audio duration on streaming ogg/opus is sometimes Infinity initially
+      if ((!duration || !isFinite(duration)) && isFinite(audioRef.current.duration) && audioRef.current.duration > 0) {
+        setDuration(audioRef.current.duration);
+      }
     }
   };
 
   const handleLoadedMetadata = () => {
     if (audioRef.current) {
-      setDuration(audioRef.current.duration || 0);
+      const d = audioRef.current.duration;
+      if (isFinite(d) && !isNaN(d) && d > 0) {
+        setDuration(d);
+      }
     }
   };
 
@@ -104,6 +121,7 @@ function VoiceMessagePlayer({ src }: { src: string }) {
 
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
     const time = Number(e.target.value);
+    if (isNaN(time) || !isFinite(time)) return;
     setCurrentTime(time);
     if (audioRef.current) {
       audioRef.current.currentTime = time;
@@ -119,13 +137,14 @@ function VoiceMessagePlayer({ src }: { src: string }) {
   };
 
   const formatTime = (secs: number) => {
-    if (isNaN(secs) || !isFinite(secs)) return '0:00';
+    if (isNaN(secs) || !isFinite(secs) || secs < 0) return '0:00';
     const m = Math.floor(secs / 60);
     const s = Math.floor(secs % 60);
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
-  const progressPercent = duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+  const hasValidDuration = duration > 0 && isFinite(duration);
+  const progressPercent = hasValidDuration ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
 
   return (
     <div className="flex items-center gap-2.5 w-full min-w-[220px] max-w-sm py-1 select-none" dir="ltr">
@@ -198,6 +217,7 @@ function VoiceMessagePlayer({ src }: { src: string }) {
 
 export function MessageContent({ msg, channel = 'cveeez' }: { msg: MessageItem; channel?: WhatsAppChannel }) {
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [copiedTranscript, setCopiedTranscript] = useState(false);
   // Manual voice-note transcription (the 📝 line is written server-side on arrival, but that can
   // fail — no speech-to-text key, a quota outage, or the serverless instance reclaimed before the
   // post-response work ran — and older gateway/Messenger voice notes predate auto-transcription).
@@ -356,11 +376,31 @@ export function MessageContent({ msg, channel = 'cveeez' }: { msg: MessageItem; 
                 </span>
                 <button
                   type="button"
-                  onClick={() => navigator.clipboard.writeText(msg.content.transcription || localTranscript || '')}
-                  className="text-[10px] text-muted-foreground hover:text-foreground inline-flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-black/5 dark:hover:bg-white/10 transition-colors"
+                  onClick={() => {
+                    const textToCopy = msg.content.transcription || localTranscript || '';
+                    if (textToCopy && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                      navigator.clipboard.writeText(textToCopy).catch(() => {});
+                      setCopiedTranscript(true);
+                      setTimeout(() => setCopiedTranscript(false), 2000);
+                    }
+                  }}
+                  className={cn(
+                    'text-[10px] inline-flex items-center gap-1 px-1.5 py-0.5 rounded transition-colors',
+                    copiedTranscript
+                      ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 font-medium'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/10'
+                  )}
                   title="نسخ النص"
                 >
-                  <Copy className="h-3 w-3" /> نسخ
+                  {copiedTranscript ? (
+                    <>
+                      <Check className="h-3 w-3 text-emerald-500" /> تم النسخ
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" /> نسخ
+                    </>
+                  )}
                 </button>
               </div>
               <p className="leading-relaxed">{msg.content.transcription || localTranscript}</p>
