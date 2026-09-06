@@ -222,6 +222,31 @@ export async function buildRecipients(campaignId: string): Promise<BuildResult> 
     throw new Error(`مش ممكن تبني مستلمين لحملة حالتها «${campaign.status}»`);
   }
 
+  // ── قفل بناء ─────────────────────────────────────────────────────────────
+  // البناء = «امسح الكل ثم اكتب الكل». بناءين بالتوازي (دبل كليك، أو تبويبين)
+  // كانوا هيتداخلوا: A يمسح، B يمسح، A يكتب، B يكتب — والنتيجة قايمة مكرّرة أو
+  // ناقصة والاتنين بيرجّعوا «تمام». القفل معاملة فبيكسبه واحد بس.
+  const campRef = db.collection(CAMPAIGNS_COLLECTION).doc(campaignId);
+  const gotLock = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(campRef);
+    const lockedAt = (snap.data()?.buildLockAt as Timestamp | undefined)?.toMillis?.() ?? 0;
+    // القفل بيسقط بعد 5 دقايق عشان بناء وقع مايقفلش الحملة للأبد
+    if (lockedAt && Date.now() - lockedAt < 5 * 60 * 1000) return false;
+    tx.update(campRef, { buildLockAt: Timestamp.now() });
+    return true;
+  }).catch(() => false);
+  if (!gotLock) throw new Error('مش ممكن: فيه بناء شغال دلوقتي على الحملة دي — استنى شوية');
+
+  try {
+    return await buildRecipientsLocked(campaignId, campaign);
+  } finally {
+    await campRef.update({ buildLockAt: null }).catch(() => { /* القفل بيسقط لوحده بعد 5 دقايق */ });
+  }
+}
+
+async function buildRecipientsLocked(campaignId: string, campaign: GatewayCampaign): Promise<BuildResult> {
+  const db = getAdminDb();
+
   const audience = await buildCampaignAudience({
     ...campaign.audience,
     maxRecipients: Math.min(MAX_CAMPAIGN_RECIPIENTS, campaign.audience.maxRecipients),

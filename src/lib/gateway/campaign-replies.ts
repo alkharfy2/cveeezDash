@@ -158,22 +158,36 @@ async function anyCampaignExists(): Promise<boolean> {
  */
 async function cancelPendingForConversation(conversationId: string): Promise<void> {
   const db = getAdminDb();
-  const active = await db
-    .collection(CAMPAIGNS_COLLECTION)
-    .where('status', 'in', ['running', 'ready', 'paused'])
-    .limit(25)
+
+  // استعلام **مجموعة** واحد على كل مستلمي كل الحملات بدل لفّة على الحملات
+  // واستعلام لكل واحدة. النسخة الأولى كانت 26 استعلام لكل رسالة «قف»، وكانت
+  // بتفوّت أي مستلم بعد أول 25 حملة. دي استعلام واحد بيلاقي الكل مهما كان
+  // عددها.
+  const snap = await db
+    .collectionGroup(RECIPIENTS_SUBCOLLECTION)
+    .where('conversationId', '==', conversationId)
+    .where('status', '==', 'pending')
+    .limit(50)
     .get();
 
-  for (const c of active.docs) {
-    const snap = await c.ref
-      .collection(RECIPIENTS_SUBCOLLECTION)
-      .where('conversationId', '==', conversationId)
-      .limit(5)
-      .get();
-    for (const d of snap.docs) {
-      if (d.data().status !== 'pending') continue;
-      await d.ref.update({ status: 'skipped', skipReason: 'opted_out', skippedAt: Timestamp.now() });
-      await bumpCampaignStats(c.id, { pending: -1, skipped: 1, optedOut: 1 });
+  for (const d of snap.docs) {
+    const campaignId = String((d.data() as { campaignId?: string }).campaignId || '');
+    // ⚠️ معاملة، مش تحديث مباشر: بين لحظة الاستعلام ولحظة الكتابة، المحرّك ممكن
+    // يكون حجز نفس المستلم (`pending → sending`) وبقى على وشك يبعت. الكتابة
+    // العمياء كانت هتحوّله لـ`skipped` والمحرّك يكمّل إرسال بردو — يعني رسالة
+    // تسويقية لواحد لسه قايل «قف» من ثانية.
+    const cancelled = await db.runTransaction(async (tx) => {
+      const fresh = await tx.get(d.ref);
+      if (!fresh.exists || fresh.data()?.status !== 'pending') return false;
+      tx.update(d.ref, { status: 'skipped', skipReason: 'opted_out', skippedAt: Timestamp.now() });
+      return true;
+    }).catch((e) => {
+      console.error('[campaign-replies] cancel tx failed', e);
+      return false;
+    });
+
+    if (cancelled && campaignId) {
+      await bumpCampaignStats(campaignId, { pending: -1, skipped: 1, optedOut: 1 });
     }
   }
 }

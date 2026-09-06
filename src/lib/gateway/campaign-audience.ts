@@ -187,12 +187,53 @@ async function loadGlobalExclusionSets(): Promise<{
   return _globalSetsCache;
 }
 
-/** أرقامنا إحنا — عمرها ما تدخل حملة (الأرقام بتبعت لبعض في فحص الصحة). */
-async function loadOwnAddressKeys(): Promise<Set<string>> {
-  const db = getAdminDb();
+/**
+ * أرقامنا إحنا — عمرها ما تدخل حملة.
+ *
+ * ⚠️ **حارس حقيقي مش تحسين.** لو رقم بتاعنا دخل جمهور حملة، الرسالة بتوصل لرقم
+ * تاني عندنا، والـAI بتاعه بيرد عليها أوتوماتيك، والرد بيرجع… لوب بين رقمين
+ * بتوعنا بياكل السقف اليومي للاتنين ويبان لواتساب كترافيك آلي صريح.
+ *
+ * المصدر **WAHA الحيّ أولاً**: مستندات `gateway_sessions` بتتعمل من ويبهوك
+ * `session.status` واللي مش دايمًا بيجيب `me`, فـ`jid` طلع `null` لجلستين من
+ * الأربعة في الإنتاج (63 و38) — يعني الاعتماد على Firestore لوحدها كان بيسيب
+ * نص أرقامنا بره الفلتر. WAHA بيرجّع `me.id` لكل جلسة شغالة دايمًا.
+ */
+async function loadOwnAddressKeys(): Promise<{ keys: Set<string>; names: Set<string> }> {
   const keys = new Set<string>();
+  /**
+   * الأسماء الظاهرة (`pushName`) لأرقامنا — حارس تاني ضروري.
+   *
+   * أرقامنا بتظهر في قوايم بعض بعنوان `@lid` مالوش رقم مستخرَج، فمطابقة المفتاح
+   * لوحدها بتفوّتهم. لكن واتساب بيعرض `pushName` بتاعنا («Cveeez») وده بيتخزّن
+   * في خانة الاسم. المطابقة بالاسم بتقفل الفجوة دي.
+   *
+   * خطر الإيجابيات الكاذبة مقبول: عميل حقيقي اسمه الظاهر «Cveeez» بالحرف شبه
+   * مستحيل، وتكلفة استبعاده مستلم واحد — مقابل منع لوب رد آلي بين رقمين بتوعنا.
+   */
+  const names = new Set<string>();
+
+  // 1) الحيّ من WAHA — الأكمل
   try {
-    const snap = await db.collection('gateway_sessions').get();
+    if (isWahaConfigured()) {
+      const { wahaSessionApi } = await import('./waha-client');
+      const res = await wahaSessionApi('GET', '/api/sessions?all=true', undefined, 10000);
+      if (res.ok && Array.isArray(res.data)) {
+        for (const s of res.data as Array<{ me?: { id?: string; pushName?: string } | null }>) {
+          const k = s?.me?.id ? audienceKey(String(s.me.id)) : null;
+          if (k) keys.add(k);
+          const pn = s?.me?.pushName?.trim().toLowerCase();
+          if (pn && pn.length >= 3) names.add(pn);
+        }
+      }
+    }
+  } catch (e) {
+    console.error('[campaign-audience] own-number lookup from WAHA failed', e);
+  }
+
+  // 2) اللي متخزّن عندنا — بيكمّل لو WAHA مردّش
+  try {
+    const snap = await getAdminDb().collection('gateway_sessions').get();
     for (const doc of snap.docs) {
       const d = doc.data() as { phone?: string; jid?: string };
       for (const raw of [d.phone, d.jid]) {
@@ -200,10 +241,11 @@ async function loadOwnAddressKeys(): Promise<Set<string>> {
         if (k) keys.add(k);
       }
     }
-  } catch {
-    /* أفضل جهد — الفلتر ده تحسين مش حارس أمان */
+  } catch (e) {
+    console.error('[campaign-audience] own-number lookup from Firestore failed', e);
   }
-  return keys;
+
+  return { keys, names };
 }
 
 interface KnownConversation {
@@ -452,7 +494,11 @@ export async function buildCampaignAudience(
     const altKey = audienceKey(entry.address);
     const keys = altKey && altKey !== key ? [key, altKey] : [key];
 
-    if (keys.some((k) => ownKeys.has(k))) { excluded.own_company_number++; continue; }
+    if (keys.some((k) => ownKeys.keys.has(k))) { excluded.own_company_number++; continue; }
+    // حارس الاسم: أرقامنا بتظهر لبعض بعنوان lid مالوش رقم، فبنمسكها بالـpushName
+    if (entry.rawName && ownKeys.names.has(entry.rawName.trim().toLowerCase())) {
+      excluded.own_company_number++; continue;
+    }
     if (keys.some((k) => optOuts.has(k))) { excluded.opted_out++; continue; }
     if (keys.some((k) => staffKeys.has(k))) { excluded.staff_number++; continue; }
 
