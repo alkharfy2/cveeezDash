@@ -134,6 +134,21 @@ const AI_PROVIDER_LABELS: Record<string, string> = {
   deterministic: 'رد جاهز',
 };
 
+// Conversation tags. These are NOT decorative: `completed` fires the enriched CAPI Purchase
+// (sale_<id>, ad-attributed) AND the automatic feedback request to the client, and removing it
+// resets feedbackSent so it can be re-sent. Keep the ids in sync with TAG_EMOJI in
+// conversation-list.tsx and the `updateTags` case in the conversations routes.
+const CONVERSATION_TAGS: { id: string; label: string }[] = [
+  { id: 'vip', label: '⭐ VIP' },
+  { id: 'urgent', label: '🔥 عاجل' },
+  { id: 'sales', label: '💰 مبيعات' },
+  { id: 'support', label: '🛟 دعم' },
+  { id: 'inquiry', label: '❓ استفسار' },
+  { id: 'purchased', label: '💳 اشترى' },
+  { id: 'completed', label: '✅ مكتملة' },
+  { id: 'bad_client', label: '❌ عميل خاطئ' },
+];
+
 // ─── Composer drafts ────────────────────────────────────────────────────────
 // Kept outside React because the panel remounts on every conversation switch.
 const DRAFT_PREFIX = 'wa_draft_';
@@ -280,6 +295,9 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   // Auto-opened register-sale dialog when the lead stage is set to "تم البيع"
   // (so the moderator enters the amount → the Purchase actually fires).
   const [saleDialogOpen, setSaleDialogOpen] = useState(false);
+  // id of the tag currently being written (blocks concurrent toggles — each PATCH sends the
+  // WHOLE array, so two in flight would race and one would clobber the other's change)
+  const [tagSaving, setTagSaving] = useState<string | null>(null);
   const [lostReason, setLostReason] = useState('');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   // Two refs: the emoji button+popup exists twice in the DOM (mobile `sm:hidden`
@@ -1475,6 +1493,55 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     }
   };
 
+  // Toggle a conversation tag. Extracted verbatim from the old header popover (which the UI
+  // revamp deleted outright, silently killing the only caller of `updateTags` — and with it the
+  // CAPI Purchase event and the automatic client feedback request that the route fires on
+  // `completed`). Shared now by the desktop kebab submenu and the mobile bottom sheet.
+  const handleToggleTag = async (tagId: string) => {
+    if (tagSaving) return;
+    setTagSaving(tagId);
+    try {
+      const current = conversation?.tags || [];
+      const next = current.includes(tagId)
+        ? current.filter((t: string) => t !== tagId)
+        : [...current, tagId];
+      const res = await apiFetch(chConfig.conversationsEndpoint, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: conversation?.id, action: 'updateTags', tags: next }),
+      }).catch(() => null);
+      const result = res ? await res.json().catch(() => ({})) : {};
+      if (!res || !res.ok) {
+        toast({ title: 'فشل حفظ التصنيف ⚠️', description: 'تأكد من الاتصال وحاول مرة أخرى', variant: 'destructive' });
+        return;
+      }
+      if (result.feedbackSent) {
+        toast({ title: 'تم إرسال طلب تقييم للعميل ⭐' });
+      } else if (result.feedbackReason === 'already_sent') {
+        toast({ title: 'طلب التقييم تم إرساله مسبقاً ✅', description: 'شيل تاغ مكتملة وارجعه لو عايز تبعت تاني' });
+      } else if (result.feedbackReason === 'error') {
+        toast({ title: 'فشل إرسال طلب التقييم ⚠️', variant: 'destructive' });
+      }
+      if (result.capiEvent === 'Lead' && result.capiSent === true) {
+        toast({ title: 'تم إرسال Lead event لفيسبوك 💳' });
+      } else if (result.capiEvent === 'Purchase' && result.capiSent === true) {
+        toast({ title: 'تم إرسال Purchase event كامل لفيسبوك ✅' });
+      } else if (result.capiSent === false) {
+        const skipped = typeof result.capiError === 'string' && /skip|value/i.test(result.capiError);
+        toast(skipped ? {
+          title: 'تم حفظ الحالة ✅',
+          description: 'مفيش مبلغ بيع مسجّل للمحادثة — فما اتبعتش عملية شراء لفيسبوك. سجّل البيع (المبلغ) عشان يتبعت ويتحسب في الإعلانات.',
+        } : {
+          title: 'تم حفظ الـ tag — لكن إرسال فيسبوك فشل',
+          description: result.capiError || 'تأكد من صلاحية CAPI_ACCESS_TOKEN في إعدادات Vercel',
+          variant: 'destructive',
+        });
+      }
+    } finally {
+      setTagSaving(null);
+    }
+  };
+
   // AI: Translate message
   const handleTranslate = async (msgId: string, text: string) => {
     if (translations[msgId]) return; // already translated
@@ -2002,8 +2069,10 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
           </Button>
         </div>
 
-        {/* Desktop Single-Row Header */}
-        <div className="hidden md:flex items-center justify-between gap-3 min-w-0">
+        {/* Desktop header. Single row at lg+; wraps at md the way the old two-row header did —
+            at 768px the chat pane is only ~420px wide, so `nowrap` would crush the client name
+            to nothing rather than drop the clusters onto a second line. */}
+        <div className="hidden md:flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-3 gap-y-1.5 min-w-0">
           {/* Left Cluster: Client identity, Avatar, Phone copy, 24h & Brand badge */}
           <div className="flex items-center gap-2.5 min-w-0">
             {showBackButton && (
@@ -2039,13 +2108,13 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 </h3>
                 {gatewayBrand ? (
                   <span
-                    className={cn('px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 shadow-2xs', gatewayBrand.isSeed && gatewayBrand.badgeClass)}
+                    className={cn('px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 shadow-sm', gatewayBrand.isSeed && gatewayBrand.badgeClass)}
                     style={!gatewayBrand.isSeed ? { backgroundColor: `${gatewayBrand.color}22`, color: gatewayBrand.color } : undefined}
                   >
                     {gatewayBrand.label} 🔗{conversation.channelNumberDisplay ? ` · ${conversation.channelNumberDisplay}` : ''}
                   </span>
                 ) : chConfig && channel !== 'cveeez' && (
-                  <span className={cn('px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 shadow-2xs', chConfig.badgeClass)}>
+                  <span className={cn('px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 shadow-sm', chConfig.badgeClass)}>
                     {chConfig.label}
                   </span>
                 )}
@@ -2057,6 +2126,42 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   <Badge variant="outline" className="text-[10px] h-4 bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300 border-red-200 dark:border-red-800">
                     النافذة مغلقة
                   </Badge>
+                )}
+                {/* Signals the revamp dropped from the header. They decide how the moderator
+                    opens the conversation, so they belong on screen, not behind a menu. */}
+                {conversation.clientClassification && conversation.clientClassification !== 'unclassified' && (
+                  <Badge variant="outline" className={cn('text-[10px] h-4 shrink-0',
+                    conversation.clientClassification === 'hot' ? 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300 border-red-200 dark:border-red-800' :
+                    conversation.clientClassification === 'warm' ? 'bg-yellow-50 text-yellow-700 dark:bg-yellow-950/50 dark:text-yellow-300 border-yellow-200 dark:border-yellow-800' :
+                    conversation.clientClassification === 'cold' ? 'bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border-slate-200 dark:border-slate-700' :
+                    'bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 border-purple-200 dark:border-purple-800'
+                  )} title={conversation.classificationReason || ''}>
+                    {conversation.clientClassification === 'hot' ? '🔥 ساخن' : conversation.clientClassification === 'warm' ? '🟡 دافئ' : conversation.clientClassification === 'cold' ? '🔵 بارد' : '⚡ عاجل'}
+                  </Badge>
+                )}
+                {conversation.feedbackRating && (
+                  <Badge variant="outline" className={cn('text-[10px] h-4 shrink-0',
+                    conversation.feedbackRating >= 5 ? 'bg-green-50 text-green-700 dark:bg-green-950/50 dark:text-green-300 border-green-200 dark:border-green-800' :
+                    conversation.feedbackRating >= 3 ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300 border-amber-200 dark:border-amber-800' :
+                    'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300 border-red-200 dark:border-red-800'
+                  )}>
+                    {conversation.feedbackRating >= 5 ? '⭐ ممتاز' : conversation.feedbackRating >= 3 ? '👍 جيد' : '👎 ضعيف'}
+                  </Badge>
+                )}
+                {convQc && (
+                  <button
+                    type="button"
+                    onClick={() => setConvQcOpen(true)}
+                    className={cn('shrink-0 inline-flex items-center gap-1 h-4 px-1.5 rounded border text-[10px]',
+                      convQc.score >= 5 ? 'bg-green-50 text-green-700 border-green-200 dark:bg-green-950/50 dark:text-green-300 dark:border-green-800' :
+                      convQc.score >= 3 ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800' :
+                      'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-800'
+                    )}
+                    title="افتح تفاصيل تقييم المحادثة"
+                  >
+                    <ShieldCheck className="h-3 w-3" />
+                    QC {convQc.score}/6
+                  </button>
                 )}
               </div>
               <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
@@ -2082,8 +2187,10 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             </div>
           </div>
 
-          {/* Middle Cluster: Copilot & AI Toggle Pill */}
-          <div className="hidden lg:flex items-center gap-1 bg-slate-100/80 dark:bg-slate-850/80 border border-slate-200/80 dark:border-slate-800/80 rounded-full px-2 py-0.5">
+          {/* Middle Cluster: Copilot & AI Toggle Pill.
+              `flex` (not `lg:flex`) on purpose: the mobile header is md:hidden, so gating this
+              at lg left tablets (768–1023px) with NO AI on/off switch and no Co-Pilot at all. */}
+          <div className="flex shrink-0 items-center gap-1 bg-slate-100/80 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-800/80 rounded-full px-2 py-0.5">
             <CopilotSuggestButton
               conversationId={conversation.id}
               clientName={conversation.clientName || undefined}
@@ -2186,6 +2293,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 brandId={conversation.brandId}
                 open={saleDialogOpen}
                 onOpenChange={setSaleDialogOpen}
+                hideTrigger
               />
             )}
 
@@ -2228,12 +2336,48 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-56 p-1.5 space-y-1">
+                {/* Tag submenu — the ONLY caller of `updateTags`. `completed` fires the CAPI
+                    Purchase + the client feedback request, so this is a revenue path, not a label. */}
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger className="text-xs flex items-center gap-2 py-1.5 cursor-pointer">
+                    <Tag className="h-3.5 w-3.5 text-slate-500" />
+                    <span>تصنيف المحادثة{conversation?.tags?.length ? ` (${conversation.tags.length})` : ''}</span>
+                  </DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="w-44">
+                    {CONVERSATION_TAGS.map(tag => (
+                      <DropdownMenuItem
+                        key={tag.id}
+                        onSelect={(e) => { e.preventDefault(); handleToggleTag(tag.id); }}
+                        disabled={!!tagSaving}
+                        className={cn(
+                          'text-xs flex items-center justify-between cursor-pointer',
+                          conversation?.tags?.includes(tag.id) && 'font-bold bg-muted'
+                        )}
+                      >
+                        <span>{tag.label}</span>
+                        {tagSaving === tag.id
+                          ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          : conversation?.tags?.includes(tag.id) && <CheckCircle2 className="h-3.5 w-3.5" />}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+
                 <DropdownMenuItem
                   onClick={() => setSearchOpen(!searchOpen)}
                   className="text-xs flex items-center gap-2 py-1.5 cursor-pointer"
                 >
                   <Search className="h-3.5 w-3.5 text-slate-500" />
                   <span>بحث في الرسائل</span>
+                </DropdownMenuItem>
+
+                <DropdownMenuItem
+                  onClick={handleAiSuggest}
+                  disabled={aiLoading}
+                  className="text-xs flex items-center gap-2 py-1.5 cursor-pointer"
+                >
+                  {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5 text-purple-500" />}
+                  <span>اقتراح رد ذكي</span>
                 </DropdownMenuItem>
 
                 {chConfig.enableTasks && (
@@ -2243,6 +2387,16 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   >
                     <Link2 className="h-3.5 w-3.5 text-violet-500" />
                     <span>ربط بمهمة</span>
+                  </DropdownMenuItem>
+                )}
+
+                {chConfig.enableTasks && linkedTaskId && (
+                  <DropdownMenuItem
+                    onClick={() => router.push(`/dashboard/tasks/${linkedTaskId}`)}
+                    className="text-xs flex items-center gap-2 py-1.5 cursor-pointer"
+                  >
+                    <ClipboardList className="h-3.5 w-3.5 text-violet-500" />
+                    <span>فتح المهمة المربوطة</span>
                   </DropdownMenuItem>
                 )}
 
@@ -2353,24 +2507,6 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-
-            {/* Hidden dialog triggers so states still open properly */}
-            <div className="hidden">
-              <InternalNotes conversationId={conversation.id} userId={userId} channel={channel} />
-              {canUnlockOwnership && (
-                <TransferDialog
-                  conversationId={conversation.id}
-                  currentModeratorId={conversation.assignedModeratorId}
-                  channel={channel}
-                />
-              )}
-              {conversation.ownerLocked && canUnlockOwnership && (
-                <UnlockOwnershipButton
-                  conversationId={conversation.id}
-                  ownerName={conversation.ownerModeratorName}
-                />
-              )}
-            </div>
           </div>
         </div>
       </div>
@@ -2639,7 +2775,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               <div key={group.date}>
                 {/* Date separator */}
                 <div className="flex justify-center my-3 sticky top-2 z-10">
-                  <span className="text-[11px] font-medium bg-white/90 dark:bg-[#182229]/90 text-slate-600 dark:text-slate-300 px-3.5 py-1 rounded-full shadow-xs border border-black/5 dark:border-white/5 backdrop-blur-sm select-none">
+                  <span className="text-[11px] font-medium bg-white/90 dark:bg-[#182229]/90 text-slate-600 dark:text-slate-300 px-3.5 py-1 rounded-full shadow-sm border border-black/5 dark:border-white/5 backdrop-blur-sm select-none">
                     {group.date}
                   </span>
                 </div>
@@ -2679,17 +2815,17 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                           'wa-bubble rounded-2xl px-3.5 py-2 max-w-[85%] sm:max-w-[78%] md:max-w-[70%] break-words overflow-hidden transition-all duration-150',
                           msg.direction === 'outbound'
                             ? (msg.sentBy === 'ai-auto-reply' || msg.sentBy === 'ai-hybrid-reply')
-                              ? 'bg-violet-100 dark:bg-violet-950/60 text-violet-950 dark:text-violet-50 border border-violet-300/60 dark:border-violet-700/60 rounded-bl-xs'
+                              ? 'bg-violet-100 dark:bg-violet-950/60 text-violet-950 dark:text-violet-50 border border-violet-300/60 dark:border-violet-700/60 rounded-bl-sm'
                               : msg.sentBy === 'escalation-system'
-                                ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-950 dark:text-amber-50 border border-amber-300/60 dark:border-amber-700/60 rounded-bl-xs'
+                                ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-950 dark:text-amber-50 border border-amber-300/60 dark:border-amber-700/60 rounded-bl-sm'
                                 : channel === 'promptmaster'
-                                  ? 'bg-[#ffe4c9] dark:bg-orange-950/60 text-slate-900 dark:text-slate-100 border border-orange-200/50 dark:border-orange-900/40 rounded-bl-xs'
-                                  : 'bg-[#d9fdd3] dark:bg-[#005c4b] text-slate-900 dark:text-emerald-50 border border-emerald-200/40 dark:border-emerald-700/30 rounded-bl-xs'
+                                  ? 'bg-[#ffe4c9] dark:bg-orange-950/60 text-slate-900 dark:text-slate-100 border border-orange-200/50 dark:border-orange-900/40 rounded-bl-sm'
+                                  : 'bg-[#d9fdd3] dark:bg-[#005c4b] text-slate-900 dark:text-emerald-50 border border-emerald-200/40 dark:border-emerald-700/30 rounded-bl-sm'
                             // Gateway INBOUND bubbles carry the brand tint (a "different color" vs the
                             // official white incoming bubble — R4); outbound stays neutral so direction is clear.
                             : gatewayBrand
-                              ? cn(gatewayBrand.bubbleClass, 'text-slate-900 dark:text-slate-100 rounded-br-xs')
-                              : 'bg-white dark:bg-[#202c33] text-slate-900 dark:text-slate-100 border border-black/5 dark:border-white/5 rounded-br-xs',
+                              ? cn(gatewayBrand.bubbleClass, 'text-slate-900 dark:text-slate-100 rounded-br-sm')
+                              : 'bg-white dark:bg-[#202c33] text-slate-900 dark:text-slate-100 border border-black/5 dark:border-white/5 rounded-br-sm',
                           searchResults.some(r => r.id === msg.id) && 'ring-2 ring-amber-400/50',
                           searchResults[searchIndex]?.id === msg.id && 'ring-2 ring-amber-500 bg-amber-50/30 dark:bg-amber-900/20',
                         )}
@@ -2951,7 +3087,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
         {/* Floating toolbar — desktop / tablet (sm+) shows full bar; mobile shows compact + plus button */}
         <div className="wa-composer-toolbar flex items-center justify-center gap-1 px-2 sm:px-3 pt-1.5 pb-0.5">
           {/* Mobile compact toolbar (xs only) */}
-          <div className="flex sm:hidden items-center gap-0.5 bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 backdrop-blur-md rounded-full px-2 py-0.5 shadow-xs">
+          <div className="flex sm:hidden items-center gap-0.5 bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 backdrop-blur-md rounded-full px-2 py-0.5 shadow-sm">
             <Button
               variant="ghost"
               size="icon"
@@ -2994,7 +3130,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             </Button>
           </div>
           {/* Desktop / tablet toolbar (sm+) */}
-          <div className="hidden sm:flex items-center gap-1 bg-slate-100/90 dark:bg-slate-850/90 border border-slate-200/80 dark:border-slate-700/80 backdrop-blur-md rounded-full px-2.5 py-1 shadow-xs flex-wrap justify-center max-w-full">
+          <div className="hidden sm:flex items-center gap-1 bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 backdrop-blur-md rounded-full px-2.5 py-1 shadow-sm flex-wrap justify-center max-w-full">
             <TemplateSendPicker onSendTemplate={handleSendTemplate} disabled={sending} channel={channel} />
             <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
             {/* Emoji Picker */}
@@ -3200,7 +3336,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             onPaste={handlePaste}
             disabled={sending || windowExpired}
             rows={1}
-            className="flex-1 resize-none rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-4 py-2.5 text-base sm:text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 focus-visible:border-emerald-500 dark:focus-visible:border-emerald-500 transition-all shadow-xs disabled:cursor-not-allowed disabled:opacity-50 max-h-[120px] min-h-[42px]"
+            className="flex-1 resize-none rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-4 py-2.5 text-base sm:text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 focus-visible:border-emerald-500 dark:focus-visible:border-emerald-500 transition-all shadow-sm disabled:cursor-not-allowed disabled:opacity-50 max-h-[120px] min-h-[42px]"
           />
           {/* `|| sending` keeps the send control mounted while the request is in flight.
               The composer is now cleared optimistically, so `text` is empty the moment
@@ -3507,6 +3643,33 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 <span className="text-sm font-medium flex-1 text-violet-700 dark:text-violet-300">نقل من AI لإنسان</span>
               </button>
             )}
+
+            <div className="h-px bg-slate-200 dark:bg-slate-800 my-2" />
+
+            {/* Tags — the sheet never had these; the desktop popover was the only way in,
+                and the revamp deleted it, so `completed` (CAPI Purchase + feedback request)
+                became unreachable on every screen size. */}
+            <div className="px-3 py-2">
+              <p className="text-xs text-muted-foreground mb-2 text-right">تصنيف المحادثة</p>
+              <div className="flex flex-wrap gap-1.5">
+                {CONVERSATION_TAGS.map(tag => (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    onClick={() => handleToggleTag(tag.id)}
+                    disabled={!!tagSaving}
+                    className={cn(
+                      'text-xs px-2.5 py-1.5 rounded-full border transition-colors disabled:opacity-50',
+                      conversation?.tags?.includes(tag.id)
+                        ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 font-medium'
+                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-muted-foreground'
+                    )}
+                  >
+                    {tagSaving === tag.id ? '…' : tag.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
             <div className="h-px bg-slate-200 dark:bg-slate-800 my-2" />
 

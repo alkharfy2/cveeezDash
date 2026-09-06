@@ -40,9 +40,13 @@ interface RegisterSaleDialogProps {
    *  stage is set to "تم البيع"). Falls back to internal state + the 🛒 trigger. */
   open?: boolean;
   onOpenChange?: (v: boolean) => void;
+  /** Drop the built-in 🛒 trigger. Only valid alongside a controlled `open` — the desktop
+   *  chat header renders its own labelled «تسجيل بيع» button, and without this the cart
+   *  icon rendered right next to it as a second, identical entry point. */
+  hideTrigger?: boolean;
 }
 
-export function RegisterSaleDialog({ clientName, clientPhone, conversationId, userId, userName, policySentAt, channel, brandId, open: controlledOpen, onOpenChange }: RegisterSaleDialogProps) {
+export function RegisterSaleDialog({ clientName, clientPhone, conversationId, userId, userName, policySentAt, channel, brandId, open: controlledOpen, onOpenChange, hideTrigger }: RegisterSaleDialogProps) {
   const isGateway = channel === 'gateway';
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
@@ -177,16 +181,18 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
 
   return (
     <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) resetForm(); }}>
-      <DialogTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 text-orange-600 dark:text-orange-400"
-          title="تسجيل بيع"
-        >
-          <ShoppingCart className="h-3.5 w-3.5" />
-        </Button>
-      </DialogTrigger>
+      {!hideTrigger && (
+        <DialogTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 text-orange-600 dark:text-orange-400"
+            title="تسجيل بيع"
+          >
+            <ShoppingCart className="h-3.5 w-3.5" />
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent className="w-[95vw] sm:max-w-md max-h-[85dvh] overflow-y-auto" dir="rtl">
         <DialogHeader>
           <DialogTitle>تسجيل بيع جديد</DialogTitle>

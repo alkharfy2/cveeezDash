@@ -1017,7 +1017,7 @@ export default function WhatsAppInboxPage() {
       {userRole === 'admin' && !mobileShowChat && (
         <div className="flex items-center justify-between px-3 py-1.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/80 dark:bg-slate-900/80 backdrop-blur-md rounded-t-xl shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="h-6 w-6 rounded-lg bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center shadow-xs">
+            <div className="h-6 w-6 rounded-lg bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center shadow-sm">
               <Sparkles className="h-3.5 w-3.5 text-white" />
             </div>
             <span className="text-xs sm:text-sm font-semibold tracking-tight text-slate-800 dark:text-slate-200">
@@ -1063,7 +1063,7 @@ export default function WhatsAppInboxPage() {
         </div>
       )}
 
-      <div className="flex flex-1 min-h-0 rounded-b-xl border border-slate-200/80 dark:border-slate-800/80 overflow-hidden bg-white dark:bg-slate-950 shadow-xs">
+      <div className="flex flex-1 min-h-0 rounded-b-xl border border-slate-200/80 dark:border-slate-800/80 overflow-hidden bg-white dark:bg-slate-950 shadow-sm">
         {/* Conversation List — hidden on mobile when chat is open */}
       <div
         className={cn(

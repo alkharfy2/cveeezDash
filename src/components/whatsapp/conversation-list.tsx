@@ -593,7 +593,7 @@ function ConversationListImpl({
 
         {/* Quick Filter Segmented Bar */}
         <div className={cn(
-          'grid gap-1 p-0.5 bg-slate-100 dark:bg-slate-850 rounded-lg text-xs select-none',
+          'grid gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-xs select-none',
           onMineOnlyChange ? 'grid-cols-4' : 'grid-cols-3'
         )}>
           <button
@@ -606,7 +606,7 @@ function ConversationListImpl({
             className={cn(
               'py-1 text-center font-medium rounded-md transition-all',
               !unreadOnly && !hotNotPurchased && !mineOnly
-                ? 'bg-white dark:bg-slate-700 text-foreground shadow-xs'
+                ? 'bg-white dark:bg-slate-700 text-foreground shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
             )}
           >
@@ -627,7 +627,7 @@ function ConversationListImpl({
             className={cn(
               'py-1 text-center font-medium rounded-md transition-all flex items-center justify-center gap-1',
               unreadOnly
-                ? 'bg-emerald-600 text-white shadow-xs'
+                ? 'bg-emerald-600 text-white shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
             )}
           >
@@ -648,7 +648,7 @@ function ConversationListImpl({
               className={cn(
                 'py-1 text-center font-medium rounded-md transition-all',
                 mineOnly
-                  ? 'bg-blue-600 text-white shadow-xs'
+                  ? 'bg-blue-600 text-white shadow-sm'
                   : 'text-muted-foreground hover:text-foreground'
               )}
             >
@@ -670,7 +670,7 @@ function ConversationListImpl({
             className={cn(
               'py-1 text-center font-medium rounded-md transition-all flex items-center justify-center gap-0.5',
               hotNotPurchased
-                ? 'bg-red-600 text-white shadow-xs'
+                ? 'bg-red-600 text-white shadow-sm'
                 : 'text-muted-foreground hover:text-foreground'
             )}
           >
@@ -1086,7 +1086,7 @@ function ConversationListImpl({
                         الاسم جنبها مقصود: اللي بيغطّي محتاج يعرف يرجّع لمين. */}
                     {coverage && (
                       <span
-                        className="text-[9px] px-1.5 py-0.5 rounded-md font-semibold shrink-0 bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300 border border-orange-200/60 dark:border-orange-900/60 shadow-2xs"
+                        className="text-[9px] px-1.5 py-0.5 rounded-md font-semibold shrink-0 bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300 border border-orange-200/60 dark:border-orange-900/60 shadow-sm"
                         title={`تغطية — المحادثة دي بتاعة ${conv.ownerModeratorName || conv.assignedModeratorName || 'زميل'}، ظاهرة لك عشان العميل مستني رد. الملكية والعمولة بتفضل لصاحبها.`}
                       >
                         🤝 تغطية
@@ -1096,7 +1096,7 @@ function ConversationListImpl({
                         معلومة مهمة — العميل طلب بني آدم أو الـAI وقف عن الرد. */}
                     {conv.escalated && (
                       <span
-                        className="text-[9px] px-1.5 py-0.5 rounded-md font-semibold shrink-0 bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300 border border-red-200/60 dark:border-red-900/60 shadow-2xs"
+                        className="text-[9px] px-1.5 py-0.5 rounded-md font-semibold shrink-0 bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300 border border-red-200/60 dark:border-red-900/60 shadow-sm"
                         title="متصعّدة — العميل محتاج موظف بشري والـ AI واقف عن الرد"
                       >
                         ⚠️ متصعّدة
@@ -1139,17 +1139,17 @@ function ConversationListImpl({
                     {conv.tags && conv.tags.length > 0 && (
                       <div className="flex gap-0.5">
                         {conv.tags.slice(0, 3).map(t => (
-                          <span key={t} className="text-[9px] px-1 py-0.2 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200/50 dark:border-slate-700/50" title={t}>
+                          <span key={t} className="text-[9px] px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200/50 dark:border-slate-700/50" title={t}>
                             {TAG_EMOJI[t] || '🏷️'}
                           </span>
                         ))}
                       </div>
                     )}
                     {conv.clientClassification && conv.clientClassification !== 'unclassified' && (
-                      <span className={cn('text-[9px] px-1.5 py-0.5 rounded-md font-semibold border shadow-2xs',
+                      <span className={cn('text-[9px] px-1.5 py-0.5 rounded-md font-semibold border shadow-sm',
                         conv.clientClassification === 'hot' && 'bg-red-50 text-red-700 border-red-200/80 dark:bg-red-950/50 dark:text-red-300 dark:border-red-900/60',
                         conv.clientClassification === 'warm' && 'bg-yellow-50 text-yellow-700 border-yellow-200/80 dark:bg-yellow-950/50 dark:text-yellow-300 dark:border-yellow-900/60',
-                        conv.clientClassification === 'cold' && 'bg-slate-50 text-slate-600 border-slate-200/80 dark:bg-slate-850 dark:text-slate-400 dark:border-slate-700',
+                        conv.clientClassification === 'cold' && 'bg-slate-50 text-slate-600 border-slate-200/80 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700',
                         conv.clientClassification === 'urgent' && 'bg-purple-50 text-purple-700 border-purple-200/80 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-900/60',
                       )}>
                         {conv.clientClassification === 'hot' ? '🔥 ساخن' : conv.clientClassification === 'warm' ? '🟡 دافئ' : conv.clientClassification === 'cold' ? '🔵 بارد' : '⚡ عاجل'}
