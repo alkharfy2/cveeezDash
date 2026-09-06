@@ -2851,26 +2851,26 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
           </div>
         )}
         {/* Floating toolbar — desktop / tablet (sm+) shows full bar; mobile shows compact + plus button */}
-        <div className="wa-composer-toolbar flex items-center justify-center gap-1 px-2 sm:px-3 pt-1 pb-0.5">
+        <div className="wa-composer-toolbar flex items-center justify-center gap-1 px-2 sm:px-3 pt-1.5 pb-0.5">
           {/* Mobile compact toolbar (xs only) */}
-          <div className="flex sm:hidden items-center gap-0.5 bg-slate-100 dark:bg-slate-800 rounded-full px-1.5 py-0.5 shadow-sm">
+          <div className="flex sm:hidden items-center gap-0.5 bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 backdrop-blur-md rounded-full px-2 py-0.5 shadow-xs">
             <Button
               variant="ghost"
               size="icon"
-              className="shrink-0 h-10 w-10 rounded-full text-emerald-600 hover:bg-emerald-100 dark:hover:bg-emerald-900/30"
+              className="shrink-0 h-10 w-10 rounded-full text-emerald-600 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition-all active:scale-95"
               onClick={() => setComposerToolsOpen(true)}
               disabled={sending}
               title="المزيد من الأدوات"
             >
               <Plus className="h-5 w-5" />
             </Button>
-            <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
+            <div className="w-px h-5 bg-slate-300/80 dark:bg-slate-600/80" />
             {/* Emoji always quick-access on mobile */}
             <div className="relative" ref={emojiPickerMobileRef}>
               <Button
                 variant="ghost"
                 size="icon"
-                className="shrink-0 h-10 w-10 rounded-full text-amber-500 hover:text-amber-600 hover:bg-amber-100 dark:hover:bg-amber-900/30"
+                className="shrink-0 h-10 w-10 rounded-full text-amber-500 hover:text-amber-600 hover:bg-amber-100 dark:hover:bg-amber-900/30 transition-all active:scale-95"
                 onClick={() => setShowEmojiPicker(!showEmojiPicker)}
                 disabled={sending || windowExpired}
                 title="إيموجي"
@@ -2883,11 +2883,11 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 </div>
               )}
             </div>
-            <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
+            <div className="w-px h-5 bg-slate-300/80 dark:bg-slate-600/80" />
             <Button
               variant="ghost"
               size="icon"
-              className="shrink-0 h-10 w-10 rounded-full text-slate-500 hover:text-slate-600 hover:bg-slate-200 dark:hover:bg-slate-700"
+              className="shrink-0 h-10 w-10 rounded-full text-slate-500 hover:text-slate-600 hover:bg-slate-200/80 dark:hover:bg-slate-700 transition-all active:scale-95"
               onClick={() => fileInputRef.current?.click()}
               disabled={sending || windowExpired}
               title="إرسال ملف / صورة / فيديو"
@@ -2896,15 +2896,15 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             </Button>
           </div>
           {/* Desktop / tablet toolbar (sm+) */}
-          <div className="hidden sm:flex items-center gap-0.5 bg-slate-100 dark:bg-slate-800 rounded-full px-1.5 py-0.5 shadow-sm flex-wrap justify-center max-w-full">
+          <div className="hidden sm:flex items-center gap-1 bg-slate-100/90 dark:bg-slate-850/90 border border-slate-200/80 dark:border-slate-700/80 backdrop-blur-md rounded-full px-2.5 py-1 shadow-xs flex-wrap justify-center max-w-full">
             <TemplateSendPicker onSendTemplate={handleSendTemplate} disabled={sending} channel={channel} />
-            <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
+            <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
             {/* Emoji Picker */}
             <div className="relative" ref={emojiPickerRef}>
               <Button
                 variant="ghost"
                 size="icon"
-                className="shrink-0 h-8 w-8 rounded-full text-amber-500 hover:text-amber-600 hover:bg-amber-100 dark:hover:bg-amber-900/30"
+                className="shrink-0 h-8 w-8 rounded-full text-amber-500 hover:text-amber-600 hover:bg-amber-100 dark:hover:bg-amber-900/30 transition-all active:scale-95"
                 onClick={() => setShowEmojiPicker(!showEmojiPicker)}
                 disabled={sending || windowExpired}
                 title="إيموجي"
@@ -2917,29 +2917,29 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 </div>
               )}
             </div>
-            <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
+            <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
             <Button
               variant="ghost"
               size="icon"
-              className="shrink-0 h-8 w-8 rounded-full text-slate-500 hover:text-slate-600 hover:bg-slate-200 dark:hover:bg-slate-700"
+              className="shrink-0 h-8 w-8 rounded-full text-slate-500 hover:text-slate-600 hover:bg-slate-200/80 dark:hover:bg-slate-700 transition-all active:scale-95"
               onClick={() => fileInputRef.current?.click()}
               disabled={sending || windowExpired}
               title="إرسال ملف / صورة / فيديو"
             >
               <Paperclip className="h-4 w-4" />
             </Button>
-            <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
+            <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
             <QuickReplies
               onSelect={(t) => setText(t)}
               onSend={(t) => handleSend(t)}
               disabled={sending || windowExpired}
               scope={gatewayBrand?.id || 'global'}
             />
-            <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
+            <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
             <ListMessageBuilder onSend={handleSendList} disabled={sending || windowExpired} />
-            <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
+            <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
             <CtaUrlButton onSend={handleSendCtaUrl} disabled={sending || windowExpired} />
-            <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
+            <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
             {/* Media library: official → shared 'global' lib via the Cloud number; gateway → the
                 brand's PRIVATE lib, delivered through WAHA (/api/waha/send-media). */}
             <MediaLibrary
@@ -2948,12 +2948,12 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               scope={gatewayBrand?.id || 'global'}
               gatewayConversationId={channel === 'gateway' ? conversation.id : undefined}
             />
-            <div className="w-px h-5 bg-slate-300 dark:bg-slate-600" />
+            <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
             {/* #16 — Create task from this conversation (visible to all roles incl. admin) */}
             <Button
               variant="ghost"
               size="icon"
-              className="shrink-0 h-8 w-8 rounded-full text-violet-600 hover:text-violet-700 hover:bg-violet-100 dark:hover:bg-violet-900/30"
+              className="shrink-0 h-8 w-8 rounded-full text-violet-600 hover:text-violet-700 hover:bg-violet-100 dark:hover:bg-violet-900/30 transition-all active:scale-95"
               onClick={() => {
                 const convoText = messages
                   .slice(-60)
@@ -3102,7 +3102,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             onPaste={handlePaste}
             disabled={sending || windowExpired}
             rows={1}
-            className="flex-1 resize-none rounded-full border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 px-4 py-2 text-base sm:text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-0 disabled:cursor-not-allowed disabled:opacity-50 max-h-[120px] min-h-[40px]"
+            className="flex-1 resize-none rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-4 py-2.5 text-base sm:text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 focus-visible:border-emerald-500 dark:focus-visible:border-emerald-500 transition-all shadow-xs disabled:cursor-not-allowed disabled:opacity-50 max-h-[120px] min-h-[42px]"
           />
           {/* `|| sending` keeps the send control mounted while the request is in flight.
               The composer is now cleared optimistically, so `text` is empty the moment
@@ -3110,13 +3110,13 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               recorder and the spinner below could never appear, leaving the moderator
               with no sign that anything was happening. */}
           {(text.trim() || sending) ? (
-            <>
+            <div className="flex items-center gap-1 shrink-0">
               <Button
                 size="icon"
                 variant="ghost"
                 onClick={() => setScheduleDialogOpen(true)}
                 disabled={!text.trim() || sending || windowExpired}
-                className="shrink-0 h-10 w-10 rounded-full text-amber-600 hover:bg-amber-100 dark:hover:bg-amber-900/30"
+                className="h-10 w-10 rounded-full text-amber-600 hover:bg-amber-100 dark:hover:bg-amber-900/30 transition-transform active:scale-95"
                 title="جدولة الرسالة"
               >
                 <CalendarClock className="h-4 w-4" />
@@ -3125,7 +3125,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 size="icon"
                 onClick={() => handleSend()}
                 disabled={!text.trim() || sending || windowExpired}
-                className="bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-700 shrink-0 h-10 w-10 rounded-full shadow-md"
+                className="bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-700 h-10 w-10 rounded-full shadow-md transition-transform active:scale-95"
               >
                 {sending ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -3133,7 +3133,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   <Send className="h-4 w-4" />
                 )}
               </Button>
-            </>
+            </div>
           ) : (
             <VoiceRecorder
               onSend={handleVoiceMessage}
