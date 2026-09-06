@@ -6,7 +6,7 @@ import { useUser, useFirestore } from '@/firebase';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { collection, query, where, orderBy, onSnapshot, limit, Timestamp, getDocs, doc, getDoc } from 'firebase/firestore';
 import { Capacitor } from '@capacitor/core';
-import { Loader2, Sparkles, Settings2, Zap, Link2, Image as ImageIcon } from 'lucide-react';
+import { Loader2, Sparkles, Settings2, Zap, Link2, Image as ImageIcon, Megaphone } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ConversationList, type ConversationItem } from '@/components/whatsapp/conversation-list';
 import { ChatPanel } from '@/components/whatsapp/chat-panel';
@@ -1029,6 +1029,11 @@ export default function WhatsAppInboxPage() {
             <Link href="/dashboard/whatsapp/catalog">
               <Button variant="ghost" size="icon" className="h-8 w-8" title="كتالوج الصور (الفولدرات)">
                 <ImageIcon className="h-4 w-4 text-pink-600" />
+              </Button>
+            </Link>
+            <Link href="/dashboard/whatsapp/campaigns">
+              <Button variant="ghost" size="icon" className="h-8 w-8" title="حملات البوابة (أدمن)">
+                <Megaphone className="h-4 w-4 text-amber-600" />
               </Button>
             </Link>
             <Link href="/dashboard/whatsapp/follow-up-settings">

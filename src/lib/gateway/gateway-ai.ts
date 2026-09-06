@@ -124,6 +124,46 @@ async function buildGatewayHistory(
   return { history, lastInboundText: lastInboundText === '[مرفق]' ? null : lastInboundText, lastInboundTsMs };
 }
 
+/** بعد كام يوم يبطل سياق الحملة يبقى له معنى. */
+const CAMPAIGN_CONTEXT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * ملاحظة سياق عن آخر حملة وصلت العميل — بتتحقن في تعليمات الـAI.
+ *
+ * القراءة دي بتحصل **بعد** حارس التكلفة (`shouldSkipAi`)، يعني بندفع القراءة بس
+ * لما فعلاً هنستدعي نموذج لغوي — واللي تكلفته أضعاف قراءة مستند واحد.
+ */
+async function buildCampaignContextNote(conversationId: string): Promise<string | null> {
+  try {
+    const snap = await getDb().collection(CONV_COLLECTION).doc(conversationId).get();
+    if (!snap.exists) return null;
+    const lc = snap.data()?.lastCampaign as
+      | { name?: string; buttons?: string[]; sentAt?: { toMillis?: () => number } }
+      | undefined;
+    if (!lc?.sentAt) return null;
+    const sentMs = lc.sentAt.toMillis?.() ?? 0;
+    if (!sentMs || Date.now() - sentMs > CAMPAIGN_CONTEXT_TTL_MS) return null;
+
+    const hours = Math.max(1, Math.round((Date.now() - sentMs) / 3_600_000));
+    const buttons = Array.isArray(lc.buttons) ? lc.buttons.filter(Boolean) : [];
+    const options = buttons.length
+      ? buttons.map((b, i) => `${i + 1}) ${b}`).join(' · ')
+      : null;
+
+    return [
+      '── سياق مهم ──',
+      `إحنا بعتنا للعميل ده رسالة تسويقية من ${hours} ساعة تقريبًا${lc.name ? ` (حملة: ${lc.name})` : ''}.`,
+      options ? `الرسالة كانت فيها الخيارات دي: ${options}` : null,
+      options
+        ? 'لو العميل رد برقم لوحده (١ / 1 / ٢ / 2 …) فده اختياره من القايمة دي — اتعامل معاه على الأساس ده ومتسألش «تقصد إيه».'
+        : null,
+      'العميل ممكن يكون مش فاكر إحنا مين — عرّف نفسك باختصار في أول رد.',
+    ].filter(Boolean).join('\n');
+  } catch {
+    return null; // السياق تحسين — فشله مايوقفش الرد
+  }
+}
+
 // Generate a draft (no persistence). Brand-gated (runtime-aware) + skips trivial acks/emojis for cost.
 export async function generateGatewaySuggestion(
   conversationId: string,
@@ -146,6 +186,15 @@ export async function generateGatewaySuggestion(
     customInstructions = (await getWhatsAppSettings()).customInstructions || undefined;
   } catch {
     /* non-fatal */
+  }
+
+  // سياق الحملة — **مش تحسين، ده شرط صحة**.
+  // العميل اللي واصلته رسالة حملة فيها «١ عايز التفاصيل · ٢ كام السعر» بيرد
+  // بـ«٢» وخلاص. من غير السطر ده الـAI بيشوف رسالة اسمها «٢» في الفراغ ويرد
+  // كلام متلغبط — والحملة كلها بتتحرق على أول رد.
+  const campaignNote = await buildCampaignContextNote(conversationId);
+  if (campaignNote) {
+    customInstructions = customInstructions ? `${customInstructions}\n\n${campaignNote}` : campaignNote;
   }
 
   const { generateAutoReply } = await import('@/ai/flows/whatsapp-ai');

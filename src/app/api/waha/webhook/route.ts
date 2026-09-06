@@ -163,6 +163,35 @@ export async function POST(request: NextRequest) {
         // Per-brand auto-distribution (Phase-6): assign the conversation to a moderator allowed on
         // this brand (once). Idempotent — skips if already assigned; settings gate it internally.
         guard('assign', assignGatewayConversation(conversationId, brandId)),
+        // ردود الحملات: نسب الرد للحملة + احترام «قف» فورًا.
+        // بيشتغل على **كل** رسالة واردة، مش بس اللي جاتلها حملة — طلب الإيقاف
+        // حق للعميل في أي وقت، والتأخير في تنفيذه هو اللي بيحوّله لبلاغ.
+        isText
+          ? guard('campaign-reply', (async () => {
+              const { handleCampaignInbound } = await import('@/lib/gateway/campaign-replies');
+              const outcome = await handleCampaignInbound({ conversationId, text: res.text ?? null });
+              if (!outcome.optedOut || !outcome.confirmationText) return;
+              // تأكيد قصير واحد. مش «رد آلي» على العموم — ده إقرار باستلام طلب
+              // الإيقاف، وهو اللي بيمنع العميل يروح يضغط «بلاغ» بدل ما يستنى.
+              const { sendWahaText } = await import('@/lib/gateway/waha-client');
+              const { saveGatewayOutboundMessage } = await import('@/lib/gateway/save');
+              const { gatewaySendAddress } = await import('@/lib/gateway/normalize');
+              const address = gatewaySendAddress({ clientPhone: res.customerPhone, clientLid: res.customerLid });
+              if (!address) return;
+              const mid = await sendWahaText(channelNumberId, address, outcome.confirmationText);
+              await saveGatewayOutboundMessage({
+                session: channelNumberId,
+                brandId,
+                customerPhone: res.customerPhone,
+                customerLid: res.customerLid ?? null,
+                conversationId,
+                text: outcome.confirmationText,
+                providerMessageId: mid || '',
+                sentBy: 'campaign-system',
+                sentByName: 'تأكيد إيقاف الرسايل',
+              });
+            })())
+          : null,
       ]);
     });
   }
