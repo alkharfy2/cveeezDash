@@ -32,13 +32,18 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ id: str
     if (statusFilter) q = q.where('status', '==', statusFilter).limit(100);
 
     const snap = await q.get();
-    // ⚠️ الرد ده بيتعرض في المتصفح: بنطلّع الاسم الأول بس — **مش** الرقم ولا الـlid.
-    // قايمة أرقام 600 عميل مالهاش أي لازمة في الواجهة.
+    // الرد ده بيتعرض للأدمن بس، على صفحة بيفتحها بإيده، بحد أقصى 100 صف.
+    // بيشيل الرقم والاسم الظاهر ومفتاح المحادثة عشان الأدمن يعرف **مين** اتبعتله
+    // ويفتح الخيط يقرا الرد — من غيرهم الصفحة بتقول «اتبعت 9» ومش بتقول لمين،
+    // وده بيخلي التحقق مستحيل. نفس مستوى البيانات اللي الإنبوكس بيعرضه أصلاً.
     const recipients = snap.docs.map((d) => {
       const r = d.data();
       return {
         id: r.id,
         name: r.name ?? null,
+        rawName: r.rawName ?? null,
+        phone: r.phone ?? null,
+        conversationId: r.conversationId ?? null,
         tier: r.tier,
         status: r.status,
         skipReason: r.skipReason ?? null,

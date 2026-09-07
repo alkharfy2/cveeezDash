@@ -92,6 +92,39 @@ function describeTickReason(reason: string): string {
   return reason;
 }
 
+interface Recipient {
+  id: string; name: string | null; rawName: string | null; phone: string | null;
+  conversationId: string | null; tier: string; status: string;
+  skipReason?: string | null; error?: string | null; variantIndex: number;
+  sentAt?: { seconds: number } | null; repliedAt?: { seconds: number } | null;
+}
+
+const REC_STATUS: Record<string, { label: string; cls: string }> = {
+  pending: { label: 'في الطابور', cls: 'text-slate-500' },
+  sending: { label: 'بيتبعت…', cls: 'text-blue-600' },
+  sent: { label: 'اتبعت', cls: 'text-emerald-600' },
+  failed: { label: 'فشل', cls: 'text-red-600' },
+  skipped: { label: 'اتخطى', cls: 'text-amber-600' },
+};
+
+const SKIP_LABEL: Record<string, string> = {
+  own_company_number: 'رقم بتاعنا',
+  staff_number: 'موظف',
+  opted_out: 'قال «قف»',
+  active_conversation: 'محادثة شغالة دلوقتي',
+  recent_campaign: 'اتبعتله حملة قريب',
+  open_task: 'عنده مهمة شغالة',
+  guards_unavailable: 'تعذّر التحقق — هيتعاد',
+  empty_render: 'القالب طلع فاضي',
+};
+
+function fmtTime(ts?: { seconds: number } | null): string {
+  if (!ts?.seconds) return '—';
+  return new Date(ts.seconds * 1000).toLocaleString('ar-EG', {
+    timeZone: 'Africa/Cairo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
+  });
+}
+
 const EMPTY_VARIANT = (i: number): Variant => ({ id: `v${i}`, text: '', buttons: [] });
 
 export default function GatewayCampaignsPage() {
@@ -121,6 +154,26 @@ export default function GatewayCampaignsPage() {
   const [hourEnd, setHourEnd] = useState(21);
   const [preview, setPreview] = useState<PreviewResult | null>(null);
   const [previewing, setPreviewing] = useState(false);
+
+  // شاشة المستلمين — بتتفتح على حملة واحدة بالضغط، فمفيش تحميل زيادة قبل الطلب
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [recipients, setRecipients] = useState<Recipient[]>([]);
+  const [recLoading, setRecLoading] = useState(false);
+
+  const toggleRecipients = async (id: string) => {
+    if (openId === id) { setOpenId(null); setRecipients([]); return; }
+    setOpenId(id); setRecipients([]); setRecLoading(true);
+    try {
+      const res = await apiFetch(`/api/waha/campaigns/${id}`);
+      const data = await res.json();
+      if (!res.ok) { setErr(data.error || 'تعذّر تحميل المستلمين'); return; }
+      setRecipients(data.recipients || []);
+    } catch {
+      setErr('تعذّر الاتصال بالخادم');
+    } finally {
+      setRecLoading(false);
+    }
+  };
 
   useEffect(() => {
     if (!userLoading && (!user || userRole !== 'admin')) router.push('/dashboard');
@@ -535,8 +588,81 @@ export default function GatewayCampaignsPage() {
                       {c.stats.failed > 0 && <span className="text-red-600">فشل {c.stats.failed}</span>}
                       {c.stats.replied > 0 && <span className="text-emerald-600">رد {c.stats.replied}</span>}
                       <span>من {c.stats.total}</span>
+                      <button
+                        type="button"
+                        onClick={() => toggleRecipients(c.id)}
+                        className="text-cyan-600 underline-offset-2 hover:underline dark:text-cyan-400"
+                      >
+                        {openId === c.id ? 'إخفاء المستلمين' : 'مين اتبعتله؟'}
+                      </button>
                     </div>
                   </>
+                )}
+
+                {openId === c.id && (
+                  <div className="mt-3 rounded-lg border bg-slate-50 dark:bg-slate-900/40">
+                    {recLoading ? (
+                      <div className="flex h-20 items-center justify-center"><Loader2 className="h-5 w-5 animate-spin" /></div>
+                    ) : recipients.length === 0 ? (
+                      <div className="p-3 text-center text-[12px] text-muted-foreground">مفيش مستلمين</div>
+                    ) : (
+                      <div className="max-h-[420px] overflow-y-auto">
+                        <table className="w-full text-[11px]">
+                          <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800">
+                            <tr className="text-right">
+                              <th className="p-2 font-medium">الاسم</th>
+                              <th className="p-2 font-medium">الرقم</th>
+                              <th className="p-2 font-medium">الحالة</th>
+                              <th className="p-2 font-medium">العرض</th>
+                              <th className="p-2 font-medium">الوقت</th>
+                              <th className="p-2 font-medium"></th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {recipients.map((r) => (
+                              <tr key={r.id} className="border-t border-slate-200 dark:border-slate-800">
+                                <td className="p-2">
+                                  {r.name || <span className="text-muted-foreground">بلا اسم</span>}
+                                  {r.repliedAt && <span className="mr-1 text-emerald-600">💬</span>}
+                                </td>
+                                {/* مفيش رقم = عميل واتساب مش كاشف رقمه (عنوان lid) —
+                                    الإرسال بيشتغل عادي، بس الرقم نفسه مش متاح لينا. */}
+                                <td className="p-2 font-mono text-[10px] text-muted-foreground" dir="ltr">
+                                  {r.phone || '—'}
+                                </td>
+                                <td className={`p-2 ${REC_STATUS[r.status]?.cls || ''}`}>
+                                  {REC_STATUS[r.status]?.label || r.status}
+                                  {r.skipReason && (
+                                    <span className="block text-[10px] text-muted-foreground">
+                                      {SKIP_LABEL[r.skipReason] || r.skipReason}
+                                    </span>
+                                  )}
+                                  {r.error && <span className="block text-[10px] text-red-500">{r.error.slice(0, 60)}</span>}
+                                </td>
+                                <td className="p-2">{r.variantIndex + 1}</td>
+                                <td className="p-2 text-muted-foreground">{fmtTime(r.sentAt)}</td>
+                                <td className="p-2">
+                                  {r.conversationId && (
+                                    <Link
+                                      href={`/dashboard/whatsapp?conversation=${encodeURIComponent(r.conversationId)}`}
+                                      className="text-cyan-600 hover:underline dark:text-cyan-400"
+                                    >
+                                      افتح المحادثة
+                                    </Link>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                        {recipients.length >= 100 && (
+                          <div className="p-2 text-center text-[10px] text-muted-foreground">
+                            بيعرض أول 100 صف
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
             );
