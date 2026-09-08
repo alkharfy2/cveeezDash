@@ -124,8 +124,20 @@ export async function runCampaignTick(): Promise<TickResult> {
     // `fleetNextSendAt` القديم ويعدّوا، فتطلع رسالتين ورا بعض من رقم شخصي —
     // وهو بالظبط نمط التسارع اللي الميزة دي كلها متبنية عشان تتجنبه.
     // الحجز هنا معاملة: بيقرا ويكتب في خطوة واحدة، فواحد بس بيكسب.
-    const gapSec = campaign.pacing.minGapSec
-      + Math.floor(Math.random() * Math.max(1, campaign.pacing.maxGapSec - campaign.pacing.minGapSec + 1));
+    // ⚠️ الفجوة **بتتقسّم على عدد الأرقام**، وده إصلاح لعيب تصميمي حقيقي:
+    //
+    // فيه فجوتين — واحدة على الرقم الواحد (اللي بتحمي من الحظر فعلاً، لأن الحظر
+    // بينزل على الرقم) وواحدة على الفليت كله (بتمنع رشقة من كل الأرقام مرة واحدة
+    // على نفس الـIP). النسخة الأولى كانت بتطبّق فجوة الفليت **ثابتة** مهما كان عدد
+    // الأرقام، فإضافة أرقام مكانتش بتزوّد السرعة خالص — 4 أرقام كانت هتديك نفس
+    // معدّل الرقم الواحد. وده خلّى العجلة الدوارة بلا فايدة عمليًا.
+    //
+    // القسمة بتخلي كل رقم يحافظ على إيقاعه البطيء الآمن، والفليت ككل يشتغل
+    // بالتوازي. الأرضية 60 ثانية عشان مهما زادت الأرقام ما يحصلش رشقة.
+    const activeNumbers = Math.max(1, sessions.length);
+    const scaledMin = Math.max(60, Math.floor(campaign.pacing.minGapSec / activeNumbers));
+    const scaledMax = Math.max(scaledMin, Math.floor(campaign.pacing.maxGapSec / activeNumbers));
+    const gapSec = scaledMin + Math.floor(Math.random() * Math.max(1, scaledMax - scaledMin + 1));
     const wonFleetSlot = await claimFleetSlot(pacerRef, gapSec);
     if (!wonFleetSlot) return idle('fleet_gap_lost_race');
 

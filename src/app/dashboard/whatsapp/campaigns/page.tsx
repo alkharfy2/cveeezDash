@@ -150,6 +150,7 @@ export default function GatewayCampaignsPage() {
   const [minGap, setMinGap] = useState(600);
   const [maxGap, setMaxGap] = useState(1200);
   const [dailyCap, setDailyCap] = useState(30);
+  const [perNumberGap, setPerNumberGap] = useState(1800); // ثواني — المتحكم الحقيقي في السرعة
   const [hourStart, setHourStart] = useState(10);
   const [hourEnd, setHourEnd] = useState(21);
   const [preview, setPreview] = useState<PreviewResult | null>(null);
@@ -214,13 +215,13 @@ export default function GatewayCampaignsPage() {
     // برقم واحد، فجوة الرقم هي المسيطرة — والتقدير القديم كان بيحسب بفجوة
     // الفليت بس فبيقول «يوم» والحقيقة يومين. والسقف اليومي بيقصّ الاتنين.
     const fleetGapMin = (minGap + maxGap) / 2 / 60;
-    const perNumberGapMin = 30; // perNumberMinGapSec الافتراضي
+    const perNumberGapMin = perNumberGap / 60;
     const effectiveGapMin = Math.max(fleetGapMin, perNumberGapMin / numbers);
     const byPace = Math.floor((hoursPerDay * 60) / effectiveGapMin);
     const byCap = dailyCap * numbers;
     const perDay = Math.max(1, Math.min(byPace, byCap));
     return Math.ceil(preview.total / perDay);
-  }, [preview?.total, hourStart, hourEnd, minGap, maxGap, labels.length, dailyCap]);
+  }, [preview?.total, hourStart, hourEnd, minGap, maxGap, labels.length, dailyCap, perNumberGap]);
 
   const runPreview = async () => {
     if (labels.length === 0) { setErr('اختار رقم واحد على الأقل'); return; }
@@ -251,7 +252,7 @@ export default function GatewayCampaignsPage() {
         body: JSON.stringify({
           name, brandId: 'cveeez', mode: labels.length > 1 ? 'rotate' : 'single',
           variants, salutations,
-          pacing: { minGapSec: minGap, maxGapSec: maxGap, perNumberDailyCap: dailyCap, allowedHours: { start: hourStart, end: hourEnd } },
+          pacing: { minGapSec: minGap, maxGapSec: maxGap, perNumberDailyCap: dailyCap, perNumberMinGapSec: perNumberGap, allowedHours: { start: hourStart, end: hourEnd } },
           audience: { numberLabels: labels, lastActivityDays: null, maxRecipients, includeUnimported: true },
         }),
       });
@@ -445,6 +446,15 @@ export default function GatewayCampaignsPage() {
             <div>
               <label className="text-[11px] font-medium">سقف يومي لكل رقم</label>
               <Input type="number" value={dailyCap} onChange={(e) => setDailyCap(Number(e.target.value))} />
+            </div>
+            <div>
+              <label className="text-[11px] font-medium">فجوة نفس الرقم (دقيقة)</label>
+              <Input
+                type="number"
+                value={Math.round(perNumberGap / 60)}
+                onChange={(e) => setPerNumberGap(Math.max(300, Number(e.target.value) * 60))}
+              />
+              <p className="mt-0.5 text-[10px] text-muted-foreground">دي المتحكم الحقيقي في السرعة</p>
             </div>
             <div>
               <label className="text-[11px] font-medium">من ساعة</label>
