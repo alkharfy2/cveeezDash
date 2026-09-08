@@ -5,7 +5,7 @@ import { logActivityAdmin } from '@/lib/activity-logger-admin';
 import { buildRecipients } from '@/lib/gateway/campaign-store';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60; // بناء الجمهور + كتابة مئات المستندات
+export const maxDuration = 300; // 4 أرقام × قوايم شاتات + كتابة مئات المستندات — القياس الفعلي عدّى الـ60
 
 /**
  * POST /api/waha/campaigns/[id]/build — بيحوّل الفلاتر لمستلمين فعليين.

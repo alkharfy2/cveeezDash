@@ -151,6 +151,7 @@ export default function GatewayCampaignsPage() {
   const [maxGap, setMaxGap] = useState(1200);
   const [dailyCap, setDailyCap] = useState(30);
   const [perNumberGap, setPerNumberGap] = useState(1800); // ثواني — المتحكم الحقيقي في السرعة
+  const [source, setSource] = useState<'gateway' | 'official_first_contact'>('gateway');
   const [hourStart, setHourStart] = useState(10);
   const [hourEnd, setHourEnd] = useState(21);
   const [preview, setPreview] = useState<PreviewResult | null>(null);
@@ -253,7 +254,7 @@ export default function GatewayCampaignsPage() {
           name, brandId: 'cveeez', mode: labels.length > 1 ? 'rotate' : 'single',
           variants, salutations,
           pacing: { minGapSec: minGap, maxGapSec: maxGap, perNumberDailyCap: dailyCap, perNumberMinGapSec: perNumberGap, allowedHours: { start: hourStart, end: hourEnd } },
-          audience: { numberLabels: labels, lastActivityDays: null, maxRecipients, includeUnimported: true },
+          audience: { source, numberLabels: labels, lastActivityDays: source === 'official_first_contact' ? 180 : null, maxRecipients, includeUnimported: true, firstContactDailyCap: 5 },
         }),
       });
       const data = await res.json();
@@ -341,6 +342,32 @@ export default function GatewayCampaignsPage() {
           <div>
             <label className="text-[12px] font-medium">اسم الحملة (داخلي)</label>
             <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="مثلاً: عرض سبتمبر — رقم 38" />
+          </div>
+
+          <div>
+            <label className="text-[12px] font-medium">مصدر الجمهور</label>
+            <div className="mt-1 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setSource('gateway')}
+                className={`rounded-full border px-3 py-1 text-[12px] ${source === 'gateway' ? 'border-emerald-500 bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200' : 'border-slate-300 dark:border-slate-700'}`}
+              >ناس كلّمت رقم البوابة</button>
+              <button
+                type="button"
+                onClick={() => setSource('official_first_contact')}
+                className={`rounded-full border px-3 py-1 text-[12px] ${source === 'official_first_contact' ? 'border-amber-500 bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200' : 'border-slate-300 dark:border-slate-700'}`}
+              >⚠️ رسايل أولى — جمهور الرقم الرسمي</button>
+            </div>
+            {source === 'official_first_contact' && (
+              <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-2 text-[11px] leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+                دول <b>عمرهم ما كلّموا رقم البوابة</b> — هيشوفوا رقم مجهول. ده أعلى سلوك
+                خطورة على الرقم. عشان كده:
+                <br />• سطر تعريف <b>إجباري</b> بيتحط قبل نصك (بيقول إحنا مين وإنهم كلمونا على الرسمي)
+                <br />• سقف يومي <b>منفصل</b> عن السقف العادي، بحد أقصى {10} لكل رقم
+                <br />• <b>تسخين إجباري</b>: رقم جديد بياخد 3/يوم ويوصل للسقف على أسبوعين
+                <br />• ابدأ بـ<b>50 كحد أقصى</b> وراقب نسبة «مـوصلتش» قبل ما توسّع
+              </div>
+            )}
           </div>
 
           <div>

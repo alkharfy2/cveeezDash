@@ -67,6 +67,12 @@ export async function POST(request: NextRequest) {
     imageUrl: body.imageUrl ? String(body.imageUrl).slice(0, 500) : null,
     pacing: (body.pacing || {}) as Record<string, never>,
     audience: {
+      // `official_first_contact` = ناس عمرهم ما كلّموا رقم البوابة. نوع خطر مختلف
+      // وليه حراسات إجبارية في `campaign-first-contact.ts` — أي قيمة تانية بتتجاهل.
+      source: audienceRaw.source === 'official_first_contact'
+        ? ('official_first_contact' as const)
+        : ('gateway' as const),
+      firstContactDailyCap: Math.min(10, Math.max(1, Number(audienceRaw.firstContactDailyCap) || 5)),
       numberLabels: (Array.isArray(audienceRaw.numberLabels) ? audienceRaw.numberLabels : [])
         .map((l) => String(l).trim()).filter(Boolean).slice(0, 10),
       tiers: Array.isArray(audienceRaw.tiers)

@@ -422,19 +422,33 @@ export async function buildCampaignAudience(
   let wahaListUsable = false;
   let scanned = 0;
 
-  for (const [label, sessions] of sessionsByLabel) {
-    const liveSession = sessions.find((s) => s.live);
+  // ⚠️ جلب قوايم الشاتات **بالتوازي** لكل رقم.
+  // القياس على 4 أرقام: تسلسلي = 64 ثانية، والراوت حدّه 60 — يعني بناء جمهور
+  // على كل الأرقام كان بيقع بمهلة قبل ما يخلّص. كل نداء بيروح لسيرفر WAHA
+  // مستقل عن التاني، فالتوازي هنا مجاني وبيرجّعها لحوالي 15 ثانية.
+  const labelFetches = await Promise.all(
+    [...sessionsByLabel].map(async ([label, sessions]) => {
+      const liveSession = sessions.find((s) => s.live);
+      if (!liveSession) {
+        return { label, liveSession: null, rows: [] as WahaChatOverviewRow[], truncated: false, error: null as string | null };
+      }
+      if (!filter.includeUnimported || !isWahaConfigured()) {
+        return { label, liveSession, rows: [] as WahaChatOverviewRow[], truncated: false, error: null as string | null };
+      }
+      const res = await wahaListChatOverviews(liveSession.name);
+      return { label, liveSession, ...res };
+    }),
+  );
+
+  if (filter.includeUnimported && !isWahaConfigured()) {
+    warnings.push('WAHA مش متظبط على السيرفر — الجهات المستوردة اتساببت');
+  }
+
+  for (const { label, liveSession, rows, truncated, error } of labelFetches) {
     if (!liveSession) {
       warnings.push(`الرقم «${label}» مفيش جلسة شغالة — مش هينفع يبعت`);
       continue;
     }
-    if (!filter.includeUnimported) continue;
-    if (!isWahaConfigured()) {
-      warnings.push('WAHA مش متظبط على السيرفر — الجهات المستوردة اتساببت');
-      continue;
-    }
-
-    const { rows, truncated, error } = await wahaListChatOverviews(liveSession.name);
     if (rows.length > 0 && !error && !truncated) wahaListUsable = true;
     if (error) warnings.push(`الرقم «${label}»: WAHA رجّع خطأ (${error}) — القايمة ممكن تكون ناقصة`);
     if (truncated) warnings.push(`الرقم «${label}»: القايمة اتقطعت قبل ما تخلص`);

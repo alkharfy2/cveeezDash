@@ -19,6 +19,7 @@ import { claimNumberSendSlot, cairoHour, cairoWeekday, recordGatewayAutoSendFail
 import { renderCampaignMessage } from './campaign-template';
 import { bumpCampaignStats, CAMPAIGNS_COLLECTION, RECIPIENTS_SUBCOLLECTION, setCampaignStatus } from './campaign-store';
 import { ACTIVE_CONVERSATION_MS, CAMPAIGN_COOLDOWN_MS, loadGlobalExclusionSets, loadOwnAddressKeys, audienceKey } from './campaign-audience';
+import { checkCampaignDelivery } from './campaign-delivery';
 import { normalizePhoneForConversationId } from './normalize';
 import type { GatewayCampaign, GatewayCampaignRecipient } from '../types/gateway-campaigns';
 
@@ -116,6 +117,9 @@ export async function runCampaignTick(): Promise<TickResult> {
 
     // المستلمين اللي علقوا في «sending» بيرجعوا للطابور قبل أي حاجة
     await reapStuckClaims(campaign.id);
+    // كشف البلوك: دفعة صغيرة كل نبضة. بيقف الحملة لو الرسايل مبقتش بتوصل —
+    // ده الإنذار المبكر الوحيد اللي عندنا على إن الناس بتحظر الرقم.
+    await checkCampaignDelivery(campaign.id);
 
     // ── 3) حجز فجوة الفليت **ذرّيًا** ────────────────────────────────────────
     //
@@ -380,6 +384,28 @@ async function sendOneForSession(
       continue;
     }
 
+    // ── رسالة أولى: سطر تعريف إجباري + سقف منفصل ───────────────────────────
+    //
+    // المستلم ده عمره ما كلّم الرقم ده. من غير سطر التعريف، هو بيشوف **رقم
+    // مجهول** بيبعتله كلام تجاري — وده أعلى سلوك خطورة في أدبيات حظر واتساب،
+    // والبلاغات هي إشارة الحظر رقم واحد. السطر مش قابل للتعديل من الواجهة عن قصد.
+    const isFirstContact = (r as GatewayCampaignRecipient).isFirstContact === true;
+    let messageText = rendered.text;
+    if (isFirstContact) {
+      const { FIRST_CONTACT_INTRO, claimFirstContactSlot } = await import('./campaign-first-contact');
+      messageText = `${FIRST_CONTACT_INTRO}\n\n${rendered.text}`;
+
+      // سقف منفصل تمامًا عن السقف العادي — الرقم بيتحاسب مرتين عن قصد.
+      const fc = await claimFirstContactSlot({
+        session,
+        configuredCap: campaign.audience.firstContactDailyCap ?? 5,
+      });
+      if (!fc.allowed) {
+        await claimed.ref.update({ status: 'pending', claimedAt: null }).catch(() => {});
+        return { sent: 0, skipped, failed: 0, reason: `fc_${fc.reason}`, campaignId: campaign.id, session };
+      }
+    }
+
     // ── حجز خانة الرقم — آخر خطوة قبل الإرسال ───────────────────────────────
     //
     // الترتيب ده مقصود: العدّاد اليومي مشترك مع الـAI، ولو حجزناه قبل التحقق
@@ -402,7 +428,7 @@ async function sendOneForSession(
     let sentSession = session;
 
     try {
-      messageId = await deliver(session, r.address, rendered.text, imageUrl);
+      messageId = await deliver(session, r.address, messageText, imageUrl);
     } catch (e) {
       // شيل رقم وضيفه تاني = اسم جلسة جديد، والمستلمين لسه شايلين القديم. بندوّر
       // على الجلسة الحيّة بنفس الليبل بدل ما نفشل الحملة كلها.
@@ -410,7 +436,7 @@ async function sendOneForSession(
         const live = await findLiveSessionForLabel(r.numberLabel, session);
         if (live) {
           try {
-            messageId = await deliver(live, r.address, rendered.text, imageUrl);
+            messageId = await deliver(live, r.address, messageText, imageUrl);
             sentSession = live;
           } catch (e2) {
             return await failRecipient(claimed.ref, campaign, session, e2, skipped);
@@ -442,11 +468,11 @@ async function sendOneForSession(
         customerPhone: normalizePhoneForConversationId(r.phone),
         customerLid: r.address.includes('@lid') ? r.address : null,
         conversationId: r.conversationId,
-        text: rendered.text,
+        text: messageText,
         providerMessageId: messageId || '',
         sentBy: 'campaign-system',
         sentByName: `حملة: ${campaign.name}`,
-        ...(imageUrl ? { mediaType: 'image' as const, mediaUrl: imageUrl, caption: rendered.text } : {}),
+        ...(imageUrl ? { mediaType: 'image' as const, mediaUrl: imageUrl, caption: messageText } : {}),
       });
     } catch (e) {
       console.error('[campaign-engine] outbound mirror failed (message WAS delivered)', e);

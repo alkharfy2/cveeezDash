@@ -8,7 +8,7 @@ import type { AudienceTier, GatewayCampaignVariant } from '@/lib/types/gateway-c
 const VALID_TIERS: AudienceTier[] = ['inbound_last', 'outbound_last', 'no_history'];
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60; // بناء الجمهور بيمشي على WAHA بالصفحات (~7ث على 600 محادثة)
+export const maxDuration = 300; // 4 أرقام × قوايم شاتات + كتابة مئات المستندات — القياس الفعلي عدّى الـ60
 
 /**
  * POST /api/waha/campaigns/preview — **قراءة فقط**: بيحسب الجمهور ويرسم عيّنات حقيقية.

@@ -7,7 +7,7 @@
 
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
-import { buildCampaignAudience } from './campaign-audience';
+import { buildCampaignAudience, resolveSessionsForLabels } from './campaign-audience';
 import { validateVariant } from './campaign-template';
 import type {
   GatewayCampaign,
@@ -274,10 +274,30 @@ export async function buildRecipients(campaignId: string): Promise<BuildResult> 
 async function buildRecipientsLocked(campaignId: string, campaign: GatewayCampaign): Promise<BuildResult> {
   const db = getAdminDb();
 
-  const audience = await buildCampaignAudience({
-    ...campaign.audience,
-    maxRecipients: Math.min(MAX_CAMPAIGN_RECIPIENTS, campaign.audience.maxRecipients),
-  });
+  const isFirstContact = campaign.audience.source === 'official_first_contact';
+
+  // مصدرين مختلفين تمامًا: شاتات البوابة (ناس كلّموا الرقم ده) مقابل محادثات
+  // القناة الرسمية (ناس عمرهم ما كلّموا الرقم ده). التاني نوع خطر مختلف وليه
+  // حراسات خاصة — شوف `campaign-first-contact.ts`.
+  const audience = isFirstContact
+    ? await (async () => {
+        const { buildFirstContactAudience } = await import('./campaign-first-contact');
+        const byLabel = await resolveSessionsForLabels(campaign.audience.numberLabels);
+        const live: Array<{ name: string; label: string }> = [];
+        for (const [label, list] of byLabel) {
+          const s = list.find((x) => x.live);
+          if (s) live.push({ name: s.name, label });
+        }
+        return buildFirstContactAudience({
+          sessions: live,
+          maxRecipients: Math.min(MAX_CAMPAIGN_RECIPIENTS, campaign.audience.maxRecipients),
+          lastActivityDays: campaign.audience.lastActivityDays ?? 180,
+        });
+      })()
+    : await buildCampaignAudience({
+        ...campaign.audience,
+        maxRecipients: Math.min(MAX_CAMPAIGN_RECIPIENTS, campaign.audience.maxRecipients),
+      });
 
   const ref = db.collection(CAMPAIGNS_COLLECTION).doc(campaignId);
   const recipientsRef = ref.collection(RECIPIENTS_SUBCOLLECTION);
@@ -307,12 +327,17 @@ async function buildRecipientsLocked(campaignId: string, campaign: GatewayCampai
       // الحملة، اسم الجلسة بيتغيّر والإصلاح التلقائي بيدوّر على الجلسة الحيّة
       // **بالليبل**. من غيره كان بيرجّع null وكل الباقي يفشل.
       numberLabel: entry.numberLabel,
+      // العلم ده بيتقري وقت الإرسال: بيفرض سطر التعريف وبيستهلك السقف المنفصل
+      isFirstContact,
       tier: entry.tier,
       variantIndex: i % V,
       salutationIndex: Math.floor(i / V) % S,
       // البذرة ثابتة لكل مستلم في الحملة دي → المعاينة = المُرسَل بالحرف
       seed: `${campaignId}:${entry.conversationId}`,
       status: 'pending',
+      // null صراحةً (مش undefined) عشان استعلام كشف البلوك يلاقيه:
+      // Firestore مبيرجّعش المستندات اللي الحقل ناقص فيها خالص.
+      deliveryState: null,
       createdAt: Timestamp.now(),
     });
     inBatch++;

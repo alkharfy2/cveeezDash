@@ -54,7 +54,17 @@ export interface GatewayCampaignPacing {
   allowedWeekdays?: number[];
 }
 
+/** مصدر الجمهور: شاتات البوابة نفسها، ولا محادثات القناة الرسمية (رسايل أولى). */
+export type CampaignAudienceSource = 'gateway' | 'official_first_contact';
+
 export interface GatewayCampaignAudienceFilter {
+  /**
+   * الافتراضي `gateway`. `official_first_contact` = ناس كلّموا القناة الرسمية
+   * وعمرهم ما كلّموا رقم البوابة — **نوع خطر مختلف**، شوف `campaign-first-contact.ts`.
+   */
+  source?: CampaignAudienceSource;
+  /** سقف يومي منفصل للرسايل الأولى لكل رقم — **بره** السقف العادي. */
+  firstContactDailyCap?: number;
   /** ليبلات الأرقام (63/99/501/38) — **مش** أسماء الجلسات، عشان الجلسات القديمة تتلم كمان. */
   numberLabels: string[];
   /** الشرايح المسموح بيها. فاضية = كلها. */
@@ -131,6 +141,8 @@ export interface GatewayCampaignRecipient {
   sessionAssigned: string;
   /** ليبل الرقم (63/99/…) — بيستخدم للإصلاح لو الجلسة اتغيّر اسمها. */
   numberLabel?: string;
+  /** رسالة أولى: العميل عمره ما كلّم الرقم ده. بتفرض سطر تعريف + سقف منفصل. */
+  isFirstContact?: boolean;
   tier: AudienceTier;
   variantIndex: number;
   salutationIndex: number;

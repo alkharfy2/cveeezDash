@@ -13,6 +13,25 @@ function isAdmin(auth: Op): boolean {
   return auth.role === 'admin';
 }
 
+/**
+ * بيحوّل `http://user:pass@host:port` لشكل `config.proxy` اللي WAHA بيفهمه.
+ * بيرجّع `undefined` لو الصيغة غلط — أحسن من إننا نبعت إعداد بايظ ونفشل الربط.
+ */
+function parseProxyUrl(raw: string): { server: string; username?: string; password?: string } | undefined {
+  try {
+    const u = new URL(raw);
+    if (!u.hostname) return undefined;
+    return {
+      server: `${u.hostname}:${u.port || (u.protocol === 'https:' ? '443' : '80')}`,
+      ...(u.username ? { username: decodeURIComponent(u.username) } : {}),
+      ...(u.password ? { password: decodeURIComponent(u.password) } : {}),
+    };
+  } catch {
+    console.error('[waha-sessions] WAHA_PROXY_* صيغته غلط — اتجاهل');
+    return undefined;
+  }
+}
+
 // GET /api/waha/sessions — list connected numbers (WAHA live status + our brand/label metadata).
 export async function GET(request: NextRequest) {
   const auth = await requireOperator(request);
@@ -82,8 +101,25 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // ── بروكسي لكل رقم (خطوة 4 من خطة التوسّع) ────────────────────────────────
+  //
+  // ⚠️ ليه ده مهم أكتر من أي تغيير مكتبة: كل أرقامنا دلوقتي على **VPS واحد بـIP
+  // واحد**، و Meta بتربط الحسابات بالـIP والبصمة وتعمل حظر متسلسل — يعني حظر رقم
+  // واحد ممكن ياخد الباقي معاه. البحث الأصلي للبوابة حدّد المعادلة الآمنة:
+  // **رقم واحد : بروكسي واحد : بصمة واحدة**.
+  //
+  // بيتقري من `WAHA_PROXY_<LABEL>` (مثلاً `WAHA_PROXY_38`) أو `WAHA_PROXY_DEFAULT`.
+  // الصيغة: `http://user:pass@host:port`. مفيش متغيّر = مفيش بروكسي (السلوك الحالي)،
+  // فالأرقام القايمة مش هتتأثر لحد ما المالك يظبط البروكسيهات.
+  const proxyUrl = (
+    process.env[`WAHA_PROXY_${label.replace(/[^A-Za-z0-9]/g, '').toUpperCase()}`] ||
+    process.env.WAHA_PROXY_DEFAULT ||
+    ''
+  ).trim();
+
   const config: Record<string, unknown> = {
     metadata: { brandId, label },
+    ...(proxyUrl ? { proxy: parseProxyUrl(proxyUrl) } : {}),
     webhooks: [
       {
         url: hookUrl,
