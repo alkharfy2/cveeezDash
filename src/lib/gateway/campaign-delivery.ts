@@ -67,7 +67,14 @@ export async function checkMessageDelivery(
 ): Promise<{ state: DeliveryState; ack: number | null }> {
   if (!providerMessageId) return { state: 'unknown', ack: null };
   try {
-    const msgs = await wahaFetchChatMessages(session, toWahaChatId(address), 25, CHECK_TIMEOUT_MS);
+    // 50 مش 25: رسالتنا لازم تكون لسه جوّه النافذة عشان نقرا حالتها. لو خرجت،
+    // بنرجّع `unknown` ومش بنعرف أبدًا إن الشخص ده حاظرنا.
+    //
+    // الحالة دي أندر مما تبدو: اللي بيحظرنا **بيبطل يكتب**، فالشات بيهدى ورسالتنا
+    // بتفضل قريبة من الآخر. اللي بيخلي الرسالة تخرج من النافذة هو شات **نشط** —
+    // يعني بالظبط الحالة اللي محدش فيها حاظرنا. بس النافذة الأوسع بتقفل الحالة
+    // النادرة اللي حد بيكتب كتير وبعدين يحظر.
+    const msgs = await wahaFetchChatMessages(session, toWahaChatId(address), 50, CHECK_TIMEOUT_MS);
     if (!Array.isArray(msgs) || msgs.length === 0) return { state: 'unknown', ack: null };
     const mine = msgs.find((m) => {
       const id = (m as { id?: unknown }).id;

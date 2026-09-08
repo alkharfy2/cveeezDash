@@ -170,10 +170,22 @@ export async function buildFirstContactAudience(params: {
   // كل الأرقام اللي ليها **أي** خيط على البوابة — دول مش «أولى» أصلاً
   const gatewayPhones = new Set<string>();
   try {
-    const gw = await db.collection('gateway_conversations').select('clientPhone').get();
+    // ⚠️ القراءة دي بتكلّف قراءة لكل محادثة بوابة (926 دلوقتي). `select()` بتقلّل
+    // حجم البيانات **مش** عدد القراءات المحسوبة. والسقف هنا حارس تكلفة: لو
+    // اتخطّى، بنحذّر بصوت عالي بدل ما نكمّل بقايمة استبعاد ناقصة — لأن القايمة
+    // الناقصة معناها إن حد بيكلمنا على البوابة يوصله «حضرتك كلمتنا على الرسمي».
+    const GATEWAY_SCAN_CAP = 5000;
+    const gw = await db.collection('gateway_conversations')
+      .select('clientPhone').limit(GATEWAY_SCAN_CAP).get();
     for (const d of gw.docs) {
       const p = normalizePhoneForConversationId(d.data().clientPhone as string | undefined);
       if (p) gatewayPhones.add(p);
+    }
+    if (gw.size >= GATEWAY_SCAN_CAP) {
+      warnings.push(
+        `⚠️ محادثات البوابة عدّت ${GATEWAY_SCAN_CAP} — قايمة الاستبعاد ناقصة، ` +
+        'وممكن حد بيكلمنا على البوابة يوصله «رسالة أولى». راجع الكود قبل ما تكمّل.',
+      );
     }
   } catch (e) {
     // من غير القايمة دي ممكن نبعت «رسالة أولى» لحد بيكلمنا على البوابة أصلاً —
