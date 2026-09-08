@@ -22,14 +22,37 @@ import { wahaFetchChatMessages } from './waha-client';
 import { toWahaChatId } from './normalize';
 import { CAMPAIGNS_COLLECTION, RECIPIENTS_SUBCOLLECTION, setCampaignStatus } from './campaign-store';
 
-/** قبل كده الرسالة لسه ممكن تكون في الطريق — التليفون مقفول مثلاً. */
-const ACK_GRACE_MS = 3 * 60 * 60 * 1000;
-/** كام مستلم نفحص في النبضة الواحدة (كل واحد = نداء WAHA). */
-const CHECKS_PER_TICK = 4;
-/** نسبة «مش متسلّمة» اللي توقف الحملة. أقل من 2% هي عتبة تدمير التقييم، فـ8%
- *  مع عيّنة صغيرة معناها إن حاجة اتكسرت فعلاً مش إحصائية عادية. */
-const UNDELIVERED_HALT_RATE = 0.08;
-const UNDELIVERED_MIN_SAMPLE = 12;
+/**
+ * قبل كده الرسالة لسه ممكن تكون في الطريق.
+ *
+ * 12 ساعة مش 3: أكتر سبب لرسالة «مـوصلتش» هو **تليفون مقفول**، مش بلوك. 3 ساعات
+ * كانت هتخلي أي حد نايم أو بطاريته فاضية يتحسب حظر.
+ */
+const ACK_GRACE_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * كام مستلم نفحص في النبضة الواحدة.
+ *
+ * ⚠️ اتنين مش أربعة، والمهلة 8 ثواني مش 12: النبضة كلها حدها 60 ثانية على Vercel،
+ * وفيها كمان الإرسال نفسه (بتأخير بشري لحد ~20ث). 4 فحوص × 12ث = 48ث لوحدهم،
+ * يعني نبضة واحدة بطيئة كانت هتاكل الميزانية وتموت قبل ما تبعت.
+ */
+const CHECKS_PER_TICK = 2;
+const CHECK_TIMEOUT_MS = 8000;
+
+/**
+ * عتبة الإيقاف.
+ *
+ * ⚠️ الأرقام دي اتظبطت بعد ما اكتشفت إن النسخة الأولى (8% على عيّنة 12) كانت
+ * **بتوقف الحملة بشخص واحد**: 1÷12 = 8.3% ≥ 8%. واحد تليفونه مقفول = الحملة كلها
+ * تقف. القياس بطبيعته مشوّش (تليفون مقفول، رقم اتغيّر)، فالعتبة لازم تكون عند حد
+ * «حاجة اتكسرت بوضوح» مش عند التذبذب الطبيعي. 1 من كل 5 مش بتوصل = كسر حقيقي.
+ */
+const UNDELIVERED_HALT_RATE = 0.20;
+const UNDELIVERED_MIN_SAMPLE = 25;
+
+/** بعد كام محاولة فاشلة نسيب المستلم في حاله بدل ما نعيد الفحص للأبد. */
+const MAX_UNKNOWN_ATTEMPTS = 3;
 
 export type DeliveryState = 'delivered' | 'undelivered' | 'unknown';
 
@@ -44,7 +67,7 @@ export async function checkMessageDelivery(
 ): Promise<{ state: DeliveryState; ack: number | null }> {
   if (!providerMessageId) return { state: 'unknown', ack: null };
   try {
-    const msgs = await wahaFetchChatMessages(session, toWahaChatId(address), 25, 12000);
+    const msgs = await wahaFetchChatMessages(session, toWahaChatId(address), 25, CHECK_TIMEOUT_MS);
     if (!Array.isArray(msgs) || msgs.length === 0) return { state: 'unknown', ack: null };
     const mine = msgs.find((m) => {
       const id = (m as { id?: unknown }).id;
@@ -71,11 +94,13 @@ export async function checkCampaignDelivery(campaignId: string): Promise<void> {
   const db = getAdminDb();
   const cutoff = Timestamp.fromMillis(Date.now() - ACK_GRACE_MS);
 
+  const recipientsRef = db
+    .collection(CAMPAIGNS_COLLECTION).doc(campaignId)
+    .collection(RECIPIENTS_SUBCOLLECTION);
+
   let due;
   try {
-    due = await db
-      .collection(CAMPAIGNS_COLLECTION).doc(campaignId)
-      .collection(RECIPIENTS_SUBCOLLECTION)
+    due = await recipientsRef
       .where('status', '==', 'sent')
       .where('deliveryState', '==', null)
       .limit(CHECKS_PER_TICK)
@@ -84,7 +109,16 @@ export async function checkCampaignDelivery(campaignId: string): Promise<void> {
     // الفهرس مش موجود أو استعلام فشل — الفحص ده تحسين، مايوقفش الحملة
     return;
   }
-  if (due.empty) return;
+
+  if (due.empty) {
+    // ⚠️ Firestore بيعتبر `null` **قيمة حقيقية**: المستندات اللي الحقل **ناقص**
+    // فيها خالص مش بترجع في الاستعلام ده. والمستلمين اللي اتبنوا قبل ما الميزة
+    // دي تتضاف مالهمش الحقل — يعني الحملة الشغالة دلوقتي كانت هتفضل بلا أي فحص
+    // توصيل للأبد، وإحنا فاكرين إن الحماية شغالة.
+    // بنداوي نفسنا: بنعلّم دفعة صغيرة بـ`null` والنبضة الجاية بتلقطهم.
+    await backfillDeliveryField(recipientsRef);
+    return;
+  }
 
   for (const doc of due.docs) {
     const r = doc.data() as {
@@ -102,8 +136,15 @@ export async function checkCampaignDelivery(campaignId: string): Promise<void> {
 
     const { state, ack } = await checkMessageDelivery(r.sessionAssigned, r.address, r.providerMessageId || '');
     if (state === 'unknown') {
-      // مانكتبش `unknown` كحالة نهائية — نسيبها `null` عشان تتعاد المحاولة
-      await doc.ref.update({ deliveryCheckedAt: Timestamp.now() }).catch(() => {});
+      // رسالتنا خرجت من نافذة آخر رسايل الشات، أو WAHA مردّش. بنعيد المحاولة —
+      // بس **بعدد محدود**: من غير العدّاد ده، نفس الشوية دول كانوا هيتفحصوا كل
+      // نبضة للأبد وياكلوا ميزانية النبضة من غير ما يوصلوا لنتيجة أبدًا.
+      const attempts = ((doc.data() as { deliveryUnknownAttempts?: number }).deliveryUnknownAttempts || 0) + 1;
+      await doc.ref.update(
+        attempts >= MAX_UNKNOWN_ATTEMPTS
+          ? { deliveryState: 'unknown', deliveryUnknownAttempts: attempts, deliveryCheckedAt: Timestamp.now() }
+          : { deliveryUnknownAttempts: attempts, deliveryCheckedAt: Timestamp.now() },
+      ).catch(() => {});
       continue;
     }
     await doc.ref.update({
@@ -116,6 +157,27 @@ export async function checkCampaignDelivery(campaignId: string): Promise<void> {
   await haltIfUndelivered(campaignId);
 }
 
+/**
+ * بيعلّم المستلمين القدام (اللي اتبنوا قبل ما الميزة تتضاف) بـ`deliveryState: null`
+ * عشان استعلام الفحص يقدر يلاقيهم. دفعة صغيرة كل نبضة — بيداوي نفسه بالتدريج.
+ */
+async function backfillDeliveryField(
+  recipientsRef: FirebaseFirestore.CollectionReference,
+): Promise<void> {
+  try {
+    const snap = await recipientsRef.where('status', '==', 'sent').limit(10).get();
+    if (snap.empty) return;
+    const missing = snap.docs.filter((d) => (d.data() as { deliveryState?: unknown }).deliveryState === undefined);
+    if (missing.length === 0) return;
+    const batch = recipientsRef.firestore.batch();
+    for (const d of missing) batch.update(d.ref, { deliveryState: null });
+    await batch.commit();
+    console.warn(`[campaign-delivery] backfilled deliveryState على ${missing.length} مستلم قديم`);
+  } catch (e) {
+    console.error('[campaign-delivery] backfill failed', e);
+  }
+}
+
 /** بيوقف الحملة لو نسبة «مش متسلّمة» بين اللي اتفحصوا عدّت الحد. */
 async function haltIfUndelivered(campaignId: string): Promise<void> {
   try {
@@ -123,7 +185,7 @@ async function haltIfUndelivered(campaignId: string): Promise<void> {
     const checked = await db
       .collection(CAMPAIGNS_COLLECTION).doc(campaignId)
       .collection(RECIPIENTS_SUBCOLLECTION)
-      .where('deliveryState', 'in', ['delivered', 'undelivered'])
+      .where('deliveryState', 'in', ['delivered', 'undelivered'])  // 'unknown' مستبعد عمدًا — مش دليل على حاجة
       .limit(200)
       .get();
     if (checked.size < UNDELIVERED_MIN_SAMPLE) return;

@@ -84,6 +84,9 @@ export async function runCampaignTick(): Promise<TickResult> {
     return am - bm;
   });
 
+  /** فحص التوصيل مرة واحدة لكل نبضة — بيكلّف نداءات WAHA. */
+  let deliveryChecked = false;
+
   const hour = cairoHour();
   if (hour < 0) return idle('cairo_hour_unknown'); // مش عارفين الوقت → مانبعتش
 
@@ -119,7 +122,14 @@ export async function runCampaignTick(): Promise<TickResult> {
     await reapStuckClaims(campaign.id);
     // كشف البلوك: دفعة صغيرة كل نبضة. بيقف الحملة لو الرسايل مبقتش بتوصل —
     // ده الإنذار المبكر الوحيد اللي عندنا على إن الناس بتحظر الرقم.
-    await checkCampaignDelivery(campaign.id);
+    //
+    // ⚠️ مرة واحدة في النبضة كلها، مش لكل حملة: اللفّة دي بتعدّي على كل الحملات
+    // الشغالة، وكل فحص بيكلّف نداء WAHA. مع كام حملة شغالة، الفحوص لوحدها كانت
+    // هتاكل الـ60 ثانية بتاعة النبضة قبل ما نبعت أي حاجة.
+    if (!deliveryChecked) {
+      deliveryChecked = true;
+      await checkCampaignDelivery(campaign.id);
+    }
 
     // ── 3) حجز فجوة الفليت **ذرّيًا** ────────────────────────────────────────
     //
@@ -389,21 +399,12 @@ async function sendOneForSession(
     // المستلم ده عمره ما كلّم الرقم ده. من غير سطر التعريف، هو بيشوف **رقم
     // مجهول** بيبعتله كلام تجاري — وده أعلى سلوك خطورة في أدبيات حظر واتساب،
     // والبلاغات هي إشارة الحظر رقم واحد. السطر مش قابل للتعديل من الواجهة عن قصد.
+    // سطر التعريف بيتحط دلوقتي (رسم بس، مفيش حجز) — الحجز بعد الخانة العادية.
     const isFirstContact = (r as GatewayCampaignRecipient).isFirstContact === true;
     let messageText = rendered.text;
     if (isFirstContact) {
-      const { FIRST_CONTACT_INTRO, claimFirstContactSlot } = await import('./campaign-first-contact');
+      const { FIRST_CONTACT_INTRO } = await import('./campaign-first-contact');
       messageText = `${FIRST_CONTACT_INTRO}\n\n${rendered.text}`;
-
-      // سقف منفصل تمامًا عن السقف العادي — الرقم بيتحاسب مرتين عن قصد.
-      const fc = await claimFirstContactSlot({
-        session,
-        configuredCap: campaign.audience.firstContactDailyCap ?? 5,
-      });
-      if (!fc.allowed) {
-        await claimed.ref.update({ status: 'pending', claimedAt: null }).catch(() => {});
-        return { sent: 0, skipped, failed: 0, reason: `fc_${fc.reason}`, campaignId: campaign.id, session };
-      }
     }
 
     // ── حجز خانة الرقم — آخر خطوة قبل الإرسال ───────────────────────────────
@@ -421,6 +422,24 @@ async function sendOneForSession(
       // رجّع المستلم للطابور: هو صالح، الرقم بس هو اللي مش فاضي دلوقتي
       await claimed.ref.update({ status: 'pending', claimedAt: null }).catch(() => {});
       return { sent: 0, skipped, failed: 0, reason: `slot_denied_${slot.reason}`, campaignId: campaign.id, session };
+    }
+
+    // ── خانة «الرسالة الأولى» — **بعد** الخانة العادية ───────────────────────
+    //
+    // ⚠️ الترتيب ده مهم: خانة الرسالة الأولى هي أندر مورد عندنا (3-10 في اليوم
+    // للرقم كله). لو حجزناها قبل الخانة العادية، أي رفض من العادية (سقف يومي،
+    // فجوة الرقم) كان بياكل خانة أولى من غير ما تتبعت أي رسالة — يعني يوم كامل
+    // من رصيد التسخين يضيع على نبضات مرفوضة.
+    if (isFirstContact) {
+      const { claimFirstContactSlot } = await import('./campaign-first-contact');
+      const fc = await claimFirstContactSlot({
+        session,
+        configuredCap: campaign.audience.firstContactDailyCap ?? 5,
+      });
+      if (!fc.allowed) {
+        await claimed.ref.update({ status: 'pending', claimedAt: null }).catch(() => {});
+        return { sent: 0, skipped, failed: 0, reason: `fc_${fc.reason}`, campaignId: campaign.id, session };
+      }
     }
 
     const imageUrl = variant.imageUrl || campaign.imageUrl || null;

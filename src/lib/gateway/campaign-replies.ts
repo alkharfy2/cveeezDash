@@ -103,12 +103,28 @@ export async function handleCampaignInbound(params: {
   // ── نسب الرد ────────────────────────────────────────────────────────────
   if (withinWindow && lc?.id) {
     try {
-      const snap = await db
+      let snap = await db
         .collection(CAMPAIGNS_COLLECTION).doc(lc.id)
         .collection(RECIPIENTS_SUBCOLLECTION)
         .where('conversationId', '==', conversationId)
         .limit(1)
         .get();
+
+      // ⚠️ احتياطي بالرقم: في «الرسايل الأولى» بنبعت على `<رقم>@c.us` والرد بيرجع
+      // من عنوان `@lid`، يعني مفتاح المحادثة اللي الرد فتحه **مش** المفتاح اللي
+      // المستلم متسجّل بيه. من غير البحث ده كل ردود الرسايل الأولى كانت هتضيع من
+      // الإحصائيات. شوف الشرح الكامل في `campaign-first-contact.ts`.
+      if (snap.empty) {
+        const phone = normalizePhoneForConversationId(data.clientPhone);
+        if (phone) {
+          snap = await db
+            .collection(CAMPAIGNS_COLLECTION).doc(lc.id)
+            .collection(RECIPIENTS_SUBCOLLECTION)
+            .where('phone', '==', phone)
+            .limit(1)
+            .get();
+        }
+      }
       const doc = snap.docs[0];
       // بنعدّ الرد **مرة واحدة**: العميل اللي بيبعت 5 رسايل رد واحد مش خمسة.
       if (doc && !doc.data().repliedAt) {
