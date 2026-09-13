@@ -276,11 +276,6 @@ export async function salesSendReaction(
   return data.messages?.[0]?.id || '';
 }
 
-export async function salesGetMediaUrl(mediaId: string): Promise<string> {
-  const data = await callSalesWhatsAppApi(mediaId, 'GET');
-  return data.url;
-}
-
 export async function getSalesMessageTemplates(): Promise<Array<{
   id: string;
   name: string;

@@ -58,11 +58,6 @@ export const PAYMENT_BLOCK = `💳 طرق الدفع المتاحة — اختر
 
 بعد الدفع ابعت صورة أو إشعار الدفع هنا، وهنأكد العملية ونبدأ شغل حضرتك فوراً.`;
 
-// Compact reference for AI system prompts (instructs the model not to invent numbers).
-export function buildPaymentPromptBlock(): string {
-  return `طرق الدفع الرسمية (استخدمها كما هي عند طلب الدفع أو عند جاهزية العميل، وممنوع منعاً باتاً اختراع أي رقم أو حساب):\n${PAYMENT_BLOCK}`;
-}
-
 /**
  * Single source of truth for the OFFICIAL 2026 service prices & packages.
  * Every AI prompt (webhook auto-reply, Claude closing, co-pilot variants) and the
@@ -186,9 +181,3 @@ export const PRICING_BLOCK_COMPACT = `أسعار CVeeez 2026 الرسمية (ب�
 - تسليم مستعجل (ATS/Standard): 3 ساعات +400 · 12 ساعة +350
 - عروض 20% معتمدة: Career Starter 600 · Gulf Career 1000 · Job Hunter Pro 1320 · Executive 1600
 - أي خصم إضافي فوق 20% لازم موافقة الإدارة — متأكدش من نفسك.`;
-
-/**
- * Highest legitimate single quote in the official guide (Company Branding offer = 3600).
- * The hallucination guard upper bound must be >= this.
- */
-export const OFFICIAL_MAX_PRICE = 3600;

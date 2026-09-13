@@ -106,9 +106,6 @@ export function QCChecklistTab({ task, user, onChecklistUpdate, onVisualQcResult
     setQcNotes(visualQcResults[fileName]?.qcNotes || '');
   };
 
-  // Count how many files have been checked
-  const checkedFilesCount = Object.keys(visualQcResults).length;
-
   const checkedCount = qcChecklist?.items
     ? Object.values(qcChecklist.items).filter((i) => i.checked).length
     : 0;

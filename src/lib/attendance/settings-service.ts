@@ -60,8 +60,3 @@ export async function saveAttendanceSettings(
   _cache = { value: merged, expires: Date.now() + TTL_MS };
   return merged;
 }
-
-/** للاختبارات + بعد أي كتابة خارجية. */
-export function clearAttendanceSettingsCache(): void {
-  _cache = null;
-}

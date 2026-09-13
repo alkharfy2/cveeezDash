@@ -10,7 +10,6 @@ import {
   updateDoc,
   increment,
   Firestore,
-  Timestamp,
   limit,
 } from 'firebase/firestore';
 import type { Rejection, RejectionCategory, TaskStatus } from './types';
@@ -93,20 +92,6 @@ export async function getRejectionsByDesigner(
   const q = query(
     collection(firestore, 'rejections'),
     where('designerId', '==', designerId),
-    orderBy('createdAt', 'desc'),
-    limit(limitCount)
-  );
-  const snapshot = await getDocs(q);
-  return snapshot.docs.map((d) => ({ id: d.id, ...d.data() } as Rejection));
-}
-
-// جلب كل سجلات الرفض (للتقارير)
-export async function getAllRejections(
-  firestore: Firestore,
-  limitCount = 200
-): Promise<Rejection[]> {
-  const q = query(
-    collection(firestore, 'rejections'),
     orderBy('createdAt', 'desc'),
     limit(limitCount)
   );

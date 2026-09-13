@@ -21,7 +21,7 @@ import {
   Eye,
 } from 'lucide-react';
 import Link from 'next/link';
-import { formatDistanceToNow, format } from 'date-fns';
+import { format } from 'date-fns';
 import { ar } from 'date-fns/locale';
 
 function DashboardSkeleton() {

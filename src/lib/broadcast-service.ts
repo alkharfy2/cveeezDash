@@ -627,15 +627,6 @@ export async function removeOptout(phone: string) {
   await db_.collection(OPTOUTS_COLLECTION).doc(normalizePhone(phone)).delete();
 }
 
-export async function isPhoneOptedOut(phone: string): Promise<boolean> {
-  const db_ = getDb();
-  const doc = await db_
-    .collection(OPTOUTS_COLLECTION)
-    .doc(normalizePhone(phone))
-    .get();
-  return doc.exists;
-}
-
 export async function getAllOptouts() {
   const db_ = getDb();
   const snap = await db_

@@ -211,28 +211,3 @@ async function haltIfUndelivered(campaignId: string): Promise<void> {
     console.error('[campaign-delivery] halt check failed', e);
   }
 }
-
-/** ملخّص التوصيل للعرض في الواجهة. */
-export async function deliverySummary(campaignId: string): Promise<{
-  delivered: number; undelivered: number; unchecked: number;
-}> {
-  const db = getAdminDb();
-  const out = { delivered: 0, undelivered: 0, unchecked: 0 };
-  try {
-    const snap = await db
-      .collection(CAMPAIGNS_COLLECTION).doc(campaignId)
-      .collection(RECIPIENTS_SUBCOLLECTION)
-      .where('status', '==', 'sent')
-      .limit(500)
-      .get();
-    for (const d of snap.docs) {
-      const s = d.data().deliveryState;
-      if (s === 'delivered') out.delivered++;
-      else if (s === 'undelivered') out.undelivered++;
-      else out.unchecked++;
-    }
-  } catch {
-    /* أفضل جهد */
-  }
-  return out;
-}

@@ -36,7 +36,6 @@ import { VersionHistoryPanel } from './VersionHistoryPanel';
 import { SharePanel } from './SharePanel';
 import { ErrorBoundary } from './ErrorBoundary';
 import { UndoIcon, RedoIcon, ResetIcon, DownloadIcon, BackIcon, KebabIcon } from './icons';
-import { trackInitiateCheckout } from '@/lib/meta-pixel';
 import { useToast } from '@/hooks/use-toast';
 import { saveVersion, newVersionId } from '@/services/cv-v2-versions';
 
@@ -61,23 +60,6 @@ export function Toolbar() {
   // 'm' = mobile row kebab, 'd' = desktop row kebab, null = closed.
   const [menuOpen, setMenuOpen] = useState<null | 'm' | 'd'>(null);
   const [downloading, setDownloading] = useState(false);
-  // Two modals share the download click flow: GuestSignup for anonymous
-  // users (the editor is public, but downloads require an account) and
-  // DownloadLimit for signed-in Free users who burned their 3 lifetime
-  // exports. Both are presentational — actual state changes happen
-  // server-side via /api/cv-v2/render-pdf.
-  const [guestPromptOpen, setGuestPromptOpen] = useState(false);
-  const [limitModal, setLimitModal] = useState<{ open: boolean; used: number; limit: number }>({
-    open: false,
-    used: 0,
-    limit: 3,
-  });
-  // Shown when a Free user tries to export a PAID (Pro) template. Replaces the
-  // old silent redirect to /cv-v2/pricing that looked like "the English UI
-  // requires a subscription".
-  const [templateLockedOpen, setTemplateLockedOpen] = useState(false);
-  // 50 EGP single-CV unlock (the cheap, no-AI, no-subscription path).
-  const [unlockBusy, setUnlockBusy] = useState(false);
   // Mixed-language download guard — replaces a blocking, unstyled, RTL-blind
   // browser confirm() with a designed modal (set when the chosen language
   // differs from the CV's dominant language; null = hidden).
@@ -206,10 +188,7 @@ export function Toolbar() {
   // Arabic + server-authoritative watermark). No client react-pdf anymore.
   // Performs the actual PDF render+download for an explicit language.
   const performDownload = async (pdfLanguage: 'ar' | 'en') => {
-    if (!user) {
-      setGuestPromptOpen(true);
-      return;
-    }
+    if (!user) return;
     setDownloading(true);
     try {
       // Downloading is an EXPLICIT action, so it materializes the CV even in a
@@ -233,29 +212,11 @@ export function Toolbar() {
         // Forward atsMode so the server-rendered PDF matches what the
         // user sees in the live preview (visual mode by default; ATS
         // text-fallback when the user toggled the toolbar pill ON).
-        // cvDocId lets the server honor a 50 EGP single-CV unlock for this CV.
+        // cvDocId identifies the stored CV for the server-side save/lookup.
         body: JSON.stringify({ profile, document, language: pdfLanguage, atsMode, cvDocId: document.id }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        if (res.status === 403 && err?.error === 'template_locked') {
-          // Designed modal with clear choices — NOT a silent hard redirect.
-          // This gate keys on the CV's template (preset.paid), never on the UI
-          // language, so it now reads consistently in both Arabic and English.
-          setTemplateLockedOpen(true);
-          return;
-        }
-        // Free-tier lifetime download cap hit — show the upgrade modal
-        // with the exact "used/limit" numbers from the server so the
-        // copy reads "3 of 3 used" not a vague "you're out."
-        if (res.status === 402 && err?.error === 'free_download_limit_exceeded') {
-          setLimitModal({
-            open: true,
-            used: Number(err.used) || 3,
-            limit: Number(err.limit) || 3,
-          });
-          return;
-        }
         throw new Error(err?.detail || err?.error || `HTTP ${res.status}`);
       }
       const fileName = buildFileName(pdfLanguage, 'pdf');
@@ -283,56 +244,9 @@ export function Toolbar() {
     }
   };
 
-  // Buy the 50 EGP single-CV unlock → clean PDF + unlimited downloads for THIS
-  // CV, no subscription, no AI. Redirects to Kashier; the webhook writes the
-  // unlock and the next download comes out clean.
-  const handleUnlockCv = async () => {
-    if (!user) { setGuestPromptOpen(true); return; }
-    if (unlockBusy) return;
-    setUnlockBusy(true);
-    try {
-      const token = await user.getIdToken();
-      trackInitiateCheckout(
-        [{ id: document.id, name: 'single-cv-unlock', price: 49, quantity: 1 }],
-        49,
-        'EGP',
-      );
-      const res = await fetch('/api/cv-v2/per-cv-unlock', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ cvDocId: document.id }),
-      });
-      const d = await res.json().catch(() => ({}));
-      if (res.ok && d.alreadyUnlocked) {
-        setLimitModal((s) => ({ ...s, open: false }));
-        toast({ title: isAr ? '✓ هذا الـ CV مفتوح بالفعل' : '✓ This CV is already unlocked' });
-        void performDownload(language);
-        return;
-      }
-      if (res.ok && d.paymentUrl) {
-        window.location.href = d.paymentUrl;
-        return;
-      }
-      throw new Error(d?.error || `HTTP ${res.status}`);
-    } catch (e) {
-      toast({
-        variant: 'destructive',
-        title: isAr ? 'تعذّر بدء الدفع' : 'Could not start payment',
-        description: e instanceof Error ? e.message : 'unknown',
-      });
-    } finally {
-      setUnlockBusy(false);
-    }
-  };
-
   const handleDownload = async () => {
     if (downloading) return;
-    // Guest UX: don't redirect blindly — the user spent 10+ minutes building
-    // this CV; the GuestSignupPromptModal explains what happens next.
-    if (!user) {
-      setGuestPromptOpen(true);
-      return;
-    }
+    if (!user) return;
     /**
      * The DOCUMENT's language decides, not the interface's.
      *

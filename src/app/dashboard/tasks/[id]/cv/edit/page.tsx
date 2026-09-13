@@ -27,7 +27,6 @@ import { AiToolsSheet } from './AiToolsSheet';
 import { AtsModeToggle } from './AtsModeToggle';
 import { TemplatesPanel } from './TemplatesPanel';
 import { PenIcon, PreviewIcon } from './icons';
-import { trackCustomEvent } from '@/lib/meta-pixel';
 import { useIsMobile } from '@/hooks/use-media-query';
 import type { PresetId } from '@/lib/cv-v2';
 
@@ -93,11 +92,6 @@ function EditorInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated]);
 
-  // Funnel: fire a one-shot "started editing" signal so we can see, per ad,
-  // how many people who picked a template actually reached the builder.
-  useEffect(() => {
-    trackCustomEvent('CVEdited', { from: 'editor' });
-  }, []);
 
   // Mobile gets the step-by-step wizard, desktop the two-column blocks list.
   // We render only ONE (not both behind CSS) to avoid double-mounting every

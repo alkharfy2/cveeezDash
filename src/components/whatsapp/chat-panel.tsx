@@ -24,7 +24,6 @@ import {
   BotOff,
   Bot,
   Paperclip,
-  Play,
   ChevronDown,
   Smile,
   Search,
@@ -53,7 +52,6 @@ import { ModeratorActivityHelpers } from '@/lib/activity-logger';
 import { pipelineStage } from '@/lib/whatsapp/pipeline-stage';
 import { setActiveConversation } from '@/lib/active-conversation-signal';
 import { validateModeratorMessage } from '@/lib/moderator-message-validation';
-import type { ConversationItem } from './conversation-list';
 import { TemplateSendPicker } from './template-picker';
 import { QuickReplies } from './quick-replies';
 import { cachedGet, invalidateCache } from '@/lib/client-cache';
@@ -109,7 +107,7 @@ import {
   SheetClose,
 } from '@/components/ui/sheet';
 import { useToast } from '@/hooks/use-toast';
-import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
+import { CHANNELS } from '@/lib/channel-config';
 import { avatarColor } from '@/lib/whatsapp/avatar-color';
 import { resolveBrand } from '@/lib/gateway/brands';
 import { useGatewayBrands } from '@/lib/gateway/use-gateway-brands';
@@ -1682,52 +1680,6 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       // without this the moderator sees the spinner stop and moves on believing the
       // voice note went out. On a phone with weak signal that is the common case.
       toast({ title: 'فشل إرسال الرسالة الصوتية — حاول تاني', variant: 'destructive' });
-    }
-    setSending(false);
-  };
-
-  // Send image via URL
-  const handleSendImage = async (imageUrl: string, caption?: string) => {
-    if (!conversation || sending || windowExpired) return;
-    setSending(true);
-    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
-    try {
-      await apiFetch(chConfig.sendEndpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: phoneDigits,
-          type: 'image',
-          content: { imageUrl, caption },
-          sentBy: userId,
-        }),
-      });
-    } catch (error) {
-      console.error('Image send error:', error);
-      toast({ title: 'فشل إرسال الصورة — حاول تاني', variant: 'destructive' });
-    }
-    setSending(false);
-  };
-
-  // Send document via URL
-  const handleSendDocument = async (documentUrl: string, fileName: string, caption?: string) => {
-    if (!conversation || sending || windowExpired) return;
-    setSending(true);
-    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
-    try {
-      await apiFetch(chConfig.sendEndpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          to: phoneDigits,
-          type: 'document',
-          content: { documentUrl, fileName, caption },
-          sentBy: userId,
-        }),
-      });
-    } catch (error) {
-      console.error('Document send error:', error);
-      toast({ title: 'فشل إرسال الملف — حاول تاني', variant: 'destructive' });
     }
     setSending(false);
   };

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
-import { Loader2, Send, Flag, CheckCircle2, XCircle, AlertTriangle, Bot, TrendingUp, Trophy } from 'lucide-react';
+import { Loader2, Send, Flag, AlertTriangle, Bot, TrendingUp, Trophy } from 'lucide-react';
 
 interface Msg { role: 'customer' | 'trainee'; text: string; }
 interface Dim { key: string; label: string; score: number; weight: number; evidenceQuote: string; note: string; }

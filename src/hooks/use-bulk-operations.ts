@@ -2,7 +2,7 @@
 
 import { useState, useCallback } from 'react';
 import { useFirestore, useUser } from '@/firebase';
-import { doc, updateDoc, deleteDoc, writeBatch, serverTimestamp, addDoc, collection as firestoreCollection, Timestamp } from 'firebase/firestore';
+import { doc, writeBatch, serverTimestamp, addDoc, collection as firestoreCollection, Timestamp } from 'firebase/firestore';
 import { useToast } from './use-toast';
 import { apiFetch } from '@/lib/api-client';
 

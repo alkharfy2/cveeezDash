@@ -2,10 +2,10 @@
 
 import React, { useState, useMemo } from 'react';
 import { 
-  MessageSquare, Copy, Check, Search, Plus, Edit2, Trash2, 
-  Send, User, CreditCard, Package, Clock, Sparkles, X
+  MessageSquare, Copy, Check, Edit2, Trash2, 
+  User, CreditCard, Package, Clock, Sparkles
 } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -16,7 +16,6 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
   DialogFooter,
 } from '@/components/ui/dialog';
 import {
@@ -26,10 +25,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
-import { MessageTemplate, MessageCategory, DEFAULT_MESSAGE_TEMPLATES } from '@/lib/types';
-import { useToast } from '@/hooks/use-toast';
+import { MessageTemplate, MessageCategory } from '@/lib/types';
 
 // معلومات الفئات
 const CATEGORY_INFO: Record<MessageCategory, { label: string; icon: React.ReactNode; color: string }> = {
@@ -163,120 +160,6 @@ export function MessageTemplateCard({
         </Button>
       </CardContent>
     </Card>
-  );
-}
-
-interface QuickMessageSelectorProps {
-  templates: (MessageTemplate | Omit<MessageTemplate, 'id' | 'createdAt' | 'usageCount'>)[];
-  variables?: TemplateVariables;
-  onSelect?: (content: string) => void;
-  triggerButton?: React.ReactNode;
-}
-
-// منتقي الرسائل السريع
-export function QuickMessageSelector({ 
-  templates, 
-  variables = {},
-  onSelect,
-  triggerButton
-}: QuickMessageSelectorProps) {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<MessageCategory | 'all'>('all');
-  const { toast } = useToast();
-
-  const filteredTemplates = useMemo(() => {
-    return templates.filter(t => {
-      const matchesSearch = search === '' || 
-        t.title.toLowerCase().includes(search.toLowerCase()) ||
-        t.content.toLowerCase().includes(search.toLowerCase());
-      const matchesCategory = selectedCategory === 'all' || t.category === selectedCategory;
-      return matchesSearch && matchesCategory;
-    });
-  }, [templates, search, selectedCategory]);
-
-  const handleCopy = (content: string) => {
-    onSelect?.(content);
-    toast({
-      title: '✅ تم النسخ',
-      description: 'تم نسخ الرسالة للحافظة',
-    });
-    setOpen(false);
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        {triggerButton || (
-          <Button variant="outline" size="sm">
-            <MessageSquare className="h-4 w-4 ml-2" />
-            رسالة جاهزة
-          </Button>
-        )}
-      </DialogTrigger>
-      <DialogContent className="max-w-[95vw] sm:max-w-3xl max-h-[85vh] overflow-hidden flex flex-col">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <MessageSquare className="h-5 w-5 text-emerald-500" />
-            قوالب الرسائل الجاهزة
-          </DialogTitle>
-          <DialogDescription>
-            اختر قالب رسالة للنسخ والإرسال للعميل
-          </DialogDescription>
-        </DialogHeader>
-
-        {/* Search & Filter */}
-        <div className="flex gap-2 mb-4">
-          <div className="relative flex-1">
-            <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-            <Input
-              placeholder="بحث في القوالب..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pr-10"
-            />
-          </div>
-          <Select value={selectedCategory} onValueChange={(v) => setSelectedCategory(v as MessageCategory | 'all')}>
-            <SelectTrigger className="w-[140px]">
-              <SelectValue placeholder="الفئة" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">جميع الفئات</SelectItem>
-              {Object.entries(CATEGORY_INFO).map(([key, info]) => (
-                <SelectItem key={key} value={key}>
-                  <span className="flex items-center gap-2">
-                    {info.icon}
-                    {info.label}
-                  </span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        {/* Templates Grid */}
-        <div className="flex-1 overflow-y-auto">
-          {filteredTemplates.length === 0 ? (
-            <div className="text-center py-8 text-slate-500">
-              <MessageSquare className="h-12 w-12 mx-auto mb-2 opacity-20" />
-              <p>لا توجد قوالب مطابقة</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {filteredTemplates.map((template, index) => (
-                <MessageTemplateCard
-                  key={'id' in template ? template.id : index}
-                  template={template}
-                  variables={variables}
-                  onCopy={handleCopy}
-                  showActions={false}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      </DialogContent>
-    </Dialog>
   );
 }
 

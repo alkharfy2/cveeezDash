@@ -6,7 +6,6 @@ import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { X, Plus } from 'lucide-react';
-import { Input } from '@/components/ui/input';
 import type { Service, ServiceType, LanguageType, DeliveryTimeType } from '@/lib/types';
 import { serviceOwner } from '@/lib/service-routing';
 

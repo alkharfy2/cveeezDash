@@ -84,6 +84,3 @@ export const ESCALATION_KEYWORDS = [
   'human agent',
   'speak to someone',
 ];
-
-// AI waiting message — sent when moderator hasn't replied within timeout
-export const AI_WAITING_MESSAGE = 'أهلاً بيك! 💚 فريقنا بيراجع رسالتك وهيرد عليك في أقرب وقت 🙌';

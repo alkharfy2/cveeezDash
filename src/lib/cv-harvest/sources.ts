@@ -13,7 +13,7 @@ import { structureCVFromDocument } from '@/ai/flows/cv-from-document';
 import { importCvFromFile } from '@/ai/flows/cv-import-from-file';
 import { looksLikeCvExtraction, structuredToCvData } from './structured-to-cv-data';
 import { R2_PUBLIC_URL } from '@/lib/r2';
-import type { FieldCandidate, HarvestCandidates, HarvestField, HarvestNotice, HarvestSource } from './types';
+import type { HarvestCandidates, HarvestField, HarvestNotice, HarvestSource } from './types';
 
 /**
  * Latin-only placeholders. The Arabic ones are NOT listed here on purpose.

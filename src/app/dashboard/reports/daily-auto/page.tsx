@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -27,8 +27,6 @@ import {
   TrendingDown,
   Clock,
   Users,
-  AlertTriangle,
-  BarChart3,
   FileText,
   CalendarDays,
   Sparkles,

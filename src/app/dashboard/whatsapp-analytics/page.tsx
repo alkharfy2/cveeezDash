@@ -5,7 +5,6 @@ import React, { useState, useEffect, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Select,
@@ -201,13 +200,6 @@ export default function WhatsAppAnalyticsPage() {
   if (!user || !ALLOWED_ROLES.includes(userRole || '')) {
     return null;
   }
-
-  const dateRangeLabels: Record<DateRange, string> = {
-    this_month: 'هذا الشهر',
-    last_month: 'الشهر الماضي',
-    this_year: 'هذا العام',
-    all_time: 'كل الوقت',
-  };
 
   return (
     <div className="space-y-6">

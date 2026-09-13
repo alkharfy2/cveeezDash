@@ -28,8 +28,6 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const { to, type, content, replyToMessageId, clientName } = body;
-    // Identity comes from the verified token — never trust a client-supplied sentBy.
-    const sentBy = op.uid;
 
     // Validate required fields
     if (!to || !type) {
@@ -150,6 +148,7 @@ export async function POST(request: NextRequest) {
       type: msgType,
       content: content || {},
       waMessageId,
+      // Identity comes from the verified token — never trust a client-supplied sentBy.
       sentBy: op.uid,
       clientName,
     });

@@ -172,7 +172,9 @@ export default function SmsPaymentsPage() {
       case 'dayBefore':
         return { start: addDays(today, -2), end: addDays(today, -1) };
       case 'week':
-        return { start: new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000), end: null };
+        // 7 calendar days incl. today. Was a rolling 7×24h window, which the ad-spend card
+        // (day-granular Meta API) turned into 8 calendar days — ads and payments disagreed.
+        return { start: addDays(today, -6), end: null };
       case 'month':
         return { start: new Date(now.getFullYear(), now.getMonth(), 1), end: null };
       case 'specific':

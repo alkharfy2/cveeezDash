@@ -79,8 +79,3 @@ export async function resolveAttendanceSession(): Promise<string | null> {
   cache = { at: Date.now(), name: resolved };
   return resolved;
 }
-
-/** لاختبارات/تشخيص: بيفضّي الكاش عشان الاستعلام يتعاد. */
-export function clearAttendanceSessionCache(): void {
-  cache = null;
-}

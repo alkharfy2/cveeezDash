@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -11,8 +11,7 @@ import {
   Square, 
   Clock, 
   History,
-  Timer,
-  AlertCircle
+  Timer
 } from 'lucide-react';
 import { useFirestore, useUser, useCollection } from '@/firebase';
 import { 
@@ -25,7 +24,7 @@ import {
   Timestamp,
   orderBy
 } from 'firebase/firestore';
-import { TimeEntry, User } from '@/lib/types';
+import { TimeEntry } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { format } from 'date-fns';
 import { ar } from 'date-fns/locale';
@@ -80,7 +79,7 @@ export function TimeTracker({ taskId, taskName, designerId, isDesigner = false }
     );
   }, [firestore, taskId]);
 
-  const { data: timeEntries, loading: entriesLoading } = useCollection<TimeEntry>(timeEntriesQuery);
+  const { data: timeEntries } = useCollection<TimeEntry>(timeEntriesQuery);
 
   // جلب الجلسة الجارية للمستخدم الحالي
   const activeEntryQuery = useMemo(() => {
@@ -400,40 +399,6 @@ export function TimeTracker({ taskId, taskName, designerId, isDesigner = false }
         )}
       </CardContent>
     </Card>
-  );
-}
-
-// مكون مصغر للعرض في قائمة المهام
-export function TimeTrackerMini({ taskId }: { taskId: string }) {
-  const firestore = useFirestore();
-  
-  const timeEntriesQuery = useMemo(() => {
-    if (!firestore || !taskId) return null;
-    return query(
-      collection(firestore, 'timeEntries'),
-      where('taskId', '==', taskId)
-    );
-  }, [firestore, taskId]);
-
-  const { data: timeEntries } = useCollection<TimeEntry>(timeEntriesQuery);
-
-  const totalTime = useMemo(() => {
-    if (!timeEntries) return 0;
-    return timeEntries.reduce((sum, entry) => sum + (entry.duration || 0), 0);
-  }, [timeEntries]);
-
-  const hasActiveSession = timeEntries?.some(e => e.isRunning);
-
-  if (totalTime === 0 && !hasActiveSession) return null;
-
-  return (
-    <div className="flex items-center gap-1 text-xs text-muted-foreground">
-      <Clock className={cn('h-3 w-3', hasActiveSession && 'text-green-500 animate-pulse')} />
-      <span>{formatDuration(totalTime)}</span>
-      {hasActiveSession && (
-        <span className="w-1.5 h-1.5 bg-green-500 rounded-full animate-pulse" />
-      )}
-    </div>
   );
 }
 

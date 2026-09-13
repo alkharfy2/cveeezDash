@@ -12,7 +12,7 @@ import { ConversationList, type ConversationItem } from '@/components/whatsapp/c
 import { ChatPanel } from '@/components/whatsapp/chat-panel';
 import { JumpToConversation } from '@/components/whatsapp/jump-to-conversation';
 import { Button } from '@/components/ui/button';
-import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
+import { type WhatsAppChannel } from '@/lib/channel-config';
 import { conversationBrand } from '@/lib/whatsapp/brand-access';
 import { canSeeConversation, canKeepOpen, ownerOf, type OwnableConversation } from '@/lib/whatsapp/ownership';
 import Link from 'next/link';

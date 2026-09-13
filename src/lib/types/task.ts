@@ -106,14 +106,6 @@ export const CLIENT_TIERS: Record<ClientTier, ClientTierInfo> = {
   platinum: { tier: 'platinum', label: 'Platinum', labelAr: 'بلاتيني', minSpent: 3000, minTasks: 20, color: 'text-cyan-600 dark:text-cyan-400', bgColor: 'bg-gradient-to-r from-cyan-100 to-blue-100 dark:from-cyan-900/30 dark:to-blue-900/30', icon: '💎' },
 };
 
-export function calculateClientTier(totalSpent: number, completedTasks: number): ClientTier {
-  if (totalSpent >= 3000 && completedTasks >= 20) return 'platinum';
-  if (totalSpent >= 1500 && completedTasks >= 10) return 'vip';
-  if (totalSpent >= 600 && completedTasks >= 5) return 'gold';
-  if (totalSpent >= 200 && completedTasks >= 2) return 'silver';
-  return 'regular';
-}
-
 export interface Client {
   id: string;
   name: string;

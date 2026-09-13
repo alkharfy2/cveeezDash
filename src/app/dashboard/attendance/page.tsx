@@ -82,7 +82,7 @@ function tsMs(v: { toMillis?: () => number } | undefined): number | null {
 
 export default function AttendancePage() {
   const firestore = useFirestore();
-  const { user } = useUser();
+  const { user, loading: userLoading } = useUser();
   const { toast } = useToast();
   const [ymd, setYmd] = useState(() => businessYmd());
   const [staff, setStaff] = useState<StaffRow[] | null>(null);
@@ -219,7 +219,9 @@ export default function AttendancePage() {
     }
   };
 
-  if (user && user.role && !ALLOWED_VIEWERS.includes(user.role)) {
+  // Deny unless the role is KNOWN and allowed. `user.role &&` used to short-circuit, so a
+  // profile whose role had not resolved (or was empty) rendered the full roster.
+  if (!userLoading && (!user || !ALLOWED_VIEWERS.includes(user.role ?? ''))) {
     return <div className="py-20 text-center text-sm text-muted-foreground">غير مصرّح بعرض هذه الصفحة.</div>;
   }
 

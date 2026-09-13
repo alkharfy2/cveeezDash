@@ -2,8 +2,6 @@
 
 import { useState, useEffect } from 'react';
 import {
-  collection,
-  query,
   onSnapshot,
   Query,
   DocumentData,

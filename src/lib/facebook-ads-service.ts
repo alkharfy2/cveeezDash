@@ -73,39 +73,3 @@ export async function getAdSpendDailyByDateRange(
     return null;
   }
 }
-
-/**
- * Get today's ad spend
- */
-export async function getAdSpendToday(): Promise<FacebookAdSpend | null> {
-  const today = new Date().toISOString().split('T')[0];
-  return getAdSpendByDateRange(today, today);
-}
-
-/**
- * Get this week's ad spend (last 7 days)
- */
-export async function getAdSpendThisWeek(): Promise<FacebookAdSpend | null> {
-  const end = new Date();
-  const start = new Date();
-  start.setDate(start.getDate() - 7);
-
-  return getAdSpendByDateRange(
-    start.toISOString().split('T')[0],
-    end.toISOString().split('T')[0]
-  );
-}
-
-/**
- * Get this month's ad spend
- */
-export async function getAdSpendThisMonth(): Promise<FacebookAdSpend | null> {
-  const now = new Date();
-  const start = new Date(now.getFullYear(), now.getMonth(), 1);
-  const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-
-  return getAdSpendByDateRange(
-    start.toISOString().split('T')[0],
-    end.toISOString().split('T')[0]
-  );
-}

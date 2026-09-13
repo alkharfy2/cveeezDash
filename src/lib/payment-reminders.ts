@@ -198,21 +198,3 @@ function getGreeting(): string {
     return 'مساء الخير';
   }
 }
-
-/**
- * حساب إجمالي المدفوعات المتأخرة
- */
-export async function calculateTotalOverdueAmount(
-  firestore: Firestore
-): Promise<number> {
-  try {
-    const overduePayments = await getOverduePayments(firestore);
-    return overduePayments.reduce(
-      (total, payment) => total + payment.financialRemaining,
-      0
-    );
-  } catch (error) {
-    console.error('Error calculating total overdue amount:', error);
-    return 0;
-  }
-}

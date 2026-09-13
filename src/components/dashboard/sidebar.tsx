@@ -20,7 +20,7 @@ import {
   LayoutDashboard, PlusCircle, ListTodo, Users, Settings, LogOut,
   BarChart3, CheckSquare, Calculator, FileText, User, UserCheck,
   Moon, Sun, Monitor, MessageSquareText, MessageCircle,
-  Activity, AlertTriangle, Megaphone, Sparkles, ShoppingCart,
+  Activity, AlertTriangle, Megaphone, Sparkles, 
   ChevronDown, RefreshCw, ClipboardCheck, Zap, SlidersHorizontal,
   ChevronsLeft, ChevronsRight, Bell, Calendar, CalendarRange, Inbox, Flame, FileSpreadsheet, Wallet, GraduationCap,
   Workflow,

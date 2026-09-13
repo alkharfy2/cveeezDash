@@ -8,11 +8,9 @@ import {
   getDocs,
   serverTimestamp,
   Firestore,
-  Timestamp,
-  getDoc,
-  orderBy
+  getDoc
 } from 'firebase/firestore';
-import type { Client, Experience, Task, User } from './types';
+import type { Client, Experience, Task } from './types';
 
 /**
  * نوع بيانات العميل مع معلومات آخر مهمة
@@ -58,8 +56,6 @@ export async function findClientsByName(
   try {
     const clientsRef = collection(firestore, 'clients');
     const snapshot = await getDocs(clientsRef);
-
-
 
     // Filter by name (case insensitive)
     const clients = snapshot.docs
@@ -202,24 +198,6 @@ export async function updateClientStats(
 }
 
 /**
- * الحصول على جميع العملاء
- */
-export async function getAllClients(firestore: Firestore): Promise<Client[]> {
-  try {
-    const clientsRef = collection(firestore, 'clients');
-    const snapshot = await getDocs(clientsRef);
-
-    return snapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data()
-    } as Client));
-  } catch (error) {
-    console.error('Error getting all clients:', error);
-    throw error;
-  }
-}
-
-/**
  * الحصول على عميل بواسطة ID
  */
 export async function getClientById(
@@ -281,90 +259,6 @@ export async function upsertClient(
     }
   } catch (error) {
     console.error('Error upserting client:', error);
-    throw error;
-  }
-}
-
-/**
- * جلب جميع العملاء مع معلومات مهامهم
- */
-export async function getClientsWithTasks(
-  firestore: Firestore
-): Promise<ClientWithTaskInfo[]> {
-  try {
-    // جلب جميع العملاء
-    const clientsRef = collection(firestore, 'clients');
-    const clientsSnapshot = await getDocs(clientsRef);
-
-    // جلب جميع المهام
-    const tasksRef = collection(firestore, 'tasks');
-    const tasksSnapshot = await getDocs(tasksRef);
-    const allTasks = tasksSnapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data()
-    } as Task));
-
-    // جلب جميع المستخدمين للحصول على أسماء المودريتور والمصمم
-    const usersRef = collection(firestore, 'users');
-    const usersSnapshot = await getDocs(usersRef);
-    const usersMap = new Map<string, User>();
-    usersSnapshot.docs.forEach(doc => {
-      const user = { id: doc.id, ...doc.data() } as User;
-      usersMap.set(user.uid, user);
-    });
-
-    // دمج البيانات
-    const clientsWithTasks: ClientWithTaskInfo[] = clientsSnapshot.docs.map(doc => {
-      const client = { id: doc.id, ...doc.data() } as Client;
-
-      // جلب مهام هذا العميل
-      const clientTasks = allTasks.filter(task => task.clientId === client.id);
-
-      // ترتيب المهام حسب التاريخ والحصول على آخر مهمة
-      const latestTask = clientTasks.sort((a, b) => {
-        const dateA = a.taskDate?.toMillis() || 0;
-        const dateB = b.taskDate?.toMillis() || 0;
-        return dateB - dateA;
-      })[0];
-
-      return {
-        ...client,
-        latestTask,
-        moderatorName: latestTask ? usersMap.get(latestTask.moderatorId)?.name : undefined,
-        designerName: latestTask ? usersMap.get(latestTask.designerId)?.name : undefined,
-        taskCount: clientTasks.length
-      };
-    });
-
-    return clientsWithTasks;
-  } catch (error) {
-    console.error('Error getting clients with tasks:', error);
-    throw error;
-  }
-}
-
-/**
- * جلب مهام عميل محدد
- */
-export async function getClientTasks(
-  firestore: Firestore,
-  clientId: string
-): Promise<Task[]> {
-  try {
-    const tasksRef = collection(firestore, 'tasks');
-    const q = query(
-      tasksRef,
-      where('clientId', '==', clientId),
-      orderBy('taskDate', 'desc')
-    );
-    const snapshot = await getDocs(q);
-
-    return snapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data()
-    } as Task));
-  } catch (error) {
-    console.error('Error getting client tasks:', error);
     throw error;
   }
 }

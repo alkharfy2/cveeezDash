@@ -33,11 +33,6 @@ export async function starReply(data: {
   return docRef.id;
 }
 
-export async function unstarReply(id: string): Promise<void> {
-  const db = getDb();
-  await db.collection('ai_starred_replies').doc(id).delete();
-}
-
 export async function unstarReplyByMessageId(messageId: string, channel?: string): Promise<void> {
   const db = getDb();
   let q = db.collection('ai_starred_replies').where('messageId', '==', messageId);

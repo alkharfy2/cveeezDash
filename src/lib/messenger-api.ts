@@ -46,10 +46,6 @@ export async function sendMessengerText(psid: string, text: string, tag?: string
   return callMessengerSend({ recipient: { id: psid }, ...buildMessaging(tag), message: { text } });
 }
 
-export async function sendMessengerImage(psid: string, imageUrl: string, tag?: string): Promise<string> {
-  return sendMessengerAttachment(psid, imageUrl, 'image', tag);
-}
-
 export async function sendMessengerAttachment(
   psid: string,
   url: string,

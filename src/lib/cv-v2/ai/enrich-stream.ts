@@ -142,7 +142,6 @@ export async function runEnrichmentStreaming(
   // event the moment it settles — `Promise.allSettled` waits for all but
   // doesn't block individual settle notifications.
   let summaryAfter: { en: string; ar: string } | null = null;
-  let summaryFailed = false;
   let suggestedSkills: EnrichOutput['suggestedSkills'] = [];
   let skillsFailed = false;
   const bulletResults: EnrichOutput['bullets'] = bulletWork.map((w) => ({
@@ -177,7 +176,6 @@ export async function runEnrichmentStreaming(
           onProgress({ kind: 'summary-done', ok: true });
         })
         .catch(() => {
-          summaryFailed = true;
           onProgress({ kind: 'summary-done', ok: false });
         })
     : Promise.resolve();

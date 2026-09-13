@@ -158,24 +158,3 @@ export async function sendAiMediaOfficial(
     return null;
   }
 }
-
-/** Send a resolved library item on a WAHA gateway session. */
-export async function sendAiMediaGateway(
-  session: string,
-  phone: string,
-  item: MediaLibraryItem,
-  caption?: string,
-): Promise<AiMediaSendResult | null> {
-  try {
-    const { sendWahaMedia } = await import('./gateway/waha-client');
-    const type: 'image' | 'document' = isImage(item) ? 'image' : 'document';
-    const waMessageId = await sendWahaMedia(
-      session, phone, type, item.r2Url, item.name, item.mimeType, caption,
-    );
-    if (!waMessageId) return null;
-    return { waMessageId, item, type };
-  } catch (err) {
-    console.warn('[ai-media] gateway send failed', err);
-    return null;
-  }
-}

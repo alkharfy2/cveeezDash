@@ -138,19 +138,6 @@ export async function setStageOverride(
   await updateDoc(doc(firestore, CONVERSATIONS, conversationId), patch);
 }
 
-/** شيل التعديل اليدوي — المحادثة ترجع للاشتقاق التلقائي. */
-export async function clearStageOverride(
-  firestore: Firestore,
-  conversationId: string,
-): Promise<void> {
-  await updateDoc(doc(firestore, CONVERSATIONS, conversationId), {
-    stageOverride: null,
-    stageOverrideAt: null,
-    stageOverrideBy: null,
-    updatedAt: serverTimestamp(),
-  });
-}
-
 export interface BoardStats {
   total: number;
   byStage: Record<PipelineStage, number>;

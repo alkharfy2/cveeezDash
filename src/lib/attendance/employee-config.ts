@@ -187,19 +187,3 @@ function resolveTargetHours(
 
 /** أول شهر بيتطبّق فيه اشتقاق هدف الساعات من الشيفت (قرار المالك، أغسطس 2026). */
 export const SHIFT_TARGET_HOURS_FROM_MONTH = '2026-09';
-
-/** هل النظام شغال على الموظف ده في اليوم ده؟ (قبل تاريخ البدء = لأ) */
-export function isWithinStart(cfg: ResolvedEmployeeConfig, ymd: string): boolean {
-  return !cfg.startYmd || ymd >= cfg.startYmd;
-}
-
-/** هل اليوم ده إجازة (أسبوعية أو رسمية) للموظف ده؟ */
-export function isOffDay(
-  ymd: string,
-  weekday: DayOfWeek,
-  cfg: ResolvedEmployeeConfig,
-  settings: AttendanceSettings,
-): boolean {
-  if (cfg.weeklyOffDays.includes(weekday)) return true;
-  return settings.holidays.includes(ymd);
-}

@@ -89,34 +89,3 @@ export async function extractText(file: File): Promise<string> {
 
   throw new Error('نوع الملف غير مدعوم. الأنواع المدعومة: PDF, صور (PNG, JPG, WEBP), Word (DOCX), نصوص (TXT)');
 }
-
-/**
- * التحقق من نوع الملف المدعوم
- */
-export function isSupportedFileType(file: File): boolean {
-  const fileType = file.type.toLowerCase();
-  const fileName = file.name.toLowerCase();
-
-  const supportedTypes = [
-    'application/pdf',
-    'text/plain',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  ];
-
-  const supportedExtensions = [
-    '.pdf',
-    '.txt',
-    '.docx',
-    '.png',
-    '.jpg',
-    '.jpeg',
-    '.webp',
-    '.heic',
-  ];
-
-  return (
-    supportedTypes.includes(fileType) ||
-    fileType.startsWith('image/') ||
-    supportedExtensions.some((ext) => fileName.endsWith(ext))
-  );
-}

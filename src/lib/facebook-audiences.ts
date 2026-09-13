@@ -119,50 +119,6 @@ export async function addUsersToAudience(
   return { numReceived: totalReceived, error: totalReceived === 0 ? lastError : undefined };
 }
 
-export async function removeUsersFromAudience(
-  audienceId: string,
-  phones: string[]
-): Promise<AddUsersResult> {
-  const accessToken = process.env.FACEBOOK_ACCESS_TOKEN;
-
-  if (!accessToken || phones.length === 0) {
-    return { numReceived: 0 };
-  }
-
-  const hashedData = phones.map(p => [hashPhone(p)]);
-
-  try {
-    const response = await fetch(
-      `${FACEBOOK_GRAPH_URL}/${FACEBOOK_API_VERSION}/${audienceId}/users`,
-      {
-        method: 'DELETE',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
-          payload: {
-            schema: ['PHONE'],
-            data: hashedData,
-          },
-        }),
-      }
-    );
-
-    const result = await response.json();
-
-    if (!response.ok || result.error) {
-      console.error('Facebook remove users error:', result.error || result);
-      return { numReceived: 0 };
-    }
-
-    return { numReceived: result.num_received || phones.length };
-  } catch (error) {
-    console.error('Facebook remove users request failed:', error);
-    return { numReceived: 0 };
-  }
-}
-
 /** Find a custom audience by exact name, creating it if absent. */
 async function findOrCreateAudience(name: string, description: string): Promise<string | null> {
   const accessToken = process.env.FACEBOOK_ACCESS_TOKEN;

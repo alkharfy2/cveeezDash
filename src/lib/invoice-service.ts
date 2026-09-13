@@ -14,7 +14,7 @@ import {
   orderBy,
   limit,
 } from 'firebase/firestore';
-import type { Invoice, InvoiceItem, InvoiceStatus, Task } from './types';
+import type { Invoice, InvoiceItem, Task } from './types';
 
 /**
  * إنشاء رقم فاتورة جديد تلقائياً
@@ -280,84 +280,6 @@ export async function getAllInvoices(
 }
 
 /**
- * الحصول على فواتير عميل معين
- */
-export async function getClientInvoices(
-  firestore: Firestore,
-  clientId: string
-): Promise<Invoice[]> {
-  try {
-    const invoicesRef = collection(firestore, 'invoices');
-    const q = query(
-      invoicesRef,
-      where('clientId', '==', clientId),
-      orderBy('createdAt', 'desc')
-    );
-    const snapshot = await getDocs(q);
-
-    return snapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data()
-    } as Invoice));
-  } catch (error) {
-    console.error('Error getting client invoices:', error);
-    throw error;
-  }
-}
-
-/**
- * الحصول على فواتير مهمة معينة
- */
-export async function getTaskInvoices(
-  firestore: Firestore,
-  taskId: string
-): Promise<Invoice[]> {
-  try {
-    const invoicesRef = collection(firestore, 'invoices');
-    const q = query(
-      invoicesRef,
-      where('taskId', '==', taskId),
-      orderBy('createdAt', 'desc')
-    );
-    const snapshot = await getDocs(q);
-
-    return snapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data()
-    } as Invoice));
-  } catch (error) {
-    console.error('Error getting task invoices:', error);
-    throw error;
-  }
-}
-
-/**
- * الحصول على فواتير بحالة معينة
- */
-export async function getInvoicesByStatus(
-  firestore: Firestore,
-  status: InvoiceStatus
-): Promise<Invoice[]> {
-  try {
-    const invoicesRef = collection(firestore, 'invoices');
-    const q = query(
-      invoicesRef,
-      where('status', '==', status),
-      orderBy('createdAt', 'desc')
-    );
-    const snapshot = await getDocs(q);
-
-    return snapshot.docs.map(doc => ({
-      id: doc.id,
-      ...doc.data()
-    } as Invoice));
-  } catch (error) {
-    console.error('Error getting invoices by status:', error);
-    throw error;
-  }
-}
-
-/**
  * إنشاء فاتورة من مهمة
  */
 export async function createInvoiceFromTask(
@@ -446,104 +368,6 @@ export async function createInvoiceFromTask(
     return await createInvoice(firestore, invoiceData);
   } catch (error) {
     console.error('Error creating invoice from task:', error);
-    throw error;
-  }
-}
-
-/**
- * تحديث حالة الفاتورة
- */
-export async function updateInvoiceStatus(
-  firestore: Firestore,
-  invoiceId: string,
-  status: InvoiceStatus
-): Promise<void> {
-  try {
-    const updates: Partial<Invoice> = { status };
-
-    if (status === 'paid') {
-      updates.paidDate = serverTimestamp() as Timestamp;
-    }
-
-    await updateInvoice(firestore, invoiceId, updates);
-  } catch (error) {
-    console.error('Error updating invoice status:', error);
-    throw error;
-  }
-}
-
-/**
- * تسجيل دفعة جديدة للفاتورة
- */
-export async function recordPayment(
-  firestore: Firestore,
-  invoiceId: string,
-  amount: number,
-  paymentMethod?: string
-): Promise<void> {
-  try {
-    const invoice = await getInvoiceById(firestore, invoiceId);
-    if (!invoice) {
-      throw new Error('Invoice not found');
-    }
-
-    const newPaidAmount = invoice.paidAmount + amount;
-
-    const updates: Partial<Invoice> = {
-      paidAmount: newPaidAmount,
-      remainingAmount: invoice.total - newPaidAmount,
-    };
-
-    if (paymentMethod) {
-      updates.paymentMethod = paymentMethod;
-    }
-
-    if (newPaidAmount >= invoice.total) {
-      updates.status = 'paid';
-      updates.paidDate = serverTimestamp() as Timestamp;
-    }
-
-    await updateInvoice(firestore, invoiceId, updates);
-
-    console.log('[InvoiceService] Recorded payment:', invoiceId, amount);
-  } catch (error) {
-    console.error('Error recording payment:', error);
-    throw error;
-  }
-}
-
-/**
- * حساب إحصائيات الفواتير
- */
-export async function calculateInvoiceStats(
-  firestore: Firestore
-): Promise<{
-  totalInvoices: number;
-  draftInvoices: number;
-  sentInvoices: number;
-  paidInvoices: number;
-  cancelledInvoices: number;
-  totalRevenue: number;
-  totalPaid: number;
-  totalRemaining: number;
-}> {
-  try {
-    const invoices = await getAllInvoices(firestore);
-
-    const stats = {
-      totalInvoices: invoices.length,
-      draftInvoices: invoices.filter(i => i.status === 'draft').length,
-      sentInvoices: invoices.filter(i => i.status === 'sent').length,
-      paidInvoices: invoices.filter(i => i.status === 'paid').length,
-      cancelledInvoices: invoices.filter(i => i.status === 'cancelled').length,
-      totalRevenue: invoices.reduce((sum, i) => sum + i.total, 0),
-      totalPaid: invoices.reduce((sum, i) => sum + i.paidAmount, 0),
-      totalRemaining: invoices.reduce((sum, i) => sum + i.remainingAmount, 0),
-    };
-
-    return stats;
-  } catch (error) {
-    console.error('Error calculating invoice stats:', error);
     throw error;
   }
 }

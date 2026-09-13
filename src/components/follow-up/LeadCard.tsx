@@ -1,6 +1,5 @@
 'use client';
 
-import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Phone, MessageCircle, Clock, Edit2, Trash2, MoreVertical } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -12,7 +11,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import type { Lead } from '@/lib/types';
-import { LEAD_STAGES, LEAD_SOURCES } from '@/lib/types';
+import { LEAD_SOURCES } from '@/lib/types';
 
 interface LeadCardProps {
   lead: Lead;
@@ -25,7 +24,6 @@ interface LeadCardProps {
 
 export function LeadCard({ lead, onEdit, onDelete, onMove, onCreateTask, isDragging }: LeadCardProps) {
   const router = useRouter();
-  const stageInfo = LEAD_STAGES[lead.stage];
   const sourceName = LEAD_SOURCES[lead.source] || lead.source;
 
   const whatsappLink = `https://wa.me/${lead.clientPhone.replace(/[^0-9]/g, '')}`;

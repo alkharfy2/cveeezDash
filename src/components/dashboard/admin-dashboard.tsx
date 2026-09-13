@@ -3,10 +3,10 @@
 import React, { useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useFirestore, useCollection } from '@/firebase';
-import { collection, query, where, Timestamp } from 'firebase/firestore';
+import { collection, query, Timestamp } from 'firebase/firestore';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { statusLabelKey } from '@/lib/status-labels';
-import type { Task, User as UserType, Invoice, Client, Lead } from '@/lib/types';
+import type { Task, User as UserType, Invoice, Client } from '@/lib/types';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -18,9 +18,7 @@ import {
   Briefcase,
   DollarSign,
   TrendingUp,
-  TrendingDown,
   UserCheck,
-  UserCog,
   Palette,
   UserCircle,
   CheckCircle,
@@ -39,7 +37,7 @@ import {
 import Link from 'next/link';
 import { formatDistanceToNow } from 'date-fns';
 import { ar } from 'date-fns/locale';
-import { startOfMonth, endOfMonth, subMonths, startOfDay, subDays, differenceInBusinessDays, addMonths, getDate, getDaysInMonth } from 'date-fns';
+import { startOfMonth, startOfDay, subDays, getDate, getDaysInMonth } from 'date-fns';
 const TasksStatusChart = dynamic(() => import('@/components/charts/TasksStatusChart').then(m => m.TasksStatusChart), { ssr: false });
 const MonthlyRevenueChart = dynamic(() => import('@/components/charts/MonthlyRevenueChart').then(m => m.MonthlyRevenueChart), { ssr: false });
 const DesignersPerformanceChart = dynamic(() => import('@/components/charts/DesignersPerformanceChart').then(m => m.DesignersPerformanceChart), { ssr: false });

@@ -36,9 +36,3 @@ export function isBrandScoped(user: BrandUser): boolean {
   if (!user || MANAGER_ROLES.has(user.role || '')) return false;
   return Array.isArray(user.allowedBrands) && user.allowedBrands.length > 0;
 }
-
-/** The set of brands a user may access, or null = ALL (managers, or an unscoped moderator). */
-export function accessibleBrands(user: BrandUser): string[] | null {
-  if (isBrandScoped(user)) return (user!.allowedBrands || []).slice();
-  return null;
-}

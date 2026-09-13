@@ -86,12 +86,6 @@ export const PreviewIcon = ({ className }: P) => (
   </svg>
 );
 
-export const SearchIcon = ({ className }: P) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={base(className)} aria-hidden>
-    <circle cx="11" cy="11" r="7" /><path d="M21 21l-4-4" strokeLinecap="round" />
-  </svg>
-);
-
 export const UndoIcon = ({ className }: P) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={base(className)} aria-hidden>
     <path d="M9 14L4 9l5-5" strokeLinecap="round" strokeLinejoin="round" />
@@ -121,12 +115,6 @@ export const DownloadIcon = ({ className }: P) => (
 export const ChevronUpIcon = ({ className }: P) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className={base(className)} aria-hidden>
     <path d="M6 15l6-6 6 6" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
-
-export const ChevronDownIcon = ({ className }: P) => (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className={base(className)} aria-hidden>
-    <path d="M6 9l6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 

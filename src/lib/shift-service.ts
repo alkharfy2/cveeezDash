@@ -138,12 +138,3 @@ export async function getOnShiftModeratorSet(): Promise<{ shift: ShiftName | nul
   _onShiftCache = { key, uids, expires: Date.now() + 60_000 };
   return { shift, uids };
 }
-
-/** Returns true if any moderator is on shift right now */
-export async function hasOnShiftModerator(): Promise<boolean> {
-  const config = await getShiftConfig();
-  const { day, shift } = getCurrentShiftSlot(config);
-  if (!shift) return false;
-  const mods = await getOnShiftModerators(day, shift);
-  return mods.length > 0;
-}

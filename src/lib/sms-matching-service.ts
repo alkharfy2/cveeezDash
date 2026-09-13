@@ -292,35 +292,3 @@ export function formatSmsPaymentForDropdown(payment: SmsPayment): string {
 
   return `${amount} - ${name} - ${timeStr} ${wallet}`.trim();
 }
-
-/**
- * الحصول على تفاصيل رسالة الدفع للعرض
- */
-export function getSmsPaymentDetails(payment: SmsPayment): {
-  amount: string;
-  senderName: string;
-  dateTime: string;
-  wallet: string;
-  message: string;
-} {
-  const date = payment.receivedAt?.toDate?.();
-  
-  return {
-    amount: payment.extractedAmount 
-      ? `${payment.extractedAmount.toLocaleString('ar-EG')} ${payment.currency || 'EGP'}` 
-      : 'غير محدد',
-    senderName: payment.senderName || 'غير محدد',
-    dateTime: date 
-      ? date.toLocaleString('ar-EG', {
-          year: 'numeric',
-          month: '2-digit',
-          day: '2-digit',
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        })
-      : 'غير محدد',
-    wallet: payment.receiverNumber || 'غير محدد',
-    message: payment.message || '',
-  };
-}

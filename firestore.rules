@@ -190,6 +190,18 @@ service cloud.firestore {
       function touchesFinancials() {
         return taskChangedKeys().hasAny(['financialPaid', 'financialTotal', 'financialRemaining', 'paymentStatus']);
       }
+      // A designer-role user may accept work (new → in_progress) but must not judge it
+      // (revision/rejected/cancelled land on the rejection tracker and drop the task
+      // from their load counter) or re-route it (designerId/moderatorId). Mirrors the
+      // detail-page dropdown, which hides those options for role 'designer'; this
+      // closes the raw-updateDoc path the UI guard alone could not.
+      function designerWriteOk() {
+        return !isDesigner() || (
+          (!taskChangedKeys().hasAny(['status']) ||
+            request.resource.data.status in ['new', 'in_progress']) &&
+          !taskChangedKeys().hasAny(['designerId', 'moderatorId', 'clientId', 'createdBy'])
+        );
+      }
       // On CREATE a task must be born undelivered (not a delivered status, no
       // delivery artifacts) so creation cannot sidestep the update-time gate.
       function createBornUndelivered() {
@@ -231,7 +243,8 @@ service cloud.firestore {
         )
         && !touchesDeliveryFields()
         && !movesIntoDeliveredStatus()
-        && (isAdmin() || !touchesFinancials());
+        && (isAdmin() || !touchesFinancials())
+        && designerWriteOk();
 
       // الحذف: الأدمن فقط
       allow delete: if isAdmin();

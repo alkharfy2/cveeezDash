@@ -1,4 +1,4 @@
-﻿'use client';
+'use client';
 
 import { useState, useMemo, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -13,7 +13,6 @@ import { collection, query, where, orderBy, getDocs, limit as fbLimit } from 'fi
 import { useCollection } from '@/firebase/firestore/use-collection';
 import {
   Search,
-  Filter,
   Calendar,
   CalendarDays,
   Phone,
@@ -31,6 +30,7 @@ import {
 import { cn } from '@/lib/utils';
 import { filterActiveUsers } from '@/lib/users';
 import type { Task, TaskStatus, TaskPriority, PaymentStatus, User as UserType } from '@/lib/types';
+import { effectiveDueMs } from '@/lib/sla';
 import Link from 'next/link';
 import { useBulkOperations } from '@/hooks/use-bulk-operations';
 import { BulkOperationsToolbar } from '@/components/tasks/BulkOperationsToolbar';
@@ -80,6 +80,12 @@ const getDateValue = (date: any) => {
   const d = date.toDate ? date.toDate() : new Date(date);
   return d.getTime();
 };
+
+// The list filtered/sorted/displayed the RAW stored dueDate while the detail page uses
+// effectiveDueMs (LinkedIn = 10-day SLA derived from taskDate; the stored value on older
+// tasks is capped at the 72h dropdown). Same deadline everywhere now.
+const dueMsOf = (task: Task) =>
+  effectiveDueMs({ dueDate: task.dueDate, taskDate: task.taskDate, services: task.services }) ?? 0;
 
 const normalizeText = (text: string = '') => {
   return text
@@ -282,7 +288,7 @@ export default function MyTasksPage() {
     if (dateFrom) {
       const fromMs = new Date(dateFrom).setHours(0, 0, 0, 0);
       filtered = filtered.filter((task) => {
-        const dueMs = getDateValue(task.dueDate);
+        const dueMs = dueMsOf(task);
         return dueMs >= fromMs;
       });
     }
@@ -290,7 +296,7 @@ export default function MyTasksPage() {
     if (dateTo) {
       const toMs = new Date(dateTo).setHours(23, 59, 59, 999);
       filtered = filtered.filter((task) => {
-        const dueMs = getDateValue(task.dueDate);
+        const dueMs = dueMsOf(task);
         // dueMs > 0: مهمة من غير موعد تسليم بترجع 0 (بداية 1970)، فكانت بتعدّي شرط
         // «إلى» دايماً وتظهر كأنها مستحقة قبل التاريخ — بينما شرط «من» بيستبعدها.
         // نفس المهمة كانت «مستحقة» و«مش مستحقة» حسب أي فلتر مستخدم.
@@ -315,8 +321,8 @@ export default function MyTasksPage() {
     }
 
     filtered.sort((a, b) => {
-      if (sortBy === "due_asc") return getDateValue(a.dueDate) - getDateValue(b.dueDate);
-      if (sortBy === "due_desc") return getDateValue(b.dueDate) - getDateValue(a.dueDate);
+      if (sortBy === "due_asc") return dueMsOf(a) - dueMsOf(b);
+      if (sortBy === "due_desc") return dueMsOf(b) - dueMsOf(a);
       if (sortBy === "priority") {
         const order: TaskPriority[] = ["high", "medium", "low"];
         return order.indexOf((a.priority as TaskPriority) || "medium") - order.indexOf((b.priority as TaskPriority) || "medium");
@@ -978,7 +984,7 @@ export default function MyTasksPage() {
 
                   <div className="flex items-center gap-2 text-xs sm:text-sm">
                     <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-muted-foreground shrink-0" />
-                    <span>تاريخ الاستحقاق: {formatDate(task.dueDate)}</span>
+                    <span>تاريخ الاستحقاق: {formatDate(dueMsOf(task) || null)}</span>
                   </div>
                   <div className="flex items-center gap-2 text-xs sm:text-sm">
                     <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-muted-foreground shrink-0" />
@@ -1141,7 +1147,7 @@ export default function MyTasksPage() {
                           )}
                         </div>
                       </td>
-                      <td className="px-4 py-3 text-sm">{formatDate(task.dueDate)}</td>
+                      <td className="px-4 py-3 text-sm">{formatDate(dueMsOf(task) || null)}</td>
                       <td className="px-4 py-3">
                         <Badge className={cn('text-white', getStatusColor(task.status))}>
                           {getStatusText(task.status)}
@@ -1249,7 +1255,7 @@ export default function MyTasksPage() {
                       <div className="space-y-1.5 pt-2 border-t">
                         <div className="flex items-center gap-2 text-xs sm:text-sm text-muted-foreground">
                           <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
-                          <span>الاستحقاق: {formatDate(task.dueDate)}</span>
+                          <span>الاستحقاق: {formatDate(dueMsOf(task) || null)}</span>
                         </div>
                         <div className="flex items-center gap-2 text-xs sm:text-sm text-muted-foreground">
                           <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />

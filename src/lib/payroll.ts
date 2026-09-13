@@ -386,61 +386,6 @@ export function buildUserPayout(p: BuildUserPayoutParams): UserPayout {
   };
 }
 
-/**
- * إعادة حساب راتب النسبة لموظف بنسبة جديدة — بنفس معادلة buildUserPayout.
- *
- * موجودة هنا عشان الصفحات اللي بتغيّر النسبة تكتب مرآة الموظف من نفس المصدر.
- * صفحة المحاسبة كانت بتكرّر السطر ده inline في تلات هاندلرز، وده بالظبط اللي
- * ترويسة الملف بتمنعه — أول تغيير في قاعدة الخسارة/مكافأة التقييم هنا مكانش
- * هيوصلهم، فمرآة الموظف («نسبتك الان») تختلف عن صفحة المحاسبة.
- *
- * ملاحظة: النسخ الـ inline كانت بتصفّر في الخسارة دايماً (`isLoss ? 0`)، بينما
- * التصفير هنا مشروط بـ `model.zeroOnLoss` — متطابقين في الشهور الجديدة، ومختلفين
- * في الشهور القديمة. الهاندلرز مقفولة على الشهور القديمة (isReadOnly) فمفيش فرق
- * فعلي دلوقتي، بس الفخ كان موجود.
- *
- * netProfit ما بيتغيرش بتغيّر النسبة، فمكافأة التقييم المحسوبة في `base` تفضل صالحة.
- */
-export function recomputePercentageSalary(
-  base: UserPayout,
-  percentage: number,
-  model: MonthModel,
-  isLoss: boolean,
-  isCustom: boolean,
-): UserPayout {
-  const pctSalary = (model.zeroOnLoss && isLoss) ? 0 : base.netProfit * (percentage / 100);
-  const ratingBonus = (model.adByRevenue && !isLoss) ? (base.ratingBonus ?? 0) : 0;
-  return {
-    ...base,
-    percentage,
-    isCustomPercentage: isCustom,
-    isFixedSalary: false,
-    ratingBonus,
-    salary: Math.max(0, pctSalary + ratingBonus),
-    // بنود العرض (الأساس/التعديل) تتحسب من جديد فوق الناتج ده
-    baseSalary: undefined,
-    adjustmentAmount: undefined,
-    adjustmentMode: undefined,
-    adjustmentValue: undefined,
-  };
-}
-
-/** بناء payout المرتب الثابت — نفس فرع الثابت في buildUserPayout. */
-export function fixedSalaryPayout(base: UserPayout, amount: number): UserPayout {
-  return {
-    ...base,
-    isFixedSalary: true,
-    salary: Math.max(0, amount),
-    percentage: 0,
-    isCustomPercentage: false,
-    ratingBonus: 0,
-    baseSalary: undefined,
-    adjustmentAmount: undefined,
-    adjustmentMode: undefined,
-    adjustmentValue: undefined,
-  };
-}
-
 /** تطبيق الخصم/الإضافة اليدوية الواحدة (من مستند الشهر) على راتب موظف. */
 export function applyAdjustment(p: UserPayout, adj?: SalaryAdjustment): UserPayout {
   if (!adj || !adj.value) return p;

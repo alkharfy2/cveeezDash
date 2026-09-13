@@ -27,7 +27,6 @@ import {
   ArrowDown,
   ExternalLink,
   ShieldAlert,
-  Star,
   TrendingUp,
   BarChart3,
 } from 'lucide-react';

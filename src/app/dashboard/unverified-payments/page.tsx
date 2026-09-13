@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import { apiFetch } from '@/lib/api-client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -23,14 +23,13 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useUser, useFirestore } from '@/firebase';
-import { collection, query, where, doc, updateDoc, Timestamp, addDoc, orderBy } from 'firebase/firestore';
+import { collection, query, doc, updateDoc, Timestamp, orderBy } from 'firebase/firestore';
 import { useCollection } from '@/firebase/firestore/use-collection';
 import {
   Search,
   AlertTriangle,
   CheckCircle,
   XCircle,
-  Eye,
   RefreshCw,
   ChevronLeft,
   ChevronRight,
@@ -39,14 +38,12 @@ import {
   DollarSign,
   TrendingUp,
   TrendingDown,
-  ArrowUpDown,
   Loader2,
   Upload,
-  FileText,
   Link as LinkIcon,
   BarChart3,
 } from 'lucide-react';
-import type { Task, User as UserType, PaymentVerificationStatus, InstapayComparisonResult, MatchedTransaction, MissingTransaction } from '@/lib/types';
+import type { Task, User as UserType, PaymentVerificationStatus, InstapayComparisonResult } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { toDate } from '@/lib/date-utils';
 import { useToast } from '@/hooks/use-toast';
@@ -69,19 +66,6 @@ const VERIFICATION_STATUS_COLORS: Record<PaymentVerificationStatus, { color: str
   matched: { color: 'bg-green-100 text-green-800', label: 'متطابق', icon: CheckCircle },
   mismatched: { color: 'bg-red-100 text-red-800', label: 'غير متطابق', icon: XCircle },
   approved: { color: 'bg-blue-100 text-blue-800', label: 'تمت الموافقة', icon: CheckCircle },
-};
-
-// دالة لتنسيق التاريخ
-const formatDate = (date: any) => {
-  if (!date) return 'غير محدد';
-  const d = date.toDate ? date.toDate() : new Date(date);
-  return d.toLocaleDateString('ar-EG', {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 };
 
 // دالة لتنسيق المبلغ

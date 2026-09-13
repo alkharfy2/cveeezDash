@@ -80,12 +80,6 @@ const TASK_PRIORITIES = ['low', 'medium', 'high'] as const;
 /** `ClientTier` — src/lib/types/task.ts */
 const CLIENT_TIERS = ['regular', 'silver', 'gold', 'vip', 'platinum'] as const;
 
-/** `LeadStage` — src/lib/types/whatsapp.ts */
-const LEAD_STAGES = ['new', 'in_conversation', 'thinking', 'sold', 'lost'] as const;
-
-/** `LeadSource` — src/lib/types/whatsapp.ts */
-const LEAD_SOURCES = ['facebook', 'instagram', 'whatsapp', 'referral', 'website', 'other'] as const;
-
 /** `WhatsAppConversationStatus` — src/lib/types/whatsapp.ts */
 const CONVERSATION_STATUSES = ['active', 'waiting', 'resolved'] as const;
 

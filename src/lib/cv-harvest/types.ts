@@ -70,15 +70,6 @@ export type HarvestSource = 'funnel' | 'task' | 'file' | 'task-echo' | 'transcri
  */
 export const SOURCE_PRECEDENCE: HarvestSource[] = ['funnel', 'task', 'file', 'task-echo', 'transcript'];
 
-/** Arabic labels for the review table. */
-export const SOURCE_LABEL: Record<HarvestSource, string> = {
-  funnel: 'إجابة العميل',
-  task: 'المهمة',
-  file: 'ملف مرفوع',
-  'task-echo': 'المهمة (من سحب سابق)',
-  transcript: 'المحادثة',
-};
-
 export interface FieldCandidate {
   value: string;
   source: HarvestSource;

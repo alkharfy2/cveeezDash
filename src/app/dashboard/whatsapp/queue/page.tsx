@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ArrowRight, Flame, Zap, ThermometerSun, Snowflake, MessageCircle, RefreshCw, Clock, Building2, GraduationCap, Loader2 } from 'lucide-react';
+import { ArrowRight, Flame, Zap, ThermometerSun, Snowflake, MessageCircle, RefreshCw, Clock, Building2, GraduationCap } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { canSeeConversation, type OwnableConversation, type Viewer } from '@/lib/whatsapp/ownership';
 

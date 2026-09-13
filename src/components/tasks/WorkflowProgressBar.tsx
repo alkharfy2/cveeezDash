@@ -1,6 +1,6 @@
 'use client';
 
-import { CheckCircle2, Circle, Clock, Play, Upload, Eye, Sparkles } from 'lucide-react';
+import { CheckCircle2, Clock, Play, Upload, Eye, Sparkles } from 'lucide-react';
 import type { TaskStatus } from '@/lib/types';
 
 const WORKFLOW_STEPS: { status: TaskStatus; label: string; icon: typeof Clock }[] = [
@@ -42,7 +42,6 @@ export function WorkflowProgressBar({ currentStatus }: WorkflowProgressBarProps)
         const StepIcon = step.icon;
         const isCompleted = currentIdx > idx;
         const isCurrent = currentIdx === idx;
-        const isPending = currentIdx < idx;
 
         // For revision/rejected, highlight current step differently
         const isRevisionStep = isRejected && idx === (STATUS_INDEX['in_progress'] ?? 1);

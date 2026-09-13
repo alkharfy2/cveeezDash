@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState, useEffect } from 'react';
 import { useFirestore, useCollection } from '@/firebase';
-import { collection, query, where, Timestamp, doc, onSnapshot } from 'firebase/firestore';
+import { collection, query, where, doc, onSnapshot } from 'firebase/firestore';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { statusLabelKey } from '@/lib/status-labels';
 import type { Task, User as UserType } from '@/lib/types';
@@ -24,13 +24,11 @@ import {
   Crown,
 } from 'lucide-react';
 import Link from 'next/link';
-import { formatDistanceToNow, format, startOfMonth, endOfMonth, isWithinInterval, subMonths } from 'date-fns';
+import { formatDistanceToNow, format } from 'date-fns';
 import { ar } from 'date-fns/locale';
 import { toDate } from '@/lib/date-utils';
 import { filterActiveUsers } from '@/lib/users';
 
-const DEFAULT_MANAGER_PERCENTAGE = 10;
-const MONTHLY_TARGET = 10000; // الهدف الشهري
 
 function DashboardSkeleton() {
   return (

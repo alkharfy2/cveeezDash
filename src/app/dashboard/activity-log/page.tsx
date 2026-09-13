@@ -17,28 +17,19 @@ import {
 import { 
   Activity as ActivityIcon, 
   Search, 
-  Filter, 
   RefreshCw,
   Clock,
   User,
   FileText,
   CreditCard,
-  MessageSquare,
-  Target,
-  Gift,
-  Zap,
-  ChevronLeft,
-  ChevronRight,
   Calendar,
 } from 'lucide-react';
 import { useFirestore } from '@/firebase';
-import { collection, query, orderBy, limit, onSnapshot, where, startAfter, getDocs, Timestamp } from 'firebase/firestore';
+import { collection, query, orderBy, limit, onSnapshot } from 'firebase/firestore';
 import { ACTIVITY_METADATA, type Activity, type ActivityType } from '@/lib/activity-logger';
 import { formatDistanceToNow } from 'date-fns';
 import { ar } from 'date-fns/locale';
 import Link from 'next/link';
-
-const ITEMS_PER_PAGE = 30;
 
 // Activity type filter options
 const activityTypeFilters: { value: ActivityType | 'all'; label: string }[] = [
@@ -174,23 +165,6 @@ export default function ActivityLogPage() {
     if (!timestamp) return '';
     const date = timestamp.toDate?.() || new Date(timestamp);
     return formatDistanceToNow(date, { addSuffix: true, locale: ar });
-  };
-
-  const getActivityIcon = (type: ActivityType) => {
-    const iconMap: Record<string, React.ReactNode> = {
-      task_: <FileText className="h-4 w-4" />,
-      payment_: <CreditCard className="h-4 w-4" />,
-      comment_: <MessageSquare className="h-4 w-4" />,
-      goal_: <Target className="h-4 w-4" />,
-      reward_: <Gift className="h-4 w-4" />,
-      bulk_: <Zap className="h-4 w-4" />,
-      user_: <User className="h-4 w-4" />,
-    };
-
-    for (const [prefix, icon] of Object.entries(iconMap)) {
-      if (type.startsWith(prefix)) return icon;
-    }
-    return <ActivityIcon className="h-4 w-4" />;
   };
 
   if (loading) {

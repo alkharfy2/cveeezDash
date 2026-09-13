@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useUser } from '@/firebase';
 import { useRouter } from 'next/navigation';
-import { Loader2, Bot, ThumbsUp, ThumbsDown, Sparkles, TrendingUp, AlertTriangle, RefreshCw } from 'lucide-react';
+import { Loader2, Bot, ThumbsUp, Sparkles, TrendingUp, AlertTriangle, RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';

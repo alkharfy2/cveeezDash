@@ -15,7 +15,7 @@ import FinancialCard from "@/components/dashboard/financial-card";
 import KpiCard from "@/components/dashboard/kpi-card";
 import RecentTasks from "@/components/dashboard/recent-tasks";
 import DueSoonTasks from "@/components/dashboard/due-soon-tasks";
-import { Wallet, History, CreditCard, Target, BriefcaseBusiness, Clock, CalendarCheck, CheckCircle, TrendingUp, PlusCircle, Palette, AlertTriangle } from "lucide-react";
+import { Wallet, History, Target, BriefcaseBusiness, Clock, CalendarCheck, CheckCircle, Palette, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useCollection, useFirestore } from "@/firebase";
 import { collection, query, where, Timestamp, doc, onSnapshot } from "firebase/firestore";

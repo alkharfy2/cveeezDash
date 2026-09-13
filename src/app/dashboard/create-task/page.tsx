@@ -10,7 +10,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useToast } from '@/hooks/use-toast';
 import { useRouter } from 'next/navigation';
 import { useUser, useFirestore } from '@/firebase';
-import { collection, addDoc, serverTimestamp, query, where, getDocs, doc, updateDoc } from 'firebase/firestore';
+import { collection, addDoc, serverTimestamp, doc, updateDoc } from 'firebase/firestore';
 import { Save, Loader2, AlertCircle, Zap, MessageCircle } from 'lucide-react';
 import { uploadMultipleFiles } from '@/lib/storage-service';
 import { STORAGE_FOLDERS } from '@/lib/r2';
@@ -29,7 +29,6 @@ import { findConversationByPhone } from '@/lib/conversation-link';
 import { useQuickCreate } from '@/contexts/QuickCreateContext';
 import { effectiveSlaHours, internalTargetHours } from '@/lib/sla';
 import { taskNeedsDesigner } from '@/lib/service-routing';
-import { filterActiveUsers } from '@/lib/users';
 import { apiFetch } from '@/lib/api-client';
 
 export default function CreateTaskPage() {
@@ -41,8 +40,6 @@ export default function CreateTaskPage() {
 
   // حالة التحميل
   const [loading, setLoading] = useState(false);
-  const [designers, setDesigners] = useState<any[]>([]);
-  const [moderators, setModerators] = useState<any[]>([]);
 
   // معرف المهمة الفريد
   const [taskId] = useState(`${Date.now()}`);
@@ -118,40 +115,6 @@ export default function CreateTaskPage() {
     }
   }, [firestore]);
 
-  // تحميل المصممين والمشرفين والحملات
-  useEffect(() => {
-    const loadUsers = async () => {
-      try {
-        // تحميل المصممين
-        const designersQuery = query(
-          collection(firestore, 'users'),
-          where('role', '==', 'designer')
-        );
-        const designersSnap = await getDocs(designersQuery);
-        const designersData = filterActiveUsers(designersSnap.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        })) as any[]);
-        setDesigners(designersData);
-
-        // تحميل المشرفين
-        const moderatorsQuery = query(
-          collection(firestore, 'users'),
-          where('role', '==', 'moderator')
-        );
-        const moderatorsSnap = await getDocs(moderatorsQuery);
-        const moderatorsData = filterActiveUsers(moderatorsSnap.docs.map((doc) => ({
-          id: doc.id,
-          ...doc.data(),
-        })) as any[]);
-        setModerators(moderatorsData);
-      } catch (error) {
-        console.error('Error loading users:', error);
-      }
-    };
-
-    loadUsers();
-  }, [firestore]);
 
   // تحميل رسائل الدفع المتاحة عند تحميل الصفحة
   useEffect(() => {

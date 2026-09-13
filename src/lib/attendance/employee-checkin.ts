@@ -98,17 +98,10 @@ export function isAttendanceSession(env: { session?: string; me?: { id?: string 
   return false;
 }
 
-/** True if a WAHA session NAME is the dedicated attendance number. Used by the
- *  gateway backfill cron + the sessions list to EXCLUDE it from the customer
- *  pipeline (it must never surface as a customer channel/conversation). */
-export function isAttendanceSessionName(name: string | null | undefined): boolean {
-  return !!name && !!ATTENDANCE_SESSION && name === ATTENDANCE_SESSION;
-}
-
 /**
  * أسماء جلسات WAHA اللي بتخص رقم الحضور — **متحلّة بالرقم، مش باسم الجلسة**.
  *
- * ⚠️ ليه ده موجود (6 سبتمبر 2026): `isAttendanceSessionName` فوق بتقارن باسم
+ * ⚠️ ليه ده موجود (6 سبتمبر 2026): الدالة القديمة `isAttendanceSessionName` (اتشالت) كانت بتقارن باسم
  * الجلسة الجاي من `ATTENDANCE_WAHA_SESSION`. شيل رقم من الداشبورد وضيفه تاني =
  * اسم جلسة عشوائي جديد، والمتغيّر بيفضل على الاسم القديم. وده حصل فعلاً: المتغيّر
  * لسه `gw_cveeez_45f977a6` والجلسة الحيّة لرقم 501 بقت `gw_cveeez_169079f5`،
@@ -207,14 +200,6 @@ async function loadStaff(force = false): Promise<{ list: StaffRef[]; byPhone: Ma
   return _staffCache;
 }
 
-/** All actively-tracked employees (fresh read) — for the monthly penalty cron + reports. */
-export async function getTrackedStaff(): Promise<TrackedEmployee[]> {
-  const { list } = await loadStaff(true);
-  return list
-    .filter((s) => s.tracked && !s.ambiguous)
-    .map((s) => ({ uid: s.uid, name: s.name, role: s.role, policy: s.policy }));
-}
-
 // ---- Per-employee deadline + late/closed timing --------------------------------
 function weekdayForYmd(ymd: string): DayOfWeek {
   const [y, m, d] = ymd.split('-').map(Number);
@@ -256,14 +241,6 @@ function shiftHoursFor(
   // absent an evening/night moderator whose grid was never saved). Designers/others → fixed hour.
   if (role === 'moderator') return null;
   return { startHour: DESIGNER_DEADLINE_HOUR, endHour: config.morning.endHour };
-}
-
-/** Deadline hour for an employee on a weekday; null = OFF. */
-function deadlineHourFor(
-  role: string, shiftSchedule: WeekSchedule | undefined, weekday: DayOfWeek, ymd: string,
-  config: ShiftConfig, settings: AttendanceSettings, weeklyOffDays?: DayOfWeek[],
-): number | null {
-  return shiftHoursFor(role, shiftSchedule, weekday, ymd, config, settings, weeklyOffDays)?.startHour ?? null;
 }
 
 /** { off, deadlineMs, endMs } for an employee on a Cairo day. off ⇒ not expected (no absence). */

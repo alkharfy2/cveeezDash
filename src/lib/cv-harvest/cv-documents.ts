@@ -62,10 +62,3 @@ export interface CvDocumentRecord {
   deliveredAt?: unknown;
   renderCount?: number;
 }
-
-/**
- * Firestore has no "latest per task" without an index, and this is read on
- * every task-page load — so the query is (taskId ==, updatedAt desc, limit 1).
- * Needs a composite index on (taskId asc, updatedAt desc).
- */
-export const CV_DOCUMENTS_INDEX_HINT = '(taskId ASC, updatedAt DESC)';

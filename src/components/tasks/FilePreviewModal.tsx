@@ -9,7 +9,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Download, X, ChevronLeft, ChevronRight, FileText, Image as ImageIcon } from 'lucide-react';
+import { Download, X, ChevronLeft, ChevronRight, FileText } from 'lucide-react';
 
 interface FilePreviewModalProps {
   isOpen: boolean;

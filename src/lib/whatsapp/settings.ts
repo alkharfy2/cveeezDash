@@ -1,4 +1,4 @@
-import { getDb, Timestamp } from './db';
+import { getDb } from './db';
 
 // ====== WhatsApp AI Settings ======
 
@@ -283,17 +283,4 @@ export async function getTaskTemplateMap(): Promise<TaskTemplateMap> {
 export async function updateTaskTemplateMap(settings: Partial<TaskTemplateMap>): Promise<void> {
   const db = getDb();
   await db.collection('whatsapp_settings').doc('task_templates').set(settings, { merge: true });
-}
-
-// ====== Push Notification Settings ======
-
-export async function updatePushRegistration(
-  userId: string,
-  fcmToken: string,
-): Promise<void> {
-  const db = getDb();
-  await db.collection('users').doc(userId).update({
-    fcmToken,
-    fcmTokenUpdatedAt: Timestamp.now(),
-  });
 }

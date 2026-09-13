@@ -1,6 +1,6 @@
 import { initializeApp, getApps, cert, App } from 'firebase-admin/app';
 import { getFirestore, Timestamp, Firestore } from 'firebase-admin/firestore';
-import type { EscalationReason, EscalationStatus } from './types';
+import type { EscalationReason } from './types';
 import { canAccessBrand } from './whatsapp/brand-access';
 
 let app: App;
@@ -174,39 +174,6 @@ export async function createEscalation(data: {
 }
 
 /**
- * Assign an escalation to a specific moderator.
- */
-export async function assignEscalation(
-  escalationId: string,
-  moderatorId: string,
-  moderatorName: string
-): Promise<void> {
-  const firestore = getDb();
-  const now = Timestamp.now();
-
-  await firestore.collection('escalations').doc(escalationId).update({
-    assignedModerator: moderatorId,
-    assignedModeratorName: moderatorName,
-    status: 'assigned',
-    assignedAt: now,
-  });
-
-  // Notify the moderator
-  const escDoc = await firestore.collection('escalations').doc(escalationId).get();
-  const escData = escDoc.data();
-
-  await firestore.collection('notifications').add({
-    userId: moderatorId,
-    title: '🚨 تم تعيينك لمحادثة مصعّدة',
-    message: `العميل: ${escData?.clientName || escData?.clientPhone || 'غير معروف'}\n${escData?.reasonDetails || ''}`,
-    type: 'escalation',
-    link: `/dashboard/whatsapp?conversation=${escData?.conversationId}`,
-    isRead: false,
-    createdAt: now,
-  });
-}
-
-/**
  * Resolve an escalation.
  */
 export async function resolveEscalation(
@@ -233,24 +200,6 @@ export async function resolveEscalation(
       });
     } catch { /* non-fatal */ }
   }
-}
-
-/**
- * Get pending escalations (unresolved).
- */
-export async function getPendingEscalations(status?: EscalationStatus): Promise<Record<string, unknown>[]> {
-  const firestore = getDb();
-  let q = firestore.collection('escalations')
-    .orderBy('createdAt', 'desc');
-
-  if (status) {
-    q = q.where('status', '==', status) as typeof q;
-  } else {
-    q = q.where('status', 'in', ['pending', 'assigned']) as typeof q;
-  }
-
-  const snap = await q.limit(50).get();
-  return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 }
 
 /**
@@ -372,7 +321,7 @@ export async function detectEscalation(params: {
   revisionRequests?: number;
 }): Promise<{ reason: EscalationReason; details: string } | null> {
   const {
-    conversationId, messageText, clientPhone, aiSuggestedAction,
+    messageText, clientPhone, aiSuggestedAction,
     aiMessageCount, funnel, revisionRequests,
   } = params;
 

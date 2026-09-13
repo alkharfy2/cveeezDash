@@ -69,27 +69,6 @@ export async function listTemplates(opts?: { onlyEnabled?: boolean }): Promise<L
   }
 }
 
-export async function getTemplate(id: string): Promise<ListTemplate | null> {
-  const snap = await getFirestore().collection(COLLECTION).doc(id).get();
-  if (!snap.exists) return null;
-  const data = snap.data()!;
-  return {
-    id: snap.id,
-    name: data.name,
-    trigger: (data.trigger as ListTemplateTrigger) || 'manual_only',
-    header: data.header || '',
-    body: data.body || '',
-    footer: data.footer || '',
-    buttonText: data.buttonText || '',
-    sections: Array.isArray(data.sections) ? data.sections : [],
-    enabled: data.enabled !== false,
-    createdBy: data.createdBy || '',
-    createdByName: data.createdByName || 'مستخدم',
-    createdAt: (data.createdAt as Timestamp | undefined)?.toMillis?.() || 0,
-    updatedAt: (data.updatedAt as Timestamp | undefined)?.toMillis?.() || 0,
-  };
-}
-
 export async function upsertTemplate(input: Partial<ListTemplate> & {
   id?: string;
   name: string;

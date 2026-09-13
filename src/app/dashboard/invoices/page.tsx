@@ -31,11 +31,8 @@ import {
   Search,
   Plus,
   Eye,
-  Download,
-  Mail,
   Trash2,
   TrendingUp,
-  DollarSign,
   Clock,
   CheckCircle2,
 } from 'lucide-react';

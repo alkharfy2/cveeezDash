@@ -95,7 +95,6 @@ export async function calculateSmartAssignment(
   // 5. حساب بداية اليوم لحساب الحد اليومي
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
-  const todayTimestamp = Timestamp.fromDate(todayStart);
 
   // 6. حساب الدرجات لكل مصمم
   const scores: DesignerScore[] = designers.map((designer) => {

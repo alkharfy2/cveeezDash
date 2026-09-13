@@ -217,7 +217,6 @@ export async function POST(request: NextRequest) {
     }
 
     let responseText = '';
-    let usedProvider = 'groq';
 
     // محاولة استخدام Groq أولاً
     try {
@@ -227,7 +226,6 @@ export async function POST(request: NextRequest) {
       // إذا فشل Groq، نحاول Gemini
       try {
         responseText = await analyzeWithGemini(mediaUrl);
-        usedProvider = 'gemini';
       } catch (geminiError: any) {
         throw new Error(`Both AI providers failed. Groq: ${groqError.message}, Gemini: ${geminiError.message}`);
       }

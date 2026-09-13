@@ -6,7 +6,6 @@
 const PAT = process.env.AIRTABLE_PAT || '';
 const BASE_ID = process.env.AIRTABLE_BASE_ID || '';
 const API = 'https://api.airtable.com/v0';
-const META = `${API}/meta/bases/${BASE_ID}`;
 
 export function airtableConfigured(): boolean {
   return Boolean(PAT && BASE_ID);
@@ -119,33 +118,4 @@ export interface MetaTable {
   name: string;
   fields: MetaField[];
   views: { id: string; name: string }[];
-}
-
-export async function listTables(): Promise<MetaTable[]> {
-  const data = await paced(() => request<{ tables: MetaTable[] }>(`${META}/tables`, { method: 'GET' }));
-  return data.tables;
-}
-
-export async function createTable(
-  name: string,
-  fields: { name: string; type: string; options?: Record<string, unknown> }[],
-): Promise<MetaTable> {
-  return paced(() =>
-    request<MetaTable>(`${META}/tables`, {
-      method: 'POST',
-      body: JSON.stringify({ name, fields }),
-    }),
-  );
-}
-
-export async function createField(
-  tableId: string,
-  field: { name: string; type: string; options?: Record<string, unknown> },
-): Promise<MetaField> {
-  return paced(() =>
-    request<MetaField>(`${META}/tables/${tableId}/fields`, {
-      method: 'POST',
-      body: JSON.stringify(field),
-    }),
-  );
 }

@@ -27,7 +27,7 @@ import { cn } from '@/lib/utils';
 import type { Task } from '@/lib/types';
 import { DeadlineBadge } from '@/components/tasks/deadline-badge';
 import { CompletenessBadge } from '@/components/clients/completeness-ring';
-import { getDeadlineUrgency } from '@/lib/sla';
+import { getDeadlineUrgency, effectiveDueMs } from '@/lib/sla';
 import Link from 'next/link';
 
 // دالة للحصول على لون الحالة
@@ -335,7 +335,7 @@ export default function MyTasksPage() {
 
                   <div className="flex items-center gap-2 text-sm flex-wrap">
                     <Calendar className="h-4 w-4 text-muted-foreground" />
-                    <span>{formatDate(task.dueDate)}</span>
+                    <span>{formatDate(effectiveDueMs({ dueDate: task.dueDate, taskDate: task.taskDate, services: task.services }) ?? null)}</span>
                     <DeadlineBadge dueDate={task.dueDate} taskDate={task.taskDate} status={task.status} services={task.services} />
                     <CompletenessBadge services={task.services} data={task} />
                     {task.autoQcResult && (
@@ -421,7 +421,7 @@ export default function MyTasksPage() {
                       </td>
                       <td className="px-2 py-2 sm:px-4 sm:py-3 text-xs sm:text-sm">
                         <div className="flex flex-col gap-1">
-                          <span>{formatDate(task.dueDate)}</span>
+                          <span>{formatDate(effectiveDueMs({ dueDate: task.dueDate, taskDate: task.taskDate, services: task.services }) ?? null)}</span>
                           <DeadlineBadge dueDate={task.dueDate} taskDate={task.taskDate} status={task.status} services={task.services} />
                         </div>
                       </td>

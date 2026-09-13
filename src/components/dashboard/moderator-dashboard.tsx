@@ -1,6 +1,6 @@
 'use client'
 
-import { isAfter, isBefore, isSameDay, isSameMonth, isWithinInterval, startOfDay, startOfMonth, subDays, subMonths, endOfMonth } from "date-fns";
+import { isAfter, isBefore, isSameDay, isWithinInterval, startOfDay, startOfMonth, subDays, subMonths, endOfMonth } from "date-fns";
 import React, { useMemo, useState, useEffect } from 'react';
 import type { Task, User } from "@/lib/types";
 
@@ -150,7 +150,6 @@ export default function ModeratorDashboard({ user }: { user: User }) {
     if (!moderatorTasks) return { currentMonthNet: 0, previousMonthNet: 0, currentMonthTotalPaid: 0, targetProgress: 0, isEstimate: true };
     
     const now = new Date();
-    const currentMonthStart = startOfMonth(now);
     const currentYear = now.getFullYear();
     const currentMonth = now.getMonth() + 1;
     const prevMonthStart = startOfMonth(subMonths(now, 1));

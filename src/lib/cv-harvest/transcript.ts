@@ -142,7 +142,6 @@ export async function fromTranscript(
     return out;
   }
 
-
   push('clientName', info.name);
   push('clientJobTitle', info.jobTitle);
   push('clientEducation', info.education);
@@ -153,29 +152,4 @@ export async function fromTranscript(
   push('clientLinkedIn', info.linkedIn);
 
   return out;
-}
-
-/**
- * The service/language/urgency the chat points at.
- *
- * Kept separate from the field candidates because these are not CV CONTENT —
- * they are order metadata, they map onto `Task.services[]` rather than onto the
- * profile, and conflating them would put a service type in a review table whose
- * every other row is a line of the client's CV.
- */
-export async function serviceHintFromTranscript(
-  transcript: string,
-): Promise<{ service?: string; language?: string; urgency?: string; summary?: string } | null> {
-  if (transcript.trim().length < 20) return null;
-  try {
-    const info = await extractClientInfo({ messages: transcript.slice(-MAX_TRANSCRIPT_CHARS) });
-    return {
-      service: info.requestedService && info.requestedService !== 'غير محدد' ? info.requestedService : undefined,
-      language: info.language && info.language !== 'غير محدد' ? info.language : undefined,
-      urgency: info.urgency,
-      summary: info.summary,
-    };
-  } catch {
-    return null;
-  }
 }

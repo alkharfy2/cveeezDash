@@ -1,6 +1,5 @@
 import { addDoc, collection, Firestore, serverTimestamp } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
-import type { Notification } from './types';
 import type { NotificationEvent } from './notification-prefs';
 
 export interface CreateNotificationParams {
@@ -239,57 +238,6 @@ export async function notifyDeliveryUploaded(
     title: 'تم رفع ملفات التسليم',
     message: `تم رفع ملفات التسليم لمهمة: ${clientName}`,
     body: `رقم المهمة: #${taskDisplayId.slice(-8)}. يرجى المراجعة.`,
-    link: `/dashboard/tasks/${taskId}`,
-    type: 'task',
-    taskId,
-  });
-}
-
-/**
- * Notify when payment is updated
- */
-export async function notifyPaymentUpdated(
-  firestore: Firestore,
-  taskId: string,
-  taskDisplayId: string,
-  clientName: string,
-  amount: number,
-  moderatorId: string,
-  designerId: string
-): Promise<void> {
-  const userIds = [moderatorId, designerId].filter(Boolean);
-
-  await createNotificationForMultipleUsers({
-    firestore,
-    userIds,
-    title: 'تحديث الدفع',
-    message: `تم تحديث الدفع لمهمة ${clientName}: ${amount} جنيه`,
-    body: `رقم المهمة: #${taskDisplayId.slice(-8)}`,
-    link: `/dashboard/tasks/${taskId}`,
-    type: 'payment',
-    taskId,
-  });
-}
-
-/**
- * Notify when task is overdue
- */
-export async function notifyTaskOverdue(
-  firestore: Firestore,
-  taskId: string,
-  taskDisplayId: string,
-  clientName: string,
-  designerId: string,
-  moderatorId: string
-): Promise<void> {
-  const userIds = [moderatorId, designerId].filter(Boolean);
-
-  await createNotificationForMultipleUsers({
-    firestore,
-    userIds,
-    title: '⚠️ مهمة متأخرة',
-    message: `مهمة ${clientName} متأخرة عن موعد التسليم`,
-    body: `رقم المهمة: #${taskDisplayId.slice(-8)}. يرجى المتابعة بشكل عاجل.`,
     link: `/dashboard/tasks/${taskId}`,
     type: 'task',
     taskId,

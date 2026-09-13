@@ -140,9 +140,3 @@ export function ratingEntryReason(t: RatingTotals, s: RatingSettlement): string 
   return `${dir} تقييم المحادثات: ${t.positive} إيجابي · ${t.negative} سلبي · ${t.neutral} محايد`
     + ` — صافي ${Math.abs(s.netUnits)} وحدة × ${UNIT_VALUE_EGP} ج`;
 }
-
-export const VERDICT_LABEL_AR: Record<RatingVerdict, string> = {
-  positive: 'إيجابي',
-  neutral: 'محايد',
-  negative: 'سلبي',
-};

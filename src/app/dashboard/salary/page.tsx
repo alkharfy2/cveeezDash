@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUser } from '@/firebase';
-import { Loader2, Wallet, TrendingDown, TrendingUp, CalendarX2, Clock, Info } from 'lucide-react';
+import { Wallet, TrendingDown, TrendingUp, CalendarX2, Clock, Info } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { apiFetch } from '@/lib/api-client';

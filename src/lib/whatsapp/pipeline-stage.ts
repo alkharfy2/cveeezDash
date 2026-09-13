@@ -23,14 +23,6 @@ export type PipelineStage = 'new' | 'in_conversation' | 'thinking' | 'sold' | 'l
 
 export const PIPELINE_STAGES: PipelineStage[] = ['new', 'in_conversation', 'thinking', 'sold', 'lost'];
 
-export const STAGE_LABEL_AR: Record<PipelineStage, string> = {
-  new: 'جديد',
-  in_conversation: 'في محادثة',
-  thinking: 'يفكر',
-  sold: 'تم البيع',
-  lost: 'خسارة',
-};
-
 /**
  * بعد أد إيه السكوت يعتبر العميل ضايع.
  *

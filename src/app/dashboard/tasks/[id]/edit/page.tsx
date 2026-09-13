@@ -179,7 +179,6 @@ export default function EditTaskPage() {
   // الجميع ما عدا المصمم يستطيع التعديل
   const canEdit = user?.role !== 'designer';
   const isModerator = user?.role === 'moderator';
-  const isTeamLeader = user?.role === 'team_leader' || user?.role === 'designer_manager' || user?.role === 'moderator_manager';
   const isAdmin = user?.role === 'admin';
   // فقط الأدمن يستطيع التعديل على البيانات المالية
   const canEditFinancial = isAdmin;

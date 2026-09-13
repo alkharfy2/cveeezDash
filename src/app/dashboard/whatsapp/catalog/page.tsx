@@ -3,7 +3,7 @@ import { apiFetch } from '@/lib/api-client';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useUser } from '@/firebase';
 import { useRouter } from 'next/navigation';
-import { Loader2, Plus, Trash2, RefreshCw, ArrowLeft, FolderPlus, Upload, ImageIcon, ChevronLeft } from 'lucide-react';
+import { Loader2, Trash2, RefreshCw, ArrowLeft, FolderPlus, Upload, ImageIcon, ChevronLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import Link from 'next/link';

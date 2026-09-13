@@ -44,7 +44,6 @@ import {
 import type { WhatsAppTemplate } from '@/lib/whatsapp-api';
 import { apiFetch } from "@/lib/api-client";
 
-const ALLOWED_ROLES = ['admin'];
 const VIEWER_ROLES = ['admin', 'team_leader', 'designer_manager', 'moderator_manager'];
 
 type AudienceSource = 'clients' | 'conversations';
@@ -484,7 +483,6 @@ function CampaignWizard({ open, onClose, userId }: {
   const [headerImageFile, setHeaderImageFile] = useState<File | null>(null);
   const [headerImageUrl, setHeaderImageUrl] = useState<string | null>(null);
   const [headerImageError, setHeaderImageError] = useState<string | null>(null);
-  const [uploadingHeader, setUploadingHeader] = useState(false);
 
   const hasMediaHeader = selectedTemplate?.components?.some(
     (c: { type?: string; format?: string }) =>
@@ -493,7 +491,6 @@ function CampaignWizard({ open, onClose, userId }: {
   ) ?? false;
 
   const [sending, setSending] = useState(false);
-  const [createdBroadcastId, setCreatedBroadcastId] = useState<string | null>(null);
   const [sendResult, setSendResult] = useState<{ status: string; sent?: number; failed?: number } | null>(null);
 
   // Fetch audience preview
@@ -563,14 +560,12 @@ function CampaignWizard({ open, onClose, userId }: {
       let headerMediaUrl: string | undefined;
 
       if (hasMediaHeader && headerImageFile) {
-        setUploadingHeader(true);
         const fd = new FormData();
         fd.append('file', headerImageFile);
         const uploadRes = await apiFetch('/api/whatsapp/broadcast/upload-header', {
           method: 'POST',
           body: fd,
         });
-        setUploadingHeader(false);
         const uploadResult = await safeFetchJson(uploadRes);
         if (!uploadResult.ok || !uploadResult.data?.url) {
           alert(uploadResult.error || 'فشل في رفع صورة الهيدر');
@@ -605,7 +600,6 @@ function CampaignWizard({ open, onClose, userId }: {
       }
 
       const broadcastId = createResult.data.broadcast.id;
-      setCreatedBroadcastId(broadcastId);
 
       // 2. Send
       const sendRes = await apiFetch('/api/whatsapp/broadcast', {

@@ -185,12 +185,3 @@ export async function handleInboundFastPath(body: any, value: any): Promise<{ sk
 
   return {};
 }
-
-/** Detect opt-out in a text message */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function detectOptOut(msg: any): boolean {
-  if (msg.type !== 'text') return false;
-  const fastText = (msg.text?.body || '').trim().toLowerCase();
-  const OPT_OUT_KW = ['إلغاء', 'الغاء', 'ألغاء', 'وقف', 'أوقف', 'stop', 'unsubscribe', 'مش عايز', 'الغي', 'ألغي', 'إلغي'];
-  return OPT_OUT_KW.some(kw => fastText === kw.toLowerCase() || fastText.split(/\s+/).includes(kw.toLowerCase()));
-}

@@ -166,14 +166,6 @@ export async function sendReaction(
   return data.messages?.[0]?.id || '';
 }
 
-export async function markMessageAsRead(messageId: string): Promise<void> {
-  await callWhatsAppApi(`${getPhoneNumberId()}/messages`, 'POST', {
-    messaging_product: 'whatsapp',
-    status: 'read',
-    message_id: messageId,
-  });
-}
-
 // ====== Typing Indicator ======
 
 export async function sendTypingIndicator(messageId: string): Promise<void> {

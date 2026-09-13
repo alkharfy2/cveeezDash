@@ -58,8 +58,6 @@ const TASK_STATUSES = [
   'rejected',
 ] as const;
 
-const LEAD_STAGES = ['new', 'in_conversation', 'thinking', 'sold', 'lost'] as const;
-const LEAD_SOURCES = ['facebook', 'instagram', 'whatsapp', 'referral', 'website', 'other'] as const;
 const CLIENT_TIERS = ['regular', 'silver', 'gold', 'vip', 'platinum'] as const;
 const CONVERSATION_STATUSES = ['active', 'waiting', 'resolved'] as const;
 const ESCALATION_STATUSES = ['pending', 'assigned', 'resolved'] as const;

@@ -1,4 +1,4 @@
-import { getDb, normalizePhone, stripPlus, Timestamp } from './db';
+import { getDb, stripPlus, Timestamp } from './db';
 import { findClientByPhone, linkToClient } from './conversations';
 import { saveOutboundMessage } from './messages';
 import { pipelineStage } from './pipeline-stage';

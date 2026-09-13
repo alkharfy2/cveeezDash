@@ -10,7 +10,6 @@ import { useFirestore } from '@/firebase';
 import { collection, query, where, getDocs, doc, updateDoc, Timestamp } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import { Loader2, Save, Users, TrendingUp, Shield, AlertTriangle } from 'lucide-react';
-import type { User } from '@/lib/types';
 import { filterActiveUsers } from '@/lib/users';
 import { businessStartOfDayMs } from '@/lib/tz';
 
