@@ -64,7 +64,9 @@ function defineFollowUpFlow(aiInstance: Genkit, idx: number) {
     name: `followUpMessage_${idx}`,
     input: { schema: FollowUpInputSchema },
     output: { schema: FollowUpOutputSchema },
-    config: { maxOutputTokens: 300 },
+    // Cap includes thinking tokens on gemini-2.5/3.x Flash — 300 truncated the JSON (see
+    // whatsapp-ai.ts autoReply). A short message still costs the same under a higher cap.
+    config: { maxOutputTokens: 4096 },
     prompt: `أنت كاتب رسائل متابعة (follow-up) لشركة CVeeez المصرية لكتابة السير الذاتية.
 بتكتب رسالة واتساب واحدة قصيرة جداً (جملة لجملتين، ≤40 كلمة) بالعربي المصري العامي الصحيح، ودودة وطبيعية، تشجّع العميل يكمل من غير ضغط أو إلحاح.
 

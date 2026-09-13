@@ -548,7 +548,7 @@ export default function UsersPage() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || data.error || 'فشل تحديث حالة المستخدم');
-    return data as { authUpdated?: boolean };
+    return data as { authUpdated?: boolean; openTasks?: number | null };
   }, []);
 
   const runToggle = useCallback(
@@ -556,13 +556,15 @@ export default function UsersPage() {
       setBusyId(u.id);
       try {
         const data = await setActiveApi(u.id, nextActive);
+        // مهام مفتوحة باسم الموظف اللي اتعطّل — التوزيع قرار بشري، فبنقولها للأدمن هنا وحالًا.
+        const openTasksNote = !nextActive && data.openTasks ? ` ⚠️ عنده ${data.openTasks} مهمة مفتوحة محتاجة إعادة توزيع.` : '';
         toast({
           title: 'تم التحديث',
           description:
             data.authUpdated === false
               ? `تم ${nextActive ? 'تفعيل' : 'تعطيل'} ${u.name}، لكن تعذّر تحديث حساب الدخول — برجاء إعادة المحاولة.`
-              : `تم ${nextActive ? 'تفعيل' : 'تعطيل'} ${u.name} بنجاح`,
-          variant: data.authUpdated === false ? 'destructive' : 'default',
+              : `تم ${nextActive ? 'تفعيل' : 'تعطيل'} ${u.name} بنجاح${openTasksNote}`,
+          variant: data.authUpdated === false ? 'destructive' : openTasksNote ? 'destructive' : 'default',
         });
       } catch (error: any) {
         toast({ variant: 'destructive', title: 'فشل', description: error.message });

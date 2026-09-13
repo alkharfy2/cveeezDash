@@ -763,11 +763,14 @@ function defineAutoReplyFlow(aiInstance: Genkit, idx: number) {
     name: `autoReplyPrompt_${idx}`,
     input: { schema: AutoReplyInputSchema },
     output: { schema: AutoReplyOutputSchema },
-    // Cap output tokens — replies are 1-3 sentences + small metadata; 1024 is generous
-    // headroom that still prevents pathological long generations from inflating cost.
+    // maxOutputTokens counts the model's THINKING tokens too (gemini-2.5/3.x Flash think by
+    // default). At 1024 the visible JSON was cut mid-reply ~10-15×/day — ai_health_events
+    // shows { reply: "…مجانية وغير" } with no intent → schema validation failed → the
+    // Gemini call was wasted and the customer got the lightweight fallback. 8192 is a cap,
+    // not a target: a 1-3 sentence reply still costs the same; only the truncation is gone.
     // temperature 0.5: warm but grounded — lowers the off-topic/"random" replies that a
     // high default temperature (~1.0) produced, while keeping the natural human variation.
-    config: { maxOutputTokens: 1024, temperature: 0.5 },
+    config: { maxOutputTokens: 8192, temperature: 0.5 },
     prompt: AUTO_REPLY_PROMPT_TEMPLATE,
   });
   const flow = aiInstance.defineFlow(

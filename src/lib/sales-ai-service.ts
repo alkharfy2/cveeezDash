@@ -77,7 +77,9 @@ function defineSalesFlow(aiInstance: Genkit, idx: number) {
     name: `salesReply_${idx}`,
     input: { schema: SalesInputSchema },
     output: { schema: SalesOutputSchema },
-    config: { maxOutputTokens: 700 },
+    // Cap includes thinking tokens on gemini-2.5/3.x Flash — 700 truncated the JSON (see
+    // whatsapp-ai.ts autoReply). A short reply still costs the same under a higher cap.
+    config: { maxOutputTokens: 8192 },
     prompt: `${SALES_SYSTEM_PROMPT}
 
 {{#if customInstructions}}📝 تعليمات إضافية من المسؤول:

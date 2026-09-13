@@ -88,5 +88,24 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  return NextResponse.json({ success: true, authUpdated: true, reassigned });
+  // ── مهام الموظف الخارج ─────────────────────────────────────────────────
+  // المحادثات بتتوزّع فوق، لكن المهام لأ: مهمة مفتوحة موديريتورها أو مصممها اتعطّل
+  // بتفضل واقفة من غير حد بيتابعها (لقينا حالتين فعليتين بعد تعطيل في سبتمبر 2026).
+  // إعادة توزيع مهمة قرار بشري (عميل + سعر + مصمم)، فبنرجّع العدد بس عشان الأدمن
+  // يشوفه في نفس اللحظة ويتصرّف — مش بننقلها لحد من وراه.
+  let openTasks: number | null = null;
+  if (!isActive) {
+    try {
+      const OPEN = ['new', 'in_progress', 'revision', 'submitted', 'to_review'];
+      const [asMod, asDes] = await Promise.all([
+        db.collection('tasks').where('moderatorId', '==', uid).where('status', 'in', OPEN).count().get(),
+        db.collection('tasks').where('designerId', '==', uid).where('status', 'in', OPEN).count().get(),
+      ]);
+      openTasks = asMod.data().count + asDes.data().count;
+    } catch (e) {
+      console.error('[set-user-active] open-task count failed (non-fatal)', e);
+    }
+  }
+
+  return NextResponse.json({ success: true, authUpdated: true, reassigned, openTasks });
 }

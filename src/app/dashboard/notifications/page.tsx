@@ -19,6 +19,7 @@ import {
   query,
   where,
   orderBy,
+  limit,
   updateDoc,
   doc,
   deleteDoc,
@@ -53,14 +54,19 @@ export default function NotificationsPage() {
   const [typeFilter, setTypeFilter] = useState<'all' | 'task' | 'payment' | 'system'>('all');
   const [currentPage, setCurrentPage] = useState(1);
 
+  const uid = user?.uid;
   const notificationsQuery = useMemo(() => {
-    if (!firestore || !user) return null;
+    if (!firestore || !uid) return null;
     return query(
       collection(firestore, 'notifications'),
-      where('userId', '==', user.uid),
-      orderBy('createdAt', 'desc')
+      where('userId', '==', uid),
+      orderBy('createdAt', 'desc'),
+      // Was unbounded: a live listener over every notification the user ever received
+      // (the collection holds ~30k docs). 500 is twice the dropdown window — enough for
+      // the full page while keeping the read cost bounded.
+      limit(500)
     );
-  }, [firestore, user]);
+  }, [firestore, uid]);
 
   const { data: notifications, loading } = useCollection<Notification>(notificationsQuery);
 

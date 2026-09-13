@@ -50,7 +50,9 @@ function defineCustomerFlow(aiInstance: Genkit, idx: number) {
     name: `academyCustomer_${idx}`,
     input: { schema: CustomerInputSchema },
     output: { schema: CustomerOutputSchema },
-    config: { maxOutputTokens: 220, temperature: 0.6 },
+    // Cap includes thinking tokens on gemini-2.5/3.x Flash — 220 truncated the JSON (see
+    // whatsapp-ai.ts autoReply). Brevity is enforced by the prompt, not by the cap.
+    config: { maxOutputTokens: 4096, temperature: 0.6 },
     prompt: `${CUSTOMER_SYSTEM}
 
 شخصيتك: {{{archetypeHint}}}
