@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import Groq from 'groq-sdk';
 import { rateLimit, getClientIp } from '@/lib/rate-limiter';
 import { FALLBACK_GEMINI_MODEL } from '@/ai/genkit';
+import { requireOperator } from '@/lib/api-auth';
 
 /**
  * Vision model for reading a payment receipt. See payment-analyzer.ts — the
@@ -154,6 +155,10 @@ async function analyzeWithGemini(imageUrl: string): Promise<string> {
 export async function POST(request: NextRequest) {
   const limited = rateLimit(getClientIp(request), { maxRequests: 10, windowMs: 60_000 });
   if (limited) return limited;
+
+  // Receipt OCR burns Groq/Gemini credits and payment verification is an operator job.
+  const op = await requireOperator(request);
+  if (op instanceof NextResponse) return op;
 
   try {
     const body = await request.json();

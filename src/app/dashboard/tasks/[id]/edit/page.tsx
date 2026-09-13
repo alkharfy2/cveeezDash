@@ -294,7 +294,7 @@ setSaving(true);
       await updateDoc(doc(firestore, 'tasks', task.id), updateData);
 
       // مزامنة Airtable في الخلفية — لا توقف حفظ التعديل لو فشلت
-      fetch('/api/airtable/sync', {
+      apiFetch('/api/airtable/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ table: 'tasks', firestoreId: task.id }),

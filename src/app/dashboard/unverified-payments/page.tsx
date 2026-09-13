@@ -249,7 +249,7 @@ export default function UnverifiedPaymentsPage() {
       // استدعاء API للتحقق من أول صورة
       const imageUrl = task.payment1Urls[0];
       
-      const response = await fetch('/api/verify-payment', {
+      const response = await apiFetch('/api/verify-payment', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ imageUrl }),

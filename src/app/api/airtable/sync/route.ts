@@ -9,6 +9,7 @@ import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { syncToAirtable } from '@/lib/airtable/sync';
 import { TABLE_BY_KEY } from '@/lib/airtable/schema';
+import { requireStaff } from '@/lib/api-auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -41,6 +42,9 @@ function getAdmin() {
 }
 
 export async function POST(req: NextRequest) {
+  const staff = await requireStaff(req);
+  if (staff instanceof NextResponse) return staff;
+
   try {
     const { table, firestoreId } = await req.json();
     const def = TABLE_BY_KEY[table];

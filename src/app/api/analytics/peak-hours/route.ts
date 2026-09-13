@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { requireStaff } from '@/lib/api-auth';
 
 export const maxDuration = 30;
 
@@ -18,6 +19,9 @@ function getDb() {
 }
 
 export async function GET(request: NextRequest) {
+  const staff = await requireStaff(request);
+  if (staff instanceof NextResponse) return staff;
+
   try {
     const db = getDb();
 

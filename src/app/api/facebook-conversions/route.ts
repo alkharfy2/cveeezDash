@@ -3,10 +3,16 @@ import { rateLimit, getClientIp } from '@/lib/rate-limiter';
 import { sendPurchaseEvent, sendLeadEvent } from '@/lib/facebook-conversions';
 import { sendConversationPurchase } from '@/lib/whatsapp/purchase-capi';
 import { syncPurchasedClientsAudience, syncPurchaseValueAudience } from '@/lib/facebook-audiences';
+import { requireOperatorOrSecret } from '@/lib/api-auth';
 
 export async function POST(request: NextRequest) {
   const limited = rateLimit(getClientIp(request), { maxRequests: 10, windowMs: 60_000 });
   if (limited) return limited;
+
+  // Was open to the internet: anyone could push fake Purchase/Lead events into the pixel,
+  // upload audiences, or trigger the Firestore backfills. Operators, or a cron/internal secret.
+  const op = await requireOperatorOrSecret(request);
+  if (op instanceof NextResponse) return op;
 
   try {
     const body = await request.json();

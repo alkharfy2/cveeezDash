@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateWeeklyComparison } from '@/ai/flows/weekly-comparison';
+import { requireStaff } from '@/lib/api-auth';
 
-// TODO: Add authentication — verify Firebase ID token before processing
 export async function POST(req: NextRequest) {
+  const staff = await requireStaff(req);
+  if (staff instanceof NextResponse) return staff;
+
   try {
     const body = await req.json();
 

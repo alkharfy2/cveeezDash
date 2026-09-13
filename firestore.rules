@@ -123,16 +123,10 @@ service cloud.firestore {
       // والأدوار والرواتب وتوكنات الإشعارات.
       allow read: if isStaff() || isOwner(userId);
 
-      // السماح بالإنشاء:
-      // 1. للمستخدمين الجدد: يمكنهم إنشاء حساباتهم الخاصة فقط بدور 'client'
-      // 2. للأدمن: يمكنهم إنشاء أي حساب بأي دور
-      allow create: if (
-        // المستخدم ينشئ حسابه الخاص بدور client
-        (request.auth.uid == userId && request.resource.data.role == 'client')
-        ||
-        // أو المستخدم أدمن (يمكنه إنشاء أي دور)
-        isAdmin()
-      );
+      // الإنشاء للأدمن فقط. البند القديم كان بيسمح لأي حساب Firebase يعمل لنفسه
+      // users doc بدور 'client' — صفحة /register اتشالت (سبتمبر 2026)، والحسابات
+      // بتتعمل من /dashboard/users/add (Admin SDK بيتجاوز القواعد).
+      allow create: if isAdmin();
 
       // التحديث: الأدمن أي حاجة؛ صاحب الحساب كل حاجة ماعدا الحقول اللي بتدي
       // صلاحيات. من غير الشرط ده أي عميل كان يقدر يكتب role:'admin' على حسابه

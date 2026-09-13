@@ -19,6 +19,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useFirestore } from '@/firebase';
 import { doc, updateDoc, serverTimestamp, Timestamp } from 'firebase/firestore';
 import type { TaskQCChecklist, AutoQCIssue, VisualQcResult } from '@/lib/types';
+import { apiFetch } from '@/lib/api-client';
 
 interface QCChecklistTabProps {
   task: any;
@@ -137,7 +138,7 @@ export function QCChecklistTab({ task, user, onChecklistUpdate, onVisualQcResult
     setVisualQcLoading(true);
     try {
       const file = deliveryFiles[activeFileIndex]; // Analyze the currently selected file
-      const res = await fetch('/api/visual-qc', {
+      const res = await apiFetch('/api/visual-qc', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

@@ -215,6 +215,8 @@ const nextConfig: NextConfig = {
       // Public self-registration page removed (Sep 2026): the dashboard is staff-only and
       // customers live on WhatsApp; accounts are created by admins in /dashboard/users/add.
       { source: '/register', destination: '/login', permanent: false },
+      // The admin sidebar linked here for months although no page ever existed (404 in prod).
+      { source: '/dashboard/settings', destination: '/dashboard/whatsapp/settings', permanent: false },
     ];
   },
 };

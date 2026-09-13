@@ -30,6 +30,7 @@ import { useQuickCreate } from '@/contexts/QuickCreateContext';
 import { effectiveSlaHours, internalTargetHours } from '@/lib/sla';
 import { taskNeedsDesigner } from '@/lib/service-routing';
 import { filterActiveUsers } from '@/lib/users';
+import { apiFetch } from '@/lib/api-client';
 
 export default function CreateTaskPage() {
   const { user } = useUser();
@@ -658,7 +659,7 @@ export default function CreateTaskPage() {
       const docRef = await addDoc(collection(firestore, 'tasks'), taskData);
 
       // مزامنة Airtable في الخلفية — لا توقف إنشاء المهمة لو فشلت
-      fetch('/api/airtable/sync', {
+      apiFetch('/api/airtable/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ table: 'tasks', firestoreId: docRef.id }),

@@ -37,6 +37,7 @@ import {
 import { useUser, useFirestore } from '@/firebase';
 import { collection, query, where, getDocs, orderBy, limit, doc, updateDoc } from 'firebase/firestore';
 import { cn } from '@/lib/utils';
+import { apiFetch } from '@/lib/api-client';
 
 export default function DailyAutoReportsPage() {
   const { user } = useUser();
@@ -365,7 +366,7 @@ function WeeklyReportView({ report }: { report: any }) {
     if (!report.stats) return;
     setGenerating(true);
     try {
-      const res = await fetch('/api/weekly-comparison', {
+      const res = await apiFetch('/api/weekly-comparison', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

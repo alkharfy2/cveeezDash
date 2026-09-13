@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { runVisualQc } from '@/ai/flows/visual-qc';
 import { isGeminiQuotaError } from '@/ai/gemini-rotation';
+import { requireStaff } from '@/lib/api-auth';
 
 export async function POST(request: NextRequest) {
+  const staff = await requireStaff(request);
+  if (staff instanceof NextResponse) return staff;
+
   try {
     const body = await request.json();
 

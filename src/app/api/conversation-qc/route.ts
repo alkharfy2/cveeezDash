@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { runConversationQc } from '@/ai/flows/conversation-qc';
+import { requireStaff } from '@/lib/api-auth';
 
 export async function POST(request: NextRequest) {
+  const staff = await requireStaff(request);
+  if (staff instanceof NextResponse) return staff;
+
   try {
     const body = await request.json();
     const { messages, moderatorName } = body;

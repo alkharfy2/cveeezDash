@@ -183,7 +183,7 @@ export default function WhatsAppAnalyticsPage() {
   useEffect(() => {
     if (!user || !ALLOWED_ROLES.includes(userRole || '')) return;
     setPeakLoading(true);
-    fetch(`/api/analytics/peak-hours?period=${peakPeriod}`)
+    apiFetch(`/api/analytics/peak-hours?period=${peakPeriod}`)
       .then(r => r.json())
       .then(setPeakData)
       .catch(() => setPeakData(null))

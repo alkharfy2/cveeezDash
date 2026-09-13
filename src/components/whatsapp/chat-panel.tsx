@@ -1470,7 +1470,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
           text: m.content.text!,
           timestamp: new Date(m.timestamp.seconds * 1000).toISOString(),
         }));
-      const res = await fetch('/api/conversation-qc', {
+      const res = await apiFetch('/api/conversation-qc', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
