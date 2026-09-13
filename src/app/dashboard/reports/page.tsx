@@ -460,8 +460,8 @@ export default function ReportsPage() {
           tone={overdue > 0 ? 'bad' : 'good'}
           value={overdue}
           sub={<span className="text-xs text-muted-foreground">عدّت موعد التسليم ولسه مفتوحة</span>}
-          href="/dashboard/supervisor"
-          hrefLabel="المتابعة"
+          href="/dashboard/tasks"
+          hrefLabel="المهام"
         />
 
         {isManager && performers?.topDesigner && (
@@ -516,8 +516,7 @@ export default function ReportsPage() {
                 { href: '/dashboard/accounting', label: 'المحاسبة والرواتب', icon: DollarSign },
                 { href: '/dashboard/daily-profits', label: 'الأرباح اليومية', icon: TrendingUp },
                 { href: '/dashboard/receivables', label: 'المستحقات والديون', icon: Receipt },
-                { href: '/dashboard/moderator-performance', label: 'أداء الموديريتور', icon: Award },
-                { href: '/dashboard/supervisor', label: 'لوحة المتابعة', icon: AlertTriangle },
+                { href: '/dashboard/moderator-performance', label: 'لوحة المودريتورز', icon: Award },
                 { href: '/dashboard/users', label: 'المستخدمين', icon: Wallet },
               ].map(l => (
                 <Link

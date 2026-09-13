@@ -488,6 +488,32 @@ export default function TaskDetailsPage() {
     }
   };
 
+  // المودريتور بينفّذ السيرة الذاتية/البورتفوليو بنفسه (سبتمبر 2026): بيرفع التاسك
+  // لنفسه كمنفّذ عشان يتحسب في إحصائياته ويقدر يرفع التسليم. بتتحسب في عمولته
+  // العادية بس — مفيش نسبة مصمم إضافية (قرار المالك).
+  const handleSelfExecute = async () => {
+    if (!task || !user || task.designerId === user.uid) return;
+    setUpdating(true);
+    try {
+      const updates: any = {
+        designerId: user.uid,
+        designerName: user.name || user.displayName || user.email || '',
+        designerAckedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (task.status === 'new') updates.status = 'in_progress';
+      await updateDoc(doc(firestore, 'tasks', task.id), updates);
+      setTask({ ...task, ...updates, designerAckedAt: new Date(), status: updates.status || task.status });
+      setDesigner({ id: user.uid, name: updates.designerName });
+      if (updates.status) setNewStatus(updates.status);
+      toast({ title: 'تمام ✅', description: 'المهمة اتسجّلت باسمك كمنفّذ' });
+    } catch (error: any) {
+      toast({ variant: 'destructive', title: 'فشل', description: error.message });
+    } finally {
+      setUpdating(false);
+    }
+  };
+
   // فتح المحادثة: المصمم يفتح نافذة مقيّدة بالعميل، باقي الأدوار يذهبون للـ inbox الكامل
   const openConversation = () => {
     if (!whatsappConvId) return;
@@ -1052,6 +1078,21 @@ export default function TaskDetailsPage() {
 
             {/* Actions */}
             <div className="flex flex-wrap items-center gap-2">
+              {/* Moderator executes it themselves (CV / portfolio) — becomes the task's executor */}
+              {/* rules: a moderator may only write their OWN task (moderatorId); managers/admin any */}
+              {((user?.role === 'moderator' && task.moderatorId === user.uid) || user?.role === 'admin' || user?.role === 'moderator_manager' || user?.role === 'team_leader')
+                && user?.uid !== task.designerId && task.status !== 'done' && task.status !== 'cancelled' && (
+                <Button
+                  onClick={handleSelfExecute}
+                  disabled={updating}
+                  variant="outline"
+                  title={task.designerId ? 'انقل التنفيذ لنفسك بدل المنفّذ الحالي' : 'سجّل نفسك كمنفّذ للمهمة'}
+                >
+                  <Play className="h-4 w-4 mr-2" />
+                  <span className="hidden sm:inline">أنفّذها بنفسي</span>
+                  <span className="sm:hidden">أنفّذها</span>
+                </Button>
+              )}
               {/* Designer: acknowledge / start the task (sets designerAckedAt, silences "start now") */}
               {user?.uid === task.designerId && !task.designerAckedAt && task.status !== 'done' && task.status !== 'cancelled' && (
                 <Button

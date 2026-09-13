@@ -433,6 +433,33 @@ export async function buildDailyRollup(db: Firestore, date: string, nowMs: numbe
 
 // Merge a set of daily rollup docs (+ optional live "today" raw) into a response.
 // Percentiles are bucket-approximate here (long-range scale view) — documented in the UI.
+/**
+ * Rollups when every fully-past UTC day in the range has a  doc
+ * (today is always aggregated live and merged in); otherwise the always-correct live
+ * scan. Shared by /api/moderator-performance and the moderators cockpit so the two never
+ * disagree about a moderator's reply count or response time.
+ */
+export async function aggregateModeratorRangeSmart(db: Firestore, startMs: number, endMs: number): Promise<ModeratorResponse & { source: 'rollup' | 'live' }> {
+  const nowMs = Date.now();
+  const todayKey = dayKey(nowMs);
+  const startOfUtcDayMs = (ms: number) => Date.parse(`${dayKey(ms)}T00:00:00.000Z`);
+  const dayKeys: string[] = [];
+  for (let t = startOfUtcDayMs(startMs); t <= endMs; t += 86400000) dayKeys.push(dayKey(t));
+  const pastDays = dayKeys.filter((d) => d < todayKey);
+  if (pastDays.length > 0) {
+    const snaps = await db.getAll(...pastDays.map((d) => db.collection('moderator_daily_stats').doc(d)));
+    if (snaps.every((sn) => sn.exists)) {
+      const docs = snaps.map((sn) => sn.data() as DailyRollupDoc);
+      const seed = await loadActiveModerators(db);
+      const todayRaw = dayKeys.includes(todayKey)
+        ? await aggregateRaw(db, Math.max(startMs, startOfUtcDayMs(nowMs)), endMs)
+        : null;
+      return { ...buildResponseFromRollups(seed, docs, todayRaw, { start: startMs, end: endMs }), source: 'rollup' };
+    }
+  }
+  return { ...(await aggregateModeratorRange(db, startMs, endMs)), source: 'live' };
+}
+
 export function buildResponseFromRollups(
   seed: Map<string, ModAgg>,
   docs: DailyRollupDoc[],

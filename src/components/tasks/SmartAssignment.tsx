@@ -5,9 +5,9 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Sparkles, AlertTriangle, Clock, Zap, ShieldAlert, BarChart3, ChevronDown, ChevronUp } from 'lucide-react';
-import { useFirestore } from '@/firebase';
+import { useFirestore, useUser } from '@/firebase';
 import { collection, query, where, getDocs } from 'firebase/firestore';
 import { cn } from '@/lib/utils';
 import { calculateSmartAssignment } from '@/lib/task-assignment';
@@ -40,6 +40,7 @@ export function SmartAssignment({
   needsDesigner = true,
 }: SmartAssignmentProps) {
   const firestore = useFirestore();
+  const { user } = useUser();
   const [designers, setDesigners] = useState<DesignerScore[]>([]);
   const [recommended, setRecommended] = useState<DesignerScore | null>(null);
   const [moderators, setModerators] = useState<any[]>([]);
@@ -54,9 +55,12 @@ export function SmartAssignment({
     if (!needsDesigner) {
       setDesigners([]);
       setRecommended(null);
-      // بنمسح أي مصمم كان متختار قبل ما المستخدم يغيّر نوع الخدمة، وإلا التاسك
-      // بيتحفظ منسوب لمصمم اختاره الفورم تلقائي والمستخدم عمره ما شافه.
-      if (selectedDesignerId) onDesignerChange('');
+      // المودريتور بينفّذ السيرة الذاتية/البورتفوليو بنفسه (سبتمبر 2026): المنفّذ
+      // الافتراضي هو اللي بيعمل التاسك لو كان مودريتور، عشان يتحسب في إحصائياته
+      // كمنفّذ — ويقدر يغيّره من القايمة. لو مش مودريتور بنسيبها فاضية (كانت بتتمسح
+      // قبل كده عشان الفورم ما يحطّش مصمم عشوائي محدش شافه).
+      const self = user?.role === 'moderator' ? user.uid : '';
+      if (!selectedDesignerId && self) onDesignerChange(self);
       setLoading(false);
       return;
     }
@@ -75,7 +79,7 @@ export function SmartAssignment({
     } finally {
       setLoading(false);
     }
-  }, [firestore, serviceType, selectedDesignerId, onDesignerChange, needsDesigner]);
+  }, [firestore, serviceType, selectedDesignerId, onDesignerChange, needsDesigner, user?.uid, user?.role]);
 
   const loadModerators = useCallback(async () => {
     try {
@@ -117,8 +121,22 @@ export function SmartAssignment({
         {/* Designer Selection with Smart Scoring — hidden entirely for
             moderator-only services (CV / portfolio). */}
         {!needsDesigner && (
-          <div className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
-            الخدمة دي المودريتور بينفّذها بنفسه — مفيش مصمم.
+          <div className="space-y-2">
+            <Label htmlFor="executorId">المنفّذ</Label>
+            <Select
+              value={selectedDesignerId || '__none__'}
+              onValueChange={(v) => onDesignerChange(v === '__none__' ? '' : v)}
+              disabled={disabled}
+            >
+              <SelectTrigger id="executorId"><SelectValue placeholder="مين هينفّذها؟" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none__">— بدون منفّذ —</SelectItem>
+                {moderators.map((m) => (
+                  <SelectItem key={m.id} value={m.uid}>{m.uid === user?.uid ? 'أنا — أنفّذها بنفسي' : m.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">الخدمة دي المودريتور بينفّذها بنفسه — بتتحسب في إحصائياته كمنفّذ، ومن غير عمولة مصمم إضافية.</p>
           </div>
         )}
         <div className={cn('space-y-2', !needsDesigner && 'hidden')}>
@@ -179,6 +197,17 @@ export function SmartAssignment({
                   </div>
                 </SelectItem>
               ))}
+              {moderators.length > 0 && (
+                <>
+                  <SelectSeparator />
+                  <SelectGroup>
+                    <SelectLabel>مودريتورز (ينفّذوا بنفسهم)</SelectLabel>
+                    {moderators.map((m) => (
+                      <SelectItem key={`mod-${m.id}`} value={m.uid}>{m.uid === user?.uid ? 'أنا — أنفّذها بنفسي' : m.name}</SelectItem>
+                    ))}
+                  </SelectGroup>
+                </>
+              )}
             </SelectContent>
           </Select>
 

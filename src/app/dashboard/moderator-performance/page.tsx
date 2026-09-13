@@ -1,846 +1,471 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+/**
+ * لوحة المودريتورز — صفحة واحدة بدل ست صفحات تقارير (أداء المودريتورز، المشرف،
+ * تحليلات واتساب، أداء الـAI، التقارير التلقائية، سجل النشاط — سبتمبر 2026).
+ *
+ * كل الأرقام من /api/moderators/cockpit (شهر واحد، حدود القاهرة) — نفس المصادر
+ * اللي المحاسبة والحضور بيصرفوا منها. الصفحة ما بتلمسش Firestore مباشرة.
+ */
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
-import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Skeleton } from '@/components/ui/skeleton';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
-  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
-} from '@/components/ui/table';
-import {
-  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-} from '@/components/ui/select';
-import {
-  BarChart, Bar, Cell, LineChart, Line, ComposedChart, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
-  ResponsiveContainer,
+  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, Cell, ReferenceLine,
 } from 'recharts';
 import {
-  UserCheck, MessageSquare, DollarSign, Clock, TrendingUp, Star, Users,
-  Download, RefreshCw, ChevronDown, AlertTriangle, ShoppingBag,
-  FileDown, ImageDown, Eye, Gauge, Database,
+  ChevronRight, ChevronLeft, RefreshCw, Settings2, TrendingUp, TrendingDown, MessageSquare,
+  Wallet, Users, AlertTriangle, Clock, CalendarCheck, Briefcase, Loader2,
 } from 'lucide-react';
-import { Switch } from '@/components/ui/switch';
-import {
-  Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
-} from '@/components/ui/dialog';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
-import { getAdSpendDailyByDateRange } from '@/lib/facebook-ads-service';
+import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
-import { format, startOfWeek, startOfMonth } from 'date-fns';
+import type { CockpitResponse, ModeratorCockpitRow } from '@/lib/server/moderator-cockpit';
 
-// ── stable per-moderator colors; gray reserved for team average ──
-const MOD_COLORS = [
-  '#8b5cf6', '#10b981', '#f59e0b', '#ef4444', '#3b82f6',
-  '#ec4899', '#06b6d4', '#84cc16', '#f97316', '#6366f1',
-  '#14b8a6', '#e11d48',
-];
-const TEAM_COLOR = '#9ca3af';
-const RESP_BUCKET_LABELS = ['<1د', '1-5د', '5-15د', '15-30د', '30-60د', '>60د'];
+const VIEWER_ROLES = new Set(['admin', 'team_leader', 'moderator_manager']);
+const AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+const PALETTE = ['#2563eb', '#16a34a', '#f59e0b', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c', '#4f46e5'];
 
-type Period = 'today' | 'this_week' | 'this_month' | 'custom';
-type RankMetric = 'msgsReplied' | 'converted' | 'revenue' | 'conversionRate' | 'upsellingRate';
-type TrendMetric = 'msgs' | 'revenue' | 'converted';
+const egp = (n: number) => `${Math.round(n).toLocaleString('en-US')} ج`;
+const pct = (num: number, den: number) => (den > 0 ? Math.round((num / den) * 100) : 0);
+const mins = (sec: number) => (sec <= 0 ? '—' : sec < 60 ? `${sec} ث` : `${Math.round(sec / 60)} د`);
+const monthLabel = (ym: string) => { const [y, m] = ym.split('-').map(Number); return `${AR_MONTHS[m - 1]} ${y}`; };
+const shiftMonth = (ym: string, delta: number) => {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+};
+const cairoYm = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
 
-interface ModRow {
-  uid: string; name: string;
-  tasks: number; revenue: number; avgTaskValue: number; buyers: number;
-  upsellingRate: number; pipeline: number; converted: number; conversionRate: number;
-  medianResponseSec: number; p90ResponseSec: number; respCount: number; respBuckets: number[];
-  lateCount: number; lateRate: number;
-  conversations: number; activeConvs: number; msgsReplied: number;
-  ratingExcellent: number; ratingGood: number; ratingPoor: number; noRating: number;
-  ratingTotal: number; ratingCoverage: number;
-}
-interface ApiData {
-  range: { start: number; end: number };
-  moderators: ModRow[];
-  team: {
-    tasks: number; revenue: number; buyers: number; converted: number; pipeline: number;
-    msgsReplied: number; ratingExcellent: number; ratingTotal: number; conversations: number;
-    activeModerators: number;
-  };
-  daily: Array<{ date: string; mods: Record<string, { msgs: number; revenue: number; tasks: number; converted: number }> }>;
-  source?: 'live' | 'rollup';
-}
+// ─── Small building blocks ──────────────────────────────────────────────────
 
-const fmtTime = (s: number) => s <= 0 ? '—' : s < 60 ? `${s} ث` : s < 3600 ? `${Math.round(s / 60)} د` : `${(s / 3600).toFixed(1)} س`;
-const fmtNum = (n: number) => Math.round(n).toLocaleString('en-US');
-
-function rangeFor(period: Period, custom: { from: string; to: string }): { start: Date; end: Date } {
-  const now = new Date();
-  const end = now;
-  if (period === 'today') return { start: new Date(now.getFullYear(), now.getMonth(), now.getDate()), end };
-  if (period === 'this_week') return { start: startOfWeek(now, { weekStartsOn: 6 }), end };
-  if (period === 'this_month') return { start: startOfMonth(now), end };
-  // custom
-  const s = custom.from ? new Date(custom.from + 'T00:00:00') : startOfMonth(now);
-  const e = custom.to ? new Date(custom.to + 'T23:59:59') : now;
-  return { start: s, end: e };
-}
-
-function Delta({ curr, prev, goodWhenUp = true }: { curr: number; prev?: number; goodWhenUp?: boolean }) {
-  if (prev == null) return null;
-  if (prev === 0) return curr > 0 ? <span className="text-[10px] font-medium text-emerald-600">جديد</span> : null;
-  const d = Math.round(((curr - prev) / Math.abs(prev)) * 100);
-  const up = d >= 0; const good = goodWhenUp ? up : !up;
-  return <span className={cn('text-[11px] font-bold', good ? 'text-emerald-600' : 'text-red-600')}>{up ? '▲' : '▼'} {Math.abs(d)}%</span>;
-}
-
-function Kpi({ title, value, sub, icon: Icon, tone = 'default', estimate, delta }: {
-  title: string; value: React.ReactNode; sub?: React.ReactNode; icon: React.ElementType;
-  tone?: 'default' | 'good' | 'warn' | 'bad'; estimate?: boolean; delta?: React.ReactNode;
+function Kpi({ label, value, sub, tone, icon: Icon }: {
+  label: string; value: string; sub?: string; tone?: 'good' | 'bad' | 'neutral'; icon?: React.ComponentType<{ className?: string }>;
 }) {
-  const ic: Record<string, string> = {
-    default: 'text-primary bg-primary/10', good: 'text-emerald-600 bg-emerald-100 dark:bg-emerald-900/30',
-    warn: 'text-amber-600 bg-amber-100 dark:bg-amber-900/30', bad: 'text-red-600 bg-red-100 dark:bg-red-900/30',
-  };
   return (
-    <Card>
+    <Card className={cn('border-l-4', tone === 'good' && 'border-l-emerald-500', tone === 'bad' && 'border-l-red-500', (!tone || tone === 'neutral') && 'border-l-slate-300 dark:border-l-slate-700')}>
       <CardContent className="p-4">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-xs sm:text-sm text-muted-foreground flex items-center gap-1">
-              {title}
-              {estimate && <Badge variant="outline" className="text-[9px] h-4 px-1 text-amber-600 border-amber-400">تقديري</Badge>}
-            </p>
-            <p className="text-xl sm:text-2xl font-bold mt-1.5 flex items-center gap-2 flex-wrap">{value} {delta}</p>
-            {sub && <div className="mt-1 text-xs text-muted-foreground">{sub}</div>}
-          </div>
-          <div className={cn('p-2.5 rounded-xl shrink-0', ic[tone])}><Icon className="h-5 w-5" /></div>
+        <div className="flex items-center justify-between text-xs text-muted-foreground">
+          <span>{label}</span>
+          {Icon && <Icon className="h-4 w-4 opacity-60" />}
         </div>
+        <div className={cn('mt-1 text-2xl font-bold tabular-nums', tone === 'good' && 'text-emerald-600', tone === 'bad' && 'text-red-600')}>{value}</div>
+        {sub && <div className="mt-1 text-xs text-muted-foreground">{sub}</div>}
       </CardContent>
     </Card>
   );
 }
 
-export default function ModeratorPerformancePage() {
-  const { user } = useUser();
-  const router = useRouter();
-  const hasAccess = user?.role === 'admin' || user?.role === 'team_leader' || user?.role === 'moderator_manager';
+function Delta({ now, prev, money }: { now: number; prev?: number; money?: boolean }) {
+  if (prev == null) return null;
+  const diff = now - prev;
+  if (diff === 0) return <span className="text-xs text-muted-foreground">= الشهر اللي فات</span>;
+  const up = diff > 0;
+  return (
+    <span className={cn('inline-flex items-center gap-1 text-xs', up ? 'text-emerald-600' : 'text-red-600')}>
+      {up ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
+      {up ? '+' : ''}{money ? egp(diff) : Math.round(diff).toLocaleString('en-US')} عن الشهر اللي فات
+    </span>
+  );
+}
 
-  const [period, setPeriod] = useState<Period>('this_month');
-  const [custom, setCustom] = useState({ from: '', to: '' });
-  const [selected, setSelected] = useState<Set<string>>(new Set()); // empty = all
-  const [data, setData] = useState<ApiData | null>(null);
-  const [prevData, setPrevData] = useState<ApiData | null>(null);
-  const [adSpend, setAdSpend] = useState<number | null>(null);
-  const [dailySpend, setDailySpend] = useState<Record<string, number>>({});
-  const [compare, setCompare] = useState(false);
+function Stat({ label, value, hint }: { label: string; value: React.ReactNode; hint?: string }) {
+  return (
+    <div className="rounded-lg border p-3">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="mt-0.5 text-lg font-semibold tabular-nums">{value}</div>
+      {hint && <div className="text-[11px] text-muted-foreground">{hint}</div>}
+    </div>
+  );
+}
+
+// ─── Page ───────────────────────────────────────────────────────────────────
+
+export default function ModeratorsCockpitPage() {
+  const { user, loading: userLoading } = useUser();
+  const router = useRouter();
+
+  const [month, setMonth] = useState<string>(() => cairoYm());
+  const [data, setData] = useState<CockpitResponse | null>(null);
+  const [prev, setPrev] = useState<CockpitResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [rankMetric, setRankMetric] = useState<RankMetric>('msgsReplied');
-  const [trendMetric, setTrendMetric] = useState<TrendMetric>('msgs');
-  const [drillUid, setDrillUid] = useState<string | null>(null);
-  const [source, setSource] = useState<'live' | 'rollup' | null>(null);
-  const [exporting, setExporting] = useState(false);
-  // Brand filter (Phase-6): 'all' = the full cveeez report; a brand = its replies + conversations.
-  const [brandFilter, setBrandFilter] = useState('all');
-  const [brands, setBrands] = useState<{ id: string; label: string }[]>([]);
-  const [brandRows, setBrandRows] = useState<{ uid: string; name: string; msgsReplied: number; conversations: number; activeConvs: number }[] | null>(null);
+  const [selected, setSelected] = useState<string>('');
+  const [tab, setTab] = useState('company');
 
+  const canView = !!user && VIEWER_ROLES.has(user.role ?? '');
   useEffect(() => {
-    apiFetch('/api/waha/brands').then(r => r.json())
-      .then(d => { if (Array.isArray(d.brands)) setBrands(d.brands.map((b: { id: string; label: string }) => ({ id: b.id, label: b.label }))); })
-      .catch(() => {});
-  }, []);
+    if (!userLoading && user && !canView) router.replace('/dashboard');
+  }, [userLoading, user, canView, router]);
 
-  // refs for export (P4): whole view → PDF, each chart → PNG
-  const viewRef = useRef<HTMLDivElement>(null);
-  const rankRef = useRef<HTMLDivElement>(null);
-  const trendRef = useRef<HTMLDivElement>(null);
-  const ratingsRef = useRef<HTMLDivElement>(null);
-  const costRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => { if (user && !hasAccess) router.push('/dashboard'); }, [user, hasAccess, router]);
-
-  const { start, end } = useMemo(() => rangeFor(period, custom), [period, custom]);
-
-  const load = useCallback(async () => {
-    if (!hasAccess) return;
+  const load = useCallback(async (ym: string) => {
     setLoading(true); setError(null);
     try {
-      // Brand-scoped view: replies + conversations for one brand (always live, additive).
-      if (brandFilter !== 'all') {
-        const res = await apiFetch(`/api/moderator-performance?start=${start.toISOString()}&end=${end.toISOString()}&brand=${encodeURIComponent(brandFilter)}`);
-        const json = await res.json();
-        if (!res.ok) { setError(json.error || 'فشل التحميل'); setBrandRows(null); }
-        else { setBrandRows(json.brandActivity || []); }
-        setLoading(false);
-        return;
-      }
-      setBrandRows(null); // 'all' → the full report below
-      // Scale path (P6): for long custom ranges, ask the server to rebuild from the
-      // nightly rollups (whatsapp_messages is the biggest collection). The endpoint
-      // falls back to a live scan automatically if rollups don't fully cover the range.
-      const rangeDays = (end.getTime() - start.getTime()) / 86400000;
-      const useRollup = period === 'custom' && rangeDays > 31;
-      const res = await apiFetch(`/api/moderator-performance?start=${start.toISOString()}&end=${end.toISOString()}${useRollup ? '&rollup=1' : ''}`);
-      const json = await res.json();
-      if (!res.ok) { setError(json.error || 'فشل التحميل'); setData(null); setSource(null); }
-      else { setData(json); setSource(json.source ?? null); }
-
-      // ad spend with daily breakdown (client-side; best-effort)
-      const f = (d: Date) => format(d, 'yyyy-MM-dd');
-      try {
-        const ad = await getAdSpendDailyByDateRange(f(start), f(end));
-        setAdSpend(ad?.total ?? null);
-        const map: Record<string, number> = {};
-        (ad?.daily || []).forEach(d => { map[d.date] = d.spend; });
-        setDailySpend(map);
-      } catch { setAdSpend(null); setDailySpend({}); }
-
-      // previous equal-length period (for delta comparison)
-      if (compare) {
-        try {
-          const len = end.getTime() - start.getTime();
-          const pEnd = new Date(start.getTime() - 1);
-          const pStart = new Date(start.getTime() - len);
-          const pres = await apiFetch(`/api/moderator-performance?start=${pStart.toISOString()}&end=${pEnd.toISOString()}`);
-          const pjson = await pres.json();
-          setPrevData(pres.ok ? pjson : null);
-        } catch { setPrevData(null); }
-      } else {
-        setPrevData(null);
-      }
+      const [cur, before] = await Promise.all([
+        apiFetch(`/api/moderators/cockpit?month=${ym}`).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`); return j as CockpitResponse; }),
+        apiFetch(`/api/moderators/cockpit?month=${shiftMonth(ym, -1)}`).then(async (r) => (r.ok ? (await r.json()) as CockpitResponse : null)).catch(() => null),
+      ]);
+      setData(cur); setPrev(before);
+      setSelected((s) => (s && cur.moderators.some((m) => m.uid === s) ? s : (cur.moderators[0]?.uid ?? '')));
     } catch (e) {
-      setError(String(e)); setData(null);
-    } finally {
-      setLoading(false);
-    }
-  }, [hasAccess, start, end, compare, period, brandFilter]);
+      setError(e instanceof Error ? e.message : 'تعذّر تحميل البيانات');
+    } finally { setLoading(false); }
+  }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (canView) void load(month); }, [canView, month, load]);
 
-  const allMods = data?.moderators || [];
-  // stable color per uid based on full sorted list
-  const colorByUid = useMemo(() => {
-    const m: Record<string, string> = {};
-    allMods.forEach((mod, i) => { m[mod.uid] = MOD_COLORS[i % MOD_COLORS.length]; });
-    return m;
-  }, [allMods]);
+  const colorByUid = useMemo(() => Object.fromEntries((data?.moderators ?? []).map((m, i) => [m.uid, PALETTE[i % PALETTE.length]])), [data]);
+  const prevByUid = useMemo(() => new Map((prev?.moderators ?? []).map((m) => [m.uid, m])), [prev]);
+  const current = data?.moderators.find((m) => m.uid === selected) ?? null;
+  const isCurrentMonth = month === cairoYm();
 
-  const visibleMods = useMemo(
-    () => selected.size === 0 ? allMods : allMods.filter(m => selected.has(m.uid)),
-    [allMods, selected]
-  );
-
-  // cost (team accurate, per-mod estimate)
-  const adWithVat = adSpend != null ? adSpend * 1.18 : null;
-  const team = data?.team;
-  const blendedCostPerMsg = adWithVat != null && team && team.msgsReplied > 0 ? adWithVat / team.msgsReplied : null;
-  const teamCPA = adWithVat != null && team && team.converted > 0 ? adWithVat / team.converted : null;
-  const teamConvRate = team && team.pipeline > 0 ? Math.round((team.converted / team.pipeline) * 100) : 0;
-  const teamCoverage = team && team.conversations > 0 ? Math.round((team.ratingTotal / team.conversations) * 100) : 0;
-  const teamMedianResp = useMemo(() => {
-    const v = visibleMods.map(m => m.medianResponseSec).filter(x => x > 0);
-    return v.length ? Math.round(v.reduce((a, b) => a + b, 0) / v.length) : 0;
-  }, [visibleMods]);
-
-  const toggleMod = (uid: string) => setSelected(prev => {
-    const n = new Set(prev); if (n.has(uid)) n.delete(uid); else n.add(uid); return n;
-  });
-
-  // ── chart data ──
-  const rankData = useMemo(() => {
-    const get = (m: ModRow) => m[rankMetric] as number;
-    return [...visibleMods].sort((a, b) => get(b) - get(a)).map(m => ({ name: m.name.split(' ')[0], uid: m.uid, value: get(m) }));
-  }, [visibleMods, rankMetric]);
-
-  const trendData = useMemo(() => {
-    if (!data) return [];
-    const uids = visibleMods.map(m => m.uid);
-    return data.daily.map(d => {
-      const row: Record<string, number | string> = { date: d.date.slice(5) };
-      let sum = 0;
-      for (const uid of uids) { const v = d.mods[uid]?.[trendMetric] ?? 0; row[uid] = v; sum += v; }
-      row.__avg = uids.length ? Math.round(sum / uids.length) : 0; // gray team-average reference
-      return row;
-    });
-  }, [data, visibleMods, trendMetric]);
-  const smallMultiples = visibleMods.length > 5; // P5: overlaid lines unreadable beyond ~5
-
-  const ratingsData = useMemo(() => visibleMods.map(m => ({
-    name: m.name.split(' ')[0],
-    'ممتاز': m.ratingExcellent, 'جيد': m.ratingGood, 'ضعيف': m.ratingPoor, 'بدون تقييم': m.noRating,
-  })), [visibleMods]);
-
-  const costRevData = useMemo(() => {
-    if (!data) return [];
-    return data.daily.map(d => {
-      const rev = Object.values(d.mods).reduce((s, x) => s + (x.revenue || 0), 0);
-      return { date: d.date.slice(5), revenue: Math.round(rev), spend: Math.round((dailySpend[d.date] ?? 0) * 1.18) };
-    });
-  }, [data, dailySpend]);
-
-  // ── P3 drill-modal data (derived from already-loaded endpoint data — no extra fetch) ──
-  const drillMod = useMemo(
-    () => (drillUid ? allMods.find(m => m.uid === drillUid) ?? null : null),
-    [drillUid, allMods]
-  );
-  const drillDaily = useMemo(() => {
-    if (!data || !drillUid) return [];
-    return data.daily.map(d => ({
-      date: d.date.slice(5),
-      msgs: d.mods[drillUid]?.msgs ?? 0,
-      revenue: Math.round(d.mods[drillUid]?.revenue ?? 0),
-    }));
-  }, [data, drillUid]);
-  const drillBuckets = useMemo(
-    () => (drillMod?.respBuckets || []).map((c, i) => ({ label: RESP_BUCKET_LABELS[i], count: c })),
-    [drillMod]
-  );
-
-  // ── P4 export ──
-  const fileStamp = () => new Date().toISOString().split('T')[0];
-  const exportPdf = async () => {
-    if (!viewRef.current) return;
-    setExporting(true);
-    try {
-      const { createPDFFromElement } = await import('@/lib/pdf-export-v2');
-      await createPDFFromElement(viewRef.current, `moderator_performance_${fileStamp()}`, { orientation: 'landscape' });
-    } catch (e) {
-      console.error('PDF export failed', e);
-    } finally { setExporting(false); }
-  };
-  const exportPng = async (el: HTMLElement | null, name: string) => {
-    if (!el) return;
-    try {
-      const html2canvas = (await import('html2canvas')).default;
-      const canvas = await html2canvas(el, { scale: 2, useCORS: true, backgroundColor: '#ffffff', logging: false });
-      const a = document.createElement('a');
-      a.href = canvas.toDataURL('image/png');
-      a.download = `${name}_${fileStamp()}.png`;
-      a.click();
-    } catch (e) {
-      console.error('PNG export failed', e);
-    }
-  };
-
-  const exportCSV = () => {
-    const head = ['المودريتور', 'رسائل مردودة', 'تكلفة الرسالة', 'محادثات', 'متوسط الرد', 'متأخر %', 'تحويل %', 'محوّلين', 'اشتروا', 'إيراد', 'Upselling %', 'ممتاز', 'تغطية %'];
-    const rows = visibleMods.map(m => [
-      m.name, m.msgsReplied, blendedCostPerMsg != null ? (blendedCostPerMsg).toFixed(2) : '—',
-      m.conversations, fmtTime(m.medianResponseSec), m.lateRate, m.conversionRate, m.converted,
-      m.buyers, m.revenue, m.upsellingRate, m.ratingExcellent, m.ratingCoverage,
-    ]);
-    const csv = [head, ...rows].map(r => r.join(',')).join('\n');
-    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `moderator_performance_${new Date().toISOString().split('T')[0]}.csv`;
-    a.click();
-  };
-
-  if (!user || !hasAccess) return <div className="p-6"><Skeleton className="h-10 w-64" /></div>;
-
-  const rankMetricLabel: Record<RankMetric, string> = {
-    msgsReplied: 'رسائل مردودة', converted: 'عملاء محوّلين', revenue: 'الإيراد',
-    conversionRate: 'نسبة التحويل %', upsellingRate: 'Upselling %',
-  };
-  const trendMetricLabel: Record<TrendMetric, string> = { msgs: 'الرسائل', revenue: 'الإيراد', converted: 'التحويلات' };
+  if (userLoading || !user) return <div className="p-8"><Skeleton className="h-8 w-64" /></div>;
+  if (!canView) return null;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5" dir="rtl">
       {/* Header */}
-      <div className="flex flex-col gap-4">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
-              <UserCheck className="h-6 w-6 text-teal-600" /> أداء المودريتور
-            </h1>
-            <p className="text-muted-foreground text-sm mt-1">مقارنة وتحليل أداء فريق المبيعات — اختر مودريتور أو أكتر وأي فترة</p>
-            {source === 'rollup' && (
-              <Badge variant="outline" className="mt-1.5 gap-1 text-[10px] text-sky-600 border-sky-300">
-                <Database className="h-3 w-3" /> بيانات مجمّعة — الوسيط/زمن الرد تقريبي للفترات الطويلة
-              </Badge>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={load} disabled={loading} className="gap-2">
-              <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} /> تحديث
-            </Button>
-            <Button variant="outline" size="sm" onClick={exportPdf} disabled={exporting || !data} className="gap-2">
-              <FileDown className={cn('h-4 w-4', exporting && 'animate-pulse')} /> PDF
-            </Button>
-            <Button variant="outline" size="sm" onClick={exportCSV} disabled={!data} className="gap-2">
-              <Download className="h-4 w-4" /> CSV
-            </Button>
-          </div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold flex items-center gap-2"><Users className="h-6 w-6 text-primary" /> لوحة المودريتورز</h1>
+          <p className="text-sm text-muted-foreground">الرسايل والفلوس والحضور والمرتب لكل مودريتور — وصافي الشركة — في مكان واحد</p>
         </div>
-
-        {/* Control bar */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Moderator multi-select */}
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button variant="outline" size="sm" className="gap-2">
-                <Users className="h-4 w-4" />
-                {selected.size === 0 ? 'كل المودريتور' : `${selected.size} مختار`}
-                <ChevronDown className="h-3 w-3" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-64 p-2" align="start">
-              <div className="flex items-center justify-between px-2 py-1.5 border-b mb-1">
-                <span className="text-sm font-medium">المودريتور</span>
-                {selected.size > 0 && (
-                  <Button variant="ghost" size="sm" className="h-6 text-xs" onClick={() => setSelected(new Set())}>الكل</Button>
-                )}
-              </div>
-              <div className="max-h-64 overflow-y-auto space-y-0.5">
-                {allMods.map(m => (
-                  <label key={m.uid} className="flex items-center gap-2 px-2 py-1.5 rounded hover:bg-muted cursor-pointer">
-                    <Checkbox checked={selected.has(m.uid)} onCheckedChange={() => toggleMod(m.uid)} />
-                    <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ background: colorByUid[m.uid] }} />
-                    <span className="text-sm truncate">{m.name}</span>
-                  </label>
-                ))}
-                {allMods.length === 0 && <p className="text-xs text-muted-foreground px-2 py-2">لا يوجد مودريتور</p>}
-              </div>
-            </PopoverContent>
-          </Popover>
-
-          {/* Period */}
-          <Tabs value={period} onValueChange={v => setPeriod(v as Period)}>
-            <TabsList>
-              <TabsTrigger value="today">يومي</TabsTrigger>
-              <TabsTrigger value="this_week">أسبوعي</TabsTrigger>
-              <TabsTrigger value="this_month">شهري</TabsTrigger>
-              <TabsTrigger value="custom">مخصص</TabsTrigger>
-            </TabsList>
-          </Tabs>
-
-          {/* Brand filter (Phase-6): 'all' = full report; a brand = its replies + conversations */}
-          <Select value={brandFilter} onValueChange={setBrandFilter}>
-            <SelectTrigger className="w-40 h-9 text-sm"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">كل البراندات</SelectItem>
-              {brands.map(b => <SelectItem key={b.id} value={b.id}>{b.label}</SelectItem>)}
-            </SelectContent>
-          </Select>
-
-          {period === 'custom' && (
-            <div className="flex items-center gap-1">
-              <input type="date" value={custom.from} onChange={e => setCustom(c => ({ ...c, from: e.target.value }))}
-                className="h-9 rounded-md border bg-background px-2 text-sm" />
-              <span className="text-muted-foreground text-xs">→</span>
-              <input type="date" value={custom.to} onChange={e => setCustom(c => ({ ...c, to: e.target.value }))}
-                className="h-9 rounded-md border bg-background px-2 text-sm" />
-            </div>
-          )}
-
-          <label className="flex items-center gap-2 text-sm cursor-pointer select-none mr-auto">
-            <Switch checked={compare} onCheckedChange={setCompare} />
-            <span className="text-muted-foreground">مقارنة بالفترة السابقة</span>
-          </label>
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="icon" onClick={() => setMonth((m) => shiftMonth(m, -1))} title="الشهر اللي قبله"><ChevronRight className="h-4 w-4" /></Button>
+          <div className="min-w-[130px] text-center font-semibold">{monthLabel(month)}</div>
+          <Button variant="outline" size="icon" disabled={isCurrentMonth} onClick={() => setMonth((m) => shiftMonth(m, 1))} title="الشهر اللي بعده"><ChevronLeft className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" onClick={() => load(month)} disabled={loading} title="تحديث"><RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} /></Button>
+          {user.role === 'admin' && data && <SettingsPopover settings={data.settings} onSaved={() => load(month)} />}
         </div>
       </div>
 
       {error && (
-        <Card className="border-red-200 bg-red-50/60 dark:bg-red-950/20">
-          <CardContent className="p-4 text-sm text-red-600 flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4" /> {error}
+        <Card className="border-red-300"><CardContent className="p-4 text-sm text-red-700 flex items-center gap-2"><AlertTriangle className="h-4 w-4" /> {error}</CardContent></Card>
+      )}
+
+      {loading && !data ? (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-24" />)}</div>
+      ) : data && (
+        <Tabs value={tab} onValueChange={setTab}>
+          <TabsList className="grid w-full grid-cols-3 sm:w-auto sm:inline-grid">
+            <TabsTrigger value="company">الشركة</TabsTrigger>
+            <TabsTrigger value="compare">المقارنة</TabsTrigger>
+            <TabsTrigger value="one">مودريتور</TabsTrigger>
+          </TabsList>
+
+          {/* ── الشركة ── */}
+          <TabsContent value="company" className="space-y-4 mt-4">
+            <CompanyTab data={data} prev={prev} />
+          </TabsContent>
+
+          {/* ── المقارنة ── */}
+          <TabsContent value="compare" className="space-y-4 mt-4">
+            <CompareTab data={data} colorByUid={colorByUid} onPick={(uid) => { setSelected(uid); setTab('one'); }} />
+          </TabsContent>
+
+          {/* ── مودريتور ── */}
+          <TabsContent value="one" className="space-y-4 mt-4">
+            <div className="flex items-center gap-3">
+              <Label className="text-sm">المودريتور</Label>
+              <Select value={selected} onValueChange={setSelected}>
+                <SelectTrigger className="w-64"><SelectValue placeholder="اختر مودريتور" /></SelectTrigger>
+                <SelectContent>
+                  {data.moderators.map((m) => (
+                    <SelectItem key={m.uid} value={m.uid}>{m.name}{!m.isActive && ' (متعطّل)'}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {current ? <OneTab row={current} prevRow={prevByUid.get(current.uid)} data={data} /> : <p className="text-sm text-muted-foreground">مفيش مودريتور عنده نشاط في الشهر ده.</p>}
+          </TabsContent>
+        </Tabs>
+      )}
+    </div>
+  );
+}
+
+// ─── Company tab ────────────────────────────────────────────────────────────
+
+function CompanyTab({ data, prev }: { data: CockpitResponse; prev: CockpitResponse | null }) {
+  const c = data.company;
+  const lostAll = data.moderators.reduce((s, m) => s + m.leads.lost, 0) + data.unattributed.lost;
+  const convAll = data.moderators.reduce((s, m) => s + m.leads.converted, 0) + data.unattributed.converted;
+  const prevLost = prev ? prev.moderators.reduce((s, m) => s + m.leads.lost, 0) + prev.unattributed.lost : undefined;
+  const prevConv = prev ? prev.moderators.reduce((s, m) => s + m.leads.converted, 0) + prev.unattributed.converted : undefined;
+  return (
+    <>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Kpi label="الإيراد المحصّل" value={egp(c.revenue)} icon={Wallet} tone="neutral" sub={undefined} />
+        <Kpi label={`تكلفة الرسايل (${c.leads} × ${data.settings.leadCostEgp} ج)`} value={egp(c.leadCost)} icon={MessageSquare} />
+        <Kpi label="مرتبات المودريتورز + المصممين" value={egp(c.moderatorPay + c.designerPay)} icon={Users} sub={`مودريتورز ${egp(c.moderatorPay)} · مصممين ${egp(c.designerPay)}`} />
+        <Kpi label="الصافي" value={egp(c.net)} tone={c.net >= 0 ? 'good' : 'bad'} icon={c.net >= 0 ? TrendingUp : TrendingDown}
+          sub={c.miscExpenses > 0 ? `بعد مصاريف نثرية ${egp(c.miscExpenses)}` : 'مفيش مصاريف نثرية مسجّلة للشهر (المحاسبة → المصاريف الإضافية)'} />
+      </div>
+      <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs">
+        <Delta now={c.revenue} prev={prev?.company.revenue} money />
+        <Delta now={c.net} prev={prev?.company.net} money />
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <Stat label="رسايل جديدة" value={c.leads} hint={prev ? `الشهر اللي فات ${prev.company.leads}` : undefined} />
+        <Stat label="اتحوّلت لبيع" value={<span className="text-emerald-600">{convAll} <span className="text-sm font-normal">({pct(convAll, c.leads)}%)</span></span>} hint={prevConv != null ? `الشهر اللي فات ${prevConv}` : undefined} />
+        <Stat label={`ضاعت (بعد ${data.settings.lostAfterDays} أيام)`} value={<span className="text-red-600">{lostAll} <span className="text-sm font-normal">= {egp(lostAll * data.settings.leadCostEgp)}</span></span>} hint={prevLost != null ? `الشهر اللي فات ${prevLost}` : undefined} />
+        <Stat label="غير منسوبة لمودريتور" value={data.unattributed.leads} hint={`تكلفتها ${egp(data.unattributed.leadCost)} — محدش استلمها`} />
+        <Stat label="رسايل حملات البوابة بلا رد" value={data.campaignBlasts} hint="مستبعدة من الرسايل — إحنا اللي بعتنا" />
+      </div>
+
+      {c.adSpendSaved != null && (
+        <Card>
+          <CardContent className="p-4 text-sm flex flex-wrap items-center gap-x-6 gap-y-2">
+            <span>الإعلان الفعلي المحفوظ في المحاسبة (شامل الضريبة): <b>{egp(c.adSpendSaved)}</b></span>
+            <span>مقابل تقدير الرسايل: <b>{egp(c.leadCost)}</b></span>
+            <span>الصافي بالإعلان الفعلي: <b className={c.netUsingActualAds! >= 0 ? 'text-emerald-600' : 'text-red-600'}>{egp(c.netUsingActualAds!)}</b></span>
+            {c.salariesFinalized && <Badge variant="outline">مرتبات الشهر معتمدة</Badge>}
           </CardContent>
         </Card>
       )}
 
-      {loading ? (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {[...Array(8)].map((_, i) => <Skeleton key={i} className="h-28" />)}
-        </div>
-      ) : brandFilter !== 'all' ? (
-        (() => {
-          const rows = (brandRows || []).filter(r => r.msgsReplied || r.conversations);
-          const label = brands.find(b => b.id === brandFilter)?.label || brandFilter;
-          return (
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="text-base">الأداء حسب البراند: {label}</CardTitle>
-                <p className="text-xs text-muted-foreground">الردود + المحادثات لهذا البراند (رسمي + بوابة) في الفترة المحددة. الإيرادات/المهام في عرض «كل البراندات».</p>
-              </CardHeader>
-              <CardContent>
-                {rows.length === 0 ? (
-                  <p className="text-center text-sm text-muted-foreground py-8">لا يوجد نشاط لهذا البراند في الفترة.</p>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
-                      <thead>
-                        <tr className="text-muted-foreground text-xs border-b">
-                          <th className="text-start p-2">المودريتور</th>
-                          <th className="text-center p-2">الردود</th>
-                          <th className="text-center p-2">المحادثات</th>
-                          <th className="text-center p-2">النشطة</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {rows.map(r => (
-                          <tr key={r.uid} className="border-b last:border-0">
-                            <td className="p-2 font-medium">{r.name}</td>
-                            <td className="p-2 text-center tabular-nums">{r.msgsReplied}</td>
-                            <td className="p-2 text-center tabular-nums">{r.conversations}</td>
-                            <td className="p-2 text-center tabular-nums">{r.activeConvs}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          );
-        })()
-      ) : data && (
-        <div ref={viewRef} className="space-y-6">
-          {/* KPI cards (team) */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <Kpi title="رسائل مردود عليها" icon={MessageSquare} value={fmtNum(team!.msgsReplied)}
-              delta={prevData ? <Delta curr={team!.msgsReplied} prev={prevData.team.msgsReplied} /> : undefined}
-              sub={`${team!.activeModerators} مودريتور نشط`} />
-            <Kpi title="متوسط تكلفة الرسالة" icon={DollarSign} estimate tone="warn"
-              value={blendedCostPerMsg != null ? `${blendedCostPerMsg.toFixed(2)} ج` : '—'}
-              sub={adWithVat != null ? `إعلان ${fmtNum(adWithVat)} ج شامل الضريبة` : 'مصروف الإعلان غير متاح'} />
-            <Kpi title="تكلفة العميل (CPA)" icon={ShoppingBag} estimate tone="warn"
-              value={teamCPA != null ? `${fmtNum(teamCPA)} ج` : '—'}
-              sub={`${team!.converted} عميل محوّل`} />
-            <Kpi title="متوسط سرعة الرد" icon={Clock} tone={teamMedianResp > 1800 ? 'bad' : 'good'}
-              value={fmtTime(teamMedianResp)} sub="الوسيط (median)" />
-            <Kpi title="نسبة التحويل" icon={TrendingUp} tone={teamConvRate >= 15 ? 'good' : 'warn'}
-              // السهم من النسبة نفسها مش من عدد المحوّلين: 10/50=20% ثم 20/200=10% كان
-              // بيعرض 10% وجنبها سهم أخضر «+100%» — النسبة نازلة والسهم بيحتفل.
-              delta={prevData && prevData.team.pipeline > 0
-                ? <Delta curr={teamConvRate} prev={Math.round((prevData.team.converted / prevData.team.pipeline) * 100)} />
-                : undefined}
-              value={`${teamConvRate}%`} sub={`${team!.converted} من ${team!.pipeline}`} />
-            <Kpi title="عملاء اشتروا" icon={ShoppingBag} tone="good"
-              delta={prevData ? <Delta curr={team!.buyers} prev={prevData.team.buyers} /> : undefined}
-              value={fmtNum(team!.buyers)} sub={`إيراد ${fmtNum(team!.revenue)} ج`} />
-            <Kpi title="تقييمات ممتاز" icon={Star} tone="good"
-              delta={prevData ? <Delta curr={team!.ratingExcellent} prev={prevData.team.ratingExcellent} /> : undefined}
-              value={fmtNum(team!.ratingExcellent)} sub={`تغطية ${teamCoverage}% (${team!.ratingTotal} تقييم)`} />
-            <Kpi title="بدون تقييم" icon={Star} tone="warn"
-              value={fmtNum(Math.max(0, team!.conversations - team!.ratingTotal))}
-              sub={`من ${team!.conversations} محادثة`} />
-          </div>
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-base">مين كسّب ومين خسّر</CardTitle><CardDescription>صافي كل مودريتور = إيراده − مرتبه − رسايله × {data.settings.leadCostEgp} ج − نصيبه من المصاريف</CardDescription></CardHeader>
+        <CardContent>
+          <ResponsiveContainer width="100%" height={Math.max(200, data.moderators.length * 40)}>
+            <BarChart data={data.moderators.map((m) => ({ name: m.name, net: m.economics.net }))} layout="vertical" margin={{ left: 10, right: 30 }}>
+              <CartesianGrid strokeDasharray="3 3" />
+              <XAxis type="number" tick={{ fontSize: 11 }} tickFormatter={(v) => `${Math.round(Number(v) / 1000)}k`} />
+              <YAxis dataKey="name" type="category" tick={{ fontSize: 12 }} width={120} />
+              <Tooltip formatter={(v) => egp(Number(v))} />
+              <ReferenceLine x={0} stroke="#94a3b8" />
+              <Bar dataKey="net" name="الصافي" radius={[0, 4, 4, 0]}>
+                {data.moderators.map((m) => <Cell key={m.uid} fill={m.economics.net >= 0 ? '#16a34a' : '#dc2626'} />)}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </CardContent>
+      </Card>
+    </>
+  );
+}
 
-          {/* Comparison table */}
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <div>
-                <CardTitle className="text-lg">جدول المقارنة التفصيلي</CardTitle>
-                <CardDescription>اضغط على أي صف لعرض تفاصيل المودريتور</CardDescription>
-              </div>
-              <Badge variant="outline">{visibleMods.length} مودريتور</Badge>
-            </CardHeader>
-            <CardContent>
-              <div className="overflow-x-auto">
-                <Table className="min-w-[900px]">
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="min-w-[150px]">المودريتور</TableHead>
-                      <TableHead className="text-center">رسائل</TableHead>
-                      <TableHead className="text-center">تكلفة/رسالة</TableHead>
-                      <TableHead className="text-center">متوسط الرد</TableHead>
-                      <TableHead className="text-center">متأخر %</TableHead>
-                      <TableHead className="text-center">تحويل %</TableHead>
-                      <TableHead className="text-center">اشتروا</TableHead>
-                      <TableHead className="text-center">إيراد</TableHead>
-                      <TableHead className="text-center">Upsell %</TableHead>
-                      <TableHead className="text-center">ممتاز</TableHead>
-                      <TableHead className="text-center">تغطية %</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {visibleMods.map(m => (
-                      <TableRow key={m.uid} onClick={() => setDrillUid(m.uid)} className="cursor-pointer hover:bg-muted/50">
-                        <TableCell className="font-medium">
-                          <span className="inline-flex items-center gap-2">
-                            <span className="h-2.5 w-2.5 rounded-full" style={{ background: colorByUid[m.uid] }} />
-                            {m.name}
-                            <Eye className="h-3.5 w-3.5 text-muted-foreground/60" />
-                          </span>
-                        </TableCell>
-                        <TableCell className="text-center font-medium">{m.msgsReplied}</TableCell>
-                        <TableCell className="text-center text-amber-600">
-                          {blendedCostPerMsg != null ? `${(blendedCostPerMsg).toFixed(2)}` : '—'}
-                        </TableCell>
-                        <TableCell className="text-center">{fmtTime(m.medianResponseSec)}</TableCell>
-                        <TableCell className="text-center">
-                          <Badge variant="outline" className={cn('text-xs', m.lateRate > 30 ? 'text-red-600 border-red-400' : 'text-green-600 border-green-300')}>{m.lateRate}%</Badge>
-                        </TableCell>
-                        <TableCell className="text-center">
-                          <Badge variant="outline" className={cn('text-xs', m.conversionRate >= 15 ? 'text-green-600 border-green-300' : 'text-yellow-600 border-yellow-400')}>{m.conversionRate}%</Badge>
-                        </TableCell>
-                        <TableCell className="text-center font-medium text-green-600">{m.buyers}</TableCell>
-                        <TableCell className="text-center">{fmtNum(m.revenue)}</TableCell>
-                        <TableCell className="text-center">{m.upsellingRate}%</TableCell>
-                        <TableCell className="text-center">{m.ratingExcellent}</TableCell>
-                        <TableCell className="text-center">{m.ratingCoverage}%</TableCell>
-                      </TableRow>
-                    ))}
-                    {visibleMods.length === 0 && (
-                      <TableRow><TableCell colSpan={11} className="text-center py-8 text-muted-foreground">لا يوجد بيانات</TableCell></TableRow>
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
+// ─── Compare tab ────────────────────────────────────────────────────────────
 
-          {/* Charts */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Ranking bar */}
-            <div ref={rankRef}>
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between gap-2">
-                <div>
-                  <CardTitle className="text-base">ترتيب المودريتور</CardTitle>
-                  <CardDescription>حسب المؤشر المختار</CardDescription>
-                </div>
-                <div className="flex items-center gap-1">
-                  <Select value={rankMetric} onValueChange={v => setRankMetric(v as RankMetric)}>
-                    <SelectTrigger className="w-40 h-8 text-xs"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {(Object.keys(rankMetricLabel) as RankMetric[]).map(k => (
-                        <SelectItem key={k} value={k}>{rankMetricLabel[k]}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Button variant="ghost" size="icon" className="h-8 w-8" title="تصدير صورة" onClick={() => exportPng(rankRef.current, 'ranking')}>
-                    <ImageDown className="h-4 w-4" />
-                  </Button>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <ResponsiveContainer width="100%" height={Math.max(260, rankData.length * 38)}>
-                  <BarChart data={rankData} layout="vertical" margin={{ left: 10, right: 20 }}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis type="number" tick={{ fontSize: 12 }} allowDecimals={false} />
-                    <YAxis dataKey="name" type="category" tick={{ fontSize: 12 }} width={90} />
-                    <Tooltip />
-                    <Bar dataKey="value" name={rankMetricLabel[rankMetric]} radius={[0, 4, 4, 0]}>
-                      {rankData.map(d => <Cell key={d.uid} fill={colorByUid[d.uid]} />)}
-                    </Bar>
-                  </BarChart>
-                </ResponsiveContainer>
-              </CardContent>
-            </Card>
-            </div>
+function CompareTab({ data, colorByUid, onPick }: { data: CockpitResponse; colorByUid: Record<string, string>; onPick: (uid: string) => void }) {
+  const rows = data.moderators;
+  const chart = (title: string, desc: string, key: string, fmt: (v: number) => string, dataset: Array<{ uid: string; name: string; v: number }>, good: 'high' | 'low' = 'high') => (
+    <Card>
+      <CardHeader className="pb-2"><CardTitle className="text-sm">{title}</CardTitle><CardDescription className="text-xs">{desc}</CardDescription></CardHeader>
+      <CardContent>
+        <ResponsiveContainer width="100%" height={Math.max(160, dataset.length * 34)}>
+          <BarChart data={[...dataset].sort((a, b) => (good === 'high' ? b.v - a.v : a.v - b.v))} layout="vertical" margin={{ left: 10, right: 30 }}>
+            <CartesianGrid strokeDasharray="3 3" />
+            <XAxis type="number" tick={{ fontSize: 11 }} />
+            <YAxis dataKey="name" type="category" tick={{ fontSize: 12 }} width={120} />
+            <Tooltip formatter={(v) => fmt(Number(v))} />
+            <Bar dataKey="v" name={key} radius={[0, 4, 4, 0]}>
+              {dataset.map((d) => <Cell key={d.uid} fill={colorByUid[d.uid]} />)}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </CardContent>
+    </Card>
+  );
+  const ds = (f: (m: ModeratorCockpitRow) => number) => rows.map((m) => ({ uid: m.uid, name: m.name, v: f(m) }));
 
-            {/* Trend line / small-multiples (P5) */}
-            <div ref={trendRef}>
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between gap-2">
-                <div>
-                  <CardTitle className="text-base">الاتجاه عبر الوقت</CardTitle>
-                  <CardDescription>{smallMultiples ? 'رسم مصغّر لكل مودريتور · الرمادي = متوسط الفريق' : 'كل مودريتور بلونه · الرمادي = متوسط الفريق'}</CardDescription>
-                </div>
-                <div className="flex items-center gap-1">
-                  <Select value={trendMetric} onValueChange={v => setTrendMetric(v as TrendMetric)}>
-                    <SelectTrigger className="w-32 h-8 text-xs"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {(Object.keys(trendMetricLabel) as TrendMetric[]).map(k => (
-                        <SelectItem key={k} value={k}>{trendMetricLabel[k]}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Button variant="ghost" size="icon" className="h-8 w-8" title="تصدير صورة" onClick={() => exportPng(trendRef.current, 'trend')}>
-                    <ImageDown className="h-4 w-4" />
-                  </Button>
-                </div>
-              </CardHeader>
-              <CardContent>
-                {smallMultiples ? (
-                  <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-                    {visibleMods.map(m => (
-                      <div key={m.uid} className="border rounded-lg p-2">
-                        <div className="flex items-center gap-1.5 mb-1">
-                          <span className="h-2 w-2 rounded-full shrink-0" style={{ background: colorByUid[m.uid] }} />
-                          <span className="text-xs font-medium truncate">{m.name.split(' ')[0]}</span>
-                        </div>
-                        <ResponsiveContainer width="100%" height={110}>
-                          <LineChart data={trendData} margin={{ left: -22, right: 4, top: 4, bottom: 0 }}>
-                            <XAxis dataKey="date" tick={{ fontSize: 8 }} interval="preserveStartEnd" />
-                            <YAxis tick={{ fontSize: 8 }} allowDecimals={false} width={26} />
-                            <Tooltip />
-                            <Line type="monotone" dataKey="__avg" stroke={TEAM_COLOR} strokeDasharray="3 3" dot={false} strokeWidth={1.5} />
-                            <Line type="monotone" dataKey={m.uid} stroke={colorByUid[m.uid]} dot={false} strokeWidth={2} />
-                          </LineChart>
-                        </ResponsiveContainer>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <ResponsiveContainer width="100%" height={300}>
-                    <LineChart data={trendData} margin={{ left: 0, right: 10 }}>
-                      <CartesianGrid strokeDasharray="3 3" />
-                      <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                      <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
-                      <Tooltip />
-                      <Legend />
-                      <Line type="monotone" dataKey="__avg" name="متوسط الفريق" stroke={TEAM_COLOR} strokeDasharray="4 4" dot={false} strokeWidth={1.5} />
-                      {visibleMods.map(m => (
-                        <Line key={m.uid} type="monotone" dataKey={m.uid} name={m.name.split(' ')[0]}
-                          stroke={colorByUid[m.uid]} dot={false} strokeWidth={2} />
-                      ))}
-                    </LineChart>
-                  </ResponsiveContainer>
-                )}
-              </CardContent>
-            </Card>
-            </div>
-          </div>
+  return (
+    <>
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-base">الترتيب</CardTitle><CardDescription>اضغط على الاسم لتفاصيل المودريتور</CardDescription></CardHeader>
+        <CardContent className="overflow-x-auto p-0">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>المودريتور</TableHead>
+                <TableHead>رسايل</TableHead>
+                <TableHead>باعت</TableHead>
+                <TableHead>ضاعت</TableHead>
+                <TableHead>ردود</TableHead>
+                <TableHead>متوسط الرد</TableHead>
+                <TableHead>مهام</TableHead>
+                <TableHead>حضور</TableHead>
+                <TableHead>الإيراد</TableHead>
+                <TableHead>المرتب</TableHead>
+                <TableHead>الصافي</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {rows.map((m) => (
+                <TableRow key={m.uid} className="cursor-pointer" onClick={() => onPick(m.uid)}>
+                  <TableCell className="font-medium whitespace-nowrap"><span className="inline-block h-2.5 w-2.5 rounded-full ml-2" style={{ background: colorByUid[m.uid] }} />{m.name}{!m.isActive && <Badge variant="outline" className="mr-2 text-[10px]">متعطّل</Badge>}</TableCell>
+                  <TableCell className="tabular-nums">{m.leads.total}</TableCell>
+                  <TableCell className="tabular-nums text-emerald-600">{m.leads.converted} <span className="text-xs text-muted-foreground">({pct(m.leads.converted, m.leads.total)}%)</span></TableCell>
+                  <TableCell className="tabular-nums text-red-600">{m.leads.lost}</TableCell>
+                  <TableCell className="tabular-nums">{m.messages.replied}</TableCell>
+                  <TableCell className="tabular-nums">{mins(m.messages.medianResponseSec)}</TableCell>
+                  <TableCell className="tabular-nums">{m.tasks.count}</TableCell>
+                  <TableCell className="tabular-nums">{m.attendance.presentDays}/{m.attendance.expectedDays}{m.attendance.absentDays > 0 && <span className="text-red-600 text-xs"> (غ {m.attendance.absentDays})</span>}</TableCell>
+                  <TableCell className="tabular-nums">{egp(m.tasks.revenue)}</TableCell>
+                  <TableCell className="tabular-nums">{egp(m.pay.final)}</TableCell>
+                  <TableCell className={cn('tabular-nums font-semibold', m.economics.net >= 0 ? 'text-emerald-600' : 'text-red-600')}>{egp(m.economics.net)}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
 
-          {/* Ratings distribution + Cost vs revenue */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div ref={ratingsRef}>
-            <Card>
-              <CardHeader className="flex flex-row items-start justify-between gap-2">
-                <div>
-                  <CardTitle className="text-base">توزيع التقييمات لكل مودريتور</CardTitle>
-                  <CardDescription>ممتاز / جيد / ضعيف / بدون تقييم</CardDescription>
-                </div>
-                <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" title="تصدير صورة" onClick={() => exportPng(ratingsRef.current, 'ratings')}>
-                  <ImageDown className="h-4 w-4" />
-                </Button>
-              </CardHeader>
-              <CardContent>
-                <ResponsiveContainer width="100%" height={Math.max(260, ratingsData.length * 38)}>
-                  <BarChart data={ratingsData} layout="vertical" margin={{ left: 10, right: 20 }}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis type="number" tick={{ fontSize: 12 }} allowDecimals={false} />
-                    <YAxis dataKey="name" type="category" tick={{ fontSize: 12 }} width={90} />
-                    <Tooltip />
-                    <Legend />
-                    <Bar dataKey="ممتاز" stackId="r" fill="#10b981" />
-                    <Bar dataKey="جيد" stackId="r" fill="#3b82f6" />
-                    <Bar dataKey="ضعيف" stackId="r" fill="#ef4444" />
-                    <Bar dataKey="بدون تقييم" stackId="r" fill="#9ca3af" />
-                  </BarChart>
-                </ResponsiveContainer>
-              </CardContent>
-            </Card>
-            </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        {chart('الإيراد المحصّل', 'فلوس دخلت من مهامه في الشهر', 'الإيراد', egp, ds((m) => m.tasks.revenue))}
+        {chart('معدل التحويل %', 'رسايل اتحوّلت لبيع ÷ كل رسايله', 'التحويل', (v) => `${v}%`, ds((m) => pct(m.leads.converted, m.leads.total)))}
+        {chart('الرسايل الضايعة', `بعد ${data.settings.lostAfterDays} أيام من غير بيع — التكلفة = العدد × ${data.settings.leadCostEgp} ج`, 'ضايعة', (v) => `${v} رسالة = ${egp(v * data.settings.leadCostEgp)}`, ds((m) => m.leads.lost), 'low')}
+        {chart('متوسط زمن الرد (دقايق)', 'الوسيط — الأقل أحسن', 'دقايق', (v) => `${v} د`, ds((m) => Math.round(m.messages.medianResponseSec / 60)), 'low')}
+        {chart('عدد الردود', 'رسايل بعتها للعملاء (رسمي + بوابة)', 'ردود', (v) => `${v}`, ds((m) => m.messages.replied))}
+        {chart('ساعات الشاشة', 'إجمالي الأون سكرين في الشهر', 'ساعات', (v) => `${v} س`, ds((m) => Math.round(m.attendance.onScreenHours)))}
+        {chart('أيام الغياب', 'أيام كان متوقّع يحضر ومحضرش', 'غياب', (v) => `${v} يوم`, ds((m) => m.attendance.absentDays), 'low')}
+        {chart('الإيراد لكل رسالة', 'إيراده ÷ عدد رسايله — هل الرسالة بتجيب أكتر من تكلفتها؟', 'ج/رسالة', egp, ds((m) => m.economics.revenuePerLead))}
+      </div>
+    </>
+  );
+}
 
-            <div ref={costRef}>
-            <Card>
-              <CardHeader className="flex flex-row items-start justify-between gap-2">
-                <div>
-                  <CardTitle className="text-base">التكلفة مقابل الإيراد (يومي)</CardTitle>
-                  <CardDescription>الأعمدة = الإيراد · الخط = مصروف الإعلان شامل الضريبة</CardDescription>
-                </div>
-                <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" title="تصدير صورة" onClick={() => exportPng(costRef.current, 'cost-vs-revenue')}>
-                  <ImageDown className="h-4 w-4" />
-                </Button>
-              </CardHeader>
-              <CardContent>
-                <ResponsiveContainer width="100%" height={300}>
-                  <ComposedChart data={costRevData} margin={{ left: 0, right: 10 }}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                    <YAxis yAxisId="left" tick={{ fontSize: 11 }} />
-                    <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11 }} />
-                    <Tooltip />
-                    <Legend />
-                    <Bar yAxisId="left" dataKey="revenue" name="الإيراد" fill="#10b981" radius={[4, 4, 0, 0]} />
-                    <Line yAxisId="right" type="monotone" dataKey="spend" name="مصروف الإعلان" stroke="#ef4444" dot={false} strokeWidth={2} />
-                  </ComposedChart>
-                </ResponsiveContainer>
-                {Object.keys(dailySpend).length === 0 && (
-                  <p className="text-xs text-muted-foreground text-center mt-2">مصروف الإعلان اليومي غير متاح — الأعمدة تعرض الإيراد فقط</p>
-                )}
-              </CardContent>
-            </Card>
-            </div>
-          </div>
+// ─── One moderator tab ──────────────────────────────────────────────────────
 
-          <p className="text-xs text-muted-foreground text-center">
-            التكلفة لكل مودريتور تقديرية (مصروف الإعلان على مستوى الحساب كله، موزّع حسب عدد الرسائل) — التكلفة على مستوى الفريق دقيقة. التقييم ممتاز = 5/'ممتاز'، والتأخير = رد بعد 30 دقيقة.
-          </p>
-        </div>
-      )}
+function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; prevRow?: ModeratorCockpitRow; data: CockpitResponse }) {
+  const team = data.moderators;
+  const avg = (f: (r: ModeratorCockpitRow) => number) => (team.length ? team.reduce((s, r) => s + f(r), 0) / team.length : 0);
+  const lc = data.settings.leadCostEgp;
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Kpi label="دخّل فلوس" value={egp(m.tasks.revenue)} icon={Wallet} tone={m.tasks.revenue > 0 ? 'good' : 'neutral'} sub={prevRow ? `الشهر اللي فات ${egp(prevRow.tasks.revenue)}` : undefined} />
+        <Kpi label="اتصرف له" value={egp(m.pay.final)} icon={Users} sub={`ثابت ${egp(m.pay.fixed)} · عمولة ${egp(m.pay.commission)}${m.pay.adjustments ? ` · تعديلات ${egp(m.pay.adjustments)}` : ''}`} />
+        <Kpi label={`رسايله كلّفت (${m.leads.total} × ${lc})`} value={egp(m.economics.leadCost)} icon={MessageSquare} sub={`منها ضايعة ${m.leads.lost} = ${egp(m.economics.lostLeadCost)}`} />
+        <Kpi label="الصافي" value={egp(m.economics.net)} tone={m.economics.net >= 0 ? 'good' : 'bad'} icon={m.economics.net >= 0 ? TrendingUp : TrendingDown}
+          sub={m.economics.miscShare > 0 ? `بعد نصيبه من المصاريف ${egp(m.economics.miscShare)}` : undefined} />
+      </div>
+      <div className="flex flex-wrap gap-x-6"><Delta now={m.tasks.revenue} prev={prevRow?.tasks.revenue} money /><Delta now={m.leads.converted} prev={prevRow?.leads.converted} /><Delta now={m.economics.net} prev={prevRow?.economics.net} money /></div>
 
-      {/* ── P3: per-moderator drill modal ── */}
-      <Dialog open={!!drillUid} onOpenChange={(o) => { if (!o) setDrillUid(null); }}>
-        <DialogContent className="w-[95vw] max-w-3xl max-h-[90vh] overflow-y-auto">
-          {drillMod && (
-            <>
-              <DialogHeader>
-                <DialogTitle className="flex items-center gap-2">
-                  <span className="h-3 w-3 rounded-full" style={{ background: colorByUid[drillMod.uid] }} />
-                  {drillMod.name}
-                </DialogTitle>
-                <DialogDescription>تفاصيل أداء المودريتور خلال الفترة المختارة</DialogDescription>
-              </DialogHeader>
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card>
+          <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><MessageSquare className="h-4 w-4" /> الرسايل</CardTitle></CardHeader>
+          <CardContent className="grid grid-cols-2 gap-2">
+            <Stat label="وصلته" value={m.leads.total} hint={`رسمي ${m.leads.official} · بوابة ${m.leads.gateway}`} />
+            <Stat label="باع منها" value={<span className="text-emerald-600">{m.leads.converted}</span>} hint={`${pct(m.leads.converted, m.leads.total)}% — متوسط الفريق ${Math.round(avg((r) => pct(r.leads.converted, r.leads.total)))}%`} />
+            <Stat label="ضيّعها" value={<span className="text-red-600">{m.leads.lost}</span>} hint={`= ${egp(m.economics.lostLeadCost)} راحت`} />
+            <Stat label="لسه معلّقة" value={m.leads.pending} hint={`أقل من ${data.settings.lostAfterDays} أيام`} />
+            <Stat label="رد على" value={m.messages.replied} hint={m.messages.repliedGateway == null ? `رسمي ${m.messages.repliedOfficial} · البوابة محتاجة فهرس` : `رسمي ${m.messages.repliedOfficial} · بوابة ${m.messages.repliedGateway}`} />
+            <Stat label="متوسط الرد" value={mins(m.messages.medianResponseSec)} hint={`p90 ${mins(m.messages.p90ResponseSec)} · متأخر ${m.messages.lateRate}%`} />
+          </CardContent>
+        </Card>
 
-              {/* stat strip */}
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                {[
-                  { l: 'رسائل', v: fmtNum(drillMod.msgsReplied) },
-                  { l: 'وسيط الرد', v: fmtTime(drillMod.medianResponseSec) },
-                  { l: 'p90 الرد', v: fmtTime(drillMod.p90ResponseSec) },
-                  { l: 'متأخر', v: `${drillMod.lateRate}%` },
-                  { l: 'تحويل', v: `${drillMod.conversionRate}%` },
-                  { l: 'اشتروا', v: fmtNum(drillMod.buyers) },
-                  { l: 'إيراد', v: fmtNum(drillMod.revenue) },
-                  { l: 'تغطية تقييم', v: `${drillMod.ratingCoverage}%` },
-                ].map((s, i) => (
-                  <div key={i} className="rounded-lg border p-2 text-center">
-                    <p className="text-[11px] text-muted-foreground">{s.l}</p>
-                    <p className="text-sm font-bold mt-0.5">{s.v}</p>
-                  </div>
+        <Card>
+          <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><Briefcase className="h-4 w-4" /> المهام والخدمات</CardTitle></CardHeader>
+          <CardContent className="grid grid-cols-2 gap-2">
+            <Stat label="مهام الشهر" value={m.tasks.count} hint={`مكتملة ${m.tasks.done}`} />
+            <Stat label="خدمات اتعملت" value={m.tasks.services} />
+            <Stat label="نفّذها بنفسه" value={m.tasks.selfExecuted} hint="مصمم = المودريتور" />
+            <Stat label="الإيراد لكل رسالة" value={egp(m.economics.revenuePerLead)} hint={`التكلفة ${lc} ج — ${m.economics.revenuePerLead >= lc ? 'الرسالة بتكسب' : 'الرسالة بتخسر'}`} />
+            {m.messages.ratingTotal > 0 && <Stat label="تقييمات العملاء" value={`${m.messages.ratingExcellent} ⭐ / ${m.messages.ratingPoor} ✗`} hint={`من ${m.messages.ratingTotal}`} />}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><CalendarCheck className="h-4 w-4" /> الحضور والمرتب</CardTitle></CardHeader>
+          <CardContent className="grid grid-cols-2 gap-2">
+            <Stat label="حضر" value={`${m.attendance.presentDays} / ${m.attendance.expectedDays}`} hint="يوم من المتوقّع" />
+            <Stat label="غاب" value={<span className={m.attendance.absentDays ? 'text-red-600' : ''}>{m.attendance.absentDays}</span>} hint="يوم" />
+            <Stat label="أون سكرين" value={`${m.attendance.onScreenHours} س`} hint={`متوسط الفريق ${Math.round(avg((r) => r.attendance.onScreenHours))} س`} />
+            <Stat label="نوع المرتب" value={m.salaryType === 'fixed_plus_commission' ? 'ثابت + عمولة' : m.salaryType === 'fixed' ? 'ثابت' : 'نسبة'} />
+            <Stat label="ثابت" value={egp(m.pay.fixed)} />
+            <Stat label="عمولة" value={egp(m.pay.commission)} />
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-sm">الرسايل جاية منين</CardTitle><CardDescription className="text-xs">الحملة الإعلانية أو رقم البوابة — وكام منها اتباع</CardDescription></CardHeader>
+        <CardContent className="p-0 overflow-x-auto">
+          {m.leads.sources.length === 0 ? <p className="p-4 text-sm text-muted-foreground">مفيش رسايل في الشهر ده.</p> : (
+            <Table>
+              <TableHeader><TableRow><TableHead>المصدر</TableHead><TableHead>القناة</TableHead><TableHead>رسايل</TableHead><TableHead>باعت</TableHead><TableHead>ضاعت</TableHead><TableHead>التكلفة</TableHead></TableRow></TableHeader>
+              <TableBody>
+                {m.leads.sources.map((s) => (
+                  <TableRow key={`${s.channel}|${s.name}`}>
+                    <TableCell className="font-medium">{s.name}</TableCell>
+                    <TableCell><Badge variant="outline">{s.channel === 'official' ? 'واتساب رسمي' : 'البوابة'}</Badge></TableCell>
+                    <TableCell className="tabular-nums">{s.leads}</TableCell>
+                    <TableCell className="tabular-nums text-emerald-600">{s.converted} <span className="text-xs text-muted-foreground">({pct(s.converted, s.leads)}%)</span></TableCell>
+                    <TableCell className="tabular-nums text-red-600">{s.lost}</TableCell>
+                    <TableCell className="tabular-nums">{egp(s.leads * lc)}</TableCell>
+                  </TableRow>
                 ))}
-              </div>
-
-              {/* ratings chips */}
-              <div className="flex flex-wrap gap-2">
-                <Badge variant="outline" className="text-emerald-600 border-emerald-300">ممتاز {drillMod.ratingExcellent}</Badge>
-                <Badge variant="outline" className="text-blue-600 border-blue-300">جيد {drillMod.ratingGood}</Badge>
-                <Badge variant="outline" className="text-red-600 border-red-300">ضعيف {drillMod.ratingPoor}</Badge>
-                <Badge variant="outline" className="text-muted-foreground">بدون {drillMod.noRating}</Badge>
-              </div>
-
-              {/* response-time distribution */}
-              <div>
-                <p className="text-sm font-medium mb-1 flex items-center gap-1.5">
-                  <Gauge className="h-4 w-4 text-teal-600" /> توزيع زمن الرد
-                  <span className="text-xs text-muted-foreground font-normal">({drillMod.respCount} رد · وسيط {fmtTime(drillMod.medianResponseSec)} · p90 {fmtTime(drillMod.p90ResponseSec)})</span>
-                </p>
-                <ResponsiveContainer width="100%" height={180}>
-                  <BarChart data={drillBuckets} margin={{ left: 0, right: 10 }}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                    <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
-                    <Tooltip />
-                    <Bar dataKey="count" name="عدد الردود" fill={colorByUid[drillMod.uid]} radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-
-              {/* daily breakdown for this moderator */}
-              <div>
-                <p className="text-sm font-medium mb-1">النشاط اليومي (رسائل + إيراد)</p>
-                <ResponsiveContainer width="100%" height={200}>
-                  <ComposedChart data={drillDaily} margin={{ left: 0, right: 10 }}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="date" tick={{ fontSize: 10 }} />
-                    <YAxis yAxisId="left" tick={{ fontSize: 10 }} allowDecimals={false} />
-                    <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 10 }} />
-                    <Tooltip />
-                    <Legend />
-                    <Bar yAxisId="left" dataKey="msgs" name="رسائل" fill={colorByUid[drillMod.uid]} radius={[3, 3, 0, 0]} />
-                    <Line yAxisId="right" type="monotone" dataKey="revenue" name="إيراد" stroke="#10b981" dot={false} strokeWidth={2} />
-                  </ComposedChart>
-                </ResponsiveContainer>
-              </div>
-            </>
+              </TableBody>
+            </Table>
           )}
-        </DialogContent>
-      </Dialog>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-sm">هو فين من الفريق</CardTitle></CardHeader>
+        <CardContent>
+          <ResponsiveContainer width="100%" height={220}>
+            <BarChart data={[
+              { k: 'التحويل %', هو: pct(m.leads.converted, m.leads.total), الفريق: Math.round(avg((r) => pct(r.leads.converted, r.leads.total))) },
+              { k: 'الرد (د)', هو: Math.round(m.messages.medianResponseSec / 60), الفريق: Math.round(avg((r) => r.messages.medianResponseSec) / 60) },
+              { k: 'مهام', هو: m.tasks.count, الفريق: Math.round(avg((r) => r.tasks.count)) },
+              { k: 'ساعات شاشة', هو: Math.round(m.attendance.onScreenHours), الفريق: Math.round(avg((r) => r.attendance.onScreenHours)) },
+              { k: 'الإيراد (÷100)', هو: Math.round(m.tasks.revenue / 100), الفريق: Math.round(avg((r) => r.tasks.revenue) / 100) },
+            ]} margin={{ left: 0, right: 10 }}>
+              <CartesianGrid strokeDasharray="3 3" />
+              <XAxis dataKey="k" tick={{ fontSize: 11 }} />
+              <YAxis tick={{ fontSize: 11 }} />
+              <Tooltip />
+              <Legend />
+              <Bar dataKey="هو" fill="#2563eb" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="الفريق" fill="#cbd5e1" radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </CardContent>
+      </Card>
+      <p className="text-[11px] text-muted-foreground flex items-center gap-1"><Clock className="h-3 w-3" /> مصدر الردود وزمن الرد: {data.statsSource === 'rollup' ? 'التجميع الليلي + اليوم الحالي مباشر' : 'حساب مباشر'} · المرتب بنفس معادلة صفحة المحاسبة.</p>
     </div>
+  );
+}
+
+// ─── Settings (admin) ───────────────────────────────────────────────────────
+
+function SettingsPopover({ settings, onSaved }: { settings: CockpitResponse['settings']; onSaved: () => void }) {
+  const { toast } = useToast();
+  const [leadCost, setLeadCost] = useState(String(settings.leadCostEgp));
+  const [lostDays, setLostDays] = useState(String(settings.lostAfterDays));
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { setLeadCost(String(settings.leadCostEgp)); setLostDays(String(settings.lostAfterDays)); }, [settings]);
+  const save = async () => {
+    setSaving(true);
+    try {
+      const r = await apiFetch('/api/moderators/cockpit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ leadCostEgp: Number(leadCost), lostAfterDays: Number(lostDays) }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+      toast({ title: 'اتحفظ ✅' }); onSaved();
+    } catch (e) { toast({ variant: 'destructive', title: 'تعذّر الحفظ', description: e instanceof Error ? e.message : '' }); }
+    finally { setSaving(false); }
+  };
+  return (
+    <Popover>
+      <PopoverTrigger asChild><Button variant="outline" size="icon" title="إعدادات الحساب"><Settings2 className="h-4 w-4" /></Button></PopoverTrigger>
+      <PopoverContent className="w-72 space-y-3" dir="rtl">
+        <div className="space-y-1"><Label>تكلفة الرسالة (جنيه)</Label><Input type="number" min={0} value={leadCost} onChange={(e) => setLeadCost(e.target.value)} /></div>
+        <div className="space-y-1"><Label>تعتبر ضايعة بعد (أيام)</Label><Input type="number" min={1} max={90} value={lostDays} onChange={(e) => setLostDays(e.target.value)} /></div>
+        <Button onClick={save} disabled={saving} className="w-full">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'حفظ'}</Button>
+      </PopoverContent>
+    </Popover>
   );
 }

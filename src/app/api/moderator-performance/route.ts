@@ -3,8 +3,7 @@ import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { requireOperator } from '@/lib/api-auth';
 import {
-  aggregateModeratorRange, aggregateRaw, loadActiveModerators,
-  buildResponseFromRollups, aggregateBrandActivity, type DailyRollupDoc,
+  aggregateModeratorRange, aggregateModeratorRangeSmart, loadActiveModerators, aggregateBrandActivity,
 } from '@/lib/server/moderator-stats';
 
 export const maxDuration = 60;
@@ -28,9 +27,6 @@ function getDb() {
   const app = initializeApp({ credential: cert({ projectId: projectId!, clientEmail: clientEmail!, privateKey }) });
   return getFirestore(app);
 }
-
-const dayKey = (ms: number) => new Date(ms).toISOString().split('T')[0];
-const startOfUtcDayMs = (ms: number) => Date.parse(`${dayKey(ms)}T00:00:00.000Z`);
 
 export async function GET(request: NextRequest) {
   try {
@@ -73,8 +69,7 @@ export async function GET(request: NextRequest) {
     //    in AND every fully-past UTC day in the range has a rollup doc; otherwise we
     //    fall through to the (always-correct) live aggregation. ───────────────────
     if (wantRollup) {
-      const rolled = await tryRollup(db, startMs, endMs);
-      if (rolled) return NextResponse.json({ ...rolled, source: 'rollup' });
+      return NextResponse.json(await aggregateModeratorRangeSmart(db, startMs, endMs));
     }
 
     const response = await aggregateModeratorRange(db, startMs, endMs);
@@ -83,33 +78,4 @@ export async function GET(request: NextRequest) {
     console.error('moderator-performance error:', error);
     return NextResponse.json({ error: String(error) }, { status: 500 });
   }
-}
-
-// Returns a built response from rollups, or null when coverage is incomplete (→ live).
-async function tryRollup(
-  db: ReturnType<typeof getDb>, startMs: number, endMs: number,
-) {
-  const nowMs = Date.now();
-  const todayKey = dayKey(nowMs);
-
-  // Enumerate UTC days in the range.
-  const dayKeys: string[] = [];
-  for (let t = startOfUtcDayMs(startMs); t <= endMs; t += 86400000) dayKeys.push(dayKey(t));
-  const pastDays = dayKeys.filter(d => d < todayKey);
-  const includesToday = dayKeys.includes(todayKey);
-
-  // Nothing to save if there are no fully-past days to read from rollups.
-  if (pastDays.length === 0) return null;
-
-  const refs = pastDays.map(d => db.collection('moderator_daily_stats').doc(d));
-  const snaps = await db.getAll(...refs);
-  if (snaps.some(s => !s.exists)) return null; // incomplete coverage → live
-
-  const docs = snaps.map(s => s.data() as DailyRollupDoc);
-  const seed = await loadActiveModerators(db);
-  // Today (partial) is always live-aggregated and merged in.
-  const todayRaw = includesToday
-    ? await aggregateRaw(db, Math.max(startMs, startOfUtcDayMs(nowMs)), endMs)
-    : null;
-  return buildResponseFromRollups(seed, docs, todayRaw, { start: startMs, end: endMs });
 }

@@ -81,7 +81,7 @@ export async function notifyAiFailure(
       body: severity === 'critical'
         ? `الـ AI توقف عن الرد (${context.provider}). السبب: ${message.slice(0, 120)}`
         : `الـ AI واجه ضغط/حد استخدام (${context.provider}). يرجى المتابعة.`,
-      link: '/dashboard/ai-performance',
+      link: '/dashboard/moderator-performance',
     }).catch(() => {});
   } catch {
     /* alerting must never break reply generation */

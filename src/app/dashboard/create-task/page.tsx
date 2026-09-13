@@ -579,9 +579,10 @@ export default function CreateTaskPage() {
         clientCountry: clientCountry || null,
         clientBirthYear: clientBirthYear ? parseInt(clientBirthYear) : null,
         services,
-        // مفيش مصمم للسيرة الذاتية والبورتفوليو — نص فاضي مش uid عشوائي، عشان
-        // تقارير المصممين وحساب الحمل ما ينسبوش شغل لحد عمره ما لمسه.
-        designerId: needsDesigner ? designerId : '',
+        // السيرة الذاتية والبورتفوليو: المودريتور بينفّذها بنفسه، فالمنفّذ (designerId)
+        // بيبقى المودريتور اللي اختار نفسه في SmartAssignment — أو فاضي لو مفيش حد.
+        // مصممو التصميم الفعليين لسه بيتحطّوا من نفس الخانة لما الخدمة تحتاج مصمم.
+        designerId: designerId || '',
         moderatorId,
         internalTargetAt,
         status: 'new',
@@ -638,16 +639,16 @@ export default function CreateTaskPage() {
         }
       }
 
-      // إرسال إشعارات للمصمم والمشرف.
-      // بنبعت uid المصمم بس لو التاسك محتاجه فعلاً — من غير الشرط ده الإشعار كان
-      // هيتكتب على userId فاضي، فيتخزّن مستند إشعار محدش يقدر يقراه.
+      // إرسال إشعارات للمنفّذ والمشرف. المنفّذ بيتنبّه بس لو هو شخص تاني غير المودريتور
+      // نفسه (اللي عمل التاسك) — وإلا كان هياخد إشعارين لنفس التاسك. ومن غير uid فاضي:
+      // الإشعار كان هيتكتب على userId فاضي فيتخزّن مستند محدش يقدر يقراه.
       try {
         await notifyTaskCreated(
           firestore,
           docRef.id,
           taskId,
           clientName,
-          needsDesigner ? designerId : '',
+          designerId && designerId !== moderatorId ? designerId : '',
           moderatorId
         );
       } catch (notifError) {

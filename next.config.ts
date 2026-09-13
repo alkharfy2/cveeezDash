@@ -217,6 +217,12 @@ const nextConfig: NextConfig = {
       { source: '/register', destination: '/login', permanent: false },
       // The admin sidebar linked here for months although no page ever existed (404 in prod).
       { source: '/dashboard/settings', destination: '/dashboard/whatsapp/settings', permanent: false },
+      // Six report pages folded into the moderators cockpit (Sep 2026) — bookmarks land there.
+      { source: '/dashboard/supervisor', destination: '/dashboard/moderator-performance', permanent: false },
+      { source: '/dashboard/whatsapp-analytics', destination: '/dashboard/moderator-performance', permanent: false },
+      { source: '/dashboard/ai-performance', destination: '/dashboard/moderator-performance', permanent: false },
+      { source: '/dashboard/reports/daily-auto', destination: '/dashboard/moderator-performance', permanent: false },
+      { source: '/dashboard/activity-log', destination: '/dashboard/moderator-performance', permanent: false },
     ];
   },
 };

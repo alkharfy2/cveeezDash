@@ -20,7 +20,7 @@ import {
   LayoutDashboard, PlusCircle, ListTodo, Users, Settings, LogOut,
   BarChart3, CheckSquare, Calculator, FileText, User, UserCheck,
   Moon, Sun, Monitor, MessageSquareText, MessageCircle,
-  Activity, AlertTriangle, Megaphone, Sparkles, 
+  Activity, AlertTriangle, Megaphone, 
   ChevronDown, RefreshCw, ClipboardCheck, Zap, SlidersHorizontal,
   ChevronsLeft, ChevronsRight, Bell, Calendar, CalendarRange, Inbox, Flame, FileSpreadsheet, Wallet, GraduationCap,
   Workflow,
@@ -94,15 +94,11 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'follow-up',            label: 'sidebar.follow_up',       icon: RefreshCw,         href: '/dashboard/follow-up',              roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
       { id: 'whatsapp-broadcast',   label: 'sidebar.whatsapp_broadcast',         icon: Megaphone,         href: '/dashboard/whatsapp-broadcast',     roles: ['admin'] },
       { id: 'reports',              label: 'nav.reports',             icon: BarChart3,         href: '/dashboard/reports',                roles: ['admin', 'team_leader'] },
-      // Both pages existed and had live data but no link anywhere — reachable only by typing
-      // the URL. daily-auto's own gate is admin|team_leader; activity-log reads `activities`
-      // (staff-readable per rules) and is admin-only here by owner decision (Sep 2026).
-      { id: 'daily-auto',           label: 'sidebar.daily_auto',      icon: CalendarRange,     href: '/dashboard/reports/daily-auto',     roles: ['admin', 'team_leader'] },
-      { id: 'activity-log',         label: 'sidebar.activity_log',    icon: ListTodo,          href: '/dashboard/activity-log',           roles: ['admin'] },
       { id: 'designer-capacity',    label: 'sidebar.designer_capacity',         icon: SlidersHorizontal, href: '/dashboard/designer-capacity',      roles: ['admin', 'team_leader', 'designer_manager'] },
-      { id: 'moderator-performance', label: 'sidebar.moderator_performance',      icon: UserCheck,         href: '/dashboard/moderator-performance',  roles: ['admin', 'team_leader', 'moderator_manager'] },
+      // لوحة المودريتورز (سبتمبر 2026) — حلّت محل: أداء المودريتورز، المشرف، تحليلات واتساب،
+      // أداء الـAI، التقارير التلقائية، سجل النشاط. نفس المسار القديم عشان البوكماركس.
+      { id: 'moderator-performance', label: 'sidebar.moderators_cockpit',        icon: UserCheck,         href: '/dashboard/moderator-performance',  roles: ['admin', 'team_leader', 'moderator_manager'] },
       { id: 'academy',               label: 'sidebar.academy',                    icon: GraduationCap,     href: '/dashboard/academy',                roles: ['admin', 'team_leader', 'moderator_manager'] },
-      { id: 'supervisor',              label: 'sidebar.supervisor',         icon: Users,             href: '/dashboard/supervisor',             roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
       { id: 'attendance',              label: 'sidebar.attendance',         icon: ClipboardCheck,    href: '/dashboard/attendance',             roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
       { id: 'attendance-month',        label: 'sidebar.attendance_month',   icon: CalendarRange,     href: '/dashboard/attendance/month',       roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
       { id: 'leave-requests',          label: 'sidebar.leave_requests',     icon: Inbox,             href: '/dashboard/attendance/requests',    roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
@@ -110,8 +106,6 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'templates',            label: 'sidebar.templates',       icon: MessageSquareText, href: '/dashboard/templates',              roles: ['moderator', 'admin'] },
       { id: 'whatsapp',             label: 'whatsapp.title',               icon: MessageCircle,     href: '/dashboard/whatsapp',               roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
       { id: 'whatsapp-queue',       label: 'sidebar.whatsapp_queue',     icon: Flame,             href: '/dashboard/whatsapp/queue',         roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
-      { id: 'whatsapp-analytics',    label: 'sidebar.whatsapp_analytics',       icon: BarChart3,         href: '/dashboard/whatsapp-analytics',     roles: ['admin', 'team_leader'] },
-      { id: 'ai-performance',        label: 'sidebar.ai_performance',           icon: Sparkles,          href: '/dashboard/ai-performance',         roles: ['admin', 'team_leader'] },
       { id: 'conversations-export',  label: 'sidebar.conversations_export',      icon: FileSpreadsheet,   href: '/dashboard/conversations-export',   roles: ['admin'] },
     ],
   },

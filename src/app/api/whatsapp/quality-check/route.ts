@@ -235,7 +235,7 @@ async function analyzeConversation(
               title: `📉 ${moderatorName} — محتاج تدريب`,
               message: `متوسط الأسبوع: ${avgScore.toFixed(1)}/6 من ${weeklySnap.size} محادثة.\nتقييم منخفض بشكل مستمر.`,
               type: 'quality',
-              link: `/dashboard/supervisor`,
+              link: `/dashboard/moderator-performance`,
               isRead: false,
               createdAt: now,
             });
