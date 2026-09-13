@@ -6,6 +6,9 @@
  *
  * كل الأرقام من /api/moderators/cockpit (شهر واحد، حدود القاهرة) — نفس المصادر
  * اللي المحاسبة والحضور بيصرفوا منها. الصفحة ما بتلمسش Firestore مباشرة.
+ *
+ * المرتبات والصافي بيوصلوا للأدمن بس (السيرفر بيشيلهم لغيره — نفس صلاحيات صفحة
+ * المحاسبة). المدراء بيشوفوا الرسايل والردود والمهام والإيراد والحضور.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -39,7 +42,8 @@ const PALETTE = ['#2563eb', '#16a34a', '#f59e0b', '#dc2626', '#7c3aed', '#0891b2
 
 const egp = (n: number) => `${Math.round(n).toLocaleString('en-US')} ج`;
 const pct = (num: number, den: number) => (den > 0 ? Math.round((num / den) * 100) : 0);
-const mins = (sec: number) => (sec <= 0 ? '—' : sec < 60 ? `${sec} ث` : `${Math.round(sec / 60)} د`);
+// زمن الرد جاي من التجميع الليلي كسلال (≈ منتصف السلة) — مش رقم دقيق للثانية.
+const mins = (sec: number) => (sec <= 0 ? '—' : sec < 60 ? `≈${sec} ث` : `≈${Math.round(sec / 60)} د`);
 const monthLabel = (ym: string) => { const [y, m] = ym.split('-').map(Number); return `${AR_MONTHS[m - 1]} ${y}`; };
 const shiftMonth = (ym: string, delta: number) => {
   const [y, m] = ym.split('-').map(Number);
@@ -54,7 +58,7 @@ function Kpi({ label, value, sub, tone, icon: Icon }: {
   label: string; value: string; sub?: string; tone?: 'good' | 'bad' | 'neutral'; icon?: React.ComponentType<{ className?: string }>;
 }) {
   return (
-    <Card className={cn('border-l-4', tone === 'good' && 'border-l-emerald-500', tone === 'bad' && 'border-l-red-500', (!tone || tone === 'neutral') && 'border-l-slate-300 dark:border-l-slate-700')}>
+    <Card className={cn('border-r-4', tone === 'good' && 'border-r-emerald-500', tone === 'bad' && 'border-r-red-500', (!tone || tone === 'neutral') && 'border-r-slate-300 dark:border-r-slate-700')}>
       <CardContent className="p-4">
         <div className="flex items-center justify-between text-xs text-muted-foreground">
           <span>{label}</span>
@@ -67,13 +71,14 @@ function Kpi({ label, value, sub, tone, icon: Icon }: {
   );
 }
 
-function Delta({ now, prev, money }: { now: number; prev?: number; money?: boolean }) {
+function Delta({ now, prev, money, lowerIsBetter }: { now: number; prev?: number | null; money?: boolean; lowerIsBetter?: boolean }) {
   if (prev == null) return null;
   const diff = now - prev;
   if (diff === 0) return <span className="text-xs text-muted-foreground">= الشهر اللي فات</span>;
   const up = diff > 0;
+  const good = lowerIsBetter ? !up : up;
   return (
-    <span className={cn('inline-flex items-center gap-1 text-xs', up ? 'text-emerald-600' : 'text-red-600')}>
+    <span className={cn('inline-flex items-center gap-1 text-xs', good ? 'text-emerald-600' : 'text-red-600')}>
       {up ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
       {up ? '+' : ''}{money ? egp(diff) : Math.round(diff).toLocaleString('en-US')} عن الشهر اللي فات
     </span>
@@ -109,12 +114,13 @@ export default function ModeratorsCockpitPage() {
     if (!userLoading && user && !canView) router.replace('/dashboard');
   }, [userLoading, user, canView, router]);
 
-  const load = useCallback(async (ym: string) => {
+  const load = useCallback(async (ym: string, fresh = false) => {
     setLoading(true); setError(null);
+    const q = fresh ? '&fresh=1' : '';
     try {
       const [cur, before] = await Promise.all([
-        apiFetch(`/api/moderators/cockpit?month=${ym}`).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`); return j as CockpitResponse; }),
-        apiFetch(`/api/moderators/cockpit?month=${shiftMonth(ym, -1)}`).then(async (r) => (r.ok ? (await r.json()) as CockpitResponse : null)).catch(() => null),
+        apiFetch(`/api/moderators/cockpit?month=${ym}${q}`).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`); return j as CockpitResponse; }),
+        apiFetch(`/api/moderators/cockpit?month=${shiftMonth(ym, -1)}${q}`).then(async (r) => (r.ok ? (await r.json()) as CockpitResponse : null)).catch(() => null),
       ]);
       setData(cur); setPrev(before);
       setSelected((s) => (s && cur.moderators.some((m) => m.uid === s) ? s : (cur.moderators[0]?.uid ?? '')));
@@ -129,6 +135,8 @@ export default function ModeratorsCockpitPage() {
   const prevByUid = useMemo(() => new Map((prev?.moderators ?? []).map((m) => [m.uid, m])), [prev]);
   const current = data?.moderators.find((m) => m.uid === selected) ?? null;
   const isCurrentMonth = month === cairoYm();
+  // الاسم في الهيدر بيتغيّر فورًا، فالأرقام القديمة لازم تبان «قديمة» لحد ما الجديدة توصل.
+  const stale = loading && !!data && data.monthKey !== month;
 
   if (userLoading || !user) return <div className="p-8"><Skeleton className="h-8 w-64" /></div>;
   if (!canView) return null;
@@ -139,14 +147,14 @@ export default function ModeratorsCockpitPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2"><Users className="h-6 w-6 text-primary" /> لوحة المودريتورز</h1>
-          <p className="text-sm text-muted-foreground">الرسايل والفلوس والحضور والمرتب لكل مودريتور — وصافي الشركة — في مكان واحد</p>
+          <p className="text-sm text-muted-foreground">الرسايل والفلوس والحضور{data?.payVisible ? ' والمرتب' : ''} لكل مودريتور{data?.payVisible ? ' — وصافي الشركة' : ''} — في مكان واحد</p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="icon" onClick={() => setMonth((m) => shiftMonth(m, -1))} title="الشهر اللي قبله"><ChevronRight className="h-4 w-4" /></Button>
-          <div className="min-w-[130px] text-center font-semibold">{monthLabel(month)}</div>
-          <Button variant="outline" size="icon" disabled={isCurrentMonth} onClick={() => setMonth((m) => shiftMonth(m, 1))} title="الشهر اللي بعده"><ChevronLeft className="h-4 w-4" /></Button>
-          <Button variant="ghost" size="icon" onClick={() => load(month)} disabled={loading} title="تحديث"><RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} /></Button>
-          {user.role === 'admin' && data && <SettingsPopover settings={data.settings} onSaved={() => load(month)} />}
+          <Button variant="outline" size="icon" onClick={() => setMonth((m) => shiftMonth(m, -1))} disabled={loading} title="الشهر اللي قبله"><ChevronRight className="h-4 w-4" /></Button>
+          <div className="min-w-[130px] text-center font-semibold">{monthLabel(month)}{loading && <Loader2 className="inline h-3.5 w-3.5 mr-2 animate-spin text-muted-foreground" />}</div>
+          <Button variant="outline" size="icon" disabled={isCurrentMonth || loading} onClick={() => setMonth((m) => shiftMonth(m, 1))} title="الشهر اللي بعده"><ChevronLeft className="h-4 w-4" /></Button>
+          <Button variant="ghost" size="icon" onClick={() => load(month, true)} disabled={loading} title="تحديث (تجاهل الكاش)"><RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} /></Button>
+          {user.role === 'admin' && data && <SettingsPopover settings={data.settings} onSaved={() => load(month, true)} />}
         </div>
       </div>
 
@@ -155,41 +163,43 @@ export default function ModeratorsCockpitPage() {
       )}
 
       {loading && !data ? (
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-24" />)}</div>
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> بنجمّع الشهر من المهام والمحادثات والحضور والمرتبات — ثواني…</p>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-24" />)}</div>
+        </div>
       ) : data && (
-        <Tabs value={tab} onValueChange={setTab}>
-          <TabsList className="grid w-full grid-cols-3 sm:w-auto sm:inline-grid">
-            <TabsTrigger value="company">الشركة</TabsTrigger>
-            <TabsTrigger value="compare">المقارنة</TabsTrigger>
-            <TabsTrigger value="one">مودريتور</TabsTrigger>
-          </TabsList>
+        <div className={cn(stale && 'opacity-40 pointer-events-none transition-opacity')}>
+          <Tabs value={tab} onValueChange={setTab}>
+            <TabsList className="grid w-full grid-cols-3 sm:w-auto sm:inline-grid">
+              <TabsTrigger value="company">الشركة</TabsTrigger>
+              <TabsTrigger value="compare">المقارنة</TabsTrigger>
+              <TabsTrigger value="one">مودريتور</TabsTrigger>
+            </TabsList>
 
-          {/* ── الشركة ── */}
-          <TabsContent value="company" className="space-y-4 mt-4">
-            <CompanyTab data={data} prev={prev} />
-          </TabsContent>
+            <TabsContent value="company" className="space-y-4 mt-4">
+              <CompanyTab data={data} prev={prev} />
+            </TabsContent>
 
-          {/* ── المقارنة ── */}
-          <TabsContent value="compare" className="space-y-4 mt-4">
-            <CompareTab data={data} colorByUid={colorByUid} onPick={(uid) => { setSelected(uid); setTab('one'); }} />
-          </TabsContent>
+            <TabsContent value="compare" className="space-y-4 mt-4">
+              <CompareTab data={data} colorByUid={colorByUid} onPick={(uid) => { setSelected(uid); setTab('one'); }} />
+            </TabsContent>
 
-          {/* ── مودريتور ── */}
-          <TabsContent value="one" className="space-y-4 mt-4">
-            <div className="flex items-center gap-3">
-              <Label className="text-sm">المودريتور</Label>
-              <Select value={selected} onValueChange={setSelected}>
-                <SelectTrigger className="w-64"><SelectValue placeholder="اختر مودريتور" /></SelectTrigger>
-                <SelectContent>
-                  {data.moderators.map((m) => (
-                    <SelectItem key={m.uid} value={m.uid}>{m.name}{!m.isActive && ' (متعطّل)'}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            {current ? <OneTab row={current} prevRow={prevByUid.get(current.uid)} data={data} /> : <p className="text-sm text-muted-foreground">مفيش مودريتور عنده نشاط في الشهر ده.</p>}
-          </TabsContent>
-        </Tabs>
+            <TabsContent value="one" className="space-y-4 mt-4">
+              <div className="flex items-center gap-3">
+                <Label className="text-sm">المودريتور</Label>
+                <Select value={selected} onValueChange={setSelected}>
+                  <SelectTrigger className="w-64"><SelectValue placeholder="اختر مودريتور" /></SelectTrigger>
+                  <SelectContent>
+                    {data.moderators.map((m) => (
+                      <SelectItem key={m.uid} value={m.uid}>{m.name}{!m.isActive && ' (متعطّل)'}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {current ? <OneTab row={current} prevRow={prevByUid.get(current.uid)} data={data} /> : <p className="text-sm text-muted-foreground">مفيش مودريتور عنده نشاط في الشهر ده.</p>}
+            </TabsContent>
+          </Tabs>
+        </div>
       )}
     </div>
   );
@@ -199,23 +209,47 @@ export default function ModeratorsCockpitPage() {
 
 function CompanyTab({ data, prev }: { data: CockpitResponse; prev: CockpitResponse | null }) {
   const c = data.company;
-  const lostAll = data.moderators.reduce((s, m) => s + m.leads.lost, 0) + data.unattributed.lost;
-  const convAll = data.moderators.reduce((s, m) => s + m.leads.converted, 0) + data.unattributed.converted;
-  const prevLost = prev ? prev.moderators.reduce((s, m) => s + m.leads.lost, 0) + prev.unattributed.lost : undefined;
-  const prevConv = prev ? prev.moderators.reduce((s, m) => s + m.leads.converted, 0) + prev.unattributed.converted : undefined;
+  const admin = data.payVisible && c.net != null;
+  const sumOf = (r: CockpitResponse | null, f: (m: ModeratorCockpitRow) => number) => (r ? r.moderators.reduce((s, m) => s + f(m), 0) : null);
+  const lostAll = (sumOf(data, (m) => m.leads.lost) ?? 0) + data.unattributed.lost;
+  const convAll = (sumOf(data, (m) => m.leads.converted) ?? 0) + data.unattributed.converted;
+  const prevLost = prev ? (sumOf(prev, (m) => m.leads.lost) ?? 0) + prev.unattributed.lost : null;
+  const prevConv = prev ? (sumOf(prev, (m) => m.leads.converted) ?? 0) + prev.unattributed.converted : null;
+  const grossAfterLeads = c.revenue - c.leadCost;
+  const inactivePaid = data.moderators.filter((m) => m.paidWhileInactive);
+
   return (
     <>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Kpi label="الإيراد المحصّل" value={egp(c.revenue)} icon={Wallet} tone="neutral" sub={undefined} />
+        <Kpi label="الإيراد المحصّل" value={egp(c.revenue)} icon={Wallet} tone="neutral" />
         <Kpi label={`تكلفة الرسايل (${c.leads} × ${data.settings.leadCostEgp} ج)`} value={egp(c.leadCost)} icon={MessageSquare} />
-        <Kpi label="مرتبات المودريتورز + المصممين" value={egp(c.moderatorPay + c.designerPay)} icon={Users} sub={`مودريتورز ${egp(c.moderatorPay)} · مصممين ${egp(c.designerPay)}`} />
-        <Kpi label="الصافي" value={egp(c.net)} tone={c.net >= 0 ? 'good' : 'bad'} icon={c.net >= 0 ? TrendingUp : TrendingDown}
-          sub={c.miscExpenses > 0 ? `بعد مصاريف نثرية ${egp(c.miscExpenses)}` : 'مفيش مصاريف نثرية مسجّلة للشهر (المحاسبة → المصاريف الإضافية)'} />
+        {admin ? (
+          <>
+            <Kpi label="مرتبات المودريتورز + المصممين" value={egp((c.moderatorPay ?? 0) + (c.designerPay ?? 0))} icon={Users} sub={`مودريتورز ${egp(c.moderatorPay ?? 0)} · مصممين ${egp(c.designerPay ?? 0)}`} />
+            <Kpi label="الصافي" value={egp(c.net!)} tone={c.net! >= 0 ? 'good' : 'bad'} icon={c.net! >= 0 ? TrendingUp : TrendingDown}
+              sub={c.miscExpenses > 0 ? `بعد مصاريف نثرية ${egp(c.miscExpenses)}` : 'مفيش مصاريف نثرية مسجّلة للشهر (المحاسبة → المصاريف الإضافية)'} />
+          </>
+        ) : (
+          <Kpi label="الإيراد بعد تكلفة الرسايل" value={egp(grossAfterLeads)} tone={grossAfterLeads >= 0 ? 'good' : 'bad'} icon={grossAfterLeads >= 0 ? TrendingUp : TrendingDown} sub="المرتبات والصافي للأدمن فقط" />
+        )}
       </div>
       <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs">
         <Delta now={c.revenue} prev={prev?.company.revenue} money />
-        <Delta now={c.net} prev={prev?.company.net} money />
+        {admin && <Delta now={c.net!} prev={prev?.company.net} money />}
       </div>
+
+      {admin && inactivePaid.length > 0 && (
+        <Card className="border-amber-300 bg-amber-50/40 dark:bg-amber-950/20">
+          <CardContent className="p-3 text-sm flex items-start gap-2">
+            <AlertTriangle className="h-4 w-4 mt-0.5 text-amber-600 shrink-0" />
+            <span>
+              المرتبات بتشمل موظفين متعطّلين لسه في ملفهم مرتب ثابت (نفس ما المحاسبة بتحسبه):{' '}
+              {inactivePaid.map((m) => `${m.name} (${egp(m.pay?.final ?? 0)})`).join('، ')}.
+              لو ده مش مقصود، صفّر «المرتب الثابت» في ملف الموظف أو اعتمد الشهر بعد التعديل.
+            </span>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Stat label="رسايل جديدة" value={c.leads} hint={prev ? `الشهر اللي فات ${prev.company.leads}` : undefined} />
@@ -225,29 +259,32 @@ function CompanyTab({ data, prev }: { data: CockpitResponse; prev: CockpitRespon
         <Stat label="رسايل حملات البوابة بلا رد" value={data.campaignBlasts} hint="مستبعدة من الرسايل — إحنا اللي بعتنا" />
       </div>
 
-      {c.adSpendSaved != null && (
+      {admin && c.adSpendSaved != null && (
         <Card>
           <CardContent className="p-4 text-sm flex flex-wrap items-center gap-x-6 gap-y-2">
             <span>الإعلان الفعلي المحفوظ في المحاسبة (شامل الضريبة): <b>{egp(c.adSpendSaved)}</b></span>
             <span>مقابل تقدير الرسايل: <b>{egp(c.leadCost)}</b></span>
-            <span>الصافي بالإعلان الفعلي: <b className={c.netUsingActualAds! >= 0 ? 'text-emerald-600' : 'text-red-600'}>{egp(c.netUsingActualAds!)}</b></span>
+            {c.netUsingActualAds != null && <span>الصافي بالإعلان الفعلي: <b className={c.netUsingActualAds >= 0 ? 'text-emerald-600' : 'text-red-600'}>{egp(c.netUsingActualAds)}</b></span>}
             {c.salariesFinalized && <Badge variant="outline">مرتبات الشهر معتمدة</Badge>}
           </CardContent>
         </Card>
       )}
 
       <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-base">مين كسّب ومين خسّر</CardTitle><CardDescription>صافي كل مودريتور = إيراده − مرتبه − رسايله × {data.settings.leadCostEgp} ج − نصيبه من المصاريف</CardDescription></CardHeader>
+        <CardHeader className="pb-2">
+          <CardTitle className="text-base">{admin ? 'مين كسّب ومين خسّر' : 'الإيراد بعد تكلفة الرسايل — لكل مودريتور'}</CardTitle>
+          <CardDescription>{admin ? `صافي كل مودريتور = إيراده − مرتبه − رسايله × ${data.settings.leadCostEgp} ج − نصيبه من المصاريف` : `إيراده − رسايله × ${data.settings.leadCostEgp} ج`}</CardDescription>
+        </CardHeader>
         <CardContent>
           <ResponsiveContainer width="100%" height={Math.max(200, data.moderators.length * 40)}>
-            <BarChart data={data.moderators.map((m) => ({ name: m.name, net: m.economics.net }))} layout="vertical" margin={{ left: 10, right: 30 }}>
+            <BarChart data={data.moderators.map((m) => ({ name: m.name, v: admin ? (m.economics.net ?? 0) : m.tasks.revenue - m.economics.leadCost }))} layout="vertical" margin={{ left: 10, right: 30 }}>
               <CartesianGrid strokeDasharray="3 3" />
               <XAxis type="number" tick={{ fontSize: 11 }} tickFormatter={(v) => `${Math.round(Number(v) / 1000)}k`} />
               <YAxis dataKey="name" type="category" tick={{ fontSize: 12 }} width={120} />
               <Tooltip formatter={(v) => egp(Number(v))} />
               <ReferenceLine x={0} stroke="#94a3b8" />
-              <Bar dataKey="net" name="الصافي" radius={[0, 4, 4, 0]}>
-                {data.moderators.map((m) => <Cell key={m.uid} fill={m.economics.net >= 0 ? '#16a34a' : '#dc2626'} />)}
+              <Bar dataKey="v" name={admin ? 'الصافي' : 'بعد الرسايل'} radius={[0, 4, 4, 0]}>
+                {data.moderators.map((m) => { const v = admin ? (m.economics.net ?? 0) : m.tasks.revenue - m.economics.leadCost; return <Cell key={m.uid} fill={v >= 0 ? '#16a34a' : '#dc2626'} />; })}
               </Bar>
             </BarChart>
           </ResponsiveContainer>
@@ -261,6 +298,7 @@ function CompanyTab({ data, prev }: { data: CockpitResponse; prev: CockpitRespon
 
 function CompareTab({ data, colorByUid, onPick }: { data: CockpitResponse; colorByUid: Record<string, string>; onPick: (uid: string) => void }) {
   const rows = data.moderators;
+  const admin = data.payVisible;
   const chart = (title: string, desc: string, key: string, fmt: (v: number) => string, dataset: Array<{ uid: string; name: string; v: number }>, good: 'high' | 'low' = 'high') => (
     <Card>
       <CardHeader className="pb-2"><CardTitle className="text-sm">{title}</CardTitle><CardDescription className="text-xs">{desc}</CardDescription></CardHeader>
@@ -284,7 +322,7 @@ function CompareTab({ data, colorByUid, onPick }: { data: CockpitResponse; color
   return (
     <>
       <Card>
-        <CardHeader className="pb-2"><CardTitle className="text-base">الترتيب</CardTitle><CardDescription>اضغط على الاسم لتفاصيل المودريتور</CardDescription></CardHeader>
+        <CardHeader className="pb-2"><CardTitle className="text-base">الترتيب</CardTitle><CardDescription>اضغط على الاسم لتفاصيل المودريتور{admin ? ' — مرتّب بالصافي' : ' — مرتّب بالإيراد بعد الرسايل'}</CardDescription></CardHeader>
         <CardContent className="overflow-x-auto p-0">
           <Table>
             <TableHeader>
@@ -294,12 +332,11 @@ function CompareTab({ data, colorByUid, onPick }: { data: CockpitResponse; color
                 <TableHead>باعت</TableHead>
                 <TableHead>ضاعت</TableHead>
                 <TableHead>ردود</TableHead>
-                <TableHead>متوسط الرد</TableHead>
+                <TableHead>زمن الرد</TableHead>
                 <TableHead>مهام</TableHead>
                 <TableHead>حضور</TableHead>
                 <TableHead>الإيراد</TableHead>
-                <TableHead>المرتب</TableHead>
-                <TableHead>الصافي</TableHead>
+                {admin ? <><TableHead>المرتب</TableHead><TableHead>الصافي</TableHead></> : <TableHead>بعد الرسايل</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -314,8 +351,14 @@ function CompareTab({ data, colorByUid, onPick }: { data: CockpitResponse; color
                   <TableCell className="tabular-nums">{m.tasks.count}</TableCell>
                   <TableCell className="tabular-nums">{m.attendance.presentDays}/{m.attendance.expectedDays}{m.attendance.absentDays > 0 && <span className="text-red-600 text-xs"> (غ {m.attendance.absentDays})</span>}</TableCell>
                   <TableCell className="tabular-nums">{egp(m.tasks.revenue)}</TableCell>
-                  <TableCell className="tabular-nums">{egp(m.pay.final)}</TableCell>
-                  <TableCell className={cn('tabular-nums font-semibold', m.economics.net >= 0 ? 'text-emerald-600' : 'text-red-600')}>{egp(m.economics.net)}</TableCell>
+                  {admin ? (
+                    <>
+                      <TableCell className="tabular-nums">{egp(m.pay?.final ?? 0)}{m.paidWhileInactive && <span title="متعطّل ولسه مرتب في ملفه"> ⚠️</span>}</TableCell>
+                      <TableCell className={cn('tabular-nums font-semibold', (m.economics.net ?? 0) >= 0 ? 'text-emerald-600' : 'text-red-600')}>{egp(m.economics.net ?? 0)}</TableCell>
+                    </>
+                  ) : (
+                    <TableCell className={cn('tabular-nums font-semibold', m.tasks.revenue - m.economics.leadCost >= 0 ? 'text-emerald-600' : 'text-red-600')}>{egp(m.tasks.revenue - m.economics.leadCost)}</TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>
@@ -327,7 +370,7 @@ function CompareTab({ data, colorByUid, onPick }: { data: CockpitResponse; color
         {chart('الإيراد المحصّل', 'فلوس دخلت من مهامه في الشهر', 'الإيراد', egp, ds((m) => m.tasks.revenue))}
         {chart('معدل التحويل %', 'رسايل اتحوّلت لبيع ÷ كل رسايله', 'التحويل', (v) => `${v}%`, ds((m) => pct(m.leads.converted, m.leads.total)))}
         {chart('الرسايل الضايعة', `بعد ${data.settings.lostAfterDays} أيام من غير بيع — التكلفة = العدد × ${data.settings.leadCostEgp} ج`, 'ضايعة', (v) => `${v} رسالة = ${egp(v * data.settings.leadCostEgp)}`, ds((m) => m.leads.lost), 'low')}
-        {chart('متوسط زمن الرد (دقايق)', 'الوسيط — الأقل أحسن', 'دقايق', (v) => `${v} د`, ds((m) => Math.round(m.messages.medianResponseSec / 60)), 'low')}
+        {chart('زمن الرد (دقايق)', 'الوسيط التقريبي — الأقل أحسن', 'دقايق', (v) => `≈${v} د`, ds((m) => Math.round(m.messages.medianResponseSec / 60)), 'low')}
         {chart('عدد الردود', 'رسايل بعتها للعملاء (رسمي + بوابة)', 'ردود', (v) => `${v}`, ds((m) => m.messages.replied))}
         {chart('ساعات الشاشة', 'إجمالي الأون سكرين في الشهر', 'ساعات', (v) => `${v} س`, ds((m) => Math.round(m.attendance.onScreenHours)))}
         {chart('أيام الغياب', 'أيام كان متوقّع يحضر ومحضرش', 'غياب', (v) => `${v} يوم`, ds((m) => m.attendance.absentDays), 'low')}
@@ -341,18 +384,34 @@ function CompareTab({ data, colorByUid, onPick }: { data: CockpitResponse; color
 
 function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; prevRow?: ModeratorCockpitRow; data: CockpitResponse }) {
   const team = data.moderators;
+  const admin = data.payVisible && m.pay != null;
   const avg = (f: (r: ModeratorCockpitRow) => number) => (team.length ? team.reduce((s, r) => s + f(r), 0) / team.length : 0);
   const lc = data.settings.leadCostEgp;
+  const gross = m.tasks.revenue - m.economics.leadCost;
   return (
     <div className="space-y-4">
+      {m.paidWhileInactive && admin && (
+        <p className="text-xs text-amber-700 flex items-center gap-1"><AlertTriangle className="h-3.5 w-3.5" /> متعطّل ولسه في ملفه مرتب ثابت — المحاسبة بتحسبه {egp(m.pay?.final ?? 0)} للشهر ده.</p>
+      )}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Kpi label="دخّل فلوس" value={egp(m.tasks.revenue)} icon={Wallet} tone={m.tasks.revenue > 0 ? 'good' : 'neutral'} sub={prevRow ? `الشهر اللي فات ${egp(prevRow.tasks.revenue)}` : undefined} />
-        <Kpi label="اتصرف له" value={egp(m.pay.final)} icon={Users} sub={`ثابت ${egp(m.pay.fixed)} · عمولة ${egp(m.pay.commission)}${m.pay.adjustments ? ` · تعديلات ${egp(m.pay.adjustments)}` : ''}`} />
         <Kpi label={`رسايله كلّفت (${m.leads.total} × ${lc})`} value={egp(m.economics.leadCost)} icon={MessageSquare} sub={`منها ضايعة ${m.leads.lost} = ${egp(m.economics.lostLeadCost)}`} />
-        <Kpi label="الصافي" value={egp(m.economics.net)} tone={m.economics.net >= 0 ? 'good' : 'bad'} icon={m.economics.net >= 0 ? TrendingUp : TrendingDown}
-          sub={m.economics.miscShare > 0 ? `بعد نصيبه من المصاريف ${egp(m.economics.miscShare)}` : undefined} />
+        {admin ? (
+          <>
+            <Kpi label="اتصرف له" value={egp(m.pay!.final)} icon={Users} sub={`ثابت ${egp(m.pay!.fixed)} · عمولة ${egp(m.pay!.commission)}${m.pay!.adjustments ? ` · تعديلات ${egp(m.pay!.adjustments)}` : ''}`} />
+            <Kpi label="الصافي" value={egp(m.economics.net ?? 0)} tone={(m.economics.net ?? 0) >= 0 ? 'good' : 'bad'} icon={(m.economics.net ?? 0) >= 0 ? TrendingUp : TrendingDown}
+              sub={m.economics.miscShare ? `بعد نصيبه من المصاريف ${egp(m.economics.miscShare)}` : undefined} />
+          </>
+        ) : (
+          <Kpi label="الإيراد بعد الرسايل" value={egp(gross)} tone={gross >= 0 ? 'good' : 'bad'} icon={gross >= 0 ? TrendingUp : TrendingDown} sub="المرتب والصافي للأدمن فقط" />
+        )}
       </div>
-      <div className="flex flex-wrap gap-x-6"><Delta now={m.tasks.revenue} prev={prevRow?.tasks.revenue} money /><Delta now={m.leads.converted} prev={prevRow?.leads.converted} /><Delta now={m.economics.net} prev={prevRow?.economics.net} money /></div>
+      <div className="flex flex-wrap gap-x-6">
+        <Delta now={m.tasks.revenue} prev={prevRow?.tasks.revenue} money />
+        <Delta now={m.leads.converted} prev={prevRow?.leads.converted} />
+        <Delta now={m.leads.lost} prev={prevRow?.leads.lost} lowerIsBetter />
+        {admin && <Delta now={m.economics.net ?? 0} prev={prevRow?.economics.net} money />}
+      </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card>
@@ -363,7 +422,7 @@ function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; prevRow?:
             <Stat label="ضيّعها" value={<span className="text-red-600">{m.leads.lost}</span>} hint={`= ${egp(m.economics.lostLeadCost)} راحت`} />
             <Stat label="لسه معلّقة" value={m.leads.pending} hint={`أقل من ${data.settings.lostAfterDays} أيام`} />
             <Stat label="رد على" value={m.messages.replied} hint={m.messages.repliedGateway == null ? `رسمي ${m.messages.repliedOfficial} · البوابة محتاجة فهرس` : `رسمي ${m.messages.repliedOfficial} · بوابة ${m.messages.repliedGateway}`} />
-            <Stat label="متوسط الرد" value={mins(m.messages.medianResponseSec)} hint={`p90 ${mins(m.messages.p90ResponseSec)} · متأخر ${m.messages.lateRate}%`} />
+            <Stat label="زمن الرد" value={mins(m.messages.medianResponseSec)} hint={`p90 ${mins(m.messages.p90ResponseSec)} · متأخر ${m.messages.lateRate}%`} />
           </CardContent>
         </Card>
 
@@ -379,14 +438,18 @@ function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; prevRow?:
         </Card>
 
         <Card>
-          <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><CalendarCheck className="h-4 w-4" /> الحضور والمرتب</CardTitle></CardHeader>
+          <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><CalendarCheck className="h-4 w-4" /> الحضور{admin ? ' والمرتب' : ''}</CardTitle></CardHeader>
           <CardContent className="grid grid-cols-2 gap-2">
-            <Stat label="حضر" value={`${m.attendance.presentDays} / ${m.attendance.expectedDays}`} hint="يوم من المتوقّع" />
+            <Stat label="حضر" value={`${m.attendance.presentDays} / ${m.attendance.expectedDays}`} hint={m.attendance.unmarkedDays > 0 ? `يوم من المتوقّع — ${m.attendance.unmarkedDays} يوم من غير تسجيل حضور ولا غياب` : "يوم من المتوقّع (حسب جدول الشيفت)"} />
             <Stat label="غاب" value={<span className={m.attendance.absentDays ? 'text-red-600' : ''}>{m.attendance.absentDays}</span>} hint="يوم" />
             <Stat label="أون سكرين" value={`${m.attendance.onScreenHours} س`} hint={`متوسط الفريق ${Math.round(avg((r) => r.attendance.onScreenHours))} س`} />
-            <Stat label="نوع المرتب" value={m.salaryType === 'fixed_plus_commission' ? 'ثابت + عمولة' : m.salaryType === 'fixed' ? 'ثابت' : 'نسبة'} />
-            <Stat label="ثابت" value={egp(m.pay.fixed)} />
-            <Stat label="عمولة" value={egp(m.pay.commission)} />
+            {admin && (
+              <>
+                <Stat label="نوع المرتب" value={m.salaryType === 'fixed_plus_commission' ? 'ثابت + عمولة' : m.salaryType === 'fixed' ? 'ثابت' : 'نسبة'} />
+                <Stat label="ثابت" value={egp(m.pay!.fixed)} />
+                <Stat label="عمولة" value={egp(m.pay!.commission)} />
+              </>
+            )}
           </CardContent>
         </Card>
       </div>
@@ -436,7 +499,7 @@ function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; prevRow?:
           </ResponsiveContainer>
         </CardContent>
       </Card>
-      <p className="text-[11px] text-muted-foreground flex items-center gap-1"><Clock className="h-3 w-3" /> مصدر الردود وزمن الرد: {data.statsSource === 'rollup' ? 'التجميع الليلي + اليوم الحالي مباشر' : 'حساب مباشر'} · المرتب بنفس معادلة صفحة المحاسبة.</p>
+      <p className="text-[11px] text-muted-foreground flex items-center gap-1"><Clock className="h-3 w-3" /> الردود وزمن الرد: {data.statsSource === 'rollup' ? 'التجميع الليلي + اليوم الحالي مباشر (الزمن تقريبي بالسلال)' : 'حساب مباشر'}{admin ? ' · المرتب بنفس معادلة صفحة المحاسبة' : ''}.</p>
     </div>
   );
 }

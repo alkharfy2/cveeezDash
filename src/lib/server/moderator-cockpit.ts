@@ -28,6 +28,8 @@ import {
 } from '@/lib/payroll';
 import { resolveSalaryTypeForMonth, type EmployeeConfigInput } from '@/lib/attendance/employee-config';
 import { getAttendanceSettings } from '@/lib/attendance/settings-service';
+import { getShiftConfig } from '@/lib/shift-service';
+import { computeEmployeeMonthSummary } from '@/lib/attendance/monthly-deductions';
 import { aggregateModeratorRangeSmart, type ModRow } from '@/lib/server/moderator-stats';
 import type { UserPayout, SalaryAdjustment, PayrollEntry } from '@/lib/types';
 
@@ -76,19 +78,24 @@ export interface ModeratorCockpitRow {
     expectedDays: number;
     presentDays: number;
     absentDays: number;
+    /** أيام متوقّعة ولا اتسجّل فيها حضور ولا غياب (الكرون لسه ما علّمهاش / بروفايل ناقص). */
+    unmarkedDays: number;
     onScreenHours: number;
   };
+  /** null = المشاهد مش أدمن (المرتبات أدمن فقط — نفس صفحة المحاسبة). */
   pay: {
     fixed: number;
     commission: number;
     adjustments: number;      // تعديل يدوي + سلف/جزاءات/مكافآت (موجب أو سالب)
     final: number;            // اللي هيتصرف فعلًا
-  };
+  } | null;
+  /** متعطّل ولسه ملفه فيه مرتب ثابت — المحاسبة بتحسبه، فبنعلّم عليه بدل ما نخفيه. */
+  paidWhileInactive: boolean;
   economics: {
     leadCost: number;         // leads.total × leadCostEgp
     lostLeadCost: number;     // leads.lost × leadCostEgp
-    miscShare: number;
-    net: number;              // revenue − pay.final − leadCost − miscShare
+    miscShare: number | null; // null = مش أدمن
+    net: number | null;       // revenue − pay.final − leadCost − miscShare (null = مش أدمن)
     revenuePerLead: number;
   };
 }
@@ -108,12 +115,14 @@ export interface CockpitResponse {
     leadCost: number;             // كل الرسايل × leadCostEgp
     adSpendSaved: number | null;  // الإعلان الفعلي المحفوظ في المحاسبة (شامل الضريبة) — للمقارنة
     miscExpenses: number;
-    moderatorPay: number;
-    designerPay: number;
-    net: number;                  // revenue − moderatorPay − designerPay − leadCost − misc
+    moderatorPay: number | null;  // null = مش أدمن
+    designerPay: number | null;
+    net: number | null;           // revenue − moderatorPay − designerPay − leadCost − misc
     netUsingActualAds: number | null;
     salariesFinalized: boolean;
   };
+  /** هل المشاهد أدمن (بيشوف المرتبات والصافي)؟ */
+  payVisible: boolean;
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────
@@ -127,6 +136,14 @@ function toMs(v: unknown): number {
   return 0;
 }
 const digits = (p: unknown) => String(p || '').replace(/\D/g, '');
+// select(): مستندات المحادثات تقيلة (سجلات المتابعة، الحملة، الإحالة…) — بنجيب الحقول اللي
+// بنحسب بيها بس. القراءة بتتحسب برضه، لكن نقل البيانات بيقل لأكتر من النص.
+const CONV_FIELDS = [
+  'assignedModerator', 'ownerModerator', 'ownerLocked', 'tags', 'optedOut', 'lastMessageAt', 'hasReceivedQuote',
+  'lastHumanReplyAt', 'firstResponseAt', 'firstMessageAt', 'campaign', 'source', 'entryPoint', 'clientPhone',
+  'channelNumberDisplay', 'brandId', 'lastMessageDirection', 'messageCount', 'transferredFrom', 'transferredAt',
+];
+const SOURCE_LABEL: Record<string, string> = { unknown: 'غير معروف', organic: 'مباشر/بحث', referral: 'إحالة', website: 'الموقع', direct: 'مباشر' };
 const round = (n: number) => Math.round(n * 100) / 100;
 
 /** حدود الشهر بتوقيت القاهرة (نفس المحاسبة). */
@@ -160,18 +177,21 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
   // الشهر الجاري ينتهي "دلوقتي" في تجميع الرسايل عشان ما نقراش يوم لسه ما حصلش.
   const statsEnd = Math.min(end, nowMs);
 
-  const [settings, usersSnap, tasksSnap, offConvSnap, gwConvSnap, attSnap, salarySnap, entriesSnap, attendanceSettings, stats] = await Promise.all([
+  const [settings, usersSnap, tasksSnap, offConvSnap, gwConvSnap, attSnap, salarySnap, entriesSnap, attendanceSettings, stats, shiftConfig] = await Promise.all([
     loadCockpitSettings(db),
     db.collection('users').where('role', 'in', ['moderator', 'designer']).get(),
     db.collection('tasks').where('createdAt', '>=', startTs).where('createdAt', '<', endTs).get(),
-    db.collection('whatsapp_conversations').where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<', endTs).get(),
-    db.collection('gateway_conversations').where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<', endTs).get()
+    db.collection('whatsapp_conversations').where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<', endTs)
+      .select(...CONV_FIELDS).get(),
+    db.collection('gateway_conversations').where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<', endTs)
+      .select(...CONV_FIELDS).get()
       .catch(() => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] })),
     db.collection('employee_attendance').where('ymd', '>=', `${monthKey}-01`).where('ymd', '<=', `${monthKey}-31`).get(),
     db.collection('salaries').doc(monthKey).get(),
     db.collection('payroll_entries').where('monthKey', '==', monthKey).get(),
     getAttendanceSettings(),
     aggregateModeratorRangeSmart(db, start, statsEnd),
+    getShiftConfig(),
   ]);
 
   // ── الناس ──
@@ -191,7 +211,9 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
       services,
       clientFeedback: (t.clientFeedback as { rating?: number }) || null,
       status: String(t.status || ''),
-      moderatorId: String(t.moderatorId || t.createdBy || ''),
+      // moderatorId بس — نفس المحاسبة (buildUserPayout بتفلتر على t.moderatorId). التجميع الليلي
+      // بيرجع لـ createdBy لما moderatorId فاضي، لكن الإيراد هنا لازم يساوي رقم المحاسبة بالحرف.
+      moderatorId: String(t.moderatorId || ''),
       designerId: String(t.designerId || ''),
       phone: digits(t.clientPhone),
       conversationId: String(t.conversationId || ''),
@@ -199,8 +221,13 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
     };
   });
   const paidTasks = tasks.filter((t) => countsAsRevenue({ financialPaid: t.paid, status: t.status }));
-  const paidPhones = new Set(paidTasks.map((t) => t.phone).filter(Boolean));
-  const paidConvIds = new Set(paidTasks.map((t) => t.conversationId).filter(Boolean));
+  // مين مودريتور المهمة المدفوعة لكل رقم/محادثة — البيع يتنسب لصاحب الفلوس.
+  const paidModByPhone = new Map<string, string>();
+  const paidModByConv = new Map<string, string>();
+  for (const t of paidTasks) {
+    if (t.phone && !paidModByPhone.has(t.phone)) paidModByPhone.set(t.phone, t.moderatorId);
+    if (t.conversationId && !paidModByConv.has(t.conversationId)) paidModByConv.set(t.conversationId, t.moderatorId);
+  }
 
   // ── الرسايل (المحادثات الجديدة) ──
   const lostAfterMs = settings.lostAfterDays * 86_400_000;
@@ -216,34 +243,55 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
       if (!engaged || (Number(c.messageCount) || 0) <= 1) { campaignBlasts++; return; }
     }
     const owner = String(c.ownerModerator || '');
-    const assigned = String(c.assignedModerator || '');
+    // «آخر مسؤول» = اللي كان ماسك المحادثة **في الشهر ده**: كرون التحويل بينقل محادثات
+    // المتعطّلين لناس شغّالين دلوقتي، فلو التحويل حصل بعد الشهر يبقى صاحبها وقتها هو
+    // transferredFrom (آخر قفزة بس هي اللي متسجّلة — كفاية لحالة التعطيل الشائعة).
+    // من غير ده أغسطس كان بيطلّع أعلى بيّاعة (متعطّلة) بصفر رسايل، والمعيّنين الجداد بـ160.
+    const transferredAfterMonth = toMs(c.transferredAt) >= end && !!c.transferredFrom;
+    const assigned = transferredAfterMonth ? String(c.transferredFrom) : String(c.assignedModerator || '');
     const stage = pipelineStage(c as Parameters<typeof pipelineStage>[0], nowMs);
     const phone = channel === 'official' ? digits(id) : digits(c.clientPhone);
-    const converted = stage === 'sold' || paidConvIds.has(id) || (!!phone && paidPhones.has(phone));
+    const taskOwner = paidModByConv.get(id) || (phone ? paidModByPhone.get(phone) : undefined) || '';
+    const converted = stage === 'sold' || !!taskOwner;
     const lost = !converted && nowMs - toMs(c.firstMessageAt) > lostAfterMs;
     const camp = c.campaign as { campaignName?: string; adName?: string } | undefined;
     const source = channel === 'official'
-      ? (camp?.campaignName || camp?.adName || (c.source === 'ad' || c.entryPoint === 'ctwa' ? 'إعلان (غير محدد)' : String(c.source || 'مباشر')))
+      ? (camp?.campaignName || camp?.adName || (c.source === 'ad' || c.entryPoint === 'ctwa' ? 'إعلان (غير محدد)' : SOURCE_LABEL[String(c.source || '')] || String(c.source || 'مباشر')))
       : String(c.channelNumberDisplay || c.brandId || 'البوابة');
-    leads.push({ uid: (converted && owner) ? owner : (assigned || owner), channel, source, converted, lost });
+    // البيع يتنسب لصاحب المهمة المدفوعة (الفلوس)، وإلا لصاحب البيع المسجّل، وإلا لآخر مسؤول.
+    leads.push({ uid: converted ? (taskOwner || owner || assigned) : (assigned || owner), channel, source, converted, lost });
   };
   offConvSnap.forEach((d) => pushLead(d.id, d.data() as Record<string, unknown>, 'official'));
   for (const d of gwConvSnap.docs) pushLead(d.id, d.data() as Record<string, unknown>, 'gateway');
 
   // ── الحضور ──
+  // الحضور: نفس محرّك صفحة الحضور والخصومات (computeEmployeeMonthSummary) عشان «المتوقّع»
+  // يطلع من جدول الشيفت والإجازات، مش من عدد المستندات اللي الكرون لحق يعلّمها.
+  // مستندات الشهر متقرية أصلًا في استعلام واحد وبتتمرّر preloadedDays فمفيش قراءة تانية.
   const PRESENT = new Set(['present_offline', 'present_online']);
-  const att = new Map<string, { present: number; absent: number; onScreenMin: number; expected: number }>();
+  const daysByUid = new Map<string, Array<Record<string, unknown>>>();
   attSnap.forEach((d) => {
     const a = d.data() as Record<string, unknown>;
     const uid = String(a.uid || d.id.split('_')[1] || '');
-    if (!uid) return;
-    const row = att.get(uid) ?? { present: 0, absent: 0, onScreenMin: 0, expected: 0 };
-    const status = String(a.status || '');
-    if (PRESENT.has(status)) { row.present++; row.expected++; }
-    else if (status === 'absent') { row.absent++; row.expected++; }
-    row.onScreenMin += Math.max(Number(a.onScreenMinutes) || 0, Number(a.activeMinutes) || 0);
-    att.set(uid, row);
+    if (uid) daysByUid.set(uid, [...(daysByUid.get(uid) ?? []), { ...a, ymd: a.ymd || d.id.split('_')[0] }]);
   });
+  const attendanceFor = async (u: UserDoc) => {
+    const days = daysByUid.get(u.uid) ?? [];
+    const present = days.filter((a) => PRESENT.has(String(a.status || ''))).length;
+    let absent = days.filter((a) => a.status === 'absent').length;
+    let expected = present + absent;
+    // الجدول بيحدد «المتوقّع» للموظف الشغّال بس — المتعطّل جدوله القديم لسه في ملفه وكان
+    // بيطلّعه «متوقّع 11 يوم» وهو مش في الشركة أصلًا.
+    if (u.isActive !== false) {
+      try {
+        const sum = await computeEmployeeMonthSummary({ user: u, monthKey, settings: attendanceSettings, shiftConfig, preloadedDays: days });
+        expected = Math.max(sum.expectedDays, expected);
+        absent = Math.max(sum.deductions.totals.absentCount, absent);
+      } catch { /* بروفايل ناقص → نعرض المستندات زي ما هي */ }
+    }
+    const onScreenMin = days.reduce((s, a) => s + Math.max(Number(a.onScreenMinutes) || 0, Number(a.activeMinutes) || 0), 0);
+    return { present, absent, onScreenMin, expected, unmarked: Math.max(0, expected - present - absent) };
+  };
 
   // ── المرتبات: نفس معادلة /api/my-earnings بالحرف ──
   const salaryData = salarySnap.exists ? (salarySnap.data() as {
@@ -299,6 +347,7 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
   }));
 
   let moderatorPay = 0;
+  const attByUid = new Map(await Promise.all(moderatorUids.map(async (uid) => [uid, await attendanceFor(users.get(uid)!)] as const)));
   const rows: ModeratorCockpitRow[] = moderatorUids.map((uid) => {
     const u = users.get(uid)!;
     const myLeads = leads.filter((l) => l.uid === uid);
@@ -312,7 +361,7 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
     const myTasks = tasks.filter((t) => t.moderatorId === uid);
     const revenue = paidTasks.filter((t) => t.moderatorId === uid).reduce((s, t) => s + t.paid, 0);
     const st = statsByUid.get(uid);
-    const a = att.get(uid) ?? { present: 0, absent: 0, onScreenMin: 0, expected: 0 };
+    const a = attByUid.get(uid) ?? { present: 0, absent: 0, onScreenMin: 0, expected: 0, unmarked: 0 };
     const payout = payoutFor(u, 'moderator');
     const fixed = payout.isFixedPlusCommission || payout.isFixedSalary ? (payout.fixedBase ?? resolveSalaryTypeForMonth({ ...u, role: 'moderator' }, monthKey).fixedSalary) : 0;
     const commission = payout.isFixedPlusCommission ? (payout.commission ?? 0) : (payout.isFixedSalary ? 0 : (payout.baseSalary ?? payout.salary));
@@ -324,6 +373,7 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
     const gw = gatewayReplies.get(uid) ?? null;
     return {
       uid, name: u.name || u.email || uid, isActive: u.isActive !== false, salaryType: String(u.salaryType || 'percentage'),
+      paidWhileInactive: u.isActive === false && final > 0,
       leads: {
         total: myLeads.length, converted, lost, pending: myLeads.length - converted - lost,
         official: myLeads.filter((l) => l.channel === 'official').length,
@@ -349,19 +399,19 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
         revenue: round(revenue),
       },
       attendance: {
-        expectedDays: a.expected, presentDays: a.present, absentDays: a.absent,
+        expectedDays: a.expected, presentDays: a.present, absentDays: a.absent, unmarkedDays: a.unmarked,
         onScreenHours: round(a.onScreenMin / 60),
       },
       pay: {
         fixed: round(fixed), commission: round(commission),
         adjustments: round(final - fixed - commission),
         final: round(final),
-      },
+      } as ModeratorCockpitRow['pay'],
       economics: {
         leadCost: round(leadCost),
         lostLeadCost: round(lost * settings.leadCostEgp),
-        miscShare: round(miscShare),
-        net: round(revenue - final - leadCost - miscShare),
+        miscShare: round(miscShare) as number | null,
+        net: round(revenue - final - leadCost - miscShare) as number | null,
         revenuePerLead: myLeads.length ? round(revenue / myLeads.length) : 0,
       },
     };
@@ -383,8 +433,8 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
     statsSource: stats.source,
     // مودريتور متعطّل ومالوش أي أثر في الشهر = صف أصفار بيغرّق الجدول (25 صف على الإنتاج).
     moderators: rows
-      .filter((r) => r.isActive || r.leads.total || r.tasks.count || r.messages.replied || r.attendance.expectedDays || r.pay.final)
-      .sort((a, b) => b.economics.net - a.economics.net),
+      .filter((r) => r.isActive || r.leads.total || r.tasks.count || r.messages.replied || r.attendance.presentDays || r.attendance.absentDays || (r.pay?.final ?? 0))
+      .sort((a, b) => (b.economics.net ?? 0) - (a.economics.net ?? 0)),
     campaignBlasts,
     unattributed: {
       leads: unLeads.length,
@@ -404,5 +454,16 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
       netUsingActualAds: adSpendSaved == null ? null : round(totalMonthRevenue - moderatorPay - designerPay - adSpendSaved - additionalCosts),
       salariesFinalized: salaryData?.finalized === true,
     },
+    payVisible: true,
+  };
+}
+
+/** نسخة للمشاهد غير الأدمن: المرتبات والصافي بتتشال (نفس صلاحيات صفحة المحاسبة). */
+export function stripPay(r: CockpitResponse): CockpitResponse {
+  return {
+    ...r,
+    payVisible: false,
+    moderators: r.moderators.map((m) => ({ ...m, pay: null, economics: { ...m.economics, miscShare: null, net: null } })),
+    company: { ...r.company, moderatorPay: null, designerPay: null, net: null, netUsingActualAds: null },
   };
 }

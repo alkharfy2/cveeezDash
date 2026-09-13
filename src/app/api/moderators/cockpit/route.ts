@@ -3,32 +3,52 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { requireOperator } from '@/lib/api-auth';
 import { businessYmd } from '@/lib/tz';
 import {
-  buildModeratorCockpit, loadCockpitSettings, COCKPIT_SETTINGS_PATH, DEFAULT_COCKPIT_SETTINGS,
+  buildModeratorCockpit, loadCockpitSettings, stripPay, COCKPIT_SETTINGS_PATH, DEFAULT_COCKPIT_SETTINGS,
+  type CockpitResponse,
 } from '@/lib/server/moderator-cockpit';
 
 export const maxDuration = 60;
 
 // لوحة المودريتورز — إدارة بس. المودريتور نفسه بيشوف مرتبه من /dashboard/salary.
+// المرتبات والصافي أدمن فقط (نفس صلاحيات صفحة المحاسبة) — المدراء بيشوفوا الباقي.
 const VIEWER_ROLES = new Set(['admin', 'team_leader', 'moderator_manager']);
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+// كاش في الذاكرة لكل شهر: الصفحة بتطلب الشهر الحالي + اللي قبله في كل فتح، والتجميع
+// ~5 ثواني وآلاف القراءات. الشهر الجاري بيتغيّر → 60 ثانية؛ الشهور اللي فاتت 10 دقايق.
+// per-instance على Vercel (مش مشترك) — يعني في أسوأ الأحوال بيتحسب مرة لكل instance.
+const cache = new Map<string, { at: number; data: CockpitResponse }>();
+const TTL_CURRENT_MS = 60_000;
+const TTL_PAST_MS = 10 * 60_000;
 
 export async function GET(request: NextRequest) {
   const op = await requireOperator(request);
   if (op instanceof NextResponse) return op;
   if (!VIEWER_ROLES.has(op.role)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
 
-  const month = request.nextUrl.searchParams.get('month') || businessYmd().slice(0, 7);
+  const nowYm = businessYmd().slice(0, 7);
+  const month = request.nextUrl.searchParams.get('month') || nowYm;
   if (!MONTH_RE.test(month)) return NextResponse.json({ error: 'bad_month' }, { status: 400 });
   // مفيش داعي نطلع أبعد من 24 شهر لورا — الـ rollups نفسها ما بتغطيش أقدم من كده.
   const [y, m] = month.split('-').map(Number);
-  const nowYm = businessYmd().slice(0, 7);
   const [ny, nm] = nowYm.split('-').map(Number);
   const monthsBack = (ny - y) * 12 + (nm - m);
   if (monthsBack < 0 || monthsBack > 24) return NextResponse.json({ error: 'month_out_of_range' }, { status: 400 });
 
   try {
-    const data = await buildModeratorCockpit(getAdminDb(), month);
-    return NextResponse.json(data);
+    const ttl = month === nowYm ? TTL_CURRENT_MS : TTL_PAST_MS;
+    const fresh = request.nextUrl.searchParams.get('fresh') === '1';
+    const hit = cache.get(month);
+    let data: CockpitResponse;
+    if (hit && !fresh && Date.now() - hit.at < ttl) {
+      data = hit.data;
+    } else {
+      data = await buildModeratorCockpit(getAdminDb(), month);
+      cache.set(month, { at: Date.now(), data });
+    }
+    return NextResponse.json(op.role === 'admin' ? data : stripPay(data), {
+      headers: { 'Cache-Control': 'private, no-store' },
+    });
   } catch (error) {
     console.error('[moderators/cockpit]', error);
     return NextResponse.json({ error: error instanceof Error ? error.message : String(error) }, { status: 500 });
@@ -56,5 +76,6 @@ export async function POST(request: NextRequest) {
     { leadCostEgp, lostAfterDays, updatedAt: new Date(), updatedBy: op.uid },
     { merge: true },
   );
+  cache.clear(); // الإعدادات بتغيّر كل الأرقام المشتقة
   return NextResponse.json({ ok: true, settings: await loadCockpitSettings(db), defaults: DEFAULT_COCKPIT_SETTINGS });
 }
