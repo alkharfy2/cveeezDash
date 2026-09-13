@@ -450,6 +450,37 @@ export async function saveOutboundMessage(data: {
         updateData.assignedToAi = false;
         if (sentByName) updateData.assignedModeratorName = sentByName;
       }
+
+      // ── التصعيد بيتقفل بأول رد بشري ──────────────────────────────────────
+      //
+      // التصعيد معناه «العميل محتاج بني آدم دلوقتي» — والرد البشري هو بالظبط
+      // اللي بيحقّقه. بس مفيش حاجة كانت بتقفله: `escalated` كان بيتمسح في مكان
+      // واحد بس (الـAI وهو بيرجع يشتغل بعد 24 ساعة صمت)، ومستند `escalations`
+      // كان بيتكتب مرة واحدة وعمره ما بيتحدّث — `resolveEscalation` في
+      // escalation-service مش متنادى من أي مكان في المشروع.
+      //
+      // القياس على الإنتاج (13-Sep-2026): 123 معلّق + 351 مسنود مقابل 6 مقفولين
+      // بس، والـ6 دول اتقفلوا يدوي من MCP. يعني عدّاد «تصعيد معلّق» كان بيعدّ
+      // كل تصعيد حصل في التاريخ، حتى اللي المودريتور خلّصه من شهور.
+      //
+      // ده هنا بالذات لنفس سبب `hasReceivedQuote` تحت: كل رد بشري بيعدّي من
+      // الدالة دي. مسار الكلمة المفتاحية في ai-handler بيرفع `escalated` من غير
+      // مستند، فـ`escalationId` ممكن يكون ناقص — العَلَم بيتمسح في الحالتين.
+      if (convData?.escalated === true) {
+        updateData.escalated = false;
+        const escalationId = convData.escalationId as string | undefined;
+        if (escalationId) {
+          try {
+            await db.collection('escalations').doc(escalationId).update({
+              status: 'resolved',
+              resolvedAt: now,
+              resolvedBy: sb,
+              resolvedByName: sentByName || null,
+              resolution: 'human_replied',
+            });
+          } catch { /* غير حرِج — الرسالة اتبعتت فعلاً والعَلَم على المحادثة اتمسح */ }
+        }
+      }
     }
 
     if (data.sentBy && !['auto-follow-up', 'ai-auto-reply', 'ai-hybrid-reply', 'escalation-system', 'feedback-system', 'optout-system', 'smart-follow-up'].includes(data.sentBy)) {

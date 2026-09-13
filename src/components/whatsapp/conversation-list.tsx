@@ -304,6 +304,10 @@ function ConversationListImpl({
   const [activeClassification, setActiveClassification] = useState<string | null>(null);
   const [hotNotPurchased, setHotNotPurchased] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
+  // متصعّدة: الـAI وقف عن الرد والعميل مستني بني آدم. الشارة كانت موجودة على
+  // الصف بس مكانش فيه أي طريقة تجيب المتصعّدين لوحدهم — وعدّاد التصعيدات
+  // (في MCP) كان بيقول 123 والمالك مش لاقي ولا واحدة.
+  const [escalatedOnly, setEscalatedOnly] = useState(false);
   const [newConvOpen, setNewConvOpen] = useState(false);
   const [monthPickerOpen, setMonthPickerOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -454,6 +458,9 @@ function ConversationListImpl({
     if (unreadOnly) {
       result = result.filter(c => c.unreadCount > 0);
     }
+    if (escalatedOnly) {
+      result = result.filter(c => c.escalated === true);
+    }
     if (!deferredSearchQuery.trim()) return result;
     const q = deferredSearchQuery.toLowerCase();
     // Phones copied from contact cards come with spaces/dashes ("+20 101 234 5678")
@@ -466,14 +473,14 @@ function ConversationListImpl({
         (qDigits.length >= 4 && c.clientPhone?.replace(/\D/g, '').includes(qDigits)) ||
         c.lastMessage?.toLowerCase().includes(q)
     );
-  }, [conversations, deferredSearchQuery, activeTag, activeStatus, activeClassification, hotNotPurchased, unreadOnly, selectedNumberId, gatewayNumbers]);
+  }, [conversations, deferredSearchQuery, activeTag, activeStatus, activeClassification, hotNotPurchased, unreadOnly, escalatedOnly, selectedNumberId, gatewayNumbers]);
 
   // Any change to the result set puts the user back at the top of a fresh page.
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
     // Mirrors the `filtered` memo's inputs — selectedNumberId and gatewayNumbers were
     // missing, so switching gateway number kept a paged-in count from the old result set.
-  }, [deferredSearchQuery, activeTag, activeStatus, activeClassification, hotNotPurchased, unreadOnly, channelFilter, mineOnly, monthFilter, selectedNumberId, gatewayNumbers]);
+  }, [deferredSearchQuery, activeTag, activeStatus, activeClassification, hotNotPurchased, unreadOnly, escalatedOnly, channelFilter, mineOnly, monthFilter, selectedNumberId, gatewayNumbers]);
 
   // Reveal the next page slightly before the sentinel is actually reached.
   //
@@ -519,7 +526,7 @@ function ConversationListImpl({
   // Whether any filter is active (used to hint user that filters are applied when
   // collapsed). Includes the parent-owned mineOnly + moderator filters, which were
   // silently filtering the list with no "filters active" indicator.
-  const hasActiveFilter = !!activeTag || !!activeStatus || !!activeClassification || hotNotPurchased || unreadOnly ||
+  const hasActiveFilter = !!activeTag || !!activeStatus || !!activeClassification || hotNotPurchased || unreadOnly || escalatedOnly ||
     (channelFilter && channelFilter !== 'all') || !!monthFilter ||
     mineOnly || !!selectedModeratorId;
 
@@ -530,6 +537,7 @@ function ConversationListImpl({
     setActiveClassification(null);
     setHotNotPurchased(false);
     setUnreadOnly(false);
+    setEscalatedOnly(false);
     setShowMoreTags(false);
     onChannelFilterChange?.('all');
     onMonthFilterChange?.(null);
@@ -861,6 +869,22 @@ function ConversationListImpl({
             title="العملاء الساخنون اللي لسه ما اشتروش — اشتغل عليهم الأول"
           >
             🔥 ساخن ولم يشترِ
+          </button>
+
+          {/* متصعّدة — نفس علامة الصف الحمرا، بس كفلتر. بتشوف بس اللي محمّل في
+              القايمة (نفس نطاق الرؤية بتاعك)، مش مجموعة escalations نفسها. */}
+          <button
+            aria-pressed={escalatedOnly}
+            onClick={() => setEscalatedOnly(v => !v)}
+            className={cn(
+              'px-2.5 py-1 rounded-full text-[11px] whitespace-nowrap border transition-all shrink-0 w-fit font-medium',
+              escalatedOnly
+                ? 'bg-red-100 text-red-800 border-red-300 dark:bg-red-950/60 dark:text-red-300 dark:border-red-700'
+                : 'bg-transparent border-slate-200 dark:border-slate-700 text-muted-foreground hover:bg-slate-50 dark:hover:bg-slate-800'
+            )}
+            title="المحادثات اللي الـ AI وقف فيها عن الرد والعميل مستني موظف — بتتقفل لوحدها بأول رد بشري"
+          >
+            ⚠️ متصعّدة
           </button>
 
           {/* Classification Filter — the AI heat signal (hot/warm/cold/urgent). It is

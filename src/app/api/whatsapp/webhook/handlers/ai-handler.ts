@@ -618,6 +618,18 @@ export function scheduleAiProcessing(
               if (escAtMs && Date.now() - escAtMs > ESCALATION_AUTO_RESUME_MS) {
                 console.log(`[ai] stale escalation (>24h) for ${conversationId} — auto-resuming AI`);
                 try { await dbEscCheck.collection('whatsapp_conversations').doc(conversationId).update({ escalated: false }); } catch { /* non-fatal */ }
+                // Close the `escalations` record too — the flag came off, so a still-"pending"
+                // document would be a ghost in every escalation count (messages.ts does the same
+                // when a human reply clears the flag). Nobody serviced this one: say so.
+                const staleEscId = convEscData.escalationId as string | undefined;
+                if (staleEscId) {
+                  try {
+                    const { Timestamp: TsEsc } = await import('firebase-admin/firestore');
+                    await dbEscCheck.collection('escalations').doc(staleEscId).update({
+                      status: 'resolved', resolvedAt: TsEsc.now(), resolvedBy: 'ai-auto-resume', resolution: 'expired_unserviced',
+                    });
+                  } catch { /* non-fatal */ }
+                }
               } else {
                 console.log(`[ai-skip] conversation ${conversationId} escalated to human — AI silent`);
                 return; // exit AI processing entirely

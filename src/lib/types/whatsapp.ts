@@ -315,6 +315,13 @@ export interface Escalation {
   assignedAt?: Timestamp;
   resolvedAt?: Timestamp;
   resolvedBy?: string;
+  resolvedByName?: string;
+  /**
+   * How it closed. `human_replied` = a moderator answered the customer (messages.ts);
+   * `expired_unserviced` = nobody did and the AI resumed after 24h (ai-handler);
+   * `backfill` = the Sep-2026 one-off that closed the historical pile-up.
+   */
+  resolution?: 'human_replied' | 'expired_unserviced' | 'backfill';
 }
 
 export interface StoredConversationQuality {
