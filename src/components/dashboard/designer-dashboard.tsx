@@ -82,7 +82,7 @@ export default function DesignerDashboard({ user }: { user: User }) {
       collection(firestore, 'tasks'),
       where('designerId', '==', user.uid)
     );
-  }, [firestore, user]);
+  }, [firestore, user?.uid]);
 
   const { data: tasks, loading: tasksLoading } = useCollection<Task>(tasksQuery);
 
@@ -131,7 +131,7 @@ export default function DesignerDashboard({ user }: { user: User }) {
     });
 
     return () => unsubscribe();
-  }, [firestore, user]);
+  }, [firestore, user?.uid]);
 
   const designerTasks = useMemo(() => {
     if (!tasks) return [];

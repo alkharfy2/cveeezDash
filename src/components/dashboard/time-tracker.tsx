@@ -91,7 +91,7 @@ export function TimeTracker({ taskId, taskName, designerId, isDesigner = false }
       where('userId', '==', user.uid),
       where('isRunning', '==', true)
     );
-  }, [firestore, user, taskId]);
+  }, [firestore, user?.uid, taskId]);
 
   const { data: activeEntries } = useCollection<TimeEntry>(activeEntryQuery);
 

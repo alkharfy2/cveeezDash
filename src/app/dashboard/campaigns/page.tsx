@@ -107,7 +107,7 @@ export default function CampaignsPage() {
   const currentUserQuery = useMemo(() => {
     if (!firestore || !user) return null;
     return query(collection(firestore, 'users'), where('uid', '==', user.uid));
-  }, [firestore, user]);
+  }, [firestore, user?.uid]);
 
   const { data: currentUserData } = useCollection<UserType>(currentUserQuery);
   const currentUser = currentUserData?.[0];

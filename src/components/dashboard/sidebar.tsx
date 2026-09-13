@@ -94,6 +94,11 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'follow-up',            label: 'sidebar.follow_up',       icon: RefreshCw,         href: '/dashboard/follow-up',              roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
       { id: 'whatsapp-broadcast',   label: 'sidebar.whatsapp_broadcast',         icon: Megaphone,         href: '/dashboard/whatsapp-broadcast',     roles: ['admin'] },
       { id: 'reports',              label: 'nav.reports',             icon: BarChart3,         href: '/dashboard/reports',                roles: ['admin', 'team_leader'] },
+      // Both pages existed and had live data but no link anywhere — reachable only by typing
+      // the URL. daily-auto's own gate is admin|team_leader; activity-log reads `activities`
+      // (staff-readable per rules) and is admin-only here by owner decision (Sep 2026).
+      { id: 'daily-auto',           label: 'sidebar.daily_auto',      icon: CalendarRange,     href: '/dashboard/reports/daily-auto',     roles: ['admin', 'team_leader'] },
+      { id: 'activity-log',         label: 'sidebar.activity_log',    icon: ListTodo,          href: '/dashboard/activity-log',           roles: ['admin'] },
       { id: 'designer-capacity',    label: 'sidebar.designer_capacity',         icon: SlidersHorizontal, href: '/dashboard/designer-capacity',      roles: ['admin', 'team_leader', 'designer_manager'] },
       { id: 'moderator-performance', label: 'sidebar.moderator_performance',      icon: UserCheck,         href: '/dashboard/moderator-performance',  roles: ['admin', 'team_leader', 'moderator_manager'] },
       { id: 'academy',               label: 'sidebar.academy',                    icon: GraduationCap,     href: '/dashboard/academy',                roles: ['admin', 'team_leader', 'moderator_manager'] },
@@ -134,7 +139,10 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'shifts',     label: 'sidebar.shifts', icon: Calendar,  href: '/dashboard/shifts',     roles: ['admin'] },
       { id: 'campaigns',  label: 'sidebar.campaigns', icon: Megaphone, href: '/dashboard/campaigns',  roles: ['admin'] },
       { id: 'funnel',     label: 'sidebar.funnel',   icon: Workflow,  href: '/dashboard/settings/funnel', roles: ['admin'] },
-      { id: 'settings',   label: 'nav.settings',         icon: Settings,  href: '/dashboard/settings',   roles: ['admin'] },
+      // No '/dashboard/settings' page exists — the old «الإعدادات» entry here 404'd in production.
+      // WhatsApp/AI settings live at /dashboard/whatsapp/settings, which was only reachable
+      // through the inbox header; give admins the direct link instead.
+      { id: 'wa-settings', label: 'sidebar.wa_settings', icon: Settings, href: '/dashboard/whatsapp/settings', roles: ['admin'] },
     ],
   },
   {

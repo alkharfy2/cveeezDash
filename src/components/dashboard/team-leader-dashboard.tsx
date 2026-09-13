@@ -125,7 +125,7 @@ export default function TeamLeaderDashboard({ user }: { user: UserType }) {
     });
 
     return () => unsubscribe();
-  }, [firestore, user]);
+  }, [firestore, user?.uid]);
 
   // تصفية مهام الفريق
   const teamTasks = useMemo(() => {

@@ -175,7 +175,11 @@ const nextConfig: NextConfig = {
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Strict-Transport-Security', value: 'max-age=63072000; includeSubDomains; preload' },
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
-          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=()' },
+          // `(self)` not `()` — an empty allowlist disables the feature for OUR OWN page too,
+          // which silently killed GPS check-in (48 of 50 dashboard check-ins landed with no
+          // location) and the inbox voice recorder (getUserMedia rejected, only console.error).
+          // Third-party iframes stay blocked; only this origin may ask the user.
+          { key: 'Permissions-Policy', value: 'camera=(self), microphone=(self), geolocation=(self)' },
         ],
       },
       {
@@ -202,6 +206,15 @@ const nextConfig: NextConfig = {
       // That shipped a React page, booted it, then bounced — so an old bookmark paid a
       // full page load to land on the inbox. Handled at the edge now instead.
       { source: '/dashboard/whatsapp-sales', destination: '/dashboard/whatsapp', permanent: false },
+      // Same treatment for the two remaining redirect-only pages (moderators-attendance was a
+      // client-side router.replace, my-earnings a server redirect()) and the orphan /admin
+      // create-user page, whose only working successor is /dashboard/users/add.
+      { source: '/dashboard/moderators-attendance', destination: '/dashboard/moderators-live?view=attendance', permanent: false },
+      { source: '/dashboard/my-earnings', destination: '/dashboard/salary', permanent: false },
+      { source: '/admin', destination: '/dashboard/users/add', permanent: false },
+      // Public self-registration page removed (Sep 2026): the dashboard is staff-only and
+      // customers live on WhatsApp; accounts are created by admins in /dashboard/users/add.
+      { source: '/register', destination: '/login', permanent: false },
     ];
   },
 };

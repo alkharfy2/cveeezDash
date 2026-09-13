@@ -44,14 +44,14 @@ export default function MyPerformancePage() {
   const tasksQuery = useMemo(() => {
     if (!firestore || !user) return null;
     return query(collection(firestore, 'tasks'), where('designerId', '==', user.uid));
-  }, [firestore, user]);
+  }, [firestore, user?.uid]);
 
   const { data: tasks, loading } = useCollection<Task>(tasksQuery);
 
   useEffect(() => {
     if (!firestore || !user) return;
     getRejectionsByDesigner(firestore, user.uid).then(setRejections).catch(() => setRejections([]));
-  }, [firestore, user]);
+  }, [firestore, user?.uid]);
 
   const stats = useMemo(() => {
     const list = tasks || [];

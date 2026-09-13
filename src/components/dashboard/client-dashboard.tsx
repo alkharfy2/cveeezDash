@@ -52,7 +52,7 @@ export default function ClientDashboard({ user }: { user: User }) {
       collection(firestore, 'tasks'),
       where('clientPhone', '==', user.phoneNumber || '')
     );
-  }, [firestore, user]);
+  }, [firestore, user?.phoneNumber]);
 
   const { data: tasks, loading: tasksLoading } = useCollection<Task>(tasksQuery);
 
