@@ -261,12 +261,13 @@ function CompanyTab({ data, prev }: { data: CockpitResponse; prev: CockpitRespon
         </Card>
       )}
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
         <Stat label="رسايل جديدة" value={c.leads} hint={prev ? `الشهر اللي فات ${prev.company.leads}` : undefined} />
         <Stat label="اتحوّلت لبيع" value={<span className="text-emerald-600">{convAll} <span className="text-sm font-normal">({pct(convAll, c.leads)}%)</span></span>} hint={prevConv != null ? `الشهر اللي فات ${prevConv}` : undefined} />
         <Stat label={`ضاعت (بعد ${data.settings.lostAfterDays} أيام)`} value={<span className="text-red-600">{lostAll} <span className="text-sm font-normal">= {egp(lostAll * data.settings.leadCostEgp)}</span></span>} hint={prevLost != null ? `الشهر اللي فات ${prevLost}` : undefined} />
         <Stat label="غير منسوبة لمودريتور" value={data.unattributed.leads} hint={`تكلفتها ${egp(data.unattributed.leadCost)} — محدش استلمها`} />
-        <Stat label="رسايل حملات البوابة بلا رد" value={data.campaignBlasts} hint="مستبعدة من الرسايل — إحنا اللي بعتنا" />
+        <Stat label="صادر بلا رد (حملات/متابعة)" value={data.campaignBlasts} hint="إحنا اللي بعتنا والعميل ما كتبش — مش رسالة" />
+        <Stat label="نفس العميل أكتر من مرة" value={data.duplicateConversations} hint="رقم واحد فتح محادثتين — اتحسبت رسالة واحدة" />
       </div>
 
       {admin && c.adSpendSaved != null && (

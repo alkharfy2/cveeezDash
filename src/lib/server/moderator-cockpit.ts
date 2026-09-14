@@ -108,8 +108,10 @@ export interface CockpitResponse {
   statsSource: 'rollup' | 'live';
   moderators: ModeratorCockpitRow[];
   unattributed: { leads: number; converted: number; lost: number; leadCost: number };
-  /** محادثات بوابة اتعملت بحملة تسويقية ومحدش رد فيها — مستبعدة من الرسايل. */
+  /** محادثات بوابة صادرة (حملة/متابعة من التليفون/تواصل بارد) والعميل عمره ما كتب — مستبعدة من الرسايل. */
   campaignBlasts: number;
+  /** نفس العميل (رقم واحد) فتح أكتر من محادثة في الشهر (قناتين مثلًا) — بتتحسب رسالة واحدة. */
+  duplicateConversations: number;
   company: {
     revenue: number;              // كل مهام الشهر المدفوعة (مودريتورز + غيرهم)
     leads: number;
@@ -250,8 +252,8 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
 
   // ── الرسايل (المحادثات الجديدة) ──
   const lostAfterMs = settings.lostAfterDays * 86_400_000;
-  type Lead = { uid: string; channel: Channel; source: string; converted: boolean; lost: boolean };
-  const leads: Lead[] = [];
+  type Lead = { uid: string; channel: Channel; source: string; converted: boolean; lost: boolean; phone: string; firstMs: number; engaged: boolean };
+  const candidates: Lead[] = [];
   // رسايل حملات البوابة اللي محدش رد عليها: مستند محادثة اتعمل لأن إحنا بعتنا، مش لأن
   // عميل كتب — مش «رسالة جاية» ولا بتكلّف 15ج. على الإنتاج (سبتمبر 2026) كانت نص
   // المحادثات الجديدة (755 من 1510)، كلها رسالة واحدة خارجة من غير رد.
@@ -283,11 +285,31 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
       : channel === 'messenger' ? 'ماسنجر'
         : String(c.channelNumberDisplay || c.brandId || 'البوابة');
     // البيع يتنسب لصاحب المهمة المدفوعة (الفلوس)، وإلا لصاحب البيع المسجّل، وإلا لآخر مسؤول.
-    leads.push({ uid: converted ? (taskOwner || owner || assigned) : (assigned || owner), channel, source, converted, lost });
+    candidates.push({
+      uid: converted ? (taskOwner || owner || assigned) : (assigned || owner), channel, source, converted, lost,
+      phone, firstMs: toMs(c.firstMessageAt), engaged: !!(owner || assigned),
+    });
   };
   offConvSnap.forEach((d) => pushLead(d.id, d.data() as Record<string, unknown>, 'official'));
   for (const d of gwConvSnap.docs) pushLead(d.id, d.data() as Record<string, unknown>, 'gateway');
   for (const d of msgrConvSnap.docs) pushLead(d.id, d.data() as Record<string, unknown>, 'messenger');
+
+  // نفس الرقم في أكتر من محادثة في الشهر (رسمي + بوابة، أو رقمين بوابة) = عميل واحد ورسالة واحدة،
+  // وبيع واحد — مش اتنين. أغسطس 2026: 15 محادثة مكرّرة، 5 منها كانت بتتحسب بيعتين لنفس العميل.
+  // بنحتفظ بالمحادثة اللي ليها مسؤول (عشان النسبة ما تضيعش)، وعند التعادل الأقدم.
+  const byPhone = new Map<string, Lead>();
+  const leads: Lead[] = [];
+  let duplicateConversations = 0;
+  for (const l of [...candidates].sort((a, b) => Number(b.engaged) - Number(a.engaged) || a.firstMs - b.firstMs)) {
+    if (!l.phone) { leads.push(l); continue; }
+    const kept = byPhone.get(l.phone);
+    if (!kept) { byPhone.set(l.phone, l); leads.push(l); continue; }
+    duplicateConversations++;
+    // البيع المسجّل على المحادثة المكرّرة (ownerLocked من غير مهمة بنفس الرقم) ما يضيعش — وصاحبه معاه.
+    if (l.converted && !kept.converted) { kept.converted = true; kept.lost = false; kept.uid = l.uid || kept.uid; }
+    // «ضاعت» بتتحسب من أول ما العميل ظهر — لو المحتفظ بيها أحدث، خد الأقدم كبداية.
+    if (l.firstMs && (!kept.firstMs || l.firstMs < kept.firstMs)) { kept.firstMs = l.firstMs; kept.lost = !kept.converted && nowMs - l.firstMs > lostAfterMs; }
+  }
 
   // ── الحضور ──
   // الحضور: نفس محرّك صفحة الحضور والخصومات (computeEmployeeMonthSummary) عشان «المتوقّع»
@@ -462,6 +484,7 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
       .filter((r) => r.isActive || r.leads.total || r.tasks.count || r.messages.replied || r.attendance.presentDays || r.attendance.absentDays || (r.pay?.final ?? 0))
       .sort((a, b) => (b.economics.net ?? 0) - (a.economics.net ?? 0)),
     campaignBlasts,
+    duplicateConversations,
     unattributed: {
       leads: unLeads.length,
       converted: unLeads.filter((l) => l.converted).length,
