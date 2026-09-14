@@ -93,8 +93,16 @@ export async function POST(request: NextRequest) {
   // بتفضل واقفة من غير حد بيتابعها (لقينا حالتين فعليتين بعد تعطيل في سبتمبر 2026).
   // إعادة توزيع مهمة قرار بشري (عميل + سعر + مصمم)، فبنرجّع العدد بس عشان الأدمن
   // يشوفه في نفس اللحظة ويتصرّف — مش بننقلها لحد من وراه.
+  // المرتب الثابت مش بيتصفّر بالتعطيل — المحاسبة ولوحة المودريتورز بيحسبوه كامل لحد ما
+  // الأدمن يصفّره بإيده (قرار الشهور الجزئية يدوي). بنرجّع الرقم عشان يبان في نفس اللحظة.
+  let fixedSalary: number | null = null;
   let openTasks: number | null = null;
   if (!isActive) {
+    try {
+      const u = (await db.collection('users').doc(uid).get()).data() || {};
+      const fs = Number(u.fixedSalary) || 0;
+      fixedSalary = fs > 0 && u.salaryType !== 'percentage' ? fs : null;
+    } catch { /* non-fatal */ }
     try {
       const OPEN = ['new', 'in_progress', 'revision', 'submitted', 'to_review'];
       const [asMod, asDes] = await Promise.all([
@@ -107,5 +115,5 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  return NextResponse.json({ success: true, authUpdated: true, reassigned, openTasks });
+  return NextResponse.json({ success: true, authUpdated: true, reassigned, openTasks, fixedSalary });
 }

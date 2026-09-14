@@ -548,7 +548,7 @@ export default function UsersPage() {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || data.error || 'فشل تحديث حالة المستخدم');
-    return data as { authUpdated?: boolean; openTasks?: number | null };
+    return data as { authUpdated?: boolean; openTasks?: number | null; fixedSalary?: number | null };
   }, []);
 
   const runToggle = useCallback(
@@ -558,13 +558,15 @@ export default function UsersPage() {
         const data = await setActiveApi(u.id, nextActive);
         // مهام مفتوحة باسم الموظف اللي اتعطّل — التوزيع قرار بشري، فبنقولها للأدمن هنا وحالًا.
         const openTasksNote = !nextActive && data.openTasks ? ` ⚠️ عنده ${data.openTasks} مهمة مفتوحة محتاجة إعادة توزيع.` : '';
+        // المحاسبة بتحسب المرتب الثابت كامل لحد ما يتصفّر من ملف الموظف.
+        const salaryNote = !nextActive && data.fixedSalary ? ` 💰 لسه في ملفه مرتب ثابت ${Math.round(data.fixedSalary).toLocaleString('en-US')} ج — المحاسبة هتحسبه لحد ما تصفّره من ملفه.` : '';
         toast({
           title: 'تم التحديث',
           description:
             data.authUpdated === false
               ? `تم ${nextActive ? 'تفعيل' : 'تعطيل'} ${u.name}، لكن تعذّر تحديث حساب الدخول — برجاء إعادة المحاولة.`
-              : `تم ${nextActive ? 'تفعيل' : 'تعطيل'} ${u.name} بنجاح${openTasksNote}`,
-          variant: data.authUpdated === false ? 'destructive' : openTasksNote ? 'destructive' : 'default',
+              : `تم ${nextActive ? 'تفعيل' : 'تعطيل'} ${u.name} بنجاح${openTasksNote}${salaryNote}`,
+          variant: data.authUpdated === false ? 'destructive' : (openTasksNote || salaryNote) ? 'destructive' : 'default',
         });
       } catch (error: any) {
         toast({ variant: 'destructive', title: 'فشل', description: error.message });
