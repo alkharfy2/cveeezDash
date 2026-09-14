@@ -278,7 +278,8 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
     const phone = channel === 'official' ? phoneKey(id) : phoneKey(c.clientPhone);
     const taskOwner = paidModByConv.get(id) || (phone ? paidModByPhone.get(phone) : undefined) || '';
     const converted = stage === 'sold' || !!taskOwner;
-    const lost = !converted && nowMs - toMs(c.firstMessageAt) > lostAfterMs;
+    // «ضاعت» = مرّت المهلة، أو المرحلة نفسها بتقول خسارة (استرجاع/إيقاف رسايل/سكوت 30 يوم) — ما نستناش المهلة.
+    const lost = !converted && (stage === 'lost' || nowMs - toMs(c.firstMessageAt) > lostAfterMs);
     const camp = c.campaign as { campaignName?: string; adName?: string } | undefined;
     const source = channel === 'official'
       ? (camp?.campaignName || camp?.adName || (c.source === 'ad' || c.entryPoint === 'ctwa' ? 'إعلان (غير محدد)' : SOURCE_LABEL[String(c.source || '')] || String(c.source || 'مباشر')))
@@ -306,7 +307,11 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
     if (!kept) { byPhone.set(l.phone, l); leads.push(l); continue; }
     duplicateConversations++;
     // البيع المسجّل على المحادثة المكرّرة (ownerLocked من غير مهمة بنفس الرقم) ما يضيعش — وصاحبه معاه.
-    if (l.converted && !kept.converted) { kept.converted = true; kept.lost = false; kept.uid = l.uid || kept.uid; }
+    if (l.converted && !kept.converted) {
+      kept.converted = true; kept.lost = false;
+      // القناة والمصدر بتوع البيعة هما اللي يتسجّلوا — مش بتوع المحادثة اللي ما اتباعتش.
+      if (l.uid) { kept.uid = l.uid; kept.channel = l.channel; kept.source = l.source; }
+    }
     // «ضاعت» بتتحسب من أول ما العميل ظهر — لو المحتفظ بيها أحدث، خد الأقدم كبداية.
     if (l.firstMs && (!kept.firstMs || l.firstMs < kept.firstMs)) { kept.firstMs = l.firstMs; kept.lost = !kept.converted && nowMs - l.firstMs > lostAfterMs; }
   }
@@ -514,8 +519,10 @@ export function stripPay(r: CockpitResponse): CockpitResponse {
     payVisible: false,
     // الترتيب بالصافي كان بيوصل لغير الأدمن وهو نفسه معلومة عن المرتب — بنرتّب بالإيراد بعد الرسايل.
     moderators: r.moderators
-      .map((m) => ({ ...m, pay: null, economics: { ...m.economics, miscShare: null, net: null } }))
+      // نوع المرتب و«متعطّل ولسه بيقبض» معلومات مرتب برضه — بتتشال.
+      .map((m) => ({ ...m, pay: null, salaryType: '', paidWhileInactive: false, economics: { ...m.economics, miscShare: null, net: null } }))
       .sort((a, b) => (b.tasks.revenue - b.economics.leadCost) - (a.tasks.revenue - a.economics.leadCost)),
-    company: { ...r.company, moderatorPay: null, designerPay: null, net: null, netUsingActualAds: null },
+    // مصاريف المحاسبة (إعلان فعلي/نثرية) أدمن-فقط زي صفحة المحاسبة نفسها.
+    company: { ...r.company, moderatorPay: null, designerPay: null, net: null, netUsingActualAds: null, adSpendSaved: null, miscExpenses: 0 },
   };
 }

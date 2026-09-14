@@ -5,8 +5,8 @@ import { buildAdminOverview, type AdminOverview } from '@/lib/server/admin-overv
 
 export const maxDuration = 30;
 
-// نفس الأدوار اللي كانت بتشوف AdminDashboard (dashboard/page.tsx بيوجّه admin/team_leader/managers له).
-const VIEWER_ROLES = new Set(['admin', 'team_leader', 'moderator_manager', 'designer_manager']);
+// AdminDashboard بيتعرض للأدمن بس (dashboard/page.tsx) — الـ API بنفس الحد: الفواتير وإيراد الشركة كله.
+const VIEWER_ROLES = new Set(['admin']);
 
 // كاش قصير في الذاكرة: الصفحة الرئيسية بتتفتح كتير في اليوم من كذا أدمن، والأرقام
 // «كل الوقت» ما بتتغيّرش بالثانية. 60 ثانية كفاية وبتشيل 90%+ من التجميعات.

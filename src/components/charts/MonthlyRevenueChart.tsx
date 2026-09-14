@@ -13,6 +13,7 @@ import {
 } from 'recharts';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import type { AdminOverview, MonthBucket } from '@/lib/server/admin-overview';
+import { businessYmd } from '@/lib/tz';
 
 interface MonthlyRevenueChartProps {
   /** مجاميع المهام لكل شهر (من aggregates السيرفر، الأقدم الأول) */
@@ -28,8 +29,8 @@ export function MonthlyRevenueChart({ monthly, invoices }: MonthlyRevenueChartPr
       const byYm = new Map(rows.map((r) => [r.ym, r]));
       for (const inv of invoices) {
         if (!inv.issueDateMs) continue;
-        const d = new Date(inv.issueDateMs);
-        const row = byYm.get(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+        // شهر القاهرة زي سلال السيرفر — مش شهر متصفح الأدمن.
+        const row = byYm.get(businessYmd(inv.issueDateMs).slice(0, 7));
         if (!row) continue;
         row.total += inv.total;
         row.paid += inv.paidAmount;

@@ -168,7 +168,15 @@ export default function AdminDashboard({ user }: { user: UserType }) {
     }
   }, []);
 
-  useEffect(() => { void load(false); }, [load]);
+  // الصفحة كانت حيّة (listeners) — التاب بيفضل مفتوح ساعات. تحديث كل 5 دقايق + لما التاب يرجع
+  // للواجهة (الكاش على السيرفر 60 ثانية فالتكلفة قراءة واحدة تقريبًا).
+  useEffect(() => {
+    void load(false);
+    const timer = setInterval(() => { if (document.visibilityState === 'visible') void load(false); }, 5 * 60_000);
+    const onVisible = () => { if (document.visibilityState === 'visible') void load(false); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
+  }, [load]);
 
   // حساب الإحصائيات
   const statistics = useMemo(() => {

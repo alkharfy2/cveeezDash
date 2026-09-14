@@ -20,7 +20,6 @@ export type TaskStatus = 'new' | 'in_progress' | 'submitted' | 'to_review' | 're
 const STATUSES: TaskStatus[] = ['new', 'in_progress', 'submitted', 'to_review', 'revision', 'rejected', 'done', 'cancelled'];
 const OPEN: TaskStatus[] = ['new', 'in_progress', 'submitted', 'to_review', 'revision'];
 const CLOSED_NOT_DONE: TaskStatus[] = ['cancelled', 'rejected'];
-const DAY_MS = 86_400_000;
 
 export interface LiteTask {
   id: string; taskId: string; clientName: string; status: string; priority: string;
@@ -82,7 +81,8 @@ export async function buildAdminOverview(db: Firestore, nowMs = Date.now()): Pro
   const ym = businessYmd(nowMs).slice(0, 7);
   const monthStart = businessStartOfDayMsForYmd(`${ym}-01`);
   const todayStart = businessStartOfDayMs(nowMs);
-  const yesterdayStart = businessStartOfDayMs(todayStart - DAY_MS);
+  // مش «−24 ساعة»: يوم تغيير التوقيت الصيفي طوله 23 أو 25 ساعة، وطرح يوم كامل كان يرجّع يومين.
+  const yesterdayStart = businessStartOfDayMs(todayStart - 1);
   // أول الشهر «أمبارح» يبقى في الشهر اللي فات — النافذة لازم تشمله عشان مقارنة «عن أمبارح» ما تطلعش صفر
   const windowStart = Math.min(monthStart, yesterdayStart);
 
@@ -109,7 +109,7 @@ export async function buildAdminOverview(db: Firestore, nowMs = Date.now()): Pro
     // مدفوع المكتملة = مدفوع الكل (aggregate بالفهرس الرباعي) − مدفوع المفتوحة (51 مستند عندنا أصلًا)
     // − مدفوع الملغية/المرفوضة (~20 مستند). sum مباشر على status==done كان هيحتاج فهرس جديد.
     tasks.where('createdAt', '>=', Timestamp.fromMillis(0)).aggregate(MONEY_SUMS).get().then((r) => num(r.data().paid)),
-    tasks.where('status', 'in', CLOSED_NOT_DONE).select('financialPaid').get(),
+    tasks.where('status', 'in', CLOSED_NOT_DONE).select('financialPaid', 'createdAt').get(),
     // إيراد الشهر بالتعريف القديم: done + completedAt في الشهر (فهرس status+completedAt موجود؛ ~130 مستند)
     tasks.where('status', '==', 'done').where('completedAt', '>=', Timestamp.fromMillis(monthStart)).select('financialPaid').get(),
     (async () => {
@@ -179,7 +179,10 @@ export async function buildAdminOverview(db: Firestore, nowMs = Date.now()): Pro
   const byStatus = Object.fromEntries(STATUSES.map((s, i) => [s, statusCounts[i]])) as Record<TaskStatus, number>;
   const openTasks = openSnap.docs.map((d) => lite(d.id, d.data()));
   const sumPaid = (rows: Array<{ financialPaid: number }>) => rows.reduce((a, r) => a + r.financialPaid, 0);
-  const revenueDoneAllTime = paidAll - sumPaid(openTasks) - sumPaid(closedNotDoneSnap.docs.map((d) => ({ financialPaid: num(d.data().financialPaid) })));
+  // الطرح لازم يكون على نفس المجتمع بتاع الـ aggregate (اللي ليه createdAt) — مستند من غيره ما دخلش في paidAll أصلًا.
+  const revenueDoneAllTime = paidAll
+    - sumPaid(openTasks.filter((t) => t.createdAtMs > 0))
+    - sumPaid(closedNotDoneSnap.docs.filter((d) => toMs(d.data().createdAt) > 0).map((d) => ({ financialPaid: num(d.data().financialPaid) })));
   let completedPaid = 0;
   for (const d of completedMonthSnap.docs) completedPaid += num(d.data().financialPaid);
 

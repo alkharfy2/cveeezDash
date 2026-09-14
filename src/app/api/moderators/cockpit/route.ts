@@ -39,8 +39,12 @@ export async function GET(request: NextRequest) {
     const ttl = month === nowYm ? TTL_CURRENT_MS : TTL_PAST_MS;
     const fresh = request.nextUrl.searchParams.get('fresh') === '1';
     const hit = cache.get(month);
+    // الكاش per-instance: لو الأدمن غيّر الإعدادات على instance تانية، الـ cache.clear() هناك ما يوصلناش.
+    // قراءة واحدة لمستند الإعدادات في كل طلب بتحسم الموضوع بدل ما الأرقام تفضل قديمة 10 دقايق.
+    const settings = hit ? await loadCockpitSettings(getAdminDb()) : null;
+    const sameSettings = !!hit && !!settings && settings.leadCostEgp === hit.data.settings.leadCostEgp && settings.lostAfterDays === hit.data.settings.lostAfterDays;
     let data: CockpitResponse;
-    if (hit && !fresh && Date.now() - hit.at < ttl) {
+    if (hit && !fresh && sameSettings && Date.now() - hit.at < ttl) {
       data = hit.data;
     } else {
       data = await buildModeratorCockpit(getAdminDb(), month);
