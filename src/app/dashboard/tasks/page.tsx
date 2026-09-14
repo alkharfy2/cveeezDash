@@ -171,6 +171,12 @@ export default function MyTasksPage() {
       setUnlinkedOnly(true);
       setCurrentPage(1);
     }
+    // الصفحة الرئيسية بتعدّ الشهر بس — نفس النافذة هنا عشان الرقم اللي اتضغط عليه هو اللي يظهر
+    const createdFromParam = searchParams?.get('createdFrom');
+    if (createdFromParam && /^\d{4}-\d{2}-\d{2}$/.test(createdFromParam)) {
+      setCreatedFrom(createdFromParam);
+      setCurrentPage(1);
+    }
   }, [searchParams]);
 
   // Bulk Operations

@@ -12,39 +12,25 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import type { Task, User } from '@/lib/types';
+import type { DesignerRow } from '@/lib/server/admin-overview';
 
 interface DesignersPerformanceChartProps {
-  tasks: Task[];
-  designers: User[];
+  /** عدّادات كل مصمم (من count() السيرفر، مرتّبة بالإجمالي) */
+  designers: DesignerRow[];
 }
 
-export function DesignersPerformanceChart({ tasks, designers }: DesignersPerformanceChartProps) {
-  const chartData = useMemo(() => {
-    // حساب أداء كل مصمم
-    const performanceData = designers.map((designer) => {
-      const designerTasks = tasks.filter((task) => task.designerId === designer.uid);
-
-      const totalTasks = designerTasks.length;
-      const completedTasks = designerTasks.filter((task) => task.status === 'done').length;
-      const inProgressTasks = designerTasks.filter((task) => task.status === 'in_progress').length;
-      const pendingTasks = designerTasks.filter((task) => task.status === 'new').length;
-
-      const completionRate = totalTasks > 0 ? (completedTasks / totalTasks) * 100 : 0;
-
-      return {
-        name: designer.name || designer.email,
-        'إجمالي': totalTasks,
-        'مكتمل': completedTasks,
-        'قيد التنفيذ': inProgressTasks,
-        'قيد الانتظار': pendingTasks,
-        completionRate,
-      };
-    });
-
-    // ترتيب حسب الإجمالي
-    return performanceData.sort((a, b) => b['إجمالي'] - a['إجمالي']);
-  }, [tasks, designers]);
+export function DesignersPerformanceChart({ designers }: DesignersPerformanceChartProps) {
+  const chartData = useMemo(
+    () => designers.map((d) => ({
+      name: d.name,
+      'إجمالي': d.total,
+      'مكتمل': d.done,
+      'قيد التنفيذ': d.inProgress,
+      'قيد الانتظار': d.pending,
+      completionRate: d.total > 0 ? (d.done / d.total) * 100 : 0,
+    })),
+    [designers],
+  );
 
   if (chartData.length === 0 || chartData.every((d) => d['إجمالي'] === 0)) {
     return (

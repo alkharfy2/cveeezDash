@@ -41,6 +41,8 @@ export const translations: Record<Language, Record<string, string>> = {
     'common.back': 'رجوع',
     'common.egp': 'جنيه',
     'common.view_all': 'عرض الكل',
+    'common.refresh': 'تحديث',
+    'common.retry': 'إعادة المحاولة',
 
     // Dashboard
     'dashboard.admin': 'لوحة تحكم المدير',
@@ -71,6 +73,9 @@ export const translations: Record<Language, Record<string, string>> = {
     'dashboard.unlinked_payments': 'مهام بدون رسالة دفع',
     'dashboard.unlinked_payments_short': 'بدون رسالة دفع',
     'dashboard.unlinked_payments_alert': 'مهام بمبلغ مدفوع غير مربوطة برسالة دفع — راجِعها',
+    'dashboard.unlinked_payments_month': 'مهام الشهر ده بمبلغ مدفوع غير مربوطة برسالة دفع — راجِعها',
+    'dashboard.last_updated': 'آخر تحديث',
+    'dashboard.load_failed': 'تعذّر تحميل الأرقام',
     'dashboard.system_overview': 'نظرة شاملة على النظام.',
     'dashboard.client_subtitle': 'تابع حالة مهامك وطلباتك.',
     'dashboard.team_subtitle': 'تابع أداء فريقك ومهامهم.',
@@ -460,6 +465,8 @@ export const translations: Record<Language, Record<string, string>> = {
     'common.back': 'Back',
     'common.egp': 'EGP',
     'common.view_all': 'View All',
+    'common.refresh': 'Refresh',
+    'common.retry': 'Retry',
 
     // Dashboard
     'dashboard.admin': 'Admin Dashboard',
@@ -490,6 +497,9 @@ export const translations: Record<Language, Record<string, string>> = {
     'dashboard.unlinked_payments': 'Tasks without payment message',
     'dashboard.unlinked_payments_short': 'No payment message',
     'dashboard.unlinked_payments_alert': 'Paid tasks not linked to a payment message — review them',
+    'dashboard.unlinked_payments_month': 'Paid tasks this month not linked to a payment message — review them',
+    'dashboard.last_updated': 'Last updated',
+    'dashboard.load_failed': 'Could not load the numbers',
     'dashboard.system_overview': 'Full system overview.',
     'dashboard.client_subtitle': 'Track your tasks and requests.',
     'dashboard.team_subtitle': "Track your team's performance and tasks.",

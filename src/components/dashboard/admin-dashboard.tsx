@@ -1,12 +1,12 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { useFirestore, useCollection } from '@/firebase';
-import { collection, query, Timestamp } from 'firebase/firestore';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { statusLabelKey } from '@/lib/status-labels';
-import type { Task, User as UserType, Invoice, Client } from '@/lib/types';
+import { apiFetch } from '@/lib/api-client';
+import type { User as UserType } from '@/lib/types';
+import type { AdminOverview } from '@/lib/server/admin-overview';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -33,11 +33,13 @@ import {
   Megaphone,
   ArrowUp,
   ArrowDown,
+  RefreshCw,
 } from 'lucide-react';
 import Link from 'next/link';
 import { formatDistanceToNow } from 'date-fns';
 import { ar } from 'date-fns/locale';
-import { startOfMonth, startOfDay, subDays, getDate, getDaysInMonth } from 'date-fns';
+import { getDate, getDaysInMonth } from 'date-fns';
+import { businessYmd, formatBusinessTime } from '@/lib/tz';
 const TasksStatusChart = dynamic(() => import('@/components/charts/TasksStatusChart').then(m => m.TasksStatusChart), { ssr: false });
 const MonthlyRevenueChart = dynamic(() => import('@/components/charts/MonthlyRevenueChart').then(m => m.MonthlyRevenueChart), { ssr: false });
 const DesignersPerformanceChart = dynamic(() => import('@/components/charts/DesignersPerformanceChart').then(m => m.DesignersPerformanceChart), { ssr: false });
@@ -140,46 +142,37 @@ function TrendCard({ title, value, icon: Icon, color, previousValue, currentValu
 // ─── MONTHLY_TARGET ─────────────────────────────────────────
 const MONTHLY_TASK_TARGET = 500;
 
+/**
+ * الأرقام كلها بتيجي من /api/dashboard/admin-overview (aggregates + استعلامات محدودة، كاش 60 ث)
+ * بدل 4 listeners حيّة كانت بتقرا كل المهام (2,600) والعملاء (8,500) والفواتير والمستخدمين مع كل فتح.
+ * نفس التعريفات القديمة بالظبط — مكتوبة على كل رقم تحت.
+ */
 export default function AdminDashboard({ user }: { user: UserType }) {
-  const firestore = useFirestore();
   const { t } = useLanguage();
   const [adSpend, setAdSpend] = useState<number>(0);
+  const [data, setData] = useState<AdminOverview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
-  // جلب جميع المستخدمين
-  const usersQuery = useMemo(() => {
-    if (!firestore) return null;
-    return query(collection(firestore, 'users'));
-  }, [firestore]);
+  const load = useCallback(async (fresh: boolean) => {
+    setRefreshing(true);
+    setError(null);
+    try {
+      const res = await apiFetch(`/api/dashboard/admin-overview${fresh ? '?fresh=1' : ''}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setData((await res.json()) as AdminOverview);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
 
-  const { data: users, loading: usersLoading } = useCollection<UserType>(usersQuery);
-
-  // جلب جميع المهام
-  const tasksQuery = useMemo(() => {
-    if (!firestore) return null;
-    return query(collection(firestore, 'tasks'));
-  }, [firestore]);
-
-  const { data: tasks, loading: tasksLoading } = useCollection<Task>(tasksQuery);
-
-  // جلب جميع العملاء من جدول clients
-  const clientsQuery = useMemo(() => {
-    if (!firestore) return null;
-    return query(collection(firestore, 'clients'));
-  }, [firestore]);
-
-  const { data: clients, loading: clientsLoading } = useCollection<Client>(clientsQuery);
-
-  // جلب جميع الفواتير
-  const invoicesQuery = useMemo(() => {
-    if (!firestore) return null;
-    return query(collection(firestore, 'invoices'));
-  }, [firestore]);
-
-  const { data: invoices, loading: invoicesLoading } = useCollection<Invoice>(invoicesQuery);
+  useEffect(() => { void load(false); }, [load]);
 
   // حساب الإحصائيات
   const statistics = useMemo(() => {
-    if (!users || !tasks) {
+    if (!data) {
       return {
         totalUsers: 0,
         designers: 0,
@@ -202,124 +195,51 @@ export default function AdminDashboard({ user }: { user: UserType }) {
       };
     }
 
-    // إحصائيات المستخدمين
-    const designers = users.filter((u) => u.role === 'designer').length;
-    const moderators = users.filter((u) => u.role === 'moderator').length;
+    const now = Date.now();
+    const paidInvoices = data.invoices.filter((inv) => inv.status === 'paid');
 
-    // عدد العملاء الفعليين من جدول clients
-    const clientsCount = clients?.length || 0;
+    // الإيرادات = المدفوع على المهام المكتملة + الفواتير المدفوعة
+    const totalRevenue = data.tasks.revenueDoneAllTime + paidInvoices.reduce((s, inv) => s + inv.paidAmount, 0);
 
-    // إحصائيات المهام
-    const newTasks = tasks.filter((t) => t.status === 'new').length;
-    const inProgressTasks = tasks.filter((t) => t.status === 'in_progress').length;
-    const completedTasks = tasks.filter((t) => t.status === 'done').length;
+    // إيرادات الشهر الحالي: مهام اتقفلت done الشهر ده (completedAt) + فواتير اتدفعت الشهر ده
+    const monthlyRevenue =
+      data.tasks.completedThisMonth.paid +
+      paidInvoices.filter((inv) => inv.paidDateMs >= data.bounds.monthStartMs).reduce((s, inv) => s + inv.paidAmount, 0);
 
-    // الإيرادات من المهام المكتملة
-    const tasksRevenue = tasks
-      .filter((t) => t.status === 'done')
-      .reduce((sum, t) => sum + (t.financialPaid || 0), 0);
+    const completedTasks = data.tasks.byStatus.done;
+    const completionRate = data.tasks.total > 0 ? Math.round((completedTasks / data.tasks.total) * 100) : 0;
 
-    // الإيرادات من الفواتير المدفوعة
-    const invoicesRevenue = invoices
-      ? invoices
-          .filter((inv: any) => inv.status === 'paid')
-          .reduce((sum: number, inv: any) => sum + (inv.paidAmount || 0), 0)
-      : 0;
-
-    // إجمالي الإيرادات = المهام + الفواتير
-    const totalRevenue = tasksRevenue + invoicesRevenue;
-
-    // إيرادات الشهر الحالي
-    const now = new Date();
-    const monthStart = startOfMonth(now);
-
-    // من المهام المكتملة في الشهر
-    const tasksMonthlyRevenue = tasks
-      .filter((t) => {
-        if (t.status !== 'done' || !t.completedAt) return false;
-        const completedDate = t.completedAt instanceof Timestamp ? t.completedAt.toDate() : new Date(t.completedAt);
-        return completedDate >= monthStart;
-      })
-      .reduce((sum, t) => sum + (t.financialPaid || 0), 0);
-
-    // من الفواتير المدفوعة في الشهر
-    const invoicesMonthlyRevenue = invoices
-      ? invoices
-          .filter((inv: any) => {
-            if (inv.status !== 'paid' || !inv.paidDate) return false;
-            const paidDate = inv.paidDate instanceof Timestamp ? inv.paidDate.toDate() : new Date(inv.paidDate);
-            return paidDate >= monthStart;
-          })
-          .reduce((sum: number, inv: any) => sum + (inv.paidAmount || 0), 0)
-      : 0;
-
-    const monthlyRevenue = tasksMonthlyRevenue + invoicesMonthlyRevenue;
-
-    // معدل الإكمال
-    const completionRate = tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 0;
-
-    // المهام المتأخرة
-    const overdueTasks = tasks.filter((t) => {
-      if (['done', 'cancelled'].includes(t.status)) return false;
-      const dueDate = t.dueDate instanceof Timestamp ? t.dueDate.toDate() : new Date(t.dueDate);
-      return dueDate < now;
-    }).length;
-
-    // إحصائيات تقييم العملاء
-    const tasksWithFeedback = tasks.filter((t) => t.clientFeedback?.rating);
-    const feedbackCount = tasksWithFeedback.length;
-    const feedbackAvg = feedbackCount > 0
-      ? Math.round((tasksWithFeedback.reduce((sum, t) => sum + (t.clientFeedback?.rating || 0), 0) / feedbackCount) * 10) / 10
-      : 0;
-    const feedbackExcellent = tasksWithFeedback.filter((t) => (t.clientFeedback?.rating || 0) >= 5).length;
-    const feedbackGood = tasksWithFeedback.filter((t) => { const r = t.clientFeedback?.rating || 0; return r >= 3 && r < 5; }).length;
-    const feedbackPoor = tasksWithFeedback.filter((t) => (t.clientFeedback?.rating || 0) < 3).length;
-
-    // تقييمات حسب المشرف
-    const modMap = new Map<string, { name: string; total: number; count: number }>();
-    for (const t of tasksWithFeedback) {
-      const modId = t.moderatorId || 'unknown';
-      const modUser = users.find((u) => u.id === modId);
-      const modName = modUser?.name || 'غير محدد';
-      const existing = modMap.get(modId) || { name: modName, total: 0, count: 0 };
-      existing.total += t.clientFeedback?.rating || 0;
-      existing.count += 1;
-      modMap.set(modId, existing);
-    }
-    const moderatorFeedback = Array.from(modMap.values())
-      .map((m) => ({ name: m.name, avg: Math.round((m.total / m.count) * 10) / 10, count: m.count }))
-      .sort((a, b) => b.avg - a.avg);
+    // المهام المتأخرة: مفتوحة وموعدها الفعلي فات
+    const overdueTasks = data.openTasks.filter((tk) => tk.dueDateMs > 0 && tk.dueDateMs < now).length;
 
     return {
-      totalUsers: users.length,
-      designers,
-      moderators,
-      clients: clientsCount,
-      totalTasks: tasks.length,
-      newTasks,
-      inProgressTasks,
+      totalUsers: data.users.total,
+      designers: data.users.designers,
+      moderators: data.users.moderators,
+      clients: data.users.clients,
+      totalTasks: data.tasks.total,
+      newTasks: data.tasks.byStatus.new,
+      inProgressTasks: data.tasks.byStatus.in_progress,
       completedTasks,
       totalRevenue,
       monthlyRevenue,
       completionRate,
       overdueTasks,
-      feedbackAvg,
-      feedbackCount,
-      feedbackExcellent,
-      feedbackGood,
-      feedbackPoor,
-      moderatorFeedback,
+      feedbackAvg: data.feedback.avg,
+      feedbackCount: data.feedback.count,
+      feedbackExcellent: data.feedback.excellent,
+      feedbackGood: data.feedback.good,
+      feedbackPoor: data.feedback.poor,
+      moderatorFeedback: data.feedback.byModerator,
     };
-  }, [users, tasks, clients, invoices]);
+  }, [data]);
 
   // ─── Revenue Forecasting Data ─────────────────────────────
   const forecastData = useMemo(() => {
-    if (!tasks) return null;
+    if (!data) return null;
 
     const now = new Date();
-    const monthStart = startOfMonth(now);
-    const todayStart = startOfDay(now);
-    const yesterdayStart = startOfDay(subDays(now, 1));
+    const { monthStartMs, todayStartMs, yesterdayStartMs } = data.bounds;
 
     // حساب أيام العمل المتبقية (بدون الجمعة)
     const daysInMonth = getDaysInMonth(now);
@@ -332,13 +252,10 @@ export default function AdminDashboard({ user }: { user: UserType }) {
     const workDaysRemaining = Math.max(0, Math.round(daysRemaining * (6 / 7)));
     const totalWorkDays = workDaysPassed + workDaysRemaining;
 
-    // تاسكات الشهر الحالي
-    const monthTasks = tasks.filter(t => {
-      const created = t.createdAt instanceof Timestamp ? t.createdAt.toDate() : new Date(t.createdAt);
-      return created >= monthStart;
-    });
+    // تاسكات الشهر الحالي (حسب createdAt، حدود القاهرة من السيرفر)
+    const monthTasks = data.windowTasks.filter((tk) => tk.createdAtMs >= monthStartMs);
 
-    const monthCompleted = monthTasks.filter(t => t.status === 'done').length;
+    const monthCompleted = monthTasks.filter((tk) => tk.status === 'done').length;
     const monthTotal = monthTasks.length;
 
     // المعدلات
@@ -353,30 +270,20 @@ export default function AdminDashboard({ user }: { user: UserType }) {
     else if (forecast < MONTHLY_TASK_TARGET * 0.9) progressColor = 'yellow';
 
     // تاسكات اليوم
-    const todayTasks = tasks.filter(t => {
-      const created = t.createdAt instanceof Timestamp ? t.createdAt.toDate() : new Date(t.createdAt);
-      return created >= todayStart;
-    });
-
-    const todayCompleted = todayTasks.filter(t => t.status === 'done').length;
-    const todayRevenue = todayTasks.reduce((sum, t) => sum + (t.financialTotal || 0), 0);
-    const todayOverdue = tasks.filter(t => {
-      if (['done', 'cancelled'].includes(t.status)) return false;
-      const due = t.dueDate instanceof Timestamp ? t.dueDate.toDate() : new Date(t.dueDate);
-      return due < now;
-    }).length;
+    const todayTasks = data.windowTasks.filter((tk) => tk.createdAtMs >= todayStartMs);
+    const todayCompleted = todayTasks.filter((tk) => tk.status === 'done').length;
+    const todayRevenue = todayTasks.reduce((sum, tk) => sum + tk.financialTotal, 0);
 
     // تاسكات أمبارح
-    const yesterdayTasks = tasks.filter(t => {
-      const created = t.createdAt instanceof Timestamp ? t.createdAt.toDate() : new Date(t.createdAt);
-      return created >= yesterdayStart && created < todayStart;
-    });
-
-    const yesterdayCompleted = yesterdayTasks.filter(t => t.status === 'done').length;
-    const yesterdayRevenue = yesterdayTasks.reduce((sum, t) => sum + (t.financialTotal || 0), 0);
+    const yesterdayTasks = data.windowTasks.filter((tk) => tk.createdAtMs >= yesterdayStartMs && tk.createdAtMs < todayStartMs);
+    const yesterdayCompleted = yesterdayTasks.filter((tk) => tk.status === 'done').length;
+    const yesterdayRevenue = yesterdayTasks.reduce((sum, tk) => sum + tk.financialTotal, 0);
 
     // إيرادات الشهر
-    const monthRevenue = monthTasks.reduce((sum, t) => sum + (t.financialTotal || 0), 0);
+    const monthRevenue = monthTasks.reduce((sum, tk) => sum + tk.financialTotal, 0);
+
+    // مهام الشهر بمبلغ مدفوع غير مربوطة برسالة دفع (الشهر بس — الكل = 1,740 مهمة قديمة قبل الربط، مش قابلة للتصرّف)
+    const unlinked = monthTasks.filter((tk) => tk.financialPaid > 0 && !tk.hasLinkedPayment).length;
 
     // ROI
     const costPerTask = adSpend > 0 && monthTotal > 0 ? Math.round(adSpend / monthTotal) : 0;
@@ -396,44 +303,21 @@ export default function AdminDashboard({ user }: { user: UserType }) {
       todayTasksCount: todayTasks.length,
       todayCompleted,
       todayRevenue,
-      todayOverdue,
+      todayOverdue: statistics.overdueTasks,
       yesterdayTasksCount: yesterdayTasks.length,
       yesterdayCompleted,
       yesterdayRevenue,
       monthRevenue,
+      unlinked,
       costPerTask,
       avgRevenuePerTask,
       netProfit,
       roi,
     };
-  }, [tasks, adSpend]);
+  }, [data, adSpend, statistics.overdueTasks]);
 
   // صلاحيات الـ Widgets
   const showROI = user?.role === 'admin' || user?.role === 'team_leader';
-
-  // أحدث المهام
-  const recentTasks = useMemo(() => {
-    if (!tasks) return [];
-    return [...tasks]
-      .sort((a, b) => {
-        const aDate = a.createdAt instanceof Timestamp ? a.createdAt.toDate() : new Date(a.createdAt);
-        const bDate = b.createdAt instanceof Timestamp ? b.createdAt.toDate() : new Date(b.createdAt);
-        return bDate.getTime() - aDate.getTime();
-      })
-      .slice(0, 5);
-  }, [tasks]);
-
-  // أحدث المستخدمين
-  const recentUsers = useMemo(() => {
-    if (!users) return [];
-    return [...users]
-      .sort((a, b) => {
-        const aDate = a.createdAt instanceof Timestamp ? a.createdAt.toDate() : new Date(a.createdAt);
-        const bDate = b.createdAt instanceof Timestamp ? b.createdAt.toDate() : new Date(b.createdAt);
-        return bDate.getTime() - aDate.getTime();
-      })
-      .slice(0, 5);
-  }, [users]);
 
   const getStatusColor = (status: string) => {
     const colors: Record<string, string> = {
@@ -464,9 +348,23 @@ export default function AdminDashboard({ user }: { user: UserType }) {
     return colors[role] || 'bg-gray-100 text-gray-800';
   };
 
-  if (usersLoading || tasksLoading || clientsLoading || invoicesLoading) {
+  if (!data) {
+    if (error) {
+      return (
+        <div className="rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 p-6 text-center space-y-3">
+          <p className="text-sm text-red-800 dark:text-red-300">{t('dashboard.load_failed')} — {error}</p>
+          <Button variant="outline" size="sm" onClick={() => void load(true)} disabled={refreshing}>
+            <RefreshCw className={`h-4 w-4 mr-2 ${refreshing ? 'animate-spin' : ''}`} />
+            {t('common.retry')}
+          </Button>
+        </div>
+      );
+    }
     return <DashboardSkeleton />;
   }
+
+  const recentTasks = data.recentTasks;
+  const recentUsers = data.users.recent;
 
   return (
     <div className="space-y-6">
@@ -476,32 +374,41 @@ export default function AdminDashboard({ user }: { user: UserType }) {
           <h1 className="text-2xl sm:text-3xl font-headline font-bold">{t('dashboard.admin')}</h1>
           <p className="text-sm sm:text-base text-muted-foreground">{t('common.welcome')} {user?.name}. {t('dashboard.system_overview')}</p>
         </div>
-        <Link href="/dashboard/users" className="w-full sm:w-auto">
-          <Button className="w-full sm:w-auto">
-            <Settings className="h-4 w-4 mr-2" />
-            {t('users.title')}
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void load(true)}
+            disabled={refreshing}
+            title={`${t('dashboard.last_updated')} ${formatBusinessTime(data.generatedAt)}`}
+            className="text-muted-foreground"
+          >
+            <RefreshCw className={`h-4 w-4 mr-1 ${refreshing ? 'animate-spin' : ''}`} />
+            <span className="text-xs">{formatBusinessTime(data.generatedAt)}</span>
           </Button>
-        </Link>
+          <Link href="/dashboard/users" className="flex-1 sm:flex-none">
+            <Button className="w-full sm:w-auto">
+              <Settings className="h-4 w-4 mr-2" />
+              {t('users.title')}
+            </Button>
+          </Link>
+        </div>
       </div>
 
-      {/* تنبيه: مهام بمبلغ مدفوع غير مربوطة برسالة دفع (كل النظام) */}
-      {(() => {
-        const unlinked = (tasks || []).filter((tk) => (Number(tk.financialPaid) || 0) > 0 && !tk.linkedSmsPaymentId).length;
-        if (!unlinked) return null;
-        return (
-          <Link href="/dashboard/tasks?unlinked=1" className="block">
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 px-4 py-3 hover:bg-red-100 dark:hover:bg-red-950/50 transition-colors">
-              <div className="flex items-center gap-2">
-                <AlertCircle className="h-5 w-5 text-red-600 shrink-0" />
-                <span className="text-sm font-medium text-red-800 dark:text-red-300">
-                  {unlinked} {t('dashboard.unlinked_payments')} — {t('dashboard.unlinked_payments_alert')}
-                </span>
-              </div>
-              <span className="text-xs text-red-700 dark:text-red-300 underline whitespace-nowrap">{t('common.view')}</span>
+      {/* تنبيه: مهام الشهر بمبلغ مدفوع غير مربوطة برسالة دفع */}
+      {forecastData && forecastData.unlinked > 0 && (
+        <Link href={`/dashboard/tasks?unlinked=1&createdFrom=${businessYmd(data.bounds.monthStartMs)}`} className="block">
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 px-4 py-3 hover:bg-red-100 dark:hover:bg-red-950/50 transition-colors">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-5 w-5 text-red-600 shrink-0" />
+              <span className="text-sm font-medium text-red-800 dark:text-red-300">
+                {forecastData.unlinked} {t('dashboard.unlinked_payments')} — {t('dashboard.unlinked_payments_month')}
+              </span>
             </div>
-          </Link>
-        );
-      })()}
+            <span className="text-xs text-red-700 dark:text-red-300 underline whitespace-nowrap">{t('common.view')}</span>
+          </div>
+        </Link>
+      )}
 
       {/* ═══ Revenue Forecasting Widgets ═══ */}
       {forecastData && (
@@ -773,12 +680,7 @@ export default function AdminDashboard({ user }: { user: UserType }) {
                           رقم المهمة: #{task.taskId.slice(-8)}
                         </p>
                         <p className="text-xs text-muted-foreground">
-                          {formatDistanceToNow(
-                            task.createdAt instanceof Timestamp
-                              ? task.createdAt.toDate()
-                              : new Date(task.createdAt),
-                            { addSuffix: true, locale: ar }
-                          )}
+                          {task.createdAtMs > 0 && formatDistanceToNow(new Date(task.createdAtMs), { addSuffix: true, locale: ar })}
                         </p>
                       </div>
                       <Badge className={getStatusColor(task.status)}>
@@ -834,16 +736,13 @@ export default function AdminDashboard({ user }: { user: UserType }) {
 
       {/* الرسوم البيانية */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-        <TasksStatusChart tasks={tasks || []} />
-        <MonthlyRevenueChart tasks={tasks || []} invoices={invoices || []} months={6} />
+        <TasksStatusChart byStatus={data.tasks.byStatus} />
+        <MonthlyRevenueChart monthly={data.monthly} invoices={data.invoices} />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-        <DesignersPerformanceChart
-          tasks={tasks || []}
-          designers={(users || []).filter((u) => u.role === 'designer')}
-        />
-        <GrowthChart tasks={tasks || []} clients={clients || []} months={6} />
+        <DesignersPerformanceChart designers={data.designers} />
+        <GrowthChart monthly={data.monthly} />
       </div>
 
       {/* إيرادات الشهر */}

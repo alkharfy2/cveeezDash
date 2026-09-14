@@ -12,62 +12,37 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import type { Task, Invoice } from '@/lib/types';
-import { toDate } from '@/lib/date-utils';
+import type { AdminOverview, MonthBucket } from '@/lib/server/admin-overview';
 
 interface MonthlyRevenueChartProps {
-  tasks: Task[];
-  invoices?: Invoice[];
-  months?: number; // عدد الأشهر للعرض (افتراضي: 6)
+  /** مجاميع المهام لكل شهر (من aggregates السيرفر، الأقدم الأول) */
+  monthly: MonthBucket[];
+  /** الفواتير بتتضاف على شهر إصدارها — عددها صغير فبتتجمّع هنا */
+  invoices?: AdminOverview['invoices'];
 }
 
-export function MonthlyRevenueChart({ tasks, invoices, months = 6 }: MonthlyRevenueChartProps) {
+export function MonthlyRevenueChart({ monthly, invoices }: MonthlyRevenueChartProps) {
   const chartData = useMemo(() => {
-    // الحصول على آخر N شهر
-    const now = new Date();
-    const monthsData: Record<string, { total: number; paid: number; remaining: number }> = {};
-
-    // تهيئة الأشهر
-    for (let i = months - 1; i >= 0; i--) {
-      const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const monthKey = date.toLocaleDateString('ar-EG', { year: 'numeric', month: 'short' });
-      monthsData[monthKey] = { total: 0, paid: 0, remaining: 0 };
-    }
-
-    // حساب الإيرادات من المهام لكل شهر
-    tasks.forEach((task) => {
-      const createdDate = toDate(task.createdAt);
-      const monthKey = createdDate.toLocaleDateString('ar-EG', { year: 'numeric', month: 'short' });
-
-      if (monthsData[monthKey]) {
-        monthsData[monthKey].total += task.financialTotal || 0;
-        monthsData[monthKey].paid += task.financialPaid || 0;
-        monthsData[monthKey].remaining += task.financialRemaining || 0;
-      }
-    });
-
-    // إضافة الإيرادات من الفواتير
+    const rows = monthly.map((m) => ({ month: m.label, ym: m.ym, total: m.total, paid: m.paid, remaining: m.remaining }));
     if (invoices) {
-      invoices.forEach((invoice) => {
-        const issueDate = toDate(invoice.issueDate);
-        const monthKey = issueDate.toLocaleDateString('ar-EG', { year: 'numeric', month: 'short' });
-
-        if (monthsData[monthKey]) {
-          monthsData[monthKey].total += invoice.total || 0;
-          monthsData[monthKey].paid += invoice.paidAmount || 0;
-          monthsData[monthKey].remaining += invoice.remainingAmount || 0;
-        }
-      });
+      const byYm = new Map(rows.map((r) => [r.ym, r]));
+      for (const inv of invoices) {
+        if (!inv.issueDateMs) continue;
+        const d = new Date(inv.issueDateMs);
+        const row = byYm.get(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+        if (!row) continue;
+        row.total += inv.total;
+        row.paid += inv.paidAmount;
+        row.remaining += inv.remainingAmount;
+      }
     }
-
-    // تحويل إلى مصفوفة
-    return Object.entries(monthsData).map(([month, data]) => ({
-      month,
-      'الإجمالي': data.total,
-      'المدفوع': data.paid,
-      'المتبقي': data.remaining,
+    return rows.map((r) => ({
+      month: r.month,
+      'الإجمالي': r.total,
+      'المدفوع': r.paid,
+      'المتبقي': r.remaining,
     }));
-  }, [tasks, invoices, months]);
+  }, [monthly, invoices]);
 
   const totalRevenue = chartData.reduce((sum, item) => sum + item['الإجمالي'], 0);
 
@@ -76,7 +51,7 @@ export function MonthlyRevenueChart({ tasks, invoices, months = 6 }: MonthlyReve
       <CardHeader>
         <CardTitle>الإيرادات الشهرية</CardTitle>
         <CardDescription>
-          تتبع الإيرادات خلال آخر {months} أشهر - الإجمالي: {totalRevenue.toLocaleString()} ج.م
+          تتبع الإيرادات خلال آخر {monthly.length} أشهر - الإجمالي: {totalRevenue.toLocaleString()} ج.م
         </CardDescription>
       </CardHeader>
       <CardContent>

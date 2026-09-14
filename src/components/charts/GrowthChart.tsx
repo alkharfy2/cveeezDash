@@ -12,75 +12,40 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import type { Task, Client } from '@/lib/types';
-import { toDate } from '@/lib/date-utils';
+import type { MonthBucket } from '@/lib/server/admin-overview';
 
 interface GrowthChartProps {
-  tasks: Task[];
-  clients?: Client[];
-  months?: number;
+  /** مهام/عملاء/إيراد كل شهر (من aggregates السيرفر، الأقدم الأول) */
+  monthly: MonthBucket[];
 }
 
-export function GrowthChart({ tasks, clients, months = 6 }: GrowthChartProps) {
+export function GrowthChart({ monthly }: GrowthChartProps) {
   const chartData = useMemo(() => {
-    const now = new Date();
-    const monthsData: Record<string, { tasks: number; clients: number; revenue: number }> = {};
-
-    // تهيئة الأشهر
-    for (let i = months - 1; i >= 0; i--) {
-      const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const monthKey = date.toLocaleDateString('ar-EG', { year: 'numeric', month: 'short' });
-      monthsData[monthKey] = { tasks: 0, clients: 0, revenue: 0 };
-    }
-
-    // حساب المهام والإيرادات لكل شهر
-    tasks.forEach((task) => {
-      const createdDate = toDate(task.createdAt);
-      const monthKey = createdDate.toLocaleDateString('ar-EG', { year: 'numeric', month: 'short' });
-
-      if (monthsData[monthKey]) {
-        monthsData[monthKey].tasks++;
-        monthsData[monthKey].revenue += task.financialTotal || 0;
-      }
-    });
-
-    // حساب العملاء الجدد لكل شهر (إذا كانت البيانات متوفرة)
-    if (clients) {
-      clients.forEach((client) => {
-        const createdDate = toDate(client.createdAt);
-        const monthKey = createdDate.toLocaleDateString('ar-EG', { year: 'numeric', month: 'short' });
-
-        if (monthsData[monthKey]) {
-          monthsData[monthKey].clients++;
-        }
-      });
-    }
-
     // تحويل إلى مصفوفة مع حساب التراكم
     let cumulativeTasks = 0;
     let cumulativeClients = 0;
 
-    return Object.entries(monthsData).map(([month, data]) => {
-      cumulativeTasks += data.tasks;
-      cumulativeClients += data.clients;
+    return monthly.map((m) => {
+      cumulativeTasks += m.tasks;
+      cumulativeClients += m.clients;
 
       return {
-        month,
-        'مهام الشهر': data.tasks,
+        month: m.label,
+        'مهام الشهر': m.tasks,
         'إجمالي المهام': cumulativeTasks,
-        'عملاء جدد': data.clients,
+        'عملاء جدد': m.clients,
         'إجمالي العملاء': cumulativeClients,
-        revenue: data.revenue,
+        revenue: m.total,
       };
     });
-  }, [tasks, clients, months]);
+  }, [monthly]);
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>نمو الأعمال</CardTitle>
         <CardDescription>
-          تتبع نمو المهام والعملاء خلال آخر {months} أشهر
+          تتبع نمو المهام والعملاء خلال آخر {monthly.length} أشهر
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -118,16 +83,12 @@ export function GrowthChart({ tasks, clients, months = 6 }: GrowthChartProps) {
                       <p className="text-sm text-purple-800 font-semibold">
                         إجمالي المهام: {data['إجمالي المهام']}
                       </p>
-                      {clients && (
-                        <>
-                          <p className="text-sm text-green-600 mt-1">
-                            عملاء جدد: {data['عملاء جدد']}
-                          </p>
-                          <p className="text-sm text-green-800 font-semibold">
-                            إجمالي العملاء: {data['إجمالي العملاء']}
-                          </p>
-                        </>
-                      )}
+                      <p className="text-sm text-green-600 mt-1">
+                        عملاء جدد: {data['عملاء جدد']}
+                      </p>
+                      <p className="text-sm text-green-800 font-semibold">
+                        إجمالي العملاء: {data['إجمالي العملاء']}
+                      </p>
                       <p className="text-sm mt-1">
                         إيرادات: {data.revenue.toLocaleString()} ج.م
                       </p>
@@ -146,16 +107,14 @@ export function GrowthChart({ tasks, clients, months = 6 }: GrowthChartProps) {
               fill="url(#colorTasks)"
               strokeWidth={2}
             />
-            {clients && (
-              <Area
-                type="monotone"
-                dataKey="إجمالي العملاء"
-                stroke="#10b981"
-                fillOpacity={1}
-                fill="url(#colorClients)"
-                strokeWidth={2}
-              />
-            )}
+            <Area
+              type="monotone"
+              dataKey="إجمالي العملاء"
+              stroke="#10b981"
+              fillOpacity={1}
+              fill="url(#colorClients)"
+              strokeWidth={2}
+            />
           </AreaChart>
         </ResponsiveContainer>
       </CardContent>

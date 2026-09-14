@@ -3,54 +3,36 @@
 import { useMemo } from 'react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip } from 'recharts';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import type { Task } from '@/lib/types';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { statusLabelKey } from '@/lib/status-labels';
 
 interface TasksStatusChartProps {
-  tasks: Task[];
+  /** عدد المهام لكل حالة (من aggregates السيرفر) */
+  byStatus: Record<string, number>;
 }
 
-const COLORS = {
-  pending: '#f59e0b',     // أصفر - قيد الانتظار
-  'in-progress': '#3b82f6', // أزرق - قيد التنفيذ
-  review: '#8b5cf6',      // بنفسجي - مراجعة
-  done: '#10b981',        // أخضر - مكتمل
-  cancelled: '#ef4444',   // أحمر - ملغي
+// الحالات الحقيقية للمهام — النسخة القديمة كانت بتعدّ pending/in-progress/review اللي مش موجودين أصلًا،
+// فالرسم كان بيطلع «مكتمل + ملغي» بس.
+const COLORS: Record<string, string> = {
+  new: '#f59e0b',
+  in_progress: '#3b82f6',
+  submitted: '#06b6d4',
+  to_review: '#8b5cf6',
+  revision: '#f97316',
+  rejected: '#64748b',
+  done: '#10b981',
+  cancelled: '#ef4444',
 };
+const ORDER = ['new', 'in_progress', 'submitted', 'to_review', 'revision', 'rejected', 'done', 'cancelled'];
 
-const STATUS_LABELS = {
-  pending: 'قيد الانتظار',
-  'in-progress': 'قيد التنفيذ',
-  review: 'مراجعة',
-  done: 'مكتمل',
-  cancelled: 'ملغي',
-};
-
-export function TasksStatusChart({ tasks }: TasksStatusChartProps) {
-  const chartData = useMemo(() => {
-    // حساب عدد المهام لكل حالة
-    const statusCounts: Record<string, number> = {
-      pending: 0,
-      'in-progress': 0,
-      review: 0,
-      done: 0,
-      cancelled: 0,
-    };
-
-    tasks.forEach((task) => {
-      if (statusCounts[task.status] !== undefined) {
-        statusCounts[task.status]++;
-      }
-    });
-
-    // تحويل إلى مصفوفة للرسم البياني
-    return Object.entries(statusCounts)
-      .filter(([_, count]) => count > 0) // إخفاء الحالات التي لا توجد بها مهام
-      .map(([status, count]) => ({
-        name: STATUS_LABELS[status as keyof typeof STATUS_LABELS],
-        value: count,
-        status,
-      }));
-  }, [tasks]);
+export function TasksStatusChart({ byStatus }: TasksStatusChartProps) {
+  const { t } = useLanguage();
+  const chartData = useMemo(
+    () => ORDER
+      .filter((status) => (byStatus[status] || 0) > 0) // إخفاء الحالات التي لا توجد بها مهام
+      .map((status) => ({ name: t(statusLabelKey(status)), value: byStatus[status], status })),
+    [byStatus, t],
+  );
 
   const totalTasks = chartData.reduce((sum, item) => sum + item.value, 0);
 
@@ -91,7 +73,7 @@ export function TasksStatusChart({ tasks }: TasksStatusChartProps) {
               {chartData.map((entry, index) => (
                 <Cell
                   key={`cell-${index}`}
-                  fill={COLORS[entry.status as keyof typeof COLORS]}
+                  fill={COLORS[entry.status]}
                 />
               ))}
             </Pie>
@@ -115,7 +97,7 @@ export function TasksStatusChart({ tasks }: TasksStatusChartProps) {
               verticalAlign="bottom"
               height={60}
               wrapperStyle={{ fontSize: '12px', lineHeight: '20px' }}
-              formatter={(value, entry: any) => {
+              formatter={(value) => {
                 const item = chartData.find(d => d.name === value);
                 return `${value} (${item?.value || 0})`;
               }}
