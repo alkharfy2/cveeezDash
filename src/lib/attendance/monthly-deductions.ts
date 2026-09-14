@@ -144,9 +144,11 @@ export async function computeEmployeeMonthSummary(params: {
     // «قاعدة أون سكرين» بتتحسب بالأكرم من الاتنين: دقايق التاب المفتوح (من النبضة)
     // أو دقايق الشغل الحقيقي المسجّلة. الشغل بيثبّت الوجود (قرار المالك) — يعني
     // موظفة كانت بترد فعلاً وقت ما النبضة وقعت مش المفروض تخسر الوقت ده.
+    // `activityMinutes` هو اللي كرون attendance-auto-checkout بيختمه فعلًا؛ الاسم القديم
+    // `activeMinutes` ما كانش بيتكتب في أي مكان، فقاعدة «الشغل بيثبّت الوجود» كانت ميتة.
     const onScreen = Math.max(
       Number(d?.onScreenMinutes) || 0,
-      Number(d?.activeMinutes) || 0,
+      Number(d?.activityMinutes) || 0,
     );
 
     return {

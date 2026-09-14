@@ -11,7 +11,7 @@
  * المحاسبة). المدراء بيشوفوا الرسايل والردود والمهام والإيراد والحضور.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, Cell, ReferenceLine,
@@ -40,7 +40,10 @@ const VIEWER_ROLES = new Set(['admin', 'team_leader', 'moderator_manager']);
 const AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 const PALETTE = ['#2563eb', '#16a34a', '#f59e0b', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c', '#4f46e5'];
 
-const egp = (n: number) => `${Math.round(n).toLocaleString('en-US')} ج`;
+const egp = (n: number) => (Number.isFinite(n) ? `${Math.round(n).toLocaleString('en-US')} ج` : '—');
+const CHANNEL_LABEL: Record<string, string> = { official: 'واتساب رسمي', gateway: 'البوابة', messenger: 'ماسنجر' };
+// نفس حد الـ API (24 شهر لورا) — الزرار بيتقفل بدل ما يرجّع 400.
+const MAX_MONTHS_BACK = 24;
 const pct = (num: number, den: number) => (den > 0 ? Math.round((num / den) * 100) : 0);
 // زمن الرد جاي من التجميع الليلي كسلال (≈ منتصف السلة) — مش رقم دقيق للثانية.
 const mins = (sec: number) => (sec <= 0 ? '—' : sec < 60 ? `≈${sec} ث` : `≈${Math.round(sec / 60)} د`);
@@ -51,6 +54,7 @@ const shiftMonth = (ym: string, delta: number) => {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
 };
 const cairoYm = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit' }).format(new Date()).slice(0, 7);
+const monthsBack = (ym: string) => { const [y, m] = ym.split('-').map(Number); const [ny, nm] = cairoYm().split('-').map(Number); return (ny - y) * 12 + (nm - m); };
 
 // ─── Small building blocks ──────────────────────────────────────────────────
 
@@ -108,6 +112,9 @@ export default function ModeratorsCockpitPage() {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string>('');
   const [tab, setTab] = useState('company');
+  // ضغطتين سريعتين على «الشهر اللي قبله» = طلبين متوازيين؛ لو الأقدم رجع آخر واحد كان
+  // بيكتب فوق الأحدث والصفحة تعرض أرقام شهر تحت اسم شهر تاني.
+  const reqSeq = useRef(0);
 
   const canView = !!user && VIEWER_ROLES.has(user.role ?? '');
   useEffect(() => {
@@ -115,6 +122,7 @@ export default function ModeratorsCockpitPage() {
   }, [userLoading, user, canView, router]);
 
   const load = useCallback(async (ym: string, fresh = false) => {
+    const seq = ++reqSeq.current;
     setLoading(true); setError(null);
     const q = fresh ? '&fresh=1' : '';
     try {
@@ -122,11 +130,13 @@ export default function ModeratorsCockpitPage() {
         apiFetch(`/api/moderators/cockpit?month=${ym}${q}`).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`); return j as CockpitResponse; }),
         apiFetch(`/api/moderators/cockpit?month=${shiftMonth(ym, -1)}${q}`).then(async (r) => (r.ok ? (await r.json()) as CockpitResponse : null)).catch(() => null),
       ]);
+      if (seq !== reqSeq.current) return; // طلب أحدث سبقنا
       setData(cur); setPrev(before);
       setSelected((s) => (s && cur.moderators.some((m) => m.uid === s) ? s : (cur.moderators[0]?.uid ?? '')));
     } catch (e) {
+      if (seq !== reqSeq.current) return;
       setError(e instanceof Error ? e.message : 'تعذّر تحميل البيانات');
-    } finally { setLoading(false); }
+    } finally { if (seq === reqSeq.current) setLoading(false); }
   }, []);
 
   useEffect(() => { if (canView) void load(month); }, [canView, month, load]);
@@ -150,7 +160,7 @@ export default function ModeratorsCockpitPage() {
           <p className="text-sm text-muted-foreground">الرسايل والفلوس والحضور{data?.payVisible ? ' والمرتب' : ''} لكل مودريتور{data?.payVisible ? ' — وصافي الشركة' : ''} — في مكان واحد</p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="icon" onClick={() => setMonth((m) => shiftMonth(m, -1))} disabled={loading} title="الشهر اللي قبله"><ChevronRight className="h-4 w-4" /></Button>
+          <Button variant="outline" size="icon" onClick={() => setMonth((m) => shiftMonth(m, -1))} disabled={loading || monthsBack(month) >= MAX_MONTHS_BACK} title="الشهر اللي قبله"><ChevronRight className="h-4 w-4" /></Button>
           <div className="min-w-[130px] text-center font-semibold">{monthLabel(month)}{loading && <Loader2 className="inline h-3.5 w-3.5 mr-2 animate-spin text-muted-foreground" />}</div>
           <Button variant="outline" size="icon" disabled={isCurrentMonth || loading} onClick={() => setMonth((m) => shiftMonth(m, 1))} title="الشهر اللي بعده"><ChevronLeft className="h-4 w-4" /></Button>
           <Button variant="ghost" size="icon" onClick={() => load(month, true)} disabled={loading} title="تحديث (تجاهل الكاش)"><RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} /></Button>
@@ -370,7 +380,7 @@ function CompareTab({ data, colorByUid, onPick }: { data: CockpitResponse; color
         {chart('الإيراد المحصّل', 'فلوس دخلت من مهامه في الشهر', 'الإيراد', egp, ds((m) => m.tasks.revenue))}
         {chart('معدل التحويل %', 'رسايل اتحوّلت لبيع ÷ كل رسايله', 'التحويل', (v) => `${v}%`, ds((m) => pct(m.leads.converted, m.leads.total)))}
         {chart('الرسايل الضايعة', `بعد ${data.settings.lostAfterDays} أيام من غير بيع — التكلفة = العدد × ${data.settings.leadCostEgp} ج`, 'ضايعة', (v) => `${v} رسالة = ${egp(v * data.settings.leadCostEgp)}`, ds((m) => m.leads.lost), 'low')}
-        {chart('زمن الرد (دقايق)', 'الوسيط التقريبي — الأقل أحسن', 'دقايق', (v) => `≈${v} د`, ds((m) => Math.round(m.messages.medianResponseSec / 60)), 'low')}
+        {chart('زمن الرد (دقايق)', 'الوسيط التقريبي — الأقل أحسن (اللي مردّش مش ظاهر)', 'دقايق', (v) => `≈${v} د`, ds((m) => Math.round(m.messages.medianResponseSec / 60)).filter((d) => d.v > 0), 'low')}
         {chart('عدد الردود', 'رسايل بعتها للعملاء (رسمي + بوابة)', 'ردود', (v) => `${v}`, ds((m) => m.messages.replied))}
         {chart('ساعات الشاشة', 'إجمالي الأون سكرين في الشهر', 'ساعات', (v) => `${v} س`, ds((m) => Math.round(m.attendance.onScreenHours)))}
         {chart('أيام الغياب', 'أيام كان متوقّع يحضر ومحضرش', 'غياب', (v) => `${v} يوم`, ds((m) => m.attendance.absentDays), 'low')}
@@ -386,6 +396,11 @@ function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; prevRow?:
   const team = data.moderators;
   const admin = data.payVisible && m.pay != null;
   const avg = (f: (r: ModeratorCockpitRow) => number) => (team.length ? team.reduce((s, r) => s + f(r), 0) / team.length : 0);
+  // متوسط التحويل مرجّح (كل بيعات الفريق ÷ كل رسايله) — متوسط النسب البسيط كان بيتسحب لتحت
+  // بالمودريتورز اللي ما وصلهمش رسايل أصلًا (0%). وزمن الرد بيستبعد اللي ما ردّش (صفر = مفيش بيانات).
+  const teamConv = pct(team.reduce((s, r) => s + r.leads.converted, 0), team.reduce((s, r) => s + r.leads.total, 0));
+  const replied = team.filter((r) => r.messages.medianResponseSec > 0);
+  const teamRespMin = replied.length ? Math.round(replied.reduce((s, r) => s + r.messages.medianResponseSec, 0) / replied.length / 60) : 0;
   const lc = data.settings.leadCostEgp;
   const gross = m.tasks.revenue - m.economics.leadCost;
   return (
@@ -417,8 +432,8 @@ function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; prevRow?:
         <Card>
           <CardHeader className="pb-2"><CardTitle className="text-sm flex items-center gap-2"><MessageSquare className="h-4 w-4" /> الرسايل</CardTitle></CardHeader>
           <CardContent className="grid grid-cols-2 gap-2">
-            <Stat label="وصلته" value={m.leads.total} hint={`رسمي ${m.leads.official} · بوابة ${m.leads.gateway}`} />
-            <Stat label="باع منها" value={<span className="text-emerald-600">{m.leads.converted}</span>} hint={`${pct(m.leads.converted, m.leads.total)}% — متوسط الفريق ${Math.round(avg((r) => pct(r.leads.converted, r.leads.total)))}%`} />
+            <Stat label="وصلته" value={m.leads.total} hint={`رسمي ${m.leads.official} · بوابة ${m.leads.gateway}${m.leads.messenger ? ` · ماسنجر ${m.leads.messenger}` : ''}`} />
+            <Stat label="باع منها" value={<span className="text-emerald-600">{m.leads.converted}</span>} hint={`${pct(m.leads.converted, m.leads.total)}% — متوسط الفريق ${teamConv}%`} />
             <Stat label="ضيّعها" value={<span className="text-red-600">{m.leads.lost}</span>} hint={`= ${egp(m.economics.lostLeadCost)} راحت`} />
             <Stat label="لسه معلّقة" value={m.leads.pending} hint={`أقل من ${data.settings.lostAfterDays} أيام`} />
             <Stat label="رد على" value={m.messages.replied} hint={m.messages.repliedGateway == null ? `رسمي ${m.messages.repliedOfficial} · البوابة محتاجة فهرس` : `رسمي ${m.messages.repliedOfficial} · بوابة ${m.messages.repliedGateway}`} />
@@ -464,7 +479,7 @@ function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; prevRow?:
                 {m.leads.sources.map((s) => (
                   <TableRow key={`${s.channel}|${s.name}`}>
                     <TableCell className="font-medium">{s.name}</TableCell>
-                    <TableCell><Badge variant="outline">{s.channel === 'official' ? 'واتساب رسمي' : 'البوابة'}</Badge></TableCell>
+                    <TableCell><Badge variant="outline">{CHANNEL_LABEL[s.channel] ?? s.channel}</Badge></TableCell>
                     <TableCell className="tabular-nums">{s.leads}</TableCell>
                     <TableCell className="tabular-nums text-emerald-600">{s.converted} <span className="text-xs text-muted-foreground">({pct(s.converted, s.leads)}%)</span></TableCell>
                     <TableCell className="tabular-nums text-red-600">{s.lost}</TableCell>
@@ -482,8 +497,8 @@ function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; prevRow?:
         <CardContent>
           <ResponsiveContainer width="100%" height={220}>
             <BarChart data={[
-              { k: 'التحويل %', هو: pct(m.leads.converted, m.leads.total), الفريق: Math.round(avg((r) => pct(r.leads.converted, r.leads.total))) },
-              { k: 'الرد (د)', هو: Math.round(m.messages.medianResponseSec / 60), الفريق: Math.round(avg((r) => r.messages.medianResponseSec) / 60) },
+              { k: 'التحويل %', هو: pct(m.leads.converted, m.leads.total), الفريق: teamConv },
+              { k: 'الرد (د)', هو: Math.round(m.messages.medianResponseSec / 60), الفريق: teamRespMin },
               { k: 'مهام', هو: m.tasks.count, الفريق: Math.round(avg((r) => r.tasks.count)) },
               { k: 'ساعات شاشة', هو: Math.round(m.attendance.onScreenHours), الفريق: Math.round(avg((r) => r.attendance.onScreenHours)) },
               { k: 'الإيراد (÷100)', هو: Math.round(m.tasks.revenue / 100), الفريق: Math.round(avg((r) => r.tasks.revenue) / 100) },

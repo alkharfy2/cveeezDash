@@ -21,6 +21,7 @@
  */
 import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import { businessStartOfDayMsForYmd } from '@/lib/tz';
+import { normalizePhoneNumberToE164 } from '@/lib/phone';
 import { pipelineStage } from '@/lib/whatsapp/pipeline-stage';
 import {
   buildUserPayout, applyAdjustment, applyEntries, getMonthModel, countsAsRevenue,
@@ -42,7 +43,7 @@ export interface CockpitSettings {
 }
 export const DEFAULT_COCKPIT_SETTINGS: CockpitSettings = { leadCostEgp: 15, lostAfterDays: 7 };
 
-export type Channel = 'official' | 'gateway';
+export type Channel = 'official' | 'gateway' | 'messenger';
 
 export interface SourceRow { name: string; channel: Channel; leads: number; converted: number; lost: number }
 
@@ -53,7 +54,7 @@ export interface ModeratorCockpitRow {
   salaryType: string;
   leads: {
     total: number; converted: number; lost: number; pending: number;
-    official: number; gateway: number;
+    official: number; gateway: number; messenger: number;
     sources: SourceRow[];
   };
   messages: {
@@ -89,7 +90,7 @@ export interface ModeratorCockpitRow {
     adjustments: number;      // تعديل يدوي + سلف/جزاءات/مكافآت (موجب أو سالب)
     final: number;            // اللي هيتصرف فعلًا
   } | null;
-  /** متعطّل ولسه ملفه فيه مرتب ثابت — المحاسبة بتحسبه، فبنعلّم عليه بدل ما نخفيه. */
+  /** متعطّل ولسه ملفه فيه مرتب ثابت (fixed > 0) — المحاسبة بتحسبه، فبنعلّم عليه بدل ما نخفيه. عمولة على مهام الشهر مش إنذار. */
   paidWhileInactive: boolean;
   economics: {
     leadCost: number;         // leads.total × leadCostEgp
@@ -136,12 +137,22 @@ function toMs(v: unknown): number {
   return 0;
 }
 const digits = (p: unknown) => String(p || '').replace(/\D/g, '');
+// مفتاح مطابقة الرقم بين المهمة والمحادثة. المهام نصها متسجّل بالصيغة المحلية
+// (01xxxxxxxxx — 37 من 72 مهمة مدفوعة في سبتمبر 2026) بينما معرّف المحادثة 201xxxxxxxxx،
+// فمطابقة الأرقام الخام كانت بتفوّت نص البيعات. نفس المطبّع اللي بيستخدمه الويبهوك.
+const phoneKey = (p: unknown): string => {
+  const raw = String(p || '');
+  try { return digits(normalizePhoneNumberToE164(raw) || raw); } catch { return digits(raw); }
+};
 // select(): مستندات المحادثات تقيلة (سجلات المتابعة، الحملة، الإحالة…) — بنجيب الحقول اللي
 // بنحسب بيها بس. القراءة بتتحسب برضه، لكن نقل البيانات بيقل لأكتر من النص.
 const CONV_FIELDS = [
   'assignedModerator', 'ownerModerator', 'ownerLocked', 'tags', 'optedOut', 'lastMessageAt', 'hasReceivedQuote',
   'lastHumanReplyAt', 'firstResponseAt', 'firstMessageAt', 'campaign', 'source', 'entryPoint', 'clientPhone',
   'channelNumberDisplay', 'brandId', 'lastMessageDirection', 'messageCount', 'transferredFrom', 'transferredAt',
+  // stageOverride: حكم المودريتور (استرجاع = lost) — pipelineStage بيغلّبه، فلازم يتقري.
+  // isInServiceWindow: بيتكتب مع أي رسالة واردة على البوابة (ومع الصادر من التليفون) — غيابه = عمر العميل ما كتب.
+  'stageOverride', 'isInServiceWindow',
 ];
 const SOURCE_LABEL: Record<string, string> = { unknown: 'غير معروف', organic: 'مباشر/بحث', referral: 'إحالة', website: 'الموقع', direct: 'مباشر' };
 const round = (n: number) => Math.round(n * 100) / 100;
@@ -177,13 +188,19 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
   // الشهر الجاري ينتهي "دلوقتي" في تجميع الرسايل عشان ما نقراش يوم لسه ما حصلش.
   const statsEnd = Math.min(end, nowMs);
 
-  const [settings, usersSnap, tasksSnap, offConvSnap, gwConvSnap, attSnap, salarySnap, entriesSnap, attendanceSettings, stats, shiftConfig] = await Promise.all([
+  const [settings, usersSnap, tasksSnap, offConvSnap, gwConvSnap, msgrConvSnap, attSnap, salarySnap, entriesSnap, attendanceSettings, stats, shiftConfig] = await Promise.all([
     loadCockpitSettings(db),
     db.collection('users').where('role', 'in', ['moderator', 'designer']).get(),
-    db.collection('tasks').where('createdAt', '>=', startTs).where('createdAt', '<', endTs).get(),
+    db.collection('tasks').where('createdAt', '>=', startTs).where('createdAt', '<', endTs)
+      .select('financialPaid', 'services', 'clientFeedback', 'status', 'moderatorId', 'designerId', 'clientPhone', 'conversationId', 'createdAt').get(),
     db.collection('whatsapp_conversations').where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<', endTs)
       .select(...CONV_FIELDS).get(),
     db.collection('gateway_conversations').where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<', endTs)
+      .select(...CONV_FIELDS).get()
+      .catch(() => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] })),
+    // ماسنجر: قناة تالتة (~20 محادثة/شهر) — «رسالة من أي مصدر» بتكلّف نفس الـ 15ج. مفيش تعيين
+    // مودريتور على ماسنجر فبتطلع «غير منسوبة» لحد ما تتباع بمهمة بنفس الرقم.
+    db.collection('messenger_conversations').where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<', endTs)
       .select(...CONV_FIELDS).get()
       .catch(() => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] })),
     db.collection('employee_attendance').where('ymd', '>=', `${monthKey}-01`).where('ymd', '<=', `${monthKey}-31`).get(),
@@ -200,7 +217,7 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
   const moderatorUids = [...users.values()].filter((u) => u.role === 'moderator').map((u) => u.uid);
 
   // ── المهام ──
-  type TaskRow = PayrollTask & { id: string; paid: number; status: string; moderatorId: string; designerId: string; phone: string; conversationId: string; servicesCount: number };
+  type TaskRow = PayrollTask & { id: string; paid: number; status: string; moderatorId: string; designerId: string; phone: string; conversationId: string; servicesCount: number; createdAtMs: number };
   const tasks: TaskRow[] = tasksSnap.docs.map((d) => {
     const t = d.data() as Record<string, unknown>;
     const services = Array.isArray(t.services) ? (t.services as unknown[]) : [];
@@ -210,12 +227,14 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
       financialPaid: Number(t.financialPaid) || 0,
       services,
       clientFeedback: (t.clientFeedback as { rating?: number }) || null,
+      // عمولة الشرايح بتتحدد بترتيب المهمة في الشهر — من غير الختم ده الترتيب = ترتيب الاستعلام.
+      createdAtMs: toMs(t.createdAt),
       status: String(t.status || ''),
       // moderatorId بس — نفس المحاسبة (buildUserPayout بتفلتر على t.moderatorId). التجميع الليلي
       // بيرجع لـ createdBy لما moderatorId فاضي، لكن الإيراد هنا لازم يساوي رقم المحاسبة بالحرف.
       moderatorId: String(t.moderatorId || ''),
       designerId: String(t.designerId || ''),
-      phone: digits(t.clientPhone),
+      phone: phoneKey(t.clientPhone),
       conversationId: String(t.conversationId || ''),
       servicesCount: services.length,
     };
@@ -240,7 +259,11 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
   const pushLead = (id: string, c: Record<string, unknown>, channel: Channel) => {
     if (channel === 'gateway') {
       const engaged = !!c.assignedModerator || !!c.ownerModerator || c.lastMessageDirection === 'inbound';
-      if (!engaged || (Number(c.messageCount) || 0) <= 1) { campaignBlasts++; return; }
+      // العميل كتب ولو مرة؟ (isInServiceWindow بيتكتب مع الوارد؛ الصادر من الداشبورد ما بيكتبوش)
+      const clientEverWrote = c.isInServiceWindow === true || c.lastMessageDirection === 'inbound';
+      // رسالة واحدة **واردة** من غير رد = رسالة ضايعة حقيقية مش حملة — ما تتستبعدش.
+      const singleOutbound = (Number(c.messageCount) || 0) <= 1 && c.lastMessageDirection !== 'inbound';
+      if (!engaged || !clientEverWrote || singleOutbound) { campaignBlasts++; return; }
     }
     const owner = String(c.ownerModerator || '');
     // «آخر مسؤول» = اللي كان ماسك المحادثة **في الشهر ده**: كرون التحويل بينقل محادثات
@@ -250,19 +273,21 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
     const transferredAfterMonth = toMs(c.transferredAt) >= end && !!c.transferredFrom;
     const assigned = transferredAfterMonth ? String(c.transferredFrom) : String(c.assignedModerator || '');
     const stage = pipelineStage(c as Parameters<typeof pipelineStage>[0], nowMs);
-    const phone = channel === 'official' ? digits(id) : digits(c.clientPhone);
+    const phone = channel === 'official' ? phoneKey(id) : phoneKey(c.clientPhone);
     const taskOwner = paidModByConv.get(id) || (phone ? paidModByPhone.get(phone) : undefined) || '';
     const converted = stage === 'sold' || !!taskOwner;
     const lost = !converted && nowMs - toMs(c.firstMessageAt) > lostAfterMs;
     const camp = c.campaign as { campaignName?: string; adName?: string } | undefined;
     const source = channel === 'official'
       ? (camp?.campaignName || camp?.adName || (c.source === 'ad' || c.entryPoint === 'ctwa' ? 'إعلان (غير محدد)' : SOURCE_LABEL[String(c.source || '')] || String(c.source || 'مباشر')))
-      : String(c.channelNumberDisplay || c.brandId || 'البوابة');
+      : channel === 'messenger' ? 'ماسنجر'
+        : String(c.channelNumberDisplay || c.brandId || 'البوابة');
     // البيع يتنسب لصاحب المهمة المدفوعة (الفلوس)، وإلا لصاحب البيع المسجّل، وإلا لآخر مسؤول.
     leads.push({ uid: converted ? (taskOwner || owner || assigned) : (assigned || owner), channel, source, converted, lost });
   };
   offConvSnap.forEach((d) => pushLead(d.id, d.data() as Record<string, unknown>, 'official'));
   for (const d of gwConvSnap.docs) pushLead(d.id, d.data() as Record<string, unknown>, 'gateway');
+  for (const d of msgrConvSnap.docs) pushLead(d.id, d.data() as Record<string, unknown>, 'messenger');
 
   // ── الحضور ──
   // الحضور: نفس محرّك صفحة الحضور والخصومات (computeEmployeeMonthSummary) عشان «المتوقّع»
@@ -289,7 +314,7 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
         absent = Math.max(sum.deductions.totals.absentCount, absent);
       } catch { /* بروفايل ناقص → نعرض المستندات زي ما هي */ }
     }
-    const onScreenMin = days.reduce((s, a) => s + Math.max(Number(a.onScreenMinutes) || 0, Number(a.activeMinutes) || 0), 0);
+    const onScreenMin = days.reduce((s, a) => s + (Number(a.onScreenMinutes) || 0), 0);
     return { present, absent, onScreenMin, expected, unmarked: Math.max(0, expected - present - absent) };
   };
 
@@ -373,11 +398,12 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
     const gw = gatewayReplies.get(uid) ?? null;
     return {
       uid, name: u.name || u.email || uid, isActive: u.isActive !== false, salaryType: String(u.salaryType || 'percentage'),
-      paidWhileInactive: u.isActive === false && final > 0,
+      paidWhileInactive: u.isActive === false && fixed > 0,
       leads: {
         total: myLeads.length, converted, lost, pending: myLeads.length - converted - lost,
         official: myLeads.filter((l) => l.channel === 'official').length,
         gateway: myLeads.filter((l) => l.channel === 'gateway').length,
+        messenger: myLeads.filter((l) => l.channel === 'messenger').length,
         sources: [...sources.values()].sort((x, z) => z.leads - x.leads),
       },
       messages: {
@@ -463,7 +489,10 @@ export function stripPay(r: CockpitResponse): CockpitResponse {
   return {
     ...r,
     payVisible: false,
-    moderators: r.moderators.map((m) => ({ ...m, pay: null, economics: { ...m.economics, miscShare: null, net: null } })),
+    // الترتيب بالصافي كان بيوصل لغير الأدمن وهو نفسه معلومة عن المرتب — بنرتّب بالإيراد بعد الرسايل.
+    moderators: r.moderators
+      .map((m) => ({ ...m, pay: null, economics: { ...m.economics, miscShare: null, net: null } }))
+      .sort((a, b) => (b.tasks.revenue - b.economics.leadCost) - (a.tasks.revenue - a.economics.leadCost)),
     company: { ...r.company, moderatorPay: null, designerPay: null, net: null, netUsingActualAds: null },
   };
 }
