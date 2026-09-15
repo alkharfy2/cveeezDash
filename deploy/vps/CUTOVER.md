@@ -56,8 +56,28 @@
 ### 5. مداخل أقل تكرارًا
 - [ ] **Kashier** (لوحة التاجر → Webhook URL): `https://dash.cveeez.net/api/kashier/webhook`
 - [ ] **SendPulse** (Messenger bot → webhook): `https://dash.cveeez.net/api/messenger/sendpulse-webhook`
-- [ ] **تطبيق تحويل SMS على الموبايل**: `https://dash.cveeez.net/api/sms-payments`
+- [ ] **تطبيق تحويل SMS على الموبايل** (SMS Forwarder): غيّر الـURL بس —
+      `https://dash.cveeez.net/api/sms-payments` — نفس `POST` + JSON + header `x-api-key` (نفس المفتاح).
+      لحد ما تغيّره الرسايل بتوصل Vercel ونفس Firestore، فمفيش دفعة بتضيع. بعد إغلاق Vercel أي SMS
+      لسه رايحة القديم **هتتفقد** (التطبيق بيعيد المحاولة كام مرة بس) — غيّره قبل المرحلة 3 وابعت SMS تجريبية.
 - [ ] **موقع cveeez.net** (Vercel → مشروع `cveeez` → Environment Variables → متغير رابط الداشبورد، `DASHBOARD_URL` حسب خطة الفانل): `https://dash.cveeez.net` ثم Redeploy — ده بتاع `/api/bridge/payment-confirmed`
+
+### Meta — تنبيه مهم
+الـCallback URL ممكن يكون متسجّل في **مكانين**: App Dashboard → Webhooks (لكل object: `whatsapp_business_account` و`page`)،
+**و** كمان Business Manager → WhatsApp Accounts → الحساب → Configuration → «Override callback URI» لكل WABA/رقم.
+لو في override، تغيير التطبيق لوحده ما بيأثرش. اتأكد من الاتنين.
+
+### ✅ اتحقق منها — ماتحتاجش تغيير
+- WAHA (حاوية على نفس السيرفر) بتوصل لـ`dash.cveeez.net` عبر hairpin — اتختبر: HTTP 405 على GET (يعني وصلت للمسار).
+- الروابط اللي بتتبني من `window.location.origin` / `request.url` (مشاركة CV، نسيان كلمة السر، الأكاديمية) بتتبع الدومين اللي أنت عليه تلقائيًا.
+- رفع الملفات من المتصفح لـFirebase Storage شغال من أي دومين (مفيش CORS مخصص).
+- `manifest.json` و`firebase-messaging-sw.js` مفيهمش دومين ثابت.
+- Airtable وCAPI وGenkit كلهم خارجين من عندنا، مش داخلين.
+
+### روابط قديمة في محادثات/تنبيهات (شبكة أمان)
+تنبيهات الفريق اللي اتبعتت قبل التحويل فيها `cveeez-dashboard.vercel.app/...`. بدل حذف مشروع Vercel في المرحلة 3،
+خلّيه يحوّل كل حاجة: `vercel.json` → `{"redirects":[{"source":"/(.*)","destination":"https://dash.cveeez.net/$1","permanent":false}]}`،
+push، وبعدها Disconnect Git — آخر نشر يفضل شغال على Hobby ببلاش ويحوّل أي رابط قديم (ويب هوكات لأ — دي لازم تتغيّر يدويًا).
 
 ### 6. الموظفين
 - [ ] تطبيق Android (Capacitor): `capacitor.config.ts` → `url: 'https://dash.cveeez.net'` + `allowNavigation` → إعادة بناء الـAPK وتوزيعه
