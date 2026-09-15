@@ -5,10 +5,14 @@ const config: CapacitorConfig = {
   appName: 'cveeez',
   webDir: 'public',
   server: {
-    url: 'https://cveeez-dashboard.vercel.app',
+    // Moved to the VPS on 2026-09-15 (deploy/vps/CUTOVER.md). The old host is
+    // kept in allowNavigation so an APK built before the move keeps working
+    // through Vercel's redirect once phase 3 turns it into one.
+    url: 'https://dash.cveeez.net',
     cleartext: false,
     androidScheme: 'https',
     allowNavigation: [
+      'dash.cveeez.net',
       'cveeez-dashboard.vercel.app',
       '*.vercel.app',
       '*.firebaseapp.com',

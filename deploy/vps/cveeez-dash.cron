@@ -27,8 +27,19 @@ RUN=/opt/cveeez-dash/cron.sh
 0 */3 * * *   root $RUN /api/cron/conversation-qc
 */5 * * * *   root $RUN /api/cron/gateway-campaign-tick
 
-# The 10 routes scheduled on cron-job.org (presence-sweep, shift-checkin,
-# task-due-soon, task-start-now, gateway-media-retry, gateway-quarantine,
-# attendance-sweep, gateway-history-sync, shift-escalation, cross-sell) stay
-# there — their frequencies were never committed to the repo. They only need
-# their URL host changed to the new domain.
+# ── The routes that lived on cron-job.org (moved 2026-09-16) ─────────────────
+# Cadences come from each route's own header comment ("Trigger every ~15 min",
+# "hourly", "Should run every minute", …). Vercel answers these paths with an
+# idle 200 (src/middleware.ts) so the old cron-job.org entries cannot
+# double-fire until the owner deletes them. Minute offsets spread the load.
+* * * * *     root $RUN /api/cron/presence-sweep
+*/2 * * * *   root $RUN /api/cron/attendance-sweep
+1-59/2 * * * * root $RUN /api/cron/sla-violations
+1-59/5 * * * * root $RUN /api/cron/shift-escalation
+*/10 * * * *  root $RUN /api/cron/gateway-media-retry
+5-59/10 * * * * root $RUN /api/cron/gateway-history-sync
+2-59/15 * * * * root $RUN /api/cron/gateway-quarantine
+7-59/15 * * * * root $RUN /api/cron/shift-checkin
+0 * * * *     root $RUN /api/cron/task-due-soon
+5 * * * *     root $RUN /api/cron/task-start-now
+0 11 * * *    root $RUN /api/cron/cross-sell
