@@ -118,7 +118,11 @@ const CV_RENDER_TRACED_FILES = [
 ];
 
 const nextConfig: NextConfig = {
-  // output: 'export', // Disabled - using Firebase App Hosting instead
+  // 'standalone' only inside the Docker build (Dockerfile sets DOCKER_BUILD=1):
+  // it emits .next/standalone/server.js + a traced node_modules subset, which
+  // is what the VPS runs. Left undefined everywhere else so the Vercel build
+  // keeps its own output shape while both hosts run side by side.
+  output: process.env.DOCKER_BUILD === '1' ? 'standalone' : undefined,
   typescript: {
     ignoreBuildErrors: false,
   },

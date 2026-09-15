@@ -1,0 +1,21 @@
+# Reverse proxy + automatic Let's Encrypt for the dashboard.
+# DASH_DOMAIN comes from docker-compose.yml (default dash.cveeez.net).
+# Certificates are issued the first time the domain resolves to this box;
+# until then Caddy just retries quietly.
+
+{$DASH_DOMAIN:dash.cveeez.net} {
+	encode zstd gzip
+
+	# CV/PDF uploads and media pass through here; the app enforces its own
+	# per-route caps, this is only the outer ceiling.
+	request_body {
+		max_size 60MB
+	}
+
+	reverse_proxy app:3000 {
+		# AI routes (CV import/rewrite, webhook) legitimately run for minutes.
+		transport http {
+			response_header_timeout 600s
+		}
+	}
+}

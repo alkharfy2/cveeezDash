@@ -1,0 +1,145 @@
+# Build the dashboard image here (the VPS shares its RAM with WAHA and must
+# never run `next build`), push it to GHCR, then SSH in and `compose up`.
+#
+# Push to main = deploy, same contract Vercel gave us. Vercel keeps deploying
+# from the same pushes until it is switched off; the two hosts share Firestore,
+# so running both is safe — only webhooks/crons decide which one is "live".
+#
+# Secrets (gh secret set …): VPS_HOST, VPS_SSH_KEY, and every NEXT_PUBLIC_*
+# below — those are inlined at build time, so they must be here, not on the VPS.
+
+name: Deploy to VPS
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'memory/**'
+      - 'saas-plan/**'
+      - 'scripts/**'
+      - 'android/**'
+      - 'functions/**'
+      - 'firestore.rules'
+      - 'firestore.indexes.json'
+      - 'storage.rules'
+  workflow_dispatch:
+
+# A burst of pushes builds only the newest one.
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/alkharfy2/cveeezdash
+  # Pinned VPS host key — a changed key fails the deploy instead of trusting it.
+  VPS_HOST_KEY: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAMlrxHdj3TeBc0NUnoAtrqHGf4jdvBoMKQ2Xjm4VKp7"
+
+jobs:
+  # Secrets are not readable from a job-level `if`, so a tiny job turns them
+  # into an output. Until deploy/vps/bootstrap-secrets.ps1 has been run the
+  # deploy is SKIPPED (green, one warning) rather than failed on every push.
+  preflight:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        # An unset NEXT_PUBLIC_* would be baked into every page as an empty
+        # string and only fail in the browser — so require the core ones here.
+        env:
+          A: ${{ secrets.NEXT_PUBLIC_FIREBASE_API_KEY }}
+          B: ${{ secrets.NEXT_PUBLIC_FIREBASE_PROJECT_ID }}
+          C: ${{ secrets.NEXT_PUBLIC_FIREBASE_APP_ID }}
+          D: ${{ secrets.VPS_HOST }}
+          E: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          missing=0
+          for v in A B C D E; do [ -z "${!v}" ] && missing=1; done
+          if [ "$missing" = 1 ]; then
+            echo "::warning::VPS deploy skipped — secrets not bootstrapped yet (run deploy/vps/bootstrap-secrets.ps1)"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build-and-deploy:
+    needs: preflight
+    if: needs.preflight.outputs.ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            NEXT_PUBLIC_APP_URL=${{ vars.NEXT_PUBLIC_APP_URL || 'https://dash.cveeez.net' }}
+            NEXT_PUBLIC_FIREBASE_API_KEY=${{ secrets.NEXT_PUBLIC_FIREBASE_API_KEY }}
+            NEXT_PUBLIC_FIREBASE_APP_ID=${{ secrets.NEXT_PUBLIC_FIREBASE_APP_ID }}
+            NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=${{ secrets.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN }}
+            NEXT_PUBLIC_FIREBASE_CONFIG=${{ secrets.NEXT_PUBLIC_FIREBASE_CONFIG }}
+            NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=${{ secrets.NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID }}
+            NEXT_PUBLIC_FIREBASE_PROJECT_ID=${{ secrets.NEXT_PUBLIC_FIREBASE_PROJECT_ID }}
+            NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=${{ secrets.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET }}
+            NEXT_PUBLIC_FIREBASE_VAPID_KEY=${{ secrets.NEXT_PUBLIC_FIREBASE_VAPID_KEY }}
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+            NEXT_PUBLIC_SUPABASE_URL=${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+            NEXT_PUBLIC_FACEBOOK_ACCESS_TOKEN=${{ secrets.NEXT_PUBLIC_FACEBOOK_ACCESS_TOKEN }}
+            NEXT_PUBLIC_FACEBOOK_AD_ACCOUNT_ID=${{ secrets.NEXT_PUBLIC_FACEBOOK_AD_ACCOUNT_ID }}
+
+      - name: Deploy on the VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s %s\n' "$VPS_HOST" "$VPS_HOST_KEY" > ~/.ssh/known_hosts
+
+          # Sync the compose bundle, then log the VPS into GHCR with this job's
+          # token (valid only while the job runs — nothing durable is stored).
+          scp -q -i ~/.ssh/deploy_key deploy/vps/docker-compose.yml deploy/vps/Caddyfile \
+              deploy/vps/cron.sh deploy/vps/cveeez-dash.cron "root@$VPS_HOST:/opt/cveeez-dash/"
+
+          ssh -i ~/.ssh/deploy_key "root@$VPS_HOST" 'bash -s' <<EOF
+            set -euo pipefail
+            cd /opt/cveeez-dash
+            chmod +x cron.sh
+            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin >/dev/null
+            docker compose pull -q app
+            docker compose up -d --remove-orphans
+            docker logout ghcr.io >/dev/null
+            docker image prune -f >/dev/null
+            # Wait for the new container to pass its healthcheck before calling it a deploy.
+            for i in \$(seq 1 20); do
+              s=\$(docker inspect -f '{{.State.Health.Status}}' cveeez-dash 2>/dev/null || echo starting)
+              [ "\$s" = healthy ] && { echo "healthy after \$((i*5))s"; exit 0; }
+              sleep 5
+            done
+            echo "container never became healthy:"; docker logs --tail 50 cveeez-dash; exit 1
+          EOF

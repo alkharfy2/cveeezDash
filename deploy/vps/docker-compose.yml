@@ -1,0 +1,65 @@
+# Dashboard on the Contabo VPS — lives at /opt/cveeez-dash/ next to .env.
+#
+# The image is built by GitHub Actions and pulled here; nothing is built on
+# the box. `docker compose up -d` after a pull is the whole deploy.
+#
+# Memory: the VPS is 8GB shared with WAHA (~4.7GB, unbounded). The app is
+# capped so a runaway render can't take WAHA down with it, and shm is raised
+# because Chromium (CV PDFs) dies with "Failed to load" on the 64MB default.
+
+services:
+  app:
+    image: ghcr.io/alkharfy2/cveeezdash:latest
+    container_name: cveeez-dash
+    restart: always
+    init: true                   # reap Chromium children — node as PID 1 does not
+    env_file: .env
+    environment:
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+    expose:
+      - "3000"
+    ports:
+      # Loopback only: the cron runner (cron.sh) hits the app directly, so
+      # scheduled work keeps running even if DNS/TLS is mid-change.
+      - "127.0.0.1:3100:3000"
+    shm_size: 1g
+    mem_limit: 1536m
+    memswap_limit: 2048m
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  caddy:
+    image: caddy:2
+    container_name: cveeez-caddy
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DASH_DOMAIN: ${DASH_DOMAIN:-dash.cveeez.net}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  caddy_data:
+  caddy_config:

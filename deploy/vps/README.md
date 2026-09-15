@@ -1,0 +1,59 @@
+# الداشبورد على الـVPS (Contabo 169.58.4.4)
+
+بديل Vercel. نفس السيرفر اللي عليه WAHA، بدون تكلفة إضافية.
+
+## إزاي بيشتغل
+
+```
+push على main
+  └─ GitHub Actions (.github/workflows/deploy-vps.yml)
+       ├─ يبني الصورة (Dockerfile) — مش على السيرفر
+       ├─ يرفعها على ghcr.io/alkharfy2/cveeezdash
+       └─ SSH → /opt/cveeez-dash → docker compose pull && up -d
+```
+
+على السيرفر في `/opt/cveeez-dash/`:
+
+| الملف | وظيفته |
+|---|---|
+| `.env` | كل متغيرات السيرفر (نسخة من Vercel من غير `VERCEL*`) + `DASH_DOMAIN` — **مش في الريبو** |
+| `docker-compose.yml` | `app` (الداشبورد، حد ذاكرة 1.5GB) + `caddy` (SSL تلقائي) |
+| `Caddyfile` | reverse proxy للدومين |
+| `cron.sh` | بينادي مسار كرون واحد بـ`Bearer CRON_SECRET` على 127.0.0.1:3100 |
+| `cveeez-dash.cron` | الـ12 كرون بتوع `vercel.json` بتوقيت UTC — **بيتركّب وقت التحويل بس** |
+
+## أوامر يومية
+
+```bash
+ssh -i ~/.ssh/mazboot_waha root@169.58.4.4
+cd /opt/cveeez-dash
+docker compose ps                       # الحالة
+docker logs -f --tail 200 cveeez-dash   # لوجات الداشبورد (بديل Vercel Observability)
+docker logs --tail 50 cveeez-caddy      # شهادات SSL / البروكسي
+tail -f /var/log/cveeez-cron.log        # تنفيذ الكرونات
+docker compose restart app              # إعادة تشغيل
+```
+
+## تعديل متغير بيئة
+
+```bash
+nano /opt/cveeez-dash/.env && docker compose up -d app
+```
+لو المتغير `NEXT_PUBLIC_*` فهو بيتحط وقت البناء: `gh secret set NAME` في GitHub ثم push (أو Run workflow يدويًا).
+
+## الرجوع لإصدار قديم
+
+```bash
+docker compose pull app                             # آخر إصدار
+# أو إصدار معيّن:
+sed -i 's#cveeezdash:.*#cveeezdash:<git-sha>#' docker-compose.yml && docker compose up -d app
+```
+
+## التحويل من Vercel (مرة واحدة)
+
+1. DNS: `A dash.cveeez.net → 169.58.4.4` — Caddy بياخد الشهادة لوحده خلال دقيقة.
+2. تأكد إن `https://dash.cveeez.net/login` شغال وإن PDF بيتولّد.
+3. Firebase Console → Authentication → Authorized domains → أضف `dash.cveeez.net`.
+4. غيّر الروابط الخارجية (القائمة في ملاحظة التحويل): Meta webhooks، WAHA (`WAHA_HOOK_URL` ثم «تحديث الويب هوك»)، cron-job.org، MCP على claude.ai، Kashier، جسر cveeez.net، `selfheal.sh`.
+5. ركّب الكرونات: `cp cveeez-dash.cron /etc/cron.d/cveeez-dash` وفي نفس الوقت شيل `crons` من `vercel.json`.
+6. أسبوع مراقبة، ثم Vercel → Hobby أو حذف المشروع.

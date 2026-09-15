@@ -1,0 +1,6 @@
+# Files that execute on the Linux VPS must never pick up CRLF from a Windows checkout.
+deploy/vps/**   text eol=lf
+*.sh            text eol=lf
+Dockerfile      text eol=lf
+.dockerignore   text eol=lf
+.github/**      text eol=lf

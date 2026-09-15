@@ -1,0 +1,23 @@
+# Allowlist: the repo root carries APKs, Chrome profiles, Android build output,
+# exports and secret temp files — none of which belong in the build context.
+# Ignore everything, then admit only what `next build` reads.
+*
+
+!package.json
+!package-lock.json
+!.npmrc
+!next.config.ts
+!tsconfig.json
+!tailwind.config.ts
+!postcss.config.mjs
+!components.json
+!src
+!public
+
+# Inside the admitted trees, drop what the build never reads.
+public/sw.js
+public/workbox-*.js
+public/swe-worker-*.js
+**/*.test.ts
+**/*.test.tsx
+**/.DS_Store

@@ -1,0 +1,34 @@
+# /etc/cron.d/cveeez-dash — the 12 schedules that were in vercel.json.
+#
+# Vercel Cron runs in UTC; the VPS clock is Europe/Berlin, so CRON_TZ pins
+# these to UTC and the times below are byte-for-byte the vercel.json ones.
+#
+# INSTALL ONLY AT CUTOVER. While Vercel still serves production these would
+# double-fire every job (follow-up sends twice, rollups counted twice):
+#   cp /opt/cveeez-dash/cveeez-dash.cron /etc/cron.d/cveeez-dash
+#   chmod 644 /etc/cron.d/cveeez-dash
+# and in the same commit remove `crons` from vercel.json.
+
+CRON_TZ=UTC
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+RUN=/opt/cveeez-dash/cron.sh
+
+0 9 * * *     root $RUN /api/cron/follow-up
+0 12 * * *    root $RUN /api/cron/pattern-alerts
+0 10 * * *    root $RUN /api/cron/smart-follow-up
+0 8 * * *     root $RUN /api/cron/process-scheduled
+0 7 * * *     root $RUN /api/cron/attendance-summary
+15 3 * * *    root $RUN /api/cron/airtable-reconcile
+30 2 * * *    root $RUN /api/cron/moderator-daily-rollup
+0 18 * * *    root $RUN /api/cron/attendance-monthly
+0 9 * * *     root $RUN /api/cron/attendance-auto-checkout
+*/5 * * * *   root $RUN /api/cron/ownership-handoff
+0 */3 * * *   root $RUN /api/cron/conversation-qc
+*/5 * * * *   root $RUN /api/cron/gateway-campaign-tick
+
+# The 10 routes scheduled on cron-job.org (presence-sweep, shift-checkin,
+# task-due-soon, task-start-now, gateway-media-retry, gateway-quarantine,
+# attendance-sweep, gateway-history-sync, shift-escalation, cross-sell) stay
+# there — their frequencies were never committed to the repo. They only need
+# their URL host changed to the new domain.
