@@ -28,15 +28,19 @@
 - [x] تأكيد: `gateway_sessions.lastSeenAt` للأربعة اتحدّث بعد التحويل — مفيش غير السيرفر اللي بيستقبل `session.status` دلوقتي
 - ملاحظة: أثناء إعادة التشغيل الرقم 501 مرّ بحالة FAILED لثواني (لوج «number offline») ثم WORKING — لو وصلك تنبيه «رقم غير متصل» وقتها فهو من ده
 
-### 2. Meta — developers.facebook.com → التطبيق → Webhooks / Configuration
-| القناة | Callback URL | Verify token (نفس القيمة الحالية) |
-|---|---|---|
-| WhatsApp الخط الرئيسي | `https://dash.cveeez.net/api/whatsapp/webhook` | `WHATSAPP_VERIFY_TOKEN` |
-| WhatsApp خط المبيعات | `https://dash.cveeez.net/api/whatsapp/webhook-sales` | `SALES_WHATSAPP_VERIFY_TOKEN` |
-| Messenger | `https://dash.cveeez.net/api/messenger/webhook` | `MESSENGER_VERIFY_TOKEN` |
+### 2. Meta ✅ اتعملت 15 سبتمبر ~22:30 UTC — من الترمينال مش اللوحة
+`npx tsx scripts/meta-webhooks.mts switch https://dash.cveeez.net` (نفس API زرار «Verify and Save»؛ الرجوع = نفس الأمر بالرابط القديم)
 
-- [ ] بعد كل تغيير اضغط **Verify and Save** — لازم تطلع خضرا
-- تأكيد: ابعت رسالة من رقم خارجي لكل خط وشوفها في الإنبوكس
+| التطبيق | object | الـcallback دلوقتي |
+|---|---|---|
+| CVeeez `773093112233724` | `whatsapp_business_account` | `https://dash.cveeez.net/api/whatsapp/webhook` ✅ |
+| CVeeez | `page` (Messenger) | `https://dash.cveeez.net/api/messenger/webhook` ✅ |
+| PromptMaster `2476470449481858` | `whatsapp_business_account` | `https://dash.cveeez.net/api/whatsapp/webhook-sales` ✅ |
+
+- مفيش Override callback على مستوى الـWABA (اتقرا من `/{waba}/subscribed_apps`) ✓
+- ⚠️ **صفحة Messenger `213569908502956` مش مشتركة في أي تطبيق** (`subscribed_apps` فاضية) — Messenger inbound مش بيوصل الداشبورد أصلًا من قبل النقل.
+  الإصلاح (لو مطلوب): `POST /{page}/subscribed_apps?subscribed_fields=messages,messaging_postbacks,message_reads,message_edits` بتوكن الصفحة.
+- المراقبة: `docker exec cveeez-caddy tail -f /data/access.log` (كل ويب هوك داخل بحالته ومصدره)
 
 ### 3. cron-job.org — غيّر الـhost في كل مهمة (الـHeader `Authorization: Bearer …` زي ما هو)
 - [ ] `https://dash.cveeez.net/api/cron/presence-sweep`
