@@ -60,7 +60,8 @@
       `https://dash.cveeez.net/api/sms-payments` — نفس `POST` + JSON + header `x-api-key` (نفس المفتاح).
       لحد ما تغيّره الرسايل بتوصل Vercel ونفس Firestore، فمفيش دفعة بتضيع. بعد إغلاق Vercel أي SMS
       لسه رايحة القديم **هتتفقد** (التطبيق بيعيد المحاولة كام مرة بس) — غيّره قبل المرحلة 3 وابعت SMS تجريبية.
-- [ ] **موقع cveeez.net** (Vercel → مشروع `cveeez` → Environment Variables → متغير رابط الداشبورد، `DASHBOARD_URL` حسب خطة الفانل): `https://dash.cveeez.net` ثم Redeploy — ده بتاع `/api/bridge/payment-confirmed`
+- ~~موقع cveeez.net~~ — **مش محتاج**: اتفحص ريبو الموقع (`D:\نهائي\cveeez`) — الاتجاه الوحيد هو الداشبورد → الموقع
+  (`cv-generate` / `cv-unlock` عبر `CVEEEZ_SITE_URL`). الموقع ما بيناديش `/api/bridge/payment-confirmed` ولا أي رابط للداشبورد.
 
 ### Meta — تنبيه مهم
 الـCallback URL ممكن يكون متسجّل في **مكانين**: App Dashboard → Webhooks (لكل object: `whatsapp_business_account` و`page`)،
