@@ -40,7 +40,10 @@ if ! flock -n 9; then
   exit 0
 fi
 
-# Retry ONLY "couldn't connect" (curl exit 7 — the app is restarting).
+# Retry ONLY transport failures that mean "the app is restarting":
+#   7  couldn't connect (container stopped, port unpublished)
+#   52 empty reply / 56 connection reset (docker-proxy accepted, Next not
+#      listening yet — the second or two after the container starts)
 # curl's own --retry would also re-run a route that answered 500 after doing
 # half its work; Vercel Cron never did that and neither do we.
 for attempt in 1 2 3 4 5 6 7 8; do
@@ -50,7 +53,7 @@ for attempt in 1 2 3 4 5 6 7 8; do
     -H "Host: ${DASH_DOMAIN}" \
     "http://127.0.0.1:3100${ROUTE}" >> "$LOG" 2>&1
   rc=$?
-  [ "$rc" -eq 7 ] || exit "$rc"
+  case "$rc" in 7|52|56) ;; *) exit "$rc";; esac
   echo "$(date -u +%FT%TZ) $ROUTE WAIT app not up yet (attempt $attempt)" >> "$LOG"
   sleep 15
 done

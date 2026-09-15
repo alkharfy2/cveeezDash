@@ -61,6 +61,11 @@ $runtime = $lines | Where-Object {
   $name -notmatch '^(VERCEL|TURBO_|NX_|NEXT_PUBLIC_)'
 }
 $runtime += "DASH_DOMAIN=$Domain"
+# Each host points WAHA at ITSELF. Which dashboard you press «تحديث الويب هوك» in
+# decides where the gateway delivers — so re-running this script after cutover
+# can never silently point WAHA back at Vercel.
+$runtime = $runtime | Where-Object { $_ -notmatch '^WAHA_HOOK_URL=' }
+$runtime += "WAHA_HOOK_URL=https://$Domain/api/waha/webhook"
 
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("cveeez-env-" + [guid]::NewGuid().ToString('N'))
 try {
