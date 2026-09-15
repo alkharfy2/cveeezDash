@@ -130,6 +130,13 @@ export async function requireStaff(request: Request): Promise<Operator | NextRes
 }
 
 /**
+ * Read at call time, trimmed: 20 production env values (this one included)
+ * carry a trailing CRLF from the paste that set them, and a `===` against the
+ * raw value can never match what a caller sends.
+ */
+const internalSecret = (process.env.INTERNAL_API_SECRET || '').trim();
+
+/**
  * Like requireOperator, but also accepts a trusted server-to-server secret
  * (INTERNAL_API_SECRET or CRON_SECRET) for routes that may be triggered by
  * cron jobs / internal services in addition to operators.
@@ -139,7 +146,7 @@ export async function requireOperatorOrSecret(request: Request): Promise<Operato
     request.headers.get('x-internal-auth') ||
     (request.headers.get('authorization') || '').replace('Bearer ', '');
 
-  if (process.env.INTERNAL_API_SECRET && headerSecret === process.env.INTERNAL_API_SECRET) {
+  if (internalSecret && headerSecret === internalSecret) {
     return { uid: 'system', role: 'admin', name: 'System' };
   }
   if (process.env.CRON_SECRET && headerSecret === process.env.CRON_SECRET) {
@@ -159,7 +166,7 @@ export async function requireTaskActorOrSecret(request: Request, taskId: string)
   const headerSecret =
     request.headers.get('x-internal-auth') ||
     (request.headers.get('authorization') || '').replace('Bearer ', '');
-  if (process.env.INTERNAL_API_SECRET && headerSecret === process.env.INTERNAL_API_SECRET) {
+  if (internalSecret && headerSecret === internalSecret) {
     return { uid: 'system', role: 'admin', name: 'System' };
   }
   if (process.env.CRON_SECRET && headerSecret === process.env.CRON_SECRET) {

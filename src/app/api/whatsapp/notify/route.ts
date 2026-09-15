@@ -42,7 +42,7 @@ interface NotifyBody {
 export async function POST(req: NextRequest) {
   try {
     const auth = req.headers.get('x-internal-auth');
-    if (auth !== process.env.INTERNAL_API_SECRET) {
+    if (!auth || auth !== (process.env.INTERNAL_API_SECRET || '').trim()) {
       return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
     }
 

@@ -74,7 +74,7 @@ const PAYMENT_PROMPT = `أنت خبير في تحليل إيصالات الدف�
 - أرجع amount بقيمة null إذا لم تجد أي مبلغ`;
 
 async function analyzeWithGroq(dataUrl: string): Promise<string> {
-  const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+  const groq = new Groq({ apiKey: (process.env.GROQ_API_KEY || '').trim() });
   const completion = await groq.chat.completions.create({
     model: 'meta-llama/llama-4-scout-17b-16e-instruct',
     messages: [

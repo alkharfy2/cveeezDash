@@ -11,7 +11,7 @@ export const maxDuration = 60;
 
 /** Groq Vision OCR (fallback for images when Gemini is down). */
 async function extractTextWithGroqVision(dataUrl: string, prompt: string): Promise<string | null> {
-  const apiKey = process.env.GROQ_API_KEY;
+  const apiKey = (process.env.GROQ_API_KEY || '').trim();
   if (!apiKey) return null;
   try {
     const groq = new Groq({ apiKey });

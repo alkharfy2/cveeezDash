@@ -64,7 +64,7 @@ const PROMPT = `أنت خبير في تحليل إيصالات الدفع وسك
  */
 async function analyzeWithGroq(imageUrl: string): Promise<string> {
   const groq = new Groq({
-    apiKey: process.env.GROQ_API_KEY,
+    apiKey: (process.env.GROQ_API_KEY || '').trim(),
   });
 
   const completion = await groq.chat.completions.create({

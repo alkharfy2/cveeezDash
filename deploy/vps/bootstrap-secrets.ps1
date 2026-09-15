@@ -24,7 +24,24 @@ $ErrorActionPreference = 'Stop'
 if (-not (Test-Path $EnvSource)) { throw "missing $EnvSource — run: vercel env pull $EnvSource --environment=production" }
 if (-not (Test-Path $DeployKey)) { throw "missing deploy key $DeployKey" }
 
-$lines = Get-Content $EnvSource | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' }
+# Values pasted into Vercel with a trailing newline come back from `vercel env pull`
+# as `...\r\n"` (escaped). 20 production vars had it (Sep-2026). Left alone, a
+# build-time one like NEXT_PUBLIC_R2_PUBLIC_URL is baked with a literal "\r\n"
+# (every media URL 404s) and runtime ones reach the container as real CRLF
+# (API keys rejected, `=== 'true'` flags silently false). Strip it here — the
+# private key is the one value whose "\n"s are real content, and its trailing
+# one is harmless either way.
+function Clean-Trailing([string] $name, [string] $v) {
+  if ($name -eq 'FIREBASE_PRIVATE_KEY') { return $v }
+  return ($v -replace '((\\r|\\n)+|\s+)+$', '')
+}
+$lines = Get-Content $EnvSource | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' } | ForEach-Object {
+  $n = ($_ -split '=', 2)[0]; $v = ($_ -split '=', 2)[1]
+  $quoted = $v.Length -ge 2 -and $v.StartsWith('"') -and $v.EndsWith('"')
+  if ($quoted) { $v = $v.Substring(1, $v.Length - 2) }
+  $v = Clean-Trailing $n $v
+  if ($quoted) { "$n=`"$v`"" } else { "$n=$v" }
+}
 function Get-Val([string] $name) {
   $l = $lines | Where-Object { $_ -like "$name=*" } | Select-Object -First 1
   if (-not $l) { return $null }

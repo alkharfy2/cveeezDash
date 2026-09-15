@@ -16,7 +16,7 @@ interface VoiceReplyResult {
  * Returns null if ElevenLabs not configured or generation fails.
  */
 export async function generateVoiceReply(text: string): Promise<VoiceReplyResult | null> {
-  const apiKey = process.env.ELEVENLABS_API_KEY;
+  const apiKey = (process.env.ELEVENLABS_API_KEY || '').trim();
   if (!apiKey || !text) return null;
 
   // Strip the text disclosure since voice can't render markdown anyway
@@ -87,7 +87,7 @@ export function shouldSendVoiceReply(
   lastInboundTypeOrCtx: string | undefined | VoiceTriggerContext,
   ctx?: VoiceTriggerContext
 ): boolean {
-  if (process.env.VOICE_REPLIES_ENABLED !== 'true') return false;
+  if ((process.env.VOICE_REPLIES_ENABLED || '').trim() !== 'true') return false;
 
   // Backwards-compat: when called with just a string, behave like the old API.
   const context: VoiceTriggerContext =
