@@ -6,6 +6,20 @@
 {$DASH_DOMAIN:dash.cveeez.net} {
 	encode zstd gzip
 
+	# Access log = the inbound audit trail (Meta/WAHA/Kashier webhooks: who
+	# called, status, latency) — Vercel's Observability tab, at home.
+	# Static assets are skipped; Caddy rotates the file itself.
+	#   docker exec cveeez-caddy tail -f /data/access.log
+	@static path /_next/* /icons/* /favicon* /sw.js /workbox-* /manifest.json
+	log_skip @static
+	log {
+		output file /data/access.log {
+			roll_size 20mb
+			roll_keep 5
+		}
+		format json
+	}
+
 	# CV/PDF uploads and media pass through here; the app enforces its own
 	# per-route caps, this is only the outer ceiling.
 	request_body {
