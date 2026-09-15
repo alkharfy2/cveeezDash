@@ -14,6 +14,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useParams } from 'next/navigation';
 import { useAuth } from '@/contexts/auth-provider';
 import { useEditor, useEditorUndoRedo } from '@/lib/cv-v2/editor/store';
 import { saveNow } from '@/lib/cv-v2/editor/sync';
@@ -67,6 +68,12 @@ export function Toolbar() {
   const [resetOpen, setResetOpen] = useState(false);
   const isAr = language === 'ar';
   const { toast } = useToast();
+  // The two "back" links used to point at /cv-v2/my-cvs — a page of the
+  // cveeez.net site this editor was ported from, which the dashboard never
+  // had. Every click was a 404 (found by the VPS E2E probe, identical on
+  // Vercel). Home for a moderator is the task's CV page.
+  const params = useParams<{ id?: string }>();
+  const backHref = params?.id ? `/dashboard/tasks/${params.id}/cv` : '/dashboard/tasks';
 
   // Reset is destructive and (intentionally) not undoable via Ctrl+Z — so for
   // signed-in users we first write the pre-reset state to Version History as a
@@ -376,7 +383,7 @@ export function Toolbar() {
       {/* ═══ MOBILE — one calm row: back · title · ATS · download · menu ═══ */}
       <div className="flex items-center gap-1.5 px-2 py-1.5 md:hidden">
         <Link
-          href="/cv-v2/my-cvs"
+          href={backHref}
           aria-label={isAr ? 'الرجوع إلى سيراتي' : 'Back to My CVs'}
           className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-muted-foreground transition hover:bg-muted hover:text-foreground"
         >
@@ -537,7 +544,7 @@ export function Toolbar() {
 
         {/* Back to My CVs */}
         <Link
-          href="/cv-v2/my-cvs"
+          href={backHref}
           className="flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-sm font-semibold text-muted-foreground transition hover:bg-muted hover:text-foreground"
         >
           {isAr ? 'السير الذاتية' : 'My CVs'}
