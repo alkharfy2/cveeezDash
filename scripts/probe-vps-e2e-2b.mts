@@ -74,7 +74,7 @@ try {
   await page.goto(`${BASE}/dashboard/whatsapp`, { waitUntil: 'networkidle2', timeout: 90_000 }); await sleep(8000);
   const count = () => page.$$eval('[role="button"][tabindex="0"]', (els) => els.length);
   const n0 = await count();
-  const firstName = await page.$$eval('[role="button"][tabindex="0"]', (els) => (els[0] as HTMLElement).innerText.split('\n')[0].trim());
+  const firstName = await page.$$eval('[role="button"][tabindex="0"]', (els) => { for (const el of els.slice(0, 10)) { const w = (el as HTMLElement).innerText.split('\n').map((s) => s.trim()).find((s) => /^[A-Za-z؀-ۿ]{4,}/.test(s)); if (w) return w; } return 'Ayman'; });
   const search = await page.$('input[placeholder*="بحث"]');
   await search!.type(firstName.slice(0, 5), { delay: 30 }); await sleep(2500);
   const n1 = await count();
@@ -94,7 +94,7 @@ try {
   const files = readdirSync(DL);
   const pdfOk = files.some((f) => f.endsWith('.pdf') && readFileSync(join(DL, f)).subarray(0, 4).toString() === '%PDF');
   check('زرار «تنزيل PDF» → توست نجاح + ملف PDF فعلي', clicked && toast && pdfOk, `clicked=${clicked} toast=${toast} events=${dlEvents.join(',') || 'none'} files=${files.join(',').slice(0, 80) || 'none'} ${modal}`);
-  const wc = await page.evaluate(() => { const b = Array.from(document.querySelectorAll('button')).find((x) => x.innerText.trim() === 'Word' && x.offsetParent !== null); if (!b) return false; b.click(); return true; });
+  const wc = await page.evaluate(() => { const b = Array.from(document.querySelectorAll('button')).find((x) => /\bWord\b/.test(x.innerText) && x.offsetParent !== null); if (!b) return false; b.click(); return true; });
   await sleep(12_000);
   const files2 = readdirSync(DL);
   const docxOk = files2.some((f) => f.endsWith('.docx') && readFileSync(join(DL, f)).subarray(0, 2).toString() === 'PK');
