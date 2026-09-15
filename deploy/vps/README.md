@@ -8,8 +8,8 @@
 push على main
   └─ GitHub Actions (.github/workflows/deploy-vps.yml)
        ├─ يبني الصورة (Dockerfile) — مش على السيرفر
-       ├─ يرفعها على ghcr.io/alkharfy2/cveeezdash
-       └─ SSH → /opt/cveeez-dash → docker compose pull && up -d
+       ├─ يبعتها للسيرفر مباشرة عبر SSH (docker save | zstd | docker load) — بدون registry
+       └─ /opt/cveeez-dash → docker compose up -d (ويحتفظ باللي كان شغال كـ cveeezdash:previous)
 ```
 
 على السيرفر في `/opt/cveeez-dash/`:
@@ -20,7 +20,8 @@ push على main
 | `docker-compose.yml` | `app` (الداشبورد، حد ذاكرة 1.5GB) + `caddy` (SSL تلقائي) |
 | `Caddyfile` | reverse proxy للدومين |
 | `cron.sh` | بينادي مسار كرون واحد بـ`Bearer CRON_SECRET` على 127.0.0.1:3100 |
-| `cveeez-dash.cron` | الـ12 كرون بتوع `vercel.json` بتوقيت UTC — **بيتركّب وقت التحويل بس** |
+| `cveeez-dash.cron` | الـ12 كرون بتوع `vercel.json` بتوقيت UTC (متركّب في `/etc/cron.d/` من 15 سبتمبر؛ الـdeploy بيحدّثه تلقائيًا) |
+| `logrotate.conf` | تدوير `/var/log/cveeez-cron.log` أسبوعيًا |
 
 ## أوامر يومية
 
@@ -39,15 +40,15 @@ docker compose restart app              # إعادة تشغيل
 ```bash
 nano /opt/cveeez-dash/.env && docker compose up -d app
 ```
-لو المتغير `NEXT_PUBLIC_*` فهو بيتحط وقت البناء: `gh secret set NAME` في GitHub ثم push (أو Run workflow يدويًا).
+لو المتغير `NEXT_PUBLIC_*` فهو بيتحط وقت البناء: `gh secret set NAME` في GitHub ثم push (أو Run workflow يدويًا). **ساعة السيرفر UTC عمدًا** (الكرونات) — ماتغيّرهاش.
 
-## الرجوع لإصدار قديم
+## الرجوع للإصدار السابق (ثواني، بدون إنترنت)
 
 ```bash
-docker compose pull app                             # آخر إصدار
-# أو إصدار معيّن:
-sed -i 's#cveeezdash:.*#cveeezdash:<git-sha>#' docker-compose.yml && docker compose up -d app
+cd /opt/cveeez-dash
+docker tag cveeezdash:previous cveeezdash:latest && docker compose up -d app
 ```
+الصور الموجودة محليًا: `docker images cveeezdash` (آخر sha + latest + previous بس). لإصدار أقدم: GitHub → Actions → Deploy to VPS → Run workflow على الـcommit المطلوب.
 
 ## التحويل من Vercel (مرة واحدة)
 

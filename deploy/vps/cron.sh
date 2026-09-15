@@ -8,13 +8,21 @@
 # rather than through Caddy, so schedules keep running through a DNS/TLS
 # change. Host header is set so link-building code sees the public domain.
 # One line per run is appended to /var/log/cveeez-cron.log.
+#
+# Two guards Vercel Cron gave us for free:
+#  - no overlap: a */5 job still running when its next tick fires is skipped
+#    (flock per route), instead of piling up on a slow Firestore day;
+#  - deploy gap: `compose up` restarts the app for ~10–30s. A daily job that
+#    happens to fire inside that window must not lose its day, so connection
+#    refusals are retried for ~2 minutes before giving up.
 
 set -u
 ROUTE="${1:?route path required, e.g. /api/cron/follow-up}"
 ENV_FILE=/opt/cveeez-dash/.env
 LOG=/var/log/cveeez-cron.log
+LOCK="/run/lock/cveeez-cron-$(basename "$ROUTE").lock"
 
-# Read only the one key we need; sourcing the whole .env would let the shell
+# Read only the keys we need; sourcing the whole .env would let the shell
 # expand `$` inside other secrets.
 read_env() { grep -E "^$1=" "$ENV_FILE" | head -n1 | cut -d= -f2- | tr -d "\"'\r "; }
 CRON_SECRET="$(read_env CRON_SECRET)"
@@ -26,8 +34,24 @@ if [ -z "$CRON_SECRET" ]; then
   exit 1
 fi
 
-curl -sS -m 600 -o /dev/null \
-  -w "$(date -u +%FT%TZ) ${ROUTE} %{http_code} %{time_total}s\n" \
-  -H "Authorization: Bearer ${CRON_SECRET}" \
-  -H "Host: ${DASH_DOMAIN}" \
-  "http://127.0.0.1:3100${ROUTE}" >> "$LOG" 2>&1
+exec 9>"$LOCK"
+if ! flock -n 9; then
+  echo "$(date -u +%FT%TZ) $ROUTE SKIP previous run still going" >> "$LOG"
+  exit 0
+fi
+
+# Retry ONLY "couldn't connect" (curl exit 7 — the app is restarting).
+# curl's own --retry would also re-run a route that answered 500 after doing
+# half its work; Vercel Cron never did that and neither do we.
+for attempt in 1 2 3 4 5 6 7 8; do
+  curl -sS -m 600 -o /dev/null \
+    -w "$(date -u +%FT%TZ) ${ROUTE} %{http_code} %{time_total}s\n" \
+    -H "Authorization: Bearer ${CRON_SECRET}" \
+    -H "Host: ${DASH_DOMAIN}" \
+    "http://127.0.0.1:3100${ROUTE}" >> "$LOG" 2>&1
+  rc=$?
+  [ "$rc" -eq 7 ] || exit "$rc"
+  echo "$(date -u +%FT%TZ) $ROUTE WAIT app not up yet (attempt $attempt)" >> "$LOG"
+  sleep 15
+done
+exit 7

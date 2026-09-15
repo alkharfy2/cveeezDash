@@ -1,5 +1,9 @@
 # Build the dashboard image here (the VPS shares its RAM with WAHA and must
-# never run `next build`), push it to GHCR, then SSH in and `compose up`.
+# never run `next build`), stream it straight to the VPS over SSH, then
+# `compose up`. No registry in the path: GHCR's free private tier is 500MB
+# storage / 1GB transfer a month and this image is 1.75GB, so a registry would
+# have locked us out within days — and it would have left registry credentials
+# on the VPS for rollbacks. Streaming keeps the previous image local instead.
 #
 # Push to main = deploy, same contract Vercel gave us. Vercel keeps deploying
 # from the same pushes until it is switched off; the two hosts share Firestore,
@@ -24,6 +28,7 @@ on:
       - 'firestore.rules'
       - 'firestore.indexes.json'
       - 'storage.rules'
+      - 'vercel.json'
   workflow_dispatch:
 
 # A burst of pushes builds only the newest one.
@@ -32,7 +37,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  IMAGE: ghcr.io/alkharfy2/cveeezdash
+  IMAGE: cveeezdash
   # Pinned VPS host key — a changed key fails the deploy instead of trusting it.
   VPS_HOST_KEY: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAMlrxHdj3TeBc0NUnoAtrqHGf4jdvBoMKQ2Xjm4VKp7"
 
@@ -71,27 +76,18 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      packages: write
 
     steps:
       - uses: actions/checkout@v4
 
       - uses: docker/setup-buildx-action@v3
 
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push image
+      - name: Build image
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:latest
-            ${{ env.IMAGE }}:${{ github.sha }}
+          load: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           build-args: |
@@ -110,37 +106,68 @@ jobs:
             NEXT_PUBLIC_FACEBOOK_AD_ACCOUNT_ID=${{ secrets.NEXT_PUBLIC_FACEBOOK_AD_ACCOUNT_ID }}
             NEXT_PUBLIC_R2_PUBLIC_URL=${{ secrets.NEXT_PUBLIC_R2_PUBLIC_URL }}
 
-      - name: Deploy on the VPS
+      - name: Ship image to the VPS and roll it out
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          GHCR_USER: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
           printf '%s %s\n' "$VPS_HOST" "$VPS_HOST_KEY" > ~/.ssh/known_hosts
+          SSH="ssh -i $HOME/.ssh/deploy_key -o ServerAliveInterval=30 root@$VPS_HOST"
 
-          # Sync the compose bundle, then log the VPS into GHCR with this job's
-          # token (valid only while the job runs — nothing durable is stored).
+          # Compose bundle — the repo is the source of truth for these files.
           scp -q -i ~/.ssh/deploy_key deploy/vps/docker-compose.yml deploy/vps/Caddyfile \
-              deploy/vps/cron.sh deploy/vps/cveeez-dash.cron "root@$VPS_HOST:/opt/cveeez-dash/"
+              deploy/vps/cron.sh deploy/vps/cveeez-dash.cron deploy/vps/logrotate.conf \
+              "root@$VPS_HOST:/opt/cveeez-dash/"
 
-          ssh -i ~/.ssh/deploy_key "root@$VPS_HOST" 'bash -s' <<EOF
+          # The image itself: ~1.75GB uncompressed → ~500MB over the wire.
+          docker save "$IMAGE:$SHA" | zstd -T0 -3 -q | $SSH 'zstd -d -q | docker load -q'
+
+          $SSH 'bash -s' <<EOF
             set -euo pipefail
             cd /opt/cveeez-dash
             chmod +x cron.sh
-            echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin >/dev/null
-            docker compose pull -q app
+
+            # Keep what is running as :previous — rollback is one `docker tag` away
+            # (see README), no registry access needed.
+            cur=\$(docker inspect -f '{{.Image}}' cveeez-dash 2>/dev/null || true)
+            [ -n "\$cur" ] && docker tag "\$cur" $IMAGE:previous
+            docker tag $IMAGE:$SHA $IMAGE:latest
             docker compose up -d --remove-orphans
-            docker logout ghcr.io >/dev/null
-            docker image prune -f >/dev/null
+
+            # Schedules and log rotation live outside compose; sync them only once
+            # crons have been enabled on this box (the file exists), so a fresh
+            # box never starts firing jobs by accident.
+            if [ -f /etc/cron.d/cveeez-dash ] && ! cmp -s cveeez-dash.cron /etc/cron.d/cveeez-dash; then
+              cp cveeez-dash.cron /etc/cron.d/cveeez-dash && chmod 644 /etc/cron.d/cveeez-dash
+              echo "cron schedules updated"
+            fi
+            cmp -s logrotate.conf /etc/logrotate.d/cveeez-cron 2>/dev/null || cp logrotate.conf /etc/logrotate.d/cveeez-cron
+
             # Wait for the new container to pass its healthcheck before calling it a deploy.
+            ok=0
             for i in \$(seq 1 20); do
               s=\$(docker inspect -f '{{.State.Health.Status}}' cveeez-dash 2>/dev/null || echo starting)
-              [ "\$s" = healthy ] && { echo "healthy after \$((i*5))s"; exit 0; }
+              [ "\$s" = healthy ] && { echo "healthy after \$((i*5))s"; ok=1; break; }
               sleep 5
             done
-            echo "container never became healthy:"; docker logs --tail 50 cveeez-dash; exit 1
+            if [ "\$ok" != 1 ]; then
+              echo "container never became healthy — rolling back to :previous"
+              docker logs --tail 50 cveeez-dash || true
+              if docker image inspect $IMAGE:previous >/dev/null 2>&1; then
+                docker tag $IMAGE:previous $IMAGE:latest && docker compose up -d
+              fi
+              exit 1
+            fi
+            # Keep exactly three tags (this sha, latest, previous). Older sha tags
+            # would otherwise pin 1.75GB each forever — untagging removes an image
+            # only when it has no other tag left, so :previous is never touched.
+            docker images $IMAGE --format '{{.Tag}}' \
+              | grep -vE "^(latest|previous|$SHA)\$" \
+              | xargs -r -I{} docker rmi $IMAGE:{} >/dev/null
+            docker image prune -f >/dev/null
+            docker images $IMAGE --format '{{.Tag}} {{.Size}}'
           EOF

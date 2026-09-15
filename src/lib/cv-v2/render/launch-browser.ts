@@ -98,11 +98,44 @@ function resolveLocalBrowser(): string {
 }
 
 /**
+ * How many Chromiums may run at once on a long-lived host.
+ *
+ * On Vercel every render was its own function with its own memory. On the VPS
+ * all renders share one container capped at 1.5GB, and a headless Chromium
+ * with one A4 page costs 200–400MB — five moderators clicking Download in the
+ * same minute would OOM-kill the whole dashboard, not just their PDFs. Two in
+ * flight keeps the worst case under ~1.1GB; the rest queue for a few seconds.
+ * Serverless keeps the old behaviour (the limit is per-instance there anyway).
+ */
+const MAX_CONCURRENT_BROWSERS = Number(process.env.CV_MAX_CONCURRENT_BROWSERS) || 2;
+let inFlight = 0;
+const waiters: Array<() => void> = [];
+
+function acquireSlot(): Promise<void> {
+  if (inFlight < MAX_CONCURRENT_BROWSERS) {
+    inFlight++;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    waiters.push(() => {
+      inFlight++;
+      resolve();
+    });
+  });
+}
+
+function releaseSlot(): void {
+  inFlight = Math.max(0, inFlight - 1);
+  waiters.shift()?.();
+}
+
+/**
  * Launch a browser that works BOTH on Vercel and on a developer machine.
  *
  * Callers MUST `await browser.close()` in a `finally`. A leaked Chromium on a
  * serverless host survives into the next invocation on that warm container and
- * eventually exhausts its memory.
+ * eventually exhausts its memory — and on the VPS it would also hold one of
+ * the concurrency slots above forever.
  */
 export async function launchCvBrowser(): Promise<Browser> {
   if (isServerless()) {
@@ -113,11 +146,22 @@ export async function launchCvBrowser(): Promise<Browser> {
     });
   }
 
-  return puppeteerCore.launch({
-    headless: true,
-    executablePath: resolveLocalBrowser(),
-    // --no-sandbox is required in containers and harmless on a dev box; the
-    // page content is our own server-rendered markup, never untrusted input.
-    args: ['--no-sandbox', '--disable-setuid-sandbox', ...SHARED_ARGS],
-  });
+  await acquireSlot();
+  let browser: Browser;
+  try {
+    browser = await puppeteerCore.launch({
+      headless: true,
+      executablePath: resolveLocalBrowser(),
+      // --no-sandbox is required in containers and harmless on a dev box; the
+      // page content is our own server-rendered markup, never untrusted input.
+      args: ['--no-sandbox', '--disable-setuid-sandbox', ...SHARED_ARGS],
+    });
+  } catch (e) {
+    releaseSlot();
+    throw e;
+  }
+  // The slot follows the process, not the caller: `browser.close()` and a
+  // crash both end in 'disconnected', so it is released exactly once.
+  browser.once('disconnected', releaseSlot);
+  return browser;
 }

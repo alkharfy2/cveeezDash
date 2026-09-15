@@ -1,7 +1,8 @@
 # Dashboard on the Contabo VPS — lives at /opt/cveeez-dash/ next to .env.
 #
-# The image is built by GitHub Actions and pulled here; nothing is built on
-# the box. `docker compose up -d` after a pull is the whole deploy.
+# The image is built by GitHub Actions and streamed here over SSH (no
+# registry); nothing is built on the box. `docker compose up -d` after the
+# load is the whole deploy.
 #
 # Memory: the VPS is 8GB shared with WAHA (~4.7GB, unbounded). The app is
 # capped so a runaway render can't take WAHA down with it, and shm is raised
@@ -9,7 +10,11 @@
 
 services:
   app:
-    image: ghcr.io/alkharfy2/cveeezdash:latest
+    # Local tag, streamed in by the workflow (docker save | ssh docker load).
+    # There is no registry — `pull_policy: never` makes that explicit so a
+    # stray `compose pull` fails loudly instead of hanging on auth.
+    image: cveeezdash:latest
+    pull_policy: never
     container_name: cveeez-dash
     restart: always
     init: true                   # reap Chromium children — node as PID 1 does not

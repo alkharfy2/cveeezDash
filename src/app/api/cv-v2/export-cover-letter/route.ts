@@ -21,32 +21,12 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import React from 'react';
-import puppeteerCore from 'puppeteer-core';
-import chromium from '@sparticuz/chromium';
 import { CoverLetterDocument } from '@/lib/cv-v2/render/CoverLetterDocument';
-
-/**
- * Launch a headless browser that works BOTH locally and on Vercel.
- * Vercel/Lambda has no system Chromium, so the full `puppeteer` (with its
- * bundled download) fails there with render_failed. On serverless we use
- * puppeteer-core + @sparticuz/chromium (a Lambda-compatible Chromium);
- * locally we use the full puppeteer build.
- */
-async function launchBrowser() {
-  const isServerless = !!process.env.VERCEL || !!process.env.AWS_LAMBDA_FUNCTION_NAME;
-  if (isServerless) {
-    return puppeteerCore.launch({
-      args: [...chromium.args, '--font-render-hinting=none'],
-      executablePath: await chromium.executablePath(),
-      headless: true,
-    });
-  }
-  const { default: puppeteer } = await import('puppeteer');
-  return puppeteer.launch({
-    headless: true,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--font-render-hinting=none'],
-  });
-}
+// One launcher for every render path (see launch-browser.ts). This route used
+// to carry its own copy whose non-serverless branch did `import('puppeteer')`
+// — the full package, a devDependency that never ships to production — so
+// cover-letter export was the one PDF that 500'd on the VPS.
+import { launchCvBrowser as launchBrowser } from '@/lib/cv-v2/render/launch-browser';
 import { wrapCvHtml } from '@/lib/cv-v2/render/cv-html';
 import { loadStaticMarkupRenderer } from '@/lib/cv-v2/render/static-markup';
 import { ProfileSchema } from '@/lib/cv-v2/schema';
