@@ -245,6 +245,42 @@ export async function linkSmsPaymentToTask(
 }
 
 /**
+ * مبلغ رسالة SMS المختارة كـ«دفعة ثانية» — صفر لو مفيش اختيار أو المبلغ ما اتقرأش
+ * من الرسالة (ساعتها ما بنسجّلش فلوس بالتخمين؛ المودريتور يسجّلها يدوي).
+ */
+export function sms2PaymentAmount(payments: SmsPayment[], selectedId: string | null | undefined): number {
+  if (!selectedId) return 0;
+  const p = payments.find(x => x.id === selectedId);
+  return p?.extractedAmount && p.extractedAmount > 0 ? p.extractedAmount : 0;
+}
+
+/**
+ * هل مبلغ الرسالة «بيطابق» المبلغ المتوقع؟ نفس تسامح فورم إنشاء المهمة:
+ * فرق ≤ 5 جنيه (رسوم تحويل) أو ≤ 2% من المتوقع.
+ */
+export function smsAmountMatches(smsAmount: number, expected: number): boolean {
+  const diff = Math.abs(smsAmount - expected);
+  return diff <= 5 || diff <= expected * 0.02;
+}
+
+/**
+ * تسجيل مبلغ رسالة SMS (الدفعة الثانية) كدفعة فعلية على المهمة.
+ * بيمرّ على /api/tasks/add-payment لأن الحقول المالية مقفولة على الكلاينت لغير
+ * الأدمن (firestore.rules) — السيرفر بيقصّ المبلغ على المتبقي وبيعيد حساب paymentStatus.
+ */
+export async function recordSmsPaymentAmount(taskId: string, amount: number): Promise<void> {
+  const res = await apiFetch('/api/tasks/add-payment', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ taskId, amount }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data?.error || 'ADD_PAYMENT_FAILED');
+  }
+}
+
+/**
  * إلغاء ربط رسالة دفع من مهمة (للأدمن فقط — يُفرض السيرفر-سايد)
  */
 export async function unlinkSmsPaymentFromTask(

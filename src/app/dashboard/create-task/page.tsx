@@ -19,7 +19,7 @@ import { notifyTaskCreated } from '@/lib/notifications';
 import { AIConversationDialog } from '@/components/tasks/AIConversationDialog';
 import { upsertClient, updateClientStats } from '@/lib/clients-service';
 import type { Client } from '@/lib/types';
-import { getAvailableSmsPayments, findMatchingPayments, linkSmsPaymentToTask, MatchResult } from '@/lib/sms-matching-service';
+import { getAvailableSmsPayments, findMatchingPayments, linkSmsPaymentToTask, recordSmsPaymentAmount, sms2PaymentAmount, MatchResult } from '@/lib/sms-matching-service';
 import { extractText } from '@/lib/text-extractor';
 import { checkDataCompleteness, formatMissingFieldsMessage } from '@/lib/data-completeness';
 import { ClientCard, ServicesCard, FinancialCard, AttachmentsCard } from './_components';
@@ -261,9 +261,26 @@ export default function CreateTaskPage() {
     setServices(services.filter((_, i) => i !== index));
   };
 
-  // حساب المتبقي
+  // مبلغ رسالة SMS للدفعة الثانية. خانة «المبلغ المدفوع» في الفورم = الدفعة الأولى
+  // (رسالة SMS الأولى بتتحقق ضدها)، ورسالة SMS الثانية بتتحقق ضد «المتبقي» — يعني
+  // اختيارها معناه إن العميل دفع الباقي كمان. قبل كده الحفظ كان بيتجاهل ده تماماً:
+  // بيسجّل financialPaid = الدفعة الأولى بس وpaymentStatus = partial، فعميل دفع
+  // 100 + 150 كان بيظهر في «المستحقات والديون» بـ150 متبقي وهو دافع الـ250 كاملة
+  // (والإيراد والمرتبات بتتحسب على المدفوع ده). دلوقتي بعد ما ربط الرسالة الثانية
+  // ينجح بيتسجّل مبلغها كدفعة عبر /api/tasks/add-payment (نفس مسار «دفعة تانية»
+  // في صفحة المهمة) — والخانات هنا بتعرض المدفوع/المتبقي النهائيين للمودريتور.
+  const sms2Amount = sms2PaymentAmount(availableSmsPayments, selectedSmsPaymentId2);
+
+  const effectivePaid = financialTotal && financialPaid
+    ? sms2Amount > 0
+      ? Math.min(parseFloat(financialTotal), parseFloat(financialPaid) + sms2Amount)
+      : parseFloat(financialPaid)
+    : 0;
+
+  // حساب المتبقي (بعد الدفعة الثانية لو مربوطة) — للعرض؛ المستند بيتولد بالدفعة الأولى
+  // وبعدين add-payment بيكمّله.
   const financialRemaining = financialTotal && financialPaid
-    ? parseFloat(financialTotal) - parseFloat(financialPaid)
+    ? parseFloat(financialTotal) - effectivePaid
     : 0;
 
   // معالج اختيار العميل
@@ -546,7 +563,9 @@ export default function CreateTaskPage() {
         });
       }
 
-      // حساب حالة الدفع
+      // حساب حالة الدفع — على الدفعة الأولى المكتوبة. الدفعة الثانية (SMS 2) بتتضاف
+      // بعد الحفظ عبر add-payment لو ربطها نجح، عشان لو الربط فشل (الرسالة مربوطة
+      // بمهمة تانية) ما نسجّلش فلوس ما وصلتش.
       const totalAmount = parseFloat(financialTotal);
       const paidAmount = parseFloat(financialPaid);
       let paymentStatus: 'unpaid' | 'partial' | 'paid' = 'unpaid';
@@ -588,9 +607,9 @@ export default function CreateTaskPage() {
         status: 'new',
         priority, // User-selected priority
         paymentStatus, // Calculated payment status
-        financialTotal: parseFloat(financialTotal),
-        financialPaid: parseFloat(financialPaid),
-        financialRemaining,
+        financialTotal: totalAmount,
+        financialPaid: paidAmount,
+        financialRemaining: totalAmount - paidAmount,
         financialCurrency: 'EGP',
         whatsappSource,
         paymentMethod,
@@ -673,14 +692,34 @@ export default function CreateTaskPage() {
         }
       }
 
+      let secondPaymentFailed = false;
       if (selectedSmsPaymentId2) {
         try {
           await linkSmsPaymentToTask(selectedSmsPaymentId2, docRef.id, clientName, false);
+          // الربط نجح → مبلغ الرسالة الثانية دفعة فعلية على المهمة (السيرفر بيقصّه على
+          // المتبقي وبيعيد حساب paymentStatus). من غير الخطوة دي المهمة كانت بتفضل
+          // «جزئي» وبتظهر في المستحقات وهي مدفوعة بالكامل.
+          const remainingAfterDeposit = totalAmount - paidAmount;
+          if (sms2Amount > 0 && remainingAfterDeposit > 0) {
+            try {
+              await recordSmsPaymentAmount(docRef.id, Math.min(sms2Amount, remainingAfterDeposit));
+            } catch (payError) {
+              console.error('Error recording SMS payment 2 amount:', payError);
+              secondPaymentFailed = true;
+            }
+          }
         } catch (smsError: unknown) {
           console.error('Error linking SMS payment 2:', smsError);
           if (smsError instanceof Error && smsError.message === 'PAYMENT_ALREADY_LINKED') alreadyLinked = true;
           linkPatch.linkedSmsPaymentId2 = null;
         }
+      }
+      if (secondPaymentFailed) {
+        toast({
+          variant: 'destructive',
+          title: 'تنبيه',
+          description: 'اتربطت رسالة الدفعة الثانية لكن مبلغها ما اتسجّلش على المهمة — سجّله من صفحة المهمة («دفعة تانية»).',
+        });
       }
 
       if (Object.keys(linkPatch).length > 0) {

@@ -70,6 +70,8 @@ interface ClientRow {
   deliveryUrls: string[];
   services: any[];
   status: string;
+  /** false = المهمة اتولدت من غير سعر (مثلاً من MCP) — بنعرضها «بدون سعر» بدل 0 مضلّل */
+  hasPrice: boolean;
   financialTotal: number;
   financialPaid: number;
   financialRemaining: number;
@@ -215,27 +217,41 @@ export default function ClientsPage() {
   const clientRows = useMemo(() => {
     if (!tasks) return [];
 
-    const rows: ClientRow[] = tasks.map(task => ({
-      taskId: task.id || '',
-      clientId: task.clientId || '',
-      clientName: task.clientName,
-      clientPhone: task.clientPhone,
-      clientEmail: task.clientEmail,
-      moderatorName: usersMap.get(task.moderatorId)?.name || 'غير محدد',
-      designerName: usersMap.get(task.designerId)?.name || 'غير محدد',
-      clientCreatedAt: task.createdAt,
-      taskDate: task.taskDate,
-      payment1Urls: task.payment1Urls || [],
-      payment2Urls: task.payment2Urls || [],
-      deliveryUrls: task.deliveryUrls || [],
-      services: task.services || [],
-      status: task.status,
-      financialTotal: task.financialTotal,
-      financialPaid: task.financialPaid,
-      financialRemaining: task.financialRemaining,
-      currency: task.financialCurrency || 'EGP',
-      paymentMethod: task.paymentMethod,
-    }));
+    // كل حقل بيتطبّع هنا مرة واحدة: مش كل مهمة في القاعدة مكتملة الحقول — مهام الـMCP
+    // بتتولد من غير سعر خالص (financialTotal/Paid/Remaining مش موجودين)، فـ
+    // `row.financialTotal.toLocaleString()` كان بيرمي TypeError وبيوقّع الصفحة كلها
+    // بشاشة «حدث خطأ غير متوقع» بمجرد ما مهمة زي دي تدخل أول 20 صف. نفس الحماية
+    // للمصفوفات (services/payment*Urls) ورقم التليفون (ممكن يكون رقم مش نص فيقع البحث).
+    const arr = (v: unknown): any[] => (Array.isArray(v) ? v : []);
+    const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v) || 0);
+
+    const rows: ClientRow[] = tasks.map(task => {
+      const financialTotal = num(task.financialTotal);
+      const financialPaid = num(task.financialPaid);
+      return {
+        taskId: task.id || '',
+        clientId: task.clientId || '',
+        clientName: task.clientName || '-',
+        clientPhone: task.clientPhone != null ? String(task.clientPhone) : '',
+        clientEmail: task.clientEmail || undefined,
+        moderatorName: usersMap.get(task.moderatorId)?.name || 'غير محدد',
+        designerName: usersMap.get(task.designerId)?.name || 'غير محدد',
+        clientCreatedAt: task.createdAt,
+        taskDate: task.taskDate,
+        payment1Urls: arr(task.payment1Urls),
+        payment2Urls: arr(task.payment2Urls),
+        deliveryUrls: arr(task.deliveryUrls),
+        services: arr(task.services),
+        status: task.status,
+        hasPrice: task.financialTotal != null,
+        financialTotal,
+        financialPaid,
+        financialRemaining:
+          task.financialRemaining != null ? num(task.financialRemaining) : Math.max(0, financialTotal - financialPaid),
+        currency: task.financialCurrency || 'EGP',
+        paymentMethod: task.paymentMethod,
+      };
+    });
 
     return rows;
   }, [tasks, usersMap]);
@@ -758,7 +774,11 @@ export default function ClientsPage() {
                         </Badge>
                       </TableCell>
                       <TableCell className="font-medium">
-                        {row.financialTotal.toLocaleString()} {row.currency}
+                        {row.hasPrice ? (
+                          <>{row.financialTotal.toLocaleString()} {row.currency}</>
+                        ) : (
+                          <Badge variant="outline" className="text-xs text-amber-700 border-amber-300">بدون سعر</Badge>
+                        )}
                       </TableCell>
                       <TableCell className="text-green-600 font-medium">
                         {row.financialPaid.toLocaleString()} {row.currency}
@@ -846,7 +866,9 @@ export default function ClientsPage() {
                       <div className="grid grid-cols-3 gap-2 text-sm pt-2 border-t keep-grid">
                         <div>
                           <p className="text-xs text-muted-foreground">الكلي</p>
-                          <p className="font-bold">{row.financialTotal.toLocaleString()} {row.currency}</p>
+                          <p className="font-bold">
+                            {row.hasPrice ? `${row.financialTotal.toLocaleString()} ${row.currency}` : 'بدون سعر'}
+                          </p>
                         </div>
                         <div>
                           <p className="text-xs text-muted-foreground">المدفوع</p>

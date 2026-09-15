@@ -232,15 +232,24 @@ export function FinancialCard({
                   ))}
                 </SelectContent>
               </Select>
-              {/* تحذير عدم تطابق المبلغ للدفعة الثانية */}
+              {/* تحذير عدم تطابق المبلغ للدفعة الثانية — أو تأكيد إنها هتتسجّل كدفعة */}
               {selectedSmsPaymentId2 && financialTotal && financialPaid && (() => {
                 const selectedPayment = availableSmsPayments.find(p => p.id === selectedSmsPaymentId2);
                 const remainingAmount = parseFloat(financialTotal) - parseFloat(financialPaid);
                 if (selectedPayment?.extractedAmount && remainingAmount > 0 && Math.abs(selectedPayment.extractedAmount - remainingAmount) > 5) {
                   return (
                     <p className="text-xs text-red-600 mt-1 flex items-center gap-1 bg-red-50 dark:bg-red-950/30 p-2 rounded">
-                      <AlertCircle className="h-3 w-3" /> 
+                      <AlertCircle className="h-3 w-3" />
                       ⚠️ المبلغ لا يتطابق! SMS: {selectedPayment.extractedAmount} جنيه ≠ المتبقي: {remainingAmount} جنيه
+                    </p>
+                  );
+                }
+                if (selectedPayment?.extractedAmount && remainingAmount > 0) {
+                  const paidAfter = Math.min(parseFloat(financialTotal), parseFloat(financialPaid) + selectedPayment.extractedAmount);
+                  return (
+                    <p className="text-xs text-emerald-600 mt-1 flex items-center gap-1">
+                      <Check className="h-3 w-3" />
+                      هتتسجّل كدفعة ثانية — إجمالي المدفوع {paidAfter} جنيه والمتبقي {parseFloat(financialTotal) - paidAfter} جنيه
                     </p>
                   );
                 }

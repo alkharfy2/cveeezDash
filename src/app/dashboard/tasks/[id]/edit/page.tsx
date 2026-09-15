@@ -21,7 +21,7 @@ import { useUser, useFirestore } from '@/firebase';
 import { doc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { ArrowLeft, Save, Loader2, MessageSquare, Lock, Check, AlertCircle } from 'lucide-react';
 import { Skeleton } from '@/components/ui/skeleton';
-import { getAvailableSmsPayments, linkSmsPaymentToTask, unlinkSmsPaymentFromTask, formatSmsPaymentForDropdown } from '@/lib/sms-matching-service';
+import { getAvailableSmsPayments, linkSmsPaymentToTask, unlinkSmsPaymentFromTask, formatSmsPaymentForDropdown, recordSmsPaymentAmount, sms2PaymentAmount, smsAmountMatches } from '@/lib/sms-matching-service';
 import type { SmsPayment } from '@/lib/types';
 
 const STATUS_OPTIONS = [
@@ -331,14 +331,36 @@ setSaving(true);
           linkPatchEdit.hasUnlinkedPayment = (parseFloat(financialPaid) || 0) > 0;
         }
       }
+      let secondPaymentFailed = false;
       if (selectedSmsPaymentId2 && !originalLinkedSmsId2) {
         try {
           await linkSmsPaymentToTask(selectedSmsPaymentId2, task.id, clientName, false);
+          // ربط «رسالة الدفعة الثانية» معناه إن العميل دفع الباقي — مبلغها بيتسجّل
+          // كدفعة عبر add-payment (الحقول المالية مقفولة على الكلاينت لغير الأدمن).
+          // بس لو مبلغها بيطابق المتبقي: لو الرسالة اتربطت بعد ما الدفعة اتسجّلت
+          // فعلاً من صفحة المهمة (المتبقي بقى صغير والرسالة أكبر منه بكتير) ما نعدّهاش
+          // مرتين — التحذير الأحمر تحت الخانة بيقول للمودريتور إن فيه اختلاف.
+          const sms2Amount = sms2PaymentAmount(availableSmsPayments, selectedSmsPaymentId2);
+          if (sms2Amount > 0 && remaining > 0 && smsAmountMatches(sms2Amount, remaining)) {
+            try {
+              await recordSmsPaymentAmount(task.id, Math.min(sms2Amount, remaining));
+            } catch (payError) {
+              console.error('Error recording SMS payment 2 amount:', payError);
+              secondPaymentFailed = true;
+            }
+          }
         } catch (smsError: unknown) {
           console.error('Error linking SMS payment 2:', smsError);
           if (smsError instanceof Error && smsError.message === 'PAYMENT_ALREADY_LINKED') alreadyLinkedEdit = true;
           linkPatchEdit.linkedSmsPaymentId2 = null;
         }
+      }
+      if (secondPaymentFailed) {
+        toast({
+          variant: 'destructive',
+          title: 'تنبيه',
+          description: 'اتربطت رسالة الدفعة الثانية لكن مبلغها ما اتسجّلش على المهمة — سجّله من صفحة المهمة («دفعة تانية»).',
+        });
       }
       if (Object.keys(linkPatchEdit).length > 0) {
         await updateDoc(doc(firestore, 'tasks', task.id), linkPatchEdit).catch(() => {});
