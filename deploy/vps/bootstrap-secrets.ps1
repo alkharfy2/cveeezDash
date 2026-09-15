@@ -56,10 +56,11 @@ $runtime = $lines | Where-Object {
   $name = ($_ -split '=', 2)[0]
   # VERCEL=1 would make launch-browser.ts take the Lambda-Chromium branch; the
   # TURBO_/NX_ ones are Vercel build-cache knobs with no meaning here.
-  $name -notmatch '^(VERCEL|TURBO_|NX_)'
+  # NEXT_PUBLIC_* are inlined at build time (they went to GitHub above) and the
+  # JSON-valued NEXT_PUBLIC_FIREBASE_CONFIG breaks compose's env_file parser.
+  $name -notmatch '^(VERCEL|TURBO_|NX_|NEXT_PUBLIC_)'
 }
 $runtime += "DASH_DOMAIN=$Domain"
-$runtime += "NEXT_PUBLIC_APP_URL=https://$Domain"
 
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("cveeez-env-" + [guid]::NewGuid().ToString('N'))
 try {
