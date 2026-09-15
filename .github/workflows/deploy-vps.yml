@@ -137,6 +137,10 @@ jobs:
             [ -n "\$cur" ] && docker tag "\$cur" $IMAGE:previous
             docker tag $IMAGE:$SHA $IMAGE:latest
             docker compose up -d --remove-orphans
+            # The Caddyfile is a bind mount: compose does not notice content
+            # changes, so the running Caddy kept an old config until told.
+            # `caddy reload` is zero-downtime; a no-op when nothing changed.
+            docker exec cveeez-caddy caddy reload --config /etc/caddy/Caddyfile 2>&1 | tail -n 1 || true
 
             # Schedules and log rotation live outside compose; sync them only once
             # crons have been enabled on this box (the file exists), so a fresh

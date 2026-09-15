@@ -18,6 +18,11 @@ services:
     container_name: cveeez-dash
     restart: always
     init: true                   # reap Chromium children — node as PID 1 does not
+    # Next 15.5 drains on SIGTERM: stops accepting, finishes in-flight requests
+    # AND awaits scheduled `after()` work (the AI reply pipeline runs there,
+    # webhook maxDuration 120s). Docker's default 10s would SIGKILL that and
+    # silently drop a reply to a message that arrived as a deploy started.
+    stop_grace_period: 150s
     env_file: .env
     environment:
       PORT: "3000"
