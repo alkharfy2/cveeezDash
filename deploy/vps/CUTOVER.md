@@ -63,12 +63,12 @@
 - [ ] تطبيق Android (Capacitor): `capacitor.config.ts` → `url: 'https://dash.cveeez.net'` + `allowNavigation` → إعادة بناء الـAPK وتوزيعه
 - [ ] الـPWA: كل موظف يفتح `dash.cveeez.net` ويعمل «Add to Home Screen» من جديد ويسمح بالإشعارات (توكنات FCM مربوطة بالدومين)
 
-## المرحلة 2 — الكرونات (بعد ما كل اللي فوق يخلص)
+## المرحلة 2 — الكرونات ✅ (اتعملت 15 سبتمبر)
 
-في **نفس اللحظة** (وإلا هتتنفّذ مرتين — متابعات مكرّرة للعملاء):
-- [ ] على السيرفر: `cp /opt/cveeez-dash/cveeez-dash.cron /etc/cron.d/cveeez-dash && chmod 644 /etc/cron.d/cveeez-dash`
-- [ ] في الريبو: امسح مصفوفة `crons` من `vercel.json` و push
-- تأكيد بعد 5 دقايق: `tail /var/log/cveeez-cron.log` فيه `ownership-handoff 200`
+- [x] `vercel.json` → `"crons": []` (نُشر 13:39 UTC)
+- [x] بعدها `/etc/cron.d/cveeez-dash` على السيرفر — أول تكة 16:55:01 UTC: `ownership-handoff 200`، `gateway-campaign-tick 200`
+- [x] ساعة السيرفر اتحوّلت **UTC** (cron بتاع Ubuntu مش بيدعم `CRON_TZ`) — **ماتغيّرهاش**
+- متابعة: `tail -f /var/log/cveeez-cron.log`
 
 ## المرحلة 3 — بعد أسبوع هادي
 
