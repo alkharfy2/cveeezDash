@@ -20,11 +20,13 @@
 
 ## المرحلة 1 — تحويل المداخل (واحد واحد، واتأكد بعد كل واحد)
 
-### 1. بوابة WAHA (أكبر حجم رسايل) — على السيرفر
-- [ ] في `/opt/cveeez-dash/.env`: `WAHA_HOOK_URL=https://dash.cveeez.net/api/waha/webhook` ثم `docker compose up -d app`
-- [ ] الداشبورد → `/dashboard/whatsapp/numbers` → **«تحديث الويب هوك»** (الجلسات بتحتفظ بالرابط القديم لحد ما الزرار ده يتضغط)
-- [ ] `/opt/waha/selfheal.sh`: رابط النبضة → `https://dash.cveeez.net/api/waha/health`
-- تأكيد: رسالة واردة على أي رقم بوابة تظهر في الإنبوكس خلال ثواني
+### 1. بوابة WAHA (أكبر حجم رسايل) ✅ اتعملت 15 سبتمبر 22:21 UTC
+- [x] `WAHA_HOOK_URL` الذاتي في `.env` السيرفر (bootstrap)
+- [x] `refresh-webhook` (نفس اللي الزرار بينادِيه): 4/4 جلسات حقيقية `updated` → أعادت التشغيل (~80 ثانية) → كلها WORKING على `dash.cveeez.net`
+      (الخامسة `gw_cveeez_e79cc618` = مستند Firestore يتيم لجلسة مش موجودة في WAHA من 16 أغسطس — الزرار هيفضل يقول 404 عليها لحد ما تتحذف)
+- [x] `/opt/waha/selfheal.sh` → `https://dash.cveeez.net/api/waha/health` (نسخة احتياطية `.bak-vercel`)
+- [x] تأكيد: `gateway_sessions.lastSeenAt` للأربعة اتحدّث بعد التحويل — مفيش غير السيرفر اللي بيستقبل `session.status` دلوقتي
+- ملاحظة: أثناء إعادة التشغيل الرقم 501 مرّ بحالة FAILED لثواني (لوج «number offline») ثم WORKING — لو وصلك تنبيه «رقم غير متصل» وقتها فهو من ده
 
 ### 2. Meta — developers.facebook.com → التطبيق → Webhooks / Configuration
 | القناة | Callback URL | Verify token (نفس القيمة الحالية) |
