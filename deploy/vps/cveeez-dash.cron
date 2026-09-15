@@ -1,15 +1,15 @@
 # /etc/cron.d/cveeez-dash — the 12 schedules that were in vercel.json.
 #
-# Vercel Cron runs in UTC; the VPS clock is Europe/Berlin, so CRON_TZ pins
-# these to UTC and the times below are byte-for-byte the vercel.json ones.
+# Vercel Cron ran these in UTC and the times below are byte-for-byte the
+# vercel.json ones — so THE VPS SYSTEM CLOCK MUST STAY UTC
+# (`timedatectl set-timezone UTC`, set 2026-09-15). Ubuntu's vixie cron has
+# no CRON_TZ; a `CRON_TZ=` line here is silently just an env var.
 #
-# INSTALL ONLY AT CUTOVER. While Vercel still serves production these would
-# double-fire every job (follow-up sends twice, rollups counted twice):
+# Installed at cutover (2026-09-15) after `crons` was emptied in vercel.json
+# and Vercel had redeployed — both live at once would double-fire every job.
 #   cp /opt/cveeez-dash/cveeez-dash.cron /etc/cron.d/cveeez-dash
 #   chmod 644 /etc/cron.d/cveeez-dash
-# and in the same commit remove `crons` from vercel.json.
 
-CRON_TZ=UTC
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
 RUN=/opt/cveeez-dash/cron.sh
