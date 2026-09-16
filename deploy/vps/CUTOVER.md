@@ -50,6 +50,12 @@
 - Vercel بقى يرد **200 فاضي** على أي `/api/cron/*` (`src/middleware.ts`) — فمهام cron-job.org القديمة بقت بلا أثر ومفيش تنفيذ مزدوج.
 - **عندك (في وقتك):** امسح المهام من cron-job.org، أو سيبها — مش بتعمل حاجة. `presence-sweep` كان بيرجّع 500 من زمان (فهرس ناقص) واتصلّح.
 - `/api/messenger/poll` اتضاف كمان (كل 3 دقايق).
+- ⚠️ **تصحيح مساء 16 سبتمبر**: صورة cron-job.org بتاعتك بيّنت إن اللي كان مجدول فعلًا 5 مهام بس (attendance يومي 08:00،
+  gateway-media-retry، gateway-quarantine، smart-follow-up، task-due-soon) + 2 موقوفين (follow-up، shift-escalation).
+  أنا كنت جدولت كل المسارات من تعليقات الكود → `sla-violations` (ما كانش مفعّل وإعداداته فاضية) اشتغل يوم
+  وسجّل **11 مخالفة على 3 مودريتورز في `sla_violations`** (بتأثر على المرتب) — **اتوقف** مع `cross-sell`.
+  المستندات التلاتة لسه موجودة: قرارك تتمسح ولا تتحفظ. لسه شغال كسلوك **جديد** محتاج تأكيدك (تنبيهات للموظفين بس):
+  `shift-checkin` كل 15 دقيقة، `task-start-now` كل ساعة، `presence-sweep` كل دقيقة، `gateway-history-sync` كل 10 دقايق.
 
 ### 4. claude.ai → Settings → Connectors — **عندك** (OAuth من جهتك)
 - [ ] cveeez-admin: `https://dash.cveeez.net/api/mcp-admin/mcp`
@@ -57,7 +63,9 @@
 - اتحقق: مستندات OAuth discovery على السيرفر كلها بتشاور على `dash.cveeez.net` ✓ (الدخول بيبقى بـOAuth؛ التوكنات الثابتة مش مضبوطة أصلًا — زي Vercel).
 
 ### 5. مداخل أقل تكرارًا
-- [ ] **Kashier** (لوحة التاجر → Webhook URL): `https://dash.cveeez.net/api/kashier/webhook`
+- [x] **Kashier** URL اتحوّل (اختبار الويب هوك وصل السيرفر 16 سبتمبر) — **لكن** في صورة الإعدادات أحداث
+      **Transaction** كلها غير مفعّلة (Transfer بس) — والداشبورد بيستقبل `Transaction - Success` بس؛ ومفيش ولا دفعة
+      Kashier واحدة اتسجّلت في `sms_payments` في تاريخ المشروع كله. **فعّل «Transaction - Success»** (والـRefund/Void لو حابب).
 - [ ] **SendPulse** (Messenger bot → webhook): `https://dash.cveeez.net/api/messenger/sendpulse-webhook`
 - [ ] **تطبيق تحويل SMS على الموبايل** (SMS Forwarder): غيّر الـURL بس —
       `https://dash.cveeez.net/api/sms-payments` — نفس `POST` + JSON + header `x-api-key` (نفس المفتاح).
