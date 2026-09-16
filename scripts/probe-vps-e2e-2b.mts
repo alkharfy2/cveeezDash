@@ -74,7 +74,7 @@ try {
   await page.goto(`${BASE}/dashboard/whatsapp`, { waitUntil: 'networkidle2', timeout: 90_000 }); await sleep(8000);
   const count = () => page.$$eval('[role="button"][tabindex="0"]', (els) => els.length);
   const n0 = await count();
-  const firstName = await page.$$eval('[role="button"][tabindex="0"]', (els) => { for (const el of els.slice(0, 10)) { const w = (el as HTMLElement).innerText.split('\n').map((s) => s.trim()).find((s) => /^[A-Za-z؀-ۿ]{4,}/.test(s)); if (w) return w; } return 'Ayman'; });
+  const firstName = await page.$$eval('[role="button"][tabindex="0"]', (els) => { for (const el of els.slice(0, 10)) { const w = (el as HTMLElement).innerText.split('\n').map((s) => s.trim()).find((s) => /^[A-Za-z؀-ۿ]{4,}/.test(s) && !/cveee|prompt|سيفيز|برومبت|ماسنجر|بوابة|ساخن|عاجل/i.test(s)); if (w) return w; } return 'Ayman'; });
   const search = await page.$('input[placeholder*="بحث"]');
   await search!.type(firstName.slice(0, 5), { delay: 30 }); await sleep(2500);
   const n1 = await count();
