@@ -846,6 +846,15 @@ export async function handleAttendanceInbound(
   after(async () => {
     if (outcome.replyText) await sendAttendanceText(session, digits, outcome.replyText);
     if (outcome.notifyManagers) await notifyManagers(outcome.notifyManagers.title, outcome.notifyManagers.body, emp.uid);
+    // The shift-start prompt (shift-checkin cron) now lands on this line too; a
+    // check-in here is the «هدخل دلوقتي» answer and a planned leave is «إجازة
+    // النهاردة» — settle today's pending shift record so it stops sitting at
+    // 'pending' forever and a day-off still warns the rest of the shift.
+    const shiftOutcome = intent === 'leave_planned' ? 'off' : (intent === 'present_offline' || intent === 'present_online' || intent === 'present_generic') ? 'ready' : null;
+    if (shiftOutcome) {
+      const { settleShiftFromAttendance } = await import('@/lib/whatsapp/shift-checkin');
+      await settleShiftFromAttendance(emp.uid, shiftOutcome);
+    }
   });
   return { handled: true, reason: outcome.reason };
 }
