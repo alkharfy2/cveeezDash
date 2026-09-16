@@ -16,8 +16,11 @@ RUN=/opt/cveeez-dash/cron.sh
 
 0 9 * * *     root $RUN /api/cron/follow-up
 0 12 * * *    root $RUN /api/cron/pattern-alerts
-0 10 * * *    root $RUN /api/cron/smart-follow-up
-0 8 * * *     root $RUN /api/cron/process-scheduled
+# smart-follow-up is designed HOURLY (route header; quiet hours are enforced in Cairo time by the
+# engine). vercel.json could only say daily — Vercel Hobby rejects sub-daily crons — and cron-job.org
+# supplied the hourly runs. Same for process-scheduled: a 'daily safety net' only because of that limit.
+0 * * * *     root $RUN /api/cron/smart-follow-up
+*/10 * * * *  root $RUN /api/cron/process-scheduled
 0 7 * * *     root $RUN /api/cron/attendance-summary
 15 3 * * *    root $RUN /api/cron/airtable-reconcile
 30 2 * * *    root $RUN /api/cron/moderator-daily-rollup
