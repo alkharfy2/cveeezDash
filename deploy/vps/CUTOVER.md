@@ -38,26 +38,21 @@
 | PromptMaster `2476470449481858` | `whatsapp_business_account` | `https://dash.cveeez.net/api/whatsapp/webhook-sales` ✅ |
 
 - مفيش Override callback على مستوى الـWABA (اتقرا من `/{waba}/subscribed_apps`) ✓
-- ⚠️ **صفحة Messenger `213569908502956` مش مشتركة في أي تطبيق** (`subscribed_apps` فاضية) — Messenger inbound مش بيوصل الداشبورد أصلًا من قبل النقل.
-  الإصلاح (لو مطلوب): `POST /{page}/subscribed_apps?subscribed_fields=messages,messaging_postbacks,message_reads,message_edits` بتوكن الصفحة.
+- ℹ️ صفحة Messenger `213569908502956` مش مشتركة في التطبيق — **ده مقصود**: Meta بتحجب webhooks الرسايل لحد App Review،
+  والداشبورد بيسحب الإنبوكس بـGraph reads (`/api/messenger/poll`، كل 3 دقايق بحالة مشتركة في Firestore) — بيتشغّل مع كل
+  webhook واتساب (على السيرفر دلوقتي) ومن جدول السيرفر كمان. مفيش حاجة تتعمل.
 - المراقبة: `docker exec cveeez-caddy tail -f /data/access.log` (كل ويب هوك داخل بحالته ومصدره)
 
-### 3. cron-job.org — غيّر الـhost في كل مهمة (الـHeader `Authorization: Bearer …` زي ما هو)
-- [ ] `https://dash.cveeez.net/api/cron/presence-sweep`
-- [ ] `https://dash.cveeez.net/api/cron/shift-checkin`
-- [ ] `https://dash.cveeez.net/api/cron/task-due-soon`
-- [ ] `https://dash.cveeez.net/api/cron/task-start-now`
-- [ ] `https://dash.cveeez.net/api/cron/gateway-media-retry`
-- [ ] `https://dash.cveeez.net/api/cron/gateway-quarantine`
-- [ ] `https://dash.cveeez.net/api/cron/attendance-sweep`
-- [ ] `https://dash.cveeez.net/api/cron/gateway-history-sync`
-- [ ] `https://dash.cveeez.net/api/cron/shift-escalation`
-- [ ] `https://dash.cveeez.net/api/cron/cross-sell`
-- [ ] `https://dash.cveeez.net/api/cron/sla-violations` (لو كان متجدول أصلًا)
+### 3. cron-job.org ✅ اتحلّت من غير حسابك (16 سبتمبر 00:05 UTC)
+- الـ11 مسار اتجدولوا على السيرفر (`/etc/cron.d/cveeez-dash`، الإيقاع من تعليقات كل مسار) بعد ما اتشغّلوا مرة يدويًا كلهم 200.
+- Vercel بقى يرد **200 فاضي** على أي `/api/cron/*` (`src/middleware.ts`) — فمهام cron-job.org القديمة بقت بلا أثر ومفيش تنفيذ مزدوج.
+- **عندك (في وقتك):** امسح المهام من cron-job.org، أو سيبها — مش بتعمل حاجة. `presence-sweep` كان بيرجّع 500 من زمان (فهرس ناقص) واتصلّح.
+- `/api/messenger/poll` اتضاف كمان (كل 3 دقايق).
 
-### 4. claude.ai → Settings → Connectors (امسح القديم وأضف الجديد بنفس التوكن)
+### 4. claude.ai → Settings → Connectors — **عندك** (OAuth من جهتك)
 - [ ] cveeez-admin: `https://dash.cveeez.net/api/mcp-admin/mcp`
 - [ ] cveeez-viewer: `https://dash.cveeez.net/api/mcp-viewer/mcp`
+- اتحقق: مستندات OAuth discovery على السيرفر كلها بتشاور على `dash.cveeez.net` ✓ (الدخول بيبقى بـOAuth؛ التوكنات الثابتة مش مضبوطة أصلًا — زي Vercel).
 
 ### 5. مداخل أقل تكرارًا
 - [ ] **Kashier** (لوحة التاجر → Webhook URL): `https://dash.cveeez.net/api/kashier/webhook`
@@ -87,7 +82,8 @@
 push، وبعدها Disconnect Git — آخر نشر يفضل شغال على Hobby ببلاش ويحوّل أي رابط قديم (ويب هوكات لأ — دي لازم تتغيّر يدويًا).
 
 ### 6. الموظفين
-- [ ] تطبيق Android (Capacitor): `capacitor.config.ts` → `url: 'https://dash.cveeez.net'` + `allowNavigation` → إعادة بناء الـAPK وتوزيعه
+- [x] تطبيق Android: اتبنى وموقّع بنفس شهادة الإصدار → **`cveeez-app-dash-cveeez-net.apk`** في جذر المشروع (4.5MB، بيتركّب فوق القديم كتحديث) — **وزّعه على الموظفين**.
+      (البناء من `C:\cvz\android` — junction لأن gradle مش بيقبل المسار العربي.)
 - [ ] الـPWA: كل موظف يفتح `dash.cveeez.net` ويعمل «Add to Home Screen» من جديد ويسمح بالإشعارات (توكنات FCM مربوطة بالدومين)
 
 ## المرحلة 2 — الكرونات ✅ (اتعملت 15 سبتمبر)

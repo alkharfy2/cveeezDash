@@ -43,3 +43,7 @@ RUN=/opt/cveeez-dash/cron.sh
 0 * * * *     root $RUN /api/cron/task-due-soon
 5 * * * *     root $RUN /api/cron/task-start-now
 0 11 * * *    root $RUN /api/cron/cross-sell
+# Messenger has no `messages` webhook until Meta App Review; the inbox is pulled
+# by Graph reads (throttled to 3 min via a shared Firestore state doc, so an
+# extra caller anywhere is a no-op). Piggybacked on the WhatsApp webhook too.
+*/3 * * * *   root $RUN /api/messenger/poll
