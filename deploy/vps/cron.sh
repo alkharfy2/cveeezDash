@@ -47,11 +47,15 @@ fi
 # curl's own --retry would also re-run a route that answered 500 after doing
 # half its work; Vercel Cron never did that and neither do we.
 for attempt in 1 2 3 4 5 6 7 8; do
-  curl -sS -m 600 -o /dev/null \
+  # -s (not -sS) and stderr dropped: curl's "Failed to connect" text during a
+  # restart used to land in the log unprefixed, and concurrent jobs interleaved
+  # it into garbage. The WAIT line below already records the attempt with a
+  # timestamp, and the -w line carries the status of every real answer.
+  curl -s -m 600 -o /dev/null \
     -w "$(date -u +%FT%TZ) ${ROUTE} %{http_code} %{time_total}s\n" \
     -H "Authorization: Bearer ${CRON_SECRET}" \
     -H "Host: ${DASH_DOMAIN}" \
-    "http://127.0.0.1:3100${ROUTE}" >> "$LOG" 2>&1
+    "http://127.0.0.1:3100${ROUTE}" >> "$LOG" 2>/dev/null
   rc=$?
   case "$rc" in 7|52|56) ;; *) exit "$rc";; esac
   echo "$(date -u +%FT%TZ) $ROUTE WAIT app not up yet (attempt $attempt)" >> "$LOG"
