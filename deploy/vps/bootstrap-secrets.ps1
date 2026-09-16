@@ -35,6 +35,13 @@ function Clean-Trailing([string] $name, [string] $v) {
   if ($name -eq 'FIREBASE_PRIVATE_KEY') { return $v }
   return ($v -replace '((\\r|\\n)+|\s+)+$', '')
 }
+# Vercel "Sensitive" variables come back EMPTY from `vercel env pull`. Shipping
+# "" to the VPS silently breaks whatever reads them (2026-09-16: MCP authorize,
+# academy sessions, the cveeez.net bridge). Name them loudly; set them by hand
+# (deploy/vps/fix-missing-secrets.sh generates fresh ones where that is safe).
+$empty = Get-Content $EnvSource | Where-Object { $_ -match '^([A-Za-z_][A-Za-z0-9_]*)=("")?\s*$' -and $_ -notmatch '^VERCEL' } | ForEach-Object { ($_ -split '=')[0] }
+if ($empty) { Write-Warning ("EMPTY in the Vercel pull (Sensitive?) — will land EMPTY on the VPS: " + ($empty -join ', ')) }
+
 $lines = Get-Content $EnvSource | Where-Object { $_ -match '^[A-Za-z_][A-Za-z0-9_]*=' } | ForEach-Object {
   $n = ($_ -split '=', 2)[0]; $v = ($_ -split '=', 2)[1]
   $quoted = $v.Length -ge 2 -and $v.StartsWith('"') -and $v.EndsWith('"')
