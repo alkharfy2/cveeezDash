@@ -108,7 +108,9 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           clientName,
-          clientPhone,
+          // A BSUID is an address, never a phone: the sale/task records keep the
+          // phone field empty for a username-only customer (same rule as lid threads).
+          clientPhone: isBsuid(clientPhone) ? null : clientPhone,
           conversationId,
           channel: channel || null,
           brandId: brandId || null,
@@ -207,7 +209,7 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
             </div>
             <div>
               <Label className="text-xs">الهاتف</Label>
-              <Input value={clientPhone} disabled dir="ltr" className="h-8 text-sm" />
+              <Input value={isBsuid(clientPhone) ? "بدون رقم (اسم مستخدم واتساب)" : clientPhone} disabled dir={isBsuid(clientPhone) ? "rtl" : "ltr"} className="h-8 text-sm" />
             </div>
           </div>
 
