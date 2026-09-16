@@ -191,6 +191,13 @@ export async function saveSalesInboundMessage(webhookData: any): Promise<{
   const to = metadata?.display_phone_number || process.env.SALES_WHATSAPP_PHONE_NUMBER_ID || '';
   const profileName = contact?.profile?.name || '';
   const waId = contact?.wa_id || from;
+  // Same guard as saveInboundMessage (main line): no sender → nothing to
+  // attribute, and stripPlus(undefined) would 500 the webhook into a Meta
+  // redelivery loop.
+  if (!waId) {
+    console.warn('[sales] inbound entry without a sender — skipped', { id: messageId, type: msg.type, keys: Object.keys(msg) });
+    return null;
+  }
   const conversationId = stripPlus(waId);
 
   const now = Timestamp.now();

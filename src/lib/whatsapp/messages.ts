@@ -39,6 +39,18 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
   const to = metadata?.display_phone_number || process.env.WHATSAPP_PHONE_NUMBER_ID || '';
   const profileName = contact?.profile?.name || '';
   const waId = contact?.wa_id || from;
+  // A `messages[]` entry with neither `contacts[].wa_id` nor `from` has no
+  // customer to attribute it to. It used to reach stripPlus(undefined) →
+  // TypeError → the webhook answered 500 → Meta redelivered the same event
+  // for hours (~200 "save failed" records a day in R2 webhook-errors/, every
+  // one of them this line). Nothing was ever saved for these, so skipping is
+  // not a loss; the warn keeps the raw shape so the type can be identified.
+  if (!waId) {
+    console.warn('[saveInboundMessage] inbound entry without a sender — skipped', {
+      id: messageId, type: msg.type, keys: Object.keys(msg), hasContacts: !!value.contacts?.length,
+    });
+    return false;
+  }
   const conversationId = stripPlus(waId);
 
   const now = Timestamp.now();

@@ -135,8 +135,12 @@ for (const [label, base] of targets) {
   }
   const ov = await hit(base, '/api/dashboard/admin-overview');
   check(`[${label}] admin-overview`, ov.status === 200 || ov.status === 403, `status=${ov.status} ${ov.ms}ms${ov.status === 403 ? ' (الحساب مش أدمن — سلوك صح)' : ''}`);
-  const noauth = await fetch(`${base}/api/cron/ownership-handoff`).then((r) => r.status).catch(() => 0);
-  check(`[${label}] كرون بدون توكن مرفوض`, noauth === 401, `status=${noauth}`);
+  const noauthRes = await fetch(`${base}/api/cron/ownership-handoff`).catch(() => null);
+  const noauth = noauthRes?.status ?? 0;
+  const noauthBody = noauthRes ? await noauthRes.text().catch(() => '') : '';
+  // Vercel answers every /api/cron/* with an idle 200 since the crons moved (src/middleware.ts).
+  const noopHost = noauth === 200 && /cron-host-moved/.test(noauthBody);
+  check(`[${label}] كرون بدون توكن مرفوض`, noauth === 401 || noopHost, `status=${noauth}${noopHost ? ' (idle no-op — crons moved)' : ''}`);
   const mcp = await fetch(`${base}/api/mcp-viewer/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then((r) => r.status).catch(() => 0);
   check(`[${label}] MCP بدون توكن مرفوض`, mcp === 401, `status=${mcp}`);
 }
