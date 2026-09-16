@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isValidRecipient } from '@/lib/whatsapp/identity';
 import { requireOperator } from '@/lib/api-auth';
 import {
   salesSendTextMessage,
@@ -36,8 +37,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const phoneRegex = /^\d{10,15}$/;
-    if (!phoneRegex.test(to)) {
+    // phone or BSUID — see src/lib/whatsapp/identity.ts
+    if (!isValidRecipient(to)) {
       return NextResponse.json(
         { error: 'رقم الهاتف غير صالح' },
         { status: 400 }

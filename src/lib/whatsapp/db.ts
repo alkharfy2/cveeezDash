@@ -1,4 +1,5 @@
 import { initializeApp, getApps, cert, App } from 'firebase-admin/app';
+import { isBsuid } from './identity';
 import { getFirestore, Timestamp, FieldValue } from 'firebase-admin/firestore';
 
 // Local content type matching WhatsAppMessage['content'] to avoid
@@ -105,12 +106,17 @@ export function getDb() {
 }
 
 // ====== Phone Helpers ======
+// Both pass a business-scoped user ID (`EG.163…`) through untouched: it is an
+// address, not a phone, and `+EG.…` / stripping its digits would corrupt it.
+// See src/lib/whatsapp/identity.ts.
 
 export function normalizePhone(phone: string): string {
+  if (isBsuid(phone)) return phone;
   return phone.startsWith('+') ? phone : `+${phone}`;
 }
 
 export function stripPlus(phone: string): string {
+  if (isBsuid(phone)) return phone;
   return phone.replace('+', '');
 }
 

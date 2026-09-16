@@ -1,11 +1,46 @@
 import { saveInboundMessage, saveFeedbackRating } from '@/lib/whatsapp-firestore';
+import type { InboundSaveResult } from '@/lib/whatsapp/messages';
+
+/**
+ * `thread` is where the save put the message and how to answer it (phone digits
+ * or a BSUID for a username-only customer). The slow path MUST use it instead
+ * of re-deriving `wa_id || from` — for a phone-less sender that is undefined,
+ * and for a known customer who just adopted a username it is a different id
+ * than the thread that holds their history.
+ */
+export type FastPathResult = { skipAi?: boolean; thread?: InboundSaveResult };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function handleInboundFastPath(body: any, value: any): Promise<{ skipAi?: boolean }> {
+export async function handleInboundFastPath(body: any, value: any): Promise<FastPathResult> {
   if (!value.messages?.length) return {};
 
-  const isNewInbound = await saveInboundMessage(body);
-  if (!isNewInbound) {
+  // A customer who changes their phone gets a NEW business-scoped user ID; Meta
+  // announces it with a system message (docs: business-scoped-user-ids). Re-key
+  // every thread that carried the old id so the next inbound (which arrives with
+  // the new id only) still lands on their history. Not a customer message: no
+  // save, no AI.
+  const sysMsg = value.messages[0];
+  if (sysMsg?.type === 'system' && sysMsg.system?.type === 'user_changed_user_id') {
+    const newId = String(sysMsg.system.user_id || '');
+    const oldId = String(sysMsg.from_user_id || value.contacts?.[0]?.user_id || '');
+    if (newId && oldId && newId !== oldId) {
+      try {
+        const { getDb, FieldValue } = await import('@/lib/whatsapp/db');
+        const db = getDb();
+        const hits = await db.collection('whatsapp_conversations').where('clientUserId', '==', oldId).limit(5).get();
+        for (const d of hits.docs) {
+          await d.ref.update({ clientUserId: newId, previousUserIds: FieldValue.arrayUnion(oldId) });
+        }
+        console.log(`[fast-path] user_changed_user_id: ${hits.size} thread(s) re-keyed ${oldId} → ${newId}`);
+      } catch (e) {
+        console.error('[fast-path] user_changed_user_id re-key failed:', e);
+      }
+    }
+    return { skipAi: true };
+  }
+
+  const saved = await saveInboundMessage(body);
+  if (!saved) {
     // Duplicate webhook redelivery (Meta resends the SAME wamid until it receives our 200). The
     // inbound was already stored + already processed on the first delivery, and the AI send path is
     // NOT idempotent — re-running it would double-send a reply. Skip AI AND all side effects
@@ -14,9 +49,8 @@ export async function handleInboundFastPath(body: any, value: any): Promise<{ sk
     return { skipAi: true };
   }
 
-  // Track broadcast replies — increment 'replied' stat
-  const inMsg = value.messages[0];
-  const inWaId = value.contacts?.[0]?.wa_id || inMsg.from;
+  // Track broadcast replies — increment 'replied' stat (broadcasts go to phones only)
+  const inWaId = saved.phone;
   if (inWaId) {
     try {
       const { findRecentBroadcastByPhone, incrementBroadcastStat: incReplied } = await import('@/lib/broadcast-service');
@@ -41,7 +75,7 @@ export async function handleInboundFastPath(body: any, value: any): Promise<{ sk
     try {
       const { handleDesignerTaskButton } = await import('@/lib/whatsapp/team-alerts');
       const handled = await handleDesignerTaskButton(taskBtn, senderWaId);
-      if (handled) return { skipAi: true };
+      if (handled) return { skipAi: true, thread: saved };
     } catch (e) {
       console.error('[fast-path] designer task button failed:', e);
     }
@@ -53,7 +87,7 @@ export async function handleInboundFastPath(body: any, value: any): Promise<{ sk
     try {
       const { handleShiftCheckinButton } = await import('@/lib/whatsapp/shift-checkin');
       const handled = await handleShiftCheckinButton(taskBtn, senderWaId);
-      if (handled) return { skipAi: true };
+      if (handled) return { skipAi: true, thread: saved };
     } catch (e) {
       console.error('[fast-path] shift checkin button failed:', e);
     }
@@ -63,9 +97,8 @@ export async function handleInboundFastPath(body: any, value: any): Promise<{ sk
   if (msg.type === 'interactive') {
     const buttonId = msg.interactive?.button_reply?.id || '';
     if (buttonId.startsWith('feedback_')) {
-      const contact = value.contacts?.[0];
-      const waId = contact?.wa_id || msg.from;
-      const feedbackConvId = waId?.replace('+', '');
+      const waId = saved.address;
+      const feedbackConvId = saved.conversationId;
       const feedbackMap: Record<string, { rating: number; label: string }> = {
         'feedback_excellent': { rating: 5, label: 'ممتاز' },
         'feedback_good': { rating: 3, label: 'جيد' },
@@ -97,8 +130,8 @@ export async function handleInboundFastPath(body: any, value: any): Promise<{ sk
     const optOutCandidate = (msg.type === 'text'
       ? (msg.text?.body || '')
       : (msg.interactive?.button_reply?.title || msg.interactive?.list_reply?.title || '')).trim();
-    const contact = value.contacts?.[0];
-    const waId = contact?.wa_id || msg.from;
+    // Opt-out lives on the conversation doc, so the thread id (not the raw phone)
+    const waId = saved.conversationId;
     // Strict detector shared with the webhook route — only an unambiguous opt-out (bare keyword as
     // the whole message, or an explicit phrase) fires, so "إلغاء"/"وقف" inside a sentence is safe.
     const { isOptOutMessage } = await import('@/lib/whatsapp/opt-out');
@@ -154,9 +187,8 @@ export async function handleInboundFastPath(body: any, value: any): Promise<{ sk
   // Text-based feedback replies (Plan B fallback) — typed replies only
   if (msg.type === 'text') {
     const textBody = (msg.text?.body || '').trim();
-    const contact = value.contacts?.[0];
-    const waId = contact?.wa_id || msg.from;
-    const feedbackConvId = waId?.replace('+', '');
+    const waId = saved.address;
+    const feedbackConvId = saved.conversationId;
     const textFeedbackMap: Record<string, { rating: number; label: string }> = {
       'ممتاز': { rating: 5, label: 'ممتاز' },
       'جيد': { rating: 3, label: 'جيد' },
@@ -183,5 +215,5 @@ export async function handleInboundFastPath(body: any, value: any): Promise<{ sk
     }
   }
 
-  return {};
+  return { thread: saved };
 }

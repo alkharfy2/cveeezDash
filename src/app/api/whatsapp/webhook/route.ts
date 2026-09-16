@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { after } from 'next/server';
 import crypto from 'crypto';
-import { handleInboundFastPath } from './handlers/fast-path';
+import { handleInboundFastPath, type FastPathResult } from './handlers/fast-path';
 import { isOptOutMessage } from '@/lib/whatsapp/opt-out';
 import { handleStatusUpdates } from './handlers/status-handler';
 import { scheduleMediaProcessing } from './handlers/media-handler';
@@ -126,7 +126,7 @@ export async function POST(request: NextRequest) {
   }
 
   // FAST PATH: Save message + update conversation (before response)
-  let fastPathResult: { skipAi?: boolean } = {};
+  let fastPathResult: FastPathResult = {};
   try {
     fastPathResult = (await handleInboundFastPath(body, value)) || {};
   } catch (saveError) {
@@ -175,8 +175,13 @@ export async function POST(request: NextRequest) {
   if (value.messages?.length && !fastPathResult.skipAi) {
     const msg = value.messages[0];
     const contact = value.contacts?.[0];
-    const waId = contact?.wa_id || msg.from;
-    const conversationId = waId?.replace('+', '');
+    // The address to answer and the thread that holds the history come from the
+    // save, never from `wa_id || from`: a username-only customer has no phone in
+    // the payload (only a BSUID), and a known customer who just adopted a username
+    // must keep replying into their existing phone-keyed thread. The fallback only
+    // covers the duplicate-redelivery path, where nothing downstream runs anyway.
+    const waId = fastPathResult.thread?.address || contact?.wa_id || msg.from;
+    const conversationId = fastPathResult.thread?.conversationId || waId?.replace('+', '');
     // Extract text from various message types so AI can reply to all of them
     let messageText = msg.text?.body || msg.caption || '';
     if (!messageText && msg.type === 'interactive') {

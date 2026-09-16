@@ -2,6 +2,7 @@
 // Handles sending messages and media operations via Meta Graph API
 
 import { fetchMetaWithRetry } from './meta-retry';
+import { withCloudApiRecipient } from './whatsapp/identity';
 
 const getApiBase = () =>
   `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || 'v22.0'}`;
@@ -25,7 +26,11 @@ async function callWhatsAppApi(
   };
 
   if (body && method === 'POST') {
-    options.body = JSON.stringify(body);
+    // A business-scoped user ID goes in `recipient`, a phone in `to` — never both
+    // (Meta: phone wins when both are present). Every send helper in this file
+    // passes `to`, so this one spot is what lets them all address a customer who
+    // has no phone number for us. See src/lib/whatsapp/identity.ts.
+    options.body = JSON.stringify(withCloudApiRecipient(body));
   }
 
   const result = await fetchMetaWithRetry(() => fetch(url, options), 'WhatsApp API');

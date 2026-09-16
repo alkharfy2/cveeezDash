@@ -21,6 +21,7 @@ import { getFirestore, Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { getApps } from 'firebase-admin/app';
 import type { FollowUpSegment } from '@/lib/follow-up-ai';
 import { getSmartFollowUpSettings, DEFAULT_SMART_FOLLOW_UP_SETTINGS, type SmartFollowUpSettings } from '@/lib/whatsapp/settings';
+import { officialSendAddress, type OfficialAddressable } from '@/lib/whatsapp/identity';
 
 // ══════════════════════════════════════════════════════════════════
 // Types
@@ -807,8 +808,9 @@ async function processConversationFollowUp(
     return { type: 'skipped', reason: 'resolved' };
   }
 
-  // 4. Skip if no client phone
-  const phone = ((conv.clientPhone as string) || '').replace(/^\+/, '');
+  // 4. Skip if we have nothing to address — phone, else the BSUID of a username-only
+  // customer (src/lib/whatsapp/identity.ts); in-window texts deliver to either.
+  const phone = officialSendAddress({ id: conversationId, ...(conv as OfficialAddressable) });
   if (!phone) {
     return { type: 'skipped', reason: 'no_phone' };
   }

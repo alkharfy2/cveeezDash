@@ -4,6 +4,7 @@ import { saveSalesOutboundMessage } from '@/lib/whatsapp-sales-firestore';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
 import { fetchMetaWithRetry } from '@/lib/meta-retry';
+import { isBsuid } from '@/lib/whatsapp/identity';
 
 const getApiBase = () =>
   `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || 'v22.0'}`;
@@ -53,7 +54,8 @@ async function sendSalesMediaById(
       body: JSON.stringify({
         messaging_product: 'whatsapp',
         recipient_type: 'individual',
-        to,
+        // BSUID (no phone) → `recipient`; see src/lib/whatsapp/identity.ts
+        ...(isBsuid(to) ? { recipient: to } : { to }),
         type: mediaType,
         [mediaType]: mediaObj,
       }),

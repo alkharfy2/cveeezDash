@@ -1,4 +1,5 @@
 import { after } from 'next/server';
+import { isBsuid } from '@/lib/whatsapp/identity';
 import {
   getWhatsAppSettings,
   isConversationAiPaused,
@@ -56,6 +57,11 @@ export function scheduleAiProcessing(
   profileName: string,
   handledOptOut: boolean,
 ): void {
+  // `waId` is the SEND address (phone digits, or a BSUID for a username-only
+  // customer — src/lib/whatsapp/identity.ts). Records that mean "phone"
+  // (clients, tasks, escalations) must not receive a BSUID; they get '' instead,
+  // the same way a gateway lid thread has no clientPhone.
+  const phoneForRecords = isBsuid(waId) ? '' : waId;
   after(async () => {
     try {
       // VOICE-NOTE SUPPORT: if client sent audio, wait for media-handler to finish transcribing
@@ -365,7 +371,7 @@ export function scheduleAiProcessing(
                   const stall = await detectEscalation({
                     conversationId,
                     messageText,
-                    clientPhone: waId || '',
+                    clientPhone: phoneForRecords,
                     funnel: { active: !st?.completedAt, repliesOnCurrentStep: st?.repliesOnCurrentStep || 0 },
                     revisionRequests: (cf.revisionRequests as number | undefined) || 0,
                   });
@@ -385,7 +391,7 @@ export function scheduleAiProcessing(
                       reason: stall.reason,
                       reasonDetails: stall.details,
                       aiSummary: `العميل واقف في خطوة ${funnelResult.stepId} في الفلو`,
-                      clientPhone: waId || '',
+                      clientPhone: phoneForRecords,
                       clientName: profileName || undefined,
                     });
                     await getFsF().collection('whatsapp_conversations').doc(conversationId)
@@ -420,7 +426,7 @@ export function scheduleAiProcessing(
                   reason: 'complex_question',
                   reasonDetails: 'الفلو وقف لأسباب أمان (بيانات حساسة / غضب / طلب موظف) والمحادثة مش مع الـ AI',
                   aiSummary: messageText.slice(0, 300),
-                  clientPhone: waId || '',
+                  clientPhone: phoneForRecords,
                   clientName: profileName || undefined,
                 });
               } catch (escErr) {
@@ -716,7 +722,7 @@ export function scheduleAiProcessing(
                     reason: 'negative_sentiment',
                     reasonDetails: `Toxicity ${tox.level}: ${tox.matchedKeywords.join(', ')}`,
                     aiSummary: `العميل غاضب — ${tox.level}`,
-                    clientPhone: waId || '',
+                    clientPhone: phoneForRecords,
                     clientName: contact?.profile?.name || undefined,
                   });
                 } catch (escErr) { console.error('Toxicity escalation failed:', escErr); }
@@ -744,7 +750,7 @@ export function scheduleAiProcessing(
                     reason: 'payment_issue',
                     reasonDetails: `PII detected: ${pii.types.join(', ')}`,
                     aiSummary: 'العميل بعت بيانات حساسة',
-                    clientPhone: waId || '',
+                    clientPhone: phoneForRecords,
                     clientName: contact?.profile?.name || undefined,
                   });
                 } catch { /* non-fatal */ }
@@ -1951,7 +1957,7 @@ export function scheduleAiProcessing(
               const suggestedAction = replyResult.suggestedAction || 'none';
               if (suggestedAction === 'create_lead' || suggestedAction === 'create_task') {
                 const extractResult = await extractClientInfo({ messages: messageText });
-                const clientPhone = waId || '';
+                const clientPhone = phoneForRecords;
                 const clientName = extractResult.name || profileName || '';
                 if (clientName && clientPhone) {
                   await createClientFromWhatsApp({
@@ -2006,7 +2012,7 @@ export function scheduleAiProcessing(
                         : 'complex_question',
                     reasonDetails: `الذكاء الاصطناعي اقترح التصعيد — النية: ${replyResult.intent}`,
                     aiSummary,
-                    clientPhone: waId || '',
+                    clientPhone: phoneForRecords,
                     clientName: profileName || undefined,
                   });
 
@@ -2158,7 +2164,7 @@ export function scheduleAiProcessing(
             const escalationResult = await detectEscalation({
               conversationId,
               messageText,
-              clientPhone: waId || '',
+              clientPhone: phoneForRecords,
               aiMessageCount,
               funnel: convFunnelState?.stepId
                 ? {
@@ -2176,7 +2182,7 @@ export function scheduleAiProcessing(
                 reason: escalationResult.reason,
                 reasonDetails: escalationResult.details,
                 aiSummary: `آخر رسالة: ${messageText.substring(0, 200)}`,
-                clientPhone: waId || '',
+                clientPhone: phoneForRecords,
                 clientName: profileName || undefined,
               });
 

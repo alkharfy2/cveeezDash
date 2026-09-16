@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isValidRecipient } from '@/lib/whatsapp/identity';
 import { requireTaskActorOrSecret } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { samePhoneNumber } from '@/lib/phone';
@@ -101,9 +102,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // conversationId is the stripped (digits-only) phone — the correct WA target.
+  // conversationId is the stripped phone — or the BSUID of a phone-less customer
+  // (src/lib/whatsapp/identity.ts); both are valid Cloud API targets.
   const to = conversationId;
-  if (!/^\d{10,15}$/.test(to)) {
+  if (!isValidRecipient(to)) {
     return NextResponse.json({ error: 'رقم المحادثة غير صالح' }, { status: 400 });
   }
 

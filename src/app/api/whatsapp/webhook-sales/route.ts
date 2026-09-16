@@ -115,9 +115,11 @@ export async function POST(request: NextRequest) {
 
             // Auto-send if confidence is high enough and auto-send is enabled
             if (settings.autoSendEnabled && aiResponse.shouldAutoSend && aiResponse.confidence >= 0.85) {
-              const waId = result.conversationId;
+              // Send address (phone or BSUID) — may differ from the thread id for a
+              // username-only customer whose history lives on a phone-keyed thread.
+              const waId = result.address;
               const { getDb } = await import('@/lib/whatsapp-sales-firestore');
-              const convSnap = await getDb().collection('whatsapp_sales_conversations').doc(waId).get();
+              const convSnap = await getDb().collection('whatsapp_sales_conversations').doc(result.conversationId).get();
               const conv = convSnap.data();
               const expires = conv?.serviceWindowExpiresAt?.toMillis?.() || 0;
               if (expires > Date.now()) {

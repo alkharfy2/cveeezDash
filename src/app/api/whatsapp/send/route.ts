@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isValidRecipient } from '@/lib/whatsapp/identity';
 import {
   sendTextMessage,
   sendTemplateMessage,
@@ -37,9 +38,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Validate phone number format (international, digits only)
-    const phoneRegex = /^\d{10,15}$/;
-    if (!phoneRegex.test(to)) {
+    // Recipient: international phone (digits only) or a business-scoped user ID for a
+    // customer who reaches us without a phone number (src/lib/whatsapp/identity.ts).
+    if (!isValidRecipient(to)) {
       return NextResponse.json(
         { error: 'رقم الهاتف غير صالح — يجب أن يكون بصيغة دولية بدون + (مثال: 201012345678)' },
         { status: 400 }

@@ -2,6 +2,7 @@ import { getDb, stripPlus, Timestamp } from './db';
 import { findClientByPhone, linkToClient } from './conversations';
 import { saveOutboundMessage } from './messages';
 import { pipelineStage } from './pipeline-stage';
+import { officialSendAddress, type OfficialAddressable } from './identity';
 
 // ====== WhatsApp Analytics ======
 
@@ -212,7 +213,9 @@ export async function sendFeedbackRequest(
   const conv = convSnap.data()!;
   if (conv.feedbackSent) return { sent: false, method: 'none', reason: 'already_sent' };
 
-  const clientPhone = conv.clientPhone;
+  // phone, else the BSUID of a username-only customer (interactive buttons are
+  // deliverable to either — src/lib/whatsapp/identity.ts)
+  const clientPhone = officialSendAddress({ id: conversationId, ...(conv as OfficialAddressable) });
   if (!clientPhone) return { sent: false, method: 'none' };
 
   const clientName = conv.clientName || 'عميلنا الكريم';

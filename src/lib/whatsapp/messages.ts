@@ -4,19 +4,55 @@ import { findClientByPhone } from './conversations';
 import { isLocked, isHumanSender, coverageOnInbound, BUYER_COVERAGE_GRACE_MS, type OwnableConversation } from './ownership';
 import { relayInboundToOwner } from './owner-relay';
 import { extractQuotedAmounts, quoteUpdate } from './quote-detect';
+import { resolveInboundIdentity, officialSendAddress, isBsuid, type InboundIdentity, type OfficialAddressable } from './identity';
 import type { WhatsAppMessageType, WhatsAppMessageStatus } from '../types';
 
-// Returns true if a NEW inbound message was saved, false if it was a no-op/duplicate (already
-// stored). Callers use the duplicate signal to skip AI processing — Meta redelivers the SAME wamid
-// when it doesn't get our 200 in time, and the AI send path is not otherwise idempotent.
+/** What the webhook needs after a save: where the thread lives and how to answer it. */
+export interface InboundSaveResult {
+  conversationId: string;
+  /** Phone digits or BSUID — pass straight to the send helpers. */
+  address: string;
+  /** null when Meta withheld the number (username-only customer). */
+  phone: string | null;
+  userId: string | null;
+}
+
+/**
+ * Resolve which conversation an inbound belongs to.
+ *
+ * Phone first — every existing thread is keyed by it and it keeps working as a
+ * send target even after the customer hides it behind a username. When Meta
+ * sends only a BSUID, look for the thread that already carries that id (a known
+ * customer who just adopted a username) so the history stays in one place —
+ * the seam the gateway's `@lid` threads still lack. Only a genuinely new
+ * username-only customer gets a BSUID-keyed conversation.
+ */
+async function resolveConversationForInbound(
+  db: FirebaseFirestore.Firestore,
+  collection: string,
+  id: InboundIdentity,
+): Promise<{ conversationId: string; address: string } | null> {
+  if (id.phone) return { conversationId: id.phone, address: id.phone };
+  if (!id.userId) return null;
+  const byUser = await db.collection(collection).where('clientUserId', '==', id.userId).limit(1).get();
+  if (!byUser.empty) {
+    const d = byUser.docs[0];
+    return { conversationId: d.id, address: officialSendAddress({ id: d.id, ...(d.data() as OfficialAddressable) }) || id.userId };
+  }
+  return { conversationId: id.userId, address: id.userId };
+}
+
+// Returns the resolved thread if a NEW inbound message was saved, null if it was a no-op/duplicate
+// (already stored). Callers use the duplicate signal to skip AI processing — Meta redelivers the
+// SAME wamid when it doesn't get our 200 in time, and the AI send path is not otherwise idempotent.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function saveInboundMessage(webhookData: any): Promise<boolean> {
+export async function saveInboundMessage(webhookData: any): Promise<InboundSaveResult | null> {
   const db = getDb();
   const entry = webhookData.entry?.[0];
   const change = entry?.changes?.[0];
   const value = change?.value;
 
-  if (!value?.messages?.length) return false;
+  if (!value?.messages?.length) return null;
 
   const msg = value.messages[0];
   const contact = value.contacts?.[0];
@@ -26,32 +62,34 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
   const referral = msg.referral || value.referral || null;
 
   const messageId = msg.id;
-  if (!messageId) return false;
+  if (!messageId) return null;
 
   // Idempotency: check if message already exists (Meta redelivery → same wamid)
   const msgRef = db.collection('whatsapp_messages').doc(messageId);
   const existing = await msgRef.get();
-  if (existing.exists) return false;
+  if (existing.exists) return null;
 
   const { type, content } = parseMessageContent(msg);
 
-  const from = msg.from;
   const to = metadata?.display_phone_number || process.env.WHATSAPP_PHONE_NUMBER_ID || '';
-  const profileName = contact?.profile?.name || '';
-  const waId = contact?.wa_id || from;
-  // A `messages[]` entry with neither `contacts[].wa_id` nor `from` has no
-  // customer to attribute it to. It used to reach stripPlus(undefined) →
-  // TypeError → the webhook answered 500 → Meta redelivered the same event
-  // for hours (~200 "save failed" records a day in R2 webhook-errors/, every
-  // one of them this line). Nothing was ever saved for these, so skipping is
-  // not a loss; the warn keeps the raw shape so the type can be identified.
-  if (!waId) {
+  const identity = resolveInboundIdentity(value);
+  const { profileName } = identity;
+  // A `messages[]` entry with neither a phone (`wa_id`/`from`) nor a BSUID
+  // (`user_id`/`from_user_id`) has no customer to attribute it to. It used to
+  // reach stripPlus(undefined) → TypeError → the webhook answered 500 → Meta
+  // redelivered the same event for hours. Nothing is lost by skipping it; the
+  // warn keeps the raw shape so a new payload variant can be identified.
+  const resolved = await resolveConversationForInbound(db, 'whatsapp_conversations', identity);
+  if (!resolved) {
     console.warn('[saveInboundMessage] inbound entry without a sender — skipped', {
       id: messageId, type: msg.type, keys: Object.keys(msg), hasContacts: !!value.contacts?.length,
     });
-    return false;
+    return null;
   }
-  const conversationId = stripPlus(waId);
+  let { conversationId } = resolved;
+  const { address } = resolved;
+  const from = identity.phone || identity.userId!;
+  const waId = from;
 
   const now = Timestamp.now();
   const msgTimestamp = msg.timestamp
@@ -75,14 +113,31 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
       profileName,
       phoneNumberId: metadata?.phone_number_id,
       waId,
+      ...(identity.userId ? { userId: identity.userId } : {}),
+      ...(identity.username ? { username: identity.username } : {}),
     },
     createdAt: now,
   };
 
+  let convRef = db.collection('whatsapp_conversations').doc(conversationId);
+  let convSnap = await convRef.get();
+  // The other half of the seam: this customer first wrote as username-only (a
+  // BSUID-keyed thread) and Meta now discloses the phone. Keep them on the
+  // thread that has their history instead of opening a second one — the
+  // `phonePending` split the gateway's lid threads still suffer from. Costs one
+  // query, only for a phone we have never seen before.
+  if (!convSnap.exists && identity.phone && identity.userId) {
+    const byUser = await db.collection('whatsapp_conversations').where('clientUserId', '==', identity.userId).limit(1).get();
+    if (!byUser.empty) {
+      convSnap = byUser.docs[0];
+      convRef = convSnap.ref;
+      conversationId = convSnap.id;
+      messageData.conversationId = conversationId;
+    }
+  }
+
   await msgRef.set(messageData);
 
-  const convRef = db.collection('whatsapp_conversations').doc(conversationId);
-  const convSnap = await convRef.get();
   const preview = getMessagePreview(type, content);
 
   // CTWA detection: opens a 72h Free Entry Point (FEP) window where all messages
@@ -110,6 +165,17 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
     }
 
     const prevConv = convSnap.data() || {};
+
+    // Remember the customer's BSUID / username on the thread as soon as Meta
+    // shows them: that is what lets `resolveConversationForInbound` keep this
+    // customer here if the phone later disappears behind a username. A phone
+    // learned on a BSUID-keyed thread is recorded too (`phonePending` clears).
+    if (identity.userId && prevConv.clientUserId !== identity.userId) convUpdate.clientUserId = identity.userId;
+    if (identity.username && prevConv.clientUsername !== identity.username) convUpdate.clientUsername = identity.username;
+    if (identity.phone && !prevConv.clientPhone) {
+      convUpdate.clientPhone = normalizePhone(identity.phone);
+      convUpdate.phonePending = FieldValue.delete();
+    }
 
     // SHIFT COVERAGE: a customer who already belongs to a moderator can come back at
     // any hour — e.g. a buyer asking to collect their CV in the evening when the
@@ -207,7 +273,14 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
   } else {
     const convData: Record<string, unknown> = {
       clientName: profileName,
-      clientPhone: normalizePhone(from),
+      // No phone → the thread is keyed by the BSUID and `phonePending` marks it,
+      // exactly like a gateway `@lid` thread (src/lib/gateway/save.ts). The
+      // inbox already renders and addresses those; nothing downstream may treat
+      // `clientPhone` as a string.
+      clientPhone: identity.phone ? normalizePhone(identity.phone) : null,
+      ...(identity.userId ? { clientUserId: identity.userId } : {}),
+      ...(identity.username ? { clientUsername: identity.username } : {}),
+      ...(identity.phone ? {} : { phonePending: true }),
       lastMessage: preview,
       lastMessageAt: now,
       lastMessageDirection: 'inbound',
@@ -244,8 +317,10 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
 
     await convRef.set(convData);
 
-    let clientId = await findClientByPhone(normalizePhone(from));
-    if (!clientId) {
+    // CRM clients are keyed by phone; a username-only customer gets one the day
+    // their number becomes known (same as a gateway lid thread).
+    let clientId = identity.phone ? await findClientByPhone(normalizePhone(identity.phone)) : null;
+    if (!clientId && identity.phone) {
       // Auto-create a CRM client record on first inbound so every customer who
       // messages us is saved (name + phone). Only for brand-new conversations
       // with no existing client → at most one create, no extra reads. Dynamic
@@ -253,7 +328,7 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
       try {
         const { createClientFromWhatsApp } = await import('./pipeline');
         clientId = await createClientFromWhatsApp({
-          phone: normalizePhone(from),
+          phone: normalizePhone(identity.phone),
           name: profileName,
         });
       } catch (e) {
@@ -264,7 +339,7 @@ export async function saveInboundMessage(webhookData: any): Promise<boolean> {
       await convRef.update({ clientId });
     }
   }
-  return true;
+  return { conversationId, address, phone: identity.phone, userId: identity.userId };
 }
 
 /**
@@ -345,13 +420,33 @@ export async function saveOutboundMessage(data: {
    * 'outbound' so the reconcile cron could never put them back.
    */
   automated?: boolean;
+  /** The thread to file under when it is not simply `stripPlus(to)` (see below). */
+  conversationId?: string;
 }): Promise<void> {
   const db = getDb();
   const now = Timestamp.now();
-  const conversationId = stripPlus(data.to);
+  let conversationId = data.conversationId || stripPlus(data.to);
   const from = process.env.WHATSAPP_PHONE_NUMBER_ID || '';
 
   const sentByName = await resolveSenderName(data.sentBy);
+
+  // The thread is normally keyed by the address. Two exceptions, both from
+  // username-era identities (src/lib/whatsapp/identity.ts): a BSUID-keyed
+  // thread that later learned the phone is still answered on the phone, and a
+  // phone-keyed thread could in principle be answered on the BSUID. Look the
+  // thread up by the other key only when nothing sits at the derived id —
+  // one extra query, never on the common path.
+  let convRef = db.collection('whatsapp_conversations').doc(conversationId);
+  let convSnap = await convRef.get();
+  // Skipped for automated sends (broadcast / scheduled / cross-sell): those go to
+  // phone lists where a missing thread is the norm, and the extra query per
+  // recipient would dwarf the benefit.
+  if (!convSnap.exists && !data.conversationId && !data.automated) {
+    const byKey = isBsuid(data.to)
+      ? await db.collection('whatsapp_conversations').where('clientUserId', '==', data.to).limit(1).get()
+      : await db.collection('whatsapp_conversations').where('clientPhone', '==', normalizePhone(data.to)).limit(1).get();
+    if (!byKey.empty) { convSnap = byKey.docs[0]; convRef = convSnap.ref; conversationId = convSnap.id; }
+  }
 
   const msgRef = db.collection('whatsapp_messages').doc(data.waMessageId);
   await msgRef.set({
@@ -370,8 +465,6 @@ export async function saveOutboundMessage(data: {
     createdAt: now,
   });
 
-  const convRef = db.collection('whatsapp_conversations').doc(conversationId);
-  const convSnap = await convRef.get();
   const preview = getMessagePreview(data.type, data.content);
 
   if (convSnap.exists) {

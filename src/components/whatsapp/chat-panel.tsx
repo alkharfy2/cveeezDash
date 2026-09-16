@@ -118,6 +118,7 @@ import type { MessageItem, ChatPanelProps, AiSuggestion, ExtractedInfo } from '.
 import { LEAD_STAGE_CONFIG, LOST_REASONS, formatMessageTime, formatDate } from './chat-panel/helpers';
 
 import { StatusIcon, MessageContent } from './chat-panel/message-content';
+import { officialSendAddress } from '@/lib/whatsapp/identity';
 
 // Friendly names for the AI engine that produced a reply — shown as a small internal badge so staff
 // can see which model is answering (Gemini when healthy, a fallback when Gemini is out).
@@ -963,7 +964,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          to: (conversation.clientPhone || '').replace(/\+/g, ''),
+          to: officialSendAddress(conversation),
           type: 'typing',
           content: { messageId: lastInbound.id },
           sentBy: userId,
@@ -975,7 +976,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   // Reaction handler
   const handleReaction = async (msg: MessageItem, emoji: string) => {
     if (!conversation) return;
-    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
+    const phoneDigits = officialSendAddress(conversation);
     try {
       await apiFetch(chConfig.sendEndpoint, {
         method: 'POST',
@@ -1089,7 +1090,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     setGuardPendingText(null);
 
     setSending(true);
-    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
+    const phoneDigits = officialSendAddress(conversation);
     // Measure response time vs last inbound — fed into the activity log on success.
     const lastInbound = messagesRef.current.slice().reverse().find((m) => m.direction === 'inbound');
     const responseTimeSec = lastInbound?.timestamp ? (() => {
@@ -1220,7 +1221,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     }
     setScheduleSending(true);
     try {
-      const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
+      const phoneDigits = officialSendAddress(conversation);
       const res = await apiFetch('/api/whatsapp/scheduled', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1605,7 +1606,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     if (!conversation || sending) return;
     if (channel === 'gateway') { toast({ title: 'القوالب غير مدعومة على البوابة — نص فقط', variant: 'destructive' }); return; }
     setSending(true);
-    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
+    const phoneDigits = officialSendAddress(conversation);
     try {
       const res = await apiFetch(chConfig.sendEndpoint, {
         method: 'POST',
@@ -1631,7 +1632,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   const handleSendList = async (data: { header: string; body: string; footer: string; buttonText: string; sections: Array<{ title: string; rows: Array<{ id: string; title: string; description?: string }> }> }) => {
     if (!conversation || windowExpired) return;
     if (channel === 'gateway') { toast({ title: 'القوائم غير مدعومة على البوابة — نص فقط', variant: 'destructive' }); return; }
-    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
+    const phoneDigits = officialSendAddress(conversation);
     await apiFetch(chConfig.sendEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1648,7 +1649,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   const handleSendCtaUrl = async (data: { text: string; buttonText: string; url: string; header?: string; footer?: string }) => {
     if (!conversation || windowExpired) return;
     if (channel === 'gateway') { toast({ title: 'أزرار الروابط غير مدعومة على البوابة — نص فقط', variant: 'destructive' }); return; }
-    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
+    const phoneDigits = officialSendAddress(conversation);
     await apiFetch(chConfig.sendEndpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1666,7 +1667,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     if (!conversation || sending || windowExpired) return;
     if (channel === 'gateway') { toast({ title: 'الرسائل الصوتية غير مدعومة على البوابة — نص فقط', variant: 'destructive' }); return; }
     setSending(true);
-    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
+    const phoneDigits = officialSendAddress(conversation);
     const formData = new FormData();
     formData.append('file', new File([audioBlob], 'voice.ogg', { type: audioBlob.type }));
     formData.append('to', phoneDigits);
@@ -1703,7 +1704,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     }
 
     setSending(true);
-    const phoneDigits = (conversation.clientPhone || '').replace(/\+/g, '');
+    const phoneDigits = officialSendAddress(conversation);
 
     try {
       // Compress images >1MB client-side to stay under Vercel's 4.5MB body limit.
@@ -1923,7 +1924,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               )}
             </div>
             <span dir="ltr" className="text-[10px] text-muted-foreground truncate block leading-tight">
-              {conversation.clientPhone}
+              {conversation.clientPhone || (conversation.clientUsername ? `@${conversation.clientUsername}` : (conversation.phonePending ? 'بدون رقم' : ''))}
             </span>
           </div>
           {/* Lead Stage chip — icon only on mobile */}
@@ -2129,7 +2130,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   title="اضغط لنسخ رقم الهاتف"
                 >
                   <Phone className="h-3 w-3 shrink-0 text-slate-400 group-hover/copy:text-emerald-500" />
-                  <span dir="ltr" className="font-mono text-[11px]">{conversation.clientPhone}</span>
+                  <span dir="ltr" className="font-mono text-[11px]">{conversation.clientPhone || (conversation.clientUsername ? `@${conversation.clientUsername}` : 'بدون رقم')}</span>
                   <Copy className="h-2.5 w-2.5 opacity-0 group-hover/copy:opacity-100 transition-opacity" />
                 </button>
                 {conversation.assignedModeratorName && (
@@ -2236,7 +2237,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             {chConfig.enableRegisterSale && (
               <RegisterSaleDialog
                 clientName={conversation.clientName || 'غير معروف'}
-                clientPhone={conversation.clientPhone || ''}
+                clientPhone={conversation.clientPhone || officialSendAddress(conversation)}
                 conversationId={conversation.id}
                 userId={userId}
                 userName={conversation.assignedModeratorName || 'مشرف'}
@@ -2544,7 +2545,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
                   body: JSON.stringify({
                     mediaLibraryId: mediaId,
-                    to: (conversation.clientPhone || '').replace(/\+/g, ''),
+                    to: officialSendAddress(conversation),
                   }),
                 });
                 if (!res.ok) {
@@ -3129,7 +3130,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             {/* Media library: official → shared 'global' lib via the Cloud number; gateway → the
                 brand's PRIVATE lib, delivered through WAHA (/api/waha/send-media). */}
             <MediaLibrary
-              conversationPhone={(conversation.clientPhone || '').replace(/\+/g, '')}
+              conversationPhone={officialSendAddress(conversation)}
               disabled={sending || windowExpired}
               scope={gatewayBrand?.id || 'global'}
               gatewayConversationId={channel === 'gateway' ? conversation.id : undefined}
@@ -3200,7 +3201,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               </div>
               <div className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-pink-50 dark:bg-pink-900/20">
                 <MediaLibrary
-                  conversationPhone={(conversation.clientPhone || '').replace(/\+/g, '')}
+                  conversationPhone={officialSendAddress(conversation)}
                   disabled={sending || windowExpired}
                   scope={gatewayBrand?.id || 'global'}
                   gatewayConversationId={channel === 'gateway' ? conversation.id : undefined}
@@ -3574,7 +3575,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               <div className="flex items-center gap-3 px-3 py-2 rounded-lg">
                 <RegisterSaleDialog
                   clientName={conversation.clientName || 'غير معروف'}
-                  clientPhone={conversation.clientPhone || ''}
+                  clientPhone={conversation.clientPhone || officialSendAddress(conversation)}
                   conversationId={conversation.id}
                   userId={userId}
                   userName={conversation.assignedModeratorName || 'مشرف'}

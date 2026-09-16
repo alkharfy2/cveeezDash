@@ -4,6 +4,7 @@
 import { initializeApp, getApps, cert, App } from 'firebase-admin/app';
 import { getFirestore, Timestamp, FieldValue } from 'firebase-admin/firestore';
 import type { WhatsAppMessageType } from './types';
+import { resolveInboundIdentity, officialSendAddress, isBsuid, type OfficialAddressable } from './whatsapp/identity';
 
 // ====== Firebase Admin (reuse existing) ======
 
@@ -162,6 +163,8 @@ const SALES_CONVERSATIONS = 'sales_whatsapp_conversations';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export async function saveSalesInboundMessage(webhookData: any): Promise<{
   conversationId: string;
+  /** Phone digits or BSUID — what the sales send helpers should be given. */
+  address: string;
   messageText: string;
   clientName: string;
   isNewConversation: boolean;
@@ -187,18 +190,29 @@ export async function saveSalesInboundMessage(webhookData: any): Promise<{
 
   const { type, content } = parseMessageContent(msg);
 
-  const from = msg.from;
   const to = metadata?.display_phone_number || process.env.SALES_WHATSAPP_PHONE_NUMBER_ID || '';
-  const profileName = contact?.profile?.name || '';
-  const waId = contact?.wa_id || from;
-  // Same guard as saveInboundMessage (main line): no sender → nothing to
-  // attribute, and stripPlus(undefined) would 500 the webhook into a Meta
-  // redelivery loop.
-  if (!waId) {
+  // Same identity rules as the main line (src/lib/whatsapp/identity.ts): phone
+  // first, else the BSUID of a username-only customer; neither → skip, never 500.
+  const identity = resolveInboundIdentity(value);
+  const profileName = identity.profileName;
+  if (!identity.address) {
     console.warn('[sales] inbound entry without a sender — skipped', { id: messageId, type: msg.type, keys: Object.keys(msg) });
     return null;
   }
-  const conversationId = stripPlus(waId);
+  let conversationId = identity.phone || identity.userId!;
+  const from = conversationId;
+  const waId = conversationId;
+  // A known customer who now writes as username-only keeps their phone-keyed
+  // thread; a BSUID-keyed thread adopts the phone once Meta discloses it.
+  let convRef = db.collection(SALES_CONVERSATIONS).doc(conversationId);
+  let convSnap = await convRef.get();
+  if (!convSnap.exists && identity.userId) {
+    const byUser = await db.collection(SALES_CONVERSATIONS).where('clientUserId', '==', identity.userId).limit(1).get();
+    if (!byUser.empty) { convSnap = byUser.docs[0]; convRef = convSnap.ref; conversationId = convSnap.id; }
+  }
+  const address = convSnap.exists
+    ? (officialSendAddress({ id: conversationId, ...(convSnap.data() as OfficialAddressable) }) || identity.address)
+    : identity.address;
 
   const now = Timestamp.now();
   const msgTimestamp = msg.timestamp
@@ -220,6 +234,8 @@ export async function saveSalesInboundMessage(webhookData: any): Promise<{
       profileName,
       phoneNumberId: metadata?.phone_number_id,
       waId,
+      ...(identity.userId ? { userId: identity.userId } : {}),
+      ...(identity.username ? { username: identity.username } : {}),
     },
     createdAt: now,
   };
@@ -227,8 +243,6 @@ export async function saveSalesInboundMessage(webhookData: any): Promise<{
   await msgRef.set(messageData);
 
   // Update or create conversation
-  const convRef = db.collection(SALES_CONVERSATIONS).doc(conversationId);
-  const convSnap = await convRef.get();
   const preview = getMessagePreview(type, content);
   let isNewConversation = false;
 
@@ -242,12 +256,19 @@ export async function saveSalesInboundMessage(webhookData: any): Promise<{
       status: 'active',
       updatedAt: now,
       ...(profileName && { clientName: profileName }),
+      ...(identity.userId ? { clientUserId: identity.userId } : {}),
+      ...(identity.username ? { clientUsername: identity.username } : {}),
+      ...(identity.phone && !convSnap.get('clientPhone') ? { clientPhone: normalizePhone(identity.phone), phonePending: FieldValue.delete() } : {}),
     });
   } else {
     isNewConversation = true;
     await convRef.set({
       clientName: profileName,
-      clientPhone: normalizePhone(waId),
+      // Phone-less (username-only) customer: keyed by BSUID, flagged like a gateway lid thread.
+      clientPhone: identity.phone ? normalizePhone(identity.phone) : null,
+      ...(identity.userId ? { clientUserId: identity.userId } : {}),
+      ...(identity.username ? { clientUsername: identity.username } : {}),
+      ...(identity.phone ? {} : { phonePending: true }),
       lastMessage: preview,
       lastMessageAt: now,
       lastMessageDirection: 'inbound',
@@ -266,6 +287,7 @@ export async function saveSalesInboundMessage(webhookData: any): Promise<{
 
   return {
     conversationId,
+    address,
     messageText: content.text || preview,
     clientName: profileName,
     isNewConversation,
@@ -284,7 +306,18 @@ export async function saveSalesOutboundMessage(data: {
 }): Promise<void> {
   const db = getDb();
   const now = Timestamp.now();
-  const conversationId = stripPlus(data.to);
+  let conversationId = stripPlus(data.to);
+  // Same seam as the main line's saveOutboundMessage: a thread keyed by the
+  // other identity (BSUID-keyed thread answered on its phone, or vice versa)
+  // is looked up only when nothing sits at the derived id.
+  let convRef = db.collection(SALES_CONVERSATIONS).doc(conversationId);
+  let convSnap = await convRef.get();
+  if (!convSnap.exists) {
+    const byKey = isBsuid(data.to)
+      ? await db.collection(SALES_CONVERSATIONS).where('clientUserId', '==', data.to).limit(1).get()
+      : await db.collection(SALES_CONVERSATIONS).where('clientPhone', '==', normalizePhone(data.to)).limit(1).get();
+    if (!byKey.empty) { convSnap = byKey.docs[0]; convRef = convSnap.ref; conversationId = convSnap.id; }
+  }
   const from = process.env.SALES_WHATSAPP_PHONE_NUMBER_ID || '';
 
   // Save message
@@ -304,8 +337,6 @@ export async function saveSalesOutboundMessage(data: {
   });
 
   // Update conversation
-  const convRef = db.collection(SALES_CONVERSATIONS).doc(conversationId);
-  const convSnap = await convRef.get();
   const preview = getMessagePreview(data.type, data.content);
 
   if (convSnap.exists) {

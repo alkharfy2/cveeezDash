@@ -18,6 +18,7 @@ import { avatarColor } from '@/lib/whatsapp/avatar-color';
 import { useGatewayBrands } from '@/lib/gateway/use-gateway-brands';
 import { isCoverageView, visibilityReason, type OwnableConversation } from '@/lib/whatsapp/ownership';
 import { NewConversationDialog } from './new-conversation-dialog';
+import { officialSendAddress } from '@/lib/whatsapp/identity';
 
 export interface ConversationItem {
   id: string;
@@ -33,6 +34,14 @@ export interface ConversationItem {
   clientPhone: string | null;
   /** عنوان الـlid لما مفيش رقم — شوف `buildGatewayLidConversationId`. */
   clientLid?: string | null;
+  /**
+   * نفس الفكرة على الخط الرسمي: عميل بـ«اسم مستخدم» واتساب ما بيكشفش رقمه،
+   * والمعرّف اللي بنرد عليه هو الـBSUID (`src/lib/whatsapp/identity.ts`).
+   */
+  clientUserId?: string | null;
+  clientUsername?: string | null;
+  /** مفيش رقم لسه (بوابة lid أو رسمي BSUID) — الشاشة بتعرض بديل بدل الرقم. */
+  phonePending?: boolean;
   lastMessage: string;
   lastMessageAt: { seconds: number } | null;
   lastMessageDirection: 'inbound' | 'outbound';
@@ -364,7 +373,7 @@ function ConversationListImpl({
     if (windowExpired) return;
     setQuickReplySending(true);
     try {
-      const phone = (quickReplyTarget.clientPhone || '').replace(/\D/g, '');
+      const phone = officialSendAddress(quickReplyTarget);
       if (onQuickReply) {
         onQuickReply(quickReplyTarget.id, phone, text);
       } else {
@@ -1040,7 +1049,7 @@ function ConversationListImpl({
                         'font-medium text-sm truncate',
                         conv.unreadCount > 0 && 'font-bold'
                       )}>
-                        {conv.clientName || conv.clientPhone}
+                        {conv.clientName || conv.clientPhone || (conv.clientUsername ? `@${conv.clientUsername}` : '—')}
                       </span>
                       {gwBrand ? (
                         // Seed brands use compiled Tailwind classes; owner-added (runtime) brands

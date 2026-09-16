@@ -47,6 +47,16 @@ export const HEALTHCHECK_MARKER = '__WAHA_HEALTHCHECK__';
 
 // System/protocol types that must NEVER become a bubble (noise). Anything not in TYPE_MAP and
 // not here is skipped too (allowlist wins), but listing known ones documents intent.
+/**
+ * محادثات على مفتاح الرقم اتأكدنا إنها موجودة — عشان لحام lid→رقم يكلّف قراءتين
+ * مرة واحدة لكل عميل مش مع كل رسالة. حجم مقيّد؛ الفقد منه بيكلّف إعادة الفحص بس.
+ */
+const knownPhoneThreads = new Set<string>();
+function rememberPhoneThread(id: string): void {
+  if (knownPhoneThreads.size > 5000) knownPhoneThreads.clear();
+  knownPhoneThreads.add(id);
+}
+
 const NOISE_TYPES = new Set([
   'e2e_notification', 'call_log', 'notification_template', 'protocol', 'gp2',
   'ciphertext', 'revoked', 'group_notification',
@@ -156,9 +166,27 @@ export async function saveGatewayInboundMessage(
     return { saved: false, reason: 'quarantined_unresolved_from' };
   }
 
-  const conversationId = customerPhone
+  let conversationId = customerPhone
     ? buildGatewayConversationId(session, customerPhone)
     : buildGatewayLidConversationId(session, customerLid as string);
+  // ── اللحام: عميل بدأ على الـlid وبعدين WAHA كشف رقمه ────────────────────────
+  // زي ما الخط الرسمي بيرجّع عميل «اسم المستخدم» لمحادثته القديمة (identity.ts):
+  // لو الرقم اتعرف دلوقتي بس مفيش محادثة على مفتاح الرقم، ومحادثة الـlid بتاعته
+  // موجودة، نكمّل عليها — تاريخه يفضل في مكان واحد، والرقم يتسجّل عليها
+  // و`phonePending` يتشال. الفحص بيتعمل مرة واحدة لكل عميل (كاش في الذاكرة).
+  let adoptedLidThread = false;
+  if (customerPhone && customerLid && !knownPhoneThreads.has(conversationId)) {
+    const lidThreadId = buildGatewayLidConversationId(session, customerLid);
+    const [phoneSnap, lidSnap] = await Promise.all([
+      db.collection('gateway_conversations').doc(conversationId).get(),
+      db.collection('gateway_conversations').doc(lidThreadId).get(),
+    ]);
+    if (!phoneSnap.exists && lidSnap.exists) {
+      conversationId = lidThreadId;
+      adoptedLidThread = true;
+    }
+    rememberPhoneThread(conversationId);
+  }
   const now = Timestamp.now();
   const tsMs = p.timestamp ? p.timestamp * 1000 : Date.now();
   const msgTimestamp = Timestamp.fromMillis(tsMs);
@@ -219,8 +247,9 @@ export async function saveGatewayInboundMessage(
     // مفيش رقم = `clientPhone` بتفضل فاضية، والعنوان بيتخزّن في `clientLid`.
     clientPhone: customerPhone ? `+${customerPhone}` : null,
     clientLid: customerLid ?? undefined,
-    // عَلَم للبحث لاحقًا: المحادثات اللي محتاجة رقم لو WAHA كشفه بعدين.
-    phonePending: customerPhone ? undefined : true,
+    // عَلَم للبحث لاحقًا: المحادثات اللي محتاجة رقم لو WAHA كشفه بعدين —
+    // وبيتشال فعليًا لما محادثة lid تتبنّى رقمها (اللحام فوق).
+    phonePending: customerPhone ? (adoptedLidThread ? FieldValue.delete() : undefined) : true,
     lastMessage: preview,
     lastMessageAt: msgTimestamp,
     lastMessageDirection: 'inbound',
@@ -343,9 +372,27 @@ export async function saveGatewayPhoneOutbound(
   const customerLid = lidDigits(rawTo) ? String(rawTo) : null;
   if (!customerPhone && !customerLid) return { saved: false, reason: 'unresolved_to' }; // skip (not quarantined)
 
-  const conversationId = customerPhone
+  let conversationId = customerPhone
     ? buildGatewayConversationId(session, customerPhone)
     : buildGatewayLidConversationId(session, customerLid as string);
+  // ── اللحام: عميل بدأ على الـlid وبعدين WAHA كشف رقمه ────────────────────────
+  // زي ما الخط الرسمي بيرجّع عميل «اسم المستخدم» لمحادثته القديمة (identity.ts):
+  // لو الرقم اتعرف دلوقتي بس مفيش محادثة على مفتاح الرقم، ومحادثة الـlid بتاعته
+  // موجودة، نكمّل عليها — تاريخه يفضل في مكان واحد، والرقم يتسجّل عليها
+  // و`phonePending` يتشال. الفحص بيتعمل مرة واحدة لكل عميل (كاش في الذاكرة).
+  let adoptedLidThread = false;
+  if (customerPhone && customerLid && !knownPhoneThreads.has(conversationId)) {
+    const lidThreadId = buildGatewayLidConversationId(session, customerLid);
+    const [phoneSnap, lidSnap] = await Promise.all([
+      db.collection('gateway_conversations').doc(conversationId).get(),
+      db.collection('gateway_conversations').doc(lidThreadId).get(),
+    ]);
+    if (!phoneSnap.exists && lidSnap.exists) {
+      conversationId = lidThreadId;
+      adoptedLidThread = true;
+    }
+    rememberPhoneThread(conversationId);
+  }
   const now = Timestamp.now();
   const tsMs = p.timestamp ? p.timestamp * 1000 : Date.now();
   const msgTimestamp = Timestamp.fromMillis(tsMs);
@@ -403,7 +450,7 @@ export async function saveGatewayPhoneOutbound(
     // بيبان كأنه رقم حقيقي في الواجهة وفي البحث.
     clientPhone: customerPhone ? `+${customerPhone}` : null,
     clientLid: customerLid ?? undefined,
-    phonePending: customerPhone ? undefined : true,
+    phonePending: customerPhone ? (adoptedLidThread ? FieldValue.delete() : undefined) : true,
     transport: 'gateway',
     brandId,
     channelNumberId: session,

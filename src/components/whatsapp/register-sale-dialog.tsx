@@ -15,6 +15,7 @@ import { Timestamp, doc, updateDoc } from 'firebase/firestore';
 import { useFirestore } from '@/firebase';
 import { DELIVERY_POLICY_MESSAGE } from '@/lib/policy-templates';
 import { SALE_PACKAGES } from '@/lib/pricing-config';
+import { isBsuid } from '@/lib/whatsapp/identity';
 
 // The promo-code field was removed 2026-08-01. It carried a single hardcoded entry,
 // `AI56: 20`, which belonged to a DIFFERENT product (PromptMaster, the AI book on the
@@ -136,7 +137,8 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
       let policyActuallySent = false;
       if (sendPolicy && !policyAlreadySent && !isGateway) {
         try {
-          const phoneDigits = clientPhone.replace(/\D/g, '');
+          // phone digits, or the BSUID the dialog was opened with for a username-only customer
+          const phoneDigits = isBsuid(clientPhone) ? clientPhone : clientPhone.replace(/\D/g, '');
           await apiFetch('/api/whatsapp/send', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
