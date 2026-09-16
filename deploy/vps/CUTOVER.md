@@ -1,22 +1,24 @@
 # التحويل من Vercel إلى `https://dash.cveeez.net`
 
-الداشبورد شغال على الاتنين دلوقتي ونفس Firestore، فكل خطوة هنا مستقلة وقابلة للرجوع
-(رجّع الرابط القديم وخلاص). الترتيب مقصود: الأقل خطورة الأول.
+## الحالة صباح 16 سبتمبر 2026 — الخلاصة
+
+| | الحالة |
+|---|---|
+| الداشبورد على `dash.cveeez.net` | ✅ شغال، أحدث env نضيف، أحدث build |
+| WAHA (البوابة) | ✅ بتوصل السيرفر (اتحوّلت 22:21 UTC) |
+| Meta: واتساب رئيسي + مبيعات + Messenger | ✅ بتوصل السيرفر (اتحوّلت ~22:30 UTC، مثبتة من access log) |
+| الكرونات (23 جدول) | ✅ كلها على السيرفر — Vercel بيرد فاضي على أي `/api/cron/*` |
+| تطبيق Android | ✅ اتبنى: `cveeez-app-dash-cveeez-net.apk` — **وزّعه** |
+| **باقي عندك** | claude.ai connectors ×2 · Kashier · SendPulse · تطبيق SMS · PWA للموظفين · (اختياري) مسح مهام cron-job.org |
+| Vercel | لسه شغال كاحتياطي — المرحلة 3 بعد أسبوع |
 
 الرابط القديم في كل مكان: `https://cveeez-dashboard.vercel.app` → الجديد: `https://dash.cveeez.net`
 
-## المرحلة 0 — قبل أي تحويل
+## المرحلة 0 ✅ (15 سبتمبر)
 
-- [ ] **Firebase Console → Authentication → Settings → Authorized domains → Add `dash.cveeez.net`**
-      (من غيرها تسجيل الدخول على الدومين الجديد مرفوض)
-- [ ] سجّل دخول على `https://dash.cveeez.net` وافتح: الإنبوكس، مهمة، توليد PDF من مهمة CV
-- [ ] تحديث متغيرات البيئة لأحدث نسخة (النسخة الحالية على السيرفر من 23 أغسطس):
-      ```powershell
-      vercel logout; vercel login          # بالحساب صاحب مشروع cveeez-dashboard (مش alkharfykhalifa2-2200)
-      vercel env pull .env.production.local --environment=production --yes
-      .\deploy\vps\bootstrap-secrets.ps1 -DeployKey "$env:USERPROFILE\.ssh\cveeez_deploy"
-      ssh -i ~/.ssh/mazboot_waha root@169.58.4.4 "cd /opt/cveeez-dash && docker compose up -d app"
-      ```
+- [x] Firebase Authorized domain `dash.cveeez.net`
+- [x] الدخول + الإنبوكس + PDF اتجرّبوا بمتصفح حقيقي (3 جولات، `scripts/probe-vps-e2e*.mts`)
+- [x] الـenv اتحدّث من Vercel بحساب `alkharfy1` (22 متغير كانوا قديمين) + تنظيف CRLF (20 قيمة) + rebuild
 
 ## المرحلة 1 — تحويل المداخل (واحد واحد، واتأكد بعد كل واحد)
 
@@ -64,10 +66,8 @@
 - ~~موقع cveeez.net~~ — **مش محتاج**: اتفحص ريبو الموقع (`D:\نهائي\cveeez`) — الاتجاه الوحيد هو الداشبورد → الموقع
   (`cv-generate` / `cv-unlock` عبر `CVEEEZ_SITE_URL`). الموقع ما بيناديش `/api/bridge/payment-confirmed` ولا أي رابط للداشبورد.
 
-### Meta — تنبيه مهم
-الـCallback URL ممكن يكون متسجّل في **مكانين**: App Dashboard → Webhooks (لكل object: `whatsapp_business_account` و`page`)،
-**و** كمان Business Manager → WhatsApp Accounts → الحساب → Configuration → «Override callback URI» لكل WABA/رقم.
-لو في override، تغيير التطبيق لوحده ما بيأثرش. اتأكد من الاتنين.
+### Meta — اتحقق منها
+مفيش «Override callback URI» على مستوى الـWABA (اتقرا من `/{waba}/subscribed_apps` للاتنين) — التطبيق هو المصدر الوحيد ✓.
 
 ### ✅ اتحقق منها — ماتحتاجش تغيير
 - WAHA (حاوية على نفس السيرفر) بتوصل لـ`dash.cveeez.net` عبر hairpin — اتختبر: HTTP 405 على GET (يعني وصلت للمسار).
