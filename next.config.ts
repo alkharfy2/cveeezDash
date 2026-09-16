@@ -123,6 +123,8 @@ const nextConfig: NextConfig = {
   // is what the VPS runs. Left undefined everywhere else so the Vercel build
   // keeps its own output shape while both hosts run side by side.
   output: process.env.DOCKER_BUILD === '1' ? 'standalone' : undefined,
+  // No `X-Powered-By: Next.js` — the one fingerprint header the app itself added.
+  poweredByHeader: false,
   typescript: {
     ignoreBuildErrors: false,
   },

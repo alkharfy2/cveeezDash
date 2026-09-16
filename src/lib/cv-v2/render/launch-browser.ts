@@ -108,6 +108,8 @@ function resolveLocalBrowser(): string {
  * Serverless keeps the old behaviour (the limit is per-instance there anyway).
  */
 const MAX_CONCURRENT_BROWSERS = Number(process.env.CV_MAX_CONCURRENT_BROWSERS) || 2;
+/** Longest any single render is allowed to keep a Chromium (the routes' own maxDuration is ≤ 60s). */
+const MAX_BROWSER_LIFETIME_MS = 180_000;
 let inFlight = 0;
 const waiters: Array<() => void> = [];
 
@@ -162,6 +164,25 @@ export async function launchCvBrowser(): Promise<Browser> {
   }
   // The slot follows the process, not the caller: `browser.close()` and a
   // crash both end in 'disconnected', so it is released exactly once.
-  browser.once('disconnected', releaseSlot);
+  //
+  // Safety valve: every caller closes in a `finally`, but a render that hangs
+  // inside its try (a page that never fires 'load', a wedged Chromium) would
+  // hold the slot for as long as its own timeouts allow — and two of those
+  // would stall every PDF on the box. After MAX_BROWSER_LIFETIME_MS the
+  // process is killed, which fires 'disconnected' and frees the slot.
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    clearTimeout(reaper);
+    releaseSlot();
+  };
+  const reaper = setTimeout(() => {
+    console.warn(`[launch-browser] Chromium alive after ${MAX_BROWSER_LIFETIME_MS / 1000}s — killing it to free its slot`);
+    browser.close().catch(() => {});
+    release();
+  }, MAX_BROWSER_LIFETIME_MS);
+  reaper.unref();
+  browser.once('disconnected', release);
   return browser;
 }
