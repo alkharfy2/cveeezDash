@@ -81,7 +81,7 @@ const signIn = await fetch(
     body: JSON.stringify({ email: EMAIL, password: PASSWORD, returnSecureToken: true }) },
 ).then((r) => r.json());
 check('دخول ناجح', !!signIn.idToken, signIn.error?.message || `uid=${String(signIn.localId || '').slice(0, 8)}`);
-if (!signIn.idToken) { console.log(lines.join('\n')); process.exit(1); }
+if (!signIn.idToken) { console.log(lines.join('\n')); process.exitCode = 1; throw new Error('login failed — check PROBE_EMAIL / PROBE_PASSWORD'); }
 const TOKEN = signIn.idToken as string;
 
 type Hit = { status: number; ms: number; ct: string; bytes: number; head: string; json?: any; xfit?: string };
@@ -209,4 +209,5 @@ try {
 
 console.log(lines.join('\n'));
 console.log(`\n${pass} ✅   ${fail} ❌   لقطات: ${OUT}/`);
-process.exit(fail ? 1 : 0);
+// exitCode (not process.exit): lets Firebase Admin's gRPC handles close first — a hard exit trips a libuv assertion on Windows.
+process.exitCode = fail ? 1 : 0;

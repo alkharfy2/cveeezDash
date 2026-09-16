@@ -46,7 +46,7 @@ const signIn = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:s
   method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ email: EMAIL, password: PASSWORD, returnSecureToken: true }),
 }).then((r) => r.json());
-if (!signIn.idToken) { console.error('login failed', signIn.error?.message); process.exit(1); }
+if (!signIn.idToken) { throw new Error('login failed — check PROBE_EMAIL / PROBE_PASSWORD (' + (signIn.error?.message || '') + ')'); }
 const TOKEN = signIn.idToken as string;
 const auth = { Authorization: `Bearer ${TOKEN}` };
 
@@ -280,4 +280,5 @@ try { rmSync(DL, { recursive: true, force: true }); } catch {}
 
 console.log(lines.join('\n'));
 console.log(`\n${pass} ✅   ${fail} ❌   لقطات: ${OUT}/`);
-process.exit(fail ? 1 : 0);
+// exitCode (not process.exit): lets Firebase Admin's gRPC handles close first — a hard exit trips a libuv assertion on Windows.
+process.exitCode = fail ? 1 : 0;

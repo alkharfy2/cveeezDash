@@ -25,7 +25,7 @@ const check = (n: string, ok: boolean, d = '') => { ok ? pass++ : fail++; lines.
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const signIn = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${API_KEY}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: EMAIL, password: PASSWORD, returnSecureToken: true }) }).then((r) => r.json());
-const TOKEN = signIn.idToken as string; if (!TOKEN) { console.error('login failed'); process.exit(1); }
+const TOKEN = signIn.idToken as string; if (!TOKEN) { throw new Error('login failed — check PROBE_EMAIL / PROBE_PASSWORD (' + (signIn.error?.message || '') + ')'); }
 const auth = { Authorization: `Bearer ${TOKEN}` };
 
 // R2
@@ -101,4 +101,4 @@ try {
   check('زرار «Word» → ملف DOCX فعلي', wc && docxOk, `clicked=${wc} files=${files2.join(',').slice(0, 100) || 'none'}`);
 } finally { await browser.close(); }
 try { rmSync(DL, { recursive: true, force: true }); } catch {}
-console.log(lines.join('\n')); console.log(`\n${pass} ✅   ${fail} ❌`); process.exit(fail ? 1 : 0);
+console.log(lines.join('\n')); console.log(`\n${pass} ✅   ${fail} ❌`); process.exitCode = fail ? 1 : 0;

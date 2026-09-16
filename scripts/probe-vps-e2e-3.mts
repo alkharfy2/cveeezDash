@@ -26,7 +26,7 @@ const section = (t: string) => lines.push(`\n${t}`);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const signIn = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${API_KEY}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: EMAIL, password: PASSWORD, returnSecureToken: true }) }).then((r) => r.json());
-const TOKEN = signIn.idToken as string; if (!TOKEN) { console.error('login failed'); process.exit(1); }
+const TOKEN = signIn.idToken as string; if (!TOKEN) { throw new Error('login failed — check PROBE_EMAIL / PROBE_PASSWORD (' + (signIn.error?.message || '') + ')'); }
 const auth = { Authorization: `Bearer ${TOKEN}` };
 
 // ── E) تكافؤ الاستضافتين ─────────────────────────────────────────────────────
@@ -122,4 +122,4 @@ try {
 lines.push(`\n   5xx خلال الجلسة: ${failed.length}${failed.length ? '\n     ' + [...new Set(failed)].slice(0, 6).join('\n     ') : ''}`);
 lines.push(`   pageerrors: ${pageErrors.length}${pageErrors.length ? '\n     ' + [...new Set(pageErrors)].slice(0, 6).join('\n     ') : ''}`);
 lines.push(`   console errors (كل الأنواع): ${consoleErrors.length}${consoleErrors.length ? '\n     ' + [...new Set(consoleErrors)].slice(0, 5).join('\n     ') : ''}`);
-console.log(lines.join('\n')); console.log(`\n${pass} ✅   ${fail} ❌`); process.exit(fail ? 1 : 0);
+console.log(lines.join('\n')); console.log(`\n${pass} ✅   ${fail} ❌`); process.exitCode = fail ? 1 : 0;
