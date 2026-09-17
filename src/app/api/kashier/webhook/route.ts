@@ -108,7 +108,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: false, error: 'Not configured' }, { status: 503 });
   }
 
-  let body: { event?: string; data?: KashierData };
+  let body: { event?: string; platform?: string; data?: KashierData };
   const rawText = await request.text();
   try {
     body = JSON.parse(rawText);
@@ -131,7 +131,24 @@ export async function POST(request: NextRequest) {
 
   // 1) Verify the HMAC signature — reject anything we can't authenticate.
   const received = request.headers.get('x-kashier-signature') || '';
-  if (!verifySignature(data, received, apiKey)) {
+  const signatureVerified = verifySignature(data, received, apiKey);
+  // ── Interim path (17-Sep-2026): Kashier's real deliveries do NOT verify ─────
+  // Every one of the merchant's 15 live Payment API keys, both secret keys, and
+  // ~45,000 serialization variants (docs algorithm, PHP package algorithm,
+  // whole-body, alternate field values) fail against the MACs of two real
+  // deliveries (TX-31202773717, TX-31202773723). Until Kashier support explains
+  // which key signs this account's webhooks, a delivery that arrives from
+  // Kashier's own egress (KASHIER_TRUSTED_IPS) is still recorded — but flagged
+  // `signatureVerified: false` and NEVER auto-matched, so it lands in the
+  // human review queue instead of vanishing. Anything from elsewhere stays 401.
+  const clientIp = getClientIp(request);
+  // OFF unless the owner sets KASHIER_TRUSTED_IPS on the server (Kashier's egress seen so far: 41.33.99.54).
+  const trustedIps = (process.env.KASHIER_TRUSTED_IPS || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const fromTrustedSource = !signatureVerified && trustedIps.includes(clientIp) && body.platform === 'kashier';
+  if (fromTrustedSource) {
+    console.warn('[kashier-webhook] signature failed but delivery came from a trusted Kashier IP — recording UNVERIFIED', { event: body.event, txn: data.transactionId, status: data.status, clientIp });
+  }
+  if (!signatureVerified && !fromTrustedSource) {
     // This integration has NEVER ingested a payment (0 docs since it shipped), so
     // a mismatch is as likely to be our serialization as their key. Log what is
     // needed to tell the two apart without leaking either secret: which fields
@@ -148,9 +165,6 @@ export async function POST(request: NextRequest) {
       // data) and the MAC itself is not a secret — both are needed to reproduce
       // the serialization offline. Temporary: remove once a real payment verifies.
       signedFields: Object.fromEntries(keys.map((k) => [k, data[k]])),
-      // TEMPORARY (remove after the first verified payment): the raw body, to test
-      // whether the MAC covers the whole document rather than the signed fields.
-      rawBody: rawText,
       received: received.trim(),
       candidates,
       hasSignatureHeader: request.headers.has('x-kashier-signature'),
@@ -234,6 +248,9 @@ export async function POST(request: NextRequest) {
     merchantOrderId: data.merchantOrderId || null,
     kashierMethod: method || null,
     kashierResponseMessage: data.transactionResponseMessage || null,
+    // false = accepted on source IP only (see the interim note above): review by hand.
+    signatureVerified,
+    ...(signatureVerified ? {} : { notes: 'توقيع Kashier غير متحقق — اتقبلت لأنها جاية من عنوان Kashier. راجعها في بورتال Kashier قبل الاعتماد.' }),
   };
 
   try {
@@ -247,7 +264,7 @@ export async function POST(request: NextRequest) {
   //    Kashier = settled money, but we still only auto-confirm on a hard identity
   //    signal (payer phone) inside the matcher — otherwise it routes to 1-click review.
   let matchDecision: string | undefined;
-  if (process.env.AUTO_MATCH_ENABLED === 'true' && record.extractedAmount) {
+  if (process.env.AUTO_MATCH_ENABLED === 'true' && record.extractedAmount && signatureVerified) {
     try {
       const res = await runAutoMatch(db, safeId, {
         extractedAmount: record.extractedAmount,
