@@ -71,6 +71,8 @@
       `https://dash.cveeez.net/api/sms-payments` — نفس `POST` + JSON + header `x-api-key` (نفس المفتاح).
       لحد ما تغيّره الرسايل بتوصل Vercel ونفس Firestore، فمفيش دفعة بتضيع. بعد إغلاق Vercel أي SMS
       لسه رايحة القديم **هتتفقد** (التطبيق بيعيد المحاولة كام مرة بس) — غيّره قبل المرحلة 3 وابعت SMS تجريبية.
+- [x] **جسر الموقع** (17 سبتمبر): `BRIDGE_SHARED_SECRET` الجديد اتحط في مشروع الموقع على Vercel (Production + Preview) واتعمل Redeploy —
+      `scripts/bridge-check.mts` بيرجّع 400 BAD_BODY = التوقيع مقبول والجسر شغال. (تسجيل دخول CLI بحساب الموقع محفوظ في `~/.vercel-site` — `--global-config`.)
 - ~~موقع cveeez.net~~ — **مش محتاج**: اتفحص ريبو الموقع (`D:\نهائي\cveeez`) — الاتجاه الوحيد هو الداشبورد → الموقع
   (`cv-generate` / `cv-unlock` عبر `CVEEEZ_SITE_URL`). الموقع ما بيناديش `/api/bridge/payment-confirmed` ولا أي رابط للداشبورد.
 
