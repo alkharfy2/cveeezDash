@@ -144,7 +144,11 @@ export async function POST(request: NextRequest) {
       event: body.event, txn: data.transactionId, status: data.status,
       signatureKeys: keys,
       fieldShapes: Object.fromEntries(keys.map((k) => [k, data[k] === undefined ? 'undefined' : `${typeof data[k]}:${String(data[k]).length}`])),
-      receivedPrefix: received.trim().slice(0, 8), receivedLength: received.trim().length,
+      // The signed fields are order/transaction metadata (never card or payer
+      // data) and the MAC itself is not a secret — both are needed to reproduce
+      // the serialization offline. Temporary: remove once a real payment verifies.
+      signedFields: Object.fromEntries(keys.map((k) => [k, data[k]])),
+      received: received.trim(),
       candidates,
       hasSignatureHeader: request.headers.has('x-kashier-signature'),
       otherSigHeaders: [...request.headers.keys()].filter((h) => /sign|hash|hmac/i.test(h)),
