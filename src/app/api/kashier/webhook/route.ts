@@ -148,6 +148,9 @@ export async function POST(request: NextRequest) {
       // data) and the MAC itself is not a secret — both are needed to reproduce
       // the serialization offline. Temporary: remove once a real payment verifies.
       signedFields: Object.fromEntries(keys.map((k) => [k, data[k]])),
+      // TEMPORARY (remove after the first verified payment): the raw body, to test
+      // whether the MAC covers the whole document rather than the signed fields.
+      rawBody: rawText,
       received: received.trim(),
       candidates,
       hasSignatureHeader: request.headers.has('x-kashier-signature'),
