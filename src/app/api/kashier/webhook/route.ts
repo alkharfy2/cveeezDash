@@ -123,7 +123,23 @@ export async function POST(request: NextRequest) {
   // 1) Verify the HMAC signature — reject anything we can't authenticate.
   const received = request.headers.get('x-kashier-signature') || '';
   if (!verifySignature(data, received, apiKey)) {
-    console.error('[kashier-webhook] invalid signature', { event: body.event, txn: data.transactionId });
+    // This integration has NEVER ingested a payment (0 docs since it shipped), so
+    // a mismatch is as likely to be our serialization as their key. Log what is
+    // needed to tell the two apart without leaking either secret: which fields
+    // they signed, how each candidate hashes (prefix only), how their signature
+    // starts, and the field shapes — enough to reproduce with a portal test.
+    const keys: string[] = Array.isArray(data.signatureKeys) ? data.signatureKeys : [];
+    const candidates = signatureCandidates(data, keys).map((p, i) =>
+      `${['strict', 'encoded', 'raw'][i]}:${crypto.createHmac('sha256', apiKey).update(p).digest('hex').slice(0, 8)}`);
+    console.error('[kashier-webhook] invalid signature', {
+      event: body.event, txn: data.transactionId, status: data.status,
+      signatureKeys: keys,
+      fieldShapes: Object.fromEntries(keys.map((k) => [k, data[k] === undefined ? 'undefined' : `${typeof data[k]}:${String(data[k]).length}`])),
+      receivedPrefix: received.trim().slice(0, 8), receivedLength: received.trim().length,
+      candidates,
+      hasSignatureHeader: request.headers.has('x-kashier-signature'),
+      otherSigHeaders: [...request.headers.keys()].filter((h) => /sign|hash|hmac/i.test(h)),
+    });
     return NextResponse.json({ success: false, error: 'Invalid signature' }, { status: 401 });
   }
 
