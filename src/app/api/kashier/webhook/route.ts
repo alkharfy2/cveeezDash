@@ -109,14 +109,23 @@ export async function POST(request: NextRequest) {
   }
 
   let body: { event?: string; data?: KashierData };
+  const rawText = await request.text();
   try {
-    body = await request.json();
+    body = JSON.parse(rawText);
   } catch {
+    // Shape only — never the content (a real payload carries card/payer data).
+    console.error('[kashier-webhook] invalid JSON', {
+      contentType: request.headers.get('content-type'), bytes: rawText.length, head: rawText.slice(0, 40),
+    });
     return NextResponse.json({ success: false, error: 'Invalid JSON' }, { status: 400 });
   }
 
   const data = body?.data;
   if (!data || typeof data !== 'object') {
+    console.error('[kashier-webhook] missing data', {
+      contentType: request.headers.get('content-type'), topLevelKeys: Object.keys(body || {}),
+      event: (body as { event?: string })?.event, hasSignatureHeader: request.headers.has('x-kashier-signature'),
+    });
     return NextResponse.json({ success: false, error: 'Missing data' }, { status: 400 });
   }
 
