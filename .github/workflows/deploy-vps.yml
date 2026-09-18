@@ -150,7 +150,7 @@ jobs:
             # only when it has no other tag left, so :previous is never touched.
             # (`grep -v` exits 1 when nothing is left to remove — the normal case —
             # and pipefail would turn that into a failed deploy AFTER it succeeded.)
-            { docker images $IMAGE --format '{{.Tag}}' | grep -vE "^(latest|previous|$SHA)\$" || true; } \
+            { docker images $IMAGE --format '{{.Tag}}' | grep -vE "^(latest|previous|slot-a|slot-b|$SHA)\$" || true; } \
               | xargs -r -I{} docker rmi $IMAGE:{} >/dev/null
             docker image prune -f >/dev/null
             docker images $IMAGE --format '{{.Tag}} {{.Size}}'

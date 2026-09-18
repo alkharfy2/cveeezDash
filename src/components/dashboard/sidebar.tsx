@@ -23,7 +23,7 @@ import {
   Activity, AlertTriangle, Megaphone, 
   ChevronDown, RefreshCw, ClipboardCheck, Zap, SlidersHorizontal,
   ChevronsLeft, ChevronsRight, Bell, Calendar, CalendarRange, Inbox, Flame, FileSpreadsheet, Wallet, GraduationCap,
-  Workflow,
+  Workflow, Star,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -97,6 +97,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
       { id: 'designer-capacity',    label: 'sidebar.designer_capacity',         icon: SlidersHorizontal, href: '/dashboard/designer-capacity',      roles: ['admin', 'team_leader', 'designer_manager'] },
       // لوحة المودريتورز (سبتمبر 2026) — حلّت محل: أداء المودريتورز، المشرف، تحليلات واتساب،
       // أداء الـAI، التقارير التلقائية، سجل النشاط. نفس المسار القديم عشان البوكماركس.
+      { id: 'quality',               label: 'sidebar.quality',                    icon: Star,              href: '/dashboard/quality',                roles: ['admin', 'team_leader', 'moderator_manager', 'moderator'] },
       { id: 'moderator-performance', label: 'sidebar.moderators_cockpit',        icon: UserCheck,         href: '/dashboard/moderator-performance',  roles: ['admin', 'team_leader', 'moderator_manager'] },
       { id: 'academy',               label: 'sidebar.academy',                    icon: GraduationCap,     href: '/dashboard/academy',                roles: ['admin', 'team_leader', 'moderator_manager'] },
       { id: 'attendance',              label: 'sidebar.attendance',         icon: ClipboardCheck,    href: '/dashboard/attendance',             roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },

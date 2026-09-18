@@ -32,7 +32,8 @@ RUN=/opt/cveeez-dash/cron.sh
 0 18 * * *    root $RUN /api/cron/attendance-monthly
 0 9 * * *     root $RUN /api/cron/attendance-auto-checkout
 */5 * * * *   root $RUN /api/cron/ownership-handoff
-0 */3 * * *   root $RUN /api/cron/conversation-qc
+# v2 scoring (conversation_scores): hourly so every finished conversation is scored the same day.
+20 * * * *    root $RUN /api/cron/conversation-qc
 */5 * * * *   root $RUN /api/cron/gateway-campaign-tick
 
 # ── The routes that lived on cron-job.org (moved 2026-09-16) ─────────────────

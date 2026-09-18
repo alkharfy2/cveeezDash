@@ -15,6 +15,10 @@ const ConversationQcInputSchema = z.object({
     timestamp: z.string().describe('ISO timestamp of the message'),
   })).describe('List of conversation messages in chronological order'),
   moderatorName: z.string().optional().describe('Name of the assigned moderator'),
+  // Rendered in code by runConversationQc — Handlebars cannot print an array of
+  // objects (it printed "[object Object]" for months and the model scored blind:
+  // 42 of 49 scores were exactly 3/6). v2 lives in conversation-score.ts.
+  transcript: z.string().optional().describe('One line per message'),
 });
 
 export type ConversationQcInput = z.infer<typeof ConversationQcInputSchema>;
@@ -38,7 +42,10 @@ const ConversationQcOutputSchema = z.object({
 export type ConversationQcOutput = z.infer<typeof ConversationQcOutputSchema>;
 
 export async function runConversationQc(input: ConversationQcInput): Promise<ConversationQcOutput> {
-  return conversationQcFlow(input);
+  const transcript = input.messages
+    .map((m) => `[${m.timestamp.slice(0, 16)}] ${m.direction === 'inbound' ? 'العميل' : 'المودريتور'}: ${m.text.replace(/\s+/g, ' ').slice(0, 600)}`)
+    .join('\n');
+  return conversationQcFlow({ ...input, transcript });
 }
 
 const CONVERSATION_QC_PROMPT = `أنت مراقب جودة محادثات مبيعات خبير. مهمتك تقييم أداء المودريتور (مسؤول المبيعات) في محادثة واتساب مع عميل محتمل.
@@ -84,7 +91,7 @@ const CONVERSATION_QC_PROMPT = `أنت مراقب جودة محادثات مبي
 - كن عادل ومحايد — لا تفترض حاجات مش موجودة في المحادثة
 
 **رسائل المحادثة:**
-{{messages}}
+{{{transcript}}}
 
 **اسم المودريتور:** {{moderatorName}}
 

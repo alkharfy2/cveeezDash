@@ -780,6 +780,21 @@ service cloud.firestore {
     }
 
     // Conversation Quality (AI QC results)
+    // ── تقييم المحادثات v2 (conversation_scores) — سبتمبر 2026 ─────────────────
+    // كل مودريتور يشوف درجاته وأدلته (قرار المالك: التقييم تدريبي ومرئي للموظف)،
+    // والأدمن وقائد الفريق يشوفوا الكل. الكتابة من الكرون (Admin SDK) بس.
+    match /conversation_scores/{scoreId} {
+      allow read: if isAuthenticated() && (
+        isAdmin() || isTeamLeader() || resource.data.moderatorId == request.auth.uid
+      );
+      allow create, update, delete: if false;
+    }
+    // أوزان المعايير: الموظفين يقروها (عشان الصفحة تعرض الوزن)، الأدمن يعدّلها.
+    match /conversation_score_settings/{docId} {
+      allow read: if isAuthenticated() && isStaff();
+      allow write: if isAuthenticated() && isAdmin();
+    }
+
     match /conversation_quality/{qualityId} {
       // القراءة: الأدمن وقائد الفريق فقط
       allow read: if isAuthenticated() && (
