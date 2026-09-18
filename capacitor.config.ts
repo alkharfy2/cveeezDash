@@ -13,7 +13,6 @@ const config: CapacitorConfig = {
     androidScheme: 'https',
     allowNavigation: [
       'dash.cveeez.net',
-      'cveeez-dashboard.vercel.app',
       '*.vercel.app',
       '*.firebaseapp.com',
       '*.googleapis.com',

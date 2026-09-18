@@ -25,7 +25,7 @@ import puppeteer from 'puppeteer-core';
 nextEnv.loadEnvConfig(process.cwd(), false, { info: () => {}, error: console.error });
 
 const BASE = (process.env.PROBE_BASE_URL || 'https://dash.cveeez.net').replace(/\/$/, '');
-const REF = (process.env.PROBE_REF_URL ?? 'https://cveeez-dashboard.vercel.app').replace(/\/$/, '');
+const REF = (process.env.PROBE_REF_URL ?? '').replace(/\/$/, '');
 const EMAIL = process.env.PROBE_EMAIL || '';
 const PASSWORD = process.env.PROBE_PASSWORD || '';
 const API_KEY = process.env.NEXT_PUBLIC_FIREBASE_API_KEY || '';
@@ -60,7 +60,7 @@ async function j(base: string, path: string, init: RequestInit = {}) {
 
 // ── A) المفاتيح الخارجية من بيئة السيرفر ────────────────────────────────────
 section('A) مفاتيح البيئة الجديدة عبر مسارات حقيقية');
-for (const [label, base] of [['VPS', BASE], ['Vercel', REF]] as const) {
+for (const [label, base] of ([['VPS', BASE], ...(REF ? [['Vercel', REF]] : [])] as Array<[string, string]>)) {
   const t = await j(base, '/api/whatsapp/templates');
   const n = Array.isArray(t.json?.templates) ? t.json.templates.length : (Array.isArray(t.json) ? t.json.length : -1);
   check(`[${label}] Meta Graph بتوكن واتساب (قوالب)`, t.status === 200 && n > 0, `status=${t.status} templates=${n} ${t.ms}ms${t.json?.error ? ` err=${String(t.json.error).slice(0, 60)}` : ''}`);
@@ -115,7 +115,7 @@ section('B) Caddy / Next على السيرفر');
   }
   check('rate-limit بيشوف IP العميل الحقيقي (429 بعد 20 من نفس الجهاز)', s401 >= 15 && s429 >= 1 && other === 0, `401×${s401} 429×${s429} other×${other}`);
   // latency
-  for (const [label, base] of [['VPS', BASE], ['Vercel', REF]] as const) {
+  for (const [label, base] of ([['VPS', BASE], ...(REF ? [['Vercel', REF]] : [])] as Array<[string, string]>)) {
     const ts: number[] = [];
     for (let i = 0; i < 5; i++) { const t0 = Date.now(); await fetch(`${base}/api/dashboard/admin-overview`, { headers: auth }); ts.push(Date.now() - t0); }
     ts.sort((a, b) => a - b);

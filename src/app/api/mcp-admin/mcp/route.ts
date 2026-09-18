@@ -1,7 +1,7 @@
 /**
  * ADMIN remote MCP server — READ + WRITE + DELETE.
  *
- *   Public URL : https://cveeez-dashboard.vercel.app/api/mcp-admin/mcp
+ *   Public URL : https://dash.cveeez.net/api/mcp-admin/mcp
  *   Guarded by : Authorization: Bearer <MCP_ADMIN_TOKEN>  (or an OAuth access token
  *                minted for the 'admin' role — see src/lib/mcp/oauth.ts)
  *

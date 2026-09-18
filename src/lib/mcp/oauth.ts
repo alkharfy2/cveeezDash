@@ -100,7 +100,7 @@ function isRole(value: unknown): value is McpRole {
 /* -------------------------------------------------------------------------- */
 
 /** Canonical, deploy-configured origin (no trailing slash). */
-const CANONICAL_ORIGIN = (process.env.NEXT_PUBLIC_APP_URL || 'https://cveeez-dashboard.vercel.app').replace(
+const CANONICAL_ORIGIN = (process.env.NEXT_PUBLIC_APP_URL || 'https://dash.cveeez.net').replace(
   /\/+$/,
   '',
 );

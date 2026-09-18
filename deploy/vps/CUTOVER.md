@@ -1,6 +1,15 @@
 # التحويل من Vercel إلى `https://dash.cveeez.net`
 
-## الحالة صباح 16 سبتمبر 2026 — الخلاصة
+## الحالة 18 سبتمبر 2026 — النقل اكتمل نهائيًا
+
+| | الحالة |
+|---|---|
+| الداشبورد | ✅ `dash.cveeez.net` فقط — Vercel اتقفل واتفصل عن الريبو |
+| WAHA / Meta ×3 / Kashier / SMS / جسر الموقع / MCP / الكرونات | ✅ كلها على السيرفر |
+| Kashier | ⚠️ الدفعات بتتسجّل «للمراجعة» (توقيع Kashier مش بيتحقق بأي مفتاح — مفتوح مع دعمهم) |
+| باقي عندك | توزيع الـAPK + PWA للموظفين · رسالة دعم Kashier · (اختياري) مسح مهام cron-job.org وحذف مشروع Vercel |
+
+## الحالة صباح 16 سبتمبر 2026 — الخلاصة (تاريخي)
 
 | | الحالة |
 |---|---|
@@ -10,7 +19,7 @@
 | الكرونات (23 جدول) | ✅ كلها على السيرفر — Vercel بيرد فاضي على أي `/api/cron/*` |
 | تطبيق Android | ✅ اتبنى: `cveeez-app-dash-cveeez-net.apk` — **وزّعه** |
 | **باقي عندك** | claude.ai connectors ×2 · Kashier · SendPulse · تطبيق SMS · PWA للموظفين · (اختياري) مسح مهام cron-job.org |
-| Vercel | لسه شغال كاحتياطي — المرحلة 3 بعد أسبوع |
+| Vercel | ~~لسه شغال كاحتياطي~~ → اتقفل 18 سبتمبر |
 
 الرابط القديم في كل مكان: `https://cveeez-dashboard.vercel.app` → الجديد: `https://dash.cveeez.net`
 
@@ -58,7 +67,7 @@
   `shift-checkin` كل 15 دقيقة، `task-start-now` كل ساعة، `presence-sweep` كل دقيقة، `gateway-history-sync` كل 10 دقايق.
 
 ### 4. claude.ai → Settings → Connectors — **عندك** (OAuth من جهتك)
-- [ ] cveeez-admin: `https://dash.cveeez.net/api/mcp-admin/mcp`
+- [x] cveeez-admin: `https://dash.cveeez.net/api/mcp-admin/mcp` (اتعمل 17 سبتمبر بعد fix-missing-secrets.sh)
 - [ ] cveeez-viewer: `https://dash.cveeez.net/api/mcp-viewer/mcp`
 - اتحقق: مستندات OAuth discovery على السيرفر كلها بتشاور على `dash.cveeez.net` ✓ (الدخول بيبقى بـOAuth؛ التوكنات الثابتة مش مضبوطة أصلًا — زي Vercel).
 
@@ -71,7 +80,7 @@
       **Transaction** كلها غير مفعّلة (Transfer بس) — والداشبورد بيستقبل `Transaction - Success` بس؛ ومفيش ولا دفعة
       Kashier واحدة اتسجّلت في `sms_payments` في تاريخ المشروع كله. **فعّل «Transaction - Success»** (والـRefund/Void لو حابب).
 - [ ] **SendPulse** (Messenger bot → webhook): `https://dash.cveeez.net/api/messenger/sendpulse-webhook`
-- [ ] **تطبيق تحويل SMS على الموبايل** (SMS Forwarder): غيّر الـURL بس —
+- [x] **تطبيق تحويل SMS على الموبايل** (17 سبتمبر — اتأكدت بـ200 على السيرفر؛ المفتاح فيه حرف I كبيرة مش l): غيّر الـURL بس —
       `https://dash.cveeez.net/api/sms-payments` — نفس `POST` + JSON + header `x-api-key` (نفس المفتاح).
       لحد ما تغيّره الرسايل بتوصل Vercel ونفس Firestore، فمفيش دفعة بتضيع. بعد إغلاق Vercel أي SMS
       لسه رايحة القديم **هتتفقد** (التطبيق بيعيد المحاولة كام مرة بس) — غيّره قبل المرحلة 3 وابعت SMS تجريبية.
@@ -117,11 +126,14 @@ npx tsx scripts/vps-health-report.mts
 متابعات، محادثات جديدة ومنها بدون رقم، مهام/بيعات/دفعات/تصعيدات، وسيط أول رد) — آخر 24 ساعة مقابل اللي قبلها،
 وفي الآخر «أعلام حمرا» أوتوماتيكية. أول يومين هيظهر فيهم أثر إصلاحات 16 سبتمبر (500 قبل الإصلاح، تدريبات الفشل).
 
-## المرحلة 3 — بعد أسبوع هادي
+## المرحلة 3 ✅ — Vercel اتقفل نهائيًا (18 سبتمبر 2026)
 
-- [ ] Vercel → مشروع `cveeez-dashboard` → Settings → Git → **Disconnect** (عشان يبطّل يبني مع كل push)
-- [ ] الخطة → Hobby (أو حذف المشروع)
-- [ ] احذف من الريبو: `vercel.json`، `.vercel/`، `.env.vercel`
+- [x] Vercel كان واقف أصلًا (402 «deployment paused») — المالك قرّر النقل النهائي.
+- [x] مشروع `cveeez-dashboard` اتفصل عن GitHub (`vercel git disconnect`) — مفيش بناء مع الـpush.
+- [x] من الريبو: `vercel.json`، `src/middleware.ts` (الرد الفاضي على الكرونات — كان لـVercel بس)، `.vercel/`، `.env.vercel` اتشالوا.
+- [x] الافتراضيات اللي كانت بتشاور على الرابط القديم اتغيّرت لـ`dash.cveeez.net` (روابط تنبيهات الفريق، MCP OAuth، السكريبتات، الوثائق).
+- [ ] (اختياري، عندك) حذف مشروع Vercel نفسه من اللوحة — مش ضروري وهو واقف.
+- ⚠️ الروابط القديمة `cveeez-dashboard.vercel.app/...` في تنبيهات قديمة **ميتة** (402) — أي تنبيه جديد بيتبعت بالرابط الجديد.
 
 ## اكتشافات إنتاج قديمة ظهرت أثناء النقل (مش من النقل — قرارك)
 

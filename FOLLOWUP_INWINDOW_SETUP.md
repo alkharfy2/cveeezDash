@@ -28,7 +28,7 @@ The follow-up windows are short (closing 2h … discovery 18h) and the free wind
 so the engine **must run hourly**. Vercel `vercel.json` only schedules it **daily** (Hobby tier),
 which is too slow. Add an hourly job on **cron-job.org** (already used for other crons here):
 
-- **URL:** `https://cveeez-dashboard.vercel.app/api/cron/smart-follow-up`
+- **URL:** `https://dash.cveeez.net/api/cron/smart-follow-up`
 - **Method:** GET
 - **Header:** `Authorization: Bearer <CRON_SECRET>`  (same secret as the other crons)
 - **Schedule:** every hour (e.g. `0 * * * *`)

@@ -18,7 +18,7 @@
 import nextEnv from '@next/env';
 nextEnv.loadEnvConfig(process.cwd(), true, { info: () => {}, error: console.error });
 
-const BASE = process.env.PROBE_BASE_URL || 'https://cveeez-dashboard.vercel.app';
+const BASE = process.env.PROBE_BASE_URL || 'https://dash.cveeez.net';
 const EMAIL = process.env.PROBE_EMAIL || '';
 const PASSWORD = process.env.PROBE_PASSWORD || '';
 const API_KEY = process.env.NEXT_PUBLIC_FIREBASE_API_KEY || '';

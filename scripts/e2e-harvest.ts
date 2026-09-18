@@ -13,7 +13,7 @@ import fs from 'fs';
 import path from 'path';
 import puppeteer, { type Page } from 'puppeteer-core';
 
-const BASE = process.env.E2E_BASE || 'https://cveeez-dashboard.vercel.app';
+const BASE = process.env.E2E_BASE || 'https://dash.cveeez.net';
 const OUT = path.join(__dirname, '..', '.e2e-out');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

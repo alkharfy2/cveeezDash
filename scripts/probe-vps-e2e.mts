@@ -26,7 +26,7 @@ import puppeteer from 'puppeteer-core';
 nextEnv.loadEnvConfig(process.cwd(), false, { info: () => {}, error: console.error });
 
 const BASE = (process.env.PROBE_BASE_URL || 'https://dash.cveeez.net').replace(/\/$/, '');
-const REF = (process.env.PROBE_REF_URL ?? 'https://cveeez-dashboard.vercel.app').replace(/\/$/, '');
+const REF = (process.env.PROBE_REF_URL ?? '').replace(/\/$/, '');
 const EMAIL = process.env.PROBE_EMAIL || '';
 const PASSWORD = process.env.PROBE_PASSWORD || '';
 const API_KEY = process.env.NEXT_PUBLIC_FIREBASE_API_KEY || '';

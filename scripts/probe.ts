@@ -6,7 +6,7 @@
  * api-client does — from the live Auth instance — and calls the route with it.
  */
 import fs from 'fs'; import path from 'path'; import puppeteer from 'puppeteer-core';
-const BASE = 'https://cveeez-dashboard.vercel.app';
+const BASE = 'https://dash.cveeez.net';
 const OUT = path.join(__dirname, '..', '.e2e-out');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

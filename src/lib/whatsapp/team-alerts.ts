@@ -194,7 +194,7 @@ function fmtRemaining(due?: Timestamp | Date): string {
 }
 
 // Absolute base URL so the WhatsApp link is tappable on the designer's phone.
-const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://cveeez-dashboard.vercel.app').replace(/\/$/, '');
+const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://dash.cveeez.net').replace(/\/$/, '');
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function shortId(task: any, fallbackId: string): string {

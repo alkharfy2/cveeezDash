@@ -73,3 +73,5 @@ leads-backup-*.json
 
 # لقطات الفحص البصري — فيها بيانات عملاء
 probe-shots/
+
+.vercel

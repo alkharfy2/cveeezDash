@@ -3,7 +3,7 @@
  *
  *   npx tsx scripts/meta-webhooks.mts read
  *   npx tsx scripts/meta-webhooks.mts switch https://dash.cveeez.net
- *   npx tsx scripts/meta-webhooks.mts switch https://cveeez-dashboard.vercel.app   # رجوع
+ *   npx tsx scripts/meta-webhooks.mts switch <old-host>   # رجوع (Vercel اتقفل 18 سبتمبر 2026)
  *
  * بيقرا التوكنات من .env.production.local (نفس اللي على Vercel/السيرفر). نفس الـAPI
  * اللي زرار «Verify and Save» بينادِيه: POST /{app}/subscriptions — Meta بتعمل

@@ -21,7 +21,7 @@ import puppeteer from 'puppeteer-core';
 import { cert, initializeApp, getApps } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 
-const BASE = process.env.PROBE_BASE_URL || 'https://cveeez-dashboard.vercel.app';
+const BASE = process.env.PROBE_BASE_URL || 'https://dash.cveeez.net';
 const CHROME = process.env.PROBE_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 const BILAL = 'ZNsoZkD5FMOUOvDqASIR6QlXaT32';
 const CONV = process.env.PROBE_CONV || '201004952280';   // محادثة بلال

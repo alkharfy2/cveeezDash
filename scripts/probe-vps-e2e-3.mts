@@ -14,7 +14,7 @@ import puppeteer from 'puppeteer-core';
 nextEnv.loadEnvConfig(process.cwd(), false, { info: () => {}, error: console.error });
 
 const BASE = (process.env.PROBE_BASE_URL || 'https://dash.cveeez.net').replace(/\/$/, '');
-const REF = (process.env.PROBE_REF_URL ?? 'https://cveeez-dashboard.vercel.app').replace(/\/$/, '');
+const REF = (process.env.PROBE_REF_URL ?? '').replace(/\/$/, '');
 const EMAIL = process.env.PROBE_EMAIL || '', PASSWORD = process.env.PROBE_PASSWORD || '';
 const API_KEY = process.env.NEXT_PUBLIC_FIREBASE_API_KEY || '';
 const CHROME = process.env.PROBE_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
@@ -35,9 +35,9 @@ section('E) تكافؤ API بين VPS وVercel (نفس التوكن)');
   const month = new Date().toISOString().slice(0, 7);
   const paths = ['/api/dashboard/admin-overview', '/api/whatsapp/templates', '/api/whatsapp/quick-replies', '/api/whatsapp/settings', '/api/moderators/live', `/api/my-earnings?month=${month}`, '/api/attendance/settings', '/api/list-templates'];
   for (const p of paths) {
-    const rs = await Promise.all([BASE, REF].map(async (b) => { const t0 = Date.now(); const r = await fetch(`${b}${p}`, { headers: auth }).catch(() => null); const txt = r ? await r.text() : ''; let keys = ''; try { const j = JSON.parse(txt); keys = Array.isArray(j) ? `array[${j.length}]` : Object.keys(j).sort().slice(0, 8).join(','); } catch { keys = txt.slice(0, 20); } return { s: r?.status ?? 0, ms: Date.now() - t0, keys }; }));
-    const same = rs[0].s === rs[1].s && rs[0].keys === rs[1].keys;
-    check(`${p}`, same && rs[0].s < 500, `VPS ${rs[0].s} ${rs[0].ms}ms | Vercel ${rs[1].s} ${rs[1].ms}ms${same ? '' : ` | keys VPS=${rs[0].keys} Vercel=${rs[1].keys}`}`);
+    const rs = await Promise.all([BASE, ...(REF ? [REF] : [])].map(async (b) => { const t0 = Date.now(); const r = await fetch(`${b}${p}`, { headers: auth }).catch(() => null); const txt = r ? await r.text() : ''; let keys = ''; try { const j = JSON.parse(txt); keys = Array.isArray(j) ? `array[${j.length}]` : Object.keys(j).sort().slice(0, 8).join(','); } catch { keys = txt.slice(0, 20); } return { s: r?.status ?? 0, ms: Date.now() - t0, keys }; }));
+    const same = !rs[1] || (rs[0].s === rs[1].s && rs[0].keys === rs[1].keys);
+    check(`${p}`, same && rs[0].s < 500, `VPS ${rs[0].s} ${rs[0].ms}ms${rs[1] ? ` | Vercel ${rs[1].s} ${rs[1].ms}ms` : ''}${same ? '' : ` | keys VPS=${rs[0].keys} Vercel=${rs[1].keys}`}`);
   }
 }
 

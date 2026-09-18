@@ -1,7 +1,7 @@
 /**
  * VIEWER remote MCP server — READ ONLY.
  *
- *   Public URL : https://cveeez-dashboard.vercel.app/api/mcp-viewer/mcp
+ *   Public URL : https://dash.cveeez.net/api/mcp-viewer/mcp
  *   Guarded by : Authorization: Bearer <MCP_VIEWER_TOKEN>  (or an OAuth access token
  *                minted for the 'viewer' role — see src/lib/mcp/oauth.ts)
  *

@@ -1,8 +1,8 @@
 /**
  * Shared factory for the two remote MCP servers exposed by this dashboard.
  *
- *   admin  -> https://cveeez-dashboard.vercel.app/api/mcp-admin/mcp   (read + write + delete)
- *   viewer -> https://cveeez-dashboard.vercel.app/api/mcp-viewer/mcp  (read only)
+ *   admin  -> https://dash.cveeez.net/api/mcp-admin/mcp   (read + write + delete)
+ *   viewer -> https://dash.cveeez.net/api/mcp-viewer/mcp  (read only)
  *
  * Both roles share ONE code path; the only difference is that the admin role additionally
  * registers the mutating tools. The viewer server must therefore advertise zero mutating

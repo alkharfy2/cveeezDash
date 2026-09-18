@@ -3,7 +3,7 @@ import nextEnv from '@next/env';
 nextEnv.loadEnvConfig(process.cwd(), true, { info: () => {}, error: console.error });
 import puppeteer from 'puppeteer-core';
 
-const BASE = process.env.PROBE_BASE_URL || 'https://cveeez-dashboard.vercel.app';
+const BASE = process.env.PROBE_BASE_URL || 'https://dash.cveeez.net';
 const CHROME = process.env.PROBE_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
 
 const browser = await puppeteer.launch({

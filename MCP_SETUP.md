@@ -10,12 +10,12 @@
 
 ## 1. الرابطان (Endpoints)
 
-النطاق الإنتاجي: `https://cveeez-dashboard.vercel.app`
+النطاق الإنتاجي: `https://dash.cveeez.net`
 
 | السيرفر | رابط MCP | التوكن | الصلاحية |
 |---|---|---|---|
-| **cveeez-admin** | `https://cveeez-dashboard.vercel.app/api/mcp-admin/mcp` | `MCP_ADMIN_TOKEN` | قراءة + كتابة + حذف |
-| **cveeez-viewer** | `https://cveeez-dashboard.vercel.app/api/mcp-viewer/mcp` | `MCP_VIEWER_TOKEN` | **قراءة فقط** |
+| **cveeez-admin** | `https://dash.cveeez.net/api/mcp-admin/mcp` | `MCP_ADMIN_TOKEN` | قراءة + كتابة + حذف |
+| **cveeez-viewer** | `https://dash.cveeez.net/api/mcp-viewer/mcp` | `MCP_VIEWER_TOKEN` | **قراءة فقط** |
 
 > **مهم:** رابط MCP الفعلي ينتهي بـ `/mcp`. الحزمة `mcp-handler` تخدم دائمًا على `basePath + "/mcp"`، فلو ربطت `/api/mcp-admin` بدون `/mcp` ستحصل على 404. استخدم الرابط الكامل أعلاه بالضبط.
 
@@ -52,7 +52,7 @@ MCP_VIEWER_TOKEN  = <القيمة من .env.local — تبدأ بـ mcp_viewer_>
 
 **الخطوات:**
 1. في claude.ai: **Settings → Connectors → Add custom connector**.
-2. ألصق الرابط الكامل: `https://cveeez-dashboard.vercel.app/api/mcp-admin/mcp` (أو `.../api/mcp-viewer/mcp` للعارض).
+2. ألصق الرابط الكامل: `https://dash.cveeez.net/api/mcp-admin/mcp` (أو `.../api/mcp-viewer/mcp` للعارض).
 3. لا تُدخل توكنًا في الواجهة — اترك الحقل فارغًا. Claude سيكتشف تلقائيًا أن السيرفر يتطلّب OAuth (عبر رأس `WWW-Authenticate`) ويبدأ التدفّق.
 4. ستفتح **صفحة موافقة** (بالعربية) تعرض أي سيرفر تربطه (الأدمن أحمر / العارض أخضر). **أدخل التوكن المناسب** في الحقل (`MCP_ADMIN_TOKEN` للأدمن، `MCP_VIEWER_TOKEN` للعارض) واضغط «اعتماد الاتصال».
 5. تمّ. Claude يخزّن توكن وصول OAuth (صلاحية ساعة، مع refresh 90 يومًا) — لن تُطالَب بالتوكن في كل مرة.
@@ -73,7 +73,7 @@ MCP_VIEWER_TOKEN  = <القيمة من .env.local — تبدأ بـ mcp_viewer_>
 
 ### curl (اختبار سريع)
 ```bash
-curl -X POST https://cveeez-dashboard.vercel.app/api/mcp-viewer/mcp \
+curl -X POST https://dash.cveeez.net/api/mcp-viewer/mcp \
   -H "Authorization: Bearer $MCP_VIEWER_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
@@ -87,7 +87,7 @@ curl -X POST https://cveeez-dashboard.vercel.app/api/mcp-viewer/mcp \
   "mcpServers": {
     "cveeez-admin": {
       "command": "npx",
-      "args": ["mcp-remote", "https://cveeez-dashboard.vercel.app/api/mcp-admin/mcp",
+      "args": ["mcp-remote", "https://dash.cveeez.net/api/mcp-admin/mcp",
                "--header", "Authorization:Bearer ${MCP_TOKEN}"],
       "env": { "MCP_TOKEN": "mcp_admin_…" }
     }
@@ -99,7 +99,7 @@ curl -X POST https://cveeez-dashboard.vercel.app/api/mcp-viewer/mcp \
 ### Claude Code
 ```bash
 claude mcp add --transport http cveeez-viewer \
-  https://cveeez-dashboard.vercel.app/api/mcp-viewer/mcp \
+  https://dash.cveeez.net/api/mcp-viewer/mcp \
   --header "Authorization: Bearer <MCP_VIEWER_TOKEN>"
 ```
 > ⚠️ **تنبيه على Windows/PowerShell:** يوجد باج معروف في Claude Code (‏#50464) يجعل `claude mcp list` يعرض «✓ Connected» بينما استدعاءات الأدوات الفعلية تُسقط الرأس وتُرجع 401. لو صادفت هذا، استخدم `mcp-remote` كوسيط، أو اربط عبر OAuth (القسم 3).

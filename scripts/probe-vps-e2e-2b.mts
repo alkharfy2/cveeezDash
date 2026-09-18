@@ -13,7 +13,7 @@ import puppeteer from 'puppeteer-core';
 nextEnv.loadEnvConfig(process.cwd(), false, { info: () => {}, error: console.error });
 
 const BASE = (process.env.PROBE_BASE_URL || 'https://dash.cveeez.net').replace(/\/$/, '');
-const REF = (process.env.PROBE_REF_URL ?? 'https://cveeez-dashboard.vercel.app').replace(/\/$/, '');
+const REF = (process.env.PROBE_REF_URL ?? '').replace(/\/$/, '');
 const EMAIL = process.env.PROBE_EMAIL || '', PASSWORD = process.env.PROBE_PASSWORD || '';
 const API_KEY = process.env.NEXT_PUBLIC_FIREBASE_API_KEY || '';
 const CHROME = process.env.PROBE_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
@@ -39,7 +39,7 @@ const auth = { Authorization: `Bearer ${TOKEN}` };
   if (upj.id) { const del = await fetch(`${BASE}/api/media-library?id=${encodeURIComponent(upj.id)}`, { method: 'DELETE', headers: auth }); check('[VPS] حذف عنصر الاختبار', del.status === 200, `status=${del.status}`); }
 }
 // AI health — مرتين على كل استضافة
-for (const [label, base] of [['VPS', BASE], ['Vercel', REF]] as const) {
+for (const [label, base] of ([['VPS', BASE], ...(REF ? [['Vercel', REF]] : [])] as Array<[string, string]>)) {
   const rs: string[] = [];
   for (let i = 0; i < 2; i++) { const t0 = Date.now(); const r = await fetch(`${base}/api/cv/ai-health`, { headers: auth }); const jj: any = await r.json().catch(() => ({})); rs.push(`ok=${jj.ok} ${Date.now() - t0}ms${jj.error ? ` err=${String(jj.error).slice(0, 50)}` : ''}${jj.provider || jj.route ? ` via=${jj.provider || jj.route}` : ''}`); }
   lines.push(`  ℹ️ [${label}] cv/ai-health ×2: ${rs.join(' | ')}`);

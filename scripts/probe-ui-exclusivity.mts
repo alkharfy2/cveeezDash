@@ -17,7 +17,7 @@ import puppeteer from 'puppeteer-core';
 import { cert, initializeApp, getApps } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 
-const BASE = process.env.PROBE_BASE_URL || 'https://cveeez-dashboard.vercel.app';
+const BASE = process.env.PROBE_BASE_URL || 'https://dash.cveeez.net';
 const EMAIL = process.env.PROBE_EMAIL!;
 const PASSWORD = process.env.PROBE_PASSWORD!;
 const CHROME = process.env.PROBE_CHROME || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
