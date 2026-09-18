@@ -17,6 +17,8 @@ RUN=/opt/cveeez-dash/cron.sh
 # Push alerts (WhatsApp via WAHA) — app down / webhook silence / cron failures / disk.
 */5 * * * *   root /opt/cveeez-dash/alert.sh
 
+# Daily native Firestore export → gs://cveeezdashfinal-firestore-backups/<date>/ (30-day lifecycle).
+0 3 * * *     root $RUN /api/cron/firestore-backup
 0 9 * * *     root $RUN /api/cron/follow-up
 0 12 * * *    root $RUN /api/cron/pattern-alerts
 # smart-follow-up is designed HOURLY (route header; quiet hours are enforced in Cairo time by the
