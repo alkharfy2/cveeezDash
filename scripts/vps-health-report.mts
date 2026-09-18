@@ -36,7 +36,7 @@ const remote = `
 set +e
 APP=$(docker ps --filter 'name=cveeez-dash' --filter 'health=healthy' --format '{{.Names}}' | head -1); [ -z "$APP" ] && APP=$(docker ps --filter 'name=cveeez-dash' --format '{{.Names}}' | head -1)
 echo "@container $APP: $(docker inspect -f '{{.State.Status}} {{.State.Health.Status}} restarts={{.RestartCount}} started={{.State.StartedAt}}' "$APP" 2>/dev/null)"
-echo "@image $(docker images cveeezdash --format '{{.Tag}}' | grep -vE '^(latest|previous)$' | head -1 | cut -c1-7)"
+echo "@image $(docker images cveeezdash --format '{{.Tag}}' | grep -vE '^(latest|previous|slot-a|slot-b)$' | head -1 | cut -c1-7)"
 echo "@mem $(docker stats --no-stream --format '{{.MemUsage}}' "$APP" 2>/dev/null)"
 echo "@host mem_avail_mb=$(free -m | awk '/Mem:/{print $7}') swap_mb=$(free -m | awk '/Swap:/{print $3}') disk=$(df -h / | tail -1 | awk '{print $5}') load=$(cut -d' ' -f1-3 /proc/loadavg)"
 echo "@f2b $(fail2ban-client status sshd 2>/dev/null | grep -E 'Currently banned' | grep -oE '[0-9]+' | head -1)"
