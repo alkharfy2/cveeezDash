@@ -4,7 +4,8 @@
 #
 #   usage: cron.sh /api/cron/follow-up
 #
-# Talks to the app on loopback (127.0.0.1:3100, published by docker-compose)
+# Talks to the app on loopback — slot a on 127.0.0.1:3100, slot b on 3101
+# (published by docker-compose); the first one whose /api/health is 200 wins
 # rather than through Caddy, so schedules keep running through a DNS/TLS
 # change. Host header is set so link-building code sees the public domain.
 # One line per run is appended to /var/log/cveeez-cron.log.
@@ -46,7 +47,16 @@ fi
 #      listening yet — the second or two after the container starts)
 # curl's own --retry would also re-run a route that answered 500 after doing
 # half its work; Vercel Cron never did that and neither do we.
+# Which slot serves right now? (blue/green — rollout.sh). A draining slot answers
+# 503 on /api/health and is skipped, exactly like Caddy does.
+pick_port() {
+  for p in 3100 3101; do
+    if [ "$(curl -s -o /dev/null -w '%{http_code}' -m 5 "http://127.0.0.1:$p/api/health" 2>/dev/null)" = "200" ]; then echo "$p"; return 0; fi
+  done
+  echo 3100
+}
 for attempt in 1 2 3 4 5 6 7 8; do
+  PORT=$(pick_port)
   # -s (not -sS) and stderr dropped: curl's "Failed to connect" text during a
   # restart used to land in the log unprefixed, and concurrent jobs interleaved
   # it into garbage. The WAIT line below already records the attempt with a
@@ -55,7 +65,7 @@ for attempt in 1 2 3 4 5 6 7 8; do
     -w "$(date -u +%FT%TZ) ${ROUTE} %{http_code} %{time_total}s\n" \
     -H "Authorization: Bearer ${CRON_SECRET}" \
     -H "Host: ${DASH_DOMAIN}" \
-    "http://127.0.0.1:3100${ROUTE}" >> "$LOG" 2>/dev/null
+    "http://127.0.0.1:${PORT}${ROUTE}" >> "$LOG" 2>/dev/null
   rc=$?
   case "$rc" in 7|52|56) ;; *) exit "$rc";; esac
   echo "$(date -u +%FT%TZ) $ROUTE WAIT app not up yet (attempt $attempt)" >> "$LOG"

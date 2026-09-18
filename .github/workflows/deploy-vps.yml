@@ -120,7 +120,7 @@ jobs:
 
           # Compose bundle — the repo is the source of truth for these files.
           scp -q -i ~/.ssh/deploy_key deploy/vps/docker-compose.yml deploy/vps/Caddyfile \
-              deploy/vps/cron.sh deploy/vps/alert.sh deploy/vps/cveeez-dash.cron deploy/vps/logrotate.conf \
+              deploy/vps/cron.sh deploy/vps/alert.sh deploy/vps/rollout.sh deploy/vps/cveeez-dash.cron deploy/vps/logrotate.conf \
               "root@$VPS_HOST:/opt/cveeez-dash/"
 
           # The image itself: ~1.75GB uncompressed → ~500MB over the wire.
@@ -129,18 +129,12 @@ jobs:
           $SSH 'bash -s' <<EOF
             set -euo pipefail
             cd /opt/cveeez-dash
-            chmod +x cron.sh alert.sh
+            chmod +x cron.sh alert.sh rollout.sh
 
-            # Keep what is running as :previous — rollback is one `docker tag` away
-            # (see README), no registry access needed.
-            cur=\$(docker inspect -f '{{.Image}}' cveeez-dash 2>/dev/null || true)
-            [ -n "\$cur" ] && docker tag "\$cur" $IMAGE:previous
-            docker tag $IMAGE:$SHA $IMAGE:latest
-            docker compose up -d --remove-orphans
-            # The Caddyfile is a bind mount: compose does not notice content
-            # changes, so the running Caddy kept an old config until told.
-            # `caddy reload` is zero-downtime; a no-op when nothing changed.
-            docker exec cveeez-caddy caddy reload --config /etc/caddy/Caddyfile 2>&1 | tail -n 1 || true
+            # Blue/green: new image into the idle slot, health-gated, old slot
+            # drained through Caddy before it stops — no dropped requests. Fails
+            # (exit 1) with the old slot still serving if the new one is unhealthy.
+            bash rollout.sh $IMAGE:$SHA
 
             # Schedules and log rotation live outside compose; sync them only once
             # crons have been enabled on this box (the file exists), so a fresh
@@ -151,22 +145,7 @@ jobs:
             fi
             cmp -s logrotate.conf /etc/logrotate.d/cveeez-cron 2>/dev/null || cp logrotate.conf /etc/logrotate.d/cveeez-cron
 
-            # Wait for the new container to pass its healthcheck before calling it a deploy.
-            ok=0
-            for i in \$(seq 1 20); do
-              s=\$(docker inspect -f '{{.State.Health.Status}}' cveeez-dash 2>/dev/null || echo starting)
-              [ "\$s" = healthy ] && { echo "healthy after \$((i*5))s"; ok=1; break; }
-              sleep 5
-            done
-            if [ "\$ok" != 1 ]; then
-              echo "container never became healthy — rolling back to :previous"
-              docker logs --tail 50 cveeez-dash || true
-              if docker image inspect $IMAGE:previous >/dev/null 2>&1; then
-                docker tag $IMAGE:previous $IMAGE:latest && docker compose up -d
-              fi
-              exit 1
-            fi
-            # Keep exactly three tags (this sha, latest, previous). Older sha tags
+            # Keep this sha, latest, previous and the two slot tags. Older sha tags
             # would otherwise pin 1.75GB each forever — untagging removes an image
             # only when it has no other tag left, so :previous is never touched.
             # (`grep -v` exits 1 when nothing is left to remove — the normal case —

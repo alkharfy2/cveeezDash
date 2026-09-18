@@ -26,7 +26,20 @@
 		max_size 60MB
 	}
 
-	reverse_proxy app:3000 {
+	# Two app slots for zero-downtime deploys (rollout.sh). `first` = always the
+	# first HEALTHY upstream, so traffic is deterministic outside a rollout; the
+	# active health check on /api/health is what moves it: a draining slot answers
+	# 503 and is dropped within one interval while its in-flight requests finish.
+	# A stopped slot simply fails DNS and stays marked down.
+	reverse_proxy app_a:3000 app_b:3000 {
+		lb_policy first
+		lb_try_duration 5s
+		lb_try_interval 250ms
+		health_uri /api/health
+		health_interval 5s
+		health_timeout 5s
+		fail_duration 30s
+		max_fails 1
 		# Vercel set x-real-ip; the app's rate limiter reads it before falling
 		# back to x-forwarded-for. Set it from the TCP peer so per-IP buckets
 		# (login, SMS webhook) stay per-client and unspoofable.

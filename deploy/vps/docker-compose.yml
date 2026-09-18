@@ -1,52 +1,67 @@
 # Dashboard on the Contabo VPS — lives at /opt/cveeez-dash/ next to .env.
 #
 # The image is built by GitHub Actions and streamed here over SSH (no
-# registry); nothing is built on the box. `docker compose up -d` after the
-# load is the whole deploy.
+# registry); nothing is built on the box.
 #
-# Memory: the VPS is 8GB shared with WAHA (~4.7GB, unbounded). The app is
+# Two identical app slots (a/b) for zero-downtime deploys — see rollout.sh:
+# the new image starts in the idle slot, Caddy sends traffic there once
+# /api/health passes, the old slot is drained (health → 503) and only then
+# stopped. Exactly one slot serves at any time outside a rollout; the idle one
+# stays stopped (`unless-stopped`, so a reboot does not bring it back and
+# double the memory).
+#
+# Memory: the VPS is 8GB shared with WAHA (~4.7GB, unbounded). Each slot is
 # capped so a runaway render can't take WAHA down with it, and shm is raised
 # because Chromium (CV PDFs) dies with "Failed to load" on the 64MB default.
 
+x-app: &app
+  # Local tags, streamed in by the workflow (docker save | ssh docker load).
+  # There is no registry — `pull_policy: never` makes that explicit so a
+  # stray `compose pull` fails loudly instead of hanging on auth.
+  pull_policy: never
+  restart: unless-stopped
+  init: true                   # reap Chromium children — node as PID 1 does not
+  # Next 15.5 is supposed to drain on SIGTERM but exits within ~3s and drops
+  # in-flight requests (measured 2026-09-16). The rollout therefore drains via
+  # Caddy first; this grace period is only the last line of defence.
+  stop_grace_period: 60s
+  env_file: .env
+  environment:
+    PORT: "3000"
+    HOSTNAME: "0.0.0.0"
+  expose:
+    - "3000"
+  shm_size: 1g
+  mem_limit: 1536m
+  memswap_limit: 2048m
+  logging:
+    driver: json-file
+    options:
+      max-size: "20m"
+      max-file: "5"
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"]
+    interval: 15s
+    timeout: 10s
+    retries: 3
+    start_period: 40s
+
 services:
-  app:
-    # Local tag, streamed in by the workflow (docker save | ssh docker load).
-    # There is no registry — `pull_policy: never` makes that explicit so a
-    # stray `compose pull` fails loudly instead of hanging on auth.
-    image: cveeezdash:latest
-    pull_policy: never
-    container_name: cveeez-dash
-    restart: always
-    init: true                   # reap Chromium children — node as PID 1 does not
-    # Next 15.5 drains on SIGTERM: stops accepting, finishes in-flight requests
-    # AND awaits scheduled `after()` work (the AI reply pipeline runs there,
-    # webhook maxDuration 120s). Docker's default 10s would SIGKILL that and
-    # silently drop a reply to a message that arrived as a deploy started.
-    stop_grace_period: 150s
-    env_file: .env
-    environment:
-      PORT: "3000"
-      HOSTNAME: "0.0.0.0"
-    expose:
-      - "3000"
+  app_a:
+    <<: *app
+    image: cveeezdash:slot-a
+    container_name: cveeez-dash-a
     ports:
-      # Loopback only: the cron runner (cron.sh) hits the app directly, so
-      # scheduled work keeps running even if DNS/TLS is mid-change.
+      # Loopback only: cron.sh hits whichever slot is healthy (3100, then 3101),
+      # so scheduled work keeps running even if DNS/TLS is mid-change.
       - "127.0.0.1:3100:3000"
-    shm_size: 1g
-    mem_limit: 1536m
-    memswap_limit: 2048m
-    logging:
-      driver: json-file
-      options:
-        max-size: "20m"
-        max-file: "5"
-    healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.status===200?0:1)).catch(()=>process.exit(1))"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
+
+  app_b:
+    <<: *app
+    image: cveeezdash:slot-b
+    container_name: cveeez-dash-b
+    ports:
+      - "127.0.0.1:3101:3000"
 
   caddy:
     image: caddy:2
@@ -62,8 +77,6 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
-    depends_on:
-      - app
     logging:
       driver: json-file
       options:

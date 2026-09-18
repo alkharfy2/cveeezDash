@@ -34,9 +34,10 @@ const iso = (ms: number) => new Date(ms).toISOString();
 // ───────────────────────────── server side (one ssh) ─────────────────────────
 const remote = `
 set +e
-echo "@container $(docker inspect -f '{{.State.Status}} {{.State.Health.Status}} restarts={{.RestartCount}} started={{.State.StartedAt}}' cveeez-dash 2>/dev/null)"
+APP=$(docker ps --filter 'name=cveeez-dash' --filter 'health=healthy' --format '{{.Names}}' | head -1); [ -z "$APP" ] && APP=$(docker ps --filter 'name=cveeez-dash' --format '{{.Names}}' | head -1)
+echo "@container $APP: $(docker inspect -f '{{.State.Status}} {{.State.Health.Status}} restarts={{.RestartCount}} started={{.State.StartedAt}}' "$APP" 2>/dev/null)"
 echo "@image $(docker images cveeezdash --format '{{.Tag}}' | grep -vE '^(latest|previous)$' | head -1 | cut -c1-7)"
-echo "@mem $(docker stats --no-stream --format '{{.MemUsage}}' cveeez-dash 2>/dev/null)"
+echo "@mem $(docker stats --no-stream --format '{{.MemUsage}}' "$APP" 2>/dev/null)"
 echo "@host mem_avail_mb=$(free -m | awk '/Mem:/{print $7}') swap_mb=$(free -m | awk '/Swap:/{print $3}') disk=$(df -h / | tail -1 | awk '{print $5}') load=$(cut -d' ' -f1-3 /proc/loadavg)"
 echo "@f2b $(fail2ban-client status sshd 2>/dev/null | grep -E 'Currently banned' | grep -oE '[0-9]+' | head -1)"
 CUR_FROM=${Math.floor(cur.from / 1000)}; PREV_FROM=${Math.floor(prev.from / 1000)}; NOW=${Math.floor(now / 1000)}
@@ -71,7 +72,7 @@ END {
 # app log signatures
 for win in cur prev; do
   if [ $win = cur ]; then S="$(date -u -d @$CUR_FROM +%FT%TZ)"; U="$(date -u +%FT%TZ)"; else S="$(date -u -d @$PREV_FROM +%FT%TZ)"; U="$(date -u -d @$CUR_FROM +%FT%TZ)"; fi
-  L=$(docker logs --since "$S" --until "$U" cveeez-dash 2>&1)
+  L=$(for c in $(docker ps -a --filter 'name=cveeez-dash' --format '{{.Names}}'); do docker logs --since "$S" --until "$U" "$c" 2>&1; done)
   echo "@applog $win sender_less=$(echo "$L" | grep -c 'without a sender') gemini_exhausted=$(echo "$L" | grep -c 'models/keys exhausted') gemini_503=$(echo "$L" | grep -c 'high demand') errors=$(echo "$L" | grep -ciE '^(error|\\[.*\\] error|TypeError|Unhandled)') save_failed=$(echo "$L" | grep -c 'Error saving inbound')"
 done
 `;

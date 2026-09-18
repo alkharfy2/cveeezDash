@@ -29,7 +29,7 @@ push على main
 ssh -i ~/.ssh/mazboot_waha root@169.58.4.4
 cd /opt/cveeez-dash
 docker compose ps                       # الحالة
-docker logs -f --tail 200 cveeez-dash   # لوجات الداشبورد (بديل Vercel Observability)
+docker logs -f --tail 200 cveeez-dash-a   # (أو -b) لوجات الداشبورد — الحاوية اللي شغالة: docker ps --filter name=cveeez-dash --filter health=healthy
 docker logs --tail 50 cveeez-caddy      # شهادات SSL / البروكسي
 tail -f /var/log/cveeez-cron.log        # تنفيذ الكرونات
 docker compose restart app              # إعادة تشغيل
@@ -58,3 +58,16 @@ docker tag cveeezdash:previous cveeezdash:latest && docker compose up -d app
 4. غيّر الروابط الخارجية (القائمة في ملاحظة التحويل): Meta webhooks، WAHA (`WAHA_HOOK_URL` ثم «تحديث الويب هوك»)، cron-job.org، MCP على claude.ai، Kashier، جسر cveeez.net، `selfheal.sh`.
 5. ركّب الكرونات: `cp cveeez-dash.cron /etc/cron.d/cveeez-dash` وفي نفس الوقت شيل `crons` من `vercel.json`.
 6. أسبوع مراقبة، ثم Vercel → Hobby أو حذف المشروع.
+
+
+## النشر بدون انقطاع (blue/green — من 18 سبتمبر 2026)
+
+حاويتان متطابقتان `cveeez-dash-a` (3100) و`cveeez-dash-b` (3101) وراء Caddy بفحص صحة على `/api/health`.
+`rollout.sh <image>` بيشغّل الصورة الجديدة في الخانة الفاضية، يستنى healthcheck، Caddy يحوّل عليها، وبعدين
+يصفّي القديمة (`/tmp/draining` → 503 → Caddy يوقف التوجيه) ويوقفها — مفيش طلب بيتقطع. لو الجديدة ما نجحتش،
+القديمة ما وقفتش أصلًا.
+
+```bash
+bash /opt/cveeez-dash/rollout.sh cveeezdash:previous   # رجوع للصورة السابقة
+bash /opt/cveeez-dash/rollout.sh cveeezdash:latest     # إعادة تشغيل بنفس الصورة (بعد تغيير .env)
+```

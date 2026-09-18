@@ -29,12 +29,7 @@ set_var CVEEEZ_SITE_URL "https://cveeez.net"
 chmod 600 .env
 
 docker compose config --quiet && echo "compose parse OK"
-docker compose up -d app >/dev/null 2>&1
-for i in $(seq 1 12); do
-  s=$(docker inspect -f '{{.State.Health.Status}}' cveeez-dash)
-  [ "$s" = healthy ] && { echo "app healthy after $((i*5))s"; break; }
-  sleep 5
-done
+bash /opt/cveeez-dash/rollout.sh cveeezdash:latest   # new container = new env, no downtime
 echo "empty vars left in .env: $(grep -cE '^[A-Za-z_][A-Za-z0-9_]*=(\"\")?\s*$' .env || true)"
 
 umask 077
