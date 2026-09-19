@@ -15,7 +15,7 @@ interface PushOptions {
   includeAdmins?: boolean;
 }
 
-async function getAdminUserIds(): Promise<string[]> {
+export async function getAdminUserIds(): Promise<string[]> {
   if (getApps().length === 0) return [];
   try {
     const db = getFirestore();

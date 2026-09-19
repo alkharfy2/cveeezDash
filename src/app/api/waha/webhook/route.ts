@@ -9,6 +9,7 @@ import { generateAndSaveGatewaySuggestion } from '@/lib/gateway/gateway-ai';
 import { classifyConversationIfDue } from '@/lib/whatsapp/classify-conversation';
 import { transcribeAndStore, isAutoTranscribeDisabled } from '@/lib/transcribe-message';
 import { isAttendanceSession, handleAttendanceInbound } from '@/lib/attendance/employee-checkin';
+import { alertOnSessionTransition, isAttentionStatus } from '@/lib/gateway/session-alerts';
 import type { WahaWebhookEnvelope, WahaMessagePayload } from '@/lib/types/gateway';
 
 export const dynamic = 'force-dynamic';
@@ -204,11 +205,17 @@ async function handleSessionStatus(env: WahaWebhookEnvelope): Promise<void> {
   if (!session) return;
   const payload = env.payload as { status?: string } | undefined;
   const status = payload?.status ?? null;
-  // A dead number (FAILED/STOPPED) needs an admin to re-scan — surface it (WEBJS needs phone online).
-  const needsAttention = status === 'FAILED' || status === 'STOPPED';
+  // A dead number needs an admin: FAILED/STOPPED (re-start / re-link) and SCAN_QR_CODE — the
+  // status WhatsApp leaves a number in after it logs the linked device out. That last one was
+  // NOT flagged before, so a number that dropped at 4am read as "fine" on the numbers page while
+  // every reply on it failed (number 63, 19-Sep-2026).
+  const needsAttention = isAttentionStatus(status);
   if (needsAttention) {
     console.error(`[waha-webhook] session "${session}" → ${status} — number offline, needs re-linking`);
   }
+  // Alert admins on the WORKING → down transition (and once on recovery). Reads the previous
+  // status BEFORE the write below so the transition is visible; no-op on repeats.
+  await alertOnSessionTransition(session, status);
   try {
     await getAdminDb().collection('gateway_sessions').doc(session).set(
       {

@@ -62,7 +62,10 @@ async function sendShiftCheckinMessage(
   // Official line could not deliver (window closed, no template): the staff
   // attendance line. Plain text with the two words the attendance parser already
   // understands, so the same reply both records attendance and settles the shift.
-  const session = (process.env.ATTENDANCE_WAHA_SESSION || '').trim();
+  // Resolved by NUMBER, not the env name: the stored ATTENDANCE_WAHA_SESSION goes stale every time
+  // the number is re-added (new random session name) and every send here 422'd silently.
+  const { resolveAttendanceSession } = await import('@/lib/attendance/resolve-session');
+  const session = await resolveAttendanceSession();
   const digits = (safeNormalizePhone(phone) || '').replace(/\D/g, '');
   if (!session || !digits) return 'skipped';
   const { sendWahaText } = await import('@/lib/gateway/waha-client');

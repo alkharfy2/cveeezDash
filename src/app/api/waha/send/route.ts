@@ -5,7 +5,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { sendWahaText } from '@/lib/gateway/waha-client';
 import { saveGatewayOutboundMessage } from '@/lib/gateway/save';
 import { normalizePhoneForConversationId, gatewaySendAddress } from '@/lib/gateway/normalize';
-import { findLiveSessionForLabel, isSessionMissingError } from '@/lib/gateway/session-heal';
+import { findLiveSessionForLabel, isSessionUnusableError, describeUnusableSession } from '@/lib/gateway/session-heal';
 import { isAlreadyExistsError, toOperatorErrorMessage } from '@/lib/firestore-errors';
 
 export const dynamic = 'force-dynamic';
@@ -103,10 +103,15 @@ export async function POST(request: NextRequest) {
     //
     // بدل ما نرمي الخطأ في وش المودريتور: ندوّر على الجلسة الحيّة لنفس الرقم
     // (بالليبل) ونبعت عليها. المحادثة بتفضل بمفتاحها القديم والرسالة بتوصل.
-    if (isSessionMissingError(e)) {
+    //
+    // نفس المعالجة لما الجلسة موجودة بس **مش WORKING** (الرقم خرج من واتساب →
+    // SCAN_QR_CODE، أو FAILED): لو فيه جلسة حيّة تانية بنفس الليبل نبعت عليها،
+    // وإلا نقول للمودريتور بالظبط إن الرقم نفسه هو اللي واقع وإيه اللي يتعمل —
+    // «send failed» كان بيخلّي الرقم يفضل واقع ساعات ومحدش عارف.
+    if (isSessionUnusableError(e)) {
       const live = await findLiveSessionForLabel(conv.channelNumberDisplay, session);
       if (live) {
-        console.warn(`[waha-send] ${session} مش موجودة — إعادة المحاولة على ${live} (رقم ${conv.channelNumberDisplay})`);
+        console.warn(`[waha-send] ${session} مش نافعة — إعادة المحاولة على ${live} (رقم ${conv.channelNumberDisplay})`);
         try {
           messageId = await sendWahaText(live, address, text);
           sentSession = live;
@@ -117,9 +122,7 @@ export async function POST(request: NextRequest) {
       } else {
         console.error('[waha-send] send failed', e);
         return NextResponse.json(
-          {
-            error: `جلسة الرقم ${conv.channelNumberDisplay ?? ''} (${session}) مش موجودة على البوابة، ومفيش جلسة شغّالة تانية بنفس الرقم — الرقم محتاج يترجع من صفحة «أرقام وبراندات البوابة».`,
-          },
+          { error: describeUnusableSession(conv.channelNumberDisplay, session, e), code: 'session_unusable' },
           { status: 409 },
         );
       }

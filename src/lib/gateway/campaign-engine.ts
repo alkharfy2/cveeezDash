@@ -14,7 +14,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
 import { sendWahaText, sendWahaMedia, isWahaConfigured } from './waha-client';
 import { saveGatewayOutboundMessage } from './save';
-import { findLiveSessionForLabel, isSessionMissingError } from './session-heal';
+import { findLiveSessionForLabel, isSessionUnusableError } from './session-heal';
 import { claimNumberSendSlot, cairoHour, cairoWeekday, recordGatewayAutoSendFailure } from './gateway-autosend';
 import { renderCampaignMessage } from './campaign-template';
 import { bumpCampaignStats, CAMPAIGNS_COLLECTION, RECIPIENTS_SUBCOLLECTION, setCampaignStatus } from './campaign-store';
@@ -450,8 +450,9 @@ async function sendOneForSession(
       messageId = await deliver(session, r.address, messageText, imageUrl);
     } catch (e) {
       // شيل رقم وضيفه تاني = اسم جلسة جديد، والمستلمين لسه شايلين القديم. بندوّر
-      // على الجلسة الحيّة بنفس الليبل بدل ما نفشل الحملة كلها.
-      if (isSessionMissingError(e)) {
+      // على الجلسة الحيّة بنفس الليبل بدل ما نفشل الحملة كلها. نفس الشيء لو
+      // الجلسة موجودة بس خرجت من واتساب (SCAN_QR_CODE/FAILED).
+      if (isSessionUnusableError(e)) {
         const live = await findLiveSessionForLabel(r.numberLabel, session);
         if (live) {
           try {

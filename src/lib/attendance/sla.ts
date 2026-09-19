@@ -19,11 +19,11 @@ import { sendPushToUsers } from '@/lib/push-fcm';
 import { sendWahaText } from '@/lib/gateway/waha-client';
 import { getAttendanceSettings } from './settings-service';
 import { ATTENDANCE_COLLECTION, type EmployeeAttendanceStatus } from './employee-checkin';
+import { resolveAttendanceSession } from './resolve-session';
 
 export const SLA_COUNTER_COLLECTION = 'sla_violations';
 export const slaCounterId = (monthKey: string, uid: string) => `${monthKey}_${uid}`;
 
-const ATTENDANCE_SESSION = (process.env.ATTENDANCE_WAHA_SESSION || '').trim();
 const MIN = 60_000;
 const PRESENT: ReadonlySet<string> = new Set(['present_offline', 'present_online']);
 /** أقصى عمر لرسالة لسه بنعتبرها «مستنية رد» — أقدم من كده بقت شغل مدير مش تنبيه لحظي. */
@@ -216,12 +216,15 @@ async function notifyOwnerWhatsapp(
   clientName: string,
   waitedMinutes: number,
 ): Promise<void> {
-  if (!number || !ATTENDANCE_SESSION) return; // مش متظبط → الإشعار لوحده كفاية
+  if (!number) return; // مش متظبط → الإشعار لوحده كفاية
   try {
     const digits = number.replace(/\D/g, '');
     if (!digits) return;
+    // بالرقم مش بالاسم المخزّن — الاسم بيبقى قديم مع كل إعادة إضافة للرقم (شوف resolve-session.ts).
+    const session = await resolveAttendanceSession();
+    if (!session) return;
     await sendWahaText(
-      ATTENDANCE_SESSION,
+      session,
       digits,
       `🚨 تصعيد تأخير رد\n` +
         `الموظف: ${moderatorName || 'غير محدد'}\n` +

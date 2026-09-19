@@ -32,6 +32,56 @@ export function isSessionMissingError(e: unknown): boolean {
 }
 
 /**
+ * هل ده خطأ «الجلسة موجودة بس مش WORKING» بتاع WAHA (422)؟
+ *
+ * الشكل: `Session status is not as expected … "status":"SCAN_QR_CODE","expected":["WORKING"]`.
+ * ده اللي بيحصل لما واتساب يفصل الرقم من على البوابة (الجهاز المربوط اتعمله
+ * logout من الموبايل أو من واتساب نفسه): الجلسة بتفضل باسمها بس بترجع
+ * SCAN_QR_CODE، وكل رد على أي محادثة على الرقم ده بيفشل — وكان بيوصل للمودريتور
+ * كـ«send failed» من غير ما يعرف إن الرقم نفسه هو اللي خرج (19 سبتمبر 2026:
+ * رقم 63 خرج الساعة 4 الفجر و39 رسالة فشلت لحد ما حد اشتكى بالليل).
+ */
+export function isSessionNotWorkingError(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : String(e ?? '');
+  return /status is not as expected/i.test(msg);
+}
+
+/** حالة الجلسة زي ما WAHA رجّعها جوه رسالة الخطأ (`SCAN_QR_CODE`، `FAILED`…) أو null. */
+export function sessionStatusFromError(e: unknown): string | null {
+  const msg = e instanceof Error ? e.message : String(e ?? '');
+  const m = msg.match(/"status"\s*:\s*"([A-Z_]+)"/);
+  return m?.[1] ?? null;
+}
+
+/** الجلسة مش نافعة للإرسال — مش موجودة أو موجودة ومش WORKING. الحالتين علاجهم واحد. */
+export function isSessionUnusableError(e: unknown): boolean {
+  return isSessionMissingError(e) || isSessionNotWorkingError(e);
+}
+
+/**
+ * جملة للمودريتور بتقول **إيه اللي حصل وإيه اللي يتعمل** — بدل «send failed».
+ * الرقم بيتسمّى بالليبل («63») لأنه هو اللي الناس عارفاه؛ اسم الجلسة للإدارة بس.
+ */
+export function describeUnusableSession(
+  label: string | null | undefined,
+  session: string,
+  e: unknown,
+): string {
+  const num = String(label ?? '').trim() || session;
+  if (isSessionMissingError(e)) {
+    return `جلسة الرقم ${num} (${session}) مش موجودة على البوابة، ومفيش جلسة شغّالة تانية بنفس الرقم — الرقم محتاج يترجع من صفحة «أرقام وبراندات البوابة».`;
+  }
+  const status = sessionStatusFromError(e);
+  if (status === 'SCAN_QR_CODE') {
+    return `رقم البوابة ${num} خرج من واتساب ومحتاج مسح QR تاني من صفحة «أرقام وبراندات البوابة» — الرسالة ما اتبعتتش. بلّغ الإدارة.`;
+  }
+  if (status === 'FAILED' || status === 'STOPPED') {
+    return `رقم البوابة ${num} متوقف على البوابة (${status}) — محتاج «إعادة تشغيل» أو «إعادة ربط» من صفحة «أرقام وبراندات البوابة». الرسالة ما اتبعتتش. بلّغ الإدارة.`;
+  }
+  return `رقم البوابة ${num} مش جاهز للإرسال حاليًا (${status ?? 'حالة غير معروفة'}) — الرسالة ما اتبعتتش. جرّب تاني بعد دقيقة، ولو اتكرر بلّغ الإدارة.`;
+}
+
+/**
  * الجلسة الحيّة اللي بتخدم نفس الرقم (نفس الليبل) — أو `null` لو مفيش.
  *
  * الليبل («38»، «63») هو المُعرّف البشري للرقم وبيتخزّن على كل محادثة في
