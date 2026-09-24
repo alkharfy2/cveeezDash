@@ -6,7 +6,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { sendWahaMedia } from '@/lib/gateway/waha-client';
 import { saveGatewayOutboundMessage } from '@/lib/gateway/save';
 import { normalizePhoneForConversationId, gatewaySendAddress } from '@/lib/gateway/normalize';
-import { findLiveSessionForLabel, isSessionUnusableError, describeUnusableSession } from '@/lib/gateway/session-heal';
+import { findLiveSessionForLabel, isSessionUnusableError, describeUnusableSession, describeMediaSendFailure } from '@/lib/gateway/session-heal';
 import { isAlreadyExistsError, toOperatorErrorMessage } from '@/lib/firestore-errors';
 
 export const dynamic = 'force-dynamic';
@@ -181,7 +181,7 @@ export async function POST(request: NextRequest) {
           { status: 409 },
         );
       }
-      return NextResponse.json({ error: 'send failed' }, { status: 502 });
+      return NextResponse.json({ error: describeMediaSendFailure(conv.channelNumberDisplay, session, e) }, { status: 502 });
     }
     console.warn(`[waha-send-media] ${session} مش نافعة — إعادة المحاولة على ${live}`);
     try {
@@ -189,7 +189,7 @@ export async function POST(request: NextRequest) {
       sentSession = live;
     } catch (e2) {
       console.error('[waha-send-media] retry on live session failed', e2);
-      return NextResponse.json({ error: 'send failed' }, { status: 502 });
+      return NextResponse.json({ error: describeMediaSendFailure(conv.channelNumberDisplay, live, e2) }, { status: 502 });
     }
   }
 

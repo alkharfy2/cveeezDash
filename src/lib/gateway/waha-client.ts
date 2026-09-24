@@ -366,7 +366,15 @@ export async function sendWahaMedia(
   if (caption && mediaType !== 'audio') payload.caption = caption; // sendVoice has no caption
   try { await wahaPost('/api/sendSeen', { session, chatId }, 3000); } catch { /* non-fatal */ }
   const res = await wahaPost(endpoint, payload, 25000);
-  if (!res.ok) throw new Error(`${endpoint} failed: HTTP ${res.status}`);
+  // WAHA's reason MUST ride on the error, same as sendWahaText: the route's session-heal checks
+  // ("status is not as expected" / "does not exist") read the message text, so a bare status made
+  // them dead code on the media path — and a WEBJS engine break (Sep-2026, 2026.8.2: every
+  // sendFile/sendImage → 500) read as a bare "send failed" for five days.
+  if (!res.ok) {
+    let detail = '';
+    try { detail = (await res.text()).slice(0, 300); } catch { /* body unreadable */ }
+    throw new Error(`${endpoint} failed: HTTP ${res.status}${detail ? ` — ${detail}` : ''}`);
+  }
   let messageId: string | null = null;
   try {
     const data = (await res.json()) as { id?: { _serialized?: string } | string };

@@ -82,6 +82,22 @@ export function describeUnusableSession(
 }
 
 /**
+ * فشل إرسال ملف والجلسة نفسها سليمة — يعني WAHA قبل الطلب ورجّع خطأ (غالبًا 500).
+ * سبتمبر 2026: محرّك WEBJS في 2026.8.2 كان بيفشل في كل sendFile/sendImage والنص
+ * شغّال، والمودريتور كان بيشوف «send failed» بس خمس أيام.
+ */
+export function describeMediaSendFailure(
+  label: string | null | undefined,
+  session: string,
+  e: unknown,
+): string {
+  const num = String(label ?? '').trim() || session;
+  const msg = e instanceof Error ? e.message : String(e ?? '');
+  const http = msg.match(/HTTP (\d{3})/)?.[1];
+  return `الملف ما اتبعتش — بوابة واتساب (رقم ${num}) رفضته${http ? ` (HTTP ${http})` : ''}. جرّب تاني بعد دقيقة، ولو اتكرر بلّغ الإدارة.`;
+}
+
+/**
  * الجلسة الحيّة اللي بتخدم نفس الرقم (نفس الليبل) — أو `null` لو مفيش.
  *
  * الليبل («38»، «63») هو المُعرّف البشري للرقم وبيتخزّن على كل محادثة في
