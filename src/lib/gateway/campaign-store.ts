@@ -6,10 +6,14 @@
  */
 
 import { getAdminDb } from '@/lib/firebase-admin';
+import { R2_PUBLIC_URL } from '@/lib/r2';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { buildCampaignAudience, resolveSessionsForLabels } from './campaign-audience';
 import { validateVariant } from './campaign-template';
+import { numberStatsKey } from './campaign-risk-rules';
 import type {
+  CampaignAudienceResult,
+  CampaignNumberStats,
   GatewayCampaign,
   GatewayCampaignPacing,
   GatewayCampaignStatus,
@@ -82,6 +86,26 @@ export interface CreateCampaignInput {
   createdByName?: string | null;
 }
 
+/** تنضيف العروض الجاية من المتصفح — مشترك بين الإنشاء والتعديل. */
+export function sanitizeVariants(raw: unknown): GatewayCampaignVariant[] {
+  return (Array.isArray(raw) ? raw : []).slice(0, 6).map((item, i) => {
+    const v = (item || {}) as Record<string, unknown>;
+    return {
+      id: String(v.id || `v${i + 1}`).slice(0, 40),
+      text: String(v.text || '').slice(0, 5000),
+      buttons: Array.isArray(v.buttons)
+        ? (v.buttons as unknown[]).map((b) => String(b).slice(0, 60)).filter(Boolean).slice(0, 5)
+        : [],
+      imageUrl: v.imageUrl ? String(v.imageUrl).slice(0, 500) : null,
+    };
+  });
+}
+
+/** تنضيف الألقاب — مشترك بين الإنشاء والتعديل. */
+export function sanitizeSalutations(raw: unknown): string[] {
+  return (Array.isArray(raw) ? raw : []).map((s) => String(s).trim().slice(0, 30)).filter(Boolean).slice(0, 8);
+}
+
 /** بيرجّع أخطاء تمنع الحفظ — فاضية معناها القالب سليم. */
 export function validateCampaignInput(input: CreateCampaignInput): string[] {
   const errors: string[] = [];
@@ -90,9 +114,29 @@ export function validateCampaignInput(input: CreateCampaignInput): string[] {
   if (input.variants?.length > 6) errors.push('أقصى عدد عروض 6');
   if (!input.audience?.numberLabels?.length) errors.push('اختار رقم واحد على الأقل');
 
-  const hasImage = !!input.imageUrl;
-  for (const v of input.variants || []) {
-    for (const issue of validateVariant(v, { hasImage: hasImage || !!v.imageUrl })) {
+  errors.push(...validateContent(input.variants || [], input.imageUrl));
+  return errors;
+}
+
+/**
+ * صورة الحملة لازم تكون على R2 بتاعنا.
+ *
+ * WAHA هو اللي بيحمّل الصورة من الرابط ده، فرابط برّاني = السيرفر بتاعنا بيعمل
+ * طلب لأي عنوان حد كتبه — نفس الحارس اللي على `/api/waha/send-media`. وفوق ده
+ * WhatsApp بيعرض webp كـ«ستيكر» مش صورة، فالامتداد لازم يبقى jpg/png.
+ */
+export function isCampaignImageUrl(url: string | null | undefined): boolean {
+  if (!url || !R2_PUBLIC_URL || !url.startsWith(`${R2_PUBLIC_URL}/`)) return false;
+  return /\.(jpe?g|png)$/i.test(url.split('?')[0]);
+}
+
+/** فحص العروض + الصور — مشترك بين الإنشاء والتعديل. */
+function validateContent(variants: GatewayCampaignVariant[], campaignImage: string | null | undefined): string[] {
+  const errors: string[] = [];
+  if (campaignImage && !isCampaignImageUrl(campaignImage)) errors.push('صورة الحملة لازم تترفع من الصفحة (JPG/PNG)');
+  for (const v of variants) {
+    if (v.imageUrl && !isCampaignImageUrl(v.imageUrl)) errors.push(`العرض «${v.id}»: الصورة لازم تترفع من الصفحة (JPG/PNG)`);
+    for (const issue of validateVariant(v, { hasImage: !!campaignImage || !!v.imageUrl })) {
       if (issue.level === 'error') errors.push(`العرض «${v.id}»: ${issue.message}`);
     }
   }
@@ -208,13 +252,19 @@ export async function setCampaignStatus(
       if (!canTransition(from, to)) {
         return { ok: false as const, error: `مش ممكن تنقل الحملة من «${from}» لـ«${to}»` };
       }
+      const current = snap.data() as GatewayCampaign;
       if (to === 'running') {
-        const total = (snap.data() as GatewayCampaign).stats?.total || 0;
+        const total = current.stats?.total || 0;
         if (total === 0) return { ok: false as const, error: 'الحملة مفيهاش مستلمين — ابنيها الأول' };
       }
       tx.update(ref, {
         status: to,
-        ...(to === 'running' && !(snap.data() as GatewayCampaign).startedAt ? { startedAt: Timestamp.now() } : {}),
+        ...(to === 'running' && !current.startedAt ? { startedAt: Timestamp.now() } : {}),
+        // كل تشغيل/استئناف بيبدأ صفحة جديدة للإيقاف التلقائي: خط أساس من العدّادات
+        // الحالية، وسبب الإيقاف القديم بيتشال (كان بيفضل ظاهر أحمر فوق حملة شغالة).
+        ...(to === 'running'
+          ? { riskBaseline: current.numberStats || {}, riskBaselineAt: Timestamp.now(), haltedReason: null }
+          : {}),
         ...(to === 'completed' || to === 'cancelled' ? { finishedAt: Timestamp.now() } : {}),
         ...(extra || {}),
       });
@@ -224,6 +274,220 @@ export async function setCampaignStatus(
     console.error('[campaign-store] status change failed', e);
     return { ok: false, error: 'تعذّر تغيير حالة الحملة — حاول تاني' };
   }
+}
+
+// ───────────────────────────── تعديل حملة ─────────────────────────────
+
+export interface EditCampaignInput {
+  name?: string;
+  variants?: GatewayCampaignVariant[];
+  salutations?: string[];
+  imageUrl?: string | null;
+  pacing?: Partial<GatewayCampaignPacing>;
+  firstContactDailyCap?: number;
+  /** للحملات اللي **لسه ما بدأتش** بس (مسودة/جاهزة) — تغييره بيرجّعها مسودة. */
+  audience?: Partial<Pick<GatewayCampaignAudienceFilter, 'numberLabels' | 'maxRecipients' | 'source'>>;
+  /** للحملات اللي بدأت: وقّف الإرسال من الأرقام دي. مستلميها المستنيين بيتخطوا. */
+  removeNumberLabels?: string[];
+}
+
+export type EditCampaignResult =
+  | { ok: true; needsRebuild: boolean; removedPending: number; changed: string[] }
+  | { ok: false; error: string; status: number };
+
+/** حالات التعديل المسموحة. «شغالة» لأ: النبضة ممكن تكون قارية النسخة القديمة. */
+const EDITABLE_STATUSES: GatewayCampaignStatus[] = ['draft', 'ready', 'paused', 'halted'];
+
+/**
+ * تعديل حملة — «وقّف، عدّل، كمّل من مكانك».
+ *
+ * ⚠️ **الجمهور مش بيتبني تاني لحملة بدأت** وده مقصود مش قصور: إعادة البناء
+ * بتمسح المستلمين وتكتبهم من أول، والحارس اللي بيمنع التكرار
+ * (`lastCampaign.id !== campaign.id` في المحرّك) بيستثني الحملة نفسها — يعني
+ * كل اللي اتبعتلهم قبل كده كانوا هياخدوا الرسالة **تاني**. فالحملة اللي بدأت
+ * بتتعدّل في: النص، الأزرار، الصورة، الألقاب، الإيقاع — وتقدر تشيل رقم.
+ * الباقي (المستنيين) بياخدوا النسخة الجديدة، واللي اتبعتلهم خلاص مابيتلمسوش.
+ */
+export async function updateCampaign(
+  id: string,
+  input: EditCampaignInput,
+  editorName: string,
+): Promise<EditCampaignResult> {
+  const db = getAdminDb();
+  const ref = db.collection(CAMPAIGNS_COLLECTION).doc(id);
+  const campaign = await getCampaign(id);
+  if (!campaign) return { ok: false, error: 'الحملة مش موجودة', status: 404 };
+  if (campaign.status === 'running') {
+    return { ok: false, error: 'الحملة شغالة — وقّفها الأول وبعدين عدّل', status: 409 };
+  }
+  if (!EDITABLE_STATUSES.includes(campaign.status)) {
+    return { ok: false, error: `الحملة «${campaign.status}» مش قابلة للتعديل`, status: 409 };
+  }
+
+  const started = !!campaign.startedAt || (campaign.stats?.sent || 0) > 0;
+  const updates: Record<string, unknown> = {};
+  const changed: string[] = [];
+
+  if (input.name !== undefined) {
+    const name = String(input.name).trim().slice(0, 120);
+    if (!name) return { ok: false, error: 'اسم الحملة مطلوب', status: 400 };
+    if (name !== campaign.name) { updates.name = name; changed.push('الاسم'); }
+  }
+
+  const variants = input.variants ?? campaign.variants;
+  const imageUrl = input.imageUrl !== undefined ? (input.imageUrl || null) : (campaign.imageUrl ?? null);
+  if (input.variants !== undefined || input.imageUrl !== undefined) {
+    if (!variants.length) return { ok: false, error: 'محتاج عرض واحد على الأقل', status: 400 };
+    if (variants.length > 6) return { ok: false, error: 'أقصى عدد عروض 6', status: 400 };
+    const errors = validateContent(variants, imageUrl);
+    if (errors.length) return { ok: false, error: errors.join(' · '), status: 400 };
+    if (input.variants !== undefined) { updates.variants = stripUndefinedDeep(variants); changed.push('العروض'); }
+    if (input.imageUrl !== undefined) { updates.imageUrl = imageUrl; changed.push('الصورة'); }
+  }
+
+  if (input.salutations !== undefined) {
+    updates.salutations = input.salutations.length ? input.salutations : ['حضرتك'];
+    changed.push('الألقاب');
+  }
+
+  if (input.pacing !== undefined) {
+    updates.pacing = clampPacing({ ...campaign.pacing, ...input.pacing });
+    changed.push('الإيقاع');
+  }
+
+  if (input.firstContactDailyCap !== undefined) {
+    updates['audience.firstContactDailyCap'] = Math.min(10, Math.max(1, Math.floor(Number(input.firstContactDailyCap) || 5)));
+  }
+
+  // ── الجمهور: مسموح بس قبل البداية ──────────────────────────────────────
+  let needsRebuild = false;
+  if (input.audience) {
+    const a = input.audience;
+    const labels = a.numberLabels ?? campaign.audience.numberLabels;
+    const maxRecipients = a.maxRecipients !== undefined
+      ? Math.min(MAX_CAMPAIGN_RECIPIENTS, Math.max(1, Math.floor(Number(a.maxRecipients) || 1)))
+      : campaign.audience.maxRecipients;
+    const source = a.source ?? campaign.audience.source ?? 'gateway';
+    const audienceChanged =
+      labels.slice().sort().join(',') !== campaign.audience.numberLabels.slice().sort().join(',')
+      || maxRecipients !== campaign.audience.maxRecipients
+      || source !== (campaign.audience.source ?? 'gateway');
+    if (audienceChanged) {
+      if (started) {
+        return {
+          ok: false,
+          status: 409,
+          error: 'الحملة بدأت — الجمهور مش بيتغيّر (إعادة البناء كانت هتبعت تاني للي اتبعتلهم). تقدر تشيل رقم بس.',
+        };
+      }
+      if (!labels.length) return { ok: false, error: 'اختار رقم واحد على الأقل', status: 400 };
+      updates['audience.numberLabels'] = labels;
+      updates['audience.maxRecipients'] = maxRecipients;
+      updates['audience.source'] = source;
+      needsRebuild = campaign.status === 'ready';
+      changed.push('الجمهور');
+    }
+  }
+
+  // ── شيل رقم من حملة بدأت ────────────────────────────────────────────────
+  const removeLabels = [...new Set((input.removeNumberLabels || []).map((l) => String(l).trim()).filter(Boolean))]
+    .filter((l) => campaign.audience.numberLabels.includes(l));
+  let removedSessions: string[] = [];
+  if (removeLabels.length) {
+    const remaining = campaign.audience.numberLabels.filter((l) => !removeLabels.includes(l));
+    if (remaining.length === 0) {
+      return { ok: false, error: 'مينفعش تشيل كل الأرقام — لو عايز توقف خالص ألغِ الحملة', status: 400 };
+    }
+    const byLabel = await resolveSessionsForLabels(removeLabels);
+    const removeSet = new Set<string>();
+    for (const list of byLabel.values()) for (const s of list) removeSet.add(s.name);
+    removedSessions = (campaign.sessions || []).filter((s) => removeSet.has(s));
+    updates['audience.numberLabels'] = remaining;
+    updates.sessions = (campaign.sessions || []).filter((s) => !removeSet.has(s));
+    updates.removedNumberLabels = FieldValue.arrayUnion(...removeLabels);
+    updates.rotationIndex = 0;
+    changed.push(`شيل الأرقام: ${removeLabels.join('، ')}`);
+  }
+
+  if (changed.length === 0 && updates['audience.firstContactDailyCap'] === undefined) {
+    return { ok: true, needsRebuild: false, removedPending: 0, changed };
+  }
+
+  // ── الكتابة: معاملة تتأكد إن الحالة مااتغيّرتش من ساعة ما قرينا ──────────────
+  const txResult = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const status = (snap.data() as GatewayCampaign | undefined)?.status;
+    if (!status || !EDITABLE_STATUSES.includes(status)) return false;
+    // ⚠️ من غير stripUndefinedDeep على الكائن كله: بتفكّك FieldValue
+    // (increment/arrayUnion) لكائنات عادية. القيم هنا متنضفة واحدة واحدة فوق.
+    tx.update(ref, {
+      ...updates,
+      ...(needsRebuild
+        ? {
+            status: 'draft',
+            sessions: [],
+            stats: { total: 0, pending: 0, sent: 0, failed: 0, skipped: 0, replied: 0, optedOut: 0 },
+          }
+        : {}),
+      editedAt: Timestamp.now(),
+      editedByName: editorName || null,
+      editCount: FieldValue.increment(1),
+    });
+    return true;
+  }).catch((e) => {
+    console.error('[campaign-store] edit failed', e);
+    return null;
+  });
+  if (txResult === null) return { ok: false, error: 'تعذّر حفظ التعديل — حاول تاني', status: 503 };
+  if (!txResult) return { ok: false, error: 'حالة الحملة اتغيّرت وإنت بتعدّل — حدّث الصفحة', status: 409 };
+
+  if (needsRebuild) await deleteAllRecipients(id);
+
+  let removedPending = 0;
+  if (removeLabels.length) {
+    removedPending = await skipPendingForNumbers(id, removeLabels, removedSessions);
+    if (removedPending > 0) await bumpCampaignStats(id, { pending: -removedPending, skipped: removedPending });
+  }
+
+  return { ok: true, needsRebuild, removedPending, changed };
+}
+
+/**
+ * بيخطّي المستلمين المستنيين على أرقام اتشالت من الحملة.
+ *
+ * بندوّر بالليبل **وبأسماء الجلسات** الاتنين: المستلمين القدام قبل ما الليبل
+ * يتخزّن عليهم مالهمش `numberLabel`. والكتابة مشروطة بـ`lastUpdateTime`: لو
+ * نبضة كانت لسه حاجزة مستلم (`pending→sending`) وإحنا بنعدّل، الكتابة بتفشل
+ * بدل ما تقلب رسالة في الطريق لـ«اتخطى» وتبوّظ العدّادات.
+ */
+async function skipPendingForNumbers(campaignId: string, labels: string[], sessionNames: string[]): Promise<number> {
+  const recipientsRef = getAdminDb()
+    .collection(CAMPAIGNS_COLLECTION).doc(campaignId)
+    .collection(RECIPIENTS_SUBCOLLECTION);
+  let skipped = 0;
+  for (let guard = 0; guard < 20; guard++) {
+    const snaps = await Promise.all([
+      ...labels.map((l) => recipientsRef.where('numberLabel', '==', l).where('status', '==', 'pending').limit(400).get()),
+      ...sessionNames.map((s) => recipientsRef.where('sessionAssigned', '==', s).where('status', '==', 'pending').limit(400).get()),
+    ]);
+    const docs = new Map<string, FirebaseFirestore.QueryDocumentSnapshot>();
+    for (const snap of snaps) for (const d of snap.docs) docs.set(d.id, d);
+    if (docs.size === 0) break;
+
+    let progressed = 0;
+    const list = [...docs.values()];
+    for (let i = 0; i < list.length; i += 50) {
+      await Promise.all(list.slice(i, i + 50).map((d) =>
+        d.ref.update(
+          { status: 'skipped', skipReason: 'number_removed', skippedAt: Timestamp.now() },
+          { lastUpdateTime: d.updateTime },
+        ).then(() => { progressed++; }).catch(() => { /* اتغيّر في النص — سيبه */ }),
+      ));
+    }
+    skipped += progressed;
+    if (progressed === 0) break;
+  }
+  return skipped;
 }
 
 export interface BuildResult {
@@ -271,33 +535,41 @@ export async function buildRecipients(campaignId: string): Promise<BuildResult> 
   }
 }
 
+/**
+ * الجمهور حسب المصدر — **نفس الدالة** للمعاينة وللبناء.
+ *
+ * مصدرين مختلفين تمامًا: شاتات البوابة (ناس كلّموا الرقم ده) مقابل محادثات
+ * القناة الرسمية (ناس عمرهم ما كلّموا الرقم ده). التاني نوع خطر مختلف وليه
+ * حراسات خاصة — شوف `campaign-first-contact.ts`.
+ *
+ * ⚠️ كانت متكتبة جوّه البناء بس، والمعاينة كانت بتنده `buildCampaignAudience`
+ * على طول — فـ«احسب العدد» على حملة رسايل أولى كان بيعرض جمهور **البوابة**
+ * (عدد وعيّنات لناس تانيين خالص) والأدمن بيقرر على أرقام غلط.
+ */
+export async function buildAudienceForFilter(audience: GatewayCampaignAudienceFilter): Promise<CampaignAudienceResult> {
+  const maxRecipients = Math.min(MAX_CAMPAIGN_RECIPIENTS, audience.maxRecipients);
+  if (audience.source === 'official_first_contact') {
+    const { buildFirstContactAudience } = await import('./campaign-first-contact');
+    const byLabel = await resolveSessionsForLabels(audience.numberLabels);
+    const live: Array<{ name: string; label: string }> = [];
+    for (const [label, list] of byLabel) {
+      const s = list.find((x) => x.live);
+      if (s) live.push({ name: s.name, label });
+    }
+    return buildFirstContactAudience({
+      sessions: live,
+      maxRecipients,
+      lastActivityDays: audience.lastActivityDays ?? 180,
+    });
+  }
+  return buildCampaignAudience({ ...audience, maxRecipients });
+}
+
 async function buildRecipientsLocked(campaignId: string, campaign: GatewayCampaign): Promise<BuildResult> {
   const db = getAdminDb();
 
   const isFirstContact = campaign.audience.source === 'official_first_contact';
-
-  // مصدرين مختلفين تمامًا: شاتات البوابة (ناس كلّموا الرقم ده) مقابل محادثات
-  // القناة الرسمية (ناس عمرهم ما كلّموا الرقم ده). التاني نوع خطر مختلف وليه
-  // حراسات خاصة — شوف `campaign-first-contact.ts`.
-  const audience = isFirstContact
-    ? await (async () => {
-        const { buildFirstContactAudience } = await import('./campaign-first-contact');
-        const byLabel = await resolveSessionsForLabels(campaign.audience.numberLabels);
-        const live: Array<{ name: string; label: string }> = [];
-        for (const [label, list] of byLabel) {
-          const s = list.find((x) => x.live);
-          if (s) live.push({ name: s.name, label });
-        }
-        return buildFirstContactAudience({
-          sessions: live,
-          maxRecipients: Math.min(MAX_CAMPAIGN_RECIPIENTS, campaign.audience.maxRecipients),
-          lastActivityDays: campaign.audience.lastActivityDays ?? 180,
-        });
-      })()
-    : await buildCampaignAudience({
-        ...campaign.audience,
-        maxRecipients: Math.min(MAX_CAMPAIGN_RECIPIENTS, campaign.audience.maxRecipients),
-      });
+  const audience = await buildAudienceForFilter(campaign.audience);
 
   const ref = db.collection(CAMPAIGNS_COLLECTION).doc(campaignId);
   const recipientsRef = ref.collection(RECIPIENTS_SUBCOLLECTION);
@@ -360,6 +632,10 @@ async function buildRecipientsLocked(campaignId: string, campaign: GatewayCampai
       pending: audience.entries.length,
       sent: 0, failed: 0, skipped: 0, replied: 0, optedOut: 0,
     },
+    // عدّادات لكل رقم بتبدأ نضيفة مع كل بناء (والعلامة بتقول مفيش backfill محتاج)
+    numberStats: {},
+    numberStatsAt: Timestamp.now(),
+    riskBaseline: {},
   });
 
   return {
@@ -390,14 +666,30 @@ export async function deleteAllRecipients(campaignId: string): Promise<number> {
   return deleted;
 }
 
-/** بيحدّث إحصائيات الحملة بزيادات ذرّية. */
+/**
+ * بيحدّث إحصائيات الحملة بزيادات ذرّية — ومعاها (اختياري) عدّادات رقم واحد في
+ * **نفس الكتابة**، عشان مؤشر الخطر مايكلّفش كتابة زيادة على كل رسالة.
+ */
 export async function bumpCampaignStats(
   campaignId: string,
   deltas: Partial<Record<'pending' | 'sent' | 'failed' | 'skipped' | 'replied' | 'optedOut', number>>,
+  perNumber?: {
+    /** ليبل الرقم (أو اسم الجلسة لو الليبل مش متسجّل على المستلم). */
+    label: string;
+    deltas: Partial<Record<Exclude<keyof CampaignNumberStats, 'label'>, number>>;
+  },
 ): Promise<void> {
   const updates: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(deltas)) {
     if (typeof v === 'number' && v !== 0) updates[`stats.${k}`] = FieldValue.increment(v);
+  }
+  if (perNumber && perNumber.label) {
+    const key = numberStatsKey(perNumber.label);
+    let any = false;
+    for (const [k, v] of Object.entries(perNumber.deltas)) {
+      if (typeof v === 'number' && v !== 0) { updates[`numberStats.${key}.${k}`] = FieldValue.increment(v); any = true; }
+    }
+    if (any) updates[`numberStats.${key}.label`] = perNumber.label;
   }
   if (Object.keys(updates).length === 0) return;
   try {

@@ -11,15 +11,19 @@
  */
 
 import { getAdminDb } from '@/lib/firebase-admin';
-import { Timestamp } from 'firebase-admin/firestore';
+import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { sendWahaText, sendWahaMedia, isWahaConfigured } from './waha-client';
 import { saveGatewayOutboundMessage } from './save';
-import { findLiveSessionForLabel, isSessionUnusableError } from './session-heal';
-import { claimNumberSendSlot, cairoHour, cairoWeekday, recordGatewayAutoSendFailure } from './gateway-autosend';
+import { findLiveSessionForLabel, isSessionUnusableError, sessionStatusFromError } from './session-heal';
+import {
+  claimNumberSendSlot, cairoHour, cairoWeekday, recordGatewayAutoSend, recordGatewayAutoSendFailure,
+} from './gateway-autosend';
 import { renderCampaignMessage } from './campaign-template';
 import { bumpCampaignStats, CAMPAIGNS_COLLECTION, RECIPIENTS_SUBCOLLECTION, setCampaignStatus } from './campaign-store';
 import { ACTIVE_CONVERSATION_MS, CAMPAIGN_COOLDOWN_MS, loadGlobalExclusionSets, loadOwnAddressKeys, audienceKey } from './campaign-audience';
 import { checkCampaignDelivery } from './campaign-delivery';
+import { autoHaltReason } from './campaign-risk-rules';
+import { ensureNumberStats, isLoggedOutStatus, loadSessionHealth, type SessionHealth } from './campaign-risk';
 import { normalizePhoneForConversationId } from './normalize';
 import type { GatewayCampaign, GatewayCampaignRecipient } from '../types/gateway-campaigns';
 
@@ -90,6 +94,13 @@ export async function runCampaignTick(): Promise<TickResult> {
   const hour = cairoHour();
   if (hour < 0) return idle('cairo_hour_unknown'); // مش عارفين الوقت → مانبعتش
 
+  // حالة الأرقام مرة واحدة للنبضة (~6 مستندات). فشل القراءة = `null` = السلوك
+  // القديم (نحاول نبعت ومسار الإصلاح بيتصرف) بدل ما النبضة كلها تقف.
+  const health = await loadSessionHealth().catch((e) => {
+    console.error('[campaign-engine] session health read failed', e);
+    return null;
+  });
+
   for (const doc of runningDocs) {
    // حملة واحدة بترمي خطأ مايصحش تمنع باقي الحملات من الشغل في النبضة دي،
    // ومايصحش كمان تسيب فجوة الفليت محجوزة على الفاضي.
@@ -116,6 +127,57 @@ export async function runCampaignTick(): Promise<TickResult> {
     if (sessions.length === 0) {
       await recordTick(doc.ref, 'no_live_sessions');
       continue;
+    }
+
+    // ── الإيقاف التلقائي على مؤشرات الخطر ─────────────────────────────────
+    // بيتحكم على **الفرق من آخر استئناف** لكل رقم (شوف campaign-risk-rules).
+    // الحملات القديمة بتتحسب عدّاداتها مرة واحدة الأول.
+    if (!campaign.numberStatsAt && (campaign.stats?.sent || 0) > 0) {
+      campaign.numberStats = await ensureNumberStats(campaign).catch(() => campaign.numberStats);
+    }
+    const riskHalt = autoHaltReason(campaign.numberStats, campaign.riskBaseline);
+    if (riskHalt) {
+      await setCampaignStatus(campaign.id, 'halted', { haltedReason: riskHalt });
+      await recordTick(doc.ref, 'auto_halted_risk');
+      console.warn('[campaign-engine] auto-halted on risk', campaign.id, riskHalt);
+      continue;
+    }
+
+    // ── رقم خرج من واتساب وسط الحملة = وقف الحملة كلها ────────────────────
+    //
+    // 19 سبتمبر: 501 و63 اتطردوا من واتساب والحملة **كمّلت** على 38 و99 بنفس
+    // النص من نفس السيرفر (39 رسالة كمان) لحد ما المالك وقّفها بإيده. خروج رقم
+    // وسط حملة هو أوضح إشارة حظر عندنا، والكلام ده بينطبق على الأرقام التانية.
+    // الأرقام اللي كانت واقعة **لحظة الاستئناف** (الأدمن شافها ووافق) بتتخطى بس.
+    const skipSessions = new Set<string>();
+    if (health) {
+      const known = new Set(campaign.knownDownLabels || []);
+      const freshDown: string[] = [];
+      const cameBack: string[] = [];
+      for (const label of campaign.audience?.numberLabels || []) {
+        const h = health.byLabel.get(label);
+        if (!h) continue; // مش معروف (الجلسة اتمسحت؟) → مسار الإصلاح بيتصرف
+        if (h.working) { if (known.has(label)) cameBack.push(label); continue; }
+        if (isLoggedOutStatus(h.status) && !known.has(label)) freshDown.push(`${label} (${h.status})`);
+      }
+      if (freshDown.length) {
+        await setCampaignStatus(campaign.id, 'halted', {
+          haltedReason:
+            `⛔ الرقم ${freshDown.join('، ')} خرج من واتساب وسط الحملة — ده غالبًا واتساب نفسه اللي فصله. ` +
+            'الحملة وقفت على كل الأرقام. متعيدش ربطه قبل 24–48 ساعة، ولو هتكمّل شيله من الحملة بالتعديل.',
+        });
+        await recordTick(doc.ref, 'auto_halted_number_down');
+        continue;
+      }
+      if (cameBack.length) {
+        // رجع يشتغل → يتشال من «المعروف إنه واقع» عشان خروجه الجاي يوقف الحملة
+        await doc.ref.update({ knownDownLabels: FieldValue.arrayRemove(...cameBack) }).catch(() => {});
+      }
+      for (const s of sessions) if (!sessionUsable(s, health)) skipSessions.add(s);
+      if (skipSessions.size === sessions.length) {
+        await recordTick(doc.ref, 'all_numbers_down');
+        continue;
+      }
     }
 
     // المستلمين اللي علقوا في «sending» بيرجعوا للطابور قبل أي حاجة
@@ -148,7 +210,8 @@ export async function runCampaignTick(): Promise<TickResult> {
     //
     // القسمة بتخلي كل رقم يحافظ على إيقاعه البطيء الآمن، والفليت ككل يشتغل
     // بالتوازي. الأرضية 60 ثانية عشان مهما زادت الأرقام ما يحصلش رشقة.
-    const activeNumbers = Math.max(1, sessions.length);
+    // الأرقام الواقعة مابتتحسبش: القسمة عليها كانت هتسرّع الأرقام الشغالة من غير داعي
+    const activeNumbers = Math.max(1, sessions.length - skipSessions.size);
     const scaledMin = Math.max(60, Math.floor(campaign.pacing.minGapSec / activeNumbers));
     const scaledMax = Math.max(scaledMin, Math.floor(campaign.pacing.maxGapSec / activeNumbers));
     const gapSec = scaledMin + Math.floor(Math.random() * Math.max(1, scaledMax - scaledMin + 1));
@@ -162,6 +225,7 @@ export async function runCampaignTick(): Promise<TickResult> {
       const idx = ((campaign.rotationIndex || 0) + hop) % sessions.length;
       const session = sessions[idx];
 
+      if (skipSessions.has(session)) continue; // رقم واقع ومعروف — مستلميه بيستنوا
       const lastOnSession = pacer.lastBySession?.[session] || 0;
       if (lastOnSession && Date.now() - lastOnSession < campaign.pacing.perNumberMinGapSec * 1000) continue;
 
@@ -185,7 +249,7 @@ export async function runCampaignTick(): Promise<TickResult> {
     // سبب آخر نبضة بيتسجّل على الحملة عشان الأدمن يشوف **ليه** واقفة.
     // من غيره، حملة مضبوطة غلط (سقف يومي خلص، أو فجوة الرقم أطول من فجوة
     // الفليت) بتفضل «شغالة» بصفر إرسال لساعات والواجهة مش بتقول أي حاجة.
-    await recordTick(doc.ref, outcome?.reason ?? 'no_recipients_ready');
+    await recordTick(doc.ref, outcome?.reason ?? (skipSessions.size ? 'waiting_on_down_numbers' : 'no_recipients_ready'));
 
     if (outcome && outcome.sent > 0) return outcome;
 
@@ -203,6 +267,18 @@ export async function runCampaignTick(): Promise<TickResult> {
   }
 
   return idle('nothing_due');
+}
+
+/**
+ * الجلسة دي ينفع تبعت؟ بالليبل مش بالاسم: رقم اتشال واترجع بياخد اسم جلسة جديد
+ * والمستلمين لسه شايلين القديم — لو فيه جلسة WORKING بنفس الليبل، مسار الإصلاح
+ * في الإرسال بيحوّل عليها. جلسة مش معروفة خالص = بنحاول (نفس السلوك القديم).
+ */
+function sessionUsable(session: string, health: SessionHealth): boolean {
+  const s = health.bySession.get(session);
+  if (!s) return true;
+  if (s.status === 'WORKING') return true;
+  return !!(s.label && health.byLabel.get(s.label)?.working);
 }
 
 /** بيسجّل نتيجة آخر نبضة على الحملة — تشخيص للأدمن من غير ما يفتح اللوجات. */
@@ -377,8 +453,13 @@ async function sendOneForSession(
 
     // ── الرسم **قبل** حجز الخانة ───────────────────────────────────────────
     // رسم فاضي معناه تخطي، ومايصحش تخطي ياكل من رصيد الرقم اليومي.
-    const variant = campaign.variants[r.variantIndex] || campaign.variants[0];
-    const salutation = campaign.salutations[r.salutationIndex] ?? campaign.salutations[0] ?? null;
+    // بالباقي (modulo) مش بالفهرس المباشر: التعديل ممكن يقلّل عدد العروض، والمستلم
+    // اللي كان على «عرض 3» من 3 لو اتشال كان هيقع على العرض الأول دايمًا ويبوّظ
+    // التوزيع العادل. الباقي بيوزّعهم تاني بالتساوي على العروض اللي فضلت.
+    const V = campaign.variants.length || 1;
+    const variant = campaign.variants[(r.variantIndex || 0) % V] || campaign.variants[0];
+    const S = campaign.salutations.length;
+    const salutation = S ? campaign.salutations[(r.salutationIndex || 0) % S] : null;
     const rendered = renderCampaignMessage({
       variant,
       salutation,
@@ -462,7 +543,19 @@ async function sendOneForSession(
             return await failRecipient(claimed.ref, campaign, session, e2, skipped);
           }
         } else {
-          return await failRecipient(claimed.ref, campaign, session, e, skipped);
+          // الرقم خرج من واتساب ومفيش بديل. المستلم **صالح** — الرقم هو اللي
+          // واقع — فبيرجع للطابور بدل «فشل» (الـ13 فشل في حملة 19 سبتمبر كانوا
+          // كلهم كده، وكانوا بيرفعوا نسبة الفشل على الفاضي). والحملة بتقف: نفس
+          // منطق «رقم خرج وسط الحملة» في النبضة، بس هنا حالة الجلسة المتخزّنة
+          // كانت لسه بتقول WORKING.
+          await claimed.ref.update({ status: 'pending', claimedAt: null }).catch(() => {});
+          const st = sessionStatusFromError(e) || 'غير متاح';
+          await setCampaignStatus(campaign.id, 'halted', {
+            haltedReason:
+              `⛔ الرقم «${r.numberLabel || session}» خرج من واتساب وسط الحملة (${st}) — الحملة وقفت على كل الأرقام. ` +
+              'متعيدش ربطه قبل 24–48 ساعة، ولو هتكمّل شيله من الحملة بالتعديل.',
+          });
+          return { sent: 0, skipped, failed: 0, reason: 'auto_halted_number_down', campaignId: campaign.id, session };
         }
       } else {
         return await failRecipient(claimed.ref, campaign, session, e, skipped);
@@ -476,7 +569,13 @@ async function sendOneForSession(
       sentAt: Timestamp.now(),
       error: null,
     }).catch(() => {});
-    await bumpCampaignStats(campaign.id, { pending: -1, sent: 1 });
+    await bumpCampaignStats(campaign.id, { pending: -1, sent: 1 }, {
+      label: r.numberLabel || sentSession,
+      deltas: { sent: 1 },
+    });
+    // «فشل متتالي» لازم يتصفّر بالنجاح — من غيرها 3 أعطال متفرقة في يوم (مش
+    // ورا بعض) كانت بتوقف الرقم 6 ساعات، والإيقاف ده بيوقف الـAI على الرقم كمان.
+    await recordGatewayAutoSend(sentSession, r.conversationId).catch(() => {});
 
     // المرآة المحلية: الرسالة تظهر في الإنبوكس زي أي رسالة صادرة.
     // `sentBy` منتهي بـ`-system` عن قصد → `isHumanSender` بترجّع false، فالحملة
@@ -523,7 +622,13 @@ async function sendOneForSession(
 /** بيبعت نص أو صورة+كابشن. رسالة واحدة في الحالتين — أقل إرسال = أقل إشارة سبام. */
 async function deliver(session: string, address: string, text: string, imageUrl: string | null): Promise<string | null> {
   if (imageUrl) {
-    return sendWahaMedia(session, address, 'image', imageUrl, 'campaign.jpg', 'image/jpeg', text);
+    // النوع من الامتداد: كان ثابت image/jpeg، وصورة PNG بنوع JPEG ممكن توصل
+    // مكسورة. الرفع بيقبل jpg/png بس (webp بيتعرض ستيكر في واتساب).
+    const isPng = /\.png$/i.test(imageUrl.split('?')[0]);
+    return sendWahaMedia(
+      session, address, 'image', imageUrl,
+      isPng ? 'offer.png' : 'offer.jpg', isPng ? 'image/png' : 'image/jpeg', text,
+    );
   }
   return sendWahaText(session, address, text);
 }

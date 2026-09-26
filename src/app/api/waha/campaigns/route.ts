@@ -2,10 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { logActivityAdmin } from '@/lib/activity-logger-admin';
 import {
-  createCampaign, listCampaigns, validateCampaignInput,
+  createCampaign, listCampaigns, validateCampaignInput, sanitizeVariants, sanitizeSalutations,
   MAX_CAMPAIGN_RECIPIENTS,
 } from '@/lib/gateway/campaign-store';
-import type { AudienceTier, GatewayCampaignVariant } from '@/lib/types/gateway-campaigns';
+import type { AudienceTier } from '@/lib/types/gateway-campaigns';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,7 +23,13 @@ export async function GET(request: NextRequest) {
 
   try {
     const campaigns = await listCampaigns(50);
-    return NextResponse.json({ campaigns });
+    // مؤشر خطر الحظر لكل رقم في الحملات اللي لسه ماخلصتش. فشله مايخفيش القايمة.
+    const { computeCampaignsRisk } = await import('@/lib/gateway/campaign-risk');
+    const risk = await computeCampaignsRisk(campaigns).catch((e) => {
+      console.error('[campaigns] risk failed', e);
+      return {};
+    });
+    return NextResponse.json({ campaigns, risk });
   } catch (e) {
     console.error('[campaigns] list failed', e);
     return NextResponse.json({ error: 'تعذّر تحميل الحملات' }, { status: 503 });
@@ -42,19 +48,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'bad json' }, { status: 400 });
   }
 
-  const variants: GatewayCampaignVariant[] = (Array.isArray(body.variants) ? body.variants : [])
-    .slice(0, 6)
-    .map((raw, i) => {
-      const v = raw as Record<string, unknown>;
-      return {
-        id: String(v?.id || `v${i + 1}`).slice(0, 40),
-        text: String(v?.text || '').slice(0, 5000),
-        buttons: Array.isArray(v?.buttons)
-          ? (v.buttons as unknown[]).map((b) => String(b).slice(0, 60)).filter(Boolean).slice(0, 5)
-          : [],
-        imageUrl: v?.imageUrl ? String(v.imageUrl).slice(0, 500) : null,
-      };
-    });
+  const variants = sanitizeVariants(body.variants);
 
   const audienceRaw = (body.audience || {}) as Record<string, unknown>;
   const input = {
@@ -62,8 +56,7 @@ export async function POST(request: NextRequest) {
     brandId: String(body.brandId || 'cveeez').slice(0, 40),
     mode: body.mode === 'rotate' ? ('rotate' as const) : ('single' as const),
     variants,
-    salutations: (Array.isArray(body.salutations) ? body.salutations : [])
-      .map((s) => String(s).trim().slice(0, 30)).filter(Boolean).slice(0, 8),
+    salutations: sanitizeSalutations(body.salutations),
     imageUrl: body.imageUrl ? String(body.imageUrl).slice(0, 500) : null,
     pacing: (body.pacing || {}) as Record<string, never>,
     audience: {

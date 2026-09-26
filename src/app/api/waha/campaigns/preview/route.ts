@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { rateLimit } from '@/lib/rate-limiter';
-import { buildCampaignAudience } from '@/lib/gateway/campaign-audience';
+import { buildAudienceForFilter } from '@/lib/gateway/campaign-store';
+import { FIRST_CONTACT_INTRO } from '@/lib/gateway/campaign-first-contact';
 import { renderCampaignMessage, validateVariant, type TemplateIssue } from '@/lib/gateway/campaign-template';
 import type { AudienceTier, GatewayCampaignVariant } from '@/lib/types/gateway-campaigns';
 
@@ -41,6 +42,7 @@ export async function POST(request: NextRequest) {
     salutations?: string[];
     hasImage?: boolean;
     sampleSize?: number;
+    source?: string;
   };
   try {
     body = await request.json();
@@ -67,15 +69,21 @@ export async function POST(request: NextRequest) {
   const salutations = (Array.isArray(body.salutations) ? body.salutations : [])
     .map((s) => String(s).trim()).filter(Boolean).slice(0, 8);
 
+  const isFirstContact = body.source === 'official_first_contact';
   let audience;
   try {
-    audience = await buildCampaignAudience({
+    // نفس دالة البناء بالظبط — المعاينة كانت بتحسب جمهور البوابة دايمًا حتى
+    // لحملة «رسايل أولى»، فالعدد والعيّنات كانوا لناس تانيين خالص.
+    audience = await buildAudienceForFilter({
+      source: isFirstContact ? 'official_first_contact' : 'gateway',
       numberLabels,
       // بنقبل الشرايح المعروفة بس — قيمة مش معروفة كانت هتفلتر الجمهور كله لصفر بصمت
       tiers: Array.isArray(body.tiers)
         ? body.tiers.map(String).filter((t): t is AudienceTier => VALID_TIERS.includes(t as AudienceTier))
         : undefined,
-      lastActivityDays: body.lastActivityDays === undefined ? null : body.lastActivityDays,
+      lastActivityDays: body.lastActivityDays === undefined
+        ? (isFirstContact ? 180 : null)
+        : body.lastActivityDays,
       maxRecipients: clampInt(body.maxRecipients, 1, 5000, 1000),
       includeUnimported: body.includeUnimported !== false,
     });
@@ -114,11 +122,13 @@ export async function POST(request: NextRequest) {
         rawName: entry.rawName,
         seed: `preview:${entry.conversationId}`,
       });
+      // الرسايل الأولى بياخدوا سطر التعريف الإجباري قبل النص — المعاينة لازم تبينه
+      const text = isFirstContact ? `${FIRST_CONTACT_INTRO}\n\n${rendered.text}` : rendered.text;
       samples.push({
         tier: entry.tier,
         usedName: rendered.usedName,
-        length: rendered.length,
-        text: rendered.text,
+        length: text.length,
+        text,
         variantId: variant.id,
         salutation,
         known: entry.known,

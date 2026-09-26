@@ -126,14 +126,22 @@ export async function handleCampaignInbound(params: {
         }
       }
       const doc = snap.docs[0];
+      const rd = doc?.data() as { repliedAt?: unknown; stoppedAt?: unknown; numberLabel?: string; sessionAssigned?: string; status?: string } | undefined;
+      const numberLabel = rd?.numberLabel || rd?.sessionAssigned || 'unknown';
       // بنعدّ الرد **مرة واحدة**: العميل اللي بيبعت 5 رسايل رد واحد مش خمسة.
-      if (doc && !doc.data().repliedAt) {
+      if (doc && rd && !rd.repliedAt) {
         await doc.ref.update({ repliedAt: Timestamp.now() });
         // `optedOut` بيتعدّ في `cancelPendingForConversation` بس — لو اتعدّ هنا
         // كمان، العميل الواحد كان هيتحسب مرتين والإحصائية تفضل غلط للأبد
         // (زيادات Firestore مالهاش رجعة).
-        await bumpCampaignStats(lc.id, { replied: 1 });
+        await bumpCampaignStats(lc.id, { replied: 1 }, { label: numberLabel, deltas: { replied: 1 } });
         out.attributed = true;
+      }
+      // «قف» من حد **وصلته** رسالة الحملة = رد فعل سلبي على الحملة نفسها، وده
+      // اللي بيسبق البلاغ. بيتعدّ على الرقم اللي بعت (مرة واحدة) لمؤشر الخطر.
+      if (isOptOut && doc && rd && rd.status === 'sent' && !rd.stoppedAt) {
+        await doc.ref.update({ stoppedAt: Timestamp.now() });
+        await bumpCampaignStats(lc.id, {}, { label: numberLabel, deltas: { stops: 1 } });
       }
     } catch (e) {
       console.error('[campaign-replies] attribution failed', e);

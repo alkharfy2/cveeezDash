@@ -20,7 +20,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
 import { wahaFetchChatMessages } from './waha-client';
 import { toWahaChatId } from './normalize';
-import { CAMPAIGNS_COLLECTION, RECIPIENTS_SUBCOLLECTION, setCampaignStatus } from './campaign-store';
+import { bumpCampaignStats, RECIPIENTS_SUBCOLLECTION, CAMPAIGNS_COLLECTION } from './campaign-store';
 
 /**
  * قبل كده الرسالة لسه ممكن تكون في الطريق.
@@ -41,15 +41,12 @@ const CHECKS_PER_TICK = 2;
 const CHECK_TIMEOUT_MS = 8000;
 
 /**
- * عتبة الإيقاف.
- *
- * ⚠️ الأرقام دي اتظبطت بعد ما اكتشفت إن النسخة الأولى (8% على عيّنة 12) كانت
- * **بتوقف الحملة بشخص واحد**: 1÷12 = 8.3% ≥ 8%. واحد تليفونه مقفول = الحملة كلها
- * تقف. القياس بطبيعته مشوّش (تليفون مقفول، رقم اتغيّر)، فالعتبة لازم تكون عند حد
- * «حاجة اتكسرت بوضوح» مش عند التذبذب الطبيعي. 1 من كل 5 مش بتوصل = كسر حقيقي.
+ * ⚠️ **الإيقاف مابقاش هنا.** النسخة القديمة كانت بتوقف الحملة لما «مـوصلتش» تعدّي
+ * 20% على الحملة **كلها** — وحملة 19 سبتمبر كان فيها رقمين عند 10–12% لأيام
+ * (واحد منهم اتطرد من واتساب) والمتوسط مع الرقمين السليمين فضل تحت 8%، فالعتبة
+ * عمرها ما اشتغلت. دلوقتي الفحص هنا بيعدّ بس (`numberStats` لكل رقم)، والحكم في
+ * `autoHaltReason` (campaign-risk-rules.ts) لكل رقم على حدة ومن آخر استئناف.
  */
-const UNDELIVERED_HALT_RATE = 0.20;
-const UNDELIVERED_MIN_SAMPLE = 25;
 
 /** بعد كام محاولة فاشلة نسيب المستلم في حاله بدل ما نعيد الفحص للأبد. */
 const MAX_UNKNOWN_ATTEMPTS = 3;
@@ -92,8 +89,8 @@ export async function checkMessageDelivery(
 }
 
 /**
- * بيفحص دفعة صغيرة من مستلمي الحملة اللي عدّى على إرسالهم وقت كافي، ويوقف
- * الحملة لو نسبة «مش متسلّمة» عدّت الحد.
+ * بيفحص دفعة صغيرة من مستلمي الحملة اللي عدّى على إرسالهم وقت كافي، وبيعدّ
+ * النتيجة على الرقم اللي بعت (`numberStats`) — الحكم بالإيقاف في المحرّك.
  *
  * بيتنده من نبضة الحملة — من غير كرون زيادة ومن غير ويبهوك زيادة.
  */
@@ -130,13 +127,16 @@ export async function checkCampaignDelivery(campaignId: string): Promise<void> {
   for (const doc of due.docs) {
     const r = doc.data() as {
       sessionAssigned?: string; address?: string; providerMessageId?: string;
-      sentAt?: Timestamp; repliedAt?: Timestamp;
+      sentAt?: Timestamp; repliedAt?: Timestamp; numberLabel?: string;
     };
     if (!r.sentAt || r.sentAt.toMillis() > cutoff.toMillis()) continue; // لسه بدري
+    const numberLabel = r.numberLabel || r.sessionAssigned || 'unknown';
 
     // رد منه = وصلت مليون في المية، مفيش داعي نسأل WAHA
     if (r.repliedAt) {
-      await doc.ref.update({ deliveryState: 'delivered', deliveryCheckedAt: Timestamp.now() }).catch(() => {});
+      const ok = await doc.ref.update({ deliveryState: 'delivered', deliveryCheckedAt: Timestamp.now() })
+        .then(() => true).catch(() => false);
+      if (ok) await bumpCampaignStats(campaignId, {}, { label: numberLabel, deltas: { delivered: 1 } });
       continue;
     }
     if (!r.sessionAssigned || !r.address) continue;
@@ -154,14 +154,14 @@ export async function checkCampaignDelivery(campaignId: string): Promise<void> {
       ).catch(() => {});
       continue;
     }
-    await doc.ref.update({
+    const ok = await doc.ref.update({
       deliveryState: state,
       deliveryAck: ack,
       deliveryCheckedAt: Timestamp.now(),
-    }).catch(() => {});
+    }).then(() => true).catch(() => false);
+    // العدّاد بيزيد بس لو الحالة اتكتبت — وإلا نفس المستلم يتعدّ مرتين
+    if (ok) await bumpCampaignStats(campaignId, {}, { label: numberLabel, deltas: { [state]: 1 } });
   }
-
-  await haltIfUndelivered(campaignId);
 }
 
 /**
@@ -182,32 +182,5 @@ async function backfillDeliveryField(
     console.warn(`[campaign-delivery] backfilled deliveryState على ${missing.length} مستلم قديم`);
   } catch (e) {
     console.error('[campaign-delivery] backfill failed', e);
-  }
-}
-
-/** بيوقف الحملة لو نسبة «مش متسلّمة» بين اللي اتفحصوا عدّت الحد. */
-async function haltIfUndelivered(campaignId: string): Promise<void> {
-  try {
-    const db = getAdminDb();
-    const checked = await db
-      .collection(CAMPAIGNS_COLLECTION).doc(campaignId)
-      .collection(RECIPIENTS_SUBCOLLECTION)
-      .where('deliveryState', 'in', ['delivered', 'undelivered'])  // 'unknown' مستبعد عمدًا — مش دليل على حاجة
-      .limit(200)
-      .get();
-    if (checked.size < UNDELIVERED_MIN_SAMPLE) return;
-
-    const bad = checked.docs.filter((d) => d.data().deliveryState === 'undelivered').length;
-    const rate = bad / checked.size;
-    if (rate < UNDELIVERED_HALT_RATE) return;
-
-    await setCampaignStatus(campaignId, 'halted', {
-      haltedReason:
-        `⚠️ ${Math.round(rate * 100)}% من الرسايل المفحوصة (${bad} من ${checked.size}) مـوصلتش للجهاز — ` +
-        `ده غالبًا حظر من المستقبلين. الحملة وقفت أوتوماتيك. راجع نص العرض قبل ما تكمّل.`,
-    });
-    console.warn(`[campaign-delivery] halted ${campaignId} — undelivered ${bad}/${checked.size}`);
-  } catch (e) {
-    console.error('[campaign-delivery] halt check failed', e);
   }
 }

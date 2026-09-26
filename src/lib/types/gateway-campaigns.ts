@@ -87,6 +87,26 @@ export interface GatewayCampaignStats {
   optedOut: number;
 }
 
+/**
+ * عدّادات **لكل رقم** جوّه الحملة — مصدر مؤشر خطر الحظر والإيقاف التلقائي.
+ *
+ * لازم تبقى لكل رقم مش للحملة كلها: الحظر بينزل على الرقم. حملة 19 سبتمبر كان
+ * فيها رقم (501) بعت 280 رسالة وصفر رد و12% مـوصلتش، ورقم تاني (63) 5% ردود —
+ * المتوسط على الحملة كلها كان بيخبّي الرقم اللي بيموت.
+ */
+export interface CampaignNumberStats {
+  /** ليبل الرقم (63/99/…) زي ما بيتعرض. */
+  label: string;
+  sent: number;
+  replied: number;
+  /** اتسلّمت للجهاز (ack ≥ 2) بعد مهلة السماح. */
+  delivered: number;
+  /** فضلت علامة واحدة بعد مهلة السماح — غالبًا بلوك. */
+  undelivered: number;
+  /** مستلمين قالوا «قف» **بعد** ما وصلتهم رسالة الحملة. */
+  stops: number;
+}
+
 export interface GatewayCampaign {
   id: string;
   name: string;
@@ -117,6 +137,28 @@ export interface GatewayCampaign {
   /** سبب آخر نبضة — تشخيص «ليه الحملة واقفة» في الواجهة. */
   lastTickReason?: string | null;
   lastTickAt?: Timestamp | null;
+
+  /** عدّادات لكل رقم، مفتاحها `numberStatsKey(label)`. */
+  numberStats?: Record<string, CampaignNumberStats>;
+  /** اتحسبت من المستلمين مرة واحدة (للحملات اللي اتبنت قبل العدّادات). */
+  numberStatsAt?: Timestamp | null;
+  /**
+   * نسخة من `numberStats` لحظة آخر تشغيل/استئناف. الإيقاف التلقائي بيحكم على
+   * **الفرق** من اللحظة دي — وإلا حملة وقفت بسبب رقم وحش كانت هتقف تاني بعد
+   * ثانية من الاستئناف، والاستئناف يبقى مستحيل.
+   */
+  riskBaseline?: Record<string, Partial<CampaignNumberStats>> | null;
+  riskBaselineAt?: Timestamp | null;
+  /**
+   * أرقام كانت خارج واتساب لحظة الاستئناف — الأدمن شافها وقرر يكمّل. المحرّك
+   * بيتخطاها بدل ما يوقف الحملة، ولو رجعت بتتشال من هنا فخروجها تاني يوقف.
+   */
+  knownDownLabels?: string[];
+  /** أرقام اتشالت من الحملة بالتعديل — مستلميها المستنيين اتخطوا. */
+  removedNumberLabels?: string[];
+  editedAt?: Timestamp | null;
+  editedByName?: string | null;
+  editCount?: number;
 }
 
 export type GatewayCampaignRecipientStatus =
@@ -154,6 +196,8 @@ export interface GatewayCampaignRecipient {
   providerMessageId?: string | null;
   sentAt?: Timestamp | null;
   repliedAt?: Timestamp | null;
+  /** قال «قف» بعد ما وصلته الرسالة — بيتعدّ مرة واحدة في `numberStats.stops`. */
+  stoppedAt?: Timestamp | null;
 }
 
 /** صف واحد من `/chats/overview` بعد التطبيع. */

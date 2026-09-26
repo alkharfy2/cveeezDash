@@ -26,7 +26,7 @@ import { getDb, Timestamp } from '../whatsapp/db';
 import { isAutoSendEnabledBrand } from './brands';
 import type { GatewayBrand } from '../types/gateway';
 
-const LIMITS_COLLECTION = 'gateway_autosend_limits';
+export const LIMITS_COLLECTION = 'gateway_autosend_limits';
 
 /** Sends allowed per gateway number per day. */
 const DAILY_CAP = 80;
@@ -129,7 +129,8 @@ export async function claimNumberSendSlot(params: {
   }
 }
 
-function dayKey(now: Date = new Date()): string {
+/** مفتاح اليوم بتوقيت القاهرة — نفس اللي بيسمّي مستندات `gateway_autosend_limits`. */
+export function dayKey(now: Date = new Date()): string {
   try {
     return new Intl.DateTimeFormat('en-CA', {
       timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',
