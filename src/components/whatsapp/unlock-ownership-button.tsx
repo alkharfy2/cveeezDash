@@ -23,9 +23,11 @@ interface Props {
   conversationId: string;
   ownerName?: string;
   onUnlocked?: () => void;
+  /** الخط الرسمي — برومبت ماستر محادثاتها في مجموعة تانية بنفس الـid أحيانًا. */
+  channel?: string;
 }
 
-export function UnlockOwnershipButton({ conversationId, ownerName, onUnlocked }: Props) {
+export function UnlockOwnershipButton({ conversationId, ownerName, onUnlocked, channel }: Props) {
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
 
@@ -35,7 +37,7 @@ export function UnlockOwnershipButton({ conversationId, ownerName, onUnlocked }:
       const res = await apiFetch('/api/whatsapp/conversations', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conversationId, action: 'unlockOwnership' }),
+        body: JSON.stringify({ conversationId, action: 'unlockOwnership', channel }),
       });
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(data.error || 'فشل فك الحصرية');

@@ -74,9 +74,13 @@ export const COVERAGE_TTL_MS = 24 * 60 * 60_000;
  * `assignedModerator` كان متسجّل عليها فعلاً من `assignGatewayConversation`،
  * فالحصرية اشتغلت من غير أي هجرة بيانات.
  *
- * الماسنجر وبرومبت ماستر لسه مشتركين عن قصد — شغل جماعي بطبيعته والمالك سابهم.
+ * `promptmaster` (الرقم الرسمي التاني) انضمت في أكتوبر 2026 بقرار المالك: «عاوزه زي
+ * cveeez بالظبط». بقت بتتوزّع على الشيفت وبتتقفل على البايع بنفس الكود
+ * (`official-line.ts`)، و`assignedModerator` بقى بيتكتب عليها فعلاً.
+ *
+ * الماسنجر لسه مشترك عن قصد — شغل جماعي بطبيعته والمالك سابه.
  */
-const OWNED_CHANNELS: ReadonlySet<string> = new Set(['cveeez', 'gateway']);
+const OWNED_CHANNELS: ReadonlySet<string> = new Set(['cveeez', 'gateway', 'promptmaster']);
 
 /** هل القناة دي عليها ملكية؟ (القناة الفاضية = القناة الرسمية). */
 export function isOwnedChannel(channel?: string | null): boolean {
@@ -138,10 +142,11 @@ export interface OwnableConversation {
    */
   coveredBy?: string[] | string | null;
   /**
-   * القناة. الماسنجر وبرومبت ماستر **مفيهمش نموذج ملكية** (مساحة مشتركة).
+   * القناة. الماسنجر **مفيهوش نموذج ملكية** (مساحة مشتركة).
    * البوابة عليها ملكية من سبتمبر 2026، و`needsCoverage` بقت بتتكتب عليها كمان
-   * من نفس الشهر (`coverageOnInbound` في مسار `gateway/save.ts`). `ownerLocked`
-   * لسه على `whatsapp_conversations` بس.
+   * من نفس الشهر (`coverageOnInbound` في مسار `gateway/save.ts`). برومبت ماستر
+   * انضمت في أكتوبر 2026 بنفس كود سيفيز بالحرف، فـ`ownerLocked` بيتكتب على
+   * `whatsapp_conversations` و`sales_whatsapp_conversations`.
    */
   channel?: string;
   /** آخر مرة اتحوّلت فيها المحادثة يدويًا (لعرض «متحوّلة من … إلى …»). */
@@ -210,7 +215,7 @@ export function canSeeConversation(
 export type VisibilityReason =
   /** مشرف — بيشوف كل حاجة. */
   | 'supervisor'
-  /** قناة بلا نموذج ملكية (ماسنجر / برومبت ماستر). */
+  /** قناة بلا نموذج ملكية (الماسنجر). */
   | 'shared'
   /** هو صاحبها. */
   | 'owner'

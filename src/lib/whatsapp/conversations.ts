@@ -43,9 +43,9 @@ export async function getConversationMessages(
   return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 }
 
-export async function markConversationRead(conversationId: string): Promise<void> {
+export async function markConversationRead(conversationId: string, collection = 'whatsapp_conversations'): Promise<void> {
   const db = getDb();
-  await db.collection('whatsapp_conversations').doc(conversationId).update({
+  await db.collection(collection).doc(conversationId).update({
     unreadCount: 0,
     updatedAt: Timestamp.now(),
   });
@@ -54,10 +54,13 @@ export async function markConversationRead(conversationId: string): Promise<void
 export async function assignModerator(
   conversationId: string,
   moderatorId: string,
-  moderatorName: string
+  moderatorName: string,
+  // The PromptMaster official line keeps its threads in sales_whatsapp_conversations
+  // and follows the exact same ownership rules (official-line.ts).
+  collection = 'whatsapp_conversations',
 ): Promise<void> {
   const db = getDb();
-  await db.collection('whatsapp_conversations').doc(conversationId).update({
+  await db.collection(collection).doc(conversationId).update({
     assignedModerator: moderatorId,
     assignedModeratorName: moderatorName,
     // Handing a conversation to a person means the AI no longer owns it. Every caller
@@ -79,9 +82,9 @@ export async function assignModerator(
   });
 }
 
-export async function setConversationAiPaused(conversationId: string, paused: boolean): Promise<void> {
+export async function setConversationAiPaused(conversationId: string, paused: boolean, collection = 'whatsapp_conversations'): Promise<void> {
   const db = getDb();
-  await db.collection('whatsapp_conversations').doc(conversationId).update({
+  await db.collection(collection).doc(conversationId).update({
     aiPaused: paused,
     updatedAt: Timestamp.now(),
   });
@@ -94,15 +97,15 @@ export async function isConversationAiPaused(conversationId: string): Promise<bo
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export async function getConversation(conversationId: string): Promise<any | null> {
+export async function getConversation(conversationId: string, collection = 'whatsapp_conversations'): Promise<any | null> {
   const db = getDb();
-  const doc = await db.collection('whatsapp_conversations').doc(conversationId).get();
+  const doc = await db.collection(collection).doc(conversationId).get();
   return doc.exists ? { id: doc.id, ...doc.data() } : null;
 }
 
-export async function updateConversationTags(conversationId: string, tags: string[]): Promise<void> {
+export async function updateConversationTags(conversationId: string, tags: string[], collection = 'whatsapp_conversations'): Promise<void> {
   const db = getDb();
-  await db.collection('whatsapp_conversations').doc(conversationId).update({
+  await db.collection(collection).doc(conversationId).update({
     tags,
     updatedAt: Timestamp.now(),
   });
@@ -129,10 +132,11 @@ export async function addConversationTags(
 
 export async function updateConversationStatus(
   conversationId: string,
-  status: 'active' | 'waiting' | 'resolved'
+  status: 'active' | 'waiting' | 'resolved',
+  collection = 'whatsapp_conversations',
 ): Promise<void> {
   const db = getDb();
-  await db.collection('whatsapp_conversations').doc(conversationId).update({
+  await db.collection(collection).doc(conversationId).update({
     status,
     updatedAt: Timestamp.now(),
   });

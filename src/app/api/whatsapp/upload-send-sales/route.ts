@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from "@/lib/api-auth";
-import { saveSalesOutboundMessage } from '@/lib/whatsapp-sales-firestore';
+import { saveOutboundMessage } from '@/lib/whatsapp-firestore';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
 import { fetchMetaWithRetry } from '@/lib/meta-retry';
@@ -129,7 +129,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Save outbound message
-    await saveSalesOutboundMessage({
+    await saveOutboundMessage({
       to,
       type: mediaType as 'image' | 'document' | 'audio' | 'video',
       content: {
@@ -141,6 +141,7 @@ export async function POST(request: NextRequest) {
       },
       waMessageId,
       sentBy,
+      line: 'promptmaster',
     });
 
     return NextResponse.json({ success: true, messageId: waMessageId });

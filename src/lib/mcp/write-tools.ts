@@ -87,14 +87,14 @@ const CONVERSATION_STATUSES = ['active', 'waiting', 'resolved'] as const;
  * Inbox channel → conversation collection + the field that channel stores the
  * assignee in.
  *
- * ⚠️ The sales (PromptMaster) channel is the odd one out: `/api/whatsapp/
- * conversations-sales` writes `assignedModeratorId`, while every other channel
- * writes `assignedModerator`. Writing the wrong one leaves the thread visibly
- * unassigned in that channel's inbox.
+ * Every channel stores it in `assignedModerator`. The sales (PromptMaster) line
+ * used to write `assignedModeratorId` — nothing read it, so the thread stayed
+ * visibly unassigned. Since Oct 2026 it shares the Cveeez ownership code
+ * (src/lib/whatsapp/official-line.ts) and uses the same field.
  */
 const CONVERSATION_CHANNELS = {
   official: { collection: 'whatsapp_conversations', moderatorField: 'assignedModerator' },
-  sales: { collection: 'sales_whatsapp_conversations', moderatorField: 'assignedModeratorId' },
+  sales: { collection: 'sales_whatsapp_conversations', moderatorField: 'assignedModerator' },
   gateway: { collection: 'gateway_conversations', moderatorField: 'assignedModerator' },
   messenger: { collection: 'messenger_conversations', moderatorField: 'assignedModerator' },
 } as const;

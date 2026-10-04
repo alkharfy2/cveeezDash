@@ -2198,9 +2198,15 @@ export function scheduleAiProcessing(
       // Shift-based escalation check — fires every webhook to escalate stuck conversations
       try {
         const { checkAndEscalateStuckConversations } = await import('@/lib/escalation-check');
-        const result = await checkAndEscalateStuckConversations();
-        if (result.escalated > 0) {
-          console.log(`[escalation] notified ${result.escalated} stuck conversations`);
+        // PromptMaster's official line too: its own webhook is far quieter, so a customer
+        // left waiting there would otherwise only be re-checked when ANOTHER PromptMaster
+        // customer happened to write. One extra (usually empty) query per inbound here.
+        const [result, salesResult] = await Promise.all([
+          checkAndEscalateStuckConversations(),
+          checkAndEscalateStuckConversations('sales_whatsapp_conversations'),
+        ]);
+        if (result.escalated + salesResult.escalated > 0) {
+          console.log(`[escalation] notified ${result.escalated} stuck conversations (+${salesResult.escalated} promptmaster)`);
         }
       } catch (escCheckErr) {
         console.error('Escalation check error (non-fatal):', escCheckErr);

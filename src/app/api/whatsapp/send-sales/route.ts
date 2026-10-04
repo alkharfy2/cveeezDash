@@ -12,7 +12,7 @@ import {
   salesSendTypingIndicator,
   salesSendInteractiveList,
 } from '@/lib/whatsapp-sales-api';
-import { saveSalesOutboundMessage } from '@/lib/whatsapp-sales-firestore';
+import { saveOutboundMessage } from '@/lib/whatsapp-firestore';
 import { rateLimit } from '@/lib/rate-limiter';
 import type { WhatsAppMessageType } from '@/lib/types';
 
@@ -137,13 +137,16 @@ export async function POST(request: NextRequest) {
         );
     }
 
-    await saveSalesOutboundMessage({
+    // Shared with the Cveeez line: stores sentBy + sentByName (the «👤 name» on the bubble),
+    // and applies the same takeover / coverage / unread rules on a human reply.
+    await saveOutboundMessage({
       to,
       type: msgType,
       content: content || {},
       waMessageId,
       sentBy,
       clientName,
+      line: 'promptmaster',
     });
 
     // «جديد» → «في محادثة» بقى بالاشتقاق من `lastHumanReplyAt` اللي

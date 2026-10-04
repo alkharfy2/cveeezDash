@@ -27,6 +27,7 @@ import { sendWahaText } from '@/lib/gateway/waha-client';
 import { safeNormalizePhone } from '@/lib/phone';
 import { isLiveOnline } from '@/lib/moderator-presence-utils';
 import { isLocked, type OwnableConversation } from './ownership';
+import type { OfficialLineId } from './official-line';
 
 const ATTENDANCE_SESSION = (process.env.ATTENDANCE_WAHA_SESSION || '').trim();
 
@@ -46,6 +47,11 @@ export interface RelayTarget {
   conversationId: string;
   clientName: string;
   clientPhone: string;
+  /**
+   * الخط الرسمي اللي العميل كلّمنا عليه. الرد لازم يطلع من **نفس الرقم** ويتسجّل في
+   * نفس المحادثة — عميل برومبت ماستر مايصحّش يوصله رد من رقم سيفيز. ناقص = سيفيز.
+   */
+  line?: OfficialLineId;
   updatedAt: Timestamp;
   /** العملاء المستنيين رد من الموظف ده (JSON لكل واحد). بيتفضّى بعد أول رد. */
   pending?: string[];
@@ -66,6 +72,7 @@ export async function relayInboundToOwner(params: {
   conversationId: string;
   conversation: OwnableConversation & { clientName?: string; clientPhone?: string };
   text: string;
+  line?: OfficialLineId;
 }): Promise<boolean> {
   if (!isRelayConfigured()) return false;
   const { conversation: conv, conversationId } = params;
@@ -100,10 +107,11 @@ export async function relayInboundToOwner(params: {
   // الهدف اتغيّر؟ لازم نقوله صراحة قبل ما يرد.
   const targetRef = db.collection(RELAY_TARGETS_COLLECTION).doc(ownerUid);
   const prevTarget = (await targetRef.get().catch(() => null))?.data() as RelayTarget | undefined;
-  const switched = prevTarget?.conversationId !== conversationId;
+  const line = params.line || 'cveeez';
+  const switched = prevTarget?.conversationId !== conversationId || (prevTarget?.line || 'cveeez') !== line;
 
   const header = switched
-    ? `📩 رسالة من عميلك *${clientName}*\n_(ردّك على الرسالة دي هيروح له. لتغيير العميل افتح الداشبورد.)_`
+    ? `📩 رسالة من عميلك *${clientName}*${line === 'promptmaster' ? ' (برومبت ماستر)' : ''}\n_(ردّك على الرسالة دي هيروح له. لتغيير العميل افتح الداشبورد.)_`
     : `📩 *${clientName}*`;
 
   // اسم السيشن بيتحل وقت الإرسال مش من متغير البيئة مباشرة: أسماء WAHA عشوائية
@@ -127,6 +135,7 @@ export async function relayInboundToOwner(params: {
     conversationId,
     clientName,
     clientPhone,
+    line,
     updatedAt: Timestamp.now(),
     // ── سجل العملاء المستنيين رد من الموظف ده ────────────────────────────────
     // `relay_targets` بيحمل **هدف واحد**. عميلين مختلفين بيبعتوا لنفس المودريتور
@@ -136,7 +145,7 @@ export async function relayInboundToOwner(params: {
     //
     // القايمة دي بتخلي `relayReplyToClient` يعرف إن فيه أكتر من واحد مستني،
     // فيرفض الرد ويقول للمودريتور يفتح الداشبورد. بتتفضّى أول ما يرد فعلاً.
-    pending: FieldValue.arrayUnion(JSON.stringify({ id: conversationId, name: clientName })),
+    pending: FieldValue.arrayUnion(JSON.stringify({ id: conversationId, name: clientName, line })),
   }, { merge: true });
 
   return true;
@@ -176,8 +185,10 @@ export async function relayReplyToClient(params: {
   const pendingNames: string[] = [];
   for (const p of pendingRaw) {
     try {
-      const o = JSON.parse(String(p)) as { id?: string; name?: string };
-      if (o.id && !pendingIds.has(o.id)) { pendingIds.add(o.id); pendingNames.push(o.name || o.id); }
+      const o = JSON.parse(String(p)) as { id?: string; name?: string; line?: string };
+      // نفس الرقم ممكن يبقى عميل على الخطين — دول عميلين مستنيين، مش واحد.
+      const key = `${o.line || 'cveeez'}|${o.id}`;
+      if (o.id && !pendingIds.has(key)) { pendingIds.add(key); pendingNames.push(o.name || o.id); }
     } catch { /* صف تالف — نتجاهله */ }
   }
   if (pendingIds.size > 1) {
@@ -188,9 +199,11 @@ export async function relayReplyToClient(params: {
   // هتوصل للعميل من غير أي أثر في النظام: لا الإدارة تشوفها، ولا التقارير
   // تعدّها، ولا المودريتور يلاقيها لما يفتح الداشبورد فيرد نفس الكلام تاني.
   try {
-    const { sendTextMessage } = await import('@/lib/whatsapp-api');
+    const line = target.line || 'cveeez';
     const { saveOutboundMessage } = await import('./messages');
-    const waMessageId = await sendTextMessage(target.clientPhone, params.text);
+    const waMessageId = line === 'promptmaster'
+      ? await (await import('@/lib/whatsapp-sales-api')).salesSendTextMessage(target.clientPhone, params.text)
+      : await (await import('@/lib/whatsapp-api')).sendTextMessage(target.clientPhone, params.text);
     await saveOutboundMessage({
       to: target.clientPhone,
       type: 'text',
@@ -200,6 +213,7 @@ export async function relayReplyToClient(params: {
       // علامة الانتظار عن العميل زي أي رد من الداشبورد.
       sentBy: params.uid,
       clientName: target.clientName,
+      line,
     });
   } catch (e) {
     console.error('[owner-relay] reply send failed', e);

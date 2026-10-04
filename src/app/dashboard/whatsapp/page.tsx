@@ -127,6 +127,11 @@ function applySnapshot(
   }
 }
 
+/** Does a deep link's optional `&channel=` allow this listener to claim the target? */
+function deepLinkWants(wanted: string | null, ch: WhatsAppChannel): boolean {
+  return !wanted || wanted === ch;
+}
+
 function getMonthRange(monthKey: string): { start: Timestamp; end: Timestamp } {
   // monthKey format: "YYYY-MM" e.g. "2026-04"
   const [yearStr, monthStr] = monthKey.split('-');
@@ -143,6 +148,10 @@ export default function WhatsAppInboxPage() {
   const searchParams = useSearchParams();
   const firestore = useFirestore();
   const pendingConversationId = useRef(searchParams.get('conversation'));
+  // `&channel=` on a deep link: the same phone can be a thread on BOTH official lines
+  // (Cveeez + PromptMaster share the digits-only id). Without it, a PromptMaster
+  // notification opened whichever listener happened to find that id first.
+  const pendingChannel = useRef(searchParams.get('channel'));
 
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [salesConversations, setSalesConversations] = useState<ConversationItem[]>([]);
@@ -400,7 +409,9 @@ export default function WhatsAppInboxPage() {
         if (selectedConvRef.current) {
           pendingConversationId.current = null;
         } else {
-          const target = convs.find((c) => c.id === pendingConversationId.current);
+          const target = deepLinkWants(pendingChannel.current, 'cveeez')
+            ? convs.find((c) => c.id === pendingConversationId.current)
+            : undefined;
           if (target) {
             setSelectedConv(target);
             setMobileShowChat(true);
@@ -519,7 +530,7 @@ export default function WhatsAppInboxPage() {
       // Deep link (?conversation=) may target a sales conversation too — e.g.
       // quality-check notifications link to sales ids. Same consume-only-when-found
       // rule as the cveeez handler.
-      if (pendingConversationId.current && !selectedConvRef.current) {
+      if (pendingConversationId.current && !selectedConvRef.current && deepLinkWants(pendingChannel.current, 'promptmaster')) {
         const target = convs.find((c) => c.id === pendingConversationId.current);
         if (target) {
           setSelectedConv(target);
@@ -612,7 +623,7 @@ export default function WhatsAppInboxPage() {
 
     const handleMessengerSnapshot = (convs: ConversationItem[]) => {
       // Deep link (?conversation=) may target a messenger conversation too.
-      if (pendingConversationId.current && !selectedConvRef.current) {
+      if (pendingConversationId.current && !selectedConvRef.current && deepLinkWants(pendingChannel.current, 'messenger')) {
         const target = convs.find((c) => c.id === pendingConversationId.current);
         if (target) {
           setSelectedConv(target);
@@ -682,7 +693,7 @@ export default function WhatsAppInboxPage() {
         setGatewayConversations(convs);
         setGatewayConvsLoading(false);
         // Honor a ?conversation= deep link that targets a gateway conversation.
-        if (pendingConversationId.current && !selectedConvRef.current) {
+        if (pendingConversationId.current && !selectedConvRef.current && deepLinkWants(pendingChannel.current, 'gateway')) {
           const target = convs.find((c) => c.id === pendingConversationId.current);
           if (target) {
             setSelectedConv(target);
@@ -736,12 +747,18 @@ export default function WhatsAppInboxPage() {
       setMyConversations([]);
       return;
     }
-    // خريطة واحدة للقناتين: مفيش تصادم في الـid — الرسمي رقم تليفون مجرّد
-    // والبوابة `${session}__${phone}`.
-    const mine = new Map<string, ConversationItem>();
+    // البوابة `${session}__${phone}` مابتتصادمش مع حد. لكن الخطين الرسميين (سيفيز
+    // وبرومبت ماستر) الـid فيهم رقم تليفون مجرّد، وعميل كلّم الاتنين بيبقى ليه نفس
+    // الـid في المجموعتين — فكل قناة ليها خريطة لوحدها، وإلا واحدة منهم كانت هتدوس
+    // على التانية وتختفي.
+    const mineByChannel = new Map<WhatsAppChannel, Map<string, ConversationItem>>();
     const channels: Array<[string, WhatsAppChannel]> = [
       ['whatsapp_conversations', 'cveeez'],
       ['gateway_conversations', 'gateway'],
+      // برومبت ماستر بقى عليها ملكية (أكتوبر 2026) — نفس السبب بالحرف: عميل بتاعك
+      // سكت أطول من نافذة الأحدث كان هيختفي من عندك. فهرس
+      // (assignedModerator ASC, lastMessageAt DESC) عليها في firestore.indexes.json.
+      ['sales_whatsapp_conversations', 'promptmaster'],
     ];
     const subs = channels.map(([col, channel]) => onSnapshot(
       query(
@@ -751,8 +768,9 @@ export default function WhatsAppInboxPage() {
         limit(MY_CONVS_LIMIT),
       ),
       (snapshot) => {
-        applySnapshot(mine, snapshot, channel);
-        setMyConversations(Array.from(mine.values()));
+        if (!mineByChannel.has(channel)) mineByChannel.set(channel, new Map());
+        applySnapshot(mineByChannel.get(channel)!, snapshot, channel);
+        setMyConversations([...mineByChannel.values()].flatMap((m) => Array.from(m.values())));
       },
       (error) => console.error(`[inbox] my-conversations listener (${col}) failed`, error),
     ));
@@ -780,6 +798,7 @@ export default function WhatsAppInboxPage() {
       ];
       for (const [col, channel] of CANDIDATES) {
         if (cancelled) return;
+        if (!deepLinkWants(pendingChannel.current, channel)) continue;
         try {
           const snap = await getDoc(doc(firestore, col, targetId));
           if (snap.exists()) {

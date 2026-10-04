@@ -1,4 +1,4 @@
-import { saveInboundMessage, saveFeedbackRating } from '@/lib/whatsapp-firestore';
+import { saveInboundMessage, saveFeedbackRating, rekeyChangedUserId } from '@/lib/whatsapp-firestore';
 import type { InboundSaveResult } from '@/lib/whatsapp/messages';
 
 /**
@@ -14,30 +14,9 @@ export type FastPathResult = { skipAi?: boolean; thread?: InboundSaveResult };
 export async function handleInboundFastPath(body: any, value: any): Promise<FastPathResult> {
   if (!value.messages?.length) return {};
 
-  // A customer who changes their phone gets a NEW business-scoped user ID; Meta
-  // announces it with a system message (docs: business-scoped-user-ids). Re-key
-  // every thread that carried the old id so the next inbound (which arrives with
-  // the new id only) still lands on their history. Not a customer message: no
-  // save, no AI.
-  const sysMsg = value.messages[0];
-  if (sysMsg?.type === 'system' && sysMsg.system?.type === 'user_changed_user_id') {
-    const newId = String(sysMsg.system.user_id || '');
-    const oldId = String(sysMsg.from_user_id || value.contacts?.[0]?.user_id || '');
-    if (newId && oldId && newId !== oldId) {
-      try {
-        const { getDb, FieldValue } = await import('@/lib/whatsapp/db');
-        const db = getDb();
-        const hits = await db.collection('whatsapp_conversations').where('clientUserId', '==', oldId).limit(5).get();
-        for (const d of hits.docs) {
-          await d.ref.update({ clientUserId: newId, previousUserIds: FieldValue.arrayUnion(oldId) });
-        }
-        console.log(`[fast-path] user_changed_user_id: ${hits.size} thread(s) re-keyed ${oldId} → ${newId}`);
-      } catch (e) {
-        console.error('[fast-path] user_changed_user_id re-key failed:', e);
-      }
-    }
-    return { skipAi: true };
-  }
+  // Meta's "customer changed their user id" system message: re-key the threads, then stop —
+  // not a customer message, so no save and no AI. Shared with the PromptMaster webhook.
+  if (await rekeyChangedUserId(value)) return { skipAi: true };
 
   const saved = await saveInboundMessage(body);
   if (!saved) {

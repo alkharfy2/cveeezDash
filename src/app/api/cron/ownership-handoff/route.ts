@@ -5,6 +5,7 @@ import { getLastSeenMs, isLiveOnline } from '@/lib/moderator-presence-utils';
 import { isReleasable, isLocked, OFFLINE_HANDOFF_MS, BUYER_COVERAGE_GRACE_MS, type OwnableConversation } from '@/lib/whatsapp/ownership';
 import { findBestModerator } from '@/lib/whatsapp/distribution';
 import { assignModerator, addConversationNote } from '@/lib/whatsapp-firestore';
+import { officialLine } from '@/lib/whatsapp/official-line';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -76,9 +77,10 @@ export async function GET(req: NextRequest) {
     //
     // فهرس مفرد (تلقائي في Firestore) — مفيش فهرس مركّب لازم يتنشر عشان يشتغل.
     // فلترة الـ24 ساعة بتتعمل في الذاكرة على النتيجة الصغيرة دي.
-    const snap = await db.collection('whatsapp_conversations')
-      .where('unreadCount', '>', 0)
-      .get();
+    //
+    // الخطين الرسميين (سيفيز + برومبت ماستر) — نفس القاعدة بالحرف، وكل خط بيتوزّع
+    // على المودريتورز المصرّحلهم ببرانده وبيتحسب تراكمهم على مجموعته هو.
+    const LINES = [officialLine('cveeez'), officialLine('promptmaster')];
 
     // حالة الحضور مقروءة **مرة واحدة** لكل مودريتور. القراءة جوّه اللوب كانت
     // هتعمل قراءة لكل محادثة — والمودريتور الواحد عنده عشرات المحادثات.
@@ -102,112 +104,118 @@ export async function GET(req: NextRequest) {
     let ownerActive = 0;
     const moves: string[] = [];
 
-    for (const d of snap.docs) {
-      const conv = d.data() as OwnableConversation & {
-        lastMessageDirection?: string;
-        coverageSince?: { toMillis?: () => number };
-        needsCoverage?: boolean;
-        assignedModeratorName?: string;
-        lastMessageAt?: { toMillis?: () => number };
-        lastHumanReplyAt?: { toMillis?: () => number };
-      };
-      // محادثة ساكتة من أكتر من يوم: العميل مش مستني رد دلوقتي، وتحويلها بيبعت
-      // إشعار لمودريتور على حاجة قديمة.
-      const lastMs = conv.lastMessageAt?.toMillis?.() ?? 0;
-      if (lastMs < activeCutoff) continue;
+    for (const line of LINES) {
+      const snap = await db.collection(line.conversations)
+        .where('unreadCount', '>', 0)
+        .get();
+      for (const d of snap.docs) {
+        const conv = d.data() as OwnableConversation & {
+          lastMessageDirection?: string;
+          coverageSince?: { toMillis?: () => number };
+          needsCoverage?: boolean;
+          assignedModeratorName?: string;
+          lastMessageAt?: { toMillis?: () => number };
+          lastHumanReplyAt?: { toMillis?: () => number };
+        };
+        // محادثة ساكتة من أكتر من يوم: العميل مش مستني رد دلوقتي، وتحويلها بيبعت
+        // إشعار لمودريتور على حاجة قديمة.
+        const lastMs = conv.lastMessageAt?.toMillis?.() ?? 0;
+        if (lastMs < activeCutoff) continue;
 
-      const owner = conv.assignedModerator;
-      // بلا صاحب أو بتاعت الـAI = مش شغل الكرون ده (التوزيع العادي بيتعامل معاها).
-      if (!owner || owner === 'AI') continue;
-      scanned++;
+        const owner = conv.assignedModerator;
+        // بلا صاحب أو بتاعت الـAI = مش شغل الكرون ده (التوزيع العادي بيتعامل معاها).
+        if (!owner || owner === 'AI') continue;
+        scanned++;
 
-      // ── المشتري المستني (المحادثة مقفولة) ──────────────────────────────────
-      //
-      // المقفولة عمرها ما تتعاد توزيعها — الملكية والعمولة لصاحبها. بس مهلة
-      // النص ساعة كانت بتتحسب **على الرسايل الواردة بس**: العميل يبعت رسالة
-      // واحدة الساعة 9 بالليل ويستنى، ومحدش يبعت تاني، فالمهلة عمرها ما بتعدّي
-      // والمحادثة تفضل حصرية للأبد. يعني المشتري يستنى للصبح — وده بالظبط
-      // اللي المهلة اتعملت عشان تمنعه.
-      //
-      // الكرون هو المكان الصح للفحص ده لأنه بيجري بالوقت مش بالحدث.
-      if (isLocked(conv)) {
-        skippedLocked++;
-        const waitingSince = conv.coverageSince?.toMillis?.() ?? 0;
-        const inboundLast = conv.lastMessageDirection === 'inbound';
-        if (
-          inboundLast
-          && waitingSince > 0
-          && now - waitingSince >= BUYER_COVERAGE_GRACE_MS
-          && conv.needsCoverage !== true
-        ) {
-          await d.ref.update({ needsCoverage: true, updatedAt: Timestamp.now() });
-          openedForCoverage++;
-        }
-        continue;
-      }
-
-      // ── هل فيه عميل مستني أصلاً؟ ──────────────────────────────────────────
-      // `unreadCount > 0` هو استعلام **المرشحين** (رخيص وفيه فهرس)، مش القرار.
-      // العدّاد بيتصفّر بفتح المحادثة — ومن سبتمبر 2026 بالرد البشري كمان — لكن
-      // آلاف المستندات القديمة لسه شايلاه مرفوع بعد ما اتردّ عليها فعلاً. آخر
-      // رسالة صادرة معناها إن حد ردّ خلاص، ومفيش حد مستني عشان نحوّله.
-      if (conv.lastMessageDirection !== 'inbound') { answered++; continue; }
-
-      // صاحبها ردّ من شوية → سيبه يكمّل. الفحص ده **قبل** النبضة عن قصد: النبضة
-      // بتقول «بره» بعد 5 دقايق، وهي بتتأخر لأسباب مالهاش علاقة بإن المودريتور
-      // سايب شغله (تاب في الخلفية، شاشة موبايل قافلة، نت ضعيف). الرد نفسه دليل
-      // أقوى من النبضة على إنه قاعد على المحادثة دي بالذات.
-      const lastReplyMs = conv.lastHumanReplyAt?.toMillis?.() ?? 0;
-      if (lastReplyMs > 0 && now - lastReplyMs < RECENT_REPLY_GRACE_MS) { ownerActive++; continue; }
-
-      const { online, lastSeen } = await presenceOf(owner);
-      // أونلاين دلوقتي = المحادثة بتاعته، خلاص. الفحص ده قبل `isReleasable` عشان
-      // نوفّر الحسبة على الحالة الشائعة (معظم المحادثات بتاعت ناس شغالة).
-      if (online) continue;
-      if (!isReleasable(conv, lastSeen, now)) continue;
-
-      // بندوّر على بديل **قبل** ما نفك التعيين. لو فكّينا الأول وملقيناش حد،
-      // كنا هنسيب العميل بلا صاحب خالص — أسوأ من إنه مع مودريتور خارج شوية.
-      //
-      // ⚠️ النداء ده بيعمل استعلام توزيع كامل (قراءة المستخدمين + عدّ التراكم
-      // لكل مودريتور على شيفت). من غير سقف، 120 محادثة مؤهلة في تشغيلة واحدة
-      // = 120 استعلام — على مشروع اتقفل قبل كده بسبب استهلاك Firestore.
-      //
-      // والأخطر من التكلفة: في وضع «الأقل حملاً» عدّادات الحمل مش بتلحق
-      // تتحدث بين النداءات المتتالية، فالباتش كله كان ممكن يروح **لنفس
-      // الشخص**. السقف بيحوّل الانفجار ده لدفعة صغيرة كل 5 دقايق، وبين
-      // التشغيلتين العدّادات بتستقر فالتوزيع بيرجع عادل.
-      if (released >= MAX_RELEASES_PER_RUN) { deferred++; continue; }
-      const next = await findBestModerator('cveeez').catch(() => null);
-      if (!next || next.isAi || next.id === owner) continue;
-
-      await assignModerator(d.id, next.id, next.name);
-      await db.collection('whatsapp_conversations').doc(d.id).update({
-        transferredFrom: owner,
-        transferredFromName: conv.assignedModeratorName || null,
-        transferredAt: Timestamp.now(),
-        transferReason: 'owner_offline',
-        // ⚠️ `assignModerator` بيصفّر `coveredBy` — وده صح في التحويل **اليدوي**:
-        // مدير نقل المحادثة بقرار، فاللي قبله خلاص. لكن التحويل ده تلقائي ومبني
-        // على نبضة متصفح، وصاحبها القديم ممكن يكون قاعد فاتح المحادثة دلوقتي
-        // بيكتب — والحصرية بتشيلها من تحت إيده من غير أي رسالة ولا أثر. دي
-        // بالظبط شكوى المودريتورز («برد على حد وبعدها الرسالة تختفي»).
+        // ── المشتري المستني (المحادثة مقفولة) ──────────────────────────────────
         //
-        // بنسيبه **شايف** بس: الملكية والبيع والعمولة راحوا للجديد فعلاً
-        // (`ownerOf` بترجع الجديد)، والقديم بيشوفها بشارة «🤝 تغطية» وبيقدر
-        // يقفل كلامه. العلامة بتموت لوحدها بعد 24 ساعة من آخر رسالة
-        // (`COVERAGE_TTL_MS`) فمفيش تراكم دائم.
-        coveredBy: [owner],
-      });
-      await addConversationNote(
-        d.id,
-        `↪️ تحويل تلقائي: ${conv.assignedModeratorName || 'صاحب المحادثة'} خرج من أكتر من `
-        + `${Math.round(OFFLINE_HANDOFF_MS / 60_000)} دقايق — المحادثة راحت لـ${next.name}`,
-        'system',
-        'نظام',
-      );
-      released++;
-      moves.push(`${d.id}: ${owner} → ${next.id}`);
+        // المقفولة عمرها ما تتعاد توزيعها — الملكية والعمولة لصاحبها. بس مهلة
+        // النص ساعة كانت بتتحسب **على الرسايل الواردة بس**: العميل يبعت رسالة
+        // واحدة الساعة 9 بالليل ويستنى، ومحدش يبعت تاني، فالمهلة عمرها ما بتعدّي
+        // والمحادثة تفضل حصرية للأبد. يعني المشتري يستنى للصبح — وده بالظبط
+        // اللي المهلة اتعملت عشان تمنعه.
+        //
+        // الكرون هو المكان الصح للفحص ده لأنه بيجري بالوقت مش بالحدث.
+        if (isLocked(conv)) {
+          skippedLocked++;
+          const waitingSince = conv.coverageSince?.toMillis?.() ?? 0;
+          const inboundLast = conv.lastMessageDirection === 'inbound';
+          if (
+            inboundLast
+            && waitingSince > 0
+            && now - waitingSince >= BUYER_COVERAGE_GRACE_MS
+            && conv.needsCoverage !== true
+          ) {
+            await d.ref.update({ needsCoverage: true, updatedAt: Timestamp.now() });
+            openedForCoverage++;
+          }
+          continue;
+        }
+
+        // ── هل فيه عميل مستني أصلاً؟ ──────────────────────────────────────────
+        // `unreadCount > 0` هو استعلام **المرشحين** (رخيص وفيه فهرس)، مش القرار.
+        // العدّاد بيتصفّر بفتح المحادثة — ومن سبتمبر 2026 بالرد البشري كمان — لكن
+        // آلاف المستندات القديمة لسه شايلاه مرفوع بعد ما اتردّ عليها فعلاً. آخر
+        // رسالة صادرة معناها إن حد ردّ خلاص، ومفيش حد مستني عشان نحوّله.
+        if (conv.lastMessageDirection !== 'inbound') { answered++; continue; }
+
+        // صاحبها ردّ من شوية → سيبه يكمّل. الفحص ده **قبل** النبضة عن قصد: النبضة
+        // بتقول «بره» بعد 5 دقايق، وهي بتتأخر لأسباب مالهاش علاقة بإن المودريتور
+        // سايب شغله (تاب في الخلفية، شاشة موبايل قافلة، نت ضعيف). الرد نفسه دليل
+        // أقوى من النبضة على إنه قاعد على المحادثة دي بالذات.
+        const lastReplyMs = conv.lastHumanReplyAt?.toMillis?.() ?? 0;
+        if (lastReplyMs > 0 && now - lastReplyMs < RECENT_REPLY_GRACE_MS) { ownerActive++; continue; }
+
+        const { online, lastSeen } = await presenceOf(owner);
+        // أونلاين دلوقتي = المحادثة بتاعته، خلاص. الفحص ده قبل `isReleasable` عشان
+        // نوفّر الحسبة على الحالة الشائعة (معظم المحادثات بتاعت ناس شغالة).
+        if (online) continue;
+        if (!isReleasable(conv, lastSeen, now)) continue;
+
+        // بندوّر على بديل **قبل** ما نفك التعيين. لو فكّينا الأول وملقيناش حد،
+        // كنا هنسيب العميل بلا صاحب خالص — أسوأ من إنه مع مودريتور خارج شوية.
+        //
+        // ⚠️ النداء ده بيعمل استعلام توزيع كامل (قراءة المستخدمين + عدّ التراكم
+        // لكل مودريتور على شيفت). من غير سقف، 120 محادثة مؤهلة في تشغيلة واحدة
+        // = 120 استعلام — على مشروع اتقفل قبل كده بسبب استهلاك Firestore.
+        //
+        // والأخطر من التكلفة: في وضع «الأقل حملاً» عدّادات الحمل مش بتلحق
+        // تتحدث بين النداءات المتتالية، فالباتش كله كان ممكن يروح **لنفس
+        // الشخص**. السقف بيحوّل الانفجار ده لدفعة صغيرة كل 5 دقايق، وبين
+        // التشغيلتين العدّادات بتستقر فالتوزيع بيرجع عادل.
+        if (released >= MAX_RELEASES_PER_RUN) { deferred++; continue; }
+        const next = await findBestModerator(line.brand, line.conversations).catch(() => null);
+        if (!next || next.isAi || next.id === owner) continue;
+
+        await assignModerator(d.id, next.id, next.name, line.conversations);
+        await db.collection(line.conversations).doc(d.id).update({
+          transferredFrom: owner,
+          transferredFromName: conv.assignedModeratorName || null,
+          transferredAt: Timestamp.now(),
+          transferReason: 'owner_offline',
+          // ⚠️ `assignModerator` بيصفّر `coveredBy` — وده صح في التحويل **اليدوي**:
+          // مدير نقل المحادثة بقرار، فاللي قبله خلاص. لكن التحويل ده تلقائي ومبني
+          // على نبضة متصفح، وصاحبها القديم ممكن يكون قاعد فاتح المحادثة دلوقتي
+          // بيكتب — والحصرية بتشيلها من تحت إيده من غير أي رسالة ولا أثر. دي
+          // بالظبط شكوى المودريتورز («برد على حد وبعدها الرسالة تختفي»).
+          //
+          // بنسيبه **شايف** بس: الملكية والبيع والعمولة راحوا للجديد فعلاً
+          // (`ownerOf` بترجع الجديد)، والقديم بيشوفها بشارة «🤝 تغطية» وبيقدر
+          // يقفل كلامه. العلامة بتموت لوحدها بعد 24 ساعة من آخر رسالة
+          // (`COVERAGE_TTL_MS`) فمفيش تراكم دائم.
+          coveredBy: [owner],
+        });
+        await addConversationNote(
+          d.id,
+          `↪️ تحويل تلقائي: ${conv.assignedModeratorName || 'صاحب المحادثة'} خرج من أكتر من `
+          + `${Math.round(OFFLINE_HANDOFF_MS / 60_000)} دقايق — المحادثة راحت لـ${next.name}`,
+          'system',
+          'نظام',
+          line.conversations,
+        );
+        released++;
+        moves.push(`${line.id}/${d.id}: ${owner} → ${next.id}`);
+      }
     }
 
     if (released > 0) console.log(`[ownership-handoff] ${released} محادثة اتحوّلت`, moves);

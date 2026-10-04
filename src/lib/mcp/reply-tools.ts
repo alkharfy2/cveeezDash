@@ -117,10 +117,10 @@ export function registerReplyTools(server: McpServer, role: McpRole): void {
           const clientName = typeof data.clientName === 'string' ? data.clientName : undefined;
 
           const { salesSendTextMessage } = await import('@/lib/whatsapp-sales-api');
-          const { saveSalesOutboundMessage } = await import('@/lib/whatsapp-sales-firestore');
+          const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');
           const waMessageId = await salesSendTextMessage(to, text);
           const logged = await saveAfterSend(
-            () => saveSalesOutboundMessage({ to, type: 'text', content: { text }, waMessageId, sentBy: MCP_SENDER, clientName }),
+            () => saveOutboundMessage({ to, type: 'text', content: { text }, waMessageId, sentBy: MCP_SENDER, clientName, line: 'promptmaster' }),
             'sales',
           );
           return {

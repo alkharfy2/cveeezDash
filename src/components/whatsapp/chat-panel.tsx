@@ -905,7 +905,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       const res = await apiFetch('/api/whatsapp/conversations', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conversationId: conversation.id, action: 'setStage', stage: newStage }),
+        body: JSON.stringify({ conversationId: conversation.id, action: 'setStage', stage: newStage, channel }),
       });
       if (res.ok) {
         setLeadStage(newStage);
@@ -933,6 +933,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
           conversationId: conversation.id,
           action: 'setStage',
           stage: 'lost',
+          channel,
           lostReason: lostReason || 'غير محدد',
         }),
       });
@@ -2286,6 +2287,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               <UnlockOwnershipButton
                 conversationId={conversation.id}
                 ownerName={conversation.ownerModeratorName}
+                channel={channel}
               />
             )}
 
@@ -3585,6 +3587,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 <UnlockOwnershipButton
                   conversationId={conversation.id}
                   ownerName={conversation.ownerModeratorName}
+                  channel={channel}
                 />
                 <span className="text-sm font-medium">فك حصرية المحادثة</span>
               </div>

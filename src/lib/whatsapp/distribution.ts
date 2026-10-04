@@ -3,6 +3,8 @@ import { getDistributionSettings, type DistributionSettings } from './settings';
 import { assignModerator } from './conversations';
 import { canAccessBrand } from './brand-access';
 import { isLocked, type OwnableConversation } from './ownership';
+import { officialLine, type OfficialLineId } from './official-line';
+import { CHANNELS } from '../channel-config';
 
 // `brand` (optional): only assign to moderators allowed on that brand. Omit = any moderator (legacy).
 export async function findBestModerator(
@@ -279,7 +281,20 @@ export async function findBestModerator(
 export async function autoAssignConversation(
   conversationId: string,
   brand?: string, // restrict to moderators allowed on this brand (official cveeez path passes 'cveeez')
+  opts: {
+    /** Where the conversation lives. PromptMaster's official line = sales_whatsapp_conversations. */
+    collection?: string;
+    /**
+     * May the AI become the owner when nobody is rostered? True for Cveeez (the night/evening
+     * AI sells CVs end-to-end). False for PromptMaster: that AI only drafts suggestions, so
+     * an "AI-owned" thread would have nobody answering it. Left unassigned instead, the
+     * thread stays visible to every moderator and the next inbound flags it for coverage.
+     */
+    allowAi?: boolean;
+  } = {},
 ): Promise<{ id: string; name: string; isAi?: boolean } | null> {
+  const collection = opts.collection || 'whatsapp_conversations';
+  const allowAi = opts.allowAi ?? true;
   // ── حارس القفل (سياسة الحصرية، أغسطس 2026) ────────────────────────────────
   // العميل اللي اشترى محادثته ملك المودريتور اللي باعله، ومفيش توزيع تلقائي بيلمسها.
   //
@@ -289,7 +304,7 @@ export async function autoAssignConversation(
   // والصدفة دي مش ضمان.
   const db = getDb();
   try {
-    const snap = await db.collection('whatsapp_conversations').doc(conversationId).get();
+    const snap = await db.collection(collection).doc(conversationId).get();
     const conv = (snap.data() || {}) as OwnableConversation & { ownerModeratorName?: string };
     if (isLocked(conv)) {
       console.log(`[distribution] ${conversationId} مقفولة على ${conv.ownerModerator} — مفيش إعادة توزيع`);
@@ -301,12 +316,15 @@ export async function autoAssignConversation(
     console.error(`[distribution] lock check failed for ${conversationId} — proceeding unguarded`, err);
   }
 
-  const moderator = await findBestModerator(brand);
+  // The backlog guard counts each moderator's unread threads in THIS collection —
+  // the same reason assignGatewayConversation passes gateway_conversations.
+  const moderator = await findBestModerator(brand, collection);
   if (!moderator) return null;
 
   if (moderator.isAi) {
+    if (!allowAi) return null;
     const db = getDb();
-    await db.collection('whatsapp_conversations').doc(conversationId).update({
+    await db.collection(collection).doc(conversationId).update({
       assignedToAi: true,
       assignedModerator: 'AI',
       assignedModeratorName: 'AI Assistant',
@@ -315,8 +333,89 @@ export async function autoAssignConversation(
     return moderator;
   }
 
-  await assignModerator(conversationId, moderator.id, moderator.name);
+  await assignModerator(conversationId, moderator.id, moderator.name, collection);
   return moderator;
+}
+
+/**
+ * توزيع + تنبيهات رسالة واردة على خط رسمي **مالوش AI بيبيع لوحده** (برومبت ماستر).
+ *
+ * نفس التلات حالات اللي في بلوك سيفيز في `ai-handler.ts` بالحرف — من غير تجارب A/B ولا
+ * تسليم الـAI، لأن دول خاصين بالـAI اللي بيبيع السي في:
+ *   1. محادثة جديدة محدش ماسكها → توزيع (الشيفت + حارس التراكم + البراند) وتنبيه اللي استلم.
+ *   2. محادثة ليها صاحب بني آدم → تنبيه صاحبها.
+ *   3. غير كده → تنبيه الإدارة.
+ *
+ * اللينك فيه `channel` عشان رقم موجود على الخطين (عميل كلّم سيفيز وبرومبت ماستر) يفتح
+ * المحادثة الصح، مش اللي الليسنر التاني لقاها الأول.
+ */
+export async function distributeOfficialInbound(params: {
+  lineId: OfficialLineId;
+  conversationId: string;
+  clientLabel: string;
+  messageText: string;
+}): Promise<void> {
+  const line = officialLine(params.lineId);
+  const db = getDb();
+  const snap = await db.collection(line.conversations).doc(params.conversationId).get();
+  const conv = snap.data();
+  if (!conv) return;
+
+  const { sendPushToUsers } = await import('@/lib/push-fcm');
+  const lineLabel = CHANNELS[line.id].label;
+  const link = `/dashboard/whatsapp?conversation=${encodeURIComponent(params.conversationId)}&channel=${line.id}`;
+  const preview = params.messageText ? params.messageText.slice(0, 100) : 'رسالة جديدة';
+
+  if (!conv.assignedModerator && (conv.messageCount || 0) <= 1) {
+    const assigned = await autoAssignConversation(params.conversationId, line.brand, {
+      collection: line.conversations,
+      allowAi: false,
+    });
+    if (assigned && !assigned.isAi) {
+      console.log(`[distribution] ${line.id} ${params.conversationId} → ${assigned.name}`);
+      await db.collection('notifications').add({
+        userId: assigned.id,
+        title: `💬 محادثة جديدة · ${lineLabel}`,
+        message: `تم تعيينك على محادثة ${params.clientLabel}`,
+        type: 'whatsapp_assignment',
+        link,
+        read: false,
+        createdAt: Timestamp.now(),
+      });
+      await sendPushToUsers({
+        userIds: [assigned.id],
+        title: `💬 محادثة جديدة · ${lineLabel}`,
+        body: `${params.clientLabel}: ${preview}`,
+        conversationId: params.conversationId,
+        link,
+        event: 'whatsapp_assignment',
+        includeAdmins: true,
+      });
+      return;
+    }
+    // Nobody rostered → it stays unassigned (visible to every moderator); tell the admins.
+  } else if (conv.assignedModerator && conv.assignedModerator !== 'AI') {
+    await sendPushToUsers({
+      userIds: [conv.assignedModerator as string],
+      title: `💬 ${params.clientLabel} · ${lineLabel}`,
+      body: preview,
+      conversationId: params.conversationId,
+      link,
+      event: 'whatsapp_message',
+      includeAdmins: true,
+    });
+    return;
+  }
+
+  await sendPushToUsers({
+    userIds: [],
+    title: `💬 ${params.clientLabel} · ${lineLabel}`,
+    body: preview,
+    conversationId: params.conversationId,
+    link,
+    event: 'whatsapp_message',
+    includeAdmins: true,
+  });
 }
 
 export async function updateModeratorLastSeen(userId: string): Promise<void> {

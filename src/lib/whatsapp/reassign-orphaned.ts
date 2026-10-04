@@ -38,8 +38,12 @@ function hasAnyShift(schedule: unknown): boolean {
   );
 }
 
-/** القنوات اللي عليها ملكية. الماسنجر وبرومبت ماستر مشتركين فمالهمش لازمة هنا. */
-const COLLECTIONS = ['whatsapp_conversations', 'gateway_conversations'] as const;
+/**
+ * القنوات اللي عليها ملكية. الماسنجر مشترك فمالوش لازمة هنا. برومبت ماستر (الرقم
+ * الرسمي التاني) انضمت في أكتوبر 2026 — من غيرها محادثات مودريتور اتعطّل كانت
+ * هتفضل مخفية عن الكل على الخط ده بالذات.
+ */
+const COLLECTIONS = ['whatsapp_conversations', 'gateway_conversations', 'sales_whatsapp_conversations'] as const;
 
 export interface ReassignResult {
   dryRun: boolean;
@@ -148,7 +152,9 @@ export async function reassignOrphanedConversations(opts: {
         collection: col,
         owner: formerOwner,
         ownerName: (c.assignedModeratorName as string) || (c.ownerModeratorName as string) || null,
-        brandId: (c.brandId as string) || null,
+        // مستندات برومبت ماستر الرسمية مفيهاش `brandId` — البراند هو الخط نفسه، فلازم
+        // يتحط هنا عشان مودريتور مش مصرّحله ببرومبت ماستر ما يستلمش محادثاتها.
+        brandId: (c.brandId as string) || (col === 'sales_whatsapp_conversations' ? 'promptmaster' : null),
         locked: c.ownerLocked === true,
         lastMessageMs: (c.lastMessageAt as Timestamp | undefined)?.toMillis?.() ?? 0,
         waiting: c.lastMessageDirection === 'inbound',

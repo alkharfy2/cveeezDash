@@ -309,13 +309,15 @@ export async function sendMediaByIdMessage(
   return data.messages?.[0]?.id || '';
 }
 
-export async function downloadMedia(mediaUrl: string): Promise<Buffer> {
+// `accessToken`: the PromptMaster number lives on its own Meta app, so its media URLs only
+// open with ITS token (whatsapp-sales-api.ts → salesDownloadMedia). Default = this line's.
+export async function downloadMedia(mediaUrl: string, accessToken?: string): Promise<Buffer> {
   // Binary download — small inline retry for transient network/5xx failures.
   let lastErr = '';
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       const response = await fetch(mediaUrl, {
-        headers: { Authorization: `Bearer ${getAccessToken()}` },
+        headers: { Authorization: `Bearer ${accessToken || getAccessToken()}` },
       });
       if (response.ok) {
         const arrayBuffer = await response.arrayBuffer();

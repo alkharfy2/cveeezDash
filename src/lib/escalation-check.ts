@@ -8,7 +8,12 @@ import { getShiftConfig, getCurrentShiftSlot, getOnShiftModerators } from './shi
  * Sends escalation push notifications to on-shift moderators (or admins if no one on shift).
  * Designed to run from the webhook (fire-and-forget) — no separate cron needed.
  */
-export async function checkAndEscalateStuckConversations(): Promise<{ escalated: number; checked: number }> {
+// `collection`: the official line to scan. PromptMaster (sales_whatsapp_conversations) shares
+// the same coverage rules since it joined the ownership model — and needs the same
+// (status, lastMessageDirection, lastMessageAt) composite index.
+export async function checkAndEscalateStuckConversations(
+  collection = 'whatsapp_conversations',
+): Promise<{ escalated: number; checked: number }> {
   if (getApps().length === 0) return { escalated: 0, checked: 0 };
 
   try {
@@ -25,7 +30,7 @@ export async function checkAndEscalateStuckConversations(): Promise<{ escalated:
     const reconcileFloor = Timestamp.fromMillis(now - 24 * 60 * 60 * 1000);
     const notifyFloor = now - 6 * 60 * 60 * 1000;
 
-    const convs = await db.collection('whatsapp_conversations')
+    const convs = await db.collection(collection)
       .where('status', '==', 'active')
       .where('lastMessageDirection', '==', 'inbound')
       .where('lastMessageAt', '<', cutoff)
@@ -83,9 +88,13 @@ export async function checkAndEscalateStuckConversations(): Promise<{ escalated:
       const clientName = (data.clientName as string) || (data.clientPhone as string) || 'عميل';
       await sendPushToUsers({
         userIds: [...targets],
-        title: '⏰ محادثة بدون رد',
+        title: collection === 'whatsapp_conversations' ? '⏰ محادثة بدون رد' : '⏰ محادثة بدون رد · برومبت ماستر',
         body: `${clientName} مستنّي رد بقاله ${config.escalationMinutes}+ دقيقة`,
         conversationId: conv.id,
+        // Same phone can sit on both lines — the channel makes the tap open the right one.
+        ...(collection === 'whatsapp_conversations'
+          ? {}
+          : { link: `/dashboard/whatsapp?conversation=${encodeURIComponent(conv.id)}&channel=promptmaster` }),
         event: 'whatsapp_escalation',
         includeAdmins: true,
       });

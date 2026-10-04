@@ -3,6 +3,7 @@ import { requireOperator } from "@/lib/api-auth";
 import { getConversations, markConversationRead, assignModerator, setConversationAiPaused, updateConversationTags, updateConversationStatus, addConversationNote, getConversation, getClientForConversation, sendFeedbackRequest } from '@/lib/whatsapp-firestore';
 import { sendLeadEvent } from '@/lib/facebook-conversions';
 import { sendConversationPurchase } from '@/lib/whatsapp/purchase-capi';
+import { officialLine } from '@/lib/whatsapp/official-line';
 
 /** الأدوار اللي بتقدر تفك حصرية محادثة مقفولة على مودريتور (action: unlockOwnership). */
 const MANAGER_ROLES: ReadonlySet<string> = new Set(['admin', 'team_leader', 'moderator_manager']);
@@ -32,9 +33,18 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: 'conversationId و action مطلوبان' }, { status: 400 });
     }
 
+    // ── الخطين الرسميين بنفس الروت ────────────────────────────────────────────
+    // برومبت ماستر كان ليه روت لوحده (`conversations-sales`) بنسخة أضعف: التحويل كان
+    // بيكتب `assignedModeratorId` اللي محدش بيقراه، ومن غير حارس الإدارة، ومفيش فك
+    // حصرية. دلوقتي الروت ده بيبعت هنا بـ`channel: 'promptmaster'`، وكل إجراء بيشتغل
+    // على مجموعة الخط الصح بنفس القواعد بالحرف. الافتراضي سيفيز — مفيش نداء قديم اتغيّر.
+    const lineId = body.channel === 'promptmaster' ? 'promptmaster' : 'cveeez';
+    const line = officialLine(lineId);
+    const col = line.conversations;
+
     switch (action) {
       case 'markRead':
-        await markConversationRead(conversationId);
+        await markConversationRead(conversationId, col);
         break;
       case 'assign':
         if (!moderatorId || !moderatorName) {
@@ -44,17 +54,25 @@ export async function PATCH(request: NextRequest) {
         if (!MANAGER_ROLES.has(op.role) && moderatorId !== op.uid) {
           return NextResponse.json({ error: 'تعيين محادثة لشخص تاني للإدارة فقط' }, { status: 403 });
         }
-        await assignModerator(conversationId, moderatorId, moderatorName);
+        await assignModerator(conversationId, moderatorId, moderatorName, col);
         break;
       case 'toggleAiPause': {
         const paused = body.paused === true;
-        await setConversationAiPaused(conversationId, paused);
+        await setConversationAiPaused(conversationId, paused, col);
         break;
       }
       case 'updateTags': {
         const { tags } = body;
         if (!Array.isArray(tags)) {
           return NextResponse.json({ error: 'tags must be array' }, { status: 400 });
+        }
+
+        // The Purchase/Lead events, feedback request, funnel tracking and RAG learning below
+        // are all built on whatsapp_conversations (Cveeez's pixel, CV funnel, CV examples).
+        // PromptMaster tags are saved and nothing else fires.
+        if (lineId !== 'cveeez') {
+          await updateConversationTags(conversationId, tags, col);
+          return NextResponse.json({ success: true, capiSent: null, capiEvent: null });
         }
 
         // Get current conversation to check old tags + phone
@@ -153,7 +171,7 @@ export async function PATCH(request: NextRequest) {
         if (!['active', 'waiting', 'resolved'].includes(status)) {
           return NextResponse.json({ error: 'Invalid status' }, { status: 400 });
         }
-        await updateConversationStatus(conversationId, status);
+        await updateConversationStatus(conversationId, status, col);
         break;
       }
       case 'transfer': {
@@ -176,7 +194,7 @@ export async function PATCH(request: NextRequest) {
         // بنقرا الصاحب الحالي قبل الكتابة عشان نسجّل «متحوّلة من … إلى …» زي ما
         // المالك طلب. من غير القراءة دي كان التحويل بيمسح أثره: المحادثة بتظهر
         // عند الجديد كأنها بتاعته من الأول، ومحدش يعرف إنها اتحوّلت ولا من مين.
-        const convRef = dbTrans.collection('whatsapp_conversations').doc(conversationId);
+        const convRef = dbTrans.collection(col).doc(conversationId);
         const prevSnap = await convRef.get();
         const prev = (prevSnap.data() || {}) as Record<string, unknown>;
         const prevOwner = (prev.ownerLocked === true && prev.ownerModerator)
@@ -184,7 +202,7 @@ export async function PATCH(request: NextRequest) {
           : ((prev.assignedModerator as string | undefined) || null);
         const prevOwnerName = (prev.ownerModeratorName || prev.assignedModeratorName || null) as string | null;
 
-        await assignModerator(conversationId, moderatorId, moderatorName);
+        await assignModerator(conversationId, moderatorId, moderatorName, col);
 
         const wasLocked = prev.ownerLocked === true;
         await convRef.update({
@@ -211,7 +229,8 @@ export async function PATCH(request: NextRequest) {
             + `${transferNote ? ` — ${transferNote}` : ''}`
             + `${transferredBy ? ` · بواسطة ${transferredBy}` : ''}`,
           'system',
-          'نظام'
+          'نظام',
+          col,
         );
         break;
       }
@@ -238,7 +257,10 @@ export async function PATCH(request: NextRequest) {
           return NextResponse.json({ error: 'bad-stage' }, { status: 400 });
         }
         const { getFirestore: getFsStage, Timestamp: TsStage } = await import('firebase-admin/firestore');
-        await getFsStage().collection('whatsapp_conversations').doc(conversationId).set({
+        // `col`, not a hardcoded whatsapp_conversations: a stage change on a PromptMaster thread
+        // used to create a phantom Cveeez doc (or, for a phone on both lines, overwrite the
+        // Cveeez thread's stage) while the PromptMaster thread itself never changed.
+        await getFsStage().collection(col).doc(conversationId).set({
           stageOverride: stage,
           stageOverrideAt: TsStage.now(),
           stageOverrideBy: op.name || op.uid,
@@ -262,7 +284,7 @@ export async function PATCH(request: NextRequest) {
         }
         const { getFirestore: getFsUnlock, Timestamp: TsUnlock } = await import('firebase-admin/firestore');
         const dbUnlock = getFsUnlock();
-        const refUnlock = dbUnlock.collection('whatsapp_conversations').doc(conversationId);
+        const refUnlock = dbUnlock.collection(col).doc(conversationId);
         const snapUnlock = await refUnlock.get();
         if (!snapUnlock.exists) {
           return NextResponse.json({ error: 'المحادثة غير موجودة' }, { status: 404 });
@@ -284,6 +306,7 @@ export async function PATCH(request: NextRequest) {
           `🔓 الإدارة فكّت حصرية المحادثة (كانت مقفولة على ${prevOwnerName}) — بقت متاحة لكل اللي على الشيفت`,
           'system',
           'نظام',
+          col,
         );
         return NextResponse.json({ success: true, unlocked: true });
       }
@@ -292,7 +315,7 @@ export async function PATCH(request: NextRequest) {
         const { getFirestore: getFsAi } = await import('firebase-admin/firestore');
         const { Timestamp: TsAi } = await import('firebase-admin/firestore');
         const dbAi = getFsAi();
-        await dbAi.collection('whatsapp_conversations').doc(conversationId).update({
+        await dbAi.collection(col).doc(conversationId).update({
           assignedToAi: false,
           assignedModerator: null,
           assignedModeratorName: null,
@@ -303,10 +326,10 @@ export async function PATCH(request: NextRequest) {
         // conversation AWAY from the AI) silently re-arm it. When no human is available
         // the conversation stays unassigned so a moderator can pick it up.
         const { findBestModerator: findHuman, assignModerator: assignHuman } = await import('@/lib/whatsapp-firestore');
-        const picked = await findHuman('cveeez'); // official Meta line = cveeez brand
+        const picked = await findHuman(line.brand, col); // brand gate + backlog counted on this line
         const newMod = picked && !picked.isAi ? picked : null;
         if (newMod) {
-          await assignHuman(conversationId, newMod.id, newMod.name);
+          await assignHuman(conversationId, newMod.id, newMod.name, col);
           // Send FCM notification
           try {
             await dbAi.collection('notifications').add({
@@ -314,7 +337,7 @@ export async function PATCH(request: NextRequest) {
               title: '🙋 محادثة محولة من AI',
               message: `تم تحويل محادثة لك من AI`,
               type: 'whatsapp_escalation',
-              link: `/dashboard/whatsapp?conversation=${conversationId}`,
+              link: `/dashboard/whatsapp?conversation=${conversationId}${lineId === 'cveeez' ? '' : `&channel=${lineId}`}`,
               read: false,
               createdAt: TsAi.now(),
             });
@@ -323,7 +346,8 @@ export async function PATCH(request: NextRequest) {
             conversationId,
             `🤖→👤 تم التحويل من AI إلى ${newMod.name}`,
             'system',
-            'نظام'
+            'نظام',
+            col,
           );
         }
         return NextResponse.json({ success: true, newModerator: newMod });

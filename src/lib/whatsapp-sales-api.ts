@@ -258,6 +258,18 @@ export async function salesSendInteractiveList(
   return data.messages?.[0]?.id || '';
 }
 
+// Inbound media on the SALES number (parity with getMediaUrl + downloadMedia). The media id
+// and its download URL only resolve with this number's token — the official one gets 401.
+export async function salesGetMediaUrl(mediaId: string): Promise<string> {
+  const data = await callSalesWhatsAppApi(mediaId, 'GET');
+  return data.url;
+}
+
+export async function salesDownloadMedia(mediaUrl: string): Promise<Buffer> {
+  const { downloadMedia } = await import('./whatsapp-api');
+  return downloadMedia(mediaUrl, getSalesAccessToken());
+}
+
 export async function salesMarkMessageAsRead(messageId: string): Promise<void> {
   await callSalesWhatsAppApi(`${getSalesPhoneNumberId()}/messages`, 'POST', {
     messaging_product: 'whatsapp',

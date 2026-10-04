@@ -735,7 +735,7 @@ export function registerMediaSendTools(server: McpServer, role: McpRole): void {
           const clientName = typeof data.clientName === 'string' ? data.clientName : undefined;
 
           const api = await import('@/lib/whatsapp-sales-api');
-          const { saveSalesOutboundMessage } = await import('@/lib/whatsapp-sales-firestore');
+          const { saveOutboundMessage } = await import('@/lib/whatsapp-firestore');
           let waMessageId: string;
           if (mediaType === 'image') {
             waMessageId = await api.salesSendImageMessage(to, url, cap);
@@ -753,13 +753,14 @@ export function registerMediaSendTools(server: McpServer, role: McpRole): void {
           }
           const logged = await saveAfterSend(
             () =>
-              saveSalesOutboundMessage({
+              saveOutboundMessage({
                 to,
                 type: mediaType,
                 content: { mediaUrl: url, mimeType: srcMime, fileName: srcName, caption: cap },
                 waMessageId,
                 sentBy: MCP_SENDER,
                 clientName,
+                line: 'promptmaster',
               }),
             'sales media',
           );
