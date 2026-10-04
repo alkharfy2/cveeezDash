@@ -4,7 +4,7 @@ import {
   sendMessengerTextSmart,
   sendMessengerAttachmentSmart,
   sendMessengerTypingOn,
-  isOutsideWindowError,
+  friendlyMessengerError,
 } from '@/lib/messenger-api';
 import {
   isSendpulseConfigured,
@@ -130,16 +130,11 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error('Messenger send error:', error);
     const message = error instanceof Error ? error.message : 'خطأ غير معروف';
-    // Still blocked after the Human-Agent retry → the customer is outside the
-    // 7-day window (or unreachable). Explain it instead of a raw Meta code.
-    if (isOutsideWindowError(message)) {
-      return NextResponse.json(
-        {
-          error: 'العميل خارج نافذة الرد المسموح بيها على ماسنجر (آخر رسالة منه بقالها أكتر من المسموح). محتاج العميل يبعتلك رسالة جديدة الأول عشان تقدر ترد.',
-          code: 'messenger_outside_window',
-        },
-        { status: 422 }
-      );
+    // Still blocked after the recoveries (thread hand-over / Human-Agent retry) — explain
+    // it in words the moderator can act on instead of a raw Meta code.
+    const friendly = friendlyMessengerError(message);
+    if (friendly) {
+      return NextResponse.json({ error: friendly.error, code: friendly.code }, { status: friendly.status });
     }
     return NextResponse.json({ error: message }, { status: 500 });
   }

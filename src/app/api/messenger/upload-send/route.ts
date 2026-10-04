@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
-import { sendMessengerAttachmentSmart, type MessengerAttachmentType } from '@/lib/messenger-api';
+import { sendMessengerAttachmentSmart, friendlyMessengerError, type MessengerAttachmentType } from '@/lib/messenger-api';
 import { isSendpulseConfigured, resolveSpContactId, sendSpImage, sendSpFile } from '@/lib/messenger/sendpulse';
 import { saveOutboundMessengerMessage } from '@/lib/messenger/save-message';
 import { pageForConversation } from '@/lib/messenger/pages';
@@ -92,6 +92,10 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error('Messenger upload-send error:', error);
     const message = error instanceof Error ? error.message : 'خطأ غير معروف';
+    const friendly = friendlyMessengerError(message);
+    if (friendly) {
+      return NextResponse.json({ error: friendly.error, code: friendly.code }, { status: friendly.status });
+    }
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }
