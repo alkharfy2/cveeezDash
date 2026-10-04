@@ -75,73 +75,53 @@ export async function sendMessengerAttachment(
   );
 }
 
-// Another app owns the conversation (Handover / Conversation Routing) — on مكة ستور that is
-// Meta's own AI agent («Your AI agent will respond»), which grabs new threads. Meta reports it
-// as #10, the same code as the 24h-window error, so it must be told apart BEFORE that check.
+// Meta reports three different refusals with the same #10, so each must be told apart BEFORE the
+// 24h-window check (which used to swallow every #10 and blame the window):
+//
+// 1. App Review gate — until pages_messaging is approved, the app may only message people with a
+//    role on the app (admins/developers/testers). Every real customer hits this on both pages.
+export function isAppReviewGateError(msg: string): boolean {
+  return /not admins, developers or testers of the app|pages_messaging permission is reviewed/i.test(msg);
+}
+
+// 2. Another app owns the conversation (Handover / Conversation Routing) — on مكة ستور that is
+//    Meta's own AI agent («Your AI agent will respond»), which holds new threads.
+//    Deliberately NOT auto-taken with take_thread_control: for a real customer the App Review gate
+//    still blocks our reply, so taking the thread would only silence Meta's agent and leave the
+//    customer with nobody answering.
 export function isThreadControlledError(msg: string): boolean {
   return /another app is controlling this thread/i.test(msg);
 }
 
-// Messenger blocks free-form sends outside 24h of the customer's last message
-// (errors #551 / #10). For human-moderator replies, retry once as a Human Agent
-// — Meta allows this up to 7 days after the last customer message.
+// 3. Messenger blocks free-form sends outside 24h of the customer's last message
+//    (errors #551 / #10). For human-moderator replies, retry once as a Human Agent
+//    — Meta allows this up to 7 days after the last customer message.
 export function isOutsideWindowError(msg: string): boolean {
-  if (isThreadControlledError(msg)) return false;
+  if (isAppReviewGateError(msg) || isThreadControlledError(msg)) return false;
   return /\(code:\s*551\)|\(code:\s*10\)|isn't available|outside .*window/i.test(msg);
-}
-
-// Ask Meta to hand the thread to our app. Works when our app is the page's default routing
-// app; otherwise Meta refuses and the caller surfaces the original error.
-async function takeThreadControl(psid: string, pageId?: string | null): Promise<boolean> {
-  try {
-    const page = await resolvePage(pageId);
-    const res = await fetch(`${getApiBase()}/${page.pageId}/take_thread_control`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${page.token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ recipient: { id: psid }, metadata: 'dashboard moderator reply' }),
-    });
-    const json = await res.json().catch(() => ({}));
-    if (json?.success) return true;
-    console.warn('[messenger] take_thread_control refused:', json?.error?.message || res.status);
-  } catch (e) {
-    console.warn('[messenger] take_thread_control failed:', e);
-  }
-  return false;
 }
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-// One send with the two recoveries a moderator reply can need. Each recovery keeps the FIRST
-// error when it fails: the app has no HUMAN_AGENT approval (messaging_feature_review is empty),
-// and that retry's "without prior approval" used to replace — and hide — the real reason
-// (Oct-2026: a thread held by Meta's AI agent showed up as a HUMAN_AGENT error).
-async function sendWithRecovery(
-  psid: string,
-  pageId: string | null | undefined,
-  send: (tag?: string) => Promise<string>
-): Promise<string> {
+// One send + the Human-Agent retry for the 24h window. The retry keeps the FIRST error when it
+// fails for lack of approval: the app has no HUMAN_AGENT approval (messaging_feature_review is
+// empty), and that retry's "without prior approval" used to replace — and hide — the real reason.
+async function sendWithRecovery(send: (tag?: string) => Promise<string>): Promise<string> {
   try {
     return await send();
   } catch (e) {
-    const m = errText(e);
-    if (isThreadControlledError(m)) {
-      if (await takeThreadControl(psid, pageId)) return send();
-      throw e;
+    if (!isOutsideWindowError(errText(e))) throw e;
+    try {
+      return await send('HUMAN_AGENT');
+    } catch (e2) {
+      if (/without prior approval/i.test(errText(e2))) throw e;
+      throw e2;
     }
-    if (isOutsideWindowError(m)) {
-      try {
-        return await send('HUMAN_AGENT');
-      } catch (e2) {
-        if (/without prior approval/i.test(errText(e2))) throw e;
-        throw e2;
-      }
-    }
-    throw e;
   }
 }
 
 export async function sendMessengerTextSmart(psid: string, text: string, pageId?: string | null): Promise<string> {
-  return sendWithRecovery(psid, pageId, (tag) => sendMessengerText(psid, text, tag, pageId));
+  return sendWithRecovery((tag) => sendMessengerText(psid, text, tag, pageId));
 }
 
 export async function sendMessengerAttachmentSmart(
@@ -150,14 +130,21 @@ export async function sendMessengerAttachmentSmart(
   type: MessengerAttachmentType,
   pageId?: string | null
 ): Promise<string> {
-  return sendWithRecovery(psid, pageId, (tag) => sendMessengerAttachment(psid, url, type, tag, pageId));
+  return sendWithRecovery((tag) => sendMessengerAttachment(psid, url, type, tag, pageId));
 }
 
 /** Arabic, actionable explanation for the Meta errors a moderator can actually hit. */
 export function friendlyMessengerError(message: string): { error: string; code: string; status: number } | null {
+  if (isAppReviewGateError(message)) {
+    return {
+      error: 'Meta لسه مش سامحة للداشبورد يرد على عملاء ماسنجر (التطبيق مستني موافقة pages_messaging). رد على العميل ده من Meta Business Suite — الرد هيظهر هنا في المحادثة خلال دقايق.',
+      code: 'messenger_app_review_pending',
+      status: 403,
+    };
+  }
   if (isThreadControlledError(message)) {
     return {
-      error: 'الشات ده ماسكه دلوقتي تطبيق تاني على الصفحة (غالبًا الـAI agent بتاع Meta) والداشبورد مقدرش ياخده منه. اقفل الـAI agent للصفحة دي من Meta Business Suite، أو رد على العميل من هناك.',
+      error: 'الشات ده ماسكه دلوقتي الـAI agent بتاع Meta (أو تطبيق تاني على الصفحة). رد على العميل من Meta Business Suite، أو اقفل الـAI agent للصفحة دي.',
       code: 'messenger_thread_controlled',
       status: 409,
     };
