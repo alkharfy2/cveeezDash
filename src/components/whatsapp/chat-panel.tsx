@@ -201,6 +201,11 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   const channelLabel = channel === 'messenger' && conversation?.brandId && conversation.brandId !== 'cveeez'
     ? `${chConfig.label} · ${resolveBrand(conversation.brandId, gatewayBrands).label}`
     : chConfig.label;
+  // Which brand's media library / catalog + quick replies the composer uses: a gateway number → its
+  // brand; a Messenger page of another brand (e.g. مكة ستور) → that brand; everything else (official
+  // lines, the Cveeez page) → the shared 'global' set.
+  const brandScope = gatewayBrand?.id
+    || (channel === 'messenger' && conversation?.brandId && conversation.brandId !== 'cveeez' ? conversation.brandId : 'global');
   const [messages, setMessages] = useState<MessageItem[]>([]);
   // Phase 1 perf: only the most recent N messages are subscribed/rendered.
   // "Load older" raises this in steps instead of loading the whole history.
@@ -3144,7 +3149,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               onSelect={(t) => setText(t)}
               onSend={(t) => handleSend(t)}
               disabled={sending || windowExpired}
-              scope={gatewayBrand?.id || 'global'}
+              scope={brandScope}
             />
             <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
             <ListMessageBuilder onSend={handleSendList} disabled={sending || windowExpired} />
@@ -3152,12 +3157,14 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             <CtaUrlButton onSend={handleSendCtaUrl} disabled={sending || windowExpired} />
             <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
             {/* Media library: official → shared 'global' lib via the Cloud number; gateway → the
-                brand's PRIVATE lib, delivered through WAHA (/api/waha/send-media). */}
+                brand's PRIVATE lib, delivered through WAHA (/api/waha/send-media); Messenger → the
+                page brand's catalog, delivered by the page (/api/messenger/send-from-library). */}
             <MediaLibrary
               conversationPhone={officialSendAddress(conversation)}
               disabled={sending || windowExpired}
-              scope={gatewayBrand?.id || 'global'}
+              scope={brandScope}
               gatewayConversationId={channel === 'gateway' ? conversation.id : undefined}
+              messengerConversationId={channel === 'messenger' ? conversation.id : undefined}
             />
             <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
             {/* #16 — Create task from this conversation (visible to all roles incl. admin) */}
@@ -3211,7 +3218,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   onSelect={(t) => { setText(t); setComposerToolsOpen(false); }}
                   onSend={(t) => { handleSend(t); setComposerToolsOpen(false); }}
                   disabled={sending || windowExpired}
-                  scope={gatewayBrand?.id || 'global'}
+                  scope={brandScope}
                 />
                 <span className="text-xs">ردود سريعة</span>
               </div>
@@ -3227,8 +3234,9 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 <MediaLibrary
                   conversationPhone={officialSendAddress(conversation)}
                   disabled={sending || windowExpired}
-                  scope={gatewayBrand?.id || 'global'}
+                  scope={brandScope}
                   gatewayConversationId={channel === 'gateway' ? conversation.id : undefined}
+                  messengerConversationId={channel === 'messenger' ? conversation.id : undefined}
                 />
                 <span className="text-xs">مكتبة الميديا</span>
               </div>

@@ -31,9 +31,13 @@ interface MediaLibraryProps {
   onSent?: () => void;
   scope?: string; // 'global' (official channels) or a gateway brand id → that brand's private library
   gatewayConversationId?: string; // when set, send goes through the gateway (/api/waha/send-media)
+  messengerConversationId?: string; // PSID — when set, send goes through Messenger (/api/messenger/send-from-library)
 }
 
-export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'global', gatewayConversationId }: MediaLibraryProps) {
+export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'global', gatewayConversationId, messengerConversationId }: MediaLibraryProps) {
+  // Catalog folders + paced "send all/selected" exist for the gateway and Messenger (both carry a
+  // brand catalog); the official WhatsApp lines keep the flat library.
+  const supportsFolders = Boolean(gatewayConversationId || messengerConversationId);
   const { user } = useUser();
   const userRole = (user as { role?: string } | null)?.role;
   const userId = user?.uid;
@@ -85,7 +89,8 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
     if (sendingId || batch) return; // never fire an un-paced single send during a running batch
     setSendingId(item.id);
     try {
-      // Gateway: send the existing R2 item via WAHA (no re-upload). Official: the Cloud-API route.
+      // Gateway: send the existing R2 item via WAHA (no re-upload). Messenger: the page's Send API
+      // by URL. Official: the Cloud-API route.
       const res = gatewayConversationId
         ? await apiFetch('/api/waha/send-media', {
             method: 'POST',
@@ -97,6 +102,12 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
               fileName: item.name,
               idempotencyKey: `${gatewayConversationId}:lib:${item.id}:${Date.now()}`,
             }),
+          })
+        : messengerConversationId
+        ? await apiFetch('/api/messenger/send-from-library', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ conversationId: messengerConversationId, mediaLibraryId: item.id }),
           })
         : await apiFetch('/api/whatsapp/send-from-library', {
             method: 'POST',
@@ -186,7 +197,7 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
   };
 
   const loadFolders = async () => {
-    if (!gatewayConversationId) { setFolders([]); return; } // folders are a gateway catalog feature
+    if (!supportsFolders) { setFolders([]); return; } // folders = the brand catalog (gateway + Messenger)
     try {
       const r = await apiFetch(`/api/media-library/folders?scope=${encodeURIComponent(scope)}`);
       const d = await r.json();
@@ -208,9 +219,17 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
     setSelected((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   };
 
-  // Raw gateway send (no popover close) used by the paced batch.
+  // Raw send (no popover close) used by the paced batch.
   const sendOneRaw = async (item: MediaItem): Promise<boolean> => {
     try {
+      if (messengerConversationId) {
+        const r = await apiFetch('/api/messenger/send-from-library', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: messengerConversationId, mediaLibraryId: item.id }),
+        });
+        return r.ok;
+      }
       const res = await apiFetch('/api/waha/send-media', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -226,9 +245,10 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
     } catch { return false; }
   };
 
-  // Paced multi-send (capped) — a human-like 3–5s gap between each so the unofficial number isn't flagged.
+  // Paced multi-send (capped) — a human-like 3–5s gap between each so the unofficial number isn't
+  // flagged. Messenger is the official Page API (no ban risk); its short gap only keeps the order.
   const sendMany = async (list: MediaItem[]) => {
-    if (!gatewayConversationId || batch || !list.length) return;
+    if (!supportsFolders || batch || !list.length) return;
     const capped = list.slice(0, BATCH_CAP);
     if (list.length > BATCH_CAP) alert(`الحد الأقصى ${BATCH_CAP} في المرة — هيتبعت أول ${BATCH_CAP} (حماية ضد الحظر).`);
     setBatch({ done: 0, total: capped.length });
@@ -236,7 +256,7 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
     for (let i = 0; i < capped.length; i++) {
       if (await sendOneRaw(capped[i])) ok++; else fail++;
       setBatch({ done: i + 1, total: capped.length });
-      if (i < capped.length - 1) await new Promise((r) => setTimeout(r, 3000 + Math.random() * 2000));
+      if (i < capped.length - 1) await new Promise((r) => setTimeout(r, gatewayConversationId ? 3000 + Math.random() * 2000 : 800));
     }
     setBatch(null); setSelected(new Set());
     if (fail > 0) alert(`تم إرسال ${ok} من ${capped.length} — فشل ${fail}. جرّب تاني (ممكن الرقم غير متصل أو الإرسال سريع).`);
