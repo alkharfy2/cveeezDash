@@ -634,6 +634,20 @@
       ]
     },
     {
+      "collectionGroup": "sales_whatsapp_messages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "conversationId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "timestamp",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "sales_ai_suggestions",
       "queryScope": "COLLECTION",
       "fields": [

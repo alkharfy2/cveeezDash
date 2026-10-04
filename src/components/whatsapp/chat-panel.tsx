@@ -215,6 +215,11 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   // arrives (only the latest one, so SR users aren't spammed with the whole list).
   const [srAnnouncement, setSrAnnouncement] = useState('');
   const [loading, setLoading] = useState(false);
+  // The messages listener failed (missing index, denied rules…). Rendered instead of the
+  // «لا توجد رسائل» empty state: a missing (conversationId, timestamp DESC) index on
+  // sales_whatsapp_messages once made every PromptMaster thread look empty while the
+  // messages sat in Firestore, because the error was only console-logged.
+  const [loadError, setLoadError] = useState<string | null>(null);
   // Draft is keyed by conversation and restored on mount. The panel is remounted on
   // every conversation switch (the `key` on <ChatPanel>, which stops two conversations
   // that share a phone number across channels from bleeding into each other), so
@@ -587,10 +592,18 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
         }
 
         setMessages(msgs);
+        setLoadError(null);
         setLoading(false);
       },
       (error) => {
         console.error('Error listening to messages:', error);
+        setLoadError(
+          error.code === 'failed-precondition'
+            ? 'فهرس قاعدة البيانات ناقص لهذه القناة — بلّغ الإدارة'
+            : error.code === 'permission-denied'
+              ? 'ليس لديك صلاحية لعرض رسائل هذه المحادثة'
+              : 'تعذّر تحميل الرسائل — أعد تحميل الصفحة',
+        );
         setLoading(false);
       }
     );
@@ -2683,6 +2696,11 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 <Skeleton className="h-12 w-48 rounded-lg" />
               </div>
             ))}
+          </div>
+        ) : messages.length === 0 && loadError ? (
+          <div className="flex flex-col items-center justify-center h-full text-destructive text-sm py-20 gap-1 text-center">
+            <span className="font-medium">تعذّر تحميل الرسائل</span>
+            <span className="text-xs text-muted-foreground">{loadError}</span>
           </div>
         ) : messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-muted-foreground text-sm py-20 gap-3">
