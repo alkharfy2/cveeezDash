@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { rateLimit } from '@/lib/rate-limiter';
 import { generateMessengerSuggestion } from '@/lib/messenger/ai-suggestion';
+import { getDb } from '@/lib/whatsapp/db';
+import { isAiEnabledBrand } from '@/lib/gateway/brands';
 
 // POST /api/messenger/ai — on-demand AI actions for Messenger.
 // Phase 2 supports `suggest-reply` (the "generate suggestion" button). Returns
@@ -22,6 +24,12 @@ export async function POST(request: NextRequest) {
 
     switch (action) {
       case 'suggest-reply': {
+        // The AI drafts as Cveeez — a page of a brand without AI (e.g. مكة ستور) would get
+        // a CV-sales reply. Legacy docs without brandId are the primary (Cveeez) page.
+        const conv = (await getDb().collection('messenger_conversations').doc(String(conversationId)).get()).data();
+        if (!isAiEnabledBrand((conv?.brandId as string | undefined) || 'cveeez')) {
+          return NextResponse.json({ error: 'اقتراحات الذكاء الاصطناعي مش مفعّلة لصفحة المحادثة دي' }, { status: 400 });
+        }
         const result = await generateMessengerSuggestion(conversationId, clientName || undefined);
         if (!result) {
           return NextResponse.json({ error: 'لا توجد رسالة واردة للرد عليها' }, { status: 400 });

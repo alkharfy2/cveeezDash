@@ -197,6 +197,10 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   // Gateway (WAHA) bubbles are tinted by the conversation's BRAND (cyan/amber/emerald/pink…)
   // so they read as a "different color" inline vs the official green/orange channels (R4).
   const gatewayBrand = channel === 'gateway' ? resolveBrand(conversation?.brandId || 'unknown', gatewayBrands) : null;
+  // Messenger is multi-page — name the page's brand when it isn't Cveeez («ماسنجر · مكة ستور»).
+  const channelLabel = channel === 'messenger' && conversation?.brandId && conversation.brandId !== 'cveeez'
+    ? `${chConfig.label} · ${resolveBrand(conversation.brandId, gatewayBrands).label}`
+    : chConfig.label;
   const [messages, setMessages] = useState<MessageItem[]>([]);
   // Phase 1 perf: only the most recent N messages are subscribed/rendered.
   // "Load older" raises this in steps instead of loading the whole history.
@@ -1398,7 +1402,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
         // محادثة البوابة بلا رقم: النوع بتاع الـPDF بيقبل undefined مش null.
         conversation: { ...conversation, clientPhone: conversation.clientPhone ?? undefined },
         messages: all,
-        channelLabel: chConfig.label,
+        channelLabel,
         brandColor: chConfig.color,
         onProgress: (p) => {
           const label =
@@ -1933,7 +1937,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               </h3>
               {channel !== 'cveeez' && (
                 <span className={cn('px-1 py-0 rounded text-[8px] font-medium shrink-0', chConfig.badgeClass)}>
-                  {chConfig.label}
+                  {channelLabel}
                 </span>
               )}
             </div>
@@ -2082,7 +2086,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   </span>
                 ) : chConfig && channel !== 'cveeez' && (
                   <span className={cn('px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 shadow-sm', chConfig.badgeClass)}>
-                    {chConfig.label}
+                    {channelLabel}
                   </span>
                 )}
                 {!windowExpired ? (

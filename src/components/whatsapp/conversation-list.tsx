@@ -1063,6 +1063,9 @@ function ConversationListImpl({
                       ) : chConfig && (
                         <span className={cn('px-1.5 py-0 rounded text-[9px] font-medium shrink-0', chConfig.badgeClass)}>
                           {chConfig.label}
+                          {/* Messenger is multi-page — name the page's brand when it isn't Cveeez. */}
+                          {conv.channel === 'messenger' && conv.brandId && conv.brandId !== 'cveeez'
+                            ? ` · ${resolveBrand(conv.brandId, gatewayBrands).label}` : ''}
                         </span>
                       )}
                     </div>

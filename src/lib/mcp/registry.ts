@@ -1196,6 +1196,8 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
       unreadCount: 'number',
       messageCount: 'number',
       source: "'messenger'",
+      pageId: "string? — the Facebook Page the thread is on (multi-page); missing = the Cveeez page",
+      brandId: "string? — that page's brand, e.g. 'makkah-store'; missing = 'cveeez'",
       serviceWindowExpiresAt: 'Timestamp (+24h)',
       status: "'active'",
     },

@@ -5,6 +5,8 @@ import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
 import { sendMessengerAttachmentSmart, type MessengerAttachmentType } from '@/lib/messenger-api';
 import { isSendpulseConfigured, resolveSpContactId, sendSpImage, sendSpFile } from '@/lib/messenger/sendpulse';
 import { saveOutboundMessengerMessage } from '@/lib/messenger/save-message';
+import { pageForConversation } from '@/lib/messenger/pages';
+import { getDb } from '@/lib/whatsapp/db';
 import { requireOperator } from '@/lib/api-auth';
 import { rateLimit } from '@/lib/rate-limiter';
 import type { WhatsAppMessageType } from '@/lib/types';
@@ -40,6 +42,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'معرّف المستلم (PSID) غير صالح' }, { status: 400 });
     }
 
+    // Send from the conversation's own page (a PSID is page-scoped).
+    const convSnap = await getDb().collection('messenger_conversations').doc(to).get();
+    const page = await pageForConversation(convSnap.data());
+    if (!page) {
+      return NextResponse.json({ error: 'صفحة المحادثة دي مش مربوطة بالداشبورد' }, { status: 409 });
+    }
+
     const mapping = ATTACHMENT_MAP[mediaType] || ATTACHMENT_MAP.document;
 
     const buffer = Buffer.from(await file.arrayBuffer());
@@ -58,15 +67,15 @@ export async function POST(request: NextRequest) {
 
     const publicUrl = `${R2_PUBLIC_URL}/${key}`;
 
-    // Prefer the SendPulse bridge (works for real customers pre-review).
+    // Prefer the SendPulse bridge (works for real customers pre-review) — primary page only.
     let messageId: string;
-    const spContactId = isSendpulseConfigured() ? await resolveSpContactId(to).catch(() => null) : null;
+    const spContactId = page.primary && isSendpulseConfigured() ? await resolveSpContactId(to).catch(() => null) : null;
     if (spContactId) {
       if (mapping.att === 'image') await sendSpImage(spContactId, publicUrl);
       else await sendSpFile(spContactId, publicUrl);
       messageId = `sp_out_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
     } else {
-      messageId = await sendMessengerAttachmentSmart(to, publicUrl, mapping.att);
+      messageId = await sendMessengerAttachmentSmart(to, publicUrl, mapping.att, page.pageId);
     }
 
     await saveOutboundMessengerMessage({
@@ -75,6 +84,8 @@ export async function POST(request: NextRequest) {
       content: { mediaUrl: publicUrl, fileName: file.name, mimeType: file.type },
       messageId,
       sentBy: op.uid,
+      pageId: page.pageId,
+      brandId: page.brandId,
     });
 
     return NextResponse.json({ success: true, messageId, url: publicUrl });

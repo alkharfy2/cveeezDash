@@ -6,18 +6,26 @@
 // for fresh inbound texts. Once App Review passes, webhooks take over and this
 // poll becomes a no-op safety net (everything it sees will already exist).
 //
-// Cost discipline (see working principles): throttled via a single state doc
-// (default every 3 min), reads only the newest conversations, and stops early
-// once it reaches conversations older than the previous poll.
+// Multi-page: every page in the registry (src/lib/messenger/pages.ts) is polled with
+// its own token and its own throttle state. The primary page keeps the original
+// `messenger_meta/poll_state` doc; extra pages use `poll_state_<pageId>`.
+//
+// Cost discipline (see working principles): throttled per page (default every 3 min)
+// — first in memory, so the WhatsApp-webhook piggyback doesn't read the state doc on
+// every call — reads only the newest conversations, and stops early once it reaches
+// conversations older than the previous poll.
 
 import { getDb, Timestamp, FieldValue } from '../whatsapp/db';
+import { getMessengerPages, getMessengerPageToken, type MessengerPage } from './pages';
+import { isAiEnabledBrand } from '../gateway/brands';
 
 const GRAPH = () =>
   `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || 'v22.0'}`;
-const PAGE_ID = () => (process.env.MESSENGER_PAGE_ID || '').trim();
-const PAGE_TOKEN = () => (process.env.MESSENGER_PAGE_ACCESS_TOKEN || '').trim();
 
 const POLL_INTERVAL_MS = 3 * 60 * 1000; // throttle between polls
+// The VPS cron fires every 3 min exactly; a throttle of exactly 3 min made every other
+// tick land a few ms short and skip (→ effectively 6 min). Leave a margin.
+const THROTTLE_MS = POLL_INTERVAL_MS - 20 * 1000;
 const OVERLAP_MS = 60 * 1000; // small overlap so border messages aren't missed
 const WINDOW_24H_MS = 24 * 60 * 60 * 1000;
 
@@ -28,37 +36,91 @@ interface GraphMessage {
   from?: { id?: string; name?: string };
 }
 
+type PollResult = { importedMessages: number; importedConversations: number; skipped: boolean };
+
+// Last poll claimed by THIS process, per page. Cross-process truth stays in Firestore.
+const memLastPoll = new Map<string, number>();
+
 export async function pollMessengerInbox(opts?: {
   force?: boolean;
-}): Promise<{ importedMessages: number; importedConversations: number; skipped: boolean }> {
-  if (!PAGE_ID() || !PAGE_TOKEN()) return { importedMessages: 0, importedConversations: 0, skipped: true };
-  if (process.env.MESSENGER_POLL_DISABLED === 'true') return { importedMessages: 0, importedConversations: 0, skipped: true };
+}): Promise<PollResult & { pages: Record<string, PollResult> }> {
+  const total: PollResult & { pages: Record<string, PollResult> } = {
+    importedMessages: 0,
+    importedConversations: 0,
+    skipped: true,
+    pages: {},
+  };
+  if (process.env.MESSENGER_POLL_DISABLED === 'true') return total;
+
+  for (const page of await getMessengerPages()) {
+    let r: PollResult;
+    try {
+      r = await pollPage(page, opts?.force === true);
+    } catch (e) {
+      console.error(`[messenger-poll] page ${page.pageId} failed (non-fatal):`, e);
+      r = { importedMessages: 0, importedConversations: 0, skipped: false };
+    }
+    total.pages[page.name || page.pageId] = r;
+    total.importedMessages += r.importedMessages;
+    total.importedConversations += r.importedConversations;
+    if (!r.skipped) total.skipped = false;
+  }
+  return total;
+}
+
+async function pollPage(page: MessengerPage, force: boolean): Promise<PollResult> {
+  const PAGE_ID = page.pageId;
+  const none = (skipped: boolean): PollResult => ({ importedMessages: 0, importedConversations: 0, skipped });
+
+  if (!force && Date.now() - (memLastPoll.get(PAGE_ID) || 0) < THROTTLE_MS) return none(true);
+
+  const token = await getMessengerPageToken(page);
+  if (!token) return none(true);
 
   const db = getDb();
-  const stateRef = db.collection('messenger_meta').doc('poll_state');
+  const stateRef = db.collection('messenger_meta').doc(page.primary ? 'poll_state' : `poll_state_${PAGE_ID}`);
   const stateSnap = await stateRef.get();
-  const lastPollMs = stateSnap.exists
-    ? (stateSnap.data()?.lastPollAt as { toMillis?: () => number } | undefined)?.toMillis?.() || 0
-    : 0;
+  const toMs = (v: unknown) => (v as { toMillis?: () => number } | undefined)?.toMillis?.() || 0;
+  const lastPollMs = toMs(stateSnap.data()?.lastPollAt);
+  // The cutoff comes from the last poll that actually READ the inbox. A failed Graph call
+  // still claims the throttle slot below; when it also moved the cutoff, a message that
+  // arrived just before it fell behind the next poll's cutoff and was never imported.
+  // State docs from before this field existed fall back to lastPollAt (the old behavior).
+  const lastSuccessMs = toMs(stateSnap.data()?.lastSuccessAt) || lastPollMs;
 
-  if (!opts?.force && Date.now() - lastPollMs < POLL_INTERVAL_MS) {
-    return { importedMessages: 0, importedConversations: 0, skipped: true };
+  if (!force && Date.now() - lastPollMs < THROTTLE_MS) {
+    memLastPoll.set(PAGE_ID, lastPollMs); // another process polled — no need to re-read for a while
+    return none(true);
   }
   // Claim the slot first so concurrent webhook piggybacks don't double-poll.
-  await stateRef.set({ lastPollAt: Timestamp.now() }, { merge: true });
+  memLastPoll.set(PAGE_ID, Date.now());
+  const claimedAt = Timestamp.now();
+  await stateRef.set({ lastPollAt: claimedAt, pageId: PAGE_ID }, { merge: true });
 
   const url =
-    `${GRAPH()}/${PAGE_ID()}/conversations?platform=messenger` +
+    `${GRAPH()}/${PAGE_ID}/conversations?platform=messenger` +
     `&fields=updated_time,unread_count,participants,messages.limit(10){message,from,created_time,id}` +
-    `&limit=15&access_token=${PAGE_TOKEN()}`;
-  const res = await fetch(url);
-  const json = await res.json();
+    `&limit=15&access_token=${encodeURIComponent(token)}`;
+  const readInbox = async () => (await fetch(url)).json();
+  let json = await readInbox();
+  // Meta intermittently answers this exact query with "Unsupported request - method type:
+  // get" (Oct-2026: ~1 poll in 4 on the Cveeez page, a different sub-field each time) —
+  // a second try a moment later usually goes through.
   if (json.error) {
-    console.error('[messenger-poll] Graph error:', json.error?.message);
-    return { importedMessages: 0, importedConversations: 0, skipped: false };
+    await new Promise((r) => setTimeout(r, 2000));
+    json = await readInbox();
+  }
+  if (json.error) {
+    console.error(`[messenger-poll] Graph error (page ${PAGE_ID}):`, json.error?.message);
+    return none(false);
   }
 
-  const cutoffMs = lastPollMs > 0 ? lastPollMs - OVERLAP_MS : 0;
+  // The AI drafts as Cveeez — pages of brands without AI (e.g. مكة ستور) get no draft.
+  const aiEnabled = isAiEnabledBrand(page.brandId);
+  const cutoffMs = lastSuccessMs > 0 ? lastSuccessMs - OVERLAP_MS : 0;
+  // First poll of a newly connected page imports its recent history — old threads
+  // shouldn't all light up as unread.
+  const backfill = lastSuccessMs === 0;
   let importedMessages = 0;
   let importedConversations = 0;
 
@@ -69,7 +131,7 @@ export async function pollMessengerInbox(opts?: {
     if (cutoffMs && updatedMs <= cutoffMs) break;
 
     const participants: Array<{ id: string; name?: string }> = conv.participants?.data || [];
-    const customer = participants.find((p) => p.id !== PAGE_ID());
+    const customer = participants.find((p) => p.id !== PAGE_ID);
     if (!customer) continue;
     const psid = customer.id;
     const clientName = customer.name || '';
@@ -93,14 +155,15 @@ export async function pollMessengerInbox(opts?: {
       const ts = Timestamp.fromDate(new Date(m.created_time));
       await msgRef.set({
         conversationId: psid,
-        from: direction === 'inbound' ? psid : PAGE_ID(),
-        to: direction === 'inbound' ? PAGE_ID() : psid,
+        from: direction === 'inbound' ? psid : PAGE_ID,
+        to: direction === 'inbound' ? PAGE_ID : psid,
         direction,
         type: 'text' as const,
         content: { text: m.message || '[مرفق]' },
         status: direction === 'inbound' ? ('delivered' as const) : ('sent' as const),
         timestamp: ts,
-        metadata: { psid, polled: true },
+        metadata: { psid, polled: true, pageId: PAGE_ID },
+        brandId: page.brandId,
         createdAt: ts,
       });
       importedMessages++;
@@ -126,6 +189,8 @@ export async function pollMessengerInbox(opts?: {
       lastMessageDirection: lastDirection,
       status: 'active',
       source: 'messenger',
+      pageId: PAGE_ID,
+      brandId: page.brandId,
       isInServiceWindow: inWindow,
       serviceWindowExpiresAt: inWindow ? Timestamp.fromMillis(lastInboundMs + WINDOW_24H_MS) : null,
       updatedAt: Timestamp.now(),
@@ -145,7 +210,7 @@ export async function pollMessengerInbox(opts?: {
     } else {
       await convRef.set({
         ...base,
-        unreadCount: lastDirection === 'inbound' ? newInThisConv : 0,
+        unreadCount: lastDirection === 'inbound' && !(backfill && !inWindow) ? newInThisConv : 0,
         messageCount: msgs.length,
         firstMessageAt: Timestamp.fromDate(new Date(msgs[0].created_time)),
         createdAt: Timestamp.fromDate(new Date(msgs[0].created_time)),
@@ -155,7 +220,7 @@ export async function pollMessengerInbox(opts?: {
     }
 
     // Draft a Co-Pilot suggestion for the newest fresh inbound text.
-    if (latestNewInbound && lastDirection === 'inbound') {
+    if (aiEnabled && latestNewInbound && lastDirection === 'inbound') {
       try {
         const { generateAndSaveMessengerSuggestion } = await import('./ai-suggestion');
         await generateAndSaveMessengerSuggestion(psid, latestNewInbound.mid, clientName);
@@ -165,5 +230,7 @@ export async function pollMessengerInbox(opts?: {
     }
   }
 
+  // Only now does the next poll's cutoff move (see lastSuccessMs above).
+  await stateRef.set({ lastSuccessAt: claimedAt }, { merge: true });
   return { importedMessages, importedConversations, skipped: false };
 }

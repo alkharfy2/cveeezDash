@@ -38,8 +38,12 @@ export async function saveInboundMessengerMessage(params: {
   attachments?: InboundAttachment[];
   timestampMs?: number;
   pageId?: string;
+  /** Brand of the page (src/lib/messenger/pages.ts). Omitted = the primary page's 'cveeez'. */
+  brandId?: string;
 }): Promise<void> {
   const { psid, mid } = params;
+  const pageId = params.pageId || (process.env.MESSENGER_PAGE_ID || '').trim();
+  const brandId = params.brandId || 'cveeez';
   if (!psid || !mid) return;
 
   const db = getDb();
@@ -67,13 +71,14 @@ export async function saveInboundMessengerMessage(params: {
   await msgRef.set({
     conversationId: psid,
     from: psid,
-    to: params.pageId || (process.env.MESSENGER_PAGE_ID || '').trim(),
+    to: pageId,
     direction: 'inbound' as const,
     type,
     content: stripUndefined(content),
     status: 'delivered' as const,
     timestamp: msgTimestamp,
     metadata: { psid, pageId: params.pageId || null },
+    brandId,
     createdAt: now,
   });
 
@@ -91,11 +96,13 @@ export async function saveInboundMessengerMessage(params: {
       isInServiceWindow: true,
       serviceWindowExpiresAt: Timestamp.fromMillis(Date.now() + WINDOW_24H_MS),
       status: 'active',
+      pageId,
+      brandId,
       updatedAt: now,
     });
   } else {
     // First message from this PSID — fetch the display name + avatar once.
-    const profile = await getMessengerProfile(psid);
+    const profile = await getMessengerProfile(psid, pageId);
     await convRef.set({
       clientName: profile.name || '',
       clientPhone: psid, // PSID doubles as the outbound recipient id
@@ -108,6 +115,8 @@ export async function saveInboundMessengerMessage(params: {
       messageCount: 1,
       firstMessageAt: now,
       source: 'messenger',
+      pageId,
+      brandId,
       isInServiceWindow: true,
       serviceWindowExpiresAt: Timestamp.fromMillis(Date.now() + WINDOW_24H_MS),
       createdAt: now,
@@ -123,16 +132,21 @@ export async function saveOutboundMessengerMessage(data: {
   messageId: string;
   sentBy: string;
   clientName?: string;
+  /** The conversation's page (src/lib/messenger/pages.ts). Omitted = the primary page. */
+  pageId?: string;
+  brandId?: string;
 }): Promise<void> {
   const db = getDb();
   const now = Timestamp.now();
   const psid = data.to;
+  const pageId = data.pageId || (process.env.MESSENGER_PAGE_ID || '').trim();
+  const brandId = data.brandId || 'cveeez';
 
   const sentByName = await resolveSenderName(data.sentBy);
 
   await db.collection(MSG_COLLECTION).doc(data.messageId).set({
     conversationId: psid,
-    from: (process.env.MESSENGER_PAGE_ID || '').trim(),
+    from: pageId,
     to: psid,
     direction: 'outbound' as const,
     type: data.type,
@@ -142,6 +156,7 @@ export async function saveOutboundMessengerMessage(data: {
     ...(sentByName ? { sentByName } : {}),
     timestamp: now,
     metadata: { psid },
+    brandId,
     createdAt: now,
   });
 
@@ -178,6 +193,8 @@ export async function saveOutboundMessengerMessage(data: {
       firstMessageAt: now,
       firstResponseAt: now,
       source: 'messenger',
+      pageId,
+      brandId,
       isInServiceWindow: false,
       createdAt: now,
       updatedAt: now,

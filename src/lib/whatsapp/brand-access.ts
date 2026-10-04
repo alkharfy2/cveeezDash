@@ -1,9 +1,9 @@
 // Per-brand access control for the WhatsApp inbox (official + gateway).
 //
 // A "brand" is the unifying unit across the per-channel collections:
-//   cveeez brand    = whatsapp_conversations (official Meta) + messenger_conversations + gateway (brandId 'cveeez')
+//   cveeez brand    = whatsapp_conversations (official Meta) + Cveeez-page messenger_conversations + gateway (brandId 'cveeez')
 //   promptmaster    = sales_whatsapp_conversations (official) + gateway (brandId 'promptmaster')
-//   makkah-store /   = gateway-only (brandId)
+//   makkah-store    = gateway (brandId) + its own Facebook page's messenger_conversations (brandId)
 //   wazaef / …
 //
 // Each moderator has an optional allowedBrands[] on their user doc. Empty/missing = ALL brands
@@ -16,7 +16,10 @@ const MANAGER_ROLES = new Set(['admin', 'team_leader', 'moderator_manager']);
 export function conversationBrand(channel: string | undefined | null, brandId?: string | null): string {
   if (channel === 'gateway') return brandId || 'unknown';
   if (channel === 'promptmaster') return 'promptmaster';
-  // cveeez official AND messenger both roll up to the cveeez brand.
+  // Messenger is multi-page: each page's conversations carry its brandId
+  // (src/lib/messenger/pages.ts). Docs from before that have none → the Cveeez page.
+  if (channel === 'messenger') return brandId || 'cveeez';
+  // cveeez official rolls up to the cveeez brand.
   return 'cveeez';
 }
 

@@ -516,10 +516,10 @@ export interface BrandActivityRow {
   uid: string; name: string; msgsReplied: number; conversations: number; activeConvs: number;
 }
 
-// A brand's OFFICIAL (non-gateway) collections — the whole collection IS that brand. The gateway
-// is always added on top, filtered by brandId === brand. Brands absent here are gateway-only.
+// A brand's OFFICIAL (non-gateway) collections — the whole collection IS that brand. Messenger
+// (multi-page) and the gateway are always added on top, filtered by the doc's brandId.
 const BRAND_OFFICIAL: Record<string, { msgCols: string[]; convCols: string[] }> = {
-  cveeez: { msgCols: ['whatsapp_messages', 'messenger_messages'], convCols: ['whatsapp_conversations', 'messenger_conversations'] },
+  cveeez: { msgCols: ['whatsapp_messages'], convCols: ['whatsapp_conversations'] },
   promptmaster: { msgCols: ['sales_whatsapp_messages'], convCols: ['sales_whatsapp_conversations'] },
 };
 
@@ -543,6 +543,12 @@ export async function aggregateBrandActivity(
     const snap = await db.collection(col).where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<=', endTs).get().catch(empty);
     for (const d of snap.docs) { const c = d.data(); addConv(c.assignedModerator, c.status === 'active'); }
   }
+  // Messenger pages of this brand (src/lib/messenger/pages.ts) — docs from before multi-page
+  // support carry no brandId and are all the Cveeez page's.
+  const mm = await db.collection('messenger_messages').where('timestamp', '>=', startTs).where('timestamp', '<=', endTs).get().catch(empty);
+  for (const d of mm.docs) { const m = d.data(); if (m.direction === 'outbound' && (m.brandId || 'cveeez') === brand) addMsg(m.sentBy); }
+  const mc = await db.collection('messenger_conversations').where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<=', endTs).get().catch(empty);
+  for (const d of mc.docs) { const c = d.data(); if ((c.brandId || 'cveeez') === brand) addConv(c.assignedModerator, c.status === 'active'); }
   // Gateway numbers of this brand.
   const gm = await db.collection('gateway_messages').where('timestamp', '>=', startTs).where('timestamp', '<=', endTs).get().catch(empty);
   for (const d of gm.docs) { const m = d.data(); if (m.direction === 'outbound' && m.brandId === brand) addMsg(m.sentBy); }

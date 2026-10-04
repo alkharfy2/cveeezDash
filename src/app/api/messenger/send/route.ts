@@ -14,6 +14,8 @@ import {
   sendSpTyping,
 } from '@/lib/messenger/sendpulse';
 import { saveOutboundMessengerMessage } from '@/lib/messenger/save-message';
+import { pageForConversation } from '@/lib/messenger/pages';
+import { getDb } from '@/lib/whatsapp/db';
 import { requireOperator } from '@/lib/api-auth';
 import { rateLimit } from '@/lib/rate-limiter';
 import type { WhatsAppMessageType } from '@/lib/types';
@@ -40,10 +42,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'معرّف المستلم (PSID) غير صالح' }, { status: 400 });
     }
 
+    // A PSID only exists on the page that scoped it — reply from the conversation's
+    // own page (src/lib/messenger/pages.ts). Docs without `pageId` = the primary page.
+    const convSnap = await getDb().collection('messenger_conversations').doc(String(to)).get();
+    const page = await pageForConversation(convSnap.data());
+    if (!page) {
+      return NextResponse.json({ error: 'صفحة المحادثة دي مش مربوطة بالداشبورد' }, { status: 409 });
+    }
+
     // SendPulse bridge: while our own app awaits pages_messaging review, sends
     // to real customers only work through SendPulse's approved app. Resolve the
     // SendPulse contact id for this PSID; when available, prefer that path.
-    const spContactId = isSendpulseConfigured() && type !== 'reaction'
+    // The SendPulse bot is bound to the primary page only.
+    const spContactId = page.primary && isSendpulseConfigured() && type !== 'reaction'
       ? await resolveSpContactId(to).catch(() => null)
       : null;
 
@@ -51,7 +62,7 @@ export async function POST(request: NextRequest) {
     if (type === 'typing') {
       try {
         if (spContactId) await sendSpTyping(spContactId);
-        else await sendMessengerTypingOn(to);
+        else await sendMessengerTypingOn(to, page.pageId);
       } catch { /* best-effort */ }
       return NextResponse.json({ success: true });
     }
@@ -73,7 +84,7 @@ export async function POST(request: NextRequest) {
           await sendSpText(spContactId, content.text);
           messageId = `sp_out_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
         } else {
-          messageId = await sendMessengerTextSmart(to, content.text);
+          messageId = await sendMessengerTextSmart(to, content.text, page.pageId);
         }
         break;
 
@@ -85,14 +96,14 @@ export async function POST(request: NextRequest) {
           await sendSpImage(spContactId, content.imageUrl);
           messageId = `sp_out_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
         } else {
-          messageId = await sendMessengerAttachmentSmart(to, content.imageUrl, 'image');
+          messageId = await sendMessengerAttachmentSmart(to, content.imageUrl, 'image', page.pageId);
         }
         // Messenger sends the image as a standalone attachment — deliver any
         // caption as a follow-up text bubble.
         if (content.caption) {
           try {
             if (spContactId) await sendSpText(spContactId, content.caption);
-            else await sendMessengerTextSmart(to, content.caption);
+            else await sendMessengerTextSmart(to, content.caption, page.pageId);
           } catch { /* non-fatal */ }
         }
         break;
@@ -111,6 +122,8 @@ export async function POST(request: NextRequest) {
       messageId,
       sentBy: op.uid,
       clientName,
+      pageId: page.pageId,
+      brandId: page.brandId,
     });
 
     return NextResponse.json({ success: true, messageId });

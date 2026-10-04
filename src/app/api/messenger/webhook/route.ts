@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { after } from 'next/server';
 import crypto from 'crypto';
 import { saveInboundMessengerMessage } from '@/lib/messenger/save-message';
+import { findMessengerPage } from '@/lib/messenger/pages';
+import { isAiEnabledBrand } from '@/lib/gateway/brands';
 import { isAutoTranscribeDisabled } from '@/lib/transcribe-message';
 
 // GET /api/messenger/webhook — Webhook Verification (Meta sends this once)
@@ -64,6 +66,14 @@ export async function POST(request: NextRequest) {
   }
 
   for (const entry of body.entry || []) {
+    // One app webhook serves every connected page; entry.id says which. A page that
+    // isn't in the registry (src/lib/messenger/pages.ts) has no brand and no token to
+    // reply with, so its messages are dropped rather than filed under the wrong brand.
+    const page = await findMessengerPage(entry.id ? String(entry.id) : null);
+    if (!page) {
+      console.warn(`Messenger Webhook: page ${entry.id} is not connected — skipped`);
+      continue;
+    }
     for (const messaging of entry.messaging || []) {
       const msg = messaging.message;
       // Skip echoes of our own outbound sends, plus delivery/read receipts and
@@ -86,7 +96,8 @@ export async function POST(request: NextRequest) {
           text: msg.text,
           attachments,
           timestampMs: messaging.timestamp,
-          pageId: entry.id,
+          pageId: page.pageId,
+          brandId: page.brandId,
         });
       } catch (err) {
         console.error('Messenger inbound save failed:', err);
@@ -122,14 +133,18 @@ export async function POST(request: NextRequest) {
       }
 
       // Co-Pilot: draft an AI suggestion for this inbound text message (after the
-      // 200 response, non-blocking). Suggestion-only — never auto-sends.
+      // 200 response, non-blocking). Suggestion-only — never auto-sends. The AI speaks
+      // as Cveeez, so pages of brands without AI (e.g. مكة ستور) get no draft.
       if (msg.text) {
+        const aiEnabled = isAiEnabledBrand(page.brandId);
         after(async () => {
-          try {
-            const { generateAndSaveMessengerSuggestion } = await import('@/lib/messenger/ai-suggestion');
-            await generateAndSaveMessengerSuggestion(psid, mid);
-          } catch (e) {
-            console.error('Messenger suggestion scheduling failed (non-fatal):', e);
+          if (aiEnabled) {
+            try {
+              const { generateAndSaveMessengerSuggestion } = await import('@/lib/messenger/ai-suggestion');
+              await generateAndSaveMessengerSuggestion(psid, mid);
+            } catch (e) {
+              console.error('Messenger suggestion scheduling failed (non-fatal):', e);
+            }
           }
           // Heat classification so the inbox heat filter works on messenger too.
           try {
