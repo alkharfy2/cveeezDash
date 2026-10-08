@@ -1,4 +1,5 @@
 'use client';
+import { extractCoordinates } from '@/lib/attendance/location-ref';
 
 import React, { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
@@ -60,6 +61,8 @@ export default function EditUserPage() {
     attendanceTrack: true, // تتبّع الحضور
     attendancePolicy: 'hybrid' as 'office_only' | 'hybrid', // سياسة المكتب/البيت الشهرية
     // ── نظام أغسطس 2026 ──
+    officeMapUrl: '',
+    homeMapUrl: '',
     attendanceRequireLocation: false,       // التحقق من موقع الحضور بالـGPS
     attendanceAllowedLocationIds: [] as string[], // الأماكن المسموح التسجيل منها (فاضية = أي مكان)
     /**
@@ -143,6 +146,8 @@ export default function EditUserPage() {
             userData.attendanceProfile?.track ??
             (userData.role === 'moderator' || userData.role === 'designer'),
           attendancePolicy: userData.attendanceProfile?.policy === 'office_only' ? 'office_only' : 'hybrid',
+          officeMapUrl: userData.attendanceProfile?.officeMapUrl || '',
+          homeMapUrl: userData.attendanceProfile?.homeMapUrl || '',
           attendanceRequireLocation: userData.attendanceProfile?.requireLocation === true,
           attendanceAllowedLocationIds: userData.attendanceProfile?.allowedLocationIds || [],
           // رقم مخزّن = تجاوز صريح؛ null/مش موجود = تلقائي من الشيفت.
@@ -217,15 +222,16 @@ export default function EditUserPage() {
       const attendanceRoles = ['moderator', 'designer', 'team_leader', 'moderator_manager', 'designer_manager'];
       updateData.attendanceProfile = attendanceRoles.includes(formData.role)
         ? {
+            ...user?.attendanceProfile,
             mode: formData.attendanceMode,
+            officeMapUrl: formData.officeMapUrl.trim(),
+            homeMapUrl: formData.homeMapUrl.trim(),
+            homeLocation: extractCoordinates(formData.homeMapUrl) ?? null,
             track: formData.attendanceTrack,
             policy: formData.attendancePolicy,
             requireLocation: formData.attendanceRequireLocation,
-            // الأماكن بتتحفظ بس لما التحقق بالـGPS مفعّل — قايمة أماكن على موظف
-            // مالوش تحقق أصلاً بتبان كأنها بتعمل حاجة وهي مالهاش أي أثر.
-            allowedLocationIds: formData.attendanceRequireLocation
-              ? formData.attendanceAllowedLocationIds
-              : [],
+            // Keep configured homes even when office GPS verification is disabled.
+            allowedLocationIds: formData.attendanceAllowedLocationIds,
             // null = تلقائي حسب الشيفت. رقم = تجاوز صريح (والصفر تجاوز صريح كمان،
             // وهو الطريقة الوحيدة لقفل الخاصية عن موظف معيّن).
             onScreenTargetHours: formData.attendanceTargetHoursMode === 'auto'
@@ -538,6 +544,15 @@ export default function EditUserPage() {
                   <span className="text-sm">التحقق من موقع الحضور بالـGPS</span>
                 </label>
 
+                <div className="space-y-2">
+                  <Label>رابط موقع المكتب</Label>
+                  <Input value={formData.officeMapUrl} onChange={e => setFormData(f => ({ ...f, officeMapUrl: e.target.value }))} />
+                  <Label>رابط موقع البيت</Label>
+                  <Input value={formData.homeMapUrl} onChange={e => setFormData(f => ({ ...f, homeMapUrl: e.target.value }))} />
+                  {formData.homeMapUrl && !extractCoordinates(formData.homeMapUrl) && (
+                    <p className="text-xs text-amber-600">استخدم رابط خرائط كامل يحتوي على الإحداثيات؛ الروابط المختصرة لا يمكن استخراج الموقع منها.</p>
+                  )}
+                </div>
                 {formData.attendanceRequireLocation && (
                   <div className="space-y-1.5 rounded-lg border p-3 bg-slate-50 dark:bg-slate-900/40">
                     <Label className="text-sm">الأماكن المسموح التسجيل منها</Label>

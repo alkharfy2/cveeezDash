@@ -175,8 +175,7 @@ export default function AttendancePage() {
   const rows = useMemo(() => {
     return (staff || []).map((s) => {
       const doc = docs[s.uid];
-      // No doc yet: distinguish "لم يسجّل" from a staff member with no WhatsApp on file
-      // (the sweep structurally can't remind/absent them — surface it so managers notice).
+      // Missing WhatsApp affects reminders only; the sweep still evaluates attendance.
       const status: Status = (doc?.status as Status) || (s.noPhone ? 'no_phone' : 'none');
       return { ...s, status, checkInMs: tsMs(doc?.checkInAt), late: !!doc?.late, lateMinutes: doc?.lateMinutes || 0 };
     });
@@ -185,8 +184,9 @@ export default function AttendancePage() {
   const summary = useMemo(() => {
     const c = { present: 0, late: 0, leave: 0, emergency: 0, absent: 0, none: 0, noPhone: 0 } as Record<string, number>;
     for (const r of rows) {
+      if (r.late === true) c.late++;
       if (r.status === 'present_offline' || r.status === 'present_online') c.present++;
-      else if (r.status === 'late_extended') c.late++;
+
       else if (r.status === 'leave_planned') c.leave++;
       else if (r.status === 'emergency') c.emergency++;
       else if (r.status === 'absent') c.absent++;

@@ -25,9 +25,11 @@ const ERROR_AR: Record<string, string> = {
   'appeal-future-day': 'مينفعش تتظلّم على يوم لسه ماجاش.',
 };
 
-export function LeaveRequestDialog({ kind }: { kind: 'leave' | 'appeal' }) {
+export function LeaveRequestDialog({ kind, open: controlledOpen, onOpenChange }: { kind: 'leave' | 'appeal'; open?: boolean; onOpenChange?: (open: boolean) => void }) {
   const { toast } = useToast();
-  const [open, setOpen] = useState(false);
+  const [localOpen, setLocalOpen] = useState(false);
+  const open = controlledOpen ?? localOpen;
+  const setOpen = onOpenChange ?? setLocalOpen;
   const [from, setFrom] = useState(businessYmd());
   const [to, setTo] = useState(businessYmd());
   const [reason, setReason] = useState('');

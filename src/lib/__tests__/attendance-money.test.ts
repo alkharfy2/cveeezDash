@@ -254,12 +254,12 @@ ok('«معذور» بيصفّر اليوم وبيطلعه من عدّاد الت
   assert.strictEqual(r.totals.excusedCount, 1);
 });
 
-ok('الإجازة والطوارئ مفيهمش خصم', () => {
+ok('الإجازة المعتمدة فقط بلا خصم؛ الطوارئ تحتاج قرار الإدارة', () => {
   const r = computeMonthDeductions({
-    days: [day('2026-09-01', { status: 'leave_planned' }), day('2026-09-02', { status: 'emergency' })],
+    days: [day('2026-10-10', { status: 'leave_planned' }), day('2026-10-11', { status: 'emergency' })],
     settings: S,
   });
-  assert.strictEqual(r.totals.totalDays, 0);
+  assert.strictEqual(r.totals.totalDays, 2);
 });
 
 ok('قفل النظام بيمنع الفلوس بس — الأيام والتأخير بيفضلوا محسوبين للمراقبة', () => {

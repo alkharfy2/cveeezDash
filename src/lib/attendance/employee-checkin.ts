@@ -13,6 +13,8 @@
 // evening/night via ShiftConfig), designers + shift-less staff a fixed 10:00. A check-in is
 // on-time within GRACE, "late" (flagged) up to the cutoff, then CLOSED. Friday = off; a
 // moderator not on shift that day = off. "مد ربع ساعة" extends the on-time grace +15m.
+import { ATTENDANCE_RULES_V4_FROM } from './deductions';
+import { verifyHomeLocation } from './location-ref';
 import { after } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
@@ -23,7 +25,7 @@ import { resolveLidToPhone, sendWahaText } from '@/lib/gateway/waha-client';
 import { sendPushToUsers } from '@/lib/push-fcm';
 import { classifyAttendanceIntent, type AttendanceIntent } from './keywords';
 import { getAttendanceSettings } from './settings-service';
-import { verifyLocation, LOCATION_REASON_AR, type AttendanceSettings, type LocationVerdict } from './settings-types';
+import { LOCATION_REASON_AR, type AttendanceSettings, type LocationVerdict } from './settings-types';
 import { getShiftConfig } from '@/lib/shift-service';
 import { resolveAttendanceSession } from './resolve-session';
 import type { ShiftConfig, WeekSchedule, DayOfWeek } from '@/lib/shift-types';
@@ -159,7 +161,7 @@ async function loadStaff(force = false): Promise<{ list: StaffRef[]; byPhone: Ma
     const u = d.data() as Record<string, unknown>;
     if (u.isActive === false) return;
     const e164 = safeNormalizePhone(u.phoneNumber as string | undefined);
-    if (!e164) return;
+
     const ap = u.attendanceProfile as {
       mode?: string; track?: boolean; policy?: string;
       requireLocation?: boolean; weeklyOffDays?: DayOfWeek[]; startYmd?: string;
@@ -173,19 +175,19 @@ async function loadStaff(force = false): Promise<{ list: StaffRef[]; byPhone: Ma
       weeklyOffDays: Array.isArray(ap?.weeklyOffDays) && ap.weeklyOffDays.length > 0 ? ap.weeklyOffDays : undefined,
       requireLocation: ap?.requireLocation === true,
       startYmd: typeof ap?.startYmd === 'string' && ap.startYmd ? ap.startYmd : undefined,
-      uid: (u.uid as string) || d.id,
+      uid: d.id,
       name: (u.name as string) || 'زميلنا',
       role,
       phoneNumber: (u.phoneNumber as string) || '',
-      e164,
-      digits: e164.replace(/\D/g, ''),
+      e164: e164 || '',
+      digits: (e164 || '').replace(/\D/g, ''),
       mode,
       policy,
       shiftSchedule: u.shiftSchedule as WeekSchedule | undefined,
       tracked,
       ambiguous: false,
     });
-    phoneCount.set(e164, (phoneCount.get(e164) || 0) + 1);
+    if (e164) phoneCount.set(e164, (phoneCount.get(e164) || 0) + 1);
   });
   // Flag duplicate phones so one staff doc can't silently shadow another (a shadowed
   // employee would otherwise be marked absent daily even while actively texting).
@@ -194,7 +196,7 @@ async function loadStaff(force = false): Promise<{ list: StaffRef[]; byPhone: Ma
   for (const ref of raw) {
     ref.ambiguous = (phoneCount.get(ref.e164) || 0) > 1;
     list.push(ref);
-    byPhone.set(ref.e164, ref); // on collision the last wins, but BOTH are flagged ambiguous
+    if (ref.e164) byPhone.set(ref.e164, ref); // on collision the last wins, but BOTH are flagged ambiguous
   }
   _staffCache = { at: Date.now(), list, byPhone };
   return _staffCache;
@@ -398,6 +400,7 @@ async function recordCheckin(
   intent: AttendanceIntent,
   ctx: { ymd: string; providerMessageId: string; rawText: string; nowMs: number },
 ): Promise<CheckinOutcome> {
+  if (ctx.ymd < businessYmd(Date.now())) return { reason: 'past-day' };
   const db = getAdminDb();
   const ref = db.collection(ATTENDANCE_COLLECTION).doc(`${ctx.ymd}_${emp.uid}`);
   const snap = await ref.get();
@@ -408,6 +411,29 @@ async function recordCheckin(
     return { reason: 'duplicate' };
   }
 
+  if (intent === 'leave_planned' || intent === 'emergency') {
+    const leaveRef = db.collection('leave_requests').doc(ctx.ymd + '_' + emp.uid + '_wa');
+    await db.runTransaction(async tx => {
+      const previous = await tx.get(leaveRef);
+      if (previous.exists && previous.data()?.status !== 'pending') return;
+      tx.set(leaveRef, {
+        userId: emp.uid,
+        requestedBy: emp.uid,
+        userName: emp.name,
+        role: emp.role,
+        kind: 'leave',
+        dayCount: 1,
+        fromYmd: ctx.ymd,
+        toYmd: ctx.ymd,
+        reason: ctx.rawText || 'طلب إجازة',
+        requestedAt: ctx.nowMs,
+        createdAt: Timestamp.now(),
+        status: 'pending',
+        updatedAt: Timestamp.now(),
+      }, { merge: true });
+    });
+    return { reason: 'leave-requested', replyText: 'تم إرسال طلب الإجازة للإدارة؛ الحضور لا يتغير إلا بعد الموافقة.' };
+  }
   const now = Timestamp.now();
   const config = await getShiftConfig();
   const settings = await getAttendanceSettings();
@@ -478,10 +504,10 @@ async function recordCheckin(
         status: 'late_extended',
         lateExtendedUntilMs: until,
         // Restart the reminder cycle against the new deadline.
-        reminderSentAt: FieldValue.delete(),
-        reminderSentAtMs: FieldValue.delete(),
-        markedAbsentAt: FieldValue.delete(),
-        markedAbsentAtMs: FieldValue.delete(),
+        reminderSentAt: null,
+        reminderSentAtMs: null,
+        markedAbsentAt: null,
+        markedAbsentAtMs: null,
       },
       { merge: true },
     );
@@ -510,10 +536,10 @@ async function recordCheckin(
     ...base,
     status,
     checkInAt: (existing?.checkInAt as Timestamp | undefined) ?? now,
-    markedAbsentAt: FieldValue.delete(),
-    markedAbsentAtMs: FieldValue.delete(),
+    markedAbsentAt: null,
+    markedAbsentAtMs: null,
     late,
-    lateMinutes: late ? lateMinutes : FieldValue.delete(),
+    lateMinutes: late ? lateMinutes : null,
   };
   if (wasAbsent) write.lateCorrection = true;
   await ref.set(write, { merge: true });
@@ -554,13 +580,18 @@ export async function recordCheckinForUser(params: {
   requireLocation?: boolean;
   /** الأماكن المسموح لهذا الموظف التسجيل منها (بالـid). فاضية = أي مكان مسجّل. */
   allowedLocationIds?: string[] | null;
+  homeLocation?: { lat: number; lng: number } | null;
 }): Promise<{
   status: EmployeeAttendanceStatus; wasLateCorrection: boolean; rejected?: boolean;
   late?: boolean; lateMinutes?: number; location?: LocationVerdict;
 }> {
+  if (params.status === 'leave_planned' || params.status === 'emergency') {
+    return { status: params.status, wasLateCorrection: false, rejected: true };
+  }
   const db = getAdminDb();
   const nowMs = params.nowMs ?? Date.now();
   const ymd = businessYmd(nowMs);
+  if (ymd < businessYmd(Date.now())) return { status: params.status, wasLateCorrection: false, rejected: true };
   const ref = db.collection(ATTENDANCE_COLLECTION).doc(`${ymd}_${params.uid}`);
   const snap = await ref.get();
   const existing = snap.exists ? (snap.data() as Record<string, unknown>) : null;
@@ -583,8 +614,12 @@ export async function recordCheckinForUser(params: {
   // is inherent to browser geolocation and was accepted by the owner.)
   let locationVerdict: LocationVerdict | undefined;
   const isPresent = params.status === 'present_offline' || params.status === 'present_online';
-  if (isPresent && (params.requireLocation || params.location)) {
-    locationVerdict = verifyLocation(params.location, settings, params.allowedLocationIds);
+  if (isPresent && params.status === 'present_online') {
+    const configured = settings.locations.filter(l => params.allowedLocationIds?.includes(l.id));
+    const locations = params.homeLocation
+      ? [{ id: 'home', label: 'البيت', ...params.homeLocation, radiusMeters: 300 }]
+      : configured.map(l => ({ ...l, radiusMeters: 300 }));
+    locationVerdict = verifyHomeLocation(params.location, locations);
   }
 
   // Timing (present only): CLOSED past the cutoff → reject (don't set present).
@@ -624,22 +659,25 @@ export async function recordCheckinForUser(params: {
     source: params.source,
     checkInAt: (existing?.checkInAt as Timestamp | undefined) ?? now,
     updatedAt: now,
-    markedAbsentAt: FieldValue.delete(),
-    markedAbsentAtMs: FieldValue.delete(),
+    markedAbsentAt: null,
+    markedAbsentAtMs: null,
     late,
-    lateMinutes: late ? lateMinutes : FieldValue.delete(),
+    lateMinutes: late ? lateMinutes : null,
     history: FieldValue.arrayUnion({ at: now, intent: params.source, status: params.status, text: '' }),
   };
+  if (params.status === 'present_offline') write.locationVerdict = 'verified';
   if (shiftEndMs > 0) write.shiftEndMs = shiftEndMs; // انصراف: نهاية الشيفت المتوقّعة
   if (locationVerdict) {
-    write.locationVerified = locationVerdict.verified;
+    write.locationVerdict = locationVerdict.verified ? 'verified' : 'unverified';
+    // Unverified GPS is review evidence, never an owner-decided violation.
+    write.locationVerified = locationVerdict.verified ? true : null;
     write.locationReason = locationVerdict.reason;
-    write.locationDistanceMeters = locationVerdict.distanceMeters ?? FieldValue.delete();
-    write.locationLabel = locationVerdict.locationLabel ?? FieldValue.delete();
+    write.locationDistanceMeters = locationVerdict.distanceMeters ?? null;
+    write.locationLabel = locationVerdict.locationLabel ?? null;
     // الإحداثيات الخام بتتحفظ عشان المدير يقدر يراجع نزاع — مش عشان الحسبة.
     write.locationFix = params.location
       ? { lat: params.location.lat, lng: params.location.lng, accuracy: params.location.accuracy ?? null }
-      : FieldValue.delete();
+      : null;
   }
   if (wasAbsent) write.lateCorrection = true;
   await ref.set(write, { merge: true });
@@ -717,7 +755,7 @@ export async function recordCheckoutForUser(params: {
       workedMinutes,
       checkOutLocationFix: params.location
         ? { lat: params.location.lat, lng: params.location.lng, accuracy: params.location.accuracy ?? null }
-        : FieldValue.delete(),
+        : null,
       updatedAt: now,
       history: FieldValue.arrayUnion({ at: now, intent: params.source, status: 'checked_out', text: '' }),
     },
@@ -850,7 +888,7 @@ export async function handleAttendanceInbound(
     // check-in here is the «هدخل دلوقتي» answer and a planned leave is «إجازة
     // النهاردة» — settle today's pending shift record so it stops sitting at
     // 'pending' forever and a day-off still warns the rest of the shift.
-    const shiftOutcome = intent === 'leave_planned' ? 'off' : (intent === 'present_offline' || intent === 'present_online' || intent === 'present_generic') ? 'ready' : null;
+    const shiftOutcome = intent === 'leave_planned' ? null : (intent === 'present_offline' || intent === 'present_online' || intent === 'present_generic') ? 'ready' : null;
     if (shiftOutcome) {
       const { settleShiftFromAttendance } = await import('@/lib/whatsapp/shift-checkin');
       await settleShiftFromAttendance(emp.uid, shiftOutcome);
@@ -871,6 +909,7 @@ export interface SweepResult {
 export async function runAttendanceSweep(): Promise<SweepResult> {
   const nowMs = Date.now();
   const ymd = businessYmd(nowMs);
+  if (ymd < ATTENDANCE_RULES_V4_FROM) return { ymd, skipped: 'before-v4' };
 
   // Cheap early-exit outside every shift/designer deadline window → NO Firestore reads.
   const config = await getShiftConfig();
@@ -887,7 +926,7 @@ export async function runAttendanceSweep(): Promise<SweepResult> {
   // إجازة الأسبوع بقت لكل موظف على حدة، فالخروج المبكر العام على «الجمعة» مابقاش
   // صح — وبدونه كنا هنعمل استعلام على employee_attendance كل دقيقة يوم الإجازة.
   const tracked = list.filter(
-    (s) => s.tracked && !s.ambiguous
+    (s) => s.tracked
       && (!s.startYmd || ymd >= s.startYmd)
       && !employeeDeadline(s.role, s.shiftSchedule, ymd, config, settings, s.weeklyOffDays).off,
   );
@@ -955,7 +994,7 @@ export async function runAttendanceSweep(): Promise<SweepResult> {
       // return` اللي كانت فوق كانت بتوقّف الكنس كله — يعني مفيش غياب بيتسجّل خالص.
       if (action === 'remind') {
         const sweepSession = await resolveAttendanceSession();
-        if (sweepSession) await sendAttendanceText(sweepSession, emp.digits, buildReminderMessage(emp.name));
+        if (sweepSession && emp.digits && !emp.ambiguous) await sendAttendanceText(sweepSession, emp.digits, buildReminderMessage(emp.name));
         await sendPushToUsers({
           userIds: [emp.uid],
           title: '⏰ سجّل حضورك',
@@ -966,7 +1005,7 @@ export async function runAttendanceSweep(): Promise<SweepResult> {
         reminded++;
       } else if (action === 'absent') {
         const absentSession = await resolveAttendanceSession();
-        if (absentSession) await sendAttendanceText(absentSession, emp.digits, confirmText('absent'));
+        if (absentSession && emp.digits && !emp.ambiguous) await sendAttendanceText(absentSession, emp.digits, confirmText('absent'));
         await notifyManagers('🚫 غياب موظف', `${emp.name} (${roleLabel(emp.role)}) اتسجّل غياب النهاردة بعد ما معملش حضور.`, emp.uid);
         absented++;
       }

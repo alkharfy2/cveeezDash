@@ -119,7 +119,7 @@ class Query {
   }
   doc(id: string) {
     return {
-      get: async () => ({ data: () => store(this.name).get(id) }),
+      get: async () => ({ exists: store(this.name).has(id), data: () => store(this.name).get(id) }),
       set: async (value: Data, options?: {
         merge: boolean;
       }) => {
@@ -234,8 +234,20 @@ async function main() {
   assert.deepEqual(event.uids, [uid, otherUid].sort());
   const daily = store('kpi_daily').get('2026-10-03__' + uid)!;
   assert.deepEqual(daily.activeIntervals, [{ s: receipt + 300000, e: receipt + 900000 }]);
+  assert.equal(daily.presenceAvailable, false);
+  assert.equal(daily.quietMinutes, 0);
+  assert.equal(daily.activeMinutesFromReplies, 10);
+  store('presence_minutes').set('2026-10-03_' + uid, { open: [600, 601, 642, 645, 646] });
+  store('employee_attendance').set('2026-10-03_' + uid, { checkInAt: { toMillis: () => businessStartOfDayMsForYmd('2026-10-03') + 12 * 60000 } });
+  await processKpi(options);
+  const withPresence = store('kpi_daily').get('2026-10-03__' + uid)!;
+  assert.equal(withPresence.presenceAvailable, true);
+  assert.equal(withPresence.activeMinutesFromReplies, 10);
+  assert.equal(withPresence.quietMinutes, 2);
+  assert.equal(withPresence.activeMinutes, 12);
+  assert.equal(withPresence.lateStartMinutes, 12);
   assert.equal(store('kpi_daily').get('2026-10-03___team')?.answered, 1);
-  assert.equal(reads.filter(r => r.collection === 'reply_events' && r.filters[0]?.[0] === 'ymd').length, 1);
+  assert.equal(reads.filter(r => r.collection === 'reply_events' && r.filters[0]?.[0] === 'ymd').length, 2);
   const oldWriteCount = writes.filter(w => w.collection === 'reply_events').length;
   await processKpi(options);
   assert.equal(writes.filter(w => w.collection === 'reply_events').length, oldWriteCount);

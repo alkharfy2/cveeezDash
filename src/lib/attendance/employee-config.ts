@@ -46,6 +46,9 @@ export interface EmployeeConfigInput {
     mode?: string;
     track?: boolean;
     policy?: string;
+    officeMapUrl?: string;
+    homeMapUrl?: string;
+    homeLocation?: { lat: number; lng: number } | null;
     requireLocation?: boolean;
     allowedLocationIds?: string[];
     onScreenTargetHours?: number;

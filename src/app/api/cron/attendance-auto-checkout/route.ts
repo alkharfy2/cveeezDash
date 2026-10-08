@@ -18,8 +18,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 const PRESENT = ['present_offline', 'present_online'];
-/** مهلة بعد نهاية الشيفت قبل ما نعتبره نسي — الموظف ممكن يسجّل انصرافه متأخر شوية. */
-const GRACE_MS = 30 * 60_000;
+
 const DAY_MS = 86_400_000;
 
 export async function GET(req: NextRequest) {
@@ -62,29 +61,35 @@ export async function GET(req: NextRequest) {
         }
 
         if (!PRESENT.includes(String(d.status))) continue;
-        if (d.checkOutAtMs) continue; // سجّل انصرافه بنفسه
+        if (d.checkOutAt || d.checkOutAtMs) continue; // سجّل انصرافه بنفسه
         const shiftEndMs = typeof d.shiftEndMs === 'number' ? (d.shiftEndMs as number) : 0;
         if (shiftEndMs <= 0) continue;              // تسجيل قديم من غير نهاية شيفت — نسيبه للمدير
-        if (nowMs < shiftEndMs + GRACE_MS) continue; // الشيفت لسه شغال أو لسه في المهلة
+        if (shiftEndMs >= nowMs) continue; // الشيفت لسه شغال
 
-        const checkInMs = (d.checkInAt as Timestamp | undefined)?.toMillis?.() ?? shiftEndMs;
-        await doc.ref.set(
-          {
-            checkOutAt: Timestamp.fromMillis(shiftEndMs),
-            checkOutAtMs: shiftEndMs,
-            checkOutSource: 'auto_shift_end',
-            autoCheckout: true,
-            // صفر عن قصد: النسيان مش انصراف بدري (قرار المالك).
-            earlyLeaveMinutes: 0,
-            workedMinutes: Math.max(0, Math.round((shiftEndMs - checkInMs) / 60_000)),
-            updatedAt: Timestamp.now(),
-            history: FieldValue.arrayUnion({
-              at: Timestamp.now(), intent: 'auto_checkout', status: 'checked_out', text: 'قفل تلقائي على نهاية الشيفت',
-            }),
-          },
-          { merge: true },
-        );
-        closed++;
+        const didClose = await db.runTransaction(async tx => {
+          const current = (await tx.get(doc.ref)).data();
+          if (!current || !PRESENT.includes(String(current.status)) || current.checkOutAt || current.checkOutAtMs || current.shiftEndMs !== shiftEndMs) return false;
+          const checkInMs = (current.checkInAt as Timestamp | undefined)?.toMillis?.() ?? shiftEndMs;
+          tx.set(
+            doc.ref,
+            {
+              checkOutAt: Timestamp.fromMillis(shiftEndMs),
+              checkOutAtMs: shiftEndMs,
+              checkOutSource: 'auto_shift_end',
+              autoCheckout: true,
+              // صفر عن قصد: النسيان مش انصراف بدري (قرار المالك).
+              earlyLeaveMinutes: 0,
+              workedMinutes: Math.max(0, Math.round((shiftEndMs - checkInMs) / 60_000)),
+              updatedAt: Timestamp.now(),
+              history: FieldValue.arrayUnion({
+                at: Timestamp.now(), intent: 'auto_checkout', status: 'checked_out', text: 'قفل تلقائي على نهاية الشيفت',
+              }),
+            },
+            { merge: true },
+          );
+          return true;
+        });
+        if (didClose) closed++;
       }
     }
 

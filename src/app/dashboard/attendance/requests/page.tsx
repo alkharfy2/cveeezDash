@@ -143,7 +143,9 @@ export default function LeaveRequestsPage() {
                 onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })}
               />
               {/* السيرفر بيرفض إن حد يقرّر على طلبه هو — فمنعرضش زراير بتفشل دايمًا. */}
-              {r.userId === user?.uid ? (
+              {role !== 'admin' ? (
+                <p className="text-sm text-muted-foreground">القرار للأدمن فقط.</p>
+              ) : r.userId === user?.uid ? (
                 <p className="text-sm text-muted-foreground">ده طلبك إنت — لازم مدير تاني يقرّر فيه.</p>
               ) : (
                 <div className="flex gap-2">

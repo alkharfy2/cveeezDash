@@ -4,7 +4,6 @@ import { requireStaff } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { businessYmdRange } from '@/lib/tz';
 import { sendPushToUsers } from '@/lib/push-fcm';
-import { ATTENDANCE_MANAGER_ROLES } from '@/lib/attendance/settings-types';
 import { ATTENDANCE_COLLECTION } from '@/lib/attendance/employee-checkin';
 
 // POST /api/attendance/leave/decide — المدير يوافق أو يرفض طلب إجازة/تظلّم.
@@ -23,7 +22,7 @@ const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 export async function POST(request: NextRequest) {
   const op = await requireStaff(request);
   if (op instanceof NextResponse) return op;
-  if (!ATTENDANCE_MANAGER_ROLES.has(op.role)) {
+  if (op.role !== 'admin') {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
 
@@ -44,10 +43,10 @@ export async function POST(request: NextRequest) {
     if (!snap.exists) return { ok: false as const, code: 'not-found' as const };
 
     const req = snap.data() as {
-      userId: string; userName?: string; kind: 'leave' | 'appeal';
+      userId: string; requestedBy?: string; userName?: string; kind: 'leave' | 'appeal';
       fromYmd: string; toYmd: string; status: string;
     };
-    if (op.uid === req.userId) {
+    if (op.uid === req.userId || op.uid === req.requestedBy) {
       return { ok: false as const, code: 'self-decision' as const };
     }
     if (req.status !== 'pending') {
@@ -82,11 +81,11 @@ export async function POST(request: NextRequest) {
               source: 'leave_approved',
               overrideBy: op.name || op.uid,
               // اليوم بقى إجازة معتمدة، فأي خصم كان متسجّل عليه ملوش لازمة.
-              markedAbsentAt: FieldValue.delete(),
-              markedAbsentAtMs: FieldValue.delete(),
+              markedAbsentAt: null,
+              markedAbsentAtMs: null,
               late: false,
-              lateMinutes: FieldValue.delete(),
-              earlyLeaveMinutes: FieldValue.delete(),
+              lateMinutes: null,
+              earlyLeaveMinutes: null,
               updatedAt: now,
               history: FieldValue.arrayUnion({ at: now, intent: 'leave_approved', status: 'leave_planned', text: op.name || op.uid }),
             },
@@ -104,6 +103,7 @@ export async function POST(request: NextRequest) {
         decidedByName: op.name || op.uid,
         decidedAt: now,
         decisionNote: note || null,
+        decidedReason: note || null,
         updatedAt: now,
       },
       { merge: true },

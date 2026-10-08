@@ -66,6 +66,8 @@ export async function POST(request: NextRequest) {
 
   const payload = {
     userId: op.uid,
+    requestedBy: op.uid,
+    requestedAt: Date.now(),
     userName: op.name || op.uid,
     role: op.role,
     kind,

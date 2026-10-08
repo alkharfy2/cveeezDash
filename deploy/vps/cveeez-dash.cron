@@ -31,7 +31,7 @@ RUN=/opt/cveeez-dash/cron.sh
 15 3 * * *    root $RUN /api/cron/airtable-reconcile
 30 2 * * *    root $RUN /api/cron/moderator-daily-rollup
 0 18 * * *    root $RUN /api/cron/attendance-monthly
-0 9 * * *     root $RUN /api/cron/attendance-auto-checkout
+7 * * * *     root $RUN /api/cron/attendance-auto-checkout
 */5 * * * *   root $RUN /api/cron/ownership-handoff
 # v2 scoring (conversation_scores): hourly so every finished conversation is scored the same day.
 20 * * * *    root $RUN /api/cron/conversation-qc

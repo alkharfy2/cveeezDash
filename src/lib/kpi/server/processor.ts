@@ -8,7 +8,9 @@ import { businessYmd, businessStartOfDayMsForYmd, businessWeekday, businessHour 
 import { cycleKeyFor, nextYmd, KPI_EPOCH_MS } from '../cycle';
 import { classifyActor } from '../actor';
 import { computeEpisodes, replyDelayMinutes, type Episode, type EpisodeMessage, type ShiftWindow } from '../episodes';
-import { activeTime } from '../active-time';
+import { activeTime, type Interval } from '../active-time';
+import { computeStartLateness } from '../lateness';
+import { computeQuietAvailableIntervals } from '../quiet-time';
 
 export const SOURCES = [
   {
@@ -97,6 +99,10 @@ export interface Daily {
     e: number;
   }[];
   activeMinutes: number;
+  activeMinutesFromReplies: number;
+  quietMinutes: number;
+  presenceAvailable: boolean;
+  lateStartMinutes: number;
   byBrand: Record<string, {
     firstReplies: number;
     sumSec: number;
@@ -291,6 +297,10 @@ export async function recomputeDaily(
     customers: [],
     activeIntervals: [],
     activeMinutes: 0,
+    activeMinutesFromReplies: 0,
+    quietMinutes: 0,
+    presenceAvailable: false,
+    lateStartMinutes: 0,
     byBrand: {},
     computedAt: Date.now(),
     version: 1
@@ -362,7 +372,30 @@ export async function recomputeDaily(
     }
   }
   d.customers = [...customers].sort().slice(0, 2000);
-  const active = activeTime(uid, messages, ctx.windows(uid, ymd));
+  const windows = ctx.windows(uid, ymd);
+  const [presenceDoc, attendanceDoc] = await Promise.all([
+    db.collection('presence_minutes').doc(ymd + '_' + uid).get(),
+    db.collection('employee_attendance').doc(ymd + '_' + uid).get(),
+  ]);
+  d.presenceAvailable = presenceDoc.exists;
+  const checkIn = millis(attendanceDoc.data()?.checkInAt);
+  if (checkIn && windows.length) d.lateStartMinutes = computeStartLateness(checkIn, windows[0].startMs);
+  const waiting: Interval[] = [];
+  for (const e of events.values()) {
+    if (e.unanswered && e.assigneeUid === uid) {
+      const window = ctx.shift(uid, e.clockStartMs);
+      if (window) waiting.push([e.clockStartMs, window.endMs]);
+    } else if (!e.unanswered && e.replierUid === uid && e.replyAtMs != null) {
+      waiting.push([e.clockStartMs, e.replyAtMs]);
+    }
+  }
+  const open = presenceDoc.data()?.open;
+  const quiet = presenceDoc.exists
+    ? computeQuietAvailableIntervals(Array.isArray(open) ? open : [], waiting, windows, start)
+    : [];
+  d.activeMinutesFromReplies = activeTime(uid, messages, windows).totalMinutes;
+  const active = activeTime(uid, messages, windows, quiet);
+  d.quietMinutes = active.totalMinutes - d.activeMinutesFromReplies;
   d.activeIntervals = active.intervals.map(([s, e]) => ({ s, e }));
   d.activeMinutes = active.totalMinutes;
   const ref = db.collection('kpi_daily').doc(ymd + '__' + uid);

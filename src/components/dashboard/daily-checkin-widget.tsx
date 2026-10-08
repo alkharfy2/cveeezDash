@@ -4,10 +4,8 @@
 // الكتابة عن طريق /api/attendance/check-in و /check-out (Admin SDK)، والقراءة الحيّة
 // لمستند اليوم بتاعه هو بس (employee_attendance مقروء للموظفين).
 //
-// الموقع: لو الموظف مفعّل عنده «تحقق الموقع» بنطلب إحداثيات الجهاز ونبعتها **خام**.
-// الحكم «ده المكتب ولا لأ» بيتاخد في السيرفر — لو المتصفح هو اللي قرّر، أي طلب
-// مصنوع باليد كان هيزوّر يوم مكتب. ولو الإذن اترفض بنسجّل الحضور برضه (قرار المالك:
-// منوقّفش الشغل) بعلامة «موقع غير مؤكد» وتنبيه للإدارة.
+// حضور البيت يحتاج إذن الموقع؛ السيرفر يتحقق من الإحداثيات الخام.
+// حضور المكتب لا يحتاج GPS. ضعف الدقة يتسجل للمراجعة بدون رفض تلقائي.
 import { useState } from 'react';
 import { doc, type DocumentReference } from 'firebase/firestore';
 import { useFirestore, useDoc } from '@/firebase';
@@ -55,17 +53,17 @@ interface TodayDoc {
 
 interface GeoFix { lat: number; lng: number; accuracy: number | null }
 
-/** يطلب موقع الجهاز. بيرجّع null لو اترفض/فشل — الرفض مش بيمنع التسجيل. */
-function getFix(): Promise<GeoFix | null> {
-  if (typeof navigator === 'undefined' || !navigator.geolocation) return Promise.resolve(null);
+/** يطلب موقع الجهاز ويميّز رفض الإذن عن فشل تحديد الموقع. */
+function getFix(): Promise<{ location: GeoFix | null; permissionDenied: boolean }> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) return Promise.resolve({ location: null, permissionDenied: false });
   return new Promise((resolve) => {
     navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({
+      (pos) => resolve({ location: {
         lat: pos.coords.latitude,
         lng: pos.coords.longitude,
         accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
-      }),
-      () => resolve(null),
+      }, permissionDenied: false }),
+      (error) => resolve({ location: null, permissionDenied: error.code === 1 }),
       { enableHighAccuracy: true, timeout: 15_000, maximumAge: 60_000 },
     );
   });
@@ -75,6 +73,7 @@ export function DailyCheckinWidget({ user }: { user: User }) {
   const firestore = useFirestore();
   const { toast } = useToast();
   const [busy, setBusy] = useState<CheckinStatus | 'checkout' | null>(null);
+  const [leaveOpen, setLeaveOpen] = useState(false);
   const [locating, setLocating] = useState(false);
 
   const requireLocation = user.attendanceProfile?.requireLocation === true;
@@ -90,21 +89,27 @@ export function DailyCheckinWidget({ user }: { user: User }) {
   const checkedOut = !!today?.checkOutAtMs;
 
   const submit = async (status: CheckinStatus) => {
+    if (status === 'leave_planned' || status === 'emergency') {
+      setLeaveOpen(true);
+      return;
+    }
     setBusy(status);
     try {
-      // الموقع بيتطلب بس للحضور الفعلي، وبس لو مفعّل للموظف — عشان منطلبش إذن
-      // الموقع من كل الناس على كل ضغطة.
+      // GPS مطلوب لحضور البيت فقط.
       let location: GeoFix | null = null;
-      if (requireLocation && PRESENT.has(status)) {
+      let permissionDenied = false;
+      if (status === 'present_online') {
         setLocating(true);
-        location = await getFix();
+        const fix = await getFix();
+        location = fix.location;
+        permissionDenied = fix.permissionDenied;
         setLocating(false);
       }
 
       const res = await apiFetch('/api/attendance/check-in', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status, location }),
+        body: JSON.stringify({ status, location, permissionDenied }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string; rejected?: boolean; late?: boolean; lateMinutes?: number;
@@ -138,7 +143,7 @@ export function DailyCheckinWidget({ user }: { user: User }) {
       let location: GeoFix | null = null;
       if (requireLocation) {
         setLocating(true);
-        location = await getFix();
+        location = (await getFix()).location;
         setLocating(false);
       }
       const res = await apiFetch('/api/attendance/check-out', {
@@ -184,7 +189,7 @@ export function DailyCheckinWidget({ user }: { user: User }) {
             ) : (
               <p className="text-xs text-muted-foreground">اختار مكانك النهاردة</p>
             )}
-            {isPresent && requireLocation && (
+            {current === 'present_online' && (
               <p className={`text-xs flex items-center gap-1 mt-0.5 ${today?.locationVerified ? 'text-emerald-600' : 'text-amber-600'}`}>
                 {today?.locationVerified
                   ? <><MapPin className="h-3.5 w-3.5" /> الموقع اتأكّد</>
@@ -230,12 +235,12 @@ export function DailyCheckinWidget({ user }: { user: User }) {
 
         {locating && (
           <p className="text-xs text-muted-foreground mt-2 flex items-center gap-1">
-            <Loader2 className="h-3 w-3 animate-spin" /> بنحدّد موقعك… لو رفضت الإذن الحضور هيتسجّل برضه.
+            <Loader2 className="h-3 w-3 animate-spin" /> بنحدّد موقعك… يرجى السماح بالوصول للموقع لتسجيل الحضور من البيت.
           </p>
         )}
 
         <div className="flex flex-wrap gap-1 mt-2 pt-2 border-t">
-          <LeaveRequestDialog kind="leave" />
+          <LeaveRequestDialog kind="leave" open={leaveOpen} onOpenChange={setLeaveOpen} />
           <LeaveRequestDialog kind="appeal" />
         </div>
       </CardContent>

@@ -4,6 +4,9 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { recordCheckinForUser } from '@/lib/attendance/employee-checkin';
 import { getAttendanceSettings } from '@/lib/attendance/settings-service';
 import { resolveEmployeeConfig } from '@/lib/attendance/employee-config';
+import { extractCoordinates } from '@/lib/attendance/location-ref';
+import { POST as requestLeave } from '../leave/route';
+import { businessYmd } from '@/lib/tz';
 import { LOCATION_REASON_AR } from '@/lib/attendance/settings-types';
 import type { WeekSchedule } from '@/lib/shift-types';
 import type { EmployeeConfigInput } from '@/lib/attendance/employee-config';
@@ -22,6 +25,8 @@ const ALLOWED = new Set(['present_offline', 'present_online', 'leave_planned', '
 
 interface CheckInBody {
   status?: string;
+  permissionDenied?: boolean;
+  reason?: string;
   location?: { lat?: unknown; lng?: unknown; accuracy?: unknown } | null;
 }
 
@@ -35,12 +40,26 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'bad-status' }, { status: 400 });
   }
 
+  if (status === 'leave_planned' || status === 'emergency') {
+    const ymd = businessYmd();
+    return requestLeave(new NextRequest(request.url, {
+      method: 'POST',
+      headers: request.headers,
+      body: JSON.stringify({ kind: 'leave', fromYmd: ymd, toYmd: ymd, reason: body.reason || (status === 'emergency' ? 'طلب إجازة طارئة' : 'طلب إجازة') }),
+    }));
+  }
   const userSnap = await getAdminDb().collection('users').doc(op.uid).get();
   const u = (userSnap.exists ? userSnap.data() : {}) as Record<string, unknown>;
   const settings = await getAttendanceSettings();
   const cfg = resolveEmployeeConfig({ ...(u as unknown as EmployeeConfigInput), uid: op.uid, role: op.role }, settings);
   if (!cfg.tracked) return NextResponse.json({ error: 'not-tracked' }, { status: 403 });
 
+  const home = status === 'present_online';
+  if (home && body.permissionDenied === true) {
+    return NextResponse.json({ error: 'يرجى السماح بالوصول للموقع من إعدادات المتصفح ثم إعادة تسجيل الحضور.' }, { status: 403 });
+  }
+  const profile = (u as unknown as EmployeeConfigInput).attendanceProfile;
+  const homeLocation = profile?.homeLocation ?? extractCoordinates(profile?.homeMapUrl || '');
   const res = await recordCheckinForUser({
     uid: op.uid,
     name: (u.name as string) || op.name,
@@ -50,11 +69,12 @@ export async function POST(request: NextRequest) {
     source: 'dashboard',
     shiftSchedule: u.shiftSchedule as WeekSchedule | undefined,
     weeklyOffDays: cfg.weeklyOffDays,
-    requireLocation: cfg.requireLocation,
+    requireLocation: home,
+    homeLocation,
     // الأماكن المسموح بيها للموظف ده تحديداً. الشيفت المسائي من البيت وبيت كل
     // مودريتور مكان مختلف — من غير التقييد ده كان أي حد يعدّي من بيت زميله.
     allowedLocationIds: cfg.allowedLocationIds,
-    location: parseFix(body.location),
+    location: home ? parseFix(body.location) : null,
   });
 
   // Past the cutoff → the check-in is closed (stays absent, needs a manager override).
@@ -87,6 +107,6 @@ function parseFix(raw: CheckInBody['location']): { lat: number; lng: number; acc
   const lng = Number(raw.lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
   if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
-  const acc = Number(raw.accuracy);
+  const acc = raw.accuracy == null ? NaN : Number(raw.accuracy);
   return { lat, lng, accuracy: Number.isFinite(acc) ? acc : null };
 }

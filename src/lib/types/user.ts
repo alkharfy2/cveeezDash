@@ -20,6 +20,9 @@ export interface AttendanceProfile {
 
   // ── نظام أغسطس 2026 (كل القيم دي بتتظبط من لوحة التحكم لكل موظف على حدة) ──────
   /** يتحقق من موقع الحضور بالـGPS؟ الافتراضي عند غيابه: لا. */
+  officeMapUrl?: string;
+  homeMapUrl?: string;
+  homeLocation?: { lat: number; lng: number } | null;
   requireLocation?: boolean;
   /**
    * الأماكن اللي الموظف ده مسموح يسجّل منها (بالـid من `AttendanceSettings.locations`).

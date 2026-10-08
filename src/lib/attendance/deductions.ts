@@ -23,6 +23,9 @@ import {
 } from './settings-types';
 import type { EmployeeAttendanceStatus } from './employee-checkin';
 
+// Cairo business date: strict attendance rules never change historical payroll.
+export const ATTENDANCE_RULES_V4_FROM = '2026-10-09';
+
 /** يوم واحد كما هو مسجّل — الشكل ده مستقل عن Firestore عن قصد. */
 export interface AttendanceDayInput {
   ymd: string;
@@ -82,8 +85,8 @@ export interface MonthDeductionResult {
 }
 
 const PRESENT: ReadonlySet<string> = new Set(['present_offline', 'present_online']);
-/** حالات ما بتتخصمش أصلاً: إجازة متفق عليها، طوارئ، أو حالة مؤقتة لسه ما اتحسمتش. */
-const NO_DEDUCTION: ReadonlySet<string> = new Set(['leave_planned', 'emergency', 'pending', 'late_extended']);
+/** الإجازة المعتمدة فقط معفاة؛ الحالات المؤقتة والطوارئ تحتاج قرار الإدارة. */
+const NO_DEDUCTION: ReadonlySet<string> = new Set(['leave_planned']);
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
@@ -157,7 +160,8 @@ export function computeMonthDeductions(params: {
   let lateBankLeft = Math.max(0, s.lateBankMonthlyMinutes);
 
   for (const day of sorted) {
-    const status = (day.off ? 'off' : day.status ?? 'pending') as EmployeeAttendanceStatus | 'off';
+    const strict = day.ymd >= ATTENDANCE_RULES_V4_FROM;
+    const status = (day.off ? 'off' : day.status ?? (strict ? 'absent' : 'pending')) as EmployeeAttendanceStatus | 'off';
     const lateMinutes = Math.max(0, day.lateMinutes ?? 0);
     const earlyLeaveMinutes = Math.max(0, day.earlyLeaveMinutes ?? 0);
     const reasons: string[] = [];
@@ -190,12 +194,12 @@ export function computeMonthDeductions(params: {
       continue;
     }
 
-    if (NO_DEDUCTION.has(status)) {
+    if (NO_DEDUCTION.has(status) || (!strict && status !== 'absent' && !PRESENT.has(status))) {
       out.push(base);
       continue;
     }
 
-    if (status === 'absent') {
+    if (!PRESENT.has(status)) {
       const days = absentDeductionDays(priorAbsences, s);
       priorAbsences++;
       totals.absentCount++;
@@ -203,11 +207,6 @@ export function computeMonthDeductions(params: {
       base.absentDays = days;
       base.totalDays = days;
       reasons.push(priorAbsences === 1 ? `غياب (${days} يوم)` : `غياب متكرر (${days} يوم)`);
-      out.push(base);
-      continue;
-    }
-
-    if (!PRESENT.has(status)) {
       out.push(base);
       continue;
     }
