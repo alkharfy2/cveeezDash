@@ -501,7 +501,17 @@ export async function processKpi(options: {
         }
       }
       const newIds = new Set<string>();
-      for (const e of computeEpisodes(messages, ctx.shift)) {
+      // Escalation transfers record {to, at} on the conversation (shift-escalation cron): the new
+      // holder's clock starts at the transfer, not at the customer's first message (§5.4).
+      const history: Array<{ to?: unknown; at?: unknown }> = Array.isArray(conv.escalationHistory) ? conv.escalationHistory : [];
+      const transfers = history
+        .map(h => ({ to: typeof h?.to === 'string' ? h.to : '', at: millis(h?.at) }))
+        .filter(h => h.to && h.at > 0);
+      const assignedAtFor = (uid: string, fromMs: number, toMs: number) => {
+        const hits = transfers.filter(h => h.to === uid && h.at >= fromMs && h.at <= toMs).map(h => h.at);
+        return hits.length ? Math.max(...hits) : undefined;
+      };
+      for (const e of computeEpisodes(messages, ctx.shift, { assignedAtFor })) {
         const ymd = businessYmd(e.replyAtMs ?? e.firstInboundMs);
         const event: ReplyEvent = {
           ...e,

@@ -295,5 +295,22 @@ test(
     }
   }
 );
+test(
+  'after an escalation transfer the new holder is timed from the transfer (§5.4)',
+  () => {
+    const uid = 'Abcdefghijklmnopqrstuvwxyz12';
+    const transferAt = start + 10 * min;
+    const assignedAtFor = (u: string, fromMs: number, toMs: number) =>
+      u === uid && transferAt >= fromMs && transferAt <= toMs ? transferAt : undefined;
+    const e = computeEpisodes([msg('inbound', start), msg('outbound', start + 12 * min)], shift, { assignedAtFor })[0];
+    assert.equal(e.clockStartMs, transferAt);
+    assert.equal(e.waitSec, 120);
+    // A transfer to someone else does not move her clock.
+    const other = computeEpisodes([msg('inbound', start), msg('outbound', start + 12 * min)], shift, {
+      assignedAtFor: () => undefined,
+    })[0];
+    assert.equal(other.waitSec, 720);
+  }
+);
 console.log(passed + ' KPI tests passed');
 

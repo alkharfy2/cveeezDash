@@ -46,6 +46,8 @@ export function computeEpisodes(messages: EpisodeMessage[], shiftWindowFor: (uid
   episodeGapMs?: number;
   placeholderMaxLen?: number;
   placeholderPhrases?: string[];
+  /** §5.4: when the conversation reached `uid` between `fromMs` and `toMs` (a transfer), if known. */
+  assignedAtFor?: (uid: string, fromMs: number, toMs: number) => number | undefined;
 } = {}): Episode[] {
   const out: Episode[] = [];
   let current: Episode | undefined;
@@ -101,7 +103,9 @@ export function computeEpisodes(messages: EpisodeMessage[], shiftWindowFor: (uid
       continue;
     }
     const w = shiftWindowFor(m.uid, m.atMs);
-    current.clockStartMs = Math.max(firstSeenMs, w?.startMs ?? firstSeenMs, m.assignedAtMs ?? firstSeenMs);
+    // §5.4: after a transfer, her clock starts when the conversation reached her.
+    const assignedAtMs = m.assignedAtMs ?? opts.assignedAtFor?.(m.uid, current.startMs, m.atMs);
+    current.clockStartMs = Math.max(firstSeenMs, w?.startMs ?? firstSeenMs, assignedAtMs ?? firstSeenMs);
     current.replyAtMs = m.atMs;
     current.replierUid = m.uid;
     current.waitSec = Math.max(0, (m.atMs - current.clockStartMs) / 1000);
