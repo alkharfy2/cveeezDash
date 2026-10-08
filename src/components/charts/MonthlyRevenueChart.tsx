@@ -12,38 +12,23 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import type { AdminOverview, MonthBucket } from '@/lib/server/admin-overview';
-import { businessYmd } from '@/lib/tz';
+import type { MonthBucket } from '@/lib/server/admin-overview';
 
 interface MonthlyRevenueChartProps {
   /** مجاميع المهام لكل شهر (من aggregates السيرفر، الأقدم الأول) */
   monthly: MonthBucket[];
-  /** الفواتير بتتضاف على شهر إصدارها — عددها صغير فبتتجمّع هنا */
-  invoices?: AdminOverview['invoices'];
 }
 
-export function MonthlyRevenueChart({ monthly, invoices }: MonthlyRevenueChartProps) {
+export function MonthlyRevenueChart({ monthly }: MonthlyRevenueChartProps) {
   const chartData = useMemo(() => {
     const rows = monthly.map((m) => ({ month: m.label, ym: m.ym, total: m.total, paid: m.paid, remaining: m.remaining }));
-    if (invoices) {
-      const byYm = new Map(rows.map((r) => [r.ym, r]));
-      for (const inv of invoices) {
-        if (!inv.issueDateMs) continue;
-        // شهر القاهرة زي سلال السيرفر — مش شهر متصفح الأدمن.
-        const row = byYm.get(businessYmd(inv.issueDateMs).slice(0, 7));
-        if (!row) continue;
-        row.total += inv.total;
-        row.paid += inv.paidAmount;
-        row.remaining += inv.remainingAmount;
-      }
-    }
     return rows.map((r) => ({
       month: r.month,
       'الإجمالي': r.total,
       'المدفوع': r.paid,
       'المتبقي': r.remaining,
     }));
-  }, [monthly, invoices]);
+  }, [monthly]);
 
   const totalRevenue = chartData.reduce((sum, item) => sum + item['الإجمالي'], 0);
 

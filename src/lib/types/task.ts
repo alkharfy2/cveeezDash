@@ -15,17 +15,6 @@ export interface MessageTemplate {
   usageCount: number;
 }
 
-export const DEFAULT_MESSAGE_TEMPLATES: Omit<MessageTemplate, 'id' | 'createdAt' | 'usageCount'>[] = [
-  { title: 'ترحيب بعميل جديد', content: 'أهلاً وسهلاً {clientName} 👋\nشكراً لتواصلك معنا!\nأنا {moderatorName} وسأكون مسؤولاً عن متابعة طلبك.\nكيف يمكنني مساعدتك اليوم؟', category: 'greeting', variables: ['clientName', 'moderatorName'], isDefault: true },
-  { title: 'شكر على الطلب', content: 'شكراً لك {clientName} على طلبك! 🙏\nرقم طلبك: #{taskId}\nسيتم التواصل معك قريباً بخصوص التفاصيل.', category: 'greeting', variables: ['clientName', 'taskId'], isDefault: true },
-  { title: 'بدء العمل على الطلب', content: 'مرحباً {clientName} 🎨\nنود إعلامك أننا بدأنا العمل على طلبك #{taskId}.\nالمصمم المسؤول: {designerName}\nالوقت المتوقع للتسليم: {deliveryTime}', category: 'status_update', variables: ['clientName', 'taskId', 'designerName', 'deliveryTime'], isDefault: true },
-  { title: 'الطلب قيد المراجعة', content: 'مرحباً {clientName} ✨\nطلبك #{taskId} الآن في مرحلة المراجعة النهائية.\nسيتم إرسال النتيجة خلال وقت قصير.', category: 'status_update', variables: ['clientName', 'taskId'], isDefault: true },
-  { title: 'تذكير بالدفع', content: 'مرحباً {clientName} 💰\nهذا تذكير ودي بأن المبلغ المتبقي لطلبك #{taskId} هو {remainingAmount} جنيه.\nيرجى إتمام الدفع لاستلام الطلب.', category: 'payment', variables: ['clientName', 'taskId', 'remainingAmount'], isDefault: true },
-  { title: 'تأكيد استلام الدفع', content: 'شكراً {clientName} 🎉\nتم استلام المبلغ {amount} جنيه بنجاح!\nسنقوم بإرسال طلبك فوراً.', category: 'payment', variables: ['clientName', 'amount'], isDefault: true },
-  { title: 'تسليم الطلب', content: 'مرحباً {clientName} 🎁\nيسعدنا إبلاغك أن طلبك #{taskId} جاهز!\n\n📎 رابط التحميل:\n{deliveryLink}\n\nنتمنى أن ينال إعجابك!', category: 'delivery', variables: ['clientName', 'taskId', 'deliveryLink'], isDefault: true },
-  { title: 'طلب تقييم', content: 'شكراً لك {clientName} على ثقتك بنا! ⭐\nنتمنى أن تكون راضياً عن الخدمة.\nسنكون سعداء بتقييمك ورأيك لتحسين خدماتنا.', category: 'follow_up', variables: ['clientName'], isDefault: true },
-  { title: 'متابعة عميل', content: 'مرحباً {clientName} 👋\nنتمنى أنك بخير!\nهل لديك أي استفسارات أو تحتاج مساعدة إضافية؟\nنحن هنا لخدمتك.', category: 'follow_up', variables: ['clientName'], isDefault: true },
-];
 
 export interface Experience {
   companyName: string;

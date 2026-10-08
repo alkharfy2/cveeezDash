@@ -28,10 +28,6 @@ const ALLOWED: Record<string, { max: number; why: string }> = {
   'src/lib/funnel/store.ts': { max: 1, why: 'funnel flow version pruning (config history) — TODO: keep all versions' },
   'src/lib/list-templates.ts': { max: 1, why: 'interactive list template config' },
   'src/lib/whatsapp/starred-replies.ts': { max: 1, why: 'starred reply config' },
-  // Pages scheduled for removal in phase 1 (their delete paths go with them):
-  'src/app/dashboard/campaigns/page.tsx': { max: 1, why: 'ad-campaigns page — removed in phase 1' },
-  'src/app/dashboard/templates/page.tsx': { max: 1, why: 'message-templates page — removed in phase 1' },
-  'src/lib/invoice-service.ts': { max: 1, why: 'invoices — UI removed in phase 1' },
 };
 
 const DELETE_CALL = /\.delete\(\)|\b(tx|transaction|batch|t)\.delete\(|\bdeleteDoc\(|\.deleteUser\(|DeleteObjectCommand\(|DeleteObjectsCommand\(|\.recursiveDelete\(/;

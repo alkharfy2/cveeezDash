@@ -1,5 +1,6 @@
 'use client';
 
+import { apiFetch } from '@/lib/api-client';
 import { useState, useEffect, useCallback } from 'react';
 import { useUser, useFirestore } from '@/firebase';
 import { doc, getDoc, setDoc, serverTimestamp, collection, getDocs } from 'firebase/firestore';
@@ -42,6 +43,31 @@ export default function NotificationsSettingsPage() {
   const [saving, setSaving] = useState(false);
   const [activating, setActivating] = useState(false);
   const [deviceCount, setDeviceCount] = useState<number | null>(null);
+  const [staffLine, setStaffLine] = useState('');
+  const [savedStaffLine, setSavedStaffLine] = useState('');
+  const [sessions, setSessions] = useState<{ name: string; label: string | null; me: string | null; status: string }[]>([]);
+  const [staffError, setStaffError] = useState('');
+  const [staffReady, setStaffReady] = useState(false);
+  const [staffBusy, setStaffBusy] = useState(false);
+  useEffect(() => {
+    if (userRole !== 'admin') return;
+    Promise.all([apiFetch('/api/notifications/staff-line'), apiFetch('/api/waha/sessions')]).then(async ([settingsRes, sessionsRes]) => {
+      if (!settingsRes.ok || !sessionsRes.ok) throw new Error('تعذّر تحميل خط الموظفين');
+      const [settings, list] = await Promise.all([settingsRes.json(), sessionsRes.json()]);
+      setStaffLine(settings.staffLineSession || ''); setSavedStaffLine(settings.staffLineSession || ''); setSessions(list.sessions); setStaffReady(true);
+    }).catch(e => setStaffError(e.message));
+  }, [userRole]);
+  const staffAction = async (test: boolean) => {
+    setStaffBusy(true); setStaffError('');
+    try {
+      const res = await apiFetch(test ? '/api/notifications/staff-line/test' : '/api/notifications/staff-line', { method: test ? 'POST' : 'PUT', ...(!test ? { body: JSON.stringify({ staffLineSession: staffLine || null }) } : {}) });
+      const data = await res.json();
+      if (!res.ok || !data.ok) throw new Error(data.error || data.reason || 'فشل العملية');
+      if (!test) setSavedStaffLine(staffLine);
+      toast({ title: test ? 'تم إرسال رسالة التجربة' : 'تم حفظ خط الموظفين' });
+    } catch (e) { setStaffError(e instanceof Error ? e.message : 'فشل العملية'); }
+    finally { setStaffBusy(false); }
+  };
   const isNative = Capacitor.isNativePlatform();
 
   const checkDevices = useCallback(async () => {
@@ -187,6 +213,15 @@ export default function NotificationsSettingsPage() {
         </Button>
       </div>
 
+      {userRole === 'admin' && <Card><CardHeader><CardTitle>خط إشعارات الموظفين</CardTitle></CardHeader><CardContent className="space-y-3">
+        <select aria-label="خط إشعارات الموظفين" value={staffLine} onChange={e => setStaffLine(e.target.value)} disabled={!staffReady || staffBusy} className="w-full border rounded p-2 bg-background">
+          <option value="">الإعداد الحالي من متغيرات البيئة</option>
+          {staffLine && !sessions.some(session => session.name === staffLine) && <option value={staffLine}>{staffLine} — غير موجود</option>}
+          {sessions.map(session => <option key={session.name} value={session.name}>{session.label || session.name} — {session.me?.split('@')[0] || 'بدون رقم'} — {session.status}</option>)}
+        </select>
+        <div className="flex gap-2"><Button disabled={!staffReady || staffBusy} onClick={() => staffAction(false)}>حفظ</Button><Button variant="outline" disabled={!staffReady || staffBusy || staffLine !== savedStaffLine} onClick={() => staffAction(true)}>إرسال رسالة تجربة</Button></div>
+        {staffError && <p role="alert" className="text-destructive">{staffError}</p>}
+      </CardContent></Card>}
       {/* Device FCM status card */}
       <Card className={deviceCount === 0 ? 'border-red-300 dark:border-red-700 bg-red-50/50 dark:bg-red-900/10' : 'border-emerald-300 dark:border-emerald-700 bg-emerald-50/50 dark:bg-emerald-900/10'}>
         <CardContent className="pt-5">

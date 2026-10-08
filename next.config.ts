@@ -204,6 +204,13 @@ const nextConfig: NextConfig = {
   },
   async redirects() {
     return [
+      { source: '/dashboard/designer-capacity', destination: '/dashboard/users', permanent: false },
+      { source: '/dashboard/reports', destination: '/dashboard/daily-profits', permanent: false },
+      { source: '/dashboard/templates', destination: '/dashboard/whatsapp', permanent: false },
+      { source: '/dashboard/invoices/:path*', destination: '/dashboard/tasks', permanent: false },
+      { source: '/dashboard/campaigns', destination: '/dashboard/whatsapp-broadcast', permanent: false },
+      { source: '/dashboard/whatsapp/queue', destination: '/dashboard/whatsapp', permanent: false },
+      { source: '/dashboard/follow-up', destination: '/dashboard/whatsapp', permanent: false },
       { source: '/.git/:path*', destination: '/404', permanent: true },
       { source: '/dashboard/daily-profits', destination: '/dashboard/accounting', permanent: false },
       { source: '/dashboard/sms-payments', destination: '/dashboard/payment-verification?tab=sms', permanent: false },

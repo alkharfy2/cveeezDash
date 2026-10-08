@@ -27,7 +27,6 @@ import {
   Edit,
   Loader2,
   Trash2,
-  Receipt,
   ArrowRightLeft,
   Sparkles,
   ShieldCheck,
@@ -73,7 +72,6 @@ import { TaskComments } from '@/components/tasks/TaskComments';
 import { FilePreviewModal } from '@/components/tasks/FilePreviewModal';
 import { TransferTaskDialog } from '@/components/tasks/TransferTaskDialog';
 import { HarvestReviewDialog } from '@/components/tasks/HarvestReviewDialog';
-import { createInvoiceFromTask } from '@/lib/invoice-service';
 import { ExportTaskPDFButton } from '@/components/dashboard/export-pdf-button';
 import { DetailsTab, FilesTab, DeliveryTab, FinancialTab } from './_components';
 import { QCChecklistTab } from '@/components/qc-checklist/qc-checklist-tab';
@@ -158,7 +156,6 @@ export default function TaskDetailsPage() {
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [creatingInvoice, setCreatingInvoice] = useState(false);
   const [newStatus, setNewStatus] = useState('');
   const [deliveryUrls, setDeliveryUrls] = useState<string[]>([]);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
@@ -556,51 +553,6 @@ export default function TaskDetailsPage() {
         description: error.message,
       });
       setDeleting(false);
-    }
-  };
-
-  // إنشاء فاتورة من المهمة
-  const handleCreateInvoice = async () => {
-    if (!task || !user) return;
-
-    setCreatingInvoice(true);
-    try {
-      const companyData = {
-        companyName: 'Cveezy',
-        companyAddress: 'القاهرة، مصر',
-        companyPhone: '+20 123 456 7890',
-        companyEmail: 'info@cveezy.com',
-        companyTaxId: '123-456-789',
-      };
-
-      const invoiceId = await createInvoiceFromTask(
-        firestore,
-        task,
-        user.uid,
-        companyData,
-        {
-          taxRate: 0, // 0% ضريبة (يمكن تخصيصها)
-          discount: 0,
-          dueDate: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // استحقاق بعد 7 أيام
-        }
-      );
-
-      toast({
-        title: 'تم إنشاء الفاتورة',
-        description: 'تم إنشاء الفاتورة بنجاح',
-      });
-
-      // الانتقال لصفحة الفاتورة
-      router.push(`/dashboard/invoices/${invoiceId}`);
-    } catch (error: any) {
-      console.error('Error creating invoice:', error);
-      toast({
-        variant: 'destructive',
-        title: 'فشل',
-        description: 'فشل إنشاء الفاتورة',
-      });
-    } finally {
-      setCreatingInvoice(false);
     }
   };
 
@@ -1149,24 +1101,6 @@ export default function TaskDetailsPage() {
                     <ArrowRightLeft className="h-4 w-4 mr-2" />
                     <span className="hidden sm:inline">تحويل المهمة</span>
                     <span className="sm:hidden">تحويل</span>
-                  </Button>
-                  <Button
-                    onClick={handleCreateInvoice}
-                    disabled={creatingInvoice}
-                    className="bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-700 hover:to-emerald-800 text-white shadow-lg hover:shadow-xl transition-all"
-                  >
-                    {creatingInvoice ? (
-                      <>
-                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-                        <span>جاري...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Receipt className="h-4 w-4 mr-2" />
-                        <span className="hidden sm:inline">إنشاء فاتورة</span>
-                        <span className="sm:hidden">فاتورة</span>
-                      </>
-                    )}
                   </Button>
                 </>
               )}

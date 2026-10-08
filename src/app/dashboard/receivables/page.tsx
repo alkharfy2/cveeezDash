@@ -1,5 +1,9 @@
 'use client';
 
+import { apiFetch } from '@/lib/api-client';
+import { receivablesTab } from '@/lib/receivables-policy';
+import { businessYmd } from '@/lib/tz';
+
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -44,13 +48,14 @@ interface ReceivableRow {
   remaining: number;
   ageDays: number;
   bucket: Bucket;
+  dateMs: number;
 }
 
 const BUCKET_LABEL: Record<Bucket, string> = {
   '0-30': '0–30 يوم',
   '31-60': '31–60 يوم',
   '61-90': '61–90 يوم',
-  '90+': '+90 يوم (دين معدوم)',
+  '90+': '+90 يوم',
 };
 
 export default function ReceivablesPage() {
@@ -60,6 +65,12 @@ export default function ReceivablesPage() {
 
   const [bucketFilter, setBucketFilter] = useState<Bucket | 'all'>('all');
 
+  const [settings, setSettings] = useState<{ writeOffBefore: string; monthlyClose: boolean; frozenTotal: number } | null>(null);
+  const [cutoffDate, setCutoffDate] = useState('2026-10-08');
+  const [monthlyClose, setMonthlyClose] = useState(true);
+  const [tab, setTab] = useState<'current' | 'overdue' | 'written-off'>('current');
+  const [settingsError, setSettingsError] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
   const hasAccess = user?.role === 'admin';
 
   // المهام اللي لسه عليها مبلغ متبقي (غير المدفوعة بالكامل).
@@ -85,8 +96,29 @@ export default function ReceivablesPage() {
   }, [firestore, hasAccess]);
 
   useEffect(() => { loadTasks(); }, [loadTasks]);
+  const loadSettings = useCallback(async () => {
+    if (!hasAccess) return;
+    setSettingsError('');
+    await apiFetch('/api/finance/receivables-settings').then(async res => {
+      if (!res.ok) throw new Error('تعذّر تحميل إعدادات المستحقات');
+      const data = await res.json();
+      setSettings(data); setCutoffDate(businessYmd(Date.parse(data.writeOffBefore))); setMonthlyClose(data.monthlyClose);
+    }).catch(e => setSettingsError(e.message));
+  }, [hasAccess]);
+  useEffect(() => { loadSettings(); }, [loadSettings]);
+  const saveSettings = async () => {
+    setSavingSettings(true); setSettingsError('');
+    try {
+      const res = await apiFetch('/api/finance/receivables-settings', { method: 'PUT', body: JSON.stringify({ writeOffBefore: cutoffDate, monthlyClose }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'فشل الحفظ');
+      setSettings(data);
+      if (!data.monthlyClose && tab === 'overdue') setTab('current');
+    } catch (e) { setSettingsError(e instanceof Error ? e.message : 'فشل الحفظ'); }
+    finally { setSavingSettings(false); }
+  };
 
-  const rows = useMemo<ReceivableRow[]>(() => {
+  const allRows = useMemo<ReceivableRow[]>(() => {
     if (!tasks) return [];
     const now = new Date();
     return tasks
@@ -112,12 +144,24 @@ export default function ReceivablesPage() {
           remaining,
           ageDays,
           bucket,
+          dateMs: dateSrc ? toDate(dateSrc).getTime() : NaN,
         };
       })
       .filter(r => r.remaining > 0)
       .sort((a, b) => b.ageDays - a.ageDays);
   }, [tasks]);
 
+  const tabRows = useMemo(() => {
+    if (!settings) return { current: [], overdue: [], 'written-off': [] };
+    const cutoff = Date.parse(settings.writeOffBefore);
+
+    return {
+      current: allRows.filter(r => receivablesTab(r.dateMs, cutoff, settings.monthlyClose) === 'current'),
+      overdue: allRows.filter(r => receivablesTab(r.dateMs, cutoff, settings.monthlyClose) === 'overdue'),
+      'written-off': allRows.filter(r => receivablesTab(r.dateMs, cutoff, settings.monthlyClose) === 'written-off'),
+    };
+  }, [allRows, settings]);
+  const rows = tabRows[tab];
   const summary = useMemo(() => {
     const acc = {
       total: 0,
@@ -142,7 +186,7 @@ export default function ReceivablesPage() {
     }
   }, [userLoading, user, hasAccess, router]);
 
-  if (userLoading || tasksLoading) return <PageSkeleton />;
+  if (userLoading || tasksLoading || (hasAccess && !settings && !settingsError)) return <PageSkeleton />;
   if (!user || !hasAccess) return <PageSkeleton />;
 
   return (
@@ -152,12 +196,26 @@ export default function ReceivablesPage() {
           <h1 className="text-2xl sm:text-3xl font-headline font-bold">المستحقات والديون</h1>
           <p className="text-muted-foreground">المبالغ المتبقية على العملاء حسب عمر الدين — الرواتب بتتحسب على المحصّل فعلاً مش على ده</p>
         </div>
-        <Button variant="outline" size="sm" onClick={loadTasks} disabled={tasksLoading} className="gap-2 shrink-0">
+        <Button variant="outline" size="sm" onClick={() => { loadTasks(); loadSettings(); }} disabled={tasksLoading} className="gap-2 shrink-0">
           <RefreshCw className={`h-4 w-4 ${tasksLoading ? 'animate-spin' : ''}`} />
           تحديث
         </Button>
       </div>
 
+      <Card><CardHeader><CardTitle>قفلة المستحقات</CardTitle></CardHeader><CardContent className="space-y-3">
+        <label className="flex items-center gap-2">إعدام الديون قبل <input aria-label="تاريخ قفلة المستحقات" type="date" value={cutoffDate} onChange={e => setCutoffDate(e.target.value)} className="border rounded p-2 bg-background" /></label>
+        <label className="flex items-center gap-2"><input type="checkbox" checked={monthlyClose} onChange={e => setMonthlyClose(e.target.checked)} /> قفل شهري</label>
+        <Button onClick={saveSettings} disabled={savingSettings || !settings}>حفظ</Button>
+        {settingsError && <p role="alert" className="text-destructive">{settingsError}</p>}
+      </CardContent></Card>
+      {settings && <div role="tablist" aria-label="المستحقات" className="flex gap-2 flex-wrap">
+        {(['current', ...(settings.monthlyClose ? ['overdue'] : []), 'written-off'] as const).map(value => {
+          const key = value as typeof tab;
+          const total = key === 'written-off' ? settings.frozenTotal : tabRows[key].reduce((sum, row) => sum + row.remaining, 0);
+          return <Button key={key} role="tab" aria-selected={tab === key} variant={tab === key ? 'default' : 'outline'} onClick={() => { setTab(key); setBucketFilter('all'); }}>{key === 'current' ? 'الحالية' : key === 'overdue' ? 'متأخرات' : 'معدومة'} — {Math.round(total).toLocaleString()} جنيه</Button>;
+        })}
+      </div>}
+      {tab === 'written-off' && <p className="text-muted-foreground">للقراءة فقط — الإجمالي المجمّد وقت القفلة: {Math.round(settings?.frozenTotal || 0).toLocaleString()} جنيه</p>}
       {/* ملخص */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
         <Card>
@@ -166,7 +224,7 @@ export default function ReceivablesPage() {
               <DollarSign className="h-5 w-5 text-emerald-600" />
               <div>
                 <p className="text-xs text-muted-foreground">إجمالي المستحقات</p>
-                <p className="text-lg font-bold text-emerald-700">{Math.round(summary.total).toLocaleString()} جنيه</p>
+                <p className="text-lg font-bold text-emerald-700">{Math.round(tab === 'written-off' ? settings?.frozenTotal || 0 : summary.total).toLocaleString()} جنيه</p>
               </div>
             </div>
           </CardContent>

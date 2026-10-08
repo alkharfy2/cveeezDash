@@ -383,7 +383,12 @@ export const translations: Record<Language, Record<string, string>> = {
     'whatsapp.yesterday': 'أمس',
 
     // Sidebar
-    'sidebar.main': 'القائمة الرئيسية',
+    'sidebar.conversations': 'المحادثات',
+    'sidebar.sales': 'المبيعات والمهام',
+    'sidebar.team': 'الفريق والأداء',
+    'sidebar.daily_profits': 'الأرباح اليومية',
+    'sidebar.sms_payments': 'مدفوعات SMS',
+    'sidebar.main': 'الرئيسية',
     'sidebar.cv_ai': 'كاتب CV AI',
     'sidebar.personal': 'أدواتي',
     'sidebar.my_earnings': 'نسبتك الان',
@@ -408,7 +413,7 @@ export const translations: Record<Language, Record<string, string>> = {
     'sidebar.whatsapp_analytics': 'تحليلات واتساب',
     'sidebar.ai_performance': 'أداء الـ AI',
     'sidebar.conversations_export': 'تصدير المحادثات',
-    'sidebar.financial': 'المالية',
+    'sidebar.financial': 'الفلوس',
     'sidebar.accounting': 'الحسابات والرواتب',
     'sidebar.receivables': 'المستحقات والديون',
     'sidebar.payment_verification': 'التحقق من المدفوعات',

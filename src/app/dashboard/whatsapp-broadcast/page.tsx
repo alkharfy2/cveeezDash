@@ -804,22 +804,13 @@ function CampaignWizard({ open, onClose, userId }: {
             )}
 
             <div className="flex justify-end">
-              {isHandoff ? (
-                <Button asChild className="bg-orange-600 hover:bg-orange-700">
-                  <Link href="/dashboard/whatsapp/queue">
-                    افتح صفحة الطابور (حوّل لموظف)
-                    <ArrowLeft className="h-4 w-4 mr-2" />
-                  </Link>
-                </Button>
-              ) : (
-                <Button
+              {!isHandoff && (<Button
                   onClick={() => setStep(2)}
                   disabled={!name.trim() || !preview || preview.eligibleCount === 0 || (recipientLimit ?? 0) <= 0}
                 >
                   التالي
                   <ArrowLeft className="h-4 w-4 mr-2" />
-                </Button>
-              )}
+                </Button>)}
             </div>
           </div>
         )}

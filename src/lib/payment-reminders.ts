@@ -1,3 +1,5 @@
+import { apiFetch } from '@/lib/api-client';
+import { toDate } from '@/lib/date-utils';
 import {
   collection,
   query,
@@ -26,6 +28,11 @@ export async function getOverduePayments(
   firestore: Firestore
 ): Promise<PaymentReminderTask[]> {
   try {
+    const settingsResponse = await apiFetch('/api/finance/receivables-cutoff');
+    if (!settingsResponse.ok) throw new Error('تعذّر قراءة تاريخ قفلة المستحقات');
+    const { writeOffBefore } = await settingsResponse.json();
+    const cutoff = Date.parse(writeOffBefore);
+    if (!Number.isFinite(cutoff)) throw new Error('تاريخ قفلة المستحقات غير صالح');
     const tasksRef = collection(firestore, 'tasks');
 
     // Get all tasks with partial or unpaid status
@@ -43,8 +50,10 @@ export async function getOverduePayments(
       const task = { id: doc.id, ...doc.data() } as Task;
 
       // Calculate days since task creation
-      const taskDate = task.taskDate?.toDate() || task.createdAt?.toDate();
-      if (!taskDate) return;
+      const dateSrc = task.taskDate || task.createdAt;
+      if (!dateSrc) return;
+      const taskDate = toDate(dateSrc);
+      if (taskDate.getTime() < cutoff) return;
 
       const diffTime = today.getTime() - taskDate.getTime();
       const daysOverdue = Math.floor(diffTime / (1000 * 60 * 60 * 24));

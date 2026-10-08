@@ -204,15 +204,11 @@ export default function AdminDashboard({ user }: { user: UserType }) {
     }
 
     const now = Date.now();
-    const paidInvoices = data.invoices.filter((inv) => inv.status === 'paid');
 
-    // الإيرادات = المدفوع على المهام المكتملة + الفواتير المدفوعة
-    const totalRevenue = data.tasks.revenueDoneAllTime + paidInvoices.reduce((s, inv) => s + inv.paidAmount, 0);
+    // الإيرادات من المهام بس — الفاتورة مش إيراد إضافي.
+    const totalRevenue = data.tasks.revenueDoneAllTime;
 
-    // إيرادات الشهر الحالي: مهام اتقفلت done الشهر ده (completedAt) + فواتير اتدفعت الشهر ده
-    const monthlyRevenue =
-      data.tasks.completedThisMonth.paid +
-      paidInvoices.filter((inv) => inv.paidDateMs >= data.bounds.monthStartMs).reduce((s, inv) => s + inv.paidAmount, 0);
+    const monthlyRevenue = data.tasks.completedThisMonth.paid;
 
     const completedTasks = data.tasks.byStatus.done;
     const completionRate = data.tasks.total > 0 ? Math.round((completedTasks / data.tasks.total) * 100) : 0;
@@ -745,7 +741,7 @@ export default function AdminDashboard({ user }: { user: UserType }) {
       {/* الرسوم البيانية */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
         <TasksStatusChart byStatus={data.tasks.byStatus} />
-        <MonthlyRevenueChart monthly={data.monthly} invoices={data.invoices} />
+        <MonthlyRevenueChart monthly={data.monthly} />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">

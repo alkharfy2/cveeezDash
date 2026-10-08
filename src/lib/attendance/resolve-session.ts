@@ -14,6 +14,7 @@
 //   · تحويل رسايل المشتري لواتساب صاحبها (`whatsapp/owner-relay.ts`)
 //
 // الرقم ثابت ومعروف؛ الاسم هو اللي بيتغيّر. فبنستخدم الرقم كمرجع.
+import { getAdminDb } from '@/lib/firebase-admin';
 import { wahaSessionApi } from '@/lib/gateway/waha-client';
 
 const CONFIGURED = (process.env.ATTENDANCE_WAHA_SESSION || '').trim();
@@ -34,21 +35,33 @@ const TTL_MS = 10 * 60_000;
 /**
  * اسم السيشن اللي المفروض نبعت منه، أو `null` لو الخط مش متظبّط/مش موجود.
  *
- * الترتيب: الاسم المضبوط لو **موجود فعلاً** → وإلا السيشن اللي رقمه يطابق
+ * الترتيب: خط الإشعارات من الإعدادات لو موجود → الاسم المضبوط → السيشن اللي رقمه يطابق
  * `ATTENDANCE_WHATSAPP_NUMBER`. لو الاتنين فشلوا بنسجّل تحذير واضح بدل ما
  * نسيب الإرسال يفشل بـ422 غامضة.
  */
 export async function resolveAttendanceSession(): Promise<string | null> {
-  if (!CONFIGURED && !NUMBER) return null;
   if (cache && Date.now() - cache.at < TTL_MS) return cache.name;
 
   let resolved: string | null = null;
   try {
+    let staffLineSession: unknown = null;
+    try {
+      const settings = await getAdminDb().collection('settings').doc('notifications').get();
+      staffLineSession = settings.data()?.staffLineSession;
+    } catch (err) {
+      console.error('[attendance] فشل قراءة خط الموظفين — هنستخدم إعدادات البيئة', err);
+    }
+    if (!staffLineSession && !CONFIGURED && !NUMBER) {
+      cache = { at: Date.now(), name: null };
+      return null;
+    }
     const res = await wahaSessionApi('GET', '/api/sessions');
     const list = Array.isArray(res.data) ? (res.data as WahaSession[]) : [];
 
     // 1) الاسم المضبوط لو لسه موجود — أسرع وأدق.
-    if (CONFIGURED && list.some((s) => s.name === CONFIGURED)) {
+    if (typeof staffLineSession === 'string' && list.some(s => s.name === staffLineSession)) {
+      resolved = staffLineSession;
+    } else if (CONFIGURED && list.some((s) => s.name === CONFIGURED)) {
       resolved = CONFIGURED;
     } else if (NUMBER) {
       // 2) وإلا ندوّر بالرقم. ده اللي بيخلي إعادة إضافة الرقم ما تكسرش حاجة.
@@ -79,3 +92,5 @@ export async function resolveAttendanceSession(): Promise<string | null> {
   cache = { at: Date.now(), name: resolved };
   return resolved;
 }
+
+export function clearAttendanceSessionCache() { cache = null; }

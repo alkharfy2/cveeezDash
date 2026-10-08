@@ -19,10 +19,10 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import {
   LayoutDashboard, PlusCircle, ListTodo, Users, Settings, LogOut,
   BarChart3, CheckSquare, Calculator, FileText, User, UserCheck,
-  Moon, Sun, Monitor, MessageSquareText, MessageCircle,
+  Moon, Sun, Monitor, MessageCircle,
   Activity, AlertTriangle, Megaphone, 
-  ChevronDown, RefreshCw, ClipboardCheck, Zap, SlidersHorizontal,
-  ChevronsLeft, ChevronsRight, Bell, Calendar, CalendarRange, Inbox, Flame, FileSpreadsheet, Wallet, GraduationCap,
+  ChevronDown, ClipboardCheck, Zap,
+  ChevronsLeft, ChevronsRight, Bell, Calendar, CalendarRange, Inbox, FileSpreadsheet, Wallet, GraduationCap,
   Workflow, Star,
   type LucideIcon,
 } from "lucide-react";
@@ -60,96 +60,52 @@ interface SidebarSection {
 // ─── All roles shorthand ─────────────────────────────────────
 const ALL: string[] = [];
 const MANAGEMENT = ['admin', 'moderator', 'team_leader', 'designer_manager', 'moderator_manager'];
-const NON_DESIGNER = ['admin', 'moderator', 'team_leader', 'designer_manager', 'moderator_manager'];
 
 // ─── Sidebar Configuration ──────────────────────────────────
 // `title`/`label` hold i18n keys resolved with t() at render time (see translations.ts).
 const SIDEBAR_SECTIONS: SidebarSection[] = [
-  {
-    id: 'main',
-    title: 'sidebar.main',
-    items: [
-      { id: 'dashboard',    label: 'nav.dashboard',  icon: LayoutDashboard,  href: '/dashboard',               roles: ALL },
-      { id: 'create-task',  label: 'nav.create_task',   icon: PlusCircle,       href: '/dashboard/create-task',    roles: MANAGEMENT },
-      { id: 'tasks',        label: 'nav.tasks',        icon: ListTodo,         href: '/dashboard/tasks',          roles: ALL },
-      { id: 'my-tasks',     label: 'nav.my_tasks',         icon: CheckSquare,      href: '/dashboard/my-tasks',       roles: ['moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'] },
-      { id: 'moderators-live', label: 'sidebar.moderators_live', icon: Activity,      href: '/dashboard/moderators-live', roles: ALL },
-    ],
-  },
-  {
-    id: 'personal',
-    title: 'sidebar.personal',
-    items: [
-      // «نسبتك الان» اتشالت من القائمة بقرار المالك (أغسطس 2026) واتبدلت بصفحة «المرتب»:
-      // الموظف يشوف مرتبه وخصوماته ومكافآته، من غير أرقام إيرادات أو أرباح الشركة.
-      { id: 'salary', label: 'sidebar.salary', icon: Wallet, href: '/dashboard/salary', roles: ['designer', 'moderator'] },
-      { id: 'my-performance', label: 'sidebar.my_performance', icon: Activity, href: '/dashboard/my-performance', roles: ['designer', 'team_leader', 'designer_manager'] },
-    ],
-  },
-  {
-    id: 'management',
-    title: 'sidebar.management',
-    visibleToRoles: MANAGEMENT,
-    items: [
-      { id: 'follow-up',            label: 'sidebar.follow_up',       icon: RefreshCw,         href: '/dashboard/follow-up',              roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
-      { id: 'whatsapp-broadcast',   label: 'sidebar.whatsapp_broadcast',         icon: Megaphone,         href: '/dashboard/whatsapp-broadcast',     roles: ['admin'] },
-      { id: 'reports',              label: 'nav.reports',             icon: BarChart3,         href: '/dashboard/reports',                roles: ['admin', 'team_leader'] },
-      { id: 'designer-capacity',    label: 'sidebar.designer_capacity',         icon: SlidersHorizontal, href: '/dashboard/designer-capacity',      roles: ['admin', 'team_leader', 'designer_manager'] },
-      // لوحة المودريتورز (سبتمبر 2026) — حلّت محل: أداء المودريتورز، المشرف، تحليلات واتساب،
-      // أداء الـAI، التقارير التلقائية، سجل النشاط. نفس المسار القديم عشان البوكماركس.
-      { id: 'quality',               label: 'sidebar.quality',                    icon: Star,              href: '/dashboard/quality',                roles: ['admin', 'team_leader', 'moderator_manager', 'moderator'] },
-      { id: 'moderator-performance', label: 'sidebar.moderators_cockpit',        icon: UserCheck,         href: '/dashboard/moderator-performance',  roles: ['admin', 'team_leader', 'moderator_manager'] },
-      { id: 'academy',               label: 'sidebar.academy',                    icon: GraduationCap,     href: '/dashboard/academy',                roles: ['admin', 'team_leader', 'moderator_manager'] },
-      { id: 'attendance',              label: 'sidebar.attendance',         icon: ClipboardCheck,    href: '/dashboard/attendance',             roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
-      { id: 'attendance-month',        label: 'sidebar.attendance_month',   icon: CalendarRange,     href: '/dashboard/attendance/month',       roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
-      { id: 'leave-requests',          label: 'sidebar.leave_requests',     icon: Inbox,             href: '/dashboard/attendance/requests',    roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
-      { id: 'clients',              label: 'sidebar.clients',              icon: User,              href: '/dashboard/clients',                roles: ['admin', 'team_leader', 'designer_manager', 'moderator_manager'] },
-      { id: 'templates',            label: 'sidebar.templates',       icon: MessageSquareText, href: '/dashboard/templates',              roles: ['moderator', 'admin'] },
-      { id: 'whatsapp',             label: 'whatsapp.title',               icon: MessageCircle,     href: '/dashboard/whatsapp',               roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
-      { id: 'whatsapp-queue',       label: 'sidebar.whatsapp_queue',     icon: Flame,             href: '/dashboard/whatsapp/queue',         roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
-      { id: 'conversations-export',  label: 'sidebar.conversations_export',      icon: FileSpreadsheet,   href: '/dashboard/conversations-export',   roles: ['admin'] },
-    ],
-  },
-  {
-    id: 'financial',
-    title: 'sidebar.financial',
-    collapsible: true,
-    defaultCollapsed: true, // collapsed by default for non-admin
-    visibleToRoles: NON_DESIGNER,
-    items: [
-      { id: 'accounting',            label: 'sidebar.accounting',   icon: Calculator,        href: '/dashboard/accounting',              roles: ['admin'] },
-      { id: 'receivables',           label: 'sidebar.receivables',  icon: AlertTriangle,     href: '/dashboard/receivables',             roles: ['admin'] },
-      { id: 'payment-verification',  label: 'sidebar.payment_verification', icon: ClipboardCheck,    href: '/dashboard/payment-verification',    roles: ['admin', 'moderator'] },
-      { id: 'invoices',              label: 'sidebar.invoices',            icon: FileText,          href: '/dashboard/invoices',                roles: ALL },
-    ],
-  },
-  {
-    id: 'settings',
-    title: 'nav.settings',
-    collapsible: true,
-    defaultCollapsed: true,
-    visibleToRoles: ['admin'],
-    items: [
-      { id: 'users',      label: 'nav.users',       icon: Users,     href: '/dashboard/users',      roles: ['admin'] },
-      { id: 'shifts',     label: 'sidebar.shifts', icon: Calendar,  href: '/dashboard/shifts',     roles: ['admin'] },
-      { id: 'campaigns',  label: 'sidebar.campaigns', icon: Megaphone, href: '/dashboard/campaigns',  roles: ['admin'] },
-      { id: 'funnel',     label: 'sidebar.funnel',   icon: Workflow,  href: '/dashboard/settings/funnel', roles: ['admin'] },
-      // No '/dashboard/settings' page exists — the old «الإعدادات» entry here 404'd in production.
-      // WhatsApp/AI settings live at /dashboard/whatsapp/settings, which was only reachable
-      // through the inbox header; give admins the direct link instead.
-      { id: 'wa-settings', label: 'sidebar.wa_settings', icon: Settings, href: '/dashboard/whatsapp/settings', roles: ['admin'] },
-    ],
-  },
-  {
-    id: 'account',
-    title: 'sidebar.account',
-    collapsible: true,
-    defaultCollapsed: true,
-    items: [
-      { id: 'notif-settings', label: 'sidebar.notif_settings', icon: Bell,  href: '/dashboard/settings/notifications', roles: ALL },
-      { id: 'profile',        label: 'nav.profile',           icon: User,  href: '/dashboard/profile',                roles: ALL },
-    ],
-  },
+  { id: 'main', title: 'sidebar.main', items: [
+    { id: 'dashboard',    label: 'nav.dashboard',  icon: LayoutDashboard,  href: '/dashboard',               roles: ALL },
+  ] },
+  { id: 'conversations', title: 'sidebar.conversations', items: [
+    { id: 'whatsapp',             label: 'whatsapp.title',               icon: MessageCircle,     href: '/dashboard/whatsapp',               roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
+    { id: 'whatsapp-broadcast',   label: 'sidebar.whatsapp_broadcast',         icon: Megaphone,         href: '/dashboard/whatsapp-broadcast',     roles: ['admin'] },
+    { id: 'conversations-export',  label: 'sidebar.conversations_export',      icon: FileSpreadsheet,   href: '/dashboard/conversations-export',   roles: ['admin'] },
+  ] },
+  { id: 'sales', title: 'sidebar.sales', items: [
+    { id: 'create-task',  label: 'nav.create_task',   icon: PlusCircle,       href: '/dashboard/create-task',    roles: MANAGEMENT },
+    { id: 'tasks',        label: 'nav.tasks',        icon: ListTodo,         href: '/dashboard/tasks',          roles: ALL },
+    { id: 'my-tasks',     label: 'nav.my_tasks',         icon: CheckSquare,      href: '/dashboard/my-tasks',       roles: ['moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'] },
+    { id: 'clients',              label: 'sidebar.clients',              icon: User,              href: '/dashboard/clients',                roles: ['admin', 'team_leader', 'designer_manager', 'moderator_manager'] },
+  ] },
+  { id: 'team', title: 'sidebar.team', items: [
+    { id: 'moderators-live', label: 'sidebar.moderators_live', icon: Activity,      href: '/dashboard/moderators-live', roles: ALL },
+    { id: 'moderator-performance', label: 'sidebar.moderators_cockpit',        icon: UserCheck,         href: '/dashboard/moderator-performance',  roles: ['admin', 'team_leader', 'moderator_manager'] },
+    { id: 'quality',               label: 'sidebar.quality',                    icon: Star,              href: '/dashboard/quality',                roles: ['admin', 'team_leader', 'moderator_manager', 'moderator'] },
+    { id: 'academy',               label: 'sidebar.academy',                    icon: GraduationCap,     href: '/dashboard/academy',                roles: ['admin', 'team_leader', 'moderator_manager'] },
+    { id: 'attendance',              label: 'sidebar.attendance',         icon: ClipboardCheck,    href: '/dashboard/attendance',             roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
+    { id: 'attendance-month',        label: 'sidebar.attendance_month',   icon: CalendarRange,     href: '/dashboard/attendance/month',       roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
+    { id: 'leave-requests',          label: 'sidebar.leave_requests',     icon: Inbox,             href: '/dashboard/attendance/requests',    roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
+    { id: 'shifts',     label: 'sidebar.shifts', icon: Calendar,  href: '/dashboard/shifts',     roles: ['admin'] },
+  ] },
+  { id: 'financial', title: 'sidebar.financial', collapsible: true, defaultCollapsed: true, items: [
+    { id: 'daily-profits', label: 'sidebar.daily_profits', icon: BarChart3, href: '/dashboard/daily-profits', roles: ['admin'] },
+    { id: 'accounting',            label: 'sidebar.accounting',   icon: Calculator,        href: '/dashboard/accounting',              roles: ['admin'] },
+    { id: 'receivables',           label: 'sidebar.receivables',  icon: AlertTriangle,     href: '/dashboard/receivables',             roles: ['admin'] },
+    { id: 'payment-verification',  label: 'sidebar.payment_verification', icon: ClipboardCheck,    href: '/dashboard/payment-verification',    roles: ['admin', 'moderator'] },
+    { id: 'sms-payments', label: 'sidebar.sms_payments', icon: FileText, href: '/dashboard/sms-payments', roles: ['admin', 'moderator'] },
+  ] },
+  { id: 'settings', title: 'nav.settings', collapsible: true, defaultCollapsed: true, items: [
+    { id: 'users',      label: 'nav.users',       icon: Users,     href: '/dashboard/users',      roles: ['admin'] },
+    { id: 'funnel',     label: 'sidebar.funnel',   icon: Workflow,  href: '/dashboard/settings/funnel', roles: ['admin'] },
+    { id: 'wa-settings', label: 'sidebar.wa_settings', icon: Settings, href: '/dashboard/whatsapp/settings', roles: ['admin'] },
+    { id: 'notif-settings', label: 'sidebar.notif_settings', icon: Bell,  href: '/dashboard/settings/notifications', roles: ALL },
+    { id: 'profile',        label: 'nav.profile',           icon: User,  href: '/dashboard/profile',                roles: ALL },
+  ] },
+  { id: 'personal', title: 'sidebar.personal', items: [
+    { id: 'salary', label: 'sidebar.salary', icon: Wallet, href: '/dashboard/salary', roles: ['designer', 'moderator'] },
+    { id: 'my-performance', label: 'sidebar.my_performance', icon: Activity, href: '/dashboard/my-performance', roles: ['designer', 'team_leader', 'designer_manager'] },
+  ] },
 ];
 
 // ─── localStorage key for collapsed state ────────────────────
