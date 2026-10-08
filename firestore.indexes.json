@@ -1,6 +1,20 @@
 {
   "indexes": [
     {
+      "collectionGroup": "payroll_entries",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "userId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "monthKey",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "whatsapp_messages",
       "queryScope": "COLLECTION",
       "fields": [

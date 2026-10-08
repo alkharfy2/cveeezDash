@@ -81,6 +81,7 @@ export default function EditUserPage() {
     attendanceDeductions: 'auto' as 'auto' | 'on' | 'off', // خصم الفلوس
     salaryType: 'percentage' as 'percentage' | 'fixed' | 'fixed_plus_commission',
     fixedSalary: 0,
+    payrollPolicy4: false,
   });
   const [brandOptions, setBrandOptions] = useState<{ id: string; label: string }[]>([]);
 
@@ -164,6 +165,7 @@ export default function EditUserPage() {
             : 'auto',
           salaryType: userData.salaryType || 'percentage',
           fixedSalary: userData.fixedSalary ?? 0,
+          payrollPolicy4: userData.payrollPolicyVersion === 4,
         });
       } catch (error: any) {
         toast({
@@ -269,6 +271,12 @@ export default function EditUserPage() {
         }
       }
 
+      if (formData.payrollPolicy4 !== (user?.payrollPolicyVersion === 4)) {
+        const response = await apiFetch('/api/kpi/policy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uid: userId, enabled: formData.payrollPolicy4 }) });
+        if (!response.ok) {
+          throw new Error('تعذر حفظ سياسة المرتب');
+        }
+      }
       await updateDoc(doc(firestore, 'users', userId), updateData);
 
       toast({
@@ -626,6 +634,10 @@ export default function EditUserPage() {
               </div>
             )}
 
+            {formData.role === 'moderator' && <label className="flex items-center gap-2">
+              <Checkbox checked={formData.payrollPolicy4} onCheckedChange={checked => setFormData(f => ({ ...f, payrollPolicy4: checked === true }))} />
+              على سياسة المرتب الجديدة (من دورة أكتوبر)
+            </label>}
             {/* نظام الراتب — للمصمم والمودريتور */}
             {['moderator', 'designer'].includes(formData.role) && (
               <div className="space-y-3 rounded-lg border p-3 bg-amber-50/60 dark:bg-amber-950/20">

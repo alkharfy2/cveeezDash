@@ -37,6 +37,8 @@ export interface EmployeeConfigInput {
   isActive?: boolean;
   /** جدول الشيفتات الأسبوعي — بيحدد هدف الساعات لو المدير ما حطّش رقم صريح. */
   shiftSchedule?: WeekSchedule | null;
+  payrollPolicyVersion?: number;
+  payrollPolicyEffectiveFrom?: string;
   salaryType?: string | null;
   fixedSalary?: number | null;
   salaryTypeEffectiveFrom?: string | null;

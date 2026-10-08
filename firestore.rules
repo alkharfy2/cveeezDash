@@ -90,7 +90,7 @@ service cloud.firestore {
           'points', 'uid', 'email',
           // Pay, schedule, attendance and access inputs (Oct 2026 audit): an employee editing
           // these on their own account changed their commission, deductions or what they see.
-          'customPercentage', 'salaryType', 'prevSalaryType', 'salaryTypeEffectiveFrom', 'salaries',
+          'payrollPolicyVersion', 'payrollPolicyEffectiveFrom', 'customPercentage', 'salaryType', 'prevSalaryType', 'salaryTypeEffectiveFrom', 'salaries',
           'attendanceProfile', 'shiftSchedule', 'maxOpen', 'maxDailyTasks', 'priorityWeight',
           'serviceExpertise', 'isTrainee',
           'deactivatedAt', 'deactivatedBy', 'deactivatedByName', 'deactivationReason',
@@ -1036,6 +1036,11 @@ service cloud.firestore {
     match /pr_entity_locks/{docId} { allow read, write: if false; }
     match /reply_events/{docId} { allow read, write: if false; }
     match /kpi_daily/{docId} { allow read, write: if false; }
+    match /kpi_manual/{docId} { allow read, write: if false; }
+    match /payroll_statements/{docId} {
+      allow read, write: if false;
+      match /versions/{versionId} { allow read, write: if false; }
+    }
     match /kpi_cursor/{docId} { allow read, write: if false; }
   }
 }

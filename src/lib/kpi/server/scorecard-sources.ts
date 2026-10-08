@@ -1,0 +1,199 @@
+import { getAdminDb } from '../../firebase-admin';
+import { cycleBounds, cycleYmds, workingDays } from '../cycle';
+import { aggregateDaily } from '../aggregate';
+import type { Daily } from './processor';
+import { scorecard } from '../scorecard';
+import { payrollV4 } from '../../payroll-v4';
+import { manualSchema } from '../manual';
+import { prEvidence } from '../../pr/kpis';
+import { computeMonthDeductions } from '../../attendance/deductions';
+import { getAttendanceSettings } from '../../attendance/settings-service';
+import { computeEmployeeMonthSummary } from '../../attendance/monthly-deductions';
+import type { EmployeeConfigInput } from '../../attendance/employee-config';
+import { isLivePayrollEntry } from '../../payroll';
+import type { DocumentData } from 'firebase-admin/firestore';
+
+function millis(v: unknown): number {
+  if (typeof v === 'string') {
+    return Date.parse(v);
+  }
+  if (typeof v === 'number') {
+    return v;
+  }
+  return v && typeof (v as { toMillis?: unknown }).toMillis === 'function' ? (v as { toMillis(): number }).toMillis() : NaN;
+}
+type StatementCycle = Awaited<ReturnType<typeof readStatementCycle>>;
+const cycleCache = new Map<string, { expiresAt: number; promise: Promise<StatementCycle> }>();
+export async function loadStatementCycle(cycle: string) {
+  const now = Date.now();
+  for (const [key, entry] of cycleCache) {
+    if (entry.expiresAt <= now) { cycleCache.delete(key); }
+  }
+  const cached = cycleCache.get(cycle);
+  if (cached) { return cached.promise; }
+  // Share all heavy reads, including attendance, across statement and approval requests for 60 seconds.
+  const entry = { expiresAt: now + 60_000, promise: readStatementCycle(cycle) };
+  cycleCache.set(cycle, entry);
+  try {
+    return await entry.promise;
+  } catch (error) {
+    if (cycleCache.get(cycle) === entry) { cycleCache.delete(cycle); }
+    throw error;
+  }
+}
+async function readStatementCycle(cycle: string) {
+  const b = cycleBounds(cycle);
+  const db = getAdminDb();
+  const months = [...new Set(cycleYmds(cycle).map(d => d.slice(0, 7)))];
+  const [tasks, orders, daily, contacted, decided, users, salary, cycleEntries, monthEntries, settings] = await Promise.all([
+    db.collection('tasks').where('createdAt', '>=', new Date(b.startMs)).where('createdAt', '<', new Date(b.endMs)).get(),
+    db.collection('orders').where('updatedAt', '>=', new Date(b.startMs)).get(),
+    db.collection('kpi_daily').where('cycleKey', '==', cycle).get(),
+    db.collection('pr_contacts').where('contactedAt', '>=', new Date(b.startMs)).where('contactedAt', '<', new Date(b.endMs)).get(),
+    db.collection('pr_contacts').where('agreement.decidedAt', '>=', new Date(b.startMs)).where('agreement.decidedAt', '<', new Date(b.endMs)).get(),
+    db.collection('users').where('role', '==', 'moderator').get(),
+    db.collection('salaries').doc(cycle).get(),
+    db.collection('payroll_entries').where('cycleKey', '==', cycle).get(),
+    db.collection('payroll_entries').where('monthKey', 'in', months).get(),
+    getAttendanceSettings(),
+  ]);
+  const manualDocs = await Promise.all(users.docs.map(d => db.collection('kpi_manual').doc(cycle + '__' + d.id).get()));
+  const attendanceByUid = new Map(await Promise.all(users.docs.map(async d => {
+    const summaries = await Promise.all(months.map(monthKey => computeEmployeeMonthSummary({ user: { ...d.data(), uid: d.id } as EmployeeConfigInput, monthKey, settings })));
+    return [d.id, summaries.flatMap(s => s.dayInputs)] as const;
+  })));
+  const pr = { docs: [...new Map([...contacted.docs, ...decided.docs].map(d => [d.id, d])).values()] };
+  const entries = { docs: [...new Map([...cycleEntries.docs, ...monthEntries.docs].map(d => [d.id, d])).values()] };
+  const excludedTasks = new Set<string>();
+  const duplicateOrders = new Set<string>();
+  const phone = (v: unknown) => String(v ?? '').replace(/[^0-9]/g, '').replace(/^00/, '').replace(/^20(?=1\d{9}$)/, '0');
+  for (const t of tasks.docs) {
+    const task = t.data();
+    const customer = phone(task.clientPhone);
+    if (!customer || task.status === 'cancelled' || !(Number(task.financialPaid) > 0)) {
+      continue;
+    }
+    for (const o of orders.docs) {
+      const order = o.data();
+      const payments = (order.payments ?? []).filter((p: DocumentData) => p.verified && millis(p.verifiedAt) >= b.startMs && millis(p.verifiedAt) < b.endMs);
+      const amount = payments.reduce((sum: number, p: DocumentData) => sum + (Number(p.amount) || 0), 0);
+      if (customer === phone(order.customer?.phone) && Number(task.financialPaid) === amount && payments.some((p: DocumentData) => Math.abs(millis(task.createdAt) - millis(p.verifiedAt)) <= 72 * 60 * 60 * 1000)) {
+        excludedTasks.add(t.id);
+        duplicateOrders.add(o.id);
+      }
+    }
+  }
+  const group = <T extends { data(): DocumentData }>(docs: T[], field: string) => {
+    const grouped = new Map<string, T[]>();
+    for (const doc of docs) {
+      const uid = doc.data()[field];
+      grouped.set(uid, [...(grouped.get(uid) ?? []), doc]);
+    }
+    return grouped;
+  };
+  return { tasks, orders, users, manualDocs, salary, settings, attendanceByUid, excludedTasks, duplicateOrders, dailyByUid: group(daily.docs, 'uid'), prByUid: group(pr.docs, 'createdBy'), entriesByUid: group(entries.docs, 'userId') };
+}
+export async function statementSources(cycle: string, uid: string, shared?: Awaited<ReturnType<typeof loadStatementCycle>>) {
+  const b = cycleBounds(cycle);
+  const inCycle = (v: unknown) => millis(v) >= b.startMs && millis(v) < b.endMs;
+  const sources = shared ?? await loadStatementCycle(cycle);
+  const { tasks, orders, salary, settings, excludedTasks, duplicateOrders } = sources;
+  const userIndex = sources.users.docs.findIndex(d => d.id === uid);
+  const userDoc = sources.users.docs[userIndex];
+  const manualDoc = sources.manualDocs[userIndex];
+  if (!userDoc || !userDoc.exists || userDoc.data()?.role !== 'moderator') {
+    throw new RangeError('Moderator not found');
+  }
+  const manual = manualSchema.parse(Object.fromEntries(Object.entries(manualDoc.data() ?? {}).filter(([k]) => k !== 'updatedBy' && k !== 'updatedAt')));
+  const days = (sources.dailyByUid.get(uid) ?? []).map(d => d.data() as Daily);
+  const metrics = aggregateDaily(days, uid);
+  const customers = new Set(days.flatMap(d => d.customers));
+  const bought = new Set<string>();
+  const rows: { id: string; source: string; customer: string; amount: number; counted: boolean; flags: string[] }[] = [];
+  let totalCollected = 0;
+  for (const doc of tasks.docs) {
+    const t = doc.data();
+    if (t.status === 'cancelled') {
+      continue;
+    }
+    const amount = Math.max(0, Number(t.financialPaid) || 0);
+    totalCollected += excludedTasks.has(doc.id) ? 0 : amount;
+    if (amount > 0 && (t.moderatorId === uid || t.assistUids?.includes(uid)) && t.conversationId) {
+      // Tasks store conversationId without a collection; never credit several same-ID conversations.
+      const matches = [...customers].filter(key => key.endsWith('__' + t.conversationId));
+      if (matches.length === 1) {
+        bought.add(matches[0]);
+      }
+    }
+    if (t.moderatorId !== uid || amount <= 0) {
+      continue;
+    }
+    const flags: string[] = [];
+    if ((t.payment1Urls?.length || t.payment2Urls?.length) && (t.linkedSmsPaymentId || t.linkedSmsPaymentId2)) {
+      flags.push('receipt_and_bank_sms');
+    }
+    // QuickCreate has no source marker. Flag its full-payment signature conservatively for review.
+    if (amount === Number(t.financialTotal) && t.hasUnlinkedPayment === true && !t.payment1Urls?.length && !t.payment2Urls?.length) {
+      flags.push('possible_quick_create_fully_paid');
+    }
+    rows.push({ id: doc.id, source: 'tasks', customer: t.clientPhone || t.clientId || t.conversationId || '', amount, counted: !excludedTasks.has(doc.id), flags: excludedTasks.has(doc.id) ? [...flags, 'cross_source_duplicate_excluded'] : flags });
+  }
+  let pmCopies = 0;
+  let crossSell = 0;
+  for (const doc of orders.docs) {
+    const o = doc.data();
+    if (['cancelled', 'returned', 'refunded'].includes(o.status)) {
+      continue;
+    }
+    // Actual schema stores verification time on each payment, not paymentVerifiedAt on the order.
+    const amount = (o.payments ?? []).reduce((s: number, p: DocumentData) => s + (p.verified && inCycle(p.verifiedAt) ? Number(p.amount) || 0 : 0), 0);
+    totalCollected += amount;
+    const firstVerified = (o.payments ?? []).filter((p: DocumentData) => p.verified).sort((a: DocumentData, c: DocumentData) => millis(a.verifiedAt) - millis(c.verifiedAt))[0];
+    if (firstVerified && inCycle(firstVerified.verifiedAt) && (o.closerUid === uid || o.assistUids?.includes(uid)) && o.conversation) {
+      bought.add(o.conversation.collection + '__' + o.conversation.id);
+    }
+    if (o.closerUid !== uid || amount <= 0) {
+      continue;
+    }
+    if (firstVerified && inCycle(firstVerified.verifiedAt)) {
+      pmCopies += o.brandId === 'promptmaster' && Number(o.collectedVerified) >= Number(o.total) ? 1 : 0;
+      crossSell += o.crossSell === true ? 1 : 0;
+    }
+    rows.push({ id: doc.id, source: 'orders', customer: o.customer?.phone || '', amount, counted: true, flags: duplicateOrders.has(doc.id) ? ['cross_source_duplicate_preferred'] : [] });
+  }
+  const duplicates = new Map<string, number>();
+  for (const r of rows) {
+    if (r.customer) {
+      const key = r.customer.replace(/[^0-9]/g, '') || r.customer;
+      const signature = key + '__' + r.amount;
+      duplicates.set(signature, (duplicates.get(signature) ?? 0) + 1);
+    }
+  }
+  for (const r of rows) {
+    const key = r.customer.replace(/[^0-9]/g, '') || r.customer;
+    if (r.customer && (duplicates.get(key + '__' + r.amount) ?? 0) > 1) {
+      r.flags.push('duplicate_customer_amount');
+    }
+  }
+  const ymds = new Set(cycleYmds(cycle));
+  const months = [...new Set([...ymds].map(d => d.slice(0, 7)))];
+  // Reuse cached day classification, including off/future/start dates, without approval rereads.
+  const classified = (sources.attendanceByUid.get(uid) ?? []).filter(d => ymds.has(d.ymd));
+  const attendance = computeMonthDeductions({ settings, days: classified.map(d => ({ ...d })) });
+  const presentDays = attendance.days.filter(d => !d.excused && ['present_offline', 'present_online'].includes(d.status)).length;
+  const leaveDays = manual.approvedLeaveDays ?? attendance.days.filter(d => d.excused || d.status === 'leave_planned').length;
+  const wd = workingDays(cycle);
+  if (leaveDays > wd) {
+    throw new RangeError('Leave exceeds cycle working days');
+  }
+  const collected = rows.reduce((s, r) => s + (r.counted ? r.amount : 0), 0);
+  const evidence = prEvidence((sources.prByUid.get(uid) ?? []).map(d => d.data()) as Parameters<typeof prEvidence>[0], uid, b.startMs, b.endMs);
+  const kpi = scorecard({ ...manual, workingDays: wd, approvedLeaveDays: leaveDays, absenceDays: attendance.totals.absentCount, pmTargetPerDay: manual.pmTargetPerDay ?? 2, collected, pmCopies, prAgreements: evidence.agreements, prContacts: evidence.entitiesContacted, crossSell, firstReplyMeanSec: metrics.meanSec, activeMinutes: metrics.activeMinutes, customers: customers.size, boughtCustomers: [...bought].filter(c => customers.has(c)).length });
+  const manualNet = (sources.entriesByUid.get(uid) ?? []).map(d => d.data()).filter(e => e.userId === uid && isLivePayrollEntry(e) && !['auto', 'attendance_auto', 'rating_auto'].includes(e.source) && (e.cycleKey === cycle || (!e.cycleKey && months.includes(e.monthKey) && inCycle(e.createdAt ?? e.date)))).reduce((s, e) => s + (e.type === 'bonus' ? 1 : -1) * (Number(e.amount) || 0), 0);
+  const adSpend = typeof salary.data()?.advertisingCost === 'number' ? salary.data()!.advertisingCost as number : undefined;
+  // No cycle-dated monetary refunds ledger exists. Status alone cannot establish an amount/date.
+  const presentYmds = new Set(attendance.days.filter(d => !d.excused && ['present_offline', 'present_online'].includes(d.status)).map(d => d.ymd));
+  const workedDaily = days.filter(d => presentYmds.has(d.ymd));
+  const payroll = payrollV4({ workingDays: wd, baseSalary: manual.baseSalary, collected, totalCollected, adSpend, score: kpi.score, lateStartMinutes: workedDaily.reduce((s, d) => s + (d.lateStartMinutes ?? 0), 0), replyDelayMinutes: workedDaily.reduce((s, d) => s + d.replyDelayMinutes, 0), targetActive: kpi.targetActive, activeMinutes: workedDaily.reduce((s, d) => s + d.activeMinutes, 0), presentDays, absenceDays: attendance.totals.absentCount, manualNet });
+  return { cycle, uid, name: userDoc.data()?.name ?? uid, preview: true, manual, settings: { baseSalary: { value: manual.baseSalary ?? 3000, source: manual.baseSalary === undefined ? 'default' : 'entered' }, pmTargetPerDay: { value: manual.pmTargetPerDay ?? 2, source: manual.pmTargetPerDay === undefined ? 'default' : 'entered' }, approvedLeaveDays: { value: leaveDays, source: manual.approvedLeaveDays === undefined ? 'attendance' : 'entered' } }, kpi, payroll, sales: rows, attendance, metrics, sources: { adSpend: 'salaries/' + cycle + '.advertisingCost (accounting month as-is; inaugural cycle exception)', refunds: 'missing: no cycle-dated refund amounts', orders: 'payments[].verifiedAt', activeMinutes: 'kpi_daily; pre-presence days from replies only' } };
+}

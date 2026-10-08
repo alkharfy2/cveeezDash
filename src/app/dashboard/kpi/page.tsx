@@ -108,6 +108,7 @@ export default function KpiPage() {
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   };
   return (<div dir="rtl" className="space-y-4">
+    <Link href="/dashboard/kpi/statement" className="underline">كشف المؤشرات والمرتب</Link>
     <h1 className="text-xl font-semibold">مؤشرات الفريق والأداء
     </h1>
     <Select value={cycle} onValueChange={setCycle}>

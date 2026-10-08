@@ -73,6 +73,8 @@ export interface User {
   //  - 'fixed'                 = مرتب ثابت شهري بلا عمولة (مثل سارة ناصر)
   //  - 'fixed_plus_commission' = مرتب ثابت + عمولة شرائح على عدد المهام (المودريتور، أغسطس 2026)
   // ⚠️ ممنوع تغيير النوع في نص الشهر (قرار المالك) — التغيير يسري من أول الشهر التالي.
+  payrollPolicyVersion?: number;
+  payrollPolicyEffectiveFrom?: string;
   salaryType?: 'percentage' | 'fixed' | 'fixed_plus_commission';
   fixedSalary?: number; // المرتب الثابت الشهري ('fixed' و'fixed_plus_commission')
   // الشهر ('YYYY-MM') اللي يبدأ منه salaryType الجديد. الشهور اللي قبله بتستخدم prevSalaryType.

@@ -1,3 +1,4 @@
+import { usesPolicy4 } from '@/lib/kpi/policy';
 import { NextRequest, NextResponse } from 'next/server';
 import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -52,6 +53,35 @@ export async function GET(req: NextRequest) {
     const settings = await getAttendanceSettings();
     const shiftConfig = await getShiftConfig();
     const staff = await loadTrackedEmployees(settings);
+    const policyUsers = monthKey >= '2026-10'
+      ? await db.collection('users').where('payrollPolicyVersion', '==', 4).get()
+      : null;
+    const policy4Uids = new Set(policyUsers?.docs.filter(d => usesPolicy4(d.data(), monthKey)).map(d => d.id) ?? []);
+    // Reconcile all live legacy auto deductions from October onward, including untracked staff.
+    for (const uid of policy4Uids) {
+      const oldEntries = await db.collection('payroll_entries').where('userId', '==', uid).where('monthKey', '>=', '2026-10').get();
+      let batch = db.batch();
+      let writes = 0;
+      for (const doc of oldEntries.docs) {
+        const entry = doc.data();
+        if (entry.monthKey >= '2026-10' && usesPolicy4(policyUsers!.docs.find(d => d.id === uid)!.data(), entry.monthKey) && ['auto', 'attendance_auto', 'rating_auto'].includes(entry.source) && isLivePayrollEntry(entry)) {
+          batch.set(doc.ref, { ...voidPayrollEntryFields(entry, 'policy4', 'system'), voidedAt: Timestamp.now() }, { merge: true });
+          batch.create(db.collection('audit_log').doc(), {
+            action: 'payroll_entry.void', actorUid: 'system', targetCollection: 'payroll_entries',
+            targetId: doc.id, reason: 'policy4', before: { amount: entry.amount ?? null }, at: Timestamp.now(),
+          });
+          writes += 2;
+          if (writes >= 450) {
+            await batch.commit();
+            batch = db.batch();
+            writes = 0;
+          }
+        }
+      }
+      if (writes > 0) {
+        await batch.commit();
+      }
+    }
     const trackedUids = new Set(staff.map((s) => s.uid));
 
     const totalDays = daysInMonth(monthKey);
@@ -108,6 +138,9 @@ export async function GET(req: NextRequest) {
 
     for (const emp of staff) {
       try {
+        if (policy4Uids.has(emp.uid)) {
+          continue;
+        }
         const summary = await computeEmployeeMonthSummary({ user: emp, monthKey, settings, shiftConfig });
         if (summary.salaryType === 'fixed_plus_commission' || summary.deductionsEnabled) {
           await upsertDeductionEntries(summary, settings);

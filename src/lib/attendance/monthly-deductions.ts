@@ -61,6 +61,7 @@ export interface EmployeeMonthSummary {
   expectedDays: number;
   /** هدف ساعات الشاشة بيتقاس لدوره ولا لأ. */
   hoursMeasurable: boolean;
+  dayInputs: AttendanceDayInput[];
   deductions: MonthDeductionResult;
   slaViolations: number;
   /** عدد وحدات الخصم = floor(المخالفات ÷ العدد المطلوب لكل خصم). */
@@ -209,6 +210,7 @@ export async function computeEmployeeMonthSummary(params: {
     moneyOn,
     expectedDays: days.filter((d) => !d.off).length,
     hoursMeasurable,
+    dayInputs: days,
     deductions,
     slaViolations,
     slaPenaltyUnits,

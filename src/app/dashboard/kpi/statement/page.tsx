@@ -1,0 +1,124 @@
+'use client';
+import { useEffect, useState } from 'react';
+import { useUser } from '@/firebase';
+import { apiFetch } from '@/lib/api-client';
+import type { statementSources } from '@/lib/kpi/server/scorecard-sources';
+import type { ManualInput } from '@/lib/kpi/manual';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+type Statement = Awaited<ReturnType<typeof statementSources>>;
+const fields: [keyof ManualInput, string][] = [
+  ['baseSalary', 'الأساسي (افتراضي 3000)'],
+  ['pmTargetPerDay', 'هدف برومبت ماستر اليومي (2 أو 4، افتراضي 2)'],
+  ['approvedLeaveDays', 'أيام الإجازة المعتمدة (فارغ = الحضور)'],
+  ['quality', 'الجودة (0–1)'],
+  ['courses', 'الكورسات الناجحة'],
+  ['english', 'الإنجليزي (0–100)'],
+  ['typing', 'كلمات الكتابة في الدقيقة'],
+  ['platformTests', 'اختبارات المنصات (0–1)'],
+];
+export default function StatementPage() {
+  const { user } = useUser();
+  const [cycle, setCycle] = useState('2026-10');
+  const [uid, setUid] = useState('');
+  const [roster, setRoster] = useState<{ uid: string; name: string; payrollPolicyVersion: number | null }[]>([]);
+  const [statements, setStatements] = useState<Statement[]>([]);
+  const [data, setData] = useState<Statement | null>(null);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function request(url: string, body?: unknown) {
+    const r = await apiFetch(url, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const result = await r.json();
+    if (!r.ok) {
+      throw new Error(result.error ?? 'تعذر تحميل الكشف');
+    }
+    return result;
+  }
+  useEffect(() => {
+    if (user?.role !== 'admin') {
+      return;
+    }
+    let live = true;
+    setData(null);
+    setUid('');
+    request('/api/kpi/statement?cycle=' + encodeURIComponent(cycle)).then(r => {
+      if (live) {
+        setRoster(r.moderators);
+        setStatements(r.statements);
+      }
+    }).catch(e => {
+      if (live) {
+        setMessage(e.message);
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [cycle, user?.role]);
+  async function load(refresh = false) {
+    const cached = refresh ? undefined : statements.find(s => s.uid === uid && s.cycle === cycle);
+    const result: Statement = cached ?? await request('/api/kpi/statement?cycle=' + encodeURIComponent(cycle) + '&uid=' + encodeURIComponent(uid));
+    setData(result);
+    setStatements(previous => [...previous.filter(s => s.uid !== result.uid || s.cycle !== result.cycle), result]);
+    setValues(Object.fromEntries(Object.entries(result.manual).map(([k, v]) => [k, String(v)])));
+  }
+  async function act(action: 'load' | 'save' | 'approve') {
+    setBusy(true);
+    setMessage('');
+    try {
+      if (action === 'save') {
+        await request('/api/kpi/manual', { cycle, uid, values: Object.fromEntries(Object.entries(values).filter(([, v]) => v !== '').map(([k, v]) => [k, Number(v)])) });
+      }
+      if (action === 'approve') {
+        const result = await request('/api/kpi/approve-statement', { cycle, uid });
+        setMessage('تم حفظ نسخة المراجعة: ' + result.versionId + (result.missing.length ? ' — المبلغ النهائي غير مكتمل' : ''));
+      }
+      await load(action !== 'load');
+    }
+    catch (e) {
+      setMessage((e as Error).message);
+    }
+    finally {
+      setBusy(false);
+    }
+  }
+  if (user?.role !== 'admin') {
+    return <p>هذه الصفحة للمدير فقط</p>;
+  }
+  return <div dir="rtl" className="space-y-4">
+    <h1 className="text-xl font-semibold">كشف المؤشرات والمرتب — معاينة</h1>
+    <p>الاعتماد يحفظ نسخة مراجعة جديدة. مصادر ناقصة تظهر «missing». لا يتم صرف المرتب من هذه الصفحة.</p>
+    {roster.some(m => m.payrollPolicyVersion !== 4) && <p role="alert" className="rounded border border-amber-400 bg-amber-50 p-3 text-black">لسه على النظام القديم — الخصومات القديمة شغالة لهم: {roster.filter(m => m.payrollPolicyVersion !== 4).map(m => m.name).join('، ')}</p>}
+    <label>الدورة<Input disabled={busy} type="month" min="2026-10" value={cycle} onChange={e => setCycle(e.target.value)} /></label>
+    <select disabled={busy} aria-label="الموظفة" value={uid} onChange={e => {
+      setUid(e.target.value);
+      setData(null);
+    }}>
+      <option value="">اختاري الموظفة</option>
+      {roster.map(m => <option key={m.uid} value={m.uid}>{m.name}</option>)}
+    </select>
+    <Button disabled={busy || !uid} onClick={() => act('load')}>عرض الكشف</Button>
+    {message && <p role="status">{message}</p>}
+    {data && <>
+      <h2>{data.name}</h2>
+      <div className="grid gap-3 md:grid-cols-2">
+        {fields.map(([key, label]) => <label key={key}>{label} — {data.manual[key] === undefined ? 'غير مدخل' : 'مدخل'}<Input disabled={busy} type="number" step="any" value={values[key] ?? ''} onChange={e => { setValues(v => ({ ...v, [key]: e.target.value })); }} /></label>)}
+      </div>
+      <Button disabled={busy} onClick={() => act('save')}>حفظ المدخلات وإعادة الحساب</Button>
+      {Object.entries(data.settings).map(([key, v]) => <p key={key}>{key}: {v.value} — {v.source === 'entered' ? 'مدخل' : v.source === 'default' ? 'افتراضي' : 'من الحضور'}</p>)}
+      <p>الدرجة: {data.kpi.score?.toFixed(2) ?? 'N/A'} — {data.kpi.rating}</p>
+      <table className="w-full text-right"><thead><tr><th>المؤشر</th><th>القيمة</th><th>الهدف</th><th>الوزن</th><th>الإنجاز</th></tr></thead><tbody>
+        {data.kpi.rows.map(r => <tr key={r.id}><td>{r.name}</td><td>{r.value ?? 'N/A'}</td><td>{r.target.toFixed(2)}</td><td>{r.weight}</td><td>{r.achievement === null ? 'N/A' : (r.achievement * 100).toFixed(1) + '%'}</td></tr>)}
+      </tbody></table>
+      <h2>تفصيل المرتب</h2>
+      {Object.entries(data.payroll).map(([key, value]) => <p key={key}>{key}: {Array.isArray(value) ? value.join('، ') : String(value)}</p>)}
+      {Object.entries(data.sources).map(([key, value]) => <p key={key}>{key}: {value}</p>)}
+      <h2>البيعات للمراجعة</h2>
+      <table className="w-full text-right"><thead><tr><th>المصدر / المعرف</th><th>العميل</th><th>المبلغ</th><th>علامات المراجعة</th></tr></thead><tbody>
+        {data.sales.map(r => <tr key={r.source + r.id} className={r.flags.length ? 'bg-amber-100 text-black' : ''}><td>{r.source}/{r.id}</td><td>{r.customer}</td><td>{r.amount}{!r.counted && ' — مستبعد من الإجمالي'}</td><td>{r.flags.join('، ')}</td></tr>)}
+      </tbody></table>
+      <Button disabled={busy || data.cycle !== cycle || data.uid !== uid || Object.entries(values).some(([k, v]) => v !== String(data.manual[k as keyof ManualInput] ?? ''))} onClick={() => act('approve')}>اعتماد نسخة الكشف</Button>
+    </>}
+  </div>;
+}
