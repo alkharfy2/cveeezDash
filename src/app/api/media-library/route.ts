@@ -2,10 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
-import { DeleteObjectCommand } from '@aws-sdk/client-s3';
-import { r2Client, R2_BUCKET } from '@/lib/r2';
-import { listMediaLibrary } from '@/lib/media-library';
+import { listMediaLibrary, archiveMediaLibraryItem } from '@/lib/media-library';
 import { refreshFolderMeta } from '@/lib/gateway/media-folders';
+import { recordAudit } from '@/lib/audit/audit-log';
 
 const ALLOWED_ROLES = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
 
@@ -74,19 +73,18 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'لا يمكنك حذف صور الآخرين' }, { status: 403 });
     }
 
-    await ref.delete();
+    // ARCHIVE, never delete (owner rule, Oct 2026). The R2 object is kept on purpose: messages
+    // already sent to customers link to its URL, and deleting it broke their chat history.
+    await archiveMediaLibraryItem(id, auth.uid);
     if (data.folderId) await refreshFolderMeta(data.folderId as string); // keep folder cover/count current
+    await recordAudit({
+      action: 'media.archive',
+      actorUid: auth.uid,
+      target: { collection: 'media_library', id },
+      before: { name: data.name ?? null, folderId: data.folderId ?? null, brandScope: data.brandScope ?? null },
+    });
 
-    // Best-effort R2 cleanup
-    try {
-      if (data.r2Key) {
-        await r2Client.send(new DeleteObjectCommand({ Bucket: R2_BUCKET, Key: data.r2Key }));
-      }
-    } catch (r2Err) {
-      console.warn('[media-library] R2 delete failed (non-fatal):', r2Err);
-    }
-
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true, archived: true });
   } catch (err) {
     return NextResponse.json({ error: String(err) }, { status: 500 });
   }

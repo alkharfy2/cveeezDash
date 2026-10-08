@@ -21,6 +21,7 @@ import {
   type EmployeeConfigInput, type ResolvedSalaryType,
 } from './employee-config';
 import { tallyRatings, settleRatings, ratingEntryReason } from '../conversation-rating';
+import { isLivePayrollEntry, voidPayrollEntryFields } from '../payroll';
 
 /** الأدوار اللي النبضة + مجموعة الأنشطة بتقيس وجودهم — مطابقة لـ TRACKED_ROLES في مسار النبضة. */
 const HOURS_TRACKED_ROLES: ReadonlySet<string> = new Set(['moderator', 'team_leader', 'moderator_manager']);
@@ -250,8 +251,9 @@ export function slaEntryReason(s: EmployeeMonthSummary, settings: AttendanceSett
 }
 
 /**
- * كتابة/تحديث/حذف بنود الخصم لموظف في شهر. بيحترم الإعفاء اليدوي (waived) زي كرون
- * النصاب القديم بالظبط، وبيمسح البند لو الخصم بقى صفر عشان ما يفضلش أثر قديم.
+ * كتابة/تحديث/إلغاء بنود الخصم لموظف في شهر. بيحترم الإعفاء اليدوي (waived) زي كرون
+ * النصاب القديم بالظبط. لو الخصم بقى صفر البند **بيتلغي** (مبلغ صفر + السبب والمبلغ القديم)
+ * بدل ما يتمسح — قاعدة المالك (أكتوبر 2026): مفيش مسح لبيانات مالية.
  */
 export async function upsertDeductionEntries(
   s: EmployeeMonthSummary,
@@ -276,13 +278,20 @@ export async function upsertDeductionEntries(
           updatedAt: Timestamp.now(),
           createdBy: 'system',
           createdByName: 'نظام الحضور',
+          // بند كان اتلغى ورجع له مبلغ → بيرجع يتحسب. حقول الإلغاء القديمة بتفضل كتاريخ لآخر إلغاء،
+          // وrevivedAt بيوضح إن البند رجع بعده.
+          voided: false,
+          ...(existing.exists && existing.data()?.voided === true ? { revivedAt: Timestamp.now() } : {}),
         },
         { merge: true },
       );
       return 'set' as const;
     }
-    if (existing.exists) {
-      await ref.delete();
+    if (existing.exists && isLivePayrollEntry(existing.data())) {
+      await ref.set(
+        { ...voidPayrollEntryFields(existing.data(), 'recalculated_to_zero', 'system'), voidedAt: Timestamp.now(), updatedAt: Timestamp.now() },
+        { merge: true },
+      );
       return 'cleared' as const;
     }
     return 'noop' as const;
@@ -296,7 +305,12 @@ export async function upsertDeductionEntries(
   if (s.salaryType === 'fixed_plus_commission') {
     const legacy = db.collection('payroll_entries').doc(legacyQuotaEntryId(s.monthKey, s.uid));
     const snap = await legacy.get();
-    if (snap.exists && snap.data()?.waived !== true) await legacy.delete();
+    if (snap.exists && snap.data()?.waived !== true && isLivePayrollEntry(snap.data())) {
+      await legacy.set(
+        { ...voidPayrollEntryFields(snap.data(), 'legacy_quota_replaced_by_new_model', 'system'), voidedAt: Timestamp.now(), updatedAt: Timestamp.now() },
+        { merge: true },
+      );
+    }
   }
 
   return { attendance, sla };
@@ -379,7 +393,13 @@ export async function upsertRatingEntry(
   }
 
   if (settlement.netUnits === 0) {
-    if (existing.exists) { await ref.delete(); return { action: 'cleared', amount: 0 }; }
+    if (existing.exists && isLivePayrollEntry(existing.data())) {
+      await ref.set(
+        { ...voidPayrollEntryFields(existing.data(), 'recalculated_to_zero', 'system'), voidedAt: Timestamp.now(), updatedAt: Timestamp.now() },
+        { merge: true },
+      );
+      return { action: 'cleared', amount: 0 };
+    }
     return { action: 'noop', amount: 0 };
   }
 
@@ -397,6 +417,7 @@ export async function upsertRatingEntry(
     updatedAt: Timestamp.now(),
     createdBy: 'system',
     createdByName: 'نظام تقييم المحادثات',
+    voided: false,
   }, { merge: true });
 
   return { action: 'set', amount: settlement.amount };

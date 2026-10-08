@@ -20,7 +20,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import { useUser, useFirestore } from '@/firebase';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { doc, getDoc, updateDoc, deleteDoc, serverTimestamp, collection, query, where, getDocs, getCountFromServer, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, updateDoc, serverTimestamp, collection, query, where, getDocs, getCountFromServer, Timestamp } from 'firebase/firestore';
 import {
   ArrowLeft,
   FileText,
@@ -524,16 +524,29 @@ export default function TaskDetailsPage() {
     }
   };
 
-  // حذف المهمة
+  // «حذف» المهمة = إلغاء + أرشفة (قاعدة المالك، أكتوبر 2026: مفيش مسح لأي بيانات).
+  // `cancelled` بيطلّعها من الإيراد والعمولة في كل حتة (countsAsRevenue — قرار أغسطس)،
+  // و`archived` بيخبيها من القايمة. المهمة وبياناتها وسبب الإلغاء ومين ألغاها بيفضلوا.
+  // (الأرشفة لوحدها مش كفاية: المهام المؤرشفة لسه بتتحسب إيراد — زي المهام القديمة الخلصانة.)
   const handleDeleteTask = async () => {
     if (!task) return;
 
     setDeleting(true);
     try {
-      await deleteDoc(doc(firestore, 'tasks', task.id));
+      await updateDoc(doc(firestore, 'tasks', task.id), {
+        status: 'cancelled',
+        statusBeforeVoid: task.status ?? null,
+        archived: true,
+        archivedAt: serverTimestamp(),
+        voided: true,
+        voidedAt: serverTimestamp(),
+        voidedBy: user?.uid ?? null,
+        voidReason: 'deleted_from_task_page',
+        updatedAt: serverTimestamp(),
+      });
       toast({
-        title: 'تم الحذف',
-        description: 'تم حذف المهمة بنجاح',
+        title: 'اتلغت المهمة',
+        description: 'اتشالت من القايمة والإيراد، وبياناتها محفوظة في الأرشيف',
       });
       router.push('/dashboard/tasks');
     } catch (error: any) {
@@ -1430,9 +1443,10 @@ export default function TaskDetailsPage() {
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>هل أنت متأكد من الحذف؟</AlertDialogTitle>
+            <AlertDialogTitle>إلغاء المهمة؟</AlertDialogTitle>
             <AlertDialogDescription>
-              هذا الإجراء لا يمكن التراجع عنه. سيتم حذف المهمة نهائياً من النظام.
+              المهمة هتتلغي وتتشال من القايمة ومن حساب الإيراد والعمولة. مفيش حاجة بتتمسح —
+              بياناتها ومين ألغاها وإمتى بيفضلوا محفوظين.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1445,10 +1459,10 @@ export default function TaskDetailsPage() {
               {deleting ? (
                 <>
                   <Loader2 className="h-4 w-4 animate-spin mr-2" />
-                  جاري الحذف...
+                  جاري الإلغاء...
                 </>
               ) : (
-                'حذف المهمة'
+                'إلغاء المهمة'
               )}
             </AlertDialogAction>
           </AlertDialogFooter>

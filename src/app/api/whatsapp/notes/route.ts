@@ -29,12 +29,13 @@ export async function POST(request: NextRequest) {
   try {
     const op = await requireOperator(request);
     if (op instanceof NextResponse) return op;
-    const { conversationId, text, createdBy, createdByName, channel } = await request.json();
-    if (!conversationId || !text || !createdBy) {
+    const { conversationId, text, channel } = await request.json();
+    if (!conversationId || !text) {
       return NextResponse.json({ error: 'الحقول المطلوبة ناقصة' }, { status: 400 });
     }
     const col = CONV_COLLECTIONS[channel] || 'whatsapp_conversations';
-    const id = await addConversationNote(conversationId, text, createdBy, createdByName || 'مودريتور', col);
+    // The author is the signed-in caller, never a request field (anyone could sign a note as an admin).
+    const id = await addConversationNote(conversationId, text, op.uid, op.name || 'مودريتور', col);
     return NextResponse.json({ success: true, id });
   } catch (error) {
     console.error('Add note error:', error);
@@ -51,7 +52,7 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: 'conversationId و noteId مطلوبان' }, { status: 400 });
     }
     const col = CONV_COLLECTIONS[channel] || 'whatsapp_conversations';
-    await deleteConversationNote(conversationId, noteId, col);
+    await deleteConversationNote(conversationId, noteId, col, op.uid);
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('Delete note error:', error);

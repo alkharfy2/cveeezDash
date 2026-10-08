@@ -376,9 +376,9 @@ export function registerMediaReadTools(server: McpServer): void {
         getAdminDb(); // force admin-app init before the media-library lib reads Firestore
         const effScope = (scope || 'global').trim() || 'global';
         const effFolder = folderId?.trim() || undefined;
-        // NOTE: media_library items are HARD-deleted (deleteMediaLibraryItem removes the doc), so there
-        // is no soft-delete `deleted` flag to honor here. Using the lib list fn avoids duplicating its
-        // scope/folder/legacy-window query logic.
+        // NOTE: media_library items are ARCHIVED, never deleted (Oct 2026); listMediaLibrary already
+        // drops archived ones. Using the lib list fn avoids duplicating its scope/folder/legacy-window
+        // query logic and that filter.
         const items = await listMediaLibrary(effScope, effFolder);
         const cap = capNum(limit, 100, 200);
         const rows = items.slice(0, cap).map((it) => ({

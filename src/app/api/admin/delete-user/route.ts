@@ -1,13 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
 import { requireOperator } from '@/lib/api-auth';
+import { changeUserStatus } from '@/lib/server/user-status';
 
 /**
- * Permanently delete a user — admin-only.
+ * «Delete» a user — now ARCHIVES (owner decision ق32, Oct 2026: nothing is deleted). Admin-only.
  *
- * Removes BOTH the Firestore record AND the Firebase Auth identity, so a deleted
- * user cannot re-authenticate (a doc-only delete would leave a live Auth account
- * that re-enters as a doc-less "client" ghost). An admin cannot delete themselves.
+ * It used to delete the Firestore record AND the Firebase Auth identity. Now the account is
+ * deactivated (Auth disabled + tokens revoked, so the person still cannot sign in) and marked
+ * archived with who/when/why; the record, their history and the disabled Auth identity stay.
+ * Re-activating from the users page restores it. The path/method stay so the UI keeps working.
  */
 export async function POST(request: NextRequest) {
   const op = await requireOperator(request);
@@ -16,7 +18,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
 
-  let body: { uid?: unknown };
+  let body: { uid?: unknown; reason?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -29,25 +31,20 @@ export async function POST(request: NextRequest) {
   }
   if (uid === op.uid) {
     return NextResponse.json(
-      { error: 'cannot_delete_self', message: 'لا يمكنك حذف حسابك أنت.' },
+      { error: 'cannot_delete_self', message: 'لا يمكنك أرشفة حسابك أنت.' },
       { status: 400 }
     );
   }
 
-  const adminAuth = getAdminAuth();
-  const db = getAdminDb();
+  const result = await changeUserStatus({
+    db: getAdminDb(),
+    auth: getAdminAuth(),
+    uid,
+    isActive: false,
+    archive: true,
+    actor: { uid: op.uid, name: op.name },
+    reason: typeof body.reason === 'string' ? body.reason : null,
+  });
 
-  // Firestore record first.
-  await db.collection('users').doc(uid).delete();
-
-  // Then the Auth identity — a missing account (Firestore-only doc) is not an error.
-  let authDeleted = true;
-  try {
-    await adminAuth.deleteUser(uid);
-  } catch (err: unknown) {
-    const code = (err as { code?: string })?.code;
-    if (code !== 'auth/user-not-found') authDeleted = false;
-  }
-
-  return NextResponse.json({ success: true, authDeleted });
+  return NextResponse.json({ success: true, archived: true, ...result });
 }

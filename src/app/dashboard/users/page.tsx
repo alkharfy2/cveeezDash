@@ -332,7 +332,7 @@ function RowActions({
         {!isSelf && (
           <DropdownMenuItem className="text-red-600 focus:text-red-600" onClick={() => onDelete(u)}>
             <Trash2 className="h-4 w-4 ml-2" />
-            حذف نهائي
+            أرشفة
           </DropdownMenuItem>
         )}
       </DropdownMenuContent>
@@ -375,6 +375,8 @@ export default function UsersPage() {
   const [deleting, setDeleting] = useState(false);
 
   const [userToDelete, setUserToDelete] = useState<UserType | null>(null);
+  // سبب التعطيل/الأرشفة — بيتسجل مع مين وإمتى (قرار المالك، أكتوبر 2026).
+  const [statusReason, setStatusReason] = useState('');
   const [userToDeactivate, setUserToDeactivate] = useState<UserType | null>(null);
   const [bulkConfirm, setBulkConfirm] = useState<null | { activate: boolean; count: number }>(null);
 
@@ -540,11 +542,11 @@ export default function UsersPage() {
   );
 
   // ── Active/inactive toggle (server route — also disables Firebase Auth) ──
-  const setActiveApi = useCallback(async (uid: string, isActive: boolean) => {
+  const setActiveApi = useCallback(async (uid: string, isActive: boolean, reason?: string) => {
     const res = await apiFetch('/api/admin/set-user-active', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uid, isActive }),
+      body: JSON.stringify({ uid, isActive, reason: reason?.trim() || undefined }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || data.error || 'فشل تحديث حالة المستخدم');
@@ -555,7 +557,7 @@ export default function UsersPage() {
     async (u: UserType, nextActive: boolean) => {
       setBusyId(u.id);
       try {
-        const data = await setActiveApi(u.id, nextActive);
+        const data = await setActiveApi(u.id, nextActive, nextActive ? undefined : statusReason);
         // مهام مفتوحة باسم الموظف اللي اتعطّل — التوزيع قرار بشري، فبنقولها للأدمن هنا وحالًا.
         const openTasksNote = !nextActive && data.openTasks ? ` ⚠️ عنده ${data.openTasks} مهمة مفتوحة محتاجة إعادة توزيع.` : '';
         // المحاسبة بتحسب المرتب الثابت كامل لحد ما يتصفّر من ملف الموظف.
@@ -573,9 +575,10 @@ export default function UsersPage() {
       } finally {
         setBusyId(null);
         setUserToDeactivate(null);
+        setStatusReason('');
       }
     },
-    [setActiveApi, toast]
+    [setActiveApi, toast, statusReason]
   );
 
   // Deactivating blocks login entirely → confirm. Activating restores → run directly.
@@ -619,7 +622,7 @@ export default function UsersPage() {
       let fail = 0;
       for (const u of targets) {
         try {
-          await setActiveApi(u.id, activate);
+          await setActiveApi(u.id, activate, activate ? undefined : statusReason);
           ok++;
         } catch {
           fail++;
@@ -628,16 +631,18 @@ export default function UsersPage() {
       setBulkBusy(false);
       setBulkConfirm(null);
       setSelected(new Set());
+      setStatusReason('');
       toast({
         title: activate ? 'تم التفعيل' : 'تم التعطيل',
         description: `${ok} مستخدم${fail ? ` — فشل ${fail}` : ''}`,
         variant: fail ? 'destructive' : 'default',
       });
     },
-    [bulkTargets, setActiveApi, toast]
+    [bulkTargets, setActiveApi, toast, statusReason]
   );
 
-  // Delete via server route — removes the Firestore doc AND the Auth identity.
+  // «حذف» = أرشفة (قرار المالك ق32، أكتوبر 2026): الحساب بيتعطّل ويتخبى، والبيانات وحساب الدخول
+  // المعطّل بيفضلوا. إعادة التفعيل من الصفحة بترجّعه.
   const handleDeleteUser = useCallback(async () => {
     if (!isAdmin || !userToDelete) return;
     setDeleting(true);
@@ -645,25 +650,26 @@ export default function UsersPage() {
       const res = await apiFetch('/api/admin/delete-user', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uid: userToDelete.id }),
+        body: JSON.stringify({ uid: userToDelete.id, reason: statusReason.trim() || undefined }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.message || data.error || 'فشل حذف المستخدم');
+      if (!res.ok) throw new Error(data.message || data.error || 'فشلت أرشفة المستخدم');
       toast({
-        title: 'تم الحذف',
+        title: 'اتأرشف',
         description:
-          data.authDeleted === false
-            ? `تم حذف بيانات ${userToDelete.name}، لكن تعذّر حذف حساب الدخول — برجاء المراجعة.`
-            : `تم حذف ${userToDelete.name} نهائياً (البيانات وحساب الدخول)`,
-        variant: data.authDeleted === false ? 'destructive' : 'default',
+          data.authUpdated === false
+            ? `اتأرشف ${userToDelete.name}، لكن تعذّر قفل حساب الدخول — برجاء إعادة المحاولة.`
+            : `اتأرشف ${userToDelete.name}: الحساب اتقفل وبياناته محفوظة، وتقدر ترجّعه بإعادة التفعيل.`,
+        variant: data.authUpdated === false ? 'destructive' : 'default',
       });
       setUserToDelete(null);
+      setStatusReason('');
     } catch (error: any) {
       toast({ variant: 'destructive', title: 'فشل', description: error.message });
     } finally {
       setDeleting(false);
     }
-  }, [isAdmin, userToDelete, toast]);
+  }, [isAdmin, userToDelete, toast, statusReason]);
 
   const copy = useCallback(
     (text: string, label: string) => {
@@ -1015,20 +1021,22 @@ export default function UsersPage() {
         </>
       )}
 
-      {/* Delete confirmation */}
-      <AlertDialog open={!!userToDelete} onOpenChange={(o) => !o && setUserToDelete(null)}>
+      {/* Archive confirmation (the old «delete» — nothing is deleted) */}
+      <AlertDialog open={!!userToDelete} onOpenChange={(o) => { if (!o) { setUserToDelete(null); setStatusReason(''); } }}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>حذف {userToDelete?.name}؟</AlertDialogTitle>
+            <AlertDialogTitle>أرشفة {userToDelete?.name}؟</AlertDialogTitle>
             <AlertDialogDescription>
-              سيتم حذف هذا المستخدم نهائياً — بياناته <strong>وحساب الدخول</strong> (Firebase Auth) معاً
-              — ولن يتمكن من تسجيل الدخول مرة أخرى. لا يمكن التراجع عن هذا الإجراء.
-              <br />
-              <span className="text-muted-foreground">
-                لإيقاف الدخول مؤقتاً مع الاحتفاظ بالبيانات، استخدم «تعطيل الحساب» بدلاً من الحذف.
-              </span>
+              الحساب هيتقفل ومش هيقدر يدخل، وهيتخبى من قايمة الشغل. <strong>مفيش أي بيانات بتتمسح</strong> —
+              مهامه ومحادثاته ومرتباته بتفضل زي ما هي، وتقدر ترجّعه في أي وقت بإعادة التفعيل.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <Input
+            value={statusReason}
+            onChange={(e) => setStatusReason(e.target.value)}
+            placeholder="السبب (هيتسجل مع اسمك والتاريخ)"
+            maxLength={500}
+          />
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleting}>إلغاء</AlertDialogCancel>
             <AlertDialogAction
@@ -1042,10 +1050,10 @@ export default function UsersPage() {
               {deleting ? (
                 <>
                   <Loader2 className="h-4 w-4 ml-2 animate-spin" />
-                  جاري الحذف...
+                  جاري الأرشفة...
                 </>
               ) : (
-                'حذف نهائي'
+                'أرشفة'
               )}
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -1053,7 +1061,7 @@ export default function UsersPage() {
       </AlertDialog>
 
       {/* Deactivate confirmation */}
-      <AlertDialog open={!!userToDeactivate} onOpenChange={(o) => !o && setUserToDeactivate(null)}>
+      <AlertDialog open={!!userToDeactivate} onOpenChange={(o) => { if (!o) { setUserToDeactivate(null); setStatusReason(''); } }}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>تعطيل حساب {userToDeactivate?.name}؟</AlertDialogTitle>
@@ -1062,6 +1070,12 @@ export default function UsersPage() {
               معطّل من المدير. يمكنك إعادة تفعيله في أي وقت.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <Input
+            value={statusReason}
+            onChange={(e) => setStatusReason(e.target.value)}
+            placeholder="سبب التعطيل (هيتسجل مع اسمك والتاريخ)"
+            maxLength={500}
+          />
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busyId === userToDeactivate?.id}>إلغاء</AlertDialogCancel>
             <AlertDialogAction
@@ -1098,6 +1112,14 @@ export default function UsersPage() {
                 : 'سيتم منع هؤلاء المستخدمين من تسجيل الدخول نهائياً. سيتم تخطّي حسابك الشخصي تلقائياً.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {bulkConfirm && !bulkConfirm.activate && (
+            <Input
+              value={statusReason}
+              onChange={(e) => setStatusReason(e.target.value)}
+              placeholder="سبب التعطيل (هيتسجل مع اسمك والتاريخ)"
+              maxLength={500}
+            />
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={bulkBusy}>إلغاء</AlertDialogCancel>
             <AlertDialogAction

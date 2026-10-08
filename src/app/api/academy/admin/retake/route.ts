@@ -34,10 +34,25 @@ export async function POST(request: Request) {
     retakeApprovedBy: op.uid,
     examOutcome: FieldValue.delete(),
   });
+  // A retake needs a FRESH attempt doc at the same id, so the previous attempt is MOVED into
+  // academy_attempts_archive (copy + clear in one atomic batch) instead of being deleted —
+  // owner rule (Oct 2026): no exam attempt is ever lost.
+  const moveToArchive = async (collection: string, docId: string, kind: string) => {
+    const src = db.collection(collection).doc(docId);
+    const prev = await src.get();
+    if (!prev.exists) return;
+    const batch = db.batch();
+    batch.set(db.collection('academy_attempts_archive').doc(), {
+      candidateId, kind, sourceCollection: collection, sourceId: docId,
+      archivedAt: FieldValue.serverTimestamp(), archivedBy: op.uid, data: prev.data(),
+    });
+    batch.delete(src);
+    await batch.commit();
+  };
   // Fresh Stage-3 battery.
-  await db.collection('academy_exam_session').doc(candidateId).delete().catch(() => {});
+  await moveToArchive('academy_exam_session', candidateId, 'stage3_session');
   // Fresh theory attempt if retaking from stage 1.
-  if (toStage === 1) await db.collection('academy_exams').doc(`${candidateId}_stage1`).delete().catch(() => {});
+  if (toStage === 1) await moveToArchive('academy_exams', `${candidateId}_stage1`, 'stage1_exam');
 
   await db.collection('academy_audit').add({
     action: 'retake', candidateId, by: op.uid, byName: op.name,

@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { type WhatsAppChannel } from '@/lib/channel-config';
 import { conversationBrand } from '@/lib/whatsapp/brand-access';
 import { canSeeConversation, canKeepOpen, ownerOf, type OwnableConversation } from '@/lib/whatsapp/ownership';
+import { isHiddenByArchive } from '@/lib/whatsapp/archive';
 import Link from 'next/link';
 
 const ALLOWED_ROLES = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
@@ -882,6 +883,10 @@ export default function WhatsAppInboxPage() {
     merged.sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
     if (channelFilter !== 'all') {
       merged = merged.filter(c => c.channel === channelFilter);
+    }
+    // أرشفة بدل مسح (أكتوبر 2026): المؤرشفة بتتخبى لحد ما العميل يبعت تاني؛ البحث بالرقم بيلاقيها.
+    if (!isPhoneLookup) {
+      merged = merged.filter(c => !isHiddenByArchive(c as Parameters<typeof isHiddenByArchive>[0]));
     }
     // Per-brand access (Phase-6): a brand-scoped moderator sees ONLY their allowed brands (official +
     // gateway). Managers/admin and unscoped moderators (empty allowedBrands) see everything.

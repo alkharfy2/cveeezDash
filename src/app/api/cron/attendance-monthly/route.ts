@@ -12,6 +12,7 @@ import {
   legacyQuotaEntryId,
 } from '@/lib/attendance/monthly-deductions';
 import type { AttendancePolicy } from '@/lib/types/user';
+import { isLivePayrollEntry, voidPayrollEntryFields } from '@/lib/payroll';
 
 // كرون يومي: يعيد حساب خصومات الحضور للشهر الجاري (بتوقيت القاهرة) ويكتبها كبنود
 // `payroll_entries` بمعرّفات ثابتة → idempotent، وبتغذّي المرتب وصفحة «المرتب» تلقائياً.
@@ -83,13 +84,18 @@ export async function GET(req: NextRequest) {
             createdAt: Timestamp.now(),
             createdBy: 'system',
             createdByName: 'نظام الحضور',
+            voided: false,
           },
           { merge: true },
         );
         return 'penalized';
       }
-      if (existing.exists) {
-        await entryRef.delete();
+      if (existing.exists && isLivePayrollEntry(existing.data())) {
+        // إلغاء بدل مسح — قاعدة المالك: مفيش مسح لبيانات مالية.
+        await entryRef.set(
+          { ...voidPayrollEntryFields(existing.data(), 'recalculated_to_zero', 'system'), voidedAt: Timestamp.now() },
+          { merge: true },
+        );
         return 'cleared';
       }
       return 'noop';
@@ -138,13 +144,17 @@ export async function GET(req: NextRequest) {
     try {
       const monthEntries = await db.collection('payroll_entries').where('monthKey', '==', monthKey).get();
       for (const d of monthEntries.docs) {
-        const e = d.data() as { userId?: string; source?: string; waived?: boolean };
+        const e = d.data() as { userId?: string; source?: string; waived?: boolean; voided?: boolean; amount?: number };
         // `rating_auto` لازم يبقى هنا كمان: بند التقييم بيتكتب بنفس منطق
         // الـidempotency، فلو موظف اتشال من التتبع (أو اتعطّل) وبنده اتساب،
-        // كان هيفضل في مرتبه للأبد ومحدش بيمسحه.
+        // كان هيفضل في مرتبه للأبد. بيتلغي (مبلغ صفر + السبب) بدل ما يتمسح، فلو
+        // اتضح إن ده غلط البند ومبلغه القديم موجودين.
         const AUTO_SOURCES = ['attendance_auto', 'rating_auto'];
-        if (AUTO_SOURCES.includes(e.source || '') && e.waived !== true && e.userId && !trackedUids.has(e.userId)) {
-          await d.ref.delete();
+        if (AUTO_SOURCES.includes(e.source || '') && e.waived !== true && isLivePayrollEntry(e) && e.userId && !trackedUids.has(e.userId)) {
+          await d.ref.set(
+            { ...voidPayrollEntryFields(e, 'employee_no_longer_tracked', 'system'), voidedAt: Timestamp.now() },
+            { merge: true },
+          );
           orphansCleared++;
         }
       }

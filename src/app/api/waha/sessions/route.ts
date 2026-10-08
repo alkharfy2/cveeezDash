@@ -212,9 +212,25 @@ export async function DELETE(request: NextRequest) {
     console.error('[waha-sessions] waha delete failed (removing our doc anyway)', e);
   }
   try {
-    await getAdminDb().collection('gateway_sessions').doc(name).delete();
+    // MOVE the number's record into gateway_sessions_archive (one atomic batch) instead of
+    // deleting it — owner rule (Oct 2026). Its label/phone/brand mapping stays recoverable,
+    // and the eight readers of gateway_sessions keep seeing only live numbers.
+    const db = getAdminDb();
+    const ref = db.collection('gateway_sessions').doc(name);
+    const prev = await ref.get();
+    if (prev.exists) {
+      const batch = db.batch();
+      batch.set(db.collection('gateway_sessions_archive').doc(`${name}_${Date.now()}`), {
+        ...prev.data(),
+        sessionName: name,
+        removedAt: Timestamp.now(),
+        removedBy: auth.uid,
+      });
+      batch.delete(ref);
+      await batch.commit();
+    }
   } catch (e) {
-    console.error('[waha-sessions] doc delete failed', e);
+    console.error('[waha-sessions] archive move failed', e);
   }
   return NextResponse.json({ ok: true });
 }

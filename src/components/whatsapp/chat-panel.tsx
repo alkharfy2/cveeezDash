@@ -1428,10 +1428,11 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     }
   };
 
-  // Delete conversation
+  // Archive conversation (never deletes — owner rule, Oct 2026). It leaves the inbox until the
+  // customer writes again; messages stay and search still finds it (src/lib/whatsapp/archive.ts).
   const handleDeleteConversation = async () => {
     if (!conversation || deleteLoading) return;
-    if (!confirm('هل أنت متأكد من حذف هذه المحادثة وجميع رسائلها؟')) return;
+    if (!confirm('أرشفة المحادثة؟ مش هتتمسح — هتختفي من القايمة لحد ما العميل يبعت تاني، والبحث بيلاقيها.')) return;
     setDeleteLoading(true);
     try {
       const res = await apiFetch('/api/whatsapp/delete-conversation', {
@@ -1441,14 +1442,14 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       });
       const data = await res.json();
       if (data.success) {
-        toast({ title: `تم حذف المحادثة (${data.deletedMessages} رسالة)` });
+        toast({ title: 'اتأرشفت المحادثة' });
         onBack();
       } else {
         toast({ variant: 'destructive', title: 'فشل الحذف', description: data.error });
       }
     } catch (error) {
       console.error('Delete conversation error:', error);
-      toast({ variant: 'destructive', title: 'خطأ', description: 'فشل حذف المحادثة' });
+      toast({ variant: 'destructive', title: 'خطأ', description: 'فشلت أرشفة المحادثة' });
     } finally {
       setDeleteLoading(false);
     }
@@ -2480,7 +2481,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   className="text-xs flex items-center gap-2 py-1.5 cursor-pointer text-red-600 dark:text-red-400 focus:bg-red-50 dark:focus:bg-red-950/40"
                 >
                   {deleteLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
-                  <span>حذف المحادثة</span>
+                  <span>أرشفة المحادثة</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -3691,7 +3692,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               className="w-full flex items-center gap-3 px-3 py-3 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-50 text-right text-red-600 dark:text-red-400"
             >
               {deleteLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Trash2 className="h-5 w-5" />}
-              <span className="text-sm font-medium flex-1">حذف المحادثة</span>
+              <span className="text-sm font-medium flex-1">أرشفة المحادثة</span>
             </button>
           </div>
           <SheetClose className="hidden" />

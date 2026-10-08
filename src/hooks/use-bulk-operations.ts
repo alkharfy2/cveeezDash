@@ -2,7 +2,7 @@
 
 import { useState, useCallback } from 'react';
 import { useFirestore, useUser } from '@/firebase';
-import { doc, writeBatch, serverTimestamp, addDoc, collection as firestoreCollection, Timestamp } from 'firebase/firestore';
+import { doc, getDoc, writeBatch, serverTimestamp, addDoc, collection as firestoreCollection, Timestamp } from 'firebase/firestore';
 import { useToast } from './use-toast';
 import { apiFetch } from '@/lib/api-client';
 
@@ -183,7 +183,9 @@ export function useBulkOperations(collection: string = 'tasks'): BulkOperationsH
     [firestore, selectedIds, collection, toast, logBulkActivity]
   );
 
-  // Bulk delete
+  // «Bulk delete» = bulk VOID (owner rule, Oct 2026: nothing is deleted). Each record is
+  // archived + voided with who/when; tasks are also cancelled so they leave revenue and
+  // commission everywhere (countsAsRevenue). The previous status is kept on the record.
   const bulkDelete = useCallback(async (): Promise<boolean> => {
     if (!firestore || selectedIds.size === 0) {
       toast({
@@ -199,20 +201,31 @@ export function useBulkOperations(collection: string = 'tasks'): BulkOperationsH
     try {
       const batch = writeBatch(firestore);
       const ids = Array.from(selectedIds);
+      const snaps = await Promise.all(ids.map((id) => getDoc(doc(firestore, collection, id))));
 
-      ids.forEach((id) => {
-        const docRef = doc(firestore, collection, id);
-        batch.delete(docRef);
+      snaps.forEach((snap) => {
+        if (!snap.exists()) return;
+        const prevStatus = (snap.data() as { status?: string }).status ?? null;
+        batch.update(snap.ref, {
+          archived: true,
+          archivedAt: serverTimestamp(),
+          voided: true,
+          voidedAt: serverTimestamp(),
+          voidedBy: user?.uid ?? null,
+          voidReason: 'bulk_delete',
+          ...(collection === 'tasks' ? { status: 'cancelled', statusBeforeVoid: prevStatus } : {}),
+          updatedAt: serverTimestamp(),
+        });
       });
 
       await batch.commit();
 
       // Log activity
-      await logBulkActivity('حذف', ids.length);
+      await logBulkActivity('إلغاء', ids.length);
 
       toast({
-        title: 'تم الحذف ✅',
-        description: 'تم حذف ' + ids.length + ' عنصر',
+        title: 'تم الإلغاء ✅',
+        description: `اتلغى ${ids.length} عنصر — اتشالوا من القايمة والإيراد وبياناتهم محفوظة`,
       });
 
       setSelectedIds(new Set());
@@ -230,7 +243,7 @@ export function useBulkOperations(collection: string = 'tasks'): BulkOperationsH
     } finally {
       setIsProcessing(false);
     }
-  }, [firestore, selectedIds, collection, toast, logBulkActivity]);
+  }, [firestore, selectedIds, collection, toast, logBulkActivity, user]);
 
 // Bulk archive (mark as archived)
   const bulkArchive = useCallback(async (): Promise<boolean> => {

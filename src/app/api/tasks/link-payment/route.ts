@@ -34,7 +34,9 @@ export async function POST(request: NextRequest) {
     await db.runTransaction(async (tx) => {
       const snap = await tx.get(paymentRef);
       if (!snap.exists) throw new Error('PAYMENT_NOT_FOUND');
-      const data = snap.data() as { isMatched?: boolean; matchedTaskId?: string } | undefined;
+      const data = snap.data() as { isMatched?: boolean; matchedTaskId?: string; voided?: boolean } | undefined;
+      // A voided message is kept as evidence only (owner rule: nothing is deleted) — never linked.
+      if (data?.voided === true) throw new Error('PAYMENT_VOIDED');
       // Already linked to a DIFFERENT task → reject (the uniqueness guarantee).
       if (data?.isMatched && data?.matchedTaskId && data.matchedTaskId !== taskId) {
         throw new Error('PAYMENT_ALREADY_LINKED');
@@ -54,6 +56,9 @@ export async function POST(request: NextRequest) {
     }
     if (msg === 'PAYMENT_NOT_FOUND') {
       return NextResponse.json({ error: 'PAYMENT_NOT_FOUND' }, { status: 404 });
+    }
+    if (msg === 'PAYMENT_VOIDED') {
+      return NextResponse.json({ error: 'PAYMENT_VOIDED' }, { status: 409 });
     }
     console.error('link-payment failed:', e);
     return NextResponse.json({ error: 'LINK_FAILED' }, { status: 500 });

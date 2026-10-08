@@ -14,9 +14,13 @@ export async function POST(request: NextRequest) {
     const {
       clientName, clientPhone, conversationId, packageId, packageName,
       originalPrice, promoCode, discount, finalAmount, currency,
-      paymentStatus, paymentMethod, notes, createdBy, createdByName,
+      paymentStatus, paymentMethod, notes,
       channel, brandId,
     } = b;
+    // The seller is the signed-in caller, never a request field: the body's createdBy let any
+    // operator book a sale (and its commission + ownership lock) under someone else.
+    const createdBy = op.uid;
+    const createdByName = op.name;
 
     if (!packageId || !conversationId) {
       return NextResponse.json({ error: 'packageId و conversationId مطلوبان' }, { status: 400 });

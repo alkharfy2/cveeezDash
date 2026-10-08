@@ -1,73 +1,51 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { initializeApp, getApps, cert } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { Timestamp } from 'firebase-admin/firestore';
 import { requireOperator } from '@/lib/api-auth';
+import { getAdminDb } from '@/lib/firebase-admin';
+import { recordAudit } from '@/lib/audit/audit-log';
 
-function getDb() {
-  const apps = getApps();
-  if (apps.length > 0) return getFirestore(apps[0]);
-
-  const serviceAccountJson = process.env.FIREBASE_SERVICE_ACCOUNT;
-  if (serviceAccountJson) {
-    const sa = JSON.parse(serviceAccountJson);
-    const app = initializeApp({ credential: cert(sa) });
-    return getFirestore(app);
-  }
-
-  const projectId = process.env.FIREBASE_PROJECT_ID;
-  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-  let privateKey = process.env.FIREBASE_PRIVATE_KEY || '';
-  if (privateKey.includes('\\n')) privateKey = privateKey.replace(/\\n/g, '\n');
-  privateKey = privateKey.replace(/^["']|["']$/g, '');
-
-  const app = initializeApp({ credential: cert({ projectId: projectId!, clientEmail: clientEmail!, privateKey }) });
-  return getFirestore(app);
-}
-
-// DELETE /api/whatsapp/delete-conversation — Delete a conversation and its messages
+// DELETE /api/whatsapp/delete-conversation — ARCHIVES a conversation (never deletes).
+//
+// Owner rule (2026-10-08, DASHBOARD_V2_PLAN.md ق31/ق32): nothing is deleted. This used to
+// batch-delete the conversation and every message in it — any operator could wipe a
+// customer's whole history with one click. Now the conversation is stamped as archived
+// (who/when/why) and drops out of the inbox until the customer writes again
+// (src/lib/whatsapp/archive.ts). Messages are untouched. The route path and method stay
+// the same so existing clients keep working.
 export async function DELETE(request: NextRequest) {
   try {
     const op = await requireOperator(request);
     if (op instanceof NextResponse) return op;
 
-    const { conversationId, channel } = await request.json();
-
-    if (!conversationId) {
+    const { conversationId, channel, reason } = await request.json();
+    if (!conversationId || typeof conversationId !== 'string') {
       return NextResponse.json({ error: 'conversationId مطلوب' }, { status: 400 });
     }
 
-    const db = getDb();
+    const db = getAdminDb();
     const isSales = channel === 'promptmaster';
     const convsCollection = isSales ? 'sales_whatsapp_conversations' : 'whatsapp_conversations';
-    const msgsCollection = isSales ? 'sales_whatsapp_messages' : 'whatsapp_messages';
+    const ref = db.collection(convsCollection).doc(conversationId);
+    const snap = await ref.get();
+    if (!snap.exists) return NextResponse.json({ error: 'المحادثة مش موجودة' }, { status: 404 });
 
-    // Delete all messages for this conversation
-    const msgsSnapshot = await db
-      .collection(msgsCollection)
-      .where('conversationId', '==', conversationId)
-      .get();
-
-    const batch = db.batch();
-    let deletedMessages = 0;
-
-    msgsSnapshot.docs.forEach((doc) => {
-      batch.delete(doc.ref);
-      deletedMessages++;
+    const archiveReason = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 300) : 'manual_archive';
+    await ref.update({
+      archivedAt: Timestamp.now(),
+      archivedBy: op.uid,
+      archiveReason,
+    });
+    await recordAudit({
+      action: 'conversation.archive',
+      actorUid: op.uid,
+      actorName: op.name ?? null,
+      target: { collection: convsCollection, id: conversationId },
+      reason: archiveReason,
     });
 
-    // Delete the conversation document
-    const convRef = db.collection(convsCollection).doc(conversationId);
-    batch.delete(convRef);
-
-    await batch.commit();
-
-    return NextResponse.json({
-      success: true,
-      deletedMessages,
-      conversationId,
-    });
+    return NextResponse.json({ success: true, archived: true, conversationId });
   } catch (error) {
-    console.error('Delete conversation error:', error);
+    console.error('Archive conversation error:', error);
     const message = error instanceof Error ? error.message : 'خطأ غير معروف';
     return NextResponse.json({ error: message }, { status: 500 });
   }

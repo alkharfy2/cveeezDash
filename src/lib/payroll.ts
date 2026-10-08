@@ -406,6 +406,32 @@ export function applyAdjustment(p: UserPayout, adj?: SalaryAdjustment): UserPayo
   };
 }
 
+/**
+ * بند لسه بيتحسب؟ البند «الملغي» (voided) بيفضل محفوظ بسببه ومبلغه القديم — قاعدة المالك:
+ * مفيش مسح لأي بيانات مالية — بس مبلغه صفر ومابيظهرش في القوايم.
+ */
+export function isLivePayrollEntry(e: { voided?: boolean } | null | undefined): boolean {
+  return e?.voided !== true;
+}
+
+/**
+ * الحقول اللي بتلغي بند بدل ما تمسحه. اللي بينادي بيضيف `voidedAt` بالـTimestamp بتاع الـSDK
+ * بتاعه (المتصفح أو السيرفر). البند ممكن يرجع تاني لو اتحسب مبلغ أكبر من صفر (`voided:false`).
+ */
+export function voidPayrollEntryFields(
+  previous: { amount?: unknown } | undefined,
+  reason: string,
+  by: string,
+): { voided: true; amount: 0; amountBeforeVoid: number | null; voidReason: string; voidedBy: string } {
+  return {
+    voided: true,
+    amount: 0,
+    amountBeforeVoid: typeof previous?.amount === 'number' ? previous.amount : null,
+    voidReason: reason,
+    voidedBy: by,
+  };
+}
+
 /** صافي تأثير السلف/الجزاءات/المكافآت: مكافأة (+)، سلفة/جزاء (−). */
 export function computeEntriesNet(entries: Array<{ type: PayrollEntryType; amount: number }>): number {
   return entries.reduce((sum, e) => sum + (e.type === 'bonus' ? (e.amount || 0) : -(e.amount || 0)), 0);

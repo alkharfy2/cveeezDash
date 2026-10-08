@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getApps, initializeApp, cert } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
-import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { getFirestore } from 'firebase-admin/firestore';
 
 function getAdminApp() {
   if (getApps().length > 0) return getApps()[0];
@@ -18,7 +17,11 @@ function getAdminApp() {
   return initializeApp({ credential: cert({ projectId, clientEmail, privateKey }) });
 }
 
-// POST /api/admin/fix-temp-users — Fix users created with temp_ UIDs
+// POST /api/admin/fix-temp-users — one-off repair from the Firebase migration (users created
+// with temp_ UIDs). RETIRED for writes (Oct 2026): it overwrote the destination user doc
+// wholesale (could clobber a real account), DELETED the original record and fell back to a
+// hard-coded password — all three against the owner's rules. Only `dryRun: true` still runs,
+// as a diagnostic. A genuine fix must be a reviewed script that merges and archives.
 export async function POST(request: NextRequest) {
   const authHeader = request.headers.get('authorization')?.trim();
   const cronSecret = process.env.CRON_SECRET?.trim();
@@ -28,10 +31,15 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { email, password, dryRun } = body;
+    const { email, dryRun } = body;
+    if (dryRun !== true) {
+      return NextResponse.json(
+        { error: 'retired', message: 'Write mode is retired (it deleted and overwrote user records). Only dryRun:true is supported.' },
+        { status: 410 },
+      );
+    }
 
     const app = getAdminApp();
-    const adminAuth = getAuth(app);
     const db = getFirestore(app);
 
     // Find all users with temp_ UIDs, or a specific one by email
@@ -48,46 +56,7 @@ export async function POST(request: NextRequest) {
 
       if (!uid?.startsWith('temp_')) continue;
 
-      if (dryRun) {
-        results.push({ email: data.email, status: 'would_fix', oldId: uid });
-        continue;
-      }
-
-      try {
-        // Check if Firebase Auth user already exists for this email
-        let authUser;
-        try {
-          authUser = await adminAuth.getUserByEmail(data.email);
-        } catch {
-          // User doesn't exist in Auth — create them
-          authUser = await adminAuth.createUser({
-            email: data.email,
-            password: password || 'Cveeez@2026',
-            displayName: data.name || '',
-          });
-        }
-
-        // Create new Firestore doc with the real UID
-        const { id: _id, ...restData } = data as Record<string, unknown>;
-        const newData = { ...restData, uid: authUser.uid };
-        await db.collection('users').doc(authUser.uid).set({
-          ...newData,
-          updatedAt: Timestamp.now(),
-        });
-
-        // Delete old temp doc
-        await doc.ref.delete();
-
-        results.push({
-          email: data.email,
-          status: 'fixed',
-          oldId: uid,
-          newId: authUser.uid,
-        });
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        results.push({ email: data.email, status: `error: ${msg}`, oldId: uid });
-      }
+      results.push({ email: data.email, status: 'would_fix', oldId: uid });
     }
 
     return NextResponse.json({ success: true, fixed: results.length, results });

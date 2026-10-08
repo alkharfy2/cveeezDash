@@ -24,7 +24,7 @@ import { businessStartOfDayMsForYmd } from '@/lib/tz';
 import { normalizePhoneNumberToE164 } from '@/lib/phone';
 import { pipelineStage } from '@/lib/whatsapp/pipeline-stage';
 import {
-  buildUserPayout, applyAdjustment, applyEntries, getMonthModel, countsAsRevenue,
+  buildUserPayout, applyAdjustment, applyEntries, getMonthModel, countsAsRevenue, isLivePayrollEntry,
   type MonthAggregates, type PayrollTask,
 } from '@/lib/payroll';
 import { resolveSalaryTypeForMonth, type EmployeeConfigInput } from '@/lib/attendance/employee-config';
@@ -373,6 +373,7 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
   const entriesByUid = new Map<string, PayrollEntry[]>();
   entriesSnap.forEach((d) => {
     const e = { id: d.id, ...(d.data() as Omit<PayrollEntry, 'id'>) };
+    if (!isLivePayrollEntry(e)) return; // ملغي: محفوظ للتاريخ ومبلغه صفر
     entriesByUid.set(e.userId, [...(entriesByUid.get(e.userId) ?? []), e]);
   });
   const payoutFor = (u: UserDoc, role: 'designer' | 'moderator'): UserPayout => {

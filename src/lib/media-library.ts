@@ -42,6 +42,8 @@ export async function listMediaLibrary(scope: string = 'global', folderId?: stri
         ? await col.where('brandScope', '==', scope).limit(1500).get()
         : await col.orderBy('createdAt', 'desc').limit(2000).get();
     return snap.docs
+      // أرشفة بدل مسح (أكتوبر 2026): المؤرشف بيفضل في R2 (رسايل قديمة بتشاور عليه) بس مابيظهرش.
+      .filter((d) => !d.data().archivedAt)
       .map((d) => {
         const data = d.data();
         return {
@@ -96,12 +98,16 @@ export async function addMediaLibraryItem(input: {
   return ref.id;
 }
 
-export async function deleteMediaLibraryItem(id: string): Promise<MediaLibraryItem | null> {
+/**
+ * Archives (never deletes) a library item — owner rule, Oct 2026. The R2 object stays: messages
+ * already sent to customers point at its URL, and deleting it would break their history.
+ */
+export async function archiveMediaLibraryItem(id: string, archivedBy: string): Promise<MediaLibraryItem | null> {
   const ref = getFirestore().collection(COLLECTION).doc(id);
   const snap = await ref.get();
   if (!snap.exists) return null;
   const data = snap.data()!;
-  await ref.delete();
+  await ref.update({ archivedAt: Timestamp.now(), archivedBy });
   return {
     id: snap.id,
     name: data.name,

@@ -10,6 +10,7 @@ import {
   applyEntries,
   computeEntriesNet,
   countsAsRevenue,
+  isLivePayrollEntry,
   type PayrollTask,
   type MonthAggregates,
 } from '@/lib/payroll';
@@ -174,7 +175,8 @@ export async function GET(request: NextRequest) {
     const entries: PayrollEntry[] = [];
     entriesSnap.forEach(d => {
       const e = d.data() as Omit<PayrollEntry, 'id'>;
-      if (e.monthKey === monthKey) entries.push({ id: d.id, ...e });
+      // البنود الملغية محفوظة للتاريخ بس مبلغها صفر — مابتظهرش للموظف كسطور «0 ج».
+      if (e.monthKey === monthKey && isLivePayrollEntry(e)) entries.push({ id: d.id, ...e });
     });
     const withAdj = applyAdjustment(base, adjustment);
     const finalPayout: UserPayout = applyEntries(withAdj, entries);

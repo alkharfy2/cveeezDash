@@ -60,7 +60,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog';
-import { doc, deleteDoc, updateDoc } from 'firebase/firestore';
+import { doc, updateDoc } from 'firebase/firestore';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 
@@ -235,6 +235,7 @@ export default function SmsPaymentsPage() {
       month: { messages: 0, amount: 0 },
     };
     for (const p of list) {
+      if ((p as { voided?: boolean }).voided) continue; // ملغية: محفوظة كدليل بس مابتتحسبش
       const t = p.receivedAt?.toDate?.()?.getTime();
       if (t == null) continue;
       const amt = p.extractedAmount || 0;
@@ -288,6 +289,8 @@ export default function SmsPaymentsPage() {
     if (!allPayments) return [];
     
     return allPayments.filter(payment => {
+      // الرسايل الملغية بتفضل في قاعدة البيانات كدليل (مفيش مسح) بس مابتظهرش.
+      if ((payment as { voided?: boolean }).voided) return false;
       // فلتر البحث
       if (searchQuery) {
         const search = searchQuery.toLowerCase();
@@ -370,16 +373,22 @@ export default function SmsPaymentsPage() {
     setShowEditDialog(true);
   };
 
-  // حذف الرسالة
+  // «حذف» الرسالة = إلغاء (قاعدة المالك، أكتوبر 2026). رسالة البنك دليل مالي: بتفضل محفوظة
+  // ومين ألغاها وإمتى، بس بتختفي من القايمة والمجاميع ومن المطابقة الأوتوماتيك.
   const handleDelete = async () => {
     if (!paymentToDelete || !db) return;
-    
+
     setIsDeleting(true);
     try {
-      await deleteDoc(doc(db, 'sms_payments', paymentToDelete.id));
+      await updateDoc(doc(db, 'sms_payments', paymentToDelete.id), {
+        voided: true,
+        voidedAt: Timestamp.now(),
+        voidedBy: user?.uid ?? null,
+        voidReason: 'deleted_from_sms_page',
+      });
       toast({
-        title: 'تم الحذف',
-        description: 'تم حذف الرسالة بنجاح',
+        title: 'اتلغت الرسالة',
+        description: 'اختفت من القايمة والمجاميع، ومحفوظة كدليل',
       });
       setShowDeleteDialog(false);
       setPaymentToDelete(null);
@@ -387,7 +396,7 @@ export default function SmsPaymentsPage() {
       console.error('Error deleting payment:', error);
       toast({
         title: 'خطأ',
-        description: 'فشل في حذف الرسالة',
+        description: 'فشل في إلغاء الرسالة',
         variant: 'destructive',
       });
     } finally {
@@ -1026,7 +1035,7 @@ export default function SmsPaymentsPage() {
               تأكيد الحذف
             </DialogTitle>
             <DialogDescription>
-              هل أنت متأكد من حذف هذه الرسالة؟ لا يمكن التراجع عن هذا الإجراء.
+              الرسالة هتختفي من القايمة والمجاميع ومن المطابقة الأوتوماتيك، بس هتفضل محفوظة كدليل (مفيش مسح).
             </DialogDescription>
           </DialogHeader>
           

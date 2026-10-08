@@ -133,6 +133,7 @@ async function applyConfirmedPayment(
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const p = (pSnap.data() as any) || {};
     if (p.matchStatus === 'confirmed' || p.isMatched === true) return; // already applied
+    if (p.voided === true) return; // voided by a manager (kept as evidence) — never credits money
 
     const total = Number(t.financialTotal) || 0;
     const paid = Number(t.financialPaid) || 0;

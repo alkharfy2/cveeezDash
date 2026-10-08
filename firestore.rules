@@ -87,7 +87,16 @@ service cloud.firestore {
         .hasAny([
           'role', 'isActive', 'allowedBrands', 'permissions',
           'salary', 'salaryAmount', 'fixedSalary', 'commissionRate',
-          'points', 'uid', 'email'
+          'points', 'uid', 'email',
+          // Pay, schedule, attendance and access inputs (Oct 2026 audit): an employee editing
+          // these on their own account changed their commission, deductions or what they see.
+          'customPercentage', 'salaryType', 'prevSalaryType', 'salaryTypeEffectiveFrom', 'salaries',
+          'attendanceProfile', 'shiftSchedule', 'maxOpen', 'maxDailyTasks', 'priorityWeight',
+          'serviceExpertise', 'isTrainee',
+          'deactivatedAt', 'deactivatedBy', 'deactivatedByName', 'deactivationReason',
+          'reactivatedAt', 'reactivatedBy', 'reactivatedByName',
+          'archivedAt', 'archivedBy', 'archiveReason', 'unarchivedAt', 'unarchivedBy',
+          'capabilities', 'grants', 'presetId', 'accessVersion', 'kpiOverrides', 'payProfile', 'revokedAt'
         ]);
     }
 
@@ -113,7 +122,7 @@ service cloud.firestore {
       );
 
       // الحذف: الأدمن فقط
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
     }
 
     // Users collection
@@ -134,7 +143,7 @@ service cloud.firestore {
       allow update: if isAdmin() || (isOwner(userId) && !touchesPrivilegedFields());
 
       // الحذف فقط للأدمن
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
 
       // FCM device tokens — المالك فقط (Admin SDK بيتجاوز القواعد للسيرفر)
       match /devices/{deviceId} {
@@ -161,7 +170,7 @@ service cloud.firestore {
         getUserRole() in ['admin', 'moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'];
       // لا تعديل من الكلاينت؛ الحذف للأدمن فقط
       allow update: if false;
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
     }
 
     // Tasks collection
@@ -247,7 +256,7 @@ service cloud.firestore {
         && designerWriteOk();
 
       // الحذف: الأدمن فقط
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
     }
 
     // Notifications collection
@@ -330,7 +339,7 @@ service cloud.firestore {
       allow update: if isAdmin();
 
       // الحذف: الأدمن فقط
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
 
       // سجل تدقيق append-only لتعديلات المرتبات (DAT-6) — يُنشأ فقط، ممنوع التعديل/الحذف
       match /auditLog/{logId} {
@@ -345,7 +354,8 @@ service cloud.firestore {
     // الأساسية تقرأ عبر /api/my-earnings بالـ Admin SDK مع تأمين الهوية من التوكن.
     match /payroll_entries/{entryId} {
       allow read: if isAuthenticated() && (isAdmin() || resource.data.userId == request.auth.uid);
-      allow create, update, delete: if isAdmin();
+      allow create, update: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): entries are voided (amount 0 + reason), never deleted
     }
 
     // Invoices collection
@@ -395,7 +405,7 @@ service cloud.firestore {
       );
 
       // الحذف: الأدمن فقط
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
     }
 
     // Message Templates collection (قوالب الرسائل)
@@ -453,7 +463,7 @@ service cloud.firestore {
       allow update: if isAdmin();
 
       // الحذف: الأدمن فقط
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
     }
 
     // SMS Payments collection (رسائل المدفوعات)
@@ -468,7 +478,7 @@ service cloud.firestore {
       allow update: if isAdmin();
 
       // الحذف: الأدمن فقط
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
     }
 
     // Rejections collection (سجل الرفض)
@@ -493,7 +503,7 @@ service cloud.firestore {
       allow update: if isAdmin();
 
       // الحذف: الأدمن فقط
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
     }
 
     // Daily & Weekly Reports collection (التقارير التلقائية)
@@ -514,7 +524,7 @@ service cloud.firestore {
       );
 
       // الحذف: الأدمن فقط
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
     }
 
     // Leads collection (متابعة العملاء المحتملين)
@@ -540,7 +550,7 @@ service cloud.firestore {
       );
 
       // الحذف: الأدمن فقط
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
     }
 
     // CV Templates approvals (اعتماد قوالب السيرة الذاتية)
@@ -555,7 +565,7 @@ service cloud.firestore {
       );
 
       // الحذف: الأدمن فقط
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
     }
 
     // WhatsApp Conversations collection (محادثات واتساب)
@@ -637,7 +647,7 @@ service cloud.firestore {
       );
 
       // الحذف: الأدمن فقط
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
     }
 
     // WhatsApp Messages collection (رسائل واتساب)
@@ -776,7 +786,7 @@ service cloud.firestore {
         isAdmin() || isModerator() || isTeamLeader()
       );
       // الحذف: الأدمن فقط
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
     }
 
     // Conversation Quality (AI QC results)
@@ -804,7 +814,7 @@ service cloud.firestore {
       allow create: if false;
       // لا تعديل أو حذف
       allow update: if false;
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
     }
 
     // Payment verifications (auto-detected from WhatsApp)
@@ -818,7 +828,7 @@ service cloud.firestore {
         isAdmin() || isModerator()
       );
       // الحذف: الأدمن فقط
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
     }
 
     // ═══════════════════════════════════════════════
@@ -831,7 +841,7 @@ service cloud.firestore {
       allow create, update: if isAuthenticated() && (
         isAdmin() || isModerator() || isTeamLeader()
       );
-      allow delete: if isAdmin();
+      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
     }
 
     // Sales WhatsApp Messages (رسائل واتساب المبيعات)

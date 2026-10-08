@@ -97,9 +97,18 @@ export interface PayrollEntry {
   createdByName?: string;
   // مصدر البند: 'manual' (افتراضي عند غيابه) أو 'attendance_auto' (خصم الحضور المحسوب تلقائيًا).
   // البنود التلقائية بتتكتب بـ id ثابت (attendance_{monthKey}_{uid}) فبتتحدّث مش بتتكرّر.
-  source?: 'manual' | 'attendance_auto';
+  source?: 'manual' | 'attendance_auto' | 'rating_auto';
   // إعفاء يدوي من المدير لخصم الحضور التلقائي — الكرون بيحترمه ومبيرجّعش الخصم.
   waived?: boolean;
+  // ── إلغاء بدل المسح (أكتوبر 2026 — قاعدة المالك: مفيش مسح لبيانات مالية) ──
+  // البند الملغي مبلغه صفر وبيتخبى من القوايم، بس سببه ومبلغه القديم محفوظين.
+  voided?: boolean;
+  voidedAt?: Timestamp;
+  voidReason?: string;
+  voidedBy?: string;
+  amountBeforeVoid?: number | null;
+  // معرّف ثابت لبند «الترحيل للشهر الجاي» — عشان الضغط مرتين مايعملش سلفتين.
+  carriedFrom?: string;
 }
 
 export interface ManagerPayout {

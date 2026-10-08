@@ -622,9 +622,24 @@ export async function addOptout(
   });
 }
 
-export async function removeOptout(phone: string) {
+/**
+ * Re-subscribes a customer. The opt-out record is consent evidence, so it is MOVED into
+ * broadcast_optouts_history (one atomic batch) instead of deleted — owner rule (Oct 2026).
+ * Readers keep keying "opted out" off the doc's existence in the live collection.
+ */
+export async function removeOptout(phone: string, removedBy: string | null = null) {
   const db_ = getDb();
-  await db_.collection(OPTOUTS_COLLECTION).doc(normalizePhone(phone)).delete();
+  const ref = db_.collection(OPTOUTS_COLLECTION).doc(normalizePhone(phone));
+  const prev = await ref.get();
+  if (!prev.exists) return;
+  const batch = db_.batch();
+  batch.set(db_.collection('broadcast_optouts_history').doc(), {
+    ...prev.data(),
+    optedBackInAt: Timestamp.now(),
+    optedBackInBy: removedBy,
+  });
+  batch.delete(ref);
+  await batch.commit();
 }
 
 export async function getAllOptouts() {

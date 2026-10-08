@@ -25,7 +25,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { useUser, useFirestore } from '@/firebase';
-import { collection, query, where, doc, setDoc, getDoc, updateDoc, deleteField, deleteDoc, addDoc, Timestamp } from 'firebase/firestore';
+import { collection, query, where, doc, setDoc, getDoc, updateDoc, deleteField, addDoc, Timestamp } from 'firebase/firestore';
 import { useCollection } from '@/firebase/firestore/use-collection';
 import type { Task, User as UserType, MonthlySalary, UserPayout, ManagerPayout, SalaryAdjustment, PayrollEntry, PayrollEntryType } from '@/lib/types';
 import {
@@ -59,6 +59,8 @@ import {
   computeEntriesNet,
   countsAsRevenue,
   toPayrollTasks,
+  isLivePayrollEntry,
+  voidPayrollEntryFields,
   type MonthAggregates,
 } from '@/lib/payroll';
 import { resolveSalaryTypeForMonth, type EmployeeConfigInput } from '@/lib/attendance/employee-config';
@@ -195,10 +197,10 @@ export default function AccountingPage() {
   }, [firestore, hasAccess, monthKey]);
   const { data: payrollEntries } = useCollection<PayrollEntry>(entriesQuery);
 
-  // تجميع البنود حسب الموظف لهذا الشهر
+  // تجميع البنود حسب الموظف لهذا الشهر (البنود الملغية محفوظة بس مابتظهرش ومبلغها صفر)
   const entriesByUser = useMemo(() => {
     const m: Record<string, PayrollEntry[]> = {};
-    (payrollEntries || []).forEach(e => { (m[e.userId] ||= []).push(e); });
+    (payrollEntries || []).filter(isLivePayrollEntry).forEach(e => { (m[e.userId] ||= []).push(e); });
     return m;
   }, [payrollEntries]);
 
@@ -958,28 +960,33 @@ export default function AccountingPage() {
     }
   };
 
-  // حذف بند سلفة/جزاء/مكافأة. خصم الحضور التلقائي (id يبدأ بـ attendance_) بيتعمله «إعفاء»
-  // بدل الحذف — عشان الكرون اليومي مايرجّعوش تاني (بيحترم waived) والمرآة تتحدّث فورًا.
+  // «حذف» بند سلفة/جزاء/مكافأة = إلغاء من غير مسح (قاعدة المالك، أكتوبر 2026).
+  //  · البند التلقائي (حضور/تقييم) بيتعمله «إعفاء» — الكرون اليومي بيحترم waived فمايرجّعوش.
+  //    كان بيتعرف من بادئة `attendance_` بس، فالمعرّفات الحالية (att_days_/att_sla_/rating_)
+  //    كانت بتتمسح والكرون يرجّعها تاني.
+  //  · البند اليدوي بيتلغي (مبلغ صفر + مين ألغاه وإمتى والمبلغ القديم) بدل deleteDoc.
   const handleDeleteEntry = async (entryId: string) => {
-    if (!firestore || !managingEntries || isReadOnly) return;
+    if (!firestore || !managingEntries || isReadOnly || !user) return;
     try {
-      const isAuto = entryId.startsWith('attendance_');
+      const existing = (entriesByUser[managingEntries.userId] || []).find(e => e.id === entryId);
+      const isAuto = existing?.source === 'attendance_auto' || existing?.source === 'rating_auto'
+        || /^(attendance_|att_days_|att_sla_|rating_)/.test(entryId);
+      const actorId = (user as { uid: string }).uid;
       if (isAuto) {
         await updateDoc(doc(firestore, 'payroll_entries', entryId), { waived: true, amount: 0 });
-        const fresh = (entriesByUser[managingEntries.userId] || []).map(e => (e.id === entryId ? { ...e, amount: 0 } : e));
-        await recomputeAndMirror(managingEntries.userId, fresh);
-        await logSalaryAudit('payroll_entry_delete', managingEntries.userId, { entryId, waived: true }, null);
-        toast({ title: 'تم الإعفاء من خصم الحضور' });
-        return;
+      } else {
+        await updateDoc(doc(firestore, 'payroll_entries', entryId), {
+          ...voidPayrollEntryFields(existing, 'deleted_by_manager', actorId),
+          voidedAt: Timestamp.now(),
+        });
       }
-      await deleteDoc(doc(firestore, 'payroll_entries', entryId));
       const fresh = (entriesByUser[managingEntries.userId] || []).filter(e => e.id !== entryId);
       await recomputeAndMirror(managingEntries.userId, fresh);
-      await logSalaryAudit('payroll_entry_delete', managingEntries.userId, { entryId }, null);
-      toast({ title: 'تم الحذف' });
+      await logSalaryAudit('payroll_entry_delete', managingEntries.userId, { entryId, waived: isAuto, voided: !isAuto }, null);
+      toast({ title: isAuto ? 'تم الإعفاء من الخصم التلقائي' : 'تم إلغاء البند' });
     } catch (error) {
-      console.error('Error deleting payroll entry:', error);
-      toast({ title: 'خطأ', description: 'تعذّر حذف البند', variant: 'destructive' });
+      console.error('Error voiding payroll entry:', error);
+      toast({ title: 'خطأ', description: 'تعذّر إلغاء البند', variant: 'destructive' });
     }
   };
 
@@ -1040,7 +1047,9 @@ export default function AccountingPage() {
     setCarryingOver(payout.userId);
     try {
       const actor = user as { uid: string; name?: string; email?: string };
-      await addDoc(collection(firestore, 'payroll_entries'), {
+      // معرّف ثابت لكل (شهر، موظف): الضغط مرتين (أو من جهازين) بيحدّث نفس البند بدل ما يعمل
+      // سلفتين — addDoc كان بيعمل مستند جديد في كل ضغطة.
+      await setDoc(doc(firestore, 'payroll_entries', `carry_${monthKey}_${payout.userId}`), {
         userId: payout.userId,
         monthKey: nextKey,
         type: 'advance' as PayrollEntryType,

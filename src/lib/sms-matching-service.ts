@@ -34,10 +34,13 @@ export async function getAvailableSmsPayments(
   );
 
   const snapshot = await getDocs(q);
-  return snapshot.docs.map(doc => ({
-    id: doc.id,
-    ...doc.data(),
-  } as SmsPayment));
+  return snapshot.docs
+    // ملغية من المدير: محفوظة كدليل بس عمرها ما تتربط بمهمة.
+    .filter(doc => doc.data().voided !== true)
+    .map(doc => ({
+      id: doc.id,
+      ...doc.data(),
+    } as SmsPayment));
 }
 
 /**

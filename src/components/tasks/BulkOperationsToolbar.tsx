@@ -389,8 +389,8 @@ export function BulkOperationsToolbar({
               ) : (
                 <Trash2 className="h-4 w-4" />
               )}
-              <span className="hidden sm:inline">حذف</span>
-              <span className="sm:hidden">حذف</span>
+              <span className="hidden sm:inline">إلغاء</span>
+              <span className="sm:hidden">إلغاء</span>
             </Button>
           </div>
         )}
@@ -457,16 +457,16 @@ export function BulkOperationsToolbar({
       <AlertDialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>حذف العناصر المحددة؟</AlertDialogTitle>
+            <AlertDialogTitle>إلغاء المهام المحددة؟</AlertDialogTitle>
             <AlertDialogDescription>
-              لا يمكن التراجع عن الحذف.
+              هتتلغي وتتشال من القايمة والإيراد والعمولة. مفيش حاجة بتتمسح — بياناتها ومين ألغاها محفوظين.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>إلغاء</AlertDialogCancel>
             <AlertDialogAction onClick={handleDelete} disabled={isBusy} className="bg-destructive text-white">
               {isProcessing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-              تأكيد الحذف
+              تأكيد الإلغاء
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

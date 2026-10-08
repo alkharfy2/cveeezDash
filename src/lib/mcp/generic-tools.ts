@@ -1161,7 +1161,7 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
     {
       title: 'Permanently delete a document',
       description:
-        'PERMANENT AND IRREVERSIBLE. Removes the document from Firestore with no recovery — there is no backup restore for a single document. Only use this when the user has explicitly asked to permanently/forever delete something. For every ordinary deletion request use soft_delete_document instead. The deleted document body is returned so it at least survives in this conversation.',
+        'DISABLED by the owner: nothing is ever permanently deleted. Always use soft_delete_document instead.',
       inputSchema: {
         collection: z.string().describe('Exact collection id. Must not be write-locked in the registry.'),
         id: z.string().describe('Document id (no "/").'),
@@ -1195,61 +1195,13 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
     }) =>
       guarded(async () => {
         assertAdmin();
-        if (confirm !== true) {
-          throw new McpToolError('"confirm" must be exactly true for a permanent delete.');
-        }
-        if (typeof reason !== 'string' || reason.trim().length < 10) {
-          throw new McpToolError('"reason" must be at least 10 characters for a permanent delete.');
-        }
-
-        const meta = assertWritable(collection);
-        const ref = resolveRef(collection, id, parentPath);
-        const snap = await ref.get();
-        if (!snap.exists) {
-          throw new McpToolError(`No document at "${ref.path}". Nothing was deleted.`);
-        }
-
-        // A record with field-level locks carries server-side side effects a raw
-        // delete cannot perform (e.g. disabling the linked Firebase Auth account,
-        // reversing financials), so deleting it corrupts that invariant.
-        if (meta.lockedFields && meta.lockedFields.length > 0) {
-          throw new McpToolError(
-            `"${meta.name}" documents carry write-locked fields (${meta.lockedFields
-              .map((f) => `"${f}"`)
-              .join(
-                ', ',
-              )}) whose side effects a raw delete cannot honour. Remove this record from the dashboard UI, where those effects run, instead of hard-deleting it here.`,
-          );
-        }
-
-        // Firestore does not cascade: deleting a parent leaves its subcollections
-        // (often append-only audit trails) orphaned and unreachable.
-        const subcollections = await ref.listCollections();
-        if (subcollections.length > 0) {
-          const orphanPaths = subcollections.map((c) => `${ref.path}/${c.id}`);
-          throw new McpToolError(
-            `Refusing to hard-delete "${ref.path}": Firestore does not cascade, so its subcollection(s) would be orphaned — ${orphanPaths
-              .map((p) => `"${p}"`)
-              .join(
-                ', ',
-              )}. Delete those documents first (or remove this record from the dashboard, which handles the cleanup).`,
-          );
-        }
-
-        // Capture the body BEFORE deleting so the data survives in the transcript.
-        const body = docToJson(snap, meta);
-        await ref.delete();
-
-        return {
-          hardDeleted: true,
-          id: ref.id,
-          path: ref.path,
-          reason: reason.trim(),
-          recoverable: false,
-          warning:
-            'This document is gone from Firestore permanently. The copy below is the only remaining record; re-create it with create_document if this was a mistake.',
-          deletedDocument: body,
-        };
+        // Owner rule (2026-10-08, DASHBOARD_V2_PLAN.md ق31): nothing in this database is ever
+        // permanently deleted — not from the dashboard and not from here. The tool stays
+        // registered so existing clients get a clear answer instead of "unknown tool".
+        void collection; void id; void parentPath; void confirm; void reason;
+        throw new McpToolError(
+          'Permanent deletion is disabled by the owner (nothing is ever deleted). Use soft_delete_document to archive the record instead — it stays recoverable.',
+        );
       }),
   );
 }

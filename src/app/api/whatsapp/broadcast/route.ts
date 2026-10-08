@@ -539,7 +539,7 @@ export async function DELETE(request: NextRequest) {
     if (!phone) {
       return NextResponse.json({ error: 'phone مطلوب' }, { status: 400 });
     }
-    await removeOptout(phone);
+    await removeOptout(phone, op.uid);
     return NextResponse.json({ message: 'تم إزالة الرقم من قائمة الإلغاء' });
   } catch (error) {
     console.error('Broadcast DELETE error:', error);

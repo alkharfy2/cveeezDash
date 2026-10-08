@@ -236,7 +236,8 @@ export async function getConversationNotes(conversationId: string, conversations
     .orderBy('createdAt', 'desc')
     .limit(50)
     .get();
-  return snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+  // «Deleted» notes stay stored (owner rule, Oct 2026) — they just stop showing.
+  return snapshot.docs.filter(doc => !doc.data().deletedAt).map(doc => ({ id: doc.id, ...doc.data() }));
 }
 
 export async function addConversationNote(
@@ -257,13 +258,18 @@ export async function addConversationNote(
   return ref.id;
 }
 
+/** Hides a note (soft delete) — it is kept with who removed it and when; nothing is deleted. */
 export async function deleteConversationNote(
   conversationId: string,
   noteId: string,
-  conversationsCollection = 'whatsapp_conversations'
+  conversationsCollection = 'whatsapp_conversations',
+  deletedBy: string | null = null,
 ) {
   const db = getDb();
-  await db.doc(`${conversationsCollection}/${conversationId}/notes/${noteId}`).delete();
+  await db.doc(`${conversationsCollection}/${conversationId}/notes/${noteId}`).update({
+    deletedAt: Timestamp.now(),
+    deletedBy,
+  });
 }
 
 /**
