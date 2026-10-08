@@ -1,3 +1,4 @@
+import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 /**
  * POST /api/funnel/reset-test — put a TEST conversation back to zero.
  *
@@ -133,6 +134,7 @@ export async function POST(request: NextRequest) {
     // Hand the thread back to the AI and clear the human-silence guard, which
     // would otherwise mute the funnel for 12h on the tester's own replies.
     assignedToAi: true,
+    ...assignmentLogFields('AI', 'test', op.uid),
     assignedModerator: 'AI',
     assignedModeratorName: 'AI (الفلو)',
     lastHumanReplyAt: FieldValue.delete(),

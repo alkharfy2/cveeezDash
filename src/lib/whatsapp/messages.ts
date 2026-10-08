@@ -1,3 +1,4 @@
+import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 import { getDb, normalizePhone, stripPlus, Timestamp, FieldValue, type MessageContent } from './db';
 import { getMessagePreview, mimeToExtension, stripUndefined, parseMessageContent } from './message-helpers';
 import { findClientByPhone } from './conversations';
@@ -743,7 +744,8 @@ export async function saveOutboundMessage(data: {
       }
     }
 
-    await convRef.update(updateData);
+    await convRef.update({ ...updateData, ...(typeof updateData.assignedModerator === 'string'
+      ? assignmentLogFields(updateData.assignedModerator, 'manual', sb) : {}) });
   } else {
     await convRef.set({
       clientName: data.clientName || '',

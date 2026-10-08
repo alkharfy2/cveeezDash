@@ -1,3 +1,4 @@
+import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { getDb, Timestamp } from '@/lib/whatsapp/db';
@@ -51,7 +52,7 @@ export async function PATCH(request: NextRequest) {
           return NextResponse.json({ error: 'moderatorId و moderatorName مطلوبان' }, { status: 400 });
         }
         await ref.set(
-          { assignedModerator: moderatorId, assignedModeratorName: moderatorName, updatedAt: now },
+          { ...assignmentLogFields(moderatorId, 'manual', op.uid), assignedModerator: moderatorId, assignedModeratorName: moderatorName, updatedAt: now },
           { merge: true }
         );
         break;

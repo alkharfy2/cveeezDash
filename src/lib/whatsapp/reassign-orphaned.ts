@@ -1,3 +1,4 @@
+import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 // إعادة توزيع محادثات الموظفين اللي مبقوش شغالين.
 //
 // المشكلة اللي الملف ده اتعمل عشانها (2 سبتمبر 2026): الحصرية بتقول «المحادثة
@@ -213,6 +214,7 @@ export async function reassignOrphanedConversations(opts: {
       const batch = db.batch();
       for (const { cand, to, toName } of chunk) {
         const patch: Record<string, unknown> = {
+          ...assignmentLogFields(to, 'orphan'),
           assignedModerator: to,
           assignedModeratorName: toName,
           assignedToAi: false,

@@ -303,6 +303,32 @@ async function main() {
   assert.equal(second.scanned, 1);
   assert.equal(second.progress.messenger_messages.lastId, '500');
   console.log('  ✓ 500-row receipt cursor batches retain equal-time messages');
+
+  rows.clear();
+  store('users').set(uid, { role: 'moderator' });
+  const cases = [
+    { id: 'human', assignmentLog: [{ to: uid, at: receipt }], expected: uid },
+    { id: 'before', assignmentLog: [{ to: uid, at: receipt + 1 }], expected: null },
+    { id: 'ai', assignmentLog: [{ to: 'AI', at: receipt }], expected: null },
+    { id: 'unassigned', assignmentLog: [{ to: null, at: receipt }], expected: null },
+    { id: 'escalation', escalationHistory: [{ to: uid, at: receipt }], expected: uid },
+  ];
+  for (const fixture of cases) {
+    store('gateway_conversations').set(fixture.id, { ...fixture, assignedModerator: otherUid });
+    store('gateway_messages').set(fixture.id, {
+      conversationId: fixture.id, direction: 'inbound', timestamp: start, createdAt: receipt,
+      assigneeUid: otherUid,
+    });
+  }
+  await processKpi(options);
+  for (const fixture of cases) {
+    const event = [...store('reply_events').values()].find(e => e.conversationId === fixture.id)!;
+    assert.equal(event.assigneeUid, fixture.expected, fixture.id);
+    assert.equal(event.metricUid, fixture.expected, fixture.id);
+  }
+  assert.equal(store('kpi_daily').get('2026-10-03__' + uid)?.unanswered, 2);
+  assert.equal(store('kpi_daily').get('2026-10-03___team')?.unanswered, 5);
+  console.log('  ✓ first-seen historical holders credit unanswered episodes without guessing current ownership');
 }
 main().catch(error => {
   console.error(error);

@@ -1,3 +1,4 @@
+import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 import { getLastSeenMs, isLiveOnline } from '../moderator-presence-utils';
 import { isLocked, isReleasable, BUYER_COVERAGE_GRACE_MS, type OwnableConversation } from '../whatsapp/ownership';
 import { deriveStage, type StageableConversation } from '../whatsapp/pipeline-stage';
@@ -64,6 +65,7 @@ export async function transferIfStillReleasable(
     // A purchase, reply, heartbeat or manual assignment racing this commit changes
     // a read document. Firestore retries the whole transaction and checks again.
     tx.update(reference, {
+      ...assignmentLogFields(next.id, 'handoff'),
       assignedModerator: next.id, assignedModeratorName: next.name, assignedToAi: false,
       needsCoverage: false, coverageSince: null,
       transferredFrom: owner, transferredFromName: conversation.assignedModeratorName || null,

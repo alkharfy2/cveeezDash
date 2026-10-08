@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
-import { cycleKeyFor } from '@/lib/kpi/cycle';
+import { cycleKeyFor, ASSIGNMENT_LOG_SINCE } from '@/lib/kpi/cycle';
 import type { CycleMetrics } from '@/lib/kpi/aggregate';
 import type { ReplyEvent, TeamCounters } from '@/lib/kpi/server/processor';
 import { Card, CardContent } from '@/components/ui/card';
@@ -141,7 +141,7 @@ export default function KpiPage() {
                 'الوسيط (د:ث)',
                 'ردود محسوبة',
                 'ردود «لحظة»',
-                'بدون رد',
+                `بدون رد (من يوم تشغيل سجل التعيين: ${ASSIGNMENT_LOG_SINCE})`,
                 'AI خارج الشيفت',
                 'تم الرد',
                 'رد غير منسوب',
@@ -174,7 +174,7 @@ export default function KpiPage() {
                   {m.uid === 'team' ? data.teamCounters.placeholders : m.placeholders}
                 </TableCell>
                 <TableCell>
-                  {m.uid === 'team' ? data.teamCounters.unanswered : '—'}
+                  {m.uid === 'team' ? data.teamCounters.unanswered : m.unanswered}
                 </TableCell>
                 <TableCell>
                   {m.uid === 'team' ? data.teamCounters.aiFirstExcluded : m.aiFirstExcluded}

@@ -1,3 +1,4 @@
+import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 import { after } from 'next/server';
 import { isBsuid } from '@/lib/whatsapp/identity';
 import {
@@ -140,7 +141,7 @@ export function scheduleAiProcessing(
                   // FOREVER even after the experiment is switched off. Cleared → it shows as a normal
                   // pending conversation a human can pick up.
                   await db.collection('whatsapp_conversations').doc(conversationId).set(
-                    { assignedToAi: false, assignedModerator: null, assignedModeratorName: null }, { merge: true });
+                    { assignedToAi: false, ...assignmentLogFields(null, 'unassign'), assignedModerator: null, assignedModeratorName: null }, { merge: true });
                 }
                 if (priceStrategyBucket && !expNow.priceStrategyEnabled) priceStrategyBucket = undefined;
               } catch { /* on read failure, leave buckets as stored */ }
@@ -172,7 +173,7 @@ export function scheduleAiProcessing(
               if (experimentBucket === 'ai_only') {
                 // Soft lock: AI owns the conversation end-to-end; safety escalations still hand off to a human.
                 await db.collection('whatsapp_conversations').doc(conversationId).set(
-                  { assignedToAi: true, assignedModerator: 'AI', assignedModeratorName: 'AI (تجربة)' }, { merge: true });
+                  { assignedToAi: true, ...assignmentLogFields('AI', 'test'), assignedModerator: 'AI', assignedModeratorName: 'AI (تجربة)' }, { merge: true });
                 assigned = { id: 'AI', name: 'AI (تجربة)', isAi: true };
                 console.log(`[experiment] ${conversationId} → ai_only (AI owns conversation)`);
               } else {
@@ -473,7 +474,7 @@ export function scheduleAiProcessing(
             // services the chat (so an escalation can't freeze the AI on the conversation forever).
             await dbEsc.collection('whatsapp_conversations').doc(conversationId).update({
               assignedToAi: false,
-              assignedModerator: null,
+              ...assignmentLogFields(null, 'unassign'), assignedModerator: null,
               assignedModeratorName: null,
               // Nobody owns it now. Moderators listen on assignedModerator in [uid,'AI'],
               // so without this flag an escalated-but-unassigned thread is invisible to

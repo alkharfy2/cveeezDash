@@ -1,3 +1,4 @@
+import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 import { getDb, Timestamp } from './db';
 import { getDistributionSettings, type DistributionSettings } from './settings';
 import { assignModerator } from './conversations';
@@ -331,6 +332,7 @@ export async function autoAssignConversation(
     const db = getDb();
     await db.collection(collection).doc(conversationId).update({
       assignedToAi: true,
+      ...assignmentLogFields('AI', 'ai_takeover'),
       assignedModerator: 'AI',
       assignedModeratorName: 'AI Assistant',
       updatedAt: Timestamp.now(),
@@ -338,7 +340,7 @@ export async function autoAssignConversation(
     return moderator;
   }
 
-  await assignModerator(conversationId, moderator.id, moderator.name, collection);
+  await assignModerator(conversationId, moderator.id, moderator.name, collection, 'new_conversation');
   return moderator;
 }
 

@@ -38,7 +38,7 @@ const originalLoad = (Module as unknown as { _load: (...a: unknown[]) => unknown
   ...rest: unknown[]
 ) {
   if (request.includes('firebase-admin/firestore')) {
-    return { Timestamp: { now: () => ({ __ts: true, toMillis: () => Date.now() }) } };
+    return { FieldValue: { arrayUnion: (...entries: unknown[]) => ({ __arrayUnion: entries }) }, Timestamp: { now: () => ({ __ts: true, toMillis: () => Date.now() }) } };
   }
   if (request.includes('firebase-admin')) {
     // The runtime touches TWO collections: whatsapp_conversations and the

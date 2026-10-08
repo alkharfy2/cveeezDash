@@ -1,3 +1,4 @@
+import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 // Gateway inbound mapper + save layer. Maps a WAHA `message` webhook → gateway_messages +
 // gateway_conversations (their OWN collections, never whatsapp_*). Phase-0 review H1-H8.
 //
@@ -700,7 +701,8 @@ export async function saveGatewayOutboundMessage(opts: {
       const firstReply = isHumanSender(opts.sentBy) && !convSnap.data()?.firstModeratorReplyAt
         ? { firstModeratorReplyAt: now }
         : {};
-      tx.set(convRef, stripUndef({ ...common, ...takeover, ...coverage, ...firstReply, messageCount: FieldValue.increment(1) }), { merge: true });
+      tx.set(convRef, { ...stripUndef({ ...common, ...takeover, ...coverage, ...firstReply, messageCount: FieldValue.increment(1) }),
+        ...(takeover.assignedModerator ? assignmentLogFields(takeover.assignedModerator, 'manual', opts.sentBy) : {}) }, { merge: true });
     } else {
       tx.set(convRef, stripUndef({
         ...common,
@@ -740,6 +742,7 @@ export async function assignGatewayConversation(conversationId: string, brandId:
     if (!mod || mod.isAi) return;
     await ref.set(
       {
+        ...assignmentLogFields(mod.id, 'new_conversation'),
         assignedModerator: mod.id,
         assignedModeratorName: mod.name,
         // بقى ليها صاحب على الشيفت → أي انتظار تغطية قديم انتهى. نفس تنضيف

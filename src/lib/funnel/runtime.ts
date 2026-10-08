@@ -1,3 +1,4 @@
+import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 /**
  * One complete funnel turn: gate → advance → send → persist → act.
  *
@@ -1034,7 +1035,7 @@ async function persistState(
     patch.assignedModeratorName = 'AI (الفلو)';
   }
 
-  await getAdminDb().collection('whatsapp_conversations').doc(conversationId).update(patch);
+  await getAdminDb().collection('whatsapp_conversations').doc(conversationId).update({ ...patch, ...(claimOwnership ? assignmentLogFields('AI', 'ai_takeover') : {}) });
 }
 
 /** Dispatch the flow's server-side actions. Returns extra messages to send. */

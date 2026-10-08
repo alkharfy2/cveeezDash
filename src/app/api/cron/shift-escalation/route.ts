@@ -171,7 +171,7 @@ export async function GET(req: NextRequest) {
           }
           if (next && !next.isAi) {
             const moved = await moveIfStillWaiting(conv.ref, owner, {
-              ...moderatorAssignmentFields(next.id, next.name),
+              ...moderatorAssignmentFields(next.id, next.name, 'escalation'),
               escalationAttempts: ESCALATION_ATTEMPT.TRANSFERRED,
               lastEscalationAt: Timestamp.now(),
               escalationNotifiedAt: Timestamp.now(),
@@ -210,7 +210,7 @@ export async function GET(req: NextRequest) {
         const ai = await canAiTakeOver(line.id, nowMs);
         if (ai.ok) {
           const moved = await moveIfStillWaiting(conv.ref, owner, {
-            ...aiAssignmentFields(),
+            ...aiAssignmentFields('escalation'),
             escalationAttempts: ESCALATION_ATTEMPT.DONE,
             lastEscalationAt: Timestamp.now(),
             escalationNotifiedAt: Timestamp.now(),

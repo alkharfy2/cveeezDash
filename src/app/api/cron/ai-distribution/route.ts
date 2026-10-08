@@ -61,7 +61,7 @@ export async function GET(req: NextRequest) {
         const c = snap.data();
         if (!c || c.assignedToAi !== true || c.lastMessageDirection !== 'inbound' || isLocked(c)) return false;
         tx.update(doc.ref, {
-          ...moderatorAssignmentFields(next.id, next.name),
+          ...moderatorAssignmentFields(next.id, next.name, 'ai_handback'),
           aiHandbackAt: Timestamp.now(),
           escalationHistory: FieldValue.arrayUnion({
             from: 'AI',

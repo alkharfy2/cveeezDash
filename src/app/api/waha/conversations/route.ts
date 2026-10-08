@@ -1,3 +1,4 @@
+import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -74,6 +75,7 @@ export async function PATCH(request: NextRequest) {
           return NextResponse.json({ error: 'moderatorId و moderatorName مطلوبان' }, { status: 400 });
         }
         const patch: Record<string, unknown> = {
+          ...assignmentLogFields(moderatorId, 'manual', auth.uid),
           assignedModerator: moderatorId,
           assignedModeratorName: moderatorName,
           updatedAt: now,

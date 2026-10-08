@@ -1,3 +1,4 @@
+import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 /**
  * Layer B — generic ("power") MCP tools: schema discovery, arbitrary reads and,
  * for the admin server only, arbitrary writes.
@@ -934,6 +935,9 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
 
         const payload: Record<string, unknown> = {
           ...(coerceWriteValue(data) as Record<string, unknown>),
+            ...(!parentPath && ['whatsapp_conversations', 'sales_whatsapp_conversations', 'gateway_conversations', 'messenger_conversations'].includes(collection)
+              && (typeof data.assignedModerator === 'string' || data.assignedModerator === null)
+              ? assignmentLogFields(data.assignedModerator, 'mcp') : {}),
         };
         withDefault(payload, meta, 'createdAt', Timestamp.now());
         withDefault(payload, meta, 'createdVia', 'mcp');
@@ -1030,6 +1034,9 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
 
         const payload: Record<string, unknown> = {
           ...(coerceWriteValue(data) as Record<string, unknown>),
+            ...(!parentPath && ['whatsapp_conversations', 'sales_whatsapp_conversations', 'gateway_conversations', 'messenger_conversations'].includes(collection)
+              && (typeof data.assignedModerator === 'string' || data.assignedModerator === null)
+              ? assignmentLogFields(data.assignedModerator, 'mcp') : {}),
         };
         withDefault(payload, meta, 'updatedAt', Timestamp.now());
 

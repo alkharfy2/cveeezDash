@@ -1,3 +1,4 @@
+import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from "@/lib/api-auth";
 import { getConversations, markConversationRead, assignModerator, setConversationAiPaused, updateConversationTags, updateConversationStatus, addConversationNote, getConversation, getClientForConversation, sendFeedbackRequest } from '@/lib/whatsapp-firestore';
@@ -54,7 +55,7 @@ export async function PATCH(request: NextRequest) {
         if (!MANAGER_ROLES.has(op.role) && moderatorId !== op.uid) {
           return NextResponse.json({ error: 'تعيين محادثة لشخص تاني للإدارة فقط' }, { status: 403 });
         }
-        await assignModerator(conversationId, moderatorId, moderatorName, col);
+        await assignModerator(conversationId, moderatorId, moderatorName, col, 'manual', op.uid);
         break;
       case 'toggleAiPause': {
         const paused = body.paused === true;
@@ -202,7 +203,7 @@ export async function PATCH(request: NextRequest) {
           : ((prev.assignedModerator as string | undefined) || null);
         const prevOwnerName = (prev.ownerModeratorName || prev.assignedModeratorName || null) as string | null;
 
-        await assignModerator(conversationId, moderatorId, moderatorName, col);
+        await assignModerator(conversationId, moderatorId, moderatorName, col, 'manual', op.uid);
 
         const wasLocked = prev.ownerLocked === true;
         await convRef.update({
@@ -317,6 +318,7 @@ export async function PATCH(request: NextRequest) {
         const dbAi = getFsAi();
         await dbAi.collection(col).doc(conversationId).update({
           assignedToAi: false,
+          ...assignmentLogFields(null, 'unassign', op.uid),
           assignedModerator: null,
           assignedModeratorName: null,
         });
@@ -329,7 +331,7 @@ export async function PATCH(request: NextRequest) {
         const picked = await findHuman(line.brand, col); // brand gate + backlog counted on this line
         const newMod = picked && !picked.isAi ? picked : null;
         if (newMod) {
-          await assignHuman(conversationId, newMod.id, newMod.name, col);
+          await assignHuman(conversationId, newMod.id, newMod.name, col, 'manual', op.uid);
           // Send FCM notification
           try {
             await dbAi.collection('notifications').add({

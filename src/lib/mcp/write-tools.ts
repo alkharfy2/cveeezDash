@@ -1,3 +1,4 @@
+import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 /**
  * Layer A — purpose-built WRITE tools. Registered on the **admin** MCP server only.
  *
@@ -610,7 +611,7 @@ export function registerWriteTools(server: McpServer): void {
           changes.assignedToAi = false;
         }
         assertFieldsWritable(meta, changes);
-        await ref.set({ ...changes, updatedAt: Timestamp.now() }, { merge: true });
+        await ref.set({ ...changes, updatedAt: Timestamp.now(), ...assignmentLogFields(assignedModerator, 'mcp') }, { merge: true });
 
         return {
           channel,

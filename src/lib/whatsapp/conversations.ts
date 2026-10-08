@@ -1,3 +1,4 @@
+import { assignmentLogFields, type AssignmentReason } from './assignment-log';
 import { FieldValue } from 'firebase-admin/firestore';
 import { getDb, normalizePhone, stripPlus, Timestamp } from './db';
 import type { WhatsAppConversationStatus } from '../types';
@@ -56,8 +57,9 @@ export async function markConversationRead(conversationId: string, collection = 
  * transactional assignment paths (escalation, AI hand-back) write exactly the same
  * thing as assignModerator instead of a drifting copy.
  */
-export function moderatorAssignmentFields(moderatorId: string, moderatorName: string): Record<string, unknown> {
+export function moderatorAssignmentFields(moderatorId: string, moderatorName: string, reason: AssignmentReason = 'other', by?: string | null): Record<string, unknown> {
   return {
+    ...assignmentLogFields(moderatorId, reason, by),
     assignedModerator: moderatorId,
     assignedModeratorName: moderatorName,
     // Handing a conversation to a person means the AI no longer owns it. Every caller
@@ -80,9 +82,10 @@ export function moderatorAssignmentFields(moderatorId: string, moderatorName: st
 }
 
 /** The fields for handing a conversation to the AI (coverage cleared like a human hand-off). */
-export function aiAssignmentFields(): Record<string, unknown> {
+export function aiAssignmentFields(reason: AssignmentReason = 'ai_takeover', by?: string | null): Record<string, unknown> {
   return {
     assignedToAi: true,
+    ...assignmentLogFields('AI', reason, by),
     assignedModerator: 'AI',
     assignedModeratorName: 'AI',
     needsCoverage: false,
@@ -99,9 +102,11 @@ export async function assignModerator(
   // The PromptMaster official line keeps its threads in sales_whatsapp_conversations
   // and follows the exact same ownership rules (official-line.ts).
   collection = 'whatsapp_conversations',
+  reason: AssignmentReason = 'other',
+  by?: string | null,
 ): Promise<void> {
   const db = getDb();
-  await db.collection(collection).doc(conversationId).update(moderatorAssignmentFields(moderatorId, moderatorName));
+  await db.collection(collection).doc(conversationId).update(moderatorAssignmentFields(moderatorId, moderatorName, reason, by));
 }
 
 export async function assignToAi(
@@ -329,6 +334,7 @@ export async function lockConversationOwnership(params: {
     ownerLocked: true,
     ownerLockedAt: Timestamp.now(),
     ownerLockedReason: params.reason,
+    ...assignmentLogFields(uid, 'sale_lock'),
     assignedModerator: uid,
     assignedModeratorName: name,
     // المحادثة بقت لبني آدم — الـAI ما يكملش رد فوقه.

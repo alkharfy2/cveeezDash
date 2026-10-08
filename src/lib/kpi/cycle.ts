@@ -1,6 +1,8 @@
 import { businessYmd, businessStartOfDayMsForYmd, businessWeekday } from '../tz';
 import type { DayOfWeek } from '../shift-types';
 
+// Set to the real deployment date when assignment logging goes live.
+export const ASSIGNMENT_LOG_SINCE = '2026-10-08';
 export const KPI_EPOCH_MS = businessStartOfDayMsForYmd('2026-10-01');
 export function nextYmd(ymd: string, days = 1): string {
   const d = new Date(ymd + 'T00:00:00Z');
