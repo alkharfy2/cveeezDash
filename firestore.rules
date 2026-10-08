@@ -1022,6 +1022,14 @@ service cloud.firestore {
       allow write: if false;
     }
     // Phase 5a: only authenticated server APIs access measurement data.
+    // Phase 7-lite: all evidence and credentials go through staff APIs.
+    match /orders/{docId} {
+      allow read, write: if false;
+      match /events/{eventId} { allow read, write: if false; }
+    }
+    match /service_credentials/{docId} { allow read, write: if false; }
+    match /pr_contacts/{docId} { allow read, write: if false; }
+    match /pr_entity_locks/{docId} { allow read, write: if false; }
     match /reply_events/{docId} { allow read, write: if false; }
     match /kpi_daily/{docId} { allow read, write: if false; }
     match /kpi_cursor/{docId} { allow read, write: if false; }

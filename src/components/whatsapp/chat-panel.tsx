@@ -111,7 +111,7 @@ import { CHANNELS } from '@/lib/channel-config';
 import { avatarColor } from '@/lib/whatsapp/avatar-color';
 import { resolveBrand } from '@/lib/gateway/brands';
 import { useGatewayBrands } from '@/lib/gateway/use-gateway-brands';
-const RegisterSaleDialog = dynamic(() => import('@/components/whatsapp/register-sale-dialog').then((m) => m.RegisterSaleDialog), { ssr: false });
+const RegisterSaleDialog = dynamic(() => import('@/components/orders/chat-sale-dialog').then((m) => m.ChatSaleDialog), { ssr: false });
 const TaskLinkDialog = dynamic(() => import('@/components/whatsapp/TaskLinkDialog').then((m) => m.TaskLinkDialog), { ssr: false });
 
 import type { MessageItem, ChatPanelProps, AiSuggestion, ExtractedInfo } from './chat-panel/types';
@@ -193,6 +193,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   const router = useRouter();
   const { toast } = useToast();
   const chConfig = CHANNELS[channel];
+  const canRegisterBrandSale = chConfig.enableRegisterSale || (channel === 'messenger' && !!conversation?.brandId && conversation.brandId !== 'cveeez');
   const gatewayBrands = useGatewayBrands(); // seeds + owner-added, so runtime brands resolve
   // Gateway (WAHA) bubbles are tinted by the conversation's BRAND (cyan/amber/emerald/pink…)
   // so they read as a "different color" inline vs the official green/orange channels (R4).
@@ -2246,7 +2247,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               </DropdownMenu>
             ) : null}
 
-            {chConfig.enableRegisterSale && (
+            {canRegisterBrandSale && (
               <Button
                 variant="outline"
                 size="sm"
@@ -2258,7 +2259,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               </Button>
             )}
 
-            {chConfig.enableRegisterSale && (
+            {canRegisterBrandSale && (
               <RegisterSaleDialog
                 clientName={conversation.clientName || 'غير معروف'}
                 clientPhone={conversation.clientPhone || officialSendAddress(conversation)}
@@ -3605,7 +3606,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 <span className="text-sm font-medium">فك حصرية المحادثة</span>
               </div>
             )}
-            {chConfig.enableRegisterSale && (
+            {canRegisterBrandSale && (
               <div className="flex items-center gap-3 px-3 py-2 rounded-lg">
                 <RegisterSaleDialog
                   clientName={conversation.clientName || 'غير معروف'}

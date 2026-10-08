@@ -59,6 +59,7 @@ interface SidebarSection {
 
 // ─── All roles shorthand ─────────────────────────────────────
 const ALL: string[] = [];
+const STAFF = ['admin', 'moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'];
 const MANAGEMENT = ['admin', 'moderator', 'team_leader', 'designer_manager', 'moderator_manager'];
 
 // ─── Sidebar Configuration ──────────────────────────────────
@@ -73,12 +74,14 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     { id: 'conversations-export',  label: 'sidebar.conversations_export',      icon: FileSpreadsheet,   href: '/dashboard/conversations-export',   roles: ['admin'] },
   ] },
   { id: 'sales', title: 'sidebar.sales', items: [
+    { id: 'orders', label: 'sidebar.orders', icon: ListTodo, href: '/dashboard/orders', roles: STAFF },
     { id: 'create-task',  label: 'nav.create_task',   icon: PlusCircle,       href: '/dashboard/create-task',    roles: MANAGEMENT },
     { id: 'tasks',        label: 'nav.tasks',        icon: ListTodo,         href: '/dashboard/tasks',          roles: ALL },
     { id: 'my-tasks',     label: 'nav.my_tasks',         icon: CheckSquare,      href: '/dashboard/my-tasks',       roles: ['moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'] },
     { id: 'clients',              label: 'sidebar.clients',              icon: User,              href: '/dashboard/clients',                roles: ['admin', 'team_leader', 'designer_manager', 'moderator_manager'] },
   ] },
   { id: 'team', title: 'sidebar.team', items: [
+    { id: 'pr', label: 'sidebar.pr', icon: Users, href: '/dashboard/pr', roles: STAFF },
     { id: 'kpi', label: 'sidebar.kpi', icon: BarChart3, href: '/dashboard/kpi', roles: ['admin'] },
     { id: 'moderators-live', label: 'sidebar.moderators_live', icon: Activity,      href: '/dashboard/moderators-live', roles: ALL },
     { id: 'moderator-performance', label: 'sidebar.moderators_cockpit',        icon: UserCheck,         href: '/dashboard/moderator-performance',  roles: ['admin', 'team_leader', 'moderator_manager'] },
