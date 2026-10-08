@@ -82,6 +82,23 @@ export async function assignModerator(
   });
 }
 
+export async function assignToAi(
+  conversationId: string,
+  collection = 'whatsapp_conversations',
+): Promise<void> {
+  const db = getDb();
+  await db.collection(collection).doc(conversationId).update({
+    assignedToAi: true,
+    assignedModerator: 'AI',
+    assignedModeratorName: 'AI',
+    // Clear coverage flags when handing to AI
+    needsCoverage: false,
+    coverageSince: null,
+    coveredBy: [],
+    updatedAt: Timestamp.now(),
+  });
+}
+
 export async function setConversationAiPaused(conversationId: string, paused: boolean, collection = 'whatsapp_conversations'): Promise<void> {
   const db = getDb();
   await db.collection(collection).doc(conversationId).update({

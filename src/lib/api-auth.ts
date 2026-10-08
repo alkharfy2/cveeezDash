@@ -129,6 +129,22 @@ export async function requireStaff(request: Request): Promise<Operator | NextRes
   };
 }
 
+/** Any active signed-in account. The caller must enforce resource/role scope. */
+export async function requireAuthenticatedUser(request: Request): Promise<Operator | NextResponse> {
+  const authHeader = request.headers.get('authorization') || '';
+  const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+  if (!token) return retryableUnauthorized('unauthorized');
+  const decoded = await getAdminAuth().verifyIdToken(token).catch(() => null);
+  if (!decoded?.uid) return retryableUnauthorized('invalid_token');
+  const data = await loadUserDoc(decoded.uid);
+  if (data instanceof NextResponse) return data;
+  if (data.isActive === false) return NextResponse.json({ error: 'account_disabled' }, { status: 403 });
+  if (!data.role || ![...STAFF_ROLES, 'client'].includes(data.role)) {
+    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  }
+  return { uid: decoded.uid, role: data.role, name: data.name || decoded.name || 'Unknown' };
+}
+
 /**
  * Read at call time, trimmed: 20 production env values (this one included)
  * carry a trailing CRLF from the paste that set them, and a `===` against the

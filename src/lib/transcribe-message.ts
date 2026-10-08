@@ -73,14 +73,28 @@ export async function transcribeAndStore(opts: {
 
   // merge:true (not update with dotted paths) so a message doc that lost a race with another
   // writer — or that never had a `content` map — still ends up with the transcript.
-  await msgRef.set(
-    {
-      content: { transcription: transcript },
-      transcriptionStatus: 'done',
-      transcribedAt: Timestamp.now(),
-    },
-    { merge: true },
-  );
+  const evidenceUpdate = {
+    content: { transcription: transcript },
+    transcriptionStatus: 'done',
+    transcribedAt: Timestamp.now(),
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+  const conversationCollections: Record<string, string> = {
+    whatsapp_messages: 'whatsapp_conversations', sales_whatsapp_messages: 'sales_whatsapp_conversations',
+    gateway_messages: 'gateway_conversations', messenger_messages: 'messenger_conversations',
+  };
+  const conversationCollection = opts.conversationsCollection || conversationCollections[opts.messagesCollection];
+  const conversationId = opts.conversationId || (conversationCollection ? (await msgRef.get()).data()?.conversationId : null);
+  if (conversationCollection && typeof conversationId === 'string' && conversationId) {
+    await db.runTransaction(async tx => {
+      const conversationRef = db.collection(conversationCollection).doc(conversationId);
+      const conversation = await tx.get(conversationRef);
+      tx.set(msgRef, evidenceUpdate, { merge: true });
+      // Older audio matters too: refreshPreview deliberately skips it, but its
+      // newly available words must invalidate a quality review of this thread.
+      if (conversation.exists) tx.update(conversationRef, { qcEvidenceUpdatedAt: FieldValue.serverTimestamp() });
+    });
+  } else await msgRef.set(evidenceUpdate, { merge: true });
 
   if (opts.conversationsCollection && opts.conversationId) {
     await refreshPreview(
@@ -104,6 +118,7 @@ async function markAttempt(msgRef: any, reason: TranscribeFailure): Promise<void
         transcriptionFailedReason: reason,
         transcriptionFailedAt: Timestamp.now(),
         transcriptionAttempts: FieldValue.increment(1),
+        updatedAt: FieldValue.serverTimestamp(),
       },
       { merge: true },
     );

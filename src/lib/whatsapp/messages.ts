@@ -7,6 +7,7 @@ import { extractQuotedAmounts, quoteUpdate } from './quote-detect';
 import { resolveInboundIdentity, officialSendAddress, isBsuid, type InboundIdentity, type OfficialAddressable } from './identity';
 import { officialLine, type OfficialLineId } from './official-line';
 import type { WhatsAppMessageType, WhatsAppMessageStatus } from '../types';
+import { isAutomatedEvidence } from '../quality/conversation-evidence';
 
 /** What the webhook needs after a save: where the thread lives and how to answer it. */
 export interface InboundSaveResult {
@@ -148,6 +149,7 @@ export async function saveInboundMessage(webhookData: any, lineId: OfficialLineI
       ...(identity.username ? { username: identity.username } : {}),
     },
     createdAt: now,
+    updatedAt: FieldValue.serverTimestamp(),
   };
 
   let convRef = db.collection(line.conversations).doc(conversationId);
@@ -423,7 +425,7 @@ export async function uploadInboundMedia(
     );
 
     const publicUrl = `${R2_PUBLIC_URL}/${filePath}`;
-    await msgRef.update({ 'content.mediaUrl': publicUrl });
+    await msgRef.update({ 'content.mediaUrl': publicUrl, updatedAt: FieldValue.serverTimestamp() });
     console.log(`Media uploaded to R2 for message ${messageWamid}: ${publicUrl}`);
     return publicUrl;
   } catch (mediaError) {
@@ -509,11 +511,13 @@ export async function saveOutboundMessage(data: {
     content: stripUndefined(data.content),
     status: 'sent',
     sentBy: data.sentBy,
+    automated: isAutomatedEvidence({ id: data.waMessageId, sentBy: data.sentBy, automated: data.automated, metadata: { campaignName: data.campaignName } }),
     ...(sentByName ? { sentByName } : {}),
     ...(data.aiProvider ? { aiProvider: data.aiProvider } : {}),
     timestamp: now,
     metadata: { phoneNumberId: from, ...(data.campaignName ? { campaignName: data.campaignName } : {}) },
     createdAt: now,
+    updatedAt: FieldValue.serverTimestamp(),
   });
 
   const preview = getMessagePreview(data.type, data.content);
@@ -648,7 +652,21 @@ export async function saveOutboundMessage(data: {
     // handling human. A chat-panel reply doesn't set aiPaused/escalated, so this timestamp is the
     // recency signal the engine uses (mirrors the webhook's 6h handoff guard). AI/system senders are
     // excluded (they all start with 'ai' or end with '-system', plus the few named automations).
-    if (isHumanReply) updateData.lastHumanReplyAt = now;
+    if (isHumanReply) {
+      updateData.lastHumanReplyAt = now;
+      
+      // ── تسجيل أول رد من المودريتور (نظام التصعيد الذكي - أكتوبر 2026) ──────
+      // بمجرد حصول أول رد بشري، المحادثة تصبح ملك المودريتور ولا يتم التحويل
+      // التلقائي بعد ذلك. التنبيهات فقط تُرسل له عند التأخر في الرد.
+      if (!convData?.firstModeratorReplyAt) {
+        updateData.firstModeratorReplyAt = now;
+      }
+      
+      // ── إعادة تعيين عدادات التنبيهات عند الرد ──────────────────────────────
+      // عند رد المودريتور، نصفر عدادات التنبيهات لأنه رد فعلاً
+      updateData.lastWhatsAppAlertAt = null;
+      updateData.whatsAppAlertCount = 0;
+    }
 
     // ── كشف السعر في رد المودريتور البشري ────────────────────────────────────
     //
@@ -765,11 +783,22 @@ export async function updateMessageStatus(
   const snap = await msgRef.get();
   if (!snap.exists) return;
 
-  const updateData: Record<string, unknown> = { status };
+  const updateData: Record<string, unknown> = { status, updatedAt: FieldValue.serverTimestamp() };
   if (errorCode !== undefined) {
     updateData['metadata.errorCode'] = errorCode;
     updateData['metadata.errorMessage'] = errorMessage || '';
   }
 
-  await msgRef.update(updateData);
+  // A failed delivery is not a real reply. Invalidate its old quality grade
+  // atomically when a delivery crosses the failed/success boundary.
+  const conversationId = snap.data()?.conversationId;
+  const boundaryChanged = (snap.data()?.status === 'failed') !== (status === 'failed');
+  if (boundaryChanged && typeof conversationId === 'string' && conversationId) {
+    await db.runTransaction(async tx => {
+      const conversationRef = db.collection(officialLine(lineId).conversations).doc(conversationId);
+      const conversation = await tx.get(conversationRef);
+      tx.update(msgRef, updateData);
+      if (conversation.exists) tx.update(conversationRef, { qcEvidenceUpdatedAt: FieldValue.serverTimestamp() });
+    });
+  } else await msgRef.update(updateData);
 }

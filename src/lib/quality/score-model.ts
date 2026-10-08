@@ -37,9 +37,11 @@ export const DEFAULT_WEIGHTS: ScoreWeights = {
 };
 
 export interface CriterionResult {
-  score: number; // 0–20
+  score: number | null; // 0–20; null when the transcript cannot support this criterion
   evidence: string;
   note: string;
+  applicable?: boolean;
+  evidenceMessageIds?: string[];
 }
 
 export interface ConversationScoreDoc {
@@ -64,22 +66,41 @@ export interface ConversationScoreDoc {
 
 /** Normalise weights so criteria+outcome sum to 1, then map to 0–100. */
 export function computeTotal(
-  criteria: Record<ScoreCriterion, { score: number }>,
+  criteria: Record<ScoreCriterion, { score: number | null; applicable?: boolean }>,
   sold: boolean,
   weights: ScoreWeights = DEFAULT_WEIGHTS,
 ): number {
   let wsum = 0;
   let acc = 0;
   for (const k of SCORE_CRITERIA) {
+    const result = criteria[k];
+    if (result?.applicable === false || result?.score == null || !Number.isFinite(result.score)) continue;
     const w = Math.max(0, Number(weights[k]) || 0);
     wsum += w;
-    acc += w * (Math.min(20, Math.max(0, criteria[k]?.score ?? 0)) / 20);
+    acc += w * (Math.min(20, Math.max(0, result.score)) / 20);
   }
   const wo = Math.max(0, Number(weights.outcome) || 0);
   wsum += wo;
   acc += wo * (sold ? 1 : 0);
   if (wsum === 0) return 0;
   return Math.round((acc / wsum) * 100);
+}
+
+/** Conversation skill is independent of buying; absent evidence is never a fabricated zero. */
+export function computeQualityTotal(
+  criteria: Partial<Record<ScoreCriterion, { score: number | null; applicable?: boolean }>> | null,
+  weights: ScoreWeights = DEFAULT_WEIGHTS,
+): number | null {
+  let denominator = 0;
+  let numerator = 0;
+  for (const criterion of SCORE_CRITERIA) {
+    const result = criteria?.[criterion];
+    if (!result || result.applicable === false || result.score == null || !Number.isFinite(result.score)) continue;
+    const weight = Math.max(0, Number(weights[criterion]) || 0);
+    denominator += weight;
+    numerator += weight * Math.min(20, Math.max(0, result.score)) / 20;
+  }
+  return denominator > 0 ? Math.round(100 * numerator / denominator) : null;
 }
 
 /** Merge a partial Firestore settings doc over the defaults (unknown keys ignored). */

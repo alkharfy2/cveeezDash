@@ -222,6 +222,7 @@ export async function saveGatewayInboundMessage(
     timestamp: msgTimestamp,
     metadata: senderName ? { profileName: senderName } : {},
     createdAt: now,
+    updatedAt: FieldValue.serverTimestamp(),
     transport: 'gateway',
     brandId,
     channelNumberId: session,
@@ -420,6 +421,7 @@ export async function saveGatewayPhoneOutbound(
     status: 'sent',
     timestamp: msgTimestamp,
     createdAt: now,
+    updatedAt: FieldValue.serverTimestamp(),
     sentBy: 'phone',            // sent directly from the phone, not a dashboard moderator
     sentByName: 'من التليفون',
     transport: 'gateway',
@@ -559,6 +561,7 @@ export async function saveHistoricalGatewayMessage(
     dedupKey,
     mediaPending: isMediaMsg || undefined,
     historical: true,
+    updatedAt: FieldValue.serverTimestamp(),
   });
 
   const msgRef = db.collection('gateway_messages').doc(dedupKey);
@@ -602,6 +605,7 @@ export async function saveGatewayOutboundMessage(opts: {
   providerMessageId: string;
   sentBy: string;
   sentByName?: string;
+  automated?: boolean;
   // media send (optional): when set, the message is stored as that type with the R2 url + caption.
   mediaType?: 'image' | 'video' | 'audio' | 'document';
   mediaUrl?: string;
@@ -641,7 +645,9 @@ export async function saveGatewayOutboundMessage(opts: {
     status: 'sent',
     timestamp: now,
     createdAt: now,
+    updatedAt: FieldValue.serverTimestamp(),
     sentBy: opts.sentBy,
+    automated: opts.automated === true || opts.sentBy === 'AI' || opts.sentBy.startsWith('ai-') || opts.sentBy.endsWith('-system'),
     sentByName: opts.sentByName,
     transport: 'gateway',
     brandId: opts.brandId,
@@ -689,7 +695,17 @@ export async function saveGatewayOutboundMessage(opts: {
               : {}),
         }
         : {};
-      tx.set(convRef, stripUndef({ ...common, ...takeover, ...coverage, messageCount: FieldValue.increment(1) }), { merge: true });
+      
+      // ── تسجيل أول رد من المودريتور (نظام التصعيد الذكي - أكتوبر 2026) ──────
+      const firstReply = isHumanSender(opts.sentBy) && !convSnap.data()?.firstModeratorReplyAt
+        ? {
+            firstModeratorReplyAt: now,
+            lastWhatsAppAlertAt: null,
+            whatsAppAlertCount: 0,
+          }
+        : {};
+      
+      tx.set(convRef, stripUndef({ ...common, ...takeover, ...coverage, ...firstReply, messageCount: FieldValue.increment(1) }), { merge: true });
     } else {
       tx.set(convRef, stripUndef({
         ...common,
@@ -751,7 +767,7 @@ export async function updateGatewayMessageMedia(messageDocId: string, r2Url: str
     await getAdminDb()
       .collection('gateway_messages')
       .doc(messageDocId)
-      .update({ 'content.mediaUrl': r2Url, 'content.storedMediaUrl': r2Url, mediaPending: FieldValue.delete() });
+      .update({ 'content.mediaUrl': r2Url, 'content.storedMediaUrl': r2Url, mediaPending: FieldValue.delete(), updatedAt: FieldValue.serverTimestamp() });
   } catch (e) {
     console.error('[gateway] updateGatewayMessageMedia failed', messageDocId, e);
   }

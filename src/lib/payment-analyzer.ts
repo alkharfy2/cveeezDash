@@ -215,7 +215,7 @@ export async function analyzeAndProcessPayment(params: {
   }
 
   // 4. Store result in message metadata
-  const { getFirestore, Timestamp } = await import('firebase-admin/firestore');
+  const { getFirestore, Timestamp, FieldValue } = await import('firebase-admin/firestore');
   const { getApps, initializeApp, cert } = await import('firebase-admin/app');
 
   if (getApps().length === 0) {
@@ -237,6 +237,7 @@ export async function analyzeAndProcessPayment(params: {
 
   try {
     await db.collection('whatsapp_messages').doc(messageId).update({
+      updatedAt: FieldValue.serverTimestamp(),
       'metadata.paymentAnalysis': {
         amount: paymentData.amount,
         currency: paymentData.currency,

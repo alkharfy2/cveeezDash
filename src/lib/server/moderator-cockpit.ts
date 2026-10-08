@@ -58,9 +58,16 @@ export interface ModeratorCockpitRow {
     sources: SourceRow[];
   };
   messages: {
-    replied: number;          // official + gateway
+    replied: number;          // genuine successful moderator sends across all four channels
     repliedOfficial: number;
-    repliedGateway: number | null; // null = فهرس gateway_messages(sentBy,timestamp) مش منشور
+    repliedSales: number;
+    repliedGateway: number | null;
+    repliedMessenger: number;
+    conversationsWorked: number;
+    assignedConversations: number;
+    unansweredConversations: number;
+    responseSamples: number;
+    responseUnmeasured: number;
     medianResponseSec: number;
     p90ResponseSec: number;
     lateRate: number;         // نسبة مئوية 0..100 (نفس moderator-stats)
@@ -188,23 +195,23 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
   const startTs = Timestamp.fromMillis(start);
   const endTs = Timestamp.fromMillis(end);
   // الشهر الجاري ينتهي "دلوقتي" في تجميع الرسايل عشان ما نقراش يوم لسه ما حصلش.
-  const statsEnd = Math.min(end, nowMs);
+  const statsEnd = Math.min(end - 1, nowMs);
 
-  const [settings, usersSnap, tasksSnap, offConvSnap, gwConvSnap, msgrConvSnap, attSnap, salarySnap, entriesSnap, attendanceSettings, stats, shiftConfig] = await Promise.all([
+  const [settings, usersSnap, tasksSnap, offConvSnap, salesConvSnap, gwConvSnap, msgrConvSnap, attSnap, salarySnap, entriesSnap, attendanceSettings, stats, shiftConfig] = await Promise.all([
     loadCockpitSettings(db),
     db.collection('users').where('role', 'in', ['moderator', 'designer']).get(),
     db.collection('tasks').where('createdAt', '>=', startTs).where('createdAt', '<', endTs)
       .select('financialPaid', 'services', 'clientFeedback', 'status', 'moderatorId', 'designerId', 'clientPhone', 'conversationId', 'createdAt').get(),
     db.collection('whatsapp_conversations').where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<', endTs)
       .select(...CONV_FIELDS).get(),
+    db.collection('sales_whatsapp_conversations').where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<', endTs)
+      .select(...CONV_FIELDS).get(),
     db.collection('gateway_conversations').where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<', endTs)
-      .select(...CONV_FIELDS).get()
-      .catch(() => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] })),
+      .select(...CONV_FIELDS).get(),
     // ماسنجر: قناة تالتة (~20 محادثة/شهر) — «رسالة من أي مصدر» بتكلّف نفس الـ 15ج. مفيش تعيين
     // مودريتور على ماسنجر فبتطلع «غير منسوبة» لحد ما تتباع بمهمة بنفس الرقم.
     db.collection('messenger_conversations').where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<', endTs)
-      .select(...CONV_FIELDS).get()
-      .catch(() => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] })),
+      .select(...CONV_FIELDS).get(),
     db.collection('employee_attendance').where('ymd', '>=', `${monthKey}-01`).where('ymd', '<=', `${monthKey}-31`).get(),
     db.collection('salaries').doc(monthKey).get(),
     db.collection('payroll_entries').where('monthKey', '==', monthKey).get(),
@@ -292,6 +299,7 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
     });
   };
   offConvSnap.forEach((d) => pushLead(d.id, d.data() as Record<string, unknown>, 'official'));
+  salesConvSnap.forEach((d) => pushLead(d.id, d.data() as Record<string, unknown>, 'official'));
   for (const d of gwConvSnap.docs) pushLead(d.id, d.data() as Record<string, unknown>, 'gateway');
   for (const d of msgrConvSnap.docs) pushLead(d.id, d.data() as Record<string, unknown>, 'messenger');
 
@@ -387,17 +395,6 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
   const activeModCount = Math.max(1, moderatorUids.filter((uid) => users.get(uid)?.isActive !== false).length);
   const miscShare = additionalCosts / activeModCount;
 
-  // ردود البوابة لكل مودريتور — count() بفهرس (sentBy, timestamp). لو الفهرس مش منشور
-  // بنرجّع null بدل ما نوقّع الصفحة كلها.
-  const gatewayReplies = new Map<string, number | null>();
-  await Promise.all(moderatorUids.map(async (uid) => {
-    try {
-      const c = await db.collection('gateway_messages')
-        .where('sentBy', '==', uid).where('timestamp', '>=', startTs).where('timestamp', '<', endTs).count().get();
-      gatewayReplies.set(uid, c.data().count);
-    } catch { gatewayReplies.set(uid, null); }
-  }));
-
   let moderatorPay = 0;
   const attByUid = new Map(await Promise.all(moderatorUids.map(async (uid) => [uid, await attendanceFor(users.get(uid)!)] as const)));
   const rows: ModeratorCockpitRow[] = moderatorUids.map((uid) => {
@@ -422,7 +419,6 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
     const converted = myLeads.filter((l) => l.converted).length;
     const lost = myLeads.filter((l) => l.lost).length;
     const leadCost = myLeads.length * settings.leadCostEgp;
-    const gw = gatewayReplies.get(uid) ?? null;
     return {
       uid, name: u.name || u.email || uid, isActive: u.isActive !== false, salaryType: String(u.salaryType || 'percentage'),
       paidWhileInactive: u.isActive === false && fixed > 0,
@@ -434,9 +430,16 @@ export async function buildModeratorCockpit(db: Firestore, monthKey: string, now
         sources: [...sources.values()].sort((x, z) => z.leads - x.leads),
       },
       messages: {
-        replied: (st?.msgsReplied ?? 0) + (gw ?? 0),
-        repliedOfficial: st?.msgsReplied ?? 0,
-        repliedGateway: gw,
+        replied: st?.msgsReplied ?? 0,
+        repliedOfficial: st?.msgsOfficial ?? 0,
+        repliedSales: st?.msgsSales ?? 0,
+        repliedGateway: st?.msgsGateway ?? 0,
+        repliedMessenger: st?.msgsMessenger ?? 0,
+        conversationsWorked: st?.conversations ?? 0,
+        assignedConversations: st?.assignedConversations ?? 0,
+        unansweredConversations: st?.unansweredConversations ?? 0,
+        responseSamples: st?.respCount ?? 0,
+        responseUnmeasured: st?.responseUnmeasured ?? 0,
         medianResponseSec: st?.medianResponseSec ?? 0,
         p90ResponseSec: st?.p90ResponseSec ?? 0,
         lateRate: st?.lateRate ?? 0,

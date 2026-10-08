@@ -1,188 +1,196 @@
+import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { Timestamp } from 'firebase-admin/firestore';
+import { FieldPath, Timestamp, type Firestore, type Query } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { scoreConversation } from '@/ai/flows/conversation-score';
-import { computeTotal, mergeWeights, SCORE_CRITERIA, type ConversationScoreDoc } from '@/lib/quality/score-model';
+import { mergeWeights } from '@/lib/quality/score-model';
+import type { EvidenceMessage, ReviewStaff } from '@/lib/quality/conversation-evidence';
+import {
+  conversationReviewRevision, REVIEW_CHANNELS, REVIEW_COLLECTION, REVIEW_COVERAGE_COLLECTION,
+  REVIEW_SOURCES, REVIEW_VERSION, reviewDateMs, reviewDocumentId, reviewThreadId,
+  type ConversationReviewDoc, type ReviewChannel,
+} from '@/lib/quality/review-contract';
+import {
+  evaluateConversationReviews, interleaveReviewCandidates, loadReviewTranscript,
+  REVIEW_JOB_COLLECTION, REVIEW_WORKER_COLLECTION, REVIEW_QUIET_MS, reviewRetryDelay, type ReviewJob,
+} from '@/lib/server/conversation-review-worker';
 
-/**
- * Conversation scoring (v2) — every finished sales conversation gets a
- * coached, evidence-backed score; moderators see their own.
- *
- * ── History ──────────────────────────────────────────────────────────────────
- * v1 (Aug-2026) scored 6 checklist criteria and fed payroll. It never read a
- * conversation: the prompt interpolated an array, so the model saw
- * "[object Object]" and answered 3/6 for 42 of the last 49. It also covered
- * ~11% of conversations (25 per 3-hourly run). v2 fixes the rendering, scores
- * on five 0–20 criteria with quoted evidence (src/ai/flows/conversation-score.ts),
- * covers every conversation, and writes to `conversation_scores`. The v1
- * collection `conversation_quality` — the one payroll reads — is left alone
- * (no new rows), so pay is untouched until the owner finishes calibrating.
- *
- * ── Selection ────────────────────────────────────────────────────────────────
- * A conversation is "finished" when QUIET_HOURS passed since its last message
- * (`lastMessageAt`, single-field index). Skip AI-owned / unowned threads (no
- * moderator to coach) and threads with fewer than MIN_MESSAGES text messages
- * (nothing to judge — marked so they don't clog the queue).
- *
- * Schedule: hourly (cveeez-dash.cron). ~100 new conversations/day → ~100 model
- * calls/day on the Flash ladder.
- */
 export const maxDuration = 300;
+const PAGE_SIZE = 8;
+const MAX_JOBS = 40;
+const LEASE_MS = 10 * 60_000;
+const RUN_MS = 240_000;
+interface ScanCursor { old?: string; fresh?: { at: Timestamp; id: string } }
+interface Candidate { channel: ReviewChannel; id: string; data: Record<string, unknown> }
+type WorkerState = { cursors?: Partial<Record<ReviewChannel, ScanCursor>>; leaseOwner?: string; leaseUntil?: unknown };
 
-const QUIET_HOURS = 12;
-const LOOKBACK_DAYS = 7;
-const MAX_PER_RUN = 60;
-const MIN_MESSAGES = 4;
-
+/** Durable inventory sweep + retry queue. Existing v1/v2 payroll collections are untouched. */
 export async function GET(req: NextRequest) {
-  const authHeader = req.headers.get('authorization');
-  if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!process.env.CRON_SECRET) return NextResponse.json({ error: 'cron_secret_not_configured' }, { status: 503 });
+  if (req.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
-
+  const db = getAdminDb();
+  const owner = randomUUID();
+  const stateRef = db.collection(REVIEW_WORKER_COLLECTION).doc('v3');
+  const started = Date.now();
+  let state: WorkerState | null = null;
   try {
-    const db = getAdminDb();
-    const now = Date.now();
-    const quietBefore = Timestamp.fromMillis(now - QUIET_HOURS * 3600_000);
-    const lookbackFrom = Timestamp.fromMillis(now - LOOKBACK_DAYS * 24 * 3600_000);
-    const weights = mergeWeights((await db.collection('conversation_score_settings').doc('config').get()).data());
-
-    const snap = await db.collection('whatsapp_conversations')
-      .where('lastMessageAt', '>=', lookbackFrom)
-      .where('lastMessageAt', '<=', quietBefore)
-      .orderBy('lastMessageAt', 'desc')
-      .limit(MAX_PER_RUN * 6)
-      .get();
-
-    const pending = snap.docs.filter((d) => {
-      const c = d.data();
-      // v2 marker. A thread scored by v1 (qcChecked) but never by v2 is scored again.
-      if (c.scoreV2At) return false;
-      const owner = c.assignedModerator as string | undefined;
-      return !!owner && owner !== 'AI';
-    }).slice(0, MAX_PER_RUN);
-
-    let scored = 0, skipped = 0, failed = 0;
-    for (const d of pending) {
-      try {
-        const r = await scoreOne(db, d.id, d.data(), weights);
-        if (r === 'scored') scored++; else skipped++;
-      } catch (e) {
-        failed++;
-        console.error(`[conversation-score] ${d.id} failed`, e);
-      }
-    }
-
-    return NextResponse.json({
-      ok: true,
-      candidates: pending.length,
-      scored,
-      skipped,
-      failed,
-      remaining: Math.max(0, snap.docs.filter((d) => !d.data().scoreV2At && d.data().assignedModerator && d.data().assignedModerator !== 'AI').length - pending.length),
+    state = await db.runTransaction(async tx => {
+      const snapshot = await tx.get(stateRef);
+      const data = (snapshot.data() ?? {}) as WorkerState;
+      if (reviewDateMs(data.leaseUntil) > started) return null;
+      tx.set(stateRef, { leaseOwner: owner, leaseUntil: Timestamp.fromMillis(started + LEASE_MS) }, { merge: true });
+      return data;
     });
-  } catch (err) {
-    console.error('[conversation-score] error', err);
-    return NextResponse.json({ error: String(err) }, { status: 500 });
-  }
-}
-
-/** One line per message; the model gets text, never objects. */
-function renderTranscript(msgs: Array<{ direction: 'inbound' | 'outbound'; text: string; at: Date }>): string {
-  const fmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
-  return msgs
-    .map((m) => `[${fmt.format(m.at)}] ${m.direction === 'inbound' ? 'العميل' : 'المودريتور'}: ${m.text.replace(/\s+/g, ' ').slice(0, 600)}`)
-    .join('\n');
-}
-
-/** Median minutes from a client message to the next moderator message (≤ 6h gaps only). */
-function medianReplyMinutes(msgs: Array<{ direction: 'inbound' | 'outbound'; at: Date }>): number | null {
-  const lat: number[] = [];
-  for (let i = 0; i < msgs.length; i++) {
-    if (msgs[i].direction !== 'inbound') continue;
-    if (i > 0 && msgs[i - 1].direction === 'inbound') continue;
-    const next = msgs.slice(i + 1).find((m) => m.direction === 'outbound');
-    if (next) {
-      const mins = (next.at.getTime() - msgs[i].at.getTime()) / 60000;
-      if (mins >= 0 && mins <= 360) lat.push(mins);
+    if (!state) return NextResponse.json({ ok: true, busy: true });
+    const weights = mergeWeights((await db.collection('conversation_score_settings').doc('config').get()).data());
+    const staffSnapshot = await db.collection('users').where('role', 'in', ['admin', 'moderator', 'team_leader', 'moderator_manager']).get();
+    const staff = new Map<string, ReviewStaff>(staffSnapshot.docs.map(doc => [doc.id, doc.data() as ReviewStaff]));
+    const cursors = { ...(state.cursors ?? {}) };
+    const groups = await Promise.all(REVIEW_CHANNELS.map(async channel => {
+      const collection = db.collection(REVIEW_SOURCES[channel].conversations);
+      const cursor = cursors[channel] ?? {};
+      let fresh: Query = collection.where('lastMessageAt', '<=', Timestamp.fromMillis(started - REVIEW_QUIET_MS))
+        .orderBy('lastMessageAt', 'desc').orderBy(FieldPath.documentId(), 'desc');
+      let old: Query = collection.orderBy(FieldPath.documentId(), 'asc');
+      if (cursor.fresh) fresh = fresh.startAfter(cursor.fresh.at, cursor.fresh.id);
+      if (cursor.old) old = old.startAfter(cursor.old);
+      const [freshPage, oldPage] = await Promise.all([fresh.limit(PAGE_SIZE).get(), old.limit(PAGE_SIZE).get()]);
+      const lastFresh = freshPage.docs.at(-1);
+      cursors[channel] = {
+        ...(oldPage.size === PAGE_SIZE ? { old: oldPage.docs.at(-1)!.id } : {}),
+        ...(freshPage.size === PAGE_SIZE && lastFresh ? { fresh: { at: lastFresh.data().lastMessageAt, id: lastFresh.id } } : {}),
+      };
+      return interleaveReviewCandidates([
+        freshPage.docs.map(doc => ({ channel, id: doc.id, data: doc.data() })),
+        oldPage.docs.map(doc => ({ channel, id: doc.id, data: doc.data() })),
+      ]);
+    }));
+    const unique = new Map<string, Candidate>();
+    for (const candidate of interleaveReviewCandidates(groups)) {
+      if (reviewDateMs(candidate.data.lastMessageAt) > started - REVIEW_QUIET_MS) continue;
+      unique.set(reviewThreadId(candidate.channel, candidate.id), candidate);
     }
+    // Enqueue everything discovered before advancing the cursor. A crash can replay
+    // this page, but cannot permanently skip candidates beyond the model-call budget.
+    let queued = 0;
+    for (const [key, candidate] of unique) {
+      const revision = conversationReviewRevision(candidate.channel, candidate.data);
+      queued += Number(await db.runTransaction(async tx => {
+        const markerRef = db.collection(REVIEW_COVERAGE_COLLECTION).doc(key);
+        const jobRef = db.collection(REVIEW_JOB_COLLECTION).doc(key);
+        const [marker, job] = await Promise.all([tx.get(markerRef), tx.get(jobRef)]);
+        if (marker.data()?.version === REVIEW_VERSION && marker.data()?.sourceRevision === revision && marker.data()?.status !== 'failed') return false;
+        if (job.exists && job.data()?.sourceRevision === revision) return false;
+        tx.set(jobRef, { channel: candidate.channel, conversationId: candidate.id, sourceRevision: revision,
+          attempts: 0, enqueuedAt: Timestamp.now(), retryAt: Timestamp.now() } satisfies ReviewJob);
+        return true;
+      }));
+    }
+    await db.runTransaction(async tx => {
+      const current = await tx.get(stateRef);
+      if (current.data()?.leaseOwner !== owner) throw new Error('review_worker_lease_lost');
+      // Replace the cursor map: merge:true would retain keys that must reset at EOF.
+      tx.update(stateRef, { cursors, leaseUntil: Timestamp.fromMillis(Date.now() + LEASE_MS) });
+    });
+    const jobs = await db.collection(REVIEW_JOB_COLLECTION).where('retryAt', '<=', Timestamp.now()).orderBy('retryAt', 'asc').limit(MAX_JOBS).get();
+    let scored = 0, classified = 0, failed = 0, stale = 0, processed = 0;
+    const serviceCache = new Map<string, string>();
+    for (const jobSnapshot of jobs.docs) {
+      if (Date.now() - started >= RUN_MS) break;
+      const job = jobSnapshot.data() as ReviewJob;
+      if (!REVIEW_CHANNELS.includes(job.channel) || !job.conversationId) { await jobSnapshot.ref.delete(); continue; }
+      const source = REVIEW_SOURCES[job.channel];
+      const conversationRef = db.collection(source.conversations).doc(job.conversationId);
+      const conversationSnapshot = await conversationRef.get();
+      if (!conversationSnapshot.exists) { await jobSnapshot.ref.delete(); continue; }
+      const conversation = conversationSnapshot.data()!;
+      const last = reviewDateMs(conversation.lastMessageAt);
+      if (last > Date.now() - REVIEW_QUIET_MS) {
+        await jobSnapshot.ref.update({ retryAt: Timestamp.fromMillis(last + REVIEW_QUIET_MS) });
+        continue;
+      }
+      const revision = conversationReviewRevision(job.channel, conversation);
+      let documents: ConversationReviewDoc[];
+      try {
+        const loaded = await loadReviewTranscript(async (afterId, limit) => {
+          let query: Query = db.collection(source.messages).where('conversationId', '==', job.conversationId)
+            .orderBy(FieldPath.documentId(), 'asc');
+          if (afterId) query = query.startAfter(afterId);
+          const page = await query.limit(limit).get();
+          return page.docs.map(doc => ({ ...doc.data(), id: doc.id } as EvidenceMessage));
+        });
+        const serviceContext = await getServiceContext(db, job.channel, conversation, serviceCache);
+        documents = await evaluateConversationReviews({ channel: job.channel, conversationId: job.conversationId,
+          conversation, messages: loaded.messages, truncated: loaded.truncated, staff, weights, now: Timestamp.now(),
+          serviceContext, score: scoreConversation });
+      } catch (error) {
+        // Storage failures stay in the durable queue; they do not get a fake grade.
+        await jobSnapshot.ref.update({ sourceRevision: revision, attempts: job.attempts + 1,
+          retryAt: Timestamp.fromMillis(Date.now() + reviewRetryDelay(job.attempts + 1)), lastError: 'evidence_load_failed' });
+        failed++; console.error('[conversation-review] evidence load failed', job.channel, job.conversationId, error);
+        continue;
+      }
+      const published = await db.runTransaction(async tx => {
+        const markerRef = db.collection(REVIEW_COVERAGE_COLLECTION).doc(jobSnapshot.id);
+        const [current, latest, marker] = await Promise.all([tx.get(stateRef), tx.get(conversationRef), tx.get(markerRef)]);
+        if (current.data()?.leaseOwner !== owner || reviewDateMs(current.data()?.leaseUntil) < Date.now()) throw new Error('review_worker_lease_lost');
+        if (!latest.exists) { tx.delete(jobSnapshot.ref); return false; }
+        if (conversationReviewRevision(job.channel, latest.data()!) !== revision) {
+          tx.set(jobSnapshot.ref, { ...job, sourceRevision: conversationReviewRevision(job.channel, latest.data()!), attempts: 0, retryAt: Timestamp.now() });
+          return false;
+        }
+        const previousIds = Array.isArray(marker.data()?.moderatorIds) ? marker.data()!.moderatorIds as string[] : [];
+        const refs = documents.map(doc => db.collection(REVIEW_COLLECTION).doc(reviewDocumentId(job.channel, job.conversationId, doc.moderatorId)));
+        const previous = await Promise.all(refs.map(ref => tx.get(ref)));
+        documents.forEach((doc, index) => tx.set(refs[index], { ...doc, createdAt: previous[index].data()?.createdAt ?? doc.createdAt }));
+        const moderatorIds = documents.flatMap(doc => doc.moderatorId ? [doc.moderatorId] : []);
+        for (const uid of previousIds) if (!moderatorIds.includes(uid)) tx.delete(db.collection(REVIEW_COLLECTION).doc(reviewDocumentId(job.channel, job.conversationId, uid)));
+        if (moderatorIds.length) tx.delete(db.collection(REVIEW_COLLECTION).doc(reviewDocumentId(job.channel, job.conversationId, null)));
+        const status = aggregateStatus(documents);
+        tx.set(markerRef, { version: REVIEW_VERSION, conversationId: job.conversationId, channel: job.channel,
+          sourceRevision: revision, sourceLastMessageAt: conversation.lastMessageAt ?? null, evaluatedAt: Timestamp.now(), moderatorIds, status });
+        if (status === 'failed') tx.set(jobSnapshot.ref, { ...job, sourceRevision: revision, attempts: job.attempts + 1,
+          retryAt: Timestamp.fromMillis(Date.now() + reviewRetryDelay(job.attempts + 1)), lastError: 'model_evaluation_failed' });
+        else tx.delete(jobSnapshot.ref);
+        tx.update(stateRef, { leaseUntil: Timestamp.fromMillis(Date.now() + LEASE_MS) });
+        return true;
+      });
+      processed++;
+      if (!published) { stale++; continue; }
+      for (const doc of documents) if (doc.status === 'scored') scored++; else if (doc.status === 'failed') failed++; else classified++;
+    }
+    return NextResponse.json({ ok: true, discovered: unique.size, queued, processed, scored, classified, failed, stale });
+  } catch (error) {
+    console.error('[conversation-review] worker failed', error);
+    return NextResponse.json({ error: 'conversation_review_worker_failed' }, { status: 500 });
+  } finally {
+    if (state) await db.runTransaction(async tx => {
+      const current = await tx.get(stateRef);
+      if (current.data()?.leaseOwner === owner) tx.update(stateRef, { leaseUntil: Timestamp.fromMillis(0), leaseOwner: '' });
+    }).catch(error => console.error('[conversation-review] lease release failed', error));
   }
-  if (!lat.length) return null;
-  lat.sort((a, b) => a - b);
-  return Math.round(lat[Math.floor(lat.length / 2)] * 10) / 10;
 }
 
-async function scoreOne(
-  db: FirebaseFirestore.Firestore,
-  conversationId: string,
-  conv: FirebaseFirestore.DocumentData,
-  weights: ReturnType<typeof mergeWeights>,
-): Promise<'scored' | 'skipped'> {
-  const now = Timestamp.now();
-  const moderatorId = (conv.assignedModerator as string) || '';
-  const moderatorName = (conv.assignedModeratorName as string) || 'غير معيّن';
-
-  const msgsSnap = await db.collection('whatsapp_messages')
-    .where('conversationId', '==', conversationId)
-    .orderBy('timestamp', 'asc')
-    .limit(150)
-    .get();
-
-  const messages = msgsSnap.docs
-    .map((doc) => {
-      const m = doc.data();
-      const c = (m.content || {}) as { text?: string; caption?: string; transcription?: string };
-      const text = c.text || c.transcription || c.caption || '';
-      if (!text.trim()) return null;
-      // Automated sends (follow-ups, templates, system) are not the moderator's
-      // conversation skill — keep only human and client lines.
-      const sentBy = String(m.sentBy || '');
-      if (m.direction === 'outbound' && /^(ai-|smart-follow-up|task-status|feedback-system|optout-system|escalation-system|payment-system|broadcast|scheduled|system)/.test(sentBy)) return null;
-      const ts = m.timestamp as FirebaseFirestore.Timestamp | undefined;
-      return { direction: (m.direction === 'inbound' ? 'inbound' : 'outbound') as 'inbound' | 'outbound', text, at: ts?.toDate?.() || new Date() };
-    })
-    .filter((m): m is NonNullable<typeof m> => m !== null);
-
-  const convRef = db.collection('whatsapp_conversations').doc(conversationId);
-  const hasModeratorLine = messages.some((m) => m.direction === 'outbound');
-  if (messages.length < MIN_MESSAGES || !hasModeratorLine) {
-    await convRef.update({ scoreV2At: now, scoreV2Skipped: messages.length < MIN_MESSAGES ? 'too_short' : 'no_moderator_reply' });
-    return 'skipped';
+function aggregateStatus(documents: ConversationReviewDoc[]): ConversationReviewDoc['status'] {
+  for (const status of ['failed', 'unanswered', 'insufficient', 'unattributed', 'scored', 'automated'] as const) {
+    if (documents.some(doc => doc.status === status)) return status;
   }
+  return 'insufficient';
+}
 
-  const sold = conv.ownerLocked === true || (conv.tags as string[] | undefined)?.includes('completed') === true;
-  const median = medianReplyMinutes(messages);
-  const out = await scoreConversation({
-    transcript: renderTranscript(messages),
-    moderatorName,
-    medianReplyMinutes: median ?? undefined,
-    sold,
-  });
-
-  const criteria = Object.fromEntries(SCORE_CRITERIA.map((k) => {
-    const c = out[k];
-    return [k, { score: Math.round(Math.min(20, Math.max(0, Number(c.score) || 0))), evidence: String(c.evidence || '—').slice(0, 200), note: String(c.note || '').slice(0, 300) }];
-  })) as ConversationScoreDoc['criteria'];
-  const total = computeTotal(criteria, sold, weights);
-
-  const doc: ConversationScoreDoc = {
-    conversationId,
-    moderatorId,
-    moderatorName,
-    channel: 'official',
-    criteria,
-    sold,
-    clientIntent: out.clientIntent,
-    summary: String(out.summary || '').slice(0, 600),
-    medianReplyMinutes: median,
-    messageCount: messages.length,
-    total,
-    weights,
-    version: 2,
-    createdAt: now,
-    conversationLastMessageAt: conv.lastMessageAt ?? now,
-  };
-  await db.collection('conversation_scores').doc(conversationId).set(doc);
-  await convRef.update({ scoreV2At: now, scoreV2: total, scoreV2Skipped: null });
-  return 'scored';
+async function getServiceContext(db: Firestore, channel: ReviewChannel, conversation: Record<string, unknown>, cache: Map<string, string>): Promise<string> {
+  const brandId = String(conversation.brandId || (channel === 'sales' ? 'promptmaster' : channel === 'official' ? 'cveeez' : 'unknown'));
+  const cached = cache.get(brandId);
+  if (cached) return cached;
+  let context: string;
+  if (brandId === 'cveeez') context = 'Cveeez: كتابة CV وخطابات تقديم وتحسين LinkedIn وATS. لا ضمان وظيفة أو وعود توظيف؛ لا تفترض خصمًا غير مصرح به دون سياسة موثقة.';
+  else if (brandId === 'promptmaster') context = 'برومبت ماستر: خدمات وأدوات الذكاء الاصطناعي والبرومبتات. لا تطبق قائمة بيع السير الذاتية أو قواعد توظيف عليها.';
+  else {
+    const brand = (await db.collection('gateway_brands').doc(brandId).get()).data();
+    context = `${String(brand?.label || brandId)}: ${String(brand?.description || brand?.serviceDescription || 'الخدمة غير موثقة هنا؛ استدل من النص ولا تخترع سياسة أسعار أو ضمانات.').slice(0, 4000)}`;
+  }
+  cache.set(brandId, context);
+  return context;
 }

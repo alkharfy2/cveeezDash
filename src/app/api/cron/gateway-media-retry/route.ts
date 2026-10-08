@@ -60,13 +60,13 @@ async function run(request: NextRequest): Promise<NextResponse> {
       const createdMs = d.createdAt?.toMillis?.() ?? 0;
       if (createdMs && nowMs - createdMs < MIN_AGE_MS) continue; // after() may still be downloading
       if (!d.channelNumberId || !d.providerMessageId) {
-        await doc.ref.update({ mediaPending: FieldValue.delete(), mediaFailed: true }); // unrecoverable
+        await doc.ref.update({ mediaPending: FieldValue.delete(), mediaFailed: true, updatedAt: FieldValue.serverTimestamp() }); // unrecoverable
         gaveUp++;
         continue;
       }
       const attempts = d.mediaAttempts ?? 0;
       if (attempts >= MAX_ATTEMPTS) {
-        await doc.ref.update({ mediaPending: FieldValue.delete(), mediaFailed: true });
+        await doc.ref.update({ mediaPending: FieldValue.delete(), mediaFailed: true, updatedAt: FieldValue.serverTimestamp() });
         gaveUp++;
         continue;
       }
@@ -104,7 +104,7 @@ async function run(request: NextRequest): Promise<NextResponse> {
           }).catch((e) => console.warn('[cron/gateway-media-retry] transcribe failed (non-fatal)', doc.id, e));
         }
       } else {
-        await doc.ref.update({ mediaAttempts: FieldValue.increment(1) });
+        await doc.ref.update({ mediaAttempts: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() });
       }
     }
   } catch (e) {

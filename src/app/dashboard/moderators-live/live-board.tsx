@@ -35,8 +35,8 @@ interface ApiRow {
   day: ModeratorDaySummary;
 }
 
-// Keep POLL_MS <= SNAPSHOT_TTL_MS in /api/moderators/live — a poll faster than the server cache
-// makes every request rebuild the snapshot (full whole-day `activities` scan) instead of hitting it.
+// The server shares live Firestore queries. Polling reads a cached response,
+// rather than downloading today's activities again for every refresh.
 const POLL_MS = 60_000;
 const TICK_MS = 15_000;
 
@@ -117,8 +117,8 @@ export function LiveBoard() {
   }, []);
 
   // Initial load + poll, PAUSED while the tab is hidden. This board is open to all staff and tends
-  // to sit forgotten in a background tab all day; every poll is a server-side rebuild of the whole
-  // day's activity, so a hidden tab was burning compute for a screen nobody was looking at.
+  // to sit forgotten in a background tab all day; stopping polls also lets the
+  // server unsubscribe its idle queries after the last viewer leaves.
   // Re-focusing refreshes immediately, so the board is never stale when actually on screen.
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | null = null;

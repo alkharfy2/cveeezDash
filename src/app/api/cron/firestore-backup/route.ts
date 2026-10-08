@@ -1,66 +1,111 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GoogleAuth } from 'google-auth-library';
+import {
+  ensureFirestoreBackup, backupError, usableExport,
+  type BackupSchedule, type ManagedBackup, type ExportOperation, type BackupResult,
+} from '@/lib/server/firestore-backup';
 
 /**
- * GET /api/cron/firestore-backup — daily native Firestore export to Cloud Storage.
+ * Daily backup safety check (03:00 UTC). Prefer Google's managed daily backups
+ * with >=30-day retention. Managed backups charge storage/restore; exports bill
+ * one document read per exported document, even when absent from Usage charts.
+ * https://docs.cloud.google.com/firestore/native/docs/backups
+ * https://docs.cloud.google.com/firestore/native/docs/manage-data/export-import
  *
- * Why native export and not a document dump: the managed export is done by
- * Firestore itself — it consumes NO document reads (a dump of ~150k docs a day
- * would burn the read budget that already caused the Aug-2026 quota crisis)
- * and restores with one `gcloud firestore import`.
- *
- * Destination: gs://<project>-firestore-backups/<YYYY-MM-DD>/ (bucket created
- * 2026-09-18, EU, private, 30-day lifecycle → ~30 daily snapshots).
- *
- * The Admin SDK service account needs the role **Cloud Datastore Import Export
- * Admin** (roles/datastore.importExportAdmin) on the project — granted once in
- * the Google Cloud console (IAM → firebase-adminsdk-fbsvc@…). Until then this
- * route answers 403 with that exact hint, and the daily health report's cron
- * table shows it red.
- *
- * Schedule: 03:00 UTC daily (deploy/vps/cveeez-dash.cron), Bearer CRON_SECRET.
+ * Keep the existing Cloud Storage export until a READY copy of THIS database
+ * is verified within 36 hours. Schedule creation alone must not remove recovery
+ * protection. Permission failures keep exporting and report the missing roles.
  */
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
+let inflight: { destination: string; promise: Promise<BackupResult> } | null = null;
 
 export async function GET(req: NextRequest) {
-  const authHeader = req.headers.get('authorization');
-  if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+  const cronSecret = process.env.CRON_SECRET?.trim();
+  if (!cronSecret) return NextResponse.json({ error: 'cron_auth_not_configured' }, { status: 503 });
+  if (req.headers.get('authorization') !== `Bearer ${cronSecret}`) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
-  const project = process.env.FIREBASE_PROJECT_ID;
-  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-  const privateKey = (process.env.FIREBASE_PRIVATE_KEY || '').replace(/\n/g, '\n').replace(/^["']|["']$/g, '');
+  let project = process.env.FIREBASE_PROJECT_ID?.trim();
+  let clientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim();
+  let privateKey = process.env.FIREBASE_PRIVATE_KEY || '';
+  if (process.env.FIREBASE_SERVICE_ACCOUNT) {
+    try {
+      const account = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT) as { project_id?: string; client_email?: string; private_key?: string };
+      project ||= account.project_id?.trim();
+      clientEmail = account.client_email?.trim();
+      privateKey = account.private_key || '';
+    } catch {
+      return NextResponse.json({ error: 'invalid Firebase service account JSON' }, { status: 503 });
+    }
+  }
+  privateKey = privateKey.replace(/\\n/g, '\n').replace(/^["']|["']$/g, '');
   if (!project || !clientEmail || !privateKey) {
     return NextResponse.json({ error: 'firebase admin credentials missing' }, { status: 503 });
   }
-  const bucket = process.env.FIRESTORE_BACKUP_BUCKET || `${project}-firestore-backups`;
+  const bucket = process.env.FIRESTORE_BACKUP_BUCKET?.trim() || `${project}-firestore-backups`;
   const day = new Date().toISOString().slice(0, 10);
-  const prefix = `gs://${bucket}/${day}`;
+  const destination = `gs://${bucket}/${day}`;
+  const database = `projects/${project}/databases/(default)`;
+  const base = 'https://firestore.googleapis.com/v1';
 
   try {
-    const auth = new GoogleAuth({ credentials: { client_email: clientEmail, private_key: privateKey }, scopes: ['https://www.googleapis.com/auth/cloud-platform'] });
-    const client = await auth.getClient();
-    const res = await client.request<{ name?: string }>({
-      url: `https://firestore.googleapis.com/v1/projects/${project}/databases/(default):exportDocuments`,
-      method: 'POST',
-      data: { outputUriPrefix: prefix },
-    });
-    // The export runs asynchronously inside Google; the operation name is the receipt.
-    console.log(`[firestore-backup] started → ${prefix} (${res.data?.name})`);
-    return NextResponse.json({ ok: true, destination: prefix, operation: res.data?.name || null });
+    if (!inflight || inflight.destination !== destination) {
+      const run = async () => {
+        const auth = new GoogleAuth({
+          credentials: { client_email: clientEmail, private_key: privateKey },
+          scopes: ['https://www.googleapis.com/auth/cloud-platform'],
+        });
+        const client = await auth.getClient();
+        const request = async <T,>(path: string, method: 'GET' | 'POST' | 'PATCH' = 'GET', data?: unknown, params?: Record<string, string | number>) => {
+          const response = await client.request<T>({ url: `${base}/${path}`, method, data, params, timeout: 10_000 });
+          return response.data;
+        };
+        return ensureFirestoreBackup({
+          getDatabase: () => request<{ name: string; uid: string }>(database),
+          listSchedules: async () => (await request<{ backupSchedules?: BackupSchedule[] }>(`${database}/backupSchedules`)).backupSchedules || [],
+          createDailySchedule: (retention) => request<BackupSchedule>(`${database}/backupSchedules`, 'POST', { retention, dailyRecurrence: {} }),
+          extendRetention: (schedule, retention) => request<BackupSchedule>(schedule.name, 'PATCH', { name: schedule.name, retention }, { updateMask: 'retention' }),
+          // '-' searches every region/multi-region. UID rejects copies from a
+          // deleted/recreated database even if it has the same '(default)' name.
+          listBackups: (databaseUid) => request<{ backups: ManagedBackup[]; unreachable?: string[] }>(
+            `projects/${project}/locations/-/backups`, 'GET', undefined, { filter: `databaseUid="${databaseUid}"` },
+          ).then((response) => ({ ...response, backups: response.backups || [] })),
+          findExport: async (prefix) => {
+            let pageToken = '';
+            // Bounded metadata-only pagination, no database document reads.
+            for (let page = 0; page < 10; page++) {
+              const response = await request<{ operations?: ExportOperation[]; nextPageToken?: string }>(
+                `${database}/operations`, 'GET', undefined, { pageSize: 100, ...(pageToken ? { pageToken } : {}) },
+              );
+              const existing = response.operations?.find((operation) => usableExport(operation, prefix));
+              if (existing) return existing;
+              if (!response.nextPageToken) return null;
+              pageToken = response.nextPageToken;
+            }
+            throw new Error('Export-operation history exceeded 1,000 metadata records.');
+          },
+          startExport: (prefix) => request<ExportOperation>(`${database}:exportDocuments`, 'POST', { outputUriPrefix: prefix }),
+        }, destination);
+      };
+      const promise = run();
+      inflight = { destination, promise };
+      void promise.finally(() => { if (inflight?.promise === promise) inflight = null; }).catch(() => {});
+    }
+    const result = await inflight.promise;
+    for (const warning of result.warnings) console.warn(`[firestore-backup] ${warning}`);
+    console.log(`[firestore-backup] ${result.mode} (${result.backup || result.operation})`);
+    return NextResponse.json(result);
   } catch (e) {
-    const err = e as { response?: { status?: number; data?: { error?: { message?: string } } } };
-    const status = err.response?.status || 500;
-    const message = err.response?.data?.error?.message || (e instanceof Error ? e.message : String(e));
-    console.error(`[firestore-backup] failed (${status}): ${message}`);
+    const { status, message } = backupError(e);
+    console.error(`[firestore-backup] fallback failed (${status}): ${message}`);
     return NextResponse.json(
       {
         ok: false,
         status,
         message,
         hint: status === 403
-          ? `Grant roles/datastore.importExportAdmin to ${clientEmail} in Google Cloud IAM (project ${project}), then this runs on its own.`
+          ? `The export fallback requires roles/datastore.importExportAdmin for ${clientEmail}; managed backups additionally require roles/datastore.backupSchedulesAdmin and roles/datastore.backupsViewer (project ${project}).`
           : undefined,
       },
       { status: status === 403 ? 403 : 500 },

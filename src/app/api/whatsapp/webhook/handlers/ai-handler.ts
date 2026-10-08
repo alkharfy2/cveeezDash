@@ -2140,11 +2140,12 @@ export function scheduleAiProcessing(
           try {
             const { getFirestore: getFs3 } = await import('firebase-admin/firestore');
             const db3 = getFs3();
-            const aiMsgSnap = await db3.collection('whatsapp_messages')
+            const aiMsgCount = await db3.collection('whatsapp_messages')
               .where('conversationId', '==', conversationId)
               .where('sentBy', '==', 'ai-auto-reply')
+              .count()
               .get();
-            aiMessageCount = aiMsgSnap.size;
+            aiMessageCount = aiMsgCount.data().count;
           } catch { /* non-fatal */ }
 
           // Check if conversation is already escalated

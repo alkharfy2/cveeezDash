@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
-import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { getFirestore, Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { sendPushToUsers } from '@/lib/push-fcm';
 import { getShiftConfig, getCurrentShiftSlot, getOnShiftModerators } from '@/lib/shift-service';
+import { findBestModerator } from '@/lib/whatsapp/distribution';
+import { assignModerator, assignToAi } from '@/lib/whatsapp/conversations';
+import { addConversationNote } from '@/lib/whatsapp-firestore';
 
 function ensureAdmin() {
   if (getApps().length > 0) return;
@@ -35,7 +38,9 @@ export async function GET(req: NextRequest) {
 
     const notifyFloor = Date.now() - 6 * 60 * 60 * 1000;
 
-    let escalated = 0;
+    let notified = 0;
+    let transferred = 0;
+    let escalatedToAi = 0;
     const { day, shift } = getCurrentShiftSlot(config);
     const onShiftMods = shift ? await getOnShiftModerators(day, shift) : [];
 
@@ -63,13 +68,15 @@ export async function GET(req: NextRequest) {
         const data = conv.data();
         const owner = data.assignedModerator as string | undefined;
 
-        // SHIFT COVERAGE catch-up. messages.ts stamps `needsCoverage` when an inbound
-        // arrives, but a customer who writes at 16:55 is evaluated while their owner is
-        // still on shift — nothing re-checks it after the 17:00 boundary, so that
-        // message would stay invisible to the incoming shift. These docs are already
-        // exactly "inbound, unanswered, active", which is the same predicate, so fix it
-        // here. Runs before the notification throttle below on purpose: the throttle
-        // controls how often we PING people, not whether the queue is correct.
+        // ── منع التحويل بعد أول رد من المودريتور (أكتوبر 2026) ──────────────────
+        // إذا كان هناك firstModeratorReplyAt، معناها المودريتور رد مرة واحدة على الأقل
+        // وبالتالي المحادثة أصبحت ملكه. لا يتم التحويل التلقائي بعد ذلك.
+        // التنبيهات فقط تُرسل عبر post-reply-alerts cron.
+        if (data.firstModeratorReplyAt) {
+          continue;
+        }
+
+        // SHIFT COVERAGE catch-up
         if (owner && owner !== 'AI' && !data.assignedToAi) {
           const shouldCover = !onShiftMods.includes(owner);
           if (!!data.needsCoverage !== shouldCover) {
@@ -80,41 +87,176 @@ export async function GET(req: NextRequest) {
           }
         }
 
-        // Notifications keep the 6h horizon even though the query now reaches back 24h.
         const lastMsgMs = (data.lastMessageAt as Timestamp | undefined)?.toMillis() || 0;
         if (lastMsgMs < notifyFloor) continue;
-
-        // Skip already escalated this round
-        if (data.escalationNotifiedAt) {
-          const notified = (data.escalationNotifiedAt as Timestamp).toMillis();
-          if (notified > Date.now() - 30 * 60 * 1000) continue; // re-notify only after 30 min
-        }
-        // Skip if assigned to AI
         if (data.assignedToAi) continue;
 
-        const assignedMod = owner;
-        const targetUids = onShiftMods.filter(uid => uid !== assignedMod);
-        if (targetUids.length === 0 && !assignedMod) continue;
-
+        const escalationAttempts = (data.escalationAttempts as number | undefined) || 0;
         const clientName = (data.clientName as string) || (data.clientPhone as string) || 'عميل';
         const isSales = collection === 'sales_whatsapp_conversations';
-        await sendPushToUsers({
-          userIds: [...(assignedMod ? [assignedMod] : []), ...targetUids],
-          title: isSales ? '⏰ محادثة بدون رد · برومبت ماستر' : '⏰ محادثة بدون رد',
-          body: `${clientName} مستنّي رد بقاله ${config.escalationMinutes}+ دقيقة`,
-          conversationId: conv.id,
-          // Same phone can sit on both lines — the channel makes the tap open the right one.
-          ...(isSales ? { link: `/dashboard/whatsapp?conversation=${encodeURIComponent(conv.id)}&channel=promptmaster` } : {}),
-          event: 'whatsapp_escalation',
-          includeAdmins: true,
-        });
+        const brand = isSales ? 'promptmaster' : 'cveeez';
 
-        await conv.ref.update({ escalationNotifiedAt: Timestamp.now() });
-        escalated++;
+        // ══════════════════════════════════════════════════════════════════════════
+        // المنطق الجديد: التحويل التدريجي
+        // المحاولة 0: تحويل لمودريتور تاني
+        // المحاولة 1: تحويل للـ AI
+        // المحاولة 2+: تنبيه فقط
+        // ══════════════════════════════════════════════════════════════════════════
+        
+        if (escalationAttempts === 0) {
+          // ── المحاولة الأولى: تحويل لمودريتور تاني ────────────────
+          if (data.escalationNotifiedAt) {
+            const notifiedTime = (data.escalationNotifiedAt as Timestamp).toMillis();
+            if (notifiedTime > Date.now() - 30 * 60 * 1000) continue;
+          }
+
+          const currentOwner = owner;
+          const eligibleMods = onShiftMods.filter(uid => uid !== currentOwner);
+          
+          if (eligibleMods.length > 0) {
+            try {
+              const nextMod = await findBestModerator(brand, collection);
+              
+              if (nextMod && !nextMod.isAi && nextMod.id !== currentOwner) {
+                await assignModerator(conv.id, nextMod.id, nextMod.name, collection);
+                
+                await conv.ref.update({
+                  escalationAttempts: 1,
+                  lastEscalationAt: Timestamp.now(),
+                  escalationHistory: FieldValue.arrayUnion({
+                    from: currentOwner || 'unassigned',
+                    to: nextMod.id,
+                    at: Timestamp.now(),
+                    reason: `no_response_after_${config.escalationMinutes}min`,
+                  }),
+                  escalationNotifiedAt: Timestamp.now(),
+                });
+
+                await addConversationNote(
+                  conv.id,
+                  `⚠️ تحويل تلقائي (محاولة 1): لم يرد ${data.assignedModeratorName || currentOwner} خلال ${config.escalationMinutes} دقيقة → تم التحويل لـ${nextMod.name}`,
+                  'system',
+                  'نظام التصعيد',
+                  collection,
+                );
+
+                await sendPushToUsers({
+                  userIds: [nextMod.id],
+                  title: isSales ? '⚠️ محادثة محولة إليك · برومبت ماستر' : '⚠️ محادثة محولة إليك',
+                  body: `${clientName} - لم يرد المودريتور السابق خلال ${config.escalationMinutes} دقيقة`,
+                  conversationId: conv.id,
+                  ...(isSales ? { link: `/dashboard/whatsapp?conversation=${encodeURIComponent(conv.id)}&channel=promptmaster` } : {}),
+                  event: 'whatsapp_escalation',
+                  includeAdmins: true,
+                });
+
+                transferred++;
+                continue;
+              }
+            } catch (err) {
+              console.error(`[escalation] Failed to find moderator for ${conv.id}:`, err);
+            }
+          }
+          
+          // No moderator available, escalate to AI immediately
+          await assignToAi(conv.id, collection);
+          
+          await conv.ref.update({
+            escalationAttempts: 2,
+            lastEscalationAt: Timestamp.now(),
+            escalationHistory: FieldValue.arrayUnion({
+              from: currentOwner || 'unassigned',
+              to: 'AI',
+              at: Timestamp.now(),
+              reason: 'no_moderator_available',
+            }),
+            escalationNotifiedAt: Timestamp.now(),
+          });
+
+          await addConversationNote(
+            conv.id,
+            `🤖 تحويل تلقائي للـAI: لا يوجد مودريتور متاح على الشيفت الحالي`,
+            'system',
+            'نظام التصعيد',
+            collection,
+          );
+
+          escalatedToAi++;
+        } else if (escalationAttempts === 1) {
+          // ── المحاولة الثانية: المودريتور التاني ما ردش، تحويل للـ AI ─────────────
+          const lastEscalation = (data.lastEscalationAt as Timestamp | undefined)?.toMillis() || 0;
+          if (lastEscalation > Date.now() - 30 * 60 * 1000) continue;
+
+          const previousOwner = owner;
+          
+          await assignToAi(conv.id, collection);
+          
+          await conv.ref.update({
+            escalationAttempts: 2,
+            lastEscalationAt: Timestamp.now(),
+            escalationHistory: FieldValue.arrayUnion({
+              from: previousOwner || 'unknown',
+              to: 'AI',
+              at: Timestamp.now(),
+              reason: `second_moderator_no_response_after_${config.escalationMinutes}min`,
+            }),
+            escalationNotifiedAt: Timestamp.now(),
+          });
+
+          await addConversationNote(
+            conv.id,
+            `🤖 تحويل تلقائي للـAI (محاولة 2): المودريتور الثاني لم يرد خلال ${config.escalationMinutes} دقيقة`,
+            'system',
+            'نظام التصعيد',
+            collection,
+          );
+
+          await sendPushToUsers({
+            userIds: [],
+            title: isSales ? '🤖 تحويل للـAI · برومبت ماستر' : '🤖 تحويل للـAI',
+            body: `${clientName} - تم التحويل للـAI بعد محاولتين فاشلة`,
+            conversationId: conv.id,
+            ...(isSales ? { link: `/dashboard/whatsapp?conversation=${encodeURIComponent(conv.id)}&channel=promptmaster` } : {}),
+            event: 'whatsapp_escalation',
+            includeAdmins: true,
+          });
+
+          escalatedToAi++;
+        } else {
+          // escalationAttempts >= 2: Already with AI or handled, just notify if needed
+          if (data.escalationNotifiedAt) {
+            const notifiedAt = (data.escalationNotifiedAt as Timestamp).toMillis();
+            if (notifiedAt > Date.now() - 30 * 60 * 1000) continue;
+          }
+
+          const assignedMod = owner;
+          const targetUids = onShiftMods.filter(uid => uid !== assignedMod);
+          if (targetUids.length === 0 && !assignedMod) continue;
+
+          await sendPushToUsers({
+            userIds: [...(assignedMod ? [assignedMod] : []), ...targetUids],
+            title: isSales ? '⏰ محادثة بدون رد · برومبت ماستر' : '⏰ محادثة بدون رد',
+            body: `${clientName} مستنّي رد بقاله ${config.escalationMinutes}+ دقيقة`,
+            conversationId: conv.id,
+            ...(isSales ? { link: `/dashboard/whatsapp?conversation=${encodeURIComponent(conv.id)}&channel=promptmaster` } : {}),
+            event: 'whatsapp_escalation',
+            includeAdmins: true,
+          });
+
+          await conv.ref.update({ escalationNotifiedAt: Timestamp.now() });
+          notified++;
+        }
       }
     }
 
-    return NextResponse.json({ ok: true, escalated, onShiftCount: onShiftMods.length, currentShift: shift });
+    return NextResponse.json({ 
+      ok: true, 
+      notified, 
+      transferred, 
+      escalatedToAi,
+      onShiftCount: onShiftMods.length, 
+      currentShift: shift 
+    });
   } catch (err) {
     console.error('[shift-escalation] error', err);
     return NextResponse.json({ error: String(err) }, { status: 500 });

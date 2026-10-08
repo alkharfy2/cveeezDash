@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { countsAsRevenue } from '@/lib/payroll';
+import type { ClientListFilters, ClientListPage, ClientRow } from '@/lib/task-list';
+import { assertListSelectionScope } from '@/lib/task-list';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -23,9 +24,8 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useUser, useFirestore } from '@/firebase';
-import { collection, query, where } from 'firebase/firestore';
-import { useCollection } from '@/firebase/firestore/use-collection';
+import { useUser } from '@/firebase';
+import { useTaskList, requestTaskList } from '@/hooks/use-task-list';
 import {
   Search,
   Filter,
@@ -42,7 +42,6 @@ import {
   Image as ImageIcon,
   Wallet,
 } from 'lucide-react';
-import type { User as UserType, Task } from '@/lib/types';
 import { WALLET_NUMBERS } from '@/lib/constants';
 import { cn } from '@/lib/utils';
 import { filterActiveUsers } from '@/lib/users';
@@ -55,30 +54,6 @@ import {
 } from '@/components/ui/dialog';
 
 // نوع بيانات العميل المدمجة
-interface ClientRow {
-  taskId: string;
-  clientId: string;
-  clientName: string;
-  clientPhone: string;
-  clientEmail?: string;
-  moderatorName: string;
-  designerName: string;
-  clientCreatedAt: any;
-  taskDate: any;
-  payment1Urls: string[];
-  payment2Urls: string[];
-  deliveryUrls: string[];
-  services: any[];
-  status: string;
-  /** false = المهمة اتولدت من غير سعر (مثلاً من MCP) — بنعرضها «بدون سعر» بدل 0 مضلّل */
-  hasPrice: boolean;
-  financialTotal: number;
-  financialPaid: number;
-  financialRemaining: number;
-  currency: string;
-  paymentMethod?: string;
-}
-
 function PageSkeleton() {
   return (
     <div className="space-y-6">
@@ -126,8 +101,7 @@ const formatDate = (date: any) => {
 };
 
 export default function ClientsPage() {
-  const { user } = useUser();
-  const firestore = useFirestore();
+  const { user, loading: userLoading } = useUser();
   const router = useRouter();
   const { toast } = useToast();
 
@@ -167,217 +141,42 @@ export default function ClientsPage() {
   };
 
   // جلب بيانات المستخدم الحالي من Firestore
-  const currentUserQuery = useMemo(() => {
-    if (!firestore || !user) return null;
-    return query(collection(firestore, 'users'), where('uid', '==', user.uid));
-  }, [firestore, user]);
+  const hasAccess = !!user?.role && ['admin', 'team_leader', 'designer_manager', 'moderator_manager'].includes(user.role);
+  const clientFilters: ClientListFilters = useMemo(() => ({
+    searchQuery, statusFilter, moderatorFilter, designerFilter, paymentMethodFilter,
+    minAmount, maxAmount, sortOrder,
+    dateFromMs: dateFrom ? new Date(dateFrom).setHours(0, 0, 0, 0) : undefined,
+    dateToMs: dateTo ? new Date(dateTo).setHours(23, 59, 59, 999) : undefined,
+  }), [searchQuery, statusFilter, moderatorFilter, designerFilter, paymentMethodFilter,
+    minAmount, maxAmount, sortOrder, dateFrom, dateTo]);
+  const { data: list, loading, error: listError, refreshing, refresh, isCurrent } = useTaskList<ClientListPage>(
+    'clients', clientFilters, hasAccess && user?.uid ? user.uid + ':' + user.role : null, currentPage, itemsPerPage,
+  );
+  const users = list?.users || [];
+  const moderators = filterActiveUsers(users.filter(u => u.role === 'moderator'));
+  const designers = filterActiveUsers(users.filter(u => u.role === 'designer'));
+  const paginatedRows = list?.items || [];
+  const totalMatched = list?.totalMatched || 0;
+  const totalPages = list?.totalPages || 1;
+  const statistics = list?.statistics || { total: 0, new: 0, inProgress: 0, done: 0, totalRevenue: 0 };
+  const [exporting, setExporting] = useState(false);
+  const exportKey = JSON.stringify({ uid: user?.uid, role: user?.role, filters: clientFilters });
+  const exportScope = useRef({ key: exportKey, version: 0 });
+  if (exportScope.current.key !== exportKey) {
+    exportScope.current = { key: exportKey, version: exportScope.current.version + 1 };
+  }
+  useEffect(() => {
+    if (isCurrent && list && list.page !== currentPage) setCurrentPage(list.page);
+  }, [list, currentPage, isCurrent]);
 
-  const { data: currentUserData, loading: currentUserLoading } = useCollection<UserType>(currentUserQuery);
-  const currentUser = currentUserData?.[0];
-
-  // التحقق من صلاحيات المدير أو قائد الفريق
-  const hasAccess = currentUser?.role === 'admin' || currentUser?.role === 'team_leader' || currentUser?.role === 'designer_manager' || currentUser?.role === 'moderator_manager';
-
-  // جلب جميع المستخدمين
-  const usersQuery = useMemo(() => {
-    if (!firestore) return null;
-    return query(collection(firestore, 'users'));
-  }, [firestore]);
-
-  const { data: users, loading: usersLoading } = useCollection<UserType>(usersQuery);
-
-  // جلب جميع المهام
-  const tasksQuery = useMemo(() => {
-    if (!firestore) return null;
-    return query(collection(firestore, 'tasks'));
-  }, [firestore]);
-
-  const { data: tasks, loading: tasksLoading } = useCollection<Task>(tasksQuery);
-
-  // إنشاء map للمستخدمين للوصول السريع
-  const usersMap = useMemo(() => {
-    if (!users) return new Map();
-    const map = new Map<string, UserType>();
-    users.forEach(u => map.set(u.uid, u));
-    return map;
-  }, [users]);
-
-  // قائمة المودريتورات والمصممين للفلاتر
-  const moderators = useMemo(() => {
-    if (!users) return [];
-    return filterActiveUsers(users.filter(u => u.role === 'moderator'));
-  }, [users]);
-
-  const designers = useMemo(() => {
-    if (!users) return [];
-    return filterActiveUsers(users.filter(u => u.role === 'designer'));
-  }, [users]);
-
-  // تحويل المهام إلى صفوف جدول
-  const clientRows = useMemo(() => {
-    if (!tasks) return [];
-
-    // كل حقل بيتطبّع هنا مرة واحدة: مش كل مهمة في القاعدة مكتملة الحقول — مهام الـMCP
-    // بتتولد من غير سعر خالص (financialTotal/Paid/Remaining مش موجودين)، فـ
-    // `row.financialTotal.toLocaleString()` كان بيرمي TypeError وبيوقّع الصفحة كلها
-    // بشاشة «حدث خطأ غير متوقع» بمجرد ما مهمة زي دي تدخل أول 20 صف. نفس الحماية
-    // للمصفوفات (services/payment*Urls) ورقم التليفون (ممكن يكون رقم مش نص فيقع البحث).
-    const arr = (v: unknown): any[] => (Array.isArray(v) ? v : []);
-    const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v) || 0);
-
-    const rows: ClientRow[] = tasks.map(task => {
-      const financialTotal = num(task.financialTotal);
-      const financialPaid = num(task.financialPaid);
-      return {
-        taskId: task.id || '',
-        clientId: task.clientId || '',
-        clientName: task.clientName || '-',
-        clientPhone: task.clientPhone != null ? String(task.clientPhone) : '',
-        clientEmail: task.clientEmail || undefined,
-        moderatorName: usersMap.get(task.moderatorId)?.name || 'غير محدد',
-        designerName: usersMap.get(task.designerId)?.name || 'غير محدد',
-        clientCreatedAt: task.createdAt,
-        taskDate: task.taskDate,
-        payment1Urls: arr(task.payment1Urls),
-        payment2Urls: arr(task.payment2Urls),
-        deliveryUrls: arr(task.deliveryUrls),
-        services: arr(task.services),
-        status: task.status,
-        hasPrice: task.financialTotal != null,
-        financialTotal,
-        financialPaid,
-        financialRemaining:
-          task.financialRemaining != null ? num(task.financialRemaining) : Math.max(0, financialTotal - financialPaid),
-        currency: task.financialCurrency || 'EGP',
-        paymentMethod: task.paymentMethod,
-      };
-    });
-
-    return rows;
-  }, [tasks, usersMap]);
-
-  // تصفية البيانات
-  const filteredRows = useMemo(() => {
-    if (!clientRows) return [];
-
-    let filtered = [...clientRows];
-
-    // البحث
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      filtered = filtered.filter(
-        (row) =>
-          row.clientName?.toLowerCase().includes(query) ||
-          row.clientPhone?.includes(query) ||
-          row.clientEmail?.toLowerCase().includes(query)
-      );
-    }
-
-    // تصفية حسب الحالة
-    if (statusFilter !== 'all') {
-      filtered = filtered.filter((row) => row.status === statusFilter);
-    }
-
-    // تصفية حسب المودريتور
-    if (moderatorFilter !== 'all') {
-      filtered = filtered.filter((row) => row.moderatorName === moderatorFilter);
-    }
-
-    // تصفية حسب المصمم
-    if (designerFilter !== 'all') {
-      filtered = filtered.filter((row) => row.designerName === designerFilter);
-    }
-
-    // تصفية حسب طريقة الدفع
-    if (paymentMethodFilter !== 'all') {
-      if (paymentMethodFilter === 'vodafone_1') {
-        filtered = filtered.filter((row) => row.paymentMethod?.includes(WALLET_NUMBERS.VODAFONE_1));
-      } else if (paymentMethodFilter === 'vodafone_2') {
-        filtered = filtered.filter((row) => row.paymentMethod?.includes(WALLET_NUMBERS.VODAFONE_2));
-      } else if (paymentMethodFilter === 'instapay') {
-        filtered = filtered.filter((row) => row.paymentMethod?.toLowerCase().includes('انستا') || row.paymentMethod?.toLowerCase().includes('instapay'));
-      } else if (paymentMethodFilter === 'other') {
-        filtered = filtered.filter((row) => {
-          if (!row.paymentMethod) return true;
-          const pm = row.paymentMethod.toLowerCase();
-          return !pm.includes(WALLET_NUMBERS.VODAFONE_1) && !pm.includes(WALLET_NUMBERS.VODAFONE_2) && !pm.includes('انستا') && !pm.includes('instapay');
-        });
-      }
-    }
-
-    // تصفية حسب المبلغ
-    if (minAmount) {
-      const min = parseFloat(minAmount);
-      filtered = filtered.filter((row) => row.financialTotal >= min);
-    }
-
-    if (maxAmount) {
-      const max = parseFloat(maxAmount);
-      filtered = filtered.filter((row) => row.financialTotal <= max);
-    }
-
-    // تصفية حسب نطاق التاريخ
-    if (dateFrom) {
-      const fromDate = new Date(dateFrom);
-      fromDate.setHours(0, 0, 0, 0);
-      filtered = filtered.filter((row) => {
-        if (!row.taskDate) return false;
-        const taskDate = row.taskDate.toDate ? row.taskDate.toDate() : new Date(row.taskDate);
-        return taskDate >= fromDate;
-      });
-    }
-
-    if (dateTo) {
-      const toDate = new Date(dateTo);
-      toDate.setHours(23, 59, 59, 999);
-      filtered = filtered.filter((row) => {
-        if (!row.taskDate) return false;
-        const taskDate = row.taskDate.toDate ? row.taskDate.toDate() : new Date(row.taskDate);
-        return taskDate <= toDate;
-      });
-    }
-
-    // الترتيب حسب التاريخ
-    filtered.sort((a, b) => {
-      const dateA = a.taskDate?.toMillis ? a.taskDate.toMillis() : new Date(a.taskDate).getTime();
-      const dateB = b.taskDate?.toMillis ? b.taskDate.toMillis() : new Date(b.taskDate).getTime();
-
-      if (sortOrder === 'newest') {
-        return dateB - dateA; // الأحدث أولاً
-      } else {
-        return dateA - dateB; // الأقدم أولاً
-      }
-    });
-
-    return filtered;
-  }, [clientRows, searchQuery, statusFilter, moderatorFilter, designerFilter, paymentMethodFilter, minAmount, maxAmount, dateFrom, dateTo, sortOrder]);
-
-  // Pagination
-  const totalPages = Math.ceil(filteredRows.length / itemsPerPage);
-  const paginatedRows = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
-    const end = start + itemsPerPage;
-    return filteredRows.slice(start, end);
-  }, [filteredRows, currentPage, itemsPerPage]);
-
-  // إحصائيات
-  const statistics = useMemo(() => {
-    if (!clientRows) return { total: 0, new: 0, inProgress: 0, done: 0, totalRevenue: 0 };
-
-    // كل الكروت من الصفوف المفلترة: الكروت فوق عنوان «قائمة العملاء (المفلترة)»، فأدمن
-    // مفلتر على أكتوبر كان بيقرا إجمالي كل الزمن على إنه إيراد أكتوبر — والإيراد كان
-    // بيحسب الملغي (فلوس رجعت) والقيم السالبة. countsAsRevenue بيستبعدهم.
-    return {
-      total: filteredRows.length,
-      new: filteredRows.filter((r) => r.status === 'new').length,
-      inProgress: filteredRows.filter((r) => r.status === 'in_progress').length,
-      done: filteredRows.filter((r) => r.status === 'done').length,
-      totalRevenue: filteredRows.reduce((sum, r) => sum + (countsAsRevenue(r) ? (r.financialPaid || 0) : 0), 0),
-    };
-  }, [filteredRows]);
-
-  const exportToCSV = () => {
-    if (!filteredRows) return;
+  const exportToCSV = async () => {
+    if (!isCurrent || exporting) return;
+    const startedScope = String(exportScope.current.version);
+    setExporting(true);
+    try {
+      // Export every matching row, including rows beyond the visible page.
+      const result = await requestTaskList<{ items: ClientRow[] }>({ view: 'clients', filters: clientFilters, mode: 'all' });
+      assertListSelectionScope(startedScope, String(exportScope.current.version));
 
     const headers = [
       'اسم العميل',
@@ -395,7 +194,7 @@ export default function ClientsPage() {
       'طريقة الدفع',
     ];
 
-    const rows = filteredRows.map((r) => [
+    const rows = result.items.map((r) => [
       r.clientName,
       r.clientPhone,
       r.clientEmail || '-',
@@ -422,7 +221,13 @@ export default function ClientsPage() {
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     link.download = `clients_${new Date().toISOString().split('T')[0]}.csv`;
-    link.click();
+      link.click();
+      URL.revokeObjectURL(link.href);
+    } catch (error) {
+      toast({ variant: 'destructive', title: 'فشل التصدير', description: error instanceof Error ? error.message : 'حاول تاني' });
+    } finally {
+      setExporting(false);
+    }
   };
 
   const openImageModal = (images: string[], title: string) => {
@@ -433,7 +238,7 @@ export default function ClientsPage() {
 
   // إعادة توجيه المستخدمين غير المصرح لهم
   useEffect(() => {
-    if (!currentUserLoading && currentUser && !hasAccess) {
+    if (!userLoading && user && !hasAccess) {
       router.push('/dashboard');
       toast({
         variant: 'destructive',
@@ -441,9 +246,9 @@ export default function ClientsPage() {
         description: 'ليس لديك صلاحية الوصول إلى هذه الصفحة',
       });
     }
-  }, [hasAccess, currentUserLoading, currentUser, router, toast]);
+  }, [hasAccess, userLoading, user?.uid, router, toast]);
 
-  if (tasksLoading || usersLoading || currentUserLoading) {
+  if (loading || userLoading || (!user && !listError)) {
     return <PageSkeleton />;
   }
 
@@ -461,10 +266,17 @@ export default function ClientsPage() {
             عرض وإدارة جميع العملاء والمهام
           </p>
         </div>
-        <Button variant="outline" onClick={exportToCSV} className="w-full sm:w-auto">
+        <Button variant="outline" onClick={() => { void exportToCSV(); }} disabled={exporting || !isCurrent || refreshing} className="w-full sm:w-auto">
           <Download className="h-4 w-4 mr-2" />
           تصدير CSV
         </Button>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <Button variant="outline" size="sm" onClick={() => { void refresh(); }} disabled={refreshing}>
+          {refreshing ? 'جاري التحديث…' : 'تحديث القائمة'}
+        </Button>
+        {listError && <p role="alert" className="text-sm text-destructive">{listError}</p>}
       </div>
 
       {/* Statistics Cards */}
@@ -658,10 +470,10 @@ export default function ClientsPage() {
       {/* Clients Table */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-lg sm:text-xl">قائمة العملاء ({filteredRows.length})</CardTitle>
+          <CardTitle className="text-lg sm:text-xl">قائمة العملاء ({totalMatched})</CardTitle>
         </CardHeader>
         <CardContent className="p-2 sm:p-4">
-          {filteredRows.length === 0 ? (
+          {totalMatched === 0 ? (
             <div className="text-center py-12 text-muted-foreground">
               <UsersIcon className="h-12 w-12 mx-auto mb-4 opacity-50" />
               <p>لا يوجد عملاء</p>
@@ -969,7 +781,7 @@ export default function ClientsPage() {
 
       {/* Results count */}
       <p className="text-center text-sm text-muted-foreground">
-        عرض {paginatedRows.length} من {filteredRows.length} مهمة
+        عرض {paginatedRows.length} من {totalMatched} مهمة
       </p>
 
       {/* Image Modal */}

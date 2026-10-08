@@ -91,6 +91,13 @@ export interface WhatsAppMessage {
   createdAt: Timestamp;
 }
 
+export interface EscalationHistoryEntry {
+  from: string;
+  to: string;
+  at: Timestamp;
+  reason: string;
+}
+
 export interface WhatsAppConversation {
   id: string;
   clientName: string;
@@ -100,8 +107,27 @@ export interface WhatsAppConversation {
   lastMessageDirection: WhatsAppMessageDirection;
   unreadCount: number;
   status: WhatsAppConversationStatus;
+  // ── نظام التصعيد الذكي (أكتوبر 2026) ─────────────────────────────────────
+  // تاريخ أول رد من المودريتور على المحادثة. بمجرد حصول أول رد، المحادثة تصبح
+  // ملك المودريتور ولا يتم التحويل التلقائي (escalation) بعد ذلك. التنبيهات
+  // فقط تُرسل للمودريتور نفسه عند تأخره في الرد على رسائل العميل التالية.
+  firstModeratorReplyAt?: Timestamp;
+  // مصفوفة المودريتورز المشاركين في التغطية. عندما مودريتور يرد على محادثة
+  // في وضع التغطية، يُضاف uid له هنا. المحادثة تبقى مشتركة بينه وبين
+  // المودريتور الأصلي (assignedModerator)، وكلاهما يستطيع: الرد، الإغلاق،
+  // التقييم، والتحويل.
+  sharedWith?: string[];
   assignedModerator?: string;
   assignedModeratorName?: string;
+  // ── تنبيهات الواتساب الشخصي ───────────────────────────────────────────────
+  // آخر تنبيه واتساب شخصي تم إرساله للمودريتور (بعد 5 أو 10 دقائق من عدم الرد).
+  lastWhatsAppAlertAt?: Timestamp;
+  // عدد التنبيهات المرسلة على الواتساب الشخصي (0, 1, 2, أو 3+).
+  whatsAppAlertCount?: number;
+  // ── Escalation tracking fields ──
+  escalationAttempts?: number;
+  escalationHistory?: EscalationHistoryEntry[];
+  lastEscalationAt?: Timestamp;
   clientId?: string;
   leadId?: string;
   taskId?: string;

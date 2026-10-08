@@ -12,6 +12,7 @@ import { getMessagePreview, stripUndefined } from '../whatsapp/message-helpers';
 import { resolveSenderName } from '../whatsapp/messages';
 import { getMessengerProfile } from '../messenger-api';
 import type { WhatsAppMessageType } from '../types';
+import { isAutomatedEvidence } from '../quality/conversation-evidence';
 
 const CONV_COLLECTION = 'messenger_conversations';
 const MSG_COLLECTION = 'messenger_messages';
@@ -135,6 +136,7 @@ export async function saveOutboundMessengerMessage(data: {
   /** The conversation's page (src/lib/messenger/pages.ts). Omitted = the primary page. */
   pageId?: string;
   brandId?: string;
+  automated?: boolean;
 }): Promise<void> {
   const db = getDb();
   const now = Timestamp.now();
@@ -153,11 +155,13 @@ export async function saveOutboundMessengerMessage(data: {
     content: stripUndefined(data.content),
     status: 'sent' as const,
     sentBy: data.sentBy,
+    automated: isAutomatedEvidence({ id: data.messageId, sentBy: data.sentBy, automated: data.automated }),
     ...(sentByName ? { sentByName } : {}),
     timestamp: now,
     metadata: { psid },
     brandId,
     createdAt: now,
+    updatedAt: FieldValue.serverTimestamp(),
   });
 
   const convRef = db.collection(CONV_COLLECTION).doc(psid);

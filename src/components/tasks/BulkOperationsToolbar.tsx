@@ -1,6 +1,6 @@
-﻿'use client';
+'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -50,6 +50,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import type { Task } from '@/lib/types';
+import { useToast } from '@/hooks/use-toast';
 
 interface BulkOperationsToolbarProps {
   bulkOps: BulkOperationsHook;
@@ -57,6 +58,11 @@ interface BulkOperationsToolbarProps {
   visibleIds: string[];
   tasks?: Task[];
   designers?: { id: string; name: string }[];
+  selectAllResults?: () => Promise<string[]>;
+  loadExportTasks?: () => Promise<Task[]>;
+  onChanged?: () => void;
+  disabled?: boolean;
+  selectionRevision?: string;
 }
 
 // Helper function to export tasks as CSV
@@ -84,10 +90,11 @@ const exportTasksToCSV = (tasks: Task[], selectedIds: Set<string>) => {
     (t as unknown as Record<string, unknown>).designerName as string || '-',
   ]);
 
-  const csvContent = [
-    headers.join(','),
-    ...rows.map(r => r.join(','))
-  ].join('\n');
+  const csvCell = (value: unknown) => {
+    const cell = String(value ?? '');
+    return /[",\r\n]/.test(cell) ? `"${cell.replace(/"/g, '""')}"` : cell;
+  };
+  const csvContent = [headers, ...rows].map(row => row.map(csvCell).join(',')).join('\n');
 
   const blob = new Blob(['\ufeff' + csvContent], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
@@ -104,8 +111,16 @@ export function BulkOperationsToolbar({
   visibleIds,
   tasks = [],
   designers = [],
+  selectAllResults,
+  loadExportTasks,
+  onChanged,
+  disabled = false,
+  selectionRevision,
 }: BulkOperationsToolbarProps) {
   const { t } = useLanguage();
+  const { toast } = useToast();
+  const [isReading, setIsReading] = useState(false);
+  const [allResultIds, setAllResultIds] = useState<string[] | null>(null);
   const [selectedStatus, setSelectedStatus] = useState<string>('');
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showArchiveConfirm, setShowArchiveConfirm] = useState(false);
@@ -128,37 +143,54 @@ export function BulkOperationsToolbar({
   } = bulkOps;
 
   const selectedCount = selectedIds.size;
-  const allVisibleSelected = visibleIds.length > 0 && selectedCount === visibleIds.length;
+  const resultCount = selectAllResults ? totalItems : visibleIds.length;
+  const allVisibleSelected = selectAllResults ? !!allResultIds?.length && allResultIds.length === totalItems
+    && allResultIds.length === selectedCount && allResultIds.every(id => selectedIds.has(id))
+    : visibleIds.length > 0 && visibleIds.every(id => selectedIds.has(id));
+  const isBusy = isProcessing || isReading || disabled;
+  useEffect(() => { setAllResultIds(null); }, [selectionRevision]);
 
   const handleStatusChange = async () => {
-    if (!selectedStatus) return;
+    if (isBusy || !selectedStatus) return;
     const success = await bulkUpdateStatus(selectedStatus);
+    onChanged?.();
     if (success) {
       setSelectedStatus('');
     }
   };
 
-  const handleSelectAllVisible = () => {
-    if (visibleIds.length > 0) {
-      selectAll(visibleIds);
+  const handleSelectAllVisible = async () => {
+    if (isBusy) return;
+    setIsReading(true);
+    try {
+      const ids = selectAllResults ? await selectAllResults() : visibleIds;
+      setAllResultIds(ids); selectAll(ids);
     }
+    catch (error) {
+      toast({ variant: 'destructive', title: 'تعذّر تحديد النتائج', description: error instanceof Error ? error.message : 'حاول تاني' });
+    } finally { setIsReading(false); }
   };
 
   const handleArchive = async () => {
+    if (isBusy) return;
     const ok = await bulkArchive();
+    onChanged?.();
     if (ok) setShowArchiveConfirm(false);
   };
 
   const handleDelete = async () => {
+    if (isBusy) return;
     const ok = await bulkDelete();
+    onChanged?.();
     if (ok) setShowDeleteConfirm(false);
   };
 
   const handleAssignDesigner = async () => {
-    if (!selectedDesigner) return;
+    if (isBusy || !selectedDesigner) return;
     const designer = designers.find(d => d.id === selectedDesigner);
     if (designer) {
       const ok = await bulkAssignDesigner(designer.id, designer.name);
+      onChanged?.();
       if (ok) {
         setShowAssignDialog(false);
         setSelectedDesigner('');
@@ -167,17 +199,24 @@ export function BulkOperationsToolbar({
   };
 
   const handlePriorityChange = async () => {
-    if (!selectedPriority) return;
-    const success = await bulkUpdatePriority(selectedPriority);
-    if (success) {
-      setSelectedPriority('');
-    }
+    if (isBusy || !selectedPriority) return;
+    await bulkUpdatePriority(selectedPriority);
+    onChanged?.();
+    setSelectedPriority('');
   };
 
-  const handleExportCSV = () => {
-    if (tasks.length > 0) {
-      exportTasksToCSV(tasks, selectedIds);
-    }
+  // Run once per selection; doing this during render repeats writes as processing state changes.
+  useEffect(() => {
+    if (selectedPriority) void handlePriorityChange();
+  }, [selectedPriority]);
+
+  const handleExportCSV = async () => {
+    if (isBusy) return;
+    setIsReading(true);
+    try { exportTasksToCSV(loadExportTasks ? await loadExportTasks() : tasks, selectedIds); }
+    catch (error) {
+      toast({ variant: 'destructive', title: 'فشل التصدير', description: error instanceof Error ? error.message : 'حاول تاني' });
+    } finally { setIsReading(false); }
   };
 
   if (!isSelecting) {
@@ -207,7 +246,7 @@ export function BulkOperationsToolbar({
             variant="ghost"
             size="sm"
             onClick={toggleSelectMode}
-            disabled={isProcessing}
+            disabled={isBusy}
             className="min-h-[40px]"
           >
             <X className="h-4 w-4" />
@@ -218,14 +257,15 @@ export function BulkOperationsToolbar({
               {selectedCount} محدد
             </Badge>
 
-            {!allVisibleSelected && visibleIds.length > 0 && (
+            {!allVisibleSelected && resultCount > 0 && (
               <Button
                 variant="link"
                 size="sm"
                 onClick={handleSelectAllVisible}
+                disabled={isBusy}
                 className="h-auto p-0 text-[10px] sm:text-xs"
               >
-                تحديد كل النتائج ({visibleIds.length})
+                تحديد كل النتائج ({resultCount})
               </Button>
             )}
 
@@ -235,7 +275,7 @@ export function BulkOperationsToolbar({
                 size="sm"
                 onClick={deselectAll}
                 className="h-auto p-0 text-[10px] sm:text-xs"
-                disabled={isProcessing}
+                disabled={isBusy}
               >
                 إلغاء التحديد
               </Button>
@@ -249,7 +289,7 @@ export function BulkOperationsToolbar({
               <Select
                 value={selectedStatus}
                 onValueChange={setSelectedStatus}
-                disabled={isProcessing}
+                disabled={isBusy}
               >
                 <SelectTrigger className="w-full sm:w-[140px] md:w-[180px] h-9 min-h-[40px] text-xs sm:text-sm">
                   <SelectValue placeholder="تغيير الحالة" />
@@ -268,7 +308,7 @@ export function BulkOperationsToolbar({
                 <Button
                   size="sm"
                   onClick={handleStatusChange}
-                  disabled={isProcessing}
+                  disabled={isBusy}
                   className="min-h-[40px]"
                 >
                   {isProcessing ? (
@@ -284,7 +324,7 @@ export function BulkOperationsToolbar({
               variant="outline"
               size="sm"
               onClick={() => setShowArchiveConfirm(true)}
-              disabled={isProcessing}
+              disabled={isBusy}
               className="gap-2 min-h-[40px] flex-1 sm:flex-none"
             >
               {isProcessing ? (
@@ -302,7 +342,7 @@ export function BulkOperationsToolbar({
                 <Button
                   variant="outline"
                   size="sm"
-                  disabled={isProcessing}
+                  disabled={isBusy}
                   className="gap-2 min-h-[40px]"
                 >
                   <MoreHorizontal className="h-4 w-4" />
@@ -316,7 +356,7 @@ export function BulkOperationsToolbar({
                     تعيين مصمم
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuItem onClick={handleExportCSV} disabled={tasks.length === 0}>
+                <DropdownMenuItem onClick={() => { void handleExportCSV(); }} disabled={isBusy || (!loadExportTasks && tasks.length === 0)}>
                   <Download className="h-4 w-4 ml-2" />
                   تصدير CSV
                 </DropdownMenuItem>
@@ -340,7 +380,7 @@ export function BulkOperationsToolbar({
               variant="destructive"
               size="sm"
               onClick={() => setShowDeleteConfirm(true)}
-              disabled={isProcessing}
+              disabled={isBusy}
               className="gap-2 min-h-[40px] flex-1 sm:flex-none"
             >
               {isProcessing ? (
@@ -354,13 +394,6 @@ export function BulkOperationsToolbar({
           </div>
         )}
       </div>
-
-      {/* Priority change effect */}
-      {selectedPriority && (
-        <div className="hidden">
-          {(() => { handlePriorityChange(); return null; })()}
-        </div>
-      )}
 
       {/* Assign Designer Dialog */}
       <Dialog open={showAssignDialog} onOpenChange={setShowAssignDialog}>
@@ -389,7 +422,7 @@ export function BulkOperationsToolbar({
             </Button>
             <Button 
               onClick={handleAssignDesigner}
-              disabled={isProcessing || !selectedDesigner}
+              disabled={isBusy || !selectedDesigner}
             >
               {isProcessing ? (
                 <Loader2 className="h-4 w-4 animate-spin ml-1" />
@@ -412,7 +445,7 @@ export function BulkOperationsToolbar({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>إلغاء</AlertDialogCancel>
-            <AlertDialogAction onClick={handleArchive} disabled={isProcessing}>
+            <AlertDialogAction onClick={handleArchive} disabled={isBusy}>
               {isProcessing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
               تأكيد الأرشفة
             </AlertDialogAction>
@@ -430,7 +463,7 @@ export function BulkOperationsToolbar({
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>إلغاء</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDelete} disabled={isProcessing} className="bg-destructive text-white">
+            <AlertDialogAction onClick={handleDelete} disabled={isBusy} className="bg-destructive text-white">
               {isProcessing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
               تأكيد الحذف
             </AlertDialogAction>

@@ -9,17 +9,7 @@ import { Send, Loader2, MessageCircle, AlertTriangle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { apiFetch } from '@/lib/api-client';
 import { useToast } from '@/hooks/use-toast';
-
-interface ScopedMessage {
-  id: string;
-  direction: 'inbound' | 'outbound';
-  type: string;
-  text: string;
-  mediaUrl?: string;
-  timestamp: number;
-  status?: string;
-  sentByName?: string;
-}
+import { mergeScopedMessages, type ScopedMessage } from '@/lib/scoped-conversation-sync';
 
 interface Props {
   taskId: string;
@@ -50,29 +40,86 @@ export function ScopedConversation({ taskId, conversationId, clientName, open, o
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [text, setText] = useState('');
+  const [expiresAt, setExpiresAt] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const scopeKey = `${taskId}|${conversationId}`;
+  const activeRef = useRef({ key: scopeKey, open });
+  activeRef.current = { key: scopeKey, open };
+  const syncRef = useRef<{ key: string; cursor: string | null; generation: number }>({ key: scopeKey, cursor: null, generation: 0 });
+  const pendingRef = useRef<{ key: string; generation: number; controller: AbortController; promise: Promise<void> } | null>(null);
 
-  const fetchMessages = useCallback(async () => {
-    if (!taskId || !conversationId) return;
-    try {
-      const res = await apiFetch(`/api/whatsapp/task-messages?taskId=${encodeURIComponent(taskId)}&conversationId=${encodeURIComponent(conversationId)}`);
-      if (!res.ok) return;
-      const data = await res.json();
-      setMessages(Array.isArray(data.messages) ? data.messages : []);
-      setWindowOpen(data.window?.open !== false);
-    } catch {
-      /* keep previous state */
+  const fetchMessages = useCallback(async (force = false): Promise<void> => {
+    if (!taskId || !conversationId || !activeRef.current.open || activeRef.current.key !== scopeKey || document.hidden) return;
+    const generation = syncRef.current.generation;
+    const previousRequest = pendingRef.current;
+    if (previousRequest?.key === scopeKey && previousRequest.generation === generation) {
+      await previousRequest.promise;
+      if (!force) return;
+      // A send may finish during an older poll: read again after that poll rather
+      // than coalescing away the newly sent message.
     }
-  }, [taskId, conversationId]);
+    if (!activeRef.current.open || activeRef.current.key !== scopeKey || syncRef.current.generation !== generation || document.hidden) return;
+    const controller = new AbortController();
+    const cursor = syncRef.current.cursor;
+    const params = new URLSearchParams({ taskId, conversationId });
+    if (cursor) params.set('cursor', cursor);
+    if (force) params.set('refresh', '1');
+    const request = { key: scopeKey, generation, controller, promise: Promise.resolve() };
+    request.promise = (async () => {
+      try {
+        const res = await apiFetch(`/api/whatsapp/task-messages?${params}`, { signal: controller.signal });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (controller.signal.aborted || !activeRef.current.open || activeRef.current.key !== scopeKey || syncRef.current.generation !== generation) return;
+        const changes = Array.isArray(data.messages) ? data.messages : [];
+        setMessages((previous) => mergeScopedMessages(previous, changes, data.reset !== false));
+        syncRef.current.cursor = typeof data.cursor === 'string' ? data.cursor : null;
+        const expiry = Number(data.window?.expiresAt) || 0;
+        setExpiresAt(expiry);
+        setWindowOpen(data.window?.open !== false && (!expiry || expiry > Date.now()));
+      } catch {
+        /* Keep the previous state; the next visible poll retries. */
+      } finally {
+        if (pendingRef.current === request) pendingRef.current = null;
+        if (activeRef.current.key === scopeKey && syncRef.current.generation === generation) setLoading(false);
+      }
+    })();
+    pendingRef.current = request;
+    await request.promise;
+  }, [taskId, conversationId, scopeKey]);
 
-  // Load on open + poll every 15s while open (designers can't use a live listener).
+  // Initial latest-100 window, then only changed messages every 15s. Closed and
+  // background panels stop polling; returning to the tab catches up immediately.
   useEffect(() => {
     if (!open) return;
+    syncRef.current = { key: scopeKey, cursor: null, generation: syncRef.current.generation + 1 };
+    setMessages([]);
+    setText('');
+    setSending(false);
+    setExpiresAt(0);
+    setWindowOpen(true);
     setLoading(true);
-    fetchMessages().finally(() => setLoading(false));
-    const id = setInterval(fetchMessages, 15000);
-    return () => clearInterval(id);
-  }, [open, fetchMessages]);
+    void fetchMessages();
+    const onVisibility = () => {
+      if (document.hidden) pendingRef.current?.controller.abort();
+      else void fetchMessages(true);
+    };
+    const id = setInterval(() => { void fetchMessages(); }, 15000);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
+      syncRef.current.generation++;
+      pendingRef.current?.controller.abort();
+    };
+  }, [open, scopeKey, fetchMessages]);
+
+  // Expiry must still close the send window when polling is paused.
+  useEffect(() => {
+    if (!expiresAt) return;
+    const timer = setTimeout(() => setWindowOpen(false), Math.max(0, expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [expiresAt]);
 
   // Auto-scroll to newest.
   useEffect(() => {
@@ -82,6 +129,8 @@ export function ScopedConversation({ taskId, conversationId, clientName, open, o
   const handleSend = async () => {
     const body = text.trim();
     if (!body || sending) return;
+    const generation = syncRef.current.generation;
+    const stillCurrent = () => activeRef.current.open && activeRef.current.key === scopeKey && syncRef.current.generation === generation;
     setSending(true);
     try {
       const res = await apiFetch('/api/whatsapp/task-send', {
@@ -90,17 +139,18 @@ export function ScopedConversation({ taskId, conversationId, clientName, open, o
         body: JSON.stringify({ taskId, conversationId, text: body }),
       });
       const data = await res.json().catch(() => ({}));
+      if (!stillCurrent()) return;
       if (!res.ok) {
         toast({ variant: 'destructive', title: 'تعذّر الإرسال', description: data?.message || data?.error || 'حدث خطأ' });
         if (res.status === 409) setWindowOpen(false);
         return;
       }
       setText('');
-      await fetchMessages();
+      await fetchMessages(true);
     } catch (e: any) {
       toast({ variant: 'destructive', title: 'فشل', description: e?.message || 'خطأ في الشبكة' });
     } finally {
-      setSending(false);
+      if (stillCurrent()) setSending(false);
     }
   };
 

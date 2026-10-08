@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Skeleton } from '@/components/ui/skeleton';
 import { useUser, useFirestore } from '@/firebase';
 import { collection, query, where, orderBy, getDocs, limit as fbLimit } from 'firebase/firestore';
-import { useCollection } from '@/firebase/firestore/use-collection';
+import { useTaskList, requestTaskList } from '@/hooks/use-task-list';
 import {
   Search,
   Calendar,
@@ -29,7 +29,9 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { filterActiveUsers } from '@/lib/users';
-import type { Task, TaskStatus, TaskPriority, PaymentStatus, User as UserType } from '@/lib/types';
+import type { TaskListFilters, TaskListPage } from '@/lib/task-list';
+import { assertListSelectionScope } from '@/lib/task-list';
+import type { Task, TaskPriority, PaymentStatus } from '@/lib/types';
 import { effectiveDueMs } from '@/lib/sla';
 import Link from 'next/link';
 import { useBulkOperations } from '@/hooks/use-bulk-operations';
@@ -87,50 +89,6 @@ const getDateValue = (date: any) => {
 const dueMsOf = (task: Task) =>
   effectiveDueMs({ dueDate: task.dueDate, taskDate: task.taskDate, services: task.services }) ?? 0;
 
-const normalizeText = (text: string = '') => {
-  return text
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[\u064B-\u065F\u0610-\u061A\u06D6-\u06ED]/g, '')
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-};
-
-const JOB_TITLE_SYNONYMS: Array<[string, string]> = [
-  ['\u0645\u0647\u0646\u062F\u0633', 'engineer'],
-  ['\u0645\u0647\u0646\u062F\u0633\u0629', 'engineer'],
-  ['\u0645\u0635\u0645\u0645', 'designer'],
-  ['\u0645\u0635\u0645\u0645\u0629', 'designer'],
-  ['\u0645\u062F\u064A\u0631', 'manager'],
-  ['\u0625\u062F\u0627\u0631\u064A', 'administrator'],
-  ['\u0645\u0633\u0624\u0648\u0644 \u0645\u0648\u0627\u0631\u062F \u0628\u0634\u0631\u064A\u0629', 'hr'],
-  ['\u0645\u0648\u0627\u0631\u062F \u0628\u0634\u0631\u064A\u0629', 'human resources'],
-  ['\u0645\u062D\u0627\u0633\u0628', 'accountant'],
-  ['\u0645\u0633\u0648\u0642', 'marketer'],
-  ['\u0645\u0633\u0624\u0648\u0644 \u062A\u0633\u0648\u064A\u0642', 'marketing'],
-  ['\u0645\u0637\u0648\u0631', 'developer'],
-  ['\u0645\u0628\u0631\u0645\u062C', 'developer'],
-  ['\u0643\u0627\u062A\u0628', 'writer'],
-  ['\u0645\u062A\u0631\u062C\u0645', 'translator'],
-  ['\u0645\u062D\u0644\u0644', 'analyst'],
-];
-
-const expandJobTitleQuery = (raw: string): string[] => {
-  const base = normalizeText(raw);
-  const variants = new Set<string>();
-  if (base) variants.add(base);
-  JOB_TITLE_SYNONYMS.forEach(([ar, en]) => {
-    const arNorm = normalizeText(ar);
-    const enNorm = normalizeText(en);
-    if (base && (base.includes(arNorm) || base.includes(enNorm))) {
-      if (arNorm) variants.add(arNorm);
-      if (enNorm) variants.add(enNorm);
-    }
-  });
-  return Array.from(variants);
-};
-
 export default function MyTasksPage() {
   const { user } = useUser();
   const firestore = useFirestore();
@@ -181,251 +139,67 @@ export default function MyTasksPage() {
 
   // Bulk Operations
   const bulkOps = useBulkOperations('tasks');
+  const [readingSelection, setReadingSelection] = useState(false);
 
   // ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ù…Ù‡Ø§Ù… Ø­Ø³Ø¨ Ø§Ù„Ø¯ÙˆØ±
-  const tasksQuery = useMemo(() => {
-    if (!firestore || !user) return null;
-
-    const base = collection(firestore, 'tasks');
-
-    // Full set intentionally loaded: the stat cards AND the financial totals
-    // (إجمالي المبالغ) are summed from every task, so a limit would understate
-    // money figures. Tasks page is manager-facing / low-frequency, so the
-    // per-open read cost is acceptable on Blaze (unlike the webhook hot paths).
-    if (user.role === 'admin' || user.role === 'team_leader' || user.role === 'moderator' || user.role === 'designer_manager' || user.role === 'moderator_manager') {
-      return query(base, orderBy('createdAt', 'desc'));
-    }
-
-    let field = 'designerId';
-    if (user.role === 'client') field = 'clientId';
-
-    return query(base, where(field, '==', user.uid), orderBy('createdAt', 'desc'));
-  }, [firestore, user]);
-
-  const usersQuery = useMemo(() => {
-    if (!firestore) return null;
-    // NOT for clients. This lists the entire staff directory — names, phones,
-    // roles, salary mirror — and a customer viewing their own orders has no use
-    // for it. It was running for every role, so the firestore rule had to stay
-    // open to any authenticated user for this page to work; closing the rule
-    // without this would break the page for clients instead.
-    if (user?.role === 'client') return null;
-    return query(collection(firestore, 'users'));
-  }, [firestore, user?.role]);
-
-  const { data: users, loading: usersLoading } = useCollection<UserType>(usersQuery);
-  const designers = useMemo(() => filterActiveUsers((users || []).filter((u) => u.role === 'designer')), [users]);
-  const moderators = useMemo(() => filterActiveUsers((users || []).filter((u) => u.role === 'moderator')), [users]);
+  const taskFilters: TaskListFilters = useMemo(() => ({
+    searchQuery, jobTitleFilter, statusFilter, priorityFilter, paymentFilter, unlinkedOnly,
+    designerFilter, moderatorFilter, feedbackFilter, sortBy,
+    dateFromMs: dateFrom ? new Date(dateFrom).setHours(0, 0, 0, 0) : undefined,
+    dateToMs: dateTo ? new Date(dateTo).setHours(23, 59, 59, 999) : undefined,
+    createdFromMs: createdFrom ? new Date(createdFrom).setHours(0, 0, 0, 0) : undefined,
+    createdToMs: createdTo ? new Date(createdTo).setHours(23, 59, 59, 999) : undefined,
+  }), [searchQuery, jobTitleFilter, statusFilter, priorityFilter, paymentFilter, unlinkedOnly,
+    designerFilter, moderatorFilter, feedbackFilter, sortBy, dateFrom, dateTo, createdFrom, createdTo]);
+  const { data: list, loading, error: listError, refreshing, refresh, isCurrent } = useTaskList<TaskListPage>(
+    'tasks', taskFilters, user?.uid && user.role ? user.uid + ':' + user.role : null, currentPage, itemsPerPage,
+  );
+  const users = list?.users || [];
+  const designers = filterActiveUsers(users.filter(u => u.role === 'designer'));
+  const moderators = filterActiveUsers(users.filter(u => u.role === 'moderator'));
   const canFilterAssignments = user?.role === 'admin' || user?.role === 'team_leader' || user?.role === 'moderator' || user?.role === 'designer_manager' || user?.role === 'moderator_manager';
+  const paginatedTasks = list?.items || [];
+  const totalMatched = list?.totalMatched || 0;
+  const totalPages = list?.totalPages || 1;
+  const stats: Record<string, number> = list?.stats || { total: 0 };
+  const financialTotals = list?.financialTotals || { total: 0, remaining: 0 };
+  const filteredSummary = list?.filteredSummary || { clients: 0, new: 0, in_progress: 0, done: 0 };
+  const selectionKey = JSON.stringify({ uid: user?.uid, role: user?.role, filters: taskFilters });
+  const selectionScope = useRef({ key: selectionKey, version: 0 });
+  if (selectionScope.current.key !== selectionKey) {
+    selectionScope.current = { key: selectionKey, version: selectionScope.current.version + 1 };
+  }
+  const selectionBlocked = !isCurrent || refreshing || readingSelection || bulkOps.isProcessing;
+  // Keep selections across pages, but never carry them into another filter/account scope.
+  useEffect(() => { bulkOps.deselectAll(); }, [selectionKey, bulkOps.deselectAll]);
 
-  const { data: tasks, loading } = useCollection<Task>(tasksQuery);
+  useEffect(() => { setCurrentPage(1); }, [taskFilters]);
+  useEffect(() => {
+    if (isCurrent && list && list.page !== currentPage) setCurrentPage(list.page);
+  }, [list, currentPage, isCurrent]);
 
-  // ????? ??????
-  const filteredTasks = useMemo(() => {
-    if (!tasks) return [];
-
-    let filtered = tasks.filter((task: any) => !task.archived);
-
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      filtered = filtered.filter((task) => {
-        const servicesText = (task.services || [])
-          .map((s: any) => `${s.type || ""} ${s.language || ""}`)
-          .join(" ")
-          .toLowerCase();
-        const notesText = (task.notes || "").toLowerCase();
-
-        return (
-          task.clientName?.toLowerCase().includes(q) ||
-          task.clientPhone?.includes(q) ||
-          task.clientEmail?.toLowerCase().includes(q) ||
-          task.clientJobTitle?.toLowerCase().includes(q) ||
-          task.taskId?.toLowerCase().includes(q) ||
-          servicesText.includes(q) ||
-          notesText.includes(q)
-        );
+  const selectAllResults = async () => {
+    if (!isCurrent) throw new Error('استنى تحديث القائمة');
+    const startedScope = String(selectionScope.current.version);
+    setReadingSelection(true);
+    try {
+      const result = await requestTaskList<{ ids: string[] }>({ view: 'tasks', filters: taskFilters, mode: 'ids' });
+      assertListSelectionScope(startedScope, String(selectionScope.current.version));
+      return result.ids;
+    } finally { setReadingSelection(false); }
+  };
+  const loadExportTasks = async () => {
+    if (!isCurrent) throw new Error('استنى تحديث القائمة');
+    const startedScope = String(selectionScope.current.version);
+    setReadingSelection(true);
+    try {
+      const result = await requestTaskList<{ items: Task[] }>({
+        view: 'tasks', filters: taskFilters, mode: 'selected', selectedIds: [...bulkOps.selectedIds],
       });
-    }
-
-    if (jobTitleFilter.trim()) {
-      const variants = expandJobTitleQuery(jobTitleFilter);
-      filtered = filtered.filter((task) => {
-        const jobNorm = normalizeText(task.clientJobTitle || '');
-        return variants.some((v) => jobNorm.includes(v));
-      });
-    }
-
-    if (statusFilter.length > 0) {
-      filtered = filtered.filter((task) => statusFilter.includes(task.status as string));
-    }
-
-    if (priorityFilter.length > 0) {
-      filtered = filtered.filter((task) => priorityFilter.includes((task.priority as TaskPriority) || 'medium'));
-    }
-
-    if (paymentFilter.length > 0) {
-      filtered = filtered.filter((task) => paymentFilter.includes((task.paymentStatus as PaymentStatus) || 'unpaid'));
-    }
-
-    // المهام بمبلغ مدفوع غير مربوطة برسالة دفع
-    if (unlinkedOnly) {
-      filtered = filtered.filter((task) => (Number(task.financialPaid) || 0) > 0 && !task.linkedSmsPaymentId);
-    }
-
-    if (designerFilter !== "all") {
-      filtered = filtered.filter((task) => task.designerId === designerFilter);
-    }
-
-    if (moderatorFilter !== "all") {
-      filtered = filtered.filter((task) => task.moderatorId === moderatorFilter);
-    }
-
-    if (feedbackFilter !== 'all') {
-      filtered = filtered.filter((task) => {
-        const r = task.clientFeedback?.rating;
-        if (feedbackFilter === 'excellent') return r && r >= 5;
-        if (feedbackFilter === 'good') return r && r >= 3 && r < 5;
-        if (feedbackFilter === 'poor') return r !== undefined && r < 3;
-        if (feedbackFilter === 'none') return !r;
-        return true;
-      });
-    }
-
-    if (dateFrom) {
-      const fromMs = new Date(dateFrom).setHours(0, 0, 0, 0);
-      filtered = filtered.filter((task) => {
-        const dueMs = dueMsOf(task);
-        return dueMs >= fromMs;
-      });
-    }
-
-    if (dateTo) {
-      const toMs = new Date(dateTo).setHours(23, 59, 59, 999);
-      filtered = filtered.filter((task) => {
-        const dueMs = dueMsOf(task);
-        // dueMs > 0: مهمة من غير موعد تسليم بترجع 0 (بداية 1970)، فكانت بتعدّي شرط
-        // «إلى» دايماً وتظهر كأنها مستحقة قبل التاريخ — بينما شرط «من» بيستبعدها.
-        // نفس المهمة كانت «مستحقة» و«مش مستحقة» حسب أي فلتر مستخدم.
-        return dueMs > 0 && dueMs <= toMs;
-      });
-    }
-
-    if (createdFrom) {
-      const fromMs = new Date(createdFrom).setHours(0, 0, 0, 0);
-      filtered = filtered.filter((task) => {
-        const createdMs = getDateValue(task.createdAt);
-        return createdMs >= fromMs;
-      });
-    }
-
-    if (createdTo) {
-      const toMs = new Date(createdTo).setHours(23, 59, 59, 999);
-      filtered = filtered.filter((task) => {
-        const createdMs = getDateValue(task.createdAt);
-        return createdMs <= toMs;
-      });
-    }
-
-    filtered.sort((a, b) => {
-      if (sortBy === "due_asc") return dueMsOf(a) - dueMsOf(b);
-      if (sortBy === "due_desc") return dueMsOf(b) - dueMsOf(a);
-      if (sortBy === "priority") {
-        const order: TaskPriority[] = ["high", "medium", "low"];
-        return order.indexOf((a.priority as TaskPriority) || "medium") - order.indexOf((b.priority as TaskPriority) || "medium");
-      }
-      if (sortBy === "remaining_desc") return (b.financialRemaining || 0) - (a.financialRemaining || 0);
-      return getDateValue(b.createdAt) - getDateValue(a.createdAt);
-    });
-
-    return filtered;
-  }, [
-    tasks,
-    searchQuery,
-    statusFilter,
-    priorityFilter,
-    paymentFilter,
-    unlinkedOnly,
-    designerFilter,
-    moderatorFilter,
-    feedbackFilter,
-    jobTitleFilter,
-    dateFrom,
-    dateTo,
-    createdFrom,
-    createdTo,
-    sortBy,
-  ]);
-
-  // Pagination  // Pagination
-  const totalPages = Math.max(1, Math.ceil(filteredTasks.length / itemsPerPage));
-  const paginatedTasks = useMemo(() => {
-    const start = (currentPage - 1) * itemsPerPage;
-    const end = start + itemsPerPage;
-    return filteredTasks.slice(start, end);
-  }, [filteredTasks, currentPage, itemsPerPage]);
-
-  // Ø¥Ø­ØµØ§Ø¦ÙŠØ§Øª
-  const stats = useMemo(() => {
-    // بنفس استبعاد الأرشيف اللي القايمة تحت بتطبّقه — وإلا الكروت تقول «إجمالي 120»
-    // والفوتر يقول «من 117» على نفس الشاشة، والمؤرشف (المحذوف ناعماً) يفضل محسوب.
-    const visible = (tasks || []).filter((t) => !t.archived);
-    const base: Record<string, number> = {
-      total: visible.length,
-      new: 0,
-      in_progress: 0,
-      submitted: 0,
-      to_review: 0,
-      done: 0,
-      cancelled: 0,
-    };
-
-    visible.forEach((t) => {
-      const key = t.status as TaskStatus;
-      base[key] = (base[key] || 0) + 1;
-    });
-
-    return base;
-  }, [tasks]);
-
-  const financialTotals = useMemo(() => {
-    let total = 0;
-    let remaining = 0;
-
-    (filteredTasks || []).forEach((task) => {
-      total += task.financialTotal || 0;
-      remaining += task.financialRemaining || 0;
-    });
-
-    return { total, remaining };
-  }, [filteredTasks]);
-
-  const filteredSummary = useMemo(() => {
-    const clients = new Set<string>();
-    const statusCounts: Record<string, number> = {
-      new: 0,
-      in_progress: 0,
-      done: 0,
-    };
-
-    (filteredTasks || []).forEach((task) => {
-      const key = task.clientId || task.clientPhone || task.clientEmail || task.clientName || task.id;
-      if (key) {
-        clients.add(String(key));
-      }
-
-      const statusKey = task.status as TaskStatus;
-      if (statusCounts[statusKey] !== undefined) {
-        statusCounts[statusKey] += 1;
-      }
-    });
-
-    return {
-      clients: clients.size,
-      new: statusCounts.new,
-      in_progress: statusCounts.in_progress,
-      done: statusCounts.done,
-    };
-  }, [filteredTasks]);
+      assertListSelectionScope(startedScope, String(selectionScope.current.version));
+      return result.items;
+    } finally { setReadingSelection(false); }
+  };
 
   const filtersActive = useMemo(
     () =>
@@ -447,7 +221,7 @@ export default function MyTasksPage() {
     [searchQuery, statusFilter, priorityFilter, paymentFilter, unlinkedOnly, designerFilter, moderatorFilter, feedbackFilter, jobTitleFilter, dateFrom, dateTo, createdFrom, createdTo]
   );
 
-  if (loading || usersLoading) {
+  if (loading || !user) {
     return (
       <div className="space-y-6">
         <Skeleton className="h-12 w-full" />
@@ -468,6 +242,13 @@ export default function MyTasksPage() {
       <div>
         <h1 className="text-2xl sm:text-3xl font-headline font-bold">المهام</h1>
         <p className="text-sm sm:text-base text-muted-foreground">إدارة ومتابعة جميع المهام مع فلاتر وفرز أسرع.</p>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <Button variant="outline" size="sm" onClick={() => { void refresh(); }} disabled={refreshing}>
+          {refreshing ? 'جاري التحديث…' : 'تحديث القائمة'}
+        </Button>
+        {listError && <p role="alert" className="text-sm text-destructive">{listError}</p>}
       </div>
 
       {/* تنبيه: عرض المهام غير المربوطة برسالة دفع فقط */}
@@ -521,9 +302,14 @@ export default function MyTasksPage() {
       {bulkOps.isSelecting && (
         <BulkOperationsToolbar 
           bulkOps={bulkOps} 
-          totalItems={filteredTasks.length} 
-          visibleIds={filteredTasks.map((t) => t.id)} 
-          tasks={filteredTasks}
+          totalItems={totalMatched}
+          visibleIds={paginatedTasks.map((t) => t.id)}
+          tasks={paginatedTasks}
+          selectAllResults={selectAllResults}
+          loadExportTasks={loadExportTasks}
+          disabled={selectionBlocked}
+          selectionRevision={String(list?.generatedAt || '')}
+          onChanged={() => { void refresh(); }}
           designers={designers.map(d => ({ id: d.id, name: d.name }))}
         />
       )}
@@ -762,6 +548,7 @@ export default function MyTasksPage() {
               <Button
                 variant="outline"
                 onClick={bulkOps.toggleSelectMode}
+                disabled={selectionBlocked}
                 className="whitespace-nowrap h-10 sm:h-11 text-sm sm:text-base px-3 sm:px-4"
               >
                 تحديد متعدد
@@ -918,7 +705,8 @@ export default function MyTasksPage() {
                 <div className="absolute top-3 left-3 z-10">
                   <Checkbox
                     checked={bulkOps.selectedIds.has(task.id)}
-                    onCheckedChange={() => bulkOps.toggleSelect(task.id)}
+                    disabled={selectionBlocked}
+                    onCheckedChange={() => { if (!selectionBlocked) bulkOps.toggleSelect(task.id); }}
                     onClick={(e) => e.stopPropagation()}
                   />
                 </div>
@@ -932,7 +720,7 @@ export default function MyTasksPage() {
                   onClick={(e) => {
                     if (bulkOps.isSelecting) {
                       e.preventDefault();
-                      bulkOps.toggleSelect(task.id);
+                      if (!selectionBlocked) bulkOps.toggleSelect(task.id);
                     }
                   }}
                 >
@@ -1086,12 +874,15 @@ export default function MyTasksPage() {
                     {bulkOps.isSelecting && (
                       <th className="px-4 py-3 w-12">
                         <Checkbox
-                          checked={bulkOps.selectedIds.size === paginatedTasks.length && paginatedTasks.length > 0}
+                          checked={paginatedTasks.length > 0 && paginatedTasks.every(task => bulkOps.selectedIds.has(task.id))}
+                          disabled={selectionBlocked}
                           onCheckedChange={(checked) => {
+                            if (selectionBlocked) return;
                             if (checked) {
-                              bulkOps.selectAll(paginatedTasks.map((t) => t.id));
+                              bulkOps.selectAll([...bulkOps.selectedIds, ...paginatedTasks.map((t) => t.id)]);
                             } else {
-                              bulkOps.deselectAll();
+                              const pageIds = new Set(paginatedTasks.map(t => t.id));
+                              bulkOps.selectAll([...bulkOps.selectedIds].filter(id => !pageIds.has(id)));
                             }
                           }}
                         />
@@ -1111,7 +902,7 @@ export default function MyTasksPage() {
                       key={task.id}
                       onClick={() => {
                         if (bulkOps.isSelecting) {
-                          bulkOps.toggleSelect(task.id);
+                          if (!selectionBlocked) bulkOps.toggleSelect(task.id);
                         } else {
                           router.push(`/dashboard/tasks/${task.id}`);
                         }
@@ -1125,7 +916,8 @@ export default function MyTasksPage() {
                         <td className="px-4 py-3">
                           <Checkbox
                             checked={bulkOps.selectedIds.has(task.id)}
-                            onCheckedChange={() => bulkOps.toggleSelect(task.id)}
+                            disabled={selectionBlocked}
+                            onCheckedChange={() => { if (!selectionBlocked) bulkOps.toggleSelect(task.id); }}
                             onClick={(e) => e.stopPropagation()}
                           />
                         </td>
@@ -1191,7 +983,7 @@ export default function MyTasksPage() {
                   key={task.id}
                   onClick={() => {
                     if (bulkOps.isSelecting) {
-                      bulkOps.toggleSelect(task.id);
+                      if (!selectionBlocked) bulkOps.toggleSelect(task.id);
                     } else {
                       router.push(`/dashboard/tasks/${task.id}`);
                     }
@@ -1205,7 +997,8 @@ export default function MyTasksPage() {
                     {bulkOps.isSelecting && (
                       <Checkbox
                         checked={bulkOps.selectedIds.has(task.id)}
-                        onCheckedChange={() => bulkOps.toggleSelect(task.id)}
+                        disabled={selectionBlocked}
+                        onCheckedChange={() => { if (!selectionBlocked) bulkOps.toggleSelect(task.id); }}
                         onClick={(e) => e.stopPropagation()}
                         className="mt-1 h-5 w-5"
                       />
@@ -1366,7 +1159,7 @@ export default function MyTasksPage() {
 
       {/* Results count */}
       <p className="text-center text-sm text-muted-foreground">
-        عرض {paginatedTasks.length} من {filteredTasks.length} مهمة
+        عرض {paginatedTasks.length} من {totalMatched} مهمة
       </p>
 
       {/* Floating Action Button (mobile) */}
