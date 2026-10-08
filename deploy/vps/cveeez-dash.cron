@@ -71,3 +71,5 @@ RUN=/opt/cveeez-dash/cron.sh
 # by Graph reads (throttled to 3 min via a shared Firestore state doc, so an
 # extra caller anywhere is a no-op). Piggybacked on the WhatsApp webhook too.
 */3 * * * *   root $RUN /api/messenger/poll
+
+17 * * * * root $RUN /api/cron/kpi-processor

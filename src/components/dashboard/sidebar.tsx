@@ -79,6 +79,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     { id: 'clients',              label: 'sidebar.clients',              icon: User,              href: '/dashboard/clients',                roles: ['admin', 'team_leader', 'designer_manager', 'moderator_manager'] },
   ] },
   { id: 'team', title: 'sidebar.team', items: [
+    { id: 'kpi', label: 'sidebar.kpi', icon: BarChart3, href: '/dashboard/kpi', roles: ['admin'] },
     { id: 'moderators-live', label: 'sidebar.moderators_live', icon: Activity,      href: '/dashboard/moderators-live', roles: ALL },
     { id: 'moderator-performance', label: 'sidebar.moderators_cockpit',        icon: UserCheck,         href: '/dashboard/moderator-performance',  roles: ['admin', 'team_leader', 'moderator_manager'] },
     { id: 'quality',               label: 'sidebar.quality',                    icon: Star,              href: '/dashboard/quality',                roles: ['admin', 'team_leader', 'moderator_manager', 'moderator'] },

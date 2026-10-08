@@ -1021,5 +1021,9 @@ service cloud.firestore {
       allow read: if isStaff();
       allow write: if false;
     }
+    // Phase 5a: only authenticated server APIs access measurement data.
+    match /reply_events/{docId} { allow read, write: if false; }
+    match /kpi_daily/{docId} { allow read, write: if false; }
+    match /kpi_cursor/{docId} { allow read, write: if false; }
   }
 }

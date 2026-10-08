@@ -385,6 +385,7 @@ export const translations: Record<Language, Record<string, string>> = {
     // Sidebar
     'sidebar.conversations': 'المحادثات',
     'sidebar.sales': 'المبيعات والمهام',
+    'sidebar.kpi': 'مؤشرات الأداء',
     'sidebar.team': 'الفريق والأداء',
     'sidebar.daily_profits': 'الأرباح اليومية',
     'sidebar.sms_payments': 'مدفوعات SMS',
