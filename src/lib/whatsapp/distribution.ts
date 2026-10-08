@@ -13,10 +13,14 @@ export async function findBestModerator(
   // it: a moderator's unread count has to be measured against the SAME channel they
   // are about to receive another conversation on.
   convCollection: string = 'whatsapp_conversations',
+  // Moderators who must not receive this conversation — e.g. the one escalation is taking
+  // it away from. Without this the rotation could hand it straight back to them.
+  opts: { excludeUids?: readonly string[] } = {},
 ): Promise<{ id: string; name: string; isAi?: boolean } | null> {
   const db = getDb();
   const settings = await getDistributionSettings();
   if (!settings.distributionEnabled) return null;
+  const excluded = new Set((opts.excludeUids ?? []).filter(Boolean));
 
   const usersSnap = await db.collection('users')
     .where('isActive', '==', true)
@@ -44,6 +48,7 @@ export async function findBestModerator(
       if (!shift) return { shift: null as string | null, list: [] };
       const list = usersSnap.docs
         .filter(doc => !doc.data().isTrainee)
+        .filter(doc => !excluded.has(doc.id) && !excluded.has(String(doc.data().uid || '')))
         .filter(brandOk)
         .filter(doc => {
           const schedule = doc.data()?.shiftSchedule;

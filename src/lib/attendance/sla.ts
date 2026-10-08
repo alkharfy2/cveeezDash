@@ -16,10 +16,18 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { businessYmd } from '@/lib/tz';
 import { getShiftConfig, getCurrentShiftSlot, getOnShiftModerators } from '@/lib/shift-service';
 import { sendPushToUsers } from '@/lib/push-fcm';
-import { sendWahaText } from '@/lib/gateway/waha-client';
+import { sendOwnerWhatsApp, sendStaffWhatsApp } from '@/lib/notify/staff-sender';
 import { getAttendanceSettings } from './settings-service';
 import { ATTENDANCE_COLLECTION, type EmployeeAttendanceStatus } from './employee-checkin';
-import { resolveAttendanceSession } from './resolve-session';
+
+/**
+ * الخطين الرسميين. برومبت ماستر دخل نموذج الملكية والتوزيع زي سيفيز (official-line.ts)،
+ * فعميله المستني نفس الغلطة — ولينكه لازم يفتح على نفس الخط (`&channel=`).
+ */
+const SLA_LINES = [
+  { collection: 'whatsapp_conversations', channelParam: '', label: '' },
+  { collection: 'sales_whatsapp_conversations', channelParam: '&channel=promptmaster', label: ' · برومبت ماستر' },
+] as const;
 
 export const SLA_COUNTER_COLLECTION = 'sla_violations';
 export const slaCounterId = (monthKey: string, uid: string) => `${monthKey}_${uid}`;
@@ -75,13 +83,43 @@ export async function runSlaSweep(): Promise<SlaSweepResult> {
   });
   if (checkedIn.size === 0) return { skipped: 'nobody-checked-in' };
 
+  // أرقام الموظفين اللي هيوصلهم تنبيه واتساب — قراءة واحدة مجمّعة. الكمبيوتر مابيستقبلش
+  // إشعارات الـpush، فالواتساب هو الطريقة الوحيدة اللي التنبيه بيوصل بيها فعلًا.
+  const staffSnaps = await db.getAll(...[...checkedIn].map((uid) => db.collection('users').doc(uid)));
+  const phoneOf = new Map(staffSnaps.map((s) => [s.id, String(s.data()?.phoneNumber || '')]));
+
+  const total: Required<Pick<SlaSweepResult, 'scanned' | 'warned' | 'escalated'>> = { scanned: 0, warned: 0, escalated: 0 };
+  for (const line of SLA_LINES) {
+    const r = await sweepLine(line, { nowMs, warnMs, escalateMs, monthKey, checkedIn, phoneOf });
+    total.scanned += r.scanned;
+    total.warned += r.warned;
+    total.escalated += r.escalated;
+  }
+  return total;
+}
+
+interface SweepContext {
+  nowMs: number;
+  warnMs: number;
+  escalateMs: number;
+  monthKey: string;
+  checkedIn: ReadonlySet<string>;
+  phoneOf: ReadonlyMap<string, string>;
+}
+
+/** لفّة خط رسمي واحد: تنبيه الموظف عند `slaWarnMinutes`، وتصعيد + مخالفة عند `slaEscalateMinutes`. */
+async function sweepLine(
+  line: (typeof SLA_LINES)[number],
+  ctx: SweepContext,
+): Promise<{ scanned: number; warned: number; escalated: number }> {
+  const db = getAdminDb();
   // نفس الاستعلام المستخدم في shift-escalation (الفهرس موجود): محادثات نشطة آخر
   // رسالة فيها داخلة ومر عليها أكتر من مدة التنبيه.
-  const convs = await db.collection('whatsapp_conversations')
+  const convs = await db.collection(line.collection)
     .where('status', '==', 'active')
     .where('lastMessageDirection', '==', 'inbound')
-    .where('lastMessageAt', '<', Timestamp.fromMillis(nowMs - warnMs))
-    .where('lastMessageAt', '>', Timestamp.fromMillis(nowMs - MAX_AGE_MS))
+    .where('lastMessageAt', '<', Timestamp.fromMillis(ctx.nowMs - ctx.warnMs))
+    .where('lastMessageAt', '>', Timestamp.fromMillis(ctx.nowMs - MAX_AGE_MS))
     .orderBy('lastMessageAt', 'asc')
     .limit(SCAN_LIMIT)
     .get();
@@ -97,16 +135,17 @@ export async function runSlaSweep(): Promise<SlaSweepResult> {
       // مسندة لموظف حقيقي، مش للـAI، والموظف على شيفته ومسجّل حضور.
       if (!owner || owner === 'AI') continue;
       if (data.assignedToAi === true) continue;
-      if (!checkedIn.has(owner)) continue;
+      if (!ctx.checkedIn.has(owner)) continue;
 
       const lastMs = (data.lastMessageAt as Timestamp | undefined)?.toMillis?.() ?? 0;
       if (lastMs <= 0) continue;
-      const waited = nowMs - lastMs;
+      const waited = ctx.nowMs - lastMs;
       const waitedMinutes = Math.round(waited / MIN);
 
       const clientName = (data.clientName as string) || (data.clientPhone as string) || 'عميل';
+      const link = `/dashboard/whatsapp?conversation=${conv.id}${line.channelParam}`;
 
-      if (waited >= escalateMs) {
+      if (waited >= ctx.escalateMs) {
         // العلامة بتتحط في معاملة على مستند المحادثة نفسه: كده لفّتين متوازيتين
         // (أو إعادة تشغيل الكرون) مش هيسجّلوا نفس المخالفة مرتين.
         const claimed = await db.runTransaction(async (tx) => {
@@ -121,24 +160,32 @@ export async function runSlaSweep(): Promise<SlaSweepResult> {
         });
         if (!claimed) continue;
 
-        await recordViolation(monthKey, owner, String(data.assignedModeratorName || ''), {
+        await recordViolation(ctx.monthKey, owner, String(data.assignedModeratorName || ''), {
           conversationId: conv.id,
           clientName,
           waitedMinutes,
-          atMs: nowMs,
+          atMs: ctx.nowMs,
         });
 
         await sendPushToUsers({
           userIds: [owner],
           includeAdmins: true,
-          title: '🚨 تصعيد: عميل مستني رد',
+          title: `🚨 تصعيد: عميل مستني رد${line.label}`,
           body: `${clientName} مستني بقاله ${waitedMinutes} دقيقة — اتسجّلت مخالفة.`,
           conversationId: conv.id,
           event: 'whatsapp_escalation',
-          link: `/dashboard/whatsapp?conversation=${conv.id}`,
+          link,
         });
 
-        await notifyOwnerWhatsapp(settings.slaOwnerWhatsapp, data.assignedModeratorName as string | undefined, clientName, waitedMinutes);
+        // فشل الواتساب مابيمنعش تسجيل المخالفة — اتسجّلت فوق، والمُرسِل مابيرميش.
+        await sendOwnerWhatsApp(
+          `🚨 تصعيد تأخير رد${line.label}\n` +
+            `الموظف: ${String(data.assignedModeratorName || '') || 'غير محدد'}\n` +
+            `العميل: ${clientName}\n` +
+            `مستني: ${waitedMinutes} دقيقة\n` +
+            `اتسجّلت مخالفة على الموظف.`,
+          { kind: 'sla_escalation', ref: conv.id },
+        );
         escalated++;
         continue;
       }
@@ -149,15 +196,25 @@ export async function runSlaSweep(): Promise<SlaSweepResult> {
       await conv.ref.update({ slaWarnedForMs: lastMs });
       await sendPushToUsers({
         userIds: [owner],
-        title: '⏰ عميل مستني ردك',
+        title: `⏰ عميل مستني ردك${line.label}`,
         body: `${clientName} بقاله ${waitedMinutes} دقيقة من غير رد.`,
         conversationId: conv.id,
         event: 'whatsapp_escalation',
-        link: `/dashboard/whatsapp?conversation=${conv.id}`,
+        link,
       });
+      // نفس التنبيه على واتساب الموظف — ده اللي كانت مسودة 6 أكتوبر (post-reply-alerts)
+      // عايزاه، بس من غير نظام موازي بيكرر التصعيد للإدارة.
+      await sendStaffWhatsApp(
+        ctx.phoneOf.get(owner),
+        `⏰ عميل مستني ردك${line.label}\n` +
+          `العميل: ${clientName}\n` +
+          `بقاله: ${waitedMinutes} دقيقة من غير رد\n` +
+          `افتح الداش بورد ورد عليه.`,
+        { kind: 'sla_warn', ref: conv.id, uid: owner },
+      );
       warned++;
     } catch (e) {
-      console.error('[sla-sweep] per-conversation error', conv.id, e);
+      console.error('[sla-sweep] per-conversation error', line.collection, conv.id, e);
     }
   }
 
@@ -210,30 +267,3 @@ export async function readSlaCount(monthKey: string, uid: string): Promise<{ cou
   return { count: Math.max(0, Number(d.count) || 0), recent };
 }
 
-async function notifyOwnerWhatsapp(
-  number: string,
-  moderatorName: string | undefined,
-  clientName: string,
-  waitedMinutes: number,
-): Promise<void> {
-  if (!number) return; // مش متظبط → الإشعار لوحده كفاية
-  try {
-    const digits = number.replace(/\D/g, '');
-    if (!digits) return;
-    // بالرقم مش بالاسم المخزّن — الاسم بيبقى قديم مع كل إعادة إضافة للرقم (شوف resolve-session.ts).
-    const session = await resolveAttendanceSession();
-    if (!session) return;
-    await sendWahaText(
-      session,
-      digits,
-      `🚨 تصعيد تأخير رد\n` +
-        `الموظف: ${moderatorName || 'غير محدد'}\n` +
-        `العميل: ${clientName}\n` +
-        `مستني: ${waitedMinutes} دقيقة\n` +
-        `اتسجّلت مخالفة على الموظف.`,
-    );
-  } catch (e) {
-    // فشل الواتساب مش المفروض يمنع تسجيل المخالفة — دي اتسجّلت قبل السطر ده.
-    console.error('[sla-sweep] owner whatsapp failed', e);
-  }
-}

@@ -37,10 +37,9 @@ export default function ModeratorsCockpitPage() {
   const router = useRouter();
 
   const [month, setMonth] = useState<string>(() => cairoYm());
-  const [data, setData] = useState<CockpitResponse | null>(null);
-  const [prev, setPrev] = useState<CockpitResponse | null>(null);
+  const [snapshot, setSnapshot] = useState<{ key: string; current: CockpitResponse; previous: CockpitResponse | null } | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ key: string; message: string } | null>(null);
   const [selected, setSelected] = useState<string>('');
   const [tab, setTab] = useState('company');
   // ضغطتين سريعتين على «الشهر اللي قبله» = طلبين متوازيين؛ لو الأقدم رجع آخر واحد كان
@@ -48,12 +47,24 @@ export default function ModeratorsCockpitPage() {
   const reqSeq = useRef(0);
 
   const canView = !!user && VIEWER_ROLES.has(user.role ?? '');
+  const requestKey = JSON.stringify([user?.uid ?? '', user?.role ?? '', month]);
+  const keyRef = useRef(requestKey);
+  keyRef.current = requestKey;
+  const data = snapshot?.key === requestKey ? snapshot.current : null;
+  const prev = snapshot?.key === requestKey ? snapshot.previous : null;
+  const currentError = error?.key === requestKey ? error.message : null;
+  useEffect(() => {
+    const initialModerator = new URLSearchParams(window.location.search).get('moderator');
+    if (initialModerator) { setSelected(initialModerator); setTab('one'); }
+  }, []);
   useEffect(() => {
     if (!userLoading && user && !canView) router.replace('/dashboard');
   }, [userLoading, user, canView, router]);
 
   const load = useCallback(async (ym: string, fresh = false) => {
+    if (!canView) return;
     const seq = ++reqSeq.current;
+    const key = requestKey;
     setLoading(true); setError(null);
     const q = fresh ? '&fresh=1' : '';
     try {
@@ -61,22 +72,21 @@ export default function ModeratorsCockpitPage() {
         apiFetch(`/api/moderators/cockpit?month=${ym}${q}`).then(async (r) => { const j = await r.json(); if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`); return j as CockpitResponse; }),
         apiFetch(`/api/moderators/cockpit?month=${shiftMonth(ym, -1)}${q}`).then(async (r) => (r.ok ? (await r.json()) as CockpitResponse : null)).catch(() => null),
       ]);
-      if (seq !== reqSeq.current) return; // طلب أحدث سبقنا
-      setData(cur); setPrev(before);
+      if (seq !== reqSeq.current || keyRef.current !== key) return;
+      if (cur.monthKey !== ym) throw new Error('استجابة الشهر لا تطابق الشهر المطلوب');
+      setSnapshot({ key, current: cur, previous: before?.monthKey === shiftMonth(ym, -1) ? before : null });
       setSelected((s) => (s && cur.moderators.some((m) => m.uid === s) ? s : (cur.moderators[0]?.uid ?? '')));
     } catch (e) {
-      if (seq !== reqSeq.current) return;
-      setError(e instanceof Error ? e.message : 'تعذّر تحميل البيانات');
-    } finally { if (seq === reqSeq.current) setLoading(false); }
-  }, []);
+      if (seq !== reqSeq.current || keyRef.current !== key) return;
+      setError({ key, message: e instanceof Error ? e.message : 'تعذّر تحميل البيانات' });
+    } finally { if (seq === reqSeq.current && keyRef.current === key) setLoading(false); }
+  }, [canView, requestKey]);
 
-  useEffect(() => { if (canView) void load(month); }, [canView, month, load]);
+  useEffect(() => { if (canView) void load(month); return () => { reqSeq.current++; }; }, [canView, month, load]);
 
   const prevByUid = useMemo(() => new Map((prev?.moderators ?? []).map((m) => [m.uid, m])), [prev]);
   const current = data?.moderators.find((m) => m.uid === selected) ?? null;
   const isCurrentMonth = month === cairoYm();
-  // الاسم في الهيدر بيتغيّر فورًا، فالأرقام القديمة لازم تبان «قديمة» لحد ما الجديدة توصل.
-  const stale = loading && !!data && data.monthKey !== month;
   const admin = !!data?.payVisible;
   const inactivePaid = (data?.moderators ?? []).filter((m) => m.paidWhileInactive);
   const pick = (uid: string) => { setSelected(uid); setTab('one'); };
@@ -106,8 +116,8 @@ export default function ModeratorsCockpitPage() {
         </div>
       </div>
 
-      {error && (
-        <Card className="border-rose-300 bg-rose-50/50 dark:border-rose-900 dark:bg-rose-950/20"><CardContent className="flex items-center gap-2 p-4 text-sm text-rose-700 dark:text-rose-300"><AlertTriangle className="h-4 w-4" /> {error}</CardContent></Card>
+      {currentError && (
+        <Card className="border-rose-300 bg-rose-50/50 dark:border-rose-900 dark:bg-rose-950/20"><CardContent className="flex items-center gap-2 p-4 text-sm text-rose-700 dark:text-rose-300"><AlertTriangle className="h-4 w-4" /> {currentError}{data && ' — الأرقام من آخر تحميل ناجح، ولم يتم تأكيد تحديثها.'}</CardContent></Card>
       )}
 
       {admin && inactivePaid.length > 0 && (
@@ -120,7 +130,7 @@ export default function ModeratorsCockpitPage() {
         </div>
       )}
 
-      {loading && !data ? (
+      {!data && !currentError ? (
         <div className="space-y-4">
           <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> بنجمّع الشهر من المهام والمحادثات والحضور والمرتبات — ثواني…</p>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-[124px] rounded-xl" />)}</div>
@@ -128,7 +138,8 @@ export default function ModeratorsCockpitPage() {
           <Skeleton className="h-72 rounded-xl" />
         </div>
       ) : data && (
-        <div className={cn('transition-opacity duration-300', stale && 'pointer-events-none animate-pulse opacity-60')}>
+        <div className="space-y-3">
+          <p className="text-xs text-muted-foreground">الردود والمحادثات التي شارك فيها المودريتور تثبت النشاط المسجل. البيع وتكلفة العملاء الجدد مؤشرات تجارية منفصلة، ولا تثبت وحدها جودة العمل أو التقصير.</p>
           <Tabs value={tab} onValueChange={setTab}>
             <TabsList className="grid w-full grid-cols-3 sm:w-auto sm:inline-grid">
               <TabsTrigger value="company">الشركة</TabsTrigger>

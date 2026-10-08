@@ -1,6 +1,75 @@
 {
   "indexes": [
     {
+      "_comment": "AI hand-back cron: AI-held threads with a customer waiting (src/app/api/cron/ai-distribution).",
+      "collectionGroup": "whatsapp_conversations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "lastMessageDirection", "order": "ASCENDING" },
+        { "fieldPath": "assignedToAi", "order": "ASCENDING" },
+        { "fieldPath": "lastMessageAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "_comment": "Chat message deltas: changes since the last poll, including delivery status and downloaded media.",
+      "collectionGroup": "whatsapp_messages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "conversationId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "updatedAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "gateway_messages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "conversationId",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "updatedAt",
+          "order": "DESCENDING"
+        }
+      ]
+    },
+    {
+      "_comment": "Ownership handoff: read only recent unread candidates; date first also prevents scanning lifetime unread index entries.",
+      "collectionGroup": "whatsapp_conversations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "lastMessageAt",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unreadCount",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
+      "collectionGroup": "sales_whatsapp_conversations",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "lastMessageAt",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "unreadCount",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "_comment": "Campaigns page: per-campaign task stats bounded by the date pickers. Without this the page falls back to reading every task the campaign ever had and filtering client-side.",
       "collectionGroup": "tasks",
       "queryScope": "COLLECTION",

@@ -51,16 +51,13 @@ export async function markConversationRead(conversationId: string, collection = 
   });
 }
 
-export async function assignModerator(
-  conversationId: string,
-  moderatorId: string,
-  moderatorName: string,
-  // The PromptMaster official line keeps its threads in sales_whatsapp_conversations
-  // and follows the exact same ownership rules (official-line.ts).
-  collection = 'whatsapp_conversations',
-): Promise<void> {
-  const db = getDb();
-  await db.collection(collection).doc(conversationId).update({
+/**
+ * The fields every "give this conversation to a person" write must set. Exported so
+ * transactional assignment paths (escalation, AI hand-back) write exactly the same
+ * thing as assignModerator instead of a drifting copy.
+ */
+export function moderatorAssignmentFields(moderatorId: string, moderatorName: string): Record<string, unknown> {
+  return {
     assignedModerator: moderatorId,
     assignedModeratorName: moderatorName,
     // Handing a conversation to a person means the AI no longer owns it. Every caller
@@ -79,7 +76,40 @@ export async function assignModerator(
     coverageSince: null,
     coveredBy: [],
     updatedAt: Timestamp.now(),
-  });
+  };
+}
+
+/** The fields for handing a conversation to the AI (coverage cleared like a human hand-off). */
+export function aiAssignmentFields(): Record<string, unknown> {
+  return {
+    assignedToAi: true,
+    assignedModerator: 'AI',
+    assignedModeratorName: 'AI',
+    needsCoverage: false,
+    coverageSince: null,
+    coveredBy: [],
+    updatedAt: Timestamp.now(),
+  };
+}
+
+export async function assignModerator(
+  conversationId: string,
+  moderatorId: string,
+  moderatorName: string,
+  // The PromptMaster official line keeps its threads in sales_whatsapp_conversations
+  // and follows the exact same ownership rules (official-line.ts).
+  collection = 'whatsapp_conversations',
+): Promise<void> {
+  const db = getDb();
+  await db.collection(collection).doc(conversationId).update(moderatorAssignmentFields(moderatorId, moderatorName));
+}
+
+export async function assignToAi(
+  conversationId: string,
+  collection = 'whatsapp_conversations',
+): Promise<void> {
+  const db = getDb();
+  await db.collection(collection).doc(conversationId).update(aiAssignmentFields());
 }
 
 export async function setConversationAiPaused(conversationId: string, paused: boolean, collection = 'whatsapp_conversations'): Promise<void> {

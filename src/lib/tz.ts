@@ -6,6 +6,13 @@
 import type { DayOfWeek } from './shift-types';
 
 export const BUSINESS_TZ = 'Africa/Cairo';
+const DAY_MS = 24 * 60 * 60_000;
+const businessDateFormatter = new Intl.DateTimeFormat('en-US', {
+  timeZone: BUSINESS_TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+});
+// Date boundaries never depend on the caller's milliseconds. A bounded memo
+// also keeps resolving a DST boundary from repeating on every dashboard poll.
+const dayStarts = new Map<number, number>();
 
 /**
  * Offset (ms) of `tz` from UTC at instant `at` — i.e. wall-clock-as-UTC minus
@@ -26,16 +33,47 @@ function tzOffsetMs(tz: string, at: number): number {
     Number(parts.year), Number(parts.month) - 1, Number(parts.day),
     Number(parts.hour), Number(parts.minute), Number(parts.second),
   );
-  return asUtc - at;
+  // Intl's seconds formatter drops milliseconds. Subtracting the unrounded
+  // input accidentally made the offset, and therefore midnight, vary per call.
+  return asUtc - Math.floor(at / 1000) * 1000;
 }
 
-/** Epoch ms for the start (00:00) of the current Cairo calendar day. */
+function wallDateUtc(at: number): number {
+  const parts = businessDateFormatter.formatToParts(new Date(at))
+    .reduce<Record<string, string>>((values, part) => {
+      if (part.type !== 'literal') values[part.type] = part.value;
+      return values;
+    }, {});
+  return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
+}
+
+function startOfBusinessDate(midnightAsUtc: number): number {
+  if (!Number.isFinite(midnightAsUtc)) throw new RangeError('Invalid time value');
+  const cached = dayStarts.get(midnightAsUtc);
+  if (cached !== undefined) return cached;
+  // Cairo's calendar dates advance monotonically, including the fall rollback
+  // (23:00 repeats on the previous day). Search the actual date boundary rather
+  // than assuming the offset at noon also applies to midnight. On the spring
+  // transition there is no 00:00: the calendar date starts at 01:00 instead.
+  let before = midnightAsUtc - DAY_MS;
+  let after = midnightAsUtc + DAY_MS;
+  while (after - before > 1) {
+    const middle = Math.floor(before + (after - before) / 2);
+    if (wallDateUtc(middle) >= midnightAsUtc) after = middle;
+    else before = middle;
+  }
+  dayStarts.set(midnightAsUtc, after);
+  if (dayStarts.size > 128) dayStarts.delete(dayStarts.keys().next().value!);
+  return after;
+}
+
+/** Earliest instant in the current Cairo calendar day (01:00 if DST skips 00:00). */
 export function businessStartOfDayMs(at: number = Date.now()): number {
   const off = tzOffsetMs(BUSINESS_TZ, at);
   // Shift so the UTC fields of `local` equal the Cairo wall clock.
   const local = new Date(at + off);
   const midnightAsUtc = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), 0, 0, 0);
-  return midnightAsUtc - off;
+  return startOfBusinessDate(midnightAsUtc);
 }
 
 /** "14:30" in Cairo time (24h, Latin digits). Returns '—' for empty/invalid. */
@@ -53,12 +91,18 @@ export function businessYmd(ms: number = Date.now()): string {
   }).format(new Date(ms));
 }
 
-/** Epoch ms for 00:00 Cairo of a given "YYYY-MM-DD" calendar date. */
+/** Earliest instant in a given Cairo "YYYY-MM-DD" calendar date. */
 export function businessStartOfDayMsForYmd(ymd: string): number {
   const [y, m, d] = ymd.split('-').map(Number);
-  // Noon UTC is always inside the same Cairo calendar date, so this resolves to
-  // that date's Cairo midnight regardless of the ±2/3h offset.
-  return businessStartOfDayMs(Date.UTC(y, m - 1, d, 12));
+  return startOfBusinessDate(Date.UTC(y, m - 1, d));
+}
+
+/** Cairo wall-clock hour (0–23) at `ms`. DST-aware. */
+export function businessHour(ms: number = Date.now()): number {
+  const hour = new Intl.DateTimeFormat('en-US', {
+    timeZone: BUSINESS_TZ, hour: '2-digit', hourCycle: 'h23',
+  }).format(new Date(ms));
+  return Number(hour) % 24;
 }
 
 /** Cairo weekday ('sunday'…'saturday') for the calendar day containing `ms`. */

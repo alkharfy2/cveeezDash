@@ -45,8 +45,8 @@ let db: ReturnType<typeof getFirestore> | null = null;
  * Firestore-touching route pays this, including the message send path.
  *
  * Safe here because `preferRest` only falls back to gRPC for real-time listeners, and
- * there are no onSnapshot calls anywhere in src/lib or src/app/api — the server only
- * ever does one-shot reads, writes and transactions.
+ * most server paths use one-shot reads, writes and transactions. Shared dashboard
+ * query caches use real-time listeners and automatically fall back to gRPC.
  *
  * `settings()` throws if the instance has already been used (or configured), and the
  * same Firestore instance is shared with getAdminDb(), so this is both guarded by a

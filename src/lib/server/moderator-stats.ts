@@ -13,6 +13,23 @@
 
 import { Firestore, Timestamp } from 'firebase-admin/firestore';
 import { pipelineStage } from '@/lib/whatsapp/pipeline-stage';
+import { isHumanSender } from '@/lib/whatsapp/ownership';
+
+export const MODERATOR_STATS_SCHEMA_VERSION = 2;
+export const PERFORMANCE_CHANNELS = ['whatsapp', 'sales_whatsapp', 'gateway', 'messenger'] as const;
+const CHANNEL_COLLECTIONS = PERFORMANCE_CHANNELS.map(channel => ({
+  channel, messages: `${channel}_messages`, conversations: `${channel}_conversations`,
+}));
+
+/** Provider success and a human UID are evidence; a queued/legacy unknown send is not. */
+export function isSuccessfulHumanReply(message: Record<string, unknown>, moderators?: ReadonlySet<string>): boolean {
+  const uid = typeof message.sentBy === 'string' ? message.sentBy : '';
+  const metadata = message.metadata as { campaignName?: unknown } | null | undefined;
+  return message.direction === 'outbound' && (!moderators || moderators.has(uid))
+    && isHumanSender(uid, message.automated === true)
+    && !metadata?.campaignName && !message.campaignName
+    && ['sent', 'delivered', 'read'].includes(String(message.status || '').toLowerCase());
+}
 
 export const LATE_THRESHOLD_SEC = 30 * 60; // 30 minutes
 export const UPSELL_THRESHOLD = 250;       // ATS base-price proxy
@@ -44,6 +61,17 @@ export interface ModDayStats {
   ratingGood: number;
   ratingPoor: number;
   ratingTotal: number;
+  isActive?: boolean;
+  assignedConversations?: number;
+  unansweredConversations?: number;
+  msgsOfficial?: number;
+  msgsSales?: number;
+  msgsGateway?: number;
+  msgsMessenger?: number;
+  responseUnmeasured?: number;
+  /** Channel-qualified IDs allow exact unions across days instead of summing repeats. */
+  conversationKeys?: string[];
+  assignedConversationKeys?: string[];
 }
 
 // In-memory aggregate: ModDayStats + raw response times (kept only in the live path so
@@ -59,6 +87,10 @@ export interface ModRow {
   conversations: number; activeConvs: number; msgsReplied: number;
   ratingExcellent: number; ratingGood: number; ratingPoor: number; noRating: number;
   ratingTotal: number; ratingCoverage: number;
+  isActive: boolean;
+  assignedConversations: number; unansweredConversations: number;
+  msgsOfficial: number; msgsSales: number; msgsGateway: number; msgsMessenger: number;
+  responseUnmeasured: number;
 }
 
 export interface ModeratorResponse {
@@ -132,21 +164,22 @@ function emptyAgg(uid: string, name: string): ModAgg {
     lateCount: 0, respCount: 0, respBuckets: [0, 0, 0, 0, 0, 0],
     ratingExcellent: 0, ratingGood: 0, ratingPoor: 0, ratingTotal: 0,
     responseTimes: [],
+    isActive: true, assignedConversations: 0, unansweredConversations: 0,
+    msgsOfficial: 0, msgsSales: 0, msgsGateway: 0, msgsMessenger: 0,
+    responseUnmeasured: 0, conversationKeys: [], assignedConversationKeys: [],
   };
 }
 
-// Load the active moderators into a fresh aggregate map (seeded with zeros) so every
-// active moderator appears even with no activity in the range — matches the live view.
+// Historical work must survive deactivation. Keep the legacy export name for callers.
 export async function loadActiveModerators(db: Firestore): Promise<Map<string, ModAgg>> {
   const modSnap = await db.collection('users')
     .where('role', '==', 'moderator')
-    .where('isActive', '==', true)
     .get();
   const mods = new Map<string, ModAgg>();
   for (const d of modSnap.docs) {
     const data = d.data();
     const uid = (data.uid as string) || d.id;
-    mods.set(uid, emptyAgg(uid, (data.name as string) || (data.email as string) || uid));
+    mods.set(uid, { ...emptyAgg(uid, (data.name as string) || (data.email as string) || uid), isActive: data.isActive !== false });
   }
   return mods;
 }
@@ -171,7 +204,7 @@ interface RawAggregation {
 // Core scan — identical to the original endpoint logic, parameterised by [startMs, endMs].
 export async function aggregateRaw(db: Firestore, startMs: number, endMs: number): Promise<RawAggregation> {
   const startTs = Timestamp.fromMillis(startMs);
-  const endTs = Timestamp.fromMillis(endMs);
+  const endExclusiveTs = Timestamp.fromMillis(endMs + 1);
 
   const mods = await loadActiveModerators(db);
   const modUids = new Set(mods.keys());
@@ -186,7 +219,7 @@ export async function aggregateRaw(db: Firestore, startMs: number, endMs: number
   // 2) Tasks
   const quality: AggQuality = { tasksScanned: 0, tasksUnattributed: 0, buyers: 0 };
   const tasksSnap = await db.collection('tasks')
-    .where('createdAt', '>=', startTs).where('createdAt', '<=', endTs).get();
+    .where('createdAt', '>=', startTs).where('createdAt', '<', endExclusiveTs).get();
   for (const d of tasksSnap.docs) {
     const t = d.data();
     quality.tasksScanned++;
@@ -212,67 +245,86 @@ export async function aggregateRaw(db: Firestore, startMs: number, endMs: number
     cell.revenue += total;
   }
 
-  // 3) Pipeline — من **المحادثات** مش من مجموعة `leads` (اتشالت، أغسطس 2026).
-  //
-  // القديم كان بيقرا `leads` ويعمل `if (!uid) continue`. المقاس على الإنتاج:
-  // 1,268 من 1,423 lead كان `assignedModerator` فيهم **فاضي**، فالشرط ده كان
-  // بيتخطى 89% منهم — وعشان كده `pipeline` و`converted` كانوا **صفر لكل
-  // مودريتور** في كل التقارير. وحتى الـ11% الباقيين مكانوش بيمثلوا غير 14% من
-  // العملاء أصلاً.
-  //
-  // دلوقتي المصدر هو المحادثة نفسها: `assignedModerator` عليها بيتكتب من مسار
-  // التوزيع، والمرحلة بتتشتق (`pipelineStage`). التغطية 100% بحكم البناء.
-  //
-  // القراءة بتستخدم نفس استعلام المحادثات في الخطوة (4) تحت — بس هي بتفلتر على
-  // `firstMessageAt` وإحنا محتاجين اللي **اتباعوا** في الفترة كمان، فبنعدّ من
-  // نفس الـsnapshot بدل استعلام تاني.
-  //
-  // ملاحظة: `converted` هنا = محادثات مرحلتها 'sold'. `buyers` فوق بيتحسب من
-  // التاسكات المدفوعة. الرقمين ممكن يفرقوا شوية (بيع بلا تاسك، أو تاسك بلا
-  // محادثة مربوطة) وده مقصود — مش نفس السؤال.
-
-  // 4) Conversations (response time / late / active)
-  const convSnap = await db.collection('whatsapp_conversations')
-    .where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<=', endTs).get()
-    .catch(() => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] }));
-  for (const d of convSnap.docs) {
-    const c = d.data();
-    const uid = c.assignedModerator as string;
-    const agg = uid ? mods.get(uid) : undefined;
-    if (!agg) continue;
-    agg.conversations++;
-    if (c.status === 'active') agg.activeConvs++;
-    const rt = Number(c.responseTimeSeconds) || 0;
-    if (rt > 0) {
-      agg.responseTimes.push(rt);
-      if (rt > LATE_THRESHOLD_SEC) agg.lateCount++;
+  // Count WORK from genuine human message evidence, including old conversations,
+  // buyers and nonbuyers on every channel. Assignment is a separate lead cohort.
+  // Read the first UTC day's preceding context once (<=24h), never one history query
+  // per conversation. Latency across UTC midnight remains explicitly unmeasured.
+  const contextStart = Timestamp.fromMillis(Date.parse(`${dayKey(startMs)}T00:00:00.000Z`));
+  const worked = new Map<string, Set<string>>([...mods.keys()].map(uid => [uid, new Set()]));
+  const snapshots = await Promise.all(CHANNEL_COLLECTIONS.map(async source => ({
+    ...source,
+    conversationsSnapshot: await db.collection(source.conversations)
+      .where('firstMessageAt', '>=', startTs).where('firstMessageAt', '<', endExclusiveTs).get(),
+    messagesSnapshot: await db.collection(source.messages)
+      .where('timestamp', '>=', contextStart).where('timestamp', '<', endExclusiveTs).get(),
+  })));
+  for (const source of snapshots) {
+    const repliedThreads = new Set<string>();
+    const pending = new Map<string, number>();
+    const firstHumanSeen = new Set<string>();
+    const ordered = [...source.messagesSnapshot.docs].sort((a, b) => toMs(a.data().timestamp) - toMs(b.data().timestamp) || a.id.localeCompare(b.id));
+    for (const document of ordered) {
+      const message = document.data();
+      const ms = toMs(message.timestamp);
+      const conversation = String(message.conversationId || '');
+      if (!conversation || !ms) continue;
+      const key = `${source.channel}:${conversation}`;
+      const dailyKey = `${dayKey(ms)}:${key}`;
+      if (message.direction === 'inbound') {
+        if (!pending.has(dailyKey)) pending.set(dailyKey, ms);
+        continue;
+      }
+      const uid = String(message.sentBy || '');
+      if (!isSuccessfulHumanReply(message)) continue;
+      const waitingSince = pending.get(dailyKey);
+      const firstHuman = !firstHumanSeen.has(dailyKey);
+      firstHumanSeen.add(dailyKey);
+      pending.delete(dailyKey);
+      // Pre-range context can establish/clear a wait but never add to range totals.
+      if (ms < startMs || ms >= endMs + 1) continue;
+      if (!modUids.has(uid)) continue;
+      repliedThreads.add(conversation);
+      worked.get(uid)!.add(key);
+      const agg = mods.get(uid)!;
+      agg.msgsReplied++;
+      if (source.channel === 'whatsapp') agg.msgsOfficial!++;
+      else if (source.channel === 'sales_whatsapp') agg.msgsSales!++;
+      else if (source.channel === 'gateway') agg.msgsGateway!++;
+      else agg.msgsMessenger!++;
+      touchDaily(dayKey(ms), uid).msgs++;
+      if (waitingSince !== undefined) {
+        const seconds = Math.max(0, (ms - waitingSince) / 1000);
+        agg.responseTimes.push(seconds);
+        if (seconds > LATE_THRESHOLD_SEC) agg.lateCount++;
+      } else if (firstHuman) {
+        agg.responseUnmeasured!++;
+      }
     }
-    // Pipeline + conversion (كان بيتقرا من `leads` وبيطلع صفر للكل — شوف (3) فوق).
-    agg.pipeline++;
-    if (pipelineStage(c as Parameters<typeof pipelineStage>[0]) === 'sold') {
-      agg.converted++;
-      touchDaily(dayKey(toMs(c.firstMessageAt)), uid).converted++;
+    for (const document of source.conversationsSnapshot.docs) {
+      const conversation = document.data();
+      const uid = String(conversation.ownerModerator || conversation.assignedModerator || '');
+      const agg = mods.get(uid);
+      if (!agg) continue;
+      agg.assignedConversations!++;
+      agg.assignedConversationKeys!.push(`${source.channel}:${document.id}`);
+      if (!repliedThreads.has(document.id)) agg.unansweredConversations!++;
+      if (conversation.status === 'active') agg.activeConvs++;
+      agg.pipeline++;
+      if (pipelineStage(conversation as Parameters<typeof pipelineStage>[0]) === 'sold') {
+        agg.converted++;
+        touchDaily(dayKey(toMs(conversation.firstMessageAt)), uid).converted++;
+      }
     }
   }
-
-  // 5) Outbound messages -> per-moderator reply count (AI senders excluded: not mod uids).
-  const msgSnap = await db.collection('whatsapp_messages')
-    .where('timestamp', '>=', startTs).where('timestamp', '<=', endTs).get()
-    .catch(() => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] }));
-  for (const d of msgSnap.docs) {
-    const m = d.data();
-    if (m.direction !== 'outbound') continue;
-    const uid = m.sentBy as string;
-    if (!uid || !modUids.has(uid)) continue;
-    const agg = mods.get(uid)!;
-    agg.msgsReplied++;
-    touchDaily(dayKey(toMs(m.timestamp)), uid).msgs++;
+  for (const [uid, keys] of worked) {
+    const aggregate = mods.get(uid)!;
+    aggregate.conversationKeys = [...keys].sort();
+    aggregate.conversations = keys.size;
   }
 
   // 6) Feedback ratings
   const fbSnap = await db.collection('whatsapp_feedback')
-    .where('createdAt', '>=', startTs).where('createdAt', '<=', endTs).get()
-    .catch(() => ({ docs: [] as FirebaseFirestore.QueryDocumentSnapshot[] }));
+    .where('createdAt', '>=', startTs).where('createdAt', '<', endExclusiveTs).get();
   for (const d of fbSnap.docs) {
     const f = d.data();
     const uid = f.assignedModerator as string;
@@ -330,6 +382,12 @@ export function buildResponse(
       noRating: Math.max(0, a.conversations - a.ratingTotal),
       ratingTotal: a.ratingTotal,
       ratingCoverage: a.conversations > 0 ? Math.round((a.ratingTotal / a.conversations) * 100) : 0,
+      isActive: a.isActive !== false,
+      assignedConversations: a.assignedConversations || 0,
+      unansweredConversations: a.unansweredConversations || 0,
+      msgsOfficial: a.msgsOfficial || 0, msgsSales: a.msgsSales || 0,
+      msgsGateway: a.msgsGateway || 0, msgsMessenger: a.msgsMessenger || 0,
+      responseUnmeasured: a.responseUnmeasured || 0,
     };
   }).sort((x, y) => y.revenue - x.revenue);
 
@@ -343,7 +401,7 @@ export function buildResponse(
     ratingExcellent: moderators.reduce((s, m) => s + m.ratingExcellent, 0),
     ratingTotal: moderators.reduce((s, m) => s + m.ratingTotal, 0),
     conversations: moderators.reduce((s, m) => s + m.conversations, 0),
-    activeModerators: moderators.length,
+    activeModerators: moderators.filter(m => m.isActive).length,
   };
 
   const dailySeries = Object.keys(daily).sort().map(date => ({ date, mods: daily[date] }));
@@ -360,6 +418,7 @@ export async function aggregateModeratorRange(db: Firestore, startMs: number, en
 
 // Shape of a `moderator_daily_stats/{YYYY-MM-DD}` document.
 export interface DailyRollupDoc {
+  schemaVersion?: number;
   date: string;
   generatedAt: number;
   mods: Record<string, ModDayStats>;
@@ -382,7 +441,7 @@ export function checkRollupQuality(q: AggQuality): string[] {
     const share = Math.round((100 * q.tasksUnattributed) / Math.max(1, q.tasksScanned));
     problems.push(
       `${q.tasksUnattributed}/${q.tasksScanned} task(s) (${share}%) could not be attributed — ` +
-      `their moderatorId/createdBy is not an active user with role="moderator", so their ` +
+      `their moderatorId/createdBy is not a known user with role="moderator", so their ` +
       `revenue is missing from every row.`,
     );
   }
@@ -409,6 +468,14 @@ function serializeDay(agg: ModAgg): ModDayStats {
     ratingGood: agg.ratingGood,
     ratingPoor: agg.ratingPoor,
     ratingTotal: agg.ratingTotal,
+    isActive: agg.isActive !== false,
+    assignedConversations: agg.assignedConversations || 0,
+    unansweredConversations: agg.unansweredConversations || 0,
+    msgsOfficial: agg.msgsOfficial || 0, msgsSales: agg.msgsSales || 0,
+    msgsGateway: agg.msgsGateway || 0, msgsMessenger: agg.msgsMessenger || 0,
+    responseUnmeasured: agg.responseUnmeasured || 0,
+    conversationKeys: [...(agg.conversationKeys || [])],
+    assignedConversationKeys: [...(agg.assignedConversationKeys || [])],
   };
 }
 
@@ -428,7 +495,7 @@ export async function buildDailyRollup(db: Firestore, date: string, nowMs: numbe
   for (const p of checkRollupQuality(quality)) {
     console.warn(`[moderator-daily-rollup] ${date}: ${p}`);
   }
-  return { date, generatedAt: nowMs, mods, cells: daily[date] || {}, quality };
+  return { schemaVersion: MODERATOR_STATS_SCHEMA_VERSION, date, generatedAt: nowMs, mods, cells: daily[date] || {}, quality };
 }
 
 // Merge a set of daily rollup docs (+ optional live "today" raw) into a response.
@@ -439,34 +506,73 @@ export async function buildDailyRollup(db: Firestore, date: string, nowMs: numbe
  * scan. Shared by /api/moderator-performance and the moderators cockpit so the two never
  * disagree about a moderator's reply count or response time.
  */
-export async function aggregateModeratorRangeSmart(db: Firestore, startMs: number, endMs: number): Promise<ModeratorResponse & { source: 'rollup' | 'live' }> {
-  const nowMs = Date.now();
-  const todayKey = dayKey(nowMs);
-  const startOfUtcDayMs = (ms: number) => Date.parse(`${dayKey(ms)}T00:00:00.000Z`);
-  const dayKeys: string[] = [];
-  for (let t = startOfUtcDayMs(startMs); t <= endMs; t += 86400000) dayKeys.push(dayKey(t));
-  const pastDays = dayKeys.filter((d) => d < todayKey);
-  if (pastDays.length > 0) {
-    const snaps = await db.getAll(...pastDays.map((d) => db.collection('moderator_daily_stats').doc(d)));
-    if (snaps.every((sn) => sn.exists)) {
-      const docs = snaps.map((sn) => sn.data() as DailyRollupDoc);
-      const seed = await loadActiveModerators(db);
-      const todayRaw = dayKeys.includes(todayKey)
-        ? await aggregateRaw(db, Math.max(startMs, startOfUtcDayMs(nowMs)), endMs)
-        : null;
-      return { ...buildResponseFromRollups(seed, docs, todayRaw, { start: startMs, end: endMs }), source: 'rollup' };
-    }
+export function planModeratorRange(startMs: number, endMs: number, nowMs = Date.now()) {
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) throw new Error('Invalid moderator statistics range');
+  const dayMs = 86_400_000;
+  const todayStart = Date.parse(`${dayKey(nowMs)}T00:00:00.000Z`);
+  const segments: Array<{ date: string; start: number; end: number; useRollup: boolean }> = [];
+  for (let t = Date.parse(`${dayKey(startMs)}T00:00:00.000Z`); t <= endMs; t += dayMs) {
+    const start = Math.max(startMs, t), end = Math.min(endMs, t + dayMs - 1);
+    segments.push({ date: dayKey(t), start, end, useRollup: start === t && end === t + dayMs - 1 && t < todayStart });
   }
-  return { ...(await aggregateModeratorRange(db, startMs, endMs)), source: 'live' };
+  return segments;
+}
+
+export function compatibleModeratorRollup(value: unknown, date: string): value is DailyRollupDoc {
+  const doc = value as DailyRollupDoc | undefined;
+  if (doc?.schemaVersion !== MODERATOR_STATS_SCHEMA_VERSION || doc.date !== date || !doc.mods || !doc.cells) return false;
+  return Object.values(doc.mods).every(mod => Array.isArray(mod.conversationKeys)
+    && mod.conversationKeys.every(key => typeof key === 'string')
+    && new Set(mod.conversationKeys).size === mod.conversations
+    && Array.isArray(mod.assignedConversationKeys)
+    && mod.assignedConversationKeys.every(key => typeof key === 'string')
+    && new Set(mod.assignedConversationKeys).size === mod.assignedConversations
+    && ['tasks', 'revenue', 'buyers', 'upsellTasks', 'pipeline', 'converted', 'conversations', 'activeConvs', 'msgsReplied', 'lateCount', 'respCount',
+      'ratingExcellent', 'ratingGood', 'ratingPoor', 'ratingTotal', 'msgsOfficial', 'msgsSales', 'msgsGateway', 'msgsMessenger',
+      'responseUnmeasured', 'assignedConversations', 'unansweredConversations']
+      .every(field => typeof mod[field as keyof ModDayStats] === 'number' && Number.isFinite(mod[field as keyof ModDayStats]))
+    && Array.isArray(mod.respBuckets) && mod.respBuckets.length === 6 && mod.respBuckets.every(n => Number.isInteger(n) && n >= 0)
+    && mod.respBuckets.reduce((sum, n) => sum + n, 0) === mod.respCount
+    && mod.msgsReplied === (mod.msgsOfficial || 0) + (mod.msgsSales || 0) + (mod.msgsGateway || 0) + (mod.msgsMessenger || 0));
+}
+
+export async function aggregateModeratorRangeSmart(db: Firestore, startMs: number, endMs: number): Promise<ModeratorResponse & { source: 'rollup' | 'live' }> {
+  const segments = planModeratorRange(startMs, endMs);
+  const eligible = segments.filter(segment => segment.useRollup);
+  const available = new Map<string, DailyRollupDoc>();
+  if (eligible.length) {
+    const snapshots = await db.getAll(...eligible.map(segment => db.collection('moderator_daily_stats').doc(segment.date)));
+    snapshots.forEach((snapshot, index) => {
+      const date = eligible[index].date, value = snapshot.exists ? snapshot.data() : undefined;
+      if (compatibleModeratorRollup(value, date)) available.set(date, value);
+    });
+  }
+  // Old-schema or missing rollups cannot silently suppress other channels or
+  // historical moderators. Read those exact spans live until a versioned backfill.
+  if (!available.size) return { ...(await aggregateModeratorRange(db, startMs, endMs)), source: 'live' };
+  const rawRanges: Array<{ start: number; end: number }> = [];
+  for (const segment of segments) {
+    if (available.has(segment.date)) continue;
+    const previous = rawRanges[rawRanges.length - 1];
+    if (previous && previous.end + 1 === segment.start) previous.end = segment.end;
+    else rawRanges.push({ start: segment.start, end: segment.end });
+  }
+  const [seed, ...raw] = await Promise.all([
+    loadActiveModerators(db), ...rawRanges.map(range => aggregateRaw(db, range.start, range.end)),
+  ]);
+  return { ...buildResponseFromRollups(seed as Map<string, ModAgg>, [...available.values()], raw as RawAggregation[], { start: startMs, end: endMs }), source: 'rollup' };
 }
 
 export function buildResponseFromRollups(
   seed: Map<string, ModAgg>,
   docs: DailyRollupDoc[],
-  todayRaw: RawAggregation | null,
+  todayRaw: RawAggregation | RawAggregation[] | null,
   range: { start: number; end: number }
 ): ModeratorResponse {
-  const merged = seed; // seeded from active moderators (zeros)
+  const merged = seed;
+  const rosterUids = new Set(seed.keys());
+  const worked = new Map<string, Set<string>>();
+  const assigned = new Map<string, Set<string>>();
   const daily: Record<string, Record<string, DailyCell>> = {};
 
   const addDay = (mods: Record<string, ModDayStats>, cells: Record<string, DailyCell>, date: string) => {
@@ -480,29 +586,48 @@ export function buildResponseFromRollups(
       for (let i = 0; i < 6; i++) agg.respBuckets[i] += (s.respBuckets[i] || 0);
       agg.ratingExcellent += s.ratingExcellent; agg.ratingGood += s.ratingGood;
       agg.ratingPoor += s.ratingPoor; agg.ratingTotal += s.ratingTotal;
+      agg.assignedConversations = (agg.assignedConversations || 0) + (s.assignedConversations || 0);
+      agg.unansweredConversations = (agg.unansweredConversations || 0) + (s.unansweredConversations || 0);
+      for (const field of ['msgsOfficial', 'msgsSales', 'msgsGateway', 'msgsMessenger', 'responseUnmeasured'] as const) {
+        agg[field] = (agg[field] || 0) + (s[field] || 0);
+      }
+      const keys = worked.get(uid) || new Set<string>();
+      for (const key of s.conversationKeys || []) keys.add(key);
+      worked.set(uid, keys);
+      const assignedKeys = assigned.get(uid) || new Set<string>();
+      for (const key of s.assignedConversationKeys || []) assignedKeys.add(key);
+      assigned.set(uid, assignedKeys);
+      if (!rosterUids.has(uid)) agg.isActive = false;
     }
-    if (cells && Object.keys(cells).length) daily[date] = { ...cells };
+    if (cells && Object.keys(cells).length) {
+      daily[date] ||= {};
+      for (const [uid, cell] of Object.entries(cells)) {
+        const prior = daily[date][uid] || { msgs: 0, revenue: 0, tasks: 0, converted: 0 };
+        daily[date][uid] = { msgs: prior.msgs + cell.msgs, revenue: prior.revenue + cell.revenue,
+          tasks: prior.tasks + cell.tasks, converted: prior.converted + cell.converted };
+      }
+    }
   };
 
   for (const doc of docs) addDay(doc.mods, doc.cells, doc.date);
 
   // Fold today's live raw in as a bucketed day (so the range can end "today").
-  if (todayRaw) {
-    for (const agg of todayRaw.rawByUid.values()) {
-      const s = serializeDay(agg);
-      const active = s.tasks || s.pipeline || s.conversations || s.msgsReplied || s.ratingTotal;
-      if (!active) continue;
-      let m = merged.get(agg.uid);
-      if (!m) { m = emptyAgg(agg.uid, agg.name); merged.set(agg.uid, m); }
-      m.tasks += s.tasks; m.revenue += s.revenue; m.buyers += s.buyers;
-      m.upsellTasks += s.upsellTasks; m.pipeline += s.pipeline; m.converted += s.converted;
-      m.conversations += s.conversations; m.activeConvs += s.activeConvs;
-      m.msgsReplied += s.msgsReplied; m.lateCount += s.lateCount; m.respCount += s.respCount;
-      for (let i = 0; i < 6; i++) m.respBuckets[i] += (s.respBuckets[i] || 0);
-      m.ratingExcellent += s.ratingExcellent; m.ratingGood += s.ratingGood;
-      m.ratingPoor += s.ratingPoor; m.ratingTotal += s.ratingTotal;
-    }
-    for (const [date, cells] of Object.entries(todayRaw.daily)) daily[date] = { ...(daily[date] || {}), ...cells };
+  for (const raw of todayRaw ? Array.isArray(todayRaw) ? todayRaw : [todayRaw] : []) {
+    const stats = Object.fromEntries([...raw.rawByUid].map(([uid, value]) => [uid, serializeDay(value)]));
+    // Merge totals once; daily cells are merged separately to avoid repeating totals.
+    addDay(stats, {}, '');
+    for (const [date, cells] of Object.entries(raw.daily)) addDay({}, cells, date);
+  }
+  for (const [uid, keys] of worked) {
+    const aggregate = merged.get(uid)!;
+    aggregate.conversationKeys = [...keys]; aggregate.conversations = keys.size;
+  }
+  const anyHumanReplied = new Set([...worked.values()].flatMap(keys => [...keys]));
+  for (const [uid, keys] of assigned) {
+    const aggregate = merged.get(uid)!;
+    aggregate.assignedConversationKeys = [...keys];
+    aggregate.assignedConversations = keys.size;
+    aggregate.unansweredConversations = [...keys].filter(key => !anyHumanReplied.has(key)).length;
   }
 
   return buildResponse(merged, daily, range, { bucketPercentiles: true });

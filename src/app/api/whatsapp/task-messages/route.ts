@@ -2,6 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireTaskActorOrSecret } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { samePhoneNumber } from '@/lib/phone';
+import { parseMessageCursor } from '@/lib/scoped-conversation-sync';
+import { createMessageQueryCache, readScopedMessageBatch } from '@/lib/server/task-message-query';
+
+export const dynamic = 'force-dynamic';
+const messageQueryCache = createMessageQueryCache();
 
 // GET /api/whatsapp/task-messages?taskId=..&conversationId=..
 // Returns ONLY the messages of the WhatsApp conversation linked to a task, for
@@ -43,37 +48,21 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'conversation_mismatch' }, { status: 403 });
   }
 
-  // desc + reverse = the LAST 100 messages (asc+limit would return the FIRST 100
-  // and silently hide recent messages in long conversations).
-  const msgsSnap = await db
-    .collection(msgCollection)
-    .where('conversationId', '==', conversationId)
-    .orderBy('timestamp', 'desc')
-    .limit(100)
-    .get();
-
-  const messages = msgsSnap.docs.reverse().map((d) => {
-    const m = d.data();
-    return {
-      id: d.id,
-      direction: m.direction || 'inbound',
-      type: m.type || 'text',
-      text: m.content?.text || m.content?.caption || '',
-      // storedMediaUrl is our permanent R2 copy; Meta's mediaUrl expires.
-      mediaUrl: m.content?.storedMediaUrl || m.content?.mediaUrl || '',
-      timestamp: m.timestamp?.toMillis?.() ?? 0,
-      status: m.status || '',
-      sentByName: m.sentByName || '',
-    };
-  });
+  const rawCursor = searchParams.get('cursor');
+  const cursor = parseMessageCursor(rawCursor);
+  const batch = await messageQueryCache(
+    `${msgCollection}:${conversationId}:${rawCursor || 'initial'}`,
+    () => readScopedMessageBatch(db.collection(msgCollection), conversationId, cursor),
+    searchParams.get('refresh') === '1',
+  );
 
   // Gateway (unofficial transport) has no 24h service window — always sendable.
   const expiresAt = isGateway ? 0 : (conv.serviceWindowExpiresAt?.toMillis?.() ?? 0);
   const windowOpen = isGateway ? true : (conv.isInServiceWindow === true && expiresAt > Date.now());
 
   return NextResponse.json({
-    messages,
+    ...batch,
     window: { open: windowOpen, expiresAt },
     clientName: conv.clientName || task.clientName || '',
-  });
+  }, { headers: { 'Cache-Control': 'private, no-store' } });
 }

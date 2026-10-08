@@ -4,8 +4,10 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { getLastSeenMs, isLiveOnline } from '@/lib/moderator-presence-utils';
 import { isReleasable, isLocked, OFFLINE_HANDOFF_MS, BUYER_COVERAGE_GRACE_MS, type OwnableConversation } from '@/lib/whatsapp/ownership';
 import { findBestModerator } from '@/lib/whatsapp/distribution';
-import { assignModerator, addConversationNote } from '@/lib/whatsapp-firestore';
+import { addConversationNote } from '@/lib/whatsapp-firestore';
 import { officialLine } from '@/lib/whatsapp/official-line';
+import { ownershipHandoffQuery } from '@/lib/server/cron-read-queries';
+import { transferIfStillReleasable, needsBuyerCoverage, RECENT_REPLY_GRACE_MS, type HandoffCandidate } from '@/lib/server/ownership-handoff-guard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -34,7 +36,6 @@ const MAX_RELEASES_PER_RUN = 20;
  * آخر رد بشري هو الدليل الوحيد اللي مش بيكدب هنا: مودريتور ردّ من 10 دقايق
  * موجود، مهما قالت النبضة.
  */
-const RECENT_REPLY_GRACE_MS = 15 * 60_000;
 
 /**
  * تحرير محادثات المودريتور اللي خرج (سياسة المالك، أغسطس 2026).
@@ -65,18 +66,10 @@ export async function GET(req: NextRequest) {
     const now = Date.now();
     const activeCutoff = now - 24 * 60 * 60 * 1000;
 
-    // ── ليه `unreadCount > 0` مش `lastMessageAt >= 24h` ────────────────────────
-    //
-    // 1. التكلفة: الفلترة على آخر 24 ساعة بترجّع كل المحادثات النشطة (مئات)، وده
-    //    ×144 تشغيلة في اليوم = عشرات الآلاف من القراءات يوميًا على مشروع اتقفل
-    //    قبل كده بسبب استهلاك Firestore. `unreadCount > 0` بيرجّع بس اللي فيها
-    //    عميل مستني — عدد صغير عن قصد (ده نفس المقياس اللي حارس التراكم بيستخدمه).
-    //
-    // 2. الصح: إعادة توزيع محادثة ساكتة مبتعملش حاجة. اللي محتاج مودريتور جديد
-    //    هو العميل اللي باعت ومحدش رد عليه — وده بالظبط `unreadCount > 0`.
-    //
-    // فهرس مفرد (تلقائي في Firestore) — مفيش فهرس مركّب لازم يتنشر عشان يشتغل.
-    // فلترة الـ24 ساعة بتتعمل في الذاكرة على النتيجة الصغيرة دي.
+    // نطبّق الشرطين في Firestore: غير مقروءة + نشاط آخر 24 ساعة. فلترة التاريخ
+    // بعد القراءة كانت بتعيد قراءة الأرشيف اللي عدّاده قديم كل 5 دقايق (288 مرة/يوم).
+    // الفهرس المركّب يبدأ بـ lastMessageAt عشان الأرشيف ما يتفحصش حتى كعناصر فهرس.
+    // لو الفهرس ناقص نفشل بوضوح؛ مفيش fallback يرجع يقرأ الأرشيف كله.
     //
     // الخطين الرسميين (سيفيز + برومبت ماستر) — نفس القاعدة بالحرف، وكل خط بيتوزّع
     // على المودريتورز المصرّحلهم ببرانده وبيتحسب تراكمهم على مجموعته هو.
@@ -88,7 +81,7 @@ export async function GET(req: NextRequest) {
     const presenceOf = async (uid: string) => {
       const hit = presenceCache.get(uid);
       if (hit) return hit;
-      const p = await db.collection('moderator_presence').doc(uid).get().catch(() => null);
+      const p = await db.collection('moderator_presence').doc(uid).get();
       const doc = p?.exists ? p.data() : null;
       const val = { online: isLiveOnline(doc, now), lastSeen: getLastSeenMs(doc) };
       presenceCache.set(uid, val);
@@ -105,9 +98,9 @@ export async function GET(req: NextRequest) {
     const moves: string[] = [];
 
     for (const line of LINES) {
-      const snap = await db.collection(line.conversations)
-        .where('unreadCount', '>', 0)
-        .get();
+      const snap = await ownershipHandoffQuery(
+        db.collection(line.conversations), Timestamp.fromMillis(activeCutoff),
+      ).get();
       for (const d of snap.docs) {
         const conv = d.data() as OwnableConversation & {
           lastMessageDirection?: string;
@@ -146,8 +139,13 @@ export async function GET(req: NextRequest) {
             && now - waitingSince >= BUYER_COVERAGE_GRACE_MS
             && conv.needsCoverage !== true
           ) {
-            await d.ref.update({ needsCoverage: true, updatedAt: Timestamp.now() });
-            openedForCoverage++;
+            const opened = await db.runTransaction(async (tx) => {
+              const current = await tx.get(d.ref);
+              if (!current.exists || !needsBuyerCoverage(current.data() as HandoffCandidate, Date.now())) return false;
+              tx.update(d.ref, { needsCoverage: true, updatedAt: Timestamp.now() });
+              return true;
+            });
+            if (opened) openedForCoverage++;
           }
           continue;
         }
@@ -187,24 +185,8 @@ export async function GET(req: NextRequest) {
         const next = await findBestModerator(line.brand, line.conversations).catch(() => null);
         if (!next || next.isAi || next.id === owner) continue;
 
-        await assignModerator(d.id, next.id, next.name, line.conversations);
-        await db.collection(line.conversations).doc(d.id).update({
-          transferredFrom: owner,
-          transferredFromName: conv.assignedModeratorName || null,
-          transferredAt: Timestamp.now(),
-          transferReason: 'owner_offline',
-          // ⚠️ `assignModerator` بيصفّر `coveredBy` — وده صح في التحويل **اليدوي**:
-          // مدير نقل المحادثة بقرار، فاللي قبله خلاص. لكن التحويل ده تلقائي ومبني
-          // على نبضة متصفح، وصاحبها القديم ممكن يكون قاعد فاتح المحادثة دلوقتي
-          // بيكتب — والحصرية بتشيلها من تحت إيده من غير أي رسالة ولا أثر. دي
-          // بالظبط شكوى المودريتورز («برد على حد وبعدها الرسالة تختفي»).
-          //
-          // بنسيبه **شايف** بس: الملكية والبيع والعمولة راحوا للجديد فعلاً
-          // (`ownerOf` بترجع الجديد)، والقديم بيشوفها بشارة «🤝 تغطية» وبيقدر
-          // يقفل كلامه. العلامة بتموت لوحدها بعد 24 ساعة من آخر رسالة
-          // (`COVERAGE_TTL_MS`) فمفيش تراكم دائم.
-          coveredBy: [owner],
-        });
+        const transferred = await transferIfStillReleasable(db, d.ref, owner, next);
+        if (!transferred) continue;
         await addConversationNote(
           d.id,
           `↪️ تحويل تلقائي: ${conv.assignedModeratorName || 'صاحب المحادثة'} خرج من أكتر من `

@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, Cell, ReferenceLine, LabelList,
 } from 'recharts';
@@ -25,6 +26,7 @@ import { apiFetch } from '@/lib/api-client';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import type { CockpitResponse, ModeratorCockpitRow } from '@/lib/server/moderator-cockpit';
+import { averageModeratorMedianMinutes, isMeasuredNumber, measuredPercent, percentLabel, responseLabel, responseMinutes } from '@/lib/moderator-metric-display';
 
 export const VIEWER_ROLES = new Set(['admin', 'team_leader', 'moderator_manager']);
 const AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
@@ -34,9 +36,6 @@ const C = { pos: '#10b981', neg: '#f43f5e', vol: '#0ea5e9', warn: '#f59e0b', mut
 // \u200E حوالين الرقم عشان علامة السالب تفضل شماله (bidi جوّه نص عربي)، و\u00A0 عشان «ج» ما تنزلش سطر لوحدها في الرسوم
 export const egp = (n: number) => (Number.isFinite(n) ? `\u200E${Math.round(n).toLocaleString('en-US')}\u200E\u00A0ج` : '—');
 const num = (n: number) => (Number.isFinite(n) ? Math.round(n).toLocaleString('en-US') : '—');
-const pct = (n: number, den: number) => (den > 0 ? Math.round((n / den) * 100) : 0);
-// زمن الرد جاي من التجميع الليلي كسلال (≈ منتصف السلة) — مش رقم دقيق للثانية.
-const mins = (sec: number) => (sec <= 0 ? '—' : sec < 60 ? `≈${sec} ث` : `≈${Math.round(sec / 60)} د`);
 const CHANNEL_LABEL: Record<string, string> = { official: 'واتساب رسمي', gateway: 'البوابة', messenger: 'ماسنجر' };
 // نفس حد الـ API (24 شهر لورا) — الزرار بيتقفل بدل ما يرجّع 400.
 export const MAX_MONTHS_BACK = 24;
@@ -136,12 +135,12 @@ function Rank({ i }: { i: number }) {
   return <span className={cn('inline-flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold tabular-nums', RANK_STYLE[i] ?? 'bg-muted text-muted-foreground')}>{i + 1}</span>;
 }
 
-function ChartTip({ active, payload, label, fmt }: { active?: boolean; payload?: Array<{ name: string; value: number; color?: string }>; label?: string; fmt: (v: number, name: string) => string }) {
+function ChartTip({ active, payload, label, fmt }: { active?: boolean; payload?: Array<{ name: string; value: number | null; color?: string }>; label?: string; fmt: (v: number, name: string) => string }) {
   if (!active || !payload?.length) return null;
   return (
     <div className="rounded-lg border border-border/60 bg-popover px-3 py-2 text-xs shadow-md" dir="rtl">
       <div className="mb-1 font-semibold">{label}</div>
-      {payload.map((p) => <div key={p.name} className="flex items-center gap-2 tabular-nums"><span className="h-2 w-2 rounded-full" style={{ background: p.color }} />{p.name}: {fmt(Number(p.value), p.name)}</div>)}
+      {payload.flatMap((p) => isMeasuredNumber(p.value) ? [<div key={p.name} className="flex items-center gap-2 tabular-nums"><span className="h-2 w-2 rounded-full" style={{ background: p.color }} />{p.name}: {fmt(p.value, p.name)}</div>] : [])}
     </div>
   );
 }
@@ -192,7 +191,7 @@ export function CompanyTab({ data, prev, onPick }: { data: CockpitResponse; prev
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <CardTitle className="flex items-center gap-2 text-base"><Target className="h-4 w-4 text-primary" /> مسار الرسايل</CardTitle>
-              <CardDescription>{num(c.leads)} رسالة جديدة الشهر ده — كل واحدة بـ {lc} ج · اتحوّلت {pct(convAll, c.leads)}%</CardDescription>
+              <CardDescription>{num(c.leads)} عميل جديد الشهر ده — كل واحد بتكلفة تقديرية {lc} ج · اتحوّل للشراء {percentLabel(convAll, c.leads)}</CardDescription>
             </div>
             <div className="flex flex-wrap gap-1.5">
               <DeltaBadge now={c.leads} prev={prev?.company.leads} />
@@ -208,7 +207,7 @@ export function CompanyTab({ data, prev, onPick }: { data: CockpitResponse; prev
             <div className="bg-rose-500 transition-all duration-500" style={{ width: seg(lostAll) }} title={`ضاعت ${lostAll}`} />
           </div>
           <div className="grid gap-2 sm:grid-cols-3">
-            <div className="flex items-center gap-2 rounded-lg border border-border/60 p-2.5 text-sm"><span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500" /><span className="text-muted-foreground">باعت</span><b className="tabular-nums">{num(convAll)}</b><span className="text-xs text-muted-foreground">({pct(convAll, c.leads)}%)</span></div>
+            <div className="flex items-center gap-2 rounded-lg border border-border/60 p-2.5 text-sm"><span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500" /><span className="text-muted-foreground">اشترت</span><b className="tabular-nums">{num(convAll)}</b><span className="text-xs text-muted-foreground">({percentLabel(convAll, c.leads)})</span></div>
             <div className="flex items-center gap-2 rounded-lg border border-border/60 p-2.5 text-sm"><span className="h-2.5 w-2.5 shrink-0 rounded-full bg-amber-400" /><span className="text-muted-foreground">لسه معلّقة</span><b className="tabular-nums">{num(pendingAll)}</b><span className="text-xs text-muted-foreground">أقل من {data.settings.lostAfterDays} أيام</span></div>
             <div className="flex items-center gap-2 rounded-lg border border-border/60 p-2.5 text-sm"><span className="h-2.5 w-2.5 shrink-0 rounded-full bg-rose-500" /><span className="text-muted-foreground">ضاعت</span><b className="tabular-nums">{num(lostAll)}</b><span className="text-xs text-rose-600 dark:text-rose-400">= {egp(lostAll * lc)} راحت</span></div>
           </div>
@@ -231,7 +230,7 @@ export function CompanyTab({ data, prev, onPick }: { data: CockpitResponse; prev
 
       <Card className="rounded-xl border-border/60">
         <CardHeader className="pb-2">
-          <CardTitle className="text-base">{admin ? 'مين كسّب ومين خسّر' : 'الإيراد بعد تكلفة الرسايل — لكل مودريتور'}</CardTitle>
+          <CardTitle className="text-base">{admin ? 'الصافي التجاري المنسوب لكل مودريتور' : 'الإيراد بعد تكلفة العملاء الجدد — لكل مودريتور'}</CardTitle>
           <CardDescription>{admin ? `صافي كل مودريتور = إيراده − مرتبه − رسايله × ${lc} ج − نصيبه من المصاريف · اضغط على الاسم لتفاصيله` : `إيراده − رسايله × ${lc} ج · اضغط على الاسم لتفاصيله`}</CardDescription>
         </CardHeader>
         <CardContent>
@@ -260,7 +259,7 @@ export function CompanyTab({ data, prev, onPick }: { data: CockpitResponse; prev
 
 // ─── Compare tab ────────────────────────────────────────────────────────────
 
-type Metric = { key: string; label: string; desc: string; get: (m: ModeratorCockpitRow) => number; fmt: (v: number) => string; lowerIsBetter?: boolean; hideZero?: boolean };
+type Metric = { key: string; label: string; desc: string; get: (m: ModeratorCockpitRow) => number | null; fmt: (v: number) => string; lowerIsBetter?: boolean };
 
 export function CompareTab({ data, onPick }: { data: CockpitResponse; onPick: (uid: string) => void }) {
   const rows = data.moderators;
@@ -270,17 +269,18 @@ export function CompareTab({ data, onPick }: { data: CockpitResponse; onPick: (u
   const METRICS: Metric[] = useMemo(() => [
     { key: 'revenue', label: 'الإيراد', desc: 'فلوس دخلت من مهامه في الشهر', get: (m) => m.tasks.revenue, fmt: egp },
     ...(admin ? [{ key: 'net', label: 'الصافي', desc: 'إيراده − مرتبه − رسايله − نصيبه من المصاريف', get: (m: ModeratorCockpitRow) => m.economics.net ?? 0, fmt: egp } as Metric] : []),
-    { key: 'conv', label: 'التحويل %', desc: 'رسايل اتحوّلت لبيع ÷ كل رسايله', get: (m) => pct(m.leads.converted, m.leads.total), fmt: (v) => `${v}%` },
+    { key: 'conv', label: 'التحويل %', desc: 'شراء من العملاء الجدد المنسوبين له ÷ عددهم، وليس مقياسًا لكل المحادثات التي عمل عليها', get: (m) => measuredPercent(m.leads.converted, m.leads.total), fmt: (v) => `${v}%` },
     { key: 'lost', label: 'الرسايل الضايعة', desc: `بعد ${lostDays} أيام من غير بيع — التكلفة = العدد × ${lc} ج`, get: (m) => m.leads.lost, fmt: (v) => `${v} رسالة = ${egp(v * lc)}`, lowerIsBetter: true },
-    { key: 'resp', label: 'زمن الرد', desc: 'الوسيط التقريبي بالدقايق — الأقل أحسن (اللي مردّش مش ظاهر)', get: (m) => Math.round(m.messages.medianResponseSec / 60), fmt: (v) => `≈${v} د`, lowerIsBetter: true, hideZero: true },
-    { key: 'replies', label: 'الردود', desc: 'رسايل بعتها للعملاء (رسمي + بوابة)', get: (m) => m.messages.replied, fmt: (v) => `${num(v)} رد` },
+    { key: 'resp', label: 'زمن الرد', desc: 'وسيط الردود ذات الزمن المسجل فقط، ولا تُحوّل الردود غير المقاسة إلى صفر', get: (m) => responseMinutes(m.messages.medianResponseSec, m.messages.responseSamples), fmt: (v) => responseLabel(v * 60, 1), lowerIsBetter: true },
+    { key: 'replies', label: 'الردود البشرية', desc: 'رسائل بشرية منسوبة للمرسل في الرسمي والمبيعات والبوابة وماسنجر', get: (m) => m.messages.replied, fmt: (v) => `${num(v)} رد` },
+    { key: 'worked', label: 'محادثات عمل عليها', desc: 'محادثات فريدة ردّ فيها بنفسه في الفترة، حتى لو لم يشتر العميل', get: (m) => m.messages.conversationsWorked, fmt: (v) => `${num(v)} محادثة` },
     { key: 'screen', label: 'ساعات الشاشة', desc: 'إجمالي الأون سكرين في الشهر', get: (m) => Math.round(m.attendance.onScreenHours), fmt: (v) => `${v} س` },
     { key: 'absent', label: 'الغياب', desc: 'أيام كان متوقّع يحضر ومحضرش', get: (m) => m.attendance.absentDays, fmt: (v) => `${v} يوم`, lowerIsBetter: true },
-    { key: 'rpl', label: 'الإيراد لكل رسالة', desc: `إيراده ÷ عدد رسايله — الرسالة بتكلّف ${lc} ج`, get: (m) => m.economics.revenuePerLead, fmt: egp },
+    { key: 'rpl', label: 'الإيراد لكل عميل جديد', desc: `إيراده ÷ العملاء الجدد المنسوبين له — تكلفة تقديرية ${lc} ج`, get: (m) => m.leads.total > 0 ? m.economics.revenuePerLead : null, fmt: egp },
   ], [admin, lostDays, lc]);
   const [metricKey, setMetricKey] = useState('revenue');
   const metric = METRICS.find((m) => m.key === metricKey) ?? METRICS[0];
-  const dataset = rows.map((m) => ({ uid: m.uid, name: m.name, v: metric.get(m) })).filter((d) => !metric.hideZero || d.v > 0).sort((a, b) => (metric.lowerIsBetter ? a.v - b.v : b.v - a.v));
+  const dataset = rows.flatMap((m) => { const v = metric.get(m); return v !== null && Number.isFinite(v) ? [{ uid: m.uid, name: m.name, v }] : []; }).sort((a, b) => (metric.lowerIsBetter ? a.v - b.v : b.v - a.v));
   const maxRev = Math.max(0, ...rows.map((m) => m.tasks.revenue));
   const maxLeads = Math.max(0, ...rows.map((m) => m.leads.total));
   const barFill = (v: number, i: number) => {
@@ -302,10 +302,11 @@ export function CompareTab({ data, onPick }: { data: CockpitResponse; onPick: (u
               <TableRow className="hover:bg-transparent">
                 <TableHead className="w-10">#</TableHead>
                 <TableHead>المودريتور</TableHead>
-                <TableHead>رسايل</TableHead>
+                <TableHead>عملاء جدد</TableHead>
                 <TableHead>باعت</TableHead>
                 <TableHead>ضاعت</TableHead>
                 <TableHead>ردود</TableHead>
+                <TableHead>عمل عليها</TableHead>
                 <TableHead>زمن الرد</TableHead>
                 <TableHead>مهام</TableHead>
                 <TableHead>حضور</TableHead>
@@ -315,17 +316,18 @@ export function CompareTab({ data, onPick }: { data: CockpitResponse; onPick: (u
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.length === 0 && <TableRow><TableCell colSpan={12} className="py-10 text-center text-muted-foreground">مفيش مودريتور عنده نشاط في الشهر ده.</TableCell></TableRow>}
+              {rows.length === 0 && <TableRow><TableCell colSpan={admin ? 14 : 13} className="py-10 text-center text-muted-foreground">مفيش مودريتور عنده نشاط في الشهر ده.</TableCell></TableRow>}
               {rows.map((m, i) => {
                 return (
                   <TableRow key={m.uid} className="cursor-pointer transition-colors duration-200 even:bg-muted/30 hover:bg-muted/50" onClick={() => onPick(m.uid)}>
                     <TableCell><Rank i={i} /></TableCell>
                     <TableCell className="whitespace-nowrap font-medium">{m.name}{!m.isActive && <Badge variant="outline" className="mr-2 text-[10px] text-muted-foreground">متعطّل</Badge>}</TableCell>
                     <TableCell><BarCell value={m.leads.total} max={maxLeads} color="bg-amber-500/15">{num(m.leads.total)}</BarCell></TableCell>
-                    <TableCell className="tabular-nums"><span className="text-emerald-600 dark:text-emerald-400">{m.leads.converted}</span> <span className="text-xs text-muted-foreground">({pct(m.leads.converted, m.leads.total)}%)</span></TableCell>
+                    <TableCell className="tabular-nums"><span className="text-emerald-600 dark:text-emerald-400">{m.leads.converted}</span> <span className="text-xs text-muted-foreground">({percentLabel(m.leads.converted, m.leads.total)})</span></TableCell>
                     <TableCell className="tabular-nums text-rose-600 dark:text-rose-400">{m.leads.lost}</TableCell>
                     <TableCell className="tabular-nums">{num(m.messages.replied)}</TableCell>
-                    <TableCell className="tabular-nums">{mins(m.messages.medianResponseSec)}</TableCell>
+                    <TableCell className="tabular-nums">{num(m.messages.conversationsWorked)}</TableCell>
+                    <TableCell className="tabular-nums" title={`${m.messages.responseSamples} عينة · ${m.messages.responseUnmeasured} رد بلا زمن`}>{responseLabel(m.messages.medianResponseSec, m.messages.responseSamples)}</TableCell>
                     <TableCell className="tabular-nums">{m.tasks.count}</TableCell>
                     <TableCell className="tabular-nums">{m.attendance.presentDays}/{m.attendance.expectedDays}{m.attendance.absentDays > 0 && <span className="text-xs text-rose-600 dark:text-rose-400"> (غ {m.attendance.absentDays})</span>}</TableCell>
                     <TableCell className="whitespace-nowrap"><BarCell value={m.tasks.revenue} max={maxRev}><span className="font-medium">{egp(m.tasks.revenue)}</span></BarCell></TableCell>
@@ -398,15 +400,14 @@ export function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; pr
   const team = data.moderators;
   const admin = data.payVisible && m.pay != null;
   const avg = (f: (r: ModeratorCockpitRow) => number) => (team.length ? team.reduce((s, r) => s + f(r), 0) / team.length : 0);
-  // متوسط التحويل مرجّح (كل بيعات الفريق ÷ كل رسايله) — متوسط النسب البسيط كان بيتسحب لتحت
-  // بالمودريتورز اللي ما وصلهمش رسايل أصلًا (0%). وزمن الرد بيستبعد اللي ما ردّش (صفر = مفيش بيانات).
-  const teamConv = pct(team.reduce((s, r) => s + r.leads.converted, 0), team.reduce((s, r) => s + r.leads.total, 0));
-  const replied = team.filter((r) => r.messages.medianResponseSec > 0);
-  const teamRespMin = replied.length ? Math.round(replied.reduce((s, r) => s + r.messages.medianResponseSec, 0) / replied.length / 60) : 0;
+  const teamConv = measuredPercent(team.reduce((s, r) => s + r.leads.converted, 0), team.reduce((s, r) => s + r.leads.total, 0));
+  const teamRespMin = averageModeratorMedianMinutes(team.map((r) => r.messages));
   const lc = data.settings.leadCostEgp;
   const gross = grossOf(m);
-  const conv = pct(m.leads.converted, m.leads.total);
-  const attPct = pct(m.attendance.presentDays, m.attendance.expectedDays);
+  const conv = measuredPercent(m.leads.converted, m.leads.total);
+  const attPct = measuredPercent(m.attendance.presentDays, m.attendance.expectedDays);
+  const convGood = conv !== null && teamConv !== null && conv >= teamConv;
+  const ownResponseMinutes = responseMinutes(m.messages.medianResponseSec, m.messages.responseSamples);
   const leadWins = m.economics.revenuePerLead >= lc;
 
   return (
@@ -429,35 +430,40 @@ export function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; pr
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
-        <SectionCard title="الرسايل والبيع" icon={MessageSquare} aside={<DeltaBadge now={m.leads.converted} prev={prevRow?.leads.converted} compact />}>
+        <SectionCard title="العملاء الجدد والشراء" icon={MessageSquare} aside={<DeltaBadge now={m.leads.converted} prev={prevRow?.leads.converted} compact />}>
+          <p className="text-[11px] text-muted-foreground">هذه نتيجة العملاء الجدد المنسوبين له في الشهر. المحادثات التي عمل عليها وردوده تشمل أيضًا محادثات بدأت قبل الشهر ومشاركة أكثر من مودريتور.</p>
           <div>
-            <div className="mb-1 flex items-center justify-between text-xs"><span className="text-muted-foreground">معدل التحويل</span><span className="tabular-nums"><b className={conv >= teamConv ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>{conv}%</b> <span className="text-muted-foreground">· الفريق {teamConv}%</span></span></div>
-            <Progress value={conv} className={cn('h-2', conv >= teamConv ? '[&>div]:bg-emerald-500' : '[&>div]:bg-rose-500')} />
+            <div className="mb-1 flex items-center justify-between text-xs"><span className="text-muted-foreground">معدل التحويل</span><span className="tabular-nums"><b className={conv === null || teamConv === null ? '' : convGood ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>{conv === null ? 'غير متاح' : `${conv}%`}</b> <span className="text-muted-foreground">· الفريق {teamConv === null ? 'غير متاح' : `${teamConv}%`}</span></span></div>
+            {conv !== null && <Progress value={conv} className={cn('h-2', convGood ? '[&>div]:bg-emerald-500' : '[&>div]:bg-rose-500')} />}
           </div>
           <div className="grid grid-cols-2 gap-2">
             <Stat label="وصلته" value={m.leads.total} hint={`رسمي ${m.leads.official} · بوابة ${m.leads.gateway}${m.leads.messenger ? ` · ماسنجر ${m.leads.messenger}` : ''}`} />
             <Stat label="باع منها" value={m.leads.converted} tone="good" />
-            <Stat label="ضيّعها" value={m.leads.lost} tone={m.leads.lost > 0 ? 'bad' : undefined} hint={`= ${egp(m.economics.lostLeadCost)} راحت`} />
+            <Stat label="بلا شراء بعد المهلة" value={m.leads.lost} hint={`تكلفتها التقديرية ${egp(m.economics.lostLeadCost)} — لا تثبت التقصير وحدها`} />
             <Stat label="لسه معلّقة" value={m.leads.pending} hint={`أقل من ${data.settings.lostAfterDays} أيام`} />
-            <Stat label="رد على" value={num(m.messages.replied)} hint={m.messages.repliedGateway == null ? `رسمي ${num(m.messages.repliedOfficial)} · البوابة محتاجة فهرس` : `رسمي ${num(m.messages.repliedOfficial)} · بوابة ${num(m.messages.repliedGateway)}`} />
-            <Stat label="زمن الرد" value={mins(m.messages.medianResponseSec)} hint={`p90 ${mins(m.messages.p90ResponseSec)} · متأخر ${m.messages.lateRate}% · الفريق ≈${teamRespMin} د`} />
+            <Stat label="رسائل بشرية أرسلها" value={num(m.messages.replied)} hint={`CVeeez ${num(m.messages.repliedOfficial)} · المبيعات ${num(m.messages.repliedSales)} · البوابة ${m.messages.repliedGateway === null ? 'غير متاح' : num(m.messages.repliedGateway)} · ماسنجر ${num(m.messages.repliedMessenger)}`} />
+            <Stat label="محادثات عمل عليها" value={num(m.messages.conversationsWorked)} hint="محادثات فريدة ردّ فيها بنفسه، سواء اشترى العميل أو لم يشترِ" />
+            <Stat label="مسندة في الفترة" value={num(m.messages.assignedConversations)} hint={`منها ${num(m.messages.unansweredConversations)} بلا رد مودريتور مسجل في الشهر`} />
+            <Stat label="وسيط زمن الرد" value={responseLabel(m.messages.medianResponseSec, m.messages.responseSamples)} hint={`من ${num(m.messages.responseSamples)} عينة · p90 ${responseLabel(m.messages.p90ResponseSec, m.messages.responseSamples)} · نسبة التأخر ${m.messages.responseSamples > 0 ? `${m.messages.lateRate}%` : 'غير متاحة'}`} />
+            <Stat label="ردود بلا زمن مقاس" value={num(m.messages.responseUnmeasured)} hint="تُحتسب في النشاط، وتُستبعد من حساب الزمن" />
           </div>
         </SectionCard>
 
-        <SectionCard title="الإنتاجية والجودة" icon={Briefcase}>
+        <SectionCard title="الإنتاجية والتقييمات المسجلة" icon={Briefcase}>
           <div className="grid grid-cols-2 gap-2">
             <Stat label="مهام الشهر" value={m.tasks.count} hint={`مكتملة ${m.tasks.done} · متوسط الفريق ${Math.round(avg((r) => r.tasks.count))}`} />
             <Stat label="خدمات اتعملت" value={m.tasks.services} />
             <Stat label="نفّذها بنفسه" value={m.tasks.selfExecuted} hint="مصمم = المودريتور" />
-            <Stat label="الإيراد لكل رسالة" value={egp(m.economics.revenuePerLead)} tone={m.leads.total ? (leadWins ? 'good' : 'bad') : undefined} hint={m.leads.total ? `التكلفة ${lc} ج — ${leadWins ? 'الرسالة بتكسب' : 'الرسالة بتخسر'}` : 'مفيش رسايل'} />
-            {m.messages.ratingTotal > 0 && <Stat label="تقييمات العملاء" value={`${m.messages.ratingExcellent} ⭐ / ${m.messages.ratingPoor} ✗`} hint={`من ${m.messages.ratingTotal}`} />}
+            <Stat label="الإيراد لكل عميل جديد" value={m.leads.total ? egp(m.economics.revenuePerLead) : 'غير متاح'} tone={m.leads.total ? (leadWins ? 'good' : 'bad') : undefined} hint={m.leads.total ? `تكلفة تقديرية ${lc} ج` : 'لا يوجد عملاء جدد منسوبون له'} />
+            <Stat label="تقييمات العملاء المسجلة" value={m.messages.ratingTotal > 0 ? `${m.messages.ratingExcellent} ⭐ / ${m.messages.ratingPoor} ✗` : 'لا توجد تقييمات'} hint={`من ${m.messages.ratingTotal} تقييم عميل، وليست تقييم جودة كل المحادثات`} />
           </div>
+          <Link href={`/dashboard/quality?moderator=${encodeURIComponent(m.uid)}`} className="inline-block text-xs text-primary hover:underline">مراجعة جودة محادثاته وأدلة التقييم</Link>
         </SectionCard>
 
         <SectionCard title={admin ? 'الالتزام والمرتب' : 'الالتزام'} icon={CalendarCheck}>
           <div>
             <div className="mb-1 flex items-center justify-between text-xs"><span className="text-muted-foreground">الحضور</span><span className="tabular-nums"><b>{m.attendance.presentDays}</b> / {m.attendance.expectedDays} يوم</span></div>
-            <Progress value={attPct} className={cn('h-2', attPct >= 90 ? '[&>div]:bg-emerald-500' : attPct >= 70 ? '[&>div]:bg-amber-400' : '[&>div]:bg-rose-500')} />
+            {attPct !== null && <Progress value={attPct} className={cn('h-2', attPct >= 90 ? '[&>div]:bg-emerald-500' : attPct >= 70 ? '[&>div]:bg-amber-400' : '[&>div]:bg-rose-500')} />}
             <div className="mt-1 text-[11px] text-muted-foreground">{m.attendance.unmarkedDays > 0 ? `${m.attendance.unmarkedDays} يوم من غير تسجيل حضور ولا غياب` : 'المتوقّع حسب جدول الشيفت'}</div>
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -486,7 +492,7 @@ export function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; pr
                       <TableCell className="font-medium">{s.name}</TableCell>
                       <TableCell><Badge variant="outline" className="font-normal">{CHANNEL_LABEL[s.channel] ?? s.channel}</Badge></TableCell>
                       <TableCell><BarCell value={s.leads} max={m.leads.sources[0]?.leads ?? 0} color="bg-amber-500/15">{s.leads}</BarCell></TableCell>
-                      <TableCell className="tabular-nums text-emerald-600 dark:text-emerald-400">{s.converted} <span className="text-xs text-muted-foreground">({pct(s.converted, s.leads)}%)</span></TableCell>
+                      <TableCell className="tabular-nums text-emerald-600 dark:text-emerald-400">{s.converted} <span className="text-xs text-muted-foreground">({percentLabel(s.converted, s.leads)})</span></TableCell>
                       <TableCell className="tabular-nums text-rose-600 dark:text-rose-400">{s.lost}</TableCell>
                       <TableCell className="tabular-nums">{egp(s.leads * lc)}</TableCell>
                     </TableRow>
@@ -498,12 +504,12 @@ export function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; pr
         </Card>
 
         <Card className="rounded-xl border-border/60 lg:col-span-2">
-          <CardHeader className="pb-2"><CardTitle className="flex items-center gap-2 text-sm"><Sparkles className="h-4 w-4 text-primary" /> هو فين من الفريق</CardTitle><CardDescription className="text-xs">هو مقابل متوسط الفريق</CardDescription></CardHeader>
+          <CardHeader className="pb-2"><CardTitle className="flex items-center gap-2 text-sm"><Sparkles className="h-4 w-4 text-primary" /> هو فين من الفريق</CardTitle><CardDescription className="text-xs">كل عمود بوحدته المكتوبة. مقارنة زمن الرد بمتوسط وسيط المودريتورز أصحاب العينات، وليس وسيط كل ردود الفريق.</CardDescription></CardHeader>
           <CardContent>
             <div dir="ltr"><ResponsiveContainer width="100%" height={240}>
               <BarChart data={[
                 { k: 'التحويل %', هو: conv, الفريق: teamConv },
-                { k: 'الرد (د)', هو: Math.round(m.messages.medianResponseSec / 60), الفريق: teamRespMin },
+                { k: 'الرد (د)', هو: ownResponseMinutes, الفريق: teamRespMin },
                 { k: 'مهام', هو: m.tasks.count, الفريق: Math.round(avg((r) => r.tasks.count)) },
                 { k: 'ساعات شاشة', هو: Math.round(m.attendance.onScreenHours), الفريق: Math.round(avg((r) => r.attendance.onScreenHours)) },
                 { k: 'الإيراد (÷100)', هو: Math.round(m.tasks.revenue / 100), الفريق: Math.round(avg((r) => r.tasks.revenue) / 100) },
@@ -511,7 +517,7 @@ export function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; pr
                 <CartesianGrid vertical={false} strokeDasharray="3 3" stroke={C.grid} />
                 <XAxis dataKey="k" tick={{ fontSize: 11, fill: 'currentColor' }} axisLine={false} tickLine={false} />
                 <YAxis tick={axisTick} axisLine={false} tickLine={false} width={32} />
-                <Tooltip cursor={{ fill: 'rgba(148,163,184,0.08)' }} content={<ChartTip fmt={(v) => num(v)} />} />
+                <Tooltip cursor={{ fill: 'rgba(148,163,184,0.08)' }} content={<ChartTip fmt={(v) => v > 0 && v < 1 ? v.toFixed(2) : num(v)} />} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Bar dataKey="هو" fill={C.vol} radius={[4, 4, 0, 0]} />
                 <Bar dataKey="الفريق" fill={C.muted} fillOpacity={0.5} radius={[4, 4, 0, 0]} />

@@ -91,6 +91,13 @@ export interface WhatsAppMessage {
   createdAt: Timestamp;
 }
 
+export interface EscalationHistoryEntry {
+  from: string;
+  to: string;
+  at: Timestamp;
+  reason: string;
+}
+
 export interface WhatsAppConversation {
   id: string;
   clientName: string;
@@ -100,8 +107,17 @@ export interface WhatsAppConversation {
   lastMessageDirection: WhatsAppMessageDirection;
   unreadCount: number;
   status: WhatsAppConversationStatus;
+  // ── نظام التصعيد (أكتوبر 2026) ──────────────────────────────────────────────
+  // أول رد بشري على المحادثة. بعده مفيش تحويل تلقائي (shift-escalation)، والتأخير بعد
+  // كده بيتعامل معاه نظام الـSLA. المحادثات الأقدم من الحقل ده بيتعرف ردها من
+  // `lastHumanReplyAt` (escalation-policy.ts).
+  firstModeratorReplyAt?: Timestamp;
   assignedModerator?: string;
   assignedModeratorName?: string;
+  // ── Escalation tracking fields (shift-escalation / ai-distribution) ──
+  escalationAttempts?: number;
+  escalationHistory?: EscalationHistoryEntry[];
+  lastEscalationAt?: Timestamp;
   clientId?: string;
   leadId?: string;
   taskId?: string;

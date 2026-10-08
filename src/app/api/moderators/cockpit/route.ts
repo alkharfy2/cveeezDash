@@ -18,6 +18,8 @@ const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 // ~5 ثواني وآلاف القراءات. الشهر الجاري بيتغيّر → 60 ثانية؛ الشهور اللي فاتت 10 دقايق.
 // per-instance على Vercel (مش مشترك) — يعني في أسوأ الأحوال بيتحسب مرة لكل instance.
 const cache = new Map<string, { at: number; data: CockpitResponse }>();
+const inFlight = new Map<string, Promise<CockpitResponse>>();
+let settingsRevision = 0;
 const TTL_CURRENT_MS = 60_000;
 const TTL_PAST_MS = 10 * 60_000;
 
@@ -47,8 +49,21 @@ export async function GET(request: NextRequest) {
     if (hit && !fresh && sameSettings && Date.now() - hit.at < ttl) {
       data = hit.data;
     } else {
-      data = await buildModeratorCockpit(getAdminDb(), month);
-      cache.set(month, { at: Date.now(), data });
+      let pending = inFlight.get(month);
+      if (!pending) {
+        const revision = settingsRevision;
+        pending = buildModeratorCockpit(getAdminDb(), month).then(result => {
+          if (revision === settingsRevision) cache.set(month, { at: Date.now(), data: result });
+          return result;
+        });
+        inFlight.set(month, pending);
+        const current = pending;
+        // Both success and error release the slot. An old calculation finishing
+        // after a settings change must not delete the newer calculation's slot.
+        void pending.then(() => { if (inFlight.get(month) === current) inFlight.delete(month); },
+          () => { if (inFlight.get(month) === current) inFlight.delete(month); });
+      }
+      data = await pending;
     }
     return NextResponse.json(op.role === 'admin' ? data : stripPay(data), {
       headers: { 'Cache-Control': 'private, no-store' },
@@ -81,5 +96,7 @@ export async function POST(request: NextRequest) {
     { merge: true },
   );
   cache.clear(); // الإعدادات بتغيّر كل الأرقام المشتقة
+  settingsRevision++;
+  inFlight.clear();
   return NextResponse.json({ ok: true, settings: await loadCockpitSettings(db), defaults: DEFAULT_COCKPIT_SETTINGS });
 }
