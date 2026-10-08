@@ -6,6 +6,7 @@ import { getShiftConfig, getCurrentShiftSlot } from '@/lib/shift-service';
 import { isFirestoreQuotaError, FIRESTORE_QUOTA_MESSAGE } from '@/lib/firestore-errors';
 import { businessYmd } from '@/lib/tz';
 import { ATTENDANCE_COLLECTION } from '@/lib/attendance/employee-checkin';
+import { minuteMarksByDay, PRESENCE_MINUTES_COLLECTION } from '@/lib/attendance/presence-minutes';
 import type { WeekSchedule } from '@/lib/shift-types';
 
 export const runtime = 'nodejs';
@@ -152,6 +153,8 @@ export async function POST(req: NextRequest) {
       role,
       status,
       lastHeartbeatAt: now,
+      // آخر نبضة والتاب ظاهر — مقياس «دقايق الوجود» تحت (التاب المخفي مابيلمسهاش).
+      ...(status === 'online' ? { lastOnlineBeatAt: now } : {}),
       tabVisible,
       currentPage,
       isOnWhatsappPage,
@@ -197,6 +200,34 @@ export async function POST(req: NextRequest) {
           },
           { merge: true },
         );
+      }
+    }
+
+    // ── دقايق الوجود بالدقيقة (دليل «الوقت النشط» — ق12/ق43، المرحلة 6) ─────────
+    // `onScreenMinutes` فوق بيتقاس من آخر نبضة من **أي** تاب، فتاب مخفي بينبض «away»
+    // بيسرق دقايق من التاب الظاهر. هنا بنقيس من آخر نبضة «online» بس، وبنسجّل أرقام
+    // الدقايق نفسها بـ arrayUnion، فتابين ظاهرين بيسجلوا نفس الدقيقة مرة واحدة.
+    // best-effort: فشل التسجيل ده مايوقّفش النبضة.
+    if (status === 'online') {
+      try {
+        const prevOnlineMs = (prev.lastOnlineBeatAt as Timestamp | undefined)?.toMillis?.() ?? 0;
+        const onlineGap = nowMs - prevOnlineMs;
+        const fromMs = prevOnlineMs > 0 && onlineGap > 0 && onlineGap <= MAX_PRESENCE_GAP_MS ? prevOnlineMs : nowMs;
+        const kind = idle ? 'idle' : 'open';
+        await Promise.all([...minuteMarksByDay(fromMs, nowMs)].map(([ymd, marks]) =>
+          db.collection(PRESENCE_MINUTES_COLLECTION).doc(`${ymd}_${decoded.uid}`).set(
+            {
+              uid: decoded.uid,
+              ymd,
+              [kind]: FieldValue.arrayUnion(...marks),
+              ...(!idle && isOnWhatsappPage ? { inbox: FieldValue.arrayUnion(...marks) } : {}),
+              updatedAt: now,
+            },
+            { merge: true },
+          ),
+        ));
+      } catch (e) {
+        console.warn('[heartbeat] presence_minutes write failed:', e);
       }
     }
 
