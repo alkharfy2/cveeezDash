@@ -1,26 +1,16 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
-import { Inter, Tajawal } from 'next/font/google';
+import { IBM_Plex_Sans_Arabic } from 'next/font/google';
 import { cn } from '@/lib/utils';
 import { Toaster } from '@/components/ui/toaster';
 import { FirebaseClientProvider } from '@/firebase';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { LanguageProvider } from '@/contexts/LanguageContext';
 
-// Single font (Inter) for body + headlines — saves ~300KB vs adding Space_Grotesk
-const fontBody = Inter({
-  subsets: ['latin'],
-  variable: '--font-body',
-  display: 'swap',
-});
-
-// Arabic typeface — Inter ships only the `latin` subset, so Arabic used to fall
-// back to thin Arial/system sans. Tajawal is a clean, highly legible Arabic font;
-// it's slotted AFTER Inter in the font stack (tailwind.config + globals.css) so
-// Latin/numbers stay in Inter and only Arabic glyphs render in Tajawal.
-const fontArabic = Tajawal({
-  subsets: ['arabic'],
-  weight: ['400', '500', '700'],
+// One Arabic and Latin typeface for body and headlines.
+const fontArabic = IBM_Plex_Sans_Arabic({
+  subsets: ['arabic', 'latin'],
+  weight: ['400', '500', '600', '700'],
   variable: '--font-arabic',
   display: 'swap',
 });
@@ -60,7 +50,7 @@ export default function RootLayout({
         <meta name="apple-mobile-web-app-status-bar-style" content="default" />
         <meta name="apple-mobile-web-app-title" content="Cveeez" />
       </head>
-      <body className={cn("font-body antialiased", fontBody.variable, fontArabic.variable)} style={{ ['--font-headline' as string]: 'var(--font-body)' }}>
+      <body className={cn("font-body antialiased", fontArabic.variable)} style={{ ['--font-body' as string]: 'var(--font-arabic)', ['--font-headline' as string]: 'var(--font-arabic)' }}>
         <LanguageProvider>
           <ThemeProvider>
             <FirebaseClientProvider>

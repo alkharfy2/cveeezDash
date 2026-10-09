@@ -339,12 +339,12 @@ export function DashboardSidebar() {
   }, [isSectionVisible, filterByRole, waUnreadCount, waSalesUnreadCount]);
 
   return (
-    <Sidebar side={dir === 'rtl' ? 'right' : 'left'} collapsible="icon" className="border-r border-slate-200 dark:border-slate-800">
-      <SidebarHeader className="border-b border-slate-200 dark:border-slate-800 pb-4">
+    <Sidebar side={dir === 'rtl' ? 'right' : 'left'} collapsible="icon" className="bg-[#0F172A] text-slate-400 border-r border-slate-800/50 [&>[data-sidebar=sidebar]]:text-slate-400">
+      <SidebarHeader className="border-b border-slate-800/50 pb-4">
         <div className="flex items-center gap-3 px-3 pt-4">
           <div className="relative shrink-0">
-            <div className="absolute inset-0 bg-gradient-to-r from-emerald-400 to-teal-500 rounded-xl blur opacity-75"></div>
-            <div className="relative bg-gradient-to-br from-emerald-500 to-teal-600 p-2 rounded-xl shadow-lg">
+            <div className="absolute inset-0 bg-primary rounded-xl blur opacity-75"></div>
+            <div className="relative bg-primary p-2 rounded-xl shadow-lg shadow-primary/30">
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" className="w-6 h-6 text-white fill-current">
                 <path d="M12 2L2 7v10c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-10-5z"/>
                 <path d="M10 17l-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z" fill="white" opacity="0.9"/>
@@ -353,7 +353,7 @@ export function DashboardSidebar() {
           </div>
           {!isCollapsed && (
             <div className="flex-1 min-w-0">
-              <span className="font-bold text-xl bg-gradient-to-r from-emerald-600 to-teal-600 dark:from-emerald-400 dark:to-teal-400 bg-clip-text text-transparent block">
+              <span className="font-bold text-xl text-white block">
                 Cveezy
               </span>
               <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium truncate">{t('sidebar.tagline')}</p>
@@ -363,16 +363,16 @@ export function DashboardSidebar() {
 
         {/* User Profile Section */}
         {user && !isCollapsed && (
-          <div className="mt-3 mx-3 p-3 rounded-lg bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
+          <div className="mt-3 mx-3 p-3 rounded-xl bg-slate-800/50 border border-slate-800/50">
             <div className="flex items-center gap-3">
-              <Avatar className="h-10 w-10 border-2 border-emerald-500/20">
+              <Avatar className="h-10 w-10 border-2 border-primary/20">
                 <AvatarImage src={user?.photoURL || undefined} alt={user?.displayName || ''} />
-                <AvatarFallback className="bg-gradient-to-br from-emerald-500 to-teal-600 text-white text-sm font-semibold">
+                <AvatarFallback className="bg-primary/10 text-violet-300 text-sm font-semibold">
                   {user?.displayName?.charAt(0) || user?.email?.charAt(0) || 'U'}
                 </AvatarFallback>
               </Avatar>
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                <p className="text-sm font-semibold text-slate-100 truncate">
                   {user?.displayName || user?.email?.split('@')[0]}
                 </p>
                 {roleBadge && (
@@ -386,9 +386,9 @@ export function DashboardSidebar() {
         )}
         {user && isCollapsed && (
           <div className="flex justify-center mt-2">
-            <Avatar className="h-8 w-8 border-2 border-emerald-500/20">
+            <Avatar className="h-8 w-8 border-2 border-primary/20">
               <AvatarImage src={user?.photoURL || undefined} alt={user?.displayName || ''} />
-              <AvatarFallback className="bg-gradient-to-br from-emerald-500 to-teal-600 text-white text-xs font-semibold">
+              <AvatarFallback className="bg-primary/10 text-violet-300 text-xs font-semibold">
                 {user?.displayName?.charAt(0) || user?.email?.charAt(0) || 'U'}
               </AvatarFallback>
             </Avatar>
@@ -434,7 +434,7 @@ export function DashboardSidebar() {
                   onOpenChange={() => toggleSection(section.id)}
                 >
                   <CollapsibleTrigger asChild>
-                    <SidebarGroupLabel className="px-2 text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1 cursor-pointer hover:text-slate-700 dark:hover:text-slate-300 flex items-center justify-between w-full">
+                    <SidebarGroupLabel className="px-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500 mb-1 cursor-pointer hover:text-white flex items-center justify-between w-full">
                       <span>{t(section.title)}</span>
                       <ChevronDown className={cn(
                         "w-3.5 h-3.5 transition-transform duration-200",
@@ -447,12 +447,12 @@ export function DashboardSidebar() {
                       <SidebarMenu className="gap-1">
                         {section.items.map(item => (
                           <SidebarMenuItem key={item.id}>
-                            <SidebarMenuButton asChild isActive={isActive(item.href)} tooltip={t(item.label)}>
-                              <Link href={item.href} onClick={handleLinkClick} className="flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all">
+                            <SidebarMenuButton asChild isActive={isActive(item.href)} tooltip={t(item.label)} className="rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white data-[active=true]:bg-primary data-[active=true]:text-white data-[active=true]:shadow-lg data-[active=true]:shadow-primary/30">
+                              <Link href={item.href} onClick={handleLinkClick} className="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all">
                                 <item.icon className="w-5 h-5" />
                                 <span className="font-medium">{t(item.label)}</span>
                                 {item.badge != null && item.badge > 0 && (
-                                  <span className="mr-auto text-[10px] bg-red-500 text-white rounded-full px-1.5 py-0.5 min-w-[18px] text-center">
+                                  <span className="mr-auto text-[10px] font-bold bg-red-500 text-white rounded-full px-2 py-0.5 min-w-[18px] text-center">
                                     {item.badge > 99 ? '99+' : item.badge}
                                   </span>
                                 )}
@@ -466,19 +466,19 @@ export function DashboardSidebar() {
                 </Collapsible>
               ) : (
                 <>
-                  <SidebarGroupLabel className="px-2 text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+                  <SidebarGroupLabel className="px-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500 mb-1">
                     {t(section.title)}
                   </SidebarGroupLabel>
                   <SidebarGroupContent>
                     <SidebarMenu className="gap-1">
                       {section.items.map(item => (
                         <SidebarMenuItem key={item.id}>
-                          <SidebarMenuButton asChild isActive={isActive(item.href)} tooltip={t(item.label)}>
-                            <Link href={item.href} onClick={handleLinkClick} className="flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all">
+                          <SidebarMenuButton asChild isActive={isActive(item.href)} tooltip={t(item.label)} className="rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white data-[active=true]:bg-primary data-[active=true]:text-white data-[active=true]:shadow-lg data-[active=true]:shadow-primary/30">
+                            <Link href={item.href} onClick={handleLinkClick} className="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all">
                               <item.icon className="w-5 h-5" />
                               <span className="font-medium">{t(item.label)}</span>
                               {item.badge != null && item.badge > 0 && (
-                                <span className="mr-auto text-[10px] bg-red-500 text-white rounded-full px-1.5 py-0.5 min-w-[18px] text-center">
+                                <span className="mr-auto text-[10px] font-bold bg-red-500 text-white rounded-full px-2 py-0.5 min-w-[18px] text-center">
                                   {item.badge > 99 ? '99+' : item.badge}
                                 </span>
                               )}
@@ -495,7 +495,7 @@ export function DashboardSidebar() {
         ))}
       </SidebarContent>
 
-      <SidebarFooter className="border-t border-slate-200 dark:border-slate-800 mt-auto p-2">
+      <SidebarFooter className="border-t border-slate-800/50 mt-auto p-2">
         {/* Theme Toggle */}
         {!isCollapsed && (
         <div className="px-2 py-2 mb-1">
@@ -513,7 +513,7 @@ export function DashboardSidebar() {
               </span>
             </div>
           </div>
-          <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800">
+          <div className="flex items-center gap-0.5 p-0.5 rounded-xl bg-slate-800">
             {themeOptions.map((opt) => (
               <button
                 key={opt.value}
@@ -521,8 +521,8 @@ export function DashboardSidebar() {
                 className={cn(
                   "flex-1 flex items-center justify-center p-1.5 rounded-md transition-all duration-200",
                   theme === opt.value
-                    ? "bg-white dark:bg-slate-700 shadow-sm"
-                    : "hover:bg-slate-200/50 dark:hover:bg-slate-700/50"
+                    ? "bg-slate-700 shadow-sm"
+                    : "hover:bg-slate-700/50"
                 )}
                 title={opt.value === 'light' ? t('theme.light') : opt.value === 'dark' ? t('theme.dark') : t('theme.system')}
               >
@@ -535,15 +535,15 @@ export function DashboardSidebar() {
 
         <SidebarMenu className="gap-1">
           <SidebarMenuItem>
-            <SidebarMenuButton asChild tooltip={t('nav.settings')} isActive={pathname === '/dashboard/profile'}>
-              <Link href="/dashboard/profile" onClick={handleLinkClick} className="flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all">
+            <SidebarMenuButton asChild tooltip={t('nav.settings')} isActive={pathname === '/dashboard/profile'} className="rounded-xl hover:bg-slate-800 hover:text-white data-[active=true]:bg-primary data-[active=true]:text-white data-[active=true]:shadow-lg data-[active=true]:shadow-primary/30">
+              <Link href="/dashboard/profile" onClick={handleLinkClick} className="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all">
                 <Settings className="w-5 h-5" />
                 <span className="font-medium">{t('nav.settings')}</span>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>
           <SidebarMenuItem>
-            <SidebarMenuButton onClick={handleLogout} tooltip={t('nav.logout')} className="flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all hover:bg-red-50 dark:hover:bg-red-950/20 hover:text-red-600 dark:hover:text-red-400">
+            <SidebarMenuButton onClick={handleLogout} tooltip={t('nav.logout')} className="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all hover:bg-red-950/20 hover:text-red-400">
               <LogOut className="w-5 h-5" />
               <span className="font-medium">{t('nav.logout')}</span>
             </SidebarMenuButton>
@@ -554,7 +554,7 @@ export function DashboardSidebar() {
             <SidebarMenuButton
               onClick={toggleSidebar}
               tooltip={isCollapsed ? t('sidebar.expand') : t('sidebar.collapse')}
-              className="flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all hover:bg-slate-800 hover:text-white"
             >
               {dir === 'rtl' ? (
                 isCollapsed ? <ChevronsLeft className="w-5 h-5" /> : <ChevronsRight className="w-5 h-5" />

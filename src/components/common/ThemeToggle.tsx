@@ -50,9 +50,9 @@ export default function ThemeToggle() {
           variant="ghost" 
           size="icon" 
           className={cn(
-            "relative h-9 w-9 rounded-lg transition-all duration-300",
+            "relative h-9 w-9 rounded-full p-2 transition-all duration-300",
             "hover:bg-slate-100 dark:hover:bg-slate-800",
-            "focus-visible:ring-2 focus-visible:ring-emerald-500"
+            "focus-visible:ring-2 focus-visible:ring-primary"
           )}
         >
           <Sun className={cn(

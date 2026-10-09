@@ -19,7 +19,7 @@ export default {
         xs: '480px',
       },
       fontFamily: {
-        // Latin → Inter, Arabic → Tajawal, then Arial/system fallback.
+        // Body and headline variables share IBM Plex Sans Arabic for both scripts.
         body: ['var(--font-body)', 'var(--font-arabic)', 'Arial', 'sans-serif'],
         headline: ['var(--font-headline)', 'var(--font-arabic)', 'Arial', 'sans-serif'],
         code: ['monospace'],

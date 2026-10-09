@@ -34,13 +34,12 @@ export function BottomNavigation({ unreadNotifications = 0 }: BottomNavigationPr
   ];
 
   return (
-    <nav className="md:hidden fixed bottom-0 left-0 right-0 z-50">
-      <div className="absolute inset-0 bg-gradient-to-t from-background via-background/98 to-background/95 backdrop-blur-xl border-t border-border/50" />
-      <div className="absolute left-1/2 -translate-x-1/2 -top-4 w-20 h-20 bg-primary/20 rounded-full blur-2xl" />
+    <nav className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-white dark:bg-[#111C33] border-t border-slate-200 dark:border-slate-800/80 pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_6px_-1px_rgba(0,0,0,0.05)] dark:shadow-none">
+      <div className="absolute inset-0 pointer-events-none" />
+      <div className="absolute inset-0 pointer-events-none" />
 
       <div
-        className="relative flex flex-row items-center justify-around h-[72px] max-w-md mx-auto px-2"
-        style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
+        className="relative flex flex-row items-center justify-around h-16 max-w-md mx-auto px-2"
       >
         {navItems.map((item) => {
           const Icon = item.icon;
@@ -50,17 +49,16 @@ export function BottomNavigation({ unreadNotifications = 0 }: BottomNavigationPr
               <button
                 key="quick-create-fab"
                 onClick={() => openQuickCreate()}
-                className="flex flex-col items-center justify-end relative flex-1 pb-2"
+                className="flex flex-col items-center justify-center gap-1 relative flex-1"
               >
                 <div
                   className={cn(
-                    'absolute -top-10 flex items-center justify-center w-14 h-14 rounded-2xl shadow-xl transition-transform active:scale-90 hover:scale-105',
-                    'bg-gradient-to-br from-primary via-primary to-primary/80 border-4 border-background',
+                    'flex items-center justify-center w-8 h-8 rounded-xl transition-transform active:scale-90',
+                    'bg-primary/10',
                     item.active && 'ring-2 ring-primary/30 ring-offset-2 ring-offset-background'
                   )}
-                  style={{ boxShadow: '0 8px 32px -4px rgba(var(--primary-rgb, 16, 185, 129), 0.4)' }}
                 >
-                  <Icon className="h-6 w-6 text-primary-foreground" strokeWidth={2.5} />
+                  <Icon className="h-6 w-6 text-primary" strokeWidth={2.5} />
                 </div>
                 <span className="text-[10px] font-semibold text-primary">{item.label}</span>
               </button>
@@ -73,19 +71,19 @@ export function BottomNavigation({ unreadNotifications = 0 }: BottomNavigationPr
               href={item.href}
               className={cn(
                 'flex flex-col items-center justify-center gap-1 transition-colors duration-200 touch-manipulation flex-1',
-                item.active ? 'text-primary' : 'text-muted-foreground hover:text-foreground active:text-primary'
+                item.active ? 'text-primary' : 'text-slate-400 hover:text-primary active:text-primary'
               )}
             >
               <div className="relative active:scale-90 transition-transform">
-                {item.active && <div className="absolute -inset-2 bg-primary/10 rounded-xl" />}
-                <div className="relative p-1.5">
+                {item.active && <div className="absolute inset-0 pointer-events-none" />}
+                <div className="relative">
                   <Icon
-                    className={cn('h-5 w-5 transition-transform duration-200', item.active && 'scale-110')}
+                    className="h-6 w-6 transition-colors duration-200"
                     strokeWidth={item.active ? 2.5 : 2}
                   />
                   {item.badge !== undefined && item.badge > 0 && (
                     <div className="absolute -top-1 -right-1">
-                      <Badge variant="destructive" className="h-4 min-w-4 px-1 text-[9px] flex items-center justify-center animate-pulse">
+                      <Badge variant="destructive" className="bg-red-500 text-white h-4 min-w-4 px-1 text-[9px] flex items-center justify-center font-bold">
                         {item.badge > 99 ? '99+' : item.badge}
                       </Badge>
                     </div>

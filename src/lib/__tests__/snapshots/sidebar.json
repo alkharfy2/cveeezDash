@@ -1,0 +1,467 @@
+[
+  {
+    "id": "main",
+    "title": "sidebar.main",
+    "items": [
+      {
+        "id": "dashboard",
+        "label": "nav.dashboard",
+        "icon": "LayoutDashboard",
+        "href": "/dashboard",
+        "roles": []
+      }
+    ]
+  },
+  {
+    "id": "conversations",
+    "title": "sidebar.conversations",
+    "items": [
+      {
+        "id": "whatsapp",
+        "label": "whatsapp.title",
+        "icon": "MessageCircle",
+        "href": "/dashboard/whatsapp",
+        "roles": [
+          "admin",
+          "moderator",
+          "team_leader",
+          "moderator_manager"
+        ]
+      },
+      {
+        "id": "whatsapp-broadcast",
+        "label": "sidebar.whatsapp_broadcast",
+        "icon": "Megaphone",
+        "href": "/dashboard/whatsapp-broadcast",
+        "roles": [
+          "admin"
+        ]
+      },
+      {
+        "id": "conversations-export",
+        "label": "sidebar.conversations_export",
+        "icon": "FileSpreadsheet",
+        "href": "/dashboard/conversations-export",
+        "roles": [
+          "admin"
+        ],
+        "capability": "export.conversations"
+      }
+    ]
+  },
+  {
+    "id": "sales",
+    "title": "sidebar.sales",
+    "items": [
+      {
+        "id": "brands",
+        "label": "sidebar.brands",
+        "icon": "ListTodo",
+        "href": "/dashboard/brands",
+        "roles": [
+          "admin"
+        ]
+      },
+      {
+        "id": "brand-catalog",
+        "label": "sidebar.brand_catalog",
+        "icon": "ListTodo",
+        "href": "/dashboard/brands/catalog",
+        "roles": [
+          "admin"
+        ],
+        "capability": "catalog.manage"
+      },
+      {
+        "id": "brand-inventory",
+        "label": "sidebar.brand_inventory",
+        "icon": "ListTodo",
+        "href": "/dashboard/brands/inventory",
+        "roles": [
+          "admin"
+        ],
+        "capability": "inventory.manage"
+      },
+      {
+        "id": "orders",
+        "label": "sidebar.orders",
+        "icon": "ListTodo",
+        "href": "/dashboard/orders",
+        "roles": [
+          "admin",
+          "moderator",
+          "designer",
+          "team_leader",
+          "designer_manager",
+          "moderator_manager"
+        ],
+        "capability": "orders.view"
+      },
+      {
+        "id": "create-task",
+        "label": "nav.create_task",
+        "icon": "PlusCircle",
+        "href": "/dashboard/create-task",
+        "roles": [
+          "admin",
+          "moderator",
+          "team_leader",
+          "designer_manager",
+          "moderator_manager"
+        ]
+      },
+      {
+        "id": "tasks",
+        "label": "nav.tasks",
+        "icon": "ListTodo",
+        "href": "/dashboard/tasks",
+        "roles": []
+      },
+      {
+        "id": "my-tasks",
+        "label": "nav.my_tasks",
+        "icon": "CheckSquare",
+        "href": "/dashboard/my-tasks",
+        "roles": [
+          "moderator",
+          "designer",
+          "team_leader",
+          "designer_manager",
+          "moderator_manager"
+        ]
+      },
+      {
+        "id": "clients",
+        "label": "sidebar.clients",
+        "icon": "User",
+        "href": "/dashboard/clients",
+        "roles": [
+          "admin",
+          "team_leader",
+          "designer_manager",
+          "moderator_manager"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "team",
+    "title": "sidebar.team",
+    "items": [
+      {
+        "id": "courses",
+        "label": "الكورسات",
+        "icon": "GraduationCap",
+        "href": "/dashboard/academy/courses",
+        "roles": [
+          "admin",
+          "moderator",
+          "designer",
+          "team_leader",
+          "designer_manager",
+          "moderator_manager"
+        ]
+      },
+      {
+        "id": "shift-swaps",
+        "label": "طلبات التبديل",
+        "icon": "Calendar",
+        "href": "/dashboard/attendance/swaps",
+        "roles": [
+          "admin",
+          "moderator",
+          "designer",
+          "team_leader",
+          "designer_manager",
+          "moderator_manager"
+        ]
+      },
+      {
+        "id": "help",
+        "label": "دليل الاستخدام",
+        "icon": "FileText",
+        "href": "/dashboard/help",
+        "roles": [
+          "admin",
+          "moderator",
+          "designer",
+          "team_leader",
+          "designer_manager",
+          "moderator_manager"
+        ]
+      },
+      {
+        "id": "my-kpi-performance",
+        "label": "sidebar.my_performance",
+        "icon": "BarChart3",
+        "href": "/dashboard/me/performance",
+        "roles": [
+          "moderator"
+        ],
+        "capability": "kpi.viewOwn"
+      },
+      {
+        "id": "team-hub",
+        "label": "sidebar.team_hub",
+        "icon": "Users",
+        "href": "/dashboard/team",
+        "roles": [
+          "admin"
+        ],
+        "capability": "kpi.viewTeam"
+      },
+      {
+        "id": "pr",
+        "label": "sidebar.pr",
+        "icon": "Users",
+        "href": "/dashboard/pr",
+        "roles": [
+          "admin",
+          "moderator",
+          "designer",
+          "team_leader",
+          "designer_manager",
+          "moderator_manager"
+        ],
+        "capability": "pr.log"
+      },
+      {
+        "id": "kpi",
+        "label": "sidebar.kpi",
+        "icon": "BarChart3",
+        "href": "/dashboard/kpi",
+        "roles": [
+          "admin"
+        ],
+        "capability": "kpi.viewTeam"
+      },
+      {
+        "id": "moderators-live",
+        "label": "sidebar.moderators_live",
+        "icon": "Activity",
+        "href": "/dashboard/moderators-live",
+        "roles": []
+      },
+      {
+        "id": "moderator-performance",
+        "label": "sidebar.moderators_cockpit",
+        "icon": "UserCheck",
+        "href": "/dashboard/moderator-performance",
+        "roles": [
+          "admin",
+          "team_leader",
+          "moderator_manager"
+        ]
+      },
+      {
+        "id": "quality",
+        "label": "sidebar.quality",
+        "icon": "Star",
+        "href": "/dashboard/quality",
+        "roles": [
+          "admin",
+          "team_leader",
+          "moderator_manager",
+          "moderator"
+        ]
+      },
+      {
+        "id": "academy",
+        "label": "sidebar.academy",
+        "icon": "GraduationCap",
+        "href": "/dashboard/academy",
+        "roles": [
+          "admin",
+          "team_leader",
+          "moderator_manager"
+        ]
+      },
+      {
+        "id": "attendance",
+        "label": "sidebar.attendance",
+        "icon": "ClipboardCheck",
+        "href": "/dashboard/attendance",
+        "roles": [
+          "admin",
+          "team_leader",
+          "moderator_manager",
+          "designer_manager"
+        ]
+      },
+      {
+        "id": "attendance-month",
+        "label": "sidebar.attendance_month",
+        "icon": "CalendarRange",
+        "href": "/dashboard/attendance/month",
+        "roles": [
+          "admin",
+          "team_leader",
+          "moderator_manager",
+          "designer_manager"
+        ]
+      },
+      {
+        "id": "leave-requests",
+        "label": "sidebar.leave_requests",
+        "icon": "Inbox",
+        "href": "/dashboard/attendance/requests",
+        "roles": [
+          "admin",
+          "team_leader",
+          "moderator_manager",
+          "designer_manager"
+        ]
+      },
+      {
+        "id": "shifts",
+        "label": "sidebar.shifts",
+        "icon": "Calendar",
+        "href": "/dashboard/shifts",
+        "roles": [
+          "admin"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "financial",
+    "title": "sidebar.financial",
+    "collapsible": true,
+    "defaultCollapsed": true,
+    "items": [
+      {
+        "id": "ledger",
+        "label": "دفتر الفلوس (تجريبي)",
+        "icon": "Wallet",
+        "href": "/dashboard/finance/ledger",
+        "roles": [
+          "admin"
+        ],
+        "capability": "ledger.view"
+      },
+      {
+        "id": "daily-profits",
+        "label": "sidebar.daily_profits",
+        "icon": "BarChart3",
+        "href": "/dashboard/daily-profits",
+        "roles": [
+          "admin"
+        ]
+      },
+      {
+        "id": "accounting",
+        "label": "sidebar.accounting",
+        "icon": "Calculator",
+        "href": "/dashboard/accounting",
+        "roles": [
+          "admin"
+        ]
+      },
+      {
+        "id": "receivables",
+        "label": "sidebar.receivables",
+        "icon": "AlertTriangle",
+        "href": "/dashboard/receivables",
+        "roles": [
+          "admin"
+        ]
+      },
+      {
+        "id": "payment-verification",
+        "label": "sidebar.payment_verification",
+        "icon": "ClipboardCheck",
+        "href": "/dashboard/payment-verification",
+        "roles": [
+          "admin",
+          "moderator"
+        ]
+      },
+      {
+        "id": "sms-payments",
+        "label": "sidebar.sms_payments",
+        "icon": "FileText",
+        "href": "/dashboard/sms-payments",
+        "roles": [
+          "admin",
+          "moderator"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "settings",
+    "title": "nav.settings",
+    "collapsible": true,
+    "defaultCollapsed": true,
+    "items": [
+      {
+        "id": "users",
+        "label": "nav.users",
+        "icon": "Users",
+        "href": "/dashboard/users",
+        "roles": [
+          "admin"
+        ]
+      },
+      {
+        "id": "funnel",
+        "label": "sidebar.funnel",
+        "icon": "Workflow",
+        "href": "/dashboard/settings/funnel",
+        "roles": [
+          "admin"
+        ]
+      },
+      {
+        "id": "wa-settings",
+        "label": "sidebar.wa_settings",
+        "icon": "Settings",
+        "href": "/dashboard/whatsapp/settings",
+        "roles": [
+          "admin"
+        ]
+      },
+      {
+        "id": "notif-settings",
+        "label": "sidebar.notif_settings",
+        "icon": "Bell",
+        "href": "/dashboard/settings/notifications",
+        "roles": []
+      },
+      {
+        "id": "profile",
+        "label": "nav.profile",
+        "icon": "User",
+        "href": "/dashboard/profile",
+        "roles": []
+      }
+    ]
+  },
+  {
+    "id": "personal",
+    "title": "sidebar.personal",
+    "items": [
+      {
+        "id": "salary",
+        "label": "sidebar.salary",
+        "icon": "Wallet",
+        "href": "/dashboard/salary",
+        "roles": [
+          "designer",
+          "moderator"
+        ]
+      },
+      {
+        "id": "my-performance",
+        "label": "sidebar.my_performance",
+        "icon": "Activity",
+        "href": "/dashboard/my-performance",
+        "roles": [
+          "designer",
+          "team_leader",
+          "designer_manager"
+        ]
+      }
+    ]
+  }
+]
