@@ -1,3 +1,4 @@
+import { statementDuplicates, taskCollected, orderCollected } from '../statement-money';
 import { classifyRefunds } from './refunds';
 import { getAdminDb } from '../../firebase-admin';
 import { cycleBounds, cycleYmds, workingDays } from '../cycle';
@@ -71,25 +72,7 @@ async function readStatementCycle(cycle: string) {
   })));
   const pr = { docs: [...new Map([...contacted.docs, ...decided.docs].map(d => [d.id, d])).values()] };
   const entries = { docs: [...new Map([...cycleEntries.docs, ...monthEntries.docs].map(d => [d.id, d])).values()] };
-  const excludedTasks = new Set<string>();
-  const duplicateOrders = new Set<string>();
-  const phone = (v: unknown) => String(v ?? '').replace(/[^0-9]/g, '').replace(/^00/, '').replace(/^20(?=1\d{9}$)/, '0');
-  for (const t of tasks.docs) {
-    const task = t.data();
-    const customer = phone(task.clientPhone);
-    if (!customer || task.status === 'cancelled' || !(Number(task.financialPaid) > 0)) {
-      continue;
-    }
-    for (const o of orders.docs) {
-      const order = o.data();
-      const payments = (order.payments ?? []).filter((p: DocumentData) => p.verified && millis(p.verifiedAt) >= b.startMs && millis(p.verifiedAt) < b.endMs);
-      const amount = payments.reduce((sum: number, p: DocumentData) => sum + (Number(p.amount) || 0), 0);
-      if (customer === phone(order.customer?.phone) && Number(task.financialPaid) === amount && payments.some((p: DocumentData) => Math.abs(millis(task.createdAt) - millis(p.verifiedAt)) <= 72 * 60 * 60 * 1000)) {
-        excludedTasks.add(t.id);
-        duplicateOrders.add(o.id);
-      }
-    }
-  }
+  const { excludedTasks, duplicateOrders } = statementDuplicates(tasks, orders, b);
   const group = <T extends { data(): DocumentData }>(docs: T[], field: string) => {
     const grouped = new Map<string, T[]>();
     for (const doc of docs) {
@@ -123,7 +106,7 @@ export async function statementSources(cycle: string, uid: string, shared?: Awai
     if (t.status === 'cancelled') {
       continue;
     }
-    const amount = Math.max(0, Number(t.financialPaid) || 0);
+    const amount = taskCollected(t);
     totalCollected += excludedTasks.has(doc.id) ? 0 : amount;
     if (amount > Number(t.refundedAmount ?? 0) && (t.moderatorId === uid || t.assistUids?.includes(uid)) && t.conversationId) {
       // Tasks store conversationId without a collection; never credit several same-ID conversations.
@@ -153,7 +136,7 @@ export async function statementSources(cycle: string, uid: string, shared?: Awai
       continue;
     }
     // Actual schema stores verification time on each payment, not paymentVerifiedAt on the order.
-    const amount = (o.payments ?? []).reduce((s: number, p: DocumentData) => s + (p.verified && inCycle(p.verifiedAt) ? Number(p.amount) || 0 : 0), 0);
+    const amount = orderCollected(o, b.startMs, b.endMs);
     totalCollected += amount;
     const firstVerified = (o.payments ?? []).filter((p: DocumentData) => p.verified).sort((a: DocumentData, c: DocumentData) => millis(a.verifiedAt) - millis(c.verifiedAt))[0];
     if (Number(o.refundedAmount ?? 0) < Number(o.collectedVerified) && firstVerified && inCycle(firstVerified.verifiedAt) && (o.closerUid === uid || o.assistUids?.includes(uid)) && o.conversation) {

@@ -6,6 +6,7 @@ import { useUser, useDoc, useFirestore } from '@/firebase';
 import { doc, DocumentReference } from 'firebase/firestore';
 import type { User } from '@/lib/types';
 import { Skeleton } from '@/components/ui/skeleton';
+import { TodayDashboard } from '@/components/dashboard/today-dashboard';
 import { DailyCheckinWidget } from '@/components/dashboard/daily-checkin-widget';
 
 // Lazy-load role-specific dashboards — user only downloads their own role's bundle
@@ -94,6 +95,7 @@ export default function DashboardPage() {
 
   return (
     <div className="flex flex-col gap-4 sm:gap-8">
+      {['admin', 'moderator', 'team_leader', 'moderator_manager'].includes(userProfile.role) && <><TodayDashboard uid={user!.uid} /><div className="border-t-2 border-border pt-6"><h2 className="text-xl font-bold">لوحة التحكم القديمة</h2></div></>}
       {attendanceTracked && <DailyCheckinWidget user={userProfile} />}
       {dash}
     </div>
