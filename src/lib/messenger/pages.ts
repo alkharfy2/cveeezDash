@@ -16,6 +16,7 @@
 // Both lookups are cached in-module: the VPS runs one long-lived container, so this is
 // one Firestore read per 5 minutes, not one per webhook.
 
+import { getBrandRegistry } from '../brands/server';
 import { getDb } from '../whatsapp/db';
 
 export interface MessengerPage {
@@ -61,6 +62,11 @@ export async function getMessengerPages(): Promise<MessengerPage[]> {
     // Short cache so a transient failure is retried soon, not after 5 minutes.
     registryCache = { at: Date.now() - REGISTRY_TTL_MS + 30_000, pages };
     return pages;
+  }
+  const brands = await getBrandRegistry().catch(() => []);
+  for (const page of pages) {
+    const owner = brands.find(b => b.channels.some(c => c.type === 'messenger' && c.id === page.pageId));
+    if (owner) { page.brandId = owner.id; page.name = owner.label; }
   }
   registryCache = { at: Date.now(), pages };
   return pages;
@@ -114,3 +120,5 @@ export async function getMessengerPageToken(page: MessengerPage): Promise<string
   tokenCache.set(page.pageId, { at: Date.now(), token });
   return token;
 }
+
+export function invalidateMessengerPages() { registryCache = null; }

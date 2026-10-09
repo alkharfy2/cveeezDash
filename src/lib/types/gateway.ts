@@ -22,6 +22,16 @@ export type GatewaySessionStatus =
 // owner can add more at runtime → Firestore `gateway_brands`. aiEnabled only for
 // cveeez + promptmaster (B2).
 export interface GatewayBrand {
+  status?: 'active' | 'stopped';
+  logo?: string;
+  archivedAt?: string | Timestamp;
+  archiveReason?: string;
+  kind?: 'service' | 'product';
+  channels?: { type: 'official' | 'gateway' | 'messenger'; id: string }[];
+  features?: Record<string, boolean>;
+  whoReplies?: 'all' | string[];
+  defaultDepositPercent?: number;
+  serviceLines?: string[];
   id: string;
   label: string;
   color: string;

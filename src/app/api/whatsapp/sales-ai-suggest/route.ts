@@ -1,3 +1,4 @@
+import { brandFeatureGuard } from '@/lib/brands/feature-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import { generateSalesReply, getConversationContext } from '@/lib/sales-ai-service';
 import { requireOperator } from "@/lib/api-auth";
@@ -7,6 +8,8 @@ export async function POST(request: NextRequest) {
   try {
     const op = await requireOperator(request);
     if (op instanceof NextResponse) return op;
+    const denied = await brandFeatureGuard('promptmaster', 'aiSuggestions', 'promptmaster', op);
+    if (denied) return denied;
     // Cost guard: cap AI generation per operator (generous — won't hit normal use).
     const limited = rateLimit(`sales-ai-suggest:${op.uid}`, { maxRequests: 60, windowMs: 60_000 });
     if (limited) return limited;

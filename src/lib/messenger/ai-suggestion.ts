@@ -1,3 +1,4 @@
+import { getBrandRegistry } from '../brands/server';
 // Messenger AI suggestion (Co-Pilot, suggestion-only). Mirrors the WhatsApp AI
 // suggestion pipeline (src/lib/whatsapp/starred-replies.ts) but on the
 // `messenger_ai_suggestions` collection. The AI drafts a reply; a human
@@ -111,6 +112,10 @@ export async function generateMessengerSuggestion(
 ): Promise<{ reply: string; intent: string; confidence: number; suggestedAction: string; aiProvider?: string } | null> {
   if (process.env.MESSENGER_AI_SUGGESTIONS_DISABLED === 'true') return null;
 
+  const conv = (await getDb().collection(CONV_COLLECTION).doc(conversationId).get()).data();
+  const brandId = String(conv?.brandId || 'cveeez');
+  const brand = (await getBrandRegistry()).find(b => b.id === brandId);
+  if (!brand?.aiEnabled || brand.features.aiSuggestions === false) return null;
   const { history, lastInboundText } = await buildMessengerHistory(conversationId, 20);
   if (!lastInboundText) return null;
 
@@ -122,20 +127,21 @@ export async function generateMessengerSuggestion(
     /* non-fatal — shared brand voice is best-effort */
   }
 
-  const { generateAutoReply } = await import('@/ai/flows/whatsapp-ai');
-  const result = await generateAutoReply({
-    clientMessage: lastInboundText,
-    conversationHistory: history,
-    clientName: clientName || undefined,
-    customInstructions,
-  });
+  let result;
+  if (brandId === 'promptmaster') {
+    const { generateSalesReply } = await import('../sales-ai-service');
+    result = await generateSalesReply(lastInboundText, history.replaceAll('CVeeez:', brand.label + ':'), clientName);
+  } else if (brandId === 'cveeez') {
+    const { generateAutoReply } = await import('@/ai/flows/whatsapp-ai');
+    result = await generateAutoReply({ clientMessage: lastInboundText, conversationHistory: history, clientName: clientName || undefined, customInstructions });
+  } else return null;
 
   return {
     reply: result.reply,
     intent: result.intent,
     confidence: result.confidence,
     suggestedAction: result.suggestedAction || 'none',
-    aiProvider: result.aiProvider,
+    aiProvider: 'aiProvider' in result ? result.aiProvider : undefined,
   };
 }
 
@@ -154,7 +160,7 @@ export async function generateAndSaveMessengerSuggestion(
       intent: result.intent,
       confidence: result.confidence,
       suggestedAction: result.suggestedAction,
-      aiProvider: result.aiProvider,
+      aiProvider: 'aiProvider' in result ? result.aiProvider : undefined,
     });
   } catch (err) {
     console.error('Messenger AI suggestion generation failed (non-fatal):', err);

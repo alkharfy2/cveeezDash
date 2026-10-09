@@ -1,4 +1,6 @@
 'use client';
+import { resolveRegistryBrand, resolveChatFeatures } from '@/lib/brands/registry';
+import { conversationBrand } from '@/lib/whatsapp/brand-access';
 import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, memo } from 'react';
@@ -193,8 +195,11 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   const router = useRouter();
   const { toast } = useToast();
   const chConfig = CHANNELS[channel];
-  const canRegisterBrandSale = chConfig.enableRegisterSale || (channel === 'messenger' && !!conversation?.brandId && conversation.brandId !== 'cveeez');
+
   const gatewayBrands = useGatewayBrands(); // seeds + owner-added, so runtime brands resolve
+  const saleBrand = resolveBrand(conversationBrand(channel, conversation?.brandId, gatewayBrands), gatewayBrands);
+  const chatFeatures = resolveChatFeatures(resolveRegistryBrand(saleBrand.id, gatewayBrands), channel, currentUser);
+  const canRegisterBrandSale = chatFeatures.registerSale && saleBrand.status !== 'stopped' && saleBrand.features?.registerSale !== false && (chConfig.enableRegisterSale || (channel === 'messenger' && !!conversation?.brandId && conversation.brandId !== 'cveeez'));
   // Gateway (WAHA) bubbles are tinted by the conversation's BRAND (cyan/amber/emerald/pink…)
   // so they read as a "different color" inline vs the official green/orange channels (R4).
   const gatewayBrand = channel === 'gateway' ? resolveBrand(conversation?.brandId || 'unknown', gatewayBrands) : null;
@@ -2512,7 +2517,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       />
 
       {/* AI Suggestion Bar */}
-      {aiSuggestion && (
+      {chatFeatures.aiSuggestions && aiSuggestion && (
         <div className="flex flex-col sm:flex-row items-stretch sm:items-start gap-2 px-2 sm:px-3 py-2 border-b border-purple-200 dark:border-purple-800/50 bg-purple-50 dark:bg-purple-900/20 shrink-0">
           <div className="flex items-start gap-2 flex-1 min-w-0">
             <Sparkles className="h-4 w-4 text-purple-500 shrink-0 mt-0.5" />
@@ -3150,7 +3155,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             <QuickReplies
               onSelect={(t) => setText(t)}
               onSend={(t) => handleSend(t)}
-              disabled={sending || windowExpired}
+              disabled={!chatFeatures.quickReplies || sending || windowExpired}
               scope={brandScope}
             />
             <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
@@ -3163,7 +3168,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 page brand's catalog, delivered by the page (/api/messenger/send-from-library). */}
             <MediaLibrary
               conversationPhone={officialSendAddress(conversation)}
-              disabled={sending || windowExpired}
+              disabled={!chatFeatures.mediaLibrary || sending || windowExpired}
               scope={brandScope}
               gatewayConversationId={channel === 'gateway' ? conversation.id : undefined}
               messengerConversationId={channel === 'messenger' ? conversation.id : undefined}
@@ -3219,7 +3224,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 <QuickReplies
                   onSelect={(t) => { setText(t); setComposerToolsOpen(false); }}
                   onSend={(t) => { handleSend(t); setComposerToolsOpen(false); }}
-                  disabled={sending || windowExpired}
+                  disabled={!chatFeatures.quickReplies || sending || windowExpired}
                   scope={brandScope}
                 />
                 <span className="text-xs">ردود سريعة</span>
@@ -3235,7 +3240,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               <div className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-pink-50 dark:bg-pink-900/20">
                 <MediaLibrary
                   conversationPhone={officialSendAddress(conversation)}
-                  disabled={sending || windowExpired}
+                  disabled={!chatFeatures.mediaLibrary || sending || windowExpired}
                   scope={brandScope}
                   gatewayConversationId={channel === 'gateway' ? conversation.id : undefined}
                   messengerConversationId={channel === 'messenger' ? conversation.id : undefined}

@@ -113,35 +113,24 @@ export async function PATCH(request: NextRequest) {
     // The stored doc REPLACES the code seed in resolveBrand, so a doc created here must carry the
     // full seed fields — a doc holding only the toggled flag would make label/aiEnabled undefined
     // and silently break the inbox badge + the AI gate (same trap apply-config avoided).
-    let gatewayPromise: Promise<unknown> | null = null;
-    if (body.gatewayBrands && typeof body.gatewayBrands === 'object') {
-      gatewayPromise = (async () => {
-        const [{ getSeedBrand }, { getAdminDb }] = await Promise.all([
-          import('@/lib/gateway/brands'),
-          import('@/lib/firebase-admin'),
-        ]);
-        const { Timestamp } = await import('firebase-admin/firestore');
-        const db = getAdminDb();
+    let saveGatewayBrands: (() => Promise<void>) | null = null;
+    if (op.role === 'admin' && body.gatewayBrands && typeof body.gatewayBrands === 'object') {
+      saveGatewayBrands = async () => {
+        const { getBrandRegistry } = await import('@/lib/brands/server');
+        const { mutateBrand } = await import('@/lib/brands/admin-store');
+        const { getAdminDb } = await import('@/lib/firebase-admin');
+        const registry = await getBrandRegistry();
         for (const [id, flagsRaw] of Object.entries(body.gatewayBrands as Record<string, unknown>)) {
           const flags = flagsRaw as { aiEnabled?: unknown; autoSendEnabled?: unknown };
           const updates: Record<string, unknown> = {};
           if (typeof flags.aiEnabled === 'boolean') updates.aiEnabled = flags.aiEnabled;
           if (typeof flags.autoSendEnabled === 'boolean') updates.autoSendEnabled = flags.autoSendEnabled;
           if (!Object.keys(updates).length) continue;
-          const existing = await db.collection('gateway_brands').doc(id).get();
-          const seed = getSeedBrand(id);
-          if (!existing.exists && !seed) continue; // unknown brand id — nothing safe to mirror
-          await db.collection('gateway_brands').doc(id).set({
-            ...(existing.exists ? {} : {
-              label: seed!.label, color: seed!.color, bubbleClass: seed!.bubbleClass,
-              badgeClass: seed!.badgeClass, aiEnabled: seed!.aiEnabled,
-              officialChannel: seed!.officialChannel, isSeed: true,
-              createdBy: 'settings-page', createdAt: Timestamp.now(),
-            }),
-            ...updates,
-          }, { merge: true });
+          const brand = registry.find(b => b.id === id);
+          if (!brand) continue;
+          await mutateBrand(getAdminDb(), op, { id, action: 'edit', data: { ...brand, ...updates, features: { ...brand.features, ...(typeof flags.aiEnabled === 'boolean' ? { aiSuggestions: flags.aiEnabled } : {}) } } });
         }
-      })();
+      };
     }
 
     const promises: Promise<void>[] = [];
@@ -180,11 +169,11 @@ export async function PATCH(request: NextRequest) {
       if (Object.keys(sfUpdates).length > 0) promises.push(updateSmartFollowUpSettings(sfUpdates));
     }
 
-    if (promises.length === 0 && !gatewayPromise) {
+    if (promises.length === 0 && !saveGatewayBrands) {
       return NextResponse.json({ error: 'لا توجد إعدادات للتحديث' }, { status: 400 });
     }
 
-    await Promise.all(gatewayPromise ? [...promises, gatewayPromise] : promises);
+    await Promise.all(saveGatewayBrands ? [...promises, saveGatewayBrands()] : promises);
     return NextResponse.json({ success: true, ...aiUpdates, ...distUpdates });
   } catch (error) {
     console.error('Error updating WhatsApp settings:', error);

@@ -6,10 +6,12 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { apiFetch } from '@/lib/api-client';
 import { uploadFile } from '@/lib/storage-service';
-import { BRAND_FORMS, type OrderBrand } from '@/lib/orders/brand-forms';
+import { resolveRegistryBrand, activeBrands } from '@/lib/brands/registry';
+import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
+import type { OrderBrand } from '@/lib/orders/brand-forms';
 import { validateCatalogSelection, type CatalogItem } from '@/lib/orders/catalog';
 import { validateCustomAnswers, type BrandForm } from '@/lib/orders/forms';
-import { methods, orderSchema, totals, answersSnapshot, type OrderInput } from '@/lib/orders/logic';
+import { methods, createOrderSchema, totals, answersSnapshot, type OrderInput } from '@/lib/orders/logic';
 export function UploadField({ label, value, onChange, onBusy, onError }: {
   label: string;
   value?: string;
@@ -72,6 +74,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
   };
   onSaved?: () => void;
 }) {
+  const registry = useBrandRegistry();
   const [brand, setBrand] = useState<OrderBrand>(brandId || 'promptmaster');
   const [brands, setBrands] = useState<OrderBrand[]>([]);
   const [staff, setStaff] = useState<{
@@ -117,7 +120,8 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
   const [serviceCatalogItemId, setServiceCatalogItemId] = useState<string>();
   const [configLoading, setConfigLoading] = useState(true);
   const [configError, setConfigError] = useState('');
-  const kind = BRAND_FORMS[brand].kind;
+  const orderSchema = createOrderSchema(id => resolveRegistryBrand(id, registry));
+  const kind = resolveRegistryBrand(brand, registry).kind;
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -214,7 +218,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
     deposit: 0
   };
   try {
-    math = totals(input);
+    math = totals(input, id => resolveRegistryBrand(id, registry));
   }
   catch { /* Validation is shown on review. */
   }
@@ -233,7 +237,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
         throw new Error(parsed.error.issues.map(i => /[\u0600-\u06ff]/.test(i.message) ? i.message : 'أكمل البيانات المطلوبة بشكل صحيح').join(
           '، '));
       }
-      totals(parsed.data);
+      totals(parsed.data, id => resolveRegistryBrand(id, registry));
       validateConfig();
       const r = await apiFetch('/api/orders', {
         method: 'POST',
@@ -272,7 +276,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
       <DialogHeader>
         <DialogTitle>
           طلب جديد —
-          {BRAND_FORMS[brand].label}
+          {resolveRegistryBrand(brand, registry).label}
         </DialogTitle>
       </DialogHeader>
       {configLoading && <p role="status">جاري تحميل إعدادات البراند…</p>}
@@ -291,8 +295,8 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
               setBrand(e.target.value as OrderBrand);
               setDeposit(undefined);
             }}>
-            {brands.map(b => <option key={b} value={b}>
-              {BRAND_FORMS[b].label}
+            {brands.filter(b => resolveRegistryBrand(b, registry).status !== 'stopped').map(b => <option key={b} value={b}>
+              {resolveRegistryBrand(b, registry).label}
             </option>)}
           </select>
         </label>}
@@ -451,7 +455,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
           ج
         </p>
         <Button
-          disabled={uploads > 0 || configLoading || !!configError || !brands.includes(brand)}
+          disabled={uploads > 0 || configLoading || !!configError || !brands.includes(brand) || resolveRegistryBrand(brand, registry).status === 'stopped'}
           onClick={() => {
             const parsed = orderSchema.safeParse(input);
             if (!parsed.success) {
@@ -461,7 +465,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
               return;
             }
             try {
-              totals(input);
+              totals(input, id => resolveRegistryBrand(id, registry));
               validateConfig();
               if (amount < 0 || !Number.isFinite(amount)) {
                 throw new Error('مبلغ التحصيل غير صحيح');
@@ -477,7 +481,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
         </Button>
       </div> : <div className="space-y-3">
         <dl>
-          {answersSnapshot(input, customForm || undefined).map((a, n) => <div key={n} className="flex gap-3">
+          {answersSnapshot(input, customForm || undefined, id => resolveRegistryBrand(id, registry)).map((a, n) => <div key={n} className="flex gap-3">
             <dt className="font-semibold">
               {a.label}
               :

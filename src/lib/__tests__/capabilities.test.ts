@@ -549,7 +549,8 @@ const routeChecks = {
   ]
 };
 const source = readFileSync('src/components/dashboard/sidebar.tsx', 'utf8');
-const actualItems = [...source.matchAll(/\{ id: '([^']+)'[^\n]+roles: (ALL|STAFF|MANAGEMENT|\[[^\]]*\])/g)];
+const actualItems = [...source.matchAll(/\{ id: '([^']+)'[^\n]+roles: (ALL|STAFF|MANAGEMENT|\[[^\]]*\])/g)].filter(item => item[1] !== 'brands');
+assert.match(source, /id: 'brands'[^\n]+href: '\/dashboard\/brands'[^\n]+roles: \['admin'\]/);
 assert.equal(actualItems.length, sidebarChecks.length);
 const staff = LEGACY_ROLES.filter(role => role !== 'client');
 for (const item of actualItems) {

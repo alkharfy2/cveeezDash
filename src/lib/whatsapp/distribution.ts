@@ -1,3 +1,4 @@
+import { getBrandRegistry } from '../brands/server';
 import { assignConversation, readAssignmentRoster } from './assign';
 import { canAccessBrand } from './brand-access';
 import { pickModerator } from './distribution-pick';
@@ -17,11 +18,13 @@ export async function findBestModerator(
   opts: { excludeUids?: readonly string[] } = {},
 ): Promise<{ id: string; name: string; isAi?: boolean } | null> {
   const db = getDb();
+  const registryBrand = (await getBrandRegistry()).find(b => b.id === (brand || 'cveeez'));
+  if (registryBrand?.status === 'stopped') return null;
   const settings = await getDistributionSettings();
   if (!settings.distributionEnabled) return null;
   const nowMs = Date.now();
   const roster = (await readAssignmentRoster(db, brand || 'cveeez', nowMs))
-    .filter(u => !opts.excludeUids?.includes(u.uid) && canAccessBrand(u, brand || 'cveeez'));
+    .filter(u => !opts.excludeUids?.includes(u.uid) && canAccessBrand(u, brand || 'cveeez') && (!Array.isArray(registryBrand?.whoReplies) || registryBrand.whoReplies.includes(u.uid)));
   const state = await db.collection('distribution_state').doc(brand || 'cveeez').get();
   const chosen = pickModerator(roster, state.data() || {}, nowMs);
   if (chosen) return { id: chosen.uid, name: chosen.name };
@@ -49,6 +52,7 @@ export async function autoAssignConversation(
   const collection = opts.collection || 'whatsapp_conversations';
   const allowAi = opts.allowAi ?? true;
   const db = getDb();
+  if ((await getBrandRegistry()).find(b => b.id === (brand || 'cveeez'))?.status === 'stopped') return null;
   const settings = await getDistributionSettings();
   if (!settings.distributionEnabled) return null;
   const roster = await readAssignmentRoster(db, brand || 'cveeez', Date.now());

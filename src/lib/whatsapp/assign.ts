@@ -78,9 +78,12 @@ export async function assignConversation(db: Firestore, params: AssignmentParams
     let distribution: ReturnType<typeof currentDistributionState> | undefined;
     const stateRef = db.collection('distribution_state').doc(brand);
     if (target === 'AUTO') {
+      const registryBrand = await tx.get(db.collection('gateway_brands').doc(brand));
+      if (registryBrand.data()?.status === 'stopped') return { changed: false, reason: 'brand_stopped' };
+      const policy = registryBrand.data()?.whoReplies;
       const state = await tx.get(stateRef);
       distribution = currentDistributionState(state.data() || {}, nowMs);
-      const chosen = pickModerator(roster.filter(u => canAccessBrand(u, brand)), distribution, nowMs);
+      const chosen = pickModerator(roster.filter(u => canAccessBrand(u, brand) && (!Array.isArray(policy) || policy.includes(u.uid))), distribution, nowMs);
       if (!chosen) return { changed: false, reason: 'no_eligible_moderator' };
       target = chosen.uid;
       name = chosen.name;

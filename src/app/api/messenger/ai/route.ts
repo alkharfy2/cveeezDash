@@ -1,3 +1,5 @@
+import { brandFeatureGuard } from '@/lib/brands/feature-guard';
+import { getBrandRegistry } from '@/lib/brands/server';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { rateLimit } from '@/lib/rate-limiter';
@@ -27,7 +29,10 @@ export async function POST(request: NextRequest) {
         // The AI drafts as Cveeez — a page of a brand without AI (e.g. مكة ستور) would get
         // a CV-sales reply. Legacy docs without brandId are the primary (Cveeez) page.
         const conv = (await getDb().collection('messenger_conversations').doc(String(conversationId)).get()).data();
-        if (!isAiEnabledBrand((conv?.brandId as string | undefined) || 'cveeez')) {
+        const brand = (conv?.brandId as string | undefined) || 'cveeez';
+        const denied = await brandFeatureGuard(brand, 'aiSuggestions', 'messenger', op);
+        if (denied) return denied;
+        if (!isAiEnabledBrand(brand, await getBrandRegistry())) {
           return NextResponse.json({ error: 'اقتراحات الذكاء الاصطناعي مش مفعّلة لصفحة المحادثة دي' }, { status: 400 });
         }
         const result = await generateMessengerSuggestion(conversationId, clientName || undefined);

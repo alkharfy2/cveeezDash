@@ -10,4 +10,4 @@ export const BRAND_FORMS = {
     defaultDepositPercent: 50
   },
 } as const;
-export type OrderBrand = keyof typeof BRAND_FORMS;
+export type OrderBrand = string;

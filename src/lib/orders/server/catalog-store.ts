@@ -3,7 +3,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import type { Operator } from '@/lib/api-auth';
 import { catalogItemSchema, type CatalogItem } from '../catalog';
-import { BRAND_FORMS, type OrderBrand } from '../brand-forms';
+import { getBrandRegistry } from '../../brands/server';
 import { ApiError, serialize, validId } from './common';
 import { brandAccess } from './brand-common';
 export async function listCatalog(brand: string, op: Operator, all = false) {
@@ -14,7 +14,7 @@ export async function listCatalog(brand: string, op: Operator, all = false) {
 export async function saveCatalogItem(brand: string, id: string | undefined, raw: unknown, op: Operator) {
   await brandAccess(brand, op, 'catalog.manage');
   const data = catalogItemSchema.parse(raw);
-  if (data.kind !== BRAND_FORMS[brand as OrderBrand].kind) throw new ApiError('نوع الصنف لا يطابق البراند');
+  if (data.kind !== (await getBrandRegistry()).find(b => b.id === brand)!.kind) throw new ApiError('نوع الصنف لا يطابق البراند');
   const db = getAdminDb();
   const ref = db.collection('brand_catalog').doc(brand).collection('items').doc(id ? validId(id) : db.collection('brand_catalog').doc().id);
   await db.runTransaction(async tx => {

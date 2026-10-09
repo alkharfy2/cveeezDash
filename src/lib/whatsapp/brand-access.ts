@@ -1,3 +1,4 @@
+import { brandForChannel, FALLBACK_BRANDS } from '../brands/registry';
 // Per-brand access control for the WhatsApp inbox (official + gateway).
 //
 // A "brand" is the unifying unit across the per-channel collections:
@@ -13,14 +14,8 @@
 const MANAGER_ROLES = new Set(['admin', 'team_leader', 'moderator_manager']);
 
 /** The brand a conversation belongs to, from its channel (+ gateway brandId). */
-export function conversationBrand(channel: string | undefined | null, brandId?: string | null): string {
-  if (channel === 'gateway') return brandId || 'unknown';
-  if (channel === 'promptmaster') return 'promptmaster';
-  // Messenger is multi-page: each page's conversations carry its brandId
-  // (src/lib/messenger/pages.ts). Docs from before that have none → the Cveeez page.
-  if (channel === 'messenger') return brandId || 'cveeez';
-  // cveeez official rolls up to the cveeez brand.
-  return 'cveeez';
+export function conversationBrand(channel: string | undefined | null, brandId?: string | null, brands = FALLBACK_BRANDS): string {
+  return brandForChannel(channel || 'cveeez', brandId, brands);
 }
 
 type BrandUser = { role?: string; allowedBrands?: string[] } | null | undefined;

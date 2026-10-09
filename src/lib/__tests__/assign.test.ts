@@ -56,7 +56,14 @@ async function main() {
   assert(results.every(r => r.changed));
   const counts = docs.get('distribution_state/cveeez')!.counts as Record<string, number>;
   assert(Math.max(...Object.values(counts)) - Math.min(...Object.values(counts)) <= 1);
-  assert(reads.every(p => p.startsWith('whatsapp_conversations/') || p === 'distribution_state/cveeez'));
+  assert(reads.every(p => p.startsWith('whatsapp_conversations/') || p === 'distribution_state/cveeez' || p === 'gateway_brands/cveeez'));
+  docs.set('gateway_brands/cveeez', { status: 'stopped' });
+  docs.set('whatsapp_conversations/stopped', {});
+  assert.equal((await assignConversation(db, { collection: 'whatsapp_conversations', conversationId: 'stopped', to: 'AUTO', brand: 'cveeez', roster, reason: 'new_conversation' })).reason, 'brand_stopped');
+  assert.equal(docs.get('whatsapp_conversations/stopped')!.assignedModerator, undefined);
+  docs.set('gateway_brands/cveeez', { status: 'active', whoReplies: ['b'] });
+  assert.equal((await assignConversation(db, { collection: 'whatsapp_conversations', conversationId: 'stopped', to: 'AUTO', brand: 'cveeez', roster, reason: 'new_conversation' })).assignedTo, 'b');
+  docs.set('gateway_brands/cveeez', { status: 'active' });
   const call = (to: string | null, extra: Record<string, unknown> = {}) => assignConversation(db, {
     collection: 'whatsapp_conversations', conversationId: 'guard', to, reason: 'manual', ...extra,
   });

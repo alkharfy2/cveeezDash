@@ -33,6 +33,7 @@ export async function POST(request: NextRequest) {
   if (rl) return rl;
 
   let body: {
+    brandId?: string;
     numberLabels?: string[];
     tiers?: string[];
     lastActivityDays?: number | null;
@@ -86,7 +87,7 @@ export async function POST(request: NextRequest) {
         : body.lastActivityDays,
       maxRecipients: clampInt(body.maxRecipients, 1, 5000, 1000),
       includeUnimported: body.includeUnimported !== false,
-    });
+    }, body.brandId);
   } catch (e) {
     console.error('[campaign-preview] audience build failed', e);
     return NextResponse.json(

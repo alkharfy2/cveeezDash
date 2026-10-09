@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
-import { BRAND_FORMS } from '@/lib/orders/brand-forms';
+import { getBrandRegistry } from '@/lib/brands/server';
 import { canAccessBrand } from '@/lib/whatsapp/brand-access';
 import { apiError, brandUser } from '@/lib/orders/server/common';
 export async function GET(request: NextRequest) {
@@ -17,7 +17,8 @@ export async function GET(request: NextRequest) {
         uid: d.id,
         name: d.data().name || d.id
       })),
-      brands: Object.keys(BRAND_FORMS).filter(b => canAccessBrand(user, b))
+      brands: (await getBrandRegistry()).filter(b => b.status !== 'stopped' && b.features.registerSale !== false && canAccessBrand(user, b.id)).map(b => b.id),
+      historyBrands: (await getBrandRegistry()).filter(b => canAccessBrand(user, b.id)).map(b => b.id)
     });
   }
   catch (e) {

@@ -139,3 +139,6 @@ export function getChannelConfig(channel: WhatsAppChannel): ChannelConfig {
 export function getChannelById(id: string): ChannelConfig | undefined {
   return CHANNELS[id as WhatsAppChannel];
 }
+
+// Official transport endpoints remain fixed; feature availability comes from the brand registry.
+export { resolveChatFeatures } from './brands/registry';

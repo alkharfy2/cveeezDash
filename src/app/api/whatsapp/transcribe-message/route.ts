@@ -3,6 +3,7 @@ import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { rateLimit } from '@/lib/rate-limiter';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
+import { getBrandRegistry } from '@/lib/brands/server';
 import { canAccessBrand, conversationBrand } from '@/lib/whatsapp/brand-access';
 import { transcribeAndStore } from '@/lib/transcribe-message';
 import { R2_PUBLIC_URL } from '@/lib/r2';
@@ -106,7 +107,7 @@ export async function POST(request: NextRequest) {
 
   // Brand gate (per-brand access control): managers + unscoped moderators pass; a scoped
   // moderator only for its own brand(s). requireOperator doesn't surface allowedBrands.
-  const brand = conversationBrand(channel, msg.brandId);
+  const brand = conversationBrand(channel, msg.brandId, await getBrandRegistry());
   const userSnap = await db.collection('users').doc(auth.uid).get();
   const allowedBrands = userSnap.data()?.allowedBrands as string[] | undefined;
   if (!canAccessBrand({ role: auth.role, allowedBrands }, brand)) {

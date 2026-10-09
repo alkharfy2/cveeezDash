@@ -6,16 +6,21 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Button } from '@/components/ui/button';
 import { conversationBrand } from '@/lib/whatsapp/brand-access';
 import { getChannelById } from '@/lib/channel-config';
-import { BRAND_FORMS, type OrderBrand } from '@/lib/orders/brand-forms';
+import { resolveRegistryBrand, activeBrands } from '@/lib/brands/registry';
+import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
+import type { OrderBrand } from '@/lib/orders/brand-forms';
 import { useUser } from '@/firebase';
 import { canAccessBrand } from '@/lib/whatsapp/brand-access';
 type Props = React.ComponentProps<typeof RegisterSaleDialog>;
 export function ChatSaleDialog(props: Props) {
+  const registry = useBrandRegistry();
   const { user } = useUser();
   const [internalOpen, setInternalOpen] = useState(false);
   const [choice, setChoice] = useState<OrderBrand | 'cveeez' | null>(null);
-  const brand = conversationBrand(props.channel, props.brandId);
+  const brand = conversationBrand(props.channel, props.brandId, registry);
+  if (resolveRegistryBrand(brand, registry).status === 'stopped') return null;
   if (brand === 'cveeez') {
+    if (resolveRegistryBrand(brand, registry).features.registerSale === false) return null;
     return <RegisterSaleDialog {...props} />;
   }
   const open = props.open ?? internalOpen;
@@ -36,13 +41,13 @@ export function ChatSaleDialog(props: Props) {
             اختر فورم البيع
           </DialogTitle>
         </DialogHeader>
-        {(Object.keys(BRAND_FORMS) as OrderBrand[]).filter(b => canAccessBrand(user, b)).map(
+        {activeBrands(registry).filter(b => b.id !== 'cveeez' && b.features.registerSale !== false).map(b => b.id).filter(b => canAccessBrand(user, b)).map(
           b => <Button key={b} onClick={() => setChoice(b)}>
-            {BRAND_FORMS[b].label}
+            {resolveRegistryBrand(b, registry).label}
           </Button>)}
-        <Button variant="outline" onClick={() => setChoice('cveeez')}>
+        {resolveRegistryBrand('cveeez', registry).status !== 'stopped' && resolveRegistryBrand('cveeez', registry).features.registerSale !== false && <Button variant="outline" onClick={() => setChoice('cveeez')}>
           CV (cveeez)
-        </Button>
+        </Button>}
       </DialogContent>
     </Dialog>
     {choice === 'cveeez' && <RegisterSaleDialog {...props} open={open} onOpenChange={setOpen} hideTrigger />}

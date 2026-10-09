@@ -1,3 +1,4 @@
+import { getBrandRegistry } from '../brands/server';
 /**
  * بناء جمهور حملة البوابة.
  *
@@ -129,14 +130,16 @@ interface SessionRef {
  * القديمة بتفضل مربوطة بالاسم القديم (234 محادثة في الإنتاج كده دلوقتي). بناء
  * الجمهور بالليبل بيلمّ القديم والجديد، والإرسال بيروح على الجلسة الحيّة.
  */
-export async function resolveSessionsForLabels(labels: string[]): Promise<Map<string, SessionRef[]>> {
-  const db = getAdminDb();
+export async function resolveSessionsForLabels(labels: string[], brandId?: string, deps = { getAdminDb, getBrandRegistry }): Promise<Map<string, SessionRef[]>> {
+  const db = deps.getAdminDb();
   const snap = await db.collection('gateway_sessions').get();
+  const brands = await deps.getBrandRegistry();
   const byLabel = new Map<string, SessionRef[]>();
   const wanted = new Set(labels.map((l) => String(l).trim()));
 
   for (const doc of snap.docs) {
-    const d = doc.data() as { label?: string; status?: string; phone?: string };
+    const d = doc.data() as { label?: string; status?: string; phone?: string; brandId?: string };
+    if (brands.find(b => b.id === d.brandId)?.status === 'stopped' || brandId && d.brandId && d.brandId !== brandId) continue;
     const label = String(d.label || d.phone || '').trim();
     if (!label || !wanted.has(label)) continue;
     const list = byLabel.get(label) || [];
@@ -377,12 +380,13 @@ function toMs(v: unknown): number {
  */
 export async function buildCampaignAudience(
   filter: GatewayCampaignAudienceFilter,
+  brandId?: string,
 ): Promise<CampaignAudienceResult> {
   const excluded = emptyExclusions();
   const warnings: string[] = [];
   const now = Date.now();
 
-  const sessionsByLabel = await resolveSessionsForLabels(filter.numberLabels);
+  const sessionsByLabel = await resolveSessionsForLabels(filter.numberLabels, brandId);
   const allSessionNames: string[] = [];
   for (const list of sessionsByLabel.values()) for (const s of list) allSessionNames.push(s.name);
 

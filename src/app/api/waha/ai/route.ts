@@ -1,3 +1,4 @@
+import { brandFeatureGuard } from '@/lib/brands/feature-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { requireOperator } from '@/lib/api-auth';
@@ -30,6 +31,8 @@ export async function POST(request: NextRequest) {
   if (!conv.exists) return NextResponse.json({ success: false, error: 'conversation not found' }, { status: 404 });
   const c = conv.data() as { brandId?: string; channelNumberId?: string; clientName?: string };
   const brandId = c.brandId || 'unknown';
+  const denied = await brandFeatureGuard(brandId, 'aiSuggestions', 'gateway', auth);
+  if (denied) return denied;
 
   try {
     const runtimeBrands = await loadRuntimeGatewayBrands();

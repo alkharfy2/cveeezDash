@@ -1,3 +1,4 @@
+import { getBrandRegistry } from '../brands/server';
 /**
  * محرّك إرسال حملات البوابة — نبضة واحدة كل نداء كرون.
  *
@@ -106,6 +107,7 @@ export async function runCampaignTick(): Promise<TickResult> {
    // ومايصحش كمان تسيب فجوة الفليت محجوزة على الفاضي.
    try {
     const campaign = doc.data() as GatewayCampaign;
+    if ((await getBrandRegistry()).find(b => b.id === campaign.brandId)?.status === 'stopped') continue;
 
     // ⚠️ الأسباب دي **لازم تتسجّل** قبل الـ`continue`.
     // أول حملة حقيقية اتشغّلت 21:43 (برّه نافذة 10–21)، فكل نبضة كانت بتعدّي من
@@ -225,6 +227,8 @@ export async function runCampaignTick(): Promise<TickResult> {
       const idx = ((campaign.rotationIndex || 0) + hop) % sessions.length;
       const session = sessions[idx];
 
+      const sessionBrand = (await db.collection('gateway_sessions').doc(session).get()).data()?.brandId;
+      if (sessionBrand && sessionBrand !== campaign.brandId || (await getBrandRegistry()).find(b => b.id === sessionBrand)?.status === 'stopped') continue;
       if (skipSessions.has(session)) continue; // رقم واقع ومعروف — مستلميه بيستنوا
       const lastOnSession = pacer.lastBySession?.[session] || 0;
       if (lastOnSession && Date.now() - lastOnSession < campaign.pacing.perNumberMinGapSec * 1000) continue;

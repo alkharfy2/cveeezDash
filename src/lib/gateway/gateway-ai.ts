@@ -1,3 +1,4 @@
+import { getBrandRegistry } from '../brands/server';
 import { canAiAutoReply } from '../whatsapp/ai-policy-gate';
 // Gateway AI co-pilot (suggestion-only, D1). Mirrors messenger/ai-suggestion.ts on gateway_*
 // collections, BRAND-GATED (B2, runtime-aware) and cost-guarded. Reuses the PURE generateAutoReply
@@ -14,8 +15,7 @@ const MSG_COLLECTION = 'gateway_messages';
 // Load owner-added brands (merged with seeds by the callers) so runtime aiEnabled toggles work.
 export async function loadRuntimeGatewayBrands(): Promise<GatewayBrand[]> {
   try {
-    const snap = await getDb().collection('gateway_brands').get();
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as object) })) as GatewayBrand[];
+    return await getBrandRegistry();
   } catch {
     return [];
   }
@@ -175,6 +175,7 @@ export async function generateGatewaySuggestion(
   if (process.env.GATEWAY_AI_SUGGESTIONS_DISABLED === 'true') return null;
   if (!isAiEnabledBrand(brandId, runtimeBrands)) return null; // B2 (runtime-aware)
 
+  if (resolveBrand(brandId, runtimeBrands).features?.aiSuggestions === false) return null;
   const brandLabel = resolveBrand(brandId, runtimeBrands).label || 'CVeeez';
   const { history, lastInboundText, lastInboundTsMs } = await buildGatewayHistory(conversationId, brandLabel, 10);
   if (!lastInboundText) return null;
@@ -198,19 +199,22 @@ export async function generateGatewaySuggestion(
     customInstructions = customInstructions ? `${customInstructions}\n\n${campaignNote}` : campaignNote;
   }
 
-  const { generateAutoReply } = await import('@/ai/flows/whatsapp-ai');
-  const result = await generateAutoReply({
-    clientMessage: lastInboundText,
-    conversationHistory: history,
-    clientName: clientName || undefined,
-    customInstructions,
-  });
+  let result;
+  if (brandId === 'promptmaster') {
+    const { generateSalesReply } = await import('../sales-ai-service');
+    result = await generateSalesReply(lastInboundText, history, clientName, undefined);
+  } else if (brandId === 'cveeez') {
+    const { generateAutoReply } = await import('@/ai/flows/whatsapp-ai');
+    result = await generateAutoReply({ clientMessage: lastInboundText, conversationHistory: history, clientName: clientName || undefined, customInstructions });
+  } else {
+    return null; // A new brand must never inherit another brand's sales knowledge.
+  }
   return {
     reply: result.reply,
     intent: result.intent,
     confidence: result.confidence,
     suggestedAction: result.suggestedAction || 'none',
-    aiProvider: result.aiProvider,
+    aiProvider: 'aiProvider' in result ? result.aiProvider : undefined,
     messageTsMs: lastInboundTsMs,
   };
 }
@@ -242,7 +246,7 @@ export async function generateAndSaveGatewaySuggestion(
       intent: result.intent,
       confidence: result.confidence,
       suggestedAction: result.suggestedAction,
-      aiProvider: result.aiProvider,
+      aiProvider: 'aiProvider' in result ? result.aiProvider : undefined,
     });
 
     // AUTO-SEND (owner decision 2026-08-04): the evening moderators whose personal numbers these

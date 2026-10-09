@@ -13,6 +13,7 @@ import { ChatPanel } from '@/components/whatsapp/chat-panel';
 import { JumpToConversation } from '@/components/whatsapp/jump-to-conversation';
 import { Button } from '@/components/ui/button';
 import { type WhatsAppChannel } from '@/lib/channel-config';
+import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
 import { conversationBrand } from '@/lib/whatsapp/brand-access';
 import { canSeeConversation, canKeepOpen, ownerOf, type OwnableConversation } from '@/lib/whatsapp/ownership';
 import { isHiddenByArchive } from '@/lib/whatsapp/archive';
@@ -145,6 +146,7 @@ function getMonthRange(monthKey: string): { start: Timestamp; end: Timestamp } {
 
 export default function WhatsAppInboxPage() {
   const { user, loading: userLoading } = useUser();
+  const registry = useBrandRegistry();
   const router = useRouter();
   const searchParams = useSearchParams();
   const firestore = useFirestore();
@@ -892,7 +894,7 @@ export default function WhatsAppInboxPage() {
     // gateway). Managers/admin and unscoped moderators (empty allowedBrands) see everything.
     if (userRole === 'moderator' && allowedBrandsKey) {
       const allowed = allowedBrandsKey.split(',');
-      merged = merged.filter(c => allowed.includes(conversationBrand(c.channel, (c as { brandId?: string }).brandId)));
+      merged = merged.filter(c => allowed.includes(conversationBrand(c.channel, (c as { brandId?: string }).brandId, registry)));
     }
     // ── الحصرية (سياسة المالك، أغسطس 2026) ──────────────────────────────────
     // المودريتور بيشوف محادثاته هو بس + اللي بلا صاحب + بتاعت الـAI. مش سويتش
@@ -932,7 +934,7 @@ export default function WhatsAppInboxPage() {
     // presence heartbeat writes users/{uid}, which re-fires the useUser snapshot with
     // a brand-new object identity. Depending on `user` therefore rebuilt and re-sorted
     // this whole array ~720×/day for data that never changed.
-  }, [conversations, salesConversations, messengerConversations, gatewayConversations, myConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, allowedBrandsKey, isPhoneLookup, searchResults]);
+  }, [conversations, salesConversations, messengerConversations, gatewayConversations, myConversations, channelFilter, myConvsOnly, userRole, userId, selectedModeratorId, allowedBrandsKey, isPhoneLookup, searchResults, registry]);
 
   // Per-brand access guard (Phase-6): a scoped moderator can NEVER open a conversation outside their
   // brands — including via a ?conversation= deep-link that bypasses the filtered list. Covers every
@@ -943,7 +945,7 @@ export default function WhatsAppInboxPage() {
     if (userRole !== 'moderator') return;
     const allowed = (user as { allowedBrands?: string[] } | null)?.allowedBrands;
     if (Array.isArray(allowed) && allowed.length > 0) {
-      const brand = conversationBrand(selectedConv.channel, (selectedConv as { brandId?: string }).brandId);
+      const brand = conversationBrand(selectedConv.channel, (selectedConv as { brandId?: string }).brandId, registry);
       // حد البراند بيتفحص على **كل** تحديث عن قصد — ده حد صلاحيات حقيقي
       // (المودريتور المقيّد بعلامة تجارية) مش علامة تشغيلية بتتقلب في اليوم
       // عشرين مرة، فمينفعش يستفيد من التثبيت اللي تحت.
@@ -982,7 +984,7 @@ export default function WhatsAppInboxPage() {
       return;
     }
     openGuardKeyRef.current = openKey;
-  }, [selectedConv, user, userRole, userId, isPhoneLookup]);
+  }, [selectedConv, user, userRole, userId, isPhoneLookup, registry]);
 
   // useCallback on all three handlers is what makes the React.memo on
   // ConversationList / ChatPanel actually do anything — a fresh arrow function per

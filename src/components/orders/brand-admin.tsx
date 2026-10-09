@@ -11,15 +11,18 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sh
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { apiFetch } from '@/lib/api-client';
 import { uploadFile } from '@/lib/storage-service';
-import { BRAND_FORMS, type OrderBrand } from '@/lib/orders/brand-forms';
+import { resolveRegistryBrand, activeBrands } from '@/lib/brands/registry';
+import { useBrandRegistryState } from '@/lib/brands/use-brand-registry';
+import type { OrderBrand } from '@/lib/orders/brand-forms';
 import { type CatalogItem } from '@/lib/orders/catalog';
 import { type BrandForm } from '@/lib/orders/forms';
 type Resource = 'catalog' | 'forms' | 'inventory';
 type Stock = { id: string; itemId: string; color: string; size: string; qty: number; updatedAt: string };
 const titles = { catalog: 'الكتالوج', forms: 'أسئلة الطلب', inventory: 'المخزون' };
 export function BrandAdmin({ resource }: { resource: Resource }) {
+  const { brands: registry, loaded: registryLoaded } = useBrandRegistryState();
   const { user } = useUser();
-  const [brand, setBrand] = useState<OrderBrand>('promptmaster');
+  const [brand, setBrand] = useState<OrderBrand>(() => typeof window === 'undefined' ? 'promptmaster' : new URLSearchParams(window.location.search).get('brand') || 'promptmaster');
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [stock, setStock] = useState<Stock[]>([]);
   const [form, setForm] = useState<BrandForm>({ version: 1, questions: [] });
@@ -69,10 +72,10 @@ export function BrandAdmin({ resource }: { resource: Resource }) {
   if (!(resource === 'forms' ? user?.role === 'admin' : can(user, resource + '.manage'))) return <Unauthorized />;
   return <main dir="rtl" className="p-6 space-y-5 text-text">
     <PageHeader title={titles[resource]} actions={<div className="flex gap-3">{(['catalog','forms','inventory'] as const).map(r => <Link key={r} href={'/dashboard/brands/' + r}>{titles[r]}</Link>)}</div>} />
-    <FilterBar><label>البراند<select className="block border border-border bg-surface p-2" disabled={busy} value={brand} onChange={e => setBrand(e.target.value as OrderBrand)}>{Object.entries(BRAND_FORMS).map(([id,b]) => <option key={id} value={id}>{b.label}</option>)}</select></label>{resource === 'inventory' && <label><input type="checkbox" checked={low} onChange={e => setLow(e.target.checked)} /> مخزون منخفض (٥ أو أقل)</label>}</FilterBar>
+    <FilterBar><label>البراند<select className="block border border-border bg-surface p-2" disabled={busy} value={brand} onChange={e => setBrand(e.target.value as OrderBrand)}>{registry.map(b => [b.id, b] as const).map(([id,b]) => <option key={id} value={id}>{b.label}</option>)}</select></label>{resource === 'inventory' && <label><input type="checkbox" checked={low} onChange={e => setLow(e.target.checked)} /> مخزون منخفض (٥ أو أقل)</label>}</FilterBar>
     {error && <p role="alert" className="text-danger">{error}</p>}
     {resource === 'catalog' && <Section title="الأصناف">
-      <Button disabled={busy} onClick={() => openDraft({ id: '', name: '', kind: BRAND_FORMS[brand].kind, price: 0, maxDiscount: 0, colors: [], sizes: [], images: [], active: true, sortOrder: 0 })}>إضافة صنف</Button>
+      <Button disabled={busy || !registryLoaded || !registry.some(b => b.id === brand)} onClick={() => openDraft({ id: '', name: '', kind: resolveRegistryBrand(brand, registry).kind, price: 0, maxDiscount: 0, colors: [], sizes: [], images: [], active: true, sortOrder: 0 })}>إضافة صنف</Button>
       <DataTable data={catalog} loading={busy} rowKey={i => i.id} columns={[
         { header: 'الصنف', cell: i => i.name }, { header: 'السعر', cell: i => <MoneyText amount={i.price} /> },
         { header: 'أقصى خصم', cell: i => <MoneyText amount={i.maxDiscount} /> }, { header: 'الحالة', cell: i => i.archivedAt ? 'مؤرشف' : i.active ? 'نشط' : 'غير نشط' },
@@ -103,7 +106,7 @@ export function BrandAdmin({ resource }: { resource: Resource }) {
         <Button disabled={n === 0 || busy} onClick={() => setForm(f => { const questions = [...f.questions]; [questions[n-1],questions[n]] = [questions[n],questions[n-1]]; return { ...f, questions }; })}>لأعلى</Button>
         <Button disabled={busy} variant="outline" onClick={() => setForm(f => ({ ...f, questions: f.questions.filter(x => x.id !== q.id) }))}>إزالة السؤال من النسخة الجديدة</Button>
       </fieldset>)}
-      <Button disabled={busy} onClick={() => setForm(f => ({ ...f, questions: [...f.questions, { id: crypto.randomUUID(), label: '', type: 'text', required: false }] }))}>إضافة سؤال</Button>
+      <Button disabled={busy || !registryLoaded || !registry.some(b => b.id === brand)} onClick={() => setForm(f => ({ ...f, questions: [...f.questions, { id: crypto.randomUUID(), label: '', type: 'text', required: false }] }))}>إضافة سؤال</Button>
       <Button disabled={busy} onClick={() => save({ ...form, questions: form.questions.map(q => q.type === 'choice' ? { ...q, options: splitOptions(optionsText[q.id] ?? q.options?.join('، ') ?? '') } : q) })}>حفظ نسخة جديدة</Button>
     </Section>}
     {resource === 'inventory' && <Section title="رصيد المخزون">

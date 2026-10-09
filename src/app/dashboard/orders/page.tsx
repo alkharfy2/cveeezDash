@@ -7,14 +7,16 @@ import { apiFetch } from '@/lib/api-client';
 import { can } from '@/lib/access/capabilities';
 import { Unauthorized } from '@/components/ds/unauthorized';
 import { useUser } from '@/firebase';
-import { BRAND_FORMS } from '@/lib/orders/brand-forms';
+import { resolveRegistryBrand, activeBrands } from '@/lib/brands/registry';
+import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
+import type { OrderBrand } from '@/lib/orders/brand-forms';
 import { OrderFormDialog } from '@/components/orders/order-form-dialog';
 import { OrderDetailSheet, statusLabels } from '@/components/orders/order-detail-sheet';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 type Row = {
   id: string;
-  brandId: keyof typeof BRAND_FORMS;
+  brandId: string;
   status: string;
   customer: {
     name: string;
@@ -26,6 +28,7 @@ type Row = {
   createdAt: string;
 };
 export default function OrdersPage() {
+  const registry = useBrandRegistry();
   const { user } = useUser();
   const [rows, setRows] = useState<Row[]>([]);
   const [brand, setBrand] = useState('');
@@ -40,7 +43,7 @@ export default function OrdersPage() {
   const [brands, setBrands] = useState<string[]>([]);
   useEffect(() => {
     if (user) {
-      apiFetch('/api/orders/staff').then(r => r.json()).then(d => setBrands(d.brands || [])).catch(e => setError(e.message));
+      apiFetch('/api/orders/staff').then(r => r.json()).then(d => setBrands(d.historyBrands || d.brands || [])).catch(e => setError(e.message));
     }
   }, [
     user?.uid
@@ -87,7 +90,7 @@ export default function OrdersPage() {
   if (!can(user, 'orders.view')) return <Unauthorized />;
   return <main dir="rtl" className="p-6 space-y-5 text-text tabular-nums">
     <PageHeader title="الطلبات" actions={can(user, 'orders.create') && <Button onClick={() => setOpen(true)}>طلب جديد</Button>} />
-    <div className="flex gap-3">{brands.map(b => <Link key={b} href={'/dashboard/brands/' + b}>لوحة {BRAND_FORMS[b as keyof typeof BRAND_FORMS].label}</Link>)}</div>
+    <div className="flex gap-3">{brands.map(b => <Link key={b} href={'/dashboard/brands/' + b}>لوحة {resolveRegistryBrand(b, registry).label}</Link>)}</div>
     <FilterBar>
       <label>
         البراند
@@ -96,7 +99,7 @@ export default function OrdersPage() {
             الكل
           </option>
           {brands.map(b => <option key={b} value={b}>
-            {BRAND_FORMS[b as keyof typeof BRAND_FORMS].label}
+            {resolveRegistryBrand(b, registry).label}
           </option>)}
         </select>
       </label>
@@ -125,7 +128,7 @@ export default function OrdersPage() {
     </p>}
     <DataTable rowKey={row => row.id} data={rows} loading={busy} emptyState={<EmptyState icon={Inbox} title="لا توجد طلبات" description="الطلبات المطابقة للفلاتر تظهر هنا." />} columns={[
       { header: 'العميل', cell: row => <>{row.customer.name}<p><bdi>{row.customer.phone}</bdi></p></> },
-      { header: 'البراند', cell: row => BRAND_FORMS[row.brandId].label },
+      { header: 'البراند', cell: row => resolveRegistryBrand(row.brandId, registry).label },
       { header: 'الحالة', cell: row => <StatusBadge label={statusLabels[row.status]} variant={row.status === 'cancelled' ? 'danger' : row.status === 'completed' ? 'success' : 'info'} /> },
       { header: 'الإجمالي', cell: row => <MoneyText amount={row.total} /> },
       { header: 'المحصّل', cell: row => <MoneyText amount={row.collected} /> },

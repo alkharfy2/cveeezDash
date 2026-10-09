@@ -1,3 +1,4 @@
+import { brandFeatureGuard } from '@/lib/brands/feature-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { sendMessengerAttachmentSmart, friendlyMessengerError } from '@/lib/messenger-api';
@@ -41,6 +42,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'صفحة المحادثة دي مش مربوطة بالداشبورد' }, { status: 409 });
     }
 
+    const denied = await brandFeatureGuard(page.brandId, 'mediaLibrary', 'messenger', op);
+    if (denied) return denied;
     const isImage = item.mimeType.startsWith('image/');
     let messageId: string;
     // SendPulse bridge — primary page only (same rule as /api/messenger/upload-send).

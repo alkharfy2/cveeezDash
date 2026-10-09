@@ -1,3 +1,4 @@
+import { brandFeatureGuard } from '@/lib/brands/feature-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { requireOperator } from '@/lib/api-auth';
@@ -130,6 +131,7 @@ export async function POST(request: NextRequest) {
   const phone = normalizePhoneForConversationId(conv.clientPhone);
   if (!session || !address) return NextResponse.json({ error: 'conversation missing session/phone' }, { status: 422 });
   const brandId = conv.brandId || 'unknown';
+  if (existingUrl) { const denied = await brandFeatureGuard(brandId, 'mediaLibrary', 'gateway', auth); if (denied) return denied; }
 
   const mediaType: 'image' | 'video' | 'audio' | 'document' =
     mime.startsWith('image/') ? 'image'

@@ -1,4 +1,6 @@
 'use client';
+import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
+import { activeBrands } from '@/lib/brands/registry';
 import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
@@ -16,11 +18,11 @@ import { Badge } from '@/components/ui/badge';
 import { settingsRiskFlags, worstLevel, type RiskFlag, type RiskLevel } from '@/lib/gateway/campaign-risk-rules';
 import { CAPTION_MAX_LENGTH, estimateMaxLength } from '@/lib/gateway/campaign-template';
 
-interface GwSession { name: string; status?: string; label?: string | null }
+interface GwSession { brandId?: string; name: string; status?: string; label?: string | null }
 interface Variant { id: string; text: string; buttons: string[]; imageUrl?: string | null }
 type Source = 'gateway' | 'official_first_contact';
 interface Campaign {
-  id: string; name: string; status: string; mode: string;
+  id: string; brandId?: string; name: string; status: string; mode: string;
   sessions: string[]; variants: Variant[]; salutations: string[];
   imageUrl?: string | null;
   audience: { numberLabels: string[]; maxRecipients: number; source?: Source; firstContactDailyCap?: number };
@@ -181,6 +183,7 @@ function nextVariantId(variants: Variant[]): string {
 }
 
 interface FormState {
+  brandId: string;
   name: string;
   source: Source;
   labels: string[];
@@ -198,7 +201,7 @@ interface FormState {
 }
 
 const DEFAULT_FORM: FormState = {
-  name: '', source: 'gateway', labels: [],
+  brandId: '', name: '', source: 'gateway', labels: [],
   variants: [{ id: 'v1', text: '', buttons: [], imageUrl: null }],
   salutations: ['حضرتك', 'يا فندم'],
   maxRecipients: 30, minGap: 600, maxGap: 1200, dailyCap: 30, perNumberGap: 1800,
@@ -207,7 +210,7 @@ const DEFAULT_FORM: FormState = {
 
 function formFromCampaign(c: Campaign): FormState {
   return {
-    name: c.name,
+    brandId: c.brandId || 'cveeez', name: c.name,
     source: c.audience.source === 'official_first_contact' ? 'official_first_contact' : 'gateway',
     labels: [...c.audience.numberLabels],
     // صورة الحملة العامة (لو فيه) بتتنقل على العروض اللي مالهاش صورة — الواجهة بتعدّل صورة لكل عرض
@@ -225,6 +228,7 @@ function formFromCampaign(c: Campaign): FormState {
 }
 
 export default function GatewayCampaignsPage() {
+  const registry = useBrandRegistry();
   const { user, loading: userLoading } = useUser();
   const router = useRouter();
   const userRole = (user as { role?: string })?.role;
@@ -307,9 +311,9 @@ export default function GatewayCampaignsPage() {
   // الأرقام الشغالة بس — رقم واقع مش هينفع يبعت
   const liveLabels = useMemo(() => {
     const s = new Set<string>();
-    for (const x of sessions) if (x.status === 'WORKING' && x.label) s.add(x.label);
+    for (const x of sessions) if (x.status === 'WORKING' && x.label && x.brandId === form.brandId && registry.find(b => b.id === x.brandId)?.status !== 'stopped') s.add(x.label);
     return [...s].sort();
-  }, [sessions]);
+  }, [sessions, registry, form.brandId]);
 
   const estimatedDays = useMemo(() => {
     if (!preview?.total) return null;
@@ -343,7 +347,7 @@ export default function GatewayCampaignsPage() {
     setForm((f) => ({ ...f, variants: f.variants.map((x, j) => (j === i ? { ...x, ...patch } : x)) }));
 
   const openCreate = () => {
-    setEditing(null); setForm(DEFAULT_FORM); setPreview(null); setErr(null); setMsg(null);
+    setEditing(null); setForm({ ...DEFAULT_FORM, brandId: activeBrands(registry)[0]?.id || '' }); setPreview(null); setErr(null); setMsg(null);
     setFormOpen(true);
   };
 
@@ -380,7 +384,7 @@ export default function GatewayCampaignsPage() {
       const res = await apiFetch('/api/waha/campaigns/preview', {
         method: 'POST',
         body: JSON.stringify({
-          source: form.source,
+          brandId: form.brandId, source: form.source,
           numberLabels: form.labels, lastActivityDays: form.source === 'official_first_contact' ? 180 : null,
           maxRecipients: form.maxRecipients,
           includeUnimported: true, variants: form.variants, salutations: form.salutations, sampleSize: 5,
@@ -408,7 +412,7 @@ export default function GatewayCampaignsPage() {
         const res = await apiFetch('/api/waha/campaigns', {
           method: 'POST',
           body: JSON.stringify({
-            name: form.name, brandId: 'cveeez', mode: form.labels.length > 1 ? 'rotate' : 'single',
+            name: form.name, brandId: form.brandId, mode: form.labels.length > 1 ? 'rotate' : 'single',
             variants: form.variants, salutations: form.salutations,
             pacing: pacingBody(),
             audience: {
@@ -607,6 +611,7 @@ export default function GatewayCampaignsPage() {
             </div>
           )}
 
+          {!editing && <label>البراند<select value={form.brandId} onChange={e => setF({ brandId: e.target.value, labels: [] })}>{activeBrands(registry).map(b => <option key={b.id} value={b.id}>{b.label}</option>)}</select></label>}
           <div>
             <label className="text-[12px] font-medium">اسم الحملة (داخلي)</label>
             <Input value={form.name} onChange={(e) => setF({ name: e.target.value })} placeholder="مثلاً: عرض سبتمبر — رقم 38" />

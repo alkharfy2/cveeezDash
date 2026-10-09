@@ -1,3 +1,4 @@
+import { requireActiveBrand } from '../brands/server';
 /**
  * تخزين حملات البوابة: إنشاء، تعديل، وبناء المستلمين.
  *
@@ -171,6 +172,7 @@ function stripUndefinedDeep<T>(value: T): T {
 }
 
 export async function createCampaign(input: CreateCampaignInput): Promise<GatewayCampaign> {
+  await requireActiveBrand(input.brandId || 'cveeez');
   const db = getAdminDb();
   const ref = db.collection(CAMPAIGNS_COLLECTION).doc();
   const campaign: GatewayCampaign = {
@@ -254,6 +256,8 @@ export async function setCampaignStatus(
       }
       const current = snap.data() as GatewayCampaign;
       if (to === 'running') {
+        const brandSnap = await tx.get(db.collection('gateway_brands').doc(current.brandId || 'cveeez'));
+        if (brandSnap.data()?.status === 'stopped') return { ok: false as const, error: 'البراند موقوف' };
         const total = current.stats?.total || 0;
         if (total === 0) return { ok: false as const, error: 'الحملة مفيهاش مستلمين — ابنيها الأول' };
       }
@@ -509,6 +513,7 @@ export async function buildRecipients(campaignId: string): Promise<BuildResult> 
   const db = getAdminDb();
   const campaign = await getCampaign(campaignId);
   if (!campaign) throw new Error('campaign not found');
+  await requireActiveBrand(campaign.brandId || 'cveeez');
   if (campaign.status !== 'draft' && campaign.status !== 'ready') {
     throw new Error(`مش ممكن تبني مستلمين لحملة حالتها «${campaign.status}»`);
   }
@@ -546,11 +551,13 @@ export async function buildRecipients(campaignId: string): Promise<BuildResult> 
  * على طول — فـ«احسب العدد» على حملة رسايل أولى كان بيعرض جمهور **البوابة**
  * (عدد وعيّنات لناس تانيين خالص) والأدمن بيقرر على أرقام غلط.
  */
-export async function buildAudienceForFilter(audience: GatewayCampaignAudienceFilter): Promise<CampaignAudienceResult> {
+export async function buildAudienceForFilter(audience: GatewayCampaignAudienceFilter, brandId?: string): Promise<CampaignAudienceResult> {
+  if (brandId) await requireActiveBrand(brandId);
+  if (brandId && brandId !== 'cveeez' && audience.source === 'official_first_contact') throw new Error('جمهور الخط الرسمي يخص سيفيز فقط');
   const maxRecipients = Math.min(MAX_CAMPAIGN_RECIPIENTS, audience.maxRecipients);
   if (audience.source === 'official_first_contact') {
     const { buildFirstContactAudience } = await import('./campaign-first-contact');
-    const byLabel = await resolveSessionsForLabels(audience.numberLabels);
+    const byLabel = await resolveSessionsForLabels(audience.numberLabels, brandId);
     const live: Array<{ name: string; label: string }> = [];
     for (const [label, list] of byLabel) {
       const s = list.find((x) => x.live);
@@ -562,14 +569,14 @@ export async function buildAudienceForFilter(audience: GatewayCampaignAudienceFi
       lastActivityDays: audience.lastActivityDays ?? 180,
     });
   }
-  return buildCampaignAudience({ ...audience, maxRecipients });
+  return buildCampaignAudience({ ...audience, maxRecipients }, brandId);
 }
 
 async function buildRecipientsLocked(campaignId: string, campaign: GatewayCampaign): Promise<BuildResult> {
   const db = getAdminDb();
 
   const isFirstContact = campaign.audience.source === 'official_first_contact';
-  const audience = await buildAudienceForFilter(campaign.audience);
+  const audience = await buildAudienceForFilter(campaign.audience, campaign.brandId);
 
   const ref = db.collection(CAMPAIGNS_COLLECTION).doc(campaignId);
   const recipientsRef = ref.collection(RECIPIENTS_SUBCOLLECTION);

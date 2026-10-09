@@ -1,7 +1,7 @@
 import { cycleBounds } from '../kpi/cycle';
 import { z } from 'zod';
 import type { BrandForm } from './forms';
-import { BRAND_FORMS } from './brand-forms';
+import { resolveRegistryBrand, type Brand } from '../brands/registry';
 const text = z.string().trim().min(1, 'الحقل مطلوب').max(2000);
 const money = z.number().finite().nonnegative('المبلغ لا يكون سالباً').max(100000000).multipleOf(
   0.01,
@@ -17,10 +17,8 @@ export const paymentSchema = z.object({
   receiptUrl: url,
   note: optionalText
 });
-export const orderSchema = z.object({
-  brandId: z.enum([
-    'promptmaster', 'makkah-store'
-  ]),
+export const createOrderSchema = (resolve: (id: string) => Brand = resolveRegistryBrand) => z.object({
+  brandId: z.string().trim().min(1).max(100).regex(/^[a-zA-Z0-9_-]+$/),
   customer: z.object({
     name: text,
     phone: text,
@@ -68,31 +66,32 @@ export const orderSchema = z.object({
   serviceCatalogItemId: optionalText,
   notes: optionalText,
 }).superRefine((o, ctx) => {
-  if (BRAND_FORMS[o.brandId].kind === 'product' && (o.service || o.password || o.price !== undefined)) {
+  if (resolve(o.brandId).kind === 'product' && (o.service || o.password || o.price !== undefined)) {
     ctx.addIssue({
       code: 'custom',
       message: 'بيانات الخدمة لا تخص طلب منتجات'
     });
   }
-  if (BRAND_FORMS[o.brandId].kind === 'service' && o.items) {
+  if (resolve(o.brandId).kind === 'service' && o.items) {
     ctx.addIssue({
       code: 'custom',
       message: 'الأصناف لا تخص طلب خدمة'
     });
   }
-  if (BRAND_FORMS[o.brandId].kind === 'product' && !o.items?.length) {
+  if (resolve(o.brandId).kind === 'product' && !o.items?.length) {
     ctx.addIssue({
       code: 'custom',
       message: 'أضف صنفاً واحداً على الأقل'
     });
   }
-  if (BRAND_FORMS[o.brandId].kind === 'service' && (!o.service || !o.password || o.price === undefined)) {
+  if (resolve(o.brandId).kind === 'service' && (!o.service || !o.password || o.price === undefined)) {
     ctx.addIssue({
       code: 'custom',
       message: 'الباقة والبريد وكلمة المرور والسعر مطلوبون'
     });
   }
 });
+export const orderSchema = createOrderSchema();
 export type OrderInput = z.infer<typeof orderSchema>;
 export type Kind = 'product' | 'service';
 export const transitions: Record<Kind, Record<string, string[]>> = {
@@ -131,14 +130,14 @@ export function canTransition(kind: Kind, from: string, to: string, reason?: str
   ].includes(to) || !!reason?.trim());
 }
 export const roundMoney = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
-export function totals(o: OrderInput) {
+export function totals(o: OrderInput, resolve: (id: string) => Brand = resolveRegistryBrand) {
   const subtotal = roundMoney(
-    BRAND_FORMS[o.brandId].kind === 'product' ? (o.items || []).reduce((s, i) => s + i.qty * i.unitPrice, 0) : o.price || 0);
+    resolve(o.brandId).kind === 'product' ? (o.items || []).reduce((s, i) => s + i.qty * i.unitPrice, 0) : o.price || 0);
   const total = roundMoney(subtotal + o.shippingFee - o.discount);
   if (total < 0) {
     throw new Error('الخصم أكبر من قيمة الطلب');
   }
-  const deposit = roundMoney(o.deposit ?? total * BRAND_FORMS[o.brandId].defaultDepositPercent / 100); // ق53
+  const deposit = roundMoney(o.deposit ?? total * resolve(o.brandId).defaultDepositPercent / 100); // ق53
   if (deposit > total) {
     throw new Error('الديبوزت أكبر من الإجمالي');
   }
@@ -153,7 +152,7 @@ export function isCrossSell(brandId: string, conversation?: {
 }, approved = false) {
   return conversation ? conversation.brandId !== brandId : approved;
 }
-export function answersSnapshot(o: OrderInput, form?: BrandForm) {
+export function answersSnapshot(o: OrderInput, form?: BrandForm, resolve: (id: string) => Brand = resolveRegistryBrand) {
   const answers: {
     label: string;
     value: string;
@@ -166,7 +165,7 @@ export function answersSnapshot(o: OrderInput, form?: BrandForm) {
       });
     }
   };
-  add('البراند', BRAND_FORMS[o.brandId].label);
+  add('البراند', resolve(o.brandId).label);
   for (const [key, label] of Object.entries({
     name: 'الاسم',
     phone: 'الهاتف',
@@ -191,7 +190,7 @@ export function answersSnapshot(o: OrderInput, form?: BrandForm) {
     add('بدء الاشتراك', o.service.startDate);
     add('صورة الاشتراك', o.service.subscriptionImageUrl);
   }
-  const amounts = totals(o);
+  const amounts = totals(o, resolve);
   add('المجموع', amounts.subtotal);
   add('الشحن', o.shippingFee);
   add('الخصم', o.discount);

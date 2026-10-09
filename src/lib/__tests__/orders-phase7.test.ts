@@ -8,7 +8,7 @@ import {
   answersSnapshot,
   type Kind
 } from '../orders/logic';
-import { BRAND_FORMS } from '../orders/brand-forms';
+import { resolveRegistryBrand } from '../brands/registry';
 const service = orderSchema.parse({
   brandId: 'promptmaster',
   customer: {
@@ -70,7 +70,7 @@ assert.throws(() => totals({
   ...product,
   deposit: 999
 }));
-assert.equal(BRAND_FORMS.promptmaster.defaultDepositPercent, 50);
+assert.equal(resolveRegistryBrand('promptmaster').defaultDepositPercent, 50);
 for (const kind of [
   'product', 'service'
 ] as Kind[]) {

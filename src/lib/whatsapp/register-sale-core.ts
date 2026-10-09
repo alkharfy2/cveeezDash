@@ -56,6 +56,17 @@ export async function registerSaleCore(request: Pick<NextRequest, 'json'>, op: O
     }
     catch { /* guard is best-effort */
     }
+    const { getChannelById } = await import('../channel-config');
+    const { conversationBrand } = await import('./brand-access');
+    const { getBrandRegistry, requireActiveBrand } = await import('../brands/server');
+    const config = getChannelById(String(channel || 'cveeez'));
+    if (!config) return NextResponse.json({ error: 'قناة غير صحيحة' }, { status: 400 });
+    const conv = (await getDb().collection(config.conversationsCollection).doc(String(conversationId)).get()).data();
+    const saleBrandId = persistSale ? String(brandId) : conversationBrand(String(channel || 'cveeez'), conv?.brandId, await getBrandRegistry());
+    try {
+      const brand = await requireActiveBrand(saleBrandId);
+      if (brand.features.registerSale === false) throw new Error('تسجيل البيع مغلق');
+    } catch(e) { return NextResponse.json({ error: (e as Error).message }, { status: 409 }); }
     const now = Timestamp.now();
     const saleData = {
       clientName: clientName || null,
@@ -64,7 +75,7 @@ export async function registerSaleCore(request: Pick<NextRequest, 'json'>, op: O
       // Transport + gateway brand — so multi-brand gateway sales are attributable
       // per brand in revenue/reports (null for official channels).
       channel: channel || null,
-      brandId: brandId || null,
+      brandId: brandId || (channel === 'gateway' || channel === 'messenger' ? saleBrandId : null),
       packageId,
       packageName: packageName || packageId,
       originalPrice: Number(originalPrice) || 0,
@@ -80,7 +91,16 @@ export async function registerSaleCore(request: Pick<NextRequest, 'json'>, op: O
       createdAt: now,
       updatedAt: now,
     };
-    const ref = persistSale ? await persistSale(saleData) : await getDb().collection('sales').add(saleData);
+    const ref = persistSale ? await persistSale(saleData) : await (async () => {
+      const db = getDb();
+      const ref = db.collection('sales').doc();
+      await db.runTransaction(async tx => {
+        const brand = await tx.get(db.collection('gateway_brands').doc(saleBrandId));
+        if (brand.data()?.status === 'stopped' || brand.data()?.features?.registerSale === false) throw new Error('البراند موقوف أو تسجيل البيع مغلق');
+        tx.create(ref, saleData);
+      });
+      return ref;
+    })();
     // ── قفل الملكية على البايع (سياسة الحصرية، أغسطس 2026) ──────────────────
     // من دلوقتي المحادثة دي بتاعت المودريتور ده وحده: مش هتتعاد توزيعها تلقائيًا،
     // ومش هتظهر لأي مودريتور تاني، ولو هو مش أونلاين رسايل العميل بتتحوّل لواتساب

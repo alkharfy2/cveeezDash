@@ -5,11 +5,14 @@ import Link from 'next/link';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
 import { PageHeader, StatCard, Section, DataTable, MoneyText } from '@/components/ds';
-import { BRAND_FORMS, type OrderBrand } from '@/lib/orders/brand-forms';
+import { resolveRegistryBrand, activeBrands } from '@/lib/brands/registry';
+import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
+import type { OrderBrand } from '@/lib/orders/brand-forms';
 import type { aggregateDashboard } from '@/lib/orders/dashboard';
 type Metrics = ReturnType<typeof aggregateDashboard>;
 type Dashboard = { current: Metrics; previous: Metrics; lowStock: { id: string; itemId: string; color: string; size: string; qty: number }[] };
 export default function BrandPage() {
+  const registry = useBrandRegistry();
   const { brandId } = useParams<{ brandId: string }>();
   const { user } = useUser();
   const [data, setData] = useState<Dashboard | null>(null);
@@ -22,7 +25,7 @@ export default function BrandPage() {
     return () => { active = false; };
   }, [brandId, user?.uid]);
   return <main dir="rtl" className="p-6 space-y-5 text-text">
-    <PageHeader title={'لوحة ' + (BRAND_FORMS[brandId as OrderBrand]?.label || brandId)} actions={<Link href="/dashboard/kpi/statement">كشف المستحقات</Link>} />
+    <PageHeader title={'لوحة ' + (resolveRegistryBrand(brandId as OrderBrand, registry)?.label || brandId)} actions={<Link href="/dashboard/kpi/statement">كشف المستحقات</Link>} />
     {error && <p role="alert" className="text-danger">{error}</p>}
     {!data && !error && <p role="status">جاري التحميل…</p>}
     {data && <>

@@ -17,9 +17,9 @@ import { recordAudit } from '@/lib/audit/audit-log';
 import { getChannelById } from '@/lib/channel-config';
 import { conversationBrand } from '@/lib/whatsapp/brand-access';
 import { registerSaleCore } from '@/lib/whatsapp/register-sale-core';
-import { BRAND_FORMS } from '../brand-forms';
+import { getBrandRegistry, requireActiveBrand } from '../../brands/server';
 import {
-  orderSchema,
+  createOrderSchema,
   totals,
   answersSnapshot,
   isCrossSell,
@@ -34,7 +34,11 @@ import {
 } from '../logic';
 import { ApiError, assertBrand, brandUser, validId, cycleFilterBounds, clean, serialize, encodeCursor, decodeCursor } from './common';
 export async function createOrder(raw: unknown, op: Operator) {
-  const o = orderSchema.parse(raw);
+  const id = z.object({ brandId: z.string() }).parse(raw).brandId;
+  const brand = await requireActiveBrand(id).catch(e => { throw new ApiError((e as Error).message, 409); });
+  if (brand.features.registerSale === false) throw new ApiError('تسجيل البيع مغلق', 403);
+  const resolve = () => brand;
+  const o = createOrderSchema(resolve).parse(raw);
   const user = await brandUser(op);
   assertBrand(user, o.brandId);
   const db = getAdminDb();
@@ -56,7 +60,7 @@ export async function createOrder(raw: unknown, op: Operator) {
     if (!conv) {
       throw new ApiError('المحادثة غير موجودة', 404);
     }
-    o.conversation.brandId = conversationBrand(o.conversation.channel, conv.brandId);
+    o.conversation.brandId = conversationBrand(o.conversation.channel, conv.brandId, await getBrandRegistry());
     assertBrand(user, o.conversation.brandId);
   }
   const form = await getBrandForm(o.brandId, op);
@@ -84,7 +88,7 @@ export async function createOrder(raw: unknown, op: Operator) {
   } catch(e) { throw new ApiError((e as Error).message); }
   let amounts;
   try {
-    amounts = totals(o);
+    amounts = totals(o, resolve);
   }
   catch (e) {
     throw new ApiError((e as Error).message);
@@ -112,7 +116,7 @@ export async function createOrder(raw: unknown, op: Operator) {
     throw new ApiError((e as Error).message);
   }
   const ref = db.collection('orders').doc();
-  const kind = BRAND_FORMS[o.brandId].kind;
+  const kind = brand.kind;
   const order = clean({
     brandId: o.brandId,
     kind,
@@ -137,7 +141,7 @@ export async function createOrder(raw: unknown, op: Operator) {
     crossSell: isCrossSell(o.brandId, o.conversation),
     crossSellManual: !o.conversation ? o.crossSellManual : undefined,
     notes: o.notes || '',
-    answersSnapshot: answersSnapshot(o, form || undefined),
+    answersSnapshot: answersSnapshot(o, form || undefined, resolve),
     formVersion: form?.version || 1,
     customAnswers: o.customAnswers,
     serviceCatalogItemId: o.serviceCatalogItemId,
@@ -147,46 +151,48 @@ export async function createOrder(raw: unknown, op: Operator) {
     id: string;
     data: Record<string, unknown>;
   }) => {
-    const batch = db.batch();
-    batch.create(ref, {
-      ...order,
-      payments,
-      createdAt: now,
-      updatedAt: now,
-      ...(sale ? {
-        legacySaleId: sale.id
-      } : {})
-    });
-    batch.create(ref.collection('events').doc(), {
-      type: 'created',
-      from: null,
-      to: 'ordered',
-      by: op.uid,
-      at: now
-    });
-    if (o.firstPayment) {
+    await db.runTransaction(async batch => {
+      const currentBrand = await batch.get(db.collection('gateway_brands').doc(o.brandId));
+      if (currentBrand.data()?.status === 'stopped' || currentBrand.data()?.features?.registerSale === false) throw new ApiError('البراند موقوف أو تسجيل البيع مغلق', 409);
+      batch.create(ref, {
+        ...order,
+        payments,
+        createdAt: now,
+        updatedAt: now,
+        ...(sale ? {
+          legacySaleId: sale.id
+        } : {})
+      });
       batch.create(ref.collection('events').doc(), {
-        type: 'payment',
-        from: 'ordered',
+        type: 'created',
+        from: null,
         to: 'ordered',
-        amount: roundMoney(o.firstPayment.amount),
         by: op.uid,
         at: now
       });
-    }
-    if (kind === 'service') {
-      batch.create(db.collection('service_credentials').doc(ref.id), {
-        orderId: ref.id,
-        email: o.service!.email,
-        password: o.password,
-        createdBy: op.uid,
-        createdAt: now
-      });
-    } // ق55
-    if (sale) {
-      batch.create(db.collection('sales').doc(sale.id), sale.data);
-    }
-    await batch.commit();
+      if (o.firstPayment) {
+        batch.create(ref.collection('events').doc(), {
+          type: 'payment',
+          from: 'ordered',
+          to: 'ordered',
+          amount: roundMoney(o.firstPayment.amount),
+          by: op.uid,
+          at: now
+        });
+      }
+      if (kind === 'service') {
+        batch.create(db.collection('service_credentials').doc(ref.id), {
+          orderId: ref.id,
+          email: o.service!.email,
+          password: o.password,
+          createdBy: op.uid,
+          createdAt: now
+        });
+      } // ق55
+      if (sale) {
+        batch.create(db.collection('sales').doc(sale.id), sale.data);
+      }
+    });
     void Promise.allSettled(payments.map(payment => shadowReceipt(db, { source: 'order', sourceId: ref.id + '_' + payment.id, amount: payment.amount, allocatedAmount: payment.verified ? payment.amount : 0, target: { type: 'order', id: ref.id }, actor: op.uid, at: now.toDate(), payload: { method: payment.method }, method: payment.method })));
   };
   if (o.conversation) {

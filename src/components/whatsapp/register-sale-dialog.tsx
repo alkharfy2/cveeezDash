@@ -1,4 +1,7 @@
 'use client';
+import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
+import { resolveRegistryBrand } from '@/lib/brands/registry';
+import { conversationBrand } from '@/lib/whatsapp/brand-access';
 import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect } from 'react';
@@ -48,6 +51,8 @@ interface RegisterSaleDialogProps {
 }
 
 export function RegisterSaleDialog({ clientName, clientPhone, conversationId, userId, userName, policySentAt, channel, brandId, open: controlledOpen, onOpenChange, hideTrigger }: RegisterSaleDialogProps) {
+  const registry = useBrandRegistry();
+  const saleBrand = resolveRegistryBrand(conversationBrand(channel, brandId, registry), registry);
   const isGateway = channel === 'gateway';
   const [internalOpen, setInternalOpen] = useState(false);
   const open = controlledOpen ?? internalOpen;
@@ -183,6 +188,7 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
     setSendPolicy(true);
   };
 
+  if (saleBrand.status === 'stopped' || saleBrand.features.registerSale === false) return null;
   return (
     <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) resetForm(); }}>
       {!hideTrigger && (

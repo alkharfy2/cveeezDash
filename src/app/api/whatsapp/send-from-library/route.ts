@@ -1,3 +1,4 @@
+import { brandFeatureGuard } from '@/lib/brands/feature-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
@@ -40,6 +41,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'forbidden' }, { status: 403 });
     }
 
+    const denied = await brandFeatureGuard('cveeez', 'mediaLibrary', 'cveeez', { uid: decoded.uid, role, name: String(userDoc.data()?.name || '') });
+    if (denied) return denied;
     const { mediaLibraryId, to, caption } = (await request.json()) as {
       mediaLibraryId?: string; to?: string; caption?: string;
     };
