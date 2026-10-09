@@ -4,6 +4,10 @@ import React, { Component, ReactNode } from 'react';
 import { AlertTriangle, RefreshCw, Home } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { apiFetch } from '@/lib/api-client';
+import { isChunkLoadError } from '@/lib/errors/chunk-load';
+
+const reportedMessages = new Set<string>();
 
 interface Props {
   children: ReactNode;
@@ -14,6 +18,7 @@ interface State {
   hasError: boolean;
   error: Error | null;
   errorInfo: React.ErrorInfo | null;
+  reloading: boolean;
 }
 
 export class ErrorBoundary extends Component<Props, State> {
@@ -23,6 +28,7 @@ export class ErrorBoundary extends Component<Props, State> {
       hasError: false,
       error: null,
       errorInfo: null,
+      reloading: false,
     };
   }
 
@@ -31,6 +37,7 @@ export class ErrorBoundary extends Component<Props, State> {
       hasError: true,
       error,
       errorInfo: null,
+      reloading: false,
     };
   }
 
@@ -41,8 +48,46 @@ export class ErrorBoundary extends Component<Props, State> {
       errorInfo,
     });
 
-    // You can also log the error to an error reporting service here
-    // Example: logErrorToService(error, errorInfo);
+    const chunk = isChunkLoadError(error);
+    try {
+      if (!reportedMessages.has(error.message)) {
+        reportedMessages.add(error.message);
+        void apiFetch('/api/client-errors', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          keepalive: true,
+          body: JSON.stringify({
+            message: error.message.slice(0, 500),
+            name: error.name.slice(0, 80),
+            stack: (error.stack || '').slice(0, 2000),
+            componentStack: (errorInfo.componentStack || '').slice(0, 2000),
+            path: window.location.pathname,
+            chunk,
+          }),
+        }).catch(() => {});
+      }
+    } catch {
+      // Reporting must never interfere with the fallback or recovery.
+    }
+
+    if (chunk) {
+      try {
+        const key = 'cveeez-chunk-reload-at';
+        const previous = window.sessionStorage.getItem(key);
+        const at = Date.now();
+        if (previous !== null && !(at - Number(previous) > 30_000)) return;
+        window.sessionStorage.setItem(key, String(at));
+        this.setState({ reloading: true }, () => {
+          try {
+            window.location.reload();
+          } catch {
+            this.setState({ reloading: false });
+          }
+        });
+      } catch {
+        // Storage unavailable: show the normal fallback without reloading.
+      }
+    }
   }
 
   handleReset = () => {
@@ -50,6 +95,7 @@ export class ErrorBoundary extends Component<Props, State> {
       hasError: false,
       error: null,
       errorInfo: null,
+      reloading: false,
     });
   };
 
@@ -63,6 +109,9 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
+      if (this.state.reloading) {
+        return <p className="p-4 text-center text-sm" role="status">جاري تحميل النسخة الجديدة…</p>;
+      }
       if (this.props.fallback) {
         return this.props.fallback;
       }
@@ -83,38 +132,13 @@ export class ErrorBoundary extends Component<Props, State> {
             </CardHeader>
 
             <CardContent className="space-y-6">
-              {/* Error Details (Development Mode) */}
-              {process.env.NODE_ENV === 'development' && this.state.error && (
-                <div className="bg-red-50 dark:bg-red-950 border border-red-200 dark:border-red-800 rounded-lg p-4">
-                  <h3 className="font-semibold text-red-800 dark:text-red-200 mb-2">
-                    تفاصيل الخطأ (وضع التطوير فقط):
-                  </h3>
-                  <div className="text-sm text-red-700 dark:text-red-300 space-y-2">
-                    <p className="font-mono bg-red-100 dark:bg-red-900 p-2 rounded overflow-x-auto">
-                      <strong>الرسالة:</strong> {this.state.error.message}
-                    </p>
-                    {this.state.error.stack && (
-                      <details className="cursor-pointer">
-                        <summary className="font-semibold hover:text-red-900 dark:hover:text-red-100">
-                          عرض Stack Trace
-                        </summary>
-                        <pre className="mt-2 text-xs bg-red-100 dark:bg-red-900 p-2 rounded overflow-x-auto whitespace-pre-wrap">
-                          {this.state.error.stack}
-                        </pre>
-                      </details>
-                    )}
-                    {this.state.errorInfo && (
-                      <details className="cursor-pointer">
-                        <summary className="font-semibold hover:text-red-900 dark:hover:text-red-100">
-                          عرض Component Stack
-                        </summary>
-                        <pre className="mt-2 text-xs bg-red-100 dark:bg-red-900 p-2 rounded overflow-x-auto whitespace-pre-wrap">
-                          {this.state.errorInfo.componentStack}
-                        </pre>
-                      </details>
-                    )}
-                  </div>
-                </div>
+              {this.state.error && (
+                <details className="text-sm">
+                  <summary className="cursor-pointer">تفاصيل للدعم الفني</summary>
+                  <p dir="ltr" className="mt-2 font-mono text-xs whitespace-pre-wrap break-words">
+                    {`${this.state.error.name}: ${this.state.error.message}`.slice(0, 300)}
+                  </p>
+                </details>
               )}
 
               {/* User-friendly message */}
