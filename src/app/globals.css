@@ -603,10 +603,20 @@ button, a[role="button"], [role="button"] {
   @apply touch-manipulation;
 }
 
+/* Radix Checkbox/Switch/Radio are <button>s: the touch-target min sizes above stretched them into tall bars
+   («حساب نشط», brand boxes). Separate reset (0,1,1) so no other button's specificity changes. */
+button[role="checkbox"], button[role="switch"], button[role="radio"] {
+  min-height: 0;
+}
+
 @media (pointer: coarse) {
   button, a, [role="button"], .clickable {
     min-height: 48px;
     min-width: 48px;
+  }
+  button[role="checkbox"], button[role="switch"], button[role="radio"] {
+    min-height: 0;
+    min-width: 0;
   }
   
   .touch-spacing > * + * {

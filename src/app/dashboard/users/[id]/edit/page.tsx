@@ -25,11 +25,12 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useFirestore } from '@/firebase';
 import { doc, getDoc } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
-import { ArrowRight, Loader2, Save, X } from 'lucide-react';
+import { ArrowRight, Check, Loader2, Save, X } from 'lucide-react';
 import Link from 'next/link';
 import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { apiFetch } from '@/lib/api-client';
+import { cn } from '@/lib/utils';
 import { DAYS_ORDERED, DAY_LABELS_AR, type DayOfWeek } from '@/lib/shift-types';
 import type { User, ServiceType } from '@/lib/types';
 
@@ -379,6 +380,7 @@ export default function EditUserPage() {
                       <button
                         type="button"
                         key={b.id}
+                        aria-pressed={checked}
                         onClick={() => setFormData((f) => ({
                           ...f,
                           allowedBrands: checked ? f.allowedBrands.filter((x) => x !== b.id) : [...f.allowedBrands, b.id],
@@ -389,7 +391,12 @@ export default function EditUserPage() {
                             : 'border-slate-300 dark:border-slate-700'
                         }`}
                       >
-                        <Checkbox checked={checked} className="pointer-events-none h-3.5 w-3.5" />
+                        <span
+                          aria-hidden="true"
+                          className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border', checked ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-400 dark:border-slate-500')}
+                        >
+                          {checked && <Check className="h-3 w-3" />}
+                        </span>
                         {b.label}
                       </button>
                     );
@@ -560,6 +567,7 @@ export default function EditUserPage() {
                             <button
                               type="button"
                               key={loc.id}
+                              aria-pressed={checked}
                               onClick={() => setFormData((f) => ({
                                 ...f,
                                 attendanceAllowedLocationIds: checked
@@ -572,7 +580,12 @@ export default function EditUserPage() {
                                   : 'border-slate-300 dark:border-slate-700'
                               }`}
                             >
-                              <Checkbox checked={checked} className="pointer-events-none h-3.5 w-3.5" />
+                              <span
+                                aria-hidden="true"
+                                className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border', checked ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-400 dark:border-slate-500')}
+                              >
+                                {checked && <Check className="h-3 w-3" />}
+                              </span>
                               {loc.label}
                             </button>
                           );
