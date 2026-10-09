@@ -1,5 +1,7 @@
 {
   "indexes": [
+    { "collectionGroup": "refunds", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "targetType", "order": "ASCENDING" }, { "fieldPath": "targetId", "order": "ASCENDING" }] },
+    { "collectionGroup": "payroll_statements", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "uid", "order": "ASCENDING" }, { "fieldPath": "approved", "order": "ASCENDING" }] },
     { "collectionGroup": "money_allocations", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "target.type", "order": "ASCENDING" }, { "fieldPath": "target.id", "order": "ASCENDING" }, { "fieldPath": "allocatedAt", "order": "ASCENDING" }] },
     { "collectionGroup": "money_events", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "provider", "order": "ASCENDING" }, { "fieldPath": "recordedAt", "order": "ASCENDING" }] },
     { "collectionGroup": "orders", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "brandId", "order": "ASCENDING" }, { "fieldPath": "updatedAt", "order": "DESCENDING" }] },

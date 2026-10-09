@@ -433,13 +433,20 @@ export function voidPayrollEntryFields(
 }
 
 /** صافي تأثير السلف/الجزاءات/المكافآت: مكافأة (+)، سلفة/جزاء (−). */
-export function computeEntriesNet(entries: Array<{ type: PayrollEntryType; amount: number }>): number {
-  return entries.reduce((sum, e) => sum + (e.type === 'bonus' ? (e.amount || 0) : -(e.amount || 0)), 0);
+export function computeEntriesNet(entries: Array<{ type: PayrollEntryType; amount: number; source?: string; voided?: boolean; affectsSalary?: boolean }>): number {
+  return entries.filter(e => isLivePayrollEntry(e) && e.affectsSalary !== false).reduce((sum, e) => sum + (e.source === 'payroll_v4' ? e.amount : e.type === 'bonus' ? (e.amount || 0) : -(e.amount || 0)), 0);
 }
 
 /** تطبيق صافي السلف/الجزاءات فوق الراتب (بعد التعديل اليدوي). لا ينزل بالراتب تحت الصفر. */
 export function applyEntries(p: UserPayout, entries: PayrollEntry[]): UserPayout {
   if (!entries || entries.length === 0) return p;
+  const approved = entries.find(e => isLivePayrollEntry(e) && e.source === 'payroll_v4' && e.lineType === 'base_salary' && typeof e.approvedSalary === 'number');
+  // ق38: cycleKey is persisted as legacy monthKey. Approved V4 replaces the
+  // legacy calculation; manual entries were already included in its snapshot.
+  if (approved) {
+    const v4 = approved.approvedPayroll;
+    return { ...p, salary: approved.approvedSalary!, baseSalary: v4?.base, ratingBonus: v4?.ratingBonus ?? 0, netProfit: v4?.netProfit ?? p.netProfit, unrecovered: v4?.unrecoveredCarry ?? 0, adjustmentAmount: 0 };
+  }
   const net = computeEntriesNet(entries);
   if (!net) return p;
   const raw = p.salary + net;

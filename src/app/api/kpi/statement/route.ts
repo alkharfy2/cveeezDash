@@ -1,3 +1,6 @@
+import { Timestamp } from 'firebase-admin/firestore';
+import { getAdminDb } from '@/lib/firebase-admin';
+import { invalidateStatementCycle } from '@/lib/kpi/server/scorecard-sources';
 import { NextResponse } from 'next/server';
 import { statementSources, loadStatementCycle } from '@/lib/kpi/server/scorecard-sources';
 import { requireStatementAdmin, statementSelection, statementError } from '@/lib/kpi/server/statement-api';
@@ -24,4 +27,20 @@ export async function GET(req: Request) {
   catch (error) {
     return statementError(error);
   }
+}
+
+// A draft is reviewable evidence only. This endpoint never writes payroll_entries.
+export async function POST(req: Request) {
+  const viewer = await requireStatementAdmin(req);
+  if (viewer instanceof NextResponse) return viewer;
+  if (viewer.role !== 'admin') return NextResponse.json({ error: 'Admin only' }, { status: 403 });
+  try {
+    const { cycle, uid } = statementSelection(await req.json());
+    invalidateStatementCycle();
+    const snapshot = JSON.parse(JSON.stringify(await statementSources(cycle, uid)));
+    const db = getAdminDb();
+    const ref = db.collection('payroll_statements').doc(cycle + '__' + uid).collection('versions').doc();
+    await ref.create({ snapshot, approved: false, createdBy: viewer.uid, createdAt: Timestamp.now() });
+    return NextResponse.json({ versionId: ref.id, snapshot });
+  } catch (error) { return statementError(error); }
 }

@@ -74,8 +74,9 @@ export default function StatementPage() {
         await request('/api/kpi/manual', { cycle, uid, values: Object.fromEntries(Object.entries(values).filter(([, v]) => v !== '').map(([k, v]) => [k, Number(v)])) });
       }
       if (action === 'approve') {
-        const result = await request('/api/kpi/approve-statement', { cycle, uid });
-        setMessage('تم حفظ نسخة المراجعة: ' + result.versionId + (result.missing.length ? ' — المبلغ النهائي غير مكتمل' : ''));
+        const draft = await request('/api/kpi/statement', { cycle, uid });
+        const result = await request('/api/kpi/statement/approve', { cycleKey: cycle, uid, versionId: draft.versionId });
+        setMessage('تم اعتماد المرتب: ' + result.versionId + (result.missing.length ? ' — المبلغ النهائي غير مكتمل' : ''));
       }
       await load(action !== 'load');
     }
@@ -91,7 +92,7 @@ export default function StatementPage() {
   }
   return <div dir="rtl" className="space-y-4 text-text tabular-nums">
     <PageHeader title="كشف المؤشرات والمرتب — معاينة" />
-    <p>الاعتماد يحفظ نسخة مراجعة جديدة. مصادر ناقصة تظهر «missing». لا يتم صرف المرتب من هذه الصفحة.</p>
+    <p>الاعتماد يسجل مرتب السياسة 4 في المحاسبة لشهر بداية الدورة. المصادر الناقصة تمنع الاعتماد.</p>
     {roster.some(m => m.payrollPolicyVersion !== 4) && <p role="alert" className="rounded border border-warning bg-surface p-3 text-warning">لسه على النظام القديم — الخصومات القديمة شغالة لهم: {roster.filter(m => m.payrollPolicyVersion !== 4).map(m => m.name).join('، ')}</p>}
     <FilterBar>
     <label>الدورة<Input disabled={busy} type="month" min="2026-10" value={cycle} onChange={e => setCycle(e.target.value)} /></label>
@@ -130,7 +131,7 @@ export default function StatementPage() {
         { header: 'المبلغ', cell: r => <><MoneyText amount={r.amount} />{!r.counted && ' — مستبعد من الإجمالي'}</> },
         { header: 'علامات المراجعة', cell: r => <StatusBadge label={r.flags.join('، ') || '—'} variant={r.flags.length ? 'warning' : 'default'} /> },
       ]} />
-      <Button disabled={busy || data.cycle !== cycle || data.uid !== uid || Object.entries(values).some(([k, v]) => v !== String(data.manual[k as keyof ManualInput] ?? ''))} onClick={() => act('approve')}>اعتماد نسخة الكشف</Button>
+      <Button disabled={busy || !can(user, 'kpi.statement.approve') || data.payroll.missing.length > 0 || roster.find(m => m.uid === uid)?.payrollPolicyVersion !== 4 || data.cycle !== cycle || data.uid !== uid || Object.entries(values).some(([k, v]) => v !== String(data.manual[k as keyof ManualInput] ?? ''))} onClick={() => act('approve')}>اعتماد نسخة الكشف</Button>
       </Section>
     </>}
   </div>;

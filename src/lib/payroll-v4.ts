@@ -5,6 +5,9 @@ export interface PayrollV4Input {
   totalCollected: number;
   adSpend?: number;
   refunds?: number;
+  previousCommissionCarry?: number;
+  afterPayrollRefunds?: number;
+  previousUnrecoveredCarry?: number;
   score: number | null;
   lateStartMinutes: number;
   replyDelayMinutes: number;
@@ -30,13 +33,22 @@ export function payrollV4(i: PayrollV4Input) {
   }
   const adShare = i.adSpend === undefined || (i.totalCollected <= 0 && i.collected > 0) ? 'missing' as const : i.totalCollected > 0 ? i.adSpend * i.collected / i.totalCollected : 0;
   const netProfit = adShare === 'missing' || i.refunds === undefined ? 'missing' as const : i.collected - i.refunds - adShare * 1.18;
-  const commission = netProfit === 'missing' ? 'missing' as const : Math.max(0, netProfit) * .03;
+  const grossCommission = netProfit === 'missing' ? 'missing' as const : round(Math.max(0, netProfit) * .03);
+  const previousCommissionCarry = Math.max(0, i.previousCommissionCarry ?? 0);
+  const commissionCarryApplied = grossCommission === 'missing' ? 0 : Math.min(previousCommissionCarry, grossCommission);
+  const commission = grossCommission === 'missing' ? grossCommission : round(grossCommission - commissionCarryApplied);
+  // ب5: the refund deficit is money carried against future commissions only.
+  const commissionDeficit = round(previousCommissionCarry - commissionCarryApplied + Math.max(0, (i.refunds ?? 0) - i.collected));
+  const afterPayrollRefunds = Math.max(0, i.afterPayrollRefunds ?? 0);
+  const previousUnrecoveredCarry = Math.max(0, i.previousUnrecoveredCarry ?? 0);
   const ratingBonus = i.score === null ? 'missing' as const : i.score >= 90 ? 300 : i.score >= 75 ? 150 : i.score >= 60 ? 0 : -150;
   const lateMinutes = Math.max(0, i.lateStartMinutes) + Math.max(0, i.replyDelayMinutes);
   const timeDeductionDays = Math.min(Math.max(0, i.presentDays), Math.floor(lateMinutes / 180) + Math.floor(Math.max(0, i.targetActive - i.activeMinutes) / 300));
   const absenceDays = absenceDeductionDays(i.absenceDays);
   // Round the payable day rate and components to cents, matching the approved worked example.
   const totalDeduction = round((timeDeductionDays + absenceDays) * round(dayValue));
-  const finalSalary = commission === 'missing' || ratingBonus === 'missing' ? 'missing' as const : round(Math.max(0, round(base) + round(commission) + ratingBonus - totalDeduction + i.manualNet));
-  return { preview: true, missing, base: round(base), dayValue: round(dayValue), adShare: adShare === 'missing' ? adShare : round(adShare), netProfit: netProfit === 'missing' ? netProfit : round(netProfit), commission: commission === 'missing' ? commission : round(commission), ratingBonus, lateMinutes, timeDeductionDays, absenceDeductionDays: absenceDays, totalDeduction: round(totalDeduction), manualNet: i.manualNet, finalSalary };
+  const rawSalary = commission === 'missing' || ratingBonus === 'missing' ? 'missing' as const : round(round(base) + round(commission) + ratingBonus - totalDeduction + i.manualNet - afterPayrollRefunds - previousUnrecoveredCarry);
+  const finalSalary = rawSalary === 'missing' ? rawSalary : Math.max(0, rawSalary);
+  const unrecoveredCarry = rawSalary === 'missing' ? 'missing' as const : round(Math.max(0, -rawSalary));
+  return { preview: true, missing, grossCommission, commissionCarryApplied, commissionDeficit, afterPayrollRefunds, previousUnrecoveredCarry, unrecoveredCarry, base: round(base), dayValue: round(dayValue), adShare: adShare === 'missing' ? adShare : round(adShare), netProfit: netProfit === 'missing' ? netProfit : round(netProfit), commission: commission === 'missing' ? commission : round(commission), ratingBonus, lateMinutes, timeDeductionDays, absenceDeductionDays: absenceDays, totalDeduction: round(totalDeduction), manualNet: i.manualNet, finalSalary };
 }

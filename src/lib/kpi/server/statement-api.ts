@@ -8,6 +8,7 @@ export async function requireStatementAdmin(req: Request) {
   if (viewer instanceof NextResponse) {
     return viewer;
   }
+  if (viewer.role !== 'admin') return NextResponse.json({ error: 'Admin only' }, { status: 403 });
   return viewer;
 }
 export function statementSelection(input: unknown) {
@@ -16,7 +17,8 @@ export function statementSelection(input: unknown) {
   return selection;
 }
 export function statementError(error: unknown) {
-  if (error instanceof z.ZodError || error instanceof RangeError || error instanceof SyntaxError) {
+  if (error instanceof RangeError) return NextResponse.json({ error: error.message }, { status: 400 });
+  if (error instanceof z.ZodError || error instanceof SyntaxError) {
     return NextResponse.json({ error: 'Invalid statement input' }, { status: 400 });
   }
   console.error('[statement]', error);

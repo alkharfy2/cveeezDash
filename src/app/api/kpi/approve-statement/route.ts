@@ -1,27 +1,22 @@
 import { NextResponse } from 'next/server';
-import { FieldValue } from 'firebase-admin/firestore';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
-import { statementSources } from '@/lib/kpi/server/scorecard-sources';
-import { requireStatementAdmin, statementSelection, statementError } from '@/lib/kpi/server/statement-api';
+import { statementSources, invalidateStatementCycle } from '@/lib/kpi/server/scorecard-sources';
+import { statementSelection, statementError } from '@/lib/kpi/server/statement-api';
+import { approveStatement } from '@/lib/kpi/server/approve-statement';
 export const runtime = 'nodejs';
 export async function POST(req: Request) {
-  const viewer = await requireStatementAdmin(req);
-  if (viewer instanceof NextResponse) {
-    return viewer;
-  }
+  const owner = await requireCapability(req, 'kpi.statement.approve');
+  if (owner instanceof NextResponse) return owner;
+  if (owner.role !== 'admin') return NextResponse.json({ error: 'Owner only' }, { status: 403 });
   try {
     const { cycle, uid } = statementSelection(await req.json());
-    // Always recompute on the server; caller-supplied financial snapshots are never trusted.
-    const snapshot = await statementSources(cycle, uid);
+    invalidateStatementCycle();
+    const snapshot = JSON.parse(JSON.stringify(await statementSources(cycle, uid)));
     const db = getAdminDb();
-    const ref = db.collection('payroll_statements').doc(cycle + '__' + uid).collection('versions').doc();
-    const batch = db.batch();
-    batch.create(ref, { approvedBy: viewer.uid, approvedAt: FieldValue.serverTimestamp(), snapshot: JSON.parse(JSON.stringify(snapshot)) });
-    batch.create(db.collection('audit_log').doc(), { action: 'payroll_statement.approve', actorUid: viewer.uid, targetCollection: 'payroll_statements', targetId: cycle + '__' + uid, versionId: ref.id, at: FieldValue.serverTimestamp() });
-    await batch.commit();
-    return NextResponse.json({ ok: true, versionId: ref.id, preview: true, missing: snapshot.payroll.missing });
-  }
-  catch (error) {
-    return statementError(error);
-  }
+    const versionId = db.collection('payroll_statements').doc().id;
+    const result = await approveStatement(db, { cycleKey: cycle, uid, versionId }, owner, snapshot);
+    invalidateStatementCycle();
+    return NextResponse.json(result);
+  } catch (error) { return statementError(error); }
 }

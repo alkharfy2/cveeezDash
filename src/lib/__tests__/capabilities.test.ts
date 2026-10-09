@@ -792,7 +792,7 @@ const migratedRoutes = [
   {
     "path": "src/app/api/kpi/approve-statement/route.ts",
     "method": "POST",
-    "cap": "kpi.statement",
+    "cap": "kpi.statement.approve",
     "roles": [
       "admin"
     ]
@@ -814,6 +814,13 @@ const migratedRoutes = [
     ]
   }
 ];
+migratedRoutes.push(
+  { path: 'src/app/api/kpi/refund/route.ts', method: 'POST', cap: 'kpi.refund', roles: ['admin'] },
+  { path: 'src/app/api/kpi/refund/route.ts', method: 'GET', cap: 'kpi.refund', roles: ['admin'] },
+  { path: 'src/app/api/kpi/void-refund/route.ts', method: 'POST', cap: 'kpi.refund', roles: ['admin'] },
+  { path: 'src/app/api/kpi/statement/approve/route.ts', method: 'POST', cap: 'kpi.statement.approve', roles: ['admin'] },
+  { path: 'src/app/api/kpi/statement/route.ts', method: 'POST', cap: 'kpi.statement', roles: ['admin'] },
+);
 for (const route of migratedRoutes) {
   const source = readFileSync(route.path, 'utf8');
   assert.ok(source.includes(route.method), route.path + ':' + route.method);

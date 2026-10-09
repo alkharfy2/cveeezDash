@@ -197,7 +197,7 @@ service cloud.firestore {
       // non-admin client. Moderators record payments via /api/tasks/add-payment
       // (Admin SDK); admins may edit them directly (edit page).
       function touchesFinancials() {
-        return taskChangedKeys().hasAny(['financialPaid', 'financialTotal', 'financialRemaining', 'paymentStatus']);
+        return taskChangedKeys().hasAny(['financialPaid', 'financialTotal', 'financialRemaining', 'paymentStatus', 'refundedAmount', 'refundRevision']);
       }
       // A designer-role user may accept work (new → in_progress) but must not judge it
       // (revision/rejected/cancelled land on the rejection tracker and drop the task
@@ -354,7 +354,11 @@ service cloud.firestore {
     // الأساسية تقرأ عبر /api/my-earnings بالـ Admin SDK مع تأمين الهوية من التوكن.
     match /payroll_entries/{entryId} {
       allow read: if isAuthenticated() && (isAdmin() || resource.data.userId == request.auth.uid);
-      allow create, update: if isAdmin();
+      allow create: if isAdmin() && !entryId.matches('v4_.*')
+        && (!('source' in request.resource.data) || request.resource.data.source != 'payroll_v4');
+      allow update: if isAdmin() && !entryId.matches('v4_.*')
+        && (!('source' in request.resource.data) || request.resource.data.source != 'payroll_v4')
+        && (!('source' in resource.data) || resource.data.source != 'payroll_v4');
       allow delete: if false; // owner rule (Oct 2026): entries are voided (amount 0 + reason), never deleted
     }
 
@@ -1029,6 +1033,7 @@ service cloud.firestore {
       allow read, write: if false;
       match /versions/{versionId} { allow read, write: if false; }
     }
+    match /refunds/{docId} { allow read, write: if false; }
     match /payment_evidence/{docId} { allow read, write: if false; }
     match /money_events/{docId} { allow read, write: if false; }
     match /money_allocations/{docId} { allow read, write: if false; }

@@ -1,4 +1,5 @@
 'use client';
+import { RefundPanel } from '@/components/payroll/refund-panel';
 import { useEffect, useState } from 'react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
@@ -74,6 +75,7 @@ export function OrderDetailSheet({ id, onClose, onChanged }: {
 }) {
   const { user } = useUser();
   const [order, setOrder] = useState<Detail>();
+  const [refundStatus, setRefundStatus] = useState<'returned' | 'refunded'>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState('');
@@ -96,6 +98,7 @@ export function OrderDetailSheet({ id, onClose, onChanged }: {
   }
   useEffect(() => {
     setOrder(undefined);
+    setRefundStatus(undefined);
     setSecret(undefined);
     setError('');
     setReason('');
@@ -224,15 +227,15 @@ export function OrderDetailSheet({ id, onClose, onChanged }: {
               disabled={busy || ([
                 'cancelled', 'returned', 'refunded'
               ].includes(to) && !reason.trim())}
-              onClick={() => change({
-                action: 'status',
-                to,
-                reason
-              })}>
+              onClick={() => {
+                if (to === 'returned' || to === 'refunded') setRefundStatus(to);
+                else void change({ action: 'status', to, reason });
+              }}>
               {statusLabels[to]}
             </Button>)}
           </div>
         </div>
+        <RefundPanel targetId={order.id} targetType="order" verified={order.collectedVerified} status={refundStatus} onRecorded={() => { setRefundStatus(undefined); void load(order.id).then(setOrder).catch(e => setError(e.message)); onChanged(); }} />
         {can(user, 'orders.approve') && order.crossSellManual?.requested && !order.crossSellManual.approvedBy && <Button disabled={busy} onClick={() => change({
           action: 'approve-cross-sell'
         })}>

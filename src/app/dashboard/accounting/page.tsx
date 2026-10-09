@@ -193,6 +193,7 @@ export default function AccountingPage() {
   // جلب سلف/جزاءات/مكافآت الشهر المحدد (كل الموظفين) — بند مستقل لكل سطر
   const entriesQuery = useMemo(() => {
     if (!firestore || !hasAccess) return null;
+    // ق38: V4 cycles appear in their starting month via monthKey; applyEntries uses the approved total.
     return query(collection(firestore, 'payroll_entries'), where('monthKey', '==', monthKey));
   }, [firestore, hasAccess, monthKey]);
   const { data: payrollEntries } = useCollection<PayrollEntry>(entriesQuery);
@@ -2076,13 +2077,13 @@ export default function AccountingPage() {
                         {e.type === 'bonus' ? 'مكافأة' : e.type === 'advance' ? 'سلفة' : 'جزاء'}
                       </span>
                       <span className={`text-sm font-bold ${e.type === 'bonus' ? 'text-emerald-600' : 'text-red-600'}`}>
-                        {e.type === 'bonus' ? '+' : '-'}{Math.round(e.amount).toLocaleString()} ج
+                        {e.type === 'bonus' ? '+' : '-'}{Math.abs(Math.round(e.amount)).toLocaleString()} ج
                       </span>
                       {e.reason ? <span className="text-xs text-muted-foreground truncate">• {e.reason}</span> : null}
                     </div>
                     {/* بدون h-7 w-7: كان 28px جنب سطر سلفة/جزاء، أقل من حد الـ 44px
                         الآمن للمس — والدوسة الغلط هنا بتمسح بند مرتّب. */}
-                    {!isReadOnly && (
+                    {!isReadOnly && e.source !== 'payroll_v4' && (
                       <Button variant="ghost" size="icon" className="shrink-0 text-red-500 hover:text-red-700" onClick={() => handleDeleteEntry(e.id)} title="حذف">
                         <Trash2 className="h-4 w-4" />
                       </Button>

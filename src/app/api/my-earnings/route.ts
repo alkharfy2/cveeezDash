@@ -175,6 +175,7 @@ export async function GET(request: NextRequest) {
     const entries: PayrollEntry[] = [];
     entriesSnap.forEach(d => {
       const e = d.data() as Omit<PayrollEntry, 'id'>;
+      // ق38: approved V4 cycle maps to monthKey; applyEntries replaces the legacy salary.
       // البنود الملغية محفوظة للتاريخ بس مبلغها صفر — مابتظهرش للموظف كسطور «0 ج».
       if (e.monthKey === monthKey && isLivePayrollEntry(e)) entries.push({ id: d.id, ...e });
     });
@@ -357,7 +358,7 @@ export async function GET(request: NextRequest) {
       entries: manualEntries
         .slice()
         .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0))
-        .map(e => ({ type: e.type as PayrollEntryType, amount: Math.round(e.amount), reason: e.reason || '' })),
+        .map(e => ({ type: e.type as PayrollEntryType, amount: Math.abs(Math.round(e.amount)), reason: e.reason || '' })),
       today: { revenue: Math.round(todayRevenue), estimatedShare: todayShare, isFixed },
       attendance,
       previous: prevSalary != null ? { monthKey: prevKey, monthLabel: `${AR_MONTHS[pm - 1]} ${py}`, salary: Math.round(prevSalary) } : null,

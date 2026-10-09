@@ -218,6 +218,8 @@ export const CAPABILITY_ROLES: Readonly<Record<string, readonly string[]>> = {
     "designer_manager",
     "moderator_manager"
   ],
+  "kpi.refund": ["admin"],
+  "kpi.statement.approve": ["admin"],
   "kpi.statement": [
     "admin"
   ],

@@ -90,14 +90,19 @@ export interface PayrollEntry {
   userId: string;
   monthKey: string; // 'YYYY-MM'
   type: PayrollEntryType;
-  amount: number; // قيمة موجبة دائماً؛ النوع يحدد علامة التأثير على الراتب
+  amount: number; // Legacy entries are positive; payroll_v4 lines use signed amounts.
   reason?: string;
   createdAt: Timestamp;
   createdBy: string;
   createdByName?: string;
   // مصدر البند: 'manual' (افتراضي عند غيابه) أو 'attendance_auto' (خصم الحضور المحسوب تلقائيًا).
   // البنود التلقائية بتتكتب بـ id ثابت (attendance_{monthKey}_{uid}) فبتتحدّث مش بتتكرّر.
-  source?: 'manual' | 'attendance_auto' | 'rating_auto';
+  source?: 'manual' | 'attendance_auto' | 'rating_auto' | 'payroll_v4';
+  lineType?: string;
+  cycleKey?: string;
+  affectsSalary?: boolean;
+  approvedSalary?: number;
+  approvedPayroll?: { base: number; commission: number; ratingBonus: number; netProfit: number; unrecoveredCarry: number };
   // إعفاء يدوي من المدير لخصم الحضور التلقائي — الكرون بيحترمه ومبيرجّعش الخصم.
   waived?: boolean;
   // ── إلغاء بدل المسح (أكتوبر 2026 — قاعدة المالك: مفيش مسح لبيانات مالية) ──

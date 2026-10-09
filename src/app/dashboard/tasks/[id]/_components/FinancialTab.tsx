@@ -1,5 +1,6 @@
 'use client';
 
+import { RefundPanel } from '@/components/payroll/refund-panel';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { DollarSign, CheckCircle2, Loader2, Eye } from 'lucide-react';
@@ -29,6 +30,7 @@ export function FinancialTab({
 }: FinancialTabProps) {
   return (
     <div className="space-y-6">
+      <RefundPanel targetId={task.id} targetType="task" verified={task.paymentVerified === true || task.paymentVerificationStatus === 'approved' ? Number(task.financialPaid) || 0 : 0} />
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">

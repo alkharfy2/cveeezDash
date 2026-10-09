@@ -21,7 +21,7 @@ const data: Record<string, Row[]> = {
     { id: 'ai', createdAt: time, moderatorId: 'ai', financialPaid: 800 },
   ],
   orders: [
-    { id: 'o1', closerUid: 'other', assistUids: ['mod'], status: 'ordered', conversation: { collection: 'whatsapp_conversations', id: 'customer' }, payments: [{ amount: 50, verified: true, verifiedAt: time }] },
+    { id: 'o1', collectedVerified: 50, closerUid: 'other', assistUids: ['mod'], status: 'ordered', conversation: { collection: 'whatsapp_conversations', id: 'customer' }, payments: [{ amount: 50, verified: true, verifiedAt: time }] },
     { id: 'o2', closerUid: 'mod', brandId: 'promptmaster', total: 100, collectedVerified: 100, crossSell: true, payments: [{ amount: 100, verified: true, verifiedAt: time }] },
     { id: 'outside', closerUid: 'mod', collectedVerified: 50000, payments: [{ amount: 50000, verified: true, verifiedAt: '2026-11-09T12:00:00Z' }] },
     { id: 'unverified', closerUid: 'mod', payments: [{ amount: 99999, verified: false, verifiedAt: time }] },
@@ -51,6 +51,8 @@ class Query {
   }
   async get() {
     reads.push(this.collection);
+    if (this.collection === 'payroll_statements') assert.ok(this.filters.some(([field, op]) => field === 'uid' && op === '=='), 'Approved reads must be bounded by uid');
+    if (this.collection === 'refunds') assert.ok(this.filters.some(([field, op]) => field === 'appliesToCycle' && op === '=='), 'Refund reads use application cycle');
     return { docs: (data[this.collection] ?? []).filter(row => this.filters.every(([field, op, val]) => {
       if (op === '==') {
         return field.split('.').reduce<any>((r, k) => r?.[k], row) === val;
@@ -116,8 +118,8 @@ async function main() {
   assert.equal(result.attendance.days[0].autoCheckout, true);
   assert.equal(result.payroll.timeDeductionDays, 2);
   assert.equal(result.payroll.adShare, 0);
-  assert.equal(result.payroll.finalSalary, 'missing');
-  assert.deepEqual(result.payroll.missing, ['refunds']);
+  assert.equal(typeof result.payroll.finalSalary, 'number');
+  assert.deepEqual(result.payroll.missing, []);
   assert.equal(reads.includes('sales'), false);
   data.kpi_manual.push({ id: '2026-10__mod', baseSalary: 4000, pmTargetPerDay: 4, quality: .7 });
   data.salaries[0].advertisingCost = 1150;
@@ -127,7 +129,7 @@ async function main() {
   assert.equal(entered.settings.pmTargetPerDay.value, 4);
   assert.equal(entered.payroll.base, 5076.92);
   assert.equal(entered.payroll.adShare, 300); // All collections include the AI's 800 and the assistant order's 50.
-  data.orders.push({ id: 'duplicate', updatedAt: time, closerUid: 'mod', customer: { phone: '0100' }, payments: [{ amount: 100, verified: true, verifiedAt: time }] });
+  data.orders.push({ id: 'duplicate', collectedVerified: 100, updatedAt: time, closerUid: 'mod', customer: { phone: '0100' }, payments: [{ amount: 100, verified: true, verifiedAt: time }] });
   data.payroll_entries.push(
     { id: 'november', userId: 'mod', monthKey: '2026-11', createdAt: '2026-11-08T23:30:00+02:00', type: 'bonus', amount: 20 },
     { id: 'outside-date', userId: 'mod', monthKey: '2026-11', createdAt: '2026-11-09T00:30:00+02:00', type: 'bonus', amount: 999 },
@@ -154,6 +156,8 @@ async function main() {
   assert.ok(reads.length > readCount, 'Cache is keyed by cycle');
   for (const status of ['returned', 'cancelled', 'refunded']) {
     data.orders.find(o => o.id === 'duplicate')!.status = status;
+    data.refunds = status === 'cancelled' ? [] : [{ id: 'returned-payment', cycleKey: '2026-10', appliesToCycle: '2026-10', closerUid: 'mod', targetId: 'duplicate', targetType: 'order', amount: 100, voided: false }];
+    data.orders.find(o => o.id === 'duplicate')!.refundedAmount = status === 'cancelled' ? 0 : 100;
     now += 60_000;
     const before = reads.length;
     const refreshed = await Promise.all([moduleMock.exports.loadStatementCycle('2026-10'), moduleMock.exports.loadStatementCycle('2026-10')]);
@@ -162,9 +166,16 @@ async function main() {
     const statement = await moduleMock.exports.statementSources('2026-10', 'mod');
     assert.equal(statement.kpi.rows[0].value, 100, status + ' order must not resurrect matching tasks');
     assert.equal(statement.sales.filter(r => !r.counted).length, 2);
-    assert.equal(statement.sales.some(r => r.id === 'duplicate'), false);
+    assert.equal(statement.sales.some(r => r.id === 'duplicate'), status !== 'cancelled', 'Keep gross collected sale; subtract dated refunds once');
   }
-  console.log('Statement sources passed: cycle evidence, mean, union, flags, manual/default settings and missing refunds');
+  data.refunds = [{ id: 'deferred', cycleKey: '2026-10', appliesToCycle: '2026-11', kind: 'after_payroll', closerUid: 'mod', targetId: 'unseen-sale', targetType: 'task', amount: 40, voided: false }];
+  now += 60_000;
+  const original = await moduleMock.exports.statementSources('2026-10', 'mod');
+  assert.deepEqual(original.refundRows, [], 'Deferred refund is excluded from its date cycle');
+  const nextStatement = await moduleMock.exports.statementSources('2026-11', 'mod');
+  assert.equal(nextStatement.refundRows.length, 1);
+  assert.equal(nextStatement.payroll.afterPayrollRefunds, 40, 'Deferred refund deducts whole salary even without a matching historical sale');
+  console.log('Statement sources passed: cycle evidence, mean, union, flags, manual/default settings and dated refunds');
 }
 void main().catch(error => {
   console.error(String(error), (error as Error).stack);
