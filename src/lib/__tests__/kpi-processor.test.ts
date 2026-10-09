@@ -65,6 +65,11 @@ class Query {
     return new Query(this.name, this.filters, this.orders, this.maximum, after);
   }
   async get() {
+    if (this.name === 'shift_overrides') {
+      assert.equal(this.filters.length, 2, 'Overrides must have lower and upper date bounds');
+      assert.equal(this.filters[0][0], '__name__');
+      assert.equal(this.filters[1][0], '__name__');
+    }
     reads.push({ collection: this.name, filters: this.filters });
     let docs = [...store(this.name)].map(([id, value]) => ({ id, data: () => value }));
     const fieldValue = (d: typeof docs[number], field: string) => field === '__name__' ? d.id : d.data()[field];
@@ -175,7 +180,15 @@ function loadServer(file = 'processor.ts'): Data {
   return module.exports;
 }
 async function main() {
-  const processKpi = loadServer().processKpi as typeof Processor;
+  const server = loadServer();
+  const context = await server.createContext();
+  const beforeOverrides = reads.length;
+  await context.loadOverrides('2026-10-03', '2026-10-03');
+  assert.equal(reads.length - beforeOverrides, 4, 'Load only touched and overnight/adjacent days');
+  await context.loadOverrides('2026-10-03', '2026-10-03');
+  assert.equal(reads.length - beforeOverrides, 4, 'Cache override reads for the run');
+  reads.length = 0;
+  const processKpi = server.processKpi as typeof Processor;
   const uid = 'Abcdefghijklmnopqrstuvwxyz12';
   const otherUid = 'Zbcdefghijklmnopqrstuvwxyz12';
   const start = businessStartOfDayMsForYmd('2026-10-03') + 10 * 3600000;

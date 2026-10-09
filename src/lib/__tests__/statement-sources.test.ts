@@ -75,7 +75,7 @@ class Query {
 const filename = resolve('src/lib/kpi/server/scorecard-sources.ts');
 const localRequire = createRequire(filename);
 const output = ts.transpileModule(readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-const moduleMock = { exports: {} as { statementSources: typeof statementSources; loadStatementCycle: typeof loadStatementCycle } };
+const moduleMock = { exports: {} as { statementSources: typeof statementSources; loadStatementCycle: typeof loadStatementCycle; invalidateStatementCycle: () => void } };
 const requireMock = (name: string) => {
   if (name === '../../firebase-admin') {
     return { getAdminDb: () => ({ collection: (name: string) => new Query(name) }) };
@@ -175,6 +175,25 @@ async function main() {
   const nextStatement = await moduleMock.exports.statementSources('2026-11', 'mod');
   assert.equal(nextStatement.refundRows.length, 1);
   assert.equal(nextStatement.payroll.afterPayrollRefunds, 40, 'Deferred refund deducts whole salary even without a matching historical sale');
+  data.course_results = [
+    { id: 'course1__mod', courseId: 'course1', uid: 'mod', passed: true, decidedAt: time },
+    { id: 'course2__mod', courseId: 'course2', uid: 'mod', passed: false },
+    { id: 'course1__other', courseId: 'course1', uid: 'other', passed: true },
+  ];
+  data.course_results.push(
+    { id: 'before', uid: 'mod', passed: true, decidedAt: new Date(bounds.startMs - 1).toISOString() },
+    { id: 'start', uid: 'mod', passed: true, decidedAt: new Date(bounds.startMs).toISOString() },
+    { id: 'end', uid: 'mod', passed: true, decidedAt: new Date(bounds.endMs).toISOString() },
+    { id: 'missing', uid: 'mod', passed: true },
+  );
+  data.kpi_manual[0].courses = 3;
+  moduleMock.exports.invalidateStatementCycle();
+  const courseStatement = await moduleMock.exports.statementSources('2026-10', 'mod');
+  assert.equal(courseStatement.kpi.rows.find((r: Row) => r.name === 'الكورسات')?.value, 2);
+  data.course_results = [];
+  moduleMock.exports.invalidateStatementCycle();
+  const manualCourseStatement = await moduleMock.exports.statementSources('2026-10', 'mod');
+  assert.equal(manualCourseStatement.kpi.rows.find((r: Row) => r.name === 'الكورسات (إدخال يدوي)')?.value, 3);
   console.log('Statement sources passed: cycle evidence, mean, union, flags, manual/default settings and dated refunds');
 }
 void main().catch(error => {

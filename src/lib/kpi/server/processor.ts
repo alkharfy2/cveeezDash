@@ -2,6 +2,8 @@ import { buildTimeline, assignedAtFor, holderAt } from '../assignments';
 import { isDeepStrictEqual } from 'node:util';
 import { Timestamp, FieldPath, type Query, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { getAdminDb } from '../../firebase-admin';
+import type { ShiftOverrides } from '../../shift-overrides';
+import { shiftWindows } from '../shift-windows';
 import { getShiftConfig } from '../../shift-service';
 import type { WeekSchedule, ShiftName } from '../../shift-types';
 import { businessYmd, businessStartOfDayMsForYmd, businessWeekday, businessHour } from '../../tz';
@@ -114,6 +116,26 @@ export interface Daily {
 export async function createContext(deadline = Date.now() + 240000) {
   const db = getAdminDb();
   const config = await getShiftConfig();
+  const overrides: ShiftOverrides = new Map();
+  const overrideDays = new Map<string, Promise<void>>();
+  async function loadOverrides(from: string, to: string) {
+    // shift() consults adjacent days; overnight windows also use the preceding schedule.
+    for (let day = nextYmd(from, -2); day <= nextYmd(to); day = nextYmd(day)) {
+      let pending = overrideDays.get(day);
+      if (!pending) {
+        const ymd = day;
+        pending = (async () => {
+          check();
+          const docs = await db.collection('shift_overrides')
+            .where(FieldPath.documentId(), '>=', ymd + '__')
+            .where(FieldPath.documentId(), '<', nextYmd(ymd) + '__').get();
+          for (const d of docs.docs) overrides.set(d.id, d.data().shift);
+        })();
+        overrideDays.set(ymd, pending);
+      }
+      await pending;
+    }
+  }
   const windowCache = new Map<string, ShiftWindow[]>();
   // Shift schedules only matter for the people who reply to customers.
   const users = await db.collection('users').where('role', 'in', ['moderator', 'team_leader', 'moderator_manager']).get();
@@ -129,30 +151,7 @@ export async function createContext(deadline = Date.now() + 240000) {
     if (cached) {
       return cached;
     }
-    const start = businessStartOfDayMsForYmd(ymd), end = businessStartOfDayMsForYmd(nextYmd(ymd));
-    const out: ShiftWindow[] = [];
-    // Enumerate real hours, including the repeated DST hour. Supports overnight shifts.
-    for (let t = start; t < end; t += 3600000) {
-      const h = businessHour(t);
-      for (const name of ['morning', 'evening', 'night'] as ShiftName[]) {
-        const c = config[name];
-        const overnight = c.endHour < c.startHour;
-        const day = overnight && h < c.endHour ? nextYmd(ymd, -1) : ymd;
-        if (!schedules.get(uid)?.[businessWeekday(businessStartOfDayMsForYmd(day))]?.[name]) {
-          continue;
-        }
-        if (overnight ? (h >= c.startHour || h < c.endHour) : (h >= c.startHour && h < c.endHour)) {
-          const last = out[out.length - 1];
-          if (last?.endMs === t) {
-            last.endMs = Math.min(end, t + 3600000);
-          }
-          else {
-            out.push({ startMs: t, endMs: Math.min(end, t + 3600000) });
-          }
-          break;
-        }
-      }
-    }
+    const out = shiftWindows(config, schedules.get(uid), uid, ymd, overrides);
     windowCache.set(uid + '__' + ymd, out);
     return out;
   }
@@ -189,6 +188,7 @@ export async function createContext(deadline = Date.now() + 240000) {
     db,
     check,
     windows,
+    loadOverrides,
     shift,
     pages,
     dayEvents: new Map<string, Map<string, ReplyEvent>>()
@@ -372,6 +372,9 @@ export async function recomputeDaily(
     }
   }
   d.customers = [...customers].sort().slice(0, 2000);
+  const clockDays = [...events.values()].filter(e => e.unanswered && e.assigneeUid === uid).map(e => businessYmd(e.clockStartMs));
+  const daysToLoad = [ymd, ...clockDays].sort();
+  await ctx.loadOverrides(daysToLoad[0], daysToLoad[daysToLoad.length - 1]);
   const windows = ctx.windows(uid, ymd);
   const [presenceDoc, attendanceDoc] = await Promise.all([
     db.collection('presence_minutes').doc(ymd + '_' + uid).get(),
@@ -533,6 +536,10 @@ export async function processKpi(options: {
         if (old.startMs >= from) {
           affect(old);
         }
+      }
+      if (messages.length) {
+        const days = messages.map(m => businessYmd(m.atMs)).sort();
+        await ctx.loadOverrides(days[0], days[days.length - 1]);
       }
       const newIds = new Set<string>();
       const timeline = buildTimeline(conv);

@@ -101,6 +101,7 @@ export async function requireOperator(request: Request): Promise<Operator | Next
     uid: decoded.uid,
     role: data.role,
     name: data.name || decoded.name || 'Unknown',
+    access: data,
   };
 }
 
@@ -129,6 +130,7 @@ export async function requireStaff(request: Request): Promise<Operator | NextRes
     uid: decoded.uid,
     role: data.role,
     name: data.name || decoded.name || 'Unknown',
+    access: data,
   };
 }
 

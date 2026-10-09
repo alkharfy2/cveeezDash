@@ -1039,6 +1039,25 @@ service cloud.firestore {
     match /money_allocations/{docId} { allow read, write: if false; }
     match /ledger_reconciliation/{docId} { allow read, write: if false; }
     match /ledger_health/{docId} { allow read, write: if false; }
+    // Mutations use authenticated APIs to enforce capability and transaction invariants.
+    match /courses/{id} {
+      allow read: if isStaff() && getUserData().isActive == true;
+      allow write: if false;
+    }
+    match /course_results/{id} {
+      allow read: if isStaff() && getUserData().isActive == true;
+      allow write: if false;
+    }
+    function canManageSwaps() {
+      let user = getUserData();
+      let preset = user.get('presetId', user.role);
+      return !('shifts.manage' in user.get('revokes', [])) && (preset == 'admin' || 'shifts.manage' in user.get('grants', []));
+    }
+    match /shift_swaps/{id} {
+      allow read: if isStaff() && getUserData().isActive == true && (resource.data.requesterUid == request.auth.uid || resource.data.colleagueUid == request.auth.uid || canManageSwaps());
+      allow write: if false;
+    }
+    match /shift_overrides/{id} { allow read, write: if false; }
     match /kpi_cursor/{docId} { allow read, write: if false; }
   }
 }

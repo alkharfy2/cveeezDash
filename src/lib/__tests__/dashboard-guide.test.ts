@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { visibleGuideSections } from '../dashboard-guide';
+import { can } from '../access/capabilities';
+const markdown = readFileSync('docs/dashboard-v2/user-guide.md', 'utf8');
+const moderator = visibleGuideSections(markdown, cap => can({ role: 'moderator' }, cap));
+assert.deepEqual(moderator.map(s => s.title), ['أدائي', 'تسجيل بيع', 'العلاقات العامة', 'الحضور والإجازة', 'تبديل الشيفت', 'الكورسات']);
+const admin = visibleGuideSections(markdown, cap => can({ role: 'admin' }, cap));
+assert.equal(admin.length, 13);
+assert.ok(admin.every(s => !s.body.includes('## الإدارة')));
+const restricted = visibleGuideSections(markdown, cap => can({ role: 'admin', revokes: ['ledger.view'] }, cap));
+assert.ok(!restricted.some(s => s.title === 'الدفتر'));
+assert.deepEqual(visibleGuideSections(markdown, () => false), []);
+assert.deepEqual(visibleGuideSections('### Unknown\n<script>alert(1)</script>', () => true), []);
+assert.equal(visibleGuideSections('### أدائي\n<script>alert(1)</script>', () => true)[0].body, '<script>alert(1)</script>');
+console.log('DI user guide: role sections, revokes, unknown headings and text-only bodies passed');

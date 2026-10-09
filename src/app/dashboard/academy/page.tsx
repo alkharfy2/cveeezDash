@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import React, { useCallback, useEffect, useState } from 'react';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
@@ -226,6 +227,7 @@ export default function AcademyManagerPage() {
         </div>
       </div>
 
+      <Link href="/dashboard/academy/courses">إدارة الكورسات ونتائج الموظفات</Link>
       {/* Create */}
       <Card>
         <CardHeader className="pb-3">

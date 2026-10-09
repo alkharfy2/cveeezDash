@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { can, presetFor, LEGACY_ROLES, CAPABILITIES } from '../access/capabilities';
 const sidebarChecks = [
+  { "id": "courses", "cap": "courses.view", "roles": ["admin", "moderator", "designer", "team_leader", "designer_manager", "moderator_manager"] },
+  { "id": "shift-swaps", "cap": "shifts.swap", "roles": ["admin", "moderator", "designer", "team_leader", "designer_manager", "moderator_manager"] },
+  { "id": "help", "cap": "help.view", "roles": ["admin", "moderator", "designer", "team_leader", "designer_manager", "moderator_manager"] },
   {
     "id": "dashboard",
     "cap": "dashboard.view",

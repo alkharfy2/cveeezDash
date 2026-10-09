@@ -210,6 +210,30 @@ export const CAPABILITY_ROLES: Readonly<Record<string, readonly string[]>> = {
   "pr.approve": [
     "admin"
   ],
+  "courses.view": [
+    "admin",
+    "moderator",
+    "designer",
+    "team_leader",
+    "designer_manager",
+    "moderator_manager"
+  ],
+  "shifts.swap": [
+    "admin",
+    "moderator",
+    "designer",
+    "team_leader",
+    "designer_manager",
+    "moderator_manager"
+  ],
+  "help.view": [
+    "admin",
+    "moderator",
+    "designer",
+    "team_leader",
+    "designer_manager",
+    "moderator_manager"
+  ],
   "kpi.viewOwn": [
     "admin",
     "moderator",

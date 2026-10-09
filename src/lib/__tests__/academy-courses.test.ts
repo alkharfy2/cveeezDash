@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { Script } from 'node:vm';
+import ts from 'typescript';
+
+const courses = [
+  { id: 'active', active: true },
+  { id: 'inactive', active: false },
+  { id: 'archived', active: true, archivedAt: true },
+];
+const rows = courses.flatMap(c => ['own', 'other'].map(uid => ({ courseId: c.id, uid })));
+let actor = { uid: 'own', role: 'moderator', access: { grants: [] as string[] } };
+const filtersRead: [string, unknown][][] = [];
+const wrap = (value: any) => ({ id: value.id, data: () => ({ ...value, examDate: { toDate: () => new Date(0) } }) });
+class Query {
+  constructor(readonly name: string, readonly filters: [string, unknown][] = []) {}
+  where(field: string, op: string, value: unknown) {
+    assert.equal(op, '==');
+    return new Query(this.name, [...this.filters, [field, value]]);
+  }
+  async get() {
+    if (this.name === 'course_results') {
+      assert.ok(this.filters.some(([field]) => field === 'courseId'), 'Results must be bounded by listed courses');
+      filtersRead.push(this.filters);
+    }
+    const values = this.name === 'courses' ? courses : this.name === 'course_results' ? rows : [];
+    return { docs: values.filter((row: any) => this.filters.every(([key, value]) => row[key] === value)).map(wrap) };
+  }
+}
+class ResponseMock {
+  static json(body: unknown) { return { body }; }
+}
+const moduleMock = { exports: {} as { GET: (request: Request) => Promise<any> } };
+const requireMock = (name: string) => {
+  if (name === 'next/server') return { NextResponse: ResponseMock };
+  if (name === '@/lib/api-auth') return { requireCapability: async () => actor };
+  if (name === '@/lib/firebase-admin') return { getAdminDb: () => ({ collection: (name: string) => new Query(name) }) };
+  if (name === '@/lib/access/capabilities') return { can: (access: typeof actor.access) => access.grants.includes('academy.manage') };
+  if (name === '@/lib/kpi/server/scorecard-sources') return { invalidateStatementCycle: () => {} };
+  if (name === 'zod') return require('zod');
+  throw new Error(name);
+};
+const filename = 'src/app/api/academy/courses/route.ts';
+const output = ts.transpileModule(readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+new Script('(function(require,module,exports){' + output + '\n})').runInThisContext()(requireMock, moduleMock, moduleMock.exports);
+async function main() {
+  const request = new Request('http://localhost/api/academy/courses?uid=other');
+  const own = (await moduleMock.exports.GET(request)).body;
+  assert.deepEqual(own.results.map((r: any) => [r.courseId, r.uid]), [['active', 'own']]);
+  for (const mode of ['admin', 'grant']) {
+    actor.role = mode === 'admin' ? 'admin' : 'moderator';
+    actor.access.grants = mode === 'grant' ? ['academy.manage'] : [];
+    filtersRead.length = 0;
+    const all = (await moduleMock.exports.GET(request)).body;
+    assert.equal(all.manage, true);
+    assert.equal(all.results.length, 4);
+    assert.ok(all.results.every((r: any) => r.courseId !== 'archived'));
+    assert.ok(filtersRead.every(filters => !filters.some(([field]) => field === 'uid')));
+  }
+  console.log('Academy course results passed: token identity, admin/granted access, listed course bounds');
+}
+void main().catch(error => { console.error(error); process.exitCode = 1; });

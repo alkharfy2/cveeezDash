@@ -1,3 +1,5 @@
+import { resolvedSchedule } from '../shift-overrides';
+import { loadShiftOverrides } from '../shift-override-store';
 import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { assignmentLogFields, type AssignmentReason } from './assignment-log';
 import { isLocked } from './ownership';
@@ -7,17 +9,18 @@ import { currentDistributionState, pickModerator, eligibleModerator, type Modera
 export async function readAssignmentRoster(db: Firestore, brand: string, nowMs: number): Promise<ModeratorSlot[]> {
   const { getShiftConfig, getCurrentShiftSlot } = await import('../shift-service');
   const config = await getShiftConfig();
-  const { day, shift } = getCurrentShiftSlot(config);
+  const { day, shift, ymd } = getCurrentShiftSlot(config, new Date(nowMs));
   if (!shift) return [];
   const [users, presence] = await Promise.all([
     db.collection('users').where('isActive', '==', true).where('role', '==', 'moderator').get(),
     db.collection('moderator_presence').where('lastHeartbeatAt', '>', Timestamp.fromMillis(nowMs - 5 * 60_000)).get(),
   ]);
+  const overrides = await loadShiftOverrides(ymd);
   const live = new Map(presence.docs.map(d => [d.id, d.data()]));
   return users.docs.flatMap(d => {
     const u = d.data();
     const uid = String(u.uid || d.id);
-    const slot = eligibleModerator(uid, u, live.get(uid), day, shift, undefined, nowMs);
+    const slot = eligibleModerator(uid, { ...u, shiftSchedule: resolvedSchedule(u.shiftSchedule, uid, ymd, overrides) }, live.get(uid), day, shift, undefined, nowMs);
     return slot ? [slot] : [];
   });
 }

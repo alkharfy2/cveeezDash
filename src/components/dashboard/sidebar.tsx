@@ -86,6 +86,9 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     { id: 'clients',              label: 'sidebar.clients',              icon: User,              href: '/dashboard/clients',                roles: ['admin', 'team_leader', 'designer_manager', 'moderator_manager'] },
   ] },
   { id: 'team', title: 'sidebar.team', items: [
+    { id: 'courses', label: 'الكورسات', icon: GraduationCap, href: '/dashboard/academy/courses', roles: STAFF },
+    { id: 'shift-swaps', label: 'طلبات التبديل', icon: Calendar, href: '/dashboard/attendance/swaps', roles: STAFF },
+    { id: 'help', label: 'دليل الاستخدام', icon: FileText, href: '/dashboard/help', roles: STAFF },
     { id: 'my-kpi-performance', label: 'sidebar.my_performance', icon: BarChart3, href: '/dashboard/me/performance', roles: ['moderator'], capability: 'kpi.viewOwn' },
     { id: 'team-hub', label: 'sidebar.team_hub', icon: Users, href: '/dashboard/team', roles: ['admin'], capability: 'kpi.viewTeam' },
     { id: 'pr', label: 'sidebar.pr', icon: Users, href: '/dashboard/pr', roles: STAFF, capability: 'pr.log' },

@@ -1,10 +1,11 @@
+import { createShiftRosterResolver } from './shift-overrides';
+import { loadShiftOverrides } from './shift-override-store';
+import { businessYmd } from './tz';
+import { getCurrentShiftSlot } from './shift-slot';
+export { getCurrentShiftSlot } from './shift-slot';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getApps } from 'firebase-admin/app';
 import { DEFAULT_SHIFT_CONFIG, type ShiftConfig, type DayOfWeek, type ShiftName, type WeekSchedule } from './shift-types';
-
-const DAYS_BY_INDEX: DayOfWeek[] = [
-  'sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday',
-];
 
 // Cache the shift config in process memory. It's a single settings doc that
 // changes very rarely, yet getShiftConfig() is called on every moderator
@@ -39,60 +40,8 @@ export async function getShiftConfig(): Promise<ShiftConfig> {
   return DEFAULT_SHIFT_CONFIG;
 }
 
-/** Returns the current day-of-week + active shift in the configured timezone */
-export function getCurrentShiftSlot(config: ShiftConfig, now: Date = new Date()): {
-  day: DayOfWeek;
-  hour: number;
-  shift: ShiftName | null;
-} {
-  // Convert to timezone-aware time
-  const tzOffsetMinutes = getTzOffsetMinutes(config.timezone, now);
-  const local = new Date(now.getTime() + tzOffsetMinutes * 60 * 1000);
-  const dayIndex = local.getUTCDay();
-  const day = DAYS_BY_INDEX[dayIndex];
-  const hour = local.getUTCHours();
-
-  let shift: ShiftName | null = null;
-  if (hour >= config.morning.startHour && hour < config.morning.endHour) {
-    shift = 'morning';
-  } else if (hour >= config.evening.startHour && hour < config.evening.endHour) {
-    shift = 'evening';
-  } else if (config.night && hour >= config.night.startHour && hour < config.night.endHour) {
-    shift = 'night';
-  }
-  return { day, hour, shift };
-}
-
-function getTzOffsetMinutes(timezone: string, date: Date): number {
-  // Compute the offset (in minutes) for the given timezone vs UTC at the given date.
-  // Uses Intl.DateTimeFormat — bulletproof DST handling.
-  try {
-    const dtf = new Intl.DateTimeFormat('en-US', {
-      timeZone: timezone,
-      hourCycle: 'h23',
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit',
-    });
-    const parts = dtf.formatToParts(date).reduce<Record<string, string>>((acc, p) => {
-      if (p.type !== 'literal') acc[p.type] = p.value;
-      return acc;
-    }, {});
-    const utcMillis = Date.UTC(
-      Number(parts.year),
-      Number(parts.month) - 1,
-      Number(parts.day),
-      Number(parts.hour),
-      Number(parts.minute),
-      Number(parts.second)
-    );
-    return Math.round((utcMillis - date.getTime()) / 60000);
-  } catch {
-    return 0;
-  }
-}
-
 /** Returns moderator UIDs who are scheduled for the given shift on the given day */
-export async function getOnShiftModerators(day: DayOfWeek, shift: ShiftName): Promise<string[]> {
+export async function getOnShiftModerators(day: DayOfWeek, shift: ShiftName, ymd = businessYmd()): Promise<string[]> {
   if (getApps().length === 0) return [];
   try {
     const db = getFirestore();
@@ -100,15 +49,10 @@ export async function getOnShiftModerators(day: DayOfWeek, shift: ShiftName): Pr
       .where('isActive', '==', true)
       .where('role', '==', 'moderator')
       .get();
-    const uids: string[] = [];
-    snap.forEach((d) => {
-      const schedule = d.data()?.shiftSchedule as WeekSchedule | undefined;
-      if (schedule?.[day]?.[shift]) {
-        const uid = (d.data().uid as string) || d.id;
-        uids.push(uid);
-      }
-    });
-    return uids;
+    return createShiftRosterResolver({
+      users: async () => snap.docs.map(d => ({ uid: String(d.data().uid || d.id), shiftSchedule: d.data().shiftSchedule as WeekSchedule | undefined })),
+      overrides: loadShiftOverrides,
+    })(day, shift, ymd);
   } catch (err) {
     console.error('[shift] getOnShiftModerators failed', err);
     return [];
@@ -125,16 +69,18 @@ let _onShiftCache: { key: string; uids: Set<string>; expires: number } | null = 
  * The set of moderator uids scheduled RIGHT NOW, plus the active shift name
  * (null outside every configured shift).
  */
-export async function getOnShiftModeratorSet(): Promise<{ shift: ShiftName | null; uids: Set<string> }> {
+export async function getOnShiftModeratorSet(now = new Date()): Promise<{ shift: ShiftName | null; uids: Set<string> }> {
   const config = await getShiftConfig();
-  const { day, shift } = getCurrentShiftSlot(config);
+  const { day, shift, ymd } = getCurrentShiftSlot(config, now);
   if (!shift) return { shift: null, uids: new Set<string>() };
 
-  const key = `${day}:${shift}`;
+  const key = `${ymd}:${day}:${shift}`;
   if (_onShiftCache && _onShiftCache.key === key && _onShiftCache.expires > Date.now()) {
     return { shift, uids: _onShiftCache.uids };
   }
-  const uids = new Set(await getOnShiftModerators(day, shift));
+  const uids = new Set(await getOnShiftModerators(day, shift, ymd));
   _onShiftCache = { key, uids, expires: Date.now() + 60_000 };
   return { shift, uids };
 }
+
+export function invalidateOnShiftRoster() { _onShiftCache = null; }

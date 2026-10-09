@@ -8,6 +8,7 @@
 // بيختلفوا. المرحلة 0 بتستخدم الملف ده في كرونات التصعيد والإرجاع، والمرحلة 5 هتعدّي عليه
 // كل إرسال أوتوماتيك للعملاء — فالقرار يتكتب هنا بس، مش في اللي بينادي.
 
+import { getOnShiftModeratorSet } from '../shift-service';
 import { getDb } from './db';
 import { businessHour } from '../tz';
 import { canAccessBrand } from './brand-access';
@@ -65,7 +66,7 @@ const humanCache = new Map<string, { at: number; active: boolean }>();
  */
 export async function hasActiveHuman(brand: string, nowMs: number = Date.now()): Promise<boolean> {
   const hit = humanCache.get(brand);
-  if (hit && nowMs - hit.at < HUMAN_CACHE_TTL_MS) return hit.active;
+  if (hit && nowMs >= hit.at && nowMs - hit.at < HUMAN_CACHE_TTL_MS) return hit.active;
 
   const db = getDb();
   const { Timestamp } = await import('firebase-admin/firestore');
@@ -76,6 +77,7 @@ export async function hasActiveHuman(brand: string, nowMs: number = Date.now()):
     .filter((d) => isLiveOnline(d.data(), nowMs))
     .map((d) => d.id);
 
+  const roster = await getOnShiftModeratorSet(new Date(nowMs));
   let active = false;
   if (liveUids.length > 0) {
     const users = await db.getAll(...liveUids.map((uid) => db.collection('users').doc(uid)));
@@ -83,6 +85,7 @@ export async function hasActiveHuman(brand: string, nowMs: number = Date.now()):
       const data = u.data();
       if (!data || data.isActive === false) return false;
       if (!HUMAN_ROLES.has(String(data.role || ''))) return false;
+      if (data.role === 'moderator' && !roster.uids.has(u.id)) return false;
       return canAccessBrand({ role: data.role, allowedBrands: data.allowedBrands }, brand);
     });
   }
@@ -102,3 +105,5 @@ export async function canAiTakeOver(lineId: OfficialLineId, nowMs: number = Date
   const humanActive = aiEnabled ? await hasActiveHuman(brand, nowMs) : false;
   return decideAiTakeover({ lineId, nowMs, aiEnabled, humanActive });
 }
+
+export function invalidateHumanCache() { humanCache.clear(); }

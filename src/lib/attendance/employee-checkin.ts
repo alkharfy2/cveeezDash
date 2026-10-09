@@ -26,6 +26,8 @@ import { sendPushToUsers } from '@/lib/push-fcm';
 import { classifyAttendanceIntent, type AttendanceIntent } from './keywords';
 import { getAttendanceSettings } from './settings-service';
 import { LOCATION_REASON_AR, type AttendanceSettings, type LocationVerdict } from './settings-types';
+import { resolvedSchedule } from '../shift-overrides';
+import { loadShiftOverrides } from '../shift-override-store';
 import { getShiftConfig } from '@/lib/shift-service';
 import { resolveAttendanceSession } from './resolve-session';
 import type { ShiftConfig, WeekSchedule, DayOfWeek } from '@/lib/shift-types';
@@ -437,7 +439,7 @@ async function recordCheckin(
   const now = Timestamp.now();
   const config = await getShiftConfig();
   const settings = await getAttendanceSettings();
-  const dl = employeeDeadline(emp.role, emp.shiftSchedule, ctx.ymd, config, settings, emp.weeklyOffDays);
+  const dl = employeeDeadline(emp.role, resolvedSchedule(emp.shiftSchedule, emp.uid, ctx.ymd, await loadShiftOverrides(ctx.ymd)), ctx.ymd, config, settings, emp.weeklyOffDays);
 
   // Resolve a bare "حاضر" to the employee's expected mode.
   const status: EmployeeAttendanceStatus =
@@ -628,7 +630,7 @@ export async function recordCheckinForUser(params: {
   let shiftEndMs = 0;
   if (isPresent) {
     const config = await getShiftConfig();
-    const dl = employeeDeadline(params.role, params.shiftSchedule, ymd, config, settings, params.weeklyOffDays);
+    const dl = employeeDeadline(params.role, resolvedSchedule(params.shiftSchedule, params.uid, ymd, await loadShiftOverrides(ymd)), ymd, config, settings, params.weeklyOffDays);
     shiftEndMs = dl.endMs;
     if (!dl.off) {
       const lu = typeof existing?.lateExtendedUntilMs === 'number' ? (existing.lateExtendedUntilMs as number) : 0;
@@ -737,7 +739,7 @@ export async function recordCheckoutForUser(params: {
 
   const config = await getShiftConfig();
   const settings = await getAttendanceSettings();
-  const dl = employeeDeadline(params.role, params.shiftSchedule, ymd, config, settings, params.weeklyOffDays);
+  const dl = employeeDeadline(params.role, resolvedSchedule(params.shiftSchedule, params.uid, ymd, await loadShiftOverrides(ymd)), ymd, config, settings, params.weeklyOffDays);
   // نهاية الشيفت المخزّنة وقت الحضور هي المرجع؛ لو مش موجودة (تسجيل قديم) نحسبها دلوقتي.
   const endMs = typeof existing.shiftEndMs === 'number' ? (existing.shiftEndMs as number) : dl.endMs;
   const earlyLeaveMinutes = endMs > 0 && nowMs < endMs ? Math.max(1, Math.round((endMs - nowMs) / MIN)) : 0;
@@ -921,7 +923,9 @@ export async function runAttendanceSweep(): Promise<SweepResult> {
   if (settings.holidays.includes(ymd)) return { ymd, skipped: 'holiday' }; // أجازة رسمية للكل
   if (!sweepActive(nowMs, config, settings)) return { ymd, skipped: 'outside-window' };
 
-  const { list } = await loadStaff(true); // fresh: pick up new hires / shift changes immediately
+  const { list: baseList } = await loadStaff(true);
+  const overrides = await loadShiftOverrides(ymd);
+  const list = baseList.map(staff => ({ ...staff, shiftSchedule: resolvedSchedule(staff.shiftSchedule, staff.uid, ymd, overrides) })); // fresh: pick up new hires / shift changes immediately
   // مين متوقّع منه شغل النهاردة أصلاً؟ الفلترة دي بقت **قبل** استعلام اليوم عن قصد:
   // إجازة الأسبوع بقت لكل موظف على حدة، فالخروج المبكر العام على «الجمعة» مابقاش
   // صح — وبدونه كنا هنعمل استعلام على employee_attendance كل دقيقة يوم الإجازة.

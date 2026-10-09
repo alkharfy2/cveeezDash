@@ -6,7 +6,10 @@
 // عن القراءة من Firestore وربط الإعدادات ببعضها بس.
 import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
+import { resolvedSchedule, type ShiftOverrides } from '../shift-overrides';
+import { loadShiftOverrides } from '../shift-override-store';
 import { getShiftConfig } from '@/lib/shift-service';
+import { SHIFT_TARGET_HOURS } from '@/lib/shift-types';
 import type { ShiftConfig } from '@/lib/shift-types';
 import { getAttendanceSettings } from './settings-service';
 import type { AttendanceSettings } from './settings-types';
@@ -134,9 +137,10 @@ export async function computeEmployeeMonthSummary(params: {
   const hoursMeasurable = HOURS_TRACKED_ROLES.has(user.role);
   const effectiveTargetHours = hoursMeasurable ? cfg.onScreenTargetHours : 0;
 
+  const overrides: ShiftOverrides = new Map((await Promise.all(ymds.map(loadShiftOverrides))).flatMap(m => [...m]));
   const days: AttendanceDayInput[] = ymds.map((ymd) => {
     const d = byYmd.get(ymd);
-    const { expected } = isExpectedOnDay(user.role, shiftSchedule, ymd, shiftConfig, settings, cfg.weeklyOffDays);
+    const { expected } = isExpectedOnDay(user.role, resolvedSchedule(shiftSchedule, user.uid, ymd, overrides), ymd, shiftConfig, settings, cfg.weeklyOffDays);
 
     // قبل تاريخ بدء النظام على الموظف ده = مش يوم شغل بالنسبة للخصم (بس بيفضل معروض).
     const beforeStart = !!cfg.startYmd && ymd < cfg.startYmd;
@@ -159,7 +163,9 @@ export async function computeEmployeeMonthSummary(params: {
       lateMinutes: Number(d?.lateMinutes) || 0,
       earlyLeaveMinutes: Number(d?.earlyLeaveMinutes) || 0,
       onScreenMinutes: onScreen,
-      targetHours: effectiveTargetHours,
+      targetHours: hoursMeasurable && overrides.has(ymd + '__' + user.uid) && user.attendanceProfile?.onScreenTargetHours == null
+        ? SHIFT_TARGET_HOURS[overrides.get(ymd + '__' + user.uid)! ?? 'night']
+        : effectiveTargetHours,
       excused: d?.excused === true,
       off: !expected || beforeStart || inFuture,
       autoCheckout: d?.autoCheckout === true,
