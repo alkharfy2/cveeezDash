@@ -250,3 +250,17 @@ Full browser write inventory: [phase5d-client-writes.md](./phase5d-client-writes
 5. Confirm attendance_settings/config.whatsappCheckInEnabled is false when absent. Known employee messages then follow the normal customer pipeline. As admin, enable the attendance-settings toggle, save, and verify the existing check-in interception still works. Disable it again; allow up to the existing five-minute settings cache TTL across instances. Non-admin attendance managers can save other settings but cannot change this toggle (403 for a changed value).
 6. ONLY AFTER live code verification, the OWNER deploys the updated firestore.rules. Code deploy → live verification → owner rules deploy, in that exact order. No deployment is performed by this implementation.
 7. After rules deploy, verify client message create/update and conversation ownership/assignment/coverage/marker modifications are denied for every inbox collection, including admin clients. Normal server API actions and existing read access continue working. The inventory-derived conversation allow-list is [], so direct isRead writes are also denied; use the existing read API.
+
+---
+
+## كتابة المرتب بعد الاعتماد + الاسترداد
+
+**قبل التجربة:** `firebase deploy --only firestore:indexes,firestore:rules`.
+
+| # | اعمل كده | المفروض يحصل |
+|---|---|---|
+| 1 | على مهمة تجربة: «تسجيل استرداد» بمبلغ أكبر من المحصّل. | بيترفض. |
+| 2 | استرداد صحيح على بيعة لمودريتور في الدورة. | الكشف بتاعها بيقلّ بنفس المبلغ. |
+| 3 | «اعتماد الكشف» لمودريتور على السياسة 4. | بنود المرتب بتظهر في الحسابات للفترة دي. |
+| 4 | اعتمد تاني بعد تعديل. | البنود القديمة بتتلغي (مش بتتمسح)، والجديدة بتتكتب، ومفيش تكرار. |
+| 5 | استرداد بتاريخ دورة اتعتمدت. | بيتخصم في الدورة اللي بعدها كـ«استرداد بعد صرف المرتب». |
