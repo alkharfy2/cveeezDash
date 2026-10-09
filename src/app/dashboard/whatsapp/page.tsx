@@ -166,9 +166,9 @@ export default function WhatsAppInboxPage() {
   const [salesConvsLoading, setSalesConvsLoading] = useState(true);
   const [messengerConvsLoading, setMessengerConvsLoading] = useState(true);
   const [gatewayConvsLoading, setGatewayConvsLoading] = useState(true);
-  // Three panes need real room: below 1600px the chat would drop under ~550px (owner, Oct-10),
-  // so smaller screens keep the two-pane inbox and the customer sheet button.
-  const showCustomer360 = useMediaQuery('(min-width: 1600px)');
+  // xl+ (1280px): the owner's screen is 1536 CSS px (125% Windows scaling) — the 1600px gate hid the
+  // pane from him. The top bar is gone on md+, which pays for the two-row chat header at this width.
+  const showCustomer360 = useMediaQuery('(min-width: 1280px)');
   const [selectedConv, setSelectedConv] = useState<ConversationItem | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileShowChat, setMobileShowChat] = useState(false);
@@ -1041,8 +1041,8 @@ export default function WhatsAppInboxPage() {
 
   return (
     <div className={cn(
-      'whatsapp-chat-shell flex flex-col md:h-[calc(100vh-5.5rem)]',
-      mobileShowChat ? 'h-[100dvh]' : 'h-[calc(100dvh-8rem)] md:h-[calc(100vh-5.5rem)]'
+      'whatsapp-chat-shell flex flex-col md:h-[calc(100vh-1.5rem)]',
+      mobileShowChat ? 'h-[100dvh]' : 'h-[calc(100dvh-8rem)] md:h-[calc(100vh-1.5rem)]'
     )}>
       {/* Header with settings link (admin only) — hidden on mobile when chat is open */}
       {userRole === 'admin' && !mobileShowChat && (

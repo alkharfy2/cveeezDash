@@ -2085,14 +2085,38 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               )} title={conversation.status === 'active' ? 'مفتوحة' : conversation.status === 'waiting' ? 'في انتظار' : 'محلولة'} />
             </div>
 
-            {/* name / phone / badges stacked (flex-col + order) so the identity cluster is as
-                narrow as its longest line, not name+all badges — that is what lets the header
-                stay one row in the two-pane inbox. */}
+            {/* name over phone; the status badges are a separate header item (below) so the
+                identity stays as narrow as its longest line. */}
             <div className="min-w-0 flex flex-col">
               <h3 className="font-semibold text-sm truncate text-foreground leading-tight max-w-full">
                 {conversation.clientName || conversation.clientPhone}
               </h3>
-              <div className="order-3 mt-0.5 flex flex-wrap items-center gap-1">
+              <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (conversation.clientPhone) {
+                      navigator.clipboard.writeText(conversation.clientPhone);
+                      toast({ title: 'تم نسخ الرقم 📋', description: conversation.clientPhone });
+                    }
+                  }}
+                  className="flex items-center gap-1 hover:text-foreground transition-colors group/copy"
+                  title="اضغط لنسخ رقم الهاتف"
+                >
+                  <Phone className="h-3 w-3 shrink-0 text-slate-400 group-hover/copy:text-emerald-500" />
+                  <span dir="ltr" className="font-mono text-[11px]">{conversation.clientPhone || (conversation.clientUsername ? `@${conversation.clientUsername}` : 'بدون رقم')}</span>
+                  <Copy className="h-2.5 w-2.5 opacity-0 group-hover/copy:opacity-100 transition-opacity" />
+                </button>
+                {conversation.assignedModeratorName && (
+                  <span className="text-[11px] text-slate-400">· 👤 {conversation.assignedModeratorName}</span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Status badges as their own header item: beside the identity when the row has room,
+              never stacked under the name (that cost a whole line of chat height). */}
+              <div className="flex flex-wrap items-center gap-1 min-w-0">
                 {gatewayBrand ? (
                   <span
                     className={cn('px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 shadow-sm', gatewayBrand.isSeed && gatewayBrand.badgeClass)}
@@ -2151,28 +2175,6 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   </button>
                 )}
               </div>
-              <div className="order-2 flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (conversation.clientPhone) {
-                      navigator.clipboard.writeText(conversation.clientPhone);
-                      toast({ title: 'تم نسخ الرقم 📋', description: conversation.clientPhone });
-                    }
-                  }}
-                  className="flex items-center gap-1 hover:text-foreground transition-colors group/copy"
-                  title="اضغط لنسخ رقم الهاتف"
-                >
-                  <Phone className="h-3 w-3 shrink-0 text-slate-400 group-hover/copy:text-emerald-500" />
-                  <span dir="ltr" className="font-mono text-[11px]">{conversation.clientPhone || (conversation.clientUsername ? `@${conversation.clientUsername}` : 'بدون رقم')}</span>
-                  <Copy className="h-2.5 w-2.5 opacity-0 group-hover/copy:opacity-100 transition-opacity" />
-                </button>
-                {conversation.assignedModeratorName && (
-                  <span className="text-[11px] text-slate-400">· 👤 {conversation.assignedModeratorName}</span>
-                )}
-              </div>
-            </div>
-          </div>
 
           {/* AI pill + actions move as ONE block: when the pane is narrow the header becomes
               exactly two rows (identity / controls) instead of three. */}

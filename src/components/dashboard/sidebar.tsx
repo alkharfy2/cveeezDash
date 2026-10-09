@@ -37,6 +37,12 @@ import { useQuickCreate } from "@/contexts/QuickCreateContext";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { can } from '@/lib/access/capabilities';
 import { cn } from "@/lib/utils";
+import { useMediaQuery } from "@/hooks/use-media-query";
+import NotificationsDropdown from "./notifications-dropdown";
+import LanguageToggle from "../common/LanguageToggle";
+
+// The top bar's bell + language, moved here on md+ (the layout stops rendering the top bar there).
+const SIDEBAR_TOOLS = 'flex shrink-0 items-center text-slate-300 [&_button]:h-8 [&_button]:w-8 [&_button:hover]:bg-slate-700/60 [&_button:hover]:text-white';
 
 // ─── Config Types ────────────────────────────────────────────
 interface SidebarItem {
@@ -151,6 +157,7 @@ export function DashboardSidebar() {
   const { theme, setTheme, resolvedTheme } = useTheme();
   const { openQuickCreate } = useQuickCreate();
   const isCollapsed = state === 'collapsed';
+  const isDesktop = useMediaQuery('(min-width: 768px)');
 
   // WhatsApp unread count for badge
   const [waUnreadCount, setWaUnreadCount] = useState(0);
@@ -381,17 +388,19 @@ export function DashboardSidebar() {
                   </span>
                 )}
               </div>
+              {isDesktop && <div className={SIDEBAR_TOOLS}><NotificationsDropdown /><LanguageToggle /></div>}
             </div>
           </div>
         )}
         {user && isCollapsed && (
-          <div className="flex justify-center mt-2">
+          <div className="flex flex-col items-center gap-1 mt-2">
             <Avatar className="h-8 w-8 border-2 border-primary/20">
               <AvatarImage src={user?.photoURL || undefined} alt={user?.displayName || ''} />
               <AvatarFallback className="bg-primary/10 text-violet-300 text-xs font-semibold">
                 {user?.displayName?.charAt(0) || user?.email?.charAt(0) || 'U'}
               </AvatarFallback>
             </Avatar>
+            {isDesktop && <div className={cn(SIDEBAR_TOOLS, 'flex-col')}><NotificationsDropdown /><LanguageToggle /></div>}
           </div>
         )}
       </SidebarHeader>

@@ -14,6 +14,7 @@ import { ErrorBoundary } from "@/components/common/ErrorBoundary";
 import { QuickCreateProvider } from "@/contexts/QuickCreateContext";
 import { usePresenceHeartbeat } from "@/hooks/use-presence-heartbeat";
 import { AccountDisabledScreen } from "@/components/auth/account-disabled";
+import { useMediaQuery } from "@/hooks/use-media-query";
 
 function DashboardContent({
   children,
@@ -22,6 +23,10 @@ function DashboardContent({
 }) {
   const { user, loading } = useUser();
   const router = useRouter();
+  // md+ (the sidebar is persistent there): bell + language live in the sidebar and the top bar is
+  // not rendered at all (owner, Oct-10) — rendered, not CSS-hidden, so the notifications listener
+  // mounts exactly once. Below md the top bar stays (it holds the sidebar trigger).
+  const isDesktop = useMediaQuery('(min-width: 768px)');
 
   // Presence heartbeat — runs for moderator / team_leader / moderator_manager;
   // the API silently no-ops for other roles.
@@ -92,7 +97,7 @@ function DashboardContent({
       <QuickCreateProvider>
         <DashboardSidebar />
         <SidebarInset className="overflow-x-hidden max-w-full">
-          <DashboardHeader />
+          {!isDesktop && <DashboardHeader />}
           <main className="p-3 sm:p-4 md:p-6 lg:p-8 pb-28 md:pb-8 min-w-0 max-w-full overflow-x-hidden">
             <ErrorBoundary>
               {children}
