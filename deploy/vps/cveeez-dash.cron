@@ -73,3 +73,5 @@ RUN=/opt/cveeez-dash/cron.sh
 */3 * * * *   root $RUN /api/messenger/poll
 
 17 * * * * root $RUN /api/cron/kpi-processor
+
+10 23 * * * root $RUN /api/cron/ledger-reconcile

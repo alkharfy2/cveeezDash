@@ -1,3 +1,4 @@
+import { shadowReceipt } from '@/lib/money/server/receipt';
 import Groq from 'groq-sdk';
 import { FALLBACK_GEMINI_MODEL } from '@/ai/genkit';
 
@@ -338,6 +339,7 @@ export async function analyzeAndProcessPayment(params: {
               receiverName: paymentData.receiverName || null,
             });
             if (night) {
+              await shadowReceipt(db, { source: 'ocr', sourceId: messageId, amount: paymentData.amount, allocatedAmount: paymentData.amount, currency: paymentData.currency, reference: paymentData.transactionId || null, method: paymentData.paymentMethod, target: { type: 'task', id: night.taskId }, actor: 'system:ocr', at: now.toDate(), payload: paymentData });
               matchedTask = {
                 taskId: night.taskId,
                 taskDisplayId: night.taskDisplayId,
@@ -429,6 +431,7 @@ export async function analyzeAndProcessPayment(params: {
               console.log(`Payment message ${messageId} already applied to task ${matchedTask.taskDisplayId} — skipped (idempotent)`);
             } else if (applyResult.status === 'applied') {
               appliedNow = true;
+              await shadowReceipt(db, { source: 'ocr', sourceId: messageId, amount, currency: paymentData.currency, reference: paymentData.transactionId || null, method: paymentData.paymentMethod, target: { type: 'task', id: matchedTask.taskId }, actor: 'system:ocr', at: now.toDate(), payload: paymentData });
               // Notify admin about auto-applied payment
               const adminUsers = await db.collection('users')
                 .where('role', '==', 'admin')

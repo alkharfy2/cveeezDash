@@ -1,3 +1,4 @@
+import { shadowReceipt } from '@/lib/money/server/receipt';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -66,6 +67,7 @@ export async function POST(request: NextRequest) {
       return { financialPaid: newPaid, financialRemaining: newRemaining, paymentStatus };
     });
 
+    await shadowReceipt(db, { source: 'manual', sourceId: taskId + '_' + Date.now(), amount, target: { type: 'task', id: taskId }, actor: op.uid, method, payload: { receiptUrls } });
     return NextResponse.json({ ok: true, ...result });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : '';

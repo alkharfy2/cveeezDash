@@ -1,5 +1,7 @@
 {
   "indexes": [
+    { "collectionGroup": "money_allocations", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "target.type", "order": "ASCENDING" }, { "fieldPath": "target.id", "order": "ASCENDING" }, { "fieldPath": "allocatedAt", "order": "ASCENDING" }] },
+    { "collectionGroup": "money_events", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "provider", "order": "ASCENDING" }, { "fieldPath": "recordedAt", "order": "ASCENDING" }] },
     { "collectionGroup": "orders", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "brandId", "order": "ASCENDING" }, { "fieldPath": "updatedAt", "order": "DESCENDING" }] },
     {
       "collectionGroup": "inventory",

@@ -1045,6 +1045,11 @@ service cloud.firestore {
       allow read, write: if false;
       match /versions/{versionId} { allow read, write: if false; }
     }
+    match /payment_evidence/{docId} { allow read, write: if false; }
+    match /money_events/{docId} { allow read, write: if false; }
+    match /money_allocations/{docId} { allow read, write: if false; }
+    match /ledger_reconciliation/{docId} { allow read, write: if false; }
+    match /ledger_health/{docId} { allow read, write: if false; }
     match /kpi_cursor/{docId} { allow read, write: if false; }
   }
 }

@@ -1,3 +1,4 @@
+import { shadowReceipt } from '@/lib/money/server/receipt';
 /**
  * POST /api/bridge/payment-confirmed — cveeez.net tells us a CV was paid for.
  *
@@ -102,11 +103,13 @@ export async function POST(request: NextRequest) {
         updatedAt: Timestamp.now(),
       });
 
-      return { alreadyApplied: false, financialPaid: newPaid, financialRemaining: newRemaining, paymentStatus };
+      return { alreadyApplied: false, ledgerAmount: newPaid - prevPaid, financialPaid: newPaid, financialRemaining: newRemaining, paymentStatus };
     });
 
+    await shadowReceipt(db, { source: 'kashier', sourceId: paymentRef, amount, allocatedAmount: result.alreadyApplied ? amount : result.ledgerAmount, provider: 'kashier', reference: paymentRef, target: { type: 'task', id: taskId }, actor: 'system:bridge' });
     console.log('[bridge/payment-confirmed] applied', { taskId, paymentRef, amount, ...result });
-    return NextResponse.json({ ok: true, ...result });
+    const { ledgerAmount: _ledgerAmount, ...response } = result;
+    return NextResponse.json({ ok: true, ...response });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : '';
     if (msg === 'TASK_NOT_FOUND') {
@@ -127,6 +130,8 @@ export async function POST(request: NextRequest) {
           if (conv.funnelCvDelivered === true) {
             // Kashier retries its webhook with a fresh body — the bridge nonce
             // can't catch that, but the CV is already delivered and booked.
+            // linkedTaskId is the document written by performCvUnlock.
+            if (typeof conv.linkedTaskId === 'string' && conv.linkedTaskId) await shadowReceipt(db, { source: 'kashier', sourceId: paymentRef, amount, allocatedAmount: Math.round(amount), provider: 'kashier', reference: paymentRef, target: { type: 'task', id: conv.linkedTaskId }, actor: 'system:bridge' });
             console.log(`[bridge/payment-confirmed] funnel ${taskId}: already delivered — idempotent ok`);
             return NextResponse.json({ ok: true, funnel: true, alreadyApplied: true });
           }
@@ -147,6 +152,7 @@ export async function POST(request: NextRequest) {
             // books the client as partial_payment for money nobody owes.
             quotedEgp: Math.round(amount),
           });
+          if (res.ok && res.taskId) await shadowReceipt(db, { source: 'kashier', sourceId: paymentRef, amount, allocatedAmount: Math.round(amount), provider: 'kashier', reference: paymentRef, target: { type: 'task', id: res.taskId }, actor: 'system:bridge' });
           if (res.ok && res.delivered) {
             console.log(`[bridge/payment-confirmed] funnel ${taskId}: Kashier ${amount}EGP → delivered automatically`);
             return NextResponse.json({

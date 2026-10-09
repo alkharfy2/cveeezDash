@@ -1,3 +1,5 @@
+import { shadowReceipt } from '@/lib/money/server/receipt';
+import { orderPaymentReceipts } from '@/lib/money/server/order-receipts';
 import { getBrandForm } from './form-store';
 import { listCatalog } from './catalog-store';
 import { validateCatalogSelection } from '../catalog';
@@ -184,6 +186,7 @@ export async function createOrder(raw: unknown, op: Operator) {
       batch.create(db.collection('sales').doc(sale.id), sale.data);
     }
     await batch.commit();
+    void Promise.allSettled(payments.map(payment => shadowReceipt(db, { source: 'order', sourceId: ref.id + '_' + payment.id, amount: payment.amount, allocatedAmount: payment.verified ? payment.amount : 0, target: { type: 'order', id: ref.id }, actor: op.uid, at: now.toDate(), payload: { method: payment.method }, method: payment.method })));
   };
   if (o.conversation) {
     const response = await registerSaleCore({
@@ -453,6 +456,7 @@ export async function updateOrder(id: string, raw: unknown, op: Operator) {
       } : {})
     });
     return {
+      ledgerReceipts: orderPaymentReceipts(id, o.payments, (patch.payments as typeof o.payments | undefined) ?? o.payments, op.uid, now.toDate()),
       before: {
         status: o.status,
         collected: o.collected,
@@ -467,6 +471,7 @@ export async function updateOrder(id: string, raw: unknown, op: Operator) {
       }
     };
   });
+  if ('ledgerReceipts' in result) void Promise.allSettled((result.ledgerReceipts || []).map(receipt => shadowReceipt(getAdminDb(), receipt)));
   await recordAudit({
     action: 'orders.' + action.action,
     actorUid: op.uid,
@@ -475,7 +480,8 @@ export async function updateOrder(id: string, raw: unknown, op: Operator) {
       collection: 'orders',
       id
     },
-    ...result,
+    before: result.before,
+    after: result.after,
     reason: 'reason' in action ? action.reason : undefined
   });
   return {

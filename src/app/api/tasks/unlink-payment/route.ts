@@ -1,3 +1,4 @@
+import { reverseTaskPayment } from '@/lib/money/server/reversal';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -57,5 +58,6 @@ export async function POST(request: NextRequest) {
     }
   }
 
+  if (taskId) void reverseTaskPayment(db, paymentId, taskId, op.uid);
   return NextResponse.json({ ok: true });
 }

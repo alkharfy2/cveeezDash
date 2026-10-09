@@ -1,3 +1,4 @@
+import { shadowReceipt } from '@/lib/money/server/receipt';
 // Kashier server-side payment webhook (online card / e-wallet gateway).
 //
 // Kashier posts a JSON body { event, data } on every transaction and signs it
@@ -259,6 +260,8 @@ export async function POST(request: NextRequest) {
     console.error('[kashier-webhook] failed to write payment', e);
     return NextResponse.json({ success: false, error: 'Write failed' }, { status: 500 });
   }
+
+  if (signatureVerified && Number.isFinite(amount) && amount > 0) await shadowReceipt(db, { source: 'kashier', sourceId: transactionId, amount, provider: 'kashier', reference: transactionId, currency, actor: 'system:kashier', payload: record });
 
   // 4) Run the same auto-matcher used for SMS (gated by the same kill-switch).
   //    Kashier = settled money, but we still only auto-confirm on a hard identity

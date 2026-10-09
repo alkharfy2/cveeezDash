@@ -1,3 +1,4 @@
+import { shadowReceipt } from '@/lib/money/server/receipt';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -31,7 +32,7 @@ export async function POST(request: NextRequest) {
   const paymentRef = db.collection('sms_payments').doc(paymentId);
 
   try {
-    await db.runTransaction(async (tx) => {
+    const linked = await db.runTransaction(async (tx) => {
       const snap = await tx.get(paymentRef);
       if (!snap.exists) throw new Error('PAYMENT_NOT_FOUND');
       const data = snap.data() as { isMatched?: boolean; matchedTaskId?: string; voided?: boolean } | undefined;
@@ -41,6 +42,7 @@ export async function POST(request: NextRequest) {
       if (data?.isMatched && data?.matchedTaskId && data.matchedTaskId !== taskId) {
         throw new Error('PAYMENT_ALREADY_LINKED');
       }
+      const fresh = !data?.isMatched;
       tx.update(paymentRef, {
         isMatched: true,
         matchedTaskId: taskId,
@@ -48,7 +50,9 @@ export async function POST(request: NextRequest) {
         matchedClientName: clientName || null,
         matchedFromScreenshot: fromScreenshot,
       });
+      return fresh ? snap.data() : null;
     });
+    if (linked) await shadowReceipt(db, { source: paymentId.startsWith('kashier_') ? 'kashier' : 'sms', sourceId: paymentId.startsWith('kashier_') ? paymentId.slice(8) : paymentId, amount: Number(linked.extractedAmount) || 0, reference: linked.reference || null, provider: paymentId.startsWith('kashier_') ? 'kashier' : 'vodafone', target: { type: 'task', id: taskId }, actor: op.uid, payload: linked, operationId: 'link_' + Date.now() });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : '';
     if (msg === 'PAYMENT_ALREADY_LINKED') {

@@ -69,6 +69,7 @@ export interface UnlockRequest {
 }
 
 export interface UnlockOutcome {
+  taskId?: string;
   ok: boolean;
   /** HTTP-shaped status so the route can pass it straight through. */
   status: number;
@@ -499,6 +500,7 @@ export async function performCvUnlock(req: UnlockRequest): Promise<UnlockOutcome
     ok: true,
     status: 200,
     docId,
+    taskId: taskDocId,
     delivered: sentToClient,
     balanceDueEgp: balanceDue,
     renderError,

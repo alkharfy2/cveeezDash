@@ -95,6 +95,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     { id: 'shifts',     label: 'sidebar.shifts', icon: Calendar,  href: '/dashboard/shifts',     roles: ['admin'] },
   ] },
   { id: 'financial', title: 'sidebar.financial', collapsible: true, defaultCollapsed: true, items: [
+    { id: 'ledger', label: 'دفتر الفلوس (تجريبي)', icon: Wallet, href: '/dashboard/finance/ledger', roles: ['admin'] },
     { id: 'daily-profits', label: 'sidebar.daily_profits', icon: BarChart3, href: '/dashboard/daily-profits', roles: ['admin'] },
     { id: 'accounting',            label: 'sidebar.accounting',   icon: Calculator,        href: '/dashboard/accounting',              roles: ['admin'] },
     { id: 'receivables',           label: 'sidebar.receivables',  icon: AlertTriangle,     href: '/dashboard/receivables',             roles: ['admin'] },

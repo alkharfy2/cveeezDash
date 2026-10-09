@@ -1,3 +1,4 @@
+import { shadowReceipt } from '@/lib/money/server/receipt';
 // Server-side (Admin SDK) auto-matcher for incoming payment SMS.
 //
 // Model = "anchor + evidence + gate" (NOT a screenshot-first chain):
@@ -125,7 +126,7 @@ async function applyConfirmedPayment(
   const amount = Number(payment.extractedAmount) || 0;
   const ref = payment.reference || null;
 
-  await db.runTransaction(async (tx) => {
+  const applied = await db.runTransaction(async (tx) => {
     const [tSnap, pSnap] = await Promise.all([tx.get(taskRef), tx.get(payRef)]);
     if (!tSnap.exists) return;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -165,7 +166,9 @@ async function applyConfirmedPayment(
       matchConfidence: confidence,
       matchReasons: reasons,
     });
+    return applyAmount;
   });
+  if (applied !== undefined) await shadowReceipt(db, { source: paymentId.startsWith('kashier_') ? 'kashier' : 'sms', sourceId: paymentId.startsWith('kashier_') ? paymentId.slice(8) : paymentId, amount, allocatedAmount: applied, reference: ref, provider: paymentId.startsWith('kashier_') ? 'kashier' : 'vodafone', target: { type: 'task', id: taskId }, actor: 'system:sms-auto', payload: payment });
 }
 
 async function markClaimed(
