@@ -1,4 +1,5 @@
 'use client';
+import { PageHeader, Section, FilterBar, DataTable, DurationText } from '@/components/ds';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useUser } from '@/firebase';
@@ -6,8 +7,6 @@ import { apiFetch } from '@/lib/api-client';
 import { cycleKeyFor, ASSIGNMENT_LOG_SINCE } from '@/lib/kpi/cycle';
 import type { CycleMetrics } from '@/lib/kpi/aggregate';
 import type { ReplyEvent, TeamCounters } from '@/lib/kpi/server/processor';
-import { Card, CardContent } from '@/components/ui/card';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
@@ -101,16 +100,15 @@ export default function KpiPage() {
   const fmt = (n: number | null) => n === null ? '—' : n.toFixed(1);
   // Durations as m:ss — easier to read than raw seconds.
   const fmtDur = (sec: number | null) => {
-    if (sec === null) {
+    if (sec == null || Number.isNaN(sec)) {
       return '—';
     }
     const s = Math.round(sec);
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   };
-  return (<div dir="rtl" className="space-y-4">
-    <Link href="/dashboard/kpi/statement" className="underline">كشف المؤشرات والمرتب</Link>
-    <h1 className="text-xl font-semibold">مؤشرات الفريق والأداء
-    </h1>
+  return (<div dir="rtl" className="space-y-4 text-text tabular-nums">
+    <PageHeader title="مؤشرات الفريق والأداء" actions={<Link href="/dashboard/kpi/statement" className="underline">كشف المؤشرات والمرتب</Link>} />
+    <FilterBar>
     <Select value={cycle} onValueChange={setCycle}>
       <SelectTrigger className="w-48">
         <SelectValue />
@@ -121,7 +119,8 @@ export default function KpiPage() {
         </SelectItem>)}
       </SelectContent>
     </Select>
-    <p className="text-sm text-muted-foreground">
+    </FilterBar>
+    <p className="text-sm text-text-muted">
       الأوقات بالدقايق والثواني. الوسيط تقريبي، وأي رد أبطأ من 10 دقايق بيتحسب فيه 10:00.
       الدقايق النشطة دلوقتي من الردود بس (10 دقايق بعد كل رد جوه الشيفت). دقايق «الداش مفتوح» بتتسجل
       من 8 أكتوبر وهتتضاف في المرحلة 6.
@@ -131,83 +130,25 @@ export default function KpiPage() {
     {error && <p role="alert">
       {error}
     </p>}
-    <Card>
-      <CardContent className="p-4">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              {[
-                'الموظفة',
-                'متوسط أول رد (د:ث)',
-                'الوسيط (د:ث)',
-                'ردود محسوبة',
-                'ردود «لحظة»',
-                `بدون رد (من يوم تشغيل سجل التعيين: ${ASSIGNMENT_LOG_SINCE})`,
-                'AI خارج الشيفت',
-                'تم الرد',
-                'رد غير منسوب',
-                'دقائق تأخير الرد',
-                'رسائل بشرية',
-                'عملاء مختلفون',
-                'دقائق نشطة',
-                ''
-              ].map(h => <TableHead key={h}>
-                {h}
-              </TableHead>)}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {data
-              && [...data.moderators, data.team].map(m => <TableRow key={m.uid}>
-                <TableCell>
-                  {m.name}
-                </TableCell>
-                <TableCell>
-                  {fmtDur(m.meanSec)}
-                </TableCell>
-                <TableCell>
-                  {fmtDur(m.medianSec)}
-                </TableCell>
-                <TableCell>
-                  {m.countedEpisodes}
-                </TableCell>
-                <TableCell>
-                  {m.uid === 'team' ? data.teamCounters.placeholders : m.placeholders}
-                </TableCell>
-                <TableCell>
-                  {m.uid === 'team' ? data.teamCounters.unanswered : m.unanswered}
-                </TableCell>
-                <TableCell>
-                  {m.uid === 'team' ? data.teamCounters.aiFirstExcluded : m.aiFirstExcluded}
-                </TableCell>
-                <TableCell>
-                  {m.uid === 'team' ? data.teamCounters.answered : '—'}
-                </TableCell>
-                <TableCell>
-                  {m.uid === 'team' ? data.teamCounters.unattributed : '—'}
-                </TableCell>
-                <TableCell>
-                  {fmt(m.replyDelayMinutes)}
-                </TableCell>
-                <TableCell>
-                  {m.humanMessages}
-                </TableCell>
-                <TableCell>
-                  {m.distinctCustomers}
-                  {m.customersCapped ? ' +' : ''}
-                </TableCell>
-                <TableCell>
-                  {fmt(m.activeMinutes)}
-                </TableCell>
-                <TableCell>
-                  {m.uid !== 'team' && <Button variant="outline" onClick={() => setDetail(m)}>تفاصيل
-                  </Button>}
-                </TableCell>
-              </TableRow>)}
-          </TableBody>
-        </Table>
-      </CardContent>
-    </Card>
+    <Section title="مؤشرات الدورة">
+      <DataTable rowKey={m => m.uid} data={data ? [...data.moderators, data.team] : []} loading={busy} columns={[
+        { header: 'الموظفة', cell: m => m.name },
+        { header: 'متوسط أول رد (د:ث)', cell: m => <DurationText seconds={m.meanSec} compact /> },
+        { header: 'الوسيط (د:ث)', cell: m => <DurationText seconds={m.medianSec} compact /> },
+        { header: 'ردود محسوبة', cell: m => m.countedEpisodes },
+        { header: 'ردود «لحظة»', cell: m => m.uid === 'team' ? data!.teamCounters.placeholders : m.placeholders },
+        { header: `بدون رد (من يوم تشغيل سجل التعيين: ${ASSIGNMENT_LOG_SINCE})`, cell: m => m.uid === 'team' ? data!.teamCounters.unanswered : m.unanswered },
+        { header: 'AI خارج الشيفت', cell: m => m.uid === 'team' ? data!.teamCounters.aiFirstExcluded : m.aiFirstExcluded },
+        { header: 'تم الرد', cell: m => m.uid === 'team' ? data!.teamCounters.answered : '—' },
+        { header: 'رد غير منسوب', cell: m => m.uid === 'team' ? data!.teamCounters.unattributed : '—' },
+        { header: 'دقائق تأخير الرد', cell: m => fmt(m.replyDelayMinutes) },
+        { header: 'رسائل بشرية', cell: m => m.humanMessages },
+        { header: 'عملاء مختلفون', cell: m => <>{m.distinctCustomers}{m.customersCapped ? ' +' : ''}</> },
+        { header: 'دقائق نشطة', cell: m => fmt(m.activeMinutes) },
+        { header: '', cell: m => m.uid !== 'team' && <Button variant="outline" onClick={() => setDetail(m)}>تفاصيل
+                  </Button> },
+      ]} />
+    </Section>
     <Sheet
       open={!!detail}
       onOpenChange={open => {

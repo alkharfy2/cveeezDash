@@ -16,16 +16,26 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>('system');
   const [resolvedTheme, setResolvedTheme] = useState<'light' | 'dark'>('light');
 
+  const [ready, setReady] = useState(false);
+
   // Load theme from localStorage on mount
   useEffect(() => {
-    const savedTheme = localStorage.getItem('cveeez-theme') as Theme | null;
-    if (savedTheme) {
+    let savedTheme: string | null = null;
+    try {
+      savedTheme = localStorage.getItem('cveeez-theme');
+    } catch {}
+    setResolvedTheme(document.documentElement.classList.contains('dark') ? 'dark' : 'light');
+    setReady(true);
+    if (savedTheme === 'light' || savedTheme === 'dark' || savedTheme === 'system') {
       setThemeState(savedTheme);
     }
   }, []);
 
   // Update resolved theme based on theme setting
   useEffect(() => {
+    if (!ready) {
+      return;
+    }
     const updateResolvedTheme = () => {
       if (theme === 'system') {
         const systemTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
@@ -47,18 +57,23 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
     mediaQuery.addEventListener('change', handler);
     return () => mediaQuery.removeEventListener('change', handler);
-  }, [theme]);
+  }, [theme, ready]);
 
   // Apply theme to document
   useEffect(() => {
+    if (!ready) {
+      return;
+    }
     const root = window.document.documentElement;
     root.classList.remove('light', 'dark');
     root.classList.add(resolvedTheme);
-  }, [resolvedTheme]);
+  }, [resolvedTheme, ready]);
 
   const setTheme = (newTheme: Theme) => {
     setThemeState(newTheme);
-    localStorage.setItem('cveeez-theme', newTheme);
+    try {
+      localStorage.setItem('cveeez-theme', newTheme);
+    } catch {}
   };
 
   return (

@@ -1,4 +1,6 @@
 'use client';
+import { PageHeader, FilterBar, DataTable, StatusBadge, MoneyText, EmptyState } from '@/components/ds';
+import { Inbox } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api-client';
 import { useUser } from '@/firebase';
@@ -79,19 +81,12 @@ export default function OrdersPage() {
   }, [
     load, user?.uid
   ]);
-  return <main dir="rtl" className="p-6 space-y-5">
-    <div className="flex justify-between">
-      <h1 className="text-2xl font-bold">
-        الطلبات
-      </h1>
-      <Button onClick={() => setOpen(true)}>
-        طلب جديد
-      </Button>
-    </div>
-    <div className="flex flex-wrap gap-4">
+  return <main dir="rtl" className="p-6 space-y-5 text-text tabular-nums">
+    <PageHeader title="الطلبات" actions={<Button onClick={() => setOpen(true)}>طلب جديد</Button>} />
+    <FilterBar>
       <label>
         البراند
-        <select className="block border p-2 rounded" value={brand} onChange={e => setBrand(e.target.value)}>
+        <select className="block rounded border border-border bg-surface p-2 text-text" value={brand} onChange={e => setBrand(e.target.value)}>
           <option value="">
             الكل
           </option>
@@ -102,7 +97,7 @@ export default function OrdersPage() {
       </label>
       <label>
         الحالة
-        <select className="block border p-2 rounded" value={status} onChange={e => setStatus(e.target.value)}>
+        <select className="block rounded border border-border bg-surface p-2 text-text" value={status} onChange={e => setStatus(e.target.value)}>
           <option value="">
             الكل
           </option>
@@ -119,62 +114,20 @@ export default function OrdersPage() {
         <input type="checkbox" checked={mine} onChange={e => setMine(e.target.checked)} />
         طلباتي (قافل أو مساعد)
       </label>
-    </div>
-    {error && <p role="alert" className="text-destructive">
+    </FilterBar>
+    {error && <p role="alert" className="text-danger">
       {error}
     </p>}
-    {busy && <p>
-      جاري التحميل...
-    </p>}
-    <div className="overflow-x-auto">
-      <table className="w-full text-right">
-        <thead>
-          <tr>
-            {[
-              'العميل', 'البراند', 'الحالة', 'الإجمالي', 'المحصّل', 'القافل', 'التاريخ', ''
-            ].map((h, n) => <th className="p-2" key={n}>
-              {h}
-            </th>)}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(row => <tr className="border-b" key={row.id}>
-            <td className="p-2">
-              {row.customer.name}
-              <p>
-                {row.customer.phone}
-              </p>
-            </td>
-            <td>
-              {BRAND_FORMS[row.brandId].label}
-            </td>
-            <td>
-              {statusLabels[row.status]}
-            </td>
-            <td>
-              {row.total}
-            </td>
-            <td>
-              {row.collected}
-            </td>
-            <td>
-              {row.closerName}
-            </td>
-            <td>
-              {new Date(row.createdAt).toLocaleDateString('ar-EG')}
-            </td>
-            <td>
-              <Button variant="outline" onClick={() => setSelected(row.id)}>
-                تفاصيل
-              </Button>
-            </td>
-          </tr>)}
-        </tbody>
-      </table>
-    </div>
-    {!busy && !rows.length && <p>
-      لا توجد طلبات
-    </p>}
+    <DataTable rowKey={row => row.id} data={rows} loading={busy} emptyState={<EmptyState icon={Inbox} title="لا توجد طلبات" description="الطلبات المطابقة للفلاتر تظهر هنا." />} columns={[
+      { header: 'العميل', cell: row => <>{row.customer.name}<p><bdi>{row.customer.phone}</bdi></p></> },
+      { header: 'البراند', cell: row => BRAND_FORMS[row.brandId].label },
+      { header: 'الحالة', cell: row => <StatusBadge label={statusLabels[row.status]} variant={row.status === 'cancelled' ? 'danger' : row.status === 'completed' ? 'success' : 'info'} /> },
+      { header: 'الإجمالي', cell: row => <MoneyText amount={row.total} /> },
+      { header: 'المحصّل', cell: row => <MoneyText amount={row.collected} /> },
+      { header: 'القافل', cell: row => row.closerName },
+      { header: 'التاريخ', cell: row => new Date(row.createdAt).toLocaleDateString('ar-EG-u-nu-latn') },
+      { header: '', cell: row => <Button variant="outline" onClick={() => setSelected(row.id)}>تفاصيل</Button> },
+    ]} />
     {cursor && <Button disabled={busy} onClick={() => load(cursor)}>
       المزيد
     </Button>}

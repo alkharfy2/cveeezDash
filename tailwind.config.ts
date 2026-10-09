@@ -25,6 +25,18 @@ export default {
         code: ['monospace'],
       },
       colors: {
+        surface: 'hsl(var(--surface) / <alpha-value>)',
+        'surface-muted': 'hsl(var(--surface-muted) / <alpha-value>)',
+        text: 'hsl(var(--text) / <alpha-value>)',
+        'text-muted': 'hsl(var(--text-muted) / <alpha-value>)',
+        success: 'hsl(var(--success) / <alpha-value>)',
+        warning: 'hsl(var(--warning) / <alpha-value>)',
+        danger: 'hsl(var(--danger) / <alpha-value>)',
+        info: 'hsl(var(--info) / <alpha-value>)',
+        brand: 'hsl(var(--brand) / <alpha-value>)',
+        'brand-light': 'hsl(var(--brand-light) / <alpha-value>)',
+        'brand-dark': 'hsl(var(--brand-dark) / <alpha-value>)',
+        'brand-surface': 'hsl(var(--brand-surface) / <alpha-value>)',
         // Brand teal scale (#008080 family), ported with the cv-v2 editor. Bound
         // to CSS vars so it adapts to dark mode, and deliberately NOT Tailwind's
         // built-in `teal-*` — that is a different hue, and the CV editor's

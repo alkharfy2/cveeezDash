@@ -113,6 +113,18 @@ html {
 
 @layer base {
   :root {
+    --surface: var(--card);
+    --surface-muted: var(--muted);
+    --text: var(--foreground);
+    --text-muted: var(--muted-foreground);
+    --brand: var(--primary);
+    --brand-light: var(--muted);
+    --brand-dark: var(--foreground);
+    --brand-surface: var(--muted);
+    --success: 158 64% 28%;
+    --warning: 38 92% 28%;
+    --danger: 350 75% 40%;
+    --info: 217 80% 40%;
     --background: 220 17% 95%;
     --foreground: 222.2 47.4% 11.2%;
     --card: 0 0% 100%;
@@ -168,6 +180,18 @@ html {
   }
 
   .dark {
+    --surface: var(--card);
+    --surface-muted: var(--muted);
+    --text: var(--foreground);
+    --text-muted: var(--muted-foreground);
+    --brand: var(--primary);
+    --brand-light: var(--muted);
+    --brand-dark: var(--foreground);
+    --brand-surface: var(--muted);
+    --success: 156 72% 70%;
+    --warning: 41 96% 72%;
+    --danger: 351 95% 78%;
+    --info: 213 94% 78%;
     --background: 222.2 47.4% 11.2%;
     --foreground: 0 0% 98%;
     --card: 222.2 47.4% 11.2%;

@@ -1,4 +1,5 @@
 'use client';
+import { PageHeader, Section, FilterBar, DataTable, StatusBadge, MoneyText } from '@/components/ds';
 import { useEffect, useState } from 'react';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
@@ -86,10 +87,11 @@ export default function StatementPage() {
   if (user?.role !== 'admin') {
     return <p>هذه الصفحة للمدير فقط</p>;
   }
-  return <div dir="rtl" className="space-y-4">
-    <h1 className="text-xl font-semibold">كشف المؤشرات والمرتب — معاينة</h1>
+  return <div dir="rtl" className="space-y-4 text-text tabular-nums">
+    <PageHeader title="كشف المؤشرات والمرتب — معاينة" />
     <p>الاعتماد يحفظ نسخة مراجعة جديدة. مصادر ناقصة تظهر «missing». لا يتم صرف المرتب من هذه الصفحة.</p>
-    {roster.some(m => m.payrollPolicyVersion !== 4) && <p role="alert" className="rounded border border-amber-400 bg-amber-50 p-3 text-black">لسه على النظام القديم — الخصومات القديمة شغالة لهم: {roster.filter(m => m.payrollPolicyVersion !== 4).map(m => m.name).join('، ')}</p>}
+    {roster.some(m => m.payrollPolicyVersion !== 4) && <p role="alert" className="rounded border border-warning bg-surface p-3 text-warning">لسه على النظام القديم — الخصومات القديمة شغالة لهم: {roster.filter(m => m.payrollPolicyVersion !== 4).map(m => m.name).join('، ')}</p>}
+    <FilterBar>
     <label>الدورة<Input disabled={busy} type="month" min="2026-10" value={cycle} onChange={e => setCycle(e.target.value)} /></label>
     <select disabled={busy} aria-label="الموظفة" value={uid} onChange={e => {
       setUid(e.target.value);
@@ -99,26 +101,35 @@ export default function StatementPage() {
       {roster.map(m => <option key={m.uid} value={m.uid}>{m.name}</option>)}
     </select>
     <Button disabled={busy || !uid} onClick={() => act('load')}>عرض الكشف</Button>
+    </FilterBar>
     {message && <p role="status">{message}</p>}
     {data && <>
-      <h2>{data.name}</h2>
+      <Section title={data.name}>
       <div className="grid gap-3 md:grid-cols-2">
         {fields.map(([key, label]) => <label key={key}>{label} — {data.manual[key] === undefined ? 'غير مدخل' : 'مدخل'}<Input disabled={busy} type="number" step="any" value={values[key] ?? ''} onChange={e => { setValues(v => ({ ...v, [key]: e.target.value })); }} /></label>)}
       </div>
       <Button disabled={busy} onClick={() => act('save')}>حفظ المدخلات وإعادة الحساب</Button>
       {Object.entries(data.settings).map(([key, v]) => <p key={key}>{key}: {v.value} — {v.source === 'entered' ? 'مدخل' : v.source === 'default' ? 'افتراضي' : 'من الحضور'}</p>)}
       <p>الدرجة: {data.kpi.score?.toFixed(2) ?? 'N/A'} — {data.kpi.rating}</p>
-      <table className="w-full text-right"><thead><tr><th>المؤشر</th><th>القيمة</th><th>الهدف</th><th>الوزن</th><th>الإنجاز</th></tr></thead><tbody>
-        {data.kpi.rows.map(r => <tr key={r.id}><td>{r.name}</td><td>{r.value ?? 'N/A'}</td><td>{r.target.toFixed(2)}</td><td>{r.weight}</td><td>{r.achievement === null ? 'N/A' : (r.achievement * 100).toFixed(1) + '%'}</td></tr>)}
-      </tbody></table>
+      <DataTable rowKey={r => r.id} data={data.kpi.rows} columns={[
+        { header: 'المؤشر', cell: r => r.name },
+        { header: 'القيمة', cell: r => r.value ?? 'N/A' },
+        { header: 'الهدف', cell: r => r.target.toFixed(2) },
+        { header: 'الوزن', cell: r => r.weight },
+        { header: 'الإنجاز', cell: r => r.achievement === null ? 'N/A' : (r.achievement * 100).toFixed(1) + '%' },
+      ]} />
       <h2>تفصيل المرتب</h2>
       {Object.entries(data.payroll).map(([key, value]) => <p key={key}>{key}: {Array.isArray(value) ? value.join('، ') : String(value)}</p>)}
       {Object.entries(data.sources).map(([key, value]) => <p key={key}>{key}: {value}</p>)}
       <h2>البيعات للمراجعة</h2>
-      <table className="w-full text-right"><thead><tr><th>المصدر / المعرف</th><th>العميل</th><th>المبلغ</th><th>علامات المراجعة</th></tr></thead><tbody>
-        {data.sales.map(r => <tr key={r.source + r.id} className={r.flags.length ? 'bg-amber-100 text-black' : ''}><td>{r.source}/{r.id}</td><td>{r.customer}</td><td>{r.amount}{!r.counted && ' — مستبعد من الإجمالي'}</td><td>{r.flags.join('، ')}</td></tr>)}
-      </tbody></table>
+      <DataTable rowKey={r => r.source + "/" + r.id} rowClassName={r => r.flags.length ? "bg-warning/10" : ""} data={data.sales} columns={[
+        { header: 'المصدر / المعرف', cell: r => r.source + '/' + r.id },
+        { header: 'العميل', cell: r => r.customer },
+        { header: 'المبلغ', cell: r => <><MoneyText amount={r.amount} />{!r.counted && ' — مستبعد من الإجمالي'}</> },
+        { header: 'علامات المراجعة', cell: r => <StatusBadge label={r.flags.join('، ') || '—'} variant={r.flags.length ? 'warning' : 'default'} /> },
+      ]} />
       <Button disabled={busy || data.cycle !== cycle || data.uid !== uid || Object.entries(values).some(([k, v]) => v !== String(data.manual[k as keyof ManualInput] ?? ''))} onClick={() => act('approve')}>اعتماد نسخة الكشف</Button>
+      </Section>
     </>}
   </div>;
 }

@@ -1,4 +1,6 @@
 'use client';
+import { PageHeader, Section, FilterBar, StatusBadge, EmptyState } from '@/components/ds';
+import { Inbox } from 'lucide-react';
 import { contactDateBounds, validContactDate, CONTACT_DATE_ERROR } from '@/lib/pr/logic';
 import { useCallback, useEffect, useState } from 'react';
 import { useUser } from '@/firebase';
@@ -145,16 +147,13 @@ export default function PrPage() {
   }
   const dateBounds = contactDateBounds();
   const localDateInput = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-  const list = (contacts: Contact[], pending = false) => contacts.map(c => <article key={c.id} className="border rounded p-4 space-y-2">
-    <h3 className="font-bold">
-      {c.entityName}
-    </h3>
+  const list = (contacts: Contact[], pending = false) => contacts.map(c => <Section key={c.id} title={c.entityName}>
     <p>
       {entityTypes[c.entityType as keyof typeof entityTypes]}
       —
       {channels[c.channel as keyof typeof channels]}
       —
-      {new Date(c.contactedAt).toLocaleString('ar-EG')}
+      {new Date(c.contactedAt).toLocaleString('ar-EG-u-nu-latn')}
     </p>
     <p>
       {c.createdByName}
@@ -169,11 +168,7 @@ export default function PrPage() {
     {c.agreement && <div>
       <p>
         الاتفاق:
-        {({
-          pending: 'مستني',
-          approved: 'معتمد',
-          rejected: 'مرفوض'
-        } as Record<string, string>)[c.agreement.status]}
+        <StatusBadge label={({ pending: 'مستني', approved: 'معتمد', rejected: 'مرفوض' } as Record<string, string>)[c.agreement.status]} variant={c.agreement.status === 'approved' ? 'success' : c.agreement.status === 'rejected' ? 'danger' : 'warning'} />
       </p>
       <p>
         {c.agreement.details}
@@ -186,7 +181,7 @@ export default function PrPage() {
       </p>
       {c.agreement.decidedAt && <p>
         تاريخ القرار:
-        {new Date(c.agreement.decidedAt).toLocaleString('ar-EG')}
+        {new Date(c.agreement.decidedAt).toLocaleString('ar-EG-u-nu-latn')}
       </p>}
     </div>}
     {!pending && c.createdBy === user?.uid && (!c.agreement || c.agreement.status === 'rejected') && <Button disabled={busy} onClick={() => {
@@ -216,12 +211,9 @@ export default function PrPage() {
         رفض
       </Button>
     </div>}
-  </article>);
-  return <main dir="rtl" className="p-6 space-y-5">
-    <div className="flex justify-between">
-      <h1 className="text-2xl font-bold">
-        العلاقات العامة
-      </h1>
+  </Section>);
+  return <main dir="rtl" className="p-6 space-y-5 text-text tabular-nums">
+    <PageHeader title="العلاقات العامة" actions={
       <Button
         onClick={() => {
           setForm({
@@ -236,12 +228,11 @@ export default function PrPage() {
           setOpen(true);
         }}>
         سجّل تواصل
-      </Button>
-    </div>
-    {error && <p role="alert" className="text-destructive">
+      </Button>} />
+    {error && <p role="alert" className="text-danger">
       {error}
     </p>}
-    <div className="flex gap-4">
+    <FilterBar>
       <label>
         الدورة
         <Input type="month" value={cycle} onChange={e => setCycle(e.target.value)} />
@@ -250,23 +241,18 @@ export default function PrPage() {
         <input type="checkbox" checked={mine} onChange={e => setMine(e.target.checked)} />
         تواصلي فقط
       </label>}
-    </div>
+    </FilterBar>
     <h2 className="font-bold">
       سجل التواصل
     </h2>
     <div className="grid gap-3 md:grid-cols-2">
       {list(rows)}
     </div>
-    {!rows.length && <p>
-      لا يوجد تواصل مسجل
-    </p>}
+    {!rows.length && <EmptyState icon={Inbox} title="لا يوجد تواصل مسجل" description="سجّل تواصلًا جديدًا من الزر أعلى الصفحة." />}
     {cursor && <Button disabled={busy} onClick={() => load(cursor)}>
       المزيد
     </Button>}
-    {user?.role === 'admin' && <section className="space-y-3">
-      <h2 className="text-xl font-bold">
-        اتفاقيات مستنية
-      </h2>
+    {user?.role === 'admin' && <Section title="اتفاقيات مستنية">
       <label>
         سبب الرفض (اختياري)
         <Input value={reason} onChange={e => setReason(e.target.value)} />
@@ -278,7 +264,7 @@ export default function PrPage() {
       {queueCursor && <Button disabled={busy} onClick={() => load(undefined, queueCursor)}>
         المزيد من الاتفاقيات
       </Button>}
-    </section>}
+    </Section>}
     <Dialog open={open} onOpenChange={v => {
       if (!busy) {
         setOpen(v);
@@ -290,7 +276,7 @@ export default function PrPage() {
             سجّل تواصل
           </DialogTitle>
         </DialogHeader>
-        {error && <p role="alert" className="text-destructive">
+        {error && <p role="alert" className="text-danger">
           {error}
         </p>}
         {([
@@ -315,7 +301,7 @@ export default function PrPage() {
         <label>
           نوع الجهة
           <select
-            className="block border p-2"
+            className="block border border-border bg-surface p-2 text-text"
             value={form.entityType}
             onChange={e => setForm(f => ({
               ...f,
@@ -329,7 +315,7 @@ export default function PrPage() {
         <label>
           القناة
           <select
-            className="block border p-2"
+            className="block border border-border bg-surface p-2 text-text"
             value={form.channel}
             onChange={e => setForm(f => ({
               ...f,
@@ -376,7 +362,7 @@ export default function PrPage() {
             {request?.entityName}
           </DialogTitle>
         </DialogHeader>
-        {error && <p role="alert" className="text-destructive">
+        {error && <p role="alert" className="text-danger">
           {error}
         </p>}
         <label>
