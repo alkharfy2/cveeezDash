@@ -1,3 +1,5 @@
+export const FIRST_REPLY_TARGET_SEC = 80;
+
 export interface ScorecardInput {
   workingDays: number;
   approvedLeaveDays: number;
@@ -30,7 +32,7 @@ export function scorecard(i: ScorecardInput) {
     ['الاتفاقيات', 10, i.prAgreements, 5 * ratio, 1.4],
     ['جهات التواصل', 5, i.prContacts, 40 * ratio, 1],
     ['البيع المتبادل', 5, i.crossSell, 15 * ratio, 1.2],
-    ['متوسط أول رد', 10, i.firstReplyMeanSec, 80, 1],
+    ['متوسط أول رد', 10, i.firstReplyMeanSec, FIRST_REPLY_TARGET_SEC, 1],
     ['الدقائق النشطة', 10, i.activeMinutes, targetActive, 1],
     ['التحويل', 5, i.customers ? i.boughtCustomers / i.customers : null, .3, 1.2],
     ['الجودة', 5, i.quality, 1, 1],
@@ -41,7 +43,7 @@ export function scorecard(i: ScorecardInput) {
   ];
   const rows = definitions.map(([name, weight, value, target, cap], index) => {
     const achievement = value == null || target <= 0 ? null : index === 5
-      ? value <= 80 ? 1 : value <= 100 ? .75 : value <= 120 ? .5 : 0
+      ? value <= FIRST_REPLY_TARGET_SEC ? 1 : value <= 100 ? .75 : value <= 120 ? .5 : 0
       : Math.min(Math.max(0, value) / target, cap);
     return { id: index + 1, name, weight, value: value ?? null, target, cap, achievement };
   });

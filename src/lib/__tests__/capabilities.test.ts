@@ -548,12 +548,17 @@ const routeChecks = {
     "moderator_manager"
   ]
 };
+// New KPI entries use capability gates; personal performance also has a moderator-only guard.
+const kpiSidebarChecks = [
+  { id: 'my-kpi-performance', cap: 'kpi.viewOwn', roles: ['moderator'], capabilityRoles: ['admin', 'moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'] },
+  { id: 'team-hub', cap: 'kpi.viewTeam', roles: ['admin'], capabilityRoles: ['admin'] },
+];
 const source = readFileSync('src/components/dashboard/sidebar.tsx', 'utf8');
 const actualItems = [...source.matchAll(/\{ id: '([^']+)'[^\n]+roles: (ALL|STAFF|MANAGEMENT|\[[^\]]*\])/g)].filter(item => item[1] !== 'brands');
 assert.match(source, /id: 'brands'[^\n]+href: '\/dashboard\/brands'[^\n]+roles: \['admin'\]/);
-assert.equal(actualItems.length, sidebarChecks.length);
+assert.equal(actualItems.length, sidebarChecks.length + kpiSidebarChecks.length);
 const staff = LEGACY_ROLES.filter(role => role !== 'client');
-for (const item of actualItems) {
+for (const item of actualItems.filter(item => !kpiSidebarChecks.some(check => check.id === item[1]))) {
   const check = sidebarChecks.find(check => check.id === item[1]);
   assert.ok(check, 'Uncovered sidebar item: ' + item[1]);
   const oldRoles: readonly string[] = item[2] === 'ALL' ? LEGACY_ROLES : item[2] === 'STAFF' ? staff : item[2] === 'MANAGEMENT' ? staff.filter(role => role !== 'designer') : [...item[2].matchAll(/'([^']+)'/g)].map(match => match[1]);
@@ -562,6 +567,19 @@ for (const item of actualItems) {
 for (const check of sidebarChecks) {
   assert.ok(readFileSync('src/components/dashboard/sidebar.tsx', 'utf8').includes("id: '" + check.id + "'"));
   for (const role of LEGACY_ROLES) assert.equal(can(presetFor(role), check.cap), check.roles.includes(role), check.id + ':' + role);
+}
+assert.match(source, /if \(item.id === 'my-kpi-performance' && user.role !== 'moderator'\) return false;/);
+for (const check of kpiSidebarChecks) {
+  const items = actualItems.filter(item => item[1] === check.id);
+  assert.equal(items.length, 1, check.id + ':sidebar entry');
+  assert.ok((source.split('\n').find(line => line.includes("id: '" + check.id + "'")) ?? '').includes("capability: '" + check.cap + "'"), check.id + ':capability');
+  const roles = [...items[0][2].matchAll(/'([^']+)'/g)].map(match => match[1]);
+  assert.deepEqual(roles, check.roles, check.id + ':sidebar roles');
+  for (const role of LEGACY_ROLES) {
+    assert.equal(can(presetFor(role), check.cap), check.capabilityRoles.includes(role), check.id + ':capability:' + role);
+    const visible = (check.id !== 'my-kpi-performance' || role === 'moderator') && can(presetFor(role), check.cap);
+    assert.equal(visible, check.roles.includes(role), check.id + ':visible:' + role);
+  }
 }
 for (const [cap, roles] of Object.entries(routeChecks)) for (const role of LEGACY_ROLES) assert.equal(can(presetFor(role), cap), roles.includes(role), cap + ':' + role);
 for (const cap of CAPABILITIES) {

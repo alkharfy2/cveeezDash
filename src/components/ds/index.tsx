@@ -15,8 +15,8 @@ export function StatCard({ value, label, delta, helpTooltip }: { value: string |
 }
 
 export type DataColumn<T> = { header: ReactNode; cell: (row: T) => ReactNode; key?: string };
-export function DataTable<T>({ columns, data, loading, emptyState, mobileCardFallback, rowKey, rowClassName }: { columns: DataColumn<T>[]; data: T[]; loading?: boolean; emptyState?: ReactNode; mobileCardFallback?: (row: T) => ReactNode; rowKey?: (row: T) => Key; rowClassName?: (row: T) => string }) {
-  return <div className="text-start text-text" aria-busy={loading || false}>{loading && <p role="status" className="p-4 text-text-muted">جاري التحميل…</p>}{mobileCardFallback && <div className="space-y-3 md:hidden">{data.map((row, i) => <div key={rowKey ? rowKey(row) : i} className={rowClassName?.(row)}>{mobileCardFallback(row)}</div>)}</div>}<div className={cn('max-h-[70vh] overflow-auto rounded-lg border border-border bg-surface', mobileCardFallback && 'hidden md:block')}><table className="w-full text-start tabular-nums"><thead className="sticky top-0 z-10 bg-surface"><tr>{columns.map((c, i) => <th key={c.key ?? i} scope="col" className="h-9 px-2 text-start text-sm font-medium text-text-muted">{c.header}</th>)}</tr></thead><tbody>{data.map((row, i) => <tr key={rowKey ? rowKey(row) : i} className={cn("h-9 border-t border-border", rowClassName?.(row))}>{columns.map((c, j) => <td key={c.key ?? j} className="px-2 py-1">{c.cell(row)}</td>)}</tr>)}</tbody></table></div>{!loading && !data.length && (emptyState ?? <p className="p-4 text-text-muted">لا توجد بيانات</p>)}</div>;
+export function DataTable<T>({ columns, data, loading, emptyState, mobileCardFallback, rowKey, rowClassName, onRowClick }: { columns: DataColumn<T>[]; data: T[]; loading?: boolean; emptyState?: ReactNode; mobileCardFallback?: (row: T) => ReactNode; rowKey?: (row: T) => Key; rowClassName?: (row: T) => string; onRowClick?: (row: T) => void }) {
+  return <div className="text-start text-text" aria-busy={loading || false}>{loading && <p role="status" className="p-4 text-text-muted">جاري التحميل…</p>}{mobileCardFallback && <div className="space-y-3 md:hidden">{data.map((row, i) => <div key={rowKey ? rowKey(row) : i} className={rowClassName?.(row)}>{mobileCardFallback(row)}</div>)}</div>}<div className={cn('max-h-[70vh] overflow-auto rounded-lg border border-border bg-surface', mobileCardFallback && 'hidden md:block')}><table className="w-full text-start tabular-nums"><thead className="sticky top-0 z-10 bg-surface"><tr>{columns.map((c, i) => <th key={c.key ?? i} scope="col" className="h-9 px-2 text-start text-sm font-medium text-text-muted">{c.header}</th>)}</tr></thead><tbody>{data.map((row, i) => <tr key={rowKey ? rowKey(row) : i} onClick={onRowClick ? event => { if (!(event.target as HTMLElement).closest('a, button, input, select, textarea')) onRowClick(row); } : undefined} className={cn("h-9 border-t border-border", rowClassName?.(row))}>{columns.map((c, j) => <td key={c.key ?? j} className="px-2 py-1">{c.cell(row)}</td>)}</tr>)}</tbody></table></div>{!loading && !data.length && (emptyState ?? <p className="p-4 text-text-muted">لا توجد بيانات</p>)}</div>;
 }
 
 export function FilterBar({ children }: { children: ReactNode }) {
@@ -46,3 +46,6 @@ export function DurationText({ seconds, compact = false }: { seconds?: number | 
 }
 
 export { StateViews } from './state-views';
+
+export { TrendSparkline } from './trend-sparkline';
+export { EntityDrawer } from './entity-drawer';

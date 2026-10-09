@@ -3,6 +3,7 @@ import { extractCoordinates } from '@/lib/attendance/location-ref';
 
 import { useUser } from '@/firebase';
 import { Section } from '@/components/ds';
+import { ProfilePerformanceDrawer } from '@/components/kpi/profile-performance-drawer';
 import { Unauthorized } from '@/components/ds/unauthorized';
 import { ProfileAccessTabs } from '@/components/users/profile-access-tabs';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -336,6 +337,7 @@ export default function EditUserPage() {
 
   return (
     <div className="space-y-6">
+      <React.Suspense fallback={null}><ProfilePerformanceDrawer uid={userId} /></React.Suspense>
       {/* Header */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4">
         <div>

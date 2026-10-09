@@ -86,6 +86,8 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     { id: 'clients',              label: 'sidebar.clients',              icon: User,              href: '/dashboard/clients',                roles: ['admin', 'team_leader', 'designer_manager', 'moderator_manager'] },
   ] },
   { id: 'team', title: 'sidebar.team', items: [
+    { id: 'my-kpi-performance', label: 'sidebar.my_performance', icon: BarChart3, href: '/dashboard/me/performance', roles: ['moderator'], capability: 'kpi.viewOwn' },
+    { id: 'team-hub', label: 'sidebar.team_hub', icon: Users, href: '/dashboard/team', roles: ['admin'], capability: 'kpi.viewTeam' },
     { id: 'pr', label: 'sidebar.pr', icon: Users, href: '/dashboard/pr', roles: STAFF, capability: 'pr.log' },
     { id: 'kpi', label: 'sidebar.kpi', icon: BarChart3, href: '/dashboard/kpi', roles: ['admin'], capability: 'kpi.viewTeam' },
     { id: 'moderators-live', label: 'sidebar.moderators_live', icon: Activity,      href: '/dashboard/moderators-live', roles: ALL },
@@ -282,7 +284,10 @@ export function DashboardSidebar() {
   // Filter items by user role
   const filterByRole = useCallback((items: SidebarItem[]) => {
     if (!user?.role) return [];
-    return items.filter(item => item.capability ? can(user, item.capability) : item.roles.length === 0 || item.roles.includes(user.role!));
+    return items.filter(item => {
+      if (item.id === 'my-kpi-performance' && user.role !== 'moderator') return false;
+      return item.capability ? can(user, item.capability) : item.roles.length === 0 || item.roles.includes(user.role!);
+    });
   }, [user]);
 
   // Check if section is visible to user
