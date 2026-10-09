@@ -3,6 +3,12 @@ import * as adminNs from '../src/lib/firebase-admin';
 import * as receiptNs from '../src/lib/money/server/receipt';
 import * as reconcileNs from '../src/lib/money/server/reconcile';
 import * as ledgerNs from '../src/lib/money/ledger';
+import { readFileSync } from 'node:fs';
+import { cert, initializeApp, getApps } from 'firebase-admin/app';
+// Local runs: initialise from the service-account file before src/ helpers read env vars.
+if (!getApps().length) {
+  initializeApp({ credential: cert(JSON.parse(readFileSync('migration-data/new-service-account.json', 'utf8'))) });
+}
 // tsx loads src/ as CommonJS: take the exports from the default object (named ESM imports fail).
 const cjs = <T>(ns: T): T => ((ns as { default?: T }).default ?? ns);
 const { getAdminDb } = cjs(adminNs);
