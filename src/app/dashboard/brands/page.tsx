@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
 import { PageHeader, DataTable, StatusBadge, Section } from '@/components/ds';
+import { EmptyState as GridEmptyState, StateViews } from '@/components/ds';
+import { Inbox as GridInbox } from 'lucide-react';
 import { Unauthorized } from '@/components/ds/unauthorized';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,11 +19,15 @@ export default function BrandsPage() {
   const [draft, setDraft] = useState<Brand | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   async function load() {
-    const r = await apiFetch('/api/brands'); const d = await r.json();
-    if (!r.ok) throw new Error(d.error);
-    setBrands(d.brands); setChannels(d.channels);
+    setLoading(true);
+    try {
+      const r = await apiFetch('/api/brands'); const d = await r.json();
+      if (!r.ok) throw new Error(d.error);
+      setBrands(d.brands); setChannels(d.channels);
+    } finally { setLoading(false); }
   }
   useEffect(() => { if (user?.role === 'admin') void load().catch(e => setError(e.message)); }, [user?.uid, user?.role]);
   async function mutate(id: string, action: string, data?: Brand) {
@@ -37,8 +43,8 @@ export default function BrandsPage() {
   if (user?.role !== 'admin') return <Unauthorized />;
   return <main dir="rtl" className="p-6 space-y-5 text-text">
     <PageHeader title="البراندات" actions={<Button disabled={busy} onClick={() => { setAdding(true); setDraft(normalizeBrand('')); }}>إضافة براند</Button>} />
-    {error && <p role="alert" className="text-danger">{error}</p>}
-    <DataTable data={brands} rowKey={b => b.id} loading={busy} columns={[
+    <StateViews error={error} />
+    <DataTable loading={loading || busy} emptyState={<GridEmptyState icon={GridInbox} title="لا توجد بيانات" description="البيانات المطابقة تظهر هنا." />} data={brands} rowKey={b => b.id} columns={[
       { header: 'البراند', cell: b => <span style={{ color: b.color }}>{b.label}</span> },
       { header: 'الحالة', cell: b => <StatusBadge label={b.status === 'stopped' ? 'موقوف' : 'نشط'} variant={b.status === 'stopped' ? 'warning' : 'success'} /> },
       { header: 'القنوات', cell: b => b.channels.map(c => c.type + ': ' + (channels.find(n => n.type === c.type && n.id === c.id)?.label || c.id)).join('، ') },

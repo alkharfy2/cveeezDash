@@ -44,3 +44,5 @@ export function DurationText({ seconds, compact = false }: { seconds?: number | 
   const remainder = value % 60;
   return <bdi dir={compact ? 'ltr' : 'rtl'} className="tabular-nums">{compact ? minutes + ':' + String(remainder).padStart(2, '0') : minutes + ' دقيقة و' + remainder + ' ثانية'}</bdi>;
 }
+
+export { StateViews } from './state-views';

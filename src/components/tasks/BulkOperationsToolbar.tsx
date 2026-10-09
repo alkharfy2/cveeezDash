@@ -41,14 +41,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import dynamic from 'next/dynamic';
+const BulkAssignDialog = dynamic(() => import('./BulkAssignDialog'), { ssr: false });
 import type { Task } from '@/lib/types';
 import { useToast } from '@/hooks/use-toast';
 
@@ -397,44 +391,12 @@ export function BulkOperationsToolbar({
       </div>
 
       {/* Assign Designer Dialog */}
-      <Dialog open={showAssignDialog} onOpenChange={setShowAssignDialog}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>تعيين مصمم</DialogTitle>
-            <DialogDescription>
-              اختر المصمم لتعيين {selectedCount} مهمة له
-            </DialogDescription>
-          </DialogHeader>
-          <Select value={selectedDesigner} onValueChange={setSelectedDesigner}>
-            <SelectTrigger>
-              <SelectValue placeholder="اختر مصمم..." />
-            </SelectTrigger>
-            <SelectContent>
-              {designers.map(designer => (
-                <SelectItem key={designer.id} value={designer.id}>
-                  {designer.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <DialogFooter className="gap-2">
-            <Button variant="outline" onClick={() => setShowAssignDialog(false)}>
-              إلغاء
-            </Button>
-            <Button 
-              onClick={handleAssignDesigner}
-              disabled={isBusy || !selectedDesigner}
-            >
-              {isProcessing ? (
-                <Loader2 className="h-4 w-4 animate-spin ml-1" />
-              ) : (
-                <UserPlus className="h-4 w-4 ml-1" />
-              )}
-              تعيين
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <BulkAssignDialog
+        showAssignDialog={showAssignDialog} setShowAssignDialog={setShowAssignDialog}
+        selectedCount={selectedCount} selectedDesigner={selectedDesigner}
+        setSelectedDesigner={setSelectedDesigner} designers={designers}
+        isBusy={isBusy} isProcessing={isProcessing} handleAssignDesigner={handleAssignDesigner}
+      />
 
       <AlertDialog open={showArchiveConfirm} onOpenChange={setShowArchiveConfirm}>
         <AlertDialogContent>

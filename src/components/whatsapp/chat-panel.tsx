@@ -3439,7 +3439,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       </Dialog>
 
       {/* ربط المحادثة بمهمة موجودة */}
-      {chConfig.enableTasks && conversation && taskLinkOpen && (
+      {chConfig.enableTasks && conversation && (
         <TaskLinkDialog
           open={taskLinkOpen}
           onOpenChange={setTaskLinkOpen}

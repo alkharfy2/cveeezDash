@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { statusLabelKey } from '@/lib/status-labels';
@@ -154,17 +154,24 @@ export default function AdminDashboard({ user }: { user: UserType }) {
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
+  const request = useRef<AbortController | null>(null);
+
   const load = useCallback(async (fresh: boolean) => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
     setRefreshing(true);
     setError(null);
     try {
-      const res = await apiFetch(`/api/dashboard/admin-overview${fresh ? '?fresh=1' : ''}`);
+      const res = await apiFetch(`/api/dashboard/admin-overview${fresh ? '?fresh=1' : ''}`, { signal: controller.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setData((await res.json()) as AdminOverview);
+      const overview = (await res.json()) as AdminOverview;
+      if (!controller.signal.aborted) setData(overview);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setRefreshing(false);
+      if (request.current === controller) request.current = null;
+      if (!controller.signal.aborted) setRefreshing(false);
     }
   }, []);
 
@@ -172,10 +179,27 @@ export default function AdminDashboard({ user }: { user: UserType }) {
   // للواجهة (الكاش على السيرفر 60 ثانية فالتكلفة قراءة واحدة تقريبًا).
   useEffect(() => {
     void load(false);
-    const timer = setInterval(() => { if (document.visibilityState === 'visible') void load(false); }, 5 * 60_000);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        if (document.visibilityState === 'visible') await load(false);
+      } catch (e) {
+        if (!stopped) setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (!stopped) timer = setTimeout(poll, 5 * 60_000);
+      }
+    };
+    timer = setTimeout(poll, 5 * 60_000);
     const onVisible = () => { if (document.visibilityState === 'visible') void load(false); };
     document.addEventListener('visibilitychange', onVisible);
-    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); };
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      request.current?.abort();
+      request.current = null;
+    };
   }, [load]);
 
   // حساب الإحصائيات

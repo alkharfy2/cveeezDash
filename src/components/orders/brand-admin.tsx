@@ -5,6 +5,8 @@ import { Unauthorized } from '@/components/ds/unauthorized';
 import Link from 'next/link';
 import { useUser } from '@/firebase';
 import { PageHeader, FilterBar, Section, DataTable, MoneyText } from '@/components/ds';
+import { EmptyState as GridEmptyState, StateViews } from '@/components/ds';
+import { Inbox as GridInbox } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -73,10 +75,10 @@ export function BrandAdmin({ resource }: { resource: Resource }) {
   return <main dir="rtl" className="p-6 space-y-5 text-text">
     <PageHeader title={titles[resource]} actions={<div className="flex gap-3">{(['catalog','forms','inventory'] as const).map(r => <Link key={r} href={'/dashboard/brands/' + r}>{titles[r]}</Link>)}</div>} />
     <FilterBar><label>البراند<select className="block border border-border bg-surface p-2" disabled={busy} value={brand} onChange={e => setBrand(e.target.value as OrderBrand)}>{registry.map(b => [b.id, b] as const).map(([id,b]) => <option key={id} value={id}>{b.label}</option>)}</select></label>{resource === 'inventory' && <label><input type="checkbox" checked={low} onChange={e => setLow(e.target.checked)} /> مخزون منخفض (٥ أو أقل)</label>}</FilterBar>
-    {error && <p role="alert" className="text-danger">{error}</p>}
+    <StateViews error={error} />
     {resource === 'catalog' && <Section title="الأصناف">
       <Button disabled={busy || !registryLoaded || !registry.some(b => b.id === brand)} onClick={() => openDraft({ id: '', name: '', kind: resolveRegistryBrand(brand, registry).kind, price: 0, maxDiscount: 0, colors: [], sizes: [], images: [], active: true, sortOrder: 0 })}>إضافة صنف</Button>
-      <DataTable data={catalog} loading={busy} rowKey={i => i.id} columns={[
+      <DataTable loading={busy} emptyState={<GridEmptyState icon={GridInbox} title="لا توجد بيانات" description="البيانات المطابقة تظهر هنا." />} data={catalog} rowKey={i => i.id} columns={[
         { header: 'الصنف', cell: i => i.name }, { header: 'السعر', cell: i => <MoneyText amount={i.price} /> },
         { header: 'أقصى خصم', cell: i => <MoneyText amount={i.maxDiscount} /> }, { header: 'الحالة', cell: i => i.archivedAt ? 'مؤرشف' : i.active ? 'نشط' : 'غير نشط' },
         { header: 'إجراءات', cell: i => !i.archivedAt && <><Button disabled={busy} onClick={() => openDraft(i)}>تعديل</Button><Button disabled={busy} variant="outline" onClick={() => save({ action: 'archive', id: i.id })}>أرشفة</Button></> }
@@ -97,6 +99,8 @@ export function BrandAdmin({ resource }: { resource: Resource }) {
       <Button disabled={busy} onClick={() => save({ ...draft, colors: splitOptions(colorsText), sizes: splitOptions(sizesText), id: draft.id || undefined })}>حفظ</Button>
     </div>}</SheetContent></Sheet>
     {resource === 'forms' && <Section title={'أسئلة الطلب — النسخة ' + form.version}>
+      {!busy && !error && !form.questions.length && <GridEmptyState icon={GridInbox} title="لا توجد أسئلة" description="أضف سؤالاً لإنشاء نسخة جديدة." />}
+      <StateViews loading={busy} />
       {form.questions.map((q,n) => <fieldset className="space-y-2 border border-border p-3" key={q.id} disabled={busy}>
         <legend>سؤال {n + 1}</legend>
         <Input aria-label="نص السؤال" value={q.label} onChange={e => setForm(f => ({ ...f, questions: f.questions.map(x => x.id === q.id ? { ...x, label: e.target.value } : x) }))} />
@@ -111,7 +115,7 @@ export function BrandAdmin({ resource }: { resource: Resource }) {
     </Section>}
     {resource === 'inventory' && <Section title="رصيد المخزون">
       <Button disabled={busy} onClick={() => setAdjust({ itemId: '', color: '', size: '', delta: 1, reason: 'restock', note: '' })}>توريد / تعديل</Button>
-      <DataTable data={stock} loading={busy} rowKey={i => i.id} columns={[
+      <DataTable loading={busy} emptyState={<GridEmptyState icon={GridInbox} title="لا توجد بيانات" description="البيانات المطابقة تظهر هنا." />} data={stock} rowKey={i => i.id} columns={[
         { header: 'الصنف', cell: i => catalog.find(c => c.id === i.itemId)?.name || i.itemId }, { header: 'اللون', cell: i => i.color }, { header: 'المقاس', cell: i => i.size },
         { header: 'الكمية', cell: i => i.qty }, { header: 'آخر تعديل', cell: i => new Date(i.updatedAt).toLocaleString('ar-EG-u-nu-latn') },
         { header: '', cell: i => <Button disabled={busy} onClick={() => setAdjust({ itemId: i.itemId, color: i.color, size: i.size, delta: 1, reason: 'restock', note: '' })}>تعديل الرصيد</Button> }

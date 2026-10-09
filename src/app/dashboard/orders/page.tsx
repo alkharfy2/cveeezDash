@@ -1,6 +1,8 @@
 'use client';
 import Link from 'next/link';
 import { PageHeader, FilterBar, DataTable, StatusBadge, MoneyText, EmptyState } from '@/components/ds';
+import { EmptyState as GridEmptyState, StateViews } from '@/components/ds';
+import { Inbox as GridInbox } from 'lucide-react';
 import { Inbox } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api-client';
@@ -123,10 +125,8 @@ export default function OrdersPage() {
         طلباتي (قافل أو مساعد)
       </label>
     </FilterBar>
-    {error && <p role="alert" className="text-danger">
-      {error}
-    </p>}
-    <DataTable rowKey={row => row.id} data={rows} loading={busy} emptyState={<EmptyState icon={Inbox} title="لا توجد طلبات" description="الطلبات المطابقة للفلاتر تظهر هنا." />} columns={[
+    <StateViews error={error} />
+    <DataTable loading={busy} rowKey={row => row.id} data={rows} emptyState={<EmptyState icon={Inbox} title="لا توجد طلبات" description="الطلبات المطابقة للفلاتر تظهر هنا." />} columns={[
       { header: 'العميل', cell: row => <>{row.customer.name}<p><bdi>{row.customer.phone}</bdi></p></> },
       { header: 'البراند', cell: row => resolveRegistryBrand(row.brandId, registry).label },
       { header: 'الحالة', cell: row => <StatusBadge label={statusLabels[row.status]} variant={row.status === 'cancelled' ? 'danger' : row.status === 'completed' ? 'success' : 'info'} /> },

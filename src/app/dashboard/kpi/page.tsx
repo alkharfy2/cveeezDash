@@ -2,6 +2,8 @@
 import { Unauthorized } from '@/components/ds/unauthorized';
 import { can } from '@/lib/access/capabilities';
 import { PageHeader, Section, FilterBar, DataTable, DurationText } from '@/components/ds';
+import { EmptyState as GridEmptyState, StateViews } from '@/components/ds';
+import { Inbox as GridInbox } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useUser } from '@/firebase';
@@ -126,13 +128,10 @@ export default function KpiPage() {
       الدقايق النشطة دلوقتي من الردود بس (10 دقايق بعد كل رد جوه الشيفت). دقايق «الداش مفتوح» بتتسجل
       من 8 أكتوبر وهتتضاف في المرحلة 6.
     </p>
-    {busy && <p>جاري التحميل…
-    </p>}
-    {error && <p role="alert">
-      {error}
-    </p>}
+
+    <StateViews error={error} />
     <Section title="مؤشرات الدورة">
-      <DataTable rowKey={m => m.uid} data={data ? [...data.moderators, data.team] : []} loading={busy} columns={[
+      <DataTable loading={busy} emptyState={<GridEmptyState icon={GridInbox} title="لا توجد بيانات" description="البيانات المطابقة تظهر هنا." />} rowKey={m => m.uid} data={data ? [...data.moderators, data.team] : []} columns={[
         { header: 'الموظفة', cell: m => m.name },
         { header: 'متوسط أول رد (د:ث)', cell: m => <DurationText seconds={m.meanSec} compact /> },
         { header: 'الوسيط (د:ث)', cell: m => <DurationText seconds={m.medianSec} compact /> },
