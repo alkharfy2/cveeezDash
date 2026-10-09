@@ -1,4 +1,6 @@
 'use client';
+import { Unauthorized } from '@/components/ds/unauthorized';
+import { can } from '@/lib/access/capabilities';
 import { PageHeader, Section, FilterBar, DataTable, StatusBadge, MoneyText } from '@/components/ds';
 import { useEffect, useState } from 'react';
 import { useUser } from '@/firebase';
@@ -37,7 +39,7 @@ export default function StatementPage() {
     return result;
   }
   useEffect(() => {
-    if (user?.role !== 'admin') {
+    if (!can(user, 'kpi.statement')) {
       return;
     }
     let live = true;
@@ -56,7 +58,7 @@ export default function StatementPage() {
     return () => {
       live = false;
     };
-  }, [cycle, user?.role]);
+  }, [cycle, user]);
   async function load(refresh = false) {
     const cached = refresh ? undefined : statements.find(s => s.uid === uid && s.cycle === cycle);
     const result: Statement = cached ?? await request('/api/kpi/statement?cycle=' + encodeURIComponent(cycle) + '&uid=' + encodeURIComponent(uid));
@@ -84,8 +86,8 @@ export default function StatementPage() {
       setBusy(false);
     }
   }
-  if (user?.role !== 'admin') {
-    return <p>هذه الصفحة للمدير فقط</p>;
+  if (!can(user, 'kpi.statement')) {
+    return <Unauthorized />;
   }
   return <div dir="rtl" className="space-y-4 text-text tabular-nums">
     <PageHeader title="كشف المؤشرات والمرتب — معاينة" />

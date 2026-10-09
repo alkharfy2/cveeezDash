@@ -1,7 +1,13 @@
 'use client';
 import { extractCoordinates } from '@/lib/attendance/location-ref';
 
-import React, { useState, useEffect } from 'react';
+import { useUser } from '@/firebase';
+import { Section } from '@/components/ds';
+import { Unauthorized } from '@/components/ds/unauthorized';
+import { ProfileAccessTabs } from '@/components/users/profile-access-tabs';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import React, { useState, useEffect, useRef } from 'react';
+import { profileRequiresReason } from '@/lib/access/profile';
 import { useRouter, useParams } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -16,7 +22,7 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useFirestore } from '@/firebase';
-import { doc, getDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import { ArrowRight, Loader2, Save, X } from 'lucide-react';
 import Link from 'next/link';
@@ -37,6 +43,12 @@ function PageSkeleton() {
 
 export default function EditUserPage() {
   const firestore = useFirestore();
+  const { user: actor } = useUser();
+  const [servicesText, setServicesText] = useState('');
+  const [reason, setReason] = useState('');
+  const initialChanges = useRef<Record<string, unknown> | null>(null);
+  const [access, setAccess] = useState({ presetId: '', grants: [] as string[], revokes: [] as string[], services: [] as string[], isActive: true });
+  const [shiftSchedule, setShiftSchedule] = useState<import('@/lib/shift-types').WeekSchedule>({});
   const router = useRouter();
   const params = useParams();
   const { toast } = useToast();
@@ -130,7 +142,11 @@ export default function EditUserPage() {
         }
 
         const userData = { id: userDoc.id, ...userDoc.data() } as User;
+        initialChanges.current = null;
         setUser(userData);
+        setServicesText((userData.services || []).join('، '));
+        setAccess({ presetId: userData.presetId || '', grants: userData.grants || [], revokes: userData.revokes || [], services: userData.services || [], isActive: userData.isActive !== false });
+        setShiftSchedule((userData as User & { shiftSchedule?: import('@/lib/shift-types').WeekSchedule }).shiftSchedule || {});
         setFormData({
           name: userData.name || '',
           email: userData.email || '',
@@ -181,8 +197,96 @@ export default function EditUserPage() {
     loadUser();
   }, [firestore, userId, router, toast]);
 
+  const buildChanges = () => {
+    const updateData: Record<string, unknown> = {
+      name: formData.name,
+      email: formData.email,
+      phoneNumber: formData.phoneNumber,
+      role: formData.role,
+      serviceExpertise: formData.serviceExpertise,
+      isTrainee: formData.isTrainee,
+      maxDailyTasks: formData.maxDailyTasks,
+      priorityWeight: formData.priorityWeight,
+      // Only a moderator is brand-scoped; other roles store [] (= all brands / not applicable).
+      allowedBrands: formData.allowedBrands,
+      ...access,
+      services: servicesText.split(/[,،]/).map(v => v.trim()).filter(Boolean),
+      shiftSchedule,
+    };
+
+    // إضافة أو إزالة نوع المدير
+    if (formData.role === 'designer_manager' || formData.role === 'moderator_manager') {
+      updateData.managerType = formData.role;
+    } else {
+      updateData.managerType = null;
+    }
+
+    // نوع الدوام لتتبّع الحضور — للأدوار التشغيلية فقط.
+    const attendanceRoles = ['moderator', 'designer', 'team_leader', 'moderator_manager', 'designer_manager'];
+    updateData.attendanceProfile = attendanceRoles.includes(formData.role)
+      ? {
+          ...user?.attendanceProfile,
+          mode: formData.attendanceMode,
+          officeMapUrl: formData.officeMapUrl.trim(),
+          homeMapUrl: formData.homeMapUrl.trim(),
+          homeLocation: extractCoordinates(formData.homeMapUrl) ?? null,
+          track: formData.attendanceTrack,
+          policy: formData.attendancePolicy,
+          requireLocation: formData.attendanceRequireLocation,
+          // Keep configured homes even when office GPS verification is disabled.
+          allowedLocationIds: formData.attendanceAllowedLocationIds,
+          // null = تلقائي حسب الشيفت. رقم = تجاوز صريح (والصفر تجاوز صريح كمان،
+          // وهو الطريقة الوحيدة لقفل الخاصية عن موظف معيّن).
+          onScreenTargetHours: formData.attendanceTargetHoursMode === 'auto'
+            ? null
+            : Math.max(0, Number(formData.attendanceTargetHours) || 0),
+          startYmd: formData.attendanceStartYmd || null,
+          weeklyOffDays: formData.attendanceWeeklyOffDays,
+          deductionsEnabled:
+            formData.attendanceDeductions === 'on' ? true
+            : formData.attendanceDeductions === 'off' ? false
+            : null,
+        }
+      : user?.attendanceProfile ?? null;
+
+    // ── نوع الراتب ────────────────────────────────────────────────────────
+    // ممنوع التغيير في نص الشهر (قرار المالك): لو النوع اتغيّر، النوع القديم
+    // بيتحفظ ومعاه أول شهر يسري فيه الجديد، فالشهر الجاري بيفضل يتحسب بالقديم
+    // لحد ما يخلص. من غير كده، تغيير يوم 20 كان هيعيد حساب الشهر كله بأثر رجعي.
+    const storedType = user?.salaryType || 'percentage';
+    const typeChanged = formData.salaryType !== storedType;
+    updateData.salaryType = formData.salaryType;
+    updateData.fixedSalary = Math.max(0, Number(formData.fixedSalary) || 0);
+    if (typeChanged) {
+      const now = new Date();
+      const nextMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+      updateData.salaryTypeEffectiveFrom =
+        `${nextMonth.getUTCFullYear()}-${String(nextMonth.getUTCMonth() + 1).padStart(2, '0')}`;
+      // لو فيه تغيير معلّق أصلاً، «القديم» يفضل هو القديم الحقيقي — مش النوع
+      // المعلّق اللي لسه ما اشتغلش يوم واحد.
+      const hasPending = !!user?.salaryTypeEffectiveFrom
+        && user.salaryTypeEffectiveFrom > `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+      if (!hasPending) {
+        updateData.prevSalaryType = storedType;
+        updateData.prevFixedSalary = user?.fixedSalary ?? 0;
+      }
+    }
+
+    if (formData.payrollPolicy4 !== (user?.payrollPolicyVersion === 4)) updateData.payrollPolicyVersion = formData.payrollPolicy4 ? 4 : null;
+    return updateData;
+  };
+
+  const currentChanges = buildChanges();
+  if (user && !loading && !initialChanges.current) initialChanges.current = currentChanges;
+  // Compare with the loaded form so defaults do not turn data edits into policy changes.
+  const changes = Object.fromEntries(Object.entries(currentChanges).filter(([key, value]) =>
+    JSON.stringify(initialChanges.current?.[key] ?? null) !== JSON.stringify(value)
+  ));
+  const needsReason = profileRequiresReason(changes);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (actor?.role !== 'admin') return;
 
     // Validation
     if (!formData.name || !formData.email || !formData.phoneNumber) {
@@ -199,85 +303,10 @@ export default function EditUserPage() {
     setSaving(true);
 
     try {
-      const updateData: Record<string, unknown> = {
-        name: formData.name,
-        email: formData.email,
-        phoneNumber: formData.phoneNumber,
-        role: formData.role,
-        serviceExpertise: formData.serviceExpertise,
-        isTrainee: formData.isTrainee,
-        maxDailyTasks: formData.maxDailyTasks,
-        priorityWeight: formData.priorityWeight,
-        // Only a moderator is brand-scoped; other roles store [] (= all brands / not applicable).
-        allowedBrands: formData.role === 'moderator' ? formData.allowedBrands : [],
-        updatedAt: serverTimestamp(),
-      };
-
-      // إضافة أو إزالة نوع المدير
-      if (formData.role === 'designer_manager' || formData.role === 'moderator_manager') {
-        updateData.managerType = formData.role;
-      } else {
-        updateData.managerType = null;
-      }
-
-      // نوع الدوام لتتبّع الحضور — للأدوار التشغيلية فقط.
-      const attendanceRoles = ['moderator', 'designer', 'team_leader', 'moderator_manager', 'designer_manager'];
-      updateData.attendanceProfile = attendanceRoles.includes(formData.role)
-        ? {
-            ...user?.attendanceProfile,
-            mode: formData.attendanceMode,
-            officeMapUrl: formData.officeMapUrl.trim(),
-            homeMapUrl: formData.homeMapUrl.trim(),
-            homeLocation: extractCoordinates(formData.homeMapUrl) ?? null,
-            track: formData.attendanceTrack,
-            policy: formData.attendancePolicy,
-            requireLocation: formData.attendanceRequireLocation,
-            // Keep configured homes even when office GPS verification is disabled.
-            allowedLocationIds: formData.attendanceAllowedLocationIds,
-            // null = تلقائي حسب الشيفت. رقم = تجاوز صريح (والصفر تجاوز صريح كمان،
-            // وهو الطريقة الوحيدة لقفل الخاصية عن موظف معيّن).
-            onScreenTargetHours: formData.attendanceTargetHoursMode === 'auto'
-              ? null
-              : Math.max(0, Number(formData.attendanceTargetHours) || 0),
-            startYmd: formData.attendanceStartYmd || null,
-            weeklyOffDays: formData.attendanceWeeklyOffDays,
-            deductionsEnabled:
-              formData.attendanceDeductions === 'on' ? true
-              : formData.attendanceDeductions === 'off' ? false
-              : null,
-          }
-        : null;
-
-      // ── نوع الراتب ────────────────────────────────────────────────────────
-      // ممنوع التغيير في نص الشهر (قرار المالك): لو النوع اتغيّر، النوع القديم
-      // بيتحفظ ومعاه أول شهر يسري فيه الجديد، فالشهر الجاري بيفضل يتحسب بالقديم
-      // لحد ما يخلص. من غير كده، تغيير يوم 20 كان هيعيد حساب الشهر كله بأثر رجعي.
-      const storedType = user?.salaryType || 'percentage';
-      const typeChanged = formData.salaryType !== storedType;
-      updateData.salaryType = formData.salaryType;
-      updateData.fixedSalary = Math.max(0, Number(formData.fixedSalary) || 0);
-      if (typeChanged) {
-        const now = new Date();
-        const nextMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
-        updateData.salaryTypeEffectiveFrom =
-          `${nextMonth.getUTCFullYear()}-${String(nextMonth.getUTCMonth() + 1).padStart(2, '0')}`;
-        // لو فيه تغيير معلّق أصلاً، «القديم» يفضل هو القديم الحقيقي — مش النوع
-        // المعلّق اللي لسه ما اشتغلش يوم واحد.
-        const hasPending = !!user?.salaryTypeEffectiveFrom
-          && user.salaryTypeEffectiveFrom > `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
-        if (!hasPending) {
-          updateData.prevSalaryType = storedType;
-          updateData.prevFixedSalary = user?.fixedSalary ?? 0;
-        }
-      }
-
-      if (formData.payrollPolicy4 !== (user?.payrollPolicyVersion === 4)) {
-        const response = await apiFetch('/api/kpi/policy', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ uid: userId, enabled: formData.payrollPolicy4 }) });
-        if (!response.ok) {
-          throw new Error('تعذر حفظ سياسة المرتب');
-        }
-      }
-      await updateDoc(doc(firestore, 'users', userId), updateData);
+      const response = await apiFetch('/api/admin/users/' + encodeURIComponent(userId) + '/profile', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ changes, reason }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'تعذر حفظ الملف');
+      if (result.status?.authUpdated === false) throw new Error('تم حفظ الملف، لكن تعذر تحديث تسجيل الدخول: ' + result.status.warning);
 
       toast({
         title: 'تم التحديث',
@@ -296,7 +325,8 @@ export default function EditUserPage() {
     }
   };
 
-  if (loading) {
+  if (actor && actor.role !== 'admin') return <Unauthorized />;
+  if (loading || !actor) {
     return <PageSkeleton />;
   }
 
@@ -329,72 +359,12 @@ export default function EditUserPage() {
             <CardTitle>بيانات المستخدم</CardTitle>
           </CardHeader>
           <CardContent className="space-y-6">
-            {/* الاسم الكامل */}
-            <div className="space-y-2">
-              <Label htmlFor="name">الاسم الكامل *</Label>
-              <Input
-                id="name"
-                type="text"
-                placeholder="أدخل الاسم الكامل"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                required
-              />
-            </div>
-
-            {/* البريد الإلكتروني */}
-            <div className="space-y-2">
-              <Label htmlFor="email">البريد الإلكتروني *</Label>
-              <Input
-                id="email"
-                type="email"
-                placeholder="example@domain.com"
-                value={formData.email}
-                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                required
-              />
-              <p className="text-xs text-muted-foreground">
-                ملاحظة: تغيير البريد الإلكتروني لن يؤثر على حساب Firebase Authentication
-              </p>
-            </div>
-
-            {/* رقم الهاتف */}
-            <div className="space-y-2">
-              <Label htmlFor="phoneNumber">رقم الهاتف *</Label>
-              <Input
-                id="phoneNumber"
-                type="tel"
-                placeholder="01xxxxxxxxx"
-                value={formData.phoneNumber}
-                onChange={(e) => setFormData({ ...formData, phoneNumber: e.target.value })}
-                required
-              />
-            </div>
-
-            {/* الدور */}
-            <div className="space-y-2">
-              <Label htmlFor="role">الدور *</Label>
-              <Select
-                value={formData.role}
-                onValueChange={(value: any) => setFormData({ ...formData, role: value })}
-              >
-                <SelectTrigger id="role">
-                  <SelectValue placeholder="اختر الدور" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="client">عميل</SelectItem>
-                  <SelectItem value="designer">مصمم</SelectItem>
-                  <SelectItem value="moderator">مشرف</SelectItem>
-                  <SelectItem value="designer_manager">مدير المصممين</SelectItem>
-                  <SelectItem value="moderator_manager">مدير المودريتور</SelectItem>
-                  <SelectItem value="team_leader">قائد فريق</SelectItem>
-                  <SelectItem value="admin">مدير</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Brand access — moderators only. No selection = ALL brands. */}
-            {formData.role === 'moderator' && (
+            {needsReason && <Label>سبب التعديل<Input value={reason} onChange={e => setReason(e.target.value)} /></Label>}
+            <Tabs defaultValue="basic">
+              <TabsList className="flex flex-wrap h-auto">{[['basic', 'البيانات'], ['permissions', 'الصلاحيات'], ['brands', 'البراندات'], ['shift', 'الشيفت'], ['attendance', 'الحضور'], ['payroll', 'المرتب'], ...(formData.role === 'designer' ? [['services', 'الخدمات']] : []), ['audit', 'السجل']].map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}</TabsList>
+              <ProfileAccessTabs userId={userId} access={access} setAccess={setAccess} servicesText={servicesText} setServicesText={setServicesText} shiftSchedule={shiftSchedule} setShiftSchedule={setShiftSchedule} />
+              <TabsContent value="brands"><Section title="البراندات">
+            {(
               <div className="space-y-2 rounded-lg border p-3 bg-slate-50 dark:bg-slate-900/40">
                 <Label>البراندات المسموح بها</Label>
                 <p className="text-xs text-muted-foreground">
@@ -429,6 +399,8 @@ export default function EditUserPage() {
               </div>
             )}
 
+</Section></TabsContent>
+              <TabsContent value="attendance"><Section title="الحضور">
             {/* نوع الدوام + تتبّع الحضور — للأدوار التشغيلية */}
             {['moderator', 'designer', 'team_leader', 'moderator_manager', 'designer_manager'].includes(formData.role) && (
               <div className="space-y-3 rounded-lg border p-3 bg-slate-50 dark:bg-slate-900/40">
@@ -555,8 +527,10 @@ export default function EditUserPage() {
                 <div className="space-y-2">
                   <Label>رابط موقع المكتب</Label>
                   <Input value={formData.officeMapUrl} onChange={e => setFormData(f => ({ ...f, officeMapUrl: e.target.value }))} />
+                  {/^https?:\/\//.test(formData.officeMapUrl) && <a className="block underline" href={formData.officeMapUrl} target="_blank" rel="noreferrer">عرض موقع المكتب</a>}
                   <Label>رابط موقع البيت</Label>
                   <Input value={formData.homeMapUrl} onChange={e => setFormData(f => ({ ...f, homeMapUrl: e.target.value }))} />
+                  {/^https?:\/\//.test(formData.homeMapUrl) && <a className="block underline" href={formData.homeMapUrl} target="_blank" rel="noreferrer">عرض موقع البيت</a>}
                   {formData.homeMapUrl && !extractCoordinates(formData.homeMapUrl) && (
                     <p className="text-xs text-amber-600">استخدم رابط خرائط كامل يحتوي على الإحداثيات؛ الروابط المختصرة لا يمكن استخراج الموقع منها.</p>
                   )}
@@ -634,10 +608,79 @@ export default function EditUserPage() {
               </div>
             )}
 
+</Section></TabsContent>
+              <TabsContent value="payroll"><Section title="سياسة المرتب">
             {formData.role === 'moderator' && <label className="flex items-center gap-2">
               <Checkbox checked={formData.payrollPolicy4} onCheckedChange={checked => setFormData(f => ({ ...f, payrollPolicy4: checked === true }))} />
               على سياسة المرتب الجديدة (من دورة أكتوبر)
             </label>}
+<p>نسخة السياسة: {formData.payrollPolicy4 ? 4 : (user.payrollPolicyVersion ?? 'النظام القديم')}</p><Link href="/dashboard/kpi/statement" className="underline">كشف المرتب</Link></Section></TabsContent>
+              <TabsContent value="basic" className="space-y-6">
+                <label><Checkbox checked={access.isActive} onCheckedChange={checked => setAccess(a => ({ ...a, isActive: checked === true }))} /> حساب نشط</label>
+            {/* الاسم الكامل */}
+            <div className="space-y-2">
+              <Label htmlFor="name">الاسم الكامل *</Label>
+              <Input
+                id="name"
+                type="text"
+                placeholder="أدخل الاسم الكامل"
+                value={formData.name}
+                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                required
+              />
+            </div>
+
+            {/* البريد الإلكتروني */}
+            <div className="space-y-2">
+              <Label htmlFor="email">البريد الإلكتروني *</Label>
+              <Input
+                id="email"
+                type="email"
+                placeholder="example@domain.com"
+                value={formData.email}
+                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                required
+              />
+              <p className="text-xs text-muted-foreground">
+                ملاحظة: تغيير البريد الإلكتروني لن يؤثر على حساب Firebase Authentication
+              </p>
+            </div>
+
+            {/* رقم الهاتف */}
+            <div className="space-y-2">
+              <Label htmlFor="phoneNumber">رقم الهاتف *</Label>
+              <Input
+                id="phoneNumber"
+                type="tel"
+                placeholder="01xxxxxxxxx"
+                value={formData.phoneNumber}
+                onChange={(e) => setFormData({ ...formData, phoneNumber: e.target.value })}
+                required
+              />
+            </div>
+
+            {/* الدور */}
+            <div className="space-y-2">
+              <Label htmlFor="role">الدور *</Label>
+              <Select
+                value={formData.role}
+                onValueChange={(value: any) => setFormData({ ...formData, role: value })}
+              >
+                <SelectTrigger id="role">
+                  <SelectValue placeholder="اختر الدور" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="client">عميل</SelectItem>
+                  <SelectItem value="designer">مصمم</SelectItem>
+                  <SelectItem value="moderator">مشرف</SelectItem>
+                  <SelectItem value="designer_manager">مدير المصممين</SelectItem>
+                  <SelectItem value="moderator_manager">مدير المودريتور</SelectItem>
+                  <SelectItem value="team_leader">قائد فريق</SelectItem>
+                  <SelectItem value="admin">مدير</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
             {/* نظام الراتب — للمصمم والمودريتور */}
             {['moderator', 'designer'].includes(formData.role) && (
               <div className="space-y-3 rounded-lg border p-3 bg-amber-50/60 dark:bg-amber-950/20">
@@ -688,30 +731,6 @@ export default function EditUserPage() {
                 )}
               </div>
             )}
-
-            {/* الحالة (للعرض فقط — تُدار من قائمة المستخدمين) */}
-            <div className="space-y-2">
-              <Label>الحالة</Label>
-              <div className="flex items-center justify-between rounded-lg border p-3">
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
-                    user.isActive !== false
-                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                      : 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      user.isActive !== false ? 'bg-emerald-500' : 'bg-rose-500'
-                    }`}
-                  />
-                  {user.isActive !== false ? 'نشط' : 'معطل'}
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  التفعيل/التعطيل يتم من قائمة المستخدمين (يقفل الدخول بالكامل)
-                </span>
-              </div>
-            </div>
 
             {/* Smart Assignment Fields - للمصممين فقط */}
             {formData.role === 'designer' && (
@@ -848,6 +867,8 @@ export default function EditUserPage() {
               </p>
             </div>
 
+              </TabsContent>
+            </Tabs>
             {/* Action Buttons */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 sm:gap-4 pt-4">
               <Button type="submit" disabled={saving} className="flex-1 min-h-[44px]">

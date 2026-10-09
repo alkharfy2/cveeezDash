@@ -4,6 +4,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sh
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { can } from '@/lib/access/capabilities';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
 import { methods, transitions, canChangeStatus, type Kind } from '@/lib/orders/logic';
@@ -215,7 +216,7 @@ export function OrderDetailSheet({ id, onClose, onChanged }: {
             onChange={e => setReason(e.target.value)} />
           <div className="flex flex-wrap gap-2 mt-2">
             {(transitions[order.kind][order.status] || []).filter(to => canChangeStatus(order.kind, order.status, to, {
-              admin: user?.role === 'admin',
+              admin: can(user, 'orders.manageStatus'),
               creator: user?.uid === order.createdBy,
               closer: user?.uid === order.closerUid
             })).map(to => <Button
@@ -232,7 +233,7 @@ export function OrderDetailSheet({ id, onClose, onChanged }: {
             </Button>)}
           </div>
         </div>
-        {user?.role === 'admin' && order.crossSellManual?.requested && !order.crossSellManual.approvedBy && <Button disabled={busy} onClick={() => change({
+        {can(user, 'orders.approve') && order.crossSellManual?.requested && !order.crossSellManual.approvedBy && <Button disabled={busy} onClick={() => change({
           action: 'approve-cross-sell'
         })}>
           اعتماد البيع المتبادل
@@ -257,7 +258,7 @@ export function OrderDetailSheet({ id, onClose, onChanged }: {
             {!p.verified && <p>
               مستني تأكيد
             </p>}
-            {!p.verified && user?.role === 'admin' && <Button disabled={busy} onClick={() => change({
+            {!p.verified && can(user, 'payments.verify') && <Button disabled={busy} onClick={() => change({
               action: 'verify-payment',
               paymentId: p.id
             })}>
@@ -267,7 +268,7 @@ export function OrderDetailSheet({ id, onClose, onChanged }: {
               الإيصال
             </a>}
           </div>)}
-          {(user?.role === 'admin' || user?.uid === order.closerUid) && <div className="space-y-2">
+          {(can(user, 'orders.manageStatus') || user?.uid === order.closerUid) && <div className="space-y-2">
             <label>
               دفعة جديدة
               <Input type="number" value={amount} onChange={e => setAmount(Number(e.target.value))} />
@@ -300,7 +301,7 @@ export function OrderDetailSheet({ id, onClose, onChanged }: {
             </Button>
           </div>}
         </div>
-        {order.service && (user?.role === 'admin' || user?.uid === order.createdBy) && <div>
+        {order.service && (can(user, 'orders.manageStatus') || user?.uid === order.createdBy) && <div>
           <Button
             disabled={busy}
             variant="outline"

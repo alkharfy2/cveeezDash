@@ -9,6 +9,7 @@ export async function POST(req: Request) {
   }
   try {
     const body = await req.json();
+    if (typeof body.reason !== 'string' || !body.reason.trim()) throw new RangeError('Reason required');
     const { uid } = statementSelection({ cycle: '2026-10', uid: body.uid });
     if (typeof body.enabled !== 'boolean') {
       throw new RangeError('Invalid policy');
@@ -20,8 +21,8 @@ export async function POST(req: Request) {
       if (!prev.exists) {
         throw new RangeError('User not found');
       }
-      tx.update(ref, { payrollPolicyVersion: body.enabled ? 4 : FieldValue.delete(), payrollPolicyEffectiveFrom: body.enabled ? '2026-10' : FieldValue.delete() });
-      tx.create(db.collection('audit_log').doc(), { action: 'user.payroll_policy', actorUid: viewer.uid, targetCollection: 'users', targetId: uid, before: { payrollPolicyVersion: prev.data()?.payrollPolicyVersion ?? null }, after: { payrollPolicyVersion: body.enabled ? 4 : null }, at: FieldValue.serverTimestamp() });
+      tx.update(ref, { payrollPolicyVersion: body.enabled ? 4 : null, payrollPolicyEffectiveFrom: body.enabled ? '2026-10' : null });
+      tx.create(db.collection('audit_log').doc(), { action: 'user.payroll_policy', reason: body.reason.trim(), actorId: viewer.uid, actorName: viewer.name, timestamp: FieldValue.serverTimestamp(), actorUid: viewer.uid, targetCollection: 'users', targetId: uid, before: { payrollPolicyVersion: prev.data()?.payrollPolicyVersion ?? null }, after: { payrollPolicyVersion: body.enabled ? 4 : null }, at: FieldValue.serverTimestamp() });
     });
     return NextResponse.json({ ok: true });
   }

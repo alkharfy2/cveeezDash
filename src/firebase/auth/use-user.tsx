@@ -36,6 +36,9 @@ function writeCachedUser(user: (FirebaseUser & Partial<User>) | null) {
         displayName: user.displayName,
         name: user.name,
         role: user.role,
+        presetId: user.presetId,
+        grants: user.grants,
+        revokes: user.revokes,
         photoURL: user.photoURL,
         // Cache the active flag so a deactivated user stays locked out on a hard
         // reload (no dashboard flash before the Firestore snapshot arrives).

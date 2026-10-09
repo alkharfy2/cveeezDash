@@ -1,5 +1,5 @@
 import { Timestamp } from 'firebase/firestore';
-import type { DayOfWeek } from '../shift-types';
+import type { DayOfWeek, WeekSchedule } from '../shift-types';
 
 // نوع الدوام لتسجيل الحضور عبر واتساب:
 //  - 'office'  = أوف لاين (بالمكتب)  → آخر ميعاد للحضور 10:00 بتوقيت القاهرة
@@ -63,6 +63,12 @@ export interface User {
   createdAt: Timestamp;
   lastLoginAt?: Timestamp;
   isActive: boolean;
+  presetId?: string;
+  grants?: string[];
+  revokes?: string[];
+  allowedBrands?: string[];
+  services?: string[];
+  shiftSchedule?: WeekSchedule;
   phoneNumber?: string;
   photoURL?: string;
   fcmToken?: string;

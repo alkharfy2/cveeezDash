@@ -96,7 +96,7 @@ service cloud.firestore {
           'deactivatedAt', 'deactivatedBy', 'deactivatedByName', 'deactivationReason',
           'reactivatedAt', 'reactivatedBy', 'reactivatedByName',
           'archivedAt', 'archivedBy', 'archiveReason', 'unarchivedAt', 'unarchivedBy',
-          'capabilities', 'grants', 'presetId', 'accessVersion', 'kpiOverrides', 'payProfile', 'revokedAt'
+          'capabilities', 'grants', 'revokes', 'services', 'presetId', 'accessVersion', 'kpiOverrides', 'payProfile', 'revokedAt'
         ]);
     }
 

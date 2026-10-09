@@ -3,6 +3,8 @@ import { PageHeader, Section, FilterBar, StatusBadge, EmptyState } from '@/compo
 import { Inbox } from 'lucide-react';
 import { contactDateBounds, validContactDate, CONTACT_DATE_ERROR } from '@/lib/pr/logic';
 import { useCallback, useEffect, useState } from 'react';
+import { can } from '@/lib/access/capabilities';
+import { Unauthorized } from '@/components/ds/unauthorized';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
 import { Button } from '@/components/ui/button';
@@ -87,7 +89,7 @@ export default function PrPage() {
         ...list, ...data.contacts
       ] : data.contacts);
       setCursor(data.nextCursor);
-      if (user?.role === 'admin') {
+      if (can(user, 'pr.approve')) {
         const qp = new URLSearchParams({
           pending: '1'
         });
@@ -109,7 +111,7 @@ export default function PrPage() {
       setError((e as Error).message);
     }
   }, [
-    mine, cycle, user?.role
+    mine, cycle, user
   ]);
   useEffect(() => {
     if (user) {
@@ -212,6 +214,7 @@ export default function PrPage() {
       </Button>
     </div>}
   </Section>);
+  if (!can(user, 'pr.log')) return <Unauthorized />;
   return <main dir="rtl" className="p-6 space-y-5 text-text tabular-nums">
     <PageHeader title="العلاقات العامة" actions={
       <Button
@@ -237,7 +240,7 @@ export default function PrPage() {
         الدورة
         <Input type="month" value={cycle} onChange={e => setCycle(e.target.value)} />
       </label>
-      {user?.role === 'admin' && <label className="flex gap-2 items-center">
+      {can(user, 'pr.approve') && <label className="flex gap-2 items-center">
         <input type="checkbox" checked={mine} onChange={e => setMine(e.target.checked)} />
         تواصلي فقط
       </label>}
@@ -252,7 +255,7 @@ export default function PrPage() {
     {cursor && <Button disabled={busy} onClick={() => load(cursor)}>
       المزيد
     </Button>}
-    {user?.role === 'admin' && <Section title="اتفاقيات مستنية">
+    {can(user, 'pr.approve') && <Section title="اتفاقيات مستنية">
       <label>
         سبب الرفض (اختياري)
         <Input value={reason} onChange={e => setReason(e.target.value)} />

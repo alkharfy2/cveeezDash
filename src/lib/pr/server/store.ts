@@ -1,3 +1,4 @@
+import { can } from '@/lib/access/capabilities';
 import { Timestamp, type Query } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import type { Operator } from '@/lib/api-auth';
@@ -68,11 +69,11 @@ export async function createContact(raw: unknown, op: Operator) {
 }
 export async function listContacts(params: URLSearchParams, op: Operator) {
   let q: Query = getAdminDb().collection('pr_contacts');
-  if (op.role !== 'admin' || params.get('mine') === '1') {
+  if (!can(op.access ?? op, 'pr.approve') || params.get('mine') === '1') {
     q = q.where('createdBy', '==', op.uid);
   }
   if (params.get('pending') === '1') {
-    if (op.role !== 'admin') {
+    if (!can(op.access ?? op, 'pr.approve')) {
       throw new ApiError('قائمة الاتفاقيات للمدير فقط', 403);
     }
     q = q.where('agreement.status', '==', 'pending');
@@ -125,7 +126,7 @@ export async function updateContact(id: string, raw: unknown, op: Operator) {
       };
     }
     else {
-      if (op.role !== 'admin') {
+      if (!can(op.access ?? op, 'pr.approve')) {
         throw new ApiError('الموافقة للمدير فقط', 403);
       }
       if (c.agreement?.status !== 'pending') {

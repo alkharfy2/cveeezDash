@@ -35,6 +35,7 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useQuickCreate } from "@/contexts/QuickCreateContext";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { can } from '@/lib/access/capabilities';
 import { cn } from "@/lib/utils";
 
 // ─── Config Types ────────────────────────────────────────────
@@ -44,6 +45,7 @@ interface SidebarItem {
   icon: LucideIcon;
   href: string;
   roles: string[]; // empty = all roles
+  capability?: string;
   badge?: number;
 }
 
@@ -71,20 +73,20 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
   { id: 'conversations', title: 'sidebar.conversations', items: [
     { id: 'whatsapp',             label: 'whatsapp.title',               icon: MessageCircle,     href: '/dashboard/whatsapp',               roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
     { id: 'whatsapp-broadcast',   label: 'sidebar.whatsapp_broadcast',         icon: Megaphone,         href: '/dashboard/whatsapp-broadcast',     roles: ['admin'] },
-    { id: 'conversations-export',  label: 'sidebar.conversations_export',      icon: FileSpreadsheet,   href: '/dashboard/conversations-export',   roles: ['admin'] },
+    { id: 'conversations-export',  label: 'sidebar.conversations_export',      icon: FileSpreadsheet,   href: '/dashboard/conversations-export',   roles: ['admin'], capability: 'export.conversations' },
   ] },
   { id: 'sales', title: 'sidebar.sales', items: [
-    { id: 'brand-catalog', label: 'sidebar.brand_catalog', icon: ListTodo, href: '/dashboard/brands/catalog', roles: ['admin'] },
-    { id: 'brand-inventory', label: 'sidebar.brand_inventory', icon: ListTodo, href: '/dashboard/brands/inventory', roles: ['admin'] },
-    { id: 'orders', label: 'sidebar.orders', icon: ListTodo, href: '/dashboard/orders', roles: STAFF },
+    { id: 'brand-catalog', label: 'sidebar.brand_catalog', icon: ListTodo, href: '/dashboard/brands/catalog', roles: ['admin'], capability: 'catalog.manage' },
+    { id: 'brand-inventory', label: 'sidebar.brand_inventory', icon: ListTodo, href: '/dashboard/brands/inventory', roles: ['admin'], capability: 'inventory.manage' },
+    { id: 'orders', label: 'sidebar.orders', icon: ListTodo, href: '/dashboard/orders', roles: STAFF, capability: 'orders.view' },
     { id: 'create-task',  label: 'nav.create_task',   icon: PlusCircle,       href: '/dashboard/create-task',    roles: MANAGEMENT },
     { id: 'tasks',        label: 'nav.tasks',        icon: ListTodo,         href: '/dashboard/tasks',          roles: ALL },
     { id: 'my-tasks',     label: 'nav.my_tasks',         icon: CheckSquare,      href: '/dashboard/my-tasks',       roles: ['moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'] },
     { id: 'clients',              label: 'sidebar.clients',              icon: User,              href: '/dashboard/clients',                roles: ['admin', 'team_leader', 'designer_manager', 'moderator_manager'] },
   ] },
   { id: 'team', title: 'sidebar.team', items: [
-    { id: 'pr', label: 'sidebar.pr', icon: Users, href: '/dashboard/pr', roles: STAFF },
-    { id: 'kpi', label: 'sidebar.kpi', icon: BarChart3, href: '/dashboard/kpi', roles: ['admin'] },
+    { id: 'pr', label: 'sidebar.pr', icon: Users, href: '/dashboard/pr', roles: STAFF, capability: 'pr.log' },
+    { id: 'kpi', label: 'sidebar.kpi', icon: BarChart3, href: '/dashboard/kpi', roles: ['admin'], capability: 'kpi.viewTeam' },
     { id: 'moderators-live', label: 'sidebar.moderators_live', icon: Activity,      href: '/dashboard/moderators-live', roles: ALL },
     { id: 'moderator-performance', label: 'sidebar.moderators_cockpit',        icon: UserCheck,         href: '/dashboard/moderator-performance',  roles: ['admin', 'team_leader', 'moderator_manager'] },
     { id: 'quality',               label: 'sidebar.quality',                    icon: Star,              href: '/dashboard/quality',                roles: ['admin', 'team_leader', 'moderator_manager', 'moderator'] },
@@ -95,7 +97,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     { id: 'shifts',     label: 'sidebar.shifts', icon: Calendar,  href: '/dashboard/shifts',     roles: ['admin'] },
   ] },
   { id: 'financial', title: 'sidebar.financial', collapsible: true, defaultCollapsed: true, items: [
-    { id: 'ledger', label: 'دفتر الفلوس (تجريبي)', icon: Wallet, href: '/dashboard/finance/ledger', roles: ['admin'] },
+    { id: 'ledger', label: 'دفتر الفلوس (تجريبي)', icon: Wallet, href: '/dashboard/finance/ledger', roles: ['admin'], capability: 'ledger.view' },
     { id: 'daily-profits', label: 'sidebar.daily_profits', icon: BarChart3, href: '/dashboard/daily-profits', roles: ['admin'] },
     { id: 'accounting',            label: 'sidebar.accounting',   icon: Calculator,        href: '/dashboard/accounting',              roles: ['admin'] },
     { id: 'receivables',           label: 'sidebar.receivables',  icon: AlertTriangle,     href: '/dashboard/receivables',             roles: ['admin'] },
@@ -279,8 +281,8 @@ export function DashboardSidebar() {
   // Filter items by user role
   const filterByRole = useCallback((items: SidebarItem[]) => {
     if (!user?.role) return [];
-    return items.filter(item => item.roles.length === 0 || item.roles.includes(user.role!));
-  }, [user?.role]);
+    return items.filter(item => item.capability ? can(user, item.capability) : item.roles.length === 0 || item.roles.includes(user.role!));
+  }, [user]);
 
   // Check if section is visible to user
   const isSectionVisible = useCallback((section: SidebarSection) => {

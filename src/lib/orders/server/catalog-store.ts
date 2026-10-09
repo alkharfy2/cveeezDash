@@ -1,3 +1,4 @@
+import { can } from '@/lib/access/capabilities';
 import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import type { Operator } from '@/lib/api-auth';
@@ -8,10 +9,10 @@ import { brandAccess } from './brand-common';
 export async function listCatalog(brand: string, op: Operator, all = false) {
   await brandAccess(brand, op);
   const snap = await getAdminDb().collection('brand_catalog').doc(brand).collection('items').get();
-  return snap.docs.map(d => ({ id: d.id, ...serialize(d.data()) } as CatalogItem)).filter(i => all && op.role === 'admin' || i.active && !i.archivedAt).sort((a,b) => a.sortOrder - b.sortOrder);
+  return snap.docs.map(d => ({ id: d.id, ...serialize(d.data()) } as CatalogItem)).filter(i => all && can(op.access ?? op, 'catalog.manage') || i.active && !i.archivedAt).sort((a,b) => a.sortOrder - b.sortOrder);
 }
 export async function saveCatalogItem(brand: string, id: string | undefined, raw: unknown, op: Operator) {
-  await brandAccess(brand, op, true);
+  await brandAccess(brand, op, 'catalog.manage');
   const data = catalogItemSchema.parse(raw);
   if (data.kind !== BRAND_FORMS[brand as OrderBrand].kind) throw new ApiError('نوع الصنف لا يطابق البراند');
   const db = getAdminDb();
@@ -26,7 +27,7 @@ export async function saveCatalogItem(brand: string, id: string | undefined, raw
   return { id: ref.id };
 }
 export async function archiveCatalogItem(brand: string, id: string, op: Operator) {
-  await brandAccess(brand, op, true);
+  await brandAccess(brand, op, 'catalog.manage');
   const ref = getAdminDb().collection('brand_catalog').doc(brand).collection('items').doc(validId(id));
   await getAdminDb().runTransaction(async tx => {
     const old = await tx.get(ref);

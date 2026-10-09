@@ -1,4 +1,6 @@
 'use client';
+import { Unauthorized } from '@/components/ds/unauthorized';
+import { can } from '@/lib/access/capabilities';
 import { useEffect, useState } from 'react';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
@@ -12,7 +14,7 @@ export default function LedgerPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   useEffect(() => {
-    if (user?.role !== 'admin') return;
+    if (!can(user, 'ledger.view')) return;
     let active = true;
     apiFetch('/api/finance/ledger').then(async r => {
       const data = await r.json();
@@ -20,9 +22,9 @@ export default function LedgerPage() {
       if (active) { setReports(data.reports); setClean(data.cleanDays); setDate(data.reports[0]?.date || ''); }
     }).catch(e => { if (active) setError(e.message); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [user?.role]);
+  }, [user]);
   if (!user) return <p role="status">جاري التحميل…</p>;
-  if (user.role !== 'admin') return <p role="alert">ليس لديك صلاحية</p>;
+  if (!can(user, 'ledger.view')) return <Unauthorized />;
   const selected = reports.find(r => r.date === date);
   return <main dir="rtl" className="p-6 space-y-5 text-text">
     <PageHeader title="دفتر الفلوس (تجريبي)" description="مقارنة يومية تراكمية مع إجماليات المهام والطلبات — وضع الظل" />

@@ -1,3 +1,4 @@
+import { can } from '@/lib/access/capabilities';
 import { shadowReceipt } from '@/lib/money/server/receipt';
 import { orderPaymentReceipts } from '@/lib/money/server/order-receipts';
 import { getBrandForm } from './form-store';
@@ -96,8 +97,8 @@ export async function createOrder(raw: unknown, op: Operator) {
       amount: roundMoney(o.firstPayment.amount),
       by: op.uid,
       at: now,
-      verified: op.role === 'admin',
-      ...(op.role === 'admin' ? {
+      verified: can(op.access ?? op, 'payments.verify'),
+      ...(can(op.access ?? op, 'payments.verify') ? {
         verifiedBy: op.uid,
         verifiedAt: now
       } : {})
@@ -246,7 +247,7 @@ export async function listOrders(params: URLSearchParams, op: Operator) {
     assertBrand(user, brand);
     q = q.where('brandId', '==', brand);
   }
-  if (op.role !== 'admin' || params.get('mine') === '1') {
+  if (!can(op.access ?? op, 'orders.manageStatus') || params.get('mine') === '1') {
     q = q.where('involvedUids', 'array-contains', op.uid);
   }
   if (params.get('status')) {
@@ -289,7 +290,7 @@ async function readableOrder(id: string, op: Operator) {
     throw new ApiError('الطلب غير موجود', 404);
   }
   assertBrand(await brandUser(op), o.brandId);
-  if (op.role !== 'admin' && !o.involvedUids?.includes(op.uid)) {
+  if (!can(op.access ?? op, 'orders.manageStatus') && !o.involvedUids?.includes(op.uid)) {
     throw new ApiError('ليس لديك صلاحية', 403);
   }
   return {
@@ -335,7 +336,7 @@ export async function updateOrder(id: string, raw: unknown, op: Operator) {
     let patch: Record<string, unknown>;
     if (action.action === 'status') {
       if (!canChangeStatus(o.kind, o.status, action.to, {
-        admin: op.role === 'admin',
+        admin: can(op.access ?? op, 'orders.manageStatus'),
         creator: o.createdBy === op.uid,
         closer: o.closerUid === op.uid
       })) {
@@ -360,7 +361,7 @@ export async function updateOrder(id: string, raw: unknown, op: Operator) {
       };
     }
     else if (action.action === 'payment') {
-      if (op.role !== 'admin' && o.closerUid !== op.uid) {
+      if (!can(op.access ?? op, 'orders.manageStatus') && o.closerUid !== op.uid) {
         throw new ApiError('تسجيل الدفع للمدير أو القافل', 403);
       }
       const payment = {
@@ -369,8 +370,8 @@ export async function updateOrder(id: string, raw: unknown, op: Operator) {
         id: randomUUID(),
         at: now,
         by: op.uid,
-        verified: op.role === 'admin',
-        ...(op.role === 'admin' ? {
+        verified: can(op.access ?? op, 'payments.verify'),
+        ...(can(op.access ?? op, 'payments.verify') ? {
           verifiedBy: op.uid,
           verifiedAt: now
         } : {})
@@ -389,7 +390,7 @@ export async function updateOrder(id: string, raw: unknown, op: Operator) {
       }
     }
     else if (action.action === 'verify-payment') {
-      if (op.role !== 'admin') {
+      if (!can(op.access ?? op, 'payments.verify')) {
         throw new ApiError('تأكيد الدفع للمدير فقط', 403);
       }
       const payment = o.payments.find((p: {
@@ -420,7 +421,7 @@ export async function updateOrder(id: string, raw: unknown, op: Operator) {
       };
     }
     else {
-      if (op.role !== 'admin') {
+      if (!can(op.access ?? op, 'orders.approve')) {
         throw new ApiError('الموافقة للمدير فقط', 403);
       }
       if (o.conversation || !o.crossSellManual?.requested || o.crossSellManual.approvedBy) {
@@ -490,7 +491,7 @@ export async function updateOrder(id: string, raw: unknown, op: Operator) {
 }
 export async function credentials(id: string, op: Operator) {
   const { o } = await readableOrder(id, op);
-  if (op.role !== 'admin' && o.createdBy !== op.uid) {
+  if (!can(op.access ?? op, 'orders.manageStatus') && o.createdBy !== op.uid) {
     throw new ApiError('بيانات الدخول للمدير أو المنشئ فقط', 403);
   }
   const data = (await getAdminDb().collection('service_credentials').doc(id).get()).data();

@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaff } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { apiError } from '@/lib/orders/server/common';
 import { listCatalog, saveCatalogItem, archiveCatalogItem } from '@/lib/orders/server/catalog-store';
 type Context = { params: Promise<{ brandId: string }> };
 export async function GET(request: NextRequest, context: Context) {
-  const op = await requireStaff(request);
+  const op = await requireCapability(request, 'catalog.view');
   if (op instanceof NextResponse) return op;
   try {
     const { brandId } = await context.params;
@@ -12,7 +12,7 @@ export async function GET(request: NextRequest, context: Context) {
   } catch(e) { return apiError(e); }
 }
 export async function POST(request: NextRequest, context: Context) {
-  const op = await requireStaff(request);
+  const op = await requireCapability(request, 'catalog.manage');
   if (op instanceof NextResponse) return op;
   try {
     const { brandId } = await context.params;

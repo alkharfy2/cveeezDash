@@ -14,7 +14,7 @@ export async function listInventory(brand: string, op: Operator, low = false) {
 }
 export const adjustmentSchema = z.object({ itemId: z.string().min(1), color: z.string().max(100).default(''), size: z.string().max(100).default(''), delta: z.number().int().refine(n => n !== 0), reason: z.enum(['restock', 'adjust']), note: z.string().trim().min(1, 'السبب مطلوب').max(2000) });
 export async function adjustInventory(brand: string, raw: unknown, op: Operator) {
-  await brandAccess(brand, op, true);
+  await brandAccess(brand, op, 'inventory.manage');
   const a = adjustmentSchema.parse(raw);
   if (a.reason === 'restock' && a.delta < 0) throw new ApiError('التوريد يجب أن يكون موجباً');
   const db = getAdminDb();

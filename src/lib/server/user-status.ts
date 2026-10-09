@@ -71,6 +71,12 @@ export async function changeUserStatus(c: UserStatusChange): Promise<UserStatusR
     after: { isActive, archived: !!c.archive },
   });
 
+  return finishUserStatusChange(c, before);
+}
+
+/** Apply the identity and workload effects after an atomic profile/audit write. */
+export async function finishUserStatusChange(c: UserStatusChange, before: Record<string, any>): Promise<UserStatusResult> {
+  const { db, auth, uid, isActive } = c;
   // Identity layer: block (or restore) login at the root.
   try {
     await auth.updateUser(uid, { disabled: !isActive });

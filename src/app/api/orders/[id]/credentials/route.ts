@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaff } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { credentials } from '@/lib/orders/server/store';
 import { apiError } from '@/lib/orders/server/common';
 export async function GET(request: NextRequest, context: {
@@ -7,7 +7,7 @@ export async function GET(request: NextRequest, context: {
     id: string;
   }>;
 }) {
-  const op = await requireStaff(request);
+  const op = await requireCapability(request, 'orders.view');
   if (op instanceof NextResponse) {
     return op;
   }

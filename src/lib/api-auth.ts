@@ -1,5 +1,7 @@
 // Server-side auth guards for /api routes.
 // Verifies the caller is a logged-in operator via their Firebase ID token.
+import { createCapabilityGuard } from '@/lib/access/guard';
+import { type AccessConfig } from '@/lib/access/capabilities';
 import { NextResponse } from 'next/server';
 import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
 import { isFirestoreQuotaError, FIRESTORE_QUOTA_MESSAGE } from '@/lib/firestore-errors';
@@ -15,6 +17,7 @@ export interface Operator {
   uid: string;
   role: string;
   name: string;
+  access?: AccessConfig;
 }
 
 // A 401 from these guards is emitted BEFORE any route side effect (the guard is
@@ -27,7 +30,7 @@ function retryableUnauthorized(error: string): NextResponse {
   return NextResponse.json({ error }, { status: 401, headers: { 'x-auth-retryable': '1' } });
 }
 
-interface GuardUser { role?: string; name?: string; isActive?: boolean }
+interface GuardUser extends AccessConfig { role?: string; name?: string; isActive?: boolean }
 
 // Per-uid memo of the guard fields. These guards run as the first statement of essentially every
 // authenticated API route, so this one document was re-read on every request the dashboard made —
@@ -46,9 +49,9 @@ const GUARD_USER_TTL_MS = 60_000;
  * only render as the generic "الرسالة لم تُرسل", hiding the real cause from everyone.
  * Returns the user data, or a NextResponse the guard must return as-is.
  */
-async function loadUserDoc(uid: string): Promise<GuardUser | NextResponse> {
+async function loadUserDoc(uid: string, fresh = false): Promise<GuardUser | NextResponse> {
   const hit = guardUserCache.get(uid);
-  if (hit && Date.now() - hit.at < GUARD_USER_TTL_MS) return hit.value;
+  if (!fresh && hit && Date.now() - hit.at < GUARD_USER_TTL_MS) return hit.value;
 
   try {
     const snap = await getAdminDb().collection('users').doc(uid).get();
@@ -221,3 +224,12 @@ export async function requireTaskActorOrSecret(request: Request, taskId: string)
 
   return NextResponse.json({ error: 'forbidden' }, { status: 403 });
 }
+
+export function invalidateGuardUser(uid: string) {
+  guardUserCache.delete(uid);
+}
+
+export const requireCapability = createCapabilityGuard({
+  verifyToken: token => getAdminAuth().verifyIdToken(token),
+  loadUser: uid => loadUserDoc(uid),
+});

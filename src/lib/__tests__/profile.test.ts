@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { profileRequestSchema, profileDiff } from '../access/profile';
+assert.throws(() => profileRequestSchema.parse({ changes: { uid: 'spoof' } }));
+assert.throws(() => profileRequestSchema.parse({ changes: { grants: ['unknown'] } }));
+assert.throws(() => profileRequestSchema.parse({ changes: { attendanceProfile: { mode: 'bad' } } }));
+assert.throws(() => profileDiff({ isActive: true }, { isActive: false }));
+for (const key of ['presetId', 'grants', 'revokes', 'allowedBrands', 'services', 'attendanceProfile', 'shiftSchedule', 'payrollPolicyVersion']) assert.throws(() => profileDiff({}, { [key]: ['changed'] }, '  '));
+assert.deepEqual(profileDiff({ name: 'a' }, { name: 'b' }), { name: { before: 'a', after: 'b' } });
+assert.deepEqual(profileDiff({ grants: ['ledger.view'] }, { grants: ['ledger.view'] }), {});
+assert.deepEqual(profileDiff({ isActive: true }, { isActive: false }, 'تعطيل'), { isActive: { before: true, after: false } });
+assert.deepEqual(profileDiff({ unrelated: 'kept' }, { name: 'b' }), { name: { before: null, after: 'b' } });
+console.log('✓ strict profile validation, reason requirements, no-op changes and diff snapshots');

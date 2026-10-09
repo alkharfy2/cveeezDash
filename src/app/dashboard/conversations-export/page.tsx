@@ -1,6 +1,8 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { can } from '@/lib/access/capabilities';
+import { Unauthorized } from '@/components/ds/unauthorized';
 import { useUser, useFirestore } from '@/firebase';
 import { collection, getDocs, query, where } from 'firebase/firestore';
 import { useRouter } from 'next/navigation';
@@ -9,8 +11,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { isActiveUser } from '@/lib/users';
 import { apiFetch } from '@/lib/api-client';
-
-const ALLOWED_ROLES = ['admin'];
 
 function todayStr(): string {
   const d = new Date();
@@ -21,7 +21,6 @@ export default function ConversationsExportPage() {
   const { user, loading: userLoading } = useUser();
   const firestore = useFirestore();
   const router = useRouter();
-  const userRole = (user as { role?: string })?.role;
   const uid = (user as { uid?: string })?.uid;
 
   const [from, setFrom] = useState(todayStr());
@@ -36,12 +35,12 @@ export default function ConversationsExportPage() {
   useEffect(() => {
     if (userLoading) return;
     if (!user) router.push('/login');
-    else if (!ALLOWED_ROLES.includes(userRole || '')) router.push('/dashboard');
-  }, [user, userLoading, userRole, router]);
+    else if (!can(user, 'export.conversations')) router.push('/dashboard');
+  }, [user, userLoading, router]);
 
   // Load staff who reply on WhatsApp (one-time read).
   useEffect(() => {
-    if (!firestore || userRole !== 'admin') return;
+    if (!firestore || !can(user, 'export.conversations')) return;
     let cancelled = false;
     (async () => {
       try {
@@ -60,7 +59,7 @@ export default function ConversationsExportPage() {
       } catch { /* non-fatal — empty list just means "all" */ }
     })();
     return () => { cancelled = true; };
-  }, [firestore, userRole]);
+  }, [firestore, user]);
 
   const toggleMod = (id: string) => setSelectedMods(prev => {
     const n = new Set(prev);
@@ -102,7 +101,7 @@ export default function ConversationsExportPage() {
   if (userLoading) {
     return <div className="flex items-center justify-center min-h-[60vh]"><Loader2 className="h-8 w-8 animate-spin" /></div>;
   }
-  if (!user || !ALLOWED_ROLES.includes(userRole || '')) return null;
+  if (!user || !can(user, 'export.conversations')) return <Unauthorized />;
 
   return (
     <div className="max-w-2xl mx-auto p-4 space-y-4" dir="rtl">

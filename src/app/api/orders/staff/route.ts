@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaff } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { BRAND_FORMS } from '@/lib/orders/brand-forms';
 import { canAccessBrand } from '@/lib/whatsapp/brand-access';
 import { apiError, brandUser } from '@/lib/orders/server/common';
 export async function GET(request: NextRequest) {
-  const op = await requireStaff(request);
+  const op = await requireCapability(request, 'orders.view');
   if (op instanceof NextResponse) {
     return op;
   }

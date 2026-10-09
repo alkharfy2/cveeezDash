@@ -1,3 +1,4 @@
+import { can } from '@/lib/access/capabilities';
 import { NextRequest, NextResponse } from 'next/server';
 import { Timestamp, FieldPath, type Query, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import type { requireOperator } from '@/lib/api-auth';
@@ -34,7 +35,7 @@ export function createConversationExportHandler(deps: {
     try {
       const op = await authorize(req);
       if (op instanceof NextResponse) return op;
-      if (op.role !== 'admin') return NextResponse.json({ error: 'التصدير للأدمن فقط' }, { status: 403 });
+      if (!can(op.access ?? op, 'export.conversations')) return NextResponse.json({ error: 'التصدير للأدمن فقط' }, { status: 403 });
       const body = await req.json();
       const { from, to } = body;
       const channel = getChannelById(body.channelId || 'cveeez');

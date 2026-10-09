@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaff } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { updateContact } from '@/lib/pr/server/store';
 import { apiError } from '@/lib/orders/server/common';
 type Context = {
@@ -8,7 +8,7 @@ type Context = {
   }>;
 };
 export async function PATCH(request: NextRequest, context: Context) {
-  const op = await requireStaff(request);
+  const op = await requireCapability(request, 'pr.log');
   if (op instanceof NextResponse) {
     return op;
   }

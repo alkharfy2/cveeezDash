@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaff } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { createContact, listContacts } from '@/lib/pr/server/store';
 import { apiError } from '@/lib/orders/server/common';
 export async function POST(request: NextRequest) {
-  const op = await requireStaff(request);
+  const op = await requireCapability(request, 'pr.log');
   if (op instanceof NextResponse) {
     return op;
   }
@@ -18,7 +18,7 @@ export async function POST(request: NextRequest) {
   }
 }
 export async function GET(request: NextRequest) {
-  const op = await requireStaff(request);
+  const op = await requireCapability(request, 'pr.log');
   if (op instanceof NextResponse) {
     return op;
   }

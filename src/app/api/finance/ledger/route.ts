@@ -1,11 +1,10 @@
 import { NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { cleanDays, type ReconcileReport } from '@/lib/money/reconcile';
 export async function GET(request: Request) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'ledger.view');
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
     const snap = await getAdminDb().collection('ledger_reconciliation').orderBy('date', 'desc').limit(14).get();
     const reports = snap.docs.map(d => d.data() as ReconcileReport);

@@ -4,6 +4,8 @@ import { PageHeader, FilterBar, DataTable, StatusBadge, MoneyText, EmptyState } 
 import { Inbox } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api-client';
+import { can } from '@/lib/access/capabilities';
+import { Unauthorized } from '@/components/ds/unauthorized';
 import { useUser } from '@/firebase';
 import { BRAND_FORMS } from '@/lib/orders/brand-forms';
 import { OrderFormDialog } from '@/components/orders/order-form-dialog';
@@ -82,8 +84,9 @@ export default function OrdersPage() {
   }, [
     load, user?.uid
   ]);
+  if (!can(user, 'orders.view')) return <Unauthorized />;
   return <main dir="rtl" className="p-6 space-y-5 text-text tabular-nums">
-    <PageHeader title="الطلبات" actions={<Button onClick={() => setOpen(true)}>طلب جديد</Button>} />
+    <PageHeader title="الطلبات" actions={can(user, 'orders.create') && <Button onClick={() => setOpen(true)}>طلب جديد</Button>} />
     <div className="flex gap-3">{brands.map(b => <Link key={b} href={'/dashboard/brands/' + b}>لوحة {BRAND_FORMS[b as keyof typeof BRAND_FORMS].label}</Link>)}</div>
     <FilterBar>
       <label>

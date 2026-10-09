@@ -1,5 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
+import { can } from '@/lib/access/capabilities';
+import { Unauthorized } from '@/components/ds/unauthorized';
 import Link from 'next/link';
 import { useUser } from '@/firebase';
 import { PageHeader, FilterBar, Section, DataTable, MoneyText } from '@/components/ds';
@@ -30,7 +32,7 @@ export function BrandAdmin({ resource }: { resource: Resource }) {
   const [optionsText, setOptionsText] = useState<Record<string, string>>({});
   const [adjust, setAdjust] = useState<{ itemId: string; color: string; size: string; delta: number; reason: 'restock' | 'adjust'; note: string } | null>(null);
   const load = useCallback(async () => {
-    if (user?.role !== 'admin') return;
+    if (!(resource === 'forms' ? user?.role === 'admin' : can(user, resource + '.manage'))) return;
     setBusy(true);
     setError('');
     try {
@@ -45,7 +47,7 @@ export function BrandAdmin({ resource }: { resource: Resource }) {
       }
       if (resource === 'inventory') setStock(data[1].inventory);
     } catch(e) { setError((e as Error).message); } finally { setBusy(false); }
-  }, [user?.role, brand, resource, low]);
+  }, [user, brand, resource, low]);
   useEffect(() => { setDraft(null); setAdjust(null); void load(); }, [load]);
   async function save(data: unknown) {
     setBusy(true);
@@ -64,7 +66,7 @@ export function BrandAdmin({ resource }: { resource: Resource }) {
   }
   const splitOptions = (value: string) => value.split(/[,،]/).map(v => v.trim()).filter(Boolean);
   const listInput = (label: string, key: 'colors' | 'sizes') => <label>{label}<Input value={key === 'colors' ? colorsText : sizesText} onChange={e => (key === 'colors' ? setColorsText : setSizesText)(e.target.value)} /></label>;
-  if (user?.role !== 'admin') return <main dir="rtl" className="p-6">هذه الصفحة للمدير فقط</main>;
+  if (!(resource === 'forms' ? user?.role === 'admin' : can(user, resource + '.manage'))) return <Unauthorized />;
   return <main dir="rtl" className="p-6 space-y-5 text-text">
     <PageHeader title={titles[resource]} actions={<div className="flex gap-3">{(['catalog','forms','inventory'] as const).map(r => <Link key={r} href={'/dashboard/brands/' + r}>{titles[r]}</Link>)}</div>} />
     <FilterBar><label>البراند<select className="block border border-border bg-surface p-2" disabled={busy} value={brand} onChange={e => setBrand(e.target.value as OrderBrand)}>{Object.entries(BRAND_FORMS).map(([id,b]) => <option key={id} value={id}>{b.label}</option>)}</select></label>{resource === 'inventory' && <label><input type="checkbox" checked={low} onChange={e => setLow(e.target.checked)} /> مخزون منخفض (٥ أو أقل)</label>}</FilterBar>

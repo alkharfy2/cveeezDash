@@ -1,3 +1,4 @@
+import { can } from '@/lib/access/capabilities';
 import { getAdminDb } from '../../firebase-admin';
 import { cycleBounds } from '../cycle';
 import { aggregateDaily } from '../aggregate';
@@ -6,15 +7,16 @@ import type { Daily, ReplyEvent, TeamCounters } from './processor';
 export async function cycleReport(cycle: string, viewer: {
   uid: string;
   role: string;
+  access?: import('@/lib/access/capabilities').AccessConfig;
 }, detailUid?: string) {
   cycleBounds(cycle);
   const db = getAdminDb();
-  const users = viewer.role === 'admin' ? (await db.collection('users').where('role', '==', 'moderator').get()).docs : [];
+  const users = can(viewer.access ?? viewer, 'kpi.viewTeam') ? (await db.collection('users').where('role', '==', 'moderator').get()).docs : [];
   const cycleRows = db.collection('kpi_daily').where('cycleKey', '==', cycle);
-  const snapshot = await (viewer.role === 'admin' ? cycleRows : cycleRows.where('uid', '==', viewer.uid)).get();
+  const snapshot = await (can(viewer.access ?? viewer, 'kpi.viewTeam') ? cycleRows : cycleRows.where('uid', '==', viewer.uid)).get();
   const withData = new Set(snapshot.docs.map(d => d.data().uid as string));
   // Active moderators, plus anyone deactivated/archived who still has numbers in this cycle.
-  const roster = viewer.role === 'admin'
+  const roster = can(viewer.access ?? viewer, 'kpi.viewTeam')
     ? users
       .filter(d => (d.data().isActive !== false && !d.data().archivedAt) || withData.has(d.id))
       .map(d => ({ uid: d.id, name: d.data().name || d.id }))
@@ -43,7 +45,7 @@ export async function cycleReport(cycle: string, viewer: {
     aiFirstExcluded: 0,
     placeholders: 0,
   };
-  if (viewer.role === 'admin') {
+  if (can(viewer.access ?? viewer, 'kpi.viewTeam')) {
     for (const doc of snapshot.docs) {
       const row = doc.data();
       if (row.uid !== '_team') {

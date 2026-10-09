@@ -1,4 +1,6 @@
 'use client';
+import { Unauthorized } from '@/components/ds/unauthorized';
+import { can } from '@/lib/access/capabilities';
 import { PageHeader, Section, FilterBar, DataTable, DurationText } from '@/components/ds';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -27,7 +29,7 @@ export default function KpiPage() {
   const [busy, setBusy] = useState(false);
   useEffect(
     () => {
-      if (user?.role !== 'admin') {
+      if (!can(user, 'kpi.viewTeam')) {
         return;
       }
       let live = true;
@@ -56,7 +58,7 @@ export default function KpiPage() {
         live = false;
       };
     },
-    [cycle, user?.role]
+    [cycle, user]
   );
   useEffect(
     () => {
@@ -87,9 +89,8 @@ export default function KpiPage() {
   if (!user) {
     return null;
   }
-  if (user.role !== 'admin') {
-    return <p dir="rtl">هذه الصفحة للمدير فقط
-    </p>;
+  if (!can(user, 'kpi.viewTeam')) {
+    return <Unauthorized />;
   }
   const months: string[] = [];
   const date = new Date(cycleKeyFor(Date.now()) + '-01T00:00:00Z');

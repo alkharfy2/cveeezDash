@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaff } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { updateOrder, getOrder } from '@/lib/orders/server/store';
 import { apiError } from '@/lib/orders/server/common';
 type Context = {
@@ -8,7 +8,7 @@ type Context = {
   }>;
 };
 export async function PATCH(request: NextRequest, context: Context) {
-  const op = await requireStaff(request);
+  const op = await requireCapability(request, 'orders.view');
   if (op instanceof NextResponse) {
     return op;
   }
@@ -20,7 +20,7 @@ export async function PATCH(request: NextRequest, context: Context) {
   }
 }
 export async function GET(request: NextRequest, context: Context) {
-  const op = await requireStaff(request);
+  const op = await requireCapability(request, 'orders.view');
   if (op instanceof NextResponse) {
     return op;
   }
