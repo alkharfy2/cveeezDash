@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=mirror.gcr.io/docker/dockerfile:1.7
 #
 # Production image for the dashboard on the Contabo VPS (see deploy/vps/).
 #
@@ -11,9 +11,13 @@
 # is gated on DOCKER_BUILD=1, which only this Dockerfile sets.
 
 ARG NODE_VERSION=22
+# Base images come from Google's Docker Hub mirror (same official images, same digests): Docker Hub
+# auth timed out from GitHub's runners for hours on Oct-9/10 and blocked every deploy. Override with
+# --build-arg NODE_IMAGE=node to pull straight from Docker Hub.
+ARG NODE_IMAGE=mirror.gcr.io/library/node
 
 # ---------------------------------------------------------------- deps
-FROM node:${NODE_VERSION}-bookworm-slim AS deps
+FROM ${NODE_IMAGE}:${NODE_VERSION}-bookworm-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 # `puppeteer` (devDependency) would download its own ~200MB Chromium on
@@ -22,7 +26,7 @@ ENV PUPPETEER_SKIP_DOWNLOAD=1
 RUN --mount=type=cache,target=/root/.npm npm ci
 
 # ---------------------------------------------------------------- builder
-FROM node:${NODE_VERSION}-bookworm-slim AS builder
+FROM ${NODE_IMAGE}:${NODE_VERSION}-bookworm-slim AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
@@ -51,7 +55,7 @@ ENV DOCKER_BUILD=1 \
 RUN npm run build
 
 # ---------------------------------------------------------------- runner
-FROM node:${NODE_VERSION}-bookworm-slim AS runner
+FROM ${NODE_IMAGE}:${NODE_VERSION}-bookworm-slim AS runner
 WORKDIR /app
 
 # Distro Chromium for the CV PDF/cover-letter renders. launch-browser.ts takes
