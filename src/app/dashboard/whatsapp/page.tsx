@@ -9,6 +9,8 @@ import { Capacitor } from '@capacitor/core';
 import { Loader2, Sparkles, Settings2, Zap, Link2, Image as ImageIcon, Megaphone } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ConversationList, type ConversationItem } from '@/components/whatsapp/conversation-list';
+import { Customer360Panel } from '@/components/inbox/customer-360-panel';
+import { useMediaQuery } from '@/hooks/use-media-query';
 import { ChatPanel } from '@/components/whatsapp/chat-panel';
 import { JumpToConversation } from '@/components/whatsapp/jump-to-conversation';
 import { Button } from '@/components/ui/button';
@@ -164,6 +166,7 @@ export default function WhatsAppInboxPage() {
   const [salesConvsLoading, setSalesConvsLoading] = useState(true);
   const [messengerConvsLoading, setMessengerConvsLoading] = useState(true);
   const [gatewayConvsLoading, setGatewayConvsLoading] = useState(true);
+  const showCustomer360 = useMediaQuery('(min-width: 1280px)');
   const [selectedConv, setSelectedConv] = useState<ConversationItem | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileShowChat, setMobileShowChat] = useState(false);
@@ -1093,7 +1096,9 @@ export default function WhatsAppInboxPage() {
         {/* Conversation List — hidden on mobile when chat is open */}
       <div
         className={cn(
-          'w-full md:w-[350px] lg:w-[390px] xl:w-[410px] border-e border-slate-200/80 dark:border-slate-800/80 shrink-0 bg-white dark:bg-slate-950',
+          'w-full md:w-[350px] lg:w-[390px] border-e border-slate-200/80 dark:border-slate-800/80 shrink-0 bg-white dark:bg-slate-950',
+          // The customer pane takes 320px on xl+; the list gives back 50px so the chat header keeps its room.
+          showCustomer360 && selectedConv ? 'xl:w-[360px]' : 'xl:w-[410px]',
           mobileShowChat ? 'hidden md:flex md:flex-col' : 'flex flex-col'
         )}
       >
@@ -1157,6 +1162,15 @@ export default function WhatsAppInboxPage() {
           channel={selectedConv?.channel || 'cveeez'}
         />
       </div>
+      {showCustomer360 && selectedConv && (
+        <Customer360Panel
+          key={(selectedConv.channel || 'cveeez') + ':' + selectedConv.id}
+          conversationId={selectedConv.id}
+          channel={selectedConv.channel || 'cveeez'}
+          currentOwner={selectedConv.assignedModeratorName || 'غير معين'}
+          userId={userId}
+        />
+      )}
       </div>
 
       {/* Ctrl/Cmd+K jump-to-conversation palette */}

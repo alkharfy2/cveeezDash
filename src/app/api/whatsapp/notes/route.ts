@@ -1,11 +1,10 @@
+import { getAdminDb } from '@/lib/firebase-admin';
+import { loadVisibleConversation } from '@/lib/inbox/conversation-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { getConversationNotes, addConversationNote, deleteConversationNote } from '@/lib/whatsapp-firestore';
 import { requireOperator } from '@/lib/api-auth';
 
-const CONV_COLLECTIONS: Record<string, string> = {
-  cveeez: 'whatsapp_conversations',
-  promptmaster: 'sales_whatsapp_conversations',
-};
+import { NOTES_CONVERSATION_COLLECTIONS as CONV_COLLECTIONS } from '@/lib/inbox/notes-config';
 
 export async function GET(request: NextRequest) {
   const op = await requireOperator(request);
@@ -17,6 +16,8 @@ export async function GET(request: NextRequest) {
   const channel = request.nextUrl.searchParams.get('channel') || 'cveeez';
   const col = CONV_COLLECTIONS[channel] || 'whatsapp_conversations';
   try {
+    const access = await loadVisibleConversation(getAdminDb(), op, conversationId, channel);
+    if ('status' in access) return NextResponse.json({ error: access.status === 403 ? 'غير مصرح بعرض المحادثة' : 'المحادثة غير موجودة' }, { status: access.status });
     const notes = await getConversationNotes(conversationId, col);
     return NextResponse.json({ notes });
   } catch (error) {

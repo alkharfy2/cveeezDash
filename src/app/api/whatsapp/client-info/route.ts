@@ -1,3 +1,5 @@
+import { getAdminDb } from '@/lib/firebase-admin';
+import { loadVisibleConversation } from '@/lib/inbox/conversation-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { getClientForConversation, linkToClient } from '@/lib/whatsapp-firestore';
@@ -19,6 +21,8 @@ export async function GET(request: NextRequest) {
     const channel = request.nextUrl.searchParams.get('channel') || 'cveeez';
     const col = CONV_COLLECTIONS[channel] || 'whatsapp_conversations';
 
+    const access = await loadVisibleConversation(getAdminDb(), op, conversationId, channel);
+    if ('status' in access) return NextResponse.json({ error: access.status === 403 ? 'غير مصرح بعرض المحادثة' : 'المحادثة غير موجودة' }, { status: access.status });
     const result = await getClientForConversation(conversationId, col);
     if (!result) {
       return NextResponse.json({ error: 'المحادثة غير موجودة' }, { status: 404 });
