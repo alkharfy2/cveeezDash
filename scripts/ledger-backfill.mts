@@ -1,8 +1,14 @@
 // Read-only by default. Never run concurrently with live payment writers.
-import { getAdminDb } from '../src/lib/firebase-admin';
-import { shadowReceipt } from '../src/lib/money/server/receipt';
-import { scanQuery, ledgerEpoch } from '../src/lib/money/server/reconcile';
-import { buildEvidenceId, buildMoneyEventId, providerOf } from '../src/lib/money/ledger';
+import * as adminNs from '../src/lib/firebase-admin';
+import * as receiptNs from '../src/lib/money/server/receipt';
+import * as reconcileNs from '../src/lib/money/server/reconcile';
+import * as ledgerNs from '../src/lib/money/ledger';
+// tsx loads src/ as CommonJS: take the exports from the default object (named ESM imports fail).
+const cjs = <T>(ns: T): T => ((ns as { default?: T }).default ?? ns);
+const { getAdminDb } = cjs(adminNs);
+const { shadowReceipt } = cjs(receiptNs);
+const { scanQuery, ledgerEpoch } = cjs(reconcileNs);
+const { buildEvidenceId, buildMoneyEventId, providerOf } = cjs(ledgerNs);
 
 const apply = process.argv.includes('--apply');
 if (process.argv.includes('--dry-run') && apply) throw new Error('Choose --dry-run or --apply');

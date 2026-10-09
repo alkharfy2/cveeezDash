@@ -1,9 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { cert, initializeApp, getApps } from 'firebase-admin/app';
-import { processKpi, type Cursor } from '../src/lib/kpi/server/processor.ts';
-import { KPI_EPOCH_MS } from '../src/lib/kpi/cycle.ts';
-import { getAdminDb } from '../src/lib/firebase-admin.ts';
-import { recordAudit } from '../src/lib/audit/audit-log.ts';
+import type { Cursor } from '../src/lib/kpi/server/processor.ts';
+import * as processorNs from '../src/lib/kpi/server/processor.ts';
+import * as cycleNs from '../src/lib/kpi/cycle.ts';
+import * as adminNs from '../src/lib/firebase-admin.ts';
+import * as auditNs from '../src/lib/audit/audit-log.ts';
+// tsx loads src/ as CommonJS: take the exports from the default object (named ESM imports fail).
+const cjs = <T>(ns: T): T => ((ns as { default?: T }).default ?? ns);
+const { processKpi } = cjs(processorNs);
+const { KPI_EPOCH_MS } = cjs(cycleNs);
+const { getAdminDb } = cjs(adminNs);
+const { recordAudit } = cjs(auditNs);
 
 const apply = process.argv.includes('--apply') && !process.argv.includes('--dry-run');
 if (!getApps().length) {

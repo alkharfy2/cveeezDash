@@ -1,7 +1,13 @@
 // Local command: tsx scripts/brands-migrate.mts. Dry-run is the default.
-import { getAdminDb } from '../src/lib/firebase-admin';
-import { LEGACY_FORM_IDS, FALLBACK_BRANDS } from '../src/lib/brands/registry';
-import { planBrandsMigration, type MigrationSource } from '../src/lib/brands/migration';
+import * as adminNs from '../src/lib/firebase-admin';
+import * as registryNs from '../src/lib/brands/registry';
+import type { MigrationSource } from '../src/lib/brands/migration';
+import * as migrationNs from '../src/lib/brands/migration';
+// tsx loads src/ as CommonJS: take the exports from the default object (named ESM imports fail).
+const cjs = <T>(ns: T): T => ((ns as { default?: T }).default ?? ns);
+const { getAdminDb } = cjs(adminNs);
+const { LEGACY_FORM_IDS, FALLBACK_BRANDS } = cjs(registryNs);
+const { planBrandsMigration } = cjs(migrationNs);
 const apply = process.argv.includes('--apply');
 const db = getAdminDb();
 const sources: MigrationSource[] = [];
