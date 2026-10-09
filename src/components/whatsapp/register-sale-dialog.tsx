@@ -14,8 +14,6 @@ import { Textarea } from '@/components/ui/textarea';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ShoppingCart, Loader2 } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
-import { Timestamp, doc, updateDoc } from 'firebase/firestore';
-import { useFirestore } from '@/firebase';
 import { DELIVERY_POLICY_MESSAGE } from '@/lib/policy-templates';
 import { SALE_PACKAGES } from '@/lib/pricing-config';
 import { isBsuid } from '@/lib/whatsapp/identity';
@@ -85,7 +83,6 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
     }
   }, [open, policySettingLoaded]);
   const { toast } = useToast();
-  const firestore = useFirestore();
 
   const isCustom = packageId === 'custom';
   const selectedPkg = SALE_PACKAGES.find(p => p.id === packageId);
@@ -146,20 +143,18 @@ export function RegisterSaleDialog({ clientName, clientPhone, conversationId, us
         try {
           // phone digits, or the BSUID the dialog was opened with for a username-only customer
           const phoneDigits = isBsuid(clientPhone) ? clientPhone : clientPhone.replace(/\D/g, '');
-          await apiFetch('/api/whatsapp/send', {
+          const policyRes = await apiFetch('/api/whatsapp/send', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               to: phoneDigits,
               type: 'text',
               content: { text: DELIVERY_POLICY_MESSAGE },
-              sentBy: userId,
+              deliveryPolicy: true,
             }),
           });
-          // Mark policySentAt on the conversation to prevent duplicates
-          await updateDoc(doc(firestore, 'whatsapp_conversations', conversationId), {
-            policySentAt: Timestamp.now(),
-          });
+          const policyData = await policyRes.json().catch(() => ({}));
+          if (!policyRes.ok) throw new Error(policyData?.error || 'فشل إرسال سياسة التسليم');
           policyActuallySent = true;
         } catch (policyErr) {
           console.error('Error sending delivery policy:', policyErr);

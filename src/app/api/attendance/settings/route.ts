@@ -48,6 +48,14 @@ export async function POST(request: NextRequest) {
   // التحقق المتقاطع تحت لازم يشوف الإعدادات **المحفوظة** مش الافتراضية: حفظ جزئي
   // (بيبعت حقل واحد بس) كان هيتحقق ضد قيم مش دي اللي هتشتغل فعلاً.
   const current = await getAttendanceSettings();
+  if (body.whatsappCheckInEnabled !== undefined) {
+    if (typeof body.whatsappCheckInEnabled !== 'boolean') {
+      return NextResponse.json({ error: 'bad-whatsapp-check-in' }, { status: 400 });
+    }
+    if (op.role !== 'admin' && body.whatsappCheckInEnabled !== current.whatsappCheckInEnabled) {
+      return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+    }
+  }
   const clean = sanitize(body, current);
   if ('error' in clean) return NextResponse.json({ error: clean.error }, { status: 400 });
 
@@ -69,6 +77,7 @@ function sanitize(
     return Number.isFinite(n) && n >= min && n <= max ? n : null;
   };
 
+  if (b.whatsappCheckInEnabled !== undefined) out.whatsappCheckInEnabled = b.whatsappCheckInEnabled;
   if (b.systemEnabled !== undefined) out.systemEnabled = !!b.systemEnabled;
   if (b.earlyLeaveEnabled !== undefined) out.earlyLeaveEnabled = !!b.earlyLeaveEnabled;
   if (b.slaEnabled !== undefined) out.slaEnabled = !!b.slaEnabled;

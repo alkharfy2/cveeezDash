@@ -462,6 +462,7 @@ export async function saveOutboundMessage(data: {
   sentBy: string;
   clientName?: string;
   aiProvider?: string; // for AI replies: which engine produced it (gemini / diffgemma-fallback / …)
+  deliveryPolicy?: boolean; // Set only by the authenticated delivery-policy send route.
   campaignName?: string; // for broadcast sends: stored in metadata (non-visible), never sent to the client
   /**
    * True for machine-initiated sends (broadcast, scheduled queue, cross-sell). These
@@ -541,6 +542,8 @@ export async function saveOutboundMessage(data: {
       messageCount: FieldValue.increment(1),
       updatedAt: now,
     };
+
+    if (data.deliveryPolicy === true) updateData.policySentAt = now;
 
     // Only a HUMAN reply takes the customer out of the coverage queue. Clearing it on
     // every outbound looked tidy but was a trap: an automated nudge (smart-follow-up,

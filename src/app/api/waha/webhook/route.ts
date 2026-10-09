@@ -1,3 +1,5 @@
+import { optionalWhatsappCheckIn } from '@/lib/attendance/whatsapp-checkin-gate';
+import { getAttendanceSettings } from '@/lib/attendance/settings-service';
 import { NextRequest, NextResponse } from 'next/server';
 import { after } from 'next/server';
 import crypto from 'crypto';
@@ -61,8 +63,9 @@ export async function POST(request: NextRequest) {
     const pay = env.payload as WahaMessagePayload | undefined;
     if (pay && pay.fromMe !== true && pay.isStatus !== true) {
       try {
-        const r = await handleAttendanceInbound(env as WahaWebhookEnvelope<WahaMessagePayload>, pay);
-        if (r.handled) return NextResponse.json({ ok: true, attendance: true });
+        const r = await optionalWhatsappCheckIn(getAttendanceSettings, () =>
+          handleAttendanceInbound(env as WahaWebhookEnvelope<WahaMessagePayload>, pay));
+        if (r?.handled) return NextResponse.json({ ok: true, attendance: true });
         // not a staff check-in → fall through to the customer pipeline
       } catch (e) {
         console.error('[waha-webhook] attendance inbound error', e);

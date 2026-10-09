@@ -599,11 +599,15 @@ service cloud.firestore {
     }
     match /gateway_conversations/{conversationId} {
       allow read: if isGatewayReader();
-      allow write: if false; // Admin SDK only (webhook)
+      allow create, delete: if false;
+      // Inventory-derived client field allow-list is empty; UI mutations already use APIs.
+      allow update: if isGatewayReader() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([]);
     }
     match /gateway_messages/{messageId} {
       allow read: if isGatewayReader();
-      allow write: if false; // Admin SDK only (webhook)
+      allow create, delete: if false;
+      allow update: if false;
     }
     match /gateway_ai_suggestions/{id} {
       allow read: if isGatewayReader();
@@ -633,40 +637,18 @@ service cloud.firestore {
     }
 
     match /whatsapp_conversations/{conversationId} {
-      // القراءة: الأدمن والمودريتور وقائد الفريق
-      // isPiiReader، مش isTeamLeader: بيستثني designer_manager عمداً — نفس
-      // القاعدة المطبقة على قنوات البوابة، اللي مكتوب جنبها إن بيانات العملاء
-      // مالهاش تروح لمديري التصميم. كانت متطبقة على قناة وممنوعة على التانية.
       allow read: if isPiiReader();
-
-      // الإنشاء والتحديث: الأدمن والمودريتور وقائد الفريق
-      allow create, update: if isAuthenticated() && (
-        isAdmin() ||
-        isModerator() ||
-        isTeamLeader()
-      );
-
-      // الحذف: الأدمن فقط
-      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
+      allow create, delete: if false;
+      // Inventory-derived client field allow-list is empty; UI mutations already use APIs.
+      allow update: if isPiiReader() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([]);
     }
 
     // WhatsApp Messages collection (رسائل واتساب)
     match /whatsapp_messages/{messageId} {
-      // القراءة: الأدمن والمودريتور وقائد الفريق
-      // isPiiReader، مش isTeamLeader: بيستثني designer_manager عمداً — نفس
-      // القاعدة المطبقة على قنوات البوابة، اللي مكتوب جنبها إن بيانات العملاء
-      // مالهاش تروح لمديري التصميم. كانت متطبقة على قناة وممنوعة على التانية.
       allow read: if isPiiReader();
-
-      // الإنشاء: الأدمن والمودريتور وقائد الفريق
-      allow create: if isAuthenticated() && (
-        isAdmin() ||
-        isModerator() ||
-        isTeamLeader()
-      );
-
-      // الرسائل لا تُعدّل ولا تُحذف من الكلاينت
-      // الـ Webhook (server-side) بيعدّل الـ status عبر Admin SDK
+      allow create, delete: if false;
+      allow update: if false;
     }
 
     // WhatsApp AI Suggestions (اقتراحات الذكاء الاصطناعي)
@@ -842,19 +824,17 @@ service cloud.firestore {
     // Sales WhatsApp Conversations (محادثات واتساب المبيعات)
     match /sales_whatsapp_conversations/{conversationId} {
       allow read: if isPiiReader();
-      allow create, update: if isAuthenticated() && (
-        isAdmin() || isModerator() || isTeamLeader()
-      );
-      allow delete: if false; // owner rule (Oct 2026): archive/void through the app, never delete
+      allow create, delete: if false;
+      // Inventory-derived client field allow-list is empty; UI mutations already use APIs.
+      allow update: if isPiiReader() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([]);
     }
 
     // Sales WhatsApp Messages (رسائل واتساب المبيعات)
     match /sales_whatsapp_messages/{messageId} {
       allow read: if isPiiReader();
-      allow create: if isAuthenticated() && (
-        isAdmin() || isModerator() || isTeamLeader()
-      );
-      // التعديل عبر Admin SDK (webhook status updates)
+      allow create, delete: if false;
+      allow update: if false;
     }
 
     // ═══════════════════════════════════════════════
@@ -864,13 +844,17 @@ service cloud.firestore {
     // Messenger Conversations (محادثات ماسنجر) — keyed on PSID.
     match /messenger_conversations/{conversationId} {
       allow read: if isPiiReader();
-      // الكتابة عبر Admin SDK فقط (webhook + /api/messenger/*)
+      allow create, delete: if false;
+      // Inventory-derived client field allow-list is empty; UI mutations already use APIs.
+      allow update: if isPiiReader() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([]);
     }
 
     // Messenger Messages (رسائل ماسنجر)
     match /messenger_messages/{messageId} {
       allow read: if isPiiReader();
-      // الإنشاء والتعديل عبر Admin SDK فقط (webhook + send routes)
+      allow create, delete: if false;
+      allow update: if false;
     }
 
     // Messenger AI Suggestions (اقتراحات الذكاء الاصطناعي للماسنجر)

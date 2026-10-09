@@ -61,6 +61,8 @@ export interface CommissionTier {
 export interface AttendanceSettings {
   /** القفل الرئيسي — لو false النظام كله بيتسجّل بس من غير أي خصم. */
   systemEnabled: boolean;
+  /** Legacy WhatsApp attendance interception; opt-in by an admin only. */
+  whatsappCheckInEnabled: boolean;
 
   // الموقع
   locations: OfficeLocation[];
@@ -159,6 +161,7 @@ export interface AttendanceSettings {
 
 export const DEFAULT_ATTENDANCE_SETTINGS: AttendanceSettings = {
   systemEnabled: true,
+  whatsappCheckInEnabled: false,
 
   locations: [],
   maxGpsAccuracyMeters: 200,
@@ -237,6 +240,7 @@ export const DEFAULT_ATTENDANCE_SETTINGS: AttendanceSettings = {
 export function mergeAttendanceSettings(raw: Partial<AttendanceSettings> | null | undefined): AttendanceSettings {
   if (!raw) return { ...DEFAULT_ATTENDANCE_SETTINGS };
   const out = { ...DEFAULT_ATTENDANCE_SETTINGS, ...raw };
+  out.whatsappCheckInEnabled = raw.whatsappCheckInEnabled === true;
   // مصفوفة فاضية = اختيار صريح؛ مصفوفة غير موجودة/غلط = ارجع للافتراضي.
   if (!Array.isArray(raw.lateTiers) || raw.lateTiers.length === 0) out.lateTiers = DEFAULT_ATTENDANCE_SETTINGS.lateTiers;
   if (!Array.isArray(raw.commissionTiers) || raw.commissionTiers.length === 0) out.commissionTiers = DEFAULT_ATTENDANCE_SETTINGS.commissionTiers;

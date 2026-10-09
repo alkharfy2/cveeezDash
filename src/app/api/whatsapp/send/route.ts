@@ -1,3 +1,4 @@
+import { DELIVERY_POLICY_MESSAGE } from '@/lib/policy-templates';
 import { NextRequest, NextResponse } from 'next/server';
 import { isValidRecipient } from '@/lib/whatsapp/identity';
 import {
@@ -45,6 +46,10 @@ export async function POST(request: NextRequest) {
         { error: 'رقم الهاتف غير صالح — يجب أن يكون بصيغة دولية بدون + (مثال: 201012345678)' },
         { status: 400 }
       );
+    }
+
+    if (body.deliveryPolicy !== undefined && (body.deliveryPolicy !== true || type !== 'text' || content?.text !== DELIVERY_POLICY_MESSAGE)) {
+      return NextResponse.json({ error: 'invalid_delivery_policy' }, { status: 400 });
     }
 
     let waMessageId: string;
@@ -151,6 +156,7 @@ export async function POST(request: NextRequest) {
       waMessageId,
       // Identity comes from the verified token — never trust a client-supplied sentBy.
       sentBy: op.uid,
+      deliveryPolicy: body.deliveryPolicy === true,
       clientName,
     });
 

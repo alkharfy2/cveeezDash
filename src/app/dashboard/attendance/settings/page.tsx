@@ -211,6 +211,12 @@ export default function AttendanceSettingsPage() {
             </div>
             <Switch checked={s.systemEnabled} onCheckedChange={(v) => set('systemEnabled', v)} />
           </div>
+          {role === 'admin' && (
+            <div className="flex items-center justify-between rounded-lg border p-4 mt-4">
+              <Label htmlFor="whatsapp-check-in">تفعيل تسجيل الحضور عبر واتساب</Label>
+              <Switch id="whatsapp-check-in" checked={s.whatsappCheckInEnabled} onCheckedChange={(v) => set('whatsappCheckInEnabled', v)} />
+            </div>
+          )}
         </CardContent>
       </Card>
 

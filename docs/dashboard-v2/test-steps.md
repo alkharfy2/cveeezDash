@@ -238,3 +238,15 @@
 | 2 | من حسابك ← **نظرة الفريق** ← دورة `2026-10`. | صف لكل موظفة: درجتها، وتقييمها، وترتيبها، ومؤشراتها، وتطورها، والتنبيهات (مثلًا متوسط الرد فوق الهدف). |
 | 3 | اضغط على اسم موظفة. | بيفتح ملفها. |
 | 4 | «تصدير Excel». | ملف فيه جدول الدورة. |
+
+## Phase 5d — attribution lock and WhatsApp attendance (ق21)
+
+Full browser write inventory: [phase5d-client-writes.md](./phase5d-client-writes.md). Corrections take precedence: each inbox collection has an empty client update allow-list because read/pin actions already use APIs. Do not grant speculative isRead/readAt/pinned fields. Reads are unchanged; no data is deleted.
+
+1. Run offline validation: `npx --no-install tsc --noEmit` and `npm test` (tsx + dependency injection; rules-intent tests do not require Firebase or an emulator).
+2. Owner deploys the frontend and server API code FIRST, with the existing Firestore rules still live.
+3. Verify the LIVE code on all four inbox channels: sending, assignment/transfer/ownership lock, sale registration, read/unread and pin changes. Confirm sender/seller identity is the token user even if request attribution fields are forged. Register an official sale with delivery policy enabled: only a successful send persists policySentAt; failure displays the policy warning without claiming success or re-registering the sale. Gateway sales still skip official delivery policy.
+4. Inspect live browser requests and application logs: no browser message writes or ownership-attribution writes; delivery-policy marker uses /api/whatsapp/send. Wait for old frontend sessions to refresh before restricting writes.
+5. Confirm attendance_settings/config.whatsappCheckInEnabled is false when absent. Known employee messages then follow the normal customer pipeline. As admin, enable the attendance-settings toggle, save, and verify the existing check-in interception still works. Disable it again; allow up to the existing five-minute settings cache TTL across instances. Non-admin attendance managers can save other settings but cannot change this toggle (403 for a changed value).
+6. ONLY AFTER live code verification, the OWNER deploys the updated firestore.rules. Code deploy → live verification → owner rules deploy, in that exact order. No deployment is performed by this implementation.
+7. After rules deploy, verify client message create/update and conversation ownership/assignment/coverage/marker modifications are denied for every inbox collection, including admin clients. Normal server API actions and existing read access continue working. The inventory-derived conversation allow-list is [], so direct isRead writes are also denied; use the existing read API.
