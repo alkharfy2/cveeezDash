@@ -166,7 +166,9 @@ export default function WhatsAppInboxPage() {
   const [salesConvsLoading, setSalesConvsLoading] = useState(true);
   const [messengerConvsLoading, setMessengerConvsLoading] = useState(true);
   const [gatewayConvsLoading, setGatewayConvsLoading] = useState(true);
-  const showCustomer360 = useMediaQuery('(min-width: 1280px)');
+  // Three panes need real room: below 1600px the chat would drop under ~550px (owner, Oct-10),
+  // so smaller screens keep the two-pane inbox and the customer sheet button.
+  const showCustomer360 = useMediaQuery('(min-width: 1600px)');
   const [selectedConv, setSelectedConv] = useState<ConversationItem | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [mobileShowChat, setMobileShowChat] = useState(false);

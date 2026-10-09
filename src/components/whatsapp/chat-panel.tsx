@@ -2052,10 +2052,11 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
           </Button>
         </div>
 
-        {/* Desktop header. Single row at lg+; wraps at md the way the old two-row header did —
-            at 768px the chat pane is only ~420px wide, so `nowrap` would crush the client name
-            to nothing rather than drop the clusters onto a second line. */}
-        <div className="hidden md:flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-3 gap-y-1.5 min-w-0">
+        {/* Desktop header. Always allowed to wrap: the chat pane's width depends on the panes
+            around it (list + «ملف العميل» on xl leave it ~600px), not on the viewport, so a
+            viewport-based `lg:flex-nowrap` crushed the identity cluster and its badges spilled
+            over the buttons (owner screenshot, Oct-10). When it fits, it is still one row. */}
+        <div className="hidden md:flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 min-w-0">
           {/* Left Cluster: Client identity, Avatar, Phone copy, 24h & Brand badge */}
           <div className="flex items-center gap-2.5 min-w-0">
             {showBackButton && (
@@ -2084,11 +2085,14 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               )} title={conversation.status === 'active' ? 'مفتوحة' : conversation.status === 'waiting' ? 'في انتظار' : 'محلولة'} />
             </div>
 
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <h3 className="font-semibold text-sm truncate text-foreground leading-tight">
-                  {conversation.clientName || conversation.clientPhone}
-                </h3>
+            {/* name / phone / badges stacked (flex-col + order) so the identity cluster is as
+                narrow as its longest line, not name+all badges — that is what lets the header
+                stay one row in the two-pane inbox. */}
+            <div className="min-w-0 flex flex-col">
+              <h3 className="font-semibold text-sm truncate text-foreground leading-tight max-w-full">
+                {conversation.clientName || conversation.clientPhone}
+              </h3>
+              <div className="order-3 mt-0.5 flex flex-wrap items-center gap-1">
                 {gatewayBrand ? (
                   <span
                     className={cn('px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 shadow-sm', gatewayBrand.isSeed && gatewayBrand.badgeClass)}
@@ -2147,7 +2151,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   </button>
                 )}
               </div>
-              <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
+              <div className="order-2 flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -2170,6 +2174,9 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             </div>
           </div>
 
+          {/* AI pill + actions move as ONE block: when the pane is narrow the header becomes
+              exactly two rows (identity / controls) instead of three. */}
+          <div className="flex shrink-0 items-center gap-1">
           {/* Middle Cluster: Copilot & AI Toggle Pill.
               `flex` (not `lg:flex`) on purpose: the mobile header is md:hidden, so gating this
               at lg left tablets (768–1023px) with NO AI on/off switch and no Co-Pilot at all. */}
@@ -2199,19 +2206,19 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               ) : aiPaused ? (
                 <>
                   <BotOff className="h-3.5 w-3.5" />
-                  <span className="text-[11px]">AI موقوف</span>
+                  <span className="hidden min-[1700px]:inline text-[11px]">AI موقوف</span>
                 </>
               ) : (
                 <>
                   <Bot className="h-3.5 w-3.5" />
-                  <span className="text-[11px]">AI نشط</span>
+                  <span className="hidden min-[1700px]:inline text-[11px]">AI نشط</span>
                 </>
               )}
             </Button>
           </div>
 
           {/* Right Cluster: Lead Stage, Register Sale, Client Info, More Actions */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             {leadStage ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
@@ -2491,6 +2498,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+          </div>
           </div>
         </div>
       </div>
