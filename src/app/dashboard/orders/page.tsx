@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { PageHeader, FilterBar, DataTable, StatusBadge, MoneyText, EmptyState } from '@/components/ds';
 import { Inbox } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -83,6 +84,7 @@ export default function OrdersPage() {
   ]);
   return <main dir="rtl" className="p-6 space-y-5 text-text tabular-nums">
     <PageHeader title="الطلبات" actions={<Button onClick={() => setOpen(true)}>طلب جديد</Button>} />
+    <div className="flex gap-3">{brands.map(b => <Link key={b} href={'/dashboard/brands/' + b}>لوحة {BRAND_FORMS[b as keyof typeof BRAND_FORMS].label}</Link>)}</div>
     <FilterBar>
       <label>
         البراند

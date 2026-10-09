@@ -1,3 +1,8 @@
+import { getBrandForm } from './form-store';
+import { listCatalog } from './catalog-store';
+import { validateCatalogSelection } from '../catalog';
+import { validateCustomAnswers } from '../forms';
+import { orderStock } from './inventory-store';
 import { randomUUID } from 'node:crypto';
 import { Timestamp, type Query } from 'firebase-admin/firestore';
 import { NextResponse } from 'next/server';
@@ -51,6 +56,29 @@ export async function createOrder(raw: unknown, op: Operator) {
     o.conversation.brandId = conversationBrand(o.conversation.channel, conv.brandId);
     assertBrand(user, o.conversation.brandId);
   }
+  const form = await getBrandForm(o.brandId, op);
+  const catalog = await listCatalog(o.brandId, op);
+  try {
+    if (form) {
+      if (o.formVersion !== form.version) throw new Error('الفورم تغير، أعد فتح الطلب');
+      validateCustomAnswers(o.customAnswers || {}, form);
+    } else if (o.formVersion || Object.keys(o.customAnswers || {}).length) throw new Error('الفورم غير موجود');
+    if (catalog.length || o.items?.some(i => i.catalogItemId) || o.serviceCatalogItemId) {
+      const selected = o.items || [{ catalogItemId: o.serviceCatalogItemId, qty: 1, unitPrice: o.price! }];
+      validateCatalogSelection(selected, catalog, o.discount);
+      if (o.items) for (const item of o.items) {
+        const model = catalog.find(c => c.id === item.catalogItemId)!;
+        item.unitPrice = model.price;
+        item.name = model.name;
+        item.imageUrl = model.images[0];
+      }
+      if (o.service) {
+        const model = catalog.find(c => c.id === o.serviceCatalogItemId)!;
+        o.price = model.price;
+        o.service.packageName = model.name;
+      }
+    }
+  } catch(e) { throw new ApiError((e as Error).message); }
   let amounts;
   try {
     amounts = totals(o);
@@ -106,8 +134,10 @@ export async function createOrder(raw: unknown, op: Operator) {
     crossSell: isCrossSell(o.brandId, o.conversation),
     crossSellManual: !o.conversation ? o.crossSellManual : undefined,
     notes: o.notes || '',
-    answersSnapshot: answersSnapshot(o),
-    formVersion: 1,
+    answersSnapshot: answersSnapshot(o, form || undefined),
+    formVersion: form?.version || 1,
+    customAnswers: o.customAnswers,
+    serviceCatalogItemId: o.serviceCatalogItemId,
     createdBy: op.uid,
   });
   const persist = async (sale?: {
@@ -311,7 +341,9 @@ export async function updateOrder(id: string, raw: unknown, op: Operator) {
       if (!canTransition(o.kind as Kind, o.status, action.to, action.reason)) {
         throw new ApiError('انتقال حالة غير مسموح أو السبب مطلوب');
       }
+      const stockPatch = await orderStock(tx, o, ref.id, action.to, op);
       patch = {
+        ...stockPatch,
         status: action.to,
         ...([
           'cancelled', 'refunded', 'returned'

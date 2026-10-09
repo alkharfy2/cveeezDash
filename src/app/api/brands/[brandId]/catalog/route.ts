@@ -1,0 +1,22 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { requireStaff } from '@/lib/api-auth';
+import { apiError } from '@/lib/orders/server/common';
+import { listCatalog, saveCatalogItem, archiveCatalogItem } from '@/lib/orders/server/catalog-store';
+type Context = { params: Promise<{ brandId: string }> };
+export async function GET(request: NextRequest, context: Context) {
+  const op = await requireStaff(request);
+  if (op instanceof NextResponse) return op;
+  try {
+    const { brandId } = await context.params;
+    return NextResponse.json({ items: await listCatalog(brandId, op, request.nextUrl.searchParams.get('all') === '1') }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch(e) { return apiError(e); }
+}
+export async function POST(request: NextRequest, context: Context) {
+  const op = await requireStaff(request);
+  if (op instanceof NextResponse) return op;
+  try {
+    const { brandId } = await context.params;
+    const data = await request.json();
+    return NextResponse.json(data.action === 'archive' ? await archiveCatalogItem(brandId, data.id, op) : await saveCatalogItem(brandId, data.id, data, op));
+  } catch(e) { return apiError(e); }
+}

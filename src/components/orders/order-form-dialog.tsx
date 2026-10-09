@@ -7,6 +7,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { apiFetch } from '@/lib/api-client';
 import { uploadFile } from '@/lib/storage-service';
 import { BRAND_FORMS, type OrderBrand } from '@/lib/orders/brand-forms';
+import { validateCatalogSelection, type CatalogItem } from '@/lib/orders/catalog';
+import { validateCustomAnswers, type BrandForm } from '@/lib/orders/forms';
 import { methods, orderSchema, totals, answersSnapshot, type OrderInput } from '@/lib/orders/logic';
 export function UploadField({ label, value, onChange, onBusy, onError }: {
   label: string;
@@ -51,6 +53,7 @@ export function UploadField({ label, value, onChange, onBusy, onError }: {
   </label>;
 }
 const emptyItem = () => ({
+  catalogItemId: undefined as string | undefined,
   name: '',
   color: '',
   size: '',
@@ -108,7 +111,23 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
   const [busy, setBusy] = useState(false);
   const [uploads, setUploads] = useState(0);
   const [review, setReview] = useState(false);
+  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [customForm, setCustomForm] = useState<BrandForm | null>(null);
+  const [customAnswers, setCustomAnswers] = useState<Record<string, string>>({});
+  const [serviceCatalogItemId, setServiceCatalogItemId] = useState<string>();
+  const [configLoading, setConfigLoading] = useState(true);
+  const [configError, setConfigError] = useState('');
   const kind = BRAND_FORMS[brand].kind;
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setConfigLoading(true); setConfigError(''); setCatalog([]); setCustomForm(null); setCustomAnswers({}); setServiceCatalogItemId(undefined); setReview(false);
+    setItems([emptyItem()]); setService({ packageName: '', email: '', startDate: '', subscriptionImageUrl: undefined }); setPrice(0); setDiscount(0);
+    Promise.all(['catalog','forms'].map(r => apiFetch('/api/brands/' + brand + '/' + r).then(async response => {
+      const data = await response.json(); if (!response.ok) throw new Error(data.error); return data;
+    }))).then(([c,f]) => { if (active) { setCatalog(c.items); setCustomForm(f.form); } }).catch(e => { if (active) setConfigError(e.message); }).finally(() => { if (active) setConfigLoading(false); });
+    return () => { active = false; };
+  }, [open, brand]);
   useEffect(() => {
     if (!open) {
       return;
@@ -184,7 +203,10 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
     crossSellManual: !conversation && manual ? {
       requested: true
     } : undefined,
-    notes
+    notes,
+    formVersion: customForm?.version,
+    customAnswers,
+    serviceCatalogItemId
   };
   let math = {
     subtotal: 0,
@@ -197,6 +219,11 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
   catch { /* Validation is shown on review. */
   }
   const onUploadBusy = (v: boolean) => setUploads(n => n + (v ? 1 : -1));
+  const validateConfig = () => {
+    if (configLoading || configError) throw new Error(configError || 'جاري تحميل إعدادات البراند');
+    if (customForm) validateCustomAnswers(customAnswers, customForm);
+    if (catalog.length) validateCatalogSelection(kind === 'product' ? items : [{ catalogItemId: serviceCatalogItemId, qty: 1, unitPrice: price }], catalog, discount);
+  };
   const save = async () => {
     setBusy(true);
     setError('');
@@ -207,6 +234,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
           '، '));
       }
       totals(parsed.data);
+      validateConfig();
       const r = await apiFetch('/api/orders', {
         method: 'POST',
         body: JSON.stringify(parsed.data),
@@ -247,6 +275,8 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
           {BRAND_FORMS[brand].label}
         </DialogTitle>
       </DialogHeader>
+      {configLoading && <p role="status">جاري تحميل إعدادات البراند…</p>}
+      {configError && <p role="alert" className="text-destructive">{configError}</p>}
       {error && <p role="alert" className="text-destructive">
         {error}
       </p>}
@@ -256,6 +286,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
           <select
             className="block border rounded p-2"
             value={brand}
+            disabled={uploads > 0 || busy}
             onChange={e => {
               setBrand(e.target.value as OrderBrand);
               setDeposit(undefined);
@@ -296,7 +327,16 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
             </thead>
             <tbody>
               {items.map((item, n) => <tr key={n}>
-                {([
+                {catalog.length > 0 && <>
+                  <td><select aria-label="الموديل" value={item.catalogItemId || ''} onChange={e => {
+                    const model = catalog.find(c => c.id === e.target.value);
+                    setItems(list => list.map((i,idx) => idx === n ? { ...emptyItem(), qty: i.qty, catalogItemId: model?.id, name: model?.name || '', unitPrice: model?.price || 0, imageUrl: model?.images[0], color: model?.colors.length === 1 ? model.colors[0] : '', size: model?.sizes.length === 1 ? model.sizes[0] : '' } : i)); setReview(false);
+                  }}><option value="">اختر الموديل</option>{catalog.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></td>
+                  {(['color','size'] as const).map(k => <td key={k}><select aria-label={k === 'color' ? 'اللون' : 'المقاس'} disabled={!item.catalogItemId || k === 'size' && !!catalog.find(c => c.id === item.catalogItemId)?.colors.length && !item.color} value={item[k]} onChange={e => { setItems(list => list.map((i,idx) => idx === n ? { ...i, [k]: e.target.value, ...(k === 'color' ? { size: '' } : {}) } : i)); setReview(false); }}><option value="">اختر</option>{(catalog.find(c => c.id === item.catalogItemId)?.[k === 'color' ? 'colors' : 'sizes'] || []).map(v => <option key={v}>{v}</option>)}</select></td>)}
+                  <td><Input aria-label="الكمية" type="number" value={item.qty} onChange={e => { setItems(list => list.map((i,idx) => idx === n ? { ...i, qty: Number(e.target.value) } : i)); setReview(false); }} /></td>
+                  <td>{item.unitPrice}</td>
+                </>}
+                {!catalog.length && ([
                   'name', 'color', 'size', 'qty', 'unitPrice'
                 ] as const).map(key => <td key={key}>
                   <Input
@@ -333,10 +373,9 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
             إضافة صنف
           </Button>
         </div> : <div className="grid grid-cols-2 gap-3">
-          {field('الباقة', service.packageName, v => setService(s => ({
-            ...s,
-            packageName: v
-          })))}
+          {catalog.length ? <label>الباقة<select value={serviceCatalogItemId || ''} onChange={e => {
+            const model = catalog.find(c => c.id === e.target.value); setServiceCatalogItemId(model?.id); setService(v => ({ ...v, packageName: model?.name || '', subscriptionImageUrl: model?.images[0] })); setPrice(model?.price || 0); setReview(false);
+          }}><option value="">اختر الباقة</option>{catalog.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label> : field('الباقة', service.packageName, v => setService(s => ({ ...s, packageName: v })))}
           {field('البريد', service.email, v => setService(s => ({
             ...s,
             email: v
@@ -346,7 +385,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
             ...s,
             startDate: v
           })), 'date')}
-          {field('السعر', price, v => setPrice(Number(v)), 'number')}
+          {catalog.length ? <p>السعر: {price}</p> : field('السعر', price, v => setPrice(Number(v)), 'number')}
           <UploadField
             label="صورة الاشتراك"
             value={service.subscriptionImageUrl}
@@ -377,6 +416,9 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
           onChange={setReceipt}
           onBusy={onUploadBusy}
           onError={setError} />
+        {customForm?.questions.map(q => <label key={q.id} className="block space-y-1">{q.label}{q.required && ' *'}
+          {q.type === 'text' ? <Input value={customAnswers[q.id] || ''} onChange={e => { setCustomAnswers(a => ({ ...a, [q.id]: e.target.value })); setReview(false); }} /> : <select value={customAnswers[q.id] || ''} onChange={e => { setCustomAnswers(a => ({ ...a, [q.id]: e.target.value })); setReview(false); }}><option value="">اختر</option>{(q.type === 'yesno' ? ['نعم','لا'] : q.options || []).map(v => <option key={v}>{v}</option>)}</select>}
+        </label>)}
         <fieldset>
           <legend>
             المساعدون (مودريتور نشط)
@@ -409,7 +451,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
           ج
         </p>
         <Button
-          disabled={uploads > 0 || !brands.includes(brand)}
+          disabled={uploads > 0 || configLoading || !!configError || !brands.includes(brand)}
           onClick={() => {
             const parsed = orderSchema.safeParse(input);
             if (!parsed.success) {
@@ -420,6 +462,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
             }
             try {
               totals(input);
+              validateConfig();
               if (amount < 0 || !Number.isFinite(amount)) {
                 throw new Error('مبلغ التحصيل غير صحيح');
               }
@@ -434,7 +477,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
         </Button>
       </div> : <div className="space-y-3">
         <dl>
-          {answersSnapshot(input).map((a, n) => <div key={n} className="flex gap-3">
+          {answersSnapshot(input, customForm || undefined).map((a, n) => <div key={n} className="flex gap-3">
             <dt className="font-semibold">
               {a.label}
               :

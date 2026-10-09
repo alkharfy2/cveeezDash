@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import { catalogItemSchema, validateDiscountCap, validateCatalogSelection } from '../orders/catalog';
+const model = { id: 'shirt', ...catalogItemSchema.parse({ name: 'قميص', kind: 'product', price: 100, maxDiscount: 10, colors: ['أبيض'], sizes: ['M'] }) };
+const item = { catalogItemId: 'shirt', qty: 2, unitPrice: 100, color: 'أبيض', size: 'M' };
+assert.equal(validateDiscountCap([item], [model], 20), 20);
+assert.throws(() => validateDiscountCap([item], [model], 20.01), /الخصم/);
+assert.throws(() => validateDiscountCap([{ qty: 1 }], [model], 0), /الكتالوج/);
+validateCatalogSelection([item], [model], 10);
+assert.throws(() => validateCatalogSelection([{ ...item, unitPrice: 90 }], [model], 0), /سعر/);
+assert.throws(() => validateCatalogSelection([{ ...item, color: 'أحمر' }], [model], 0), /اللون/);
+assert.throws(() => validateCatalogSelection([item], [{ ...model, archivedAt: 'now' }], 0), /غير متاح/);
+assert.equal(catalogItemSchema.safeParse({ ...model, maxDiscount: 101 }).success, false);
+console.log('✓ catalog prices, variants, archived items and discount caps');

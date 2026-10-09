@@ -74,6 +74,8 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     { id: 'conversations-export',  label: 'sidebar.conversations_export',      icon: FileSpreadsheet,   href: '/dashboard/conversations-export',   roles: ['admin'] },
   ] },
   { id: 'sales', title: 'sidebar.sales', items: [
+    { id: 'brand-catalog', label: 'sidebar.brand_catalog', icon: ListTodo, href: '/dashboard/brands/catalog', roles: ['admin'] },
+    { id: 'brand-inventory', label: 'sidebar.brand_inventory', icon: ListTodo, href: '/dashboard/brands/inventory', roles: ['admin'] },
     { id: 'orders', label: 'sidebar.orders', icon: ListTodo, href: '/dashboard/orders', roles: STAFF },
     { id: 'create-task',  label: 'nav.create_task',   icon: PlusCircle,       href: '/dashboard/create-task',    roles: MANAGEMENT },
     { id: 'tasks',        label: 'nav.tasks',        icon: ListTodo,         href: '/dashboard/tasks',          roles: ALL },

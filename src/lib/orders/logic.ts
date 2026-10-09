@@ -1,5 +1,6 @@
 import { cycleBounds } from '../kpi/cycle';
 import { z } from 'zod';
+import type { BrandForm } from './forms';
 import { BRAND_FORMS } from './brand-forms';
 const text = z.string().trim().min(1, 'الحقل مطلوب').max(2000);
 const money = z.number().finite().nonnegative('المبلغ لا يكون سالباً').max(100000000).multipleOf(
@@ -30,6 +31,7 @@ export const orderSchema = z.object({
     landmark: optionalText
   }),
   items: z.array(z.object({
+    catalogItemId: optionalText,
     name: text,
     color: optionalText,
     size: optionalText,
@@ -61,6 +63,9 @@ export const orderSchema = z.object({
   crossSellManual: z.object({
     requested: z.literal(true)
   }).optional(),
+  formVersion: z.number().int().positive().optional(),
+  customAnswers: z.record(z.string().max(2000)).optional(),
+  serviceCatalogItemId: optionalText,
   notes: optionalText,
 }).superRefine((o, ctx) => {
   if (BRAND_FORMS[o.brandId].kind === 'product' && (o.service || o.password || o.price !== undefined)) {
@@ -148,7 +153,7 @@ export function isCrossSell(brandId: string, conversation?: {
 }, approved = false) {
   return conversation ? conversation.brandId !== brandId : approved;
 }
-export function answersSnapshot(o: OrderInput) {
+export function answersSnapshot(o: OrderInput, form?: BrandForm) {
   const answers: {
     label: string;
     value: string;
@@ -199,6 +204,9 @@ export function answersSnapshot(o: OrderInput) {
   add('المساعدون', o.assistUids.join('، '));
   add('طلب بيع متبادل يدوي', o.crossSellManual?.requested ? 'نعم' : undefined);
   add('ملاحظات', o.notes);
+  if (form && form.version === o.formVersion) {
+    for (const q of form.questions) add(q.label, o.customAnswers?.[q.id]);
+  }
   return answers;
 }
 export function involvedUids(closerUid: string, assistUids: string[]) {

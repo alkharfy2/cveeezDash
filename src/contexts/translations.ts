@@ -2,6 +2,8 @@ export type Language = 'ar' | 'en';
 
 export const translations: Record<Language, Record<string, string>> = {
   ar: {
+    'sidebar.brand_catalog': 'الكتالوج',
+    'sidebar.brand_inventory': 'المخزون',
     'sidebar.orders': 'الطلبات',
     'sidebar.pr': 'العلاقات العامة',
     // Navigation
@@ -435,6 +437,8 @@ export const translations: Record<Language, Record<string, string>> = {
     'sidebar.collapse': 'تصغير القائمة',
   },
   en: {
+    'sidebar.brand_catalog': 'Catalog',
+    'sidebar.brand_inventory': 'Inventory',
     'sidebar.orders': 'Orders',
     'sidebar.pr': 'Public relations',
     // Navigation
