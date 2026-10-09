@@ -37,6 +37,8 @@ const originalLoad = (Module as unknown as { _load: (...a: unknown[]) => unknown
   request: string,
   ...rest: unknown[]
 ) {
+  // Shared policy is covered separately; this suite captures runtime state and transport effects.
+  if (request.endsWith('ai-policy-gate')) return { canAiAutoReply: async () => ({ allowed: true }) };
   if (request.includes('firebase-admin/firestore')) {
     return { FieldValue: { arrayUnion: (...entries: unknown[]) => ({ __arrayUnion: entries }) }, Timestamp: { now: () => ({ __ts: true, toMillis: () => Date.now() }) } };
   }
@@ -60,6 +62,10 @@ const originalLoad = (Module as unknown as { _load: (...a: unknown[]) => unknown
     };
     return {
       getAdminDb: () => ({
+        runTransaction: async (body: (tx: unknown) => Promise<unknown>) => body({
+          get: async () => ({ exists: !!convDoc, data: () => convDoc }),
+          update: (_ref: unknown, patch: Record<string, unknown>) => { convPatches.push(patch); },
+        }),
         collection: (name: string) => ({ doc: () => (name === 'funnel_locks' ? lockRef : convRef) }),
       }),
     };

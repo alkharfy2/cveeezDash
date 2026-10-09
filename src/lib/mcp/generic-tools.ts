@@ -1,4 +1,11 @@
+import { assignConversation } from '@/lib/whatsapp/assign';
 import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
+
+function isConversationAssignment(collection: string, parentPath: string | undefined, data: Record<string, unknown>): boolean {
+  return !parentPath && ['whatsapp_conversations', 'sales_whatsapp_conversations', 'gateway_conversations', 'messenger_conversations'].includes(collection)
+    && (typeof data.assignedModerator === 'string' || data.assignedModerator === null);
+}
+
 /**
  * Layer B — generic ("power") MCP tools: schema discovery, arbitrary reads and,
  * for the admin server only, arbitrary writes.
@@ -951,7 +958,22 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
         if (id) {
           const ref = colRef.doc(assertDocId(id));
           try {
-            await ref.create(payload);
+            if (isConversationAssignment(collection, parentPath, payload)) {
+              const result = await (async () => {
+                const assignmentDb = db;
+                const assignmentParams: import('@/lib/whatsapp/assign').AssignmentParams = { collection, conversationId: ref.id, to: payload.assignedModerator as string | null, name: payload.assignedModeratorName as string | undefined, reason: 'mcp' };
+                return assignmentDb.runTransaction(async tx => {
+                  const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
+                  const currentSnap = await tx.get(assignmentRef);
+                  const callerPatch: Record<string, unknown> = payload;
+                  const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
+                  const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx, createIfMissing: true });
+                  if (!currentSnap.exists) tx.set(assignmentRef, { ...facts, ...(result.changed ? result.ownershipFields : {}) }, { merge: true });
+                  return result;
+                });
+              })();
+              if (!result.changed) throw new McpToolError(result.reason === 'already_exists' ? 'Document already exists' : result.reason);
+            } else await ref.create(payload);
           } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
             if (/already exists/i.test(msg)) {
@@ -964,7 +986,24 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
           return { created: true, id: ref.id, path: ref.path, collection: meta.name };
         }
 
-        const ref = await colRef.add(payload);
+        let ref;
+        if (isConversationAssignment(collection, parentPath, payload)) {
+          ref = colRef.doc();
+          const result = await (async () => {
+            const assignmentDb = db;
+            const assignmentParams = { collection, conversationId: ref.id, to: payload.assignedModerator as string | null, name: payload.assignedModeratorName as string | undefined, reason: 'mcp' };
+            return assignmentDb.runTransaction(async tx => {
+              const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
+              const currentSnap = await tx.get(assignmentRef);
+              const callerPatch: Record<string, unknown> = payload;
+              const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
+              const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx, createIfMissing: true });
+              tx.set(assignmentRef, { ...facts, ...(result.changed ? result.ownershipFields : {}) }, { merge: true });
+              return result;
+            });
+          })();
+          if (!result.changed) throw new McpToolError(result.reason);
+        } else ref = await colRef.add(payload);
         return { created: true, id: ref.id, path: ref.path, collection: meta.name };
       }),
   );
@@ -1040,7 +1079,23 @@ export function registerGenericTools(server: McpServer, role: McpRole): void {
         };
         withDefault(payload, meta, 'updatedAt', Timestamp.now());
 
-        if (doMerge) {
+        if (isConversationAssignment(collection, parentPath, payload)) {
+          // Assignment writes preserve all existing data even when the old generic replace switch is supplied.
+          const result = await (async () => {
+            const assignmentDb = getAdminDb();
+            const assignmentParams = { collection, conversationId: id, to: payload.assignedModerator as string | null, name: payload.assignedModeratorName as string | undefined, reason: 'mcp' };
+            return assignmentDb.runTransaction(async tx => {
+              const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
+              const currentSnap = await tx.get(assignmentRef);
+              const callerPatch: Record<string, unknown> = payload;
+              const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
+              const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx });
+              if (currentSnap.exists) tx.update(assignmentRef, { ...facts, ...(result.changed ? result.ownershipFields : {}) });
+              return result;
+            });
+          })();
+          if (!result.changed) throw new McpToolError(result.reason);
+        } else if (doMerge) {
           await ref.set(payload, { merge: true });
         } else {
           await ref.set(payload);

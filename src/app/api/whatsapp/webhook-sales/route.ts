@@ -1,3 +1,4 @@
+import { canAiAutoReply } from '@/lib/whatsapp/ai-policy-gate';
 import { NextRequest, NextResponse, after } from 'next/server';
 import crypto from 'crypto';
 import {
@@ -173,7 +174,7 @@ export async function POST(request: NextRequest) {
       });
 
       // PromptMaster AI: drafts a suggestion for the moderator. Auto-send is OFF unless the
-      // owner enables it in whatsapp_settings/ai_sales.
+      // official PromptMaster policy is suggestion-only even if a legacy switch is enabled.
       after(async () => {
         try {
           const settings = await getSalesAISettings();
@@ -196,7 +197,8 @@ export async function POST(request: NextRequest) {
             suggestedAction: aiResponse.suggestedAction,
           });
 
-          if (settings.autoSendEnabled && aiResponse.shouldAutoSend && aiResponse.confidence >= 0.85) {
+          if (settings.autoSendEnabled && aiResponse.shouldAutoSend && aiResponse.confidence >= 0.85
+            && (await canAiAutoReply({ lineId: 'promptmaster', conversation: {}, nowMs: Date.now() })).allowed) {
             // Read the thread from the collection it actually lives in. This used to read
             // `whatsapp_sales_conversations` — a collection that does not exist — so the
             // window check always failed and auto-send could never fire.

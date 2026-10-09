@@ -1,3 +1,4 @@
+import { assignConversation } from './assign';
 import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 // إعادة توزيع محادثات الموظفين اللي مبقوش شغالين.
 //
@@ -211,7 +212,7 @@ export async function reassignOrphanedConversations(opts: {
   if (!opts.dryRun) {
     for (let i = 0; i < plan.length; i += 400) {
       const chunk = plan.slice(i, i + 400);
-      const batch = db.batch();
+
       for (const { cand, to, toName } of chunk) {
         const patch: Record<string, unknown> = {
           ...assignmentLogFields(to, 'orphan'),
@@ -238,10 +239,22 @@ export async function reassignOrphanedConversations(opts: {
           patch.ownerLockedAt = Timestamp.now();
           patch.ownerLockedReason = 'owner_inactive_reassign';
         }
-        batch.set(db.collection(cand.collection).doc(cand.id), patch, { merge: true });
+        const result = await (async () => {
+          const assignmentDb = db;
+          const assignmentParams: import('@/lib/whatsapp/assign').AssignmentParams = { collection: cand.collection, conversationId: cand.id, to, name: toName, reason: 'orphan', transferLock: true, guard: c => (c.ownerLocked && c.ownerModerator ? c.ownerModerator : c.assignedModerator || '(بلا صاحب)') === cand.owner };
+          return assignmentDb.runTransaction(async tx => {
+            const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
+            const currentSnap = await tx.get(assignmentRef);
+            const callerPatch: Record<string, unknown> = patch;
+            const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
+            const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx });
+            if (currentSnap.exists && result.changed) tx.update(assignmentRef, { ...facts, ...(result.changed ? result.ownershipFields : {}) });
+            return result;
+          });
+        })();
+        if (result.changed) written++;
       }
-      await batch.commit();
-      written += chunk.length;
+
     }
   }
 

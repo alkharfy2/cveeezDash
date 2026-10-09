@@ -1,0 +1,69 @@
+Phase 5c fix5 — per-item summary
+
+1. Single-write API: transaction calls return ownershipFields and append the existing assignment log to that patch without writing the conversation. Each caller merges its one conversation write. Non-transaction calls retain the one-write convenience wrapper. distribution_state remains a different document written inside the planner. All 27 direct callers audited below.
+
+2. Facts classification: TRANSFER facts require changed. MESSAGE / ESCALATION / RESET facts persist independently of ownership refusal. Each caller classification is below.
+
+1. src/app/api/cron/ai-distribution/route.ts — AI handback
+   Single conversation write: tx.update(assignmentRef). TRANSFER: coverage reset and escalation transfer history only on changed.
+2. src/lib/whatsapp/escalation-transfer.ts — shift-escalation moveIfStillWaiting
+   Single conversation write: tx.update(assignmentRef). TRANSFER: attempts/history/timestamps/coverage only on changed; guard refusal writes nothing.
+3. src/lib/funnel/reset-test.ts — funnel/reset-test route
+   Single conversation write: tx.update(assignmentRef). RESET: all test-state/coverage/escalation resets always, ownership only on changed; money safety recheck precedes writes.
+4. src/app/api/messenger/conversations/route.ts — manual assignment
+   Single conversation write: tx.update(assignmentRef). BOOKKEEPING: updatedAt always; TRANSFER: buyer lock only on changed.
+5. src/app/api/waha/conversations/route.ts — manual assignment
+   Single conversation write: tx.update(assignmentRef). BOOKKEEPING: updatedAt always; TRANSFER: buyer lock only on changed.
+6. src/app/api/whatsapp/conversations/route.ts — transferFromAi release
+   Single conversation write: wrapper tx.update(ref). OWNERSHIP ONLY: wrapper performs one write on changed.
+7. src/app/api/whatsapp/webhook/handlers/ai-handler.ts — experiment disabled release
+   Single conversation write: wrapper tx.update(ref). OWNERSHIP ONLY: wrapper performs one write on changed.
+8. src/app/api/whatsapp/webhook/handlers/ai-handler.ts — experiment AI assignment
+   Single conversation write: wrapper tx.update(ref). OWNERSHIP ONLY: wrapper performs one write on changed.
+9. src/lib/funnel/runtime.ts — persistState
+   Single conversation write: tx.update(assignmentRef). RESET/MESSAGE/ESCALATION: funnel state facts always; ownership only on changed.
+10. src/lib/gateway/save.ts — outbound existing conversation
+   Single conversation write: tx.set(convRef, mergedPatch, { merge: true }). MESSAGE: lastMessage*, count, firstModeratorReplyAt and reply-driven coverage always; ownership only on changed.
+11. src/lib/gateway/save.ts — outbound new conversation
+   Single conversation write: tx.set(convRef, mergedCreate, { merge: true }). MESSAGE/CREATE: facts always; human sender ownership and log merged on changed.
+12. src/lib/gateway/save.ts — assignGatewayConversation
+   Single conversation write: tx.update(assignmentRef). TRANSFER: coverage reset only on changed.
+13. src/lib/mcp/generic-tools.ts — create_document explicit id
+   Single conversation write: tx.set(assignmentRef, mergedFacts, { merge: true }). CREATE: caller payload facts when missing; ownership only on changed.
+14. src/lib/mcp/generic-tools.ts — create_document generated id
+   Single conversation write: tx.set(assignmentRef, mergedFacts, { merge: true }). CREATE: caller payload facts always; ownership only on changed.
+15. src/lib/mcp/generic-tools.ts — update_document
+   Single conversation write: tx.update(assignmentRef). RESET/EDIT: requested non-ownership payload facts always for existing document; ownership only on changed.
+16. src/lib/mcp/write-tools.ts — assign_conversation
+   Single conversation write: tx.update(assignmentRef). TRANSFER: assignment bookkeeping only on changed.
+17. src/lib/server/ownership-handoff-guard.ts — transferIfStillReleasable
+   Single conversation write: tx.update(assignmentRef). TRANSFER: provenance and coverage only on changed; failed guard writes nothing.
+18. src/lib/whatsapp/ai-handoff.ts — ai-handler customer escalation
+   Single conversation write: tx.update(conversationRef). ESCALATION: needsCoverage, coverageSince, escalated, reason and timestamp always, even locked; ownership only on changed.
+19. src/lib/whatsapp/ai-policy-gate.ts — AI refusal handback
+   Single conversation write: tx.update(conversationRef). TRANSFER: coverage reset only on changed; unsuccessful handback uses a separate transaction with one coverage-set update.
+20. src/lib/whatsapp/conversations.ts — assignModerator
+   Single conversation write: tx.update(ref). TRANSFER: coverage reset and authorized buyer-lock transfer only on changed.
+21. src/lib/whatsapp/conversations.ts — assignToAi
+   Single conversation write: tx.update(conversationRef). TRANSFER: coverage reset only on changed.
+22. src/lib/whatsapp/conversations.ts — lockOwnership
+   Single conversation write: tx.update(assignmentRef). TRANSFER/LOCK: buyer ownership, coverage and lock provenance only on changed.
+23. src/lib/whatsapp/distribution.ts — autoAssignConversation human
+   Single conversation write: tx.update(conversationRef). TRANSFER: coverage reset only on changed; distribution_state is a separate document.
+24. src/lib/whatsapp/distribution.ts — autoAssignConversation AI fallback
+   Single conversation write: tx.update(assignmentRef). TRANSFER: takeover timestamp only on changed.
+25. src/lib/whatsapp/manual-assignment.ts — manager transfer
+   Single conversation write: tx.update(assignmentRef). TRANSFER: provenance, coverage and buyer-lock transfer only on changed.
+26. src/lib/whatsapp/messages.ts — official outbound human takeover
+   Single conversation write: tx.update(assignmentRef). MESSAGE: lastMessage*, messageCount, firstReply and reply-driven coverage always; ownership only on changed.
+27. src/lib/whatsapp/reassign-orphaned.ts — inactive-owner sweep
+   Single conversation write: tx.update(assignmentRef). TRANSFER: former-owner provenance, buyer lock and coverage reset only on changed.
+
+Delegated callers: ownership-handoff cron -> transferIfStillReleasable; shift-escalation cron -> moveIfStillWaiting; funnel/reset-test -> resetFunnelTestConversation; admin/set-user-active -> orphan sweep; distributeOfficialInbound -> autoAssignConversation; official assign/transfer routes -> assignModerator/handleManualAssignment.
+
+3. Funnel ق48: shouldFunnelHandle and gated sends share isFunnelPaymentExempt (awaiting payment, awaiting payment review/receipt acknowledgement, confirmed payment/delivery). A policy refusal logs and returns null; delivery skips sending and saving nonexistent messages. canAiAutoReply retains best-effort human handback. AI-held conversations still cannot auto-reply outside 00:00–09:00 or with active humans. PromptMaster stays suggestion-only.
+
+4. Funnel reset: state clear commits even if buyer lock refuses AI ownership; related escalation cleanup runs afterward. Money and existence safeguards are rechecked in the transaction. No data deletion.
+
+Validation: npx tsc --noEmit PASS. npm test: 45/55 passed; 10 suites blocked by esbuild spawn EPERM. All 10 blocked suites PASS after TypeScript compilation and ordinary Node execution (normal imports, DI, no Module._load/require.cache hooks). New strict fixture rejects duplicate document writes and reads after writes; covers gateway existing/new, shift transfer/refusal, handoff guard refusal, locked ai-handler escalation, locked funnel reset, payment safety, and receipt/payment/delivery send at 02:00 with an active human.
+No commit, push, install, Firebase command or network. Temporary fix5 files/folder removed; pre-existing .tmp-fix4 retained.

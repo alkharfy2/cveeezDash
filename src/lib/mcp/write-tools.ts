@@ -1,3 +1,4 @@
+import { assignConversation } from '../whatsapp/assign';
 import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 /**
  * Layer A — purpose-built WRITE tools. Registered on the **admin** MCP server only.
@@ -583,7 +584,7 @@ export function registerWriteTools(server: McpServer): void {
       title: 'Assign an inbox conversation to a moderator',
       description:
         'Sets the assigned moderator on a conversation in any of the four inbox channels. ' +
-        'WARNING: this is a raw field write. It does NOT run the brand-access checks the dashboard distribution logic runs, so it can hand a thread to a moderator whose `allowedBrands` does not include that brand — they may then be unable to see or reply to it. Verify the moderator is scoped to the right brand before assigning. ' +
+        'Uses the unified transactional assignment writer, including brand-access and buyer-lock checks and assignment history. ' +
         'It also sends no notification: the moderator will not be told they were assigned.',
       inputSchema: {
         channel: z.enum(CHANNEL_ENUM).describe(CHANNEL_DESCRIPTION),
@@ -611,7 +612,20 @@ export function registerWriteTools(server: McpServer): void {
           changes.assignedToAi = false;
         }
         assertFieldsWritable(meta, changes);
-        await ref.set({ ...changes, updatedAt: Timestamp.now(), ...assignmentLogFields(assignedModerator, 'mcp') }, { merge: true });
+        const result = await (async () => {
+          const assignmentDb = db();
+          const assignmentParams: import('@/lib/whatsapp/assign').AssignmentParams = { collection, conversationId, to: assignedModerator, name: moderatorName, reason: 'mcp' };
+          return assignmentDb.runTransaction(async tx => {
+            const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
+            const currentSnap = await tx.get(assignmentRef);
+            const callerPatch: Record<string, unknown> = { ...changes, updatedAt: Timestamp.now() };
+            const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
+            const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx });
+            if (currentSnap.exists && result.changed) tx.update(assignmentRef, { ...facts, ...(result.changed ? result.ownershipFields : {}) });
+            return result;
+          });
+        })();
+        if (!result.changed) throw new McpToolError(result.reason);
 
         return {
           channel,
@@ -619,7 +633,6 @@ export function registerWriteTools(server: McpServer): void {
           assignedTo: { uid: assignedModerator, name: moderatorName },
           conversation: await readBack(ref, meta),
           warnings: [
-            'Brand-access (allowedBrands) was NOT checked — confirm this moderator is scoped to this brand, or the thread will be invisible to them.',
             'No notification was sent to the moderator.',
           ],
         };

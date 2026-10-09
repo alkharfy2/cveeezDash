@@ -1,3 +1,4 @@
+import { assignConversation } from './assign';
 import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 import { getDb, normalizePhone, stripPlus, Timestamp, FieldValue, type MessageContent } from './db';
 import { getMessagePreview, mimeToExtension, stripUndefined, parseMessageContent } from './message-helpers';
@@ -744,8 +745,21 @@ export async function saveOutboundMessage(data: {
       }
     }
 
-    await convRef.update({ ...updateData, ...(typeof updateData.assignedModerator === 'string'
-      ? assignmentLogFields(updateData.assignedModerator, 'manual', sb) : {}) });
+    if (typeof updateData.assignedModerator === 'string') {
+      const result = await (async () => {
+        const assignmentDb = db;
+        const assignmentParams: import('@/lib/whatsapp/assign').AssignmentParams = { collection: line.conversations, conversationId, to: sb, name: sentByName, reason: 'manual', by: sb, guard: c => !c.assignedModerator || c.assignedModerator === 'AI' };
+        return assignmentDb.runTransaction(async tx => {
+          const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
+          const currentSnap = await tx.get(assignmentRef);
+          const callerPatch: Record<string, unknown> = updateData;
+          const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
+          const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx });
+          if (currentSnap.exists) tx.update(assignmentRef, { ...facts, ...(result.changed ? result.ownershipFields : {}) });
+          return result;
+        });
+      })();
+    } else await convRef.update(updateData);
   } else {
     await convRef.set({
       clientName: data.clientName || '',

@@ -1,3 +1,4 @@
+import { canAiAutoReply } from '../whatsapp/ai-policy-gate';
 // Gateway AI co-pilot (suggestion-only, D1). Mirrors messenger/ai-suggestion.ts on gateway_*
 // collections, BRAND-GATED (B2, runtime-aware) and cost-guarded. Reuses the PURE generateAutoReply
 // (NOT scheduleAiProcessing — Phase-0 review A1). Never auto-sends.
@@ -257,6 +258,7 @@ export async function generateAndSaveGatewaySuggestion(
         conversationId,
         confidence: result.confidence,
         runtimeBrands,
+        conversation: convData || {},
       });
       if (!decision.allowed) {
         console.log(`[gateway-autosend] holding as suggestion for ${conversationId}: ${decision.reason}`);
@@ -285,6 +287,7 @@ export async function generateAndSaveGatewaySuggestion(
       const { saveGatewayOutboundMessage } = await import('./save');
       let providerMessageId: string | null = null;
       try {
+        if (!(await canAiAutoReply({ conversationId, collection: 'gateway_conversations', brand: brandId, conversation: convData || {}, nowMs: Date.now(), runtimeBrands })).allowed) return;
         providerMessageId = await sendWahaText(channelNumberId, address, result.reply);
       } catch (sendErr) {
         await recordGatewayAutoSendFailure(channelNumberId);

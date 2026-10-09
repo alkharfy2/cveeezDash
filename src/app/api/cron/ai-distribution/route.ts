@@ -1,3 +1,4 @@
+import { assignConversation } from '@/lib/whatsapp/assign';
 import { NextRequest, NextResponse } from 'next/server';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -56,22 +57,26 @@ export async function GET(req: NextRequest) {
       const next = await findBestModerator(line.brand, line.conversations);
       if (!next || next.isAi) break; // nobody on shift for this brand yet
 
-      const moved = await db.runTransaction(async (tx) => {
-        const snap = await tx.get(doc.ref);
-        const c = snap.data();
-        if (!c || c.assignedToAi !== true || c.lastMessageDirection !== 'inbound' || isLocked(c)) return false;
-        tx.update(doc.ref, {
-          ...moderatorAssignmentFields(next.id, next.name, 'ai_handback'),
-          aiHandbackAt: Timestamp.now(),
-          escalationHistory: FieldValue.arrayUnion({
-            from: 'AI',
-            to: next.id,
-            at: Timestamp.now(),
-            reason: `ai_handback:${ai.reason}`,
-          }),
+      const result = await (async () => {
+        const assignmentDb = db;
+        const assignmentParams: import('@/lib/whatsapp/assign').AssignmentParams = { collection: line.conversations, conversationId: doc.id, to: next.id, name: next.name, reason: 'ai_handback', guard: c => c.assignedToAi === true && c.lastMessageDirection === 'inbound' && !isLocked(c) };
+        return assignmentDb.runTransaction(async tx => {
+          const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
+          const currentSnap = await tx.get(assignmentRef);
+          const callerPatch: Record<string, unknown> = {
+            ...moderatorAssignmentFields(next.id, next.name, 'ai_handback'),
+            aiHandbackAt: Timestamp.now(),
+            escalationHistory: FieldValue.arrayUnion({
+              from: 'AI', to: next.id, at: Timestamp.now(), reason: `ai_handback:${ai.reason}`,
+            }),
+          };
+          const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
+          const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx });
+          if (currentSnap.exists && result.changed) tx.update(assignmentRef, { ...facts, ...(result.changed ? result.ownershipFields : {}) });
+          return result;
         });
-        return true;
-      });
+      })();
+      const moved = result.changed;
       if (!moved) continue;
 
       const clientName = (data.clientName as string) || (data.clientPhone as string) || 'عميل';

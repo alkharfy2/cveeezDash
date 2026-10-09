@@ -1,3 +1,5 @@
+import { canAiAutoReply } from '../whatsapp/ai-policy-gate';
+import { isAiNightWindow } from '../whatsapp/ai-policy';
 /**
  * GATEWAY AUTO-SEND — letting the AI reply by itself on WAHA (moderators' personal numbers).
  *
@@ -39,7 +41,7 @@ const HALT_DURATION_MS = 6 * 60 * 60 * 1000;
 /** Drafts below this confidence stay suggestions. Higher than the official channel's 0.5 on purpose. */
 const MIN_CONFIDENCE = 0.7;
 
-/** Cairo local hour (UTC+3, no DST in Egypt since 2015 — matches shift-service's assumption). */
+/** Cairo local hour, using the current DST offset from Intl. */
 export function cairoHour(now: Date = new Date()): number {
   try {
     const h = new Intl.DateTimeFormat('en-GB', {
@@ -52,11 +54,11 @@ export function cairoHour(now: Date = new Date()): number {
   }
 }
 
-/** The AI shift: 16:00 → 08:00 Cairo. Humans own 08:00–16:00, so the bot stays quiet then. */
+/** Shared AI window: [00:00, 09:00) Cairo. */
 export function isInAiShiftWindow(now: Date = new Date()): boolean {
   const h = cairoHour(now);
   if (h < 0) return false; // could not determine → fail closed
-  return h >= 16 || h < 8;
+  return isAiNightWindow(now.getTime());
 }
 
 /** يوم الأسبوع بتوقيت القاهرة (0=الأحد … 6=السبت)، أو -1 لو تعذّر. */
@@ -156,6 +158,7 @@ export async function canGatewayAutoSend(params: {
   conversationId: string;
   confidence: number;
   runtimeBrands?: GatewayBrand[];
+  conversation?: Record<string, unknown>;
 }): Promise<AutoSendDecision> {
   const { brandId, session, conversationId, confidence, runtimeBrands } = params;
 
@@ -177,6 +180,10 @@ export async function canGatewayAutoSend(params: {
   if (!isAutoSendEnabledBrand(brandId, runtimeBrands)) {
     return { allowed: false, reason: 'brand_autosend_disabled' };
   }
+
+  if (!params.conversation) return { allowed: false, reason: 'conversation_required' };
+  const policy = await canAiAutoReply({ conversationId, collection: 'gateway_conversations', brand: brandId, conversation: params.conversation, nowMs: Date.now(), runtimeBrands });
+  if (!policy.allowed) return { allowed: false, reason: policy.reason || 'ai_policy' };
 
   // ATOMIC CLAIM. The limits are checked AND the slot is reserved inside one transaction, and the
   // reservation happens BEFORE the message is sent — not after.

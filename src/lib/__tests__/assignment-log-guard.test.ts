@@ -31,7 +31,7 @@ for (const file of walk(join(process.cwd(), 'src'))) {
     if (/assignedModerator\s*:\s*z\.|assignedModerator\s*:\s*string\s*[;|]/.test(line)) return [];
     return [rel + ':' + (i + 1)];
   });
-  if (hits.length && !ALLOWED[rel] && !/\b(assignmentLogFields|moderatorAssignmentFields|aiAssignmentFields)\(/.test(source)) {
+  if (hits.length && !ALLOWED[rel] && !/\b(assignmentLogFields|moderatorAssignmentFields|aiAssignmentFields|assignConversation)\(/.test(source)) {
     problems.push(hits.join(', '));
   }
 }

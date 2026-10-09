@@ -1,3 +1,6 @@
+import { escalateAiConversation } from '@/lib/whatsapp/ai-handoff';
+import { assignConversation } from '@/lib/whatsapp/assign';
+import { canAiAutoReply } from '@/lib/whatsapp/ai-policy-gate';
 import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 import { after } from 'next/server';
 import { isBsuid } from '@/lib/whatsapp/identity';
@@ -62,6 +65,7 @@ export function scheduleAiProcessing(
   // customer — src/lib/whatsapp/identity.ts). Records that mean "phone"
   // (clients, tasks, escalations) must not receive a BSUID; they get '' instead,
   // the same way a gateway lid thread has no clientPhone.
+  let aiGateConversation: Record<string, unknown> = {};
   const phoneForRecords = isBsuid(waId) ? '' : waId;
   after(async () => {
     try {
@@ -123,6 +127,7 @@ export function scheduleAiProcessing(
             const db = getFirestore();
             const convSnap = await db.collection('whatsapp_conversations').doc(conversationId).get();
             const convData = convSnap.data();
+            aiGateConversation = convData || {};
             experimentBucket = convData?.experimentBucket as string | undefined;
             priceStrategyBucket = convData?.priceStrategyBucket as string | undefined;
             // KILL-SWITCH HONOR (existing conversations): a bucket is written to the conv doc once
@@ -140,8 +145,7 @@ export function scheduleAiProcessing(
                   // assignedToAi:true / assignedModerator:'AI' keep the AI owning the chat end-to-end
                   // FOREVER even after the experiment is switched off. Cleared → it shows as a normal
                   // pending conversation a human can pick up.
-                  await db.collection('whatsapp_conversations').doc(conversationId).set(
-                    { assignedToAi: false, ...assignmentLogFields(null, 'unassign'), assignedModerator: null, assignedModeratorName: null }, { merge: true });
+                  await assignConversation(db, { collection: 'whatsapp_conversations', conversationId, to: null, name: null, reason: 'unassign' });
                 }
                 if (priceStrategyBucket && !expNow.priceStrategyEnabled) priceStrategyBucket = undefined;
               } catch { /* on read failure, leave buckets as stored */ }
@@ -172,8 +176,7 @@ export function scheduleAiProcessing(
               let assigned: { id: string; name: string; isAi?: boolean } | null;
               if (experimentBucket === 'ai_only') {
                 // Soft lock: AI owns the conversation end-to-end; safety escalations still hand off to a human.
-                await db.collection('whatsapp_conversations').doc(conversationId).set(
-                  { assignedToAi: true, ...assignmentLogFields('AI', 'test'), assignedModerator: 'AI', assignedModeratorName: 'AI (تجربة)' }, { merge: true });
+                await assignConversation(db, { collection: 'whatsapp_conversations', conversationId, to: 'AI', name: 'AI (تجربة)', reason: 'test' });
                 assigned = { id: 'AI', name: 'AI (تجربة)', isAi: true };
                 console.log(`[experiment] ${conversationId} → ai_only (AI owns conversation)`);
               } else {
@@ -472,20 +475,7 @@ export function scheduleAiProcessing(
             // not keep getting AI replies even if NO moderator is online right now. The AI gate below
             // keys off `escalated === true`; `escalatedAt` lets it auto-resume later if nobody ever
             // services the chat (so an escalation can't freeze the AI on the conversation forever).
-            await dbEsc.collection('whatsapp_conversations').doc(conversationId).update({
-              assignedToAi: false,
-              ...assignmentLogFields(null, 'unassign'), assignedModerator: null,
-              assignedModeratorName: null,
-              // Nobody owns it now. Moderators listen on assignedModerator in [uid,'AI'],
-              // so without this flag an escalated-but-unassigned thread is invisible to
-              // every one of them — the customer explicitly asked for a human and would
-              // sit in a queue no human can see.
-              needsCoverage: true,
-              coverageSince: Ts.now(),
-              escalated: true,
-              escalationReason: 'customer_request',
-              escalatedAt: Ts.now(),
-            });
+            await escalateAiConversation(dbEsc, conversationId);
             assignedToAi = false;
             experimentBucket = undefined; // exit the ai_only soft-lock for this request too
             // Re-assign to a real moderator
@@ -508,6 +498,7 @@ export function scheduleAiProcessing(
 
               // Send transfer message to client
               const escText = 'تم تحويلك لخدمة العملاء 🙌 هيردوا عليك في أقرب وقت!';
+              // Static escalation acknowledgement: needs owner decision (§4.6 registry).
               const escId = await sendEscMsg(waId, escText);
               await saveEscMsg({
                 to: waId, type: 'text', content: { text: escText }, waMessageId: escId, sentBy: 'escalation-system',
@@ -541,6 +532,7 @@ export function scheduleAiProcessing(
               // 24h auto-resume window elapses; we must NOT let the AI keep selling to someone who
               // explicitly asked for a human.
               const escText = 'تمام، هوصّلك بخدمة العملاء في أقرب وقت 🙌';
+              // Static escalation acknowledgement: needs owner decision (§4.6 registry).
               const escId = await sendEscMsg(waId, escText);
               await saveEscMsg({
                 to: waId, type: 'text', content: { text: escText }, waMessageId: escId, sentBy: 'escalation-system',
@@ -611,6 +603,7 @@ export function scheduleAiProcessing(
                 convEscData = undefined;
               }
             }
+            aiGateConversation = convEscData || aiGateConversation;
             if (convEscData?.escalated === true && convEscData?.assignedToAi !== true) {
               // Auto-resume safety: nothing else in the codebase ever clears `escalated`, so without
               // this an escalated conversation would silence the AI FOREVER. If no human serviced it
@@ -661,11 +654,14 @@ export function scheduleAiProcessing(
               const dbCheck = getFsCheck();
               const freshConv = await dbCheck.collection('whatsapp_conversations').doc(conversationId).get();
               const fresh = freshConv.data();
+              aiGateConversation = fresh || {};
               convIsAiAssigned = fresh?.assignedToAi === true;
               convEscalated = fresh?.escalated === true;
               convAssignedModerator = (fresh?.assignedModerator as string | undefined) ?? null;
             } catch { /* use previous value */ }
           }
+
+          if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: aiGateConversation, nowMs: Date.now() })).allowed) return;
 
           // Double-reply guard: In hybrid mode, only AI processes if assigned to AI
           const { getDistributionSettings: getDistSettings } = await import('@/lib/whatsapp-firestore');
@@ -705,6 +701,7 @@ export function scheduleAiProcessing(
                 if (tox.calmingPrefix) {
                   const { sendTextMessage: sendCalm } = await import('@/lib/whatsapp-api');
                   const { saveOutboundMessage: saveCalm } = await import('@/lib/whatsapp-firestore');
+                  if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: aiGateConversation, nowMs: Date.now() })).allowed) return;
                   const wamidCalm = await sendCalm(waId, tox.calmingPrefix);
                   await saveCalm({
                     to: waId,
@@ -741,6 +738,7 @@ export function scheduleAiProcessing(
                 const { sendTextMessage: sendPii } = await import('@/lib/whatsapp-api');
                 const { saveOutboundMessage: savePii } = await import('@/lib/whatsapp-firestore');
                 const piiMsg = '🔒 رصدنا بيانات حساسة في رسالتك (بطاقة دفع/رقم قومي). أمانك مهم — حضرتك هتتحوّل لمختص لتلقي بياناتك بأمان.';
+                if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: aiGateConversation, nowMs: Date.now() })).allowed) return;
                 const wamidPii = await sendPii(waId, piiMsg);
                 await savePii({ to: waId, type: 'text', content: { text: piiMsg }, waMessageId: wamidPii, sentBy: 'safety-pii' });
                 try {
@@ -804,6 +802,7 @@ export function scheduleAiProcessing(
                 }
                 const { sendTextMessage: sendFaq } = await import('@/lib/whatsapp-api');
                 const { saveOutboundMessage: saveFaq } = await import('@/lib/whatsapp-firestore');
+                if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: aiGateConversation, nowMs: Date.now() })).allowed) return;
                 const wamid = await sendFaq(waId, faqMatch.reply);
                 await saveFaq({
                   to: waId,
@@ -1480,26 +1479,31 @@ export function scheduleAiProcessing(
                   const voice = await generateVoiceReply(finalReply);
                   if (voice) {
                     const mediaId = await uploadMedia(voice.audioBuffer, voice.mimeType, 'reply.mp3');
+                    if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: aiGateConversation, nowMs: Date.now() })).allowed) return;
                     waMessageId = await sendMediaByIdMessage(waId, 'audio', mediaId);
                     messageType = 'audio';
                     console.log(`[voice-reply] sent voice reply for ${conversationId}`);
                   } else {
                     plainTextAttempted = true;
+                    if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: aiGateConversation, nowMs: Date.now() })).allowed) return;
                     waMessageId = await sendTextMessage(waId, finalReply);
                   }
                 } else if (aiMediaItem) {
                   // Media + reply as caption = one message, like a moderator sending a sample.
                   const { sendAiMediaOfficial } = await import('@/lib/ai-media-send');
+                  if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: aiGateConversation, nowMs: Date.now() })).allowed) return;
                   const sent = await sendAiMediaOfficial(waId, aiMediaItem, finalReply);
                   if (sent) {
                     waMessageId = sent.waMessageId;
                     messageType = sent.type;
                   } else {
                     plainTextAttempted = true;
+                    if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: aiGateConversation, nowMs: Date.now() })).allowed) return;
                     waMessageId = await sendTextMessage(waId, finalReply);
                   }
                 } else {
                   plainTextAttempted = true;
+                  if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: aiGateConversation, nowMs: Date.now() })).allowed) return;
                   waMessageId = await sendTextMessage(waId, finalReply);
                 }
               } catch (vErr) {
@@ -1510,6 +1514,7 @@ export function scheduleAiProcessing(
                 }
                 console.warn('[voice-reply] fell back to text:', vErr);
                 plainTextAttempted = true;
+                if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: aiGateConversation, nowMs: Date.now() })).allowed) return;
                 waMessageId = await sendTextMessage(waId, finalReply);
               }
 
@@ -1763,6 +1768,7 @@ export function scheduleAiProcessing(
 
                   if (trustResult.media) {
                     const { sendAiMediaOfficial } = await import('@/lib/ai-media-send');
+                    if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: aiGateConversation, nowMs: Date.now() })).allowed) return;
                     const sentMedia = await sendAiMediaOfficial(waId, trustResult.media, trustResult.message);
                     if (sentMedia) {
                       trustWaId = sentMedia.waMessageId;
@@ -1776,6 +1782,7 @@ export function scheduleAiProcessing(
                   // signal unrecorded so it can fire properly on a later turn — only
                   // the artifact-less guarantee card may go out as plain text.
                   if (!trustWaId && !trustResult.media) {
+                    if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: aiGateConversation, nowMs: Date.now() })).allowed) return;
                     trustWaId = await sendTrustText(waId, trustResult.message);
                   }
 
@@ -1839,6 +1846,7 @@ export function scheduleAiProcessing(
                   const tpl = await pickTemplateForTrigger(trigger, conversationId);
                   if (tpl) {
                     const { sendInteractiveList } = await import('@/lib/whatsapp-api');
+                    if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: aiGateConversation, nowMs: Date.now() })).allowed) return;
                     const listWaId = await sendInteractiveList(
                       waId,
                       tpl.header,

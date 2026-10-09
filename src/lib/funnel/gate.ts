@@ -1,3 +1,4 @@
+import { canAiAutoReply } from '../whatsapp/ai-policy-gate';
 /**
  * The single decision point: should the smart funnel handle this message?
  *
@@ -199,6 +200,7 @@ async function isGlobalAiEnabled(): Promise<boolean> {
 }
 
 export type FunnelSkipReason =
+  | 'ai_policy'
   | 'env_kill_switch'
   | 'runtime_killed'
   | 'global_ai_disabled'
@@ -296,10 +298,18 @@ export interface GateConversation {
   escalated?: boolean;
   optedOut?: boolean;
   aiPaused?: boolean;
+  awaitingPaymentReview?: boolean;
+  paymentConfirmed?: boolean;
   // NOTE: `assignedToAi` is deliberately NOT a gate input. New CTWA leads get a
   // moderator assigned on arrival (before anyone replies), so requiring it
   // would mean the funnel never ran. Human presence is judged by an actual
   // reply — lastHumanReplyAt — not by an assignment.
+}
+
+/** ق48: payment confirmation, receipt acknowledgement and delivery bypass AI policy. */
+export function isFunnelPaymentExempt(conv: GateConversation): boolean {
+  return conv.funnelState?.vars?.[AWAITING_PAYMENT_VAR] === '1'
+    || conv.awaitingPaymentReview === true || conv.paymentConfirmed === true;
 }
 
 function toMillis(v: unknown): number {
@@ -395,6 +405,12 @@ export async function shouldFunnelHandle(
   }
   if (!tester && conv.aiPaused === true) return { run: false, reason: 'ai_paused' };
 
+  // Receipt acknowledgements and paid delivery use separate service paths (ق48).
+  if (!isFunnelPaymentExempt(conv)
+    && !(await canAiAutoReply({ conversationId: phone?.replace(/\D/g, ''), lineId: 'cveeez', conversation: conv as unknown as Record<string, unknown>, nowMs: Date.now() })).allowed) {
+    return { run: false, reason: 'ai_policy' };
+  }
+
   // 5. The flow must exist. The `enabled` check is deliberately BELOW the resume block:
   //    a conversation that is already inside the machine — organically or because the AI
   //    salesman ADOPTED it mid-thread (the merge's handoff) — must keep running even while
@@ -481,6 +497,7 @@ export async function shouldFunnelHandle(
 
 /** Arabic labels for the skip reasons — used by the settings page diagnostics. */
 export const SKIP_REASON_LABELS: Record<FunnelSkipReason, string> = {
+  ai_policy: 'سياسة الإرسال الآلي تمنع الرد',
   env_kill_switch: 'مقفول من متغيّر البيئة (FUNNEL_KILL_SWITCH)',
   runtime_killed: 'مقفول من زر الإيقاف',
   global_ai_disabled: 'الـ AI مقفول من إعدادات واتساب العامة',

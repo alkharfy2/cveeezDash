@@ -1,0 +1,134 @@
+Phase 5c implementation summary
+
+Assignment migrations (all writes append assignmentLog using the existing helper):
+- src/lib/whatsapp/distribution.ts: autoAssignConversation; distributeOfficialInbound delegates to it.
+- src/lib/whatsapp/conversations.ts: assignModerator, assignToAi, lockConversationOwnership.
+- src/app/api/whatsapp/conversations/route.ts: assign delegates to assignModerator; transfer and transferFromAi unassignment use the writer.
+- src/lib/server/ownership-handoff-guard.ts: transferIfStillReleasable; src/app/api/cron/ownership-handoff/route.ts delegates to it. Presence and reply/purchase guards stay inside the transaction.
+- src/app/api/cron/shift-escalation/route.ts: moveIfStillWaiting, both human and AI escalation.
+- src/app/api/cron/ai-distribution/route.ts: transactional AI handback.
+- src/lib/whatsapp/reassign-orphaned.ts: orphan and inactive-owner sweeps. src/app/api/admin/set-user-active/route.ts delegates to this sweep.
+- src/app/api/whatsapp/webhook/handlers/ai-handler.ts: experiment handback, AI experiment assignment, escalation unassignment; human assignment delegates to assignModerator.
+- src/lib/gateway/save.ts: assignGatewayConversation uses transactional AUTO; saveGatewayOutboundMessage human takeover joins its existing transaction.
+- src/lib/whatsapp/messages.ts: saveOutboundMessage human takeover.
+- src/lib/funnel/runtime.ts: persistState AI ownership.
+- src/app/api/funnel/reset-test/route.ts: test AI ownership.
+- src/app/api/messenger/conversations/route.ts: manual assignment.
+- src/app/api/waha/conversations/route.ts: manual assignment and transfer.
+- src/lib/mcp/write-tools.ts: assign_conversation.
+- src/lib/mcp/generic-tools.ts: create_document (named and generated id) and update_document conversation assignments. Assignment updates preserve existing data even with the legacy replace option.
+
+AUTO fairness: users/presence and shift eligibility are read outside the transaction; the transaction reads the conversation and per-brand distribution_state only. Pure pickModerator chooses the lowest daily count, then oldest last assignment. Counts reset on the Cairo date boundary. Default buyer locks and optimistic ownership checks are enforced; management transfers and inactive-owner lock transfers keep their existing explicit exception.
+
+Gated customer sales paths:
+- src/app/api/whatsapp/webhook/handlers/ai-handler.ts
+- src/app/api/whatsapp/webhook-sales/route.ts
+- src/lib/gateway/gateway-ai.ts
+- src/lib/gateway/gateway-autosend.ts
+- src/lib/funnel/gate.ts
+- src/lib/funnel/runtime.ts
+- src/lib/smart-follow-up-engine.ts
+Generic AI text, audio, media, trust replies and interactive lists recheck before sending. Funnel sales text and preview generation/send are gated; receipt acknowledgements and paid delivery are exempt. Gateway auto-send receives the already-read conversation and rechecks before sending. Smart follow-up checks before work and before delivery.
+Gateway policy mapping follows resolveBrand(...).officialChannel. Cveeez uses its existing policy; PromptMaster stays suggestion-only. Unmapped brands fail closed with a TODO asking which policy new brands should use.
+
+Explicitly allowed paths and reasons (automation-registry):
+- src/lib/whatsapp/process-scheduled.ts: human queued scheduled sends; service row of §4.6
+- src/lib/whatsapp/pipeline.ts: scheduled queue only; human queued sends and task status services
+- src/lib/night-sale.ts: ق48 payment confirmation and purchased-order data request; no sales pitch
+- src/lib/payment-analyzer.ts: ق48 receipt acknowledgement
+- src/lib/funnel/unlock-core.ts: ق48 paid file delivery and payment confirmation
+- src/lib/funnel/revision.ts: ق48 acknowledgement of a paid CV revision request
+- src/app/api/bridge/payment-confirmed/route.ts: ق48 payment confirmation and paid delivery
+- src/app/api/waha/webhook/route.ts: ق48 receipt confirmation; copilot sending delegates to gated gateway-ai
+- src/app/api/funnel/test-send/route.ts: explicit admin test send
+- src/app/api/waha/send/route.ts: human initiated customer send
+- src/app/api/waha/upload-send/route.ts: human initiated attachment send
+- src/app/api/whatsapp/send/route.ts: human initiated customer send
+- src/app/api/whatsapp/send-sales/route.ts: human initiated PromptMaster send
+- src/app/api/whatsapp/upload-send/route.ts: human initiated attachment send
+- src/app/api/whatsapp/upload-send-sales/route.ts: human initiated PromptMaster attachment send
+- src/app/api/whatsapp/send-from-library/route.ts: human initiated library attachment send
+- src/app/api/whatsapp/task-send/route.ts: human initiated task reply
+- src/app/api/messenger/send/route.ts: human initiated Messenger send
+- src/app/api/messenger/upload-send/route.ts: human initiated Messenger attachment send
+- src/app/api/messenger/send-from-library/route.ts: human initiated Messenger library send
+- src/app/api/waha/send-media/route.ts: human initiated gateway media send
+- src/lib/mcp/reply-tools.ts: operator initiated replies
+- src/lib/mcp/media-tools.ts: operator initiated attachment sends
+- src/lib/whatsapp-api.ts: low-level official transport; policy belongs to the calling path
+- src/lib/whatsapp-sales-api.ts: low-level PromptMaster transport; policy belongs to the calling path
+- src/lib/messenger-api.ts: low-level Messenger transport; policy belongs to the calling path
+- src/lib/gateway/waha-client.ts: low-level WAHA transport; policy belongs to the calling path
+- src/lib/ai-media-send.ts: shared media transport; official AI caller checks canAiAutoReply
+- src/lib/push-fcm.ts: staff notifications transport
+- src/lib/notify/staff-sender.ts: staff notifications
+- src/lib/attendance/employee-checkin.ts: staff notifications
+- src/lib/attendance/sla.ts: staff notifications
+- src/lib/whatsapp/owner-relay.ts: staff notification to buyer owner
+- src/lib/whatsapp/shift-checkin.ts: staff notifications
+- src/lib/whatsapp/team-alerts.ts: staff notifications
+- src/lib/whatsapp/distribution.ts: staff assignment notifications
+- src/lib/gateway/session-alerts.ts: staff session health alerts
+- src/lib/moderator-alerts.ts: staff notifications
+- src/lib/ai-failure-alert.ts: staff AI failure alerts
+- src/app/api/attendance/leave/route.ts: staff notifications
+- src/app/api/attendance/leave/decide/route.ts: staff notifications
+- src/app/api/cron/attendance-summary/route.ts: staff notifications
+- src/app/api/cron/pattern-alerts/route.ts: staff notifications
+- src/app/api/cron/ai-distribution/route.ts: staff assignment notifications
+- src/app/api/cron/shift-escalation/route.ts: staff escalation notifications
+- src/app/api/notifications/push/route.ts: staff notifications
+- src/app/api/notifications/push-diagnostic/route.ts: operator initiated diagnostic
+- src/app/api/waha/health/route.ts: staff session health notifications
+- src/lib/escalation-check.ts: staff SLA notifications
+- src/lib/sentiment-tracker.ts: staff sentiment notifications
+- src/app/api/cron/cross-sell/route.ts: needs owner decision
+- src/app/api/whatsapp/broadcast/route.ts: needs owner decision
+- src/lib/gateway/campaign-engine.ts: needs owner decision
+- src/lib/whatsapp/analytics.ts: needs owner decision
+- src/lib/ai-holding-reply.ts: needs owner decision
+- src/app/api/whatsapp/webhook/handlers/ai-handler.ts#static-escalation-ack: needs owner decision
+- src/lib/escalation-service.ts: needs owner decision
+- src/app/api/whatsapp/webhook/handlers/fast-path.ts: needs owner decision
+
+Needs owner decision; behaviour retained because these sends are outside the automation table:
+- src/app/api/cron/cross-sell/route.ts
+- src/app/api/whatsapp/broadcast/route.ts
+- src/lib/gateway/campaign-engine.ts
+- src/lib/whatsapp/analytics.ts
+- src/lib/ai-holding-reply.ts
+- src/app/api/whatsapp/webhook/handlers/ai-handler.ts#static-escalation-ack
+- src/lib/escalation-service.ts
+- src/app/api/whatsapp/webhook/handlers/fast-path.ts
+
+Export: admin role and identity come from the verified token. CSV streams in pages of 300 without a row cap. All four channels are selectable. Actual message actors and sender names are resolved independently of current ownership. Message mode queries sentBy before pagination; episode mode queries reply_events by replierUid and message collection, excludes superseded events, and includes messages between persisted startMs and replyAtMs. Cairo date boundaries handle DST. The export page exposes channel/mode selection and downloads CSV.
+
+Validation:
+- npx tsc --noEmit: passed.
+- npm test: blocked by esbuild native-service spawn EPERM (all 52 suites fail to launch through tsx).
+- node scripts/run-tests-in-process.cjs: 52/52 suites passed using in-process TypeScript transpilation, with each suite isolated in a Node process.
+- Coverage includes 60 concurrent AUTO assignments with four eligible moderators, roster/ownership/buyer/brand guards, manual assignment and atomic buyer transfers, token-derived provenance, policy mapping/cooldowns, outbound sender inventory, and a 50,123-row streamed export with equal timestamps and targeted filters.
+- Existing assignment-log, handoff-race and no-delete guards pass.
+- All 27 modified existing files retain their original LF/CRLF style; diff whitespace check passes with CRLF recognised.
+- No commits, pushes, dependency installation, Firebase commands, network commands, or production data mutations.
+
+Fix round 1: AI_GATE_MODE=enforce (default) enforces the AI gate; off restores pre-gate reply permission. PromptMaster remains suggestion-only in both modes. Blocked AI-held snapshots are handed to AUTO once per message, best-effort, with coverage fallback. Export filters reply_events channels in memory and batch-caches conversation clientName.
+
+Item 1 writer audit (all migrated call sites):
+- gateway/save.ts: saveGatewayOutboundMessage fixed; assignGatewayConversation assignment-only coverage cleanup reviewed.
+- funnel/runtime.ts: persistState fixed so state survives refused AI takeover.
+- whatsapp/messages.ts: saveOutboundMessage already preserves facts on refused takeover.
+- whatsapp/conversations.ts: assignModerator, assignToAi, lockOwnership reviewed; patches belong to successful assignment/lock.
+- whatsapp/distribution.ts: autoAssignConversation AUTO and AI fallback, distributeOfficialInbound reviewed.
+- whatsapp/reassign-orphaned.ts: inactive-owner/unassigned sweep reviewed (also used by admin/set-user-active).
+- server/ownership-handoff-guard.ts: moveConversationIfOwnerStillAway reviewed (ownership-handoff cron).
+- cron/shift-escalation: moveIfStillWaiting reviewed; transfer fields conditional on current waiting owner.
+- cron/ai-distribution: handback reviewed; history conditional on successful move.
+- whatsapp/conversations route: manual transfer and transferFromAi unassign reviewed.
+- messenger/conversations route: manual assign reviewed.
+- waha/conversations route: manual assign/transfer reviewed.
+- funnel/reset-test route: reset reviewed; rejected assignment reports conflict rather than claiming reset succeeded.
+- whatsapp/webhook/handlers/ai-handler: experiment release, experiment AI takeover, escalation unassign reviewed; experiment bucket facts already persisted separately.
+- mcp/generic-tools: named/auto-id creation and update reviewed; rejected assignment reports error.
+- mcp/write-tools: assignment tool reviewed; rejected assignment reports error.
+No additional unrelated-facts loss found beyond gateway outbound and funnel persistState.

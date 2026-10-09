@@ -30,6 +30,8 @@ const originalLoad = (Module as unknown as { _load: (...a: unknown[]) => unknown
   request: string,
   ...rest: unknown[]
 ) {
+  // This suite isolates funnel state rules; ai-policy-gate.test covers the shared send policy.
+  if (request.endsWith('ai-policy-gate')) return { canAiAutoReply: async () => ({ allowed: true }) };
   if (request.includes('firebase-admin')) {
     return {
       getAdminDb: () => ({

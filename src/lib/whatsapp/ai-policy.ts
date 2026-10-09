@@ -91,7 +91,7 @@ export async function hasActiveHuman(brand: string, nowMs: number = Date.now()):
 }
 
 /** هل ينفع الـAI يستلم محادثة على الخط ده دلوقتي؟ */
-export async function canAiTakeOver(lineId: OfficialLineId, nowMs: number = Date.now()): Promise<AiTakeoverDecision> {
+export async function canAiTakeOver(lineId: OfficialLineId, nowMs: number = Date.now(), brand: string = lineId): Promise<AiTakeoverDecision> {
   // الخط اللي مالوش AI مالك أو برا النافذة: مفيش داعي نقرا أي حاجة.
   const cheap = decideAiTakeover({ lineId, nowMs, aiEnabled: true, humanActive: false });
   if (!cheap.ok) return cheap;
@@ -99,6 +99,6 @@ export async function canAiTakeOver(lineId: OfficialLineId, nowMs: number = Date
   const { getWhatsAppSettings } = await import('./settings');
   const settings = await getWhatsAppSettings().catch(() => null);
   const aiEnabled = settings?.aiEnabled === true;
-  const humanActive = aiEnabled ? await hasActiveHuman(lineId, nowMs) : false;
+  const humanActive = aiEnabled ? await hasActiveHuman(brand, nowMs) : false;
   return decideAiTakeover({ lineId, nowMs, aiEnabled, humanActive });
 }

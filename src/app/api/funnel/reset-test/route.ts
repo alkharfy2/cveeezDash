@@ -1,3 +1,4 @@
+import { resetFunnelTestConversation } from '@/lib/funnel/reset-test';
 import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 /**
  * POST /api/funnel/reset-test — put a TEST conversation back to zero.
@@ -71,6 +72,19 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  try {
+    await resetFunnelTestConversation(db, digits, op.uid);
+  } catch (error) {
+    if (error instanceof Error && error.message === 'payment_guard') {
+      return NextResponse.json({ error: 'payment_guard' }, { status: 409 });
+    }
+    if (error instanceof Error && error.message === 'not_found') {
+      return NextResponse.json({ error: 'not_found' }, { status: 404 });
+    }
+    throw error;
+  }
+  // Reset facts committed even when buyer ownership refused the AI assignment.
+
   // Resolve the escalations this test created, so a testing session does not
   // silently pile onto the moderators' real queue.
   let resolvedEscalations = 0;
@@ -112,36 +126,6 @@ export async function POST(request: NextRequest) {
     // Non-fatal: the conversation reset below is what actually unblocks testing.
     console.warn('[funnel/reset-test] escalation cleanup failed', err);
   }
-
-  await convRef.update({
-    // FieldValue.delete() rather than null: the gate reads `funnelState.stepId`,
-    // and a null object would leave a half-shaped record the engine has to
-    // defend against on every read.
-    funnelState: FieldValue.delete(),
-    escalated: false,
-    escalationReason: FieldValue.delete(),
-    escalationId: FieldValue.delete(),
-    escalationNotifiedAt: FieldValue.delete(),
-    awaitingPaymentReview: FieldValue.delete(),
-    funnelCollected: FieldValue.delete(),
-    funnelCollectedAt: FieldValue.delete(),
-    funnelReadyForProduction: FieldValue.delete(),
-    funnelCompleteness: FieldValue.delete(),
-    bridgeCvDocId: FieldValue.delete(),
-    bridgeMagicLink: FieldValue.delete(),
-    previewSentAt: FieldValue.delete(),
-    previewPriceEgp: FieldValue.delete(),
-    // Hand the thread back to the AI and clear the human-silence guard, which
-    // would otherwise mute the funnel for 12h on the tester's own replies.
-    assignedToAi: true,
-    ...assignmentLogFields('AI', 'test', op.uid),
-    assignedModerator: 'AI',
-    assignedModeratorName: 'AI (الفلو)',
-    lastHumanReplyAt: FieldValue.delete(),
-    needsCoverage: false,
-    coverageSince: null,
-    updatedAt: FieldValue.serverTimestamp(),
-  });
 
   console.log(`[funnel/reset-test] ${digits} reset by ${op.name} (${resolvedEscalations} escalations closed)`);
   return NextResponse.json({ ok: true, conversationId: digits, resolvedEscalations });

@@ -1,3 +1,5 @@
+import { assignConversation } from '../whatsapp/assign';
+import { canAiAutoReply } from '../whatsapp/ai-policy-gate';
 import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 /**
  * One complete funnel turn: gate → advance → send → persist → act.
@@ -16,7 +18,7 @@ import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import {
-  shouldFunnelHandle, funnelPreflight, FUNNEL_SENT_BY, AWAITING_PAYMENT_VAR,
+  shouldFunnelHandle, funnelPreflight, FUNNEL_SENT_BY, AWAITING_PAYMENT_VAR, isFunnelPaymentExempt,
   type FunnelSkipReason,
 } from './gate';
 import {
@@ -636,7 +638,7 @@ function pickContent(...values: (string | undefined)[]): string | undefined {
  * nothing and tests pass fakes without mocking the module loader.
  */
 export interface FunnelDeps {
-  sendMessage(to: string, msg: OutboundMessage): Promise<string>;
+  sendMessage(to: string, msg: OutboundMessage): Promise<string | null>;
   saveOutbound(data: {
     to: string; type: 'text' | 'image' | 'interactive'; content: Record<string, unknown>;
     waMessageId: string; sentBy: string; clientName?: string;
@@ -685,6 +687,7 @@ export interface FunnelDeps {
    */
   generatePreview(ctx: {
     conversationId: string;
+    conversation?: Record<string, unknown>;
     waId: string;
     clientName: string;
     vars: Record<string, string>;
@@ -716,6 +719,22 @@ export interface FunnelDeps {
     collected: Record<string, string>,
     clientMessage: string,
   ): Promise<{ field: string; value: string } | null>;
+}
+
+/** Refusal skips the send; canAiAutoReply performs best-effort human handback. */
+export async function sendFunnelMessage(
+  deps: Pick<FunnelDeps, 'sendMessage'>, to: string, message: OutboundMessage,
+  conversation: Record<string, unknown>, conversationId: string,
+  gate = canAiAutoReply, nowMs = Date.now(),
+): Promise<string | null> {
+  if (!isFunnelPaymentExempt(conversation)) {
+    const decision = await gate({ conversationId, lineId: 'cveeez', conversation, nowMs });
+    if (!decision.allowed) {
+      console.log('[funnel/runtime] send skipped by AI policy', decision.reason);
+      return null;
+    }
+  }
+  return deps.sendMessage(to, message);
 }
 
 const defaultDeps: FunnelDeps = {
@@ -825,6 +844,7 @@ const defaultDeps: FunnelDeps = {
   },
 
   async generatePreview(ctx) {
+    if (!(await canAiAutoReply({ conversationId: ctx.conversationId, lineId: 'cveeez', conversation: ctx.conversation || {}, nowMs: Date.now() })).allowed) return { sentPreview: false, error: 'ai_policy' };
     const { isBridgeConfigured, requestCvGenerate } = await import('@/lib/bridge/client');
     if (!isBridgeConfigured()) return { sentPreview: false, error: 'bridge_not_configured' };
 
@@ -908,6 +928,7 @@ const defaultDeps: FunnelDeps = {
         { merge: true },
       );
 
+      if (!(await canAiAutoReply({ conversationId: ctx.conversationId, lineId: 'cveeez', conversation: ctx.conversation || {}, nowMs: Date.now() })).allowed) return { sentPreview: false, error: 'ai_policy' };
       const waMessageId = await api.sendMediaByIdMessage(ctx.waId, 'image', mediaId, { caption });
 
       // ⚠️ THE CLIENT NOW HAS THE TEASER AND THE PRICE. Nothing below may
@@ -982,6 +1003,7 @@ async function deliver(
 ): Promise<void> {
   for (const msg of messages) {
     const waMessageId = await deps.sendMessage(to, msg);
+    if (waMessageId === null) continue;
     onSent();
     const text = msg.kind === 'list'
       ? `${msg.header}\n${msg.body}`
@@ -1035,7 +1057,21 @@ async function persistState(
     patch.assignedModeratorName = 'AI (الفلو)';
   }
 
-  await getAdminDb().collection('whatsapp_conversations').doc(conversationId).update({ ...patch, ...(claimOwnership ? assignmentLogFields('AI', 'ai_takeover') : {}) });
+  if (claimOwnership) {
+    const assignment = await (async () => {
+      const assignmentDb = getAdminDb();
+      const assignmentParams: import('@/lib/whatsapp/assign').AssignmentParams = { collection: 'whatsapp_conversations', conversationId, to: 'AI', name: 'AI (الفلو)', reason: 'ai_takeover' };
+      return assignmentDb.runTransaction(async tx => {
+        const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
+        const currentSnap = await tx.get(assignmentRef);
+        const callerPatch: Record<string, unknown> = patch;
+        const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
+        const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx });
+        if (currentSnap.exists) tx.update(assignmentRef, { ...facts, ...(result.changed ? result.ownershipFields : {}) });
+        return result;
+      });
+    })();
+  } else await getAdminDb().collection('whatsapp_conversations').doc(conversationId).update(patch);
 }
 
 /** Dispatch the flow's server-side actions. Returns extra messages to send. */
@@ -1317,6 +1353,14 @@ export async function runFunnelTurn(
     if (!snap.exists) return { handled: false, reason: 'pre_existing_conversation' };
     const conv = snap.data() || {};
 
+    const serviceDeps = deps;
+    if (deps === defaultDeps) deps = {
+      ...deps,
+      async generatePreview(ctx) { return serviceDeps.generatePreview({ ...ctx, conversation: conv }); },
+      async sendMessage(to, message) {
+        return sendFunnelMessage(serviceDeps, to, message, conv, input.conversationId);
+      },
+    };
     const decision = await shouldFunnelHandle(conv, input.waId);
     if (!decision.run) return { handled: false, reason: decision.reason };
 
@@ -1507,7 +1551,7 @@ export async function runFunnelTurn(
         // paid that their payment had arrived — a promise the business then has
         // to break, on a thread that is now escalated and can never take their
         // real "تمام" afterwards.
-        await deliver(deps, input.waId, input.clientName, [{
+        await deliver(serviceDeps, input.waId, input.clientName, [{
           kind: 'text',
           text: 'وصلتني الصورة ✅ لو دي إيصال الدفع بنراجعها دلوقتي وهبعتلك السيرة كاملة (PDF + Word) حالاً — ولو حاجة تانية قوللي.',
         }], () => { anythingSent = true; });
@@ -1542,7 +1586,7 @@ export async function runFunnelTurn(
         // Same flag as a receipt: this client is waiting for a file they have
         // paid for, and must appear in the delivery queue.
         await convRef.set({ awaitingPaymentReview: true, escalated: true, assignedToAi: false }, { merge: true });
-        await deliver(deps, input.waId, input.clientName, [{
+        await deliver(serviceDeps, input.waId, input.clientName, [{
           kind: 'text',
           text: 'تمام يا فندم 🤍 بنراجع التحويل دلوقتي. لو معاك صورة الإيصال ابعتها هنا وهتوصلك السيرة أسرع.',
         }], () => { anythingSent = true; });
@@ -2271,6 +2315,11 @@ export async function adoptConversationIntoCvPipeline(
     const convRef = getAdminDb().collection('whatsapp_conversations').doc(input.conversationId);
     const snap = await convRef.get();
     const conv = snap.exists ? snap.data() || {} : {};
+    if (!(await canAiAutoReply({ conversationId: input.conversationId, lineId: 'cveeez', conversation: conv, nowMs: Date.now() })).allowed) return { adopted: false, reason: 'kill_switch' };
+    const originalDeps = deps;
+    if (deps === defaultDeps) deps = { ...deps, async sendMessage(to, message) {
+      return sendFunnelMessage(originalDeps, to, message, conv, input.conversationId);
+    } };
     if (conv.optedOut === true) return { adopted: false, reason: 'opted_out' };
 
     // Idempotent: a conversation already inside the machine (this adoption raced a webhook

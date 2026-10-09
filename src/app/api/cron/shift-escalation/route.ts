@@ -1,3 +1,4 @@
+import { moveIfStillWaiting } from '@/lib/whatsapp/escalation-transfer';
 import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore, Timestamp, FieldValue, type DocumentReference } from 'firebase-admin/firestore';
@@ -36,24 +37,6 @@ const tsMs = (v: unknown): number => (v as Timestamp | undefined)?.toMillis?.() 
  * decision relied on, so a moderator who replied (or another job that moved it) between
  * the query and this write always wins. Returns false when nothing was written.
  */
-async function moveIfStillWaiting(
-  ref: DocumentReference,
-  expectedOwner: string | null,
-  fields: Record<string, unknown>,
-): Promise<boolean> {
-  const db = getFirestore();
-  return db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const c = snap.data();
-    if (!c) return false;
-    if (c.lastMessageDirection !== 'inbound') return false;
-    if (c.firstModeratorReplyAt || c.lastHumanReplyAt) return false;
-    if (isLocked(c)) return false;
-    if (((c.assignedModerator as string | undefined) || null) !== expectedOwner) return false;
-    tx.update(ref, fields);
-    return true;
-  });
-}
 
 export async function GET(req: NextRequest) {
   // Cron auth — header `authorization: Bearer <CRON_SECRET>`.
@@ -181,7 +164,7 @@ export async function GET(req: NextRequest) {
                 at: Timestamp.now(),
                 reason: `no_response_after_${config.escalationMinutes}min`,
               }),
-            });
+            }, db);
             if (moved) {
               await addConversationNote(
                 conv.id,
@@ -220,7 +203,7 @@ export async function GET(req: NextRequest) {
               at: Timestamp.now(),
               reason: 'night_window_no_active_moderator',
             }),
-          });
+          }, db);
           if (moved) {
             await addConversationNote(
               conv.id,

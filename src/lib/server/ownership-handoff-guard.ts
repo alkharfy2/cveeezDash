@@ -1,3 +1,4 @@
+import { assignConversation } from '../whatsapp/assign';
 import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 import { getLastSeenMs, isLiveOnline } from '../moderator-presence-utils';
 import { isLocked, isReleasable, BUYER_COVERAGE_GRACE_MS, type OwnableConversation } from '../whatsapp/ownership';
@@ -56,22 +57,30 @@ export async function markPresenceIfUnchanged(document: QueryDocumentSnapshot, s
 export async function transferIfStillReleasable(
   db: Firestore, reference: DocumentReference, owner: string, next: { id: string; name: string }, now = Date.now,
 ): Promise<boolean> {
-  return db.runTransaction(async tx => {
-    const current = await tx.get(reference);
-    if (!current.exists) return false;
-    const presence = await tx.get(db.collection('moderator_presence').doc(owner));
-    const conversation = current.data() as HandoffCandidate & { assignedModeratorName?: string };
-    if (!canAutomaticallyTransfer(conversation, owner, presence.data(), now())) return false;
-    // A purchase, reply, heartbeat or manual assignment racing this commit changes
-    // a read document. Firestore retries the whole transaction and checks again.
-    tx.update(reference, {
-      ...assignmentLogFields(next.id, 'handoff'),
-      assignedModerator: next.id, assignedModeratorName: next.name, assignedToAi: false,
-      needsCoverage: false, coverageSince: null,
-      transferredFrom: owner, transferredFromName: conversation.assignedModeratorName || null,
-      transferredAt: Timestamp.now(), transferReason: 'owner_offline',
-      coveredBy: [owner], updatedAt: Timestamp.now(),
+  const [collection, conversationId] = reference.path.split('/');
+  const result = await (async () => {
+    const assignmentDb = db;
+    const assignmentParams: import('@/lib/whatsapp/assign').AssignmentParams = {
+      collection, conversationId, to: next.id, name: next.name, reason: 'handoff', expectedOwner: owner, guard: async (conversation, tx) => {
+        const presence = await tx.get(db.collection('moderator_presence').doc(owner));
+        return canAutomaticallyTransfer(conversation as HandoffCandidate, owner, presence.data(), now());
+      }
+    };
+    return assignmentDb.runTransaction(async tx => {
+      const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
+      const currentSnap = await tx.get(assignmentRef);
+      const current = currentSnap.data() || {};
+      const callerPatch: Record<string, unknown> = ((conversation: FirebaseFirestore.DocumentData) => ({
+        needsCoverage: false, coverageSince: null,
+        transferredFrom: owner, transferredFromName: conversation.assignedModeratorName || null,
+        transferredAt: Timestamp.now(), transferReason: 'owner_offline',
+        coveredBy: [owner], updatedAt: Timestamp.now(),
+      }))(current);
+      const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
+      const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx });
+      if (currentSnap.exists && result.changed) tx.update(assignmentRef, { ...facts, ...(result.changed ? result.ownershipFields : {}) });
+      return result;
     });
-    return true;
-  });
+  })();
+  return result.changed;
 }

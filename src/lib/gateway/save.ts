@@ -1,3 +1,4 @@
+import { assignConversation } from '../whatsapp/assign';
 import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 // Gateway inbound mapper + save layer. Maps a WAHA `message` webhook → gateway_messages +
 // gateway_conversations (their OWN collections, never whatsapp_*). Phase-0 review H1-H8.
@@ -613,8 +614,12 @@ export async function saveGatewayOutboundMessage(opts: {
   caption?: string;
   fileName?: string;
   mimeType?: string;
+}, deps?: {
+  db: ReturnType<typeof getAdminDb>;
+  assignConversation: typeof assignConversation;
+  supersedeGatewaySuggestions: typeof supersedeGatewaySuggestions;
 }): Promise<void> {
-  const db = getAdminDb();
+  const db = deps?.db || getAdminDb();
   const now = Timestamp.now();
   // WAHA can return a null/odd id (see sendWahaText) → fall back to a UNIQUE local id. `local_<ms>`
   // alone collides when two null-id sends on the same session land in the same millisecond, and the
@@ -657,9 +662,9 @@ export async function saveGatewayOutboundMessage(opts: {
     providerMessageId: pmid,
     dedupKey,
   });
+  const humanSender = isHumanSender(opts.sentBy, messageData.automated);
   await db.runTransaction(async (tx) => {
     const convSnap = await tx.get(convRef);
-    tx.set(msgRef, messageData);
     const common = {
       lastMessage: preview,
       lastMessageAt: now,
@@ -675,7 +680,7 @@ export async function saveGatewayOutboundMessage(opts: {
       // الباقيين — نفس قاعدة `saveOutboundMessage` بالحرف عشان القناتين ما
       // يختلفوش. محادثة ليها صاحب بالفعل ما بتتلمسش: الملكية عمرها ما تتنقل
       // في السر.
-      const takeover = !convSnap.data()?.assignedModerator && isHumanSender(opts.sentBy)
+      const takeover = !convSnap.data()?.assignedModerator && humanSender
         ? { assignedModerator: opts.sentBy, assignedModeratorName: opts.sentByName ?? null }
         : {};
       // ── إنهاء التغطية بالرد (نفس `saveOutboundMessage` بالحرف) ──────────────
@@ -685,7 +690,7 @@ export async function saveGatewayOutboundMessage(opts: {
       // على القناة الرسمية واتصلّحت هناك؛ البوابة كانت لسه من غيرها.
       // الـAI والأوتوميشن مش رد (`isHumanSender`) فعمرهم ما يقفلوا الانتظار.
       const owner = convSnap.data()?.assignedModerator as string | undefined;
-      const coverage = isHumanSender(opts.sentBy)
+      const coverage = humanSender
         ? {
           needsCoverage: false,
           coverageSince: null,
@@ -696,16 +701,35 @@ export async function saveGatewayOutboundMessage(opts: {
               : {}),
         }
         : {};
-      
       // أول رد بشري (أكتوبر 2026) — نفس الحقل اللي الخط الرسمي بيكتبه (messages.ts).
-      const firstReply = isHumanSender(opts.sentBy) && !convSnap.data()?.firstModeratorReplyAt
+      const firstReply = humanSender && !convSnap.data()?.firstModeratorReplyAt
         ? { firstModeratorReplyAt: now }
         : {};
-      tx.set(convRef, { ...stripUndef({ ...common, ...takeover, ...coverage, ...firstReply, messageCount: FieldValue.increment(1) }),
-        ...(takeover.assignedModerator ? assignmentLogFields(takeover.assignedModerator, 'manual', opts.sentBy) : {}) }, { merge: true });
+      const patch = stripUndef({ ...common, ...coverage, ...firstReply, messageCount: FieldValue.increment(1) });
+      let ownershipFields = {};
+      if (takeover.assignedModerator) {
+        const result = await (deps?.assignConversation || assignConversation)(db, {
+          collection: 'gateway_conversations', conversationId: opts.conversationId,
+          to: opts.sentBy, name: opts.sentByName ?? null, reason: 'manual', by: opts.sentBy,
+          transaction: tx, guard: c => !c.assignedModerator,
+        });
+        if (result.changed) ownershipFields = result.ownershipFields || {};
+      }
+      // Message facts always persist, independently of ownership takeover.
+      tx.set(convRef, { ...patch, ...ownershipFields }, { merge: true });
     } else {
+      let ownershipFields = {};
+      if (humanSender) {
+        const result = await (deps?.assignConversation || assignConversation)(db, {
+          collection: 'gateway_conversations', conversationId: opts.conversationId,
+          to: opts.sentBy, name: opts.sentByName ?? null, brand: opts.brandId,
+          reason: 'manual', by: opts.sentBy, transaction: tx, createIfMissing: true,
+        });
+        if (result.changed) ownershipFields = result.ownershipFields || {};
+      }
       tx.set(convRef, stripUndef({
         ...common,
+        ...ownershipFields,
         id: opts.conversationId,
         clientPhone: opts.customerPhone ? `+${opts.customerPhone}` : null,
         clientLid: opts.customerLid ?? undefined,
@@ -719,10 +743,11 @@ export async function saveGatewayOutboundMessage(opts: {
         messageCount: 1,
       }), { merge: true });
     }
+    tx.set(msgRef, messageData);
   });
 
   // Operator has replied → clear any pending AI draft so a stale suggestion can't cause a double-reply.
-  await supersedeGatewaySuggestions(opts.conversationId);
+  await (deps?.supersedeGatewaySuggestions || supersedeGatewaySuggestions)(opts.conversationId);
 }
 
 /** Persist the R2 media url once downloaded (called from after()). Writes content.mediaUrl —
@@ -732,29 +757,22 @@ export async function saveGatewayOutboundMessage(opts: {
  *  Gateway has no AI auto-owner (it's co-pilot), so an AI round-robin slot is skipped. */
 export async function assignGatewayConversation(conversationId: string, brandId: string): Promise<void> {
   try {
-    const ref = getAdminDb().collection('gateway_conversations').doc(conversationId);
-    const snap = await ref.get();
-    if (!snap.exists || snap.data()?.assignedModerator) return; // gone, or already assigned
-    const { findBestModerator } = await import('@/lib/whatsapp/distribution');
-    // Count this moderator's unread backlog against gateway_conversations, not the
-    // official collection — otherwise someone drowning in gateway threads reads as 0.
-    const mod = await findBestModerator(brandId, 'gateway_conversations');
-    if (!mod || mod.isAi) return;
-    await ref.set(
-      {
-        ...assignmentLogFields(mod.id, 'new_conversation'),
-        assignedModerator: mod.id,
-        assignedModeratorName: mod.name,
-        // بقى ليها صاحب على الشيفت → أي انتظار تغطية قديم انتهى. نفس تنضيف
-        // `assignModerator` في القناة الرسمية: من غيره العلامة بتفضل مرفوعة
-        // فالمحادثة تفضل ظاهرة لكل المودريتورز رغم إنها اتوزّعت لواحد بعينه.
-        needsCoverage: false,
-        coverageSince: null,
-        coveredBy: [],
-        updatedAt: Timestamp.now(),
-      },
-      { merge: true },
-    );
+    const { getDistributionSettings } = await import('../whatsapp/settings');
+    if (!(await getDistributionSettings()).distributionEnabled) return;
+    await (async () => {
+      const assignmentDb = getAdminDb();
+      const assignmentParams: import('@/lib/whatsapp/assign').AssignmentParams = { collection: 'gateway_conversations', conversationId, to: 'AUTO', brand: brandId, reason: 'new_conversation', guard: c => !c.assignedModerator };
+      assignmentParams.roster = await (await import('@/lib/whatsapp/assign')).readAssignmentRoster(assignmentDb, assignmentParams.brand!, Date.now());
+      return assignmentDb.runTransaction(async tx => {
+        const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
+        const currentSnap = await tx.get(assignmentRef);
+        const callerPatch: Record<string, unknown> = { needsCoverage: false, coverageSince: null, coveredBy: [], updatedAt: Timestamp.now() };
+        const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
+        const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx });
+        if (currentSnap.exists && result.changed) tx.update(assignmentRef, { ...facts, ...(result.changed ? result.ownershipFields : {}) });
+        return result;
+      });
+    })();
   } catch (e) {
     console.error('[gateway] assignGatewayConversation failed', conversationId, e);
   }

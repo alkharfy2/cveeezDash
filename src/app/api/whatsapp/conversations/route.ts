@@ -1,3 +1,5 @@
+import { handleManualAssignment } from '@/lib/whatsapp/manual-assignment';
+import { assignConversation } from '@/lib/whatsapp/assign';
 import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from "@/lib/api-auth";
@@ -48,15 +50,10 @@ export async function PATCH(request: NextRequest) {
         await markConversationRead(conversationId, col);
         break;
       case 'assign':
-        if (!moderatorId || !moderatorName) {
-          return NextResponse.json({ error: 'moderatorId و moderatorName مطلوبان' }, { status: 400 });
-        }
-        // نقل الملكية للإدارة بس — شوف التعليق على `transfer` تحت.
-        if (!MANAGER_ROLES.has(op.role) && moderatorId !== op.uid) {
-          return NextResponse.json({ error: 'تعيين محادثة لشخص تاني للإدارة فقط' }, { status: 403 });
-        }
-        await assignModerator(conversationId, moderatorId, moderatorName, col, 'manual', op.uid);
-        break;
+      case 'transfer': {
+        const { getFirestore } = await import('firebase-admin/firestore');
+        return await handleManualAssignment(body, op, col, { db: getFirestore, assignModerator, addConversationNote });
+      }
       case 'toggleAiPause': {
         const paused = body.paused === true;
         await setConversationAiPaused(conversationId, paused, col);
@@ -175,66 +172,6 @@ export async function PATCH(request: NextRequest) {
         await updateConversationStatus(conversationId, status, col);
         break;
       }
-      case 'transfer': {
-        if (!moderatorId || !moderatorName) {
-          return NextResponse.json({ error: 'moderatorId و moderatorName مطلوبان' }, { status: 400 });
-        }
-        // ⚠️ ده كان `requireOperator` وبس — يعني أي مودريتور كان يقدر ينده الروت
-        // ده بنفسه وينقل ملكية محادثة زميله **المقفولة ببيع** لنفسه، وياخد العميل
-        // والعمولة. وده كان بيدوس على الحارس اللي تحت بـ60 سطر بالظبط: فك الحصرية
-        // مقصور على الإدارة عشان «لو المودريتور قدر يفك القفل بنفسه، مكانش القفل
-        // هيبقى قفل» — والتحويل كان بيوصل لنفس النتيجة من باب مفتوح.
-        // وأسوأ حاجة إن الملاحظة اللي بتتكتب تحت بتسجّل السرقة كأنها تحويل شرعي.
-        if (!MANAGER_ROLES.has(op.role)) {
-          return NextResponse.json({ error: 'تحويل المحادثات للإدارة فقط' }, { status: 403 });
-        }
-        const { getFirestore: getFsTrans, Timestamp: TsTrans } = await import('firebase-admin/firestore');
-        const dbTrans = getFsTrans();
-
-        // ── التحويل هو الطريق **الوحيد** لنقل ملكية محادثة (سياسة الحصرية) ────
-        // بنقرا الصاحب الحالي قبل الكتابة عشان نسجّل «متحوّلة من … إلى …» زي ما
-        // المالك طلب. من غير القراءة دي كان التحويل بيمسح أثره: المحادثة بتظهر
-        // عند الجديد كأنها بتاعته من الأول، ومحدش يعرف إنها اتحوّلت ولا من مين.
-        const convRef = dbTrans.collection(col).doc(conversationId);
-        const prevSnap = await convRef.get();
-        const prev = (prevSnap.data() || {}) as Record<string, unknown>;
-        const prevOwner = (prev.ownerLocked === true && prev.ownerModerator)
-          ? (prev.ownerModerator as string)
-          : ((prev.assignedModerator as string | undefined) || null);
-        const prevOwnerName = (prev.ownerModeratorName || prev.assignedModeratorName || null) as string | null;
-
-        await assignModerator(conversationId, moderatorId, moderatorName, col, 'manual', op.uid);
-
-        const wasLocked = prev.ownerLocked === true;
-        await convRef.update({
-          assignedToAi: false,
-          transferredFrom: prevOwner,
-          transferredFromName: prevOwnerName,
-          transferredAt: TsTrans.now(),
-          // القفل بيتنقل مع الملكية، مش بيتفك. العميل المشتري بيفضل حصري —
-          // بس بقى حصري للمودريتور الجديد. لو كنا فكينا القفل، أول رسالة من
-          // العميل كانت هتفتح المحادثة لكل الفريق تاني وتلغي الحصرية بالتحويل.
-          ...(wasLocked ? {
-            ownerModerator: moderatorId,
-            ownerModeratorName: moderatorName,
-            ownerLockedAt: TsTrans.now(),
-            ownerLockedReason: 'transfer',
-          } : {}),
-        });
-
-        const { transferNote, transferredBy } = body;
-        const fromLabel = prevOwnerName || 'بدون صاحب';
-        await addConversationNote(
-          conversationId,
-          `🔄 تحويل من ${fromLabel} إلى ${moderatorName}${wasLocked ? ' (محادثة مقفولة — الملكية اتنقلت)' : ''}`
-            + `${transferNote ? ` — ${transferNote}` : ''}`
-            + `${transferredBy ? ` · بواسطة ${transferredBy}` : ''}`,
-          'system',
-          'نظام',
-          col,
-        );
-        break;
-      }
       case 'setStage': {
         // ── تعديل يدوي لمرحلة العميل ────────────────────────────────────────
         // بيكتب `stageOverride` مش `stage`: الاشتقاق (pipeline-stage.ts) بيفضل
@@ -316,12 +253,7 @@ export async function PATCH(request: NextRequest) {
         const { getFirestore: getFsAi } = await import('firebase-admin/firestore');
         const { Timestamp: TsAi } = await import('firebase-admin/firestore');
         const dbAi = getFsAi();
-        await dbAi.collection(col).doc(conversationId).update({
-          assignedToAi: false,
-          ...assignmentLogFields(null, 'unassign', op.uid),
-          assignedModerator: null,
-          assignedModeratorName: null,
-        });
+        await assignConversation(dbAi, { collection: col, conversationId, to: null, reason: 'unassign', by: op.uid });
         // Pick the next HUMAN. Deliberately NOT autoAssignConversation(): that helper
         // now returns the AI when nobody is on shift and writes assignedToAi:true back
         // onto the doc — which would make this button (whose whole purpose is to take a

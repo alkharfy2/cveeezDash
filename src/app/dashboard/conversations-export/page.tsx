@@ -26,6 +26,8 @@ export default function ConversationsExportPage() {
 
   const [from, setFrom] = useState(todayStr());
   const [to, setTo] = useState(todayStr());
+  const [channelId, setChannelId] = useState('cveeez');
+  const [mode, setMode] = useState('messages');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [moderators, setModerators] = useState<{ id: string; name: string }[]>([]);
@@ -66,7 +68,7 @@ export default function ConversationsExportPage() {
     return n;
   });
 
-  const exportXlsx = async () => {
+  const exportCsv = async () => {
     if (!uid) return;
     setBusy(true);
     setMsg(null);
@@ -74,23 +76,22 @@ export default function ConversationsExportPage() {
       const res = await apiFetch('/api/admin/conversations-export', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from, to, moderatorIds: [...selectedMods] }),
+        body: JSON.stringify({ from, to, channelId, mode, moderatorIds: [...selectedMods] }),
       });
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
         throw new Error(j.error || `HTTP ${res.status}`);
       }
-      const rowCount = res.headers.get('X-Row-Count') || '?';
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `conversations_${from}_to_${to}.xlsx`;
+      a.download = `conversations_${from}_to_${to}.csv`;
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
-      setMsg(`✅ تم تصدير ${rowCount} رسالة`);
+      setMsg('✅ تم تصدير الرسائل');
     } catch (e) {
       setMsg(`❌ ${e instanceof Error ? e.message : 'فشل التصدير'}`);
     } finally {
@@ -108,14 +109,27 @@ export default function ConversationsExportPage() {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <FileSpreadsheet className="h-5 w-5" /> تصدير المحادثات (Excel)
+            <FileSpreadsheet className="h-5 w-5" /> تصدير المحادثات (CSV)
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">
             تصدير كل رسائل المحادثات في الفترة المحددة (التاريخ/الوقت، رقم العميل، اسمه، الاتجاه،
-            اسم المُرسِل/المودريتور، نوع الرسالة، نص الرسالة) كملف Excel لمراجعتها يدوياً.
+            اسم المُرسِل/المودريتور، نوع الرسالة، نص الرسالة) كملف CSV لمراجعتها يدوياً.
           </p>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-sm">القناة
+              <select value={channelId} onChange={e => setChannelId(e.target.value)} className="mt-1 w-full rounded border bg-background px-2 py-1.5">
+                <option value="cveeez">سيفيز الرسمي</option><option value="promptmaster">برومبت ماستر الرسمي</option>
+                <option value="gateway">البوابة</option><option value="messenger">ماسنجر</option>
+              </select>
+            </label>
+            <label className="text-sm">نطاق الرسائل
+              <select value={mode} onChange={e => setMode(e.target.value)} className="mt-1 w-full rounded border bg-background px-2 py-1.5">
+                <option value="messages">رسايلها بس</option><option value="episodes">الحلقات اللي ردت فيها</option>
+              </select>
+            </label>
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <label className="text-sm">
               من تاريخ
@@ -149,7 +163,7 @@ export default function ConversationsExportPage() {
                 )}
               </div>
               <p className="text-[11px] text-muted-foreground">
-                سيب الكل فاضي = كل المحادثات. اختار مودريتور/أكتر = محادثاتهم كاملة (مع كلام العميل للسياق).
+                سيب الكل فاضي لتصدير كل الرسائل. الحلقات بتحتاج اختيار مودريتور وبتشمل سياق العميل لحد ردها.
               </p>
               <div className="max-h-44 overflow-y-auto rounded border p-2 grid grid-cols-2 gap-1">
                 {moderators.map(m => (
@@ -165,13 +179,13 @@ export default function ConversationsExportPage() {
             </div>
           )}
 
-          <Button onClick={exportXlsx} disabled={busy} className="w-full">
+          <Button onClick={exportCsv} disabled={busy || (mode === 'episodes' && selectedMods.size === 0)} className="w-full">
             {busy ? <Loader2 className="h-4 w-4 animate-spin me-2" /> : <Download className="h-4 w-4 me-2" />}
-            تصدير Excel
+            تصدير CSV
           </Button>
           {msg && <p className="text-sm text-center">{msg}</p>}
           <p className="text-[11px] text-muted-foreground text-center">
-            الحد الأقصى 50,000 رسالة لكل تصدير — لو الفترة كبيرة قسّمها على فترات أقصر.
+            التصدير يشمل كل الرسائل المطابقة للفترة والقناة المختارة.
           </p>
         </CardContent>
       </Card>

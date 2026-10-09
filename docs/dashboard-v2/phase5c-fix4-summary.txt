@@ -1,0 +1,44 @@
+Phase 5c fix round 4
+A. Removed fields/createData/exactFields passthrough. Writer emits only assignedModerator, assignedModeratorName, assignedToAi, assignmentLog and distribution_state. Callers own their facts in the transaction, independent of assignment refusal; reset intentionally requires successful ownership before reset facts. Existing default coverage cleanup moved to caller transactions.
+B. New gateway human outbound writes ownership/log and conversation/message facts in the same transaction. Automated sends do not claim human ownership.
+C. ai-handler delegates customer escalation to dependency-injected escalateAiConversation. Escalation/coverage flags commit even when buyer lock refuses unassignment.
+D. Verified existing manual-assignment manager roles (admin/team_leader/moderator_manager). Official assignModerator and manual route pass manager-authorized transferLock; gateway and Messenger manager routes do likewise. Buyer lock/provenance move in caller transaction.
+E. Episode bounds validate and use firstInboundMs, independent of startMs and clockStartMs.
+F. Reset precedes related escalation cleanup, uses null resets rather than deletes, and transaction rechecks money markers. Refused assignment leaves reset and related data untouched.
+
+Every direct assignment caller audited (27 sites):
+- src/app/api/cron/ai-distribution/route.ts:74
+- src/app/api/cron/shift-escalation/route.ts:54
+- src/app/api/funnel/reset-test/route.ts:107
+- src/app/api/messenger/conversations/route.ts:63
+- src/app/api/waha/conversations/route.ts:93
+- src/app/api/whatsapp/conversations/route.ts:256
+- src/app/api/whatsapp/webhook/handlers/ai-handler.ts:148
+- src/app/api/whatsapp/webhook/handlers/ai-handler.ts:179
+- src/lib/funnel/runtime.ts:1052
+- src/lib/gateway/save.ts:710
+- src/lib/gateway/save.ts:720
+- src/lib/gateway/save.ts:766
+- src/lib/mcp/generic-tools.ts:970
+- src/lib/mcp/generic-tools.ts:1000
+- src/lib/mcp/generic-tools.ts:1092
+- src/lib/mcp/write-tools.ts:623
+- src/lib/server/ownership-handoff-guard.ts:80
+- src/lib/whatsapp/ai-handoff.ts:11
+- src/lib/whatsapp/ai-policy-gate.ts:80
+- src/lib/whatsapp/conversations.ts:114
+- src/lib/whatsapp/conversations.ts:134
+- src/lib/whatsapp/conversations.ts:377
+- src/lib/whatsapp/distribution.ts:56
+- src/lib/whatsapp/distribution.ts:81
+- src/lib/whatsapp/manual-assignment.ts:72
+- src/lib/whatsapp/messages.ts:757
+- src/lib/whatsapp/reassign-orphaned.ts:250
+Delegated callers audited: ownership-handoff cron -> transferIfStillReleasable; admin/set-user-active -> reassign-orphaned sweep; distributeOfficialInbound -> autoAssignConversation; official manual assign/transfer -> handleManualAssignment/assignModerator; ai-handler human handoff -> assignModerator. AI send gating and explicit exceptions remain listed in phase5c-summary.txt.
+
+Validation:
+- npx tsc --noEmit: PASS (offline, local installed compiler).
+- npm test: 44/54 passed; all 10 failing suites stopped at esbuild spawn EPERM in this sandbox.
+- All 10 blocked suites passed after temporary TypeScript compilation and direct Node execution, with real imported modules and explicit dependency injection. No Module._load or require.cache hooks.
+- Assignment-log and AI-send guards passed in npm test; reset no-delete/order guard passed in new phase5c-fix4 suite.
+No commit, push, install, Firebase command or network access.

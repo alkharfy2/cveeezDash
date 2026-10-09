@@ -1,3 +1,4 @@
+import { assignConversation } from './assign';
 import { assignmentLogFields, type AssignmentReason } from './assignment-log';
 import { FieldValue } from 'firebase-admin/firestore';
 import { getDb, normalizePhone, stripPlus, Timestamp } from './db';
@@ -104,9 +105,25 @@ export async function assignModerator(
   collection = 'whatsapp_conversations',
   reason: AssignmentReason = 'other',
   by?: string | null,
+  transferLock = false,
 ): Promise<void> {
   const db = getDb();
-  await db.collection(collection).doc(conversationId).update(moderatorAssignmentFields(moderatorId, moderatorName, reason, by));
+  const result = await db.runTransaction(async tx => {
+    const ref = db.collection(collection).doc(conversationId);
+    const current = (await tx.get(ref)).data() || {};
+    const result = await assignConversation(db, { collection, conversationId, to: moderatorId, name: moderatorName, reason, by, transferLock, transaction: tx });
+    const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = moderatorAssignmentFields(moderatorId, moderatorName, reason, by);
+    if (result.changed) tx.update(ref, {
+      ...facts,
+      ...result.ownershipFields,
+      ...(transferLock && current.ownerLocked === true && result.changed ? {
+        ownerModerator: moderatorId, ownerModeratorName: moderatorName,
+        ownerLockedAt: Timestamp.now(), ownerLockedReason: 'transfer',
+      } : {}),
+    });
+    return result;
+  });
+  if (!result.changed) throw new Error(result.reason);
 }
 
 export async function assignToAi(
@@ -114,7 +131,13 @@ export async function assignToAi(
   collection = 'whatsapp_conversations',
 ): Promise<void> {
   const db = getDb();
-  await db.collection(collection).doc(conversationId).update(aiAssignmentFields());
+  const result = await db.runTransaction(async tx => {
+    const result = await assignConversation(db, { collection, conversationId, to: 'AI', reason: 'ai_takeover', transaction: tx });
+    const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = aiAssignmentFields();
+    if (result.changed) tx.update(db.collection(collection).doc(conversationId), { ...facts, ...result.ownershipFields });
+    return result;
+  });
+  if (!result.changed) throw new Error(result.reason);
 }
 
 export async function setConversationAiPaused(conversationId: string, paused: boolean, collection = 'whatsapp_conversations'): Promise<void> {
@@ -328,26 +351,36 @@ export async function lockConversationOwnership(params: {
     name = name || (d.assignedModeratorName as string | undefined) || null;
   }
 
-  await ref.set({
-    ownerModerator: uid,
-    ownerModeratorName: name,
-    ownerLocked: true,
-    ownerLockedAt: Timestamp.now(),
-    ownerLockedReason: params.reason,
-    ...assignmentLogFields(uid, 'sale_lock'),
-    assignedModerator: uid,
-    assignedModeratorName: name,
-    // المحادثة بقت لبني آدم — الـAI ما يكملش رد فوقه.
-    assignedToAi: false,
-    // القفل بيبدأ نضيف: أي انتظار قديم اتقفل بالبيع نفسه.
-    needsCoverage: false,
-    coverageSince: null,
-    // وأي تغطية قديمة بتنتهي بالبيع كمان. من غير السطر ده، زميل غطّى المحادثة
-    // **قبل** البيع كان بيفضل شايفها بعد البيع للأبد — وده يناقض «الحصرية
-    // المطلقة بعد الشراء» اللي المالك طلبها بالنص.
-    coveredBy: [],
-    updatedAt: Timestamp.now(),
-  }, { merge: true });
+  const assigned = await (async () => {
+    const assignmentDb = db;
+    const assignmentParams: import('@/lib/whatsapp/assign').AssignmentParams = { collection: col, conversationId: params.conversationId, to: uid, name, reason: 'sale_lock', expectedOwner: (snap.data()?.assignedModerator as string) || null };
+    return assignmentDb.runTransaction(async tx => {
+      const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
+      const currentSnap = await tx.get(assignmentRef);
+      const callerPatch: Record<string, unknown> = {
+        ownerModerator: uid,
+        ownerModeratorName: name,
+        ownerLocked: true,
+        ownerLockedAt: Timestamp.now(),
+        ownerLockedReason: params.reason,
+
+        // المحادثة بقت لبني آدم — الـAI ما يكملش رد فوقه.
+        // القفل بيبدأ نضيف: أي انتظار قديم اتقفل بالبيع نفسه.
+        needsCoverage: false,
+        coverageSince: null,
+        // وأي تغطية قديمة بتنتهي بالبيع كمان. من غير السطر ده، زميل غطّى المحادثة
+        // **قبل** البيع كان بيفضل شايفها بعد البيع للأبد — وده يناقض «الحصرية
+        // المطلقة بعد الشراء» اللي المالك طلبها بالنص.
+        coveredBy: [],
+        updatedAt: Timestamp.now(),
+      };
+      const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
+      const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx });
+      if (currentSnap.exists && result.changed) tx.update(assignmentRef, { ...facts, ...(result.changed ? result.ownershipFields : {}) });
+      return result;
+    });
+  })();
+  if (!assigned.changed) return { locked: false, reason: assigned.reason };
 
   return { locked: true, ownerUid: uid };
 }

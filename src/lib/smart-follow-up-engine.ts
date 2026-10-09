@@ -1,3 +1,4 @@
+import { canAiAutoReply } from './whatsapp/ai-policy-gate';
 /**
  * Smart Follow-Up Engine
  *
@@ -729,6 +730,9 @@ async function processConversationFollowUp(
   dryRun: boolean = false,
 ): Promise<ProcessResult> {
   const conversationId = doc.id;
+  if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: conv, nowMs: now })).allowed) {
+    return { type: 'skipped', reason: 'ai_policy' };
+  }
 
   // ═══ Skip conditions ═══
 
@@ -1011,6 +1015,9 @@ async function processConversationFollowUp(
   // normal free-form text message — free, no Meta template, no approval needed.
 
   const { sendTextMessage } = await import('@/lib/whatsapp-api');
+  if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: conv, nowMs: Date.now() })).allowed) {
+    return { type: 'skipped', reason: 'ai_policy' };
+  }
   const waMessageId = await sendTextMessage(phone, message);
 
   // ═══ Record outbound message ═══

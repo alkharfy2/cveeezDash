@@ -1,3 +1,4 @@
+import { assignConversation } from '@/lib/whatsapp/assign';
 import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
@@ -51,10 +52,27 @@ export async function PATCH(request: NextRequest) {
         if (!moderatorId || !moderatorName) {
           return NextResponse.json({ error: 'moderatorId و moderatorName مطلوبان' }, { status: 400 });
         }
-        await ref.set(
-          { ...assignmentLogFields(moderatorId, 'manual', op.uid), assignedModerator: moderatorId, assignedModeratorName: moderatorName, updatedAt: now },
-          { merge: true }
-        );
+        const result = await (async () => {
+          const assignmentDb = db;
+          const assignmentParams: import('@/lib/whatsapp/assign').AssignmentParams = { collection: CONV_COLLECTION, conversationId, to: moderatorId, name: moderatorName, reason: 'manual', by: op.uid, transferLock: ['admin', 'team_leader', 'moderator_manager'].includes(op.role) };
+          return assignmentDb.runTransaction(async tx => {
+            const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
+            const currentSnap = await tx.get(assignmentRef);
+            const callerPatch: Record<string, unknown> = { updatedAt: now };
+            const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
+            const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx });
+            if (currentSnap.exists) tx.update(assignmentRef, {
+              ...facts,
+              ...(result.changed ? result.ownershipFields : {}),
+              ...(result.changed && assignmentParams.transferLock && currentSnap.data()?.ownerLocked === true ? {
+                ownerModerator: moderatorId, ownerModeratorName: moderatorName,
+                ownerLockedAt: now, ownerLockedReason: 'transfer',
+              } : {}),
+            });
+            return result;
+          });
+        })();
+        if (!result.changed) return NextResponse.json({ error: result.reason }, { status: 409 });
         break;
       }
 

@@ -1,0 +1,110 @@
+import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
+import { assignmentLogFields, type AssignmentReason } from './assignment-log';
+import { isLocked } from './ownership';
+import { canAccessBrand } from './brand-access';
+import { currentDistributionState, pickModerator, eligibleModerator, type ModeratorSlot } from './distribution-pick';
+
+export async function readAssignmentRoster(db: Firestore, brand: string, nowMs: number): Promise<ModeratorSlot[]> {
+  const { getShiftConfig, getCurrentShiftSlot } = await import('../shift-service');
+  const config = await getShiftConfig();
+  const { day, shift } = getCurrentShiftSlot(config);
+  if (!shift) return [];
+  const [users, presence] = await Promise.all([
+    db.collection('users').where('isActive', '==', true).where('role', '==', 'moderator').get(),
+    db.collection('moderator_presence').where('lastHeartbeatAt', '>', Timestamp.fromMillis(nowMs - 5 * 60_000)).get(),
+  ]);
+  const live = new Map(presence.docs.map(d => [d.id, d.data()]));
+  return users.docs.flatMap(d => {
+    const u = d.data();
+    const uid = String(u.uid || d.id);
+    const slot = eligibleModerator(uid, u, live.get(uid), day, shift, undefined, nowMs);
+    return slot ? [slot] : [];
+  });
+}
+
+type Conversation = FirebaseFirestore.DocumentData;
+export interface AssignmentParams {
+  collection: string;
+  conversationId: string;
+  to: string | null;
+  brand?: string;
+  reason: string;
+  by?: string | null;
+  expectedOwner?: string | null;
+  name?: string | null;
+  guard?: (conversation: Conversation, tx: Transaction) => boolean | Promise<boolean>;
+  /** Only the existing management transfer / inactive-owner sweep may move a buyer lock. */
+  transferLock?: boolean;
+  roster?: readonly ModeratorSlot[];
+  transaction?: Transaction;
+  /** Creates only ownership; the caller creates its own facts in the same transaction. */
+  createIfMissing?: boolean;
+}
+
+export interface AssignmentResult {
+  changed: boolean;
+  reason: string;
+  assignedTo?: string;
+  assignedName?: string;
+  ownershipFields?: Conversation;
+}
+
+/** With a caller transaction, plan ownership only; the caller merges its single write. */
+export async function assignConversation(db: Firestore, params: AssignmentParams): Promise<AssignmentResult> {
+  if (params.to === 'AUTO' && !params.brand) throw new Error('AUTO requires a brand');
+  const nowMs = Date.now();
+  const roster = params.to === 'AUTO' ? params.roster ?? await readAssignmentRoster(db, params.brand!, nowMs) : [];
+  const run = async (tx: Transaction) => {
+    const ref = db.collection(params.collection).doc(params.conversationId);
+    const snap = await tx.get(ref);
+    if (!snap.exists && !params.createIfMissing) return { changed: false, reason: 'not_found' };
+    if (snap.exists && params.createIfMissing) return { changed: false, reason: 'already_exists' };
+    const c = snap.data() || {};
+    if (params.expectedOwner !== undefined
+      && (params.expectedOwner === null ? c.assignedModerator || null : c.assignedModerator) !== params.expectedOwner) {
+      return { changed: false, reason: 'owner_changed' };
+    }
+    if (params.guard && !(await params.guard(c, tx))) return { changed: false, reason: 'precondition_failed' };
+    let target = params.to;
+    let name = params.name;
+    const transferLock = params.transferLock && (params.reason === 'manual' || params.reason === 'orphan');
+    if (isLocked(c) && !transferLock) {
+      if (target !== 'AUTO' && target !== c.ownerModerator) return { changed: false, reason: 'locked' };
+      if (target === 'AUTO') return { changed: false, reason: 'locked_owner', assignedTo: String(c.ownerModerator), assignedName: String(c.ownerModeratorName || c.assignedModeratorName || c.ownerModerator) };
+      target = c.ownerModerator;
+      name = c.ownerModeratorName || c.assignedModeratorName;
+    }
+    const brand = String(c.brandId || c.brand || (c.channelId === 'promptmaster' ? 'promptmaster' : undefined) || (params.collection === 'sales_whatsapp_conversations' ? 'promptmaster' : params.brand || 'cveeez'));
+    let distribution: ReturnType<typeof currentDistributionState> | undefined;
+    const stateRef = db.collection('distribution_state').doc(brand);
+    if (target === 'AUTO') {
+      const state = await tx.get(stateRef);
+      distribution = currentDistributionState(state.data() || {}, nowMs);
+      const chosen = pickModerator(roster.filter(u => canAccessBrand(u, brand)), distribution, nowMs);
+      if (!chosen) return { changed: false, reason: 'no_eligible_moderator' };
+      target = chosen.uid;
+      name = chosen.name;
+    } else if (target && target !== 'AI' && params.to !== 'AUTO') {
+      const user = await tx.get(db.collection('users').doc(target));
+      if (!user.exists || !canAccessBrand(user.data(), brand)) return { changed: false, reason: 'brand_access_denied' };
+      if (name === undefined) name = user.data()?.name ?? target;
+    }
+    const patch = {
+      assignedModerator: target,
+      assignedModeratorName: name ?? (target === 'AI' ? 'AI' : null),
+      assignedToAi: target === 'AI',
+      ...assignmentLogFields(target, params.reason as AssignmentReason, params.by),
+    };
+    if (!params.transaction) {
+      if (!snap.exists) tx.set(ref, patch, { merge: true });
+      else tx.update(ref, patch);
+    }
+    if (distribution && target) {
+      distribution.counts[target] = (distribution.counts[target] || 0) + 1;
+      distribution.lastAssignedAt[target] = nowMs;
+      tx.set(stateRef, { ...distribution, updatedAt: Timestamp.now() });
+    }
+    return { changed: true, reason: params.reason, ownershipFields: patch, ...(target ? { assignedTo: target, assignedName: name || target } : {}) };
+  };
+  return params.transaction ? run(params.transaction) : db.runTransaction(run);
+}
