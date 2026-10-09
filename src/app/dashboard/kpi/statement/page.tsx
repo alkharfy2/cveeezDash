@@ -1,7 +1,7 @@
 'use client';
 import { Unauthorized } from '@/components/ds/unauthorized';
 import { can } from '@/lib/access/capabilities';
-import { PageHeader, Section, FilterBar, DataTable, StatusBadge, MoneyText } from '@/components/ds';
+import { PageHeader, Section, FilterBar, DataTable, StatusBadge, fmtNumber, fmtMoney } from '@/components/ds';
 import { useEffect, useState } from 'react';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
@@ -90,7 +90,7 @@ export default function StatementPage() {
   if (!can(user, 'kpi.statement')) {
     return <Unauthorized />;
   }
-  return <div dir="rtl" className="space-y-4 text-text tabular-nums">
+  return <div data-ds-redesign dir="rtl" className="space-y-4 text-text tabular-nums">
     <PageHeader title="كشف المؤشرات والمرتب — معاينة" />
     <p>الاعتماد يسجل مرتب السياسة 4 في المحاسبة لشهر بداية الدورة. المصادر الناقصة تمنع الاعتماد.</p>
     {roster.some(m => m.payrollPolicyVersion !== 4) && <p role="alert" className="rounded border border-warning bg-surface p-3 text-warning">لسه على النظام القديم — الخصومات القديمة شغالة لهم: {roster.filter(m => m.payrollPolicyVersion !== 4).map(m => m.name).join('، ')}</p>}
@@ -112,23 +112,23 @@ export default function StatementPage() {
         {fields.map(([key, label]) => <label key={key}>{label} — {data.manual[key] === undefined ? 'غير مدخل' : 'مدخل'}<Input disabled={busy} type="number" step="any" value={values[key] ?? ''} onChange={e => { setValues(v => ({ ...v, [key]: e.target.value })); }} /></label>)}
       </div>
       <Button disabled={busy} onClick={() => act('save')}>حفظ المدخلات وإعادة الحساب</Button>
-      {Object.entries(data.settings).map(([key, v]) => <p key={key}>{key}: {v.value} — {v.source === 'entered' ? 'مدخل' : v.source === 'default' ? 'افتراضي' : 'من الحضور'}</p>)}
-      <p>الدرجة: {data.kpi.score?.toFixed(2) ?? 'N/A'} — {data.kpi.rating}</p>
+      {Object.entries(data.settings).map(([key, v]) => <p key={key}>{key}: {fmtNumber(v.value)} — {v.source === 'entered' ? 'مدخل' : v.source === 'default' ? 'افتراضي' : 'من الحضور'}</p>)}
+      <p>الدرجة: {data.kpi.score === null ? 'N/A' : fmtNumber(data.kpi.score)} — {data.kpi.rating}</p>
       <DataTable rowKey={r => r.id} data={data.kpi.rows} columns={[
         { header: 'المؤشر', cell: r => r.name },
-        { header: 'القيمة', cell: r => r.value ?? 'N/A' },
-        { header: 'الهدف', cell: r => r.target.toFixed(2) },
-        { header: 'الوزن', cell: r => r.weight },
-        { header: 'الإنجاز', cell: r => r.achievement === null ? 'N/A' : (r.achievement * 100).toFixed(1) + '%' },
+        { header: 'القيمة', cell: r => r.value === null ? 'N/A' : r.id === 1 ? fmtMoney(r.value) : [8, 9, 13].includes(r.id) ? fmtNumber(r.value * 100, 1) + '%' : fmtNumber(r.value) },
+        { header: 'الهدف', cell: r => r.id === 1 ? fmtMoney(r.target) : [8, 9, 13].includes(r.id) ? fmtNumber(r.target * 100, 1) + '%' : fmtNumber(r.target) },
+        { header: 'الوزن', cell: r => fmtNumber(r.weight) },
+        { header: 'الإنجاز', cell: r => r.achievement === null ? 'N/A' : fmtNumber(r.achievement * 100, 1) + '%' },
       ]} />
       <h2>تفصيل المرتب</h2>
-      {Object.entries(data.payroll).map(([key, value]) => <p key={key}>{key}: {Array.isArray(value) ? value.join('، ') : String(value)}</p>)}
-      {Object.entries(data.sources).map(([key, value]) => <p key={key}>{key}: {value}</p>)}
+      {Object.entries(data.payroll).map(([key, value]) => <p key={key}>{key}: {Array.isArray(value) ? value.join('، ') : typeof value === 'number' ? ['lateMinutes', 'timeDeductionDays', 'absenceDeductionDays'].includes(key) ? fmtNumber(value) : fmtMoney(value) : String(value)}</p>)}
+      {Object.entries(data.sources).map(([key, value]) => <p key={key}>{key}: {typeof value === 'number' ? fmtNumber(value) : value}</p>)}
       <h2>البيعات للمراجعة</h2>
       <DataTable rowKey={r => r.source + "/" + r.id} rowClassName={r => r.flags.length ? "bg-warning/10" : ""} data={data.sales} columns={[
         { header: 'المصدر / المعرف', cell: r => r.source + '/' + r.id },
         { header: 'العميل', cell: r => r.customer },
-        { header: 'المبلغ', cell: r => <><MoneyText amount={r.amount} />{!r.counted && ' — مستبعد من الإجمالي'}</> },
+        { header: 'المبلغ', cell: r => <><bdi>{fmtMoney(r.amount)}</bdi>{!r.counted && ' — مستبعد من الإجمالي'}</> },
         { header: 'علامات المراجعة', cell: r => <StatusBadge label={r.flags.join('، ') || '—'} variant={r.flags.length ? 'warning' : 'default'} /> },
       ]} />
       <Button disabled={busy || !can(user, 'kpi.statement.approve') || data.payroll.missing.length > 0 || roster.find(m => m.uid === uid)?.payrollPolicyVersion !== 4 || data.cycle !== cycle || data.uid !== uid || Object.entries(values).some(([k, v]) => v !== String(data.manual[k as keyof ManualInput] ?? ''))} onClick={() => act('approve')}>اعتماد نسخة الكشف</Button>

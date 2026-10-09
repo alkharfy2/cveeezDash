@@ -1,7 +1,7 @@
 'use client';
 import { Unauthorized } from '@/components/ds/unauthorized';
 import { can } from '@/lib/access/capabilities';
-import { PageHeader, Section, FilterBar, DataTable, DurationText } from '@/components/ds';
+import { PageHeader, Section, FilterBar, DataTable, fmtNumber, fmtDuration } from '@/components/ds';
 import { EmptyState as GridEmptyState, StateViews } from '@/components/ds';
 import { Inbox as GridInbox } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -100,16 +100,10 @@ export default function KpiPage() {
     months.push(date.toISOString().slice(0, 7));
     date.setUTCMonth(date.getUTCMonth() - 1);
   }
-  const fmt = (n: number | null) => n === null ? '—' : n.toFixed(1);
+  const fmt = (n: number | null) => n === null ? '—' : fmtNumber(n);
   // Durations as m:ss — easier to read than raw seconds.
-  const fmtDur = (sec: number | null) => {
-    if (sec == null || Number.isNaN(sec)) {
-      return '—';
-    }
-    const s = Math.round(sec);
-    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-  };
-  return (<div dir="rtl" className="space-y-4 text-text tabular-nums">
+  const fmtDur = (sec: number | null) => sec === null ? '—' : fmtDuration(sec);
+  return (<div data-ds-redesign dir="rtl" className="space-y-4 text-text tabular-nums">
     <PageHeader title="مؤشرات الفريق والأداء" actions={<Link href="/dashboard/kpi/statement" className="underline">كشف المؤشرات والمرتب</Link>} />
     <FilterBar>
     <Select value={cycle} onValueChange={setCycle}>
@@ -133,17 +127,17 @@ export default function KpiPage() {
     <Section title="مؤشرات الدورة">
       <DataTable loading={busy} emptyState={<GridEmptyState icon={GridInbox} title="لا توجد بيانات" description="البيانات المطابقة تظهر هنا." />} rowKey={m => m.uid} data={data ? [...data.moderators, data.team] : []} columns={[
         { header: 'الموظفة', cell: m => m.name },
-        { header: 'متوسط أول رد (د:ث)', cell: m => <DurationText seconds={m.meanSec} compact /> },
-        { header: 'الوسيط (د:ث)', cell: m => <DurationText seconds={m.medianSec} compact /> },
-        { header: 'ردود محسوبة', cell: m => m.countedEpisodes },
-        { header: 'ردود «لحظة»', cell: m => m.uid === 'team' ? data!.teamCounters.placeholders : m.placeholders },
-        { header: `بدون رد (من يوم تشغيل سجل التعيين: ${ASSIGNMENT_LOG_SINCE})`, cell: m => m.uid === 'team' ? data!.teamCounters.unanswered : m.unanswered },
-        { header: 'AI خارج الشيفت', cell: m => m.uid === 'team' ? data!.teamCounters.aiFirstExcluded : m.aiFirstExcluded },
-        { header: 'تم الرد', cell: m => m.uid === 'team' ? data!.teamCounters.answered : '—' },
-        { header: 'رد غير منسوب', cell: m => m.uid === 'team' ? data!.teamCounters.unattributed : '—' },
+        { header: 'متوسط أول رد (د:ث)', cell: m => <bdi>{fmtDur(m.meanSec)}</bdi> },
+        { header: 'الوسيط (د:ث)', cell: m => <bdi>{fmtDur(m.medianSec)}</bdi> },
+        { header: 'ردود محسوبة', cell: m => fmtNumber(m.countedEpisodes) },
+        { header: 'ردود «لحظة»', cell: m => fmtNumber(m.uid === 'team' ? data!.teamCounters.placeholders : m.placeholders) },
+        { header: `بدون رد (من يوم تشغيل سجل التعيين: ${ASSIGNMENT_LOG_SINCE})`, cell: m => fmtNumber(m.uid === 'team' ? data!.teamCounters.unanswered : m.unanswered) },
+        { header: 'AI خارج الشيفت', cell: m => fmtNumber(m.uid === 'team' ? data!.teamCounters.aiFirstExcluded : m.aiFirstExcluded) },
+        { header: 'تم الرد', cell: m => m.uid === 'team' ? fmtNumber(data!.teamCounters.answered) : '—' },
+        { header: 'رد غير منسوب', cell: m => m.uid === 'team' ? fmtNumber(data!.teamCounters.unattributed) : '—' },
         { header: 'دقائق تأخير الرد', cell: m => fmt(m.replyDelayMinutes) },
-        { header: 'رسائل بشرية', cell: m => m.humanMessages },
-        { header: 'عملاء مختلفون', cell: m => <>{m.distinctCustomers}{m.customersCapped ? ' +' : ''}</> },
+        { header: 'رسائل بشرية', cell: m => fmtNumber(m.humanMessages) },
+        { header: 'عملاء مختلفون', cell: m => <>{fmtNumber(m.distinctCustomers)}{m.customersCapped ? ' +' : ''}</> },
         { header: 'دقائق نشطة', cell: m => fmt(m.activeMinutes) },
         { header: '', cell: m => m.uid !== 'team' && <Button variant="outline" onClick={() => setDetail(m)}>تفاصيل
                   </Button> },

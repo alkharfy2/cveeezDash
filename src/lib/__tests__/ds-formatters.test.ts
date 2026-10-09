@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { fmtNumber, fmtMoney, fmtDuration } from '../../components/ds/formatters';
+assert.equal(fmtNumber(1234.5), '1,235');
+assert.equal(fmtMoney(1234.5), '1,235 ج');
+assert.equal(fmtDuration(102), '1:42 د');
+assert.equal(fmtDuration(25200), '420 د');
+assert.equal(fmtDuration(-1), '0 د');
+assert.equal(fmtDuration(59.6), '1 د');
+assert.equal(fmtNumber(0), '0');
+assert.equal(fmtNumber(8276.743), '8,277');
+assert.equal(fmtNumber(2.362, 1), '2.4');
+console.log('✓ Western digits, Arabic currency and durations');
