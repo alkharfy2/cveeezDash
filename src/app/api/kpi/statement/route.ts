@@ -27,7 +27,7 @@ export async function GET(req: Request) {
     if (frozen) return NextResponse.json({ cycle, statements: frozen.statements.map((s: Record<string, unknown>) => ({ ...s, closed: true, preview: false })), moderators: frozen.moderators });
     const shared = await loadStatementCycle(cycle);
     const statements = await Promise.all(shared.users.docs.map(d => statementSources(cycle, d.id, shared)));
-    return NextResponse.json({ cycle, statements, moderators: shared.users.docs.map(d => ({ uid: d.id, name: d.data().name ?? d.id, payrollPolicyVersion: d.data().payrollPolicyVersion ?? null })) });
+    return NextResponse.json({ cycle, statements, moderators: shared.users.docs.map(d => ({ uid: d.id, name: d.data().name ?? d.id, payrollPolicyVersion: d.data().payrollPolicyVersion ?? null, isActive: d.data().isActive !== false })) });
   }
   catch (error) {
     return statementError(error);

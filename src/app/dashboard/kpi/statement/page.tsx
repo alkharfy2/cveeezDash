@@ -32,7 +32,7 @@ export default function StatementPage() {
   const [reopenReason, setReopenReason] = useState('');
   const [cycle, setCycle] = useState('2026-10');
   const [uid, setUid] = useState('');
-  const [roster, setRoster] = useState<{ uid: string; name: string; payrollPolicyVersion: number | null }[]>([]);
+  const [roster, setRoster] = useState<{ uid: string; name: string; payrollPolicyVersion: number | null; isActive?: boolean }[]>([]);
   const [statements, setStatements] = useState<Statement[]>([]);
   const [data, setData] = useState<Statement | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -114,15 +114,15 @@ export default function StatementPage() {
   return <div data-ds-redesign dir="rtl" className="space-y-4 text-text tabular-nums">
     <PageHeader title="كشف المؤشرات والمرتب — معاينة" />
     <p>الاعتماد يسجل مرتب السياسة 4 في المحاسبة لشهر بداية الدورة. المصادر الناقصة تمنع الاعتماد.</p>
-    {roster.some(m => m.payrollPolicyVersion !== 4) && <p role="alert" className="rounded border border-warning bg-surface p-3 text-warning">لسه على النظام القديم — الخصومات القديمة شغالة لهم: {roster.filter(m => m.payrollPolicyVersion !== 4).map(m => m.name).join('، ')}</p>}
+    {roster.some(m => m.isActive !== false && m.payrollPolicyVersion !== 4) && <p role="alert" className="rounded border border-warning bg-surface p-3 text-warning">لسه على النظام القديم — الخصومات القديمة شغالة لهم: {roster.filter(m => m.isActive !== false && m.payrollPolicyVersion !== 4).map(m => m.name).join('، ')}</p>}
     <FilterBar>
     <label>الدورة<Input disabled={busy} type="month" min="2026-10" value={cycle} onChange={e => setCycle(e.target.value)} /></label>
-    <select disabled={busy} aria-label="الموظفة" value={uid} onChange={e => {
+    <select disabled={busy} aria-label="الموظفة" className="h-9 rounded-lg border border-border bg-surface px-3 text-sm text-text" value={uid} onChange={e => {
       setUid(e.target.value);
       setData(null);
     }}>
       <option value="">اختاري الموظفة</option>
-      {roster.map(m => <option key={m.uid} value={m.uid}>{m.name}</option>)}
+      {[...roster].sort((a, b) => Number(b.isActive !== false) - Number(a.isActive !== false)).map(m => <option key={m.uid} value={m.uid}>{m.name}{m.isActive === false ? ' (معطّلة)' : ''}</option>)}
     </select>
     <Button disabled={busy || !uid} onClick={() => act('load')}>عرض الكشف</Button>
     </FilterBar>
