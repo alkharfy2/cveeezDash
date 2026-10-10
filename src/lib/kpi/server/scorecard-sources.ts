@@ -6,7 +6,10 @@ import { aggregateDaily } from '../aggregate';
 import type { Daily } from './processor';
 import { scorecard } from '../scorecard';
 import { payrollV4 } from '../../payroll-v4';
-import { manualSchema } from '../manual';
+import { readManual, manualNumbers } from '../manual';
+import { manualProvenance } from '../provenance';
+import { assessmentMetric } from '../assessments';
+import { readLatestAssessments } from './assessment-store';
 import { prEvidence } from '../../pr/kpis';
 import { computeMonthDeductions } from '../../attendance/deductions';
 import { getAttendanceSettings } from '../../attendance/settings-service';
@@ -54,18 +57,20 @@ async function readStatementCycle(cycle: string) {
     db.collection('kpi_daily').where('cycleKey', '==', cycle).get(),
     db.collection('pr_contacts').where('contactedAt', '>=', new Date(b.startMs)).where('contactedAt', '<', new Date(b.endMs)).get(),
     db.collection('pr_contacts').where('agreement.decidedAt', '>=', new Date(b.startMs)).where('agreement.decidedAt', '<', new Date(b.endMs)).get(),
-    db.collection('users').where('role', '==', 'moderator').get(),
+    db.collection('users').where('role', '==', 'moderator').limit(33).get(),
     db.collection('salaries').doc(cycle).get(),
     db.collection('payroll_entries').where('cycleKey', '==', cycle).get(),
     db.collection('payroll_entries').where('monthKey', 'in', months).get(),
     getAttendanceSettings(),
     db.collection('refunds').where('appliesToCycle', '==', cycle).get(),
   ]);
+  if (users.docs.length > 32) throw new RangeError('الفريق تجاوز حد القراءة (32 موظفة)');
   // Use the existing uid/approved index; never scan every approved statement.
   const approvedByUser = await Promise.all(users.docs.map(d => db.collection('payroll_statements').where('uid', '==', d.id).where('approved', '==', true).get()));
   const approved = { docs: approvedByUser.flatMap(s => s.docs) };
   const passedCoursesByUid = new Map(await Promise.all(users.docs.map(async d => [d.id, await dbCourses(d.id, b)] as const)));
   const manualDocs = await Promise.all(users.docs.map(d => db.collection('kpi_manual').doc(cycle + '__' + d.id).get()));
+  const assessmentsByUid = new Map(await Promise.all(users.docs.map(async d => [d.id, await readLatestAssessments(db, cycle, d.id)] as const)));
   const attendanceByUid = new Map(await Promise.all(users.docs.map(async d => {
     const summaries = await Promise.all(months.map(monthKey => computeEmployeeMonthSummary({ user: { ...d.data(), uid: d.id } as EmployeeConfigInput, monthKey, settings })));
     return [d.id, summaries.flatMap(s => s.dayInputs)] as const;
@@ -81,7 +86,7 @@ async function readStatementCycle(cycle: string) {
     }
     return grouped;
   };
-  return { passedCoursesByUid, refunds, approved, tasks, orders, users, manualDocs, salary, settings, attendanceByUid, excludedTasks, duplicateOrders, dailyByUid: group(daily.docs, 'uid'), prByUid: group(pr.docs, 'createdBy'), entriesByUid: group(entries.docs, 'userId') };
+  return { assessmentsByUid, passedCoursesByUid, refunds, approved, tasks, orders, users, manualDocs, salary, settings, attendanceByUid, excludedTasks, duplicateOrders, dailyByUid: group(daily.docs, 'uid'), prByUid: group(pr.docs, 'createdBy'), entriesByUid: group(entries.docs, 'userId') };
 }
 export async function statementSources(cycle: string, uid: string, shared?: Awaited<ReturnType<typeof loadStatementCycle>>) {
   const b = cycleBounds(cycle);
@@ -94,7 +99,13 @@ export async function statementSources(cycle: string, uid: string, shared?: Awai
   if (!userDoc || !userDoc.exists || userDoc.data()?.role !== 'moderator') {
     throw new RangeError('Moderator not found');
   }
-  const manual = manualSchema.parse(Object.fromEntries(Object.entries(manualDoc.data() ?? {}).filter(([k]) => k !== 'updatedBy' && k !== 'updatedAt')));
+  const manualData = manualDoc.data() ?? {};
+  const currentManual = readManual(manualData);
+  const manual = manualNumbers(currentManual);
+  const attempts = sources.assessmentsByUid.get(uid) ?? [];
+  const english = assessmentMetric(attempts, uid, 'english', cycle, manual, manualData);
+  const typing = assessmentMetric(attempts, uid, 'typing', cycle, manual, manualData);
+  const platforms = assessmentMetric(attempts, uid, 'platforms', cycle, manual, manualData);
   const days = (sources.dailyByUid.get(uid) ?? []).map(d => d.data() as Daily);
   const metrics = aggregateDaily(days, uid);
   const customers = new Set(days.flatMap(d => d.customers));
@@ -184,22 +195,19 @@ export async function statementSources(cycle: string, uid: string, shared?: Awai
   const evidence = prEvidence((sources.prByUid.get(uid) ?? []).map(d => d.data()) as Parameters<typeof prEvidence>[0], uid, b.startMs, b.endMs);
   const passedCourses = sources.passedCoursesByUid.get(uid) ?? 0;
   const coursesManual = passedCourses === 0 && manual.courses !== undefined;
-  const kpi = scorecard({ ...manual, courses: coursesManual ? manual.courses : passedCourses, workingDays: wd, approvedLeaveDays: leaveDays, absenceDays: attendance.totals.absentCount, pmTargetPerDay: manual.pmTargetPerDay ?? 2, collected: collected - refunds, pmCopies, prAgreements: evidence.agreements, prContacts: evidence.entitiesContacted, crossSell, firstReplyMeanSec: metrics.meanSec, activeMinutes: metrics.activeMinutes, customers: customers.size, boughtCustomers: [...bought].filter(c => customers.has(c)).length });
-  if (coursesManual) {
-    const courseRow = kpi.rows.find(row => row.name === 'الكورسات');
-    if (courseRow) courseRow.name += ' (إدخال يدوي)';
-  }
+  const kpi = scorecard({ ...manual, english: english.value, typing: typing.value, platformTests: platforms.value, provenance: { 9: manual.quality === undefined ? { source: 'na' } : manualProvenance(manualData, 'quality'), 10: coursesManual ? manualProvenance(manualData, 'courses') : { source: 'measured' }, 11: english.provenance, 12: typing.provenance, 13: platforms.provenance }, courses: coursesManual ? manual.courses : passedCourses, workingDays: wd, approvedLeaveDays: leaveDays, absenceDays: attendance.totals.absentCount, pmTargetPerDay: manual.pmTargetPerDay ?? 2, collected: collected - refunds, pmCopies, prAgreements: evidence.agreements, prContacts: evidence.entitiesContacted, crossSell, firstReplyMeanSec: metrics.meanSec, activeMinutes: metrics.activeMinutes, customers: customers.size, boughtCustomers: [...bought].filter(c => customers.has(c)).length });
   const manualNet = (sources.entriesByUid.get(uid) ?? []).map(d => d.data()).filter(e => e.userId === uid && isLivePayrollEntry(e) && !['auto', 'attendance_auto', 'rating_auto', 'payroll_v4'].includes(e.source) && (e.cycleKey === cycle || (!e.cycleKey && months.includes(e.monthKey) && inCycle(e.createdAt ?? e.date)))).reduce((s, e) => s + (e.type === 'bonus' ? 1 : -1) * (Number(e.amount) || 0), 0);
   const adSpend = typeof salary.data()?.advertisingCost === 'number' ? salary.data()!.advertisingCost as number : undefined;
   // Refunds are dated independently of sale status and attributed to the original closer.
   const presentYmds = new Set(attendance.days.filter(d => !d.excused && ['present_offline', 'present_online'].includes(d.status)).map(d => d.ymd));
   const workedDaily = days.filter(d => presentYmds.has(d.ymd));
   const payroll = payrollV4({ workingDays: wd, baseSalary: manual.baseSalary, collected, totalCollected, adSpend, refunds, afterPayrollRefunds, previousCommissionCarry: previous?.snapshot?.payroll?.commissionDeficit ?? 0, previousUnrecoveredCarry: previous?.snapshot?.payroll?.unrecoveredCarry ?? 0, score: kpi.score, lateStartMinutes: workedDaily.reduce((s, d) => s + (d.lateStartMinutes ?? 0), 0), replyDelayMinutes: workedDaily.reduce((s, d) => s + d.replyDelayMinutes, 0), targetActive: kpi.targetActive, activeMinutes: workedDaily.reduce((s, d) => s + d.activeMinutes, 0), presentDays, absenceDays: attendance.totals.absentCount, manualNet });
-  return { cycle, uid, previousApprovedVersionId: previous?.approvedVersionId ?? null, refundRows, name: userDoc.data()?.name ?? uid, preview: true, manual, settings: { baseSalary: { value: manual.baseSalary ?? 3000, source: manual.baseSalary === undefined ? 'default' : 'entered' }, pmTargetPerDay: { value: manual.pmTargetPerDay ?? 2, source: manual.pmTargetPerDay === undefined ? 'default' : 'entered' }, approvedLeaveDays: { value: leaveDays, source: manual.approvedLeaveDays === undefined ? 'attendance' : 'entered' } }, kpi, payroll, sales: rows, attendance, metrics, sources: { adSpend: 'salaries/' + cycle + '.advertisingCost (accounting month as-is; inaugural cycle exception)', refunds: 'refunds.appliesToCycle (voided excluded); approved previous sales deduct from whole salary', orders: 'payments[].verifiedAt', activeMinutes: 'kpi_daily; pre-presence days from replies only' } };
+  return { cycle, uid, previousApprovedVersionId: previous?.approvedVersionId ?? null, refundRows, name: userDoc.data()?.name ?? uid, preview: true, manual: currentManual, settings: { baseSalary: { value: manual.baseSalary ?? 3000, ...(manual.baseSalary === undefined ? { source: 'default' as const } : manualProvenance(manualData, 'baseSalary')) }, pmTargetPerDay: { value: manual.pmTargetPerDay ?? 2, ...(manual.pmTargetPerDay === undefined ? { source: 'default' as const } : manualProvenance(manualData, 'pmTargetPerDay')) }, approvedLeaveDays: { value: leaveDays, ...(manual.approvedLeaveDays === undefined ? { source: 'measured' as const } : manualProvenance(manualData, 'approvedLeaveDays')) } }, kpi, payroll, sales: rows, attendance, metrics, sources: { adSpend: 'salaries/' + cycle + '.advertisingCost (accounting month as-is; inaugural cycle exception)', refunds: 'refunds.appliesToCycle (voided excluded); approved previous sales deduct from whole salary', orders: 'payments[].verifiedAt', activeMinutes: 'kpi_daily; pre-presence days from replies only' } };
 }
 
 async function dbCourses(uid: string, bounds: ReturnType<typeof cycleBounds>) {
-  const results = await getAdminDb().collection('course_results').where('uid', '==', uid).where('passed', '==', true).get();
+  const results = await getAdminDb().collection('course_results').where('uid', '==', uid).where('passed', '==', true).limit(501).get();
+  if (results.docs.length > 500) throw new RangeError('نتائج الكورسات تجاوزت حد القراءة (500 نتيجة لكل موظفة)');
   return results.docs.filter(d => {
     const decidedAt = millis(d.data().decidedAt);
     return decidedAt >= bounds.startMs && decidedAt < bounds.endMs;

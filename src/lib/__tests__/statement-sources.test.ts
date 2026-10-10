@@ -46,6 +46,8 @@ class TestDate extends Date { static now() { return now; } }
 const doc = (row: Row) => ({ id: row.id, exists: true, data: () => Object.fromEntries(Object.entries(row).filter(([k]) => k !== 'id')) });
 class Query {
   constructor(readonly collection: string, readonly filters: [string, string, any][] = []) {}
+  orderBy() { return this; }
+  limit() { return this; }
   where(field: string, op: string, value: any) {
     return new Query(this.collection, [...this.filters, [field, op, value]]);
   }
@@ -125,7 +127,7 @@ async function main() {
   data.salaries[0].advertisingCost = 1150;
   now += 60_000;
   const entered = await moduleMock.exports.statementSources('2026-10', 'mod');
-  assert.equal(entered.settings.baseSalary.source, 'entered');
+  assert.equal(entered.settings.baseSalary.source, 'manual');
   assert.equal(entered.settings.pmTargetPerDay.value, 4);
   assert.equal(entered.payroll.base, 5076.92);
   assert.equal(entered.payroll.adShare, 300); // All collections include the AI's 800 and the assistant order's 50.
@@ -193,7 +195,8 @@ async function main() {
   data.course_results = [];
   moduleMock.exports.invalidateStatementCycle();
   const manualCourseStatement = await moduleMock.exports.statementSources('2026-10', 'mod');
-  assert.equal(manualCourseStatement.kpi.rows.find((r: Row) => r.name === 'الكورسات (إدخال يدوي)')?.value, 3);
+  assert.equal(manualCourseStatement.kpi.rows.find((r: Row) => r.name === 'الكورسات')?.value, 3);
+  assert.equal(manualCourseStatement.kpi.rows.find((r: Row) => r.name === 'الكورسات')?.source, 'manual');
   console.log('Statement sources passed: cycle evidence, mean, union, flags, manual/default settings and dated refunds');
 }
 void main().catch(error => {

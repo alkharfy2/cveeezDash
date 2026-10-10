@@ -11,6 +11,7 @@ import { PageHeader, FilterBar, Section, StatCard, DataTable, StatusBadge, Trend
 import { Unauthorized } from '@/components/ds/unauthorized';
 import { Button } from '@/components/ui/button';
 import { PerformanceDetails } from './performance-details';
+import { ProvenanceLabel } from './provenance-label';
 
 import { ModeratorCard } from './moderator-card';
 import { Users, Clock, Activity, Wallet, LayoutGrid, List, Star } from 'lucide-react';
@@ -66,7 +67,7 @@ export function PerformanceScreen({ team = false }: { team?: boolean }) {
     {busy && <p role="status">جاري التحميل…</p>}
     {own && <>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <StatCard variant="violet" icon={<Clock className="h-5 w-5" />} delta={comparison(own.metrics.meanSec, own.teamAverage.meanSec, true)} label="متوسط أول رد (ثواني)" value={fmt(own.metrics.meanSec) + ' / ' + fmtNumber(own.replyTargetSec)} helpTooltip="الهدف ثابت للفريق كله" />
+        <StatCard variant="violet" icon={<Clock className="h-5 w-5" />} delta={comparison(own.metrics.meanSec, own.teamAverage.meanSec, true)} label="متوسط أول رد (ثواني)" value={<>{fmt(own.metrics.meanSec) + ' / ' + fmtNumber(own.replyTargetSec)}<ProvenanceLabel {...own.scorecard.rows[5]} /></>} helpTooltip="الهدف ثابت للفريق كله" />
         <StatCard variant="orange" icon={<Clock className="h-5 w-5" />} delta={comparison(own.metrics.medianSec, own.teamAverage.medianSec, true)} label="الوسيط التقريبي (ثواني)" value={fmt(own.metrics.medianSec)} />
         <StatCard variant="emerald" icon={<Activity className="h-5 w-5" />} delta={comparison(own.metrics.activeMinutes, own.teamAverage.activeMinutes, false)} label="النشاط / هدف الأيام المكتملة (دقائق)" value={fmt(own.metrics.activeMinutes) + ' / ' + fmt(own.targetPace)} />
         <StatCard variant="yellow" icon={<Clock className="h-5 w-5" />} delta={comparison(own.metrics.distinctCustomers, own.teamAverage.distinctCustomers, false)} label="عملاء مختلفون" value={fmt(own.metrics.distinctCustomers) + (own.metrics.customersCapped ? ' +' : '')} />
@@ -97,7 +98,8 @@ export function PerformanceScreen({ team = false }: { team?: boolean }) {
       { header: 'الدرجة', cell: m => fmt(m.scorecard.score) },
       { header: 'التقييم', cell: m => <StatusBadge label={m.scorecard.rating} variant={m.scorecard.score === null ? 'default' : m.scorecard.score < 60 ? 'warning' : 'success'} /> },
       { header: 'الترتيب', cell: m => m.rank ? fmtNumber(m.rank.rank) : '—' },
-      { header: 'أول رد / الوسيط (ث)', cell: m => fmt(m.metrics.meanSec) + ' / ' + fmt(m.metrics.medianSec) },
+      { header: 'أول رد / الوسيط (ث)', cell: m => <>{fmt(m.metrics.meanSec) + ' / ' + fmt(m.metrics.medianSec)}<ProvenanceLabel {...m.scorecard.rows[5]} /></> },
+      { header: 'المؤشرات', cell: m => <div className="space-y-1">{m.scorecard.rows.map(row => <p key={row.id} className="whitespace-nowrap text-sm">{row.name}: {row.value === null ? '—' : row.id === 1 ? fmtMoney(row.value) : [8, 9, 13].includes(row.id) ? fmtNumber(row.value * 100, 1) + '%' : fmtNumber(row.value)}<ProvenanceLabel {...row} /></p>)}</div> },
       { header: 'نشاط / هدف الأيام المكتملة (د)', cell: m => fmt(m.metrics.activeMinutes) + ' / ' + fmt(m.targetPace) },
       { header: 'العملاء', cell: m => fmtNumber(m.metrics.distinctCustomers) },
       { header: 'تأخير الرد / البداية (د)', cell: m => fmt(m.metrics.replyDelayMinutes) + ' / ' + fmt(m.metrics.lateStartMinutes) },

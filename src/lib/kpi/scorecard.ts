@@ -1,3 +1,4 @@
+import type { Provenance } from './provenance';
 export const FIRST_REPLY_TARGET_SEC = 80;
 
 export interface ScorecardInput {
@@ -19,6 +20,7 @@ export interface ScorecardInput {
   english?: number;
   typing?: number;
   platformTests?: number;
+  provenance?: Partial<Record<number, Provenance>>;
 }
 export function ratingBand(score: number) {
   return score >= 90 ? 'ممتاز' : score >= 75 ? 'جيد جدًا' : score >= 60 ? 'مقبول' : 'يحتاج تحسين';
@@ -45,7 +47,8 @@ export function scorecard(i: ScorecardInput) {
     const achievement = value == null || target <= 0 ? null : index === 5
       ? value <= FIRST_REPLY_TARGET_SEC ? 1 : value <= 100 ? .75 : value <= 120 ? .5 : 0
       : Math.min(Math.max(0, value) / target, cap);
-    return { id: index + 1, name, weight, value: value ?? null, target, cap, achievement };
+    const provenance: Provenance = achievement === null ? { source: 'na' } : i.provenance?.[index + 1] ?? { source: 'measured' };
+    return { id: index + 1, name, weight, value: value ?? null, target, cap, achievement, ...provenance };
   });
   const applicableWeight = rows.reduce((s, r) => s + (r.achievement === null ? 0 : r.weight), 0);
   const score = applicableWeight ? rows.reduce((s, r) => s + (r.achievement ?? 0) * r.weight, 0) / applicableWeight * 100 : null;

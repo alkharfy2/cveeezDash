@@ -1029,6 +1029,16 @@ service cloud.firestore {
     match /reply_events/{docId} { allow read, write: if false; }
     match /kpi_daily/{docId} { allow read, write: if false; }
     match /kpi_manual/{docId} { allow read, write: if false; }
+    match /kpi_manual_versions/{docId} {
+      // Carries baseSalary changes: admin and the employee herself only (not team leaders/managers).
+      allow read: if isStaff() && getUserData().isActive == true && (isAdmin() || resource.data.uid == request.auth.uid);
+      allow write: if false;
+    }
+    match /staff_assessments/{docId} {
+      allow read: if isStaff() && getUserData().isActive == true && (isAdmin() || isTeamLeader() || resource.data.uid == request.auth.uid);
+      allow write: if false;
+    }
+    match /staff_assessment_heads/{docId} { allow read, write: if false; }
     match /payroll_statements/{docId} {
       allow read, write: if false;
       match /versions/{versionId} { allow read, write: if false; }
@@ -1045,7 +1055,7 @@ service cloud.firestore {
       allow write: if false;
     }
     match /course_results/{id} {
-      allow read: if isStaff() && getUserData().isActive == true;
+      allow read: if isStaff() && getUserData().isActive == true && (isAdmin() || isTeamLeader() || resource.data.uid == request.auth.uid);
       allow write: if false;
     }
     function canManageSwaps() {

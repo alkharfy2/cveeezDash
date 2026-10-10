@@ -4,6 +4,9 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { manualSchema } from '@/lib/kpi/manual';
 import { workingDays } from '@/lib/kpi/cycle';
 import { requireStatementAdmin, statementSelection, statementError } from '@/lib/kpi/server/statement-api';
+import { saveManual } from '@/lib/kpi/server/manual-writes';
+import { invalidateStatementCycle } from '@/lib/kpi/server/scorecard-sources';
+import { z } from 'zod';
 export const runtime = 'nodejs';
 export async function POST(req: Request) {
   const viewer = await requireStatementAdmin(req);
@@ -14,20 +17,12 @@ export async function POST(req: Request) {
     const body = await req.json();
     const { cycle, uid } = statementSelection(body);
     const values = manualSchema.parse(body.values);
+    const reason = z.string().trim().max(1000).optional().parse(body.reason);
     if ((values.approvedLeaveDays ?? 0) > workingDays(cycle)) {
-      throw new RangeError('Leave exceeds cycle');
+      throw new RangeError('أيام الإجازة المقبولة أكتر من أيام شغل الدورة');
     }
-    const db = getAdminDb();
-    const ref = db.collection('kpi_manual').doc(cycle + '__' + uid);
-    await db.runTransaction(async tx => {
-      const user = await tx.get(db.collection('users').doc(uid));
-      const previous = await tx.get(ref);
-      if (user.data()?.role !== 'moderator') {
-        throw new RangeError('Moderator not found');
-      }
-      tx.set(ref, { ...values, updatedBy: viewer.uid, updatedAt: FieldValue.serverTimestamp() });
-      tx.create(db.collection('audit_log').doc(), { action: 'kpi_manual.update', actorUid: viewer.uid, targetCollection: 'kpi_manual', targetId: ref.id, before: previous.data() ?? null, after: values, at: FieldValue.serverTimestamp() });
-    });
+    await saveManual(getAdminDb(), { cycle, uid }, values, viewer.uid, FieldValue.serverTimestamp(), reason);
+    invalidateStatementCycle();
     return NextResponse.json({ ok: true });
   }
   catch (error) {

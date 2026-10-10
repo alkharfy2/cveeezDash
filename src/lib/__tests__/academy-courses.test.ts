@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Script } from 'node:vm';
 import ts from 'typescript';
+import { assessmentManager } from '../kpi/assessments';
+import { recordCourseResult } from '../kpi/server/course-assessment';
 
 const courses = [
   { id: 'active', active: true },
@@ -14,6 +16,7 @@ const filtersRead: [string, unknown][][] = [];
 const wrap = (value: any) => ({ id: value.id, data: () => ({ ...value, examDate: { toDate: () => new Date(0) } }) });
 class Query {
   constructor(readonly name: string, readonly filters: [string, unknown][] = []) {}
+  limit() { return this; }
   where(field: string, op: string, value: unknown) {
     assert.equal(op, '==');
     return new Query(this.name, [...this.filters, [field, value]]);
@@ -37,6 +40,8 @@ const requireMock = (name: string) => {
   if (name === '@/lib/firebase-admin') return { getAdminDb: () => ({ collection: (name: string) => new Query(name) }) };
   if (name === '@/lib/access/capabilities') return { can: (access: typeof actor.access) => access.grants.includes('academy.manage') };
   if (name === '@/lib/kpi/server/scorecard-sources') return { invalidateStatementCycle: () => {} };
+  if (name === '@/lib/kpi/assessments') return { assessmentManager };
+  if (name === '@/lib/kpi/server/course-assessment') return { recordCourseResult };
   if (name === 'zod') return require('zod');
   throw new Error(name);
 };
@@ -47,9 +52,9 @@ async function main() {
   const request = new Request('http://localhost/api/academy/courses?uid=other');
   const own = (await moduleMock.exports.GET(request)).body;
   assert.deepEqual(own.results.map((r: any) => [r.courseId, r.uid]), [['active', 'own']]);
-  for (const mode of ['admin', 'grant']) {
-    actor.role = mode === 'admin' ? 'admin' : 'moderator';
-    actor.access.grants = mode === 'grant' ? ['academy.manage'] : [];
+  for (const mode of ['admin', 'manager']) {
+    actor.role = mode === 'admin' ? 'admin' : 'team_leader';
+    actor.access.grants = mode === 'manager' ? ['academy.manage'] : [];
     filtersRead.length = 0;
     const all = (await moduleMock.exports.GET(request)).body;
     assert.equal(all.manage, true);
@@ -57,6 +62,12 @@ async function main() {
     assert.ok(all.results.every((r: any) => r.courseId !== 'archived'));
     assert.ok(filtersRead.every(filters => !filters.some(([field]) => field === 'uid')));
   }
-  console.log('Academy course results passed: token identity, admin/granted access, listed course bounds');
+  actor.role = 'moderator';
+  actor.access.grants = ['academy.manage'];
+  const granted = (await moduleMock.exports.GET(request)).body;
+  assert.equal(granted.manage, true);
+  assert.equal(granted.results.length, 2);
+  assert.ok(granted.results.every((row: any) => row.uid === 'own'), 'A management grant cannot reveal peer scores to an employee');
+  console.log('Academy course results passed: token identity, admin/manager access, employee grants and listed course bounds');
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

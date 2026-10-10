@@ -1,6 +1,7 @@
 'use client';
 import { DataTable, Section, TrendSparkline, fmtNumber, fmtMoney } from '@/components/ds';
 import type { PrivatePerformance } from '@/lib/kpi/performance';
+import { ProvenanceLabel } from './provenance-label';
 export const formatMetric = (value: number | null) => value === null ? '—' : fmtNumber(value);
 export function PerformanceDetails({ data, format = formatMetric }: { format?: typeof formatMetric; data: Pick<PrivatePerformance, 'weekly' | 'scorecard'> }) {
   return <>
@@ -17,10 +18,10 @@ export function PerformanceDetails({ data, format = formatMetric }: { format?: t
       ]} />
     </Section>
     <Section title="تفاصيل التقييم">
-      <p className="text-sm text-text-muted">الإنجاز هو القيمة مقارنة بالهدف، مع سقف لكل مؤشر. أول رد: {format === formatMetric ? 'حتى ٨٠ ثانية ١٠٠٪، حتى ١٠٠ ثانية ٧٥٪، حتى ١٢٠ ثانية ٥٠٪.' : 'حتى 80 ثانية 100٪، حتى 100 ثانية 75٪، حتى 120 ثانية 50٪.'} التقييم الحالي يعتمد على الأوزان المتاحة فقط؛ الشرطة تعني عدم وجود قياس.</p>
+      <p className="text-sm text-text-muted">الإنجاز هو القيمة مقارنة بالهدف، مع سقف لكل مؤشر. أول رد: حتى 80 ثانية 100٪، حتى 100 ثانية 75٪، حتى 120 ثانية 50٪. التقييم الحالي يعتمد على الأوزان المتاحة فقط؛ الشرطة تعني عدم وجود قياس.</p>
       <DataTable data={data.scorecard.rows} rowKey={r => r.id} columns={[
         { header: 'المؤشر', cell: r => r.name },
-        { header: 'القيمة', cell: r => r.value === null ? '—' : r.id === 1 ? fmtMoney(r.value) : [8, 9, 13].includes(r.id) ? fmtNumber(r.value * 100, 1) + '٪' : format(r.value) },
+        { header: 'القيمة', cell: r => <>{r.value === null ? '—' : r.id === 1 ? fmtMoney(r.value) : [8, 9, 13].includes(r.id) ? fmtNumber(r.value * 100, 1) + '٪' : format(r.value)}<ProvenanceLabel {...r} /></> },
         { header: 'الهدف', cell: r => r.id === 1 ? fmtMoney(r.target) : [8, 9, 13].includes(r.id) ? fmtNumber(r.target * 100, 1) + '٪' : format(r.target) },
         { header: 'الوزن', cell: r => format === formatMetric ? r.weight : format(r.weight) },
         { header: 'الإنجاز', cell: r => r.achievement === null ? '—' : fmtNumber(r.achievement * 100, 1) + '٪' }
