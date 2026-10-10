@@ -2,7 +2,7 @@
 import { extractCoordinates } from '@/lib/attendance/location-ref';
 
 import { useUser } from '@/firebase';
-import { Section } from '@/components/ds';
+import { Section, PageHeader } from '@/components/ds';
 import { ProfilePerformanceDrawer } from '@/components/kpi/profile-performance-drawer';
 import { Unauthorized } from '@/components/ds/unauthorized';
 import { ProfileAccessTabs } from '@/components/users/profile-access-tabs';
@@ -337,40 +337,38 @@ export default function EditUserPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 text-text">
       <React.Suspense fallback={null}><ProfilePerformanceDrawer uid={userId} /></React.Suspense>
       {/* Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-headline font-bold">تعديل المستخدم</h1>
-          <p className="text-sm sm:text-base text-muted-foreground">
-            تحديث بيانات المستخدم: {user.name}
-          </p>
-        </div>
-        <Link href="/dashboard/users">
-          <Button variant="outline" className="min-h-[44px]">
-            <ArrowRight className="h-4 w-4 ml-2" />
-            العودة للقائمة
-          </Button>
-        </Link>
-      </div>
+      <PageHeader
+        title="تعديل المستخدم"
+        description={`تحديث بيانات المستخدم: ${user.name}`}
+        actions={
+          <Link href="/dashboard/users">
+            <Button variant="outline" className="min-h-[44px]">
+              <ArrowRight className="h-4 w-4 ms-2" />
+              العودة للقائمة
+            </Button>
+          </Link>
+        }
+      />
 
       {/* Form */}
       <form onSubmit={handleSubmit}>
-        <Card>
+        <Card className="rounded-xl border-border bg-surface text-text">
           <CardHeader>
             <CardTitle>بيانات المستخدم</CardTitle>
           </CardHeader>
           <CardContent className="space-y-6">
-            {needsReason && <Label>سبب التعديل<Input value={reason} onChange={e => setReason(e.target.value)} /></Label>}
+            {needsReason && <Label>سبب التعديل<Input className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary" value={reason} onChange={e => setReason(e.target.value)} /></Label>}
             <Tabs defaultValue="basic">
-              <TabsList className="flex flex-wrap h-auto">{[['basic', 'البيانات'], ['permissions', 'الصلاحيات'], ['brands', 'البراندات'], ['shift', 'الشيفت'], ['attendance', 'الحضور'], ['payroll', 'المرتب'], ...(formData.role === 'designer' ? [['services', 'الخدمات']] : []), ['audit', 'السجل']].map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}</TabsList>
+              <TabsList className="flex flex-wrap h-auto bg-surface/50 border border-border p-1 gap-1">{[['basic', 'البيانات'], ['permissions', 'الصلاحيات'], ['brands', 'البراندات'], ['shift', 'الشيفت'], ['attendance', 'الحضور'], ['payroll', 'المرتب'], ...(formData.role === 'designer' ? [['services', 'الخدمات']] : []), ['audit', 'السجل']].map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}</TabsList>
               <ProfileAccessTabs userId={userId} access={access} setAccess={setAccess} servicesText={servicesText} setServicesText={setServicesText} shiftSchedule={shiftSchedule} setShiftSchedule={setShiftSchedule} />
               <TabsContent value="brands"><Section title="البراندات">
             {(
-              <div className="space-y-2 rounded-lg border p-3 bg-slate-50 dark:bg-slate-900/40">
+              <div className="space-y-2 rounded-lg border border-border p-3 bg-surface/50">
                 <Label>البراندات المسموح بها</Label>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-text-muted">
                   حدّد البراندات اللي المشرف يشوفها ويرد عليها (رسمي + بوابة). لو مفيش اختيار = كل البراندات.
                 </p>
                 <div className="flex flex-wrap gap-2 pt-1">
@@ -387,8 +385,8 @@ export default function EditUserPage() {
                         }))}
                         className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition ${
                           checked
-                            ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                            : 'border-slate-300 dark:border-slate-700'
+                            ? 'border-success bg-success/10 text-success'
+                            : 'border-border bg-surface text-text hover:bg-surface/80'
                         }`}
                       >
                         <span
@@ -403,7 +401,7 @@ export default function EditUserPage() {
                   })}
                 </div>
                 {formData.allowedBrands.length === 0 && (
-                  <p className="text-[11px] text-amber-600 dark:text-amber-400">⚠️ مفيش اختيار = المشرف يشوف كل البراندات.</p>
+                  <p className="text-[11px] text-warning">⚠️ مفيش اختيار = المشرف يشوف كل البراندات.</p>
                 )}
               </div>
             )}
@@ -412,23 +410,23 @@ export default function EditUserPage() {
               <TabsContent value="attendance"><Section title="الحضور">
             {/* نوع الدوام + تتبّع الحضور — للأدوار التشغيلية */}
             {['moderator', 'designer', 'team_leader', 'moderator_manager', 'designer_manager'].includes(formData.role) && (
-              <div className="space-y-3 rounded-lg border p-3 bg-slate-50 dark:bg-slate-900/40">
+              <div className="space-y-3 rounded-lg border border-border p-3 bg-surface/50">
                 <Label>الحضور والدوام</Label>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-text-muted">
                   ميعاد الحضور بيتحدد من شيفت الموظف (صفحة الشيفتات)، والمصمم 10:00 صباحًا.
                   سلّم التأخير والخصم والإجازات بتتظبط من <Link href="/dashboard/attendance/settings" className="underline">إعدادات الحضور</Link>.
                 </p>
-                <div className="grid gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div className="space-y-1.5">
                     <Label htmlFor="attendancePolicy" className="text-sm">نوع الحضور</Label>
                     <Select
                       value={formData.attendancePolicy}
                       onValueChange={(value) => setFormData({ ...formData, attendancePolicy: value as 'office_only' | 'hybrid' })}
                     >
-                      <SelectTrigger id="attendancePolicy">
+                      <SelectTrigger className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary" id="attendancePolicy">
                         <SelectValue />
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent className="border-border bg-surface text-text">
                         <SelectItem value="hybrid">هايبرد (مكتب + بيت)</SelectItem>
                         <SelectItem value="office_only">مكتب دائم</SelectItem>
                       </SelectContent>
@@ -440,10 +438,10 @@ export default function EditUserPage() {
                       value={formData.attendanceMode}
                       onValueChange={(value) => setFormData({ ...formData, attendanceMode: value as 'office' | 'remote' })}
                     >
-                      <SelectTrigger id="attendanceMode">
+                      <SelectTrigger className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary" id="attendanceMode">
                         <SelectValue />
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent className="border-border bg-surface text-text">
                         <SelectItem value="office">مكتب (افتراضي)</SelectItem>
                         <SelectItem value="remote">بيت (افتراضي)</SelectItem>
                       </SelectContent>
@@ -460,16 +458,17 @@ export default function EditUserPage() {
                   </div>
                 </div>
 
-                <div className="grid gap-3 sm:grid-cols-3 pt-2 border-t">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 pt-2 border-t border-border">
                   <div className="space-y-1.5">
                     <Label htmlFor="attStart" className="text-sm">النظام يبدأ من يوم</Label>
                     <Input
+                      className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary"
                       id="attStart"
                       type="date"
                       value={formData.attendanceStartYmd}
                       onChange={(e) => setFormData({ ...formData, attendanceStartYmd: e.target.value })}
                     />
-                    <p className="text-[11px] text-muted-foreground">الأيام اللي قبله مبتتحسبش غياب ولا خصم.</p>
+                    <p className="text-[11px] text-text-muted">الأيام اللي قبله مبتتحسبش غياب ولا خصم.</p>
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="attHoursMode" className="text-sm">هدف ساعات الشاشة (يومي)</Label>
@@ -477,14 +476,15 @@ export default function EditUserPage() {
                       value={formData.attendanceTargetHoursMode}
                       onValueChange={(v) => setFormData({ ...formData, attendanceTargetHoursMode: v as 'auto' | 'custom' })}
                     >
-                      <SelectTrigger id="attHoursMode"><SelectValue /></SelectTrigger>
-                      <SelectContent>
+                      <SelectTrigger className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary" id="attHoursMode"><SelectValue /></SelectTrigger>
+                      <SelectContent className="border-border bg-surface text-text">
                         <SelectItem value="auto">تلقائي حسب الشيفت (صباحي 8 · مسائي 7)</SelectItem>
                         <SelectItem value="custom">رقم مخصص</SelectItem>
                       </SelectContent>
                     </Select>
                     {formData.attendanceTargetHoursMode === 'custom' && (
                       <Input
+                        className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary"
                         id="attHours"
                         type="number"
                         min={0}
@@ -493,7 +493,7 @@ export default function EditUserPage() {
                         onChange={(e) => setFormData({ ...formData, attendanceTargetHours: Number(e.target.value) })}
                       />
                     )}
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-[11px] text-text-muted">
                       «تلقائي» = الرقم بييجي من جدول شيفتاته. «رقم مخصص» بيغلب الشيفت، وصفر بيقفل الخاصية عنه.
                     </p>
                     {/* وجود المصمم مش بيتقاس: النبضة بتتبع المودريتور وقادة الفريق بس،
@@ -501,7 +501,7 @@ export default function EditUserPage() {
                         دقيقة كل يوم — الكود بيتجاهله، بس المدير لازم يعرف ليه. */}
                     {formData.attendanceTargetHoursMode === 'custom' && formData.attendanceTargetHours > 0
                       && !['moderator', 'team_leader', 'moderator_manager'].includes(formData.role) && (
-                      <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                      <p className="text-[11px] text-warning">
                         ⚠️ ساعات الشاشة بتتقاس للمودريتور وقادة الفريق بس. الرقم ده مش هيتطبّق على الدور ده.
                       </p>
                     )}
@@ -512,14 +512,14 @@ export default function EditUserPage() {
                       value={formData.attendanceDeductions}
                       onValueChange={(v) => setFormData({ ...formData, attendanceDeductions: v as 'auto' | 'on' | 'off' })}
                     >
-                      <SelectTrigger id="attDeduct"><SelectValue /></SelectTrigger>
-                      <SelectContent>
+                      <SelectTrigger className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary" id="attDeduct"><SelectValue /></SelectTrigger>
+                      <SelectContent className="border-border bg-surface text-text">
                         <SelectItem value="auto">تلقائي (حسب نوع الراتب)</SelectItem>
                         <SelectItem value="on">مفعّل</SelectItem>
                         <SelectItem value="off">تسجيل وتنبيهات بس</SelectItem>
                       </SelectContent>
                     </Select>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-[11px] text-text-muted">
                       «تلقائي» = مفعّل لأصحاب «ثابت + عمولة» بس، لأن الخصم محتاج قيمة يوم من مرتب ثابت.
                     </p>
                   </div>
@@ -535,30 +535,30 @@ export default function EditUserPage() {
 
                 <div className="space-y-2">
                   <Label>رابط موقع المكتب</Label>
-                  <Input value={formData.officeMapUrl} onChange={e => setFormData(f => ({ ...f, officeMapUrl: e.target.value }))} />
+                  <Input className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary" value={formData.officeMapUrl} onChange={e => setFormData(f => ({ ...f, officeMapUrl: e.target.value }))} />
                   {/^https?:\/\//.test(formData.officeMapUrl) && <a className="block underline" href={formData.officeMapUrl} target="_blank" rel="noreferrer">عرض موقع المكتب</a>}
                   <Label>رابط موقع البيت</Label>
-                  <Input value={formData.homeMapUrl} onChange={e => setFormData(f => ({ ...f, homeMapUrl: e.target.value }))} />
+                  <Input className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary" value={formData.homeMapUrl} onChange={e => setFormData(f => ({ ...f, homeMapUrl: e.target.value }))} />
                   {/^https?:\/\//.test(formData.homeMapUrl) && <a className="block underline" href={formData.homeMapUrl} target="_blank" rel="noreferrer">عرض موقع البيت</a>}
                   {formData.homeMapUrl && !extractCoordinates(formData.homeMapUrl) && (
-                    <p className="text-xs text-amber-600">استخدم رابط خرائط كامل يحتوي على الإحداثيات؛ الروابط المختصرة لا يمكن استخراج الموقع منها.</p>
+                    <p className="text-xs text-warning">استخدم رابط خرائط كامل يحتوي على الإحداثيات؛ الروابط المختصرة لا يمكن استخراج الموقع منها.</p>
                   )}
                 </div>
                 {formData.attendanceRequireLocation && (
-                  <div className="space-y-1.5 rounded-lg border p-3 bg-slate-50 dark:bg-slate-900/40">
+                  <div className="space-y-1.5 rounded-lg border border-border p-3 bg-surface/50">
                     <Label className="text-sm">الأماكن المسموح التسجيل منها</Label>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-[11px] text-text-muted">
                       مفيش أي اختيار = أي مكان مسجّل في الإعدادات. اختار مكان أو أكتر عشان تقصره عليها.
                     </p>
                     {/* فشل التحميل بيتقال صراحة: قايمة فاضية من غير سبب بتبان كأن
                         الشركة مالهاش أماكن، فالمدير بيروح يضيفها من تاني ويلاقي
                         نفسه كرّرها. */}
                     {locationsFailed ? (
-                      <p className="text-xs text-amber-700 dark:text-amber-300">
+                      <p className="text-xs text-warning">
                         ⚠️ مقدرناش نحمّل الأماكن. الاختيار المحفوظ زي ما هو — اعمل تحديث للصفحة.
                       </p>
                     ) : officeLocations.length === 0 ? (
-                      <p className="text-xs text-muted-foreground">مفيش أماكن متسجّلة في إعدادات الحضور.</p>
+                      <p className="text-xs text-text-muted">مفيش أماكن متسجّلة في إعدادات الحضور.</p>
                     ) : (
                       <div className="flex flex-wrap gap-2 pt-1">
                         {officeLocations.map((loc) => {
@@ -576,8 +576,8 @@ export default function EditUserPage() {
                               }))}
                               className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition ${
                                 checked
-                                  ? 'border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                                  : 'border-slate-300 dark:border-slate-700'
+                                  ? 'border-success bg-success/10 text-success'
+                                  : 'border-border bg-surface text-text hover:bg-surface/80'
                               }`}
                             >
                               <span
@@ -618,7 +618,7 @@ export default function EditUserPage() {
                       );
                     })}
                   </div>
-                  <p className="text-[11px] text-muted-foreground">سيبها فاضية عشان يمشي على الإجازة العامة للشركة.</p>
+                  <p className="text-[11px] text-text-muted">سيبها فاضية عشان يمشي على الإجازة العامة للشركة.</p>
                 </div>
               </div>
             )}
@@ -629,13 +629,14 @@ export default function EditUserPage() {
               <Checkbox checked={formData.payrollPolicy4} onCheckedChange={checked => setFormData(f => ({ ...f, payrollPolicy4: checked === true }))} />
               على سياسة المرتب الجديدة (من دورة أكتوبر)
             </label>}
-<p>نسخة السياسة: {formData.payrollPolicy4 ? 4 : (user.payrollPolicyVersion ?? 'النظام القديم')}</p><Link href="/dashboard/kpi/statement" className="underline">كشف المرتب</Link></Section></TabsContent>
-              <TabsContent value="basic" className="space-y-6">
+<p>نسخة السياسة: <bdi className="tabular-nums">{formData.payrollPolicy4 ? 4 : (user.payrollPolicyVersion ?? 'النظام القديم')}</bdi></p><Link href="/dashboard/kpi/statement" className="underline">كشف المرتب</Link></Section></TabsContent>
+              <TabsContent value="basic" className="space-y-6 rounded-lg border border-border bg-surface p-4 text-start text-text">
                 <label><Checkbox checked={access.isActive} onCheckedChange={checked => setAccess(a => ({ ...a, isActive: checked === true }))} /> حساب نشط</label>
             {/* الاسم الكامل */}
             <div className="space-y-2">
               <Label htmlFor="name">الاسم الكامل *</Label>
               <Input
+                className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary"
                 id="name"
                 type="text"
                 placeholder="أدخل الاسم الكامل"
@@ -649,6 +650,7 @@ export default function EditUserPage() {
             <div className="space-y-2">
               <Label htmlFor="email">البريد الإلكتروني *</Label>
               <Input
+                className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary"
                 id="email"
                 type="email"
                 placeholder="example@domain.com"
@@ -656,7 +658,7 @@ export default function EditUserPage() {
                 onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                 required
               />
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-text-muted">
                 ملاحظة: تغيير البريد الإلكتروني لن يؤثر على حساب Firebase Authentication
               </p>
             </div>
@@ -665,6 +667,7 @@ export default function EditUserPage() {
             <div className="space-y-2">
               <Label htmlFor="phoneNumber">رقم الهاتف *</Label>
               <Input
+                className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary"
                 id="phoneNumber"
                 type="tel"
                 placeholder="01xxxxxxxxx"
@@ -681,10 +684,10 @@ export default function EditUserPage() {
                 value={formData.role}
                 onValueChange={(value: any) => setFormData({ ...formData, role: value })}
               >
-                <SelectTrigger id="role">
+                <SelectTrigger className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary" id="role">
                   <SelectValue placeholder="اختر الدور" />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="border-border bg-surface text-text">
                   <SelectItem value="client">عميل</SelectItem>
                   <SelectItem value="designer">مصمم</SelectItem>
                   <SelectItem value="moderator">مشرف</SelectItem>
@@ -698,17 +701,17 @@ export default function EditUserPage() {
 
             {/* نظام الراتب — للمصمم والمودريتور */}
             {['moderator', 'designer'].includes(formData.role) && (
-              <div className="space-y-3 rounded-lg border p-3 bg-amber-50/60 dark:bg-amber-950/20">
+              <div className="space-y-3 rounded-lg border p-3 bg-warning/10 text-warning border-warning/20">
                 <Label>نظام الراتب</Label>
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label htmlFor="salaryType" className="text-sm">النوع</Label>
                     <Select
                       value={formData.salaryType}
                       onValueChange={(v) => setFormData({ ...formData, salaryType: v as typeof formData.salaryType })}
                     >
-                      <SelectTrigger id="salaryType"><SelectValue /></SelectTrigger>
-                      <SelectContent>
+                      <SelectTrigger className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary" id="salaryType"><SelectValue /></SelectTrigger>
+                      <SelectContent className="border-border bg-surface text-text">
                         <SelectItem value="percentage">نسبة من صافي الربح</SelectItem>
                         <SelectItem value="fixed">مرتب ثابت</SelectItem>
                         <SelectItem value="fixed_plus_commission">مرتب ثابت + عمولة شرائح</SelectItem>
@@ -719,13 +722,14 @@ export default function EditUserPage() {
                     <div className="space-y-1.5">
                       <Label htmlFor="fixedSalary" className="text-sm">المرتب الثابت الشهري (جنيه)</Label>
                       <Input
+                        className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary"
                         id="fixedSalary"
                         type="number"
                         min={0}
                         value={formData.fixedSalary}
                         onChange={(e) => setFormData({ ...formData, fixedSalary: Number(e.target.value) })}
                       />
-                      <p className="text-[11px] text-muted-foreground">
+                      <p className="text-[11px] text-text-muted">
                         قيمة اليوم (اللي بيتخصم منها) = المرتب ÷ أيام الشهر بعد طرح الإجازات الأسبوعية.
                       </p>
                     </div>
@@ -734,14 +738,14 @@ export default function EditUserPage() {
                 {/* تغيير النوع ممنوع في نص الشهر — الرسالة دي بتقول للمدير ده قبل ما يحفظ،
                     مش بعد ما يستغرب إن الشهر الجاري ما اتغيّرش. */}
                 {user && formData.salaryType !== (user.salaryType || 'percentage') && (
-                  <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-100 dark:bg-amber-900/40 rounded p-2">
+                  <p className="text-xs text-warning bg-warning/10 border border-warning/20 rounded p-2">
                     ⚠️ تغيير نوع الراتب بيسري من <strong>أول الشهر الجاي</strong>. الشهر الجاري هيخلص بالنظام القديم —
                     التغيير في نص الشهر ممنوع عشان الشهر ما يتحسبش بأثر رجعي.
                   </p>
                 )}
                 {user?.salaryTypeEffectiveFrom && (
-                  <p className="text-xs text-muted-foreground">
-                    فيه تغيير معلّق بيبدأ من الشهر: <strong>{user.salaryTypeEffectiveFrom}</strong>
+                  <p className="text-xs text-text-muted">
+                    فيه تغيير معلّق بيبدأ من الشهر: <strong><bdi className="tabular-nums">{user.salaryTypeEffectiveFrom}</bdi></strong>
                   </p>
                 )}
               </div>
@@ -749,7 +753,7 @@ export default function EditUserPage() {
 
             {/* Smart Assignment Fields - للمصممين فقط */}
             {formData.role === 'designer' && (
-              <div className="border-t pt-6 space-y-4">
+              <div className="border-t border-border pt-6 space-y-4">
                 <h3 className="font-semibold text-lg">إعدادات التوزيع الذكي</h3>
 
                 {/* متدرب */}
@@ -774,6 +778,7 @@ export default function EditUserPage() {
                 <div className="space-y-2">
                   <Label htmlFor="maxDailyTasks">الحد الأقصى للتاسكات اليومية</Label>
                   <Input
+                    className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary"
                     id="maxDailyTasks"
                     type="number"
                     min={1}
@@ -783,7 +788,7 @@ export default function EditUserPage() {
                       setFormData({ ...formData, maxDailyTasks: parseInt(e.target.value) || 5 })
                     }
                   />
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-xs text-text-muted">
                     افتراضي: 5 للمحترفين، 3 للمتدربين
                   </p>
                 </div>
@@ -792,6 +797,7 @@ export default function EditUserPage() {
                 <div className="space-y-2">
                   <Label htmlFor="priorityWeight">وزن الأولوية (0-100)</Label>
                   <Input
+                    className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary"
                     id="priorityWeight"
                     type="number"
                     min={0}
@@ -801,7 +807,7 @@ export default function EditUserPage() {
                       setFormData({ ...formData, priorityWeight: Math.min(100, Math.max(0, parseInt(e.target.value) || 0)) })
                     }
                   />
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-xs text-text-muted">
                     كلما زاد الرقم، زادت أولوية المصمم في التوزيع الذكي (يُضاف مباشرة للدرجة)
                   </p>
                 </div>
@@ -821,7 +827,7 @@ export default function EditUserPage() {
                               serviceExpertise: formData.serviceExpertise.filter((_, idx) => idx !== i),
                             })
                           }
-                          className="hover:text-red-500"
+                          className="hover:text-danger"
                         >
                           <X className="h-3 w-3" />
                         </button>
@@ -858,7 +864,7 @@ export default function EditUserPage() {
                       </Button>
                     ))}
                   </div>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-xs text-text-muted">
                     المصمم المتخصص يحصل على +30 نقطة في خوارزمية التوزيع
                   </p>
                 </div>
@@ -866,35 +872,35 @@ export default function EditUserPage() {
             )}
 
             {/* معلومات إضافية */}
-            <div className="p-4 bg-muted rounded-lg space-y-2">
+            <div className="p-4 bg-surface/50 rounded-lg space-y-2">
               <p className="text-sm">
                 <strong>UID:</strong> {user.uid}
               </p>
               <p className="text-sm">
                 <strong>تاريخ الإنشاء:</strong>{' '}
-                {user.createdAt
+                <bdi className="tabular-nums">{user.createdAt
                   ? new Date(
                       typeof user.createdAt === 'object' && 'toDate' in user.createdAt
                         ? (user.createdAt as any).toDate()
                         : user.createdAt
-                    ).toLocaleString('ar-EG')
-                  : '-'}
+                    ).toLocaleString('ar-EG-u-nu-latn')
+                  : '-'}</bdi>
               </p>
             </div>
 
               </TabsContent>
             </Tabs>
             {/* Action Buttons */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 sm:gap-4 pt-4">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 sm:gap-4 pt-4 border-t border-border">
               <Button type="submit" disabled={saving} className="flex-1 min-h-[44px]">
                 {saving ? (
                   <>
-                    <Loader2 className="h-4 w-4 ml-2 animate-spin" />
+                    <Loader2 className="h-4 w-4 ms-2 animate-spin" />
                     جاري الحفظ...
                   </>
                 ) : (
                   <>
-                    <Save className="h-4 w-4 ml-2" />
+                    <Save className="h-4 w-4 ms-2" />
                     حفظ التعديلات
                   </>
                 )}
