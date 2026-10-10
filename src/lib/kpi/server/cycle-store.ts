@@ -42,7 +42,7 @@ export async function closeCycle(db: Firestore, cycle: string, by: string, prepa
       performanceSource: snapshot.performanceSources.find((r: DocumentData) => r.uid === statement.uid) ?? null,
       teamMember: snapshot.team.find((r: DocumentData) => r.uid === statement.uid) ?? null,
       reportModerator: snapshot.report.moderators.find((r: DocumentData) => r.uid === statement.uid) ?? null }));
-    const metadata = { moderators: snapshot.moderators, report: { ...snapshot.report, moderators: [] } };
+    const metadata = { moderators: snapshot.moderators, report: { ...snapshot.report, moderators: [] }, policyVersionId: snapshot.policyVersionId ?? null };
     const sizes = [metadata, ...employees].map(row => Buffer.byteLength(JSON.stringify(row)));
     if (sizes.some(size => size > 900_000)) throw new RangeError('تفاصيل الموظفة أكبر من حد نسخة القفل؛ راجعي حجم المدخلات');
     if (sizes.reduce((sum, size) => sum + size, 0) > 8_000_000) throw new RangeError('نسخة الدورة أكبر من حد معاملة القفل');
