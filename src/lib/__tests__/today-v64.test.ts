@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { classifyTodayPresence } from '../moderators/presence-classify';
-import { aggregateToday, feminineOrdinal, forecastCollected, rankTodayStatements, todayMetrics } from '../kpi/today-aggregations';
+import { aggregateToday, feminineOrdinal, forecastCollected, rankScores, rankTodayStatements, todayMetrics } from '../kpi/today-aggregations';
 import { loadToday } from '../kpi/server/today-sources';
 import { createTodayHandler } from '../kpi/server/today-api';
 import { cycleKeyFor, workingDays } from '../kpi/cycle';
@@ -52,6 +52,8 @@ async function main() {
     { uid: 'unscored', name: 'من غير تقييم', score: null },
   ];
   assert.deepEqual(rankTodayStatements(statements).map(s => s.uid), ['colleague-beta', 'colleague-alpha', 'me', 'unscored']);
+  // Ties share a rank (competition ranking); no score → no rank.
+  assert.deepEqual(rankScores(rankTodayStatements([{ uid: 'a', score: 10 }, { uid: 'b', score: 10 }, { uid: 'c', score: 5 }, { uid: 'd', score: null }])), [1, 1, 3, null]);
   const base = { now, dailyComplete: true, days, people, statements, waiting: 2, oldestMs: now - 60000,
     online: 5, aiWaiting: 8, collectedToday: 123, cycleCollected: 123, scores: [17, 9011, 9022],
     salesByUid: { me: 123, 'colleague-alpha': 65432, 'colleague-beta': 76543 },
@@ -61,9 +63,13 @@ async function main() {
   assert.deepEqual(team.team?.strip.find(s => s.uid === 'me'), { uid: 'me', name: 'أنا', firstReplyMeanSec: 45, customers: 2, activeMinutes: 23, lateStartMinutes: 7, sales: 123 });
   const cycle = cycleKeyFor(now);
   assert.equal(team.team?.todayTarget, team.cycle.target / workingDays(cycle));
-  assert.equal(team.cycle.forecast, Math.round(123 / workingDays(cycle, ['friday'], today) * workingDays(cycle)));
+  // Forecast uses finished working days only (the inaugural cycle began 1 Oct): all 123 came in today → pace 0 so far.
+  assert.equal(team.cycle.forecast, forecastCollected(0, workingDays(cycle, ['friday'], '2026-10-09'), workingDays(cycle)));
+  assert.equal(team.cycle.forecast, 0);
+  assert.equal(aggregateToday({ ...base, scope: 'team', now: now + 2 * 86400000, cycleCollected: 1000, collectedToday: 100 }).cycle.forecast,
+    forecastCollected(900, workingDays(cycle, ['friday'], '2026-10-11'), workingDays(cycle)));
   const personal = aggregateToday({ ...base, scope: 'personal', viewerUid: 'me' });
-  assert.deepEqual(personal.personal?.rank, { rank: 3, total: 4 });
+  assert.deepEqual(personal.personal?.rank, { rank: 3, total: 3 });
   assert.equal(personal.cycle.score, 17);
   assert.equal(personal.firstReplyMeanSec, 45);
   assert.equal(personal.heatmap.flatMap(r => r.hours).reduce((s, n) => s + n, 0), 0);
@@ -143,7 +149,7 @@ async function main() {
   assert.equal(own.personal?.openTasks, 2);
   assert.equal(own.personal?.pendingSwaps, 1);
   assert.deepEqual(own.personal?.today, todayMetrics([days[0]]));
-  assert.deepEqual(own.personal?.rank, { rank: 3, total: 4 });
+  assert.deepEqual(own.personal?.rank, { rank: 3, total: 3 });
   assert.ok(!reads.find(r => r.collection === 'payroll_statements')?.filters.some(f => f[0] === 'uid'));
   assert.ok(reads.find(r => r.collection === 'tasks' && r.count)?.filters.some(f => f[0] === 'dueDate' && f[1] === '<=' && valueDate(f[2]) === businessStartOfDayMsForYmd('2026-10-11') - 1));
   reads.length = 0;

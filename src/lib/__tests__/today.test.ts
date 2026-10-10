@@ -117,7 +117,7 @@ async function main() {
     const decisionPayload = await loadToday(db as never, teamViewer, now);
     assert.equal(decisionPayload.decisions.find(d => d.href === '/dashboard/attendance/requests')?.availability?.available, false);
     assert.equal(decisionPayload.decisions.find(d => d.href === '/dashboard/pr?pending=1')?.availability?.available, true);
-    assert.equal(decisionPayload.sources.online.available, true);
+    assert.equal(decisionPayload.sources.people.available, true);
 
     failCollection = 'whatsapp_conversations';
     const conversationPayload = await loadToday(db as never, teamViewer, now);
