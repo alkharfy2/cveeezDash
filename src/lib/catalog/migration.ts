@@ -75,7 +75,7 @@ export async function migrateUnifiedCatalog(deps: UnifiedCatalogDependencies, ca
         await deps.transaction(async tx => {
           const [item, currentFolder] = await Promise.all([tx.get(path), tx.get(folder.path)]);
           if (!item && currentFolder) tx.set(path, {
-            ...catalogItemSchema.parse({ name: currentFolder.name, kind, price: 0, maxDiscount: 0, active: currentFolder.active !== false && !currentFolder.archivedAt }),
+            ...catalogItemSchema.parse({ name: String(currentFolder.name ?? '').trim() || 'صنف بدون اسم', kind, price: 0, maxDiscount: 0, active: currentFolder.active !== false && !currentFolder.archivedAt }),
             createdAt: currentFolder.createdAt || deps.now(), createdBy: currentFolder.createdBy || 'catalog-migration',
             ...(currentFolder.archivedAt ? { archivedAt: currentFolder.archivedAt, archivedBy: currentFolder.archivedBy || 'catalog-migration' } : {}),
           });

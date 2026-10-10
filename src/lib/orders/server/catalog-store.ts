@@ -7,6 +7,7 @@ import { catalogItemSchema, type CatalogItem } from '../catalog';
 import { getBrandRegistry } from '../../brands/server';
 import { ApiError, serialize, validId } from './common';
 import { brandAccess } from './brand-common';
+const CATALOG_IMAGES_PER_ITEM = 12;
 export async function listCatalog(brand: string, op: Operator, all = false) {
   await brandAccess(brand, op);
   const collection = getAdminDb().collection('brand_catalog').doc(brand).collection('items');
@@ -18,7 +19,8 @@ export async function listCatalog(brand: string, op: Operator, all = false) {
   }
   const items = docs.map(d => ({ id: d.id, ...serialize(d.data()) } as CatalogItem)).filter(i => all && can(op.access ?? op, 'catalog.manage') || i.active && !i.archivedAt).sort((a,b) => a.sortOrder - b.sortOrder);
   return Promise.all(items.map(async item => {
-    const media = item.archivedAt ? [] : await listMediaLibrary(brand, item.id);
+    // Bounded: the list shows thumbnails and an order snapshots the first image; the folder doc has the real count.
+    const media = item.archivedAt ? [] : await listMediaLibrary(brand, item.id, { limit: CATALOG_IMAGES_PER_ITEM });
     const images = media.filter(m => m.mimeType?.startsWith('image/')).map(m => m.r2Url);
     // Once legacy URLs have been migrated, archiving the last photo must not revive
     // it through the compatibility array. Historical orders keep their own snapshots.

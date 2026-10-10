@@ -70,7 +70,7 @@ export function createUnifiedCatalog(deps: UnifiedCatalogDependencies) {
       const folder = await tx.get(folderPath(id));
       if (!folder) return;
       let after: string | undefined;
-      let count = 0;
+      let count = 0, pages = 0;
       let cover: { url: string; at: number; id: string } | undefined;
       do {
         const docs = await deps.page('media_library', 'folderId', id, after);
@@ -80,7 +80,8 @@ export function createUnifiedCatalog(deps: UnifiedCatalogDependencies) {
           if (!cover || at < cover.at || at === cover.at && doc.id < cover.id) cover = { url: doc.data.r2Url, at, id: doc.id };
         }
         after = docs.length === 500 ? docs[docs.length - 1].id : undefined;
-      } while (after);
+        pages++;
+      } while (after && pages < 20);
       tx.set(folderPath(id), { coverUrl: folder.archivedAt ? null : cover?.url || null, itemCount: folder.archivedAt ? 0 : count });
     });
   }

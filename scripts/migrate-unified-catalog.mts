@@ -2,7 +2,6 @@
 import * as adminNs from '../src/lib/firebase-admin';
 import * as dbNs from '../src/lib/catalog/unified-catalog-db';
 import * as migrationNs from '../src/lib/catalog/migration';
-import { FieldPath } from 'firebase-admin/firestore';
 import type { UnifiedDocument } from '../src/lib/catalog/unified-catalog';
 
 const cjs = <T,>(ns: T): T => ((ns as { default?: T }).default ?? ns);
@@ -17,7 +16,7 @@ async function* catalogPages(): AsyncGenerator<UnifiedDocument[]> {
   // discovers their subcollections; unrelated `items` collections are ignored by path.
   let last: FirebaseFirestore.QueryDocumentSnapshot | undefined;
   do {
-    let query = db.collectionGroup('items').orderBy(FieldPath.documentId()).limit(500);
+    let query = db.collectionGroup('items').limit(500);
     if (last) query = query.startAfter(last);
     const snap = await query.get();
     yield snap.docs.map(d => ({ id: d.id, path: d.ref.path, data: d.data() }));

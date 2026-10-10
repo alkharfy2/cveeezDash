@@ -27,7 +27,7 @@ export interface MediaLibraryItem {
  * flat library. With folderId → exactly that folder's items. Query-level equality filters (auto
  * single-field index); 'global' loose view keeps the newest-window fallback for legacy no-field items.
  */
-export async function listMediaLibrary(scope: string = 'global', folderId?: string): Promise<MediaLibraryItem[]> {
+export async function listMediaLibrary(scope: string = 'global', folderId?: string, options: { limit?: number } = {}): Promise<MediaLibraryItem[]> {
   if (getApps().length === 0) return [];
   try {
     const col = getFirestore().collection(COLLECTION);
@@ -37,7 +37,7 @@ export async function listMediaLibrary(scope: string = 'global', folderId?: stri
     // (folderId is an exact equality query below). Proper fix if catalogs reach 10k+: a separate
     // gateway_folder_items collection, or backfill folderId:null + a (brandScope,folderId) composite index.
     const snap = folderId
-      ? await col.where('folderId', '==', folderId).limit(1000).get()
+      ? await col.where('folderId', '==', folderId).limit(options.limit ?? 1000).get()
       : scope !== 'global'
         ? await col.where('brandScope', '==', scope).limit(500).get()
         : await col.orderBy('createdAt', 'desc').limit(500).get();
@@ -45,7 +45,8 @@ export async function listMediaLibrary(scope: string = 'global', folderId?: stri
     const docs = [...snap.docs];
     if (folderId) {
       let page = snap;
-      while (page.size === 1000) {
+      // A limited read stays one page; a full folder read stops at 5,000 images.
+      while (!options.limit && page.size === 1000 && docs.length < 5000) {
         page = await col.where('folderId', '==', folderId).startAfter(page.docs[page.size - 1]).limit(1000).get();
         docs.push(...page.docs);
       }
