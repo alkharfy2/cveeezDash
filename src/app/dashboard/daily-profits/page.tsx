@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/ds';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -67,7 +68,7 @@ import { getAdSpendByDateRange } from '@/lib/facebook-ads-service';
 
 function PageSkeleton() {
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6 text-text">
       <Skeleton className="h-12 w-full" />
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Skeleton className="h-32" />
@@ -421,100 +422,97 @@ export default function DailyProfitsPage() {
   const currentAdSpend = fbAdSpend !== null ? fbAdSpend : parseFloat(manualAdSpend) || 0;
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6 text-text">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl md:text-3xl font-headline font-bold">الأرباح اليومية</h1>
-          <p className="text-muted-foreground">
-            تتبع الإيرادات والأرباح حسب الفترة الزمنية
-          </p>
-        </div>
+      <PageHeader
+        title="الأرباح اليومية"
+        description="تتبع الإيرادات والأرباح حسب الفترة الزمنية"
+        actions={
+          /* فلاتر الفترة */
+          <div className="flex flex-wrap items-center gap-2">
+            <Select
+              value={dateRangeType}
+              onValueChange={(v: DateRangeType) => setDateRangeType(v)}
+            >
+              <SelectTrigger className="min-w-0 border-border bg-surface text-text focus-visible:ring-primary w-36">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="border-border bg-surface text-text">
+                <SelectItem value="today">اليوم</SelectItem>
+                <SelectItem value="week">هذا الأسبوع</SelectItem>
+                <SelectItem value="month">هذا الشهر</SelectItem>
+                <SelectItem value="custom">مدة محددة</SelectItem>
+              </SelectContent>
+            </Select>
 
-        {/* فلاتر الفترة */}
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            value={dateRangeType}
-            onValueChange={(v: DateRangeType) => setDateRangeType(v)}
-          >
-            <SelectTrigger className="w-36">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="today">اليوم</SelectItem>
-              <SelectItem value="week">هذا الأسبوع</SelectItem>
-              <SelectItem value="month">هذا الشهر</SelectItem>
-              <SelectItem value="custom">مدة محددة</SelectItem>
-            </SelectContent>
-          </Select>
+            {dateRangeType === 'custom' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button className="border-border bg-surface text-text hover:bg-surface/80 hover:text-text" variant="outline" size="sm">
+                      <CalendarIcon className="h-4 w-4 ms-2" />
+                      {customStartDate
+                        ? format(customStartDate, 'dd/MM/yyyy')
+                        : 'من'}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="border-border bg-surface text-text w-auto p-0">
+                    <Calendar
+                      mode="single"
+                      selected={customStartDate}
+                      onSelect={setCustomStartDate}
+                      locale={ar}
+                    />
+                  </PopoverContent>
+                </Popover>
 
-          {dateRangeType === 'custom' && (
-            <div className="flex items-center gap-2">
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button variant="outline" size="sm">
-                    <CalendarIcon className="h-4 w-4 ml-2" />
-                    {customStartDate
-                      ? format(customStartDate, 'dd/MM/yyyy')
-                      : 'من'}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0">
-                  <Calendar
-                    mode="single"
-                    selected={customStartDate}
-                    onSelect={setCustomStartDate}
-                    locale={ar}
-                  />
-                </PopoverContent>
-              </Popover>
+                <span className="text-text-muted">إلى</span>
 
-              <span className="text-muted-foreground">إلى</span>
-
-              <Popover>
-                <PopoverTrigger asChild>
-                  <Button variant="outline" size="sm">
-                    <CalendarIcon className="h-4 w-4 ml-2" />
-                    {customEndDate
-                      ? format(customEndDate, 'dd/MM/yyyy')
-                      : 'إلى'}
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent className="w-auto p-0">
-                  <Calendar
-                    mode="single"
-                    selected={customEndDate}
-                    onSelect={setCustomEndDate}
-                    locale={ar}
-                  />
-                </PopoverContent>
-              </Popover>
-            </div>
-          )}
-        </div>
-      </div>
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button className="border-border bg-surface text-text hover:bg-surface/80 hover:text-text" variant="outline" size="sm">
+                      <CalendarIcon className="h-4 w-4 ms-2" />
+                      {customEndDate
+                        ? format(customEndDate, 'dd/MM/yyyy')
+                        : 'إلى'}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="border-border bg-surface text-text w-auto p-0">
+                    <Calendar
+                      mode="single"
+                      selected={customEndDate}
+                      onSelect={setCustomEndDate}
+                      locale={ar}
+                    />
+                  </PopoverContent>
+                </Popover>
+              </div>
+            )}
+          </div>
+        }
+      />
 
       {/* عرض الفترة المحددة */}
-      <div className="text-sm text-muted-foreground bg-muted/50 px-4 py-2 rounded-lg">
+      <div className="text-sm text-text-muted border border-border bg-surface/50 px-4 py-3 rounded-xl">
         الفترة: من{' '}
-        <span className="font-medium text-foreground">
+        <span className="font-medium text-text">
           {format(dateRange.start, 'dd MMMM yyyy', { locale: ar })}
         </span>{' '}
         إلى{' '}
-        <span className="font-medium text-foreground">
+        <span className="font-medium text-text">
           {format(dateRange.end, 'dd MMMM yyyy', { locale: ar })}
         </span>
       </div>
 
       {/* إدخال مصروف الإعلان */}
-      <Card>
-        <CardHeader>
+      <Card className="min-w-0 rounded-2xl border-border bg-surface text-text shadow-sm">
+        <CardHeader className="p-5">
           <CardTitle className="flex items-center gap-2">
-            <TrendingDown className="h-5 w-5 text-red-600" />
+            <TrendingDown className="h-5 w-5 text-danger" />
             مصروف الإعلان
           </CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="p-5 pt-0">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Facebook API */}
             <div className="space-y-2">
@@ -525,21 +523,21 @@ export default function DailyProfitsPage() {
                   value={fbAdSpend !== null ? fbAdSpend.toString() : ''}
                   readOnly
                   placeholder="غير متاح"
-                  className="bg-muted"
+                  className="min-w-0 border-border bg-surface text-text focus-visible:ring-primary bg-surface/50"
                 />
-                <Button
+                <Button className="border-border bg-surface text-text hover:bg-surface/80 hover:text-text"
                   variant="outline"
                   size="icon"
                   onClick={fetchFacebookAdSpend}
                   disabled={loadingAdSpend}
                 >
                   <RefreshCw
-                    className={`h-4 w-4 ${loadingAdSpend ? 'animate-spin' : ''}`}
+                    className={`h-4 w-4 ${loadingAdSpend ? 'animate-spin' : ''} `}
                   />
                 </Button>
               </div>
               {fbError && (
-                <p className="text-xs text-amber-600 flex items-center gap-1">
+                <p className="text-xs text-warning flex items-center gap-1">
                   <AlertCircle className="h-3 w-3" />
                   {fbError}
                 </p>
@@ -549,7 +547,7 @@ export default function DailyProfitsPage() {
             {/* إدخال يدوي */}
             <div className="space-y-2">
               <Label>إدخال يدوي (جنيه)</Label>
-              <Input
+              <Input className="min-w-0 border-border bg-surface text-text focus-visible:ring-primary"
                 type="number"
                 value={manualAdSpend}
                 onChange={(e) => setManualAdSpend(e.target.value)}
@@ -557,7 +555,7 @@ export default function DailyProfitsPage() {
                 disabled={fbAdSpend !== null}
               />
               {fbAdSpend !== null && (
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-text-muted">
                   يتم استخدام قيمة Facebook تلقائياً
                 </p>
               )}
@@ -566,22 +564,22 @@ export default function DailyProfitsPage() {
 
           {/* حساب الضريبة */}
           {currentAdSpend > 0 && (
-            <div className="mt-4 p-3 bg-red-50 dark:bg-red-950/20 rounded-lg">
-              <div className="flex items-center justify-between text-sm">
+            <div className="mt-4 p-3.5 rounded-xl border border-border bg-surface/70 space-y-2 text-text text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span>مصروف الإعلان</span>
                 <span className="font-medium">
                   {currentAdSpend.toLocaleString()} جنيه
                 </span>
               </div>
-              <div className="flex items-center justify-between text-sm mt-1">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm mt-1">
                 <span>+ ضريبة القيمة المضافة (18%)</span>
                 <span className="font-medium">
                   {Math.round(currentAdSpend * 0.18).toLocaleString()} جنيه
                 </span>
               </div>
-              <div className="flex items-center justify-between text-sm mt-2 pt-2 border-t border-red-200 dark:border-red-800">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm mt-2 pt-2 border-t border-border">
                 <span className="font-bold">إجمالي المصروف</span>
-                <span className="font-bold text-red-600">
+                <span className="font-bold text-danger">
                   {Math.round(stats.adSpendWithVAT).toLocaleString()} جنيه
                 </span>
               </div>
@@ -593,17 +591,17 @@ export default function DailyProfitsPage() {
       {/* KPI Cards الرئيسية */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* إجمالي الإيراد */}
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
+        <Card className="min-w-0 rounded-2xl border-border bg-surface text-text shadow-sm">
+          <CardContent className="p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-sm text-muted-foreground">إجمالي الإيراد</p>
-                <p className="text-2xl font-bold mt-1">
+                <p className="text-sm text-text-muted">إجمالي الإيراد</p>
+                <p className="text-2xl tabular-nums font-bold mt-1">
                   {stats.totalRevenue.toLocaleString()}
                 </p>
-                <p className="text-xs text-muted-foreground">جنيه</p>
+                <p className="text-xs text-text-muted">جنيه</p>
               </div>
-              <div className="p-3 rounded-full bg-green-100 dark:bg-green-900/30 text-green-600">
+              <div className="p-3 rounded-full bg-success text-primary-foreground">
                 <DollarSign className="h-6 w-6" />
               </div>
             </div>
@@ -611,17 +609,17 @@ export default function DailyProfitsPage() {
         </Card>
 
         {/* مصروف الإعلان */}
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
+        <Card className="min-w-0 rounded-2xl border-border bg-surface text-text shadow-sm">
+          <CardContent className="p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-sm text-muted-foreground">مصروف الإعلان</p>
-                <p className="text-2xl font-bold mt-1 text-red-600">
+                <p className="text-sm text-text-muted">مصروف الإعلان</p>
+                <p className="text-2xl tabular-nums font-bold mt-1 text-danger">
                   {Math.round(stats.adSpendWithVAT).toLocaleString()}
                 </p>
-                <p className="text-xs text-muted-foreground">شامل الضريبة</p>
+                <p className="text-xs text-text-muted">شامل الضريبة</p>
               </div>
-              <div className="p-3 rounded-full bg-red-100 dark:bg-red-900/30 text-red-600">
+              <div className="p-3 rounded-full bg-danger text-primary-foreground">
                 <TrendingDown className="h-6 w-6" />
               </div>
             </div>
@@ -629,19 +627,19 @@ export default function DailyProfitsPage() {
         </Card>
 
         {/* صافي الربح / الخسارة */}
-        <Card className={stats.isLoss ? 'border-red-300 dark:border-red-700' : ''}>
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
+        <Card className={`min-w-0 rounded-2xl border-border bg-surface text-text shadow-sm ${stats.isLoss ? 'ring-1 ring-danger/20' : ''}`}>
+          <CardContent className="p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm text-text-muted">
                   {stats.isLoss ? 'صافي الخسارة' : 'صافي الربح'}
                 </p>
-                <p className={`text-2xl font-bold mt-1 ${stats.isLoss ? 'text-red-600' : 'text-emerald-600'}`}>
+                <p className={`text-2xl tabular-nums font-bold mt-1 ${stats.isLoss ? 'text-danger' : 'text-success'} `}>
                   {stats.isLoss ? '-' : ''}{Math.abs(Math.round(stats.netProfit)).toLocaleString()}
                 </p>
-                <p className="text-xs text-muted-foreground">جنيه</p>
+                <p className="text-xs text-text-muted">جنيه</p>
               </div>
-              <div className={`p-3 rounded-full ${stats.isLoss ? 'bg-red-100 dark:bg-red-900/30 text-red-600' : 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600'}`}>
+              <div className={`p-3 rounded-full text-primary-foreground ${stats.isLoss ? 'bg-danger' : 'bg-success'}`}>
                 {stats.isLoss ? <TrendingDown className="h-6 w-6" /> : <TrendingUp className="h-6 w-6" />}
               </div>
             </div>
@@ -649,17 +647,17 @@ export default function DailyProfitsPage() {
         </Card>
 
         {/* عدد العملاء */}
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
+        <Card className="min-w-0 rounded-2xl border-border bg-surface text-text shadow-sm">
+          <CardContent className="p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-sm text-muted-foreground">عدد العملاء</p>
-                <p className="text-2xl font-bold mt-1">{stats.clientsCount}</p>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-sm text-text-muted">عدد العملاء</p>
+                <p className="text-2xl tabular-nums font-bold mt-1">{stats.clientsCount}</p>
+                <p className="text-xs text-text-muted">
                   {stats.tasksCount} مهمة
                 </p>
               </div>
-              <div className="p-3 rounded-full bg-blue-100 dark:bg-blue-900/30 text-blue-600">
+              <div className="p-3 rounded-full bg-primary text-primary-foreground">
                 <Users className="h-6 w-6" />
               </div>
             </div>
@@ -670,20 +668,20 @@ export default function DailyProfitsPage() {
       {/* توزيع الأرباح */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* نسبة المودريتور */}
-        <Card className="border-orange-200 dark:border-orange-800">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
+        <Card className="min-w-0 rounded-2xl border-border bg-surface text-text shadow-sm">
+          <CardContent className="p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-sm text-muted-foreground flex items-center gap-1">
+                <p className="text-sm text-text-muted flex items-center gap-1">
                   <Percent className="h-3 w-3" />
                   نسبة المودريتور
                 </p>
-                <p className="text-2xl font-bold mt-1 text-orange-600">
+                <p className="text-2xl tabular-nums font-bold mt-1 text-warning">
                   {Math.round(stats.moderatorShare).toLocaleString()}
                 </p>
-                <p className="text-xs text-muted-foreground">بنسبة كل مودريتور الفعلية — نفس حساب المحاسبة</p>
+                <p className="text-xs text-text-muted">بنسبة كل مودريتور الفعلية — نفس حساب المحاسبة</p>
               </div>
-              <div className="p-3 rounded-full bg-orange-100 dark:bg-orange-900/30 text-orange-600">
+              <div className="p-3 rounded-full bg-warning text-primary-foreground">
                 <Wallet className="h-6 w-6" />
               </div>
             </div>
@@ -691,20 +689,20 @@ export default function DailyProfitsPage() {
         </Card>
 
         {/* نسبة المصمم */}
-        <Card className="border-purple-200 dark:border-purple-800">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
+        <Card className="min-w-0 rounded-2xl border-border bg-surface text-text shadow-sm">
+          <CardContent className="p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-sm text-muted-foreground flex items-center gap-1">
+                <p className="text-sm text-text-muted flex items-center gap-1">
                   <Percent className="h-3 w-3" />
                   نسبة المصمم
                 </p>
-                <p className="text-2xl font-bold mt-1 text-purple-600">
+                <p className="text-2xl tabular-nums font-bold mt-1 text-primary">
                   {Math.round(stats.designerShare).toLocaleString()}
                 </p>
-                <p className="text-xs text-muted-foreground">بنسبة كل مصمم الفعلية — نفس حساب المحاسبة</p>
+                <p className="text-xs text-text-muted">بنسبة كل مصمم الفعلية — نفس حساب المحاسبة</p>
               </div>
-              <div className="p-3 rounded-full bg-purple-100 dark:bg-purple-900/30 text-purple-600">
+              <div className="p-3 rounded-full bg-primary text-primary-foreground">
                 <Wallet className="h-6 w-6" />
               </div>
             </div>
@@ -712,18 +710,18 @@ export default function DailyProfitsPage() {
         </Card>
 
         {/* ربح/خسارة المالك */}
-        <Card className={stats.isLoss ? 'border-red-200 dark:border-red-800' : 'border-emerald-200 dark:border-emerald-800'}>
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
+        <Card className={`min-w-0 rounded-2xl border-border bg-surface text-text shadow-sm ${stats.isLoss ? 'ring-1 ring-danger/20' : 'ring-1 ring-success/20'}`}>
+          <CardContent className="p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-sm text-muted-foreground flex items-center gap-1">
+                <p className="text-sm text-text-muted flex items-center gap-1">
                   <PiggyBank className="h-3 w-3" />
                   {stats.isLoss ? 'خسارة المالك' : 'ربح المالك'}
                 </p>
-                <p className={`text-2xl font-bold mt-1 ${stats.isLoss ? 'text-red-600' : 'text-emerald-600'}`}>
+                <p className={`text-2xl tabular-nums font-bold mt-1 ${stats.isLoss ? 'text-danger' : 'text-success'} `}>
                   {stats.isLoss ? '-' : ''}{Math.abs(Math.round(stats.ownerProfit)).toLocaleString()}
                 </p>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-text-muted">
                   {stats.isLoss
                     ? 'الخسارة الكاملة'
                     : stats.includeFixedSalaries
@@ -731,7 +729,7 @@ export default function DailyProfitsPage() {
                       : 'الصافي بعد الأنصبة الفعلية — غير شامل المرتبات الثابتة (شهرية)'}
                 </p>
               </div>
-              <div className={`p-3 rounded-full ${stats.isLoss ? 'bg-red-100 dark:bg-red-900/30 text-red-600' : 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-600'}`}>
+              <div className={`p-3 rounded-full text-primary-foreground ${stats.isLoss ? 'bg-danger' : 'bg-success'}`}>
                 <PiggyBank className="h-6 w-6" />
               </div>
             </div>
@@ -740,46 +738,46 @@ export default function DailyProfitsPage() {
       </div>
 
       {/* جدول طرق الدفع */}
-      <Card>
-        <CardHeader>
+      <Card className="min-w-0 rounded-2xl border-border bg-surface text-text shadow-sm">
+        <CardHeader className="p-5">
           <CardTitle className="flex items-center gap-2">
             <FileText className="h-5 w-5" />
             تفصيل طرق الدفع
           </CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="p-5 pt-0">
           {paymentBreakdown.length === 0 ? (
-            <div className="text-center py-8 text-muted-foreground">
+            <div className="text-center py-8 text-text-muted">
               <Wallet className="h-12 w-12 mx-auto mb-4 opacity-50" />
               <p>لا توجد معاملات في هذه الفترة</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>طريقة الدفع</TableHead>
-                  <TableHead className="text-center">عدد المعاملات</TableHead>
-                  <TableHead className="text-left">المبلغ</TableHead>
+            <div className="min-w-0 max-w-full overflow-x-auto rounded-xl border border-border bg-surface shadow-sm">
+            <Table className="w-full text-start tabular-nums">
+              <TableHeader className="bg-surface/80 [&_tr]:border-border">
+                <TableRow className="border-border hover:bg-surface/80">
+                  <TableHead className="text-start font-semibold text-text-muted text-xs border-border py-3 px-4">طريقة الدفع</TableHead>
+                  <TableHead className="text-start font-semibold text-text-muted text-xs border-border py-3 px-4 text-center">عدد المعاملات</TableHead>
+                  <TableHead className="text-start font-semibold text-text-muted text-xs border-border py-3 px-4 text-end">المبلغ</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {paymentBreakdown.map((item) => (
-                  <TableRow key={item.method}>
-                    <TableCell className="font-medium">{item.method}</TableCell>
-                    <TableCell className="text-center">{item.count}</TableCell>
-                    <TableCell className="text-left font-bold">
+                  <TableRow className="border-border hover:bg-surface/80" key={item.method}>
+                    <TableCell className="py-3 px-4 text-text border-border tabular-nums text-sm font-medium">{item.method}</TableCell>
+                    <TableCell className="py-3 px-4 text-text border-border tabular-nums text-sm text-center">{item.count}</TableCell>
+                    <TableCell className="py-3 px-4 text-text border-border tabular-nums text-sm text-end font-bold">
                       {Math.round(item.amount).toLocaleString()} جنيه
                     </TableCell>
                   </TableRow>
                 ))}
                 {/* الإجمالي */}
-                <TableRow className="bg-muted/50 font-bold">
-                  <TableCell>الإجمالي</TableCell>
-                  <TableCell className="text-center">
+                <TableRow className="border-border hover:bg-surface/80 bg-surface font-bold border-t-2 border-border">
+                  <TableCell className="py-3 px-4 text-text border-border tabular-nums text-sm">الإجمالي</TableCell>
+                  <TableCell className="py-3 px-4 text-text border-border tabular-nums text-sm text-center">
                     {paymentBreakdown.reduce((sum, item) => sum + item.count, 0)}
                   </TableCell>
-                  <TableCell className="text-left">
+                  <TableCell className="py-3 px-4 text-text border-border tabular-nums text-sm text-end">
                     {stats.totalRevenue.toLocaleString()} جنيه
                   </TableCell>
                 </TableRow>
@@ -791,54 +789,54 @@ export default function DailyProfitsPage() {
       </Card>
 
       {/* ملخص الحسابات */}
-      <Card className="bg-gradient-to-br from-slate-50 to-slate-100 dark:from-slate-900 dark:to-slate-800">
-        <CardHeader>
+      <Card className="min-w-0 rounded-2xl border-border bg-surface text-text shadow-sm">
+        <CardHeader className="p-5">
           <CardTitle>ملخص الحسابات</CardTitle>
-          <p className="text-xs text-muted-foreground mt-1">
+          <p className="text-xs text-text-muted mt-1">
             ملاحظة: ده صافي بعد مصروف الإعلان بس. صفحة المحاسبة ممكن تخصم "مصاريف إضافية" كمان، فالأرقام هناك ممكن تختلف.
           </p>
         </CardHeader>
-        <CardContent>
+        <CardContent className="p-5 pt-0">
           <div className="space-y-3">
-            <div className="flex items-center justify-between py-2 border-b">
-              <span className="text-muted-foreground">إجمالي الإيراد</span>
-              <span className="font-bold text-green-600">
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-border">
+              <span className="text-text-muted">إجمالي الإيراد</span>
+              <span className="font-bold text-success">
                 +{stats.totalRevenue.toLocaleString()} جنيه
               </span>
             </div>
-            <div className="flex items-center justify-between py-2 border-b">
-              <span className="text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-border">
+              <span className="text-text-muted">
                 مصروف الإعلان (شامل 18% ضريبة)
               </span>
-              <span className="font-bold text-red-600">
+              <span className="font-bold text-danger">
                 -{Math.round(stats.adSpendWithVAT).toLocaleString()} جنيه
               </span>
             </div>
-            <div className={`flex items-center justify-between py-2 border-b ${stats.isLoss ? 'bg-red-50 dark:bg-red-900/10 -mx-3 px-3 rounded' : ''}`}>
-              <span className="text-muted-foreground">
+            <div className={`flex flex-wrap items-center justify-between gap-2 py-2 border-b border-border ${stats.isLoss ? 'bg-surface -mx-3 px-3 rounded' : ''} `}>
+              <span className="text-text-muted">
                 {stats.isLoss ? 'صافي الخسارة' : 'صافي الربح'}
               </span>
-              <span className={`font-bold ${stats.isLoss ? 'text-red-600' : 'text-emerald-600'}`}>
+              <span className={`font-bold ${stats.isLoss ? 'text-danger' : 'text-success'} `}>
                 {stats.isLoss ? '-' : ''}{Math.abs(Math.round(stats.netProfit)).toLocaleString()} جنيه
               </span>
             </div>
-            <div className="flex items-center justify-between py-2 border-b pl-4">
-              <span className="text-muted-foreground">← نسبة المودريتور (20%)</span>
-              <span className="font-medium text-orange-600">
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-border ps-4">
+              <span className="text-text-muted">← نسبة المودريتور (20%)</span>
+              <span className="font-medium text-warning">
                 {Math.round(stats.moderatorShare).toLocaleString()} جنيه
               </span>
             </div>
-            <div className="flex items-center justify-between py-2 border-b pl-4">
-              <span className="text-muted-foreground">← نسبة المصمم (30%)</span>
-              <span className="font-medium text-purple-600">
+            <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-border ps-4">
+              <span className="text-text-muted">← نسبة المصمم (30%)</span>
+              <span className="font-medium text-primary">
                 {Math.round(stats.designerShare).toLocaleString()} جنيه
               </span>
             </div>
-            <div className={`flex items-center justify-between py-3 rounded-lg px-3 -mx-3 ${stats.isLoss ? 'bg-red-50 dark:bg-red-900/20' : 'bg-emerald-50 dark:bg-emerald-900/20'}`}>
+            <div className={`flex flex-wrap items-center justify-between gap-2 py-3 rounded-lg px-3 -mx-3 ${stats.isLoss ? 'bg-surface' : 'bg-surface'} `}>
               <span className="font-bold">
                 {stats.isLoss ? '← خسارة المالك' : '← ربح المالك (50%)'}
               </span>
-              <span className={`font-bold text-xl ${stats.isLoss ? 'text-red-600' : 'text-emerald-600'}`}>
+              <span className={`font-bold text-xl tabular-nums ${stats.isLoss ? 'text-danger' : 'text-success'} `}>
                 {stats.isLoss ? '-' : ''}{Math.abs(Math.round(stats.ownerProfit)).toLocaleString()} جنيه
               </span>
             </div>
