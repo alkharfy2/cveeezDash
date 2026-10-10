@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { PageHeader, FilterBar, EmptyState, fmtNumber } from '@/components/ds';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -259,13 +260,13 @@ export default function NotificationsPage() {
   const getNotificationColor = (type?: string) => {
     switch (type) {
       case 'task':
-        return 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200';
+        return 'bg-info/10 text-info border-info/20';
       case 'payment':
-        return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
+        return 'bg-success/10 text-success border-success/20';
       case 'system':
-        return 'bg-purple-100 text-purple-800 dark:bg-purple-900 dark:text-purple-200';
+        return 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20';
       default:
-        return 'bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200';
+        return 'bg-surface text-text-muted border-border';
     }
   };
 
@@ -283,87 +284,77 @@ export default function NotificationsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6 text-start text-text [&_button]:min-h-10">
       {/* Header */}
-      <div className="flex items-center justify-between flex-wrap gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-headline font-bold">الإشعارات</h1>
-          <p className="text-muted-foreground">
-            {unreadCount > 0
-              ? `لديك ${unreadCount} إشعار غير مقروء`
-              : 'لا توجد إشعارات غير مقروءة'}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
+      <PageHeader
+        title="الإشعارات"
+        description={unreadCount > 0
+          ? `لديك ${fmtNumber(unreadCount)} إشعار غير مقروء`
+          : 'لا توجد إشعارات غير مقروءة'}
+        actions={<div className="flex flex-wrap items-center gap-2">
           {unreadCount > 0 && (
             <Button onClick={handleMarkAllAsRead} variant="outline">
-              <CheckCheck className="h-4 w-4 mr-2" />
+              <CheckCheck className="h-4 w-4 me-2" />
               تعليم الكل كمقروء
             </Button>
           )}
           {notifications && notifications.length > 0 && (
-            <Button onClick={handleDeleteAll} variant="outline" className="text-red-600">
-              <Trash2 className="h-4 w-4 mr-2" />
+            <Button onClick={handleDeleteAll} variant="outline" className="text-danger border-danger/20 hover:bg-danger/10">
+              <Trash2 className="h-4 w-4 me-2" />
               حذف الكل
             </Button>
           )}
-        </div>
-      </div>
+        </div>}
+      />
 
       {/* Filters */}
-      <Card>
-        <CardContent className="p-4">
-          <div className="flex items-center gap-4 flex-wrap">
-            <div className="flex items-center gap-2">
-              <Filter className="h-4 w-4 text-muted-foreground" />
-              <span className="text-sm font-medium">الفلترة:</span>
-            </div>
-            <Select value={typeFilter} onValueChange={handleTypeFilterChange}>
-              <SelectTrigger className="w-full sm:w-[180px]">
-                <SelectValue placeholder="نوع الإشعار" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">جميع الأنواع</SelectItem>
-                <SelectItem value="task">مهام</SelectItem>
-                <SelectItem value="payment">دفعات</SelectItem>
-                <SelectItem value="system">نظام</SelectItem>
-              </SelectContent>
-            </Select>
+      <FilterBar>
+        <div className="flex w-full items-center gap-4 flex-wrap">
+          <div className="flex items-center gap-2">
+            <Filter className="h-4 w-4 text-text-muted" />
+            <span className="text-sm font-medium">الفلترة:</span>
           </div>
-        </CardContent>
-      </Card>
+          <Select value={typeFilter} onValueChange={handleTypeFilterChange}>
+            <SelectTrigger className="w-full sm:w-[180px]">
+              <SelectValue placeholder="نوع الإشعار" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">جميع الأنواع</SelectItem>
+              <SelectItem value="task">مهام</SelectItem>
+              <SelectItem value="payment">دفعات</SelectItem>
+              <SelectItem value="system">نظام</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </FilterBar>
 
       {/* Tabs */}
       <Tabs value={activeTab} onValueChange={handleTabChange}>
-        <TabsList className="grid w-full grid-cols-3 max-w-md keep-grid">
-          <TabsTrigger value="all">الكل ({notifications?.length || 0})</TabsTrigger>
-          <TabsTrigger value="unread">غير المقروءة ({unreadCount})</TabsTrigger>
-          <TabsTrigger value="read">المقروءة ({readCount})</TabsTrigger>
+        <TabsList className="grid w-full grid-cols-3 max-w-md keep-grid h-auto [&>button]:min-h-10 [&>button]:whitespace-normal [&>button]:px-2">
+          <TabsTrigger value="all">الكل (<bdi className="tabular-nums">{fmtNumber(notifications?.length || 0)}</bdi>)</TabsTrigger>
+          <TabsTrigger value="unread">غير المقروءة (<bdi className="tabular-nums">{fmtNumber(unreadCount)}</bdi>)</TabsTrigger>
+          <TabsTrigger value="read">المقروءة (<bdi className="tabular-nums">{fmtNumber(readCount)}</bdi>)</TabsTrigger>
         </TabsList>
 
-        <TabsContent value={activeTab} className="space-y-4 mt-6">
+        <TabsContent value={activeTab} className="space-y-3 mt-6">
           {paginatedNotifications.length === 0 ? (
-            <Card>
-              <CardContent className="py-12 text-center text-muted-foreground">
-                <Bell className="h-12 w-12 mx-auto mb-4 opacity-50" />
-                <p className="text-lg font-medium">
-                  {activeTab === 'unread'
-                    ? 'لا توجد إشعارات غير مقروءة'
-                    : activeTab === 'read'
-                    ? 'لا توجد إشعارات مقروءة'
-                    : 'لا توجد إشعارات'}
-                </p>
-                {typeFilter !== 'all' && (
-                  <p className="text-sm mt-2">جرب تغيير نوع الفلترة</p>
-                )}
-              </CardContent>
-            </Card>
+            <div className="rounded-2xl border border-border bg-surface py-8">
+              <EmptyState
+                icon={Bell}
+                title={activeTab === 'unread'
+                  ? 'لا توجد إشعارات غير مقروءة'
+                  : activeTab === 'read'
+                  ? 'لا توجد إشعارات مقروءة'
+                  : 'لا توجد إشعارات'}
+                description={typeFilter !== 'all' ? 'جرب تغيير نوع الفلترة' : ''}
+              />
+            </div>
           ) : (
             <>
               {/* Notifications List */}
               {paginatedNotifications.map((notification) => {
                 const content = (
-                      <CardContent className="p-4 sm:p-6">
+                      <CardContent className="p-4 sm:p-5">
                         <div className="flex items-start gap-4">
                           {/* Icon */}
                           <div className="text-4xl flex-shrink-0">
@@ -383,7 +374,7 @@ export default function NotificationsPage() {
                                   {notification.title}
                                 </h3>
                                 {!notification.isRead && (
-                                  <div className="w-2 h-2 bg-blue-500 rounded-full" />
+                                  <span className="h-2 w-2 rounded-full bg-info shrink-0" aria-hidden="true" />
                                 )}
                               </div>
                               {notification.type && (
@@ -400,16 +391,16 @@ export default function NotificationsPage() {
                               )}
                             </div>
 
-                            <p className="text-muted-foreground mb-3">{notification.message}</p>
+                            <p className="text-text-muted mb-3">{notification.message}</p>
 
                             {notification.body && (
-                              <p className="text-sm text-muted-foreground mb-3 p-3 bg-muted/50 rounded">
+                              <p className="text-sm text-text-muted mb-3 p-3 bg-surface/50 rounded">
                                 {notification.body}
                               </p>
                             )}
 
                             <div className="flex items-center justify-between flex-wrap gap-2">
-                              <div className="text-sm text-muted-foreground">
+                              <div className="text-sm text-text-muted">
                                 <span>{formatTime(notification.createdAt)}</span>
                                 <span className="mx-2">•</span>
                                 <span className="text-xs">{formatFullDate(notification.createdAt)}</span>
@@ -425,20 +416,20 @@ export default function NotificationsPage() {
                                       handleMarkAsRead(notification.id);
                                     }}
                                   >
-                                    <Check className="h-4 w-4 mr-1" />
+                                    <Check className="h-4 w-4 me-1" />
                                     مقروء
                                   </Button>
                                 )}
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  className="hover:text-destructive"
+                                  className="hover:text-danger"
                                   onClick={(e) => {
                                     e.preventDefault();
                                     handleDeleteNotification(notification.id);
                                   }}
                                 >
-                                  <Trash2 className="h-4 w-4 mr-1" />
+                                  <Trash2 className="h-4 w-4 me-1" />
                                   حذف
                                 </Button>
                               </div>
@@ -452,8 +443,8 @@ export default function NotificationsPage() {
                   <Card
                     key={notification.id}
                     className={cn(
-                      'transition-all hover:shadow-md',
-                      !notification.isRead && 'border-l-4 border-l-blue-500 bg-blue-50/30 dark:bg-blue-950/20'
+                      'bg-surface rounded-2xl border border-border transition-all hover:shadow-sm',
+                      !notification.isRead && 'border-s-4 border-s-info bg-info/5'
                     )}
                   >
                     {notification.link ? <Link href={notification.link}>{content}</Link> : content}
@@ -463,14 +454,14 @@ export default function NotificationsPage() {
 
               {/* Pagination */}
               {totalPages > 1 && (
-                <div className="flex items-center justify-between border-t pt-4">
-                  <div className="text-sm text-muted-foreground">
-                    عرض {((currentPage - 1) * ITEMS_PER_PAGE) + 1} -{' '}
-                    {Math.min(currentPage * ITEMS_PER_PAGE, filteredNotifications.length)} من{' '}
-                    {filteredNotifications.length} إشعار
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4 [&_button]:min-h-10">
+                  <div className="text-sm text-text-muted">
+                    عرض <bdi className="tabular-nums">{fmtNumber(((currentPage - 1) * ITEMS_PER_PAGE) + 1)}</bdi> -{' '}
+                    <bdi className="tabular-nums">{fmtNumber(Math.min(currentPage * ITEMS_PER_PAGE, filteredNotifications.length))}</bdi> من{' '}
+                    <bdi className="tabular-nums">{fmtNumber(filteredNotifications.length)}</bdi> إشعار
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button
                       variant="outline"
                       size="sm"
@@ -502,7 +493,7 @@ export default function NotificationsPage() {
                             onClick={() => setCurrentPage(pageNum)}
                             className="w-10"
                           >
-                            {pageNum}
+                            <bdi className="tabular-nums">{fmtNumber(pageNum)}</bdi>
                           </Button>
                         );
                       })}

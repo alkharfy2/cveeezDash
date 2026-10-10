@@ -41,7 +41,7 @@ export default function BrandsPage() {
     } catch(e) { setError((e as Error).message); } finally { setBusy(false); }
   }
   if (user?.role !== 'admin') return <Unauthorized />;
-  return <main dir="rtl" className="p-6 space-y-5 text-text">
+  return <main dir="rtl" className="p-4 sm:p-6 space-y-5 text-text text-start">
     <PageHeader title="البراندات" actions={<Button disabled={busy} onClick={() => { setAdding(true); setDraft(normalizeBrand('')); }}>إضافة براند</Button>} />
     <StateViews error={error} />
     <DataTable loading={loading || busy} emptyState={<GridEmptyState icon={GridInbox} title="لا توجد بيانات" description="البيانات المطابقة تظهر هنا." />} data={brands} rowKey={b => b.id} columns={[
@@ -50,8 +50,27 @@ export default function BrandsPage() {
       { header: 'القنوات', cell: b => b.channels.map(c => c.type + ': ' + (channels.find(n => n.type === c.type && n.id === c.id)?.label || c.id)).join('، ') },
       { header: 'الصفحات', cell: b => <div className="flex gap-2"><Link href={'/dashboard/brands/' + encodeURIComponent(b.id)}>لوحة</Link><Link href={'/dashboard/brands/catalog?brand=' + encodeURIComponent(b.id)}>كتالوج</Link><Link href={'/dashboard/brands/forms?brand=' + encodeURIComponent(b.id)}>أسئلة</Link></div> },
       { header: 'إجراءات', cell: b => <div className="flex gap-2"><Button disabled={busy} onClick={() => { setAdding(false); setDraft(b); }}>تعديل</Button><Button disabled={busy} variant="outline" onClick={() => mutate(b.id, b.status === 'stopped' ? 'reactivate' : 'stop')}>{b.status === 'stopped' ? 'إعادة تفعيل' : 'إيقاف'}</Button></div> }
-    ]} />
-    <Dialog open={!!draft} onOpenChange={v => { if (!v && !busy) setDraft(null); }}><DialogContent dir="rtl" className="max-h-[90vh] overflow-y-auto"><DialogHeader><DialogTitle>{adding ? 'إضافة براند' : 'تعديل البراند'}</DialogTitle></DialogHeader>
+    ]} mobileCardFallback={b => (
+      <div className="bg-surface rounded-xl border border-border p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-bold text-base" style={{ color: b.color }}>{b.label}</span>
+          <StatusBadge label={b.status === 'stopped' ? 'موقوف' : 'نشط'} variant={b.status === 'stopped' ? 'warning' : 'success'} />
+        </div>
+        <div className="text-xs text-text-muted break-words">{b.channels.map(c => c.type + ': ' + (channels.find(n => n.type === c.type && n.id === c.id)?.label || c.id)).join('، ')}</div>
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border">
+          <div className="flex flex-wrap gap-3 text-xs text-primary font-medium [&>a]:min-h-10 [&>a]:inline-flex [&>a]:items-center">
+            <Link href={'/dashboard/brands/' + encodeURIComponent(b.id)}>لوحة</Link>
+            <Link href={'/dashboard/brands/catalog?brand=' + encodeURIComponent(b.id)}>كتالوج</Link>
+            <Link href={'/dashboard/brands/forms?brand=' + encodeURIComponent(b.id)}>أسئلة</Link>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={busy} onClick={() => { setAdding(false); setDraft(b); }}>تعديل</Button>
+            <Button disabled={busy} variant="outline" onClick={() => mutate(b.id, b.status === 'stopped' ? 'reactivate' : 'stop')}>{b.status === 'stopped' ? 'إعادة تفعيل' : 'إيقاف'}</Button>
+          </div>
+        </div>
+      </div>
+    )} />
+    <Dialog open={!!draft} onOpenChange={v => { if (!v && !busy) setDraft(null); }}><DialogContent dir="rtl" className="max-h-[90vh] overflow-y-auto bg-surface border-border text-text rounded-2xl"><DialogHeader><DialogTitle>{adding ? 'إضافة براند' : 'تعديل البراند'}</DialogTitle></DialogHeader>
       {error && <p role="alert" className="text-danger">{error}</p>}
       {draft && <div className="space-y-3">
         <label>المعرف<Input disabled={!adding || busy} value={draft.id} onChange={e => setDraft({ ...draft, id: e.target.value })} /></label>
@@ -62,8 +81,8 @@ export default function BrandsPage() {
         <label>الديبوزت الافتراضي ٪<Input type="number" min={0} max={100} value={draft.defaultDepositPercent} onChange={e => setDraft({ ...draft, defaultDepositPercent: Number(e.target.value) })} /></label>
         <label>خطوط الخدمة (فاصلة)<Input value={draft.serviceLines.join('، ')} onChange={e => setDraft({ ...draft, serviceLines: e.target.value.split(/[,،]/).map(s => s.trim()).filter(Boolean) })} /></label>
         <label>من يرد (all أو معرفات بفاصلة)<Input value={draft.whoReplies === 'all' ? 'all' : draft.whoReplies.join(',')} onChange={e => setDraft({ ...draft, whoReplies: e.target.value === 'all' ? 'all' : e.target.value.split(',').map(s => s.trim()).filter(Boolean) })} /></label>
-        <Section title="ميزات المحادثة">{Object.entries(draft.features).map(([key, value]) => <label key={key} className="block"><input type="checkbox" checked={value} onChange={e => setDraft({ ...draft, aiEnabled: key === 'aiSuggestions' ? e.target.checked : draft.aiEnabled, features: { ...draft.features, [key]: e.target.checked } })} /> {({ quickReplies: 'ردود سريعة', mediaLibrary: 'مكتبة الميديا', registerSale: 'تسجيل بيع', aiSuggestions: 'اقتراحات المساعد' } as Record<string,string>)[key] || key}</label>)}</Section>
-        <Section title="القنوات والأرقام">{channels.map(c => <label key={c.type + c.id} className="block"><input type="checkbox" disabled={c.type === 'official' || busy} checked={draft.channels.some(n => n.type === c.type && n.id === c.id)} onChange={e => setDraft({ ...draft, channels: e.target.checked ? [...draft.channels, { type: c.type, id: c.id }] : draft.channels.filter(n => n.type !== c.type || n.id !== c.id) })} /> {c.label} ({c.type})</label>)}<p className="text-text-muted">الخطوط الرسمية للقراءة فقط. اختيار قناة ينقل ربطها لهذا البراند.</p></Section>
+        <Section className="rounded-xl" title="ميزات المحادثة">{Object.entries(draft.features).map(([key, value]) => <label key={key} className="flex items-center gap-2 min-h-10"><input type="checkbox" className="accent-primary" checked={value} onChange={e => setDraft({ ...draft, aiEnabled: key === 'aiSuggestions' ? e.target.checked : draft.aiEnabled, features: { ...draft.features, [key]: e.target.checked } })} /> {({ quickReplies: 'ردود سريعة', mediaLibrary: 'مكتبة الميديا', registerSale: 'تسجيل بيع', aiSuggestions: 'اقتراحات المساعد' } as Record<string,string>)[key] || key}</label>)}</Section>
+        <Section className="rounded-xl" title="القنوات والأرقام">{channels.map(c => <label key={c.type + c.id} className="flex items-center gap-2 min-h-10"><input type="checkbox" className="accent-primary" disabled={c.type === 'official' || busy} checked={draft.channels.some(n => n.type === c.type && n.id === c.id)} onChange={e => setDraft({ ...draft, channels: e.target.checked ? [...draft.channels, { type: c.type, id: c.id }] : draft.channels.filter(n => n.type !== c.type || n.id !== c.id) })} /> {c.label} ({c.type})</label>)}<p className="text-text-muted">الخطوط الرسمية للقراءة فقط. اختيار قناة ينقل ربطها لهذا البراند.</p></Section>
         <Button disabled={busy} onClick={() => mutate(draft.id, adding ? 'add' : 'edit', draft)}>حفظ</Button>
       </div>}
     </DialogContent></Dialog>

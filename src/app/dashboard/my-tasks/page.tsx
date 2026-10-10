@@ -2,6 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
+import { PageHeader, StatCard, FilterBar, EmptyState, MoneyText, fmtNumber } from '@/components/ds';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
@@ -33,17 +34,17 @@ import Link from 'next/link';
 // دالة للحصول على لون الحالة
 const getStatusColor = (status: string) => {
   const colors: Record<string, string> = {
-    new: 'bg-blue-500',
-    in_progress: 'bg-yellow-500',
-    submitted: 'bg-purple-500',
-    to_review: 'bg-orange-500',
-    done: 'bg-green-500',
-    cancelled: 'bg-gray-500',
+    new: 'bg-info/10 text-info border-info/20',
+    in_progress: 'bg-warning/10 text-warning border-warning/20',
+    submitted: 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20',
+    to_review: 'bg-orange-500/10 text-orange-600 dark:text-orange-400 border-orange-500/20',
+    done: 'bg-success/10 text-success border-success/20',
+    cancelled: 'bg-surface text-text-muted border-border',
     // كانوا ناقصين: المصمم كان بيشوف شارة رمادية مكتوب فيها «rejected» بالإنجليزي
-    revision: 'bg-amber-500',
-    rejected: 'bg-red-500',
+    revision: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20',
+    rejected: 'bg-danger/10 text-danger border-danger/20',
   };
-  return colors[status] || 'bg-gray-500';
+  return colors[status] || 'bg-surface text-text-muted border-border';
 };
 
 // دالة للحصول على نص الحالة بالعربية
@@ -180,161 +181,128 @@ export default function MyTasksPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6 text-start text-text">
       {/* Header */}
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-headline font-bold">مهامي</h1>
-        <p className="text-muted-foreground">
-          {user?.role === 'moderator' && 'المهام المسندة لي كمشرف'}
-          {user?.role === 'designer' && 'المهام المسندة لي كمصمم'}
-          {(user?.role === 'team_leader' || user?.role === 'designer_manager' || user?.role === 'moderator_manager') && 'المهام المسندة لفريقي'}
-        </p>
-      </div>
+      <PageHeader title="مهامي" description={[
+        user?.role === 'moderator' && 'المهام المسندة لي كمشرف',
+        user?.role === 'designer' && 'المهام المسندة لي كمصمم',
+        (user?.role === 'team_leader' || user?.role === 'designer_manager' || user?.role === 'moderator_manager') && 'المهام المسندة لفريقي',
+      ].filter(Boolean).join('')} />
 
       {/* Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-        <Card>
-          <CardContent className="pt-4 sm:pt-6">
-            <div className="text-center">
-              <p className="text-2xl sm:text-3xl font-bold">{stats.total}</p>
-              <p className="text-sm text-muted-foreground mt-1">إجمالي مهامي</p>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="pt-4 sm:pt-6">
-            <div className="text-center">
-              <p className="text-2xl sm:text-3xl font-bold text-blue-600">{stats.new}</p>
-              <p className="text-sm text-muted-foreground mt-1">جديد</p>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="pt-4 sm:pt-6">
-            <div className="text-center">
-              <p className="text-2xl sm:text-3xl font-bold text-yellow-600">{stats.inProgress}</p>
-              <p className="text-sm text-muted-foreground mt-1">قيد التنفيذ</p>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="pt-4 sm:pt-6">
-            <div className="text-center">
-              <p className="text-2xl sm:text-3xl font-bold text-green-600">{stats.done}</p>
-              <p className="text-sm text-muted-foreground mt-1">مكتمل</p>
-            </div>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="[&>div]:h-full [&>div]:rounded-2xl [&>div]:p-5 [&>div]:shadow-sm"><StatCard value={fmtNumber(stats.total)} label="إجمالي مهامي" /></div>
+        <div className="[&>div]:h-full [&>div]:rounded-2xl [&>div]:p-5 [&>div]:shadow-sm [&>div]:border-info/20 [&>div]:bg-info/10 [&_p]:text-info"><StatCard value={fmtNumber(stats.new)} label="جديد" /></div>
+        <div className="[&>div]:h-full [&>div]:rounded-2xl [&>div]:p-5 [&>div]:shadow-sm [&>div]:border-warning/20 [&>div]:bg-warning/10 [&_p]:text-warning"><StatCard value={fmtNumber(stats.inProgress)} label="قيد التنفيذ" /></div>
+        <StatCard value={fmtNumber(stats.done)} label="مكتمل" variant="emerald" />
       </div>
 
       {/* Filters */}
-      <Card>
-        <CardContent className="pt-6">
-          <div className="flex flex-col md:flex-row gap-4">
-            {/* البحث */}
-            <div className="flex-1 relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="ابحث بالاسم أو رقم الهاتف..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-10"
-              />
-            </div>
-
-            {/* تصفية الحالة */}
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-full md:w-[200px]">
-                <Filter className="h-4 w-4 mr-2" />
-                <SelectValue placeholder="تصفية الحالة..." />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">الكل</SelectItem>
-                <SelectItem value="new">جديد</SelectItem>
-                <SelectItem value="in_progress">قيد التنفيذ</SelectItem>
-                <SelectItem value="submitted">تم التسليم</SelectItem>
-                <SelectItem value="to_review">قيد المراجعة</SelectItem>
-                <SelectItem value="done">مكتمل</SelectItem>
-                <SelectItem value="revision">مطلوب تعديل</SelectItem>
-                <SelectItem value="rejected">مرفوض</SelectItem>
-                <SelectItem value="cancelled">ملغي</SelectItem>
-              </SelectContent>
-            </Select>
-
-            {/* تبديل العرض */}
-            <div className="flex gap-2">
-              <Button
-                variant={viewMode === 'grid' ? 'default' : 'outline'}
-                size="icon"
-                onClick={() => setViewMode('grid')}
-              >
-                <Grid3x3 className="h-4 w-4" />
-              </Button>
-              <Button
-                variant={viewMode === 'table' ? 'default' : 'outline'}
-                size="icon"
-                onClick={() => setViewMode('table')}
-              >
-                <List className="h-4 w-4" />
-              </Button>
-            </div>
+      <FilterBar>
+        <div className="flex w-full flex-col md:flex-row gap-4">
+          {/* البحث */}
+          <div className="flex-1 relative">
+            <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted" />
+            <Input
+              placeholder="ابحث بالاسم أو رقم الهاتف..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="ps-10 bg-surface border-border text-text"
+            />
           </div>
-        </CardContent>
-      </Card>
+
+          {/* تصفية الحالة */}
+          <Select value={statusFilter} onValueChange={setStatusFilter}>
+            <SelectTrigger className="w-full md:w-[200px]">
+              <Filter className="h-4 w-4 me-2" />
+              <SelectValue placeholder="تصفية الحالة..." />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">الكل</SelectItem>
+              <SelectItem value="new">جديد</SelectItem>
+              <SelectItem value="in_progress">قيد التنفيذ</SelectItem>
+              <SelectItem value="submitted">تم التسليم</SelectItem>
+              <SelectItem value="to_review">قيد المراجعة</SelectItem>
+              <SelectItem value="done">مكتمل</SelectItem>
+              <SelectItem value="revision">مطلوب تعديل</SelectItem>
+              <SelectItem value="rejected">مرفوض</SelectItem>
+              <SelectItem value="cancelled">ملغي</SelectItem>
+            </SelectContent>
+          </Select>
+
+          {/* تبديل العرض */}
+          <div className="flex gap-2">
+            <Button
+              variant={viewMode === 'grid' ? 'default' : 'outline'}
+              size="icon"
+              onClick={() => setViewMode('grid')}
+            >
+              <Grid3x3 className="h-4 w-4" />
+            </Button>
+            <Button
+              variant={viewMode === 'table' ? 'default' : 'outline'}
+              size="icon"
+              onClick={() => setViewMode('table')}
+            >
+              <List className="h-4 w-4" />
+            </Button>
+          </div>
+        </div>
+      </FilterBar>
 
       {/* المهام */}
       {paginatedTasks.length === 0 ? (
-        <Card>
-          <CardContent className="py-12 text-center text-muted-foreground">
-            <p>لا توجد مهام مسندة لك</p>
-          </CardContent>
+        <Card className="bg-surface rounded-2xl border-border py-8">
+          <EmptyState icon={Briefcase} title="لا توجد مهام مسندة لك" description="" />
         </Card>
       ) : viewMode === 'grid' ? (
         // Grid View
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4">
           {paginatedTasks.map((task) => {
             const urgency = getDeadlineUrgency({ dueDate: task.dueDate, taskDate: task.taskDate, status: task.status, services: task.services });
             return (
             <Link key={task.id} href={`/dashboard/tasks/${task.id}`}>
-              <Card className={cn('hover:shadow-lg transition-shadow cursor-pointer h-full border-l-4', urgency.borderClass)}>
-                <CardHeader>
-                  <div className="flex items-start justify-between">
-                    <div className="flex-1">
+              <Card className={cn('bg-surface rounded-2xl border border-border p-4 shadow-sm hover:shadow-md transition-all cursor-pointer h-full border-s-4', urgency.borderClass
+                .replace('border-l-emerald-500', 'border-s-success')
+                .replace('border-l-amber-500', 'border-s-warning')
+                .replace('border-l-red-500', 'border-s-danger')
+                .replace('border-l-red-700', 'border-s-red-700')
+                .replace('border-l-slate-300 dark:border-l-slate-700', 'border-s-border'))}>
+                <CardHeader className="p-0 pb-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex-1 min-w-0 break-words">
                       <CardTitle className="text-lg">{task.clientName}</CardTitle>
-                      <p className="text-sm text-muted-foreground mt-1">
+                      <p className="text-sm text-text-muted mt-1">
                         #{task.taskId?.slice(-8)}
                       </p>
                     </div>
-                    <Badge className={cn('text-white', getStatusColor(task.status))}>
+                    <Badge className={cn('border', getStatusColor(task.status))}>
                       {getStatusText(task.status)}
                     </Badge>
                   </div>
                 </CardHeader>
-                <CardContent className="space-y-3">
+                <CardContent className="p-0 space-y-3">
                   <div className="flex items-center gap-2 text-sm">
-                    <Phone className="h-4 w-4 text-muted-foreground" />
+                    <Phone className="h-4 w-4 text-text-muted" />
                     <span>{task.clientPhone}</span>
                   </div>
 
                   {task.clientEmail && (
                     <div className="flex items-center gap-2 text-sm">
-                      <Mail className="h-4 w-4 text-muted-foreground" />
+                      <Mail className="h-4 w-4 text-text-muted" />
                       <span className="truncate">{task.clientEmail}</span>
                     </div>
                   )}
 
                   {task.clientJobTitle && (
                     <div className="flex items-center gap-2 text-sm">
-                      <Briefcase className="h-4 w-4 text-muted-foreground" />
+                      <Briefcase className="h-4 w-4 text-text-muted" />
                       <span>{task.clientJobTitle}</span>
                     </div>
                   )}
 
                   <div className="flex items-center gap-2 text-sm flex-wrap">
-                    <Calendar className="h-4 w-4 text-muted-foreground" />
+                    <Calendar className="h-4 w-4 text-text-muted" />
                     <span>{formatDate(effectiveDueMs({ dueDate: task.dueDate, taskDate: task.taskDate, services: task.services }) ?? null)}</span>
                     <DeadlineBadge dueDate={task.dueDate} taskDate={task.taskDate} status={task.status} services={task.services} />
                     <CompletenessBadge services={task.services} data={task} />
@@ -342,17 +310,17 @@ export default function MyTasksPage() {
                       <span className={cn(
                         'inline-flex items-center gap-1 rounded-md text-[11px] px-1.5 py-0.5 font-medium',
                         task.autoQcResult.passed
-                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
-                          : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
+                          ? 'bg-success/10 text-success border border-success/20'
+                          : 'bg-danger/10 text-danger border border-danger/20',
                       )}>
-                        QC {task.autoQcResult.score}
+                        QC <bdi className="tabular-nums">{fmtNumber(task.autoQcResult.score)}</bdi>
                       </span>
                     )}
                   </div>
 
                   {task.services && task.services.length > 0 && (
-                    <div className="pt-2 border-t">
-                      <p className="text-xs text-muted-foreground mb-2">الخدمات:</p>
+                    <div className="pt-2 border-t border-border">
+                      <p className="text-xs text-text-muted mb-2">الخدمات:</p>
                       <div className="flex flex-wrap gap-1">
                         {task.services.slice(0, 2).map((service, idx) => (
                           <Badge key={idx} variant="secondary" className="text-xs">
@@ -361,7 +329,7 @@ export default function MyTasksPage() {
                         ))}
                         {task.services.length > 2 && (
                           <Badge variant="secondary" className="text-xs">
-                            +{task.services.length - 2}
+                            +<bdi className="tabular-nums">{fmtNumber(task.services.length - 2)}</bdi>
                           </Badge>
                         )}
                       </div>
@@ -375,18 +343,18 @@ export default function MyTasksPage() {
         </div>
       ) : (
         // Table View
-        <Card>
+        <Card className="rounded-2xl border-border bg-surface shadow-sm min-w-0">
           <CardContent className="p-0">
             <div className="overflow-x-auto">
               <table className="w-full">
-                <thead className="border-b bg-muted/50">
+                <thead className="border-b border-border bg-surface/50">
                   <tr>
-                    <th className="px-2 py-2 sm:px-4 sm:py-3 text-right text-xs sm:text-sm font-medium">العميل</th>
-                    <th className="px-2 py-2 sm:px-4 sm:py-3 text-right text-xs sm:text-sm font-medium">التليفون</th>
-                    <th className="px-2 py-2 sm:px-4 sm:py-3 text-right text-xs sm:text-sm font-medium">الخدمات</th>
-                    <th className="px-2 py-2 sm:px-4 sm:py-3 text-right text-xs sm:text-sm font-medium">موعد التسليم</th>
-                    <th className="px-2 py-2 sm:px-4 sm:py-3 text-right text-xs sm:text-sm font-medium">الحالة</th>
-                    <th className="px-2 py-2 sm:px-4 sm:py-3 text-right text-xs sm:text-sm font-medium">المبلغ</th>
+                    <th className="px-2 py-2 sm:px-4 sm:py-3 text-start text-xs sm:text-sm font-medium">العميل</th>
+                    <th className="px-2 py-2 sm:px-4 sm:py-3 text-start text-xs sm:text-sm font-medium">التليفون</th>
+                    <th className="px-2 py-2 sm:px-4 sm:py-3 text-start text-xs sm:text-sm font-medium">الخدمات</th>
+                    <th className="px-2 py-2 sm:px-4 sm:py-3 text-start text-xs sm:text-sm font-medium">موعد التسليم</th>
+                    <th className="px-2 py-2 sm:px-4 sm:py-3 text-start text-xs sm:text-sm font-medium">الحالة</th>
+                    <th className="px-2 py-2 sm:px-4 sm:py-3 text-start text-xs sm:text-sm font-medium">المبلغ</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -394,12 +362,12 @@ export default function MyTasksPage() {
                     <tr
                       key={task.id}
                       onClick={() => router.push(`/dashboard/tasks/${task.id}`)}
-                      className="border-b hover:bg-muted/50 cursor-pointer transition-colors"
+                      className="border-b border-border hover:bg-surface/50 cursor-pointer transition-colors"
                     >
                       <td className="px-2 py-2 sm:px-4 sm:py-3">
                         <div>
                           <p className="font-medium">{task.clientName}</p>
-                          <p className="text-sm text-muted-foreground">
+                          <p className="text-sm text-text-muted">
                             #{task.taskId?.slice(-8)}
                           </p>
                         </div>
@@ -414,7 +382,7 @@ export default function MyTasksPage() {
                           ))}
                           {task.services && task.services.length > 1 && (
                             <Badge variant="secondary" className="text-xs">
-                              +{task.services.length - 1}
+                              +<bdi className="tabular-nums">{fmtNumber(task.services.length - 1)}</bdi>
                             </Badge>
                           )}
                         </div>
@@ -426,12 +394,12 @@ export default function MyTasksPage() {
                         </div>
                       </td>
                       <td className="px-2 py-2 sm:px-4 sm:py-3">
-                        <Badge className={cn('text-white', getStatusColor(task.status))}>
+                        <Badge className={cn('border', getStatusColor(task.status))}>
                           {getStatusText(task.status)}
                         </Badge>
                       </td>
                       <td className="px-4 py-3 text-sm font-medium">
-                        {task.financialTotal} {task.financialCurrency}
+                        <MoneyText amount={task.financialTotal} currency={task.financialCurrency} />
                       </td>
                     </tr>
                   ))}
@@ -464,7 +432,7 @@ export default function MyTasksPage() {
                 onClick={() => setCurrentPage(page)}
                 className="min-w-[40px] min-h-[40px]"
               >
-                {page}
+                <bdi className="tabular-nums">{fmtNumber(page)}</bdi>
               </Button>
             ))}
           </div>
@@ -482,8 +450,8 @@ export default function MyTasksPage() {
       )}
 
       {/* Results count */}
-      <p className="text-center text-sm text-muted-foreground">
-        عرض {paginatedTasks.length} من {filteredTasks.length} مهمة
+      <p className="text-center text-sm text-text-muted">
+        عرض <bdi className="tabular-nums">{fmtNumber(paginatedTasks.length)}</bdi> من <bdi className="tabular-nums">{fmtNumber(filteredTasks.length)}</bdi> مهمة
       </p>
     </div>
   );
