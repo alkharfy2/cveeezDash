@@ -3,20 +3,23 @@ import { z } from 'zod';
 import { dictionarySchema, KPI_DICTIONARY, FALLBACK_POLICY_ID } from '../dictionary';
 import { cycleBounds, cycleKeyFor } from '../cycle';
 import { assertCycleWritable } from './cycle-store';
+import { isMissingIndexError } from '../../firestore-errors';
 
 export const policyVersionSchema = z.object({ effectiveFrom: z.string(), dictionary: dictionarySchema,
   reason: z.string().trim().min(1).max(1000), confirmCurrent: z.boolean().optional() }).strict();
 export async function effectivePolicy(db: Firestore, cycle: string) {
   cycleBounds(cycle);
   const result = await db.collection('kpi_policy').where('effectiveFrom', '<=', cycle)
-    .orderBy('effectiveFrom', 'desc').orderBy('createdAt', 'desc').limit(1).get();
-  const doc = result.docs[0];
+    .orderBy('effectiveFrom', 'desc').orderBy('createdAt', 'desc').limit(1).get()
+    .catch(error => { if (!isMissingIndexError(error)) throw error; console.warn('[kpi_policy] index not deployed yet — using the in-code dictionary'); return null; });
+  const doc = result?.docs[0];
   return doc ? { id: doc.id, dictionary: dictionarySchema.parse(doc.data().dictionary) }
     : { id: FALLBACK_POLICY_ID, dictionary: KPI_DICTIONARY };
 }
 export async function listPolicyVersions(db: Firestore) {
-  const result = await db.collection('kpi_policy').orderBy('effectiveFrom', 'desc').orderBy('createdAt', 'desc').limit(50).get();
-  return result.docs.map(d => ({ id: d.id, ...d.data() }));
+  const result = await db.collection('kpi_policy').orderBy('effectiveFrom', 'desc').orderBy('createdAt', 'desc').limit(50).get()
+    .catch(error => { if (!isMissingIndexError(error)) throw error; return null; });
+  return result ? result.docs.map(d => ({ id: d.id, ...d.data() })) : [];
 }
 export async function createPolicyVersion(db: Firestore, raw: unknown, by: string, now = new Date()) {
   const { confirmCurrent, ...input } = policyVersionSchema.parse(raw);

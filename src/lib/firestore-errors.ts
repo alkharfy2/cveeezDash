@@ -8,6 +8,7 @@
 // Firestore surfaces gRPC status codes as a numeric `code` on the error.
 const GRPC_ALREADY_EXISTS = 6;
 const GRPC_RESOURCE_EXHAUSTED = 8;
+const GRPC_FAILED_PRECONDITION = 9;
 
 function grpcCode(err: unknown): number | null {
   if (err && typeof err === 'object' && 'code' in err) {
@@ -37,6 +38,14 @@ export function isAlreadyExistsError(err: unknown): boolean {
  */
 export function isFirestoreQuotaError(err: unknown): boolean {
   return grpcCode(err) === GRPC_RESOURCE_EXHAUSTED || /RESOURCE_EXHAUSTED|Quota exceeded/i.test(errText(err));
+}
+
+/**
+ * True when a query needs a composite index that is not deployed (yet): `9 FAILED_PRECONDITION:
+ * The query requires an index`. Lets new read paths fall back while `firebase deploy` catches up.
+ */
+export function isMissingIndexError(err: unknown): boolean {
+  return grpcCode(err) === GRPC_FAILED_PRECONDITION && /index/i.test(errText(err)) || /requires an index/i.test(errText(err));
 }
 
 /** Operator-facing text for a quota outage — actionable, and not a raw gRPC string. */

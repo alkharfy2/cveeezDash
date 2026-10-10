@@ -1,4 +1,5 @@
 import { assertCycleWritable } from './cycle-store';
+import { isMissingIndexError } from '../../firestore-errors';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { assessmentSchema, assessmentReadUid, type AssessmentInput, type Assessment } from '../assessments';
 import { cycleBounds } from '../cycle';
@@ -53,6 +54,7 @@ export async function readAssessments(db: Firestore, viewer: { role: string; uid
 export async function readLatestAssessments(db: Firestore, cycleKey: string, uid: string): Promise<Assessment[]> {
   // Exactly three queries per employee, each reads at most one attempt. Never
   // truncate a cycle's history and accidentally select an older attempt.
-  const pages = await Promise.all((['english', 'typing', 'platforms'] as const).map(type => attemptQuery(db, { uid, type, cycleKey }).get()));
+  const pages = await Promise.all((['english', 'typing', 'platforms'] as const).map(type => attemptQuery(db, { uid, type, cycleKey }).get()))
+    .catch(error => { if (!isMissingIndexError(error)) throw error; console.warn('[staff_assessments] index not deployed yet — manual values only'); return []; });
   return pages.flatMap(page => page.docs.map(doc => ({ ...doc.data(), id: doc.id } as Assessment)));
 }
