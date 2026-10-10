@@ -179,7 +179,11 @@ async function main() {
   const rules = readFileSync('firestore.rules', 'utf8');
   for (const collection of ['course_results', 'kpi_manual_versions', 'staff_assessments']) {
     const match = rules.match(new RegExp('match /' + collection + '/\\{[^}]+\\} \\{([\\s\\S]*?)\\n    \\}'))?.[1] ?? '';
-    assert.ok(match.includes('isAdmin() || isTeamLeader() || resource.data.uid == request.auth.uid'));
+    // Manual history carries base salaries → admin + the employee herself; the others are manager-visible.
+    if (collection === 'kpi_manual_versions') {
+      assert.ok(match.includes('isAdmin() || resource.data.uid == request.auth.uid'));
+      assert.ok(!match.includes('isTeamLeader()'), 'salary history must not be readable by managers');
+    } else assert.ok(match.includes('isAdmin() || isTeamLeader() || resource.data.uid == request.auth.uid'));
     assert.ok(match.includes('allow write: if false'));
   }
   const indexes = JSON.parse(readFileSync('firestore.indexes.json', 'utf8')).indexes.filter((index: Row) => index.collectionGroup === 'staff_assessments');
