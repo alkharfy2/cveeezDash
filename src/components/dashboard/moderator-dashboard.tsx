@@ -315,7 +315,7 @@ export default function ModeratorDashboard({ user }: { user: User }) {
           <KpiCard title={t('dashboard.overdue')} value={kpiCalculations.overdue} icon={Clock} isCritical={kpiCalculations.overdue > 0} />
           <KpiCard title={t('dashboard.todays_deliveries')} value={kpiCalculations.todayDeliveries} icon={CalendarCheck} />
           <KpiCard title={t('dashboard.done_last_7')} value={kpiCalculations.doneLast7Days} icon={CheckCircle} />
-          <KpiCard title={t('dashboard.paid_last_7')} value={`EGP ${kpiCalculations.paidLast7Days.toLocaleString()}`} icon={TrendingUp} />
+          <KpiCard title={t('dashboard.paid_last_7')} value={`EGP ${kpiCalculations.paidLast7Days.toLocaleString('en-US')}`} icon={TrendingUp} />
           <Link href="/dashboard/tasks?unlinked=1" className="block">
             <KpiCard
               title={t('dashboard.unlinked_payments')}

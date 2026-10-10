@@ -90,7 +90,7 @@ export function GrowthChart({ monthly }: GrowthChartProps) {
                         إجمالي العملاء: {data['إجمالي العملاء']}
                       </p>
                       <p className="text-sm mt-1">
-                        إيرادات: {data.revenue.toLocaleString()} ج.م
+                        إيرادات: {data.revenue.toLocaleString('en-US')} ج.م
                       </p>
                     </div>
                   );

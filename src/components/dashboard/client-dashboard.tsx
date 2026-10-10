@@ -194,7 +194,7 @@ export default function ClientDashboard({ user }: { user: User }) {
               <div>
                 <p className="text-sm font-medium text-muted-foreground">{t('dashboard.total_paid')}</p>
                 <p className="text-2xl font-bold mt-2">
-                  {statistics.totalSpent.toLocaleString()} {t('common.egp')}
+                  {statistics.totalSpent.toLocaleString('en-US')} {t('common.egp')}
                 </p>
               </div>
               <div className="p-3 rounded-full bg-green-100 text-green-800">
@@ -299,11 +299,11 @@ export default function ClientDashboard({ user }: { user: User }) {
                           <div className="text-left">
                             <p className="text-sm text-muted-foreground">المبلغ الإجمالي</p>
                             <p className="text-xl font-bold text-green-600">
-                              {task.financialTotal.toLocaleString()} جنيه
+                              {task.financialTotal.toLocaleString('en-US')} جنيه
                             </p>
                             {task.financialRemaining > 0 && (
                               <p className="text-xs text-red-600 mt-1">
-                                متبقي: {task.financialRemaining.toLocaleString()} جنيه
+                                متبقي: {task.financialRemaining.toLocaleString('en-US')} جنيه
                               </p>
                             )}
                           </div>
@@ -328,7 +328,7 @@ export default function ClientDashboard({ user }: { user: User }) {
                 <h3 className="font-bold text-lg mb-1">تنبيه الدفع</h3>
                 <p className="text-muted-foreground">
                   لديك مبلغ متبقي قدره <span className="font-bold text-orange-700">
-                    {statistics.pendingPayment.toLocaleString()} جنيه
+                    {statistics.pendingPayment.toLocaleString('en-US')} جنيه
                   </span>{' '}
                   من إجمالي طلباتك. يرجى التواصل معنا لإتمام الدفع.
                 </p>

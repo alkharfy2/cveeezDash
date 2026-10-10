@@ -19,7 +19,7 @@ export default function FinancialCard({ title, value, icon: Icon, color, isCurre
     ? `EGP ${value.toLocaleString('en-US', { maximumFractionDigits: 2 })}` 
     : isPercentage
     ? `${value.toFixed(1)}%`
-    : value.toLocaleString();
+    : value.toLocaleString('en-US');
 
   return (
     <Card>
@@ -34,7 +34,7 @@ export default function FinancialCard({ title, value, icon: Icon, color, isCurre
         {isPercentage && target && current !== undefined ? (
           <>
             <p className="text-xs text-muted-foreground mt-1">
-              {`Target: EGP ${target.toLocaleString()}`}
+              {`Target: EGP ${target.toLocaleString('en-US')}`}
             </p>
             <Progress value={value} className="mt-2 h-2" />
           </>

@@ -181,7 +181,7 @@ export function ClientSelector({
                     {client.totalSpent > 0 && (
                       <Badge variant="outline" className="gap-1">
                         <DollarSign className="h-3 w-3" />
-                        {client.totalSpent.toLocaleString()} ج.م
+                        {client.totalSpent.toLocaleString('en-US')} ج.م
                       </Badge>
                     )}
                   </div>

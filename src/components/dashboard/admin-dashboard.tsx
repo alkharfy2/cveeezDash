@@ -1,5 +1,6 @@
 'use client';
 
+import { fmtNumber } from '@/components/ds';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -125,7 +126,7 @@ function TrendCard({ title, value, icon: Icon, color, previousValue, currentValu
                 {isUp && <ArrowUp className="h-3 w-3" />}
                 {isDown && <ArrowDown className="h-3 w-3" />}
                 <span>
-                  {isUp ? '+' : ''}{diff.toLocaleString()}{suffix} عن أمبارح
+                  {isUp ? '+' : ''}{diff.toLocaleString('en-US')}{suffix} عن أمبارح
                 </span>
               </div>
             )}
@@ -518,7 +519,7 @@ export default function AdminDashboard({ user }: { user: UserType }) {
               />
               <TrendCard
                 title="إيراد اليوم"
-                value={`${forecastData.todayRevenue.toLocaleString()} ج`}
+                value={`${forecastData.todayRevenue.toLocaleString('en-US')} ج`}
                 icon={DollarSign}
                 color="bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400"
                 currentValue={forecastData.todayRevenue}
@@ -558,12 +559,12 @@ export default function AdminDashboard({ user }: { user: UserType }) {
                   <div className="grid grid-cols-2 gap-2">
                     <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded">
                       <p className="text-xs text-muted-foreground">الإيراد</p>
-                      <p className="font-bold text-green-700 dark:text-green-400">{forecastData.monthRevenue.toLocaleString()} ج</p>
+                      <p className="font-bold text-green-700 dark:text-green-400">{forecastData.monthRevenue.toLocaleString('en-US')} ج</p>
                     </div>
                     <div className={`p-2 rounded ${forecastData.netProfit >= 0 ? 'bg-green-50 dark:bg-green-900/20' : 'bg-red-50 dark:bg-red-900/20'}`}>
                       <p className="text-xs text-muted-foreground">الصافي</p>
                       <p className={`font-bold ${forecastData.netProfit >= 0 ? 'text-green-700 dark:text-green-400' : 'text-red-700 dark:text-red-400'}`}>
-                        {forecastData.netProfit >= 0 ? '+' : ''}{forecastData.netProfit.toLocaleString()} ج
+                        {forecastData.netProfit >= 0 ? '+' : ''}{forecastData.netProfit.toLocaleString('en-US')} ج
                       </p>
                     </div>
                     <div className="p-2 bg-blue-50 dark:bg-blue-900/20 rounded">
@@ -572,7 +573,7 @@ export default function AdminDashboard({ user }: { user: UserType }) {
                     </div>
                     <div className="p-2 bg-purple-50 dark:bg-purple-900/20 rounded">
                       <p className="text-xs text-muted-foreground">تكلفة التاسك</p>
-                      <p className="font-bold text-purple-700 dark:text-purple-400">{forecastData.costPerTask.toLocaleString()} ج</p>
+                      <p className="font-bold text-purple-700 dark:text-purple-400">{forecastData.costPerTask.toLocaleString('en-US')} ج</p>
                     </div>
                   </div>
                 </CardContent>
@@ -598,7 +599,7 @@ export default function AdminDashboard({ user }: { user: UserType }) {
         />
         <StatCard
           title="الإيرادات الكلية"
-          value={`${statistics.totalRevenue.toLocaleString()} جنيه`}
+          value={`${statistics.totalRevenue.toLocaleString('en-US')} جنيه`}
           icon={DollarSign}
           color="bg-green-100 text-green-800"
         />
@@ -783,7 +784,7 @@ export default function AdminDashboard({ user }: { user: UserType }) {
             <div className="p-4 bg-green-50 rounded-lg">
               <p className="text-sm text-muted-foreground mb-1">إيرادات الشهر الحالي</p>
               <p className="text-2xl font-bold text-green-700">
-                {statistics.monthlyRevenue.toLocaleString()} جنيه
+                {statistics.monthlyRevenue.toLocaleString('en-US')} جنيه
               </p>
             </div>
             <div className="p-4 bg-emerald-50 rounded-lg">
@@ -794,7 +795,7 @@ export default function AdminDashboard({ user }: { user: UserType }) {
               <p className="text-sm text-muted-foreground mb-1">متوسط قيمة المهمة</p>
               <p className="text-2xl font-bold text-orange-700">
                 {statistics.completedTasks > 0
-                  ? Math.round(statistics.totalRevenue / statistics.completedTasks).toLocaleString()
+                  ? fmtNumber(Math.round(statistics.totalRevenue / statistics.completedTasks))
                   : 0}{' '}
                 جنيه
               </p>

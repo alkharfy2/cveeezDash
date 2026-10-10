@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { PageHeader } from '@/components/ds';
+import { fmtNumber, PageHeader } from '@/components/ds';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -662,7 +662,7 @@ export default function AccountingPage() {
         const v = Math.round(result.spend).toString();
         setAdvertisingCost(v);
         await handleSaveAdCost(true, v);
-        toast({ title: 'تم الجلب', description: `مصروف فيسبوك للشهر: ${Math.round(result.spend).toLocaleString()} جنيه` });
+        toast({ title: 'تم الجلب', description: `مصروف فيسبوك للشهر: ${fmtNumber(Math.round(result.spend))} جنيه` });
       } else {
         toast({ title: 'تعذّر الجلب', description: 'فشل جلب مصروف فيسبوك — استخدم الإدخال اليدوي', variant: 'destructive' });
       }
@@ -904,7 +904,7 @@ export default function AccountingPage() {
         await writeUserSalaryMirror(applyEntries(applyAdjustment(fixedPayout, adjustments[editingPercentage.userId]), entriesByUser[editingPercentage.userId] || []));
       }
       await logSalaryAudit('salary_type_fixed', editingPercentage.userId, null, { fixedSalary: amount });
-      toast({ title: 'تم الحفظ', description: `${editingPercentage.userName}: مرتب ثابت ${Math.round(amount).toLocaleString()} ج` });
+      toast({ title: 'تم الحفظ', description: `${editingPercentage.userName}: مرتب ثابت ${fmtNumber(Math.round(amount))} ج` });
       setEditingPercentage(null);
       setEditFixedSalary('');
     } catch (error) {
@@ -951,7 +951,7 @@ export default function AccountingPage() {
       ];
       await recomputeAndMirror(managingEntries.userId, fresh);
       await logSalaryAudit('payroll_entry_add', managingEntries.userId, null, { type: entryType, amount, reason });
-      toast({ title: 'تمت الإضافة', description: `${entryType === 'bonus' ? 'مكافأة' : entryType === 'advance' ? 'سلفة' : 'جزاء'} ${Math.round(amount).toLocaleString()} ج` });
+      toast({ title: 'تمت الإضافة', description: `${entryType === 'bonus' ? 'مكافأة' : entryType === 'advance' ? 'سلفة' : 'جزاء'} ${fmtNumber(Math.round(amount))} ج` });
       setEntryAmount('');
       setEntryReason('');
     } catch (error) {
@@ -1065,7 +1065,7 @@ export default function AccountingPage() {
       await logSalaryAudit('carry_forward', payout.userId, { monthKey }, { toMonth: nextKey, amount });
       toast({
         title: 'تم الترحيل',
-        description: `${Math.round(amount).toLocaleString()} جنيه اتضافت كسلفة على ${payout.userName} في شهر ${nextKey}`,
+        description: `${fmtNumber(Math.round(amount))} جنيه اتضافت كسلفة على ${payout.userName} في شهر ${nextKey}`,
       });
     } catch (error) {
       console.error('carry forward error:', error);
@@ -1395,7 +1395,7 @@ export default function AccountingPage() {
               <div>
                 <p className="text-xs sm:text-sm text-text-muted">إجمالي الإيرادات</p>
                 <p className="text-base tabular-nums sm:text-lg font-bold">
-                  {Math.round(displayTotalMonthRevenue).toLocaleString()} جنيه
+                  {fmtNumber(Math.round(displayTotalMonthRevenue))} جنيه
                 </p>
               </div>
             </div>
@@ -1404,7 +1404,7 @@ export default function AccountingPage() {
               <div>
                 <p className="text-xs sm:text-sm text-text-muted">{vatRate > 0 ? 'الإعلان (شامل 18% ضريبة)' : 'تكلفة الإعلان'}</p>
                 <p className="text-base tabular-nums sm:text-lg font-bold text-danger">
-                  {Math.round(totalAdCostWithVat).toLocaleString()} جنيه
+                  {fmtNumber(Math.round(totalAdCostWithVat))} جنيه
                 </p>
               </div>
             </div>
@@ -1414,7 +1414,7 @@ export default function AccountingPage() {
                 <div>
                   <p className="text-xs sm:text-sm text-text-muted">مصاريف إضافية</p>
                   <p className="text-base tabular-nums sm:text-lg font-bold text-warning">
-                    {Math.round(additionalCostsNum).toLocaleString()} جنيه
+                    {fmtNumber(Math.round(additionalCostsNum))} جنيه
                   </p>
                 </div>
               </div>
@@ -1426,7 +1426,7 @@ export default function AccountingPage() {
               <div>
                 <p className="text-xs sm:text-sm text-text-muted">{displayIsLoss ? 'صافي الخسارة' : 'صافي الإيرادات'}</p>
                 <p className={`text-base tabular-nums sm:text-lg font-bold ${displayIsLoss ? 'text-danger' : 'text-success'} `}>
-                  {displayIsLoss ? '-' : ''}{Math.abs(Math.round(displayNetRevenue)).toLocaleString()} جنيه
+                  {displayIsLoss ? '-' : ''}{fmtNumber(Math.abs(Math.round(displayNetRevenue)))} جنيه
                 </p>
               </div>
             </div>
@@ -1435,7 +1435,7 @@ export default function AccountingPage() {
               <div>
                 <p className="text-xs sm:text-sm text-text-muted">إجمالي الرواتب</p>
                 <p className="text-base tabular-nums sm:text-lg font-bold">
-                  {Math.round(totalSalaries).toLocaleString()} جنيه
+                  {fmtNumber(Math.round(totalSalaries))} جنيه
                 </p>
               </div>
             </div>
@@ -1444,7 +1444,7 @@ export default function AccountingPage() {
               <div>
                 <p className="text-xs sm:text-sm text-text-muted">{ownerProfit >= 0 ? 'ربح المالك' : 'خسارة المالك'}</p>
                 <p className={`text-base tabular-nums sm:text-lg font-bold ${ownerProfit >= 0 ? 'text-success' : 'text-danger'} `}>
-                  {ownerProfit < 0 ? '-' : ''}{Math.abs(Math.round(ownerProfit)).toLocaleString()} جنيه
+                  {ownerProfit < 0 ? '-' : ''}{fmtNumber(Math.abs(Math.round(ownerProfit)))} جنيه
                 </p>
               </div>
             </div>
@@ -1482,7 +1482,7 @@ export default function AccountingPage() {
                   ⚠️ شهر خسارة: تكلفة الإعلان (شاملة الضريبة) أكبر من الإيراد
                 </p>
                 <p className="text-xs text-danger mt-1">
-                  صافي الخسارة: {Math.abs(Math.round(netRevenue)).toLocaleString()} جنيه — تم تصفير كل الرواتب لهذا الشهر.
+                  صافي الخسارة: {fmtNumber(Math.abs(Math.round(netRevenue)))} جنيه — تم تصفير كل الرواتب لهذا الشهر.
                 </p>
               </div>
             </div>
@@ -1501,21 +1501,21 @@ export default function AccountingPage() {
                 </p>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2 text-xs text-warning">
                   <div>
-                    <p>• إجمالي الإيرادات: {Math.round(totalMonthRevenue).toLocaleString()} جنيه</p>
-                    <p>• تكلفة الإعلان (شامل الضريبة): {Math.round(totalAdCostWithVat).toLocaleString()} جنيه</p>
-                    <p>• صافي إيراد الشغل المتعيّن: {Math.round(metricAssignedNetRevenue).toLocaleString()} جنيه</p>
-                    <p>• الرواتب المتوقعة ({targetPct}%): {Math.round(metricAssignedNetRevenue * (targetPct / 100)).toLocaleString()} جنيه</p>
-                    <p>• رواتب النسبة الفعلية: {Math.round(baseTotalSalaries).toLocaleString()} جنيه</p>
-                    <p className="font-bold">• الفرق: {Math.round(Math.abs(metricAssignedNetRevenue * (targetPct / 100) - baseTotalSalaries)).toLocaleString()} جنيه</p>
+                    <p>• إجمالي الإيرادات: {fmtNumber(Math.round(totalMonthRevenue))} جنيه</p>
+                    <p>• تكلفة الإعلان (شامل الضريبة): {fmtNumber(Math.round(totalAdCostWithVat))} جنيه</p>
+                    <p>• صافي إيراد الشغل المتعيّن: {fmtNumber(Math.round(metricAssignedNetRevenue))} جنيه</p>
+                    <p>• الرواتب المتوقعة ({targetPct}%): {fmtNumber(Math.round(metricAssignedNetRevenue * (targetPct / 100)))} جنيه</p>
+                    <p>• رواتب النسبة الفعلية: {fmtNumber(Math.round(baseTotalSalaries))} جنيه</p>
+                    <p className="font-bold">• الفرق: {fmtNumber(Math.round(Math.abs(metricAssignedNetRevenue * (targetPct / 100) - baseTotalSalaries)))} جنيه</p>
                   </div>
                   {(tasksWithoutDesigner > 0 || tasksWithoutModerator > 0) && (
                     <div className="bg-surface p-2 rounded border border-border">
                       <p className="font-bold text-danger mb-1">⚠️ مهام بدون تعيين:</p>
                       {tasksWithoutDesigner > 0 && (
-                        <p className="text-danger">• {tasksWithoutDesigner} مهمة بدون مصمم ({Math.round(revenueWithoutDesigner).toLocaleString()} جنيه)</p>
+                        <p className="text-danger">• {tasksWithoutDesigner} مهمة بدون مصمم ({fmtNumber(Math.round(revenueWithoutDesigner))} جنيه)</p>
                       )}
                       {tasksWithoutModerator > 0 && (
-                        <p className="text-danger">• {tasksWithoutModerator} مهمة بدون مودريتور ({Math.round(revenueWithoutModerator).toLocaleString()} جنيه)</p>
+                        <p className="text-danger">• {tasksWithoutModerator} مهمة بدون مودريتور ({fmtNumber(Math.round(revenueWithoutModerator))} جنيه)</p>
                       )}
                       <p className="mt-1 text-danger font-semibold">هذه المهام لا يُحسب لها رواتب!</p>
                     </div>
@@ -1554,7 +1554,7 @@ export default function AccountingPage() {
                 <CardTitle>رواتب المصممين</CardTitle>
                 <div className="text-sm text-text-muted">
                   إجمالي: <span className="font-bold text-text">
-                    {Math.round(totalDesignerSalaries).toLocaleString()} جنيه
+                    {fmtNumber(Math.round(totalDesignerSalaries))} جنيه
                   </span>
                 </div>
               </div>
@@ -1643,7 +1643,7 @@ export default function AccountingPage() {
                           )}
                           <div className="text-start">
                             <p className="text-2xl tabular-nums font-bold text-success">
-                              {Math.round(payout.salary).toLocaleString()} جنيه
+                              {fmtNumber(Math.round(payout.salary))} جنيه
                             </p>
                             <p className="text-xs text-text-muted">
                               {payout.isFixedSalary ? (
@@ -1659,18 +1659,18 @@ export default function AccountingPage() {
                             </p>
                             {payout.ratingBonus ? (
                               <p className={`text-[11px] ${payout.ratingBonus >= 0 ? 'text-success' : 'text-danger'} `}>
-                                مكافأة تقييم {payout.ratingBonus >= 0 ? '+' : '-'}{Math.abs(Math.round(payout.ratingBonus)).toLocaleString()} ({payout.ratingExcellent || 0}★/{payout.ratingNegative || 0}👎)
+                                مكافأة تقييم {payout.ratingBonus >= 0 ? '+' : '-'}{fmtNumber(Math.abs(Math.round(payout.ratingBonus)))} ({payout.ratingExcellent || 0}★/{payout.ratingNegative || 0}👎)
                               </p>
                             ) : null}
                             {payout.adjustmentAmount ? (
                               <p className={`text-[11px] ${payout.adjustmentAmount >= 0 ? 'text-success' : 'text-danger'} `}>
-                                {payout.adjustmentAmount >= 0 ? '+' : '-'}{Math.abs(Math.round(payout.adjustmentAmount)).toLocaleString()}
-                                {payout.adjustmentMode === 'percent' ? ` (${payout.adjustmentValue}%)` : ''} • الأساس {Math.round(payout.baseSalary || 0).toLocaleString()}
+                                {payout.adjustmentAmount >= 0 ? '+' : '-'}{fmtNumber(Math.abs(Math.round(payout.adjustmentAmount)))}
+                                {payout.adjustmentMode === 'percent' ? ` (${payout.adjustmentValue}%)` : ''} • الأساس {fmtNumber(Math.round(payout.baseSalary || 0))}
                               </p>
                             ) : null}
                             {computeEntriesNet(entriesByUser[payout.userId] || []) !== 0 && (
                               <p className={`text-[11px] ${computeEntriesNet(entriesByUser[payout.userId] || []) >= 0 ? 'text-success' : 'text-danger'} `}>
-                                سلف/جزاءات {computeEntriesNet(entriesByUser[payout.userId] || []) >= 0 ? '+' : '-'}{Math.abs(Math.round(computeEntriesNet(entriesByUser[payout.userId] || []))).toLocaleString()}
+                                سلف/جزاءات {computeEntriesNet(entriesByUser[payout.userId] || []) >= 0 ? '+' : '-'}{fmtNumber(Math.abs(Math.round(computeEntriesNet(entriesByUser[payout.userId] || []))))}
                               </p>
                             )}
                             {/* الخصم اللي الراتب مكفّاش لتغطيته. الراتب بيتقفل عند صفر، فمن غير
@@ -1679,7 +1679,7 @@ export default function AccountingPage() {
                             {(payout.unrecovered ?? 0) > 0 && (
                               <div className="mt-1 p-2.5 rounded-lg border border-danger/20 bg-danger/10 text-danger flex flex-wrap items-center gap-2">
                                 <p className="text-[11px] text-danger font-semibold">
-                                  متبقي عليه {Math.round(payout.unrecovered!).toLocaleString()} جنيه (الراتب مكفّاش)
+                                  متبقي عليه {fmtNumber(Math.round(payout.unrecovered!))} جنيه (الراتب مكفّاش)
                                 </p>
                                 {!isReadOnly && (
                                   <Button
@@ -1705,19 +1705,19 @@ export default function AccountingPage() {
                         </div>
                         <div className="p-2 rounded-lg border border-border/50 bg-surface/50 text-center">
                           <p className="font-bold text-success">
-                            {Math.round(payout.totalRevenue).toLocaleString()}
+                            {fmtNumber(Math.round(payout.totalRevenue))}
                           </p>
                           <p className="text-xs text-text-muted">إجمالي</p>
                         </div>
                         <div className="p-2 rounded-lg border border-border/50 bg-surface/50 text-center">
                           <p className="font-bold text-danger">
-                            {Math.round(payout.advertisingCost).toLocaleString()}
+                            {fmtNumber(Math.round(payout.advertisingCost))}
                           </p>
                           <p className="text-xs text-text-muted">إعلان</p>
                         </div>
                         <div className="p-2 rounded-lg border border-border/50 bg-surface/50 text-center">
                           <p className="font-bold text-primary">
-                            {Math.round(payout.netProfit).toLocaleString()}
+                            {fmtNumber(Math.round(payout.netProfit))}
                           </p>
                           <p className="text-xs text-text-muted">صافي الربح</p>
                         </div>
@@ -1744,7 +1744,7 @@ export default function AccountingPage() {
                 <CardTitle>رواتب المودريتورات</CardTitle>
                 <div className="text-sm text-text-muted">
                   إجمالي: <span className="font-bold text-text">
-                    {Math.round(totalModeratorSalaries).toLocaleString()} جنيه
+                    {fmtNumber(Math.round(totalModeratorSalaries))} جنيه
                   </span>
                 </div>
               </div>
@@ -1833,7 +1833,7 @@ export default function AccountingPage() {
                           )}
                           <div className="text-start">
                             <p className="text-2xl tabular-nums font-bold text-success">
-                              {Math.round(payout.salary).toLocaleString()} جنيه
+                              {fmtNumber(Math.round(payout.salary))} جنيه
                             </p>
                             <p className="text-xs text-text-muted">
                               {payout.isFixedSalary ? (
@@ -1849,18 +1849,18 @@ export default function AccountingPage() {
                             </p>
                             {payout.ratingBonus ? (
                               <p className={`text-[11px] ${payout.ratingBonus >= 0 ? 'text-success' : 'text-danger'} `}>
-                                مكافأة تقييم {payout.ratingBonus >= 0 ? '+' : '-'}{Math.abs(Math.round(payout.ratingBonus)).toLocaleString()} ({payout.ratingExcellent || 0}★/{payout.ratingNegative || 0}👎)
+                                مكافأة تقييم {payout.ratingBonus >= 0 ? '+' : '-'}{fmtNumber(Math.abs(Math.round(payout.ratingBonus)))} ({payout.ratingExcellent || 0}★/{payout.ratingNegative || 0}👎)
                               </p>
                             ) : null}
                             {payout.adjustmentAmount ? (
                               <p className={`text-[11px] ${payout.adjustmentAmount >= 0 ? 'text-success' : 'text-danger'} `}>
-                                {payout.adjustmentAmount >= 0 ? '+' : '-'}{Math.abs(Math.round(payout.adjustmentAmount)).toLocaleString()}
-                                {payout.adjustmentMode === 'percent' ? ` (${payout.adjustmentValue}%)` : ''} • الأساس {Math.round(payout.baseSalary || 0).toLocaleString()}
+                                {payout.adjustmentAmount >= 0 ? '+' : '-'}{fmtNumber(Math.abs(Math.round(payout.adjustmentAmount)))}
+                                {payout.adjustmentMode === 'percent' ? ` (${payout.adjustmentValue}%)` : ''} • الأساس {fmtNumber(Math.round(payout.baseSalary || 0))}
                               </p>
                             ) : null}
                             {computeEntriesNet(entriesByUser[payout.userId] || []) !== 0 && (
                               <p className={`text-[11px] ${computeEntriesNet(entriesByUser[payout.userId] || []) >= 0 ? 'text-success' : 'text-danger'} `}>
-                                سلف/جزاءات {computeEntriesNet(entriesByUser[payout.userId] || []) >= 0 ? '+' : '-'}{Math.abs(Math.round(computeEntriesNet(entriesByUser[payout.userId] || []))).toLocaleString()}
+                                سلف/جزاءات {computeEntriesNet(entriesByUser[payout.userId] || []) >= 0 ? '+' : '-'}{fmtNumber(Math.abs(Math.round(computeEntriesNet(entriesByUser[payout.userId] || []))))}
                               </p>
                             )}
                             {/* الخصم اللي الراتب مكفّاش لتغطيته. الراتب بيتقفل عند صفر، فمن غير
@@ -1869,7 +1869,7 @@ export default function AccountingPage() {
                             {(payout.unrecovered ?? 0) > 0 && (
                               <div className="mt-1 p-2.5 rounded-lg border border-danger/20 bg-danger/10 text-danger flex flex-wrap items-center gap-2">
                                 <p className="text-[11px] text-danger font-semibold">
-                                  متبقي عليه {Math.round(payout.unrecovered!).toLocaleString()} جنيه (الراتب مكفّاش)
+                                  متبقي عليه {fmtNumber(Math.round(payout.unrecovered!))} جنيه (الراتب مكفّاش)
                                 </p>
                                 {!isReadOnly && (
                                   <Button
@@ -1895,19 +1895,19 @@ export default function AccountingPage() {
                         </div>
                         <div className="p-2 rounded-lg border border-border/50 bg-surface/50 text-center">
                           <p className="font-bold text-success">
-                            {Math.round(payout.totalRevenue).toLocaleString()}
+                            {fmtNumber(Math.round(payout.totalRevenue))}
                           </p>
                           <p className="text-xs text-text-muted">إجمالي</p>
                         </div>
                         <div className="p-2 rounded-lg border border-border/50 bg-surface/50 text-center">
                           <p className="font-bold text-danger">
-                            {Math.round(payout.advertisingCost).toLocaleString()}
+                            {fmtNumber(Math.round(payout.advertisingCost))}
                           </p>
                           <p className="text-xs text-text-muted">إعلان</p>
                         </div>
                         <div className="p-2 rounded-lg border border-border/50 bg-surface/50 text-center">
                           <p className="font-bold text-primary">
-                            {Math.round(payout.netProfit).toLocaleString()}
+                            {fmtNumber(Math.round(payout.netProfit))}
                           </p>
                           <p className="text-xs text-text-muted">صافي الربح</p>
                         </div>
@@ -1935,7 +1935,7 @@ export default function AccountingPage() {
                   <CardTitle>رواتب المديرين (أرشيف)</CardTitle>
                   <div className="text-sm text-text-muted">
                     إجمالي: <span className="font-bold text-text">
-                      {Math.round(totalManagerSalaries).toLocaleString()} جنيه
+                      {fmtNumber(Math.round(totalManagerSalaries))} جنيه
                     </span>
                   </div>
                 </div>
@@ -1958,7 +1958,7 @@ export default function AccountingPage() {
                         </div>
                         <div className="text-start">
                           <p className="text-2xl tabular-nums font-bold text-success">
-                            {Math.round(payout.salary).toLocaleString()} جنيه
+                            {fmtNumber(Math.round(payout.salary))} جنيه
                           </p>
                           <p className="text-xs text-text-muted">الراتب ({payout.percentage}%)</p>
                         </div>
@@ -2078,7 +2078,7 @@ export default function AccountingPage() {
                         {e.type === 'bonus' ? 'مكافأة' : e.type === 'advance' ? 'سلفة' : 'جزاء'}
                       </span>
                       <span className={`text-sm font-bold ${e.type === 'bonus' ? 'text-success' : 'text-danger'} `}>
-                        {e.type === 'bonus' ? '+' : '-'}{Math.abs(Math.round(e.amount)).toLocaleString()} ج
+                        {e.type === 'bonus' ? '+' : '-'}{fmtNumber(Math.abs(Math.round(e.amount)))} ج
                       </span>
                       {e.reason ? <span className="text-xs text-text-muted truncate">• {e.reason}</span> : null}
                     </div>
@@ -2099,7 +2099,7 @@ export default function AccountingPage() {
             const net = computeEntriesNet(entriesByUser[managingEntries?.userId || ''] || []);
             return net !== 0 ? (
               <div className={`text-sm font-semibold ${net >= 0 ? 'text-success' : 'text-danger'} `}>
-                صافي البنود: {net >= 0 ? '+' : '-'}{Math.abs(Math.round(net)).toLocaleString()} ج
+                صافي البنود: {net >= 0 ? '+' : '-'}{fmtNumber(Math.abs(Math.round(net)))} ج
               </div>
             ) : null;
           })()}

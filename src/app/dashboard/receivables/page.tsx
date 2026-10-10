@@ -7,7 +7,7 @@ import { businessYmd } from '@/lib/tz';
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { PageHeader, Section } from '@/components/ds';
+import { fmtNumber, PageHeader, Section } from '@/components/ds';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import {
@@ -211,10 +211,10 @@ export default function ReceivablesPage() {
         {(['current', ...(settings.monthlyClose ? ['overdue'] : []), 'written-off'] as const).map(value => {
           const key = value as typeof tab;
           const total = key === 'written-off' ? settings.frozenTotal : tabRows[key].reduce((sum, row) => sum + row.remaining, 0);
-          return <Button key={key} role="tab" aria-selected={tab === key} variant={tab === key ? 'default' : 'outline'} onClick={() => { setTab(key); setBucketFilter('all'); }}>{key === 'current' ? 'الحالية' : key === 'overdue' ? 'متأخرات' : 'معدومة'} — {Math.round(total).toLocaleString()} جنيه</Button>;
+          return <Button key={key} role="tab" aria-selected={tab === key} variant={tab === key ? 'default' : 'outline'} onClick={() => { setTab(key); setBucketFilter('all'); }}>{key === 'current' ? 'الحالية' : key === 'overdue' ? 'متأخرات' : 'معدومة'} — {fmtNumber(Math.round(total))} جنيه</Button>;
         })}
       </div>}
-      {tab === 'written-off' && <p className="text-text-muted">للقراءة فقط — الإجمالي المجمّد وقت القفلة: {Math.round(settings?.frozenTotal || 0).toLocaleString()} جنيه</p>}
+      {tab === 'written-off' && <p className="text-text-muted">للقراءة فقط — الإجمالي المجمّد وقت القفلة: {fmtNumber(Math.round(settings?.frozenTotal || 0))} جنيه</p>}
       {/* ملخص */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 md:gap-4">
         <Card className="min-w-0 rounded-xl border-border bg-surface text-text shadow-sm hover:shadow-md transition-shadow">
@@ -223,7 +223,7 @@ export default function ReceivablesPage() {
               <DollarSign className="h-5 w-5 text-success" />
               <div>
                 <p className="text-xs text-text-muted">إجمالي المستحقات</p>
-                <p className="text-lg font-bold text-success">{Math.round(tab === 'written-off' ? settings?.frozenTotal || 0 : summary.total).toLocaleString()} جنيه</p>
+                <p className="text-lg font-bold text-success">{fmtNumber(Math.round(tab === 'written-off' ? settings?.frozenTotal || 0 : summary.total))} جنيه</p>
               </div>
             </div>
           </CardContent>
@@ -251,7 +251,7 @@ export default function ReceivablesPage() {
                 <div>
                   <p className="text-xs text-text-muted">{BUCKET_LABEL[b]}</p>
                   <p className={`text-lg font-bold ${b === '90+' ? 'text-danger' : 'text-warning'}`}>
-                    {Math.round(summary.buckets[b]).toLocaleString()} جنيه
+                    {fmtNumber(Math.round(summary.buckets[b]))} جنيه
                   </p>
                 </div>
               </div>
@@ -299,9 +299,9 @@ export default function ReceivablesPage() {
                       <TableCell className="font-medium"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">رقم المهمة</span><div className="min-w-0">{r.taskId}</div></TableCell>
                       <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">العميل</span><div className="min-w-0">{r.clientName}</div></TableCell>
                       <TableCell className="text-center" dir="ltr"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">الهاتف</span><div className="min-w-0">{r.clientPhone}</div></TableCell>
-                      <TableCell className="text-center"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">الإجمالي</span><div className="min-w-0">{Math.round(r.total).toLocaleString()}</div></TableCell>
-                      <TableCell className="text-center text-success"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">المدفوع</span><div className="min-w-0">{Math.round(r.paid).toLocaleString()}</div></TableCell>
-                      <TableCell className="text-center font-bold text-danger"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">المتبقي</span><div className="min-w-0">{Math.round(r.remaining).toLocaleString()}</div></TableCell>
+                      <TableCell className="text-center"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">الإجمالي</span><div className="min-w-0">{fmtNumber(Math.round(r.total))}</div></TableCell>
+                      <TableCell className="text-center text-success"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">المدفوع</span><div className="min-w-0">{fmtNumber(Math.round(r.paid))}</div></TableCell>
+                      <TableCell className="text-center font-bold text-danger"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">المتبقي</span><div className="min-w-0">{fmtNumber(Math.round(r.remaining))}</div></TableCell>
                       <TableCell className="text-center"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">العمر</span><div className="min-w-0">{r.ageDays} يوم</div></TableCell>
                       <TableCell className="text-center"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">الفئة</span><div className="min-w-0">
                         <span className={`text-xs px-2 py-0.5 rounded ${r.bucket === '90+' ? 'bg-danger/10 text-danger' : r.bucket === '61-90' ? 'bg-warning/10 text-warning' : 'bg-warning/10 text-warning'}`}>
