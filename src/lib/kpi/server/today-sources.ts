@@ -7,6 +7,7 @@ import { statementCollected, statementDuplicates, taskCollected, orderCollected,
 import { aggregateToday, type TodayDaily, type Decision, type TodayPayload, type SourceAvailability } from '../today-aggregations';
 import { todayScope } from './today-api';
 import { getLivePresenceSnapshot, type LivePresenceSnapshot } from '../../moderators/live-snapshot';
+import { classifyTodayPresence } from '../../moderators/presence-classify';
 
 // Catch at the source boundary so one failed query cannot reject the screen.
 export function createTodaySourceLoader(log: (source: string, error: unknown) => void = (source, error) => console.error('[today:' + source + ']', error)) {
@@ -115,11 +116,10 @@ export async function loadToday(db: Firestore, viewer: Operator, now: number, de
   if (uid) daily = daily.where('uid', '==', uid);
   const todayBounds = { startMs: businessStartOfDayMsForYmd(today), endMs: businessStartOfDayMsForYmd(nextYmd(today)) };
   const statements = db.collection('payroll_statements').where('cycleKey', '==', cycle);
-  const [days, money, cards, online, snapshot, openTasks, pendingSwaps] = await Promise.all([
+  const [days, money, cards, snapshot, openTasks, pendingSwaps] = await Promise.all([
     load('daily', () => daily.limit(71).get(), null),
     loadMoney(db, load, bounds, todayBounds, uid),
     load('scores', () => statements.limit(16).get(), null),
-    team ? load('online', () => count(db.collection('moderator_presence').where('status', '==', 'online').where('lastHeartbeatAt', '>=', Timestamp.fromMillis(now - 300000))), null) : Promise.resolve(null),
     team ? load<LivePresenceSnapshot | null>('people', deps.snapshot ?? getLivePresenceSnapshot, null) : Promise.resolve(null),
     uid ? load('openTasks', () => count(db.collection('tasks').where('moderatorId', '==', uid)
       .where('status', 'in', ['new', 'in_progress', 'revision']).where('dueDate', '<=', new Date(todayBounds.endMs - 1))), 0) : Promise.resolve(0),
@@ -160,7 +160,8 @@ export async function loadToday(db: Firestore, viewer: Operator, now: number, de
   const payload = aggregateToday({
     now, scope, days: days?.docs.map(d => d.data() as TodayDaily) ?? [], dailyComplete: days != null && days.size < 71,
     waiting: waitingRows.reduce((s, r) => s + r.waiting, 0), oldestMs: oldest.length ? Math.min(...oldest) : null,
-    online, aiWaiting: team ? waitingRows.reduce((s, r) => s + r.ai, 0) : null,
+    online: snapshot ? snapshot.rows.filter(row => ['online', 'idle'].includes(classifyTodayPresence(row, now))).length : null,
+    aiWaiting: team ? waitingRows.reduce((s, r) => s + r.ai, 0) : null,
     collectedToday: money.today,
     cycleCollected: money.cycle,
     scores: cards != null && cards.size < 16 ? cards.docs.filter(d => team || d.data().uid === uid)

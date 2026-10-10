@@ -55,7 +55,7 @@ export function TodayDashboard({ uid }: { uid: string }) {
         <StatCard variant="violet" label="محادثات مستنية ردّ (آخر 24 ساعة)" value={failed('waiting') ? unavailable : data.waiting} icon={<MessageSquare className="h-5 w-5" />} footer={<>أقدم انتظار {failed('oldest') ? unavailable : <DurationText seconds={data.oldestWaitSec} />}</>} />
         <StatCard variant="emerald" label="محصّل النهارده" value={failed('money') ? unavailable : data.collectedToday == null ? '—' : data.collectedToday.toLocaleString('en-US') + ' ج'} icon={<Wallet className="h-5 w-5" />} />
         <StatCard variant="orange" label="متوسط أول رد" value={failed('daily') ? unavailable : data.firstReplyMeanSec == null ? '—' : Math.floor(data.firstReplyMeanSec / 60) + ':' + String(Math.round(data.firstReplyMeanSec) % 60).padStart(2, '0')} icon={<Clock className="h-5 w-5" />} />
-        <StatCard variant="yellow" label={team ? 'مودريتورز أونلاين' : 'باقي في الدورة'} value={team ? failed('online') ? unavailable : data.online ?? '—' : data.cycle.daysLeft + ' يوم'} icon={<Users className="h-5 w-5" />} />
+        <StatCard variant="yellow" label={team ? 'مودريتورز أونلاين' : 'باقي في الدورة'} value={team ? failed('people') ? unavailable : data.online ?? '—' : data.cycle.daysLeft + ' يوم'} icon={<Users className="h-5 w-5" />} />
       </div>
       {team && data.team && <>
         <Section title="دلوقتي" className={panel}>
@@ -69,7 +69,7 @@ export function TodayDashboard({ uid }: { uid: string }) {
           <Link href="/dashboard/moderators-live" className="text-sm text-primary">لوحة المودريتورز <ArrowLeft className="inline h-4 w-4" /></Link>
         </Section>
         <Section title="النهارده" className={panel}>
-          <div className="flex flex-wrap justify-between gap-3 text-sm"><span>محصّل النهارده: {failed('money') ? unavailable : <MoneyText amount={data.collectedToday} />}</span><span className="text-text-muted">هدف اليوم: <MoneyText amount={Math.round(data.team.todayTarget)} /></span></div>
+          <div className="flex flex-wrap justify-between gap-3 text-sm"><span>محصّل النهارده: {failed('money') ? unavailable : <MoneyText amount={data.collectedToday} />}</span><span className="text-text-muted">هدف اليوم: {data.team.todayTarget == null ? 'النهارده إجازة' : <MoneyText amount={Math.round(data.team.todayTarget)} />}</span></div>
           <Progress value={data.team.todayProgress ?? 0} className="h-3 bg-muted [&>div]:bg-success" aria-label="تحصيل النهارده من هدف اليوم" />
           {failed('strip') ? <p>{unavailable}</p> : <div className="[&_td]:!px-3 [&_td]:!py-2 [&_th]:!px-3 [&_th]:!py-2"><DataTable<TodayStripRow>
             data={data.team.strip} rowKey={row => row.uid}
@@ -131,7 +131,7 @@ export function TodayDashboard({ uid }: { uid: string }) {
           {team && data.team && <div className="space-y-2 border-t border-border pt-3">
             <h3 className="text-sm font-semibold">ترتيب المودريتورز</h3>
             {failed('ranking') ? <p>{unavailable}</p> : <ol className="space-y-2 text-sm">
-              {data.team.ranking.map(row => <li key={row.uid} className="flex items-center justify-between gap-3"><span><bdi className="me-2 text-text-muted">{fmtNumber(row.rank)}</bdi>{row.name}</span><bdi>{row.score == null ? '—' : fmtNumber(row.score, 1)}</bdi></li>)}
+              {data.team.ranking.map(row => <li key={row.uid} className="flex items-center justify-between gap-3"><span><bdi className="me-2 text-text-muted">{row.rank == null ? '—' : fmtNumber(row.rank)}</bdi>{row.name}</span><bdi>{row.score == null ? '—' : fmtNumber(row.score, 1)}</bdi></li>)}
               {!data.team.ranking.length && <li className="text-text-muted">لا توجد كشوف للدورة</li>}
             </ol>}
           </div>}

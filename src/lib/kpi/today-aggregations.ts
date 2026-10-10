@@ -1,4 +1,4 @@
-import { businessYmd, businessHour, businessStartOfDayMsForYmd } from '../tz';
+import { businessYmd, businessHour, businessStartOfDayMsForYmd, businessWeekday } from '../tz';
 import { cycleBounds, cycleKeyFor, nextYmd, workingDays } from './cycle';
 import { mergeIntervals } from './active-time';
 import { classifyTodayPresence, type TodayPresenceRow, type TodayPresenceStatus } from '../moderators/presence-classify';
@@ -41,6 +41,14 @@ export function rankTodayStatements(statements: TodayStatement[]): TodayStatemen
     return (aScore == null ? bScore == null ? 0 : 1 : bScore == null ? -1 : bScore - aScore) || a.uid.localeCompare(b.uid);
   });
 }
+export function rankScores(ranked: TodayStatement[]): (number | null)[] {
+  let rank = 0;
+  return ranked.map((s, i) => {
+    if (s.score == null) return null;
+    if (i === 0 || ranked[i - 1].score !== s.score) rank = i + 1;
+    return rank;
+  });
+}
 export type SourceAvailability = { available: true } | { available: false; reason: string };
 export interface Decision { label: string; count: number; href: string; availability?: SourceAvailability }
 export interface TodayPayload {
@@ -53,8 +61,8 @@ export interface TodayPayload {
   team?: {
     people: { uid: string; name: string; status: Exclude<TodayPresenceStatus, 'offline'> }[];
     strip: TodayStripRow[];
-    todayTarget: number; todayProgress: number | null;
-    ranking: { uid: string; name: string; score: number | null; rank: number }[];
+    todayTarget: number | null; todayProgress: number | null;
+    ranking: { uid: string; name: string; score: number | null; rank: number | null }[];
   };
   personal?: { today: TodayMetrics; rank: { rank: number; total: number } | null; openTasks: number; pendingSwaps: number };
   decisions: Decision[]; incomplete: boolean;
@@ -90,8 +98,12 @@ export function aggregateToday(input: {
   const scores = (team ? input.scores : (input.statements ?? []).filter(s => s.uid === input.viewerUid).map(s => s.score))
     .filter((score): score is number => typeof score === 'number' && Number.isFinite(score));
   const people = input.people ?? [];
-  const todayTarget = CYCLE_TARGET / totalWorkingDays;
+  // Weekly off day: no target to chase today.
+  const todayTarget = businessWeekday(businessStartOfDayMsForYmd(today)) === 'friday' ? null : CYCLE_TARGET / totalWorkingDays;
+  const ranks = rankScores(ranking);
   const rankIndex = ranking.findIndex(s => s.uid === input.viewerUid);
+  // Forecast from finished working days only: a half-done today would drag the pace down.
+  const priorCollected = input.cycleCollected == null || input.collectedToday == null ? null : Math.max(0, input.cycleCollected - input.collectedToday);
   const presenceOrder = { absent: 0, idle: 1, away: 2, online: 3 };
   return {
     scope: input.scope, generatedAt: input.now, waiting: input.waiting,
@@ -103,16 +115,17 @@ export function aggregateToday(input: {
       progress: input.cycleCollected == null ? null : Math.max(0, Math.min(100, input.cycleCollected / CYCLE_TARGET * 100)),
       daysLeft: Math.max(0, Math.round((Date.parse(cycleBounds(key).endYmdExclusive) - Date.parse(today)) / 86400000)),
       score: scores.length ? scores.reduce((s, v) => s + v, 0) / scores.length : null,
-      forecast: forecastCollected(input.cycleCollected, workingDays(key, ['friday'], today), totalWorkingDays) },
+      forecast: forecastCollected(priorCollected, workingDays(key, ['friday'], nextYmd(today, -1)), totalWorkingDays) },
     ...(team ? { team: {
       people: people.map(p => ({ uid: p.uid, name: p.name, status: classifyTodayPresence(p, input.now) }))
         .filter((p): p is { uid: string; name: string; status: Exclude<TodayPresenceStatus, 'offline'> } => p.status !== 'offline')
         .sort((a, b) => presenceOrder[a.status] - presenceOrder[b.status] || a.name.localeCompare(b.name)),
-      strip: people.map(p => ({ uid: p.uid, name: p.name, ...todayMetrics(replies.filter(d => d.uid === p.uid)), sales: input.salesByUid?.[p.uid] ?? null })),
-      todayTarget, todayProgress: input.collectedToday == null ? null : Math.max(0, Math.min(100, input.collectedToday / todayTarget * 100)),
-      ranking: ranking.map((s, i) => ({ uid: s.uid, name: people.find(p => p.uid === s.uid)?.name ?? s.name ?? s.uid, score: s.score, rank: i + 1 })),
+      strip: people.filter(p => p.isOnScheduledShift || replies.some(d => d.uid === p.uid) || (input.salesByUid?.[p.uid] ?? 0) > 0)
+        .map(p => ({ uid: p.uid, name: p.name, ...todayMetrics(replies.filter(d => d.uid === p.uid)), sales: input.salesByUid?.[p.uid] ?? null })),
+      todayTarget, todayProgress: input.collectedToday == null || todayTarget == null ? null : Math.max(0, Math.min(100, input.collectedToday / todayTarget * 100)),
+      ranking: ranking.map((s, i) => ({ uid: s.uid, name: people.find(p => p.uid === s.uid)?.name ?? s.name ?? s.uid, score: s.score, rank: ranks[i] })),
     } } : { personal: {
-      today: todayMetrics(replies), rank: rankIndex < 0 ? null : { rank: rankIndex + 1, total: ranking.length },
+      today: todayMetrics(replies), rank: rankIndex < 0 || ranks[rankIndex] == null ? null : { rank: ranks[rankIndex]!, total: ranks.filter(r => r != null).length },
       openTasks: input.openTasks ?? 0, pendingSwaps: input.pendingSwaps ?? 0,
     } }),
     decisions: team ? input.decisions : [], incomplete: !input.dailyComplete || input.collectedToday == null || input.cycleCollected == null,
