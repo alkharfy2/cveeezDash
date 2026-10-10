@@ -18,10 +18,10 @@ import { Badge } from '@/components/ui/badge';
 import { NotificationSettings } from '@/components/notifications/NotificationSettings';
 
 const ROLE_LABELS: Record<string, { label: string; color: string }> = {
-  admin: { label: 'مدير', color: 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20' },
-  moderator: { label: 'مشرف', color: 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20' },
+  admin: { label: 'مدير', color: 'bg-danger/10 text-danger border-danger/20' },
+  moderator: { label: 'مشرف', color: 'bg-info/10 text-info border-info/20' },
   designer: { label: 'مصمم', color: 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border-purple-500/20' },
-  client: { label: 'عميل', color: 'bg-gray-500/10 text-gray-600 dark:text-gray-400 border-gray-500/20' },
+  client: { label: 'عميل', color: 'bg-surface text-text-muted border-border' },
   team_leader: { label: 'قائد فريق', color: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20' },
   designer_manager: { label: 'مدير المصممين', color: 'bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20' },
   moderator_manager: { label: 'مدير المشرفين', color: 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/20' },
@@ -346,17 +346,17 @@ export default function ProfilePage() {
     if (/[0-9]/.test(pw)) score++;
     if (/[^a-zA-Z0-9]/.test(pw)) score++;
 
-    if (score <= 2) return { score, label: 'ضعيفة', color: 'bg-red-500' };
-    if (score <= 3) return { score, label: 'متوسطة', color: 'bg-amber-500' };
-    return { score, label: 'قوية', color: 'bg-emerald-500' };
+    if (score <= 2) return { score, label: 'ضعيفة', color: 'bg-danger' };
+    if (score <= 3) return { score, label: 'متوسطة', color: 'bg-warning' };
+    return { score, label: 'قوية', color: 'bg-success' };
   };
 
   if (userLoading) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
         <div className="flex flex-col items-center gap-3">
-          <Loader2 className="w-8 h-8 animate-spin text-emerald-600" />
-          <p className="text-sm text-muted-foreground">جاري تحميل الملف الشخصي...</p>
+          <Loader2 className="w-8 h-8 animate-spin text-primary" />
+          <p className="text-sm text-text-muted">جاري تحميل الملف الشخصي...</p>
         </div>
       </div>
     );
@@ -379,25 +379,25 @@ export default function ProfilePage() {
     .toUpperCase()
     .slice(0, 2) || 'U';
 
-  const roleInfo = ROLE_LABELS[currentUser.role || ''] || { label: 'مستخدم', color: 'bg-gray-500/10 text-gray-600 border-gray-500/20' };
+  const roleInfo = ROLE_LABELS[currentUser.role || ''] || { label: 'مستخدم', color: 'bg-surface text-text-muted border-border' };
   const pwStrength = getPasswordStrength(newPassword);
 
   return (
-    <div className="container max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6">
+    <div className="max-w-4xl mx-auto space-y-6 text-start text-text">
       {/* Hero Profile Card */}
-      <Card className="overflow-hidden border-0 shadow-xl">
+      <Card className="bg-surface rounded-2xl border border-border shadow-sm overflow-hidden">
         {/* Gradient Banner */}
-        <div className="h-28 sm:h-36 bg-gradient-to-l from-emerald-600 via-teal-600 to-cyan-600 relative">
+        <div className="h-28 sm:h-36 bg-gradient-to-l from-emerald-600/90 to-teal-700 relative">
           <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDAiIGhlaWdodD0iNDAiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGNpcmNsZSBjeD0iMjAiIGN5PSIyMCIgcj0iMSIgZmlsbD0icmdiYSgyNTUsMjU1LDI1NSwwLjEpIi8+PC9zdmc+')] opacity-50" />
         </div>
 
         <CardContent className="relative px-6 pb-6">
           {/* Avatar — overlapping the banner */}
-          <div className="flex flex-col sm:flex-row items-center sm:items-end gap-4 -mt-16 sm:-mt-14">
+          <div className="flex flex-col sm:flex-row items-center sm:items-end gap-4 -mt-14 sm:-mt-16">
             <div className="relative group">
-              <Avatar className="w-28 h-28 sm:w-32 sm:h-32 border-4 border-white dark:border-slate-900 shadow-lg">
+              <Avatar className="w-28 h-28 sm:w-32 sm:h-32 border-4 border-surface shadow-md">
                 <AvatarImage src={photoURL || undefined} className="object-cover" />
-                <AvatarFallback className="text-3xl sm:text-4xl font-bold bg-gradient-to-br from-emerald-500 to-teal-600 text-white">
+                <AvatarFallback className="text-3xl sm:text-4xl font-bold bg-primary text-primary-foreground">
                   {initials}
                 </AvatarFallback>
               </Avatar>
@@ -423,14 +423,14 @@ export default function ProfilePage() {
               />
             </div>
 
-            <div className="flex-1 text-center sm:text-right sm:pb-1">
-              <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
+            <div className="flex-1 text-center sm:text-start sm:pb-1">
+              <h1 className="text-2xl sm:text-3xl font-bold text-text">
                 {currentUser.name || 'مستخدم'}
               </h1>
-              <p className="text-muted-foreground mt-0.5">{currentUser.email}</p>
+              <p className="text-text-muted mt-0.5">{currentUser.email}</p>
               <div className="flex items-center gap-2 mt-2 justify-center sm:justify-start">
                 <Badge variant="outline" className={`${roleInfo.color} border font-medium`}>
-                  <Shield className="w-3 h-3 ml-1" />
+                  <Shield className="w-3 h-3 me-1" />
                   {roleInfo.label}
                 </Badge>
               </div>
@@ -445,7 +445,7 @@ export default function ProfilePage() {
                 disabled={loadingPhotoUpload}
                 className="text-xs"
               >
-                {loadingPhotoUpload ? <Loader2 className="w-3.5 h-3.5 ml-1 animate-spin" /> : <ImagePlus className="w-3.5 h-3.5 ml-1" />}
+                {loadingPhotoUpload ? <Loader2 className="w-3.5 h-3.5 me-1 animate-spin" /> : <ImagePlus className="w-3.5 h-3.5 me-1" />}
                 {loadingPhotoUpload ? 'جارٍ الرفع...' : 'تغيير الصورة'}
               </Button>
               {photoURL && (
@@ -453,9 +453,9 @@ export default function ProfilePage() {
                   variant="ghost"
                   size="sm"
                   onClick={handleRemovePhoto}
-                  className="text-xs text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+                  className="text-xs text-danger border-danger/20 hover:bg-danger/10"
                 >
-                  <Trash2 className="w-3.5 h-3.5 ml-1" />
+                  <Trash2 className="w-3.5 h-3.5 me-1" />
                   حذف
                 </Button>
               )}
@@ -465,11 +465,11 @@ export default function ProfilePage() {
       </Card>
 
       {/* Profile Information */}
-      <Card>
+      <Card className="bg-surface rounded-2xl border-border shadow-sm">
         <CardHeader className="pb-4">
           <CardTitle className="flex items-center gap-2 text-lg">
-            <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center">
-              <User className="w-4 h-4 text-emerald-600" />
+            <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
+              <User className="w-4 h-4 text-primary" />
             </div>
             المعلومات الشخصية
           </CardTitle>
@@ -481,21 +481,21 @@ export default function ProfilePage() {
               {/* Name */}
               <div className="space-y-2">
                 <Label htmlFor="name" className="text-sm font-medium">
-                  الاسم الكامل <span className="text-red-500">*</span>
+                  الاسم الكامل <span className="text-danger">*</span>
                 </Label>
                 <div className="relative">
-                  <User className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <User className="absolute start-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" />
                   <Input
                     id="name"
                     value={name}
                     onChange={(e) => handleProfileFieldChange('name', e.target.value)}
                     onBlur={(e) => handleProfileFieldBlur('name', e.target.value)}
                     disabled={loadingProfile}
-                    className={`pr-10 ${profileErrors.name && profileTouched.name ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
+                    className={`ps-10 bg-surface border-border text-text ${profileErrors.name && profileTouched.name ? 'border-danger focus-visible:ring-danger' : ''}`}
                   />
                 </div>
                 {profileErrors.name && profileTouched.name && (
-                  <p className="text-xs text-red-500">{profileErrors.name}</p>
+                  <p className="text-xs text-danger">{profileErrors.name}</p>
                 )}
               </div>
 
@@ -503,7 +503,7 @@ export default function ProfilePage() {
               <div className="space-y-2">
                 <Label htmlFor="phoneNumber" className="text-sm font-medium">رقم الهاتف</Label>
                 <div className="relative">
-                  <Phone className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Phone className="absolute start-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" />
                   <Input
                     id="phoneNumber"
                     type="tel"
@@ -513,11 +513,11 @@ export default function ProfilePage() {
                     onChange={(e) => handleProfileFieldChange('phoneNumber', e.target.value)}
                     onBlur={(e) => handleProfileFieldBlur('phoneNumber', e.target.value)}
                     disabled={loadingProfile}
-                    className={`pr-10 text-left ${profileErrors.phoneNumber && profileTouched.phoneNumber ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
+                    className={`ps-10 bg-surface border-border text-text text-start ${profileErrors.phoneNumber && profileTouched.phoneNumber ? 'border-danger focus-visible:ring-danger' : ''}`}
                   />
                 </div>
                 {profileErrors.phoneNumber && profileTouched.phoneNumber && (
-                  <p className="text-xs text-red-500">{profileErrors.phoneNumber}</p>
+                  <p className="text-xs text-danger">{profileErrors.phoneNumber}</p>
                 )}
               </div>
             </div>
@@ -526,29 +526,29 @@ export default function ProfilePage() {
             <div className="space-y-2">
               <Label htmlFor="email" className="text-sm font-medium">البريد الإلكتروني</Label>
               <div className="relative">
-                <Mail className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <Mail className="absolute start-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" />
                 <Input
                   id="email"
                   type="email"
                   value={currentUser.email}
                   disabled
-                  className="pr-10 bg-muted/50 cursor-not-allowed text-muted-foreground"
+                  className="ps-10 bg-surface/50 border-border cursor-not-allowed text-text-muted"
                 />
               </div>
-              <p className="text-xs text-muted-foreground">لا يمكن تغيير البريد الإلكتروني</p>
+              <p className="text-xs text-text-muted">لا يمكن تغيير البريد الإلكتروني</p>
             </div>
 
             <Button
               type="submit"
               disabled={loadingProfile}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white"
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
             >
               {loadingProfile ? (
-                <><Loader2 className="ml-2 h-4 w-4 animate-spin" />جارٍ الحفظ...</>
+                <><Loader2 className="me-2 h-4 w-4 animate-spin" />جارٍ الحفظ...</>
               ) : profileSaved ? (
-                <><CheckCircle2 className="ml-2 h-4 w-4" />تم الحفظ</>
+                <><CheckCircle2 className="me-2 h-4 w-4" />تم الحفظ</>
               ) : (
-                <><Save className="ml-2 h-4 w-4" />حفظ التغييرات</>
+                <><Save className="me-2 h-4 w-4" />حفظ التغييرات</>
               )}
             </Button>
           </form>
@@ -559,11 +559,11 @@ export default function ProfilePage() {
       <NotificationSettings />
 
       {/* Change Password */}
-      <Card>
+      <Card className="bg-surface rounded-2xl border-border shadow-sm">
         <CardHeader className="pb-4">
           <CardTitle className="flex items-center gap-2 text-lg">
-            <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center">
-              <Lock className="w-4 h-4 text-amber-600" />
+            <div className="w-8 h-8 rounded-lg bg-warning/10 flex items-center justify-center">
+              <Lock className="w-4 h-4 text-warning" />
             </div>
             تغيير كلمة السر
           </CardTitle>
@@ -574,7 +574,7 @@ export default function ProfilePage() {
             {/* Current Password */}
             <div className="space-y-2">
               <Label htmlFor="currentPassword" className="text-sm font-medium">
-                كلمة السر الحالية <span className="text-red-500">*</span>
+                كلمة السر الحالية <span className="text-danger">*</span>
               </Label>
               <div className="relative">
                 <Input
@@ -585,18 +585,18 @@ export default function ProfilePage() {
                   onChange={(e) => handlePasswordFieldChange('currentPassword', e.target.value)}
                   onBlur={(e) => handlePasswordFieldBlur('currentPassword', e.target.value)}
                   disabled={loadingPassword}
-                  className={`pl-10 ${passwordErrors.currentPassword && passwordTouched.currentPassword ? 'border-red-500' : ''}`}
+                  className={`pe-10 bg-surface border-border text-text ${passwordErrors.currentPassword && passwordTouched.currentPassword ? 'border-danger' : ''}`}
                 />
                 <button
                   type="button"
                   onClick={() => setShowCurrentPassword(!showCurrentPassword)}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                  className="absolute end-3 min-h-10 min-w-10 flex items-center justify-center top-1/2 -translate-y-1/2 text-text-muted hover:text-text transition-colors"
                 >
                   {showCurrentPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
               {passwordErrors.currentPassword && passwordTouched.currentPassword && (
-                <p className="text-xs text-red-500">{passwordErrors.currentPassword}</p>
+                <p className="text-xs text-danger">{passwordErrors.currentPassword}</p>
               )}
             </div>
 
@@ -604,7 +604,7 @@ export default function ProfilePage() {
               {/* New Password */}
               <div className="space-y-2">
                 <Label htmlFor="newPassword" className="text-sm font-medium">
-                  كلمة السر الجديدة <span className="text-red-500">*</span>
+                  كلمة السر الجديدة <span className="text-danger">*</span>
                 </Label>
                 <div className="relative">
                   <Input
@@ -615,28 +615,28 @@ export default function ProfilePage() {
                     onChange={(e) => handlePasswordFieldChange('newPassword', e.target.value)}
                     onBlur={(e) => handlePasswordFieldBlur('newPassword', e.target.value)}
                     disabled={loadingPassword}
-                    className={`pl-10 ${passwordErrors.newPassword && passwordTouched.newPassword ? 'border-red-500' : ''}`}
+                    className={`pe-10 bg-surface border-border text-text ${passwordErrors.newPassword && passwordTouched.newPassword ? 'border-danger' : ''}`}
                   />
                   <button
                     type="button"
                     onClick={() => setShowNewPassword(!showNewPassword)}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                    className="absolute end-3 min-h-10 min-w-10 flex items-center justify-center top-1/2 -translate-y-1/2 text-text-muted hover:text-text transition-colors"
                   >
                     {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
                 {passwordErrors.newPassword && passwordTouched.newPassword && (
-                  <p className="text-xs text-red-500">{passwordErrors.newPassword}</p>
+                  <p className="text-xs text-danger">{passwordErrors.newPassword}</p>
                 )}
                 {/* Strength indicator */}
                 {newPassword && (
                   <div className="space-y-1.5">
                     <div className="flex gap-1">
                       {[1, 2, 3, 4, 5].map(i => (
-                        <div key={i} className={`h-1 flex-1 rounded-full transition-colors ${i <= pwStrength.score ? pwStrength.color : 'bg-muted'}`} />
+                        <div key={i} className={`h-1 flex-1 rounded-full transition-colors ${i <= pwStrength.score ? pwStrength.color : 'bg-border'}`} />
                       ))}
                     </div>
-                    <p className={`text-xs ${pwStrength.score <= 2 ? 'text-red-500' : pwStrength.score <= 3 ? 'text-amber-500' : 'text-emerald-500'}`}>
+                    <p className={`text-xs ${pwStrength.score <= 2 ? 'text-danger' : pwStrength.score <= 3 ? 'text-warning' : 'text-success'}`}>
                       قوة كلمة السر: {pwStrength.label}
                     </p>
                   </div>
@@ -646,7 +646,7 @@ export default function ProfilePage() {
               {/* Confirm New Password */}
               <div className="space-y-2">
                 <Label htmlFor="confirmNewPassword" className="text-sm font-medium">
-                  تأكيد كلمة السر الجديدة <span className="text-red-500">*</span>
+                  تأكيد كلمة السر الجديدة <span className="text-danger">*</span>
                 </Label>
                 <div className="relative">
                   <Input
@@ -657,18 +657,18 @@ export default function ProfilePage() {
                     onChange={(e) => handlePasswordFieldChange('confirmNewPassword', e.target.value)}
                     onBlur={(e) => handlePasswordFieldBlur('confirmNewPassword', e.target.value)}
                     disabled={loadingPassword}
-                    className={`pl-10 ${passwordErrors.confirmNewPassword && passwordTouched.confirmNewPassword ? 'border-red-500' : ''}`}
+                    className={`pe-10 bg-surface border-border text-text ${passwordErrors.confirmNewPassword && passwordTouched.confirmNewPassword ? 'border-danger' : ''}`}
                   />
                   <button
                     type="button"
                     onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                    className="absolute end-3 min-h-10 min-w-10 flex items-center justify-center top-1/2 -translate-y-1/2 text-text-muted hover:text-text transition-colors"
                   >
                     {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
                 {passwordErrors.confirmNewPassword && passwordTouched.confirmNewPassword && (
-                  <p className="text-xs text-red-500">{passwordErrors.confirmNewPassword}</p>
+                  <p className="text-xs text-danger">{passwordErrors.confirmNewPassword}</p>
                 )}
               </div>
             </div>
@@ -677,14 +677,14 @@ export default function ProfilePage() {
               type="submit"
               disabled={loadingPassword}
               variant="outline"
-              className="border-amber-500/30 text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-950/30"
+              className="border-warning/30 text-warning hover:bg-warning/10"
             >
               {loadingPassword ? (
-                <><Loader2 className="ml-2 h-4 w-4 animate-spin" />جارٍ التحديث...</>
+                <><Loader2 className="me-2 h-4 w-4 animate-spin" />جارٍ التحديث...</>
               ) : passwordSaved ? (
-                <><CheckCircle2 className="ml-2 h-4 w-4" />تم التغيير</>
+                <><CheckCircle2 className="me-2 h-4 w-4" />تم التغيير</>
               ) : (
-                <><Lock className="ml-2 h-4 w-4" />تغيير كلمة السر</>
+                <><Lock className="me-2 h-4 w-4" />تغيير كلمة السر</>
               )}
             </Button>
           </form>
@@ -697,12 +697,12 @@ export default function ProfilePage() {
           variant="ghost"
           onClick={handleSignOut}
           disabled={loadingSignOut}
-          className="text-red-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
+          className="text-danger border-danger/20 hover:bg-danger/10"
         >
           {loadingSignOut ? (
-            <><Loader2 className="ml-2 h-4 w-4 animate-spin" />جارٍ تسجيل الخروج...</>
+            <><Loader2 className="me-2 h-4 w-4 animate-spin" />جارٍ تسجيل الخروج...</>
           ) : (
-            <><LogOut className="ml-2 h-4 w-4" />تسجيل الخروج</>
+            <><LogOut className="me-2 h-4 w-4" />تسجيل الخروج</>
           )}
         </Button>
       </div>
