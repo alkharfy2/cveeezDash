@@ -1,11 +1,11 @@
 import type { ElementType, Key, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
-export function PageHeader({ title, description, actions }: { title: string; description?: string; actions?: ReactNode }) {
+export function PageHeader({ title, description, actions }: { title: ReactNode; description?: string; actions?: ReactNode }) {
   return <header className="flex flex-wrap items-start justify-between gap-3 text-start text-text"><div><h1 className="text-2xl font-bold">{title}</h1>{description && <p className="mt-1 text-sm text-text-muted">{description}</p>}</div>{actions}</header>;
 }
 
-export function Section({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
+export function Section({ title, children, className }: { title: ReactNode; children: ReactNode; className?: string }) {
   return <section className={cn('space-y-3 rounded-lg border border-border bg-surface p-4 text-start text-text', className)}><h2 className="font-semibold">{title}</h2>{children}</section>;
 }
 

@@ -1,5 +1,7 @@
 'use client';
 
+import { AttendanceNav } from '@/components/attendance/attendance-nav';
+
 // إعدادات نظام الحضور والانصراف والخصومات — كل رقم في النظام بيتظبط من هنا.
 //
 // قرار المالك (أغسطس 2026): مفيش قيمة سياسة مكتوبة في الكود. الصفحة دي هي «لوحة
@@ -9,8 +11,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUser } from '@/firebase';
 import { Loader2, Save, MapPin, Plus, Trash2, LocateFixed, RotateCcw } from 'lucide-react';
+import { PageHeader } from '@/components/ds';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
@@ -173,46 +176,47 @@ export default function AttendanceSettingsPage() {
   if (userLoading || loading) {
     return (
       <div className="flex items-center justify-center py-24">
-        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+        <Loader2 className="h-6 w-6 animate-spin text-text-muted" />
       </div>
     );
   }
 
   return (
-    <div className="space-y-6 pb-24">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-headline font-bold">إعدادات الحضور والخصومات</h1>
-          <p className="text-muted-foreground">كل رقم في النظام بيتظبط من هنا — من غير نشر جديد.</p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={() => void load()} disabled={saving} className="gap-2">
-            <RotateCcw className="h-4 w-4" /> إلغاء التعديلات
-          </Button>
-          <Button onClick={() => void save()} disabled={saving} className="gap-2">
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} حفظ
-          </Button>
-        </div>
-      </div>
+    <div className="min-w-0 max-w-full space-y-6 pb-24 text-text">
+      <AttendanceNav />
+      <PageHeader
+        title="إعدادات الحضور والخصومات"
+        description="كل رقم في النظام بيتظبط من هنا — من غير نشر جديد."
+        actions={
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => void load()} disabled={saving} className="gap-2">
+              <RotateCcw className="h-4 w-4" /> إلغاء التعديلات
+            </Button>
+            <Button onClick={() => void save()} disabled={saving} className="gap-2">
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} حفظ
+            </Button>
+          </div>
+        }
+      />
 
       {/* ── تشغيل النظام ─────────────────────────────────────────────────── */}
-      <Card>
-        <CardHeader>
+      <Card className="min-w-0 rounded-2xl border border-border bg-surface text-text p-5">
+        <CardHeader className="p-0 pb-5">
           <CardTitle className="text-lg">تشغيل النظام</CardTitle>
           <CardDescription>
             لو قفلته: الحضور والانصراف بيتسجّلوا عادي والتنبيهات بتشتغل، بس **مفيش أي خصم فلوس**.
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <div className="flex items-center justify-between rounded-lg border p-4">
+        <CardContent className="p-0">
+          <div className="flex items-center justify-between rounded-xl border border-border bg-surface p-4">
             <div>
               <Label className="text-base">خصومات الحضور شغّالة</Label>
-              <p className="text-sm text-muted-foreground">القفل الرئيسي لكل الخصومات في الصفحة دي.</p>
+              <p className="text-sm text-text-muted">القفل الرئيسي لكل الخصومات في الصفحة دي.</p>
             </div>
             <Switch checked={s.systemEnabled} onCheckedChange={(v) => set('systemEnabled', v)} />
           </div>
           {role === 'admin' && (
-            <div className="flex items-center justify-between rounded-lg border p-4 mt-4">
+            <div className="flex items-center justify-between rounded-xl border border-border bg-surface p-4 mt-4">
               <Label htmlFor="whatsapp-check-in">تفعيل تسجيل الحضور عبر واتساب</Label>
               <Switch id="whatsapp-check-in" checked={s.whatsappCheckInEnabled} onCheckedChange={(v) => set('whatsappCheckInEnabled', v)} />
             </div>
@@ -221,53 +225,53 @@ export default function AttendanceSettingsPage() {
       </Card>
 
       {/* ── مواقع المكتب ─────────────────────────────────────────────────── */}
-      <Card>
-        <CardHeader>
+      <Card className="min-w-0 rounded-2xl border border-border bg-surface text-text p-5">
+        <CardHeader className="p-0 pb-5">
           <CardTitle className="text-lg flex items-center gap-2"><MapPin className="h-5 w-5" /> مواقع المكتب</CardTitle>
           <CardDescription>
             الحضور بيتأكّد بالـGPS للموظفين اللي مفعّل عندهم «تحقق الموقع». الحساب بيتم في السيرفر —
             المتصفح بيبعت الإحداثيات الخام بس. ⚠️ الـGPS من المتصفح ممكن يتزوّر بإضافة؛ هو رادع قوي مش قفل محكم.
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="p-0 space-y-4">
           {s.locations.length === 0 && (
-            <p className="text-sm text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-lg p-3">
+            <p className="text-sm text-amber-700 dark:text-amber-300 bg-warning/10 border border-warning/30 rounded-lg p-3">
               مفيش مكتب متسجّل. من غيره أي حضور هيتسجّل «موقع غير مؤكد» — مش هيترفض، بس مش هيتأكّد.
             </p>
           )}
           {s.locations.map((loc, i) => (
-            <div key={loc.id} className="rounded-lg border p-4 space-y-3">
+            <div key={loc.id} className="rounded-xl border border-border bg-surface/50 p-4 space-y-3">
               <div className="flex items-center gap-2">
                 <Input
                   value={loc.label}
                   onChange={(e) => updateLocation(i, { label: e.target.value })}
                   placeholder="اسم المكتب"
-                  className="max-w-xs"
+                  className="max-w-xs border-border bg-surface text-text rounded-lg h-9 tabular-nums"
                 />
-                <Button variant="ghost" size="icon" onClick={() => removeLocation(i)} aria-label="حذف المكتب">
-                  <Trash2 className="h-4 w-4 text-destructive" />
+                <Button variant="ghost" size="icon" className="text-danger hover:bg-danger/10 rounded-lg p-2 transition-colors" onClick={() => removeLocation(i)} aria-label="حذف المكتب">
+                  <Trash2 className="h-4 w-4 text-danger" />
                 </Button>
               </div>
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <Label className="text-xs">خط العرض (lat)</Label>
                   <Input
                     type="number" step="0.000001" value={loc.lat}
-                    onChange={(e) => updateLocation(i, { lat: Number(e.target.value) })}
+                    onChange={(e) => updateLocation(i, { lat: Number(e.target.value) })} className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
                   />
                 </div>
                 <div>
                   <Label className="text-xs">خط الطول (lng)</Label>
                   <Input
                     type="number" step="0.000001" value={loc.lng}
-                    onChange={(e) => updateLocation(i, { lng: Number(e.target.value) })}
+                    onChange={(e) => updateLocation(i, { lng: Number(e.target.value) })} className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
                   />
                 </div>
                 <div>
                   <Label className="text-xs">نصف قطر السماح (متر)</Label>
                   <Input
                     type="number" min={10} value={loc.radiusMeters}
-                    onChange={(e) => updateLocation(i, { radiusMeters: Number(e.target.value) })}
+                    onChange={(e) => updateLocation(i, { radiusMeters: Number(e.target.value) })} className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
                   />
                 </div>
               </div>
@@ -291,19 +295,19 @@ export default function AttendanceSettingsPage() {
       </Card>
 
       {/* ── سلّم التأخير ─────────────────────────────────────────────────── */}
-      <Card>
-        <CardHeader>
+      <Card className="min-w-0 rounded-2xl border border-border bg-surface text-text p-5">
+        <CardHeader className="p-0 pb-5">
           <CardTitle className="text-lg">سلّم التأخير والانصراف</CardTitle>
           <CardDescription>الانصراف البدري بيتخصم بنفس السلّم ده.</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-3">
+        <CardContent className="p-0 space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <NumberField label="مدة السماح (دقيقة)" hint="التأخير لحد الرقم ده مفيهوش خصم ولا علامة تأخير." value={s.graceMinutes} onChange={(v) => set('graceMinutes', v)} />
             <NumberField label="قفل الحضور بعد (دقيقة)" hint="بعدها الموظف ميقدرش يسجّل حضور واليوم يفضل غياب." value={s.lateCutoffMinutes} onChange={(v) => set('lateCutoffMinutes', v)} />
             <NumberField label="«مد ربع ساعة» (دقيقة)" hint="السماح الإضافي اللي الموظف يطلبه بنفسه." value={s.lateExtensionMinutes} onChange={(v) => set('lateExtensionMinutes', v)} />
           </div>
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <NumberField
               label="رصيد التأخير الشهري (دقيقة)"
               hint="التأخير الخفيف بياكل من الرصيد ده بدل ما يتخصم. أول ما يخلص، التأخير بياخد أول شريحة في السلّم. صفر = البنك مقفول."
@@ -322,30 +326,30 @@ export default function AttendanceSettingsPage() {
             <Label>شرائح الخصم</Label>
             {s.lateTiers.map((tier, i) => (
               <div key={i} className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm text-muted-foreground">من</span>
+                <span className="text-sm text-text-muted">من</span>
                 <Input
-                  type="number" min={1} className="w-24" value={tier.fromMinutes}
+                  type="number" min={1} className="w-24 border-border bg-surface text-text rounded-lg h-9 tabular-nums" value={tier.fromMinutes}
                   onChange={(e) => setS((p) => {
                     const lateTiers = [...p.lateTiers];
                     lateTiers[i] = { ...lateTiers[i], fromMinutes: Number(e.target.value) };
                     return { ...p, lateTiers };
                   })}
                 />
-                <span className="text-sm text-muted-foreground">دقيقة → يتخصم</span>
+                <span className="text-sm text-text-muted">دقيقة → يتخصم</span>
                 <Input
-                  type="number" min={0} step="0.25" className="w-24" value={tier.deductionDays}
+                  type="number" min={0} step="0.25" className="w-24 border-border bg-surface text-text rounded-lg h-9 tabular-nums" value={tier.deductionDays}
                   onChange={(e) => setS((p) => {
                     const lateTiers = [...p.lateTiers];
                     lateTiers[i] = { ...lateTiers[i], deductionDays: Number(e.target.value) };
                     return { ...p, lateTiers };
                   })}
                 />
-                <span className="text-sm text-muted-foreground">من اليوم ({formatDayFraction(tier.deductionDays)})</span>
+                <span className="text-sm text-text-muted">من اليوم (<bdi className="tabular-nums">{formatDayFraction(tier.deductionDays)}</bdi>)</span>
                 <Button
                   variant="ghost" size="icon" aria-label="حذف الشريحة"
-                  onClick={() => setS((p) => ({ ...p, lateTiers: p.lateTiers.filter((_, idx) => idx !== i) }))}
+                  onClick={() => setS((p) => ({ ...p, lateTiers: p.lateTiers.filter((_, idx) => idx !== i) }))} className="text-danger hover:bg-danger/10 rounded-lg p-2 transition-colors"
                 >
-                  <Trash2 className="h-4 w-4 text-destructive" />
+                  <Trash2 className="h-4 w-4 text-danger" />
                 </Button>
               </div>
             ))}
@@ -358,12 +362,12 @@ export default function AttendanceSettingsPage() {
           </div>
 
           {/* معاينة حيّة — أسرع طريقة يتأكد بيها المدير إن السلّم اللي كتبه هو اللي قصده */}
-          <div className="rounded-lg bg-muted/50 p-3 text-sm">
+          <div className="rounded-xl border border-border bg-surface/50 p-3 text-sm">
             <p className="font-medium mb-2">معاينة:</p>
-            <div className="grid gap-1 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
               {[5, 10, 30, 59, 60, 90, 119, 120, 180].map((m) => (
                 <div key={m} className="flex justify-between gap-2">
-                  <span className="text-muted-foreground">تأخير {m} دقيقة</span>
+                  <span className="text-text-muted">تأخير <bdi className="tabular-nums">{m}</bdi> دقيقة</span>
                   <span className="font-medium">
                     {m > s.lateCutoffMinutes
                       ? 'الحضور مقفول → غياب'
@@ -374,10 +378,10 @@ export default function AttendanceSettingsPage() {
             </div>
           </div>
 
-          <div className="flex items-center justify-between rounded-lg border p-4">
+          <div className="flex items-center justify-between rounded-xl border border-border bg-surface p-4">
             <div>
               <Label className="text-base">خصم الانصراف البدري</Label>
-              <p className="text-sm text-muted-foreground">بنفس سلّم التأخير فوق.</p>
+              <p className="text-sm text-text-muted">بنفس سلّم التأخير فوق.</p>
             </div>
             <Switch checked={s.earlyLeaveEnabled} onCheckedChange={(v) => set('earlyLeaveEnabled', v)} />
           </div>
@@ -385,40 +389,40 @@ export default function AttendanceSettingsPage() {
       </Card>
 
       {/* ── الغياب ──────────────────────────────────────────────────────── */}
-      <Card>
-        <CardHeader>
+      <Card className="min-w-0 rounded-2xl border border-border bg-surface text-text p-5">
+        <CardHeader className="p-0 pb-5">
           <CardTitle className="text-lg">الغياب</CardTitle>
           <CardDescription>العدّاد بيتصفّر أول كل شهر. زر «معذور» في جدول الحضور بيشيل أي يوم من الحسبة.</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="p-0 space-y-4">
           <div className="space-y-2">
             <Label>شرائح الغياب</Label>
             {s.absentTiers.map((tier, i) => (
               <div key={i} className="flex items-center gap-2 flex-wrap">
-                <span className="text-sm text-muted-foreground">من الغياب رقم</span>
+                <span className="text-sm text-text-muted">من الغياب رقم</span>
                 <Input
-                  type="number" min={1} className="w-24" value={tier.fromAbsence}
+                  type="number" min={1} className="w-24 border-border bg-surface text-text rounded-lg h-9 tabular-nums" value={tier.fromAbsence}
                   onChange={(e) => setS((p) => {
                     const absentTiers = [...p.absentTiers];
                     absentTiers[i] = { ...absentTiers[i], fromAbsence: Number(e.target.value) };
                     return { ...p, absentTiers };
                   })}
                 />
-                <span className="text-sm text-muted-foreground">أيام الخصم</span>
+                <span className="text-sm text-text-muted">أيام الخصم</span>
                 <Input
-                  type="number" min={0} step="0.25" className="w-24" value={tier.deductionDays}
+                  type="number" min={0} step="0.25" className="w-24 border-border bg-surface text-text rounded-lg h-9 tabular-nums" value={tier.deductionDays}
                   onChange={(e) => setS((p) => {
                     const absentTiers = [...p.absentTiers];
                     absentTiers[i] = { ...absentTiers[i], deductionDays: Number(e.target.value) };
                     return { ...p, absentTiers };
                   })}
                 />
-                <span className="text-sm text-muted-foreground">({formatDayFraction(tier.deductionDays)} من اليوم)</span>
+                <span className="text-sm text-text-muted">({formatDayFraction(tier.deductionDays)} من اليوم)</span>
                 <Button
                   variant="ghost" size="icon" aria-label="حذف الشريحة"
-                  onClick={() => setS((p) => ({ ...p, absentTiers: p.absentTiers.filter((_, idx) => idx !== i) }))}
+                  onClick={() => setS((p) => ({ ...p, absentTiers: p.absentTiers.filter((_, idx) => idx !== i) }))} className="text-danger hover:bg-danger/10 rounded-lg p-2 transition-colors"
                 >
-                  <Trash2 className="h-4 w-4 text-destructive" />
+                  <Trash2 className="h-4 w-4 text-danger" />
                 </Button>
               </div>
             ))}
@@ -441,37 +445,37 @@ export default function AttendanceSettingsPage() {
       </Card>
 
       {/* ── ساعات الشاشة ────────────────────────────────────────────────── */}
-      <Card>
-        <CardHeader>
+      <Card className="min-w-0 rounded-2xl border border-border bg-surface text-text p-5">
+        <CardHeader className="p-0 pb-5">
           <CardTitle className="text-lg">ساعات الوجود على الشاشة (الشيفت المسائي)</CardTitle>
           <CardDescription>
             بتتحسب بالأكرم من الاتنين: دقايق التاب المفتوح والشاشة ظاهرة، أو دقايق الشغل الحقيقي.
             الهدف بيتفعّل لكل موظف على حدة من صفحة المستخدمين — الرقم هنا هو الافتراضي.
           </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-2">
+        <CardContent className="p-0 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <NumberField label="الهدف اليومي الافتراضي (ساعة)" value={s.defaultTargetHours} onChange={(v) => set('defaultTargetHours', v)} step={0.5} />
           <NumberField label="سماح النقص (دقيقة)" hint="النقص الأقل من كده مبيتخصمش." value={s.hoursShortfallGraceMinutes} onChange={(v) => set('hoursShortfallGraceMinutes', v)} />
         </CardContent>
       </Card>
 
       {/* ── مخالفات الرد ────────────────────────────────────────────────── */}
-      <Card>
-        <CardHeader>
+      <Card className="min-w-0 rounded-2xl border border-border bg-surface text-text p-5">
+        <CardHeader className="p-0 pb-5">
           <CardTitle className="text-lg">تأخير الرد على العملاء</CardTitle>
           <CardDescription>
             بيتحسب على المحادثات المسندة للموظف بس، والـAI مستثنى، وبس لو الموظف مسجّل حضور فعلاً.
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="flex items-center justify-between rounded-lg border p-4">
+        <CardContent className="p-0 space-y-4">
+          <div className="flex items-center justify-between rounded-xl border border-border bg-surface p-4">
             <div>
               <Label className="text-base">النظام شغّال</Label>
-              <p className="text-sm text-muted-foreground">التنبيه والتصعيد وتسجيل المخالفات.</p>
+              <p className="text-sm text-text-muted">التنبيه والتصعيد وتسجيل المخالفات.</p>
             </div>
             <Switch checked={s.slaEnabled} onCheckedChange={(v) => set('slaEnabled', v)} />
           </div>
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <NumberField label="تنبيه الموظف بعد (دقيقة)" value={s.slaWarnMinutes} onChange={(v) => set('slaWarnMinutes', v)} />
             <NumberField label="التصعيد للإدارة بعد (دقيقة)" value={s.slaEscalateMinutes} onChange={(v) => set('slaEscalateMinutes', v)} />
             <NumberField label="كل كام مخالفة = خصم واحد" value={s.slaViolationsPerPenalty} onChange={(v) => set('slaViolationsPerPenalty', v)} />
@@ -484,9 +488,9 @@ export default function AttendanceSettingsPage() {
               onChange={(e) => set('slaOwnerWhatsapp', e.target.value)}
               placeholder="+201029010778"
               dir="ltr"
-              className="max-w-xs"
+              className="max-w-xs border-border bg-surface text-text rounded-lg h-9 tabular-nums"
             />
-            <p className="text-xs text-muted-foreground mt-1">
+            <p className="text-xs text-text-muted mt-1">
               بيتبعت من رقم الحضور على واتساب. سيبه فاضي عشان يبقى إشعار داش بورد بس.
             </p>
           </div>
@@ -494,12 +498,12 @@ export default function AttendanceSettingsPage() {
       </Card>
 
       {/* ── الإجازات ────────────────────────────────────────────────────── */}
-      <Card>
-        <CardHeader>
+      <Card className="min-w-0 rounded-2xl border border-border bg-surface text-text p-5">
+        <CardHeader className="p-0 pb-5">
           <CardTitle className="text-lg">الإجازات</CardTitle>
           <CardDescription>الإجازة الأسبوعية العامة — وينفع تتخصّص لكل موظف من صفحة المستخدمين.</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-4">
+        <CardContent className="p-0 space-y-4">
           <div>
             <Label>الإجازة الأسبوعية</Label>
             <div className="flex flex-wrap gap-2 mt-2">
@@ -511,6 +515,7 @@ export default function AttendanceSettingsPage() {
                     type="button"
                     variant={on ? 'default' : 'outline'}
                     size="sm"
+                    className={on ? 'bg-primary text-white' : 'border border-border bg-surface text-text hover:bg-surface/80'}
                     onClick={() => toggleOffDay(day)}
                   >
                     {DAY_LABELS_AR[day]}
@@ -524,19 +529,19 @@ export default function AttendanceSettingsPage() {
             <Label>الأجازات الرسمية (مدفوعة — مفيش حضور ولا خصم)</Label>
             <div className="flex flex-wrap gap-2 mt-2">
               {s.holidays.map((h) => (
-                <span key={h} className="inline-flex items-center gap-1 rounded-full bg-muted px-3 py-1 text-sm">
-                  {h}
+                <span key={h} className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-3 py-1 text-sm text-text">
+                  <bdi className="tabular-nums">{h}</bdi>
                   <button
                     type="button"
                     onClick={() => set('holidays', s.holidays.filter((x) => x !== h))}
-                    className="text-destructive"
+                    className="text-danger ms-1.5"
                     aria-label={`حذف ${h}`}
                   >
                     ✕
                   </button>
                 </span>
               ))}
-              {s.holidays.length === 0 && <span className="text-sm text-muted-foreground">مفيش أجازات مسجّلة.</span>}
+              {s.holidays.length === 0 && <span className="text-sm text-text-muted">مفيش أجازات مسجّلة.</span>}
             </div>
             <div className="flex gap-2 mt-3 max-w-xs">
               <Input
@@ -545,7 +550,7 @@ export default function AttendanceSettingsPage() {
                   const v = e.target.value;
                   if (v && !s.holidays.includes(v)) set('holidays', [...s.holidays, v].sort());
                   e.target.value = '';
-                }}
+                }} className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
               />
             </div>
           </div>
@@ -553,44 +558,44 @@ export default function AttendanceSettingsPage() {
       </Card>
 
       {/* ── شرائح العمولة ───────────────────────────────────────────────── */}
-      <Card>
-        <CardHeader>
+      <Card className="min-w-0 rounded-2xl border border-border bg-surface text-text p-5">
+        <CardHeader className="p-0 pb-5">
           <CardTitle className="text-lg">شرائح العمولة (نظام «مرتب ثابت + عمولة»)</CardTitle>
           <CardDescription>
             كل مهمة بتاخد نسبة الشريحة اللي وقع فيها **ترتيبها** في الشهر — مش نسبة واحدة على الشهر كله.
             المهام قبل أول شريحة عمولتها صفر (مغطّاة بالمرتب الثابت). الأساس = صافي ربح المهمة بعد نصيبها من الإعلان.
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="p-0 space-y-3">
           <div>
             <Label className="text-sm">نظام حساب العمولة</Label>
             <select
               value={s.commissionMode}
               onChange={(e) => set('commissionMode', e.target.value as 'slab' | 'progressive')}
-              className="flex h-9 w-full max-w-xs rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              className="flex  w-full max-w-xs  border border-border px-3 py-1 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring border-border bg-surface text-text rounded-lg h-9 tabular-nums"
             >
               <option value="slab">شرايح (نسبة واحدة على الشهر كله)</option>
               <option value="progressive">تصاعدي (كل تاسك بنسبة شريحته)</option>
             </select>
-            <p className="text-xs text-muted-foreground mt-1">
+            <p className="text-xs text-text-muted mt-1">
               الشرايح هي النظام الحالي. الشهور قبل سبتمبر 2026 بتتحسب تصاعدي دايمًا مهما كان الاختيار ده.
             </p>
           </div>
 
           {s.commissionTiers.map((tier, i) => (
             <div key={i} className="flex items-center gap-2 flex-wrap">
-              <span className="text-sm text-muted-foreground">من مهمة</span>
+              <span className="text-sm text-text-muted">من مهمة</span>
               <Input
-                type="number" min={1} className="w-24" value={tier.fromTask}
+                type="number" min={1} className="w-24 border-border bg-surface text-text rounded-lg h-9 tabular-nums" value={tier.fromTask}
                 onChange={(e) => setS((p) => {
                   const commissionTiers = [...p.commissionTiers];
                   commissionTiers[i] = { ...commissionTiers[i], fromTask: Number(e.target.value) };
                   return { ...p, commissionTiers };
                 })}
               />
-              <span className="text-sm text-muted-foreground">لـ</span>
+              <span className="text-sm text-text-muted">لـ</span>
               <Input
-                type="number" min={1} className="w-24" placeholder="مفتوحة"
+                type="number" min={1} className="w-24 border-border bg-surface text-text rounded-lg h-9 tabular-nums" placeholder="مفتوحة"
                 value={tier.toTask ?? ''}
                 onChange={(e) => setS((p) => {
                   const commissionTiers = [...p.commissionTiers];
@@ -599,21 +604,21 @@ export default function AttendanceSettingsPage() {
                   return { ...p, commissionTiers };
                 })}
               />
-              <span className="text-sm text-muted-foreground">→</span>
+              <span className="text-sm text-text-muted">→</span>
               <Input
-                type="number" min={0} step="0.5" className="w-20" value={tier.percent}
+                type="number" min={0} step="0.5" className="w-20 border-border bg-surface text-text rounded-lg h-9 tabular-nums" value={tier.percent}
                 onChange={(e) => setS((p) => {
                   const commissionTiers = [...p.commissionTiers];
                   commissionTiers[i] = { ...commissionTiers[i], percent: Number(e.target.value) };
                   return { ...p, commissionTiers };
                 })}
               />
-              <span className="text-sm text-muted-foreground">%</span>
+              <span className="text-sm text-text-muted">%</span>
               <Button
                 variant="ghost" size="icon" aria-label="حذف الشريحة"
-                onClick={() => setS((p) => ({ ...p, commissionTiers: p.commissionTiers.filter((_, idx) => idx !== i) }))}
+                onClick={() => setS((p) => ({ ...p, commissionTiers: p.commissionTiers.filter((_, idx) => idx !== i) }))} className="text-danger hover:bg-danger/10 rounded-lg p-2 transition-colors"
               >
-                <Trash2 className="h-4 w-4 text-destructive" />
+                <Trash2 className="h-4 w-4 text-danger" />
               </Button>
             </div>
           ))}
@@ -627,7 +632,7 @@ export default function AttendanceSettingsPage() {
           >
             <Plus className="h-4 w-4" /> إضافة شريحة
           </Button>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-xs text-text-muted">
             لازم كل شريحة تبدأ بعد اللي قبلها بواحد بالظبط، والشريحة المفتوحة تكون الأخيرة — الحفظ هيرفض غير كده،
             لأن أي فجوة معناها مهام بتتدفع بنسبة غلط من غير ما يبان في أي شاشة.
           </p>
@@ -659,9 +664,9 @@ function NumberField({
         type="number"
         step={step ?? 1}
         value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
+        onChange={(e) => onChange(Number(e.target.value))} className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
       />
-      {hint && <p className="text-xs text-muted-foreground mt-1">{hint}</p>}
+      {hint && <p className="text-xs text-text-muted mt-1">{hint}</p>}
     </div>
   );
 }

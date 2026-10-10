@@ -1,12 +1,14 @@
 'use client';
 
+import { AttendanceNav } from '@/components/attendance/attendance-nav';
+
 import { useState, useEffect, useCallback } from 'react';
 import { useUser, useFirestore } from '@/firebase';
 import { collection, doc, getDocs, updateDoc, query, where, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { useRouter } from 'next/navigation';
 import { Loader2, Save, Calendar } from 'lucide-react';
+import { PageHeader, Section } from '@/components/ds';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -152,24 +154,17 @@ export default function ShiftsPage() {
   if (!user || userRole !== 'admin') return null;
 
   return (
-    <div className="max-w-6xl mx-auto space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
-            <Calendar className="h-6 w-6" />
+    <div className="min-w-0 w-full max-w-6xl mx-auto space-y-4 text-text">
+      <AttendanceNav />
+      <PageHeader title={<>
+            <Calendar className="inline-block h-6 w-6 me-2" />
             إدارة شيفتات المودريتور
-          </h1>
-          <p className="text-sm text-muted-foreground">حدّد مين شغّال صباحي ومين مسائي في كل يوم</p>
-        </div>
-      </div>
+          </>} description="حدّد مين شغّال صباحي ومين مسائي في كل يوم" />
 
       {/* Shift hours config */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">⏰ مواعيد الشيفتات</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="grid grid-cols-2 gap-3">
+      <Section title={<>⏰ مواعيد الشيفتات</>} className="min-w-0 rounded-2xl">
+        <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <Label className="text-xs">🌅 الصباحي — من</Label>
               <Input
@@ -177,7 +172,7 @@ export default function ShiftsPage() {
                 min={0} max={23}
                 value={config.morning.startHour}
                 onChange={(e) => setConfig((c) => ({ ...c, morning: { ...c.morning, startHour: Number(e.target.value) } }))}
-                className="h-9"
+                className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
               />
             </div>
             <div>
@@ -187,7 +182,7 @@ export default function ShiftsPage() {
                 min={0} max={24}
                 value={config.morning.endHour}
                 onChange={(e) => setConfig((c) => ({ ...c, morning: { ...c.morning, endHour: Number(e.target.value) } }))}
-                className="h-9"
+                className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
               />
             </div>
             <div>
@@ -197,7 +192,7 @@ export default function ShiftsPage() {
                 min={0} max={23}
                 value={config.evening.startHour}
                 onChange={(e) => setConfig((c) => ({ ...c, evening: { ...c.evening, startHour: Number(e.target.value) } }))}
-                className="h-9"
+                className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
               />
             </div>
             <div>
@@ -207,7 +202,7 @@ export default function ShiftsPage() {
                 min={0} max={24}
                 value={config.evening.endHour}
                 onChange={(e) => setConfig((c) => ({ ...c, evening: { ...c.evening, endHour: Number(e.target.value) } }))}
-                className="h-9"
+                className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
               />
             </div>
             <div>
@@ -217,7 +212,7 @@ export default function ShiftsPage() {
                 min={0} max={23}
                 value={config.night?.startHour ?? 0}
                 onChange={(e) => setConfig((c) => ({ ...c, night: { ...(c.night ?? { startHour: 0, endHour: 8 }), startHour: Number(e.target.value) } }))}
-                className="h-9"
+                className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
               />
             </div>
             <div>
@@ -227,11 +222,11 @@ export default function ShiftsPage() {
                 min={0} max={24}
                 value={config.night?.endHour ?? 8}
                 onChange={(e) => setConfig((c) => ({ ...c, night: { ...(c.night ?? { startHour: 0, endHour: 8 }), endHour: Number(e.target.value) } }))}
-                className="h-9"
+                className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <Label className="text-xs">⏱️ مهلة التصعيد (دقايق)</Label>
               <Input
@@ -239,7 +234,7 @@ export default function ShiftsPage() {
                 min={1} max={60}
                 value={config.escalationMinutes}
                 onChange={(e) => setConfig((c) => ({ ...c, escalationMinutes: Number(e.target.value) }))}
-                className="h-9"
+                className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
               />
             </div>
             <div>
@@ -249,7 +244,7 @@ export default function ShiftsPage() {
                 min={1} max={20}
                 value={config.adminAlertThreshold}
                 onChange={(e) => setConfig((c) => ({ ...c, adminAlertThreshold: Number(e.target.value) }))}
-                className="h-9"
+                className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
               />
             </div>
           </div>
@@ -257,28 +252,28 @@ export default function ShiftsPage() {
             {savingConfig ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}
             حفظ الإعدادات
           </Button>
-        </CardContent>
-      </Card>
+        </div>
+      </Section>
 
       {/* Schedule grid */}
-      <Card>
-        <CardHeader className="flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-base">📅 جدول المودريتور الأسبوعي</CardTitle>
+      <Section title={<>📅 جدول المودريتور الأسبوعي</>} className="min-w-0 rounded-2xl">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+
           <Button onClick={handleSave} disabled={saving} size="sm">
             {saving ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}
             حفظ الجدول
           </Button>
-        </CardHeader>
-        <CardContent className="overflow-x-auto">
+        </div>
+        <div className="min-w-0 max-w-full overflow-x-auto rounded-xl border border-border bg-surface">
           {moderators.length === 0 ? (
-            <p className="text-center text-sm text-muted-foreground py-8">مفيش مودريتور نشطين</p>
+            <p className="text-center text-sm text-text-muted py-8">مفيش مودريتور نشطين</p>
           ) : (
             <table className="min-w-full text-sm">
               <thead>
-                <tr className="border-b">
-                  <th className="text-right py-2 px-2 sticky right-0 bg-background">المودريتور</th>
+                <tr className="border-b border-border hover:bg-surface/60 transition-colors text-text">
+                  <th className="sticky right-0 z-10 bg-surface border-s border-border px-3 py-2 font-medium text-text text-start">المودريتور</th>
                   {DAYS_ORDERED.map((day) => (
-                    <th key={day} className="text-center py-2 px-1 min-w-[110px]">
+                    <th key={day} className="bg-surface/80 border-b border-border text-center py-2 px-1 text-xs font-semibold text-text-muted min-w-[110px]">
                       {DAY_LABELS_AR[day]}
                     </th>
                   ))}
@@ -286,15 +281,15 @@ export default function ShiftsPage() {
               </thead>
               <tbody>
                 {moderators.map((mod, idx) => (
-                  <tr key={mod.uid} className="border-b">
-                    <td className="py-2 px-2 font-medium sticky right-0 bg-background whitespace-nowrap">
+                  <tr key={mod.uid} className="border-b border-border hover:bg-surface/60 transition-colors text-text">
+                    <td className="sticky right-0 z-10 bg-surface border-s border-border px-3 py-2 font-medium text-text whitespace-nowrap">
                       {mod.name}
                     </td>
                     {DAYS_ORDERED.map((day) => (
                       <td key={day} className="py-1 px-1 text-center">
                         <div className="flex flex-col gap-1 items-center">
                           {SHIFTS.map((shift) => (
-                            <label key={shift} className="flex items-center gap-1 cursor-pointer text-[11px]">
+                            <label key={shift} className="flex items-center gap-1 cursor-pointer text-[11px] text-text hover:text-primary transition-colors">
                               <Switch
                                 checked={!!mod.schedule[day]?.[shift]}
                                 onCheckedChange={() => toggleCell(idx, day, shift)}
@@ -310,8 +305,8 @@ export default function ShiftsPage() {
               </tbody>
             </table>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </Section>
     </div>
   );
 }
