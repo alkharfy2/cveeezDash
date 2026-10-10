@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
+import { PageHeader, StatusBadge, fmtNumber } from '@/components/ds';
 import { settingsRiskFlags, worstLevel, type RiskFlag, type RiskLevel } from '@/lib/gateway/campaign-risk-rules';
 import { CAPTION_MAX_LENGTH, estimateMaxLength } from '@/lib/gateway/campaign-template';
 
@@ -57,14 +58,9 @@ const STATUS_LABEL: Record<string, string> = {
   draft: 'مسودة', ready: 'جاهزة', running: 'شغالة', paused: 'متوقفة',
   halted: 'وقفت أوتوماتيك', completed: 'خلصت', cancelled: 'ملغية',
 };
-const STATUS_COLOR: Record<string, string> = {
-  draft: 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300',
-  ready: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300',
-  running: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300',
-  paused: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300',
-  halted: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300',
-  completed: 'bg-cyan-100 text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-300',
-  cancelled: 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
+const statusVariantMap: Record<string, 'default' | 'success' | 'warning' | 'danger' | 'info'> = {
+  draft: 'default', ready: 'info', running: 'success', paused: 'warning',
+  halted: 'danger', completed: 'success', cancelled: 'default',
 };
 const EXCLUSION_LABEL: Record<string, string> = {
   group_or_broadcast: 'جروبات وقوايم بث',
@@ -126,11 +122,11 @@ interface Recipient {
 }
 
 const REC_STATUS: Record<string, { label: string; cls: string }> = {
-  pending: { label: 'في الطابور', cls: 'text-slate-500' },
-  sending: { label: 'بيتبعت…', cls: 'text-blue-600' },
-  sent: { label: 'اتبعت', cls: 'text-emerald-600' },
-  failed: { label: 'فشل', cls: 'text-red-600' },
-  skipped: { label: 'اتخطى', cls: 'text-amber-600' },
+  pending: { label: 'في الطابور', cls: 'text-text-muted' },
+  sending: { label: 'بيتبعت…', cls: 'text-info' },
+  sent: { label: 'اتبعت', cls: 'text-success' },
+  failed: { label: 'فشل', cls: 'text-danger' },
+  skipped: { label: 'اتخطى', cls: 'text-warning' },
 };
 const REC_FILTERS: Array<{ key: string; label: string }> = [
   { key: '', label: 'الكل' },
@@ -155,15 +151,15 @@ const SKIP_LABEL: Record<string, string> = {
 const LEVEL_UI: Record<RiskLevel, { dot: string; text: string; box: string }> = {
   ok: {
     dot: '🟢', text: 'مفيش علامات خطر',
-    box: 'border-emerald-200 bg-emerald-50/60 dark:border-emerald-900/40 dark:bg-emerald-950/20',
+    box: 'border-success/30 bg-success/10 text-text',
   },
   watch: {
     dot: '🟠', text: 'فيه علامات تستاهل انتباه',
-    box: 'border-amber-300 bg-amber-50 dark:border-amber-900/50 dark:bg-amber-950/30',
+    box: 'border-warning/30 bg-warning/10 text-text',
   },
   danger: {
     dot: '🔴', text: 'فيه خطر حظر — اقرا قبل ما تكمّل',
-    box: 'border-red-300 bg-red-50 dark:border-red-900/50 dark:bg-red-950/30',
+    box: 'border-danger/30 bg-danger/10 text-text',
   },
 };
 
@@ -562,46 +558,48 @@ export default function GatewayCampaignsPage() {
   const formLevel = worstLevel(settingsFlags);
 
   return (
-    <div className="space-y-4 p-4" dir="rtl">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Link href="/dashboard/whatsapp"><Button variant="ghost" size="sm"><ArrowLeft className="h-4 w-4" /></Button></Link>
-          <h1 className="text-lg font-bold">حملات البوابة</h1>
-          <Badge variant="outline" className="text-[11px]">أدمن فقط</Badge>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="destructive" size="sm" onClick={pauseAll} disabled={busy === 'all'}>
-            {busy === 'all' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pause className="h-4 w-4" />}
-            <span className="mr-1">إيقاف كل الحملات</span>
-          </Button>
-          <Button size="sm" onClick={() => (formOpen && !editing ? closeForm() : openCreate())}>
-            <Plus className="h-4 w-4" /><span className="mr-1">حملة جديدة</span>
-          </Button>
-        </div>
+    <div className="space-y-6 p-4 md:p-6 text-start text-text min-w-0 [&_button]:min-h-11" dir="rtl">
+      <div className="grid grid-cols-[auto_auto_1fr] items-center gap-2 sm:grid-cols-[auto_auto_auto_1fr] [&>header]:contents [&>header>div:first-child]:col-start-2 [&>header>div:first-child]:row-start-1">
+        <Link href="/dashboard/whatsapp"><Button variant="ghost" size="sm"><ArrowLeft className="h-4 w-4" /></Button></Link>
+        <PageHeader
+          title="حملات البوابة"
+          actions={
+            <div className="col-span-full flex flex-col gap-2 sm:col-span-1 sm:col-start-4 sm:row-start-1 sm:flex-row sm:justify-end [&>button]:w-full sm:[&>button]:w-auto">
+              <Button variant="destructive" size="sm" onClick={pauseAll} disabled={busy === 'all'}>
+                {busy === 'all' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pause className="h-4 w-4" />}
+                <span className="me-1">إيقاف كل الحملات</span>
+              </Button>
+              <Button size="sm" onClick={() => (formOpen && !editing ? closeForm() : openCreate())}>
+                <Plus className="h-4 w-4" /><span className="me-1">حملة جديدة</span>
+              </Button>
+            </div>
+          }
+        />
+        <Badge variant="outline" className="col-start-3 row-start-1 w-fit text-[11px]">أدمن فقط</Badge>
       </div>
 
-      <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-[12px] leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
-        <AlertTriangle className="ml-1 inline h-4 w-4" />
+      <div className="rounded-xl border border-warning/40 bg-warning/10 p-4 text-xs leading-relaxed text-text">
+        <AlertTriangle className="ms-1 inline h-4 w-4" />
         الحملات دي بتتبعت من <b>أرقام واتساب حقيقية</b> على بوابة غير رسمية. اللي بيحظر الرقم هو
         <b> البلاغات والبلوك والرسايل اللي محدش بيرد عليها</b> — مش السرعة بس. رسالة قصيرة بسؤال،
         بالنهار بس (10–21)، ≤ 30 رسالة/يوم للرقم، وراقب مؤشر الخطر تحت كل حملة. ابدأ دايمًا بعدد صغير وراقب 48 ساعة.
       </div>
 
-      {msg && <div className="rounded-lg bg-emerald-50 p-2 text-[12px] text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200">{msg}</div>}
-      {err && <div className="rounded-lg bg-red-50 p-2 text-[12px] text-red-800 dark:bg-red-950/30 dark:text-red-200">{err}</div>}
+      {msg && <div className="rounded-lg bg-success/10 p-2 text-[12px] text-success">{msg}</div>}
+      {err && <div className="rounded-lg bg-danger/10 p-2 text-[12px] text-danger">{err}</div>}
 
       {formOpen && (
-        <div className="space-y-4 rounded-lg border p-4">
+        <div className="space-y-4 rounded-2xl border border-border bg-surface p-5 shadow-sm">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold">{editing ? `تعديل: ${editing.name}` : 'حملة جديدة'}</h2>
             <Button size="sm" variant="ghost" onClick={closeForm}><X className="h-4 w-4" /></Button>
           </div>
 
           {editing && (
-            <div className="rounded-lg border border-cyan-300 bg-cyan-50 p-2 text-[11px] leading-relaxed text-cyan-900 dark:border-cyan-900/50 dark:bg-cyan-950/30 dark:text-cyan-200">
+            <div className="rounded-lg border border-info/30 bg-info/10 p-2 text-[11px] leading-relaxed text-info">
               {editingStarted ? (
                 <>
-                  الحملة دي بدأت: <b>{editing.stats.sent}</b> اتبعتلهم و<b>{editing.stats.pending}</b> مستنيين.
+                  الحملة دي بدأت: <b>{fmtNumber(editing.stats.sent)}</b> اتبعتلهم و<b>{fmtNumber(editing.stats.pending)}</b> مستنيين.
                   التعديل (النص، الأزرار، الصور، الألقاب، الإيقاع) بيطبّق على <b>المستنيين بس</b> — اللي اتبعتلهم مابيتلمسوش.
                   الجمهور مش بيتبني تاني (كان هيبعت تاني للي اتبعتلهم)، بس تقدر تشيل رقم.
                 </>
@@ -624,16 +622,16 @@ export default function GatewayCampaignsPage() {
                 <button
                   type="button"
                   onClick={() => setF({ source: 'gateway' })}
-                  className={`rounded-full border px-3 py-1 text-[12px] ${form.source === 'gateway' ? 'border-emerald-500 bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200' : 'border-slate-300 dark:border-slate-700'}`}
+                  className={`rounded-full border px-3 py-1 text-[12px] ${form.source === 'gateway' ? 'border-success bg-success/10 text-success' : 'border-border'}`}
                 >ناس كلّمت رقم البوابة</button>
                 <button
                   type="button"
                   onClick={() => setF({ source: 'official_first_contact' })}
-                  className={`rounded-full border px-3 py-1 text-[12px] ${form.source === 'official_first_contact' ? 'border-amber-500 bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200' : 'border-slate-300 dark:border-slate-700'}`}
+                  className={`rounded-full border px-3 py-1 text-[12px] ${form.source === 'official_first_contact' ? 'border-warning bg-warning/10 text-warning' : 'border-border'}`}
                 >⚠️ رسايل أولى — جمهور الرقم الرسمي</button>
               </div>
               {form.source === 'official_first_contact' && (
-                <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 p-2 text-[11px] leading-relaxed text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+                <div className="mt-2 rounded-lg border border-warning/30 bg-warning/10 p-2 text-[11px] leading-relaxed text-warning">
                   دول <b>عمرهم ما كلّموا رقم البوابة</b> — هيشوفوا رقم مجهول. ده أعلى سلوك
                   خطورة على الرقم. عشان كده:
                   <br />• سطر تعريف <b>إجباري</b> بيتحط قبل نصك (بيقول إحنا مين وإنهم كلمونا على الرسمي)
@@ -657,13 +655,13 @@ export default function GatewayCampaignsPage() {
                         key={l}
                         type="button"
                         onClick={() => setF({ removeLabels: removing ? form.removeLabels.filter((x) => x !== l) : [...form.removeLabels, l] })}
-                        className={`rounded-full border px-3 py-1 text-[12px] ${removing ? 'border-red-400 bg-red-50 text-red-700 line-through dark:bg-red-950/40 dark:text-red-300' : 'border-emerald-500 bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200'}`}
+                        className={`rounded-full border px-3 py-1 text-[12px] ${removing ? 'border-danger bg-danger/10 text-danger line-through' : 'border-success bg-success/10 text-success'}`}
                         title={removing ? 'هيتشال — اضغط تاني للتراجع' : 'اضغط عشان توقف الإرسال من الرقم ده'}
                       >{l}{removing ? ' — هيتشال' : ''}</button>
                     );
                   })}
                 </div>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="text-[11px] text-text-muted">
                   اضغط على رقم عشان توقف الإرسال منه (مستنيينه بيتخطوا). المستنيين مابيتنقلوش لرقم تاني عن قصد:
                   رسالة من رقم العميل عمره ما كلّمه = «رسالة أولى» وأخطر بكتير.
                 </p>
@@ -671,18 +669,18 @@ export default function GatewayCampaignsPage() {
             ) : (
               <>
                 <div className="mt-1 flex flex-wrap gap-2">
-                  {liveLabels.length === 0 && <span className="text-[12px] text-muted-foreground">مفيش أرقام شغالة</span>}
+                  {liveLabels.length === 0 && <span className="text-[12px] text-text-muted">مفيش أرقام شغالة</span>}
                   {liveLabels.map((l) => (
                     <button
                       key={l}
                       type="button"
                       onClick={() => setF({ labels: form.labels.includes(l) ? form.labels.filter((x) => x !== l) : [...form.labels, l] })}
-                      className={`rounded-full border px-3 py-1 text-[12px] ${form.labels.includes(l) ? 'border-emerald-500 bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-200' : 'border-slate-300 dark:border-slate-700'}`}
+                      className={`rounded-full border px-3 py-1 text-[12px] ${form.labels.includes(l) ? 'border-success bg-success/10 text-success' : 'border-border'}`}
                     >{l}</button>
                   ))}
                 </div>
                 {form.labels.length > 1 && (
-                  <p className="mt-1 text-[11px] text-muted-foreground">أكتر من رقم = عجلة دوارة: كل رسالة من رقم مختلف بالدور.</p>
+                  <p className="mt-1 text-[11px] text-text-muted">أكتر من رقم = عجلة دوارة: كل رسالة من رقم مختلف بالدور.</p>
                 )}
               </>
             )}
@@ -690,14 +688,14 @@ export default function GatewayCampaignsPage() {
 
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <label className="text-[12px] font-medium">العروض ({form.variants.length})</label>
+              <label className="text-[12px] font-medium">العروض ({fmtNumber(form.variants.length)})</label>
               {form.variants.length < 6 && (
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={() => setF({ variants: [...form.variants, { id: nextVariantId(form.variants), text: '', buttons: [], imageUrl: null }] })}
                 >
-                  <Plus className="h-3 w-3" /><span className="mr-1">عرض</span>
+                  <Plus className="h-3 w-3" /><span className="me-1">عرض</span>
                 </Button>
               )}
             </div>
@@ -705,10 +703,10 @@ export default function GatewayCampaignsPage() {
               const worst = estimateMaxLength({ id: v.id, text: v.text, buttons: v.buttons });
               const captionTooLong = !!v.imageUrl && worst > CAPTION_MAX_LENGTH;
               return (
-                <div key={v.id} className="space-y-2 rounded border p-2">
+                <div key={v.id} className="space-y-2 rounded border border-border p-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-medium text-muted-foreground">
-                      عرض {i + 1} · حتى ~{worst} حرف
+                    <span className="text-[11px] font-medium text-text-muted">
+                      عرض {fmtNumber(i + 1)} · حتى ~{fmtNumber(worst)} حرف
                     </span>
                     {form.variants.length > 1 && (
                       <Button size="sm" variant="ghost" onClick={() => setF({ variants: form.variants.filter((_, j) => j !== i) })}>
@@ -733,9 +731,9 @@ export default function GatewayCampaignsPage() {
                     {v.imageUrl ? (
                       <>
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={v.imageUrl} alt="" className="h-16 w-16 rounded border object-cover" />
+                        <img src={v.imageUrl} alt="" className="h-16 w-16 rounded border border-border object-cover" />
                         <Button size="sm" variant="ghost" onClick={() => updateVariant(i, { imageUrl: null })}>
-                          <X className="h-3 w-3" /><span className="mr-1 text-[11px]">شيل الصورة</span>
+                          <X className="h-3 w-3" /><span className="me-1 text-[11px]">شيل الصورة</span>
                         </Button>
                         {form.variants.length > 1 && (
                           <Button
@@ -748,7 +746,7 @@ export default function GatewayCampaignsPage() {
                         )}
                       </>
                     ) : (
-                      <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-dashed px-2 py-1 text-[11px] text-muted-foreground hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                      <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-border border-dashed px-2 py-1 text-[11px] text-text-muted hover:bg-surface">
                         {uploadingIdx === i ? <Loader2 className="h-3 w-3 animate-spin" /> : <ImagePlus className="h-3 w-3" />}
                         {uploadingIdx === i ? 'بيترفع…' : 'أضف صورة للعرض (JPG/PNG)'}
                         <input
@@ -766,20 +764,20 @@ export default function GatewayCampaignsPage() {
                     )}
                   </div>
                   {captionTooLong && (
-                    <div className="text-[11px] text-red-600">
-                      ⛔ مع الصورة النص بيبقى كابشن وحده الأقصى {CAPTION_MAX_LENGTH} حرف — العرض ده ممكن يوصل {worst}. قصّره.
+                    <div className="text-[11px] text-danger">
+                      ⛔ مع الصورة النص بيبقى كابشن وحده الأقصى {fmtNumber(CAPTION_MAX_LENGTH)} حرف — العرض ده ممكن يوصل {fmtNumber(worst)}. قصّره.
                     </div>
                   )}
 
                   {preview?.issues?.[v.id]?.map((iss, k) => (
-                    <div key={k} className={`text-[11px] ${iss.level === 'error' ? 'text-red-600' : 'text-amber-600'}`}>
+                    <div key={k} className={`text-[11px] ${iss.level === 'error' ? 'text-danger' : 'text-warning'}`}>
                       {iss.level === 'error' ? '⛔' : '⚠️'} {iss.message}
                     </div>
                   ))}
                 </div>
               );
             })}
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
+            <p className="text-[11px] leading-relaxed text-text-muted">
               <b>المتغيّرات:</b> <code>{'{{الاسم}}'}</code> و<code>{'{{اللقب}}'}</code> ·
               <b> بدائل:</b> <code>[أهلاً|إزيك]</code> بيختار واحد عشوائي لكل رسالة ·
               <b> بلوك اختياري:</b> <code>((يا {'{{الاسم}}'}))</code> بيتشال كله لو العميل مالوش اسم.
@@ -791,7 +789,7 @@ export default function GatewayCampaignsPage() {
             <label className="text-[12px] font-medium">الألقاب</label>
             <div className="mt-1 flex flex-wrap items-center gap-2">
               {form.salutations.map((s) => (
-                <span key={s} className="flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[12px] dark:bg-slate-800">
+                <span key={s} className="flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-[12px]">
                   {s}
                   <button type="button" onClick={() => setF({ salutations: form.salutations.filter((x) => x !== s) })}><X className="h-3 w-3" /></button>
                 </span>
@@ -811,7 +809,7 @@ export default function GatewayCampaignsPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
             <div>
               <label className="text-[11px] font-medium">أقصى عدد مستلمين</label>
               <Input
@@ -840,7 +838,7 @@ export default function GatewayCampaignsPage() {
                 value={Math.round(form.perNumberGap / 60)}
                 onChange={(e) => setF({ perNumberGap: Math.max(300, Number(e.target.value) * 60) })}
               />
-              <p className="mt-0.5 text-[10px] text-muted-foreground">دي المتحكم الحقيقي في السرعة</p>
+              <p className="mt-0.5 text-[10px] text-text-muted">دي المتحكم الحقيقي في السرعة</p>
             </div>
             <div>
               <label className="text-[11px] font-medium">من ساعة</label>
@@ -866,7 +864,7 @@ export default function GatewayCampaignsPage() {
             {!editingStarted && (
               <Button variant="outline" onClick={runPreview} disabled={previewing}>
                 {previewing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Eye className="h-4 w-4" />}
-                <span className="mr-1">احسب العدد وشوف المعاينة</span>
+                <span className="me-1">احسب العدد وشوف المعاينة</span>
               </Button>
             )}
             <Button
@@ -874,35 +872,35 @@ export default function GatewayCampaignsPage() {
               disabled={busy === 'save' || !form.name.trim() || (!editingStarted && form.labels.length === 0) || uploadingIdx !== null}
             >
               {busy === 'save' ? <Loader2 className="h-4 w-4 animate-spin" /> : editing ? <Pencil className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-              <span className="mr-1">{editing ? 'احفظ التعديل' : 'احفظ كمسودة'}</span>
+              <span className="me-1">{editing ? 'احفظ التعديل' : 'احفظ كمسودة'}</span>
             </Button>
           </div>
 
           {preview && (
-            <div className="space-y-3 rounded-lg border bg-slate-50 p-3 dark:bg-slate-900/40">
+            <div className="space-y-3 rounded-lg border border-border bg-surface p-3">
               <div className="flex flex-wrap items-center gap-3 text-[13px]">
-                <span className="flex items-center gap-1"><Users className="h-4 w-4" /> <b>{preview.total}</b> مستلم</span>
-                <span className="text-muted-foreground">من {preview.scanned} اتفحصوا</span>
-                <span className="text-muted-foreground">·  اسم صالح للنداء: <b>{preview.withNamePercent}%</b></span>
-                {estimatedDays && <span className="text-muted-foreground">·  هتخلص في ~<b>{estimatedDays}</b> يوم</span>}
+                <span className="flex items-center gap-1"><Users className="h-4 w-4" /> <b>{fmtNumber(preview.total)}</b> مستلم</span>
+                <span className="text-text-muted">من {fmtNumber(preview.scanned)} اتفحصوا</span>
+                <span className="text-text-muted">·  اسم صالح للنداء: <b>{fmtNumber(preview.withNamePercent)}%</b></span>
+                {estimatedDays && <span className="text-text-muted">·  هتخلص في ~<b>{fmtNumber(estimatedDays)}</b> يوم</span>}
               </div>
 
               <div className="flex flex-wrap gap-2 text-[11px]">
                 {Object.entries(preview.tiers).map(([k, v]) => (
-                  <span key={k} className="rounded bg-white px-2 py-0.5 dark:bg-slate-800">{TIER_LABEL[k] || k}: {v}</span>
+                  <span key={k} className="rounded bg-surface px-2 py-0.5">{TIER_LABEL[k] || k}: {fmtNumber(v)}</span>
                 ))}
               </div>
 
               {Object.entries(preview.excluded).some(([, v]) => v > 0) && (
-                <div className="text-[11px] text-muted-foreground">
+                <div className="text-[11px] text-text-muted">
                   <b>اتستثنى:</b>{' '}
                   {Object.entries(preview.excluded).filter(([, v]) => v > 0)
-                    .map(([k, v]) => `${EXCLUSION_LABEL[k] || k} (${v})`).join(' · ')}
+                    .map(([k, v]) => `${EXCLUSION_LABEL[k] || k} (${fmtNumber(v)})`).join(' · ')}
                 </div>
               )}
 
               {preview.warnings.map((w, i) => (
-                <div key={i} className="text-[11px] text-amber-600">⚠️ {w}</div>
+                <div key={i} className="text-[11px] text-warning">⚠️ {w}</div>
               ))}
 
               <div className="space-y-2">
@@ -910,12 +908,12 @@ export default function GatewayCampaignsPage() {
                 {preview.samples.map((s, i) => {
                   const img = form.variants.find((v) => v.id === s.variantId)?.imageUrl;
                   return (
-                    <div key={i} className="rounded-lg bg-emerald-50 p-2 text-[12px] leading-relaxed dark:bg-emerald-950/20">
-                      <div className="mb-1 text-[10px] text-muted-foreground">
-                        {TIER_LABEL[s.tier] || s.tier} · {s.usedName ? 'باسم العميل' : 'من غير اسم'} · {s.length} حرف{img ? ' · بصورة' : ''}
+                    <div key={i} className="rounded-lg bg-success/10 p-2 text-[12px] leading-relaxed">
+                      <div className="mb-1 text-[10px] text-text-muted">
+                        {TIER_LABEL[s.tier] || s.tier} · {s.usedName ? 'باسم العميل' : 'من غير اسم'} · {fmtNumber(s.length)} حرف{img ? ' · بصورة' : ''}
                       </div>
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      {img && <img src={img} alt="" className="mb-1 max-h-40 rounded border object-contain" />}
+                      {img && <img src={img} alt="" className="mb-1 max-h-40 rounded border border-border object-contain" />}
                       <div className="whitespace-pre-wrap">{s.text}</div>
                     </div>
                   );
@@ -929,7 +927,7 @@ export default function GatewayCampaignsPage() {
       {loading ? (
         <div className="flex h-40 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin" /></div>
       ) : campaigns.length === 0 ? (
-        <div className="rounded-lg border p-8 text-center text-[13px] text-muted-foreground">
+        <div className="rounded-lg border border-border p-8 text-center text-[13px] text-text-muted">
           <MessageSquare className="mx-auto mb-2 h-8 w-8 opacity-40" />
           مفيش حملات لسه
         </div>
@@ -943,16 +941,16 @@ export default function GatewayCampaignsPage() {
             const hasImage = !!c.imageUrl || c.variants.some((v) => v.imageUrl);
             const editable = ['draft', 'ready', 'paused', 'halted'].includes(c.status);
             return (
-              <div key={c.id} className="rounded-lg border p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+              <div key={c.id} className="rounded-2xl border border-border bg-surface p-5 shadow-sm space-y-3 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-[13px] font-semibold">{c.name}</span>
-                    <Badge className={`text-[10px] ${STATUS_COLOR[c.status] || ''}`}>{STATUS_LABEL[c.status] || c.status}</Badge>
+                    <span className="text-base font-bold text-text break-words">{c.name}</span>
+                    <StatusBadge label={STATUS_LABEL[c.status] || c.status} variant={statusVariantMap[c.status] || 'default'} />
                     {r && (
                       <button
                         type="button"
                         onClick={() => setRiskOpen((m) => ({ ...m, [c.id]: !showRisk }))}
-                        className="flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px]"
+                        className="flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[10px]"
                         title="مؤشر خطر الحظر"
                       >
                         <ShieldAlert className="h-3 w-3" />
@@ -960,7 +958,7 @@ export default function GatewayCampaignsPage() {
                         {showRisk ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                       </button>
                     )}
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-[11px] text-text-muted">
                       {c.audience.numberLabels.join('، ')} {c.mode === 'rotate' && '· عجلة دوارة'}
                       {hasImage && ' · 🖼️ بصورة'}
                       {c.audience.source === 'official_first_contact' && ' · رسايل أولى'}
@@ -970,32 +968,32 @@ export default function GatewayCampaignsPage() {
                     {(c.status === 'draft' || c.status === 'ready') && (
                       <Button size="sm" variant="outline" onClick={() => act(c, 'build')} disabled={busy === c.id}>
                         {busy === c.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Hammer className="h-3 w-3" />}
-                        <span className="mr-1">ابنِ المستلمين</span>
+                        <span className="me-1">ابنِ المستلمين</span>
                       </Button>
                     )}
                     {c.status === 'ready' && (
                       <Button size="sm" onClick={() => act(c, 'running')} disabled={busy === c.id}>
-                        <Play className="h-3 w-3" /><span className="mr-1">شغّل</span>
+                        <Play className="h-3 w-3" /><span className="me-1">شغّل</span>
                       </Button>
                     )}
                     {c.status === 'running' && (
                       <>
                         <Button size="sm" variant="outline" onClick={() => act(c, 'paused')} disabled={busy === c.id}>
-                          <Pause className="h-3 w-3" /><span className="mr-1">وقّف</span>
+                          <Pause className="h-3 w-3" /><span className="me-1">وقّف</span>
                         </Button>
                         <Button size="sm" variant="outline" onClick={() => pauseAndEdit(c)} disabled={busy === c.id}>
-                          <Pencil className="h-3 w-3" /><span className="mr-1">وقّف وعدّل</span>
+                          <Pencil className="h-3 w-3" /><span className="me-1">وقّف وعدّل</span>
                         </Button>
                       </>
                     )}
                     {(c.status === 'paused' || c.status === 'halted') && (
                       <Button size="sm" onClick={() => act(c, 'running')} disabled={busy === c.id}>
-                        <Play className="h-3 w-3" /><span className="mr-1">استأنف</span>
+                        <Play className="h-3 w-3" /><span className="me-1">استأنف</span>
                       </Button>
                     )}
                     {editable && (
                       <Button size="sm" variant="outline" onClick={() => openEdit(c)} disabled={busy === c.id}>
-                        <Pencil className="h-3 w-3" /><span className="mr-1">عدّل</span>
+                        <Pencil className="h-3 w-3" /><span className="me-1">عدّل</span>
                       </Button>
                     )}
                     {c.status !== 'completed' && c.status !== 'cancelled' && (
@@ -1007,7 +1005,7 @@ export default function GatewayCampaignsPage() {
                 </div>
 
                 {c.haltedReason && c.status === 'halted' && (
-                  <div className="mt-2 rounded bg-red-50 p-2 text-[11px] text-red-700 dark:bg-red-950/30 dark:text-red-300">
+                  <div className="mt-2 rounded bg-danger/10 p-2 text-[11px] text-danger">
                     ⛔ {c.haltedReason}
                   </div>
                 )}
@@ -1015,14 +1013,14 @@ export default function GatewayCampaignsPage() {
                 {/* ليه الحملة واقفة؟ من غير السطر ده، حملة مضبوطة غلط بتفضل
                     «شغالة» بصفر إرسال لساعات والواجهة مش بتقول أي حاجة. */}
                 {c.status === 'running' && c.lastTickReason && (
-                  <div className="mt-2 text-[11px] text-muted-foreground">
+                  <div className="mt-2 text-[11px] text-text-muted">
                     آخر محاولة: {TICK_REASON_LABEL[c.lastTickReason] || describeTickReason(c.lastTickReason)}
                   </div>
                 )}
 
                 {!!c.editCount && (
-                  <div className="mt-1 text-[10px] text-muted-foreground">
-                    اتعدّلت {c.editCount} مرة — آخر مرة {fmtTime(c.editedAt)}{c.editedByName ? ` بواسطة ${c.editedByName}` : ''}
+                  <div className="mt-1 text-[10px] text-text-muted">
+                    اتعدّلت {fmtNumber(c.editCount)} مرة — آخر مرة {fmtTime(c.editedAt)}{c.editedByName ? ` بواسطة ${c.editedByName}` : ''}
                   </div>
                 )}
 
@@ -1030,24 +1028,24 @@ export default function GatewayCampaignsPage() {
 
                 {c.stats.total > 0 && (
                   <>
-                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-                      <div className="h-full bg-emerald-500" style={{ width: `${pctDone}%` }} />
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-border">
+                      <div className="h-full bg-success transition-all duration-300" style={{ width: `${pctDone}%` }} />
                     </div>
-                    <div className="mt-1 flex flex-wrap gap-3 text-[11px] text-muted-foreground">
-                      <span className="flex items-center gap-1"><Send className="h-3 w-3" /> اتبعت {c.stats.sent}</span>
-                      <span>مستني {c.stats.pending}</span>
-                      <span>اتخطى {c.stats.skipped}</span>
-                      {c.stats.failed > 0 && <span className="text-red-600">فشل {c.stats.failed}</span>}
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-text-muted [&>span]:rounded-full [&>span]:border [&>span]:border-border [&>span]:bg-surface [&>span]:px-2 [&>span]:py-1">
+                      <span className="flex items-center gap-1"><Send className="h-3 w-3" /> اتبعت {fmtNumber(c.stats.sent)}</span>
+                      <span>مستني {fmtNumber(c.stats.pending)}</span>
+                      <span>اتخطى {fmtNumber(c.stats.skipped)}</span>
+                      {c.stats.failed > 0 && <span className="text-danger">فشل {fmtNumber(c.stats.failed)}</span>}
                       {c.stats.sent > 0 && (
-                        <span className={c.stats.replied / c.stats.sent < 0.03 ? 'text-amber-600' : 'text-emerald-600'}>
-                          رد {c.stats.replied} ({pct(c.stats.replied, c.stats.sent)})
+                        <span className={c.stats.replied / c.stats.sent < 0.03 ? 'text-warning' : 'text-success'}>
+                          رد {fmtNumber(c.stats.replied)} ({pct(c.stats.replied, c.stats.sent)})
                         </span>
                       )}
-                      <span>من {c.stats.total}</span>
+                      <span>من {fmtNumber(c.stats.total)}</span>
                       <button
                         type="button"
                         onClick={() => toggleRecipients(c.id)}
-                        className="text-cyan-600 underline-offset-2 hover:underline dark:text-cyan-400"
+                        className="text-info underline-offset-2 hover:underline"
                       >
                         {openId === c.id ? 'إخفاء المستلمين' : 'مين اتبعتله؟'}
                       </button>
@@ -1056,69 +1054,69 @@ export default function GatewayCampaignsPage() {
                 )}
 
                 {openId === c.id && (
-                  <div className="mt-3 rounded-lg border bg-slate-50 dark:bg-slate-900/40">
-                    <div className="flex flex-wrap gap-1 border-b p-2">
+                  <div className="mt-3 rounded-xl border border-border bg-surface min-w-0">
+                    <div className="flex flex-wrap gap-1 border-b border-border p-2">
                       {REC_FILTERS.map((f) => (
                         <button
                           key={f.key || 'all'}
                           type="button"
                           onClick={() => { setRecFilter(f.key); loadRecipients(c.id, f.key); }}
-                          className={`rounded-full px-2 py-0.5 text-[11px] ${recFilter === f.key ? 'bg-cyan-600 text-white' : 'bg-white dark:bg-slate-800'}`}
+                          className={`rounded-full px-2 py-0.5 text-[11px] ${recFilter === f.key ? 'bg-primary text-primary-foreground' : 'bg-surface'}`}
                         >{f.label}</button>
                       ))}
                     </div>
                     {recLoading ? (
                       <div className="flex h-20 items-center justify-center"><Loader2 className="h-5 w-5 animate-spin" /></div>
                     ) : recipients.length === 0 ? (
-                      <div className="p-3 text-center text-[12px] text-muted-foreground">مفيش مستلمين</div>
+                      <div className="p-3 text-center text-[12px] text-text-muted">مفيش مستلمين</div>
                     ) : (
-                      <div className="max-h-[420px] overflow-y-auto">
-                        <table className="w-full text-[11px]">
-                          <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800">
-                            <tr className="text-right">
-                              <th className="p-2 font-medium">الاسم</th>
-                              <th className="p-2 font-medium">الرقم</th>
-                              <th className="p-2 font-medium">من</th>
-                              <th className="p-2 font-medium">الحالة</th>
-                              <th className="p-2 font-medium">العرض</th>
-                              <th className="p-2 font-medium">الوقت</th>
-                              <th className="p-2 font-medium"></th>
+                      <div className="max-h-[420px] overflow-y-auto overflow-x-auto rounded-xl border border-border bg-surface">
+                        <table className="w-full text-start text-xs [&_th]:whitespace-nowrap [&_td]:whitespace-nowrap">
+                          <thead className="sticky top-0 z-10 bg-surface border-b border-border text-xs font-bold text-text-muted">
+                            <tr className="text-start">
+                              <th className="p-2 text-start font-bold">الاسم</th>
+                              <th className="p-2 text-start font-bold">الرقم</th>
+                              <th className="p-2 text-start font-bold">من</th>
+                              <th className="p-2 text-start font-bold">الحالة</th>
+                              <th className="p-2 text-start font-bold">العرض</th>
+                              <th className="p-2 text-start font-bold">الوقت</th>
+                              <th className="p-2 text-start font-bold"></th>
                             </tr>
                           </thead>
                           <tbody>
                             {recipients.map((rc) => (
-                              <tr key={rc.id} className="border-t border-slate-200 dark:border-slate-800">
+                              <tr key={rc.id} className="border-b border-border hover:bg-surface/80 transition-colors text-xs">
                                 <td className="p-2">
-                                  {rc.name || <span className="text-muted-foreground">بلا اسم</span>}
-                                  {rc.repliedAt && <span className="mr-1 text-emerald-600" title="رد">💬</span>}
-                                  {rc.stoppedAt && <span className="mr-1 text-red-600" title="قال قف">✋</span>}
+                                  {rc.name || <span className="text-text-muted">بلا اسم</span>}
+                                  {rc.repliedAt && <span className="me-1 text-success" title="رد">💬</span>}
+                                  {rc.stoppedAt && <span className="me-1 text-danger" title="قال قف">✋</span>}
                                 </td>
                                 {/* مفيش رقم = عميل واتساب مش كاشف رقمه (عنوان lid) —
                                     الإرسال بيشتغل عادي، بس الرقم نفسه مش متاح لينا. */}
-                                <td className="p-2 font-mono text-[10px] text-muted-foreground" dir="ltr">
+                                <td className="p-2 font-mono text-xs text-text-muted" dir="ltr">
                                   {rc.phone || '—'}
                                 </td>
-                                <td className="p-2 text-muted-foreground">{rc.numberLabel || '—'}</td>
+                                <td className="p-2 text-text-muted">{rc.numberLabel || '—'}</td>
                                 <td className={`p-2 ${REC_STATUS[rc.status]?.cls || ''}`}>
                                   {REC_STATUS[rc.status]?.label || rc.status}
-                                  {rc.status === 'sent' && rc.deliveryState === 'delivered' && <span className="mr-1 text-emerald-600" title="وصلت للجهاز">✓✓</span>}
+                                  {rc.status === 'sent' && rc.deliveryState === 'delivered' && <span className="me-1 text-success" title="وصلت للجهاز">✓✓</span>}
                                   {rc.status === 'sent' && rc.deliveryState === 'undelivered' && (
-                                    <span className="block text-[10px] text-red-500">علامة واحدة بعد 12 ساعة — غالبًا بلوك</span>
+                                    <span className="block text-[10px] text-danger">علامة واحدة بعد 12 ساعة — غالبًا بلوك</span>
                                   )}
                                   {rc.skipReason && (
-                                    <span className="block text-[10px] text-muted-foreground">
+                                    <span className="block text-[10px] text-text-muted">
                                       {SKIP_LABEL[rc.skipReason] || rc.skipReason}
                                     </span>
                                   )}
-                                  {rc.error && <span className="block text-[10px] text-red-500">{rc.error.slice(0, 60)}</span>}
+                                  {rc.error && <span className="block text-[10px] text-danger">{rc.error.slice(0, 60)}</span>}
                                 </td>
-                                <td className="p-2">{rc.variantIndex + 1}</td>
-                                <td className="p-2 text-muted-foreground">{fmtTime(rc.sentAt)}</td>
+                                <td className="p-2">{fmtNumber(rc.variantIndex + 1)}</td>
+                                <td className="p-2 text-text-muted">{fmtTime(rc.sentAt)}</td>
                                 <td className="p-2">
                                   {rc.conversationId && (
                                     <Link
                                       href={`/dashboard/whatsapp?conversation=${encodeURIComponent(rc.conversationId)}`}
-                                      className="text-cyan-600 hover:underline dark:text-cyan-400"
+                                      className="text-info hover:underline"
                                     >
                                       افتح المحادثة
                                     </Link>
@@ -1129,7 +1127,7 @@ export default function GatewayCampaignsPage() {
                           </tbody>
                         </table>
                         {recipients.length >= 100 && (
-                          <div className="p-2 text-center text-[10px] text-muted-foreground">
+                          <div className="p-2 text-center text-[10px] text-text-muted">
                             بيعرض أول 100 صف
                           </div>
                         )}
@@ -1155,13 +1153,13 @@ export default function GatewayCampaignsPage() {
  */
 function RiskPanel({ risk }: { risk: CampaignRisk }) {
   return (
-    <div className={`mt-2 space-y-2 rounded-lg border p-2 text-[11px] ${LEVEL_UI[risk.level].box}`}>
+    <div className={`mt-2 space-y-3 rounded-xl border p-4 text-xs ${LEVEL_UI[risk.level].box}`}>
       <div className="font-medium">{LEVEL_UI[risk.level].dot} مؤشر خطر الحظر: {LEVEL_UI[risk.level].text}</div>
       {risk.numbers.length > 0 && (
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[520px]">
-            <thead>
-              <tr className="text-right text-muted-foreground">
+        <div className="overflow-x-auto rounded-xl border border-border bg-surface">
+          <table className="w-full min-w-[520px] text-start text-xs">
+            <thead className="bg-surface border-b border-border text-text-muted">
+              <tr className="text-start text-text-muted">
                 <th className="p-1 font-medium">الرقم</th>
                 <th className="p-1 font-medium">الحالة</th>
                 <th className="p-1 font-medium">اتبعت</th>
@@ -1175,16 +1173,16 @@ function RiskPanel({ risk }: { risk: CampaignRisk }) {
               {risk.numbers.map((n) => {
                 const checked = n.stats.delivered + n.stats.undelivered;
                 return (
-                  <tr key={n.key} className={`border-t border-black/5 dark:border-white/10 ${n.removed ? 'opacity-50' : ''}`}>
+                  <tr key={n.key} className={`border-t border-border ${n.removed ? 'opacity-50' : ''}`}>
                     <td className="p-1 font-medium">{LEVEL_UI[n.level].dot} {n.label}{n.removed ? ' (اتشال)' : ''}</td>
-                    <td className={`p-1 ${n.status && n.status !== 'WORKING' ? 'font-medium text-red-600' : ''}`}>
+                    <td className={`p-1 ${n.status && n.status !== 'WORKING' ? 'font-medium text-danger' : ''}`}>
                       {n.status === 'WORKING' ? 'شغال' : n.status || '—'}
                     </td>
-                    <td className="p-1">{n.stats.sent}</td>
-                    <td className="p-1">{n.stats.replied} ({pct(n.stats.replied, n.stats.sent)})</td>
-                    <td className="p-1">{checked ? `${n.stats.undelivered}/${checked} (${pct(n.stats.undelivered, checked)})` : '—'}</td>
-                    <td className="p-1">{n.stats.stops}</td>
-                    <td className="p-1">{n.todayAutomatedSends}</td>
+                    <td className="p-1">{fmtNumber(n.stats.sent)}</td>
+                    <td className="p-1">{fmtNumber(n.stats.replied)} ({pct(n.stats.replied, n.stats.sent)})</td>
+                    <td className="p-1">{checked ? `${fmtNumber(n.stats.undelivered)}/${fmtNumber(checked)} (${pct(n.stats.undelivered, checked)})` : '—'}</td>
+                    <td className="p-1">{fmtNumber(n.stats.stops)}</td>
+                    <td className="p-1">{fmtNumber(n.todayAutomatedSends)}</td>
                   </tr>
                 );
               })}
@@ -1198,14 +1196,14 @@ function RiskPanel({ risk }: { risk: CampaignRisk }) {
             <div key={f.code}>{f.level === 'danger' ? '🔴' : '🟠'} <b>رقم {n.label}:</b> {f.message}</div>
           ))}
           {!!n.pendingWhileDown && (
-            <div>⏸️ <b>رقم {n.label}:</b> {n.pendingWhileDown} مستلم مستنيين عليه ومش هيتبعتلهم لحد ما يرجع — أو شيله من الحملة بـ«عدّل».</div>
+            <div>⏸️ <b>رقم {n.label}:</b> {fmtNumber(n.pendingWhileDown)} مستلم مستنيين عليه ومش هيتبعتلهم لحد ما يرجع — أو شيله من الحملة بـ«عدّل».</div>
           )}
         </div>
       ))}
       {risk.settings.map((f) => (
         <div key={f.code}>{f.level === 'danger' ? '🔴' : '🟠'} <b>الإعدادات:</b> {f.message}</div>
       ))}
-      <div className="text-[10px] text-muted-foreground">
+      <div className="text-[10px] text-text-muted">
         الحملة بتقف لوحدها لو: رقم خرج من واتساب وسطها · رقم وصل 10% «مـوصلتش» (على 40 مفحوصين) · 120 رسالة من غير ولا رد · 2% قالوا «قف» — كله محسوب من آخر استئناف.
       </div>
     </div>
