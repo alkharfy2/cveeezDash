@@ -1,5 +1,6 @@
 'use client';
 
+import { MoneyText } from '@/components/ds';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -339,11 +340,11 @@ export default function MyTasksPage() {
             </div>
             <div className="p-3 sm:p-4 rounded-lg border bg-muted/50">
               <p className="text-sm text-muted-foreground">إجمالي الإيرادات (وفق التصفية)</p>
-              <p className="text-2xl font-bold mt-1">{financialTotals.total} EGP</p>
+              <p className="text-2xl font-bold mt-1"><MoneyText amount={Math.round(financialTotals.total)} /></p>
             </div>
             <div className="p-3 sm:p-4 rounded-lg border bg-muted/50">
               <p className="text-sm text-muted-foreground">المتبقي (وفق التصفية)</p>
-              <p className="text-2xl font-bold mt-1">{financialTotals.remaining} EGP</p>
+              <p className="text-2xl font-bold mt-1"><MoneyText amount={Math.round(financialTotals.remaining)} /></p>
             </div>
           </CardContent>
         </Card>
@@ -354,11 +355,11 @@ export default function MyTasksPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="p-3 sm:p-4 rounded-lg border bg-muted/50">
               <p className="text-sm text-muted-foreground">إجمالي المبالغ (وفق التصفية)</p>
-              <p className="text-2xl font-bold mt-1">{financialTotals.total} EGP</p>
+              <p className="text-2xl font-bold mt-1"><MoneyText amount={Math.round(financialTotals.total)} /></p>
             </div>
             <div className="p-3 sm:p-4 rounded-lg border bg-muted/50">
               <p className="text-sm text-muted-foreground">المتبقي (وفق التصفية)</p>
-              <p className="text-2xl font-bold mt-1">{financialTotals.remaining} EGP</p>
+              <p className="text-2xl font-bold mt-1"><MoneyText amount={Math.round(financialTotals.remaining)} /></p>
             </div>
           </div>
         </CardContent>
