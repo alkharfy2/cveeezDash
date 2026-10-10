@@ -4,7 +4,7 @@ import type { ScorecardInput } from '../scorecard';
 import { statementDuplicates, taskCollected, orderCollected } from '../statement-money';
 import { classifyRefunds } from './refunds';
 import { getAdminDb } from '../../firebase-admin';
-import { cycleBounds, cycleYmds, workingDays } from '../cycle';
+import { cycleBounds, cycleYmds, workingDays, TEAM_READ_CAP } from '../cycle';
 import { aggregateDaily } from '../aggregate';
 import type { Daily } from './processor';
 import { scorecard } from '../scorecard';
@@ -66,14 +66,14 @@ async function readStatementCycle(cycle: string) {
     bounded(db.collection('kpi_daily').where('cycleKey', '==', cycle)),
     bounded(db.collection('pr_contacts').where('contactedAt', '>=', new Date(b.startMs)).where('contactedAt', '<', new Date(b.endMs))),
     bounded(db.collection('pr_contacts').where('agreement.decidedAt', '>=', new Date(b.startMs)).where('agreement.decidedAt', '<', new Date(b.endMs))),
-    db.collection('users').where('role', '==', 'moderator').limit(33).get(),
+    db.collection('users').where('role', '==', 'moderator').limit(TEAM_READ_CAP + 1).get(),
     db.collection('salaries').doc(cycle).get(),
     bounded(db.collection('payroll_entries').where('cycleKey', '==', cycle)),
     bounded(db.collection('payroll_entries').where('monthKey', 'in', months)),
     getAttendanceSettings(),
     bounded(db.collection('refunds').where('appliesToCycle', '==', cycle)),
   ]);
-  if (users.docs.length > 32) throw new RangeError('الفريق تجاوز حد القراءة (32 موظفة)');
+  if (users.docs.length > TEAM_READ_CAP) throw new RangeError('الفريق تجاوز حد القراءة (' + TEAM_READ_CAP + ' موظفة)');
   // Use the existing uid/approved index; never scan every approved statement.
   const approvedByUser = await Promise.all(users.docs.map(d => bounded(db.collection('payroll_statements').where('uid', '==', d.id).where('approved', '==', true), 500)));
   const approved = { docs: approvedByUser.flatMap(s => s.docs) };

@@ -40,6 +40,7 @@ const requireMock = (name: string) => {
   if (name === '@/lib/firebase-admin') return { getAdminDb: () => ({ collection: (name: string) => new Query(name) }) };
   if (name === '@/lib/access/capabilities') return { can: (access: typeof actor.access) => access.grants.includes('academy.manage') };
   if (name === '@/lib/kpi/server/scorecard-sources') return { invalidateStatementCycle: () => {} };
+  if (name === '@/lib/kpi/cycle') return { TEAM_READ_CAP: 200 };
   if (name === '@/lib/kpi/assessments') return { assessmentManager };
   if (name === '@/lib/kpi/server/course-assessment') return { recordCourseResult };
   if (name === 'zod') return require('zod');

@@ -4,6 +4,8 @@ import type { DayOfWeek } from '../shift-types';
 // Set to the real deployment date when assignment logging goes live.
 export const ASSIGNMENT_LOG_SINCE = '2026-10-08';
 export const KPI_EPOCH_MS = businessStartOfDayMsForYmd('2026-10-01');
+/** Ceiling for "every moderator account" reads (active + deactivated). 32 broke production on Oct-10. */
+export const TEAM_READ_CAP = 200;
 export function nextYmd(ymd: string, days = 1): string {
   const d = new Date(ymd + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() + days);

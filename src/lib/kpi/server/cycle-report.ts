@@ -2,7 +2,7 @@ import { assessmentManager } from '../assessments';
 import { closedCycleVersion } from './cycle-store';
 import { can } from '@/lib/access/capabilities';
 import { getAdminDb } from '../../firebase-admin';
-import { cycleBounds } from '../cycle';
+import { cycleBounds, TEAM_READ_CAP } from '../cycle';
 import { aggregateDaily } from '../aggregate';
 import type { Daily, ReplyEvent, TeamCounters } from './processor';
 
@@ -25,8 +25,8 @@ export async function cycleReport(cycle: string, viewer: {
 }
 async function liveCycleReport(cycle: string, viewer: { uid: string; role: string; access?: import('@/lib/access/capabilities').AccessConfig }, detailUid?: string) {
   const db = getAdminDb();
-  const users = (assessmentManager(viewer) && can(viewer.access ?? viewer, 'kpi.viewTeam')) ? (await db.collection('users').where('role', '==', 'moderator').limit(33).get()).docs : [];
-  if (users.length > 32) throw new RangeError('حد الفريق 32 موظفة');
+  const users = (assessmentManager(viewer) && can(viewer.access ?? viewer, 'kpi.viewTeam')) ? (await db.collection('users').where('role', '==', 'moderator').limit(TEAM_READ_CAP + 1).get()).docs : [];
+  if (users.length > TEAM_READ_CAP) throw new RangeError('حد الفريق ' + TEAM_READ_CAP + ' موظفة');
   const cycleRows = db.collection('kpi_daily').where('cycleKey', '==', cycle).limit(2001);
   const snapshot = await ((assessmentManager(viewer) && can(viewer.access ?? viewer, 'kpi.viewTeam')) ? cycleRows : cycleRows.where('uid', '==', viewer.uid)).get();
   if (snapshot.docs.length > 2000) throw new RangeError('ملخص الدورة تجاوز حد القراءة');

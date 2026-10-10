@@ -1,5 +1,5 @@
 import type { Firestore, Transaction, DocumentData } from 'firebase-admin/firestore';
-import { cycleBounds } from '../cycle';
+import { cycleBounds, TEAM_READ_CAP } from '../cycle';
 
 export type CycleState = 'open' | 'closing' | 'closed';
 export async function assertCycleWritable(tx: Transaction, db: Firestore, cycle: string) {
@@ -18,8 +18,8 @@ export async function closedCycleVersion(db: Firestore, cycle: string): Promise<
   if (state.state !== 'closed') return null;
   const version = await db.collection('kpi_cycle').doc(cycle).collection('versions').doc(state.versionId).get();
   if (!version.exists) throw new RangeError('نسخة الدورة المقفولة غير موجودة');
-  const employees = await version.ref.collection('employees').limit(33).get();
-  if (employees.docs.length > 32) throw new RangeError('نسخة الدورة تجاوزت 32 موظفة');
+  const employees = await version.ref.collection('employees').limit(TEAM_READ_CAP + 1).get();
+  if (employees.docs.length > TEAM_READ_CAP) throw new RangeError('نسخة الدورة تجاوزت ' + TEAM_READ_CAP + ' موظفة');
   const data = version.data()!;
   const rows = employees.docs.map(d => d.data());
   return { ...data, statements: rows.map(r => r.statement), performanceSources: rows.filter(r => r.performanceSource).map(r => r.performanceSource),
@@ -37,7 +37,7 @@ export async function closeCycle(db: Firestore, cycle: string, by: string, prepa
   });
   try {
     const snapshot = JSON.parse(JSON.stringify(await prepare()));
-    if (!Array.isArray(snapshot.statements) || snapshot.statements.length > 32) throw new RangeError('حد القفل 32 موظفة');
+    if (!Array.isArray(snapshot.statements) || snapshot.statements.length > TEAM_READ_CAP) throw new RangeError('حد القفل ' + TEAM_READ_CAP + ' موظفة');
     const employees = snapshot.statements.map((statement: DocumentData) => ({ statement,
       performanceSource: snapshot.performanceSources.find((r: DocumentData) => r.uid === statement.uid) ?? null,
       teamMember: snapshot.team.find((r: DocumentData) => r.uid === statement.uid) ?? null,

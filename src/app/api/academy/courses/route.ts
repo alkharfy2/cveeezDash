@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { TEAM_READ_CAP } from '@/lib/kpi/cycle';
 import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { can } from '@/lib/access/capabilities';
@@ -26,8 +27,8 @@ export async function GET(request: Request) {
     return (assessmentManager(actor) ? query : query.where('uid', '==', actor.uid)).limit(501).get();
   }));
   if (resultPages.some(page => page.docs.length > 500)) return NextResponse.json({ error: 'نتائج كورس تجاوزت حد القراءة (500 نتيجة)' }, { status: 400 });
-  const users = manage ? await db.collection('users').where('role', '==', 'moderator').limit(33).get() : null;
-  if (users && users.docs.length > 32) return NextResponse.json({ error: 'الفريق تجاوز حد القراءة (32 موظفة)' }, { status: 400 });
+  const users = manage ? await db.collection('users').where('role', '==', 'moderator').limit(TEAM_READ_CAP + 1).get() : null;
+  if (users && users.docs.length > TEAM_READ_CAP) return NextResponse.json({ error: 'الفريق تجاوز حد القراءة (' + TEAM_READ_CAP + ' موظفة)' }, { status: 400 });
   return NextResponse.json({ manage, courses: listed.map(d => ({ id: d.id, ...d.data(), examDate: d.data().examDate.toDate().toISOString() })), results: resultPages.flatMap(page => page.docs.map(d => d.data())), users: users?.docs.map(d => ({ uid: d.id, name: d.data().name })) ?? [] });
 }
 export async function POST(request: Request) {
