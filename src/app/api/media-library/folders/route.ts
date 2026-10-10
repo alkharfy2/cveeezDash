@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator, requireCapability } from '@/lib/api-auth';
 import { listMediaFolders, createMediaFolder, archiveMediaFolder } from '@/lib/gateway/media-folders';
 import { recordAudit } from '@/lib/audit/audit-log';
+import { apiError, ApiError } from '@/lib/orders/server/common';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,8 +32,10 @@ export async function POST(request: NextRequest) {
   const scope = cleanScope(body.scope);
   const name = String(body.name || '').trim().slice(0, 80);
   if (!name) return NextResponse.json({ error: 'اسم الفولدر مطلوب' }, { status: 400 });
-  const folder = await createMediaFolder({ scope, name, createdBy: auth.uid });
-  return NextResponse.json({ ok: true, folder });
+  try {
+    const folder = await createMediaFolder({ scope, name, createdBy: auth.uid });
+    return NextResponse.json({ ok: true, folder });
+  } catch (e) { return apiError(new ApiError((e as Error).message)); }
 }
 
 // DELETE /api/media-library/folders?id=<folderId> — admin only. ARCHIVES the folder and its items
@@ -42,7 +45,9 @@ export async function DELETE(request: NextRequest) {
   if (auth instanceof NextResponse) return auth;
   const id = request.nextUrl.searchParams.get('id') || '';
   if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 });
-  const archived = await archiveMediaFolder(id, auth.uid);
+  let archived: number;
+  try { archived = await archiveMediaFolder(id, auth.uid); }
+  catch (e) { return apiError(new ApiError((e as Error).message)); }
   await recordAudit({
     action: 'media_folder.archive',
     actorUid: auth.uid,

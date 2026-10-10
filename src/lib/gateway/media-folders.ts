@@ -1,5 +1,6 @@
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { getApps } from 'firebase-admin/app';
+import { createUnifiedItem, archiveUnifiedItem, refreshUnifiedFolderMeta } from '../catalog/unified-catalog';
 
 // Catalog folders ("models") for the gateway media library. A folder belongs to a scope
 // (a gateway brand id, or 'global'); its items live in media_library tagged with folderId.
@@ -8,7 +9,6 @@ import { getApps } from 'firebase-admin/app';
 // Owner rule (Oct 2026): folders and items are ARCHIVED, never deleted. Archived ones drop out
 // of every list; their R2 files stay because messages already sent to customers link to them.
 const FOLDERS = 'gateway_media_folders';
-const ITEMS = 'media_library';
 
 export interface MediaFolder {
   id: string;
@@ -47,14 +47,7 @@ export async function listMediaFolders(scope: string): Promise<MediaFolder[]> {
 }
 
 export async function createMediaFolder(input: { scope: string; name: string; createdBy: string }): Promise<MediaFolder> {
-  const ref = await getFirestore().collection(FOLDERS).add({
-    name: input.name,
-    brandScope: input.scope,
-    coverUrl: null,
-    itemCount: 0,
-    createdBy: input.createdBy,
-    createdAt: Timestamp.now(),
-  });
+  const ref = await createUnifiedItem(input.scope, { name: input.name }, { uid: input.createdBy });
   return { id: ref.id, name: input.name, brandScope: input.scope, coverUrl: null, itemCount: 0, createdAt: Date.now(), createdBy: input.createdBy };
 }
 
@@ -67,20 +60,7 @@ export async function getMediaFolder(folderId: string): Promise<MediaFolder | nu
 
 /** Recompute cover (oldest live item) + itemCount after an item add/archive. */
 export async function refreshFolderMeta(folderId: string): Promise<void> {
-  try {
-    const db = getFirestore();
-    const snap = await db.collection(ITEMS).where('folderId', '==', folderId).limit(1000).get();
-    const items = snap.docs
-      .filter((d) => !d.data().archivedAt)
-      .map((d) => ({ url: d.data().r2Url as string, createdAt: (d.data().createdAt as Timestamp | undefined)?.toMillis?.() || 0 }))
-      .sort((a, b) => a.createdAt - b.createdAt); // oldest first → cover
-    await db.collection(FOLDERS).doc(folderId).set(
-      { coverUrl: items[0]?.url || null, itemCount: items.length },
-      { merge: true },
-    );
-  } catch (err) {
-    console.error('[media-folders] refreshMeta failed', folderId, err);
-  }
+  await refreshUnifiedFolderMeta(folderId);
 }
 
 /**
@@ -88,15 +68,7 @@ export async function refreshFolderMeta(folderId: string): Promise<void> {
  * Pages through the folder so a big catalog never stops half-way; items already archived are skipped.
  */
 export async function archiveMediaFolder(folderId: string, archivedBy: string): Promise<number> {
-  const db = getFirestore();
-  const snap = await db.collection(ITEMS).where('folderId', '==', folderId).get();
-  const live = snap.docs.filter((d) => !d.data().archivedAt);
-  const now = Timestamp.now();
-  for (let i = 0; i < live.length; i += 400) {
-    const batch = db.batch();
-    for (const doc of live.slice(i, i + 400)) batch.update(doc.ref, { archivedAt: now, archivedBy });
-    await batch.commit();
-  }
-  await db.collection(FOLDERS).doc(folderId).set({ archivedAt: now, archivedBy }, { merge: true });
-  return live.length;
+  const folder = await getFirestore().collection(FOLDERS).doc(folderId).get();
+  if (!folder.exists) throw new Error('الفولدر غير موجود');
+  return archiveUnifiedItem(folder.data()?.brandScope || 'global', folderId, { uid: archivedBy });
 }

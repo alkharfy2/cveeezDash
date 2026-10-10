@@ -3179,6 +3179,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               conversationPhone={officialSendAddress(conversation)}
               disabled={!chatFeatures.mediaLibrary || sending || windowExpired}
               scope={brandScope}
+              catalogScope={saleBrand.id}
               gatewayConversationId={channel === 'gateway' ? conversation.id : undefined}
               messengerConversationId={channel === 'messenger' ? conversation.id : undefined}
             />
@@ -3251,6 +3252,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   conversationPhone={officialSendAddress(conversation)}
                   disabled={!chatFeatures.mediaLibrary || sending || windowExpired}
                   scope={brandScope}
+                  catalogScope={saleBrand.id}
                   gatewayConversationId={channel === 'gateway' ? conversation.id : undefined}
                   messengerConversationId={channel === 'messenger' ? conversation.id : undefined}
                 />

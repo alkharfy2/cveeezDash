@@ -1,5 +1,9 @@
 'use client';
 import { apiFetch } from '@/lib/api-client';
+import { can } from '@/lib/access/capabilities';
+import { MoneyText, fmtNumber } from '@/components/ds';
+import { compressCatalogImage } from '@/lib/catalog/compress-image';
+import type { CatalogItem } from '@/lib/orders/catalog';
 
 import { useState, useEffect, useRef } from 'react';
 import { Button } from '@/components/ui/button';
@@ -29,15 +33,14 @@ interface MediaLibraryProps {
   conversationPhone: string; // E.164 without leading +
   disabled?: boolean;
   onSent?: () => void;
+  catalogScope?: string; // brand resolved from the active channel by the chat host
   scope?: string; // 'global' (official channels) or a gateway brand id → that brand's private library
   gatewayConversationId?: string; // when set, send goes through the gateway (/api/waha/send-media)
   messengerConversationId?: string; // PSID — when set, send goes through Messenger (/api/messenger/send-from-library)
 }
 
-export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'global', gatewayConversationId, messengerConversationId }: MediaLibraryProps) {
-  // Catalog folders + paced "send all/selected" exist for the gateway and Messenger (both carry a
-  // brand catalog); the official WhatsApp lines keep the flat library.
-  const supportsFolders = Boolean(gatewayConversationId || messengerConversationId);
+export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'global', catalogScope = scope, gatewayConversationId, messengerConversationId }: MediaLibraryProps) {
+  const supportsBatch = Boolean(gatewayConversationId || messengerConversationId);
   const { user } = useUser();
   const userRole = (user as { role?: string } | null)?.role;
   const userId = user?.uid;
@@ -52,7 +55,8 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
   const [uploading, setUploading] = useState(false);
   const [sendingId, setSendingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  // Catalog folders (gateway only): browse a folder → send all / selected / one (paced).
+  // All channels browse catalog folders; only gateway/Messenger retain paced batches.
+  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [folders, setFolders] = useState<MediaFolder[]>([]);
   const [openFolder, setOpenFolder] = useState<MediaFolder | null>(null);
   const [folderItems, setFolderItems] = useState<MediaItem[]>([]);
@@ -74,10 +78,11 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
   };
 
   useEffect(() => {
+    setOpenFolder(null); setFolderItems([]); setSelected(new Set());
     if (open) { refresh(); loadFolders(); } // re-fetch loose items + folders on open / scope change
     else { setOpenFolder(null); setSelected(new Set()); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, scope]);
+  }, [open, scope, catalogScope]);
 
   const filtered = items.filter((it) => {
     if (!search.trim()) return true;
@@ -146,34 +151,13 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
     setDeletingId(null);
   };
 
-  const compressImage = async (file: File): Promise<Blob> => {
-    if (!file.type.startsWith('image/')) return file; // PDFs etc. — no compression
-    if (file.size <= 1024 * 1024) return file; // <1MB → no compression needed
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        let { width, height } = img;
-        const MAX = 1600;
-        if (width > MAX) { height = (height * MAX) / width; width = MAX; }
-        canvas.width = width; canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return reject(new Error('canvas ctx unavailable'));
-        ctx.drawImage(img, 0, 0, width, height);
-        canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error('toBlob failed')), 'image/jpeg', 0.85);
-      };
-      img.onerror = () => reject(new Error('image load failed'));
-      img.src = URL.createObjectURL(file);
-    });
-  };
-
   const handleUpload = async () => {
     if (!uploadFile || !uploadName.trim()) return;
     setUploading(true);
     try {
-      const compressed = await compressImage(uploadFile);
+      const compressed = await compressCatalogImage(uploadFile);
       const fd = new FormData();
-      fd.append('file', compressed, uploadFile.name);
+      fd.append('file', compressed, uploadFile.type.startsWith('image/') ? uploadFile.name.replace(/\.[^.]+$/, '') + '.jpg' : uploadFile.name);
       fd.append('name', uploadName.trim());
       fd.append('tags', uploadTags.trim());
       fd.append('scope', scope); // upload into the current brand's library (or 'global')
@@ -197,18 +181,28 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
   };
 
   const loadFolders = async () => {
-    if (!supportsFolders) { setFolders([]); return; } // folders = the brand catalog (gateway + Messenger)
     try {
-      const r = await apiFetch(`/api/media-library/folders?scope=${encodeURIComponent(scope)}`);
+      const r = await apiFetch(`/api/media-library/folders?scope=${encodeURIComponent(catalogScope)}`);
       const d = await r.json();
-      setFolders(Array.isArray(d.folders) ? d.folders : []);
+      const nextFolders: MediaFolder[] = Array.isArray(d.folders) ? d.folders : [];
+      // Messenger already exposed folders from its old scope; retain them alongside the brand.
+      if (supportsBatch && scope !== catalogScope) {
+        const legacy = await apiFetch(`/api/media-library/folders?scope=${encodeURIComponent(scope)}`);
+        if (legacy.ok) nextFolders.push(...((await legacy.json()).folders || []));
+      }
+      setFolders(nextFolders);
+      setCatalog([]);
+      if (can(user, 'catalog.view') && catalogScope !== 'global') {
+        const response = await apiFetch(`/api/brands/${encodeURIComponent(catalogScope)}/catalog`);
+        if (response.ok) setCatalog((await response.json()).items || []);
+      }
     } catch { setFolders([]); }
   };
 
   const openFolderView = async (f: MediaFolder) => {
     setOpenFolder(f); setFolderItems([]); setSelected(new Set()); setLoadingFolder(true);
     try {
-      const r = await apiFetch(`/api/media-library?scope=${encodeURIComponent(scope)}&folderId=${encodeURIComponent(f.id)}`);
+      const r = await apiFetch(`/api/media-library?scope=${encodeURIComponent(catalogScope)}&folderId=${encodeURIComponent(f.id)}`);
       const d = await r.json();
       setFolderItems(Array.isArray(d.items) ? d.items : []);
     } catch { /* keep empty */ }
@@ -248,7 +242,7 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
   // Paced multi-send (capped) — a human-like 3–5s gap between each so the unofficial number isn't
   // flagged. Messenger is the official Page API (no ban risk); its short gap only keeps the order.
   const sendMany = async (list: MediaItem[]) => {
-    if (!supportsFolders || batch || !list.length) return;
+    if (!supportsBatch || batch || !list.length) return;
     const capped = list.slice(0, BATCH_CAP);
     if (list.length > BATCH_CAP) alert(`الحد الأقصى ${BATCH_CAP} في المرة — هيتبعت أول ${BATCH_CAP} (حماية ضد الحظر).`);
     setBatch({ done: 0, total: capped.length });
@@ -350,7 +344,7 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
             <button onClick={() => setOpenFolder(null)} className="flex items-center gap-1 text-xs font-medium hover:text-emerald-600 min-w-0">
               <ChevronLeft className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">{openFolder.name}</span>
             </button>
-            <div className="flex items-center gap-1 shrink-0">
+            {supportsBatch && <div className="flex items-center gap-1 shrink-0">
               <Button size="sm" variant="outline" className="h-7 text-[11px] px-2" disabled={!!batch || folderItems.length === 0} onClick={() => sendMany(folderItems)}>
                 <SendAll className="h-3 w-3 me-1" /> الكل
               </Button>
@@ -359,7 +353,7 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
                   المحدد ({selected.size})
                 </Button>
               )}
-            </div>
+            </div>}
           </div>
         )}
         {batch && (
@@ -383,12 +377,12 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
                     <img src={item.r2Url} alt={item.name} loading="lazy"
                       className="w-full h-24 object-cover bg-slate-100 dark:bg-slate-800 cursor-pointer"
                       onClick={() => handleSend(item)} title={`إرسال: ${item.name}`} />
-                    <button type="button" onClick={(e) => { e.stopPropagation(); toggleSelect(item.id); }}
+                    {supportsBatch && <button type="button" onClick={(e) => { e.stopPropagation(); toggleSelect(item.id); }}
                       className="absolute top-1 start-1 rounded-full bg-black/40 hover:bg-black/60 h-6 w-6 flex items-center justify-center" title="تحديد">
                       {selected.has(item.id)
                         ? <CheckCircle2 className="h-4 w-4 text-emerald-400" />
                         : <span className="h-3.5 w-3.5 rounded-full border-2 border-white/80" />}
-                    </button>
+                    </button>}
                     {sendingId === item.id && <div className="absolute inset-0 bg-black/40 flex items-center justify-center"><Loader2 className="h-5 w-5 text-white animate-spin" /></div>}
                     <div className="absolute bottom-0 inset-x-0 px-1.5 py-1 bg-gradient-to-t from-black/80 to-transparent pointer-events-none">
                       <p className="text-[10px] text-white truncate font-medium">{item.name}</p>
@@ -414,7 +408,8 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
                     </div>
                     <div className="px-1.5 py-1">
                       <p className="text-[10px] font-medium truncate">{f.name}</p>
-                      <p className="text-[9px] text-muted-foreground">{f.itemCount} صورة</p>
+                      {catalog.find(c => c.id === f.id) && <div className="text-[10px] text-text-muted">{catalog.find(c => c.id === f.id)!.price > 0 ? <MoneyText amount={catalog.find(c => c.id === f.id)!.price} /> : 'بدون سعر'}</div>}
+                      <p className="text-[9px] text-muted-foreground">{fmtNumber(f.itemCount)} صورة</p>
                     </div>
                   </button>
                 ))}
@@ -485,7 +480,7 @@ export function MediaLibrary({ conversationPhone, disabled, onSent, scope = 'glo
 
         <div className="p-1.5 border-t text-[10px] text-muted-foreground text-center">
           {openFolder
-            ? 'اضغط الصورة = إرسال فوري • ✓ للتحديد • «الكل/المحدد» بتباعد آمن'
+            ? supportsBatch ? 'اضغط الصورة = إرسال فوري • ✓ للتحديد • «الكل/المحدد» بتباعد آمن' : 'اضغط الصورة للإرسال'
             : `${items.length} صورة${folders.length ? ` • ${folders.length} فولدر` : ''} • اضغط صورة للإرسال`}
         </div>
       </PopoverContent>

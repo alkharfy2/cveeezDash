@@ -335,7 +335,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
                   <td><select aria-label="الموديل" value={item.catalogItemId || ''} onChange={e => {
                     const model = catalog.find(c => c.id === e.target.value);
                     setItems(list => list.map((i,idx) => idx === n ? { ...emptyItem(), qty: i.qty, catalogItemId: model?.id, name: model?.name || '', unitPrice: model?.price || 0, imageUrl: model?.images[0], color: model?.colors.length === 1 ? model.colors[0] : '', size: model?.sizes.length === 1 ? model.sizes[0] : '' } : i)); setReview(false);
-                  }}><option value="">اختر الموديل</option>{catalog.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></td>
+                  }}><option value="">اختر الموديل</option>{catalog.map(c => <option key={c.id} value={c.id} disabled={c.price <= 0}>{c.name}{c.price <= 0 ? ' — بدون سعر' : ''}</option>)}</select></td>
                   {(['color','size'] as const).map(k => <td key={k}><select aria-label={k === 'color' ? 'اللون' : 'المقاس'} disabled={!item.catalogItemId || k === 'size' && !!catalog.find(c => c.id === item.catalogItemId)?.colors.length && !item.color} value={item[k]} onChange={e => { setItems(list => list.map((i,idx) => idx === n ? { ...i, [k]: e.target.value, ...(k === 'color' ? { size: '' } : {}) } : i)); setReview(false); }}><option value="">اختر</option>{(catalog.find(c => c.id === item.catalogItemId)?.[k === 'color' ? 'colors' : 'sizes'] || []).map(v => <option key={v}>{v}</option>)}</select></td>)}
                   <td><Input aria-label="الكمية" type="number" value={item.qty} onChange={e => { setItems(list => list.map((i,idx) => idx === n ? { ...i, qty: Number(e.target.value) } : i)); setReview(false); }} /></td>
                   <td>{item.unitPrice}</td>
@@ -379,7 +379,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
         </div> : <div className="grid grid-cols-2 gap-3">
           {catalog.length ? <label>الباقة<select value={serviceCatalogItemId || ''} onChange={e => {
             const model = catalog.find(c => c.id === e.target.value); setServiceCatalogItemId(model?.id); setService(v => ({ ...v, packageName: model?.name || '', subscriptionImageUrl: model?.images[0] })); setPrice(model?.price || 0); setReview(false);
-          }}><option value="">اختر الباقة</option>{catalog.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label> : field('الباقة', service.packageName, v => setService(s => ({ ...s, packageName: v })))}
+          }}><option value="">اختر الباقة</option>{catalog.map(c => <option key={c.id} value={c.id} disabled={c.price <= 0}>{c.name}{c.price <= 0 ? ' — بدون سعر' : ''}</option>)}</select></label> : field('الباقة', service.packageName, v => setService(s => ({ ...s, packageName: v })))}
           {field('البريد', service.email, v => setService(s => ({
             ...s,
             email: v

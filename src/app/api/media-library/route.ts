@@ -5,6 +5,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { listMediaLibrary, archiveMediaLibraryItem } from '@/lib/media-library';
 import { refreshFolderMeta } from '@/lib/gateway/media-folders';
 import { recordAudit } from '@/lib/audit/audit-log';
+import { assignLooseMediaToFolder, UnifiedCatalogError } from '@/lib/catalog/unified-catalog';
 
 const ALLOWED_ROLES = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
 
@@ -87,5 +88,19 @@ export async function DELETE(request: NextRequest) {
     return NextResponse.json({ success: true, archived: true });
   } catch (err) {
     return NextResponse.json({ error: String(err) }, { status: 500 });
+  }
+}
+
+// Moving a loose upload uses the same role and ownership boundary as image archival.
+export async function PATCH(request: NextRequest) {
+  const auth = await authCheck(request);
+  if (auth instanceof NextResponse) return auth;
+  try {
+    const { mediaId, folderId } = await request.json();
+    if (typeof mediaId !== 'string' || typeof folderId !== 'string') return NextResponse.json({ error: 'الصورة والفولدر مطلوبان' }, { status: 400 });
+    await assignLooseMediaToFolder(mediaId, folderId, auth);
+    return NextResponse.json({ ok: true });
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: e instanceof UnifiedCatalogError ? e.status : 400 });
   }
 }
