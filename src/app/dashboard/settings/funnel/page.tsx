@@ -19,6 +19,7 @@ import {
   Loader2, Save, Sparkles, Send, RotateCcw, AlertTriangle, CheckCircle2,
   ChevronRight, Power, ListTree, MessageSquare, FileUp, UserCog, Zap, Type, ShieldAlert, Stethoscope,
 } from 'lucide-react';
+import { PageHeader, Section, fmtNumber } from '@/components/ds';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
@@ -342,7 +343,7 @@ export default function FunnelSettingsPage() {
   if (userLoading || loading) {
     return (
       <div className="flex items-center justify-center h-64">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        <Loader2 className="h-8 w-8 animate-spin text-text-muted" />
       </div>
     );
   }
@@ -350,19 +351,19 @@ export default function FunnelSettingsPage() {
   if (!exists || !flow) {
     return (
       <div className="p-6 max-w-2xl mx-auto" dir="rtl">
-        <Card>
-          <CardHeader><CardTitle>الورك فلو الذكي</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
-            <p className="text-muted-foreground">
+        <Section title="الورك فلو الذكي" className="relative min-w-0 rounded-2xl p-5">
+          <div className="space-y-3">
+            <p className="text-text-muted">
               مفيش فلو متظبط لسه. اعمل الفلو الافتراضي وابدأ عدّل فيه — هيتعمل <b>مقفول</b>،
               مش هيوصل لأي عميل غير لما تشغّله بنفسك.
             </p>
-            <Button onClick={seed} disabled={saving}>
-              {saving ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <Sparkles className="ml-2 h-4 w-4" />}
+            <Button className="bg-primary text-primary-foreground hover:bg-primary/90" onClick={seed} disabled={saving}>
+              {saving ? <Loader2 className="ms-2 h-4 w-4 animate-spin" /> : <Sparkles className="ms-2 h-4 w-4" />}
               اعمل الفلو الافتراضي
             </Button>
-          </CardContent>
-        </Card>
+
+          </div>
+        </Section>
       </div>
     );
   }
@@ -370,51 +371,53 @@ export default function FunnelSettingsPage() {
   const selected = flow.steps.find((s) => s.id === selectedStepId) || null;
 
   return (
-    <div className="p-4 md:p-6 space-y-4" dir="rtl">
+    <div className="p-4 md:p-6 space-y-5 text-text" dir="rtl">
+      <PageHeader title="الورك فلو الذكي" />
       {/* ── MASTER KILL SWITCH ──
           Deliberately the first thing on the page and visually loud. It writes
           one tiny document and does NOT touch the flow — if the flow is what
           broke, the stop button must not depend on reading it. */}
-      <Card className={kill?.killed ? 'border-destructive bg-destructive/5' : 'border-border'}>
-        <CardContent className="flex flex-wrap items-center justify-between gap-4 pt-6">
+      <Card className={kill?.killed ? 'rounded-2xl border border-danger/40 bg-danger/10' : 'rounded-2xl border border-border bg-surface'}>
+        <CardContent className="flex flex-wrap items-center justify-between gap-4 p-5">
           <div className="flex items-center gap-3">
-            <ShieldAlert className={kill?.killed ? 'h-6 w-6 text-destructive' : 'h-6 w-6 text-muted-foreground'} />
+            <ShieldAlert className={kill?.killed ? 'h-6 w-6 text-danger' : 'h-6 w-6 text-text-muted'} />
             <div>
               <div className="font-bold">
                 {kill?.killed ? '🛑 الميزة متوقفة بالكامل' : 'مفتاح الإيقاف الطارئ'}
               </div>
-              <div className="text-sm text-muted-foreground">
+              <div className="text-sm text-text-muted">
                 {kill?.killed
                   ? `اتوقفت بواسطة ${kill.killedBy || '—'} — كل العملاء على النظام القديم`
                   : 'لو حسّيت بمشكلة، دوس هنا — بيوقف الفلو لكل العملاء خلال 10 ثواني'}
               </div>
               {kill?.envKillSwitch && (
-                <div className="text-xs text-amber-500 mt-1">
+                <div className="text-xs text-warning mt-1">
                   ⚠️ FUNNEL_KILL_SWITCH متفعّل في متغيّرات البيئة — الزر ده مش هيفرق حاجة لحد ما يتشال
                 </div>
               )}
             </div>
           </div>
           <Button
+            className={kill?.killed ? 'border-border bg-surface text-text' : 'bg-danger text-primary-foreground hover:bg-danger/90'}
             variant={kill?.killed ? 'outline' : 'destructive'}
             size="lg"
             onClick={() => toggleKill(!kill?.killed)}
             disabled={killing}
           >
-            {killing ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <ShieldAlert className="ml-2 h-4 w-4" />}
+            {killing ? <Loader2 className="ms-2 h-4 w-4 animate-spin" /> : <ShieldAlert className="ms-2 h-4 w-4" />}
             {kill?.killed ? 'رجّع تشغيل الميزة' : 'أوقف الميزة فورًا'}
           </Button>
         </CardContent>
       </Card>
 
       {/* Per-flow switch */}
-      <Card className={flow.enabled ? 'border-green-500/50' : 'border-amber-500/50'}>
-        <CardContent className="flex flex-wrap items-center justify-between gap-4 pt-6">
+      <Card className={flow.enabled ? 'rounded-xl border border-success/30 bg-surface' : 'rounded-xl border border-warning/30 bg-surface'}>
+        <CardContent className="flex flex-wrap items-center justify-between gap-4 p-5">
           <div className="flex items-center gap-3">
-            <Power className={flow.enabled ? 'h-5 w-5 text-green-500' : 'h-5 w-5 text-amber-500'} />
+            <Power className={flow.enabled ? 'h-5 w-5 text-success' : 'h-5 w-5 text-warning'} />
             <div>
               <div className="font-semibold">{flow.enabled ? 'الفلو شغّال' : 'الفلو مقفول'}</div>
-              <div className="text-sm text-muted-foreground">
+              <div className="text-sm text-text-muted">
                 {flow.enabled
                   ? 'العملاء الجداد بيدخلوا على الفلو ده'
                   : 'مفيش أي عميل بيشوف الفلو — النظام القديم شغّال'}
@@ -423,40 +426,37 @@ export default function FunnelSettingsPage() {
                   unless we say otherwise — the exact shape of "I turned it on
                   and nothing happened". */}
               {flow.enabled && kill?.killed && (
-                <div className="text-xs text-destructive mt-1 font-medium">
+                <div className="text-xs text-danger mt-1 font-medium">
                   🛑 بس مفتاح الإيقاف الطارئ فوق مقفول — الفلو مش شغّال فعليًا. شيله الأول.
                 </div>
               )}
             </div>
           </div>
           <div className="flex items-center gap-3">
-            <Badge variant="outline">نسخة {flow.version}</Badge>
-            <Switch checked={flow.enabled} onCheckedChange={toggleEnabled} disabled={saving} />
+            <Badge variant="outline">نسخة {fmtNumber(flow.version)}</Badge>
+            <Switch className="shrink-0 data-[state=unchecked]:bg-border" checked={flow.enabled} onCheckedChange={toggleEnabled} disabled={saving} />
           </div>
         </CardContent>
       </Card>
 
       {issues.length > 0 && (
-        <Card className="border-destructive/50">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base flex items-center gap-2 text-destructive">
-              <AlertTriangle className="h-4 w-4" /> أخطاء لازم تتصلّح
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
+        <Section title="أخطاء لازم تتصلّح" className="relative min-w-0 rounded-2xl border-danger/40 bg-danger/10 p-5 [&>h2]:ps-6 [&>h2]:text-danger">
+          <AlertTriangle className="absolute start-5 top-5 !mt-0 h-4 w-4" />
+          <div className="space-y-3">
             <ul className="text-sm space-y-1">
               {issues.map((i, n) => (
                 <li key={n}>• {i.stepId ? <b>{i.stepId}: </b> : null}{i.message}</li>
               ))}
             </ul>
-          </CardContent>
-        </Card>
+
+          </div>
+        </Section>
       )}
 
       <div className="grid gap-4 lg:grid-cols-3">
         {/* Steps */}
-        <Card className="lg:col-span-1">
-          <CardHeader className="pb-2"><CardTitle className="text-base">الخطوات ({flow.steps.length})</CardTitle></CardHeader>
+        <Card className="rounded-2xl border-border bg-surface text-text min-w-0 lg:col-span-1">
+          <CardHeader className="pb-2"><CardTitle className="text-base">الخطوات ({fmtNumber(flow.steps.length)})</CardTitle></CardHeader>
           <CardContent className="p-2">
             {/* Plain overflow div — a Radix ScrollArea with max-h never scrolls. */}
             <div className="max-h-[60vh] overflow-y-auto space-y-1">
@@ -467,17 +467,17 @@ export default function FunnelSettingsPage() {
                   <button
                     key={s.id}
                     onClick={() => setSelectedStepId(s.id)}
-                    className={`w-full text-right p-2 rounded-md flex items-center gap-2 transition-colors ${
-                      selectedStepId === s.id ? 'bg-primary/10 ring-1 ring-primary/40' : 'hover:bg-muted'
+                    className={`w-full text-start p-3 rounded-xl flex items-center gap-3 transition-colors text-text ${
+                      selectedStepId === s.id ? 'bg-primary/10 ring-1 ring-primary/40' : 'bg-surface hover:bg-surface/80 border border-border/50'
                     }`}
                   >
-                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+                    <Icon className="h-4 w-4 shrink-0 text-text-muted" />
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-medium truncate">{s.id}</div>
-                      <div className="text-xs text-muted-foreground truncate">{s.prompt}</div>
+                      <div className="text-xs text-text-muted truncate">{s.prompt}</div>
                     </div>
                     {isEntry && <Badge variant="secondary" className="text-[10px] shrink-0">البداية</Badge>}
-                    <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground rotate-180" />
+                    <ChevronRight className="h-3 w-3 shrink-0 text-text-muted rotate-180" />
                   </button>
                 );
               })}
@@ -486,7 +486,7 @@ export default function FunnelSettingsPage() {
         </Card>
 
         {/* Editor + preview */}
-        <Card className="lg:col-span-2">
+        <Card className="rounded-2xl border-border bg-surface text-text min-w-0 lg:col-span-2">
           <CardHeader className="pb-2">
             <CardTitle className="text-base flex items-center gap-2">
               {selected ? <>تعديل: <code className="text-xs">{selected.id}</code>
@@ -498,8 +498,8 @@ export default function FunnelSettingsPage() {
               <>
                 {selected.header !== undefined && (
                   <div>
-                    <label className="text-xs text-muted-foreground">العنوان (≤ {WA_LIMITS.headerMax})</label>
-                    <Input
+                    <label className="text-xs text-text-muted">العنوان (≤ {fmtNumber(WA_LIMITS.headerMax)})</label>
+                    <Input className="min-w-0 border-border bg-surface text-text"
                       value={selected.header || ''}
                       maxLength={WA_LIMITS.headerMax}
                       onChange={(e) => updateStep(selected.id, { header: e.target.value })}
@@ -507,10 +507,10 @@ export default function FunnelSettingsPage() {
                   </div>
                 )}
                 <div>
-                  <label className="text-xs text-muted-foreground">
-                    نص الرسالة (≤ {selected.type === 'buttons' ? WA_LIMITS.bodyMaxButtons : WA_LIMITS.bodyMaxList})
+                  <label className="text-xs text-text-muted">
+                    نص الرسالة (≤ {fmtNumber(selected.type === 'buttons' ? WA_LIMITS.bodyMaxButtons : WA_LIMITS.bodyMaxList)})
                   </label>
-                  <Textarea
+                  <Textarea className="min-w-0 border-border bg-surface text-text"
                     rows={4}
                     value={selected.prompt}
                     maxLength={selected.type === 'buttons' ? WA_LIMITS.bodyMaxButtons : WA_LIMITS.bodyMaxList}
@@ -520,14 +520,14 @@ export default function FunnelSettingsPage() {
 
                 {(selected.options || []).length > 0 && (
                   <div className="space-y-2">
-                    <div className="text-xs text-muted-foreground">
-                      الاختيارات ({selected.options!.length}
-                      {selected.type === 'buttons' ? ` / ${WA_LIMITS.buttonsMax}` : ` / ${WA_LIMITS.listRowsMaxTotal}`})
+                    <div className="text-xs text-text-muted">
+                      الاختيارات ({fmtNumber(selected.options!.length)}
+                      {selected.type === 'buttons' ? ` / ${fmtNumber(WA_LIMITS.buttonsMax)}` : ` / ${fmtNumber(WA_LIMITS.listRowsMaxTotal)}`})
                     </div>
                     {selected.options!.map((o, idx) => (
-                      <div key={o.id} className="flex gap-2 items-start">
+                      <div key={o.id} className="flex flex-wrap gap-2 items-start">
                         <Input
-                          className="flex-1"
+                          className="min-w-0 flex-1 bg-surface border-border text-text"
                           value={o.title}
                           maxLength={WA_LIMITS.listRowTitleMax}
                           onChange={(e) => {
@@ -538,7 +538,7 @@ export default function FunnelSettingsPage() {
                         />
                         {selected.type === 'list' && (
                           <Input
-                            className="flex-1"
+                            className="min-w-0 flex-1 bg-surface border-border text-text"
                             placeholder="الوصف"
                             value={o.description || ''}
                             maxLength={WA_LIMITS.listRowDescriptionMax}
@@ -577,8 +577,8 @@ export default function FunnelSettingsPage() {
                   </div>
                 </div>
 
-                <Button onClick={() => publish(flow, `تعديل ${selected.id}`)} disabled={saving}>
-                  {saving ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <Save className="ml-2 h-4 w-4" />}
+                <Button className="bg-primary text-primary-foreground hover:bg-primary/90" onClick={() => publish(flow, `تعديل ${selected.id}`)} disabled={saving}>
+                  {saving ? <Loader2 className="ms-2 h-4 w-4 animate-spin" /> : <Save className="ms-2 h-4 w-4" />}
                   انشر التعديل
                 </Button>
               </>
@@ -588,40 +588,36 @@ export default function FunnelSettingsPage() {
       </div>
 
       {/* AI assistant */}
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-purple-500" /> المساعد الذكي
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <Textarea
+      <Section title="المساعد الذكي" className="relative min-w-0 rounded-2xl p-5 [&>h2]:ps-6">
+        <Sparkles className="absolute start-5 top-5 !mt-0 h-4 w-4 text-primary" />
+        <div className="space-y-3">
+          <Textarea className="min-w-0 border-border bg-surface text-text"
             rows={2}
             placeholder='مثال: "خلي أول سؤال يسأل عن المجال قبل نوع الخدمة" أو "زوّد اختيار Cover Letter لوحده"'
             value={instruction}
             onChange={(e) => setInstruction(e.target.value)}
           />
-          <Button onClick={askAi} disabled={aiBusy || !instruction.trim()} variant="secondary">
-            {aiBusy ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <Sparkles className="ml-2 h-4 w-4" />}
+          <Button className="bg-surface text-text border border-border" onClick={askAi} disabled={aiBusy || !instruction.trim()} variant="secondary">
+            {aiBusy ? <Loader2 className="ms-2 h-4 w-4 animate-spin" /> : <Sparkles className="ms-2 h-4 w-4" />}
             اقترح تعديل
           </Button>
 
           {proposal && (
-            <div className="rounded-lg border p-3 space-y-3">
+            <div className="rounded-xl border border-primary/20 bg-primary/5 p-4 space-y-3">
               <div className="flex items-center gap-2 text-sm font-medium">
-                <CheckCircle2 className="h-4 w-4 text-green-500" /> اقتراح — لسه متحفظش
+                <CheckCircle2 className="h-4 w-4 text-success" /> اقتراح — لسه متحفظش
               </div>
-              <p className="text-sm text-muted-foreground">{proposal.summary}</p>
+              <p className="text-sm text-text-muted">{proposal.summary}</p>
               {proposal.warnings.length > 0 && (
-                <ul className="text-xs text-amber-500 space-y-1">
+                <ul className="text-xs text-warning space-y-1">
                   {proposal.warnings.map((w, i) => <li key={i}>⚠️ {w}</li>)}
                 </ul>
               )}
-              <div className="text-xs text-muted-foreground">
-                الخطوات: {flow.steps.length} → <b>{proposal.flow.steps.length}</b>
+              <div className="text-xs text-text-muted">
+                الخطوات: {fmtNumber(flow.steps.length)} → <b>{fmtNumber(proposal.flow.steps.length)}</b>
               </div>
-              <div className="flex gap-2">
-                <Button
+              <div className="flex flex-wrap gap-2">
+                <Button className="bg-primary text-primary-foreground hover:bg-primary/90"
                   size="sm"
                   onClick={async () => {
                     const ok = await publish(proposal.flow, `تعديل بالمساعد: ${instruction.slice(0, 80)}`);
@@ -629,45 +625,44 @@ export default function FunnelSettingsPage() {
                   }}
                   disabled={saving}
                 >
-                  <Save className="ml-2 h-4 w-4" /> انشر الاقتراح
+                  <Save className="ms-2 h-4 w-4" /> انشر الاقتراح
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setProposal(null)}>إلغاء</Button>
               </div>
             </div>
           )}
-        </CardContent>
-      </Card>
+
+        </div>
+      </Section>
 
       <div className="grid gap-4 md:grid-cols-2">
         {/* Test send + staging numbers */}
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base flex items-center gap-2"><Send className="h-4 w-4" /> اختبر على رقمك</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <p className="text-xs text-muted-foreground">
+        <Section title="اختبر على رقمك" className="relative min-w-0 rounded-2xl p-5 [&>h2]:ps-6">
+          <Send className="absolute start-5 top-5 !mt-0 h-4 w-4" />
+          <div className="space-y-3">
+            <p className="text-xs text-text-muted">
               بيبعت خطوة البداية فعليًا على واتساب. لأرقام الفريق المسجّلة فقط.
             </p>
-            <div className="flex gap-2">
-              <Input placeholder="01xxxxxxxxx" value={testPhone} onChange={(e) => setTestPhone(e.target.value)} />
-              <Button onClick={testSend} disabled={testing || !testPhone.trim()}>
+            <div className="flex flex-wrap sm:flex-nowrap gap-2">
+              <Input className="min-w-0 border-border bg-surface text-text" placeholder="01xxxxxxxxx" value={testPhone} onChange={(e) => setTestPhone(e.target.value)} />
+              <Button className="bg-primary text-primary-foreground hover:bg-primary/90" onClick={testSend} disabled={testing || !testPhone.trim()}>
                 {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
               </Button>
             </div>
 
-            <div className="border-t pt-3 space-y-2">
+            <div className="border-t border-border pt-3 space-y-2">
               <div className="text-xs font-medium">أرقام التجربة</div>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-text-muted">
                 الأرقام دي بتمشي الفلو <b>كامل</b> حتى وهو مقفول — عشان تجرّب الرحلة من
                 الأول للآخر قبل ما أي عميل يشوفها. العملاء العاديين مش هيتأثروا.
               </p>
-              <div className="flex gap-2">
-                <Input
+              <div className="flex flex-wrap sm:flex-nowrap gap-2">
+                <Input className="min-w-0 border-border bg-surface text-text"
                   placeholder="01xxxxxxxxx، افصل بينهم بفاصلة"
                   value={testPhonesInput}
                   onChange={(e) => setTestPhonesInput(e.target.value)}
                 />
-                <Button variant="secondary" onClick={saveTestPhones} disabled={savingTesters}>
+                <Button className="bg-surface text-text border border-border" variant="secondary" onClick={saveTestPhones} disabled={savingTesters}>
                   {savingTesters ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                 </Button>
               </div>
@@ -681,40 +676,40 @@ export default function FunnelSettingsPage() {
             </div>
 
             {/* Diagnostics — the answer to "I messaged it and nothing happened" */}
-            <div className="border-t pt-3 space-y-2">
+            <div className="border-t border-border pt-3 space-y-2">
               <div className="text-xs font-medium flex items-center gap-1">
                 <Stethoscope className="h-3 w-3" /> ليه الفلو مردّش؟
               </div>
-              <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={diagnose} disabled={diagnosing || !testPhone.trim()}>
-                  {diagnosing ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <Stethoscope className="ml-2 h-4 w-4" />}
+              <div className="flex flex-wrap gap-2">
+                <Button className="border-border bg-surface text-text" variant="outline" size="sm" onClick={diagnose} disabled={diagnosing || !testPhone.trim()}>
+                  {diagnosing ? <Loader2 className="ms-2 h-4 w-4 animate-spin" /> : <Stethoscope className="ms-2 h-4 w-4" />}
                   افحص الرقم اللي فوق
                 </Button>
-                <Button variant="outline" size="sm" onClick={resetTest} disabled={resetting || !testPhone.trim()}>
-                  {resetting ? <Loader2 className="ml-2 h-4 w-4 animate-spin" /> : <RotateCcw className="ml-2 h-4 w-4" />}
+                <Button className="border-border bg-surface text-text" variant="outline" size="sm" onClick={resetTest} disabled={resetting || !testPhone.trim()}>
+                  {resetting ? <Loader2 className="ms-2 h-4 w-4 animate-spin" /> : <RotateCcw className="ms-2 h-4 w-4" />}
                   ابدأ التجربة من الأول
                 </Button>
               </div>
 
               {diag && (
-                <div className="rounded-md border p-2 space-y-2 text-xs">
-                  <div className={diag.verdict.willRun ? 'text-green-500 font-medium' : 'text-destructive font-medium'}>
+                <div className="rounded-xl border border-border bg-surface p-4 space-y-2 text-xs">
+                  <div className={diag.verdict.willRun ? 'text-success font-semibold' : 'text-danger font-semibold'}>
                     {diag.verdict.willRun
                       ? '✅ الفلو هيشتغل على الرقم ده'
                       : `🛑 مش هيشتغل — ${diag.verdict.reasonLabel || diag.verdict.reason}`}
                   </div>
-                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-muted-foreground">
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-text-muted">
                     <span>رقم تجربة</span><b>{diag.verdict.isTestNumber ? 'أيوه' : 'لأ'}</b>
                     <span>مفتاح الإيقاف</span><b>{diag.switches.runtimeKilled ? 'مقفول 🛑' : 'شغّال'}</b>
                     <span>الـ AI العام</span><b>{diag.switches.globalAiEnabled ? 'شغّال' : 'مقفول'}</b>
                     <span>الفلو مفعّل</span><b>{diag.switches.flowEnabled ? 'أيوه' : 'لأ'}</b>
-                    <span>خطوات الفلو</span><b>{diag.switches.flowSteps}</b>
+                    <span>خطوات الفلو</span><b>{fmtNumber(diag.switches.flowSteps)}</b>
                     <span>الجسر (cveeez.net)</span><b>{diag.switches.bridgeConfigured ? 'متظبط' : 'مش متظبط'}</b>
                     <span>المحادثة موجودة</span><b>{diag.conversation.exists ? 'أيوه' : 'لأ'}</b>
                     {diag.conversation.exists && (
                       <>
                         <span>آخر رد بشري</span>
-                        <b>{diag.conversation.hoursSinceHumanReply != null ? `من ${diag.conversation.hoursSinceHumanReply} ساعة` : 'مفيش'}</b>
+                        <b>{diag.conversation.hoursSinceHumanReply != null ? `من ${fmtNumber(diag.conversation.hoursSinceHumanReply, 2)} ساعة` : 'مفيش'}</b>
                         <span>متصعّدة</span><b>{diag.conversation.escalated ? 'أيوه' : 'لأ'}</b>
                         <span>خطوة الفلو الحالية</span><b>{diag.conversation.funnelState?.stepId || 'مفيش'}</b>
                       </>
@@ -723,31 +718,31 @@ export default function FunnelSettingsPage() {
                 </div>
               )}
             </div>
-          </CardContent>
-        </Card>
+
+          </div>
+        </Section>
 
         {/* Versions */}
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base flex items-center gap-2"><RotateCcw className="h-4 w-4" /> النسخ السابقة</CardTitle>
-          </CardHeader>
-          <CardContent className="p-2">
+        <Section title="النسخ السابقة" className="relative min-w-0 rounded-2xl p-5 [&>h2]:ps-6">
+          <RotateCcw className="absolute start-5 top-5 !mt-0 h-4 w-4" />
+          <div className="space-y-3">
             <div className="max-h-64 overflow-y-auto space-y-1">
-              {versions.length === 0 && <p className="text-xs text-muted-foreground p-2">مفيش نسخ سابقة لسه.</p>}
+              {versions.length === 0 && <p className="text-xs text-text-muted p-2">مفيش نسخ سابقة لسه.</p>}
               {versions.map((v) => (
-                <div key={v.version} className="flex items-center justify-between gap-2 p-2 rounded hover:bg-muted text-sm">
+                <div key={v.version} className="flex flex-wrap items-center justify-between gap-2 p-2 rounded hover:bg-surface/80 text-sm">
                   <div className="min-w-0">
-                    <div className="font-medium">نسخة {v.version}</div>
-                    <div className="text-xs text-muted-foreground truncate">
-                      {v.updatedByName || '—'} · {v.stepCount} خطوة{v.note ? ` · ${v.note}` : ''}
+                    <div className="font-medium">نسخة {fmtNumber(v.version)}</div>
+                    <div className="text-xs text-text-muted truncate">
+                      {v.updatedByName || '—'} · {fmtNumber(v.stepCount)} خطوة{v.note ? ` · ${v.note}` : ''}
                     </div>
                   </div>
                   <Button size="sm" variant="ghost" onClick={() => rollback(v.version)} disabled={saving}>رجوع</Button>
                 </div>
               ))}
             </div>
-          </CardContent>
-        </Card>
+
+          </div>
+        </Section>
       </div>
     </div>
   );

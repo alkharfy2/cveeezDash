@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useUser } from '@/firebase';
 import { useRouter } from 'next/navigation';
+import { PageHeader, Section, StatCard, fmtNumber } from '@/components/ds';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
@@ -197,48 +198,39 @@ export default function FollowUpSettingsPage() {
   if (!allowed) {
     return (
       <div className="text-center py-12">
-        <p className="text-muted-foreground">ليس لديك صلاحية للوصول لهذه الصفحة</p>
+        <p className="text-text-muted">ليس لديك صلاحية للوصول لهذه الصفحة</p>
       </div>
     );
   }
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6 p-4 sm:p-6">
+    <div className="max-w-4xl mx-auto space-y-6 p-4 sm:p-6 text-text">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" onClick={() => router.back()}>
-            <ArrowRight className="h-5 w-5" />
-          </Button>
-          <div>
-            <h1 className="text-2xl font-bold flex items-center gap-2">
-              <Sparkles className="h-6 w-6 text-emerald-600" />
-              إعدادات المتابعة الذكية
-            </h1>
-            <p className="text-sm text-muted-foreground mt-1">
-              متابعة تلقائية بالكامل عبر AI — بدون تدخل بشري
-            </p>
-          </div>
-        </div>
-        <Button onClick={handleSave} disabled={saving} className="bg-emerald-600 hover:bg-emerald-700">
-          {saving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}
-          حفظ
+      <div className="flex flex-wrap items-start gap-3">
+        <Button variant="ghost" size="icon" onClick={() => router.back()}>
+          <ArrowRight className="h-5 w-5" />
         </Button>
+        <div className="relative min-w-0 flex-1 [&_h1]:ps-9">
+          <Sparkles className="absolute start-0 top-1 h-6 w-6 text-success" />
+          <PageHeader title="إعدادات المتابعة الذكية" description="متابعة تلقائية بالكامل عبر AI — بدون تدخل بشري" actions={
+            <Button onClick={handleSave} disabled={saving} className="bg-primary text-primary-foreground hover:bg-primary/90">
+              {saving ? <Loader2 className="h-4 w-4 me-2 animate-spin" /> : <Save className="h-4 w-4 me-2" />}
+              حفظ
+            </Button>
+          } />
+        </div>
       </div>
 
       {/* Section 1: Task Status Templates */}
-      <Card className="p-6 space-y-4">
+      <Section title="قوالب حسب حالة التاسك" className="relative rounded-2xl p-5 sm:p-6 space-y-4 [&>h2]:ps-7">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold flex items-center gap-2">
-              <MessageSquare className="h-5 w-5 text-blue-600" />
-              قوالب حسب حالة التاسك
-            </h2>
-            <p className="text-sm text-muted-foreground mt-1">
-              تُرسل تلقائيًا بعد {taskTemplates.delayMinutes} دقائق من تغيير حالة التاسك
+            <MessageSquare className="absolute start-5 top-5 sm:start-6 sm:top-6 h-5 w-5 text-info !mt-0" />
+            <p className="text-sm text-text-muted mt-1">
+              تُرسل تلقائيًا بعد {fmtNumber(taskTemplates.delayMinutes)} دقائق من تغيير حالة التاسك
             </p>
           </div>
-          <Switch
+          <Switch className="shrink-0 data-[state=unchecked]:bg-border"
             checked={taskTemplates.enabled}
             onCheckedChange={(v) => setTaskTemplates({ ...taskTemplates, enabled: v })}
           />
@@ -247,7 +239,7 @@ export default function FollowUpSettingsPage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="space-y-2">
             <Label>التأخير (دقائق)</Label>
-            <Input
+            <Input className="min-w-0 border-border bg-surface text-text"
               type="number"
               min={5}
               max={60}
@@ -255,11 +247,11 @@ export default function FollowUpSettingsPage() {
               onChange={(e) => setTaskTemplates({ ...taskTemplates, delayMinutes: parseInt(e.target.value) || 5 })}
               disabled={!taskTemplates.enabled}
             />
-            <p className="text-xs text-muted-foreground">حد أدنى 5 دقائق</p>
+            <p className="text-xs text-text-muted">حد أدنى 5 دقائق</p>
           </div>
           <div className="space-y-2">
             <Label>اللغة</Label>
-            <Input
+            <Input className="min-w-0 border-border bg-surface text-text"
               value={taskTemplates.language}
               onChange={(e) => setTaskTemplates({ ...taskTemplates, language: e.target.value })}
               disabled={!taskTemplates.enabled}
@@ -268,10 +260,10 @@ export default function FollowUpSettingsPage() {
           </div>
         </div>
 
-        <div className="space-y-3 pt-3 border-t">
+        <div className="space-y-3 pt-3 border-t border-border">
           <Label>القوالب المربوطة بكل حالة (اسم القالب من Meta)</Label>
           {Object.entries(STATUS_LABELS).map(([status, label]) => (
-            <div key={status} className="flex items-center gap-3">
+            <div key={status} className="flex flex-col sm:flex-row sm:items-center gap-3">
               <div className="w-32 text-sm font-medium">{label}</div>
               <Input
                 value={taskTemplates.templates[status as keyof typeof taskTemplates.templates] || ''}
@@ -283,40 +275,37 @@ export default function FollowUpSettingsPage() {
                 }
                 disabled={!taskTemplates.enabled}
                 placeholder="اسم القالب أو اتركه فارغ"
-                className="flex-1"
+                className="min-w-0 w-full flex-1 bg-surface border-border text-text"
               />
             </div>
           ))}
         </div>
-      </Card>
+      </Section>
 
       {/* Section 3: Smart in-window AI follow-up (zero templates) */}
-      <Card className="p-6 space-y-4">
+      <Section title="المتابعة الذكية داخل النافذة (رسائل AI — بدون قوالب)" className="relative rounded-2xl p-5 sm:p-6 space-y-4 [&>h2]:ps-7">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold flex items-center gap-2">
-              <Sparkles className="h-5 w-5 text-emerald-600" />
-              المتابعة الذكية داخل النافذة (رسائل AI — بدون قوالب)
-            </h2>
-            <p className="text-sm text-muted-foreground mt-1">
+            <Sparkles className="absolute start-5 top-5 sm:start-6 sm:top-6 h-5 w-5 text-success !mt-0" />
+            <p className="text-sm text-text-muted mt-1">
               الـAI بيبعت رسالة متابعة مخصّصة لكل شريحة، للعملاء اللي لسه جوّه نافذة الـ24 ساعة فقط — رسائل عادية مجانية، صفر قوالب.
             </p>
           </div>
-          <Switch
+          <Switch className="shrink-0 data-[state=unchecked]:bg-border"
             checked={smartFollowUp.enabled}
             onCheckedChange={(v) => setSmartFollowUp({ ...smartFollowUp, enabled: v })}
           />
         </div>
 
-        <div className="space-y-3 pt-3 border-t">
+        <div className="space-y-3 pt-3 border-t border-border">
           <Label>الشرائح اللي نتابعها</Label>
           {(Object.keys(SEGMENT_LABELS) as SmartSegmentKey[]).map((key) => (
             <div key={key} className="flex items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-medium">{SEGMENT_LABELS[key].title}</div>
-                <div className="text-xs text-muted-foreground">{SEGMENT_LABELS[key].desc}</div>
+                <div className="text-xs text-text-muted">{SEGMENT_LABELS[key].desc}</div>
               </div>
-              <Switch
+              <Switch className="shrink-0 data-[state=unchecked]:bg-border"
                 checked={smartFollowUp.segments[key]}
                 disabled={!smartFollowUp.enabled}
                 onCheckedChange={(v) =>
@@ -327,16 +316,16 @@ export default function FollowUpSettingsPage() {
           ))}
         </div>
 
-        <div className="space-y-3 pt-3 border-t">
+        <div className="space-y-3 pt-3 border-t border-border">
           <Label>حالات إضافية نتابعها</Label>
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="text-sm font-medium">حتى لو محوّلة لموظف بشري</div>
-              <div className="text-xs text-muted-foreground">
+              <div className="text-xs text-text-muted">
                 نتابع برده لو الموظف نفسه سكت — بنوقف الإرسال أوتوماتيك لو في رد حديث منه. (الشكاوى ومشاكل الدفع متخطّاة دايمًا للأمان)
               </div>
             </div>
-            <Switch
+            <Switch className="shrink-0 data-[state=unchecked]:bg-border"
               checked={smartFollowUp.followUpWhileEscalated}
               disabled={!smartFollowUp.enabled}
               onCheckedChange={(v) => setSmartFollowUp({ ...smartFollowUp, followUpWhileEscalated: v })}
@@ -345,11 +334,11 @@ export default function FollowUpSettingsPage() {
           <div className="flex items-center justify-between gap-3">
             <div>
               <div className="text-sm font-medium">حتى لو مفيش مرحلة واضحة</div>
-              <div className="text-xs text-muted-foreground">
+              <div className="text-xs text-text-muted">
                 العملاء اللي لسه ما اتصنّفوش — بنبعتلهم رسالة ترحيب لطيفة ترجّع الحوار بدل ما نتجاهلهم.
               </div>
             </div>
-            <Switch
+            <Switch className="shrink-0 data-[state=unchecked]:bg-border"
               checked={smartFollowUp.followUpWithoutStage}
               disabled={!smartFollowUp.enabled}
               onCheckedChange={(v) => setSmartFollowUp({ ...smartFollowUp, followUpWithoutStage: v })}
@@ -357,10 +346,10 @@ export default function FollowUpSettingsPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-border">
           <div className="space-y-2">
             <Label>ساعات الهدوء — من (توقيت القاهرة)</Label>
-            <Input
+            <Input className="min-w-0 border-border bg-surface text-text"
               type="number"
               min={0}
               max={23}
@@ -373,7 +362,7 @@ export default function FollowUpSettingsPage() {
           </div>
           <div className="space-y-2">
             <Label>إلى (مفيش رسايل قبل الساعة دي)</Label>
-            <Input
+            <Input className="min-w-0 border-border bg-surface text-text"
               type="number"
               min={0}
               max={23}
@@ -384,55 +373,40 @@ export default function FollowUpSettingsPage() {
               disabled={!smartFollowUp.enabled}
             />
           </div>
-          <p className="text-xs text-muted-foreground sm:col-span-2">
+          <p className="text-xs text-text-muted sm:col-span-2">
             مثال: من 0 إلى 10 = مفيش رسايل من منتصف الليل لحد 10 صباحًا. لازم الكرون يشتغل كل ساعة (عبر cron-job.org) عشان نلحق العملاء قبل ما النافذة تقفل.
           </p>
         </div>
-      </Card>
+      </Section>
 
       {/* Follow-up performance dashboard */}
       {fuStats && (
-        <Card className="p-6 space-y-4">
-          <h2 className="text-lg font-semibold flex items-center gap-2">
-            <MessageSquare className="h-5 w-5 text-emerald-600" />
-            داش بورد المتابعة
-          </h2>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="p-3 bg-muted rounded-lg text-center">
-              <p className="text-2xl font-bold">{fuStats.messagesSent}</p>
-              <p className="text-xs text-muted-foreground">رسائل متابعة اتبعتت</p>
-            </div>
-            <div className="p-3 bg-blue-50 dark:bg-blue-950/30 rounded-lg text-center">
-              <p className="text-2xl font-bold text-blue-600">{fuStats.peopleFollowedUp}</p>
-              <p className="text-xs text-muted-foreground">عملاء اتبعتلهم</p>
-            </div>
-            <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 rounded-lg text-center">
-              <p className="text-2xl font-bold text-emerald-600">{fuStats.peopleReplied}</p>
-              <p className="text-xs text-muted-foreground">ردّوا ✅</p>
-            </div>
-            <div className="p-3 bg-amber-50 dark:bg-amber-950/30 rounded-lg text-center">
-              <p className="text-2xl font-bold text-amber-600">{fuStats.peopleNoReply}</p>
-              <p className="text-xs text-muted-foreground">مردّوش ❌</p>
-            </div>
+        <Section title="داش بورد المتابعة" className="relative rounded-2xl p-5 sm:p-6 space-y-4 [&>h2]:ps-7">
+          <MessageSquare className="absolute start-5 top-5 sm:start-6 sm:top-6 h-5 w-5 text-success !mt-0" />
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
+            <StatCard value={fmtNumber(fuStats.messagesSent)} label="رسائل متابعة اتبعتت" variant="default" />
+            <StatCard value={fmtNumber(fuStats.peopleFollowedUp)} label="عملاء اتبعتلهم" variant="violet" />
+            <StatCard value={fmtNumber(fuStats.peopleReplied)} label="ردّوا ✅" variant="emerald" />
+            <StatCard value={fmtNumber(fuStats.peopleNoReply)} label="مردّوش ❌" variant="orange" />
           </div>
           {fuStats.peopleFollowedUp > 0 && (
-            <p className="text-xs text-muted-foreground">
-              نسبة الرد: {Math.round((fuStats.peopleReplied / fuStats.peopleFollowedUp) * 100)}%
+            <p className="text-xs text-text-muted">
+              نسبة الرد: {fmtNumber(Math.round((fuStats.peopleReplied / fuStats.peopleFollowedUp) * 100))}%
             </p>
           )}
 
           {/* Per-segment reply rate — which offer closes more */}
           {fuStats.bySegment && fuStats.bySegment.length > 0 && (
-            <div className="space-y-2 pt-3 border-t">
+            <div className="space-y-2 pt-3 border-t border-border">
               <Label>نسبة الرد لكل شريحة</Label>
               <div className="space-y-1.5">
                 {fuStats.bySegment.map((s) => (
-                  <div key={s.segment} className="flex items-center justify-between gap-2 text-sm p-2 bg-muted/50 rounded">
-                    <span className="font-medium truncate">
+                  <div key={s.segment} className="flex items-center justify-between gap-2 text-sm p-2 bg-surface rounded">
+                    <span className="min-w-0 font-medium break-words">
                       {SEGMENT_LABELS[s.segment as SmartSegmentKey]?.title || s.segment}
                     </span>
-                    <span className="text-xs text-muted-foreground shrink-0">
-                      {s.replied}/{s.sent} · <span className="font-semibold text-foreground">{s.replyRate}%</span>
+                    <span className="text-xs text-text-muted shrink-0">
+                      {fmtNumber(s.replied)}/{fmtNumber(s.sent)} · <span className="font-semibold text-text">{fmtNumber(s.replyRate)}%</span>
                     </span>
                   </div>
                 ))}
@@ -441,27 +415,27 @@ export default function FollowUpSettingsPage() {
           )}
 
           {/* Run a live diagnostic on demand (no curl / secret needed) */}
-          <div className="space-y-2 pt-3 border-t">
-            <div className="flex items-center justify-between gap-2">
+          <div className="space-y-2 pt-3 border-t border-border">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <Label>فحص فوري — مين هيتبعتله دلوقتي ومين لأ</Label>
-              <Button size="sm" variant="outline" onClick={handleDryRun} disabled={dryRunLoading}>
+              <Button className="border-border bg-surface text-text" size="sm" variant="outline" onClick={handleDryRun} disabled={dryRunLoading}>
                 {dryRunLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : 'افحص الآن'}
               </Button>
             </div>
             {dryRun && (
               <div className="space-y-2">
-                <p className="text-xs text-muted-foreground">
-                  فحص {dryRun.scanned} محادثة · هيتبعت لـ <span className="font-semibold text-emerald-600">{dryRun.wouldSend}</span> · اتخطّى {dryRun.skipped}
-                  {dryRun.errors > 0 ? ` · أخطاء ${dryRun.errors}` : ''}
+                <p className="text-xs text-text-muted">
+                  فحص {fmtNumber(dryRun.scanned)} محادثة · هيتبعت لـ <span className="font-semibold text-success">{fmtNumber(dryRun.wouldSend)}</span> · اتخطّى {fmtNumber(dryRun.skipped)}
+                  {dryRun.errors > 0 ? ` · أخطاء ${fmtNumber(dryRun.errors)}` : ''}
                 </p>
                 {Object.keys(dryRun.skipReasons).length > 0 && (
                   <div className="space-y-1">
                     {Object.entries(dryRun.skipReasons)
                       .sort((a, b) => b[1] - a[1])
                       .map(([reason, count]) => (
-                        <div key={reason} className="flex items-center justify-between gap-2 text-xs p-1.5 bg-muted/50 rounded">
-                          <span className="truncate">{SKIP_REASON_LABELS[reason] || reason}</span>
-                          <span className="font-semibold shrink-0">{count}</span>
+                        <div key={reason} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-surface border border-border text-xs text-text">
+                          <span className="min-w-0 break-words">{SKIP_REASON_LABELS[reason] || reason}</span>
+                          <span className="font-semibold shrink-0">{fmtNumber(count)}</span>
                         </div>
                       ))}
                   </div>
@@ -472,23 +446,23 @@ export default function FollowUpSettingsPage() {
 
           {/* Diagnostics: why did the last cron run send (or not)? */}
           {fuStats.lastRun && (
-            <div className="space-y-2 pt-3 border-t">
-              <div className="flex items-center justify-between gap-2">
+            <div className="space-y-2 pt-3 border-t border-border">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label>آخر فحص للمتابعة الذكية</Label>
                 {fuStats.lastRun.ranAt && (
-                  <span className="text-xs text-muted-foreground">
+                  <span className="text-xs text-text-muted">
                     {new Date(fuStats.lastRun.ranAt).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo', dateStyle: 'short', timeStyle: 'short' })}
                   </span>
                 )}
               </div>
               {fuStats.lastRun.shortCircuit ? (
-                <p className="text-sm text-amber-600">
+                <p className="text-sm text-warning">
                   ⚠️ {SHORT_CIRCUIT_LABELS[fuStats.lastRun.shortCircuit] || fuStats.lastRun.shortCircuit}
                 </p>
               ) : (
-                <p className="text-xs text-muted-foreground">
-                  فحص {fuStats.lastRun.scanned} محادثة · بعت {fuStats.lastRun.sent} · تخطّى {fuStats.lastRun.skipped}
-                  {fuStats.lastRun.errors > 0 ? ` · أخطاء ${fuStats.lastRun.errors}` : ''}
+                <p className="text-xs text-text-muted">
+                  فحص {fmtNumber(fuStats.lastRun.scanned)} محادثة · بعت {fmtNumber(fuStats.lastRun.sent)} · تخطّى {fmtNumber(fuStats.lastRun.skipped)}
+                  {fuStats.lastRun.errors > 0 ? ` · أخطاء ${fmtNumber(fuStats.lastRun.errors)}` : ''}
                 </p>
               )}
               {Object.keys(fuStats.lastRun.skipReasons).length > 0 && (
@@ -496,9 +470,9 @@ export default function FollowUpSettingsPage() {
                   {Object.entries(fuStats.lastRun.skipReasons)
                     .sort((a, b) => b[1] - a[1])
                     .map(([reason, count]) => (
-                      <div key={reason} className="flex items-center justify-between gap-2 text-xs p-1.5 bg-muted/50 rounded">
-                        <span className="truncate">{SKIP_REASON_LABELS[reason] || reason}</span>
-                        <span className="font-semibold shrink-0">{count}</span>
+                      <div key={reason} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-surface border border-border text-xs text-text">
+                        <span className="min-w-0 break-words">{SKIP_REASON_LABELS[reason] || reason}</span>
+                        <span className="font-semibold shrink-0">{fmtNumber(count)}</span>
                       </div>
                     ))}
                 </div>
@@ -507,13 +481,13 @@ export default function FollowUpSettingsPage() {
           )}
 
           {fuStats.awaiting.length > 0 && (
-            <div className="space-y-2 pt-3 border-t">
-              <Label>اتبعتلهم متابعة ولسه مردّوش ({fuStats.awaiting.length})</Label>
+            <div className="space-y-2 pt-3 border-t border-border">
+              <Label>اتبعتلهم متابعة ولسه مردّوش ({fmtNumber(fuStats.awaiting.length)})</Label>
               <div className="space-y-1.5 max-h-64 overflow-auto">
                 {fuStats.awaiting.map((a) => (
-                  <div key={a.id} className="flex items-center justify-between gap-2 text-sm p-2 bg-muted/50 rounded">
-                    <span className="font-medium truncate">{a.clientName || a.clientPhone}</span>
-                    <span className="text-xs text-muted-foreground shrink-0">
+                  <div key={a.id} className="flex items-center justify-between gap-2 text-sm p-2 bg-surface rounded">
+                    <span className="min-w-0 font-medium break-words">{a.clientName || a.clientPhone}</span>
+                    <span className="text-xs text-text-muted shrink-0">
                       {a.segment ? SEGMENT_LABELS[a.segment as SmartSegmentKey]?.title || a.segment : ''}
                     </span>
                   </div>
@@ -521,30 +495,27 @@ export default function FollowUpSettingsPage() {
               </div>
             </div>
           )}
-        </Card>
+        </Section>
       )}
 
       {/* Section 4: Stats */}
       {stats && (
-        <Card className="p-6">
+        <Card className="rounded-2xl border-border bg-surface text-text p-6">
           <h2 className="text-lg font-semibold mb-3">حالة النظام</h2>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 rounded-lg">
-              <p className="text-xs text-muted-foreground">رسائل مجدولة (في الانتظار)</p>
-              <p className="text-2xl font-bold text-emerald-600">{stats.pending}</p>
-            </div>
-            <div className="p-3 bg-blue-50 dark:bg-blue-950/30 rounded-lg">
-              <p className="text-xs text-muted-foreground">معالجة الجدولة</p>
-              <p className="text-sm font-semibold text-blue-600">كل 5 دقائق</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <StatCard value={fmtNumber(stats.pending)} label="رسائل مجدولة (في الانتظار)" variant="emerald" />
+            <div className="p-3 bg-info/10 rounded-lg">
+              <p className="text-xs text-text-muted">معالجة الجدولة</p>
+              <p className="text-sm font-semibold text-info">كل 5 دقائق</p>
             </div>
           </div>
         </Card>
       )}
 
       {/* Info */}
-      <Card className="p-6 bg-amber-50 dark:bg-amber-950/30 border-amber-200">
+      <Card className="rounded-2xl text-text p-5 sm:p-6 bg-warning/10 border-warning/30">
         <h3 className="font-semibold mb-2">📋 كيف يعمل النظام؟</h3>
-        <ul className="space-y-1.5 text-sm text-muted-foreground list-disc list-inside">
+        <ul className="space-y-1.5 text-sm text-text-muted list-disc list-inside">
           <li>الـAI يتابع تلقائيًا — لا يحتاج أي تدخل بشري</li>
           <li>عملاء إعلانات Click-to-WhatsApp يحصلون على نافذة 72 ساعة مجانية كاملة</li>
           <li>عند تغيير حالة التاسك (مثلاً قيد المراجعة) يُرسل القالب المناسب بعد التأخير المحدد</li>

@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useUser } from '@/firebase';
 import { useRouter } from 'next/navigation';
 import { Loader2, Plus, Trash2, RefreshCw, Link2, Tag, ArrowLeft, Power, RotateCw, QrCode } from 'lucide-react';
+import { PageHeader, StatusBadge } from '@/components/ds';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -16,12 +17,12 @@ interface GwSession {
   pushName?: string | null; brandId?: string; label?: string | null;
 }
 
-const STATUS_COLOR: Record<string, string> = {
-  WORKING: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300',
-  SCAN_QR_CODE: 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300',
-  STARTING: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300',
-  FAILED: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300',
-  STOPPED: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
+const STATUS_VARIANT: Record<string, 'success' | 'warning' | 'info' | 'danger' | 'default'> = {
+  WORKING: 'success',
+  SCAN_QR_CODE: 'warning',
+  STARTING: 'info',
+  FAILED: 'danger',
+  STOPPED: 'default',
 };
 
 export default function GatewayNumbersPage() {
@@ -260,39 +261,41 @@ export default function GatewayNumbersPage() {
   if (userLoading || !user || userRole !== 'admin') return null;
 
   return (
-    <div className="max-w-3xl mx-auto p-4 space-y-4">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <Link href="/dashboard/whatsapp"><Button variant="ghost" size="icon"><ArrowLeft className="h-4 w-4" /></Button></Link>
-          <h1 className="text-lg font-bold flex items-center gap-2"><Link2 className="h-5 w-5" /> أرقام وبراندات البوابة</h1>
-        </div>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={restartServer}
-            disabled={loading || restarting}
-            title="أعِد تشغيل البوابة بالكامل لو الرسايل وقفت تظهر أو الإرسال بيفشل (بدون مسح QR)"
-            className="border-amber-400 text-amber-600 hover:bg-amber-50 dark:border-amber-500/50 dark:text-amber-400 dark:hover:bg-amber-950/40"
-          >
-            {restarting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Power className="h-4 w-4 ml-1" />}
-            إعادة تشغيل البوابة
-          </Button>
-          <Button variant="outline" size="sm" onClick={refreshWebhook} disabled={loading || restarting} title="لالتقاط الرسايل اللي بتتبعت من التليفون مباشرة">
-            تحديث الويبهوك
-          </Button>
-          <Button variant="outline" size="sm" onClick={load} disabled={loading || restarting}>
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-          </Button>
+    <div className="max-w-3xl mx-auto p-4 sm:p-6 space-y-5 text-text">
+      <div className="flex flex-wrap items-start gap-2">
+        <Link href="/dashboard/whatsapp"><Button variant="ghost" size="icon"><ArrowLeft className="h-4 w-4" /></Button></Link>
+        <div className="relative min-w-0 flex-1 [&_h1]:ps-7">
+          <Link2 className="absolute start-0 top-1 h-5 w-5" />
+          <PageHeader title="أرقام وبراندات البوابة" actions={
+            <div className="flex flex-wrap items-center gap-1">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={restartServer}
+                disabled={loading || restarting}
+                title="أعِد تشغيل البوابة بالكامل لو الرسايل وقفت تظهر أو الإرسال بيفشل (بدون مسح QR)"
+                className="bg-surface border-warning text-warning hover:bg-warning/10"
+              >
+                {restarting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Power className="h-4 w-4 ms-1" />}
+                إعادة تشغيل البوابة
+              </Button>
+              <Button className="border-border bg-surface text-text" variant="outline" size="sm" onClick={refreshWebhook} disabled={loading || restarting} title="لالتقاط الرسايل اللي بتتبعت من التليفون مباشرة">
+                تحديث الويبهوك
+              </Button>
+              <Button className="border-border bg-surface text-text" variant="outline" size="sm" onClick={load} disabled={loading || restarting}>
+                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              </Button>
+            </div>
+          } />
         </div>
       </div>
 
-      {msg && <div className="text-sm rounded-md bg-slate-100 dark:bg-slate-800 px-3 py-2">{msg}</div>}
+      {msg && <div className="text-sm rounded-md bg-surface px-3 py-2">{msg}</div>}
 
-      <div className="flex gap-1 border-b">
+      <div className="flex gap-1 border-b border-border">
         {(['numbers', 'brands'] as const).map((t) => (
           <button key={t} onClick={() => setTab(t)}
-            className={`px-3 py-1.5 text-sm border-b-2 ${tab === t ? 'border-cyan-500 font-medium' : 'border-transparent text-muted-foreground'}`}>
+            className={`px-4 py-2 text-sm border-b-2 transition-colors ${tab === t ? 'border-primary text-primary font-semibold' : 'border-transparent text-text-muted hover:text-text'}`}>
             {t === 'numbers' ? 'الأرقام' : 'البراندات'}
           </button>
         ))}
@@ -302,41 +305,41 @@ export default function GatewayNumbersPage() {
         <div className="space-y-3">
           {/* Add number */}
           {!pending ? (
-            <div className="rounded-lg border p-3 space-y-2">
+            <div className="rounded-2xl border border-border bg-surface p-5 space-y-2">
               <div className="text-sm font-medium flex items-center gap-1"><Plus className="h-4 w-4" /> إضافة رقم</div>
               <div className="flex flex-wrap gap-2 items-center">
                 <select value={newBrandId} onChange={(e) => setNewBrandId(e.target.value)}
-                  className="h-9 rounded-md border bg-background px-2 text-sm">
+                  className="h-9 rounded-md border border-border bg-surface px-2 text-sm">
                   {brands.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
                 </select>
                 <Input value={newLabel} onChange={(e) => setNewLabel(e.target.value)}
-                  placeholder="اسم الرقم (اختياري)" className="h-9 w-40" />
-                <Button size="sm" onClick={addNumber} disabled={adding || !newBrandId}>
+                  placeholder="اسم الرقم (اختياري)" className="min-w-0 border-border bg-surface text-text h-9 w-40" />
+                <Button className="bg-primary text-primary-foreground hover:bg-primary/90" size="sm" onClick={addNumber} disabled={adding || !newBrandId}>
                   {adding ? <Loader2 className="h-4 w-4 animate-spin" /> : 'إنشاء + QR'}
                 </Button>
               </div>
             </div>
           ) : (
-            <div className="rounded-lg border p-3 space-y-3">
-              <div className="flex items-center justify-between">
+            <div className="rounded-2xl border border-border bg-surface p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-sm font-medium">امسح الـ QR بموبايل الرقم — أو استخدم كود الإقران</div>
                 <Button variant="ghost" size="sm" onClick={cancelAdd}>إلغاء</Button>
               </div>
               <div className="flex flex-col sm:flex-row gap-4 items-start">
                 <div className="flex flex-col items-center gap-1">
                   {qr ? <img src={qr} alt="QR" width={200} height={200} className="rounded bg-white p-1" />
-                    : <div className="w-[200px] h-[200px] flex items-center justify-center border rounded"><Loader2 className="h-5 w-5 animate-spin" /></div>}
-                  <span className="text-[11px] text-muted-foreground">بيتحدّث تلقائيًا — امسح بسرعة</span>
+                    : <div className="w-[200px] h-[200px] flex items-center justify-center border border-border rounded"><Loader2 className="h-5 w-5 animate-spin" /></div>}
+                  <span className="text-[11px] text-text-muted">بيتحدّث تلقائيًا — امسح بسرعة</span>
                 </div>
                 <div className="space-y-2 text-sm">
-                  <div className="text-muted-foreground">أو الربط برقم الهاتف:</div>
-                  <div className="flex gap-2">
+                  <div className="text-text-muted">أو الربط برقم الهاتف:</div>
+                  <div className="flex flex-wrap gap-2">
                     <Input value={pairPhone} onChange={(e) => setPairPhone(e.target.value)}
-                      placeholder="201xxxxxxxxx" className="h-9 w-40" />
-                    <Button size="sm" variant="outline" onClick={getPairing}>كود إقران</Button>
+                      placeholder="201xxxxxxxxx" className="min-w-0 border-border bg-surface text-text h-9 w-40" />
+                    <Button className="border-border bg-surface text-text" size="sm" variant="outline" onClick={getPairing}>كود إقران</Button>
                   </div>
-                  {pairCode && <div className="font-mono text-lg tracking-widest bg-slate-100 dark:bg-slate-800 rounded px-3 py-1 inline-block">{pairCode}</div>}
-                  <div className="text-[11px] text-muted-foreground">اكتب الكود في: واتساب → الأجهزة المرتبطة → ربط جهاز → الربط برقم الهاتف</div>
+                  {pairCode && <div className="font-mono text-lg tracking-widest bg-surface rounded px-3 py-1 inline-block">{pairCode}</div>}
+                  <div className="text-[11px] text-text-muted">اكتب الكود في: واتساب → الأجهزة المرتبطة → ربط جهاز → الربط برقم الهاتف</div>
                 </div>
               </div>
             </div>
@@ -345,43 +348,46 @@ export default function GatewayNumbersPage() {
           {/* Numbers list */}
           {loading ? <div className="flex justify-center p-6"><Loader2 className="h-5 w-5 animate-spin" /></div> : (
             <div className="space-y-2">
-              {sessions.length === 0 && <div className="text-sm text-muted-foreground text-center p-4">لا توجد أرقام بعد.</div>}
+              {sessions.length === 0 && <div className="text-sm text-text-muted text-center p-4">لا توجد أرقام بعد.</div>}
               {sessions.map((s) => {
                 const brand = brands.find((b) => b.id === s.brandId);
                 return (
-                  <div key={s.name} className="flex items-center justify-between rounded-lg border p-2.5">
+                  <div key={s.name} className="rounded-xl border border-border bg-surface p-4 flex flex-wrap items-center justify-between gap-4 transition-all hover:border-border/80">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-medium text-sm">{s.label || brand?.label || s.name}</span>
                         {brand && <Badge variant="outline" className="text-[10px]" style={{ borderColor: brand.color, color: brand.color }}>{brand.label}</Badge>}
-                        <Badge className={`text-[10px] ${STATUS_COLOR[s.status || ''] || 'bg-slate-100 text-slate-600'}`}>{s.status || '—'}</Badge>
+                        <StatusBadge label={s.status || '—'} variant={STATUS_VARIANT[s.status || ''] || 'default'} />
                       </div>
-                      <div className="text-[11px] text-muted-foreground">{s.me || 'لم يُربط بعد'} · {s.engine || 'WEBJS'}</div>
+                      <div className="text-[11px] text-text-muted">{s.me || 'لم يُربط بعد'} · {s.engine || 'WEBJS'}</div>
                     </div>
                     {/* Recovery ladder, cheapest first: restart (no QR) → re-link (QR, same name) →
                         delete (retire for good). Only the last one loses the number's history. */}
                     <div className="flex items-center gap-0.5 shrink-0">
-                      {busy === s.name && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+                      {busy === s.name && <Loader2 className="h-4 w-4 animate-spin text-text-muted" />}
                       <Button
                         variant="ghost" size="icon" disabled={busy === s.name || restarting}
+                        className="text-warning hover:bg-warning/10"
                         onClick={() => reconnect(s.name, 'restart')}
                         title="إعادة تشغيل الرقم — لو وقع أو الرسايل وقفت. من غير QR، والمحادثات متتأثرش."
                       >
-                        <RotateCw className="h-4 w-4 text-amber-500" />
+                        <RotateCw className="h-4 w-4 text-warning" />
                       </Button>
                       <Button
                         variant="ghost" size="icon" disabled={busy === s.name || restarting}
+                        className="text-info hover:bg-info/10"
                         onClick={() => reconnect(s.name, 'logout')}
                         title="إعادة ربط الرقم بمسح QR — بيحافظ على كل المحادثات. استخدمها بدل الحذف والإضافة."
                       >
-                        <QrCode className="h-4 w-4 text-cyan-500" />
+                        <QrCode className="h-4 w-4 text-info" />
                       </Button>
                       <Button
                         variant="ghost" size="icon" disabled={busy === s.name || restarting}
+                        className="text-danger hover:bg-danger/10"
                         onClick={() => removeNumber(s.name)}
                         title="حذف الرقم نهائيًا — بيفصل كل محادثاته. للتقاعد النهائي فقط."
                       >
-                        <Trash2 className="h-4 w-4 text-red-500" />
+                        <Trash2 className="h-4 w-4 text-danger" />
                       </Button>
                     </div>
                   </div>
@@ -394,21 +400,21 @@ export default function GatewayNumbersPage() {
 
       {tab === 'brands' && (
         <div className="space-y-3">
-          <div className="rounded-lg border p-3 space-y-2">
+          <div className="rounded-2xl border border-border bg-surface p-5 space-y-2">
             <div className="text-sm font-medium flex items-center gap-1"><Plus className="h-4 w-4" /> إضافة براند</div>
             <div className="flex flex-wrap gap-2 items-center">
-              <Input value={nbLabel} onChange={(e) => setNbLabel(e.target.value)} placeholder="اسم البراند" className="h-9 w-44" />
-              <input type="color" value={nbColor} onChange={(e) => setNbColor(e.target.value)} className="h-9 w-12 rounded border bg-background" />
-              <Button size="sm" onClick={addBrand} disabled={!nbLabel.trim()}>إضافة</Button>
+              <Input value={nbLabel} onChange={(e) => setNbLabel(e.target.value)} placeholder="اسم البراند" className="min-w-0 border-border bg-surface text-text h-9 w-44" />
+              <input type="color" value={nbColor} onChange={(e) => setNbColor(e.target.value)} className="h-9 w-12 rounded border border-border bg-surface" />
+              <Button className="bg-primary text-primary-foreground hover:bg-primary/90" size="sm" onClick={addBrand} disabled={!nbLabel.trim()}>إضافة</Button>
             </div>
           </div>
           <div className="space-y-2">
             {brands.map((b) => (
-              <div key={b.id} className="flex items-center gap-2 rounded-lg border p-2.5">
+              <div key={b.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface p-4">
                 <Tag className="h-4 w-4" style={{ color: b.color }} />
                 <span className="font-medium text-sm">{b.label}</span>
-                <span className="text-[11px] text-muted-foreground">{b.id}</span>
-                {b.aiEnabled && <Badge className="text-[10px] bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300">AI</Badge>}
+                <span className="text-[11px] text-text-muted">{b.id}</span>
+                {b.aiEnabled && <Badge className="text-[10px] bg-primary/20 text-primary">AI</Badge>}
               </div>
             ))}
           </div>
