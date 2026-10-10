@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import { PageHeader, StatCard, FilterBar, EmptyState, fmtNumber } from '@/components/ds';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -94,43 +95,43 @@ const ROLE_CONFIG: Record<
   admin: {
     label: 'مدير',
     Icon: Crown,
-    badge: 'bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300 border-red-200 dark:border-red-900',
+    badge: 'bg-danger/10 text-danger border-danger/20',
     ring: 'ring-red-400/60',
   },
   team_leader: {
     label: 'قائد فريق',
     Icon: Target,
-    badge: 'bg-orange-100 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300 border-orange-200 dark:border-orange-900',
+    badge: 'bg-orange-500/10 text-orange-700 dark:text-orange-300 border-orange-500/20',
     ring: 'ring-orange-400/60',
   },
   moderator_manager: {
     label: 'مدير المودريتور',
     Icon: ClipboardList,
-    badge: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300 border-amber-200 dark:border-amber-900',
+    badge: 'bg-warning/10 text-warning border-warning/20',
     ring: 'ring-amber-400/60',
   },
   designer_manager: {
     label: 'مدير المصممين',
     Icon: PencilRuler,
-    badge: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/40 dark:text-indigo-300 border-indigo-200 dark:border-indigo-900',
+    badge: 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/20',
     ring: 'ring-indigo-400/60',
   },
   moderator: {
     label: 'مشرف',
     Icon: Headset,
-    badge: 'bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 border-blue-200 dark:border-blue-900',
+    badge: 'bg-info/10 text-info border-info/20',
     ring: 'ring-blue-400/60',
   },
   designer: {
     label: 'مصمم',
     Icon: Paintbrush,
-    badge: 'bg-purple-100 text-purple-700 dark:bg-purple-950/40 dark:text-purple-300 border-purple-200 dark:border-purple-900',
+    badge: 'bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-500/20',
     ring: 'ring-purple-400/60',
   },
   client: {
     label: 'عميل',
     Icon: UserRound,
-    badge: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900',
+    badge: 'bg-success/10 text-success border-success/20',
     ring: 'ring-emerald-400/60',
   },
 };
@@ -177,46 +178,6 @@ function getInitials(name?: string): string {
 
 // ─────────────────────────── Small presentational bits ───────────────────────────
 
-function Kpi({
-  title,
-  value,
-  Icon,
-  tone = 'default',
-}: {
-  title: string;
-  value: React.ReactNode;
-  Icon: React.ElementType;
-  tone?: 'default' | 'good' | 'warn' | 'info';
-}) {
-  const toneRing: Record<string, string> = {
-    default: '',
-    good: 'border-emerald-200 dark:border-emerald-900',
-    warn: 'border-red-200 dark:border-red-900',
-    info: 'border-blue-200 dark:border-blue-900',
-  };
-  const toneIcon: Record<string, string> = {
-    default: 'text-primary bg-primary/10',
-    good: 'text-emerald-600 bg-emerald-100 dark:bg-emerald-900/30',
-    warn: 'text-red-600 bg-red-100 dark:bg-red-900/30',
-    info: 'text-blue-600 bg-blue-100 dark:bg-blue-900/30',
-  };
-  return (
-    <Card className={toneRing[tone]}>
-      <CardContent className="p-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-xs sm:text-sm font-medium text-muted-foreground">{title}</p>
-            <p className="text-2xl sm:text-3xl font-bold mt-1 tabular-nums">{value}</p>
-          </div>
-          <div className={`p-2.5 rounded-full shrink-0 ${toneIcon[tone]}`}>
-            <Icon className="h-5 w-5" />
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
 function RoleBadge({ role }: { role?: string }) {
   const cfg = (role && ROLE_CONFIG[role as RoleKey]) || null;
   const Icon = cfg?.Icon || UserRound;
@@ -225,7 +186,7 @@ function RoleBadge({ role }: { role?: string }) {
       variant="outline"
       className={`gap-1.5 font-medium ${
         cfg?.badge ||
-        'bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300 border-gray-200 dark:border-gray-700'
+        'bg-surface text-text-muted border-border'
       }`}
     >
       <Icon className="h-3.5 w-3.5" />
@@ -239,8 +200,8 @@ function StatusPill({ active }: { active: boolean }) {
     <span
       className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
         active
-          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-          : 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
+          ? 'bg-success/10 text-success'
+          : 'bg-danger/10 text-danger'
       }`}
     >
       <span className={`h-1.5 w-1.5 rounded-full ${active ? 'bg-emerald-500' : 'bg-rose-500'}`} />
@@ -256,13 +217,13 @@ function UserAvatar({ u }: { u: UserType }) {
     <div className="relative shrink-0">
       <Avatar className={`h-10 w-10 ring-2 ${cfg?.ring || 'ring-border'} ${active ? '' : 'grayscale opacity-70'}`}>
         {u.photoURL ? <AvatarImage src={u.photoURL} alt={u.name} /> : null}
-        <AvatarFallback className="bg-gradient-to-br from-slate-500 to-slate-700 text-white text-sm font-bold">
+        <AvatarFallback className="bg-primary/10 text-primary text-sm font-bold">
           {getInitials(u.name)}
         </AvatarFallback>
       </Avatar>
       <span
-        className={`absolute -bottom-0.5 -left-0.5 h-3 w-3 rounded-full ring-2 ring-background ${
-          active ? 'bg-emerald-500' : 'bg-gray-400'
+        className={`absolute -bottom-0.5 -start-0.5 h-3 w-3 rounded-full ring-2 ring-surface ${
+          active ? 'bg-success' : 'bg-text-muted'
         }`}
         title={active ? 'نشط' : 'معطل'}
       />
@@ -299,39 +260,39 @@ function RowActions({
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <MoreVertical className="h-4 w-4" />}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-52">
+      <DropdownMenuContent align="end" className="w-52 border-border bg-surface text-text">
         <DropdownMenuLabel>إجراءات</DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => onEdit(u.id)}>
-          <Edit className="h-4 w-4 ml-2" />
+          <Edit className="h-4 w-4 ms-2" />
           تعديل البيانات
         </DropdownMenuItem>
         {u.email && (
           <DropdownMenuItem onClick={() => onCopyEmail(u.email)}>
-            <Copy className="h-4 w-4 ml-2" />
+            <Copy className="h-4 w-4 ms-2" />
             نسخ البريد
           </DropdownMenuItem>
         )}
         <DropdownMenuSeparator />
         {isSelf ? (
           <DropdownMenuItem disabled>
-            <UserCheck className="h-4 w-4 ml-2" />
+            <UserCheck className="h-4 w-4 ms-2" />
             حسابك الحالي
           </DropdownMenuItem>
         ) : active ? (
-          <DropdownMenuItem className="text-rose-600 focus:text-rose-600" onClick={() => onToggle(u)}>
-            <Ban className="h-4 w-4 ml-2" />
+          <DropdownMenuItem className="text-danger focus:text-danger" onClick={() => onToggle(u)}>
+            <Ban className="h-4 w-4 ms-2" />
             تعطيل الحساب
           </DropdownMenuItem>
         ) : (
-          <DropdownMenuItem className="text-emerald-600 focus:text-emerald-600" onClick={() => onToggle(u)}>
-            <ShieldCheck className="h-4 w-4 ml-2" />
+          <DropdownMenuItem className="text-success focus:text-success" onClick={() => onToggle(u)}>
+            <ShieldCheck className="h-4 w-4 ms-2" />
             تفعيل الحساب
           </DropdownMenuItem>
         )}
         {!isSelf && (
-          <DropdownMenuItem className="text-red-600 focus:text-red-600" onClick={() => onDelete(u)}>
-            <Trash2 className="h-4 w-4 ml-2" />
+          <DropdownMenuItem className="text-danger focus:text-danger" onClick={() => onDelete(u)}>
+            <Trash2 className="h-4 w-4 ms-2" />
             أرشفة
           </DropdownMenuItem>
         )}
@@ -728,64 +689,62 @@ export default function UsersPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 min-w-0 text-text">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-headline font-bold flex items-center gap-2">
-            <UsersIcon className="h-7 w-7 text-primary" />
-            إدارة المستخدمين
-          </h1>
-          <p className="text-muted-foreground mt-1">
-            {stats.total} مستخدم — {stats.active} نشط، {stats.inactive} معطل
-          </p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <Button variant="outline" onClick={exportToCSV} className="min-h-[42px]">
-            <Download className="h-4 w-4 ml-2" />
-            تصدير CSV
-          </Button>
-          {/* محادثات الموظفين الخارجين. التعطيل بقى بيوزّعها أوتوماتيك، بس ده
-              الردم الأثري لأي حد اتعطّل قبل كده — ومخرج يدوي لو التوزيع اللحظي
-              فشل. بيبدأ بتجربة بلا كتابة عشان الأدمن يشوف الرقم الأول. */}
-          <Button
-            variant="outline"
-            onClick={reassignOrphaned}
-            disabled={reassigning}
-            className="min-h-[42px]"
-          >
-            {reassigning
-              ? <Loader2 className="h-4 w-4 ml-2 animate-spin" />
-              : <RefreshCw className="h-4 w-4 ml-2" />}
-            {reassigning && reassignProgress > 0 ? `جارٍ التوزيع… ${reassignProgress}` : 'توزيع محادثات الخارجين'}
-          </Button>
-          <Button onClick={() => router.push('/dashboard/users/add')} className="min-h-[42px]">
-            <UserPlus className="h-4 w-4 ml-2" />
-            إضافة مستخدم
-          </Button>
-        </div>
+      <div className="relative [&_h1]:ps-9">
+        <UsersIcon className="absolute start-0 top-0 h-7 w-7 text-primary" />
+        <PageHeader
+          title="إدارة المستخدمين"
+          description={`${fmtNumber(stats.total)} مستخدم — ${fmtNumber(stats.active)} نشط، ${fmtNumber(stats.inactive)} معطل`}
+          actions={
+            <div className="flex items-center gap-2 flex-wrap">
+              <Button variant="outline" onClick={exportToCSV} className="min-h-[42px]">
+                <Download className="h-4 w-4 ms-2" />
+                تصدير CSV
+              </Button>
+              {/* محادثات الموظفين الخارجين. التعطيل بقى بيوزّعها أوتوماتيك، بس ده
+                  الردم الأثري لأي حد اتعطّل قبل كده — ومخرج يدوي لو التوزيع اللحظي
+                  فشل. بيبدأ بتجربة بلا كتابة عشان الأدمن يشوف الرقم الأول. */}
+              <Button
+                variant="outline"
+                onClick={reassignOrphaned}
+                disabled={reassigning}
+                className="min-h-[42px]"
+              >
+                {reassigning
+                  ? <Loader2 className="h-4 w-4 ms-2 animate-spin" />
+                  : <RefreshCw className="h-4 w-4 ms-2" />}
+                {reassigning && reassignProgress > 0 ? `جارٍ التوزيع… ${reassignProgress}` : 'توزيع محادثات الخارجين'}
+              </Button>
+              <Button onClick={() => router.push('/dashboard/users/add')} className="min-h-[42px]">
+                <UserPlus className="h-4 w-4 ms-2" />
+                إضافة مستخدم
+              </Button>
+            </div>
+          }
+        />
       </div>
 
       {/* KPI cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <Kpi title="إجمالي المستخدمين" value={stats.total} Icon={UsersIcon} tone="default" />
-        <Kpi title="نشط" value={stats.active} Icon={CheckCircle2} tone="good" />
-        <Kpi title="معطل" value={stats.inactive} Icon={ShieldOff} tone="warn" />
-        <Kpi title="فريق العمل" value={stats.staff} Icon={UserCheck} tone="info" />
+        <StatCard label="إجمالي المستخدمين" value={fmtNumber(stats.total)} icon={<UsersIcon className="h-5 w-5" />} variant="default" />
+        <StatCard label="نشط" value={fmtNumber(stats.active)} icon={<CheckCircle2 className="h-5 w-5" />} variant="emerald" />
+        <StatCard label="معطل" value={fmtNumber(stats.inactive)} icon={<ShieldOff className="h-5 w-5" />} variant="orange" />
+        <StatCard label="فريق العمل" value={fmtNumber(stats.staff)} icon={<UserCheck className="h-5 w-5" />} variant="violet" />
       </div>
 
       {/* Role distribution chips (click to filter) */}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 py-1">
         <button
           onClick={() => setRoleFilter('all')}
           className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition-colors ${
             roleFilter === 'all'
               ? 'bg-primary text-primary-foreground border-primary'
-              : 'bg-background hover:bg-muted'
+              : 'bg-surface border-border text-text hover:bg-surface/80'
           }`}
         >
           الكل
-          <span className="tabular-nums opacity-80">{stats.total}</span>
+          <span className="tabular-nums opacity-80"><bdi className="tabular-nums">{fmtNumber(stats.total)}</bdi></span>
         </button>
         {ROLE_ORDER.filter((r) => (stats.byRole[r] || 0) > 0).map((r) => {
           const cfg = ROLE_CONFIG[r];
@@ -796,43 +755,43 @@ export default function UsersPage() {
               key={r}
               onClick={() => setRoleFilter(activeChip ? 'all' : r)}
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm font-medium transition-colors ${
-                activeChip ? `${cfg.badge} ring-2 ${cfg.ring}` : 'bg-background hover:bg-muted'
+                activeChip ? `${cfg.badge} ring-2 ${cfg.ring}` : 'bg-surface border-border text-text hover:bg-surface/80'
               }`}
             >
               <Icon className="h-3.5 w-3.5" />
               {cfg.label}
-              <span className="tabular-nums opacity-80">{stats.byRole[r]}</span>
+              <span className="tabular-nums opacity-80"><bdi className="tabular-nums">{fmtNumber(stats.byRole[r])}</bdi></span>
             </button>
           );
         })}
       </div>
 
       {/* Toolbar */}
-      <Card>
-        <CardContent className="p-4 space-y-3">
+      <FilterBar>
+        <div className="w-full min-w-0 space-y-3">
           <div className="flex flex-col lg:flex-row gap-3">
             <div className="flex-1 relative">
-              <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Search className="absolute end-3 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted" />
               <Input
+                className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary pe-10"
                 placeholder="ابحث بالاسم، البريد، أو رقم الهاتف..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="pr-10"
               />
             </div>
             <Tabs value={statusFilter} onValueChange={(v) => setStatusFilter(v as any)}>
-              <TabsList className="grid grid-cols-3 w-full lg:w-auto">
+              <TabsList className="grid grid-cols-3 w-full lg:w-auto bg-surface/50 border border-border">
                 <TabsTrigger value="all">الكل</TabsTrigger>
                 <TabsTrigger value="active">نشط</TabsTrigger>
                 <TabsTrigger value="inactive">معطل</TabsTrigger>
               </TabsList>
             </Tabs>
             <Select value={sortKey} onValueChange={(v) => setSortKey(v as SortKey)}>
-              <SelectTrigger className="w-full lg:w-44">
-                <ArrowUpDown className="h-4 w-4 ml-2 shrink-0" />
+              <SelectTrigger className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary w-full lg:w-44">
+                <ArrowUpDown className="h-4 w-4 ms-2 shrink-0" />
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className="border-border bg-surface text-text">
                 {(Object.keys(sortLabels) as SortKey[]).map((k) => (
                   <SelectItem key={k} value={k}>
                     {sortLabels[k]}
@@ -844,29 +803,29 @@ export default function UsersPage() {
 
           {/* Bulk action bar */}
           {selected.size > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/50 px-3 py-2">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3">
               <span className="text-sm font-medium">
-                تم تحديد {selected.size} مستخدم
+                تم تحديد <bdi className="tabular-nums">{fmtNumber(selected.size)}</bdi> مستخدم
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
                   variant="outline"
-                  className="text-emerald-700 border-emerald-300 hover:bg-emerald-50 dark:text-emerald-300 dark:border-emerald-800 dark:hover:bg-emerald-950/30"
+                  className="text-success border-success/30 hover:bg-success/10"
                   disabled={bulkBusy}
                   onClick={() => openBulk(true)}
                 >
-                  <ShieldCheck className="h-4 w-4 ml-1.5" />
+                  <ShieldCheck className="h-4 w-4 ms-1.5" />
                   تفعيل المحدد
                 </Button>
                 <Button
                   size="sm"
                   variant="outline"
-                  className="text-rose-700 border-rose-300 hover:bg-rose-50 dark:text-rose-300 dark:border-rose-800 dark:hover:bg-rose-950/30"
+                  className="text-danger border-danger/30 hover:bg-danger/10"
                   disabled={bulkBusy}
                   onClick={() => openBulk(false)}
                 >
-                  <Ban className="h-4 w-4 ml-1.5" />
+                  <Ban className="h-4 w-4 ms-1.5" />
                   تعطيل المحدد
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
@@ -875,26 +834,24 @@ export default function UsersPage() {
               </div>
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </FilterBar>
 
       {/* Results */}
       {filteredUsers.length === 0 ? (
-        <Card>
-          <CardContent className="text-center py-16 text-muted-foreground">
-            <UsersIcon className="h-12 w-12 mx-auto mb-4 opacity-40" />
-            <p className="font-medium">لا يوجد مستخدمون مطابقون</p>
-            <p className="text-sm mt-1">جرّب تغيير البحث أو الفلاتر</p>
+        <Card className="rounded-xl border-border bg-surface text-text">
+          <CardContent className="py-16">
+            <EmptyState icon={UsersIcon} title="لا يوجد مستخدمون مطابقون" description="جرّب تغيير البحث أو الفلاتر" />
           </CardContent>
         </Card>
       ) : (
         <>
           {/* Desktop table */}
-          <Card className="hidden md:block">
+          <Card className="hidden md:block rounded-xl border-border bg-surface text-text">
             <CardContent className="p-0">
               <div className="overflow-x-auto">
                 <Table>
-                  <TableHeader>
+                  <TableHeader className="sticky top-0 z-10 bg-surface [&_th]:text-text-muted [&_th]:text-start [&_tr]:border-border">
                     <TableRow>
                       <TableHead className="w-10">
                         <Checkbox
@@ -908,14 +865,14 @@ export default function UsersPage() {
                       <TableHead>الدور</TableHead>
                       <TableHead>الحالة</TableHead>
                       <TableHead>آخر دخول</TableHead>
-                      <TableHead className="text-left">إجراءات</TableHead>
+                      <TableHead className="text-end">إجراءات</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {filteredUsers.map((u) => {
                       const isSelf = (u.id) === myUid;
                       return (
-                        <TableRow key={u.id} data-state={selected.has(u.id) ? 'selected' : undefined}>
+                        <TableRow className="border-b border-border hover:bg-surface/50" key={u.id} data-state={selected.has(u.id) ? 'selected' : undefined}>
                           <TableCell>
                             <Checkbox
                               checked={selected.has(u.id)}
@@ -929,7 +886,7 @@ export default function UsersPage() {
                               <div className="min-w-0">
                                 <button
                                   onClick={() => router.push(`/dashboard/users/${u.id}/edit`)}
-                                  className="font-medium hover:underline text-right flex items-center gap-1.5"
+                                  className="font-medium hover:underline text-start flex items-center gap-1.5"
                                 >
                                   {u.name}
                                   {isSelf && (
@@ -940,7 +897,7 @@ export default function UsersPage() {
                                 </button>
                                 <button
                                   onClick={() => copy(u.email, 'البريد')}
-                                  className="block text-xs text-muted-foreground hover:text-foreground truncate max-w-[220px] text-right"
+                                  className="block text-xs text-text-muted hover:text-text truncate max-w-[220px] text-start"
                                   title={u.email}
                                 >
                                   {u.email}
@@ -948,7 +905,7 @@ export default function UsersPage() {
                               </div>
                             </div>
                           </TableCell>
-                          <TableCell dir="ltr" className="text-right tabular-nums">
+                          <TableCell dir="ltr" className="text-start tabular-nums">
                             {u.phoneNumber || '—'}
                           </TableCell>
                           <TableCell>
@@ -957,10 +914,10 @@ export default function UsersPage() {
                           <TableCell>
                             <StatusPill active={isActiveUser(u)} />
                           </TableCell>
-                          <TableCell className="text-sm text-muted-foreground">
-                            {fmtDate(u.lastLoginAt)}
+                          <TableCell className="text-sm text-text-muted">
+                            <bdi className="tabular-nums">{fmtDate(u.lastLoginAt).replace(/[٠-٩]/g, digit => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))}</bdi>
                           </TableCell>
-                          <TableCell className="text-left">
+                          <TableCell className="text-end">
                             <RowActions u={u} {...rowActionProps} />
                           </TableCell>
                         </TableRow>
@@ -973,11 +930,11 @@ export default function UsersPage() {
           </Card>
 
           {/* Mobile cards */}
-          <div className="grid gap-3 md:hidden">
+          <div className="grid grid-cols-1 gap-3 md:hidden">
             {filteredUsers.map((u) => {
               const isSelf = (u.id) === myUid;
               return (
-                <Card key={u.id} data-state={selected.has(u.id) ? 'selected' : undefined}>
+                <Card className="rounded-xl border-border bg-surface text-text" key={u.id} data-state={selected.has(u.id) ? 'selected' : undefined}>
                   <CardContent className="p-4">
                     <div className="flex items-start gap-3">
                       <Checkbox
@@ -998,12 +955,12 @@ export default function UsersPage() {
                         </div>
                         <button
                           onClick={() => copy(u.email, 'البريد')}
-                          className="block text-xs text-muted-foreground truncate max-w-full text-right"
+                          className="block text-xs text-text-muted truncate max-w-full text-start"
                           title={u.email}
                         >
                           {u.email}
                         </button>
-                        <p dir="ltr" className="text-xs text-muted-foreground text-right tabular-nums mt-0.5">
+                        <p dir="ltr" className="text-xs text-text-muted text-start tabular-nums mt-0.5">
                           {u.phoneNumber || '—'}
                         </p>
                         <div className="flex items-center flex-wrap gap-2 mt-2.5">
@@ -1023,7 +980,7 @@ export default function UsersPage() {
 
       {/* Archive confirmation (the old «delete» — nothing is deleted) */}
       <AlertDialog open={!!userToDelete} onOpenChange={(o) => { if (!o) { setUserToDelete(null); setStatusReason(''); } }}>
-        <AlertDialogContent>
+        <AlertDialogContent className="border-border bg-surface text-text">
           <AlertDialogHeader>
             <AlertDialogTitle>أرشفة {userToDelete?.name}؟</AlertDialogTitle>
             <AlertDialogDescription>
@@ -1032,6 +989,7 @@ export default function UsersPage() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <Input
+            className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary"
             value={statusReason}
             onChange={(e) => setStatusReason(e.target.value)}
             placeholder="السبب (هيتسجل مع اسمك والتاريخ)"
@@ -1045,11 +1003,11 @@ export default function UsersPage() {
                 handleDeleteUser();
               }}
               disabled={deleting}
-              className="bg-red-600 hover:bg-red-700"
+              className="bg-danger text-primary-foreground hover:bg-danger/90"
             >
               {deleting ? (
                 <>
-                  <Loader2 className="h-4 w-4 ml-2 animate-spin" />
+                  <Loader2 className="h-4 w-4 ms-2 animate-spin" />
                   جاري الأرشفة...
                 </>
               ) : (
@@ -1062,7 +1020,7 @@ export default function UsersPage() {
 
       {/* Deactivate confirmation */}
       <AlertDialog open={!!userToDeactivate} onOpenChange={(o) => { if (!o) { setUserToDeactivate(null); setStatusReason(''); } }}>
-        <AlertDialogContent>
+        <AlertDialogContent className="border-border bg-surface text-text">
           <AlertDialogHeader>
             <AlertDialogTitle>تعطيل حساب {userToDeactivate?.name}؟</AlertDialogTitle>
             <AlertDialogDescription>
@@ -1071,6 +1029,7 @@ export default function UsersPage() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <Input
+            className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary"
             value={statusReason}
             onChange={(e) => setStatusReason(e.target.value)}
             placeholder="سبب التعطيل (هيتسجل مع اسمك والتاريخ)"
@@ -1084,11 +1043,11 @@ export default function UsersPage() {
                 if (userToDeactivate) runToggle(userToDeactivate, false);
               }}
               disabled={busyId === userToDeactivate?.id}
-              className="bg-rose-600 hover:bg-rose-700"
+              className="bg-danger text-primary-foreground hover:bg-danger/90"
             >
               {busyId === userToDeactivate?.id ? (
                 <>
-                  <Loader2 className="h-4 w-4 ml-2 animate-spin" />
+                  <Loader2 className="h-4 w-4 ms-2 animate-spin" />
                   جاري التعطيل...
                 </>
               ) : (
@@ -1101,7 +1060,7 @@ export default function UsersPage() {
 
       {/* Bulk confirmation */}
       <AlertDialog open={!!bulkConfirm} onOpenChange={(o) => !o && !bulkBusy && setBulkConfirm(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent className="border-border bg-surface text-text">
           <AlertDialogHeader>
             <AlertDialogTitle>
               {bulkConfirm?.activate ? 'تفعيل' : 'تعطيل'} {bulkConfirm?.count} مستخدم؟
@@ -1114,6 +1073,7 @@ export default function UsersPage() {
           </AlertDialogHeader>
           {bulkConfirm && !bulkConfirm.activate && (
             <Input
+              className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary"
               value={statusReason}
               onChange={(e) => setStatusReason(e.target.value)}
               placeholder="سبب التعطيل (هيتسجل مع اسمك والتاريخ)"
@@ -1128,11 +1088,11 @@ export default function UsersPage() {
                 if (bulkConfirm) runBulk(bulkConfirm.activate);
               }}
               disabled={bulkBusy}
-              className={bulkConfirm?.activate ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'}
+              className={bulkConfirm?.activate ? 'bg-success text-primary-foreground hover:bg-success/90' : 'bg-danger text-primary-foreground hover:bg-danger/90'}
             >
               {bulkBusy ? (
                 <>
-                  <Loader2 className="h-4 w-4 ml-2 animate-spin" />
+                  <Loader2 className="h-4 w-4 ms-2 animate-spin" />
                   جاري التنفيذ...
                 </>
               ) : bulkConfirm?.activate ? (

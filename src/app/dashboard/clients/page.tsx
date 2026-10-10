@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ClientListFilters, ClientListPage, ClientRow } from '@/lib/task-list';
 import { assertListSelectionScope } from '@/lib/task-list';
+import { PageHeader, StatCard, FilterBar, EmptyState, MoneyText, fmtNumber } from '@/components/ds';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -66,14 +67,14 @@ function PageSkeleton() {
 // دالة للحصول على لون الحالة
 const getStatusColor = (status: string) => {
   const colors: Record<string, string> = {
-    new: 'bg-teal-500',
-    in_progress: 'bg-amber-500',
-    submitted: 'bg-cyan-500',
-    to_review: 'bg-emerald-600',
-    done: 'bg-green-500',
-    cancelled: 'bg-gray-500',
+    new: 'bg-teal-500/10 text-teal-700 dark:text-teal-300',
+    in_progress: 'bg-warning/10 text-warning',
+    submitted: 'bg-cyan-500/10 text-cyan-700 dark:text-cyan-300',
+    to_review: 'bg-success/10 text-success',
+    done: 'bg-green-500/10 text-green-700 dark:text-green-300',
+    cancelled: 'bg-danger/10 text-danger',
   };
-  return colors[status] || 'bg-gray-500';
+  return colors[status] || 'bg-danger/10 text-danger';
 };
 
 // دالة للحصول على نص الحالة بالعربية
@@ -259,233 +260,185 @@ export default function ClientsPage() {
   }
 
   return (
-    <div className="space-y-6 min-w-0 w-full overflow-x-auto">
+    <div className="space-y-6 min-w-0 w-full overflow-x-auto text-text">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-headline font-bold">إدارة العملاء</h1>
-          <p className="text-sm sm:text-base text-muted-foreground">
-            عرض وإدارة جميع العملاء والمهام
-          </p>
-        </div>
-        <Button variant="outline" onClick={() => { void exportToCSV(); }} disabled={exporting || !isCurrent || refreshing} className="w-full sm:w-auto">
-          <Download className="h-4 w-4 mr-2" />
-          تصدير CSV
-        </Button>
-      </div>
-
-      <div className="flex items-center gap-3">
-        <Button variant="outline" size="sm" onClick={() => { void refresh(); }} disabled={refreshing}>
-          {refreshing ? 'جاري التحديث…' : 'تحديث القائمة'}
-        </Button>
-        {listError && <p role="alert" className="text-sm text-destructive">{listError}</p>}
-      </div>
+      <PageHeader
+        title="إدارة العملاء"
+        description="عرض وإدارة جميع العملاء والمهام"
+        actions={
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <Button variant="outline" onClick={() => { void exportToCSV(); }} disabled={exporting || !isCurrent || refreshing} className="w-full sm:w-auto border-border text-text">
+              <Download className="h-4 w-4 me-2" />
+              تصدير CSV
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => { void refresh(); }} disabled={refreshing}>
+              {refreshing ? 'جاري التحديث…' : 'تحديث القائمة'}
+            </Button>
+          </div>
+        }
+      />
+      {listError && <p role="alert" className="text-sm text-danger">{listError}</p>}
 
       {/* Statistics Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2 sm:gap-4">
-        <Card>
-          <CardContent className="p-3 sm:p-4">
-            <div className="text-center">
-              <UsersIcon className="h-5 w-5 sm:h-6 sm:w-6 mx-auto mb-2 text-gray-600" />
-              <p className="text-xl sm:text-2xl font-bold">{statistics.total}</p>
-              <p className="text-xs text-muted-foreground">إجمالي المهام</p>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-3 sm:p-4">
-            <div className="text-center">
-              <div className="h-5 w-5 sm:h-6 sm:w-6 mx-auto mb-2 text-teal-600">📋</div>
-              <p className="text-xl sm:text-2xl font-bold">{statistics.new}</p>
-              <p className="text-xs text-muted-foreground">جديد</p>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-3 sm:p-4">
-            <div className="text-center">
-              <div className="h-5 w-5 sm:h-6 sm:w-6 mx-auto mb-2 text-amber-600">⚙️</div>
-              <p className="text-xl sm:text-2xl font-bold">{statistics.inProgress}</p>
-              <p className="text-xs text-muted-foreground">قيد التنفيذ</p>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-3 sm:p-4">
-            <div className="text-center">
-              <div className="h-5 w-5 sm:h-6 sm:w-6 mx-auto mb-2 text-green-600">✅</div>
-              <p className="text-xl sm:text-2xl font-bold">{statistics.done}</p>
-              <p className="text-xs text-muted-foreground">مكتمل</p>
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-3 sm:p-4">
-            <div className="text-center">
-              <DollarSign className="h-5 w-5 sm:h-6 sm:w-6 mx-auto mb-2 text-emerald-600" />
-              <p className="text-xl sm:text-2xl font-bold">{statistics.totalRevenue.toLocaleString()}</p>
-              <p className="text-xs text-muted-foreground">إجمالي الإيرادات</p>
-            </div>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <StatCard label="إجمالي المهام" value={fmtNumber(statistics.total)} icon={<UsersIcon className="h-5 w-5 text-text-muted" />} />
+        <StatCard label="جديد" value={fmtNumber(statistics.new)} variant="violet" icon={<span>📋</span>} />
+        <StatCard label="قيد التنفيذ" value={fmtNumber(statistics.inProgress)} variant="orange" icon={<span>⚙️</span>} />
+        <StatCard label="مكتمل" value={fmtNumber(statistics.done)} variant="emerald" icon={<span>✅</span>} />
+        <StatCard label="إجمالي الإيرادات" value={fmtNumber(statistics.totalRevenue, 2)} icon={<DollarSign className="h-5 w-5 text-text-muted" />} />
       </div>
 
       {/* Filters */}
-      <Card>
-        <CardContent className="p-4">
-          <div className="space-y-4">
-            {/* البحث */}
-            <div className="flex-1 relative">
-              <Search className="absolute right-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+      <FilterBar>
+        <div className="w-full min-w-0 space-y-4">
+          {/* البحث */}
+          <div className="flex-1 relative">
+            <Search className="absolute end-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-text-muted" />
+            <Input
+              className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary pe-10"
+              placeholder="البحث بالاسم، رقم الهاتف، أو البريد الإلكتروني..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
+          </div>
+
+          {/* الفلاتر - الصف الأول */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {/* فلتر الحالة */}
+            <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary">
+                <Filter className="h-4 w-4 ms-2" />
+                <SelectValue placeholder="تصفية حسب الحالة" />
+              </SelectTrigger>
+              <SelectContent className="border-border bg-surface text-text">
+                <SelectItem value="all">جميع الحالات</SelectItem>
+                <SelectItem value="new">جديد</SelectItem>
+                <SelectItem value="in_progress">قيد التنفيذ</SelectItem>
+                <SelectItem value="submitted">تم التسليم</SelectItem>
+                <SelectItem value="to_review">قيد المراجعة</SelectItem>
+                <SelectItem value="done">مكتمل</SelectItem>
+                <SelectItem value="cancelled">ملغي</SelectItem>
+              </SelectContent>
+            </Select>
+
+            {/* فلتر المودريتور */}
+            <Select value={moderatorFilter} onValueChange={setModeratorFilter}>
+              <SelectTrigger className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary">
+                <User className="h-4 w-4 ms-2" />
+                <SelectValue placeholder="تصفية حسب المودريتور" />
+              </SelectTrigger>
+              <SelectContent className="border-border bg-surface text-text">
+                <SelectItem value="all">جميع المودريتورات</SelectItem>
+                {moderators.map((mod) => (
+                  <SelectItem key={mod.id} value={mod.name}>
+                    {mod.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            {/* فلتر المصمم */}
+            <Select value={designerFilter} onValueChange={setDesignerFilter}>
+              <SelectTrigger className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary">
+                <Briefcase className="h-4 w-4 ms-2" />
+                <SelectValue placeholder="تصفية حسب المصمم" />
+              </SelectTrigger>
+              <SelectContent className="border-border bg-surface text-text">
+                <SelectItem value="all">جميع المصممين</SelectItem>
+                {designers.map((des) => (
+                  <SelectItem key={des.id} value={des.name}>
+                    {des.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            {/* فلتر الترتيب حسب التاريخ */}
+            <Select value={sortOrder} onValueChange={setSortOrder}>
+              <SelectTrigger className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary">
+                <Calendar className="h-4 w-4 ms-2" />
+                <SelectValue placeholder="ترتيب حسب التاريخ" />
+              </SelectTrigger>
+              <SelectContent className="border-border bg-surface text-text">
+                <SelectItem value="newest">الأحدث أولاً ⬇️</SelectItem>
+                <SelectItem value="oldest">الأقدم أولاً ⬆️</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* الفلاتر - الصف الثاني */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* فلتر طريقة الدفع */}
+            <Select value={paymentMethodFilter} onValueChange={setPaymentMethodFilter}>
+              <SelectTrigger className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary">
+                <Wallet className="h-4 w-4 ms-2" />
+                <SelectValue placeholder="تصفية حسب طريقة الدفع" />
+              </SelectTrigger>
+              <SelectContent className="border-border bg-surface text-text">
+                <SelectItem value="all">جميع طرق الدفع</SelectItem>
+                <SelectItem value="vodafone_1">فودافون كاش ({WALLET_NUMBERS.VODAFONE_1})</SelectItem>
+                <SelectItem value="vodafone_2">فودافون كاش ({WALLET_NUMBERS.VODAFONE_2})</SelectItem>
+                <SelectItem value="instapay">انستا باي</SelectItem>
+                <SelectItem value="other">طرق دفع أخرى</SelectItem>
+              </SelectContent>
+            </Select>
+            {/* فلتر نطاق التاريخ */}
+            <div className="flex gap-2 items-center">
+              <Calendar className="h-4 w-4 text-text-muted shrink-0" />
               <Input
-                placeholder="البحث بالاسم، رقم الهاتف، أو البريد الإلكتروني..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pr-10"
+                className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary flex-1 min-w-0"
+                type="date"
+                placeholder="من تاريخ"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+              />
+              <span className="text-text-muted shrink-0">-</span>
+              <Input
+                className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary flex-1 min-w-0"
+                type="date"
+                placeholder="إلى تاريخ"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
               />
             </div>
 
-            {/* الفلاتر - الصف الأول */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-              {/* فلتر الحالة */}
-              <Select value={statusFilter} onValueChange={setStatusFilter}>
-                <SelectTrigger>
-                  <Filter className="h-4 w-4 ml-2" />
-                  <SelectValue placeholder="تصفية حسب الحالة" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">جميع الحالات</SelectItem>
-                  <SelectItem value="new">جديد</SelectItem>
-                  <SelectItem value="in_progress">قيد التنفيذ</SelectItem>
-                  <SelectItem value="submitted">تم التسليم</SelectItem>
-                  <SelectItem value="to_review">قيد المراجعة</SelectItem>
-                  <SelectItem value="done">مكتمل</SelectItem>
-                  <SelectItem value="cancelled">ملغي</SelectItem>
-                </SelectContent>
-              </Select>
-
-              {/* فلتر المودريتور */}
-              <Select value={moderatorFilter} onValueChange={setModeratorFilter}>
-                <SelectTrigger>
-                  <User className="h-4 w-4 ml-2" />
-                  <SelectValue placeholder="تصفية حسب المودريتور" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">جميع المودريتورات</SelectItem>
-                  {moderators.map((mod) => (
-                    <SelectItem key={mod.id} value={mod.name}>
-                      {mod.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              {/* فلتر المصمم */}
-              <Select value={designerFilter} onValueChange={setDesignerFilter}>
-                <SelectTrigger>
-                  <Briefcase className="h-4 w-4 ml-2" />
-                  <SelectValue placeholder="تصفية حسب المصمم" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">جميع المصممين</SelectItem>
-                  {designers.map((des) => (
-                    <SelectItem key={des.id} value={des.name}>
-                      {des.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              {/* فلتر الترتيب حسب التاريخ */}
-              <Select value={sortOrder} onValueChange={setSortOrder}>
-                <SelectTrigger>
-                  <Calendar className="h-4 w-4 ml-2" />
-                  <SelectValue placeholder="ترتيب حسب التاريخ" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="newest">الأحدث أولاً ⬇️</SelectItem>
-                  <SelectItem value="oldest">الأقدم أولاً ⬆️</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* الفلاتر - الصف الثاني */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {/* فلتر طريقة الدفع */}
-              <Select value={paymentMethodFilter} onValueChange={setPaymentMethodFilter}>
-                <SelectTrigger>
-                  <Wallet className="h-4 w-4 ml-2" />
-                  <SelectValue placeholder="تصفية حسب طريقة الدفع" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">جميع طرق الدفع</SelectItem>
-                  <SelectItem value="vodafone_1">فودافون كاش ({WALLET_NUMBERS.VODAFONE_1})</SelectItem>
-                  <SelectItem value="vodafone_2">فودافون كاش ({WALLET_NUMBERS.VODAFONE_2})</SelectItem>
-                  <SelectItem value="instapay">انستا باي</SelectItem>
-                  <SelectItem value="other">طرق دفع أخرى</SelectItem>
-                </SelectContent>
-              </Select>
-              {/* فلتر نطاق التاريخ */}
-              <div className="flex gap-2 items-center">
-                <Calendar className="h-4 w-4 text-muted-foreground shrink-0" />
-                <Input
-                  type="date"
-                  placeholder="من تاريخ"
-                  value={dateFrom}
-                  onChange={(e) => setDateFrom(e.target.value)}
-                  className="flex-1 min-w-0"
-                />
-                <span className="text-muted-foreground shrink-0">-</span>
-                <Input
-                  type="date"
-                  placeholder="إلى تاريخ"
-                  value={dateTo}
-                  onChange={(e) => setDateTo(e.target.value)}
-                  className="flex-1 min-w-0"
-                />
-              </div>
-
-              {/* فلتر المبلغ المالي */}
-              <div className="flex gap-2 items-center">
-                <DollarSign className="h-4 w-4 text-muted-foreground" />
-                <Input
-                  type="number"
-                  placeholder="من مبلغ"
-                  value={minAmount}
-                  onChange={(e) => setMinAmount(e.target.value)}
-                  className="flex-1"
-                />
-                <span className="text-muted-foreground">-</span>
-                <Input
-                  type="number"
-                  placeholder="إلى مبلغ"
-                  value={maxAmount}
-                  onChange={(e) => setMaxAmount(e.target.value)}
-                  className="flex-1"
-                />
-              </div>
+            {/* فلتر المبلغ المالي */}
+            <div className="flex gap-2 items-center">
+              <DollarSign className="h-4 w-4 text-text-muted" />
+              <Input
+                className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary flex-1"
+                type="number"
+                placeholder="من مبلغ"
+                value={minAmount}
+                onChange={(e) => setMinAmount(e.target.value)}
+              />
+              <span className="text-text-muted">-</span>
+              <Input
+                className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary flex-1"
+                type="number"
+                placeholder="إلى مبلغ"
+                value={maxAmount}
+                onChange={(e) => setMaxAmount(e.target.value)}
+              />
             </div>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </FilterBar>
 
       {/* Clients Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg sm:text-xl">قائمة العملاء ({totalMatched})</CardTitle>
+      <Card className="rounded-xl border-border bg-surface overflow-hidden">
+        <CardHeader className="border-b border-border p-4">
+          <CardTitle className="text-lg sm:text-xl">قائمة العملاء (<bdi className="tabular-nums">{fmtNumber(totalMatched)}</bdi>)</CardTitle>
         </CardHeader>
         <CardContent className="p-2 sm:p-4">
           {totalMatched === 0 ? (
-            <div className="text-center py-12 text-muted-foreground">
-              <UsersIcon className="h-12 w-12 mx-auto mb-4 opacity-50" />
-              <p>لا يوجد عملاء</p>
-            </div>
+            <EmptyState icon={UsersIcon} title="لا يوجد عملاء" description="" />
           ) : (
             <>
               {/* Desktop Table View */}
-              <div className="hidden md:block overflow-x-scroll w-full">
+              <div className="hidden md:block overflow-x-auto w-full">
                 <Table className="min-w-[1950px]">
-                  <TableHeader>
+                  <TableHeader className="sticky top-0 z-10 bg-surface [&_th]:text-text-muted [&_th]:text-start [&_tr]:border-border">
                   <TableRow>
                     <TableHead className="w-[150px]">اسم العميل</TableHead>
                     <TableHead className="w-[120px]">رقم الهاتف</TableHead>
@@ -505,12 +458,12 @@ export default function ClientsPage() {
                 </TableHeader>
                 <TableBody>
                   {paginatedRows.map((row, index) => (
-                    <TableRow key={index} onClick={() => goToClientTasks(row)} className="cursor-pointer hover:bg-muted/50">
+                    <TableRow className="border-b border-border cursor-pointer hover:bg-surface/50" key={index} onClick={() => goToClientTasks(row)} >
                       <TableCell>
                         <div className="space-y-1">
                           <p className="font-medium">{row.clientName}</p>
                           {row.clientEmail && (
-                            <p className="text-xs text-muted-foreground">{row.clientEmail}</p>
+                            <p className="text-xs text-text-muted">{row.clientEmail}</p>
                           )}
                           <Button
                             variant="link"
@@ -525,7 +478,7 @@ export default function ClientsPage() {
                       <TableCell>{row.clientPhone}</TableCell>
                       <TableCell>{row.moderatorName}</TableCell>
                       <TableCell>{row.designerName}</TableCell>
-                      <TableCell>{formatDate(row.taskDate)}</TableCell>
+                      <TableCell><bdi className="tabular-nums">{formatDate(row.taskDate).replace(/[٠-٩]/g, (digit: string) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))}</bdi></TableCell>
                       <TableCell>
                         {row.payment1Urls.length > 0 ? (
                           <Button
@@ -533,11 +486,11 @@ export default function ClientsPage() {
                             size="sm"
                             onClick={(e) => { e.stopPropagation(); openImageModal(row.payment1Urls, 'صور الدفع الأول'); }}
                           >
-                            <ImageIcon className="h-4 w-4 mr-1" />
-                            عرض ({row.payment1Urls.length})
+                            <ImageIcon className="h-4 w-4 me-1" />
+                            عرض (<bdi className="tabular-nums">{fmtNumber(row.payment1Urls.length)}</bdi>)
                           </Button>
                         ) : (
-                          <span className="text-muted-foreground text-sm">لا يوجد</span>
+                          <span className="text-text-muted text-sm">لا يوجد</span>
                         )}
                       </TableCell>
                       <TableCell>
@@ -547,11 +500,11 @@ export default function ClientsPage() {
                             size="sm"
                             onClick={(e) => { e.stopPropagation(); openImageModal(row.payment2Urls, 'صور الدفع الثاني'); }}
                           >
-                            <ImageIcon className="h-4 w-4 mr-1" />
-                            عرض ({row.payment2Urls.length})
+                            <ImageIcon className="h-4 w-4 me-1" />
+                            عرض (<bdi className="tabular-nums">{fmtNumber(row.payment2Urls.length)}</bdi>)
                           </Button>
                         ) : (
-                          <span className="text-muted-foreground text-sm">لا يوجد</span>
+                          <span className="text-text-muted text-sm">لا يوجد</span>
                         )}
                       </TableCell>
                       <TableCell>
@@ -561,44 +514,44 @@ export default function ClientsPage() {
                             size="sm"
                             onClick={(e) => { e.stopPropagation(); openImageModal(row.deliveryUrls, 'ملفات التسليم'); }}
                           >
-                            <FileText className="h-4 w-4 mr-1" />
-                            عرض ({row.deliveryUrls.length})
+                            <FileText className="h-4 w-4 me-1" />
+                            عرض (<bdi className="tabular-nums">{fmtNumber(row.deliveryUrls.length)}</bdi>)
                           </Button>
                         ) : (
-                          <span className="text-muted-foreground text-sm">لا يوجد</span>
+                          <span className="text-text-muted text-sm">لا يوجد</span>
                         )}
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap gap-1">
                           {row.services.slice(0, 2).map((service, idx) => (
-                            <Badge key={idx} variant="secondary" className="text-xs">
+                            <Badge key={idx} variant="secondary" className="text-xs bg-primary/10 text-primary border-transparent">
                               {service.type}
                             </Badge>
                           ))}
                           {row.services.length > 2 && (
                             <Badge variant="secondary" className="text-xs">
-                              +{row.services.length - 2}
+                              +<bdi className="tabular-nums">{fmtNumber(row.services.length - 2)}</bdi>
                             </Badge>
                           )}
                         </div>
                       </TableCell>
                       <TableCell>
-                        <Badge className={cn('text-white', getStatusColor(row.status))}>
+                        <Badge className={cn('border-transparent', getStatusColor(row.status))}>
                           {getStatusText(row.status)}
                         </Badge>
                       </TableCell>
                       <TableCell className="font-medium">
                         {row.hasPrice ? (
-                          <>{row.financialTotal.toLocaleString()} {row.currency}</>
+                          <MoneyText amount={row.financialTotal} currency={row.currency} />
                         ) : (
-                          <Badge variant="outline" className="text-xs text-amber-700 border-amber-300">بدون سعر</Badge>
+                          <Badge variant="outline" className="text-xs text-warning bg-warning/10 border-warning/20">بدون سعر</Badge>
                         )}
                       </TableCell>
-                      <TableCell className="text-green-600 font-medium">
-                        {row.financialPaid.toLocaleString()} {row.currency}
+                      <TableCell className="text-success font-medium">
+                        <MoneyText amount={row.financialPaid} currency={row.currency} />
                       </TableCell>
-                      <TableCell className="text-red-600 font-medium">
-                        {row.financialRemaining.toLocaleString()} {row.currency}
+                      <TableCell className="text-danger font-medium">
+                        <MoneyText amount={row.financialRemaining} currency={row.currency} />
                       </TableCell>
                       <TableCell>
                         {row.paymentMethod ? (
@@ -606,7 +559,7 @@ export default function ClientsPage() {
                             {row.paymentMethod}
                           </Badge>
                         ) : (
-                          <span className="text-muted-foreground text-sm">غير محدد</span>
+                          <span className="text-text-muted text-sm">غير محدد</span>
                         )}
                       </TableCell>
                     </TableRow>
@@ -616,51 +569,51 @@ export default function ClientsPage() {
               </div>
 
               {/* Mobile Card View */}
-              <div className="md:hidden space-y-4">
+              <div className="md:hidden space-y-3">
                 {paginatedRows.map((row, index) => (
-                  <Card key={index} className="border cursor-pointer hover:shadow" onClick={() => goToClientTasks(row)}>
+                  <Card key={index} className="rounded-xl border border-border bg-surface cursor-pointer hover:shadow" onClick={() => goToClientTasks(row)}>
                     <CardContent className="p-4 space-y-3">
                       {/* اسم العميل */}
                       <div className="flex items-start justify-between">
                         <div>
                           <h3 className="font-bold text-lg">{row.clientName}</h3>
                           {row.clientEmail && (
-                            <p className="text-xs text-muted-foreground">{row.clientEmail}</p>
+                            <p className="text-xs text-text-muted">{row.clientEmail}</p>
                           )}
                         </div>
-                        <Badge className={cn('text-white text-xs', getStatusColor(row.status))}>
+                        <Badge className={cn('border-transparent text-xs', getStatusColor(row.status))}>
                           {getStatusText(row.status)}
                         </Badge>
                       </div>
 
                       {/* رقم الهاتف */}
                       <div className="flex items-center gap-2 text-sm">
-                        <span className="text-muted-foreground">📱</span>
+                        <span className="text-text-muted">📱</span>
                         <span>{row.clientPhone}</span>
                       </div>
 
                       {/* المودريتور والمصمم */}
                       <div className="grid grid-cols-2 gap-2 text-sm">
                         <div>
-                          <p className="text-muted-foreground text-xs">المودريتور</p>
+                          <p className="text-text-muted text-xs">المودريتور</p>
                           <p className="font-medium">{row.moderatorName}</p>
                         </div>
                         <div>
-                          <p className="text-muted-foreground text-xs">المصمم</p>
+                          <p className="text-text-muted text-xs">المصمم</p>
                           <p className="font-medium">{row.designerName}</p>
                         </div>
                       </div>
 
                       {/* تاريخ الرفع */}
                       <div className="flex items-center gap-2 text-sm">
-                        <Calendar className="h-4 w-4 text-muted-foreground" />
-                        <span>{formatDate(row.taskDate)}</span>
+                        <Calendar className="h-4 w-4 text-text-muted" />
+                        <span><bdi className="tabular-nums">{formatDate(row.taskDate).replace(/[٠-٩]/g, (digit: string) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)))}</bdi></span>
                       </div>
 
                       {/* الخدمات */}
                       {row.services.length > 0 && (
                         <div>
-                          <p className="text-xs text-muted-foreground mb-1">الخدمات:</p>
+                          <p className="text-xs text-text-muted mb-1">الخدمات:</p>
                           <div className="flex flex-wrap gap-1">
                             {row.services.slice(0, 2).map((service, idx) => (
                               <Badge key={idx} variant="secondary" className="text-xs">
@@ -669,7 +622,7 @@ export default function ClientsPage() {
                             ))}
                             {row.services.length > 2 && (
                               <Badge variant="secondary" className="text-xs">
-                                +{row.services.length - 2}
+                                +<bdi className="tabular-nums">{fmtNumber(row.services.length - 2)}</bdi>
                               </Badge>
                             )}
                           </div>
@@ -677,28 +630,28 @@ export default function ClientsPage() {
                       )}
 
                       {/* المبالغ المالية */}
-                      <div className="grid grid-cols-3 gap-2 text-sm pt-2 border-t keep-grid">
+                      <div className="grid grid-cols-3 gap-2 text-sm pt-2 border-t border-border keep-grid">
                         <div>
-                          <p className="text-xs text-muted-foreground">الكلي</p>
-                          <p className="font-bold">
-                            {row.hasPrice ? `${row.financialTotal.toLocaleString()} ${row.currency}` : 'بدون سعر'}
+                          <p className="text-xs text-text-muted">الكلي</p>
+                          <p className="font-bold tabular-nums">
+                            {row.hasPrice ? <MoneyText amount={row.financialTotal} currency={row.currency} /> : 'بدون سعر'}
                           </p>
                         </div>
                         <div>
-                          <p className="text-xs text-muted-foreground">المدفوع</p>
-                          <p className="font-bold text-green-600">{row.financialPaid.toLocaleString()} {row.currency}</p>
+                          <p className="text-xs text-text-muted">المدفوع</p>
+                          <p className="font-bold text-success"><MoneyText amount={row.financialPaid} currency={row.currency} /></p>
                         </div>
                         <div>
-                          <p className="text-xs text-muted-foreground">المتبقي</p>
-                          <p className="font-bold text-red-600">{row.financialRemaining.toLocaleString()} {row.currency}</p>
+                          <p className="text-xs text-text-muted">المتبقي</p>
+                          <p className="font-bold text-danger"><MoneyText amount={row.financialRemaining} currency={row.currency} /></p>
                         </div>
                       </div>
 
                       {/* طريقة الدفع */}
                       {row.paymentMethod && (
                         <div className="flex items-center gap-2 text-sm">
-                          <Wallet className="h-4 w-4 text-muted-foreground" />
-                          <span className="text-muted-foreground">طريقة الدفع:</span>
+                          <Wallet className="h-4 w-4 text-text-muted" />
+                          <span className="text-text-muted">طريقة الدفع:</span>
                           <Badge variant="outline" className="text-xs">{row.paymentMethod}</Badge>
                         </div>
                       )}
@@ -714,10 +667,10 @@ export default function ClientsPage() {
                             variant="outline"
                             size="sm"
                             onClick={(e) => { e.stopPropagation(); openImageModal(row.payment1Urls, 'صور الدفع الأول'); }}
-                            className="flex-1 text-xs"
+                            className="flex-1 min-w-0 text-xs border-border text-text hover:bg-surface/80"
                           >
-                            <ImageIcon className="h-3 w-3 mr-1" />
-                            دفع 1 ({row.payment1Urls.length})
+                            <ImageIcon className="h-3 w-3 me-1" />
+                            دفع 1 (<bdi className="tabular-nums">{fmtNumber(row.payment1Urls.length)}</bdi>)
                           </Button>
                         )}
                         {row.payment2Urls.length > 0 && (
@@ -725,10 +678,10 @@ export default function ClientsPage() {
                             variant="outline"
                             size="sm"
                             onClick={(e) => { e.stopPropagation(); openImageModal(row.payment2Urls, 'صور الدفع الثاني'); }}
-                            className="flex-1 text-xs"
+                            className="flex-1 min-w-0 text-xs border-border text-text hover:bg-surface/80"
                           >
-                            <ImageIcon className="h-3 w-3 mr-1" />
-                            دفع 2 ({row.payment2Urls.length})
+                            <ImageIcon className="h-3 w-3 me-1" />
+                            دفع 2 (<bdi className="tabular-nums">{fmtNumber(row.payment2Urls.length)}</bdi>)
                           </Button>
                         )}
                         {row.deliveryUrls.length > 0 && (
@@ -736,10 +689,10 @@ export default function ClientsPage() {
                             variant="outline"
                             size="sm"
                             onClick={(e) => { e.stopPropagation(); openImageModal(row.deliveryUrls, 'ملفات التسليم'); }}
-                            className="flex-1 text-xs"
+                            className="flex-1 min-w-0 text-xs border-border text-text hover:bg-surface/80"
                           >
-                            <FileText className="h-3 w-3 mr-1" />
-                            ملفات ({row.deliveryUrls.length})
+                            <FileText className="h-3 w-3 me-1" />
+                            ملفات (<bdi className="tabular-nums">{fmtNumber(row.deliveryUrls.length)}</bdi>)
                           </Button>
                         )}
                       </div>
@@ -762,11 +715,11 @@ export default function ClientsPage() {
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
               disabled={currentPage === 1}
             >
-              <ChevronRight className="h-4 w-4 ml-1" />
+              <ChevronRight className="h-4 w-4 ms-1" />
               السابق
             </Button>
-            <span className="text-sm text-muted-foreground px-3">
-              {currentPage} / {totalPages}
+            <span className="text-sm text-text-muted px-3">
+              <bdi className="tabular-nums">{fmtNumber(currentPage)}</bdi> / <bdi className="tabular-nums">{fmtNumber(totalPages)}</bdi>
             </span>
             <Button
               variant="outline"
@@ -775,20 +728,20 @@ export default function ClientsPage() {
               disabled={currentPage === totalPages}
             >
               التالي
-              <ChevronLeft className="h-4 w-4 mr-1" />
+              <ChevronLeft className="h-4 w-4 me-1" />
             </Button>
           </div>
         </div>
       )}
 
       {/* Results count */}
-      <p className="text-center text-sm text-muted-foreground">
-        عرض {paginatedRows.length} من {totalMatched} مهمة
+      <p className="text-center text-sm text-text-muted">
+        عرض <bdi className="tabular-nums">{fmtNumber(paginatedRows.length)}</bdi> من <bdi className="tabular-nums">{fmtNumber(totalMatched)}</bdi> مهمة
       </p>
 
       {/* Image Modal */}
       <Dialog open={imageModalOpen} onOpenChange={setImageModalOpen}>
-        <DialogContent className="max-w-[95vw] sm:max-w-4xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="border-border bg-surface text-text max-w-[95vw] sm:max-w-4xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{modalTitle}</DialogTitle>
           </DialogHeader>
@@ -798,13 +751,13 @@ export default function ClientsPage() {
                 <img
                   src={url}
                   alt={`${modalTitle} ${index + 1}`}
-                  className="w-full h-auto rounded-lg border"
+                  className="w-full h-auto rounded-lg border border-border"
                 />
                 <a
                   href={url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="absolute top-2 right-2 bg-white/90 hover:bg-white p-2 rounded-lg shadow-md transition-colors"
+                  className="absolute top-2 end-2 bg-surface/90 hover:bg-surface p-2 rounded-lg shadow-md transition-colors"
                 >
                   <Eye className="h-4 w-4" />
                 </a>

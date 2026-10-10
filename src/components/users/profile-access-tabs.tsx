@@ -47,9 +47,9 @@ export function ProfileAccessTabs({ userId, access, setAccess, servicesText, set
             {LEGACY_ROLES.map(role => <option key={role} value={role}>{ROLE_LABELS[role]}</option>)}
           </select>
         </Label>
-        {(['grants', 'revokes'] as const).map(key => <fieldset key={key} className="space-y-2">
-          <legend>{key === 'grants' ? 'منح الصلاحيات' : 'سحب الصلاحيات'}</legend>
-          <div className="grid gap-2 sm:grid-cols-2">
+        {(['grants', 'revokes'] as const).map(key => <fieldset key={key} className="space-y-2 rounded-lg border border-border bg-surface/50 p-3">
+          <legend className="px-1 text-sm font-semibold text-text">{key === 'grants' ? 'منح الصلاحيات' : 'سحب الصلاحيات'}</legend>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {CAPABILITIES.map(cap => <label key={cap} className="flex gap-2">
               <input type="checkbox" checked={access[key].includes(cap)} onChange={event => setAccess(value => ({
                 ...value,
@@ -63,8 +63,8 @@ export function ProfileAccessTabs({ userId, access, setAccess, servicesText, set
     </TabsContent>
     <TabsContent value="shift">
       <Section title="تعيين الشيفتات">
-        {DAYS_ORDERED.map(day => <fieldset key={day}>
-          <legend>{DAY_LABELS_AR[day]}</legend>
+        {DAYS_ORDERED.map(day => <fieldset key={day} className="space-y-2 rounded-lg border border-border bg-surface/50 p-3">
+          <legend className="px-1 text-sm font-semibold text-text">{DAY_LABELS_AR[day]}</legend>
           {(['morning', 'evening', 'night'] as const).map(shift => <label className="ms-3" key={shift}>
             <input type="checkbox" checked={shiftSchedule[day]?.[shift] === true} onChange={event => setShiftSchedule(value => ({
               ...value,
@@ -78,7 +78,7 @@ export function ProfileAccessTabs({ userId, access, setAccess, servicesText, set
     <TabsContent value="services">
       <Section title="خدمات المصمم">
         <Label>الخدمات (افصل بفاصلة)
-          <Input value={servicesText} onChange={event => setServicesText(event.target.value)} />
+          <Input className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary" value={servicesText} onChange={event => setServicesText(event.target.value)} />
         </Label>
       </Section>
     </TabsContent>
@@ -87,10 +87,10 @@ export function ProfileAccessTabs({ userId, access, setAccess, servicesText, set
         <Button type="button" disabled={auditLoading} onClick={() => void loadAudit()}>تحميل السجل</Button>
         {auditError && <p role="alert">{auditError}</p>}
         <DataTable data={audit} loading={auditLoading} rowKey={row => row.id} columns={[
-          { header: 'الوقت', cell: row => row.timestamp ? new Date(row.timestamp).toLocaleString('ar-EG') : '—' },
+          { header: 'الوقت', cell: row => row.timestamp ? <bdi className="tabular-nums">{new Date(row.timestamp).toLocaleString('ar-EG-u-nu-latn')}</bdi> : '—' },
           { header: 'المسؤول', cell: row => row.actorName || '—' },
           { header: 'السبب', cell: row => row.reason || '—' },
-          { header: 'التغييرات', cell: row => <pre className="whitespace-pre-wrap">{JSON.stringify(row.changes || { before: row.before, after: row.after }, null, 2)}</pre> },
+          { header: 'التغييرات', cell: row => <pre className="whitespace-pre-wrap text-xs bg-surface/50 p-2 rounded border border-border">{JSON.stringify(row.changes || { before: row.before, after: row.after }, null, 2)}</pre> },
         ]} />
       </Section>
     </TabsContent>
