@@ -284,12 +284,12 @@ export default function AcademyManagerPage() {
             {reviews.filter((r) => !r.resolved).map((r) => (
               <div key={r.id} className="rounded-lg border border-border p-3 text-sm">
                 <div className="flex flex-wrap items-center gap-2 justify-between">
-                  <div>
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     <span className="font-medium">{r.name}</span>
                     <StatusBadge variant={r.aiVerdict === 'pass' ? 'success' : r.aiVerdict === 'fail' ? 'danger' : 'warning'} label={<>توصية: {REC[r.aiVerdict]?.t || r.aiVerdict}</>} />
                     <span className={`text-xs ${r.reason === 'grader_error' ? 'text-warning' : 'text-text-muted'}`}>{REASON_AR[r.reason] || r.reason}</span>
                     {r.aiOutcomeDetail && (
-                      <span className="text-xs text-text-muted block mt-0.5">متوسط {r.aiOutcomeDetail.mean} · إغلاق {Math.round(r.aiOutcomeDetail.closeRate * 100)}% · {r.aiOutcomeDetail.n} محادثة</span>
+                      <span className="text-xs text-text-muted basis-full">متوسط {r.aiOutcomeDetail.mean} · إغلاق {Math.round(r.aiOutcomeDetail.closeRate * 100)}% · {r.aiOutcomeDetail.n} محادثة</span>
                     )}
                   </div>
                   <div className="flex gap-2">

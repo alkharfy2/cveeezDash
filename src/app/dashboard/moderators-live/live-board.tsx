@@ -263,7 +263,7 @@ export function LiveBoard() {
             <span className="inline-block h-2 w-2 rounded-full bg-success" />متصلين الآن
           </span>} value={<span className="text-success">{fmtNumber(summary.online)}</span>} />
         <StatCard label={<span className="flex items-center gap-1">على الشيفت المجدول</span>} value={<span className="text-text">{fmtNumber(summary.onShiftOnline)}<span className="text-sm font-normal text-text-muted"> / {fmtNumber(summary.onScheduledShift)}</span></span>} />
-        <StatCard label={<span className="flex items-center gap-1">غايبين رغم الشيفت</span>} value={<span className="text-danger">
+        <StatCard label={<span className="flex items-center gap-1">غايبين رغم الشيفت</span>} value={<span className={summary.onShiftMissing > 0 ? 'text-danger' : 'text-text'}>
               {fmtNumber(summary.onShiftMissing)}
             </span>} />
         <StatCard label={<span className="flex items-center gap-1"><MessageSquare className="h-3 w-3" />ردود اليوم</span>} value={<span className="text-text">{fmtNumber(summary.replies)}</span>} />
