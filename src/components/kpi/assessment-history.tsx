@@ -56,7 +56,7 @@ export function AssessmentHistory({ cycle, uid, canCreate, disabled, onSaved, on
     {canCreate && <form className="space-y-3" onSubmit={event => { event.preventDefault(); void save(); }}>
       <h3>تسجيل تقييم</h3>
       <fieldset disabled={disabled || busy} className="grid gap-3 md:grid-cols-2">
-        <label>النوع<select className="block w-full rounded border border-border bg-surface p-2 text-text" value={type} onChange={event => setType(event.target.value as AssessmentInput['type'])}>{assessmentTypes.map(value => <option key={value} value={value}>{assessmentTypeLabels[value]}</option>)}</select></label>
+        <label>النوع<select className="block w-full rounded border border-border bg-surface p-2 text-text" value={type} onChange={event => setType(event.target.value as AssessmentInput['type'])}>{assessmentTypes.filter(value => value !== 'course').map(value => <option key={value} value={value}>{assessmentTypeLabels[value]}</option>)}</select></label>
         <label>{type === 'typing' ? 'كلمات في الدقيقة' : 'الدرجة (0–100)'}<Input required type="number" min="0" max={type === 'typing' ? undefined : 100} step="any" value={score} onChange={event => setScore(event.target.value)} /></label>
         {type === 'typing' && <label>الدقة (0–1، اختياري)<Input type="number" min="0" max="1" step="any" value={accuracy} onChange={event => setAccuracy(event.target.value)} /></label>}
         {type === 'platforms' && <label>بداية الأسبوع (اختياري)<Input type="date" value={weekKey} onChange={event => setWeekKey(event.target.value)} /></label>}

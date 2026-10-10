@@ -169,7 +169,7 @@ async function main() {
   assert.equal(store.get('course_results', 'course1__own')?.passed, false);
   assert.equal('score' in store.get('course_results', 'course2__own')!, false, 'Existing no-score course document behavior is preserved');
   assert.equal(courses[2].details?.scoreProvided, false);
-  assert.deepEqual(store.transactions.at(-1)?.map(write => write.ref.collection), ['course_results', 'staff_assessment_heads', 'staff_assessments']);
+  assert.deepEqual(store.transactions.at(-1)?.map(write => write.ref.collection), ['course_results', 'staff_assessment_heads', 'staff_assessments', 'audit_log']);
   const heads = store.all('staff_assessment_heads');
   assert.ok(heads.some(head => head.attempt === 3), 'Stream heads serialize attempt numbering');
   const overflow = new Store();

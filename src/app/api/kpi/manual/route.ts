@@ -19,7 +19,7 @@ export async function POST(req: Request) {
     const values = manualSchema.parse(body.values);
     const reason = z.string().trim().max(1000).optional().parse(body.reason);
     if ((values.approvedLeaveDays ?? 0) > workingDays(cycle)) {
-      throw new RangeError('Leave exceeds cycle');
+      throw new RangeError('أيام الإجازة المقبولة أكتر من أيام شغل الدورة');
     }
     await saveManual(getAdminDb(), { cycle, uid }, values, viewer.uid, FieldValue.serverTimestamp(), reason);
     invalidateStatementCycle();

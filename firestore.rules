@@ -1030,7 +1030,8 @@ service cloud.firestore {
     match /kpi_daily/{docId} { allow read, write: if false; }
     match /kpi_manual/{docId} { allow read, write: if false; }
     match /kpi_manual_versions/{docId} {
-      allow read: if isStaff() && getUserData().isActive == true && (isAdmin() || isTeamLeader() || resource.data.uid == request.auth.uid);
+      // Carries baseSalary changes: admin and the employee herself only (not team leaders/managers).
+      allow read: if isStaff() && getUserData().isActive == true && (isAdmin() || resource.data.uid == request.auth.uid);
       allow write: if false;
     }
     match /staff_assessments/{docId} {

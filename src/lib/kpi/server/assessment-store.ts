@@ -28,10 +28,8 @@ export async function createAssessment(db: Firestore, input: AssessmentInput, by
   return db.runTransaction(async tx => {
     const user = await tx.get(db.collection('users').doc(input.uid));
     if (user.data()?.role !== 'moderator') throw new RangeError('الموظفة غير موجودة');
-    if (input.type === 'course') {
-      const course = await tx.get(db.collection('courses').doc(input.courseId!));
-      if (!course.exists || course.data()?.archivedAt) throw new RangeError('الكورس غير موجود');
-    }
+    // Course results are scored from course_results; record them from the courses page (it appends the attempt too).
+    if (input.type === 'course') throw new RangeError('نتيجة الكورس بتتسجل من صفحة الكورسات عشان تتحسب في الكشف');
     const prepared = await prepareAssessment(tx, db, input, by, at);
     appendAssessment(tx, prepared);
     tx.create(db.collection('audit_log').doc(), { action: 'staff_assessment.create', actorUid: by, targetCollection: 'staff_assessments', targetId: prepared.ref.id, after: prepared.row, at });
