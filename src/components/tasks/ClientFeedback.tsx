@@ -76,16 +76,16 @@ export function ClientFeedback({ task, onFeedbackSaved }: ClientFeedbackProps) {
   return (
     <div className="space-y-4">
       {/* رسالة واتساب جاهزة */}
-      <Card>
+      <Card className="border-border bg-surface text-text">
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
-            <MessageSquare className="h-5 w-5 text-green-600" />
+            <MessageSquare className="h-5 w-5 text-success" />
             رسالة واتساب للعميل
           </CardTitle>
           <CardDescription>انسخ الرسالة أو افتح واتساب مباشرة</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="p-3 bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800 rounded-lg text-sm whitespace-pre-line leading-relaxed">
+          <div className="p-3 bg-success/10 border border-success/30 rounded-lg text-sm whitespace-pre-line leading-relaxed">
             {waMessage}
           </div>
           <div className="flex gap-2 flex-wrap">
@@ -97,7 +97,7 @@ export function ClientFeedback({ task, onFeedbackSaved }: ClientFeedbackProps) {
               <Button
                 variant="outline"
                 size="sm"
-                className="gap-2 text-green-700 border-green-300 hover:bg-green-50"
+                className="gap-2 text-success border-success/30 hover:bg-success/10"
                 asChild
               >
                 <a href={waLink} target="_blank" rel="noopener noreferrer">
@@ -107,20 +107,20 @@ export function ClientFeedback({ task, onFeedbackSaved }: ClientFeedbackProps) {
               </Button>
             )}
             {!clientPhone && (
-              <p className="text-xs text-muted-foreground">⚠️ لم يتوفر رقم واتساب للعميل</p>
+              <p className="text-xs text-text-muted">⚠️ لم يتوفر رقم واتساب للعميل</p>
             )}
           </div>
         </CardContent>
       </Card>
 
       {/* تسجيل التقييم */}
-      <Card>
+      <Card className="border-border bg-surface text-text">
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
-            <Star className="h-5 w-5 text-yellow-500" />
+            <Star className="h-5 w-5 text-warning" />
             تقييم العميل
             {hasFeedback && (
-              <Badge variant="default" className="bg-green-600 text-xs">تم التقييم</Badge>
+              <Badge variant="default" className="bg-success/10 text-xs">تم التقييم</Badge>
             )}
           </CardTitle>
           <CardDescription>
@@ -144,19 +144,19 @@ export function ClientFeedback({ task, onFeedbackSaved }: ClientFeedbackProps) {
                   className={cn(
                     'h-8 w-8 transition-colors',
                     (hover || rating) >= star
-                      ? 'fill-yellow-400 text-yellow-400'
-                      : 'text-gray-300 dark:text-gray-600',
+                      ? 'fill-yellow-400 text-warning'
+                      : 'text-text-muted',
                   )}
                 />
               </button>
             ))}
             {rating > 0 && (
-              <span className="text-sm text-muted-foreground mr-2">{rating}/5</span>
+              <span className="text-sm text-text-muted me-2">{rating}/5</span>
             )}
           </div>
 
           {/* Comment */}
-          <Textarea
+          <Textarea className="bg-surface border-border text-text"
             placeholder="ملاحظات العميل (اختياري)..."
             value={comment}
             onChange={(e) => setComment(e.target.value)}

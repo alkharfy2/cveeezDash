@@ -744,12 +744,12 @@ export default function CreateTaskPage() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-blue-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 pb-10">
-      <div className="max-w-6xl mx-auto space-y-6 px-4 sm:px-6 lg:px-8 py-6">
+    <div className="max-w-5xl mx-auto space-y-6 pb-24 text-start text-text">
+      <div className="space-y-6">
         {/* Modern Header */}
         <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6 hover:shadow-2xl transition-shadow duration-300">
           <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 sm:gap-6">
-            <div className="flex-1">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold bg-gradient-to-r from-slate-900 to-slate-600 dark:from-slate-100 dark:to-slate-400 bg-clip-text text-transparent mb-2">
                 تسجيل مهمة / عميل جديد
               </h1>
@@ -759,7 +759,7 @@ export default function CreateTaskPage() {
                 </span>
                 <button
                   onClick={() => openQuickCreate()}
-                  className="inline-flex items-center gap-1.5 bg-amber-100 dark:bg-amber-900/50 px-3 py-1 rounded-full text-amber-700 dark:text-amber-300 font-medium hover:bg-amber-200 dark:hover:bg-amber-800/50 transition-colors"
+                  className="inline-flex items-center gap-1.5 bg-warning/10 px-3 py-1 rounded-full text-warning font-medium hover:bg-warning/20 transition-colors"
                 >
                   <Zap className="w-3.5 h-3.5" />
                   وضع سريع
@@ -782,16 +782,16 @@ export default function CreateTaskPage() {
               onClick={handleSave}
               disabled={loading}
               size="lg"
-              className="bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-700 hover:to-emerald-800 text-white shadow-lg hover:shadow-xl transition-all w-full sm:w-auto h-12 font-bold"
+              className="bg-primary text-primary-foreground hover:bg-primary/90 h-11 px-6 rounded-xl font-bold shadow-sm w-full sm:w-auto"
             >
               {loading ? (
                 <>
-                  <Loader2 className="h-5 w-5 animate-spin mr-2" />
+                  <Loader2 className="h-5 w-5 animate-spin me-2" />
                   جاري الحفظ...
                 </>
               ) : (
                 <>
-                  <Save className="h-5 w-5 mr-2" />
+                  <Save className="h-5 w-5 me-2" />
                   حفظ المهمة
                 </>
               )}
@@ -801,7 +801,7 @@ export default function CreateTaskPage() {
 
         {/* AI Conversation Button - Enhanced */}
         <div className="flex justify-center">
-          <div className="bg-gradient-to-r from-purple-50 to-pink-50 dark:from-purple-950/30 dark:to-pink-950/30 rounded-2xl p-4 border-2 border-purple-200 dark:border-purple-900 shadow-lg">
+          <div className="rounded-2xl p-4 border border-border bg-surface/60">
             <AIConversationDialog onDataExtracted={handleDataExtracted} />
           </div>
         </div>
@@ -896,25 +896,25 @@ export default function CreateTaskPage() {
             <div className="max-w-xs">
               <Label htmlFor="priority">الأولوية *</Label>
               <Select value={priority} onValueChange={(v: any) => setPriority(v)}>
-                <SelectTrigger>
+                <SelectTrigger className="bg-surface border-border text-text">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="low">
                     <span className="flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-blue-500"></span>
+                      <span className="w-2 h-2 rounded-full bg-info"></span>
                       منخفضة
                     </span>
                   </SelectItem>
                   <SelectItem value="medium">
                     <span className="flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-yellow-500"></span>
+                      <span className="w-2 h-2 rounded-full bg-warning"></span>
                       متوسطة
                     </span>
                   </SelectItem>
                   <SelectItem value="high">
                     <span className="flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-red-500"></span>
+                      <span className="w-2 h-2 rounded-full bg-danger"></span>
                       عالية
                     </span>
                   </SelectItem>
@@ -971,7 +971,7 @@ export default function CreateTaskPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <Textarea
+            <Textarea className="bg-surface border-border text-text"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="أي ملاحظات أو تعليمات إضافية..."
@@ -982,12 +982,12 @@ export default function CreateTaskPage() {
 
         {/* Footer Actions */}
         <div className="sticky bottom-4 z-10">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border-2 border-slate-200 dark:border-slate-800 p-3 sm:p-4">
+          <div className="rounded-2xl border border-border bg-surface/90 backdrop-blur-md p-3 sm:p-4 shadow-lg">
             <div className="flex flex-col sm:flex-row justify-end gap-2 sm:gap-3">
               <Button
                 variant="outline"
                 onClick={() => router.back()}
-                className="w-full sm:w-auto order-2 sm:order-1 border-2 hover:bg-slate-50 dark:hover:bg-slate-800 h-10 sm:h-11 font-medium"
+                className="w-full sm:w-auto order-2 sm:order-1 border border-border bg-surface text-text hover:bg-surface/80 h-11 px-6 rounded-xl font-medium"
               >
                 إلغاء
               </Button>
@@ -995,16 +995,16 @@ export default function CreateTaskPage() {
                 onClick={handleSave}
                 disabled={loading}
                 size="lg"
-                className="bg-gradient-to-r from-emerald-600 to-emerald-700 hover:from-emerald-700 hover:to-emerald-800 text-white shadow-lg hover:shadow-xl transition-all w-full sm:w-auto order-1 sm:order-2 h-11 font-bold"
+                className="text-primary-foreground shadow-lg hover:shadow-sm transition-all w-full sm:w-auto order-1 sm:order-2 h-11 font-bold bg-primary hover:bg-primary/90 rounded-xl px-6"
               >
                 {loading ? (
                   <>
-                    <Loader2 className="h-5 w-5 animate-spin mr-2" />
+                    <Loader2 className="h-5 w-5 animate-spin me-2" />
                     جاري الحفظ...
                   </>
                 ) : (
                   <>
-                    <Save className="h-5 w-5 mr-2" />
+                    <Save className="h-5 w-5 me-2" />
                     حفظ المهمة
                   </>
                 )}

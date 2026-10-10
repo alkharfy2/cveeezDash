@@ -30,14 +30,14 @@ export function WorkflowProgressBar({ currentStatus }: WorkflowProgressBarProps)
 
   if (isCancelled) {
     return (
-      <div className="flex items-center justify-center py-3 px-4 rounded-lg bg-gray-100 dark:bg-gray-800 text-gray-500">
+      <div className="flex items-center justify-center py-3 px-4 rounded-lg bg-surface text-text-muted">
         <span className="text-sm font-medium">تم إلغاء المهمة</span>
       </div>
     );
   }
 
   return (
-    <div className="flex items-center w-full py-3 px-2 sm:px-4 rounded-lg bg-slate-50 dark:bg-slate-900/50 overflow-x-auto">
+    <div className="flex items-center w-full py-3 px-2 sm:px-4 rounded-lg bg-surface overflow-x-auto">
       {WORKFLOW_STEPS.map((step, idx) => {
         const StepIcon = step.icon;
         const isCompleted = currentIdx > idx;
@@ -51,14 +51,14 @@ export function WorkflowProgressBar({ currentStatus }: WorkflowProgressBarProps)
             {/* Step */}
             <div className="flex flex-col items-center gap-1 min-w-0">
               <div
-                className={`flex items-center justify-center h-8 w-8 rounded-full border-2 transition-colors shrink-0 ${
+                className={`flex items-center justify-center h-8 w-8 rounded-full border transition-colors shrink-0 ${
                   isCompleted
-                    ? 'bg-green-500 border-green-500 text-white'
+                    ? 'bg-success border-success text-primary-foreground'
                     : isCurrent && !isRejected
                     ? 'bg-primary border-primary text-primary-foreground'
                     : isRevisionStep
-                    ? 'bg-red-500 border-red-500 text-white'
-                    : 'bg-background border-muted-foreground/30 text-muted-foreground'
+                    ? 'bg-danger border-danger text-primary-foreground'
+                    : 'bg-surface border-border text-text-muted'
                 }`}
               >
                 {isCompleted ? (
@@ -69,7 +69,7 @@ export function WorkflowProgressBar({ currentStatus }: WorkflowProgressBarProps)
               </div>
               <span
                 className={`text-[10px] sm:text-xs text-center truncate max-w-[60px] sm:max-w-none ${
-                  isCompleted || isCurrent ? 'font-semibold text-foreground' : 'text-muted-foreground'
+                  isCompleted || isCurrent ? 'font-semibold text-text' : 'text-text-muted'
                 }`}
               >
                 {isRevisionStep ? 'مراجعة ↩' : step.label}
@@ -80,7 +80,7 @@ export function WorkflowProgressBar({ currentStatus }: WorkflowProgressBarProps)
             {idx < WORKFLOW_STEPS.length - 1 && (
               <div
                 className={`flex-1 h-0.5 mx-1 sm:mx-2 ${
-                  isCompleted ? 'bg-green-500' : 'bg-muted-foreground/20'
+                  isCompleted ? 'bg-success' : 'bg-border'
                 }`}
               />
             )}

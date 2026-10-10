@@ -154,55 +154,55 @@ export function TransferTaskDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="w-[95vw] max-w-[550px] max-h-[90vh] overflow-y-auto bg-gradient-to-br from-white to-slate-50 dark:from-slate-900 dark:to-slate-950 border-2 shadow-2xl">
+      <DialogContent className="border-border bg-surface text-text w-[95vw] max-w-[550px] max-h-[90vh] overflow-y-auto border shadow-sm">
         <DialogHeader className="space-y-3">
           <DialogTitle className="flex items-center gap-3 text-xl sm:text-2xl font-bold">
-            <div className="p-2 bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl shadow-lg">
-              <Users className="h-5 w-5 sm:h-6 sm:w-6 text-white" />
+            <div className="w-8 h-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center font-bold text-sm">
+              <Users className="h-5 w-5 sm:h-6 sm:w-6 text-primary-foreground" />
             </div>
-            <span className="bg-gradient-to-r from-slate-900 to-slate-600 dark:from-slate-100 dark:to-slate-400 bg-clip-text text-transparent">
+            <span className="text-text">
               تحويل المهمة إلى مصمم آخر
             </span>
           </DialogTitle>
-          <DialogDescription className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+          <DialogDescription className="text-sm text-text-muted leading-relaxed">
             قم باختيار المصمم الذي تريد تحويل المهمة إليه. سيتم إرسال إشعار فوري للمصمم الحالي والمصمم الجديد بالتحويل.
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-5 py-2">
           {/* Current Designer Info - Enhanced */}
-          <div className="relative overflow-hidden rounded-xl border-2 border-blue-200 dark:border-blue-900 bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950/30 dark:to-indigo-950/30 p-4 shadow-sm">
-            <div className="absolute top-0 right-0 w-32 h-32 bg-blue-200 dark:bg-blue-800 rounded-full -mr-16 -mt-16 opacity-20"></div>
-            <p className="text-xs font-semibold text-blue-600 dark:text-blue-400 mb-2 uppercase tracking-wide">المصمم الحالي</p>
-            <p className="font-bold text-lg text-slate-900 dark:text-slate-100">{task.designerName}</p>
+          <div className="relative overflow-hidden rounded-xl border border-info/30 p-4 shadow-sm bg-surface">
+            <div className="absolute top-0 end-0 w-32 h-32 bg-info/10 rounded-full -mr-16 -mt-16 opacity-20"></div>
+            <p className="text-xs font-semibold text-info mb-2 uppercase tracking-wide">المصمم الحالي</p>
+            <p className="font-bold text-lg text-text">{task.designerName}</p>
           </div>
 
           {/* Designer Selection - Enhanced */}
           <div className="space-y-3">
-            <Label htmlFor="designer" className="text-base font-semibold text-slate-700 dark:text-slate-300">
+            <Label htmlFor="designer" className="text-base font-semibold text-text">
               اختر المصمم الجديد
             </Label>
             {loading ? (
-              <div className="flex flex-col items-center justify-center py-12 bg-slate-50 dark:bg-slate-900 rounded-xl">
-                <Loader2 className="h-8 w-8 animate-spin text-blue-600 mb-3" />
-                <p className="text-sm text-slate-500">جاري تحميل المصممين...</p>
+              <div className="flex flex-col items-center justify-center py-12 bg-surface rounded-xl">
+                <Loader2 className="h-8 w-8 animate-spin text-info mb-3" />
+                <p className="text-sm text-text-muted">جاري تحميل المصممين...</p>
               </div>
             ) : designers.length > 0 ? (
               <Select value={selectedDesignerId} onValueChange={setSelectedDesignerId}>
-                <SelectTrigger id="designer" className="w-full h-12 border-2 rounded-xl hover:border-blue-400 transition-colors">
+                <SelectTrigger id="designer" className="bg-surface border-border text-text w-full h-12 border rounded-xl hover:border-info/30 transition-colors">
                   <SelectValue placeholder="🎨 اختر المصمم..." />
                 </SelectTrigger>
-                <SelectContent className="max-h-[300px] rounded-xl border-2">
+                <SelectContent className="max-h-[300px] rounded-xl border">
                   {designers.map((designer) => (
                     <SelectItem
                       key={designer.id}
                       value={designer.id}
-                      className="cursor-pointer rounded-lg my-1 mx-1 hover:bg-blue-50 dark:hover:bg-blue-950"
+                      className="cursor-pointer rounded-lg my-1 mx-1 hover:bg-info/10"
                     >
                       <div className="flex flex-col items-start gap-1 py-2">
-                        <span className="font-semibold text-sm text-slate-900 dark:text-slate-100">{designer.name}</span>
+                        <span className="font-semibold text-sm text-text">{designer.name}</span>
                         {designer.email && (
-                          <span className="text-xs text-slate-500 dark:text-slate-400">
+                          <span className="text-xs text-text-muted">
                             {designer.email}
                           </span>
                         )}
@@ -216,19 +216,19 @@ export function TransferTaskDialog({
 
           {/* Error Message - Enhanced */}
           {error && (
-            <Alert variant="destructive" className="border-2 rounded-xl">
+            <Alert variant="destructive" className="border rounded-xl">
               <AlertCircle className="h-5 w-5" />
               <AlertDescription className="font-medium">{error}</AlertDescription>
             </Alert>
           )}
 
           {/* Task Info - Enhanced */}
-          <div className="relative overflow-hidden rounded-xl border-2 border-emerald-200 dark:border-emerald-900 bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/30 dark:to-teal-950/30 p-4 shadow-sm">
-            <div className="absolute bottom-0 left-0 w-24 h-24 bg-emerald-200 dark:bg-emerald-800 rounded-full -ml-12 -mb-12 opacity-20"></div>
-            <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 mb-2 uppercase tracking-wide">بيانات المهمة</p>
-            <p className="font-bold text-lg text-slate-900 dark:text-slate-100 mb-1">{task.clientName}</p>
-            <div className="inline-flex items-center gap-1.5 bg-emerald-100 dark:bg-emerald-900 px-2 py-1 rounded-lg">
-              <span className="text-xs font-medium text-emerald-700 dark:text-emerald-300">#{task.taskId.slice(-8)}</span>
+          <div className="relative overflow-hidden rounded-xl border border-success/30 p-4 shadow-sm bg-surface">
+            <div className="absolute bottom-0 start-0 w-24 h-24 bg-success/10 rounded-full -ml-12 -mb-12 opacity-20"></div>
+            <p className="text-xs font-semibold text-success mb-2 uppercase tracking-wide">بيانات المهمة</p>
+            <p className="font-bold text-lg text-text mb-1">{task.clientName}</p>
+            <div className="inline-flex items-center gap-1.5 bg-success/10 px-2 py-1 rounded-lg">
+              <span className="text-xs font-medium text-success">#{task.taskId.slice(-8)}</span>
             </div>
           </div>
         </div>
@@ -238,23 +238,23 @@ export function TransferTaskDialog({
             variant="outline"
             onClick={() => onOpenChange(false)}
             disabled={transferring}
-            className="w-full sm:w-auto border-2 hover:bg-slate-50 dark:hover:bg-slate-800 h-11 font-medium"
+            className="w-full sm:w-auto border hover:bg-surface h-11 font-medium"
           >
             إلغاء
           </Button>
           <Button
             onClick={handleTransfer}
             disabled={!selectedDesignerId || transferring || loading}
-            className="w-full sm:w-auto bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white shadow-lg hover:shadow-xl transition-all h-11 font-bold"
+            className="w-full sm:w-auto text-primary-foreground shadow-lg hover:shadow-sm transition-all h-11 font-bold bg-primary hover:bg-primary/90"
           >
             {transferring ? (
               <>
-                <Loader2 className="h-5 w-5 mr-2 animate-spin" />
+                <Loader2 className="h-5 w-5 me-2 animate-spin" />
                 جاري التحويل...
               </>
             ) : (
               <>
-                <ArrowRightLeft className="h-4 w-4 mr-2" />
+                <ArrowRightLeft className="h-4 w-4 me-2" />
                 تحويل المهمة
               </>
             )}

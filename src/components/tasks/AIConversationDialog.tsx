@@ -84,17 +84,17 @@ export function AIConversationDialog({ onDataExtracted }: AIConversationDialogPr
         <Button
           type="button"
           variant="outline"
-          className="border-purple-500 text-purple-600 hover:bg-purple-50 dark:hover:bg-purple-950 w-full sm:w-auto"
+          className="border-primary/30 text-primary hover:bg-primary/10 w-full sm:w-auto"
         >
-          <Sparkles className="mr-2 h-4 w-4" />
+          <Sparkles className="me-2 h-4 w-4" />
           <span className="hidden sm:inline">تحليل محادثة بالذكاء الاصطناعي</span>
           <span className="sm:hidden">تحليل بالذكاء الاصطناعي</span>
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-[95vw] sm:max-w-3xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="border-border bg-surface text-text max-w-[95vw] sm:max-w-3xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Sparkles className="h-5 w-5 text-purple-600" />
+            <Sparkles className="h-5 w-5 text-primary" />
             تحليل المحادثة بالذكاء الاصطناعي
           </DialogTitle>
           <DialogDescription>
@@ -112,19 +112,19 @@ export function AIConversationDialog({ onDataExtracted }: AIConversationDialogPr
               value={conversation}
               onChange={(e) => setConversation(e.target.value)}
               rows={10}
-              className="font-mono text-sm sm:min-h-[360px]"
+              className="bg-surface border-border text-text font-mono text-sm sm:min-h-[360px]"
               disabled={analyzing}
             />
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-text-muted">
               💡 نصيحة: الصق المحادثة كما هي من WhatsApp أو أي تطبيق آخر
             </p>
           </div>
 
-          <div className="bg-blue-50 dark:bg-blue-950 border border-blue-200 dark:border-blue-800 rounded-lg p-4">
-            <h4 className="text-sm font-medium text-blue-900 dark:text-blue-100 mb-2">
+          <div className="bg-info/10 border border-info/30 rounded-lg p-4">
+            <h4 className="text-sm font-medium text-info mb-2">
               ماذا سيستخرج الذكاء الاصطناعي؟
             </h4>
-            <ul className="text-sm text-blue-800 dark:text-blue-200 space-y-1">
+            <ul className="text-sm text-info space-y-1">
               <li>✓ اسم العميل ورقم الهاتف والبريد الإلكتروني</li>
               <li>✓ الخدمات المطلوبة مع التفاصيل</li>
               <li>✓ المبلغ المتفق عليه والعملة</li>
@@ -150,17 +150,17 @@ export function AIConversationDialog({ onDataExtracted }: AIConversationDialogPr
               type="button"
               onClick={handleAnalyze}
               disabled={analyzing || !conversation.trim()}
-              className="bg-purple-600 hover:bg-purple-700 w-full sm:w-auto order-1 sm:order-2"
+              className="bg-primary/10 hover:bg-primary/10 w-full sm:w-auto order-1 sm:order-2"
             >
               {analyzing ? (
                 <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  <Loader2 className="me-2 h-4 w-4 animate-spin" />
                   <span className="hidden sm:inline">جارٍ التحليل...</span>
                   <span className="sm:hidden">جارٍ التحليل...</span>
                 </>
               ) : (
                 <>
-                  <Sparkles className="mr-2 h-4 w-4" />
+                  <Sparkles className="me-2 h-4 w-4" />
                   <span className="hidden sm:inline">تحليل وملء الحقول</span>
                   <span className="sm:hidden">تحليل</span>
                 </>

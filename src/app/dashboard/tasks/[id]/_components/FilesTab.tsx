@@ -43,7 +43,7 @@ function FileGrid({ urls, onPreview, onDelete, canEdit, updating, label }: {
         <div key={index} className={canEdit ? 'relative group' : ''}>
           <button
             onClick={() => onPreview(urls, index)}
-            className="w-full p-3 sm:p-4 border rounded-lg hover:bg-muted transition-colors text-center"
+            className="w-full p-3 sm:p-4 border rounded-lg hover:bg-surface transition-colors text-center"
           >
             <Eye className="h-5 w-5 sm:h-6 sm:w-6 mx-auto mb-2" />
             <p className="text-xs truncate">{label} {index + 1}</p>
@@ -113,10 +113,10 @@ export function FilesTab({
 }: FilesTabProps) {
   return (
     <div className="space-y-4 sm:space-y-6">
-      <Card>
+      <Card className="border-border bg-surface text-text">
         <CardHeader>
           <CardTitle>مرفقات العميل</CardTitle>
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm text-text-muted">
             {canEditClientAttachments
               ? 'يمكنك إضافة أو حذف مرفقات العميل'
               : 'عرض مرفقات العميل فقط'}

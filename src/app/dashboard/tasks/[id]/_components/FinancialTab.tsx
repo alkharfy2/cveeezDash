@@ -31,7 +31,7 @@ export function FinancialTab({
   return (
     <div className="space-y-6">
       <RefundPanel targetId={task.id} targetType="task" verified={task.paymentVerified === true || task.paymentVerificationStatus === 'approved' ? Number(task.financialPaid) || 0 : 0} />
-      <Card>
+      <Card className="border-border bg-surface text-text">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <DollarSign className="h-5 w-5" />
@@ -40,36 +40,36 @@ export function FinancialTab({
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 sm:gap-4">
-            <Card>
+            <Card className="border-border bg-surface text-text">
               <CardContent className="pt-4 sm:pt-6">
-                <p className="text-sm text-muted-foreground mb-1">المبلغ الإجمالي</p>
+                <p className="text-sm text-text-muted mb-1">المبلغ الإجمالي</p>
                 <p className="text-2xl font-bold">{task.financialTotal} {task.financialCurrency}</p>
               </CardContent>
             </Card>
-            <Card>
+            <Card className="border-border bg-surface text-text">
               <CardContent className="pt-6">
-                <p className="text-sm text-muted-foreground mb-1">المبلغ المدفوع</p>
-                <p className="text-2xl font-bold text-green-600">{task.financialPaid} {task.financialCurrency}</p>
+                <p className="text-sm text-text-muted mb-1">المبلغ المدفوع</p>
+                <p className="text-2xl font-bold text-success">{task.financialPaid} {task.financialCurrency}</p>
               </CardContent>
             </Card>
-            <Card>
+            <Card className="border-border bg-surface text-text">
               <CardContent className="pt-6">
-                <p className="text-sm text-muted-foreground mb-1">المتبقي</p>
-                <p className="text-2xl font-bold text-orange-600">{task.financialRemaining} {task.financialCurrency}</p>
+                <p className="text-sm text-text-muted mb-1">المتبقي</p>
+                <p className="text-2xl font-bold text-warning">{task.financialRemaining} {task.financialCurrency}</p>
               </CardContent>
             </Card>
           </div>
 
           {task.paymentMethod && (
-            <div className="flex items-center justify-between p-4 bg-muted rounded-lg">
-              <span className="text-muted-foreground">طريقة الدفع:</span>
+            <div className="flex items-center justify-between p-4 bg-surface rounded-lg">
+              <span className="text-text-muted">طريقة الدفع:</span>
               <span className="font-medium">{task.paymentMethod}</span>
             </div>
           )}
 
           {task.whatsappSource && (
-            <div className="flex items-center justify-between p-4 bg-muted rounded-lg">
-              <span className="text-muted-foreground">مصدر واتساب:</span>
+            <div className="flex items-center justify-between p-4 bg-surface rounded-lg">
+              <span className="text-text-muted">مصدر واتساب:</span>
               <span className="font-medium">{task.whatsappSource}</span>
             </div>
           )}
@@ -77,13 +77,13 @@ export function FinancialTab({
       </Card>
 
       {canAddSecondPayment && task.financialRemaining > 0 && (
-        <Card className="border-2 border-green-200 dark:border-green-800">
+        <Card className="border-border bg-surface text-text border border-success/30">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-green-700 dark:text-green-400">
+            <CardTitle className="flex items-center gap-2 text-success">
               <DollarSign className="h-5 w-5" />
               إضافة الدفعة الثانية
             </CardTitle>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-text-muted">
               المبلغ المتبقي: {task.financialRemaining} {task.financialCurrency}
             </p>
           </CardHeader>
@@ -98,9 +98,9 @@ export function FinancialTab({
                   value={secondPaymentAmount || ''}
                   onChange={(e) => setSecondPaymentAmount(Number(e.target.value))}
                   placeholder="أدخل المبلغ"
-                  className="flex-1 px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
+                  className="flex-1 px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-success"
                 />
-                <Button variant="outline" onClick={() => setSecondPaymentAmount(task.financialRemaining)} className="border-green-300 text-green-700 hover:bg-green-50">
+                <Button variant="outline" onClick={() => setSecondPaymentAmount(task.financialRemaining)} className="border-success/30 text-success hover:bg-success/10">
                   المتبقي بالكامل
                 </Button>
               </div>
@@ -112,9 +112,9 @@ export function FinancialTab({
                 value={secondPaymentMethod}
                 onChange={(e) => setSecondPaymentMethod(e.target.value)}
                 placeholder={task.paymentMethod || "مثال: instapay, فودافون كاش"}
-                className="w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500"
+                className="w-full px-4 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-success"
               />
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-text-muted">
                 إذا لم تُدخل، سيتم استخدام طريقة الدفع الأولى: {task.paymentMethod || 'غير محدد'}
               </p>
             </div>
@@ -122,11 +122,11 @@ export function FinancialTab({
               <label className="text-sm font-medium">إيصال الدفع *</label>
               <FileUpload label="" description="ارفع صورة إيصال الدفعة الثانية" value={payment2Urls} onChange={setPayment2Urls} onUpload={handlePayment2Upload} multiple accept="image/*,.pdf" />
             </div>
-            <Button onClick={handleAddSecondPayment} disabled={updating || secondPaymentAmount <= 0 || payment2Urls.length === 0} className="w-full bg-green-600 hover:bg-green-700 text-white">
+            <Button onClick={handleAddSecondPayment} disabled={updating || secondPaymentAmount <= 0 || payment2Urls.length === 0} className="w-full bg-success/10 hover:bg-success/10 text-success">
               {updating ? (
-                <><Loader2 className="h-4 w-4 animate-spin mr-2" />جاري الحفظ...</>
+                <><Loader2 className="h-4 w-4 animate-spin me-2" />جاري الحفظ...</>
               ) : (
-                <><DollarSign className="h-4 w-4 mr-2" />إضافة الدفعة الثانية ({secondPaymentAmount} {task.financialCurrency})</>
+                <><DollarSign className="h-4 w-4 me-2" />إضافة الدفعة الثانية ({secondPaymentAmount} {task.financialCurrency})</>
               )}
             </Button>
           </CardContent>
@@ -134,16 +134,16 @@ export function FinancialTab({
       )}
 
       {task.paymentMethod2 && (
-        <Card className="border-green-200 dark:border-green-800">
+        <Card className="border-border bg-surface text-text border-success/30">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-green-700 dark:text-green-400">
+            <CardTitle className="flex items-center gap-2 text-success">
               <CheckCircle2 className="h-5 w-5" />
               تم إضافة الدفعة الثانية
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            <div className="flex items-center justify-between p-3 bg-green-50 dark:bg-green-950 rounded-lg">
-              <span className="text-sm text-muted-foreground">طريقة الدفع:</span>
+            <div className="flex items-center justify-between p-3 bg-success/10 rounded-lg">
+              <span className="text-sm text-text-muted">طريقة الدفع:</span>
               <span className="font-medium">{task.paymentMethod2}</span>
             </div>
             {task.payment2Urls && task.payment2Urls.length > 0 && (
@@ -151,8 +151,8 @@ export function FinancialTab({
                 <p className="text-sm font-medium mb-2">إيصالات الدفع:</p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
                   {task.payment2Urls.map((url: string, index: number) => (
-                    <button key={index} onClick={() => handlePreviewFile(task.payment2Urls, index)} className="p-3 sm:p-4 border border-green-200 rounded-lg hover:bg-green-50 dark:hover:bg-green-950 transition-colors text-center">
-                      <Eye className="h-5 w-5 sm:h-6 sm:w-6 mx-auto mb-2 text-green-600" />
+                    <button key={index} onClick={() => handlePreviewFile(task.payment2Urls, index)} className="p-3 sm:p-4 border border-success/30 rounded-lg hover:bg-success/10 transition-colors text-center">
+                      <Eye className="h-5 w-5 sm:h-6 sm:w-6 mx-auto mb-2 text-success" />
                       <p className="text-xs truncate">إيصال {index + 1}</p>
                     </button>
                   ))}
