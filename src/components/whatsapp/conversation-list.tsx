@@ -834,9 +834,9 @@ function ConversationListImpl({
           <div className="flex gap-1 flex-wrap">
             {([
               { id: null, label: 'الكل', dot: '' },
-              { id: 'active', label: 'مفتوحة', dot: 'bg-primary' },
-              { id: 'waiting', label: 'انتظار', dot: 'bg-warning' },
-              { id: 'resolved', label: 'محلولة', dot: 'bg-muted/50' },
+              { id: 'active', label: 'مفتوحة', dot: 'bg-green-500' },
+              { id: 'waiting', label: 'انتظار', dot: 'bg-amber-500' },
+              { id: 'resolved', label: 'محلولة', dot: 'bg-slate-400' },
             ] as const).map(st => (
               <button
                 key={st.id || 'all'}
@@ -926,16 +926,16 @@ function ConversationListImpl({
           <div className="flex gap-1 flex-wrap min-w-0">
             {(() => {
               const ALL_TAGS: { id: string; label: string; color: string; secondary?: boolean }[] = [
-                { id: 'vip', label: '⭐ VIP', color: 'bg-warning/10 text-warning' },
-                { id: 'urgent', label: '🔥 عاجل', color: 'bg-primary/10 text-primary' },
-                { id: 'sales', label: '💰 مبيعات', color: 'bg-primary/10 text-primary' },
-                { id: 'support', label: '🛟 دعم', color: 'bg-primary/10 text-primary' },
-                { id: 'inquiry', label: '❓ استفسار', color: 'bg-primary/10 text-primary' },
-                { id: 'purchased', label: '💳 اشترى', color: 'bg-primary/10 text-primary' },
+                { id: 'vip', label: '⭐ VIP', color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300' },
+                { id: 'urgent', label: '🔥 عاجل', color: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300' },
+                { id: 'sales', label: '💰 مبيعات', color: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300' },
+                { id: 'support', label: '🛟 دعم', color: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300' },
+                { id: 'inquiry', label: '❓ استفسار', color: 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300' },
+                { id: 'purchased', label: '💳 اشترى', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300' },
                 // Operational — hidden behind "more" to cut first-use clutter.
-                { id: 'completed', label: '✅ مكتملة', color: 'bg-primary/10 text-primary', secondary: true },
-                { id: 'bad_client', label: '❌ عميل خاطئ', color: 'bg-muted/50 text-text-muted', secondary: true },
-                { id: 'rated', label: '⭐ مقيّمة', color: 'bg-warning/10 text-warning', secondary: true },
+                { id: 'completed', label: '✅ مكتملة', color: 'bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300', secondary: true },
+                { id: 'bad_client', label: '❌ عميل خاطئ', color: 'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-300', secondary: true },
+                { id: 'rated', label: '⭐ مقيّمة', color: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300', secondary: true },
               ];
               // Show secondary tags when expanded, or when one is the active filter.
               const moreVisible = showMoreTags || ALL_TAGS.some(t => t.secondary && t.id === activeTag);
