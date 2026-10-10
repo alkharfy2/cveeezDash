@@ -25,9 +25,9 @@ function Row({ icon: Icon, label, value }: { icon: any; label: string; value?: s
   if (value === undefined || value === null || value === '') return null;
   return (
     <div className="flex items-start gap-3">
-      <Icon className="h-4 w-4 text-muted-foreground mt-0.5 shrink-0" />
+      <Icon className="h-4 w-4 text-text-muted mt-0.5 shrink-0" />
       <div className="min-w-0">
-        <p className="text-xs text-muted-foreground">{label}</p>
+        <p className="text-xs text-text-muted">{label}</p>
         <p className="font-medium break-words">{value}</p>
       </div>
     </div>
@@ -38,7 +38,7 @@ function AttachmentGroup({ icon: Icon, label, urls }: { icon: any; label: string
   if (!urls.length) return null;
   return (
     <div>
-      <p className="text-xs text-muted-foreground mb-2 flex items-center gap-1.5">
+      <p className="text-xs text-text-muted mb-2 flex items-center gap-1.5">
         <Icon className="h-3.5 w-3.5" /> {label} ({urls.length})
       </p>
       <div className="flex flex-wrap gap-2">
@@ -48,7 +48,7 @@ function AttachmentGroup({ icon: Icon, label, urls }: { icon: any; label: string
             href={url}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-xs px-2 py-1 rounded-md border bg-muted/50 hover:bg-muted transition-colors"
+            className="text-xs px-2 py-1 rounded-md border bg-surface/50 hover:bg-surface transition-colors"
           >
             ملف {i + 1}
           </a>
@@ -100,17 +100,17 @@ export function ClientDossierPanel({ task, open, onOpenChange }: Props) {
                 <div className="space-y-3">
                   <CompletenessRing services={task.services} data={task} />
                   <div className="grid grid-cols-3 gap-2 text-center">
-                    <div className="rounded-lg bg-muted/50 p-2">
+                    <div className="rounded-lg bg-surface/50 p-2">
                       <p className="text-lg font-bold">{dossier.totals.taskCount}</p>
-                      <p className="text-[11px] text-muted-foreground">إجمالي الطلبات</p>
+                      <p className="text-[11px] text-text-muted">إجمالي الطلبات</p>
                     </div>
-                    <div className="rounded-lg bg-muted/50 p-2">
-                      <p className="text-lg font-bold text-green-600">{dossier.totals.completedCount}</p>
-                      <p className="text-[11px] text-muted-foreground">مكتملة</p>
+                    <div className="rounded-lg bg-surface/50 p-2">
+                      <p className="text-lg font-bold text-success">{dossier.totals.completedCount}</p>
+                      <p className="text-[11px] text-text-muted">مكتملة</p>
                     </div>
-                    <div className="rounded-lg bg-muted/50 p-2">
+                    <div className="rounded-lg bg-surface/50 p-2">
                       <p className="text-lg font-bold">{dossier.totals.totalSpent}</p>
-                      <p className="text-[11px] text-muted-foreground">إجمالي المنفَق</p>
+                      <p className="text-[11px] text-text-muted">إجمالي المنفَق</p>
                     </div>
                   </div>
                 </div>
@@ -131,7 +131,7 @@ export function ClientDossierPanel({ task, open, onOpenChange }: Props) {
                 {/* Skills */}
                 {task.clientSkillsList && task.clientSkillsList.length > 0 && (
                   <div className="border-t pt-4">
-                    <p className="text-xs text-muted-foreground mb-2">المهارات</p>
+                    <p className="text-xs text-text-muted mb-2">المهارات</p>
                     <div className="flex flex-wrap gap-1.5">
                       {task.clientSkillsList.map((s: any, i: number) => (
                         <Badge key={i} variant="secondary" className="text-xs">{typeof s === 'string' ? s : s?.name}</Badge>
@@ -143,17 +143,17 @@ export function ClientDossierPanel({ task, open, onOpenChange }: Props) {
                 {/* Experience */}
                 {task.clientExperience && (
                   <div className="border-t pt-4">
-                    <p className="text-xs text-muted-foreground mb-2">الخبرات</p>
+                    <p className="text-xs text-text-muted mb-2">الخبرات</p>
                     <p className="text-sm whitespace-pre-wrap">{task.clientExperience}</p>
                   </div>
                 )}
                 {task.clientExperienceList && task.clientExperienceList.length > 0 && (
                   <div className="border-t pt-4 space-y-2">
-                    <p className="text-xs text-muted-foreground mb-1">الخبرات التفصيلية</p>
+                    <p className="text-xs text-text-muted mb-1">الخبرات التفصيلية</p>
                     {task.clientExperienceList.map((exp: Experience, i: number) => (
                       <div key={i} className="rounded-lg border p-2">
                         <p className="font-medium text-sm">{exp.jobTitle}</p>
-                        <p className="text-xs text-muted-foreground">{exp.companyName}</p>
+                        <p className="text-xs text-text-muted">{exp.companyName}</p>
                       </div>
                     ))}
                   </div>
@@ -170,7 +170,7 @@ export function ClientDossierPanel({ task, open, onOpenChange }: Props) {
                     dossier.attachments.certificates.length === 0 &&
                     dossier.attachments.images.length === 0 &&
                     dossier.attachments.delivery.length === 0 && (
-                      <p className="text-xs text-muted-foreground">لا توجد مرفقات</p>
+                      <p className="text-xs text-text-muted">لا توجد مرفقات</p>
                     )}
                 </div>
 
@@ -182,7 +182,7 @@ export function ClientDossierPanel({ task, open, onOpenChange }: Props) {
                       <Link
                         key={pt.id}
                         href={`/dashboard/tasks/${pt.id}`}
-                        className="flex items-center justify-between rounded-lg border p-2 hover:bg-muted/50 transition-colors"
+                        className="flex items-center justify-between rounded-lg border p-2 hover:bg-surface/50 transition-colors"
                       >
                         <span className="text-sm">#{(pt.taskId || pt.id).slice(-8)}</span>
                         <Badge variant="secondary" className="text-[11px]">{pt.status}</Badge>
@@ -194,7 +194,7 @@ export function ClientDossierPanel({ task, open, onOpenChange }: Props) {
             )}
 
             {!loading && !dossier && (
-              <div className="flex flex-col items-center justify-center py-12 text-muted-foreground gap-2">
+              <div className="flex flex-col items-center justify-center py-12 text-text-muted gap-2">
                 <Loader2 className="h-6 w-6" />
                 <p className="text-sm">تعذّر تحميل بيانات العميل</p>
               </div>

@@ -509,7 +509,7 @@ export function TaskComments({
               key={i}
               type="button"
               onClick={() => openAttachmentPreview(attachments, i)}
-              className="block focus:outline-none focus:ring-2 focus:ring-purple-500 rounded-lg"
+              className="block focus:outline-none focus:ring-2 focus:ring-primary rounded-lg"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -524,9 +524,9 @@ export function TaskComments({
               key={i}
               type="button"
               onClick={() => openAttachmentPreview(attachments, i)}
-              className="inline-flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-xs hover:bg-muted transition-colors max-w-[200px]"
+              className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs hover:bg-surface transition-colors max-w-[200px]"
             >
-              <FileText className="h-4 w-4 shrink-0 text-red-600" />
+              <FileText className="h-4 w-4 shrink-0 text-danger" />
               <span className="truncate">{att.name}</span>
             </button>
           ) : (
@@ -535,9 +535,9 @@ export function TaskComments({
               href={att.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-xs hover:bg-muted transition-colors max-w-[200px]"
+              className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-xs hover:bg-surface transition-colors max-w-[200px]"
             >
-              <FileText className="h-4 w-4 shrink-0 text-blue-600" />
+              <FileText className="h-4 w-4 shrink-0 text-info" />
               <span className="truncate">{att.name}</span>
               <Download className="h-3.5 w-3.5 shrink-0 opacity-60" />
             </a>
@@ -574,8 +574,8 @@ export function TaskComments({
             className={cn(
               'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition-colors',
               mine
-                ? 'border-purple-400 bg-purple-50 dark:bg-purple-950/30 text-purple-700 dark:text-purple-300'
-                : 'border-border bg-background hover:bg-muted'
+                ? 'border-primary/30 bg-primary/10 text-primary'
+                : 'border-border bg-surface hover:bg-surface'
             )}
           >
             <span>{emoji}</span>
@@ -595,20 +595,20 @@ export function TaskComments({
         className={cn(
           'group flex gap-2 sm:gap-3 p-3 sm:p-4 rounded-lg transition-colors',
           fromClient
-            ? 'bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900'
-            : 'bg-muted/50 hover:bg-muted',
+            ? 'bg-success/10 border border-success/30'
+            : 'bg-surface/50 hover:bg-surface',
           comment.resolved && !isReply && 'border-s-4 border-s-green-500',
-          isReply && 'ms-8 sm:ms-12 bg-background border border-border'
+          isReply && 'ms-8 sm:ms-12 bg-surface border border-border'
         )}
       >
         {/* الأفاتار */}
         <Avatar className={cn('flex-shrink-0', isReply ? 'h-7 w-7' : 'h-8 w-8 sm:h-10 sm:w-10')}>
           <AvatarFallback
             className={cn(
-              'text-white font-semibold',
+              'text-primary-foreground font-semibold',
               fromClient
-                ? 'bg-gradient-to-br from-emerald-500 to-green-600'
-                : 'bg-gradient-to-br from-purple-500 to-blue-500'
+                ? 'bg-success'
+                : 'bg-primary'
             )}
           >
             {fromClient ? <UserCircle className="h-5 w-5" /> : getInitials(comment.userName)}
@@ -622,18 +622,18 @@ export function TaskComments({
               <div className="flex items-center gap-2 flex-wrap">
                 <h4 className="font-semibold text-sm">{comment.userName}</h4>
                 {fromClient && (
-                  <span className="inline-flex items-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400 px-2 py-0.5 text-[10px] font-medium">
+                  <span className="inline-flex items-center rounded-full bg-success/10 text-success px-2 py-0.5 text-[10px] font-medium">
                     تعليق العميل
                   </span>
                 )}
                 {comment.resolved && !isReply && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-400 px-2 py-0.5 text-[10px] font-medium">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-success/10 text-success px-2 py-0.5 text-[10px] font-medium">
                     <Check className="h-3 w-3" />
                     تم الحل{comment.resolvedByName ? ` — ${comment.resolvedByName}` : ''}
                   </span>
                 )}
               </div>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-text-muted">
                 {getRoleLabel(comment.userRole)} • {formatCommentDate(comment.createdAt)}
               </p>
             </div>
@@ -646,8 +646,8 @@ export function TaskComments({
                   className={cn(
                     'h-9 w-9',
                     comment.resolved
-                      ? 'text-green-600 hover:text-green-700'
-                      : 'text-muted-foreground hover:text-green-600'
+                      ? 'text-success hover:text-success'
+                      : 'text-text-muted hover:text-success'
                   )}
                   onClick={() => toggleResolved(comment)}
                   title={comment.resolved ? 'إلغاء «تم الحل»' : 'تعليم كـ «تم الحل»'}
@@ -660,7 +660,7 @@ export function TaskComments({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-9 w-9 text-muted-foreground hover:text-blue-600"
+                  className="h-9 w-9 text-text-muted hover:text-info"
                   onClick={() => startReply(comment)}
                   title="رد"
                 >
@@ -672,7 +672,7 @@ export function TaskComments({
                 <Button
                   variant="ghost"
                   size="icon"
-                  className="h-9 w-9 text-red-600 hover:text-red-700 hover:bg-red-50"
+                  className="h-9 w-9 text-danger hover:text-danger hover:bg-danger/10"
                   onClick={() => handleDeleteComment(comment.id, comment.userId)}
                 >
                   <Trash2 className="h-4 w-4" />
@@ -689,14 +689,14 @@ export function TaskComments({
   };
 
   return (
-    <Card>
+    <Card className="border-border bg-surface text-text">
       <CardHeader>
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <CardTitle className="flex items-center gap-2">
             <MessageSquare className="h-5 w-5" />
             التعليقات ({comments.length})
             {topLevel.length > 0 && resolvedCount > 0 && (
-              <span className="text-xs font-normal text-green-600 dark:text-green-400">
+              <span className="text-xs font-normal text-success">
                 — {resolvedCount}/{topLevel.length} تم حلها ✓
               </span>
             )}
@@ -713,12 +713,12 @@ export function TaskComments({
         {/* نموذج إضافة تعليق جديد */}
         <div className="space-y-3">
           {replyTo && (
-            <div className="flex items-center justify-between rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 px-3 py-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 text-blue-700 dark:text-blue-300">
+            <div className="flex items-center justify-between rounded-lg bg-info/10 border border-info/30 px-3 py-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 text-info">
                 <Reply className="h-3.5 w-3.5" />
                 رد على {replyTo.name}
               </span>
-              <button type="button" onClick={() => setReplyTo(null)} className="text-blue-600 hover:text-blue-800">
+              <button type="button" onClick={() => setReplyTo(null)} className="text-info hover:text-info">
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -730,7 +730,7 @@ export function TaskComments({
             onChange={(e) => setNewComment(e.target.value)}
             onPaste={handlePaste}
             rows={3}
-            className="resize-none"
+            className="bg-surface border-border text-text resize-none"
           />
 
           {/* المرفقات المختارة قبل الإرسال */}
@@ -739,14 +739,14 @@ export function TaskComments({
               {pendingFiles.map((f, i) => (
                 <span
                   key={i}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-xs"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-surface px-3 py-1 text-xs"
                 >
                   <Paperclip className="h-3 w-3" />
                   <span className="truncate max-w-[140px]">{f.name}</span>
                   <button
                     type="button"
                     onClick={() => removePendingFile(i)}
-                    className="text-red-500 hover:text-red-600"
+                    className="text-danger hover:text-danger"
                     aria-label="إزالة"
                   >
                     <X className="h-3.5 w-3.5" />
@@ -772,7 +772,7 @@ export function TaskComments({
               disabled={submitting}
               className="shrink-0"
             >
-              <Paperclip className="h-4 w-4 mr-2" />
+              <Paperclip className="h-4 w-4 me-2" />
               إرفاق ملف
             </Button>
             <Button
@@ -782,12 +782,12 @@ export function TaskComments({
             >
               {submitting ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                  <Loader2 className="h-4 w-4 animate-spin me-2" />
                   جاري الإرسال...
                 </>
               ) : (
                 <>
-                  <Send className="h-4 w-4 mr-2" />
+                  <Send className="h-4 w-4 me-2" />
                   {replyTo ? 'إرسال الرد' : 'إضافة تعليق'}
                 </>
               )}
@@ -799,13 +799,13 @@ export function TaskComments({
         <div className="space-y-4">
           {loading ? (
             <div className="text-center py-8">
-              <Loader2 className="h-8 w-8 animate-spin mx-auto text-purple-600" />
+              <Loader2 className="h-8 w-8 animate-spin mx-auto text-primary" />
             </div>
           ) : comments.length === 0 ? (
             <div className="text-center py-8">
-              <MessageSquare className="h-12 w-12 mx-auto text-gray-300 mb-2" />
-              <p className="text-muted-foreground">لا توجد تعليقات بعد</p>
-              <p className="text-sm text-muted-foreground">كن أول من يعلق على هذه المهمة</p>
+              <MessageSquare className="h-12 w-12 mx-auto text-text-muted mb-2" />
+              <p className="text-text-muted">لا توجد تعليقات بعد</p>
+              <p className="text-sm text-text-muted">كن أول من يعلق على هذه المهمة</p>
             </div>
           ) : (
             topLevel.map((comment) => (
@@ -828,10 +828,10 @@ export function TaskComments({
 
       {/* نافذة سحب رسالة من محادثة العميل */}
       <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
-        <DialogContent className="max-w-lg max-h-[80vh] flex flex-col">
+        <DialogContent className="border-border bg-surface text-text max-w-lg max-h-[80vh] flex flex-col">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Inbox className="h-5 w-5 text-emerald-600" />
+              <Inbox className="h-5 w-5 text-success" />
               اختر رسالة من العميل
             </DialogTitle>
             <DialogDescription>
@@ -842,10 +842,10 @@ export function TaskComments({
           <div className="flex-1 overflow-y-auto -mx-1 px-1 space-y-2">
             {pickerLoading ? (
               <div className="text-center py-10">
-                <Loader2 className="h-7 w-7 animate-spin mx-auto text-emerald-600" />
+                <Loader2 className="h-7 w-7 animate-spin mx-auto text-success" />
               </div>
             ) : pickerMessages.length === 0 ? (
-              <p className="text-center text-sm text-muted-foreground py-10">
+              <p className="text-center text-sm text-text-muted py-10">
                 لا توجد رسائل واردة من العميل
               </p>
             ) : (
@@ -857,8 +857,8 @@ export function TaskComments({
                     className={cn(
                       'rounded-lg border p-3 flex items-start justify-between gap-3',
                       alreadyImported
-                        ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/10 opacity-70'
-                        : 'border-border bg-muted/40'
+                        ? 'border-success/30 bg-success/10 opacity-70'
+                        : 'border-border bg-surface/40'
                     )}
                   >
                     <div className="min-w-0 flex-1">
@@ -866,14 +866,14 @@ export function TaskComments({
                         {m.text || <span className="italic opacity-70">[{m.type}]</span>}
                       </p>
                       {m.mediaUrl && (
-                        <span className="inline-flex items-center gap-1 text-[11px] text-blue-600 mt-1">
+                        <span className="inline-flex items-center gap-1 text-[11px] text-info mt-1">
                           <Paperclip className="h-3 w-3" /> يحتوي مرفق
                         </span>
                       )}
-                      <p className="text-[10px] text-muted-foreground mt-1">{fmtMsgTime(m.timestamp)}</p>
+                      <p className="text-[10px] text-text-muted mt-1">{fmtMsgTime(m.timestamp)}</p>
                     </div>
                     {alreadyImported ? (
-                      <span className="shrink-0 inline-flex items-center gap-1 text-xs text-emerald-600 font-medium pt-1">
+                      <span className="shrink-0 inline-flex items-center gap-1 text-xs text-success font-medium pt-1">
                         <Check className="h-3.5 w-3.5" />
                         تمت إضافتها
                       </span>

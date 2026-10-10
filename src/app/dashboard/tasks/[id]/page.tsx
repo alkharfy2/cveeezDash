@@ -84,16 +84,16 @@ import type { TaskQCChecklist, TaskStatus, VisualQcResult } from '@/lib/types';
 // دالة للحصول على لون الحالة
 const getStatusColor = (status: string) => {
   const colors: Record<string, string> = {
-    new: 'bg-blue-500',
-    in_progress: 'bg-yellow-500',
-    submitted: 'bg-purple-500',
-    to_review: 'bg-orange-500',
-    done: 'bg-green-500',
-    cancelled: 'bg-gray-500',
-    revision: 'bg-red-400',
-    rejected: 'bg-red-600',
+    new: 'bg-info/10 text-info',
+    in_progress: 'bg-warning/10 text-warning',
+    submitted: 'bg-primary/10 text-primary',
+    to_review: 'bg-warning/10 text-warning',
+    done: 'bg-success/10 text-success',
+    cancelled: 'bg-surface text-text-muted',
+    revision: 'bg-danger/10 text-danger',
+    rejected: 'bg-danger/10 text-danger',
   };
-  return colors[status] || 'bg-gray-500';
+  return colors[status] || 'bg-surface text-text-muted';
 };
 
 // دالة للحصول على نص الحالة بالعربية
@@ -124,11 +124,11 @@ const getPriorityText = (priority: string) => {
 // دالة للحصول على لون الأولوية
 const getPriorityColor = (priority: string) => {
   const colors: Record<string, string> = {
-    low: 'bg-gray-100 text-gray-800',
-    medium: 'bg-yellow-100 text-yellow-800',
-    high: 'bg-red-100 text-red-800',
+    low: 'bg-surface text-text',
+    medium: 'bg-warning/10 text-warning',
+    high: 'bg-danger/10 text-danger',
   };
-  return colors[priority] || 'bg-gray-100 text-gray-800';
+  return colors[priority] || 'bg-surface text-text';
 };
 
 // دالة لتنسيق التاريخ
@@ -951,7 +951,7 @@ export default function TaskDetailsPage() {
   if (!task) {
     return (
       <div className="text-center py-12">
-        <p className="text-muted-foreground">المهمة غير موجودة</p>
+        <p className="text-text-muted">المهمة غير موجودة</p>
       </div>
     );
   }
@@ -970,10 +970,10 @@ export default function TaskDetailsPage() {
   const canAddSecondPayment = user?.role === 'admin' || user?.role === 'moderator' || user?.role === 'team_leader' || user?.role === 'designer_manager' || user?.role === 'moderator_manager';
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-blue-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-      <div className="max-w-7xl mx-auto space-y-4 sm:space-y-6 px-4 sm:px-6 lg:px-8 py-6">
+    <div className="space-y-6 pb-12 text-start text-text">
+      <div className="space-y-6 min-w-0">
         {/* Modern Header Card */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-4 sm:p-6 hover:shadow-2xl transition-shadow duration-300">
+        <div className="bg-surface rounded-2xl shadow-sm border border-border p-4 sm:p-6 hover:shadow-sm transition-shadow duration-300">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 sm:gap-6">
             {/* Title Section */}
             <div className="flex items-start gap-4">
@@ -981,28 +981,28 @@ export default function TaskDetailsPage() {
                 variant="ghost"
                 size="icon"
                 onClick={() => router.back()}
-                className="shrink-0 h-10 w-10 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="shrink-0 h-10 w-10 rounded-xl hover:bg-surface"
               >
                 <ArrowLeft className="h-5 w-5" />
               </Button>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-2">
-                  <h1 className="text-2xl sm:text-3xl font-bold bg-gradient-to-r from-slate-900 to-slate-600 dark:from-slate-100 dark:to-slate-400 bg-clip-text text-transparent">
+                  <h1 className="text-2xl sm:text-3xl font-bold text-text">
                     {task.clientName}
                   </h1>
-                  <Badge className={`${getStatusColor(task.status)} text-white border-0 px-4 py-1.5 text-sm font-medium shadow-md w-fit`}>
+                  <Badge className={`${getStatusColor(task.status)} border-0 px-4 py-1.5 text-sm font-medium shadow-md w-fit`}>
                     {getStatusText(task.status)}
                   </Badge>
                 </div>
-                <div className="flex items-center gap-2 text-sm text-slate-500 dark:text-slate-400">
-                  <div className="inline-flex items-center gap-1.5 bg-slate-100 dark:bg-slate-800 px-3 py-1.5 rounded-lg">
+                <div className="flex flex-wrap items-center gap-2 text-sm text-text-muted">
+                  <div className="inline-flex items-center gap-1.5 bg-surface px-3 py-1.5 rounded-lg">
                     <FileText className="h-3.5 w-3.5" />
                     <span className="font-medium">#{task.taskId.slice(-8)}</span>
                   </div>
                   {/* Ad source — campaign → ad set → ad (CTWA attribution) */}
                   {task.campaign?.campaignName && (
                     <div
-                      className="inline-flex items-center gap-1.5 bg-amber-50 dark:bg-amber-900/20 text-amber-700 dark:text-amber-400 px-3 py-1.5 rounded-lg text-xs font-medium"
+                      className="inline-flex items-center gap-1.5 bg-warning/10 text-warning px-3 py-1.5 rounded-lg text-xs font-medium"
                       title={`الحملة: ${task.campaign.campaignName}${task.campaign.adsetName ? `\nالمجموعة: ${task.campaign.adsetName}` : ''}${task.campaign.adName ? `\nالإعلان: ${task.campaign.adName}` : ''}`}
                     >
                       <Megaphone className="h-3.5 w-3.5 shrink-0" />
@@ -1017,10 +1017,10 @@ export default function TaskDetailsPage() {
                   {task.clientFeedback?.rating && (
                     <div className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium ${
                       task.clientFeedback.rating >= 5
-                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
+                        ? 'bg-success/10 text-success'
                         : task.clientFeedback.rating >= 3
-                        ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
-                        : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
+                        ? 'bg-warning/10 text-warning'
+                        : 'bg-danger/10 text-danger'
                     }`}>
                       {task.clientFeedback.rating >= 5
                         ? <><Star className="h-3.5 w-3.5" /><span>تقييم العميل: ⭐ ممتاز</span></>
@@ -1053,7 +1053,7 @@ export default function TaskDetailsPage() {
                   variant="outline"
                   title={task.designerId ? 'انقل التنفيذ لنفسك بدل المنفّذ الحالي' : 'سجّل نفسك كمنفّذ للمهمة'}
                 >
-                  <Play className="h-4 w-4 mr-2" />
+                  <Play className="h-4 w-4 me-2" />
                   <span className="hidden sm:inline">أنفّذها بنفسي</span>
                   <span className="sm:hidden">أنفّذها</span>
                 </Button>
@@ -1063,16 +1063,16 @@ export default function TaskDetailsPage() {
                 <Button
                   onClick={handleAcknowledge}
                   disabled={updating}
-                  className="bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white shadow-lg hover:shadow-xl transition-all"
+                  className="text-primary-foreground shadow-lg hover:shadow-sm transition-all bg-primary hover:bg-primary/90 h-10 px-4 rounded-xl font-medium shadow-sm"
                 >
-                  <Play className="h-4 w-4 mr-2" />
+                  <Play className="h-4 w-4 me-2" />
                   <span className="hidden sm:inline">بدأت العمل</span>
                   <span className="sm:hidden">بدأت</span>
                 </Button>
               )}
               {user?.uid === task.designerId && task.designerAckedAt && task.status !== 'done' && task.status !== 'cancelled' && (
-                <Badge className="bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-400 border-0 px-3 py-1.5">
-                  <Play className="h-3.5 w-3.5 mr-1" />
+                <Badge className="bg-primary/10 text-primary border-0 px-3 py-1.5">
+                  <Play className="h-3.5 w-3.5 me-1" />
                   قيد العمل
                 </Badge>
               )}
@@ -1082,13 +1082,13 @@ export default function TaskDetailsPage() {
                     <Button
                       onClick={handleRush}
                       disabled={rushing}
-                      className="bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 text-white shadow-lg hover:shadow-xl transition-all"
+                      className="text-primary-foreground shadow-lg hover:shadow-sm transition-all bg-primary hover:bg-primary/90 h-10 px-4 rounded-xl font-medium shadow-sm"
                       title="إرسال تنبيه استعجال للمصمم (العميل بيستعجل)"
                     >
                       {rushing ? (
-                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                        <Loader2 className="h-4 w-4 me-2 animate-spin" />
                       ) : (
-                        <Flame className="h-4 w-4 mr-2" />
+                        <Flame className="h-4 w-4 me-2" />
                       )}
                       <span className="hidden sm:inline">استعجال</span>
                       <span className="sm:hidden">🔥</span>
@@ -1096,9 +1096,9 @@ export default function TaskDetailsPage() {
                   )}
                   <Button
                     onClick={() => setShowTransferDialog(true)}
-                    className="bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white shadow-lg hover:shadow-xl transition-all"
+                    className="text-primary-foreground shadow-lg hover:shadow-sm transition-all bg-primary hover:bg-primary/90 h-10 px-4 rounded-xl font-medium shadow-sm"
                   >
-                    <ArrowRightLeft className="h-4 w-4 mr-2" />
+                    <ArrowRightLeft className="h-4 w-4 me-2" />
                     <span className="hidden sm:inline">تحويل المهمة</span>
                     <span className="sm:hidden">تحويل</span>
                   </Button>
@@ -1134,9 +1134,9 @@ export default function TaskDetailsPage() {
                 || user?.role === 'designer_manager') && (
                 <Button
                   onClick={() => router.push(`/dashboard/tasks/${task.id}/cv`)}
-                  className="border-0 bg-gradient-to-r from-teal-600 to-emerald-600 text-white hover:from-teal-700 hover:to-emerald-700"
+                  className="border-0 text-primary-foreground bg-primary hover:bg-primary/90 h-10 px-4 rounded-xl font-medium shadow-sm"
                 >
-                  <Sparkles className="mr-2 h-4 w-4" />
+                  <Sparkles className="me-2 h-4 w-4" />
                   أنشئ الخدمة
                 </Button>
               )}
@@ -1147,9 +1147,9 @@ export default function TaskDetailsPage() {
                 whatsappConvId ? (
                   <Button
                     onClick={openConversation}
-                    className="bg-gradient-to-r from-green-600 to-green-700 hover:from-green-700 hover:to-green-800 text-white shadow-lg hover:shadow-xl transition-all"
+                    className="text-primary-foreground shadow-lg hover:shadow-sm transition-all bg-primary hover:bg-primary/90 h-10 px-4 rounded-xl font-medium shadow-sm"
                   >
-                    <MessageCircle className="h-4 w-4 mr-2" />
+                    <MessageCircle className="h-4 w-4 me-2" />
                     <span className="hidden sm:inline">محادثة واتساب</span>
                     <span className="sm:hidden">واتساب</span>
                   </Button>
@@ -1158,9 +1158,9 @@ export default function TaskDetailsPage() {
                     <Button
                       disabled
                       variant="outline"
-                      className="border-2 text-muted-foreground"
+                      className="border text-text-muted"
                     >
-                      <MessageCircle className="h-4 w-4 mr-2" />
+                      <MessageCircle className="h-4 w-4 me-2" />
                       <span className="hidden sm:inline">لا توجد محادثة</span>
                       <span className="sm:hidden">واتساب</span>
                     </Button>
@@ -1172,9 +1172,9 @@ export default function TaskDetailsPage() {
                 <Button
                   onClick={() => router.push(`/dashboard/tasks/${task.id}/edit`)}
                   variant="outline"
-                  className="border-2 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  className="border hover:bg-surface"
                 >
-                  <Edit className="h-4 w-4 mr-2" />
+                  <Edit className="h-4 w-4 me-2" />
                   تعديل
                 </Button>
               )}
@@ -1190,9 +1190,9 @@ export default function TaskDetailsPage() {
                   onClick={() => setShowDeleteDialog(true)}
                   disabled={deleting}
                   variant="outline"
-                  className="border-2 border-red-200 text-red-600 hover:bg-red-50 dark:border-red-900 dark:hover:bg-red-950"
+                  className="border border-danger/30 text-danger hover:bg-danger/10"
                 >
-                  <Trash2 className="h-4 w-4 mr-2" />
+                  <Trash2 className="h-4 w-4 me-2" />
                   حذف
                 </Button>
               )}
@@ -1204,19 +1204,19 @@ export default function TaskDetailsPage() {
       <WorkflowProgressBar currentStatus={task.status} />
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="flex w-full overflow-x-auto gap-1.5 sm:gap-2 bg-slate-100 dark:bg-slate-900 p-1.5 sm:p-2 rounded-xl h-auto">
-          <TabsTrigger value="details" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">التفاصيل</TabsTrigger>
-          <TabsTrigger value="files" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">الملفات</TabsTrigger>
-          <TabsTrigger value="delivery-qc" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">التسليم والجودة</TabsTrigger>
-          <TabsTrigger value="financial" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">المالية</TabsTrigger>
+        <TabsList className="flex w-full max-w-full justify-start overflow-x-auto gap-1 bg-surface border border-border p-1.5 rounded-xl h-auto text-text-muted">
+          <TabsTrigger value="details" className="shrink-0 rounded-lg py-2 px-3 text-xs sm:text-sm font-medium transition-all whitespace-nowrap data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:font-bold">التفاصيل</TabsTrigger>
+          <TabsTrigger value="files" className="shrink-0 rounded-lg py-2 px-3 text-xs sm:text-sm font-medium transition-all whitespace-nowrap data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:font-bold">الملفات</TabsTrigger>
+          <TabsTrigger value="delivery-qc" className="shrink-0 rounded-lg py-2 px-3 text-xs sm:text-sm font-medium transition-all whitespace-nowrap data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:font-bold">التسليم والجودة</TabsTrigger>
+          <TabsTrigger value="financial" className="shrink-0 rounded-lg py-2 px-3 text-xs sm:text-sm font-medium transition-all whitespace-nowrap data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:font-bold">المالية</TabsTrigger>
           {/* Internal discussion — never for the customer. taskComments is now
               staff-only in firestore.rules, so rendering this tab for a client
               would show them a permission error on their own order page. */}
           {user?.role !== 'client' && (
-            <TabsTrigger value="comments" className="rounded-lg data-[state=active]:bg-white dark:data-[state=active]:bg-slate-800 data-[state=active]:shadow-md transition-all whitespace-nowrap text-xs sm:text-sm px-2 sm:px-3">
+            <TabsTrigger value="comments" className="shrink-0 rounded-lg py-2 px-3 text-xs sm:text-sm font-medium transition-all whitespace-nowrap data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:font-bold">
               التعليقات
               {unreadComments > 0 && (
-                <span className="ms-1.5 inline-flex items-center justify-center rounded-full bg-red-500 text-white text-[10px] font-bold h-[18px] min-w-[18px] px-1 leading-none">
+                <span className="ms-1.5 inline-flex items-center justify-center rounded-full bg-danger text-primary-foreground text-[10px] font-bold h-[18px] min-w-[18px] px-1 leading-none">
                   {unreadComments > 99 ? '99+' : unreadComments}
                 </span>
               )}
@@ -1375,7 +1375,7 @@ export default function TaskDetailsPage() {
 
       {/* Delete Confirmation Dialog */}
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
-        <AlertDialogContent>
+        <AlertDialogContent className="border-border bg-surface text-text">
           <AlertDialogHeader>
             <AlertDialogTitle>إلغاء المهمة؟</AlertDialogTitle>
             <AlertDialogDescription>
@@ -1387,12 +1387,12 @@ export default function TaskDetailsPage() {
             <AlertDialogCancel>إلغاء</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleDeleteTask}
-              className="bg-red-600 hover:bg-red-700"
+              className="bg-danger/10 hover:bg-danger/10"
               disabled={deleting}
             >
               {deleting ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin mr-2" />
+                  <Loader2 className="h-4 w-4 animate-spin me-2" />
                   جاري الإلغاء...
                 </>
               ) : (
@@ -1484,9 +1484,9 @@ function ServiceQualityBadge({ visualQcResults, serviceType }: { visualQcResults
   const avgAts = isAts ? results.reduce((sum, r) => sum + (r.atsCheck?.score || 0), 0) / results.length : undefined;
 
   const getColor = (s: number) => {
-    if (s >= 80) return 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400';
-    if (s >= 60) return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400';
-    return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400';
+    if (s >= 80) return 'bg-success/10 text-success';
+    if (s >= 60) return 'bg-warning/10 text-warning';
+    return 'bg-danger/10 text-danger';
   };
 
   return (

@@ -95,7 +95,7 @@ export function FilePreviewModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="max-w-[98vw] sm:max-w-4xl h-[90dvh] p-0">
+      <DialogContent className="border-border bg-surface text-text max-w-[98vw] sm:max-w-4xl h-[90dvh] p-0">
         <DialogHeader className="p-4 sm:p-6 pb-4">
           <div className="flex items-center justify-between">
             <div>
@@ -129,7 +129,7 @@ export function FilePreviewModal({
         </DialogHeader>
 
         {/* محتوى الملف */}
-        <div className="flex-1 relative overflow-hidden bg-muted/20">
+        <div className="flex-1 relative overflow-hidden bg-surface/20">
           {/* عرض الصورة */}
           {fileType === 'image' && (
             <div className="h-full flex items-center justify-center p-6">
@@ -153,12 +153,12 @@ export function FilePreviewModal({
           {/* عرض الملفات الأخرى */}
           {fileType === 'other' && (
             <div className="h-full flex flex-col items-center justify-center gap-4 p-6">
-              <FileText className="h-24 w-24 text-muted-foreground" />
-              <p className="text-lg font-medium text-muted-foreground">
+              <FileText className="h-24 w-24 text-text-muted" />
+              <p className="text-lg font-medium text-text-muted">
                 لا يمكن معاينة هذا النوع من الملفات
               </p>
               <Button onClick={handleDownload}>
-                <Download className="h-4 w-4 mr-2" />
+                <Download className="h-4 w-4 me-2" />
                 تحميل الملف
               </Button>
             </div>
@@ -194,7 +194,7 @@ export function FilePreviewModal({
 
         {/* Thumbnails */}
         {hasMultiple && (
-          <div className="border-t p-4 bg-background">
+          <div className="border-t p-4 bg-surface">
             <div className="flex gap-2 overflow-x-auto">
               {files.map((file, index) => {
                 const thumbType = getFileType(file.url);
@@ -203,11 +203,11 @@ export function FilePreviewModal({
                     key={index}
                     onClick={() => setCurrentIndex(index)}
                     className={`
-                      relative flex-shrink-0 w-20 h-20 rounded-lg overflow-hidden border-2 transition-all
+                      relative flex-shrink-0 w-20 h-20 rounded-lg overflow-hidden border transition-all
                       ${
                         index === currentIndex
-                          ? 'border-purple-600 ring-2 ring-purple-600/20'
-                          : 'border-transparent hover:border-gray-300'
+                          ? 'border-primary ring-2 ring-primary'
+                          : 'border-transparent hover:border-border'
                       }
                     `}
                   >
@@ -218,8 +218,8 @@ export function FilePreviewModal({
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <div className="w-full h-full bg-muted flex items-center justify-center">
-                        <FileText className="h-8 w-8 text-muted-foreground" />
+                      <div className="w-full h-full bg-surface flex items-center justify-center">
+                        <FileText className="h-8 w-8 text-text-muted" />
                       </div>
                     )}
                   </button>

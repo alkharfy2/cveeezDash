@@ -101,11 +101,11 @@ export function ClientCard({
   loading,
 }: ClientCardProps) {
   return (
-    <Card className="border-2 border-slate-200 dark:border-slate-800 shadow-xl rounded-2xl overflow-hidden">
-      <CardHeader className="bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-950/30 dark:to-indigo-950/30 border-b-2 border-blue-200 dark:border-blue-900">
-        <CardTitle className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-3">
-          <div className="p-2 bg-gradient-to-br from-blue-500 to-blue-600 rounded-xl shadow-lg">
-            <span className="text-white text-lg">1️⃣</span>
+    <Card className="border-border bg-surface text-text border shadow-sm rounded-2xl overflow-hidden">
+      <CardHeader className="border-b border-info/30 bg-surface">
+        <CardTitle className="text-xl sm:text-2xl font-bold text-text flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center font-bold text-sm">
+            <span className="text-primary-foreground text-sm">1️⃣</span>
           </div>
           بيانات العميل
         </CardTitle>
@@ -122,7 +122,7 @@ export function ClientCard({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
           <div>
             <Label htmlFor="clientName">الاسم الكامل *</Label>
-            <Input
+            <Input className="bg-surface border-border text-text"
               id="clientName"
               value={clientName}
               onChange={(e) => setClientName(e.target.value)}
@@ -133,7 +133,7 @@ export function ClientCard({
           <div>
             <Label htmlFor="whatsappSource">مصدر واتساب</Label>
             <Select value={whatsappSource} onValueChange={setWhatsappSource}>
-              <SelectTrigger>
+              <SelectTrigger className="bg-surface border-border text-text">
                 <SelectValue placeholder="اختر المصدر..." />
               </SelectTrigger>
               <SelectContent>
@@ -151,7 +151,7 @@ export function ClientCard({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
           <div>
             <Label htmlFor="clientJobTitle">المسمى الوظيفي</Label>
-            <Input
+            <Input className="bg-surface border-border text-text"
               id="clientJobTitle"
               value={clientJobTitle}
               onChange={(e) => setClientJobTitle(e.target.value)}
@@ -160,7 +160,7 @@ export function ClientCard({
           </div>
           <div>
             <Label htmlFor="clientPhone">رقم التليفون *</Label>
-            <Input
+            <Input className="bg-surface border-border text-text"
               id="clientPhone"
               value={clientPhone}
               onChange={(e) => setClientPhone(e.target.value)}
@@ -174,7 +174,7 @@ export function ClientCard({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
           <div>
             <Label htmlFor="clientEmail">البريد الإلكتروني</Label>
-            <Input
+            <Input className="bg-surface border-border text-text"
               id="clientEmail"
               type="email"
               value={clientEmail}
@@ -184,7 +184,7 @@ export function ClientCard({
           </div>
           <div>
             <Label htmlFor="clientWhatsapp">رقم الواتساب</Label>
-            <Input
+            <Input className="bg-surface border-border text-text"
               id="clientWhatsapp"
               value={clientWhatsapp}
               onChange={(e) => setClientWhatsapp(e.target.value)}
@@ -196,7 +196,7 @@ export function ClientCard({
         {/* صف 4 */}
         <div>
           <Label htmlFor="clientAddress">العنوان</Label>
-          <Input
+          <Input className="bg-surface border-border text-text"
             id="clientAddress"
             value={clientAddress}
             onChange={(e) => setClientAddress(e.target.value)}
@@ -208,10 +208,10 @@ export function ClientCard({
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4">
           <div>
             <Label htmlFor="clientLinkedIn" className="flex items-center gap-2">
-              <Linkedin className="h-4 w-4 text-blue-600" />
+              <Linkedin className="h-4 w-4 text-info" />
               رابط LinkedIn
             </Label>
-            <Input
+            <Input className="bg-surface border-border text-text"
               id="clientLinkedIn"
               value={clientLinkedIn}
               onChange={(e) => setClientLinkedIn(e.target.value)}
@@ -220,10 +220,10 @@ export function ClientCard({
           </div>
           <div>
             <Label htmlFor="clientCountry" className="flex items-center gap-2">
-              <Globe className="h-4 w-4 text-green-600" />
+              <Globe className="h-4 w-4 text-success" />
               البلد
             </Label>
-            <Input
+            <Input className="bg-surface border-border text-text"
               id="clientCountry"
               value={clientCountry}
               onChange={(e) => setClientCountry(e.target.value)}
@@ -232,10 +232,10 @@ export function ClientCard({
           </div>
           <div>
             <Label htmlFor="clientBirthYear" className="flex items-center gap-2">
-              <CalendarDays className="h-4 w-4 text-orange-600" />
+              <CalendarDays className="h-4 w-4 text-warning" />
               سنة الميلاد
             </Label>
-            <Input
+            <Input className="bg-surface border-border text-text"
               id="clientBirthYear"
               type="number"
               value={clientBirthYear}
@@ -251,7 +251,7 @@ export function ClientCard({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
           <div>
             <Label htmlFor="clientEducation">التعليم</Label>
-            <Input
+            <Input className="bg-surface border-border text-text"
               id="clientEducation"
               value={clientEducation}
               onChange={(e) => setClientEducation(e.target.value)}
@@ -260,7 +260,7 @@ export function ClientCard({
           </div>
           <div>
             <Label htmlFor="clientSkills">المهارات (نص حر)</Label>
-            <Input
+            <Input className="bg-surface border-border text-text"
               id="clientSkills"
               value={clientSkills}
               onChange={(e) => setClientSkills(e.target.value)}
@@ -274,7 +274,7 @@ export function ClientCard({
           <div className="flex items-center justify-between mb-2">
             <Label>المهارات المنظمة</Label>
             <Button type="button" variant="outline" size="sm" onClick={addSkill}>
-              <Plus className="h-4 w-4 mr-1" />
+              <Plus className="h-4 w-4 me-1" />
               إضافة مهارة
             </Button>
           </div>
@@ -283,7 +283,7 @@ export function ClientCard({
               <Badge key={index} variant="secondary" className="gap-1">
                 {skill}
                 <X
-                  className="h-3 w-3 cursor-pointer hover:text-destructive"
+                  className="h-3 w-3 cursor-pointer hover:text-danger"
                   onClick={() => removeSkill(index)}
                 />
               </Badge>
@@ -294,7 +294,7 @@ export function ClientCard({
         {/* الخبرات (نص حر) */}
         <div>
           <Label htmlFor="clientExperience">الخبرات (نص حر)</Label>
-          <Textarea
+          <Textarea className="bg-surface border-border text-text"
             id="clientExperience"
             value={clientExperience}
             onChange={(e) => setClientExperience(e.target.value)}
@@ -308,30 +308,30 @@ export function ClientCard({
           <div className="flex items-center justify-between mb-3">
             <Label>الخبرات التفصيلية</Label>
             <Button type="button" variant="outline" size="sm" onClick={addExperience}>
-              <Plus className="h-4 w-4 mr-1" />
+              <Plus className="h-4 w-4 me-1" />
               إضافة خبرة
             </Button>
           </div>
           <div className="space-y-4">
             {clientExperienceList.map((exp, index) => (
-              <Card key={index} className="relative">
+              <Card key={index} className="border-border bg-surface text-text relative">
                 <button
                   type="button"
                   onClick={() => removeExperience(index)}
-                  className="absolute top-2 right-2 text-destructive hover:bg-destructive/10 rounded-full p-1"
+                  className="absolute top-2 end-2 text-danger hover:bg-danger/10 rounded-full p-1"
                 >
                   <X className="h-4 w-4" />
                 </button>
                 <CardContent className="pt-6 space-y-3">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <Input
+                    <Input className="bg-surface border-border text-text"
                       placeholder="اسم الشركة"
                       value={exp.companyName}
                       onChange={(e) =>
                         updateExperience(index, 'companyName', e.target.value)
                       }
                     />
-                    <Input
+                    <Input className="bg-surface border-border text-text"
                       placeholder="المسمى الوظيفي"
                       value={exp.jobTitle}
                       onChange={(e) => updateExperience(index, 'jobTitle', e.target.value)}
@@ -342,7 +342,7 @@ export function ClientCard({
                       value={exp.startMonth}
                       onValueChange={(v) => updateExperience(index, 'startMonth', v)}
                     >
-                      <SelectTrigger>
+                      <SelectTrigger className="bg-surface border-border text-text">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -357,7 +357,7 @@ export function ClientCard({
                       value={exp.startYear}
                       onValueChange={(v) => updateExperience(index, 'startYear', v)}
                     >
-                      <SelectTrigger>
+                      <SelectTrigger className="bg-surface border-border text-text">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -389,7 +389,7 @@ export function ClientCard({
                         value={exp.endMonth || '01'}
                         onValueChange={(v) => updateExperience(index, 'endMonth', v)}
                       >
-                        <SelectTrigger>
+                        <SelectTrigger className="bg-surface border-border text-text">
                           <SelectValue placeholder="شهر النهاية" />
                         </SelectTrigger>
                         <SelectContent>
@@ -404,7 +404,7 @@ export function ClientCard({
                         value={exp.endYear || '2024'}
                         onValueChange={(v) => updateExperience(index, 'endYear', v)}
                       >
-                        <SelectTrigger>
+                        <SelectTrigger className="bg-surface border-border text-text">
                           <SelectValue placeholder="سنة النهاية" />
                         </SelectTrigger>
                         <SelectContent>
@@ -417,7 +417,7 @@ export function ClientCard({
                       </Select>
                     </div>
                   )}
-                  <Textarea
+                  <Textarea className="bg-surface border-border text-text"
                     placeholder="ملاحظات"
                     value={exp.notes}
                     onChange={(e) => updateExperience(index, 'notes', e.target.value)}
@@ -432,7 +432,7 @@ export function ClientCard({
         {/* تاريخ المهمة */}
         <div>
           <Label htmlFor="taskDate">تاريخ المهمة</Label>
-          <Input
+          <Input className="bg-surface border-border text-text"
             id="taskDate"
             type="date"
             value={taskDate}

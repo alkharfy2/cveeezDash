@@ -97,12 +97,12 @@ export function RejectionModal({
 
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="sm:max-w-[500px]" dir="rtl">
+      <DialogContent className="border-border bg-surface text-text sm:max-w-[500px]" dir="rtl">
         <DialogHeader>
-          <DialogTitle className="text-right">
+          <DialogTitle className="text-start">
             {newStatus === 'rejected' ? '❌ رفض التاسك' : '🔄 طلب تعديل'}
           </DialogTitle>
-          <DialogDescription className="text-right">
+          <DialogDescription className="text-start">
             {newStatus === 'rejected'
               ? `سيتم رفض التاسك ${task.taskId} وإشعار المصمم "${designerName}" بالسبب.`
               : `سيتم إرجاع التاسك ${task.taskId} للمصمم "${designerName}" للتعديل.`}
@@ -114,7 +114,7 @@ export function RejectionModal({
           <div className="space-y-2">
             <Label>فئة الرفض *</Label>
             <Select value={category} onValueChange={(v) => setCategory(v as RejectionCategory)}>
-              <SelectTrigger>
+              <SelectTrigger className="bg-surface border-border text-text">
                 <SelectValue placeholder="اختر فئة الرفض..." />
               </SelectTrigger>
               <SelectContent>
@@ -130,7 +130,7 @@ export function RejectionModal({
           {/* Reason */}
           <div className="space-y-2">
             <Label>سبب الرفض *</Label>
-            <Textarea
+            <Textarea className="bg-surface border-border text-text"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               placeholder="اكتب سبب الرفض بالتفصيل..."
@@ -142,7 +142,7 @@ export function RejectionModal({
           {/* Notes */}
           <div className="space-y-2">
             <Label>ملاحظات إضافية (اختياري)</Label>
-            <Textarea
+            <Textarea className="bg-surface border-border text-text"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="أي ملاحظات إضافية للمصمم..."

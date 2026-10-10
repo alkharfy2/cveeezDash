@@ -64,11 +64,11 @@ interface ServicesCardProps {
 
 export function ServicesCard({ services, addService, removeService, updateService }: ServicesCardProps) {
   return (
-    <Card className="border-2 border-slate-200 dark:border-slate-800 shadow-xl rounded-2xl overflow-hidden">
-      <CardHeader className="bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/30 dark:to-teal-950/30 border-b-2 border-emerald-200 dark:border-emerald-900">
-        <CardTitle className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-3">
-          <div className="p-2 bg-gradient-to-br from-emerald-500 to-emerald-600 rounded-xl shadow-lg">
-            <span className="text-white text-lg">2️⃣</span>
+    <Card className="border-border bg-surface text-text border shadow-sm rounded-2xl overflow-hidden">
+      <CardHeader className="border-b border-success/30 bg-surface">
+        <CardTitle className="text-xl sm:text-2xl font-bold text-text flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center font-bold text-sm">
+            <span className="text-primary-foreground text-sm">2️⃣</span>
           </div>
           الخدمات المطلوبة
         </CardTitle>
@@ -76,24 +76,24 @@ export function ServicesCard({ services, addService, removeService, updateServic
       <CardContent className="space-y-4">
         <div className="flex justify-end">
           <Button type="button" variant="outline" onClick={addService}>
-            <Plus className="h-4 w-4 mr-1" />
+            <Plus className="h-4 w-4 me-1" />
             إضافة خدمة
           </Button>
         </div>
 
         {services.length === 0 && (
-          <div className="text-center py-8 text-muted-foreground">
+          <div className="text-center py-8 text-text-muted">
             لم تتم إضافة خدمات بعد
           </div>
         )}
 
         <div className="space-y-4">
           {services.map((service, index) => (
-            <Card key={index} className="relative">
+            <Card key={index} className="border-border bg-surface text-text relative">
               <button
                 type="button"
                 onClick={() => removeService(index)}
-                className="absolute top-2 right-2 text-destructive hover:bg-destructive/10 rounded-full p-1"
+                className="absolute top-2 end-2 text-danger hover:bg-danger/10 rounded-full p-1"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -104,7 +104,7 @@ export function ServicesCard({ services, addService, removeService, updateServic
                     value={service.type}
                     onValueChange={(v) => updateService(index, 'type', v as ServiceType)}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger className="bg-surface border-border text-text">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -112,7 +112,7 @@ export function ServicesCard({ services, addService, removeService, updateServic
                         <SelectItem key={type} value={type}>
                           <span className="flex items-center gap-2">
                             {type}
-                            <span className="text-[10px] text-muted-foreground">
+                            <span className="text-[10px] text-text-muted">
                               · {OWNER_LABEL[serviceOwner(type)]}
                             </span>
                           </span>
@@ -128,7 +128,7 @@ export function ServicesCard({ services, addService, removeService, updateServic
                       value={service.language}
                       onValueChange={(v) => updateService(index, 'language', v as LanguageType)}
                     >
-                      <SelectTrigger>
+                      <SelectTrigger className="bg-surface border-border text-text">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -148,7 +148,7 @@ export function ServicesCard({ services, addService, removeService, updateServic
                         updateService(index, 'deliveryTime', v as DeliveryTimeType)
                       }
                     >
-                      <SelectTrigger>
+                      <SelectTrigger className="bg-surface border-border text-text">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -163,7 +163,7 @@ export function ServicesCard({ services, addService, removeService, updateServic
                 </div>
                 <div>
                   <Label>ملاحظات (اختياري)</Label>
-                  <Textarea
+                  <Textarea className="bg-surface border-border text-text"
                     value={service.notes}
                     onChange={(e) => updateService(index, 'notes', e.target.value)}
                     rows={2}

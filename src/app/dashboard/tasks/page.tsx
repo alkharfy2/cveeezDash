@@ -41,29 +41,29 @@ import { FloatingActionButton } from '@/components/ui/floating-action-button';
 
 // Ø¯Ø§Ù„Ø© Ù„Ù„Ø­ØµÙˆÙ„ Ø¹Ù„Ù‰ Ù„ÙˆÙ† الحالة
 const STATUS_METADATA: Record<string, { color: string; label: string }> = {
-  new: { color: 'bg-teal-500', label: 'جديد' },
-  in_progress: { color: 'bg-amber-500', label: 'قيد التنفيذ' },
-  submitted: { color: 'bg-cyan-500', label: 'تم التسليم' },
-  to_review: { color: 'bg-emerald-600', label: 'قيد المراجعة' },
-  done: { color: 'bg-green-500', label: 'مكتمل' },
-  cancelled: { color: 'bg-gray-500', label: 'ملغاة' },
-  revision: { color: 'bg-red-400', label: 'مطلوب تعديل' },
-  rejected: { color: 'bg-red-600', label: 'مرفوض' },
+  new: { color: 'bg-info', label: 'جديد' },
+  in_progress: { color: 'bg-warning', label: 'قيد التنفيذ' },
+  submitted: { color: 'bg-info', label: 'تم التسليم' },
+  to_review: { color: 'bg-success', label: 'قيد المراجعة' },
+  done: { color: 'bg-success', label: 'مكتمل' },
+  cancelled: { color: 'bg-text-muted', label: 'ملغاة' },
+  revision: { color: 'bg-danger', label: 'مطلوب تعديل' },
+  rejected: { color: 'bg-danger', label: 'مرفوض' },
 };
 
 const PRIORITY_METADATA: Record<TaskPriority, { color: string; label: string }> = {
-  low: { color: 'bg-slate-100 text-slate-800', label: 'منخفضة' },
-  medium: { color: 'bg-yellow-100 text-yellow-800', label: 'متوسطة' },
-  high: { color: 'bg-red-100 text-red-800', label: 'عاجلة' },
+  low: { color: 'bg-surface text-text', label: 'منخفضة' },
+  medium: { color: 'bg-warning/10 text-warning', label: 'متوسطة' },
+  high: { color: 'bg-danger/10 text-danger', label: 'عاجلة' },
 };
 
 const PAYMENT_METADATA: Record<PaymentStatus, { color: string; label: string }> = {
-  unpaid: { color: 'bg-red-100 text-red-800', label: 'غير مدفوعة' },
-  partial: { color: 'bg-amber-100 text-amber-800', label: 'مدفوع جزئياً' },
-  paid: { color: 'bg-emerald-100 text-emerald-800', label: 'مدفوعة' },
+  unpaid: { color: 'bg-danger/10 text-danger', label: 'غير مدفوعة' },
+  partial: { color: 'bg-warning/10 text-warning', label: 'مدفوع جزئياً' },
+  paid: { color: 'bg-success/10 text-success', label: 'مدفوعة' },
 };
 
-const getStatusColor = (status: string) => STATUS_METADATA[status]?.color || 'bg-gray-500';
+const getStatusColor = (status: string) => STATUS_METADATA[status]?.color || 'bg-text-muted';
 
 const getStatusText = (status: string) => STATUS_METADATA[status]?.label || status;
 
@@ -237,7 +237,7 @@ export default function MyTasksPage() {
   }
 
   return (
-    <div className="space-y-4 sm:space-y-6">
+    <div className="space-y-6 pb-24 text-start text-text">
       {/* Header */}
       <div>
         <h1 className="text-2xl sm:text-3xl font-headline font-bold">المهام</h1>
@@ -248,18 +248,18 @@ export default function MyTasksPage() {
         <Button variant="outline" size="sm" onClick={() => { void refresh(); }} disabled={refreshing}>
           {refreshing ? 'جاري التحديث…' : 'تحديث القائمة'}
         </Button>
-        {listError && <p role="alert" className="text-sm text-destructive">{listError}</p>}
+        {listError && <p role="alert" className="text-sm text-danger">{listError}</p>}
       </div>
 
       {/* تنبيه: عرض المهام غير المربوطة برسالة دفع فقط */}
       {unlinkedOnly && (
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/30 px-3 py-2">
-          <span className="text-sm text-red-700 dark:text-red-300">
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2">
+          <span className="text-sm text-danger">
             ⚠️ عرض المهام بمبلغ مدفوع غير مربوطة برسالة دفع فقط
           </span>
           <button
             onClick={() => setUnlinkedOnly(false)}
-            className="text-xs text-red-700 dark:text-red-300 underline hover:text-red-900 whitespace-nowrap"
+            className="text-xs text-danger underline hover:text-danger whitespace-nowrap"
           >
             عرض كل المهام
           </button>
@@ -267,7 +267,7 @@ export default function MyTasksPage() {
       )}
 
       {/* Stats */}
-      <div className="stats-grid">
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
         <Card>
           <CardContent className="pt-4 sm:pt-6">
             <div className="text-center">
@@ -315,12 +315,12 @@ export default function MyTasksPage() {
       )}
 
       {filtersActive && (
-        <Card>
+        <Card className="border-border bg-surface text-text">
           <CardHeader className="pb-2">
             <CardTitle className="text-lg">ملخص التصفية الحالية</CardTitle>
-            <p className="text-sm text-muted-foreground">الأرقام التالية تعكس النتائج وفق التصفية المختارة.</p>
+            <p className="text-sm text-text-muted">الأرقام التالية تعكس النتائج وفق التصفية المختارة.</p>
           </CardHeader>
-          <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <CardContent className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             <div className="p-3 sm:p-4 rounded-lg border bg-muted/50">
               <p className="text-sm text-muted-foreground">إجمالي العملاء وفق التصفية</p>
               <p className="text-2xl font-bold mt-1">{filteredSummary.clients}</p>
@@ -349,7 +349,7 @@ export default function MyTasksPage() {
         </Card>
       )}
 
-      <Card>
+      <Card className="border-border bg-surface text-text">
         <CardContent className="pt-4 sm:pt-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="p-3 sm:p-4 rounded-lg border bg-muted/50">
@@ -369,7 +369,7 @@ export default function MyTasksPage() {
           {/* Search inputs */}
           <div className="grid grid-cols-1 gap-3">
             <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted" />
               <Input
                 placeholder="ابحث بالاسم، الهاتف..."
                 value={searchQuery}
@@ -377,17 +377,17 @@ export default function MyTasksPage() {
                   setSearchQuery(e.target.value);
                   setCurrentPage(1);
                 }}
-                className="pl-10 h-10 sm:h-11 text-base"
+                className="bg-surface border-border text-text ps-10 h-10 sm:h-11 text-base"
               />
             </div>
 
             <div className="relative">
-              <Briefcase className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Briefcase className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted" />
               <Input
                 placeholder="بحث بالمسمى الوظيفي"
                 value={jobTitleFilter}
                 onChange={(e) => { setJobTitleFilter(e.target.value); setCurrentPage(1); }}
-                className="pl-10 h-10 sm:h-11 text-base"
+                className="bg-surface border-border text-text ps-10 h-10 sm:h-11 text-base"
               />
             </div>
           </div>
@@ -396,7 +396,7 @@ export default function MyTasksPage() {
           <div className="space-y-3">
             {/* حالة المهمة */}
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium text-muted-foreground ml-1">الحالة:</span>
+              <span className="text-xs font-medium text-text-muted ms-1">الحالة:</span>
               {Object.entries(STATUS_METADATA).map(([value, meta]) => {
                 const active = statusFilter.includes(value);
                 return (
@@ -409,18 +409,18 @@ export default function MyTasksPage() {
                     className={cn(
                       'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-150 border select-none',
                       active
-                        ? `${meta.color} text-white border-transparent shadow-sm`
-                        : 'bg-muted/40 text-muted-foreground border-border hover:bg-muted hover:text-foreground'
+                        ? `${meta.color} text-primary-foreground border-transparent shadow-sm`
+                        : 'bg-surface text-text-muted border-border hover:bg-surface/80 hover:text-text'
                     )}
                   >
                     {!active && <span className={cn('w-1.5 h-1.5 rounded-full', meta.color)} />}
                     {meta.label}
-                    {active && <span className="text-white/80 text-[10px]">✕</span>}
+                    {active && <span className="text-primary-foreground/80 text-[10px]">✕</span>}
                   </button>
                 );
               })}
               {statusFilter.length > 0 && (
-                <button onClick={() => { setStatusFilter([]); setCurrentPage(1); }} className="text-[10px] text-muted-foreground hover:text-primary underline mr-1">مسح الكل</button>
+                <button onClick={() => { setStatusFilter([]); setCurrentPage(1); }} className="text-[10px] text-text-muted hover:text-primary underline me-1">مسح الكل</button>
               )}
             </div>
 
@@ -428,18 +428,18 @@ export default function MyTasksPage() {
             <div className="flex flex-wrap items-center gap-4">
               {/* الأولوية */}
               <div className="flex items-center gap-2">
-                <span className="text-xs font-medium text-muted-foreground ml-1">الأولوية:</span>
+                <span className="text-xs font-medium text-text-muted ms-1">الأولوية:</span>
                 {(Object.entries(PRIORITY_METADATA) as [TaskPriority, { color: string; label: string }][]).map(([value, meta]) => {
                   const active = priorityFilter.includes(value);
                   const activeColors: Record<string, string> = {
-                    high: 'bg-red-500 text-white border-transparent',
-                    medium: 'bg-yellow-500 text-white border-transparent',
-                    low: 'bg-slate-500 text-white border-transparent',
+                    high: 'bg-danger/15 text-danger border-danger/40 font-semibold',
+                    medium: 'bg-warning/15 text-warning border-warning/40 font-semibold',
+                    low: 'bg-surface-muted text-text border-border font-semibold',
                   };
                   const dotColors: Record<string, string> = {
-                    high: 'bg-red-500',
-                    medium: 'bg-yellow-500',
-                    low: 'bg-slate-400',
+                    high: 'bg-danger',
+                    medium: 'bg-warning',
+                    low: 'bg-text-muted',
                   };
                   return (
                     <button
@@ -452,12 +452,12 @@ export default function MyTasksPage() {
                         'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-150 border select-none',
                         active
                           ? `${activeColors[value]} shadow-sm`
-                          : 'bg-muted/40 text-muted-foreground border-border hover:bg-muted hover:text-foreground'
+                          : 'bg-surface text-text-muted border-border hover:bg-surface/80 hover:text-text'
                       )}
                     >
                       {!active && <span className={cn('w-1.5 h-1.5 rounded-full', dotColors[value])} />}
                       {meta.label}
-                      {active && <span className="text-white/80 text-[10px]">✕</span>}
+                      {active && <span className="opacity-80 text-[10px]">✕</span>}
                     </button>
                   );
                 })}
@@ -467,18 +467,18 @@ export default function MyTasksPage() {
 
               {/* حالة الدفع */}
               <div className="flex items-center gap-2">
-                <span className="text-xs font-medium text-muted-foreground ml-1">الدفع:</span>
+                <span className="text-xs font-medium text-text-muted ms-1">الدفع:</span>
                 {(Object.entries(PAYMENT_METADATA) as [PaymentStatus, { color: string; label: string }][]).map(([value, meta]) => {
                   const active = paymentFilter.includes(value);
                   const activeColors: Record<string, string> = {
-                    unpaid: 'bg-red-500 text-white border-transparent',
-                    partial: 'bg-amber-500 text-white border-transparent',
-                    paid: 'bg-emerald-500 text-white border-transparent',
+                    unpaid: 'bg-danger/15 text-danger border-danger/40 font-semibold',
+                    partial: 'bg-warning/15 text-warning border-warning/40 font-semibold',
+                    paid: 'bg-success/15 text-success border-success/40 font-semibold',
                   };
                   const dotColors: Record<string, string> = {
-                    unpaid: 'bg-red-500',
-                    partial: 'bg-amber-500',
-                    paid: 'bg-emerald-500',
+                    unpaid: 'bg-danger',
+                    partial: 'bg-warning',
+                    paid: 'bg-success',
                   };
                   return (
                     <button
@@ -491,12 +491,12 @@ export default function MyTasksPage() {
                         'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium transition-all duration-150 border select-none',
                         active
                           ? `${activeColors[value]} shadow-sm`
-                          : 'bg-muted/40 text-muted-foreground border-border hover:bg-muted hover:text-foreground'
+                          : 'bg-surface text-text-muted border-border hover:bg-surface/80 hover:text-text'
                       )}
                     >
                       {!active && <span className={cn('w-1.5 h-1.5 rounded-full', dotColors[value])} />}
                       {meta.label}
-                      {active && <span className="text-white/80 text-[10px]">✕</span>}
+                      {active && <span className="opacity-80 text-[10px]">✕</span>}
                     </button>
                   );
                 })}
@@ -506,9 +506,9 @@ export default function MyTasksPage() {
 
               {/* ترتيب */}
               <div className="flex items-center gap-2">
-                <span className="text-xs font-medium text-muted-foreground ml-1">الترتيب:</span>
+                <span className="text-xs font-medium text-text-muted ms-1">الترتيب:</span>
                 <Select value={sortBy} onValueChange={(v) => setSortBy(v as any)}>
-                  <SelectTrigger className="h-8 text-xs border-dashed w-auto gap-1 px-3 rounded-full">
+                  <SelectTrigger className="bg-surface border-border text-text h-8 text-xs border-dashed w-auto gap-1 px-3 rounded-full">
                     <SelectValue placeholder="ترتيب النتائج" />
                   </SelectTrigger>
                   <SelectContent>
@@ -559,16 +559,16 @@ export default function MyTasksPage() {
           {/* Date filters */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             {/* Due Date Range */}
-            <div className="rounded-xl border border-border/60 bg-muted/20 p-3">
+            <div className="rounded-xl border border-border/60 bg-surface/20 p-3">
               <div className="flex items-center justify-between mb-2.5">
                 <div className="flex items-center gap-1.5">
-                  <CalendarDays className="h-3.5 w-3.5 text-teal-400" />
-                  <span className="text-xs font-medium text-muted-foreground">تاريخ الاستحقاق</span>
+                  <CalendarDays className="h-3.5 w-3.5 text-info" />
+                  <span className="text-xs font-medium text-text-muted">تاريخ الاستحقاق</span>
                 </div>
                 {(dateFrom || dateTo) && (
                   <button
                     onClick={() => { setDateFrom(''); setDateTo(''); setCurrentPage(1); }}
-                    className="text-[10px] text-muted-foreground hover:text-red-400 transition-colors flex items-center gap-0.5"
+                    className="text-[10px] text-text-muted hover:text-danger transition-colors flex items-center gap-0.5"
                   >
                     <X className="h-3 w-3" />
                     مسح
@@ -581,17 +581,17 @@ export default function MyTasksPage() {
                     type="date"
                     value={dateFrom}
                     onChange={(e) => { setDateFrom(e.target.value); setCurrentPage(1); }}
-                    className="h-9 text-sm bg-background/60 border-border/40 rounded-lg pr-2 pl-2 text-foreground w-full"
+                    className="h-9 text-sm bg-surface/60 border-border/40 rounded-lg pe-2 ps-2 text-text w-full"
                     placeholder="من"
                   />
                 </div>
-                <ArrowLeft className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0" />
+                <ArrowLeft className="h-3.5 w-3.5 text-text-muted/50 shrink-0" />
                 <div className="flex-1 relative min-w-0">
                   <Input
                     type="date"
                     value={dateTo}
                     onChange={(e) => { setDateTo(e.target.value); setCurrentPage(1); }}
-                    className="h-9 text-sm bg-background/60 border-border/40 rounded-lg pr-2 pl-2 text-foreground w-full"
+                    className="h-9 text-sm bg-surface/60 border-border/40 rounded-lg pe-2 ps-2 text-text w-full"
                     placeholder="إلى"
                   />
                 </div>
@@ -599,16 +599,16 @@ export default function MyTasksPage() {
             </div>
 
             {/* Created Date Range */}
-            <div className="rounded-xl border border-border/60 bg-muted/20 p-3">
+            <div className="rounded-xl border border-border/60 bg-surface/20 p-3">
               <div className="flex items-center justify-between mb-2.5">
                 <div className="flex items-center gap-1.5">
-                  <Upload className="h-3.5 w-3.5 text-purple-400" />
-                  <span className="text-xs font-medium text-muted-foreground">تاريخ الرفع</span>
+                  <Upload className="h-3.5 w-3.5 text-primary" />
+                  <span className="text-xs font-medium text-text-muted">تاريخ الرفع</span>
                 </div>
                 {(createdFrom || createdTo) && (
                   <button
                     onClick={() => { setCreatedFrom(''); setCreatedTo(''); setCurrentPage(1); }}
-                    className="text-[10px] text-muted-foreground hover:text-red-400 transition-colors flex items-center gap-0.5"
+                    className="text-[10px] text-text-muted hover:text-danger transition-colors flex items-center gap-0.5"
                   >
                     <X className="h-3 w-3" />
                     مسح
@@ -621,17 +621,17 @@ export default function MyTasksPage() {
                     type="date"
                     value={createdFrom}
                     onChange={(e) => { setCreatedFrom(e.target.value); setCurrentPage(1); }}
-                    className="h-9 text-sm bg-background/60 border-border/40 rounded-lg pr-2 pl-2 text-foreground w-full"
+                    className="h-9 text-sm bg-surface/60 border-border/40 rounded-lg pe-2 ps-2 text-text w-full"
                     placeholder="من"
                   />
                 </div>
-                <ArrowLeft className="h-3.5 w-3.5 text-muted-foreground/50 shrink-0" />
+                <ArrowLeft className="h-3.5 w-3.5 text-text-muted/50 shrink-0" />
                 <div className="flex-1 relative min-w-0">
                   <Input
                     type="date"
                     value={createdTo}
                     onChange={(e) => { setCreatedTo(e.target.value); setCurrentPage(1); }}
-                    className="h-9 text-sm bg-background/60 border-border/40 rounded-lg pr-2 pl-2 text-foreground w-full"
+                    className="h-9 text-sm bg-surface/60 border-border/40 rounded-lg pe-2 ps-2 text-text w-full"
                     placeholder="إلى"
                   />
                 </div>
@@ -643,7 +643,7 @@ export default function MyTasksPage() {
           {canFilterAssignments && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <Select value={designerFilter} onValueChange={(v) => { setDesignerFilter(v); setCurrentPage(1); }}>
-                <SelectTrigger className="h-10 sm:h-11 text-sm sm:text-base">
+                <SelectTrigger className="bg-surface border-border text-text h-10 sm:h-11 text-sm sm:text-base">
                   <SelectValue placeholder="المصمم" />
                 </SelectTrigger>
                 <SelectContent>
@@ -656,7 +656,7 @@ export default function MyTasksPage() {
                 </SelectContent>
               </Select>
               <Select value={moderatorFilter} onValueChange={(v) => { setModeratorFilter(v); setCurrentPage(1); }}>
-                <SelectTrigger className="h-10 sm:h-11 text-sm sm:text-base">
+                <SelectTrigger className="bg-surface border-border text-text h-10 sm:h-11 text-sm sm:text-base">
                   <SelectValue placeholder="المراجع" />
                 </SelectTrigger>
                 <SelectContent>
@@ -674,7 +674,7 @@ export default function MyTasksPage() {
           {/* Feedback Filter */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
             <Select value={feedbackFilter} onValueChange={(v) => { setFeedbackFilter(v); setCurrentPage(1); }}>
-              <SelectTrigger className="h-10 sm:h-11 text-sm sm:text-base">
+              <SelectTrigger className="bg-surface border-border text-text h-10 sm:h-11 text-sm sm:text-base">
                 <SelectValue placeholder="تقييم الخدمة" />
               </SelectTrigger>
               <SelectContent>
@@ -691,14 +691,14 @@ export default function MyTasksPage() {
 
       {/* المهام */}
       {paginatedTasks.length === 0 ? (
-        <Card>
-          <CardContent className="py-8 sm:py-12 text-center text-muted-foreground">
+        <Card className="border-border bg-surface text-text">
+          <CardContent className="py-8 sm:py-12 text-center text-text-muted">
             <p className="text-sm sm:text-base">لا توجد مهام</p>
           </CardContent>
         </Card>
       ) : viewMode === 'grid' ? (
         // Grid View
-        <div className="items-grid">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {paginatedTasks.map((task) => (
             <div key={task.id} className="relative">
               {bulkOps.isSelecting && (
@@ -714,7 +714,7 @@ export default function MyTasksPage() {
               <Link href={bulkOps.isSelecting ? '#' : `/dashboard/tasks/${task.id}`}>
                 <Card
                   className={cn(
-                    'hover:shadow-lg transition-shadow cursor-pointer h-full active:scale-[0.98] touch-manipulation',
+                    'bg-surface border-border text-text bg-surface border-border text-text group rounded-2xl border border-border bg-surface text-text shadow-sm transition-all hover:shadow-md hover:border-border/80 flex flex-col justify-between cursor-pointer h-full active:scale-[0.98] touch-manipulation',
                     bulkOps.isSelecting && bulkOps.selectedIds.has(task.id) && 'ring-2 ring-primary'
                   )}
                   onClick={(e) => {
@@ -726,13 +726,13 @@ export default function MyTasksPage() {
                 >
                   <CardHeader className="p-3 sm:p-4 pb-2 sm:pb-3">
                     <div className="flex items-start justify-between gap-2">
-                      <div className={cn('flex-1 min-w-0', bulkOps.isSelecting && 'mr-8')}>
+                      <div className={cn('flex-1 min-w-0', bulkOps.isSelecting && 'me-8')}>
                         <CardTitle className="text-base sm:text-lg truncate">{task.clientName}</CardTitle>
-                        <p className="text-xs sm:text-sm text-muted-foreground mt-1">
+                        <p className="text-xs sm:text-sm text-text-muted mt-1">
                           #{task.taskId?.slice(-8)}
                         </p>
                       </div>
-                      <Badge className={cn('text-white text-xs shrink-0', getStatusColor(task.status))}>
+                      <Badge className={cn('text-xs shrink-0', getStatusColor(task.status))}>
                         {getStatusText(task.status)}
                       </Badge>
                     </div>
@@ -750,7 +750,7 @@ export default function MyTasksPage() {
                       </Badge>
                       {/* علامة المهمة غير المربوطة برسالة SMS */}
                       {task.hasUnlinkedPayment && (
-                        <Badge variant="destructive" className="text-xs bg-red-500 text-white animate-pulse">
+                        <Badge variant="destructive" className="bg-danger/10 text-danger border-danger/30 text-xs animate-pulse">
                           ⚠️ غير مربوطة
                         </Badge>
                       )}
@@ -758,44 +758,44 @@ export default function MyTasksPage() {
                   </CardHeader>
                 <CardContent className="p-3 sm:p-4 pt-0 space-y-2 sm:space-y-3">
                   <div className="flex items-center gap-2 text-xs sm:text-sm">
-                    <Phone className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-muted-foreground shrink-0" />
+                    <Phone className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-text-muted shrink-0" />
                     <span className="truncate">{task.clientPhone}</span>
                   </div>
 
                   {task.clientEmail && (
                     <div className="flex items-center gap-2 text-xs sm:text-sm">
-                      <Mail className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-muted-foreground shrink-0" />
+                      <Mail className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-text-muted shrink-0" />
                       <span className="truncate">{task.clientEmail}</span>
                     </div>
                   )}
 
                   {task.clientJobTitle && (
                     <div className="flex items-center gap-2 text-xs sm:text-sm">
-                      <Briefcase className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-muted-foreground shrink-0" />
+                      <Briefcase className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-text-muted shrink-0" />
                       <span className="truncate">{task.clientJobTitle}</span>
                     </div>
                   )}
 
                   <div className="flex items-center gap-2 text-xs sm:text-sm">
-                    <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-muted-foreground shrink-0" />
+                    <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-text-muted shrink-0" />
                     <span>تاريخ الاستحقاق: {formatDate(dueMsOf(task) || null)}</span>
                   </div>
                   <div className="flex items-center gap-2 text-xs sm:text-sm">
-                    <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-muted-foreground shrink-0" />
+                    <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-text-muted shrink-0" />
                     <span>تاريخ الرفع: {formatDate(task.createdAt)}</span>
                   </div>
                   <div className="flex items-center justify-between text-xs sm:text-sm">
-                    <span className="text-muted-foreground">المبلغ الكامل</span>
+                    <span className="text-text-muted">المبلغ الكامل</span>
                     <span className="font-semibold">{task.financialTotal} {task.financialCurrency}</span>
                   </div>
                   <div className="flex items-center justify-between text-xs sm:text-sm">
-                          <span className="text-muted-foreground">المبلغ المتبقي</span>
+                          <span className="text-text-muted">المبلغ المتبقي</span>
                     <span className="font-semibold">{task.financialRemaining ?? 0} {task.financialCurrency}</span>
                   </div>
 
                   {task.services && task.services.length > 0 && (
                     <div className="pt-2 border-t">
-                      <p className="text-xs text-muted-foreground mb-1.5 sm:mb-2">الخدمات:</p>
+                      <p className="text-xs text-text-muted mb-1.5 sm:mb-2">الخدمات:</p>
                       <div className="flex flex-wrap gap-1">
                         {task.services.slice(0, 2).map((service, idx) => (
                           <Badge key={idx} variant="secondary" className="text-xs">
@@ -813,7 +813,7 @@ export default function MyTasksPage() {
 
                   {/* Client Feedback Rating */}
                   <div className="pt-2 border-t flex items-center justify-between">
-                    <span className="text-xs text-muted-foreground">تقييم العميل:</span>
+                    <span className="text-xs text-text-muted">تقييم العميل:</span>
                     <div className="flex items-center gap-1">
                       <span className="text-sm">
                         {task.clientFeedback?.rating
@@ -828,7 +828,7 @@ export default function MyTasksPage() {
                     <Button
                       size="sm"
                       variant="outline"
-                      className="w-full text-xs gap-1.5 text-green-700 border-green-300 hover:bg-green-50"
+                      className="w-full text-xs gap-1.5 text-success border-success/30 hover:bg-success/10"
                       onClick={async (e) => {
                         e.stopPropagation();
                         e.preventDefault();
@@ -864,12 +864,12 @@ export default function MyTasksPage() {
         </div>
       ) : (
         // Table View
-        <Card>
+        <Card className="border-border bg-surface text-text">
           <CardContent className="p-0">
             {/* Desktop Table View */}
             <div className="hidden md:block overflow-x-auto">
-              <table className="w-full">
-                <thead className="border-b bg-muted/50">
+              <table className="w-full text-start">
+                <thead className="border-b border-border bg-surface/50">
                   <tr>
                     {bulkOps.isSelecting && (
                       <th className="px-4 py-3 w-12">
@@ -888,12 +888,12 @@ export default function MyTasksPage() {
                         />
                       </th>
                     )}
-                    <th className="px-4 py-3 text-right text-sm font-medium">العميل</th>
-                    <th className="px-4 py-3 text-right text-sm font-medium">التليفون</th>
-                    <th className="px-4 py-3 text-right text-sm font-medium">الخدمات</th>
-                    <th className="px-4 py-3 text-right text-sm font-medium">تاريخ الاستحقاق</th>
-                    <th className="px-4 py-3 text-right text-sm font-medium">الحالة</th>
-                    <th className="px-4 py-3 text-right text-sm font-medium">المبلغ / الدفع</th>
+                    <th className="px-4 py-3 text-start text-xs font-bold text-text-muted">العميل</th>
+                    <th className="px-4 py-3 text-start text-xs font-bold text-text-muted">التليفون</th>
+                    <th className="px-4 py-3 text-start text-xs font-bold text-text-muted">الخدمات</th>
+                    <th className="px-4 py-3 text-start text-xs font-bold text-text-muted">تاريخ الاستحقاق</th>
+                    <th className="px-4 py-3 text-start text-xs font-bold text-text-muted">الحالة</th>
+                    <th className="px-4 py-3 text-start text-xs font-bold text-text-muted">المبلغ / الدفع</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -908,8 +908,8 @@ export default function MyTasksPage() {
                         }
                       }}
                       className={cn(
-                        'border-b hover:bg-muted/50 cursor-pointer transition-colors',
-                        bulkOps.isSelecting && bulkOps.selectedIds.has(task.id) && 'bg-muted'
+                        'border-b border-border hover:bg-primary/5 cursor-pointer transition-colors',
+                        bulkOps.isSelecting && bulkOps.selectedIds.has(task.id) && 'bg-primary/10'
                       )}
                     >
                       {bulkOps.isSelecting && (
@@ -925,7 +925,7 @@ export default function MyTasksPage() {
                       <td className="px-4 py-3">
                         <div>
                           <p className="font-medium">{task.clientName}</p>
-                          <p className="text-sm text-muted-foreground">
+                          <p className="text-sm text-text-muted">
                             #{task.taskId?.slice(-8)}
                           </p>
                         </div>
@@ -947,7 +947,7 @@ export default function MyTasksPage() {
                       </td>
                       <td className="px-4 py-3 text-sm">{formatDate(dueMsOf(task) || null)}</td>
                       <td className="px-4 py-3">
-                        <Badge className={cn('text-white', getStatusColor(task.status))}>
+                        <Badge className={cn('text-primary-foreground', getStatusColor(task.status))}>
                           {getStatusText(task.status)}
                         </Badge>
                       </td>
@@ -964,7 +964,7 @@ export default function MyTasksPage() {
                           </Badge>
                           {/* علامة المهمة غير المربوطة */}
                           {task.hasUnlinkedPayment && (
-                            <Badge variant="destructive" className="text-xs bg-red-500 text-white">
+                            <Badge variant="destructive" className="bg-danger/10 text-danger border-danger/30 text-xs">
                               ⚠️ غير مربوطة
                             </Badge>
                           )}
@@ -989,8 +989,8 @@ export default function MyTasksPage() {
                     }
                   }}
                   className={cn(
-                    'p-3 sm:p-4 hover:bg-muted/50 cursor-pointer transition-colors active:bg-muted/70 touch-manipulation',
-                    bulkOps.isSelecting && bulkOps.selectedIds.has(task.id) && 'bg-muted'
+                    'p-3 sm:p-4 hover:bg-surface/50 cursor-pointer transition-colors active:bg-surface/70 touch-manipulation',
+                    bulkOps.isSelecting && bulkOps.selectedIds.has(task.id) && 'bg-surface'
                   )}
                 >
                   <div className="flex items-start gap-2 sm:gap-3">
@@ -1007,10 +1007,10 @@ export default function MyTasksPage() {
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <h3 className="font-semibold text-sm sm:text-base truncate">{task.clientName}</h3>
-                          <p className="text-xs sm:text-sm text-muted-foreground">#{task.taskId?.slice(-8)}</p>
+                          <p className="text-xs sm:text-sm text-text-muted">#{task.taskId?.slice(-8)}</p>
                         </div>
                         <div className="flex flex-col items-end gap-1 shrink-0">
-                          <Badge className={cn('text-white text-[10px] sm:text-xs', getStatusColor(task.status))}>
+                          <Badge className={cn('text-primary-foreground text-[10px] sm:text-xs', getStatusColor(task.status))}>
                             {getStatusText(task.status)}
                           </Badge>
                           {task.priority && (
@@ -1026,14 +1026,14 @@ export default function MyTasksPage() {
                           </Badge>
                           {/* علامة المهمة غير المربوطة */}
                           {task.hasUnlinkedPayment && (
-                            <Badge variant="destructive" className="text-[10px] sm:text-xs bg-red-500 text-white animate-pulse">
+                            <Badge variant="destructive" className="bg-danger/10 text-danger border-danger/30 text-[10px] sm:text-xs animate-pulse">
                               ⚠️ غير مربوطة
                             </Badge>
                           )}
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 text-xs sm:text-sm text-muted-foreground">
+                      <div className="flex items-center gap-2 text-xs sm:text-sm text-text-muted">
                         <Phone className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
                         <span className="truncate">{task.clientPhone}</span>
                       </div>
@@ -1052,20 +1052,20 @@ export default function MyTasksPage() {
                       </div>
 
                       <div className="space-y-1.5 pt-2 border-t">
-                        <div className="flex items-center gap-2 text-xs sm:text-sm text-muted-foreground">
+                        <div className="flex items-center gap-2 text-xs sm:text-sm text-text-muted">
                           <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
                           <span>الاستحقاق: {formatDate(dueMsOf(task) || null)}</span>
                         </div>
-                        <div className="flex items-center gap-2 text-xs sm:text-sm text-muted-foreground">
+                        <div className="flex items-center gap-2 text-xs sm:text-sm text-text-muted">
                           <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
                           <span>الرفع: {formatDate(task.createdAt)}</span>
                         </div>
                         <div className="flex items-center justify-between text-xs sm:text-sm">
-                          <span className="text-muted-foreground">المبلغ الكامل</span>
+                          <span className="text-text-muted">المبلغ الكامل</span>
                           <span className="font-semibold">{task.financialTotal} {task.financialCurrency}</span>
                         </div>
                         <div className="flex items-center justify-between text-xs sm:text-sm">
-                          <span className="text-muted-foreground">المتبقي</span>
+                          <span className="text-text-muted">المتبقي</span>
                           <span className="font-semibold">{task.financialRemaining ?? 0} {task.financialCurrency}</span>
                         </div>
                       </div>
@@ -1090,10 +1090,10 @@ export default function MyTasksPage() {
               disabled={currentPage === 1}
               className="h-9 px-2.5 sm:px-3 text-xs sm:text-sm"
             >
-              <ChevronRight className="h-3.5 w-3.5 sm:h-4 sm:w-4 ml-0.5 sm:ml-1" />
+              <ChevronRight className="h-3.5 w-3.5 sm:h-4 sm:w-4 ms-0.5 sm:ms-1" />
               السابق
             </Button>
-            <span className="text-xs sm:text-sm text-muted-foreground px-2 sm:px-3 min-w-[60px] text-center">
+            <span className="text-xs sm:text-sm text-text-muted px-2 sm:px-3 min-w-[60px] text-center">
               {currentPage} / {totalPages}
             </span>
             <Button
@@ -1104,7 +1104,7 @@ export default function MyTasksPage() {
               className="h-9 px-2.5 sm:px-3 text-xs sm:text-sm"
             >
               التالي
-              <ChevronLeft className="h-3.5 w-3.5 sm:h-4 sm:w-4 mr-0.5 sm:mr-1" />
+              <ChevronLeft className="h-3.5 w-3.5 sm:h-4 sm:w-4 me-0.5 sm:me-1" />
             </Button>
           </div>
 
@@ -1158,7 +1158,7 @@ export default function MyTasksPage() {
       )}
 
       {/* Results count */}
-      <p className="text-center text-sm text-muted-foreground">
+      <p className="text-center text-sm text-text-muted">
         عرض {paginatedTasks.length} من {totalMatched} مهمة
       </p>
 

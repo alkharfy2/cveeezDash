@@ -122,12 +122,12 @@ export function TaskTimeline({
   }
 
   return (
-    <Card>
+    <Card className="border-border bg-surface text-text">
       <CardContent className="pt-6">
         <h3 className="text-lg font-semibold mb-6">سير المهمة</h3>
         <div className="relative">
           {/* الخط الرأسي */}
-          <div className="absolute right-[19px] top-0 bottom-0 w-0.5 bg-gray-200 dark:bg-gray-700" />
+          <div className="absolute end-[19px] top-0 bottom-0 w-0.5 bg-border" />
 
           {/* الأحداث */}
           <div className="space-y-6">
@@ -135,40 +135,40 @@ export function TaskTimeline({
               const Icon = event.icon;
               const colorClasses = {
                 blue: {
-                  bg: 'bg-blue-500',
-                  text: 'text-blue-600',
-                  border: 'border-blue-500',
-                  bgLight: 'bg-blue-50 dark:bg-blue-950',
+                  bg: 'bg-info',
+                  text: 'text-info',
+                  border: 'border-info',
+                  bgLight: 'bg-info/10',
                 },
                 yellow: {
-                  bg: 'bg-yellow-500',
-                  text: 'text-yellow-600',
-                  border: 'border-yellow-500',
-                  bgLight: 'bg-yellow-50 dark:bg-yellow-950',
+                  bg: 'bg-warning',
+                  text: 'text-warning',
+                  border: 'border-warning',
+                  bgLight: 'bg-warning/10',
                 },
                 purple: {
-                  bg: 'bg-purple-500',
-                  text: 'text-purple-600',
-                  border: 'border-purple-500',
-                  bgLight: 'bg-purple-50 dark:bg-purple-950',
+                  bg: 'bg-primary',
+                  text: 'text-primary',
+                  border: 'border-primary',
+                  bgLight: 'bg-primary/10',
                 },
                 orange: {
-                  bg: 'bg-orange-500',
-                  text: 'text-orange-600',
-                  border: 'border-orange-500',
-                  bgLight: 'bg-orange-50 dark:bg-orange-950',
+                  bg: 'bg-warning',
+                  text: 'text-warning',
+                  border: 'border-warning',
+                  bgLight: 'bg-warning/10',
                 },
                 green: {
-                  bg: 'bg-green-500',
-                  text: 'text-green-600',
-                  border: 'border-green-500',
-                  bgLight: 'bg-green-50 dark:bg-green-950',
+                  bg: 'bg-success',
+                  text: 'text-success',
+                  border: 'border-success',
+                  bgLight: 'bg-success/10',
                 },
                 gray: {
-                  bg: 'bg-gray-500',
-                  text: 'text-gray-600',
-                  border: 'border-gray-500',
-                  bgLight: 'bg-gray-50 dark:bg-gray-950',
+                  bg: 'bg-text-muted',
+                  text: 'text-text-muted',
+                  border: 'border-text-muted',
+                  bgLight: 'bg-surface',
                 },
               };
 
@@ -180,13 +180,13 @@ export function TaskTimeline({
                   <div
                     className={cn(
                       'relative z-10 flex items-center justify-center w-10 h-10 rounded-full border-4 border-background',
-                      event.isCompleted ? colors.bg : 'bg-gray-200 dark:bg-gray-700'
+                      event.isCompleted ? colors.bg : 'bg-border'
                     )}
                   >
                     <Icon
                       className={cn(
                         'h-5 w-5',
-                        event.isCompleted ? 'text-white' : 'text-gray-400'
+                        event.isCompleted ? 'text-primary-foreground' : 'text-text-muted'
                       )}
                     />
                   </div>
@@ -195,10 +195,10 @@ export function TaskTimeline({
                   <div className="flex-1 pb-6">
                     <div
                       className={cn(
-                        'p-4 rounded-lg border-2 transition-all',
+                        'p-4 rounded-lg border transition-all',
                         event.isActive
                           ? cn(colors.border, colors.bgLight)
-                          : 'border-transparent bg-gray-50 dark:bg-gray-900',
+                          : 'border-transparent bg-surface',
                         !event.isCompleted && 'opacity-50'
                       )}
                     >
@@ -216,7 +216,7 @@ export function TaskTimeline({
                             className={cn(
                               'text-xs px-2 py-1 rounded-full',
                               colors.bg,
-                              'text-white'
+                              'text-primary-foreground'
                             )}
                           >
                             الحالة الحالية
@@ -226,19 +226,19 @@ export function TaskTimeline({
 
                       {/* الوقت */}
                       {event.timestamp && (
-                        <p className="text-sm text-muted-foreground">
+                        <p className="text-sm text-text-muted">
                           {formatDateTime(event.timestamp)}
                         </p>
                       )}
 
                       {/* معلومات إضافية */}
                       {event.status === 'new' && createdAt && !event.timestamp && (
-                        <p className="text-sm text-muted-foreground">
+                        <p className="text-sm text-text-muted">
                           {formatDateTime(createdAt)}
                         </p>
                       )}
                       {event.status === 'done' && completedAt && !event.timestamp && (
-                        <p className="text-sm text-muted-foreground">
+                        <p className="text-sm text-text-muted">
                           {formatDateTime(completedAt)}
                         </p>
                       )}

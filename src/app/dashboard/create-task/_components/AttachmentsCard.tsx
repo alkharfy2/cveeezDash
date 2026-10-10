@@ -36,11 +36,11 @@ export function AttachmentsCard({
   handlePayment2Upload,
 }: AttachmentsCardProps) {
   return (
-    <Card className="border-2 border-slate-200 dark:border-slate-800 shadow-xl rounded-2xl overflow-hidden">
-      <CardHeader className="bg-gradient-to-r from-rose-50 to-red-50 dark:from-rose-950/30 dark:to-red-950/30 border-b-2 border-rose-200 dark:border-rose-900">
-        <CardTitle className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-3">
-          <div className="p-2 bg-gradient-to-br from-rose-500 to-rose-600 rounded-xl shadow-lg">
-            <span className="text-white text-lg">5️⃣</span>
+    <Card className="border-border bg-surface text-text border shadow-sm rounded-2xl overflow-hidden">
+      <CardHeader className="border-b border-danger/30 bg-surface">
+        <CardTitle className="text-xl sm:text-2xl font-bold text-text flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center font-bold text-sm">
+            <span className="text-primary-foreground text-sm">5️⃣</span>
           </div>
           مرفقات العميل
         </CardTitle>

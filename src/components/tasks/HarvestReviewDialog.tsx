@@ -120,22 +120,22 @@ const LTR_FIELDS = new Set(['clientPhone', 'clientEmail', 'clientLinkedIn']);
 const SOURCE_META: Record<HarvestSource, { label: string; className: string; Icon: typeof User }> = {
   funnel: {
     label: 'إجابة العميل',
-    className: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300',
+    className: 'bg-success/10 text-success',
     Icon: MessageSquare,
   },
   task: {
     label: 'المهمة',
-    className: 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300',
+    className: 'bg-info/10 text-info',
     Icon: User,
   },
   file: {
     label: 'ملف مرفوع',
-    className: 'bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-300',
+    className: 'bg-primary/10 text-primary',
     Icon: FileText,
   },
   transcript: {
     label: 'من المحادثة',
-    className: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300',
+    className: 'bg-warning/10 text-warning',
     Icon: Sparkles,
   },
   // A value an earlier harvest wrote onto the task. Deliberately muted: it is
@@ -143,7 +143,7 @@ const SOURCE_META: Record<HarvestSource, { label: string; className: string; Ico
   // so it should never look as authoritative as something a human typed.
   'task-echo': {
     label: 'من سحب سابق',
-    className: 'bg-slate-100 text-slate-600 dark:bg-slate-800/60 dark:text-slate-400',
+    className: 'bg-surface text-text-muted',
     Icon: History,
   },
 };
@@ -346,7 +346,7 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
       )}
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-3xl" dir="rtl">
+        <DialogContent className="border-border bg-surface text-text max-w-3xl" dir="rtl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Download className="h-5 w-5" />
@@ -360,8 +360,8 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
 
           {loading && (
             <div className="flex flex-col items-center justify-center gap-3 py-12">
-              <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-              <p className="text-sm text-muted-foreground">
+              <Loader2 className="h-8 w-8 animate-spin text-text-muted" />
+              <p className="text-sm text-text-muted">
                 بنقرا المحادثة والمرفقات… ممكن ياخد شوية لو فيه ملفات
               </p>
             </div>
@@ -370,14 +370,14 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
           {/* ── After a successful save: the receipt ── */}
           {saved && (
             <div className="space-y-3">
-              <div className="rounded-lg border border-emerald-300/60 bg-emerald-50 p-3 dark:bg-emerald-950/30">
-                <div className="mb-2 flex items-center gap-2 text-sm font-medium text-emerald-900 dark:text-emerald-200">
+              <div className="rounded-lg border border-success/30 bg-success/10 p-3">
+                <div className="mb-2 flex items-center gap-2 text-sm font-medium text-success">
                   <Check className="h-4 w-4" />
                   اتسجّل في المهمة ({saved.written.length} حقل)
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {saved.written.map((f) => (
-                    <Badge key={f} className="bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
+                    <Badge key={f} className="bg-success/10 text-success">
                       {f}
                     </Badge>
                   ))}
@@ -385,19 +385,19 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
               </div>
 
               {saved.missing.length > 0 && (
-                <div className="rounded-lg border border-amber-300/60 bg-amber-50 p-3 dark:bg-amber-950/30">
-                  <div className="mb-2 flex items-center gap-2 text-sm font-medium text-amber-900 dark:text-amber-200">
+                <div className="rounded-lg border border-warning/30 bg-warning/10 p-3">
+                  <div className="mb-2 flex items-center gap-2 text-sm font-medium text-warning">
                     <AlertTriangle className="h-4 w-4" />
                     لسه ناقص ({saved.missing.length})
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {saved.missing.map((f) => (
-                      <Badge key={f} variant="outline" className="border-amber-400/60 text-amber-800 dark:text-amber-300">
+                      <Badge key={f} variant="outline" className="border-warning/30 text-warning">
                         {f}
                       </Badge>
                     ))}
                   </div>
-                  <p className="mt-2 text-xs text-amber-800/80 dark:text-amber-300/70">
+                  <p className="mt-2 text-xs text-warning">
                     دي حقول ملقيناش ليها قيمة في المحادثة ولا المرفقات — اكتبها بإيدك من «تعديل»
                     أو اطلبها من العميل.
                   </p>
@@ -411,14 +411,14 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
               {/* Summary strip — the score is LIVE, recomputed from the current
                   picks, so it answers "will this be enough?" not "was the
                   server's first guess enough?". */}
-              <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/40 p-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-surface/40 p-3 text-xs">
                 <Badge variant="secondary">{report.stats.messagesRead} رسالة</Badge>
                 <Badge variant="secondary">{report.stats.filesRead} ملف اتقرا</Badge>
                 <Badge
                   className={
                     liveGate.canGenerate
-                      ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
-                      : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'
+                      ? 'bg-success/10 text-success'
+                      : 'bg-warning/10 text-warning'
                   }
                 >
                   اكتمال البيانات {liveGate.score}%
@@ -427,7 +427,7 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
                   {Object.keys(effective).length} / {FIELD_ORDER.length} حقل
                 </Badge>
                 {missingNow.length > 0 && (
-                  <span className="text-amber-700 dark:text-amber-400">
+                  <span className="text-warning">
                     فاضي: {missingNow.join(' • ')}
                   </span>
                 )}
@@ -440,8 +440,8 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
                       key={i}
                       className={`flex items-start gap-2 rounded-md border p-2 text-xs ${
                         n.level === 'warn'
-                          ? 'border-amber-300/60 bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200'
-                          : 'border-border bg-muted/40 text-muted-foreground'
+                          ? 'border-warning/30 bg-warning/10 text-warning'
+                          : 'border-border bg-surface/40 text-text-muted'
                       }`}
                     >
                       {n.level === 'warn' ? (
@@ -456,13 +456,13 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
               )}
 
               {Object.keys(report.candidates).length === 0 ? (
-                <div className="py-10 text-center text-sm text-muted-foreground">
+                <div className="py-10 text-center text-sm text-text-muted">
                   ملقيناش أي بيانات. جرّب تربط المهمة بمحادثة، أو ارفع سيرة العميل القديمة في المرفقات.
                 </div>
               ) : (
                 /* Plain overflow container, NOT Radix ScrollArea: ScrollArea with
                    a max-h never actually scrolls in this codebase. */
-                <div className="max-h-[52vh] space-y-3 overflow-y-auto pl-1">
+                <div className="max-h-[52vh] space-y-3 overflow-y-auto ps-1">
                   {rows.map(({ field, candidates }) => {
                     const isDropped = dropped.has(field);
                     const current = picked[field] ?? '';
@@ -490,13 +490,13 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
                             {labelFor(field)}
                           </label>
                           {candidates.length > 1 ? (
-                            <span className="text-[11px] text-muted-foreground">
+                            <span className="text-[11px] text-text-muted">
                               {candidates.length} مصادر
                             </span>
                           ) : candidates.length === 0 ? (
                             /* States the absence. Without this row the moderator
                                cannot tell "nothing was found" from "not shown". */
-                            <span className="text-[11px] text-amber-700 dark:text-amber-400">
+                            <span className="text-[11px] text-warning">
                               ملقيناش قيمة — اكتبها بإيدك
                             </span>
                           ) : null}
@@ -508,7 +508,7 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
                             onChange={(e) => setPicked((p) => ({ ...p, [field]: e.target.value }))}
                             disabled={isDropped}
                             rows={3}
-                            className="text-sm"
+                            className="bg-surface border-border text-text text-sm"
                           />
                         ) : (
                           <Input
@@ -516,7 +516,7 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
                             onChange={(e) => setPicked((p) => ({ ...p, [field]: e.target.value }))}
                             disabled={isDropped}
                             dir={LTR_FIELDS.has(field) ? 'ltr' : 'auto'}
-                            className={`text-sm ${LTR_FIELDS.has(field) ? 'text-left' : ''}`}
+                            className={`text-sm ${LTR_FIELDS.has(field) ? 'text-end' : ''}`}
                           />
                         )}
 
@@ -565,7 +565,7 @@ export function HarvestReviewDialog({ taskId, conversationId, onSaved, trigger }
           )}
 
           <DialogFooter className="gap-2 sm:justify-between">
-            <span className="text-xs text-muted-foreground">
+            <span className="text-xs text-text-muted">
               {saved ? '' : report ? `${selectedCount} حقل هيتحفظ` : ''}
             </span>
             <div className="flex gap-2">

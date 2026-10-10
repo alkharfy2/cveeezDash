@@ -85,7 +85,7 @@ export function DetailsTab({
   return (
     <div className="space-y-6">
       {/* بيانات العميل */}
-      <Card>
+      <Card className="border-border bg-surface text-text">
         <CardHeader>
           <div className="flex items-center justify-between gap-2">
             <CardTitle className="flex items-center gap-2">
@@ -102,36 +102,36 @@ export function DetailsTab({
         <CardContent className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="flex items-center gap-3">
-              <User className="h-4 w-4 text-muted-foreground" />
+              <User className="h-4 w-4 text-text-muted" />
               <div>
-                <p className="text-sm text-muted-foreground">الاسم الكامل</p>
+                <p className="text-sm text-text-muted">الاسم الكامل</p>
                 <p className="font-medium">{task.clientName}</p>
               </div>
             </div>
 
             {task.clientJobTitle && (
               <div className="flex items-center gap-3">
-                <Briefcase className="h-4 w-4 text-muted-foreground" />
+                <Briefcase className="h-4 w-4 text-text-muted" />
                 <div>
-                  <p className="text-sm text-muted-foreground">المسمى الوظيفي</p>
+                  <p className="text-sm text-text-muted">المسمى الوظيفي</p>
                   <p className="font-medium">{task.clientJobTitle}</p>
                 </div>
               </div>
             )}
 
             <div className="flex items-center gap-3">
-              <Phone className="h-4 w-4 text-muted-foreground" />
+              <Phone className="h-4 w-4 text-text-muted" />
               <div>
-                <p className="text-sm text-muted-foreground">رقم التليفون</p>
+                <p className="text-sm text-text-muted">رقم التليفون</p>
                 <p className="font-medium">{task.clientPhone}</p>
               </div>
             </div>
 
             {task.clientEmail && (
               <div className="flex items-center gap-3">
-                <Mail className="h-4 w-4 text-muted-foreground" />
+                <Mail className="h-4 w-4 text-text-muted" />
                 <div>
-                  <p className="text-sm text-muted-foreground">البريد الإلكتروني</p>
+                  <p className="text-sm text-text-muted">البريد الإلكتروني</p>
                   <p className="font-medium">{task.clientEmail}</p>
                 </div>
               </div>
@@ -139,9 +139,9 @@ export function DetailsTab({
 
             {task.clientWhatsapp && (
               <div className="flex items-center gap-3">
-                <Phone className="h-4 w-4 text-muted-foreground" />
+                <Phone className="h-4 w-4 text-text-muted" />
                 <div>
-                  <p className="text-sm text-muted-foreground">واتساب</p>
+                  <p className="text-sm text-text-muted">واتساب</p>
                   <p className="font-medium">{task.clientWhatsapp}</p>
                 </div>
               </div>
@@ -149,9 +149,9 @@ export function DetailsTab({
 
             {task.clientAddress && (
               <div className="flex items-center gap-3">
-                <MapPin className="h-4 w-4 text-muted-foreground" />
+                <MapPin className="h-4 w-4 text-text-muted" />
                 <div>
-                  <p className="text-sm text-muted-foreground">العنوان</p>
+                  <p className="text-sm text-text-muted">العنوان</p>
                   <p className="font-medium">{task.clientAddress}</p>
                 </div>
               </div>
@@ -159,9 +159,9 @@ export function DetailsTab({
 
             {task.clientEducation && (
               <div className="flex items-center gap-3">
-                <GraduationCap className="h-4 w-4 text-muted-foreground" />
+                <GraduationCap className="h-4 w-4 text-text-muted" />
                 <div>
-                  <p className="text-sm text-muted-foreground">التعليم</p>
+                  <p className="text-sm text-text-muted">التعليم</p>
                   <p className="font-medium">{task.clientEducation}</p>
                 </div>
               </div>
@@ -190,24 +190,24 @@ export function DetailsTab({
             <Badge className={`text-sm px-3 py-1 ${
               task.clientFeedback?.rating
                 ? (task.clientFeedback.rating >= 5
-                  ? 'bg-green-100 text-green-800 hover:bg-green-100'
+                  ? 'bg-success/10 text-success hover:bg-success/10'
                   : task.clientFeedback.rating >= 3
-                  ? 'bg-amber-100 text-amber-800 hover:bg-amber-100'
-                  : 'bg-red-100 text-red-800 hover:bg-red-100')
-                : 'bg-gray-100 text-gray-600 hover:bg-gray-100'
+                  ? 'bg-warning/10 text-warning hover:bg-warning/10'
+                  : 'bg-danger/10 text-danger hover:bg-danger/10')
+                : 'bg-surface text-text-muted hover:bg-surface'
             }`}>
-              <Star className="h-3.5 w-3.5 mr-1" />
+              <Star className="h-3.5 w-3.5 me-1" />
               {task.clientFeedback?.rating
                 ? (task.clientFeedback.rating >= 5 ? 'تقييم: ممتاز' : task.clientFeedback.rating >= 3 ? 'تقييم: جيد' : 'تقييم: ضعيف')
                 : 'لم يتم التقييم'}
             </Badge>
             {task.isExternalTask ? (
-              <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100 gap-1">
+              <Badge className="bg-warning/10 text-warning hover:bg-warning/10 gap-1">
                 <Phone className="h-3.5 w-3.5" />
                 رقم خارجي
               </Badge>
             ) : whatsappConvId ? (
-              <Badge className="bg-green-100 text-green-800 hover:bg-green-100 gap-1">
+              <Badge className="bg-success/10 text-success hover:bg-success/10 gap-1">
                 <MessageCircle className="h-3.5 w-3.5" />
                 مربوطة بمحادثة
               </Badge>
@@ -216,7 +216,7 @@ export function DetailsTab({
               <Button
                 size="sm"
                 variant="outline"
-                className="text-xs gap-1.5 text-green-700 border-green-300 hover:bg-green-50"
+                className="text-xs gap-1.5 text-success border-success/30 hover:bg-success/10"
                 onClick={() => (onOpenConversation ? onOpenConversation() : router.push(`/dashboard/whatsapp?conversation=${whatsappConvId}`))}
               >
                 <MessageCircle className="h-3.5 w-3.5" />
@@ -224,7 +224,7 @@ export function DetailsTab({
               </Button>
             ) : !task.isExternalTask && whatsappConvSearched && (task.clientPhone || task.clientWhatsapp) ? (
               <span title="لا توجد محادثة واتساب مرتبطة بهذا العميل">
-                <Button size="sm" variant="outline" disabled className="text-xs gap-1.5 text-muted-foreground">
+                <Button size="sm" variant="outline" disabled className="text-xs gap-1.5 text-text-muted">
                   <MessageCircle className="h-3.5 w-3.5" />
                   لا توجد محادثة
                 </Button>
@@ -234,7 +234,7 @@ export function DetailsTab({
 
           {task.clientSkillsList && task.clientSkillsList.length > 0 && (
             <div>
-              <p className="text-sm text-muted-foreground mb-2">المهارات</p>
+              <p className="text-sm text-text-muted mb-2">المهارات</p>
               <div className="flex flex-wrap gap-2">
                 {task.clientSkillsList.map((skill: string, index: number) => (
                   <Badge key={index} variant="secondary">{skill}</Badge>
@@ -245,21 +245,21 @@ export function DetailsTab({
 
           {task.clientExperience && (
             <div>
-              <p className="text-sm text-muted-foreground mb-2">الخبرات</p>
+              <p className="text-sm text-text-muted mb-2">الخبرات</p>
               <p className="text-sm whitespace-pre-wrap">{task.clientExperience}</p>
             </div>
           )}
 
           {task.clientExperienceList && task.clientExperienceList.length > 0 && (
             <div>
-              <p className="text-sm text-muted-foreground mb-3">الخبرات التفصيلية</p>
+              <p className="text-sm text-text-muted mb-3">الخبرات التفصيلية</p>
               <div className="space-y-3">
                 {task.clientExperienceList.map((exp: Experience, index: number) => (
-                  <Card key={index}>
+                  <Card className="border-border bg-surface text-text" key={index}>
                     <CardContent className="pt-4">
                       <h4 className="font-semibold">{exp.jobTitle}</h4>
-                      <p className="text-sm text-muted-foreground">{exp.companyName}</p>
-                      <p className="text-xs text-muted-foreground mt-1">
+                      <p className="text-sm text-text-muted">{exp.companyName}</p>
+                      <p className="text-xs text-text-muted mt-1">
                         {exp.startMonth}/{exp.startYear} -{' '}
                         {exp.isCurrent ? 'حالياً' : `${exp.endMonth}/${exp.endYear}`}
                       </p>
@@ -276,7 +276,7 @@ export function DetailsTab({
       {/* معلومات الفريق */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {designer && (
-          <Card>
+          <Card className="border-border bg-surface text-text">
             <CardHeader>
               <CardTitle className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -284,33 +284,33 @@ export function DetailsTab({
                   المصمم
                 </div>
                 <Badge className={getPriorityColor(task.priority)}>
-                  <AlertCircle className="h-3 w-3 mr-1" />
+                  <AlertCircle className="h-3 w-3 me-1" />
                   {getPriorityText(task.priority)}
                 </Badge>
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
               <div className="flex items-center gap-3">
-                <User className="h-4 w-4 text-muted-foreground" />
+                <User className="h-4 w-4 text-text-muted" />
                 <div>
-                  <p className="text-sm text-muted-foreground">الاسم</p>
+                  <p className="text-sm text-text-muted">الاسم</p>
                   <p className="font-medium">{designer.name}</p>
                 </div>
               </div>
               {designer.phoneNumber && (
                 <div className="flex items-center gap-3">
-                  <Phone className="h-4 w-4 text-muted-foreground" />
+                  <Phone className="h-4 w-4 text-text-muted" />
                   <div>
-                    <p className="text-sm text-muted-foreground">رقم التليفون</p>
+                    <p className="text-sm text-text-muted">رقم التليفون</p>
                     <p className="font-medium">{designer.phoneNumber}</p>
                   </div>
                 </div>
               )}
               {designer.email && (
                 <div className="flex items-center gap-3">
-                  <Mail className="h-4 w-4 text-muted-foreground" />
+                  <Mail className="h-4 w-4 text-text-muted" />
                   <div>
-                    <p className="text-sm text-muted-foreground">البريد الإلكتروني</p>
+                    <p className="text-sm text-text-muted">البريد الإلكتروني</p>
                     <p className="font-medium">{designer.email}</p>
                   </div>
                 </div>
@@ -320,7 +320,7 @@ export function DetailsTab({
         )}
 
         {moderator && (
-          <Card>
+          <Card className="border-border bg-surface text-text">
             <CardHeader>
               <CardTitle className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -328,33 +328,33 @@ export function DetailsTab({
                   المشرف
                 </div>
                 <Badge className={getPriorityColor(task.priority)}>
-                  <AlertCircle className="h-3 w-3 mr-1" />
+                  <AlertCircle className="h-3 w-3 me-1" />
                   {getPriorityText(task.priority)}
                 </Badge>
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
               <div className="flex items-center gap-3">
-                <User className="h-4 w-4 text-muted-foreground" />
+                <User className="h-4 w-4 text-text-muted" />
                 <div>
-                  <p className="text-sm text-muted-foreground">الاسم</p>
+                  <p className="text-sm text-text-muted">الاسم</p>
                   <p className="font-medium">{moderator.name}</p>
                 </div>
               </div>
               {moderator.phoneNumber && (
                 <div className="flex items-center gap-3">
-                  <Phone className="h-4 w-4 text-muted-foreground" />
+                  <Phone className="h-4 w-4 text-text-muted" />
                   <div>
-                    <p className="text-sm text-muted-foreground">رقم التليفون</p>
+                    <p className="text-sm text-text-muted">رقم التليفون</p>
                     <p className="font-medium">{moderator.phoneNumber}</p>
                   </div>
                 </div>
               )}
               {moderator.email && (
                 <div className="flex items-center gap-3">
-                  <Mail className="h-4 w-4 text-muted-foreground" />
+                  <Mail className="h-4 w-4 text-text-muted" />
                   <div>
-                    <p className="text-sm text-muted-foreground">البريد الإلكتروني</p>
+                    <p className="text-sm text-text-muted">البريد الإلكتروني</p>
                     <p className="font-medium">{moderator.email}</p>
                   </div>
                 </div>
@@ -372,7 +372,7 @@ export function DetailsTab({
       />
 
       {/* الخدمات */}
-      <Card>
+      <Card className="border-border bg-surface text-text">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <FileText className="h-5 w-5" />
@@ -382,12 +382,12 @@ export function DetailsTab({
         <CardContent>
           <div className="space-y-3">
             {task.services?.map((service: Service, index: number) => (
-              <Card key={index}>
+              <Card className="border-border bg-surface text-text" key={index}>
                 <CardContent className="pt-4">
                   <div className="flex items-start justify-between">
                     <div className="space-y-1">
                       <h4 className="font-semibold">{service.type}</h4>
-                      <div className="flex gap-4 text-sm text-muted-foreground">
+                      <div className="flex gap-4 text-sm text-text-muted">
                         <span>اللغة: {service.language}</span>
                         <span>التسليم: {service.deliveryTime}</span>
                       </div>
@@ -402,7 +402,7 @@ export function DetailsTab({
       </Card>
 
       {/* التواريخ */}
-      <Card>
+      <Card className="border-border bg-surface text-text">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             <Clock className="h-5 w-5" />
@@ -411,15 +411,15 @@ export function DetailsTab({
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="flex items-center justify-between">
-            <span className="text-muted-foreground">تاريخ المهمة:</span>
+            <span className="text-text-muted">تاريخ المهمة:</span>
             <span className="font-medium">{formatDate(task.taskDate)}</span>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-muted-foreground">تاريخ الإنشاء:</span>
+            <span className="text-text-muted">تاريخ الإنشاء:</span>
             <span className="font-medium">{formatDate(task.createdAt)}</span>
           </div>
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <span className="text-muted-foreground">موعد التسليم:</span>
+            <span className="text-text-muted">موعد التسليم:</span>
             <div className="flex items-center gap-2">
               <DeadlineBadge dueDate={task.dueDate} taskDate={task.taskDate} status={task.status} services={task.services} size="md" showNeutral />
               <span className="font-medium">{formatDate(linkedInAwareDue(task))}</span>
@@ -427,15 +427,15 @@ export function DetailsTab({
           </div>
           {task.completedAt && (
             <div className="flex items-center justify-between">
-              <span className="text-muted-foreground">تاريخ الاكتمال:</span>
-              <span className="font-medium text-green-600">{formatDate(task.completedAt)}</span>
+              <span className="text-text-muted">تاريخ الاكتمال:</span>
+              <span className="font-medium text-success">{formatDate(task.completedAt)}</span>
             </div>
           )}
         </CardContent>
       </Card>
 
       {task.notes && (
-        <Card>
+        <Card className="border-border bg-surface text-text">
           <CardHeader><CardTitle>ملاحظات</CardTitle></CardHeader>
           <CardContent>
             <p className="text-sm whitespace-pre-wrap">{task.notes}</p>
@@ -444,11 +444,11 @@ export function DetailsTab({
       )}
 
       {canUpdateStatus && (
-        <Card>
+        <Card className="border-border bg-surface text-text">
           <CardHeader><CardTitle>تحديث حالة المهمة</CardTitle></CardHeader>
           <CardContent className="space-y-4">
             <Select value={newStatus} onValueChange={setNewStatus}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectTrigger className="bg-surface border-border text-text"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="new">جديد</SelectItem>
                 <SelectItem value="in_progress">قيد التنفيذ</SelectItem>
@@ -480,7 +480,7 @@ export function DetailsTab({
               className="w-full"
             >
               {updating ? (
-                <><Loader2 className="h-4 w-4 animate-spin mr-2" />جاري التحديث...</>
+                <><Loader2 className="h-4 w-4 animate-spin me-2" />جاري التحديث...</>
               ) : (
                 'تحديث الحالة'
               )}
