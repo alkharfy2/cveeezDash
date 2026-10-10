@@ -24,6 +24,12 @@ assert.equal(payrollV4({ ...input, timeDays: [timeDay] }).timeDeductionDays, 1, 
 assert.equal(payrollV4({ ...input, timeDays: [timeDay, { ...timeDay, absent: true }], absenceDays: 1 }).timeDeductionDays, 1, 'absent day excluded');
 assert.equal(payrollV4({ ...input, timeDays: [{ ...timeDay, absent: true }], absenceDays: 1 }).absenceDeductionDays, 2);
 assert.equal(payrollV4({ ...input, timeDays: [{ ...timeDay, lateStartMinutes: 300, replyDelayMinutes: 0, targetActive: 600, activeMinutes: 300 }, { ...timeDay, lateStartMinutes: 0, replyDelayMinutes: 0, targetActive: 300, activeMinutes: 600 }] }).timeDeductionDays, 1, 'extra activity on another day cannot erase deduction');
+// Lateness accumulates over the cycle: 10 days x 20 late minutes = 200 -> one day (not 0 because no single day hit 180).
+const lateDays = Array.from({ length: 10 }, () => ({ lateStartMinutes: 20, replyDelayMinutes: 0, targetActive: 300, activeMinutes: 300 }));
+assert.equal(payrollV4({ ...input, timeDays: lateDays }).timeDeductionDays, 1, 'accumulated lateness');
+// Shortfall accumulates too: 6 days x 50 missing active minutes = 300 -> one day.
+const shortDays = Array.from({ length: 6 }, () => ({ lateStartMinutes: 0, replyDelayMinutes: 0, targetActive: 300, activeMinutes: 250 }));
+assert.equal(payrollV4({ ...input, timeDays: shortDays }).timeDeductionDays, 1, 'accumulated shortfall');
 assert.deepEqual([0, 1, 3].map(absenceDeductionDays), [0, 2, 10]);
 assert.equal(payrollV4({ ...input, lateStartMinutes: 999999, activeMinutes: 0, presentDays: 3 }).timeDeductionDays, 3);
 assert.equal(payrollV4({ ...input, collected: 100, totalCollected: 100, adSpend: 10000 }).commission, 0);

@@ -54,12 +54,24 @@ export function payrollV4(i: PayrollV4Input, ratingThresholds = KPI_DICTIONARY.r
   const [excellent, good, acceptable] = ratingThresholds;
   const ratingBonus = i.score === null ? 'missing' as const : i.score >= excellent ? 300 : i.score >= good ? 150 : i.score >= acceptable ? 0 : -150;
   const lateMinutes = Math.max(0, i.lateStartMinutes) + Math.max(0, i.replyDelayMinutes);
-  // §5.3: late starts already charged as lateness cannot also count as missing activity.
-  const deduction = (d: PayrollTimeDay) => Math.floor((Math.max(0, d.lateStartMinutes) + Math.max(0, d.replyDelayMinutes)) / 180)
-    + Math.floor(Math.max(0, d.targetActive - d.activeMinutes - Math.max(0, d.lateStartMinutes)) / 300);
-  const timeDeductionDays = i.timeDays
-    ? i.timeDays.reduce((sum, d) => sum + (d.absent ? 0 : Math.min(1, deduction(d))), 0)
-    : Math.min(Math.max(0, i.presentDays), deduction(i));
+  // 5.3 / ق40 / ج8: lateness and shortfall ACCUMULATE over the cycle (floor(Σlate/180) + floor(Σshortfall/300));
+  // a late-start minute already charged as lateness is not also missing activity; one day contributes at most one
+  // day of time deduction; absent days are charged by the absence ladder only.
+  const shortfallOf = (d: { targetActive: number; activeMinutes: number; lateStartMinutes: number }) =>
+    Math.max(0, d.targetActive - d.activeMinutes - Math.max(0, d.lateStartMinutes));
+  let timeDeductionDays: number;
+  if (i.timeDays) {
+    let late = 0, shortfall = 0;
+    for (const d of i.timeDays) {
+      if (d.absent) continue;
+      const lateDay = Math.min(180, Math.max(0, d.lateStartMinutes) + Math.max(0, d.replyDelayMinutes));
+      late += lateDay;
+      shortfall += Math.min(shortfallOf(d), 300 * (1 - lateDay / 180));
+    }
+    timeDeductionDays = Math.floor(late / 180) + Math.floor(shortfall / 300);
+  } else {
+    timeDeductionDays = Math.min(Math.max(0, i.presentDays), Math.floor(lateMinutes / 180) + Math.floor(shortfallOf(i) / 300));
+  }
   const absenceDays = absenceDeductionDays(i.absenceDays);
   // Round the payable day rate and components to cents, matching the approved worked example.
   const totalDeduction = round((timeDeductionDays + absenceDays) * round(dayValue));
