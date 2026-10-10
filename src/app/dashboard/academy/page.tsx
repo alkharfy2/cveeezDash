@@ -2,11 +2,12 @@
 
 import Link from 'next/link';
 import React, { useCallback, useEffect, useState } from 'react';
+import { PageHeader, Section, StatusBadge } from '@/components/ds';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { CardContent } from '@/components/ui/card';
 import { GraduationCap, Plus, Copy, Loader2, ShieldAlert, KeyRound, Database, Play, Gavel, UserCheck, Eye, RotateCcw } from 'lucide-react';
 
 const MANAGER_ROLES = ['admin', 'moderator_manager', 'team_leader'];
@@ -28,9 +29,9 @@ const STATUS_AR: Record<string, string> = {
   invited: 'مدعو', in_progress: 'قيد التنفيذ', passed: 'ناجح', failed: 'راسب', locked: 'مقفول',
 };
 const REC: Record<string, { t: string; c: string }> = {
-  pass: { t: 'نجاح', c: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400' },
-  fail: { t: 'رسوب', c: 'bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-400' },
-  borderline: { t: 'حدّي', c: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400' },
+  pass: { t: 'نجاح', c: 'bg-success/10 text-success' },
+  fail: { t: 'رسوب', c: 'bg-danger/10 text-danger' },
+  borderline: { t: 'حدّي', c: 'bg-warning/10 text-warning' },
 };
 const REASON_AR: Record<string, string> = {
   borderline: 'حدّي — محتاج قرارك', ai_pass: 'ترشيح نجاح', ai_fail: 'ترشيح رسوب',
@@ -208,35 +209,23 @@ export default function AcademyManagerPage() {
 
   if (!isManager) {
     return (
-      <div className="max-w-md mx-auto mt-20 text-center text-slate-500">
-        <ShieldAlert className="w-10 h-10 mx-auto mb-3 text-amber-500" />
+      <div className="max-w-md mx-auto mt-20 text-center text-text-muted">
+        <ShieldAlert className="w-10 h-10 mx-auto mb-3 text-warning" />
         الصفحة دي للمدير فقط.
       </div>
     );
   }
 
   return (
-    <div className="max-w-5xl mx-auto p-4 space-y-6">
-      <div className="flex items-center gap-3">
-        <div className="p-2.5 bg-emerald-500/10 rounded-xl">
-          <GraduationCap className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />
-        </div>
-        <div>
-          <h1 className="text-xl font-bold">أكاديمية المودريتور</h1>
-          <p className="text-sm text-slate-500">توليد حسابات المرشّحين ومتابعة نتايجهم.</p>
-        </div>
-      </div>
+    <div className="w-full min-w-0 p-4 sm:p-6 space-y-6 text-text">
+      <PageHeader title={<span className="flex items-center gap-2"><GraduationCap className="w-6 h-6 text-primary" />أكاديمية المودريتور</span>} description={<>توليد حسابات المرشّحين ومتابعة نتايجهم.</>} actions={<Link href="/dashboard/academy/courses" className="inline-flex min-h-[36px] items-center rounded-lg border border-border bg-surface px-3 text-sm text-primary">إدارة الكورسات ونتائج الموظفات</Link>} />
 
-      <Link href="/dashboard/academy/courses">إدارة الكورسات ونتائج الموظفات</Link>
       {/* Create */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base flex items-center gap-2">
+      <Section className="rounded-2xl p-5 shadow-sm" title={<span className="flex flex-wrap items-center gap-2">
             <Plus className="w-4 h-4" /> مرشّح جديد
-          </CardTitle>
-        </CardHeader>
+          </span>}>
         <CardContent>
-          <form onSubmit={create} className="flex flex-col sm:flex-row gap-2">
+          <form onSubmit={create} className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center">
             <Input
               placeholder="اسم المرشّح"
               value={name}
@@ -244,15 +233,15 @@ export default function AcademyManagerPage() {
               disabled={creating}
               className="flex-1"
             />
-            <Button type="submit" disabled={creating || !name.trim()} className="bg-emerald-600 hover:bg-emerald-700 text-white">
+            <Button type="submit" disabled={creating || !name.trim()} className="bg-primary hover:bg-primary/90 text-primary-foreground min-h-[36px]">
               {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : 'إنشاء'}
             </Button>
           </form>
-          {error && <p className="text-sm text-red-600 mt-2">{error}</p>}
+          {error && <p className="text-sm text-danger mt-2">{error}</p>}
 
           {created && (
-            <div className="mt-4 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/20 p-4 text-sm space-y-2">
-              <p className="flex items-center gap-2 font-semibold text-emerald-800 dark:text-emerald-300">
+            <div className="mt-4 rounded-lg border border-success/30 bg-success/10 p-4 text-sm space-y-2">
+              <p className="flex items-center gap-2 font-semibold text-success">
                 <KeyRound className="w-4 h-4" /> اتعمل حساب «{created.name}» — انسخ البيانات دي دلوقتي (الباسورد بيظهر مرة واحدة):
               </p>
               <CredRow label="اسم المستخدم" value={created.username} onCopy={copy} />
@@ -260,24 +249,20 @@ export default function AcademyManagerPage() {
               <CredRow label="لينك الدخول" value={created.inviteUrl} onCopy={copy} />
             </div>
           )}
-        </CardContent>
-      </Card>
+        </CardContent> </Section>
 
       {/* Personas (P2) */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base flex items-center gap-2">
+      <Section className="rounded-2xl p-5 shadow-sm" title={<span className="flex flex-wrap items-center gap-2">
             <Database className="w-4 h-4" /> شخصيات المحاكاة (من المحادثات المدفوعة)
             {personaCount != null && (
-              <span className="text-xs text-slate-400 font-normal">— {personaCount} شخصية</span>
+              <span className="text-xs text-text-muted font-normal">— {personaCount} شخصية</span>
             )}
-          </CardTitle>
-        </CardHeader>
+          </span>}>
         <CardContent>
-          <p className="text-sm text-slate-500 mb-3">
+          <p className="text-sm text-text-muted mb-3">
             بنبني شخصيات المحاكاة من محادثات «تمت البيع» فقط (مُنقّاة من البيانات الحساسة قبل ما توصل للـAI).
           </p>
-          <Button onClick={extract} disabled={extracting} variant="outline">
+          <Button onClick={extract} disabled={extracting} variant="outline" className="min-h-[36px]">
             {extracting ? (
               <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
@@ -286,139 +271,127 @@ export default function AcademyManagerPage() {
               </>
             )}
           </Button>
-          {extractMsg && <p className="text-sm text-emerald-600 dark:text-emerald-400 mt-2">{extractMsg}</p>}
-        </CardContent>
-      </Card>
+          {extractMsg && <p className="text-sm text-success mt-2">{extractMsg}</p>}
+        </CardContent> </Section>
 
       {/* Stage-3 review queue — manager is the final authority */}
       {reviews.filter((r) => !r.resolved).length > 0 && (
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
+        <Section className="rounded-2xl p-5 shadow-sm" title={<span className="flex flex-wrap items-center gap-2">
               <Gavel className="w-4 h-4" /> اعتماد المرحلة 3 ({reviews.filter((r) => !r.resolved).length})
-            </CardTitle>
-          </CardHeader>
+            </span>}>
           <CardContent className="space-y-2">
-            <p className="text-sm text-slate-500">الـAI بيرشّح — القرار النهائي (نجاح/رسوب) قرارك إنت.</p>
+            <p className="text-sm text-text-muted">الـAI بيرشّح — القرار النهائي (نجاح/رسوب) قرارك إنت.</p>
             {reviews.filter((r) => !r.resolved).map((r) => (
-              <div key={r.id} className="rounded-lg border border-slate-100 dark:border-slate-800 p-3 text-sm">
+              <div key={r.id} className="rounded-lg border border-border p-3 text-sm">
                 <div className="flex flex-wrap items-center gap-2 justify-between">
                   <div>
                     <span className="font-medium">{r.name}</span>
-                    <span className={`mr-2 text-xs px-1.5 py-0.5 rounded ${REC[r.aiVerdict]?.c || ''}`}>توصية: {REC[r.aiVerdict]?.t || r.aiVerdict}</span>
-                    <span className={`text-xs ${r.reason === 'grader_error' ? 'text-amber-600 dark:text-amber-400' : 'text-slate-500'}`}>{REASON_AR[r.reason] || r.reason}</span>
+                    <StatusBadge variant={r.aiVerdict === 'pass' ? 'success' : r.aiVerdict === 'fail' ? 'danger' : 'warning'} label={<>توصية: {REC[r.aiVerdict]?.t || r.aiVerdict}</>} />
+                    <span className={`text-xs ${r.reason === 'grader_error' ? 'text-warning' : 'text-text-muted'}`}>{REASON_AR[r.reason] || r.reason}</span>
                     {r.aiOutcomeDetail && (
-                      <span className="text-xs text-slate-400 block mt-0.5">متوسط {r.aiOutcomeDetail.mean} · إغلاق {Math.round(r.aiOutcomeDetail.closeRate * 100)}% · {r.aiOutcomeDetail.n} محادثة</span>
+                      <span className="text-xs text-text-muted block mt-0.5">متوسط {r.aiOutcomeDetail.mean} · إغلاق {Math.round(r.aiOutcomeDetail.closeRate * 100)}% · {r.aiOutcomeDetail.n} محادثة</span>
                     )}
                   </div>
                   <div className="flex gap-2">
-                    <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => toggleDetail(r.userId)}>
+                    <Button size="sm" variant="ghost" className="h-8 text-xs min-h-[36px]" onClick={() => toggleDetail(r.userId)}>
                       <Eye className="w-3.5 h-3.5 ml-1" /> {openDetail === r.userId ? 'إخفاء' : 'التفاصيل'}
                     </Button>
-                    <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white h-8 text-xs" disabled={resolvingId === r.id} onClick={() => resolveReview(r.id, 'pass')}>
+                    <Button size="sm" className="bg-primary hover:bg-primary/90 text-primary-foreground h-8 text-xs min-h-[36px]" disabled={resolvingId === r.id} onClick={() => resolveReview(r.id, 'pass')}>
                       {resolvingId === r.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'اعتماد نجاح'}
                     </Button>
-                    <Button size="sm" variant="outline" className="h-8 text-xs text-red-600" disabled={resolvingId === r.id} onClick={() => resolveReview(r.id, 'fail')}>
+                    <Button size="sm" variant="outline" className="h-8 text-xs text-danger min-h-[36px]" disabled={resolvingId === r.id} onClick={() => resolveReview(r.id, 'fail')}>
                       رسوب
                     </Button>
                   </div>
                 </div>
                 {openDetail === r.userId && (
-                  <div className="mt-3 border-t border-slate-100 dark:border-slate-800 pt-3">
+                  <div className="mt-3 border-t border-border pt-3">
                     {detailLoading ? (
-                      <div className="text-slate-400 text-xs flex items-center gap-1"><Loader2 className="w-3.5 h-3.5 animate-spin" /> جارٍ تحميل الامتحان…</div>
+                      <div className="text-text-muted text-xs flex items-center gap-1"><Loader2 className="w-3.5 h-3.5 animate-spin" /> جارٍ تحميل الامتحان…</div>
                     ) : detail && detail.conversations.length ? (
                       <div className="space-y-1.5">
                         {detail.conversations.map((cv, i) => (
-                          <div key={i} className="text-xs rounded bg-slate-50 dark:bg-slate-900/50 p-2">
+                          <div key={i} className="text-xs rounded-lg border border-border bg-surface p-3">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="font-medium">محادثة {i + 1}</span>
-                              <span className={cv.weightedScore >= 75 ? 'text-emerald-600' : cv.weightedScore >= 50 ? 'text-amber-600' : 'text-red-600'}>{cv.weightedScore}%</span>
-                              {cv.hardFailCount > 0 && <span className="text-red-600">✗ خطأ جسيم</span>}
-                              {cv.graderError && <span className="text-amber-600">⚠️ عطل تقييم</span>}
-                              <span className="text-slate-400">{cv.reachedClose ? 'وصل إغلاق' : 'مقفلش'}</span>
+                              <span className={cv.weightedScore >= 75 ? 'text-success' : cv.weightedScore >= 50 ? 'text-warning' : 'text-danger'}>{cv.weightedScore}%</span>
+                              {cv.hardFailCount > 0 && <span className="text-danger">✗ خطأ جسيم</span>}
+                              {cv.graderError && <span className="text-warning">⚠️ عطل تقييم</span>}
+                              <span className="text-text-muted">{cv.reachedClose ? 'وصل إغلاق' : 'مقفلش'}</span>
                             </div>
-                            {cv.correction?.whatWasWrong && <p className="text-slate-500 mt-0.5">{cv.correction.whatWasWrong}</p>}
-                            {cv.correction?.quotedTraineeLine && <p className="text-slate-400 mt-0.5">من كلامه: «{cv.correction.quotedTraineeLine}»</p>}
+                            {cv.correction?.whatWasWrong && <p className="text-text-muted mt-0.5">{cv.correction.whatWasWrong}</p>}
+                            {cv.correction?.quotedTraineeLine && <p className="text-text-muted mt-0.5">من كلامه: «{cv.correction.quotedTraineeLine}»</p>}
                           </div>
                         ))}
                       </div>
                     ) : (
-                      <p className="text-slate-400 text-xs">مفيش تفاصيل امتحان.</p>
+                      <p className="text-text-muted text-xs">مفيش تفاصيل امتحان.</p>
                     )}
                   </div>
                 )}
               </div>
             ))}
-          </CardContent>
-        </Card>
+          </CardContent> </Section>
       )}
 
       {/* D8 activation form */}
       {activateFor && (
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
+        <Section className="rounded-2xl p-5 shadow-sm" title={<span className="flex flex-wrap items-center gap-2">
               <UserCheck className="w-4 h-4" /> تفعيل حساب داشبورد لـ«{activateFor.name}»
-            </CardTitle>
-          </CardHeader>
+            </span>}>
           <CardContent>
             <form onSubmit={submitActivate} className="space-y-2 max-w-md">
               <Input placeholder="البريد الإلكتروني" type="email" value={actEmail} onChange={(e) => setActEmail(e.target.value)} required />
               <Input placeholder="رقم الموبايل (01xxxxxxxxx)" value={actPhone} onChange={(e) => setActPhone(e.target.value)} />
               <Input placeholder="كلمة مرور مبدئية (6 أحرف على الأقل)" value={actPassword} onChange={(e) => setActPassword(e.target.value)} required />
               <div className="flex gap-2">
-                <Button type="submit" disabled={activating} className="bg-emerald-600 hover:bg-emerald-700 text-white">
+                <Button type="submit" disabled={activating} className="bg-primary hover:bg-primary/90 text-primary-foreground min-h-[36px]">
                   {activating ? <Loader2 className="w-4 h-4 animate-spin" /> : 'إنشاء الحساب وتفعيله'}
                 </Button>
-                <Button type="button" variant="outline" onClick={() => { setActivateFor(null); setActMsg(''); }}>إلغاء</Button>
+                <Button type="button" variant="outline" onClick={() => { setActivateFor(null); setActMsg(''); }} className="min-h-[36px]">إلغاء</Button>
               </div>
-              {actMsg && <p className="text-sm text-red-600">{actMsg}</p>}
-              <p className="text-xs text-slate-400">هيتعمل حساب مودريتور حقيقي (دور moderator، مُفعّل) بالبيانات دي. الاسم متعبّى من الأكاديمية.</p>
+              {actMsg && <p className="text-sm text-danger">{actMsg}</p>}
+              <p className="text-xs text-text-muted">هيتعمل حساب مودريتور حقيقي (دور moderator، مُفعّل) بالبيانات دي. الاسم متعبّى من الأكاديمية.</p>
             </form>
-          </CardContent>
-        </Card>
+          </CardContent> </Section>
       )}
       {actCreated && (
-        <div className="rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/20 p-3 text-sm text-emerald-800 dark:text-emerald-300">
+        <div className="rounded-lg border border-success/30 bg-success/10 p-3 text-sm text-success">
           ✅ اتفعّل الحساب «{actCreated.email}» — المودريتور يقدر يسجّل دخول الداشبورد بالبريد + الباسورد اللي كتبته.
         </div>
       )}
 
       {/* List */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">المرشّحون ({candidates.length})</CardTitle>
-        </CardHeader>
+      <Section className="rounded-2xl p-5 shadow-sm" title={<span className="flex flex-wrap items-center gap-2">المرشّحون ({candidates.length})</span>}>
         <CardContent>
           {loading ? (
-            <div className="flex items-center gap-2 text-slate-500 py-6 justify-center">
+            <div className="flex items-center gap-2 text-text-muted py-6 justify-center">
               <Loader2 className="w-5 h-5 animate-spin" /> جارٍ التحميل…
             </div>
           ) : candidates.length === 0 ? (
-            <p className="text-slate-500 text-sm py-6 text-center">لسه مفيش مرشّحين.</p>
+            <p className="text-text-muted text-sm py-6 text-center">لسه مفيش مرشّحين.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="max-h-[70vh] overflow-x-auto rounded-2xl border border-border bg-surface shadow-sm">
               <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-right text-slate-500 border-b border-slate-100 dark:border-slate-800">
-                    <th className="py-2 font-medium">الاسم</th>
-                    <th className="py-2 font-medium">اسم المستخدم</th>
-                    <th className="py-2 font-medium">المرحلة</th>
-                    <th className="py-2 font-medium">الحالة</th>
-                    <th className="py-2 font-medium">النتيجة</th>
-                    <th className="py-2 font-medium">أنشأه</th>
-                    <th className="py-2 font-medium">التفعيل</th>
+                <thead className="sticky top-0 z-10 bg-muted/40 text-text-muted sr-only sm:not-sr-only sm:table-header-group">
+                  <tr className="text-right text-text-muted border-b border-border transition-colors hover:bg-muted/20">
+                    <th className="px-4 py-3 text-start text-xs font-bold text-text-muted">الاسم</th>
+                    <th className="px-4 py-3 text-start text-xs font-bold text-text-muted">اسم المستخدم</th>
+                    <th className="px-4 py-3 text-start text-xs font-bold text-text-muted">المرحلة</th>
+                    <th className="px-4 py-3 text-start text-xs font-bold text-text-muted">الحالة</th>
+                    <th className="px-4 py-3 text-start text-xs font-bold text-text-muted">النتيجة</th>
+                    <th className="px-4 py-3 text-start text-xs font-bold text-text-muted">أنشأه</th>
+                    <th className="px-4 py-3 text-start text-xs font-bold text-text-muted">التفعيل</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="block space-y-3 p-3 sm:table-row-group sm:space-y-0 sm:p-0">
                   {candidates.map((c) => (
-                    <tr key={c.id} className="border-b border-slate-50 dark:border-slate-800/50">
-                      <td className="py-2.5">{c.name}</td>
-                      <td className="py-2.5 font-mono text-xs">{c.username}</td>
-                      <td className="py-2.5">{c.currentStage}</td>
-                      <td className="py-2.5">{STATUS_AR[c.status] || c.status}</td>
-                      <td className="py-2.5">
+                    <tr key={c.id} className="transition-colors hover:bg-muted/20 grid grid-cols-2 gap-2 rounded-xl border border-border bg-surface p-3 shadow-sm sm:table-row sm:rounded-none sm:border-t sm:p-0 sm:shadow-none">
+                      <td className="border-border block min-w-0 border-0 p-0 text-start sm:table-cell sm:px-4 sm:py-3"><span className="mb-1 block text-xs font-bold text-text-muted sm:hidden">الاسم</span>{c.name}</td>
+                      <td className="font-mono text-xs border-border block min-w-0 border-0 p-0 text-start sm:table-cell sm:px-4 sm:py-3"><span className="mb-1 block text-xs font-bold text-text-muted sm:hidden">اسم المستخدم</span>{c.username}</td>
+                      <td className="border-border block min-w-0 border-0 p-0 text-start sm:table-cell sm:px-4 sm:py-3"><span className="mb-1 block text-xs font-bold text-text-muted sm:hidden">المرحلة</span>{c.currentStage}</td>
+                      <td className="border-border block min-w-0 border-0 p-0 text-start sm:table-cell sm:px-4 sm:py-3"><span className="mb-1 block text-xs font-bold text-text-muted sm:hidden">الحالة</span>{STATUS_AR[c.status] || c.status}</td>
+                      <td className="border-border block min-w-0 border-0 p-0 text-start sm:table-cell sm:px-4 sm:py-3"><span className="mb-1 block text-xs font-bold text-text-muted sm:hidden">النتيجة</span>
                         {c.results && c.results.length ? (
                           <span className="flex flex-wrap gap-1.5">
                             {c.results.map((r) => (
@@ -426,8 +399,8 @@ export default function AcademyManagerPage() {
                                 key={r.stage}
                                 className={`text-xs px-1.5 py-0.5 rounded ${
                                   r.passed
-                                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400'
-                                    : 'bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-400'
+                                    ? 'bg-success/10 text-success'
+                                    : 'bg-danger/10 text-danger'
                                 }`}
                               >
                                 م{r.stage}: {Math.round(r.score * 100)}% {r.passed ? '✓' : '✗'}
@@ -435,25 +408,25 @@ export default function AcademyManagerPage() {
                             ))}
                           </span>
                         ) : (
-                          <span className="text-slate-400">—</span>
+                          <span className="text-text-muted">—</span>
                         )}
                       </td>
-                      <td className="py-2.5 text-slate-500">{c.createdByName || '—'}</td>
-                      <td className="py-2.5">
+                      <td className="text-text-muted border-border block min-w-0 border-0 p-0 text-start sm:table-cell sm:px-4 sm:py-3"><span className="mb-1 block text-xs font-bold text-text-muted sm:hidden">أنشأه</span>{c.createdByName || '—'}</td>
+                      <td className="border-border block min-w-0 border-0 p-0 text-start sm:table-cell sm:px-4 sm:py-3"><span className="mb-1 block text-xs font-bold text-text-muted sm:hidden">التفعيل</span>
                         {c.promotedUserUid ? (
-                          <span className="text-xs px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400">مُفعّل ✓</span>
+                          <span className="text-xs px-1.5 py-0.5 rounded bg-success/10 text-success">مُفعّل ✓</span>
                         ) : c.status === 'passed' ? (
-                          <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white h-7 text-xs" onClick={() => { setActivateFor(c); setActCreated(null); setActMsg(''); }}>
+                          <Button size="sm" className="bg-primary hover:bg-primary/90 text-primary-foreground h-7 text-xs min-h-[36px]" onClick={() => { setActivateFor(c); setActCreated(null); setActMsg(''); }}>
                             فعّل الحساب
                           </Button>
                         ) : c.status === 'failed' ? (
-                          <Button size="sm" variant="outline" className="h-7 text-xs" disabled={retakingId === c.id} onClick={() => doRetake(c.id, 3)} title="إعادة الامتحان (المرحلة 3)">
+                          <Button size="sm" variant="outline" className="h-7 text-xs min-h-[36px]" disabled={retakingId === c.id} onClick={() => doRetake(c.id, 3)} title="إعادة الامتحان (المرحلة 3)">
                             {retakingId === c.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <><RotateCcw className="w-3.5 h-3.5 ml-1" /> إعادة محاولة</>}
                           </Button>
                         ) : c.examOutcome ? (
-                          <span className="text-xs text-slate-400">توصية م3: {REC[c.examOutcome]?.t || c.examOutcome}</span>
+                          <span className="text-xs text-text-muted">توصية م3: {REC[c.examOutcome]?.t || c.examOutcome}</span>
                         ) : (
-                          <span className="text-slate-400">—</span>
+                          <span className="text-text-muted">—</span>
                         )}
                       </td>
                     </tr>
@@ -462,8 +435,7 @@ export default function AcademyManagerPage() {
               </table>
             </div>
           )}
-        </CardContent>
-      </Card>
+        </CardContent> </Section>
     </div>
   );
 }
@@ -471,9 +443,9 @@ export default function AcademyManagerPage() {
 function CredRow({ label, value, onCopy }: { label: string; value: string; onCopy: (t: string) => void }) {
   return (
     <div className="flex items-center gap-2">
-      <span className="text-slate-500 w-24 shrink-0">{label}:</span>
-      <code className="flex-1 truncate bg-white/70 dark:bg-black/20 rounded px-2 py-1 text-xs">{value}</code>
-      <button type="button" onClick={() => onCopy(value)} className="text-slate-400 hover:text-emerald-600" title="نسخ">
+      <span className="text-text-muted w-24 shrink-0">{label}:</span>
+      <code className="flex-1 min-w-0 overflow-x-auto bg-muted rounded px-2 py-1 text-xs font-mono select-all text-text">{value}</code>
+      <button type="button" onClick={() => onCopy(value)} className="text-text-muted hover:text-success min-h-[36px]" title="نسخ">
         <Copy className="w-4 h-4" />
       </button>
     </div>
