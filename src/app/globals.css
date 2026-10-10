@@ -133,7 +133,7 @@ html {
     --card-foreground: 222.2 47.4% 11.2%;
     --popover: 0 0% 100%;
     --popover-foreground: 222.2 47.4% 11.2%;
-    --primary: 264 70% 50%;
+    --primary: 189 48% 32%;
     --primary-foreground: 0 0% 100%;
     --secondary: 160 60% 45%;
     --secondary-foreground: 0 0% 100%;
@@ -145,7 +145,7 @@ html {
     --destructive-foreground: 0 0% 98%;
     --border: 0 0% 89.8%;
     --input: 0 0% 89.8%;
-    --ring: 264 70% 50%;
+    --ring: 189 48% 32%;
     --chart-1: 160 84% 39%;
     --chart-2: 173 80% 40%;
     --chart-3: 197 37% 24%;
@@ -173,12 +173,12 @@ html {
     --ai-foreground: 0 0% 100%;
     --sidebar-background: 222.2 47.4% 11.2%;
     --sidebar-foreground: 214.3 31.8% 91.4%;
-    --sidebar-primary: 262 83% 66%;
+    --sidebar-primary: 187 45% 41%;
     --sidebar-primary-foreground: 0 0% 100%;
     --sidebar-accent: 217.2 32.6% 17.5%;
     --sidebar-accent-foreground: 0 0% 100%;
     --sidebar-border: 215 27.9% 16.9%;
-    --sidebar-ring: 262 83% 66%;
+    --sidebar-ring: 187 45% 41%;
   }
 
   .dark {
@@ -200,7 +200,7 @@ html {
     --card-foreground: 0 0% 98%;
     --popover: 221 50% 13.3%;
     --popover-foreground: 0 0% 98%;
-    --primary: 262 83% 66%;
+    --primary: 187 45% 41%;
     --primary-foreground: 0 0% 100%;
     --secondary: 160 60% 45%;
     --secondary-foreground: 0 0% 100%;
@@ -212,7 +212,7 @@ html {
     --destructive-foreground: 0 0% 98%;
     --border: 0 0% 14.9%;
     --input: 0 0% 14.9%;
-    --ring: 262 83% 66%;
+    --ring: 187 45% 41%;
     --chart-1: 160 84% 39%;
     --chart-2: 173 80% 40%;
     --chart-3: 30 80% 55%;
@@ -220,12 +220,12 @@ html {
     --chart-5: 340 75% 55%;
     --sidebar-background: 222.2 47.4% 11.2%;
     --sidebar-foreground: 214.3 31.8% 91.4%;
-    --sidebar-primary: 262 83% 66%;
+    --sidebar-primary: 187 45% 41%;
     --sidebar-primary-foreground: 0 0% 100%;
     --sidebar-accent: 217.2 32.6% 17.5%;
     --sidebar-accent-foreground: 0 0% 100%;
     --sidebar-border: 215 27.9% 16.9%;
-    --sidebar-ring: 262 83% 66%;
+    --sidebar-ring: 187 45% 41%;
   }
 
   * {

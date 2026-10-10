@@ -374,7 +374,7 @@ export function DashboardSidebar() {
             <div className="flex items-center gap-3">
               <Avatar className="h-10 w-10 border-2 border-primary/20">
                 <AvatarImage src={user?.photoURL || undefined} alt={user?.displayName || ''} />
-                <AvatarFallback className="bg-primary/10 text-violet-300 text-sm font-semibold">
+                <AvatarFallback className="bg-primary/20 text-white/90 text-sm font-semibold">
                   {user?.displayName?.charAt(0) || user?.email?.charAt(0) || 'U'}
                 </AvatarFallback>
               </Avatar>
@@ -396,7 +396,7 @@ export function DashboardSidebar() {
           <div className="flex flex-col items-center gap-1 mt-2">
             <Avatar className="h-8 w-8 border-2 border-primary/20">
               <AvatarImage src={user?.photoURL || undefined} alt={user?.displayName || ''} />
-              <AvatarFallback className="bg-primary/10 text-violet-300 text-xs font-semibold">
+              <AvatarFallback className="bg-primary/20 text-white/90 text-xs font-semibold">
                 {user?.displayName?.charAt(0) || user?.email?.charAt(0) || 'U'}
               </AvatarFallback>
             </Avatar>
