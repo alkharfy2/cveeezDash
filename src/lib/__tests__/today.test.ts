@@ -30,9 +30,9 @@ async function main() {
   const tasks = rows([{ createdAt: start, clientPhone: '01000000000', financialPaid: 500, moderatorId: 'a' }]);
   const orders = rows([{ customer: { phone: '+201000000000' }, closerUid: 'b', payments: [{ verified: true, verifiedAt: start, amount: 500 }, { verified: false, verifiedAt: start, amount: 200 }] }]);
   const bounds = { startMs: start - 1, endMs: start + 1 };
-  assert.equal(statementCollected(tasks, orders, bounds), 500);
+  assert.equal(statementCollected(tasks, orders, bounds), 0);
   assert.equal(statementCollected(tasks, orders, bounds, 'a'), 0);
-  assert.equal(statementCollected(tasks, orders, bounds, 'b'), 500);
+  assert.equal(statementCollected(tasks, orders, bounds, 'b'), 0);
 
   let clock = now, calls = 0;
   let viewer: Operator = { uid: 'a', role: 'moderator', name: 'a' };
@@ -88,10 +88,9 @@ async function main() {
   reads.length = 0;
   await loadToday(db as never, { uid: 'owner', role: 'admin', name: 'owner' }, now);
   assert.ok(reads.filter(r => r.collection.endsWith('conversations') && !r.count).every(r => r.order[0][0] === 'lastMessageAt'));
-  // Cap sum without duplicate candidates (200 daily + 16 statements + 3*151 money/strip + 4 oldest + 1 ledger);
-  // Cycle task money is an aggregate; the new strip reads today's tasks once for everyone.
-  assert.equal(reads.reduce((s, r) => s + (r.count ? 0 : r.limit ?? 1), 0), 674);
-  assert.ok(reads.some(r => r.collection === 'tasks' && r.count), 'team task money must be an aggregate');
+  assert.ok(reads.filter(r => !r.count && r.limit).every(r => r.limit! <= 20001), 'Every document read has an explicit ceiling');
+  assert.equal(reads.find(r => r.collection === 'tasks' && !r.count)?.limit, 500, 'Money reads use bounded pages');
+  assert.equal(reads.find(r => r.collection === 'payroll_statements')?.limit, 301, 'Ranking has room for historical accounts');
   assert.deepEqual(phoneVariants('+20 100 123 4567'), ['01001234567', '201001234567', '+201001234567', '00201001234567']);
   assert.deepEqual(phoneVariants('01001234567'), phoneVariants('00201001234567'));
   assert.deepEqual(phoneVariants(''), []);
@@ -122,6 +121,7 @@ async function main() {
     failCollection = 'whatsapp_conversations';
     const conversationPayload = await loadToday(db as never, teamViewer, now);
     assert.equal(conversationPayload.sources.waiting.available, false);
+    assert.equal(conversationPayload.sources.oldest.available, false);
     assert.equal(conversationPayload.sources.aiWaiting?.available, false);
     assert.equal(conversationPayload.sources.daily.available, true);
     assert.equal(conversationPayload.sources.money.available, true);

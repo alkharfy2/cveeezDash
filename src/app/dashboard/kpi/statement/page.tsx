@@ -1,9 +1,10 @@
 'use client';
+import { SALE_FLAG_LABELS } from '@/lib/kpi/statement-money';
 import { cycleBounds } from '@/lib/kpi/cycle';
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog';
 import { Unauthorized } from '@/components/ds/unauthorized';
 import { can } from '@/lib/access/capabilities';
-import { PageHeader, Section, FilterBar, DataTable, StatusBadge, fmtNumber, fmtMoney } from '@/components/ds';
+import { PageHeader, Section, FilterBar, DataTable, StatusBadge, fmtNumber, fmtMoney, fmtDate } from '@/components/ds';
 import { useEffect, useState } from 'react';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
@@ -24,6 +25,24 @@ const fields: [keyof ManualInput, string][] = [
   ['typing', 'كلمات الكتابة في الدقيقة'],
   ['platformTests', 'اختبارات المنصات (0–1)'],
 ];
+const payrollLabels: Record<Exclude<keyof Statement['payroll'], 'preview' | 'missing'>, string> = {
+  grossCommission: 'العمولة قبل تسوية العجز', commissionCarryApplied: 'العجز السابق المخصوم من العمولة',
+  commissionDeficit: 'عجز العمولة المرحّل', afterPayrollRefunds: 'مرتجعات بعد صرف المرتب',
+  previousUnrecoveredCarry: 'المبلغ غير المسترد من الدورة السابقة', unrecoveredCarry: 'المبلغ غير المسترد المرحّل',
+  base: 'المرتب الأساسي للدورة', dayValue: 'قيمة يوم العمل', adShare: 'حصة تكلفة الإعلانات',
+  netProfit: 'صافي الربح', commission: 'العمولة المستحقة', ratingBonus: 'مكافأة أو خصم التقييم',
+  lateMinutes: 'دقائق التأخير', timeDeductionDays: 'أيام خصم الوقت', absenceDeductionDays: 'أيام خصم الغياب',
+  totalDeduction: 'إجمالي الخصومات', manualNet: 'صافي التعديلات اليدوية', finalSalary: 'المرتب النهائي',
+};
+const missingLabels: Record<string, string> = {
+  ...payrollLabels, adSpend: 'تكلفة الإعلانات', refunds: 'المرتجعات', score: 'درجة المؤشرات', totalCollected: 'إجمالي تحصيل الفريق',
+};
+const sourceLabels: Record<keyof Statement['sources'], string> = {
+  adSpend: 'تكلفة الإعلانات من محاسبة شهر بداية الدورة كما هي (استثناء الدورة الأولى).',
+  refunds: 'المرتجعات حسب دورة تطبيقها بعد استبعاد الملغاة؛ مرتجعات المبيعات المعتمدة سابقًا تخصم من كامل المرتب.',
+  orders: 'تحصيل الطلبات حسب تاريخ التحقق من كل دفعة.',
+  activeMinutes: 'دقائق النشاط من السجل اليومي للمؤشرات؛ الأيام السابقة لتسجيل الحضور تعتمد على الردود فقط.',
+};
 export default function StatementPage() {
   const { user } = useUser();
   const [cycleState, setCycleState] = useState('loading');
@@ -38,6 +57,7 @@ export default function StatementPage() {
   const [values, setValues] = useState<Record<string, string>>({});
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   async function request(url: string, body?: unknown) {
     const r = await apiFetch(url, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const result = await r.json();
@@ -73,6 +93,7 @@ export default function StatementPage() {
     const cached = refresh ? undefined : statements.find(s => s.uid === uid && s.cycle === cycle);
     const result: Statement = cached ?? await request('/api/kpi/statement?cycle=' + encodeURIComponent(cycle) + '&uid=' + encodeURIComponent(uid));
     setData(result);
+    setReviewNotes({});
     setStatements(previous => [...previous.filter(s => s.uid !== result.uid || s.cycle !== result.cycle), result]);
     setValues(Object.fromEntries(fields.map(([key]) => [key, String(result.manual[key] ?? '')])));
   }
@@ -96,6 +117,14 @@ export default function StatementPage() {
     finally {
       setBusy(false);
     }
+  }
+  async function reviewSale(line: Statement['sales'][number], decision: 'include' | 'exclude') {
+    setBusy(true); setMessage('');
+    try {
+      await request('/api/kpi/sale-reviews', { cycleKey: cycle, uid, kind: line.kind, id: line.id, decision, note: reviewNotes[line.kind + '/' + line.id] ?? line.note ?? '' });
+      await load(true);
+    } catch (error) { setMessage((error as Error).message); }
+    finally { setBusy(false); }
   }
   async function cycleAction(action: 'close' | 'reopen') {
     setBusy(true); setMessage('');
@@ -150,7 +179,7 @@ export default function StatementPage() {
         {fields.map(([key, label]) => <label key={key}>{label} — {data.manual[key] == null ? 'غير مدخل' : 'يدوي'}<Input disabled={busy || cycleState !== 'open' || user?.role !== 'admin'} type="number" step="any" value={values[key] ?? ''} onChange={e => { setValues(v => ({ ...v, [key]: e.target.value })); }} /></label>)}
       </div>
       <Button disabled={busy || cycleState !== 'open' || user?.role !== 'admin'} onClick={() => act('save')}>حفظ المدخلات وإعادة الحساب</Button>
-      {Object.entries(data.settings).map(([key, v]) => <p key={key}>{key}: {fmtNumber(v.value)}<ProvenanceLabel {...v} /></p>)}
+      {Object.entries(data.settings).map(([key, v]) => <p key={key}>{fields.find(([field]) => field === key)?.[1] ?? key}: {key === 'baseSalary' ? fmtMoney(v.value) : fmtNumber(v.value)}<ProvenanceLabel {...v} /></p>)}
       <p>الدرجة: {data.kpi.score === null ? 'N/A' : fmtNumber(data.kpi.score)} — {data.kpi.rating}</p>
       <DataTable rowKey={r => r.id} data={data.kpi.rows} columns={[
         { header: 'المؤشر', cell: r => r.name },
@@ -160,16 +189,27 @@ export default function StatementPage() {
         { header: 'الإنجاز', cell: r => r.achievement === null ? 'N/A' : fmtNumber(r.achievement * 100, 1) + '%' },
       ]} />
       <h2>تفصيل المرتب</h2>
-      {Object.entries(data.payroll).map(([key, value]) => <p key={key}>{key}: {Array.isArray(value) ? value.join('، ') : typeof value === 'number' ? ['lateMinutes', 'timeDeductionDays', 'absenceDeductionDays'].includes(key) ? fmtNumber(value) : fmtMoney(value) : String(value)}</p>)}
-      {Object.entries(data.sources).map(([key, value]) => <p key={key}>{key}: {typeof value === 'number' ? fmtNumber(value) : value}</p>)}
-      <h2>البيعات للمراجعة</h2>
-      <DataTable rowKey={r => r.source + "/" + r.id} rowClassName={r => r.flags.length ? "bg-warning/10" : ""} data={data.sales} columns={[
-        { header: 'المصدر / المعرف', cell: r => r.source + '/' + r.id },
+      <div className="grid gap-x-4 gap-y-1 md:grid-cols-2">
+        {Object.entries(data.payroll).filter(([key]) => key !== 'preview' && key !== 'missing').map(([key, value]) => <p key={key}>{payrollLabels[key as keyof typeof payrollLabels] ?? key}: <bdi>{typeof value === 'number' ? ['lateMinutes', 'timeDeductionDays', 'absenceDeductionDays'].includes(key) ? fmtNumber(value) : fmtMoney(value) : value === 'missing' ? 'غير مكتمل' : String(value)}</bdi></p>)}
+      </div>
+      {data.payroll.missing.length > 0 && <p className="text-warning">ناقص: {data.payroll.missing.map(key => missingLabels[key] ?? key).join('، ')}</p>}
+      <h3 className="mt-2 text-sm font-medium">مصادر الأرقام</h3>
+      <div className="grid gap-x-4 gap-y-1 md:grid-cols-2">
+        {Object.entries(data.sources).map(([key, value]) => <div key={key}><p className="text-sm">{sourceLabels[key as keyof typeof sourceLabels] ?? key}</p><p className="text-xs text-muted"><bdi>{typeof value === 'number' ? fmtNumber(value) : value.split(/[;(]/, 1)[0].trim()}</bdi></p></div>)}
+      </div>
+      </Section>
+      <Section title="المبيعات">
+      {data.saleReviewUnavailable && <p className="text-warning">نسخة قديمة: أساس إعادة حساب المبيعات غير محفوظ؛ إعادة الفتح وحفظ نسخة جديدة مطلوبان للمراجعة.</p>}
+      {data.sales.some(r => (r.flags ?? []).length && !r.decision) && <p role="alert" className="text-warning">فيه {fmtNumber(data.sales.filter(r => (r.flags ?? []).length && !r.decision).length)} بيعة مشكوك فيها محتاجة قرارك قبل الاعتماد</p>}
+      <DataTable rowKey={r => r.source + "/" + r.id} rowClassName={r => (r.flags ?? []).length ? "bg-warning/10" : ""} data={data.sales} columns={[
+        { header: 'المصدر / المعرف', cell: r => <bdi>{r.source + '/' + r.id}</bdi> },
+        { header: 'التاريخ', cell: r => r.date ? <bdi>{fmtDate(new Date(r.date).toISOString())}</bdi> : '—' },
         { header: 'العميل', cell: r => r.customer },
-        { header: 'المبلغ', cell: r => <><bdi>{fmtMoney(r.amount)}</bdi>{!r.counted && ' — مستبعد من الإجمالي'}</> },
-        { header: 'علامات المراجعة', cell: r => <StatusBadge label={r.flags.join('، ') || '—'} variant={r.flags.length ? 'warning' : 'default'} /> },
+        { header: 'المبلغ', cell: r => <><bdi>{fmtMoney(r.amount)}</bdi>{(r.flags ?? []).length > 0 && !r.counted && (r.decision === 'exclude' ? ' — مستبعدة بقرارك' : ' — مستنية قرارك')}</> },
+        { header: 'علامات المراجعة', cell: r => <div className="space-y-1"><StatusBadge label={(r.flags ?? []).map(f => SALE_FLAG_LABELS[f] ?? 'تحتاج مراجعة').join('، ') || '—'} variant={(r.flags ?? []).length ? 'warning' : 'default'} />{(r.related ?? []).map(partner => <p key={partner.kind + '/' + partner.id} className="text-xs">مكررة مع: <bdi>{(partner.kind === 'order' ? 'orders/' : 'tasks/') + partner.id}</bdi> — {partner.kind === 'order' ? 'طلب' : roster.find(employee => employee.uid === partner.uid)?.name ?? partner.uid} — <bdi>{partner.date ? fmtDate(new Date(partner.date).toISOString()) : '—'}</bdi> — <bdi>{fmtMoney(partner.amount)}</bdi></p>)}</div> },
+        { header: 'القرار', cell: r => <div className="space-y-2"><p>{r.decision === 'include' ? 'محسوبة' : r.decision === 'exclude' ? 'مستبعدة' : (r.flags ?? []).length ? 'مستنية قرارك' : 'محسوبة تلقائيًا'}</p>{r.note && <p>{r.note}</p>}{(r.flags ?? []).length > 0 && user?.role === 'admin' && can(user, 'kpi.statement.approve') && !data.saleReviewUnavailable && <><Input placeholder="ملاحظة (اختياري)" aria-label="ملاحظة قرار البيعة (اختياري)" maxLength={1000} disabled={busy || data.approved || !['open', 'closed'].includes(cycleState)} value={reviewNotes[r.kind + '/' + r.id] ?? r.note ?? ''} onChange={e => setReviewNotes(n => ({ ...n, [r.kind + '/' + r.id]: e.target.value }))} /><Button disabled={busy || data.approved || !['open', 'closed'].includes(cycleState)} onClick={() => reviewSale(r, 'include')}>احسبها</Button><Button variant="outline" disabled={busy || data.approved || !['open', 'closed'].includes(cycleState)} onClick={() => reviewSale(r, 'exclude')}>استبعدها</Button></>}</div> },
       ]} />
-      <Button disabled={busy || !['open', 'closed'].includes(cycleState) || !can(user, 'kpi.statement.approve') || data.payroll.missing.length > 0 || roster.find(m => m.uid === uid)?.payrollPolicyVersion !== 4 || data.cycle !== cycle || data.uid !== uid || Object.entries(values).some(([k, v]) => v !== String(data.manual[k as keyof ManualInput] ?? ''))} onClick={() => act('approve')}>اعتماد نسخة الكشف</Button>
+      <Button disabled={data.sales.some(r => (r.flags ?? []).length && !r.decision) || busy || !['open', 'closed'].includes(cycleState) || !can(user, 'kpi.statement.approve') || data.payroll.missing.length > 0 || (cycleState === 'open' && roster.find(m => m.uid === uid)?.payrollPolicyVersion !== 4) || data.cycle !== cycle || data.uid !== uid || Object.entries(values).some(([k, v]) => v !== String(data.manual[k as keyof ManualInput] ?? ''))} onClick={() => act('approve')}>اعتماد نسخة الكشف</Button>
       </Section>
       <AssessmentHistory key={data.cycle + '__' + data.uid} cycle={data.cycle} uid={data.uid} canCreate={user?.role === 'admin' && cycleState === 'open'} disabled={busy || data.cycle !== cycle || data.uid !== uid} onSaved={() => load(true)} onBusyChange={setBusy} />
     </>}

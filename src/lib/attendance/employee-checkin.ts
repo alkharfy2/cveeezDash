@@ -1,3 +1,4 @@
+import { classifyTiming, checkInTiming } from './checkin-timing';
 // Server-only. Employee attendance check-in over the dedicated WAHA number.
 //
 // Flow:
@@ -274,14 +275,6 @@ export function isExpectedOnDay(
   return span
     ? { expected: true, startHour: span.startHour, endHour: span.endHour }
     : { expected: false, startHour: null, endHour: null };
-}
-
-type Timing = 'ontime' | 'late' | 'closed';
-function classifyTiming(deadlineMs: number, nowMs: number, lateExtendedUntilMs: number, settings: AttendanceSettings): Timing {
-  const graceEnd = Math.max(deadlineMs + settings.graceMinutes * MIN, lateExtendedUntilMs || 0);
-  if (nowMs <= graceEnd) return 'ontime';
-  if (nowMs <= deadlineMs + settings.lateCutoffMinutes * MIN) return 'late';
-  return 'closed';
 }
 
 function cairoMinuteOfDay(nowMs: number): number {
@@ -633,19 +626,16 @@ export async function recordCheckinForUser(params: {
     const dl = employeeDeadline(params.role, resolvedSchedule(params.shiftSchedule, params.uid, ymd, await loadShiftOverrides(ymd)), ymd, config, settings, params.weeklyOffDays);
     shiftEndMs = dl.endMs;
     if (!dl.off) {
-      const lu = typeof existing?.lateExtendedUntilMs === 'number' ? (existing.lateExtendedUntilMs as number) : 0;
-      const timing = classifyTiming(dl.deadlineMs, nowMs, lu, settings);
-      if (timing === 'closed') {
+      const timing = checkInTiming(existing, dl.deadlineMs, nowMs, settings);
+      if (timing.rejected) {
         await ref.set(
           { uid: params.uid, name: params.name, role: params.role, ymd, updatedAt: now, history: FieldValue.arrayUnion({ at: now, intent: params.source, status: 'rejected_closed', text: '' }) },
           { merge: true },
         );
         return { status: params.status, wasLateCorrection: false, rejected: true };
       }
-      if (timing === 'late') {
-        late = true;
-        lateMinutes = Math.max(1, Math.round((nowMs - dl.deadlineMs) / MIN));
-      }
+      late = timing.late;
+      lateMinutes = timing.lateMinutes;
     }
   }
 

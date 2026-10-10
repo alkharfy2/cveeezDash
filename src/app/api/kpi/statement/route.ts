@@ -4,7 +4,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { invalidateStatementCycle } from '@/lib/kpi/server/scorecard-sources';
 import { NextResponse } from 'next/server';
-import { statementSources, loadStatementCycle } from '@/lib/kpi/server/scorecard-sources';
+import { statementSources, loadStatementCycle, closedStatementRows } from '@/lib/kpi/server/scorecard-sources';
 import { statementSelection, statementError } from '@/lib/kpi/server/statement-api';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -24,7 +24,7 @@ export async function GET(req: Request) {
     }
     statementSelection({ cycle, uid: viewer.uid });
     const frozen = await closedCycleVersion(getAdminDb(), cycle);
-    if (frozen) return NextResponse.json({ cycle, statements: frozen.statements.map((s: Record<string, unknown>) => ({ ...s, closed: true, preview: false })), moderators: frozen.moderators });
+    if (frozen) return NextResponse.json({ cycle, statements: await closedStatementRows(getAdminDb(), cycle, frozen), moderators: frozen.moderators });
     const shared = await loadStatementCycle(cycle);
     const statements = await Promise.all(shared.users.docs.map(d => statementSources(cycle, d.id, shared)));
     return NextResponse.json({ cycle, statements, moderators: shared.users.docs.map(d => ({ uid: d.id, name: d.data().name ?? d.id, payrollPolicyVersion: d.data().payrollPolicyVersion ?? null, isActive: d.data().isActive !== false })) });

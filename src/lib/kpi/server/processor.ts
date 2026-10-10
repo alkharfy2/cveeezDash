@@ -97,6 +97,7 @@ export interface Daily {
   replyDelayMinutes: number;
   humanMessages: number;
   customers: string[];
+  customersIncomplete?: boolean;
   activeIntervals: {
     s: number;
     e: number;
@@ -372,6 +373,7 @@ export async function recomputeDaily(
       }
     }
   }
+  d.customersIncomplete = customers.size > 2000;
   d.customers = [...customers].sort().slice(0, 2000);
   const clockDays = [...events.values()].filter(e => e.unanswered && e.assigneeUid === uid).map(e => businessYmd(e.clockStartMs));
   const daysToLoad = [ymd, ...clockDays].sort();

@@ -2,14 +2,15 @@ import { canonicalCustomerKey } from '../customer-key';
 import { effectivePolicy } from './policy-store';
 import { closedCycleVersion } from './cycle-store';
 import type { ScorecardInput } from '../scorecard';
-import { statementDuplicates, taskCollected, orderCollected } from '../statement-money';
+import { saleLines, reviewedSaleLines, collectedSaleLines, taskCollected, orderCollected } from '../statement-money';
+import { readSaleReviewState, applyStatementSaleReviews } from './sale-reviews';
 import { classifyRefunds } from './refunds';
 import { getAdminDb } from '../../firebase-admin';
 import { cycleBounds, cycleYmds, workingDays, TEAM_READ_CAP } from '../cycle';
 import { aggregateDaily } from '../aggregate';
 import type { Daily } from './processor';
 import { scorecard } from '../scorecard';
-import { payrollV4 } from '../../payroll-v4';
+import { payrollV4, type PayrollV4Input } from '../../payroll-v4';
 import { readManual, manualNumbers } from '../manual';
 import { manualProvenance } from '../provenance';
 import { assessmentMetric } from '../assessments';
@@ -87,7 +88,8 @@ async function readStatementCycle(cycle: string) {
   })));
   const pr = { docs: [...new Map([...contacted.docs, ...decided.docs].map(d => [d.id, d])).values()] };
   const entries = { docs: [...new Map([...cycleEntries.docs, ...monthEntries.docs].map(d => [d.id, d])).values()] };
-  const { excludedTasks, duplicateOrders } = statementDuplicates(tasks, orders, b);
+  const reviewState = await readSaleReviewState(db, cycle);
+  const allSales = reviewedSaleLines(saleLines(tasks, orders, b), reviewState.reviews);
   const group = <T extends { data(): DocumentData }>(docs: T[], field: string) => {
     const grouped = new Map<string, T[]>();
     for (const doc of docs) {
@@ -96,23 +98,36 @@ async function readStatementCycle(cycle: string) {
     }
     return grouped;
   };
-  return { policy, assessmentsByUid, passedCoursesByUid, refunds, approved, tasks, orders, users, manualDocs, salary, settings, attendanceByUid, excludedTasks, duplicateOrders, dailyByUid: group(daily.docs, 'uid'), prByUid: group(pr.docs, 'createdBy'), entriesByUid: group(entries.docs, 'userId') };
+  return { policy, assessmentsByUid, passedCoursesByUid, refunds, approved, tasks, orders, users, manualDocs, salary, settings, attendanceByUid, allSales, saleReviewRevision: reviewState.revision, dailyByUid: group(daily.docs, 'uid'), prByUid: group(pr.docs, 'createdBy'), entriesByUid: group(entries.docs, 'userId') };
+}
+export async function closedStatementRows(db: import('firebase-admin/firestore').Firestore, cycle: string, frozen: DocumentData, uid?: string): Promise<LiveStatement[]> {
+  const reviewState = await readSaleReviewState(db, cycle);
+  const teamLines = frozen.saleLines ?? frozen.statements.flatMap((s: LiveStatement) => s.sales ?? []);
+  const saved = (frozen.statements as LiveStatement[]).filter(s => !uid || s.uid === uid);
+  return Promise.all(saved.map(async statement => {
+    const approved = (await db.collection('payroll_statements').doc(cycle + '__' + statement.uid).get()).data();
+    if (approved?.approved && approved.snapshot) return { ...approved.snapshot, approved: true, closed: true } as LiveStatement;
+    return { ...applyStatementSaleReviews(statement, teamLines, reviewState.reviews), preview: false, approved: false, closed: true, saleReviewRevision: reviewState.revision } as LiveStatement;
+  }));
 }
 export async function statementSources(cycle: string, uid: string, shared?: Awaited<ReturnType<typeof loadStatementCycle>>): Promise<LiveStatement> {
-  const frozen = await closedCycleVersion(getAdminDb(), cycle);
+  const db = getAdminDb();
+  const frozen = await closedCycleVersion(db, cycle);
   if (frozen) {
-    const saved = (frozen.statements as LiveStatement[]).find(s => s.uid === uid);
+    const saved = (await closedStatementRows(db, cycle, frozen, uid))[0];
     if (!saved) throw new RangeError('الموظفة غير موجودة في نسخة الدورة');
-    return { ...saved, preview: false, closed: true };
+    return saved;
   }
-  return liveStatementSources(cycle, uid, shared);
+  const approved = (await db.collection('payroll_statements').doc(cycle + '__' + uid).get()).data();
+  const preview = await liveStatementSources(cycle, uid, shared);
+  return { ...preview, approved: approved?.approved === true };
 }
 export type LiveStatement = Awaited<ReturnType<typeof liveStatementSources>>;
 async function liveStatementSources(cycle: string, uid: string, shared?: Awaited<ReturnType<typeof loadStatementCycle>>) {
   const b = cycleBounds(cycle);
   const inCycle = (v: unknown) => millis(v) >= b.startMs && millis(v) < b.endMs;
   const sources = shared ?? await loadStatementCycle(cycle);
-  const { tasks, orders, salary, settings, excludedTasks, duplicateOrders } = sources;
+  const { tasks, orders, salary, settings, allSales } = sources;
   const userIndex = sources.users.docs.findIndex(d => d.id === uid);
   const userDoc = sources.users.docs[userIndex];
   const manualDoc = sources.manualDocs[userIndex];
@@ -130,15 +145,14 @@ async function liveStatementSources(cycle: string, uid: string, shared?: Awaited
   const metrics = aggregateDaily(days, uid);
   const customers = new Set(days.flatMap(d => d.customers.map(c => canonicalCustomerKey(c))));
   const bought = new Set<string>();
-  const rows: { id: string; source: string; customer: string; amount: number; counted: boolean; flags: string[] }[] = [];
-  let totalCollected = 0;
+  const rows = allSales.filter(line => line.uid === uid);
+  const totalCollected = collectedSaleLines(allSales);
   for (const doc of tasks.docs) {
     const t = doc.data();
     if (t.status === 'cancelled') {
       continue;
     }
     const amount = taskCollected(t);
-    totalCollected += excludedTasks.has(doc.id) ? 0 : amount;
     if (amount > Number(t.refundedAmount ?? 0) && (t.moderatorId === uid || t.assistUids?.includes(uid)) && t.conversationId) {
       // Tasks store conversationId without a collection; never credit several same-ID conversations.
       const matches = [...customers].filter(key => key.endsWith('__' + t.conversationId));
@@ -146,18 +160,6 @@ async function liveStatementSources(cycle: string, uid: string, shared?: Awaited
         bought.add(matches[0]);
       }
     }
-    if (t.moderatorId !== uid || amount <= 0) {
-      continue;
-    }
-    const flags: string[] = [];
-    if ((t.payment1Urls?.length || t.payment2Urls?.length) && (t.linkedSmsPaymentId || t.linkedSmsPaymentId2)) {
-      flags.push('receipt_and_bank_sms');
-    }
-    // QuickCreate has no source marker. Flag its full-payment signature conservatively for review.
-    if (amount === Number(t.financialTotal) && t.hasUnlinkedPayment === true && !t.payment1Urls?.length && !t.payment2Urls?.length) {
-      flags.push('possible_quick_create_fully_paid');
-    }
-    rows.push({ id: doc.id, source: 'tasks', customer: t.clientPhone || t.clientId || t.conversationId || '', amount, counted: !excludedTasks.has(doc.id), flags: excludedTasks.has(doc.id) ? [...flags, 'cross_source_duplicate_excluded'] : flags });
   }
   let pmCopies = 0;
   let crossSell = 0;
@@ -168,7 +170,6 @@ async function liveStatementSources(cycle: string, uid: string, shared?: Awaited
     }
     // Actual schema stores verification time on each payment, not paymentVerifiedAt on the order.
     const amount = orderCollected(o, b.startMs, b.endMs);
-    totalCollected += amount;
     const firstVerified = (o.payments ?? []).filter((p: DocumentData) => p.verified).sort((a: DocumentData, c: DocumentData) => millis(a.verifiedAt) - millis(c.verifiedAt))[0];
     if (Number(o.refundedAmount ?? 0) < Number(o.collectedVerified) && firstVerified && inCycle(firstVerified.verifiedAt) && (o.closerUid === uid || o.assistUids?.includes(uid)) && o.conversation) {
       bought.add(canonicalCustomerKey(o.conversation.collection, o.conversation.id));
@@ -179,21 +180,6 @@ async function liveStatementSources(cycle: string, uid: string, shared?: Awaited
     if (Number(o.refundedAmount ?? 0) < Number(o.collectedVerified) && firstVerified && inCycle(firstVerified.verifiedAt)) {
       pmCopies += o.brandId === 'promptmaster' && Number(o.collectedVerified) >= Number(o.total) ? 1 : 0;
       crossSell += o.crossSell === true ? 1 : 0;
-    }
-    rows.push({ id: doc.id, source: 'orders', customer: o.customer?.phone || '', amount, counted: true, flags: duplicateOrders.has(doc.id) ? ['cross_source_duplicate_preferred'] : [] });
-  }
-  const duplicates = new Map<string, number>();
-  for (const r of rows) {
-    if (r.customer) {
-      const key = r.customer.replace(/[^0-9]/g, '') || r.customer;
-      const signature = key + '__' + r.amount;
-      duplicates.set(signature, (duplicates.get(signature) ?? 0) + 1);
-    }
-  }
-  for (const r of rows) {
-    const key = r.customer.replace(/[^0-9]/g, '') || r.customer;
-    if (r.customer && (duplicates.get(key + '__' + r.amount) ?? 0) > 1) {
-      r.flags.push('duplicate_customer_amount');
     }
   }
   const ymds = new Set(cycleYmds(cycle));
@@ -229,8 +215,9 @@ async function liveStatementSources(cycle: string, uid: string, shared?: Awaited
     return { targetActive: sources.policy.dictionary.indicators[6].target,
       activeMinutes: d?.activeMinutes ?? 0, lateStartMinutes: d?.lateStartMinutes ?? 0, replyDelayMinutes: d?.replyDelayMinutes ?? 0 };
   });
-  const payroll = payrollV4({ timeDays, workingDays: wd, baseSalary: manual.baseSalary, collected, totalCollected, adSpend, refunds, afterPayrollRefunds, previousCommissionCarry: previous?.snapshot?.payroll?.commissionDeficit ?? 0, previousUnrecoveredCarry: previous?.snapshot?.payroll?.unrecoveredCarry ?? 0, score: kpi.score, lateStartMinutes: workedDaily.reduce((s, d) => s + (d.lateStartMinutes ?? 0), 0), replyDelayMinutes: workedDaily.reduce((s, d) => s + d.replyDelayMinutes, 0), targetActive: kpi.targetActive, activeMinutes: workedDaily.reduce((s, d) => s + d.activeMinutes, 0), presentDays, absenceDays: attendance.totals.absentCount, manualNet }, sources.policy.dictionary.ratingThresholds);
-  return { inputs, policyVersionId: sources.policy.id, policyDictionary: sources.policy.dictionary, closed: false, cycle, uid, previousApprovedVersionId: previous?.approvedVersionId ?? null, refundRows, name: userDoc.data()?.name ?? uid, preview: true, manual: currentManual, settings: { baseSalary: { value: manual.baseSalary ?? 3000, ...(manual.baseSalary === undefined ? { source: 'default' as const } : manualProvenance(manualData, 'baseSalary')) }, pmTargetPerDay: { value: manual.pmTargetPerDay ?? 2, ...(manual.pmTargetPerDay === undefined ? { source: 'default' as const } : manualProvenance(manualData, 'pmTargetPerDay')) }, approvedLeaveDays: { value: leaveDays, ...(manual.approvedLeaveDays === undefined ? { source: 'measured' as const } : manualProvenance(manualData, 'approvedLeaveDays')) } }, kpi, payroll, sales: rows, attendance, metrics, sources: { adSpend: 'salaries/' + cycle + '.advertisingCost (accounting month as-is; inaugural cycle exception)', refunds: 'refunds.appliesToCycle (voided excluded); approved previous sales deduct from whole salary', orders: 'payments[].verifiedAt', activeMinutes: 'kpi_daily; pre-presence days from replies only' } };
+  const payrollInput: PayrollV4Input = { timeDays, workingDays: wd, baseSalary: manual.baseSalary, collected, totalCollected, adSpend, refunds, afterPayrollRefunds, previousCommissionCarry: previous?.snapshot?.payroll?.commissionDeficit ?? 0, previousUnrecoveredCarry: previous?.snapshot?.payroll?.unrecoveredCarry ?? 0, score: kpi.score, lateStartMinutes: workedDaily.reduce((s, d) => s + (d.lateStartMinutes ?? 0), 0), replyDelayMinutes: workedDaily.reduce((s, d) => s + d.replyDelayMinutes, 0), targetActive: kpi.targetActive, activeMinutes: workedDaily.reduce((s, d) => s + d.activeMinutes, 0), presentDays, absenceDays: attendance.totals.absentCount, manualNet };
+  const payroll = payrollV4(payrollInput, sources.policy.dictionary.ratingThresholds);
+  return { approved: false, inputs, payrollInput, saleReviewRevision: sources.saleReviewRevision, saleReviewUnavailable: false, policyVersionId: sources.policy.id, policyDictionary: sources.policy.dictionary, closed: false, cycle, uid, previousApprovedVersionId: previous?.approvedVersionId ?? null, refundRows, name: userDoc.data()?.name ?? uid, preview: true, manual: currentManual, settings: { baseSalary: { value: manual.baseSalary ?? 3000, ...(manual.baseSalary === undefined ? { source: 'default' as const } : manualProvenance(manualData, 'baseSalary')) }, pmTargetPerDay: { value: manual.pmTargetPerDay ?? 2, ...(manual.pmTargetPerDay === undefined ? { source: 'default' as const } : manualProvenance(manualData, 'pmTargetPerDay')) }, approvedLeaveDays: { value: leaveDays, ...(manual.approvedLeaveDays === undefined ? { source: 'measured' as const } : manualProvenance(manualData, 'approvedLeaveDays')) } }, kpi, payroll, sales: rows, attendance, metrics, sources: { adSpend: 'salaries/' + cycle + '.advertisingCost (accounting month as-is; inaugural cycle exception)', refunds: 'refunds.appliesToCycle (voided excluded); approved previous sales deduct from whole salary', orders: 'payments[].verifiedAt', activeMinutes: 'kpi_daily; pre-presence days from replies only' } };
 }
 
 async function dbCourses(uid: string, bounds: ReturnType<typeof cycleBounds>) {

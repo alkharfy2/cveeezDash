@@ -3,7 +3,9 @@ import { Timestamp, type Firestore, type DocumentData } from 'firebase-admin/fir
 import type { Operator } from '../../api-auth';
 import { voidPayrollEntryFields, isLivePayrollEntry } from '../../payroll';
 import { usesPolicy4 } from '../policy';
-import { cycleBounds } from '../cycle';
+import { cycleBounds, TEAM_READ_CAP } from '../cycle';
+import { assertSalesReviewed } from '../statement-money';
+import { transactionSaleReviews, applyStatementSaleReviews } from './sale-reviews';
 import { documentId } from './refunds';
 
 export const approvalSchema = z.object({ cycleKey: z.string(), uid: documentId, versionId: documentId });
@@ -37,7 +39,8 @@ export async function approveStatement(db: Firestore, raw: unknown, owner: Opera
     const closed = cycle?.state === 'closed';
     // Read the exact frozen employee snapshot under the transaction's cycle-state fence.
     const frozenVersion = closed ? cycleRef.collection('versions').doc(cycle!.versionId) : undefined;
-    const frozenPolicy = frozenVersion ? (await tx.get(frozenVersion)).data()?.moderators?.find((m: DocumentData) => m.uid === uid)?.payrollPolicyVersion : undefined;
+    const frozenMetadata = frozenVersion ? (await tx.get(frozenVersion)).data() : undefined;
+    const frozenPolicy = frozenMetadata?.moderators?.find((m: DocumentData) => m.uid === uid)?.payrollPolicyVersion;
     const frozen = frozenVersion ? (await tx.get(frozenVersion.collection('employees').doc(uid))).data()?.statement : undefined;
     if (closed && !frozen) throw new RangeError('الموظفة غير موجودة في نسخة الدورة المقفولة');
     const user = (await tx.get(db.collection('users').doc(uid))).data();
@@ -52,11 +55,20 @@ export async function approveStatement(db: Firestore, raw: unknown, owner: Opera
       return { ok: true, versionId, preview: false, missing: [], alreadyApproved: true };
     }
     if (!computed && !saved) throw new RangeError('Statement version not found');
-    const snapshot = closed ? frozen : computed ?? saved?.snapshot;
+    let snapshot = closed ? frozen : computed ?? saved?.snapshot;
     if (!snapshot || snapshot.cycle !== cycleKey || snapshot.uid !== uid) throw new RangeError('Statement version not found or mismatched');
     if (!closed && fresh && JSON.stringify([snapshot.payroll, snapshot.sales, snapshot.refundRows, snapshot.previousApprovedVersionId, snapshot.kpi, snapshot.inputs, snapshot.policyVersionId]) !== JSON.stringify([fresh.payroll, fresh.sales, fresh.refundRows, fresh.previousApprovedVersionId, fresh.kpi, fresh.inputs, fresh.policyVersionId])) {
       throw new RangeError('Statement evidence changed; regenerate statement');
     }
+    if (closed && snapshot.payrollInput) {
+      const employees = await tx.get(frozenVersion!.collection('employees').limit(TEAM_READ_CAP + 1));
+      if (employees.docs.length > TEAM_READ_CAP) throw new RangeError('نسخة الدورة تجاوزت حد الفريق');
+      const teamLines = [...(frozenMetadata?.unattributedSaleLines ?? []), ...employees.docs.flatMap(d => d.data().statement?.sales ?? [])];
+      snapshot = { ...applyStatementSaleReviews(snapshot, teamLines, await transactionSaleReviews(tx, db, cycleKey)), saleReviewRevision: cycle?.saleReviewRevision ?? 0 };
+    } else if (!closed && snapshot.payrollInput && (snapshot.saleReviewRevision ?? 0) !== (cycle?.saleReviewRevision ?? 0)) {
+      throw new RangeError('قرارات المبيعات اتغيرت؛ أعيدي إنشاء الكشف قبل الاعتماد');
+    }
+    assertSalesReviewed(snapshot.sales ?? []);
     const cycleRefunds = closed ? { docs: [] } : await tx.get(db.collection('refunds').where('appliesToCycle', '==', cycleKey).limit(20001));
     if (cycleRefunds.docs.length > 20000) throw new RangeError('الاستردادات تجاوزت حد القراءة');
     const activeRefunds = cycleRefunds.docs.map(d => ({ id: d.id, ...d.data() })).filter((r: DocumentData) => r.voided !== true && r.closerUid === uid);

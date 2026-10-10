@@ -33,6 +33,8 @@ async function main() {
     assert.equal(html.includes('<img'), mimeType.startsWith('image/'));
     assert.ok(html.includes('href="https://example.com/file"') && html.includes('target="_blank"'));
     assert.ok(html.includes('ملف التجربة'));
+    const tile = renderToStaticMarkup(React.createElement('div', {}, React.createElement(CatalogMediaPreview, { item }), React.createElement('p', {}, item.name)));
+    assert.equal(tile.replace(/<[^>]*>/g, '').split(item.name).length - 1, 1, 'File name is printed once in its caption');
   }
   let secretReads = 0;
   const audits: string[] = [];

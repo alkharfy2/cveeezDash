@@ -55,8 +55,10 @@ export function DurationText({ seconds, compact = false }: { seconds?: number | 
   const remainder = value % 60;
   const pad = (n: number) => String(n).padStart(2, '0');
   // From an hour up: hours + minutes («17 ساعة و27 دقيقة», «17:27:05») instead of «1047 دقيقة و32 ثانية».
+  // From two days up: days + hours («189 يوم و7 ساعة») — «4543 ساعة» can't be read at a glance.
   const text = compact
     ? (hours ? hours + ':' + pad(minutes) + ':' + pad(remainder) : minutes + ':' + pad(remainder))
+    : hours >= 48 ? Math.floor(hours / 24) + ' يوم و' + (hours % 24) + ' ساعة'
     : (hours ? hours + ' ساعة و' + minutes + ' دقيقة' : minutes + ' دقيقة و' + remainder + ' ثانية');
   return <bdi dir={compact ? 'ltr' : 'rtl'} className="tabular-nums">{text}</bdi>;
 }

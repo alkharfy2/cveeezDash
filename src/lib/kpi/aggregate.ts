@@ -41,7 +41,7 @@ export function aggregateDaily(days: Daily[], uid: string, name = uid): CycleMet
     sum += d.firstReplies.sumSec;
     d.firstReplies.buckets.forEach((v, i) => buckets[i] += v);
     d.customers.forEach(c => customers.add(canonicalCustomerKey(c)));
-    out.customersCapped ||= d.customers.length >= 2000;
+    out.customersCapped ||= d.customersIncomplete === true || (d.customersIncomplete === undefined && d.customers.length >= 2000);
     for (const k of [
       'placeholders',
       'unanswered',

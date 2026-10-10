@@ -22,7 +22,7 @@ export async function closedCycleVersion(db: Firestore, cycle: string): Promise<
   if (employees.docs.length > TEAM_READ_CAP) throw new RangeError('نسخة الدورة تجاوزت ' + TEAM_READ_CAP + ' موظفة');
   const data = version.data()!;
   const rows = employees.docs.map(d => d.data());
-  return { ...data, statements: rows.map(r => r.statement), performanceSources: rows.filter(r => r.performanceSource).map(r => r.performanceSource),
+  return { ...data, saleLines: [...(data.unattributedSaleLines ?? []), ...rows.flatMap(r => r.statement.sales ?? [])], statements: rows.map(r => r.statement), performanceSources: rows.filter(r => r.performanceSource).map(r => r.performanceSource),
     team: rows.filter(r => r.teamMember).map(r => r.teamMember), report: { ...data.report, moderators: rows.filter(r => r.reportModerator).map(r => r.reportModerator) } };
 }
 // Preparation runs after closing becomes visible, so manual/assessment writes are fenced.
@@ -42,7 +42,7 @@ export async function closeCycle(db: Firestore, cycle: string, by: string, prepa
       performanceSource: snapshot.performanceSources.find((r: DocumentData) => r.uid === statement.uid) ?? null,
       teamMember: snapshot.team.find((r: DocumentData) => r.uid === statement.uid) ?? null,
       reportModerator: snapshot.report.moderators.find((r: DocumentData) => r.uid === statement.uid) ?? null }));
-    const metadata = { moderators: snapshot.moderators, report: { ...snapshot.report, moderators: [] }, policyVersionId: snapshot.policyVersionId ?? null };
+    const metadata = { moderators: snapshot.moderators, report: { ...snapshot.report, moderators: [] }, policyVersionId: snapshot.policyVersionId ?? null, unattributedSaleLines: (snapshot.saleLines ?? []).filter((line: DocumentData) => !snapshot.statements.some((s: DocumentData) => s.uid === line.uid)) };
     const sizes = [metadata, ...employees].map(row => Buffer.byteLength(JSON.stringify(row)));
     if (sizes.some(size => size > 900_000)) throw new RangeError('تفاصيل الموظفة أكبر من حد نسخة القفل؛ راجعي حجم المدخلات');
     if (sizes.reduce((sum, size) => sum + size, 0) > 8_000_000) throw new RangeError('نسخة الدورة أكبر من حد معاملة القفل');

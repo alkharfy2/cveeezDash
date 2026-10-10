@@ -1,3 +1,5 @@
+import { FieldPath } from 'firebase-admin/firestore';
+import { boundedPages } from './bounded-pages';
 import { assessmentManager } from '../assessments';
 import { closedCycleVersion } from './cycle-store';
 import { can } from '@/lib/access/capabilities';
@@ -27,9 +29,8 @@ async function liveCycleReport(cycle: string, viewer: { uid: string; role: strin
   const db = getAdminDb();
   const users = (assessmentManager(viewer) && can(viewer.access ?? viewer, 'kpi.viewTeam')) ? (await db.collection('users').where('role', '==', 'moderator').limit(TEAM_READ_CAP + 1).get()).docs : [];
   if (users.length > TEAM_READ_CAP) throw new RangeError('حد الفريق ' + TEAM_READ_CAP + ' موظفة');
-  const cycleRows = db.collection('kpi_daily').where('cycleKey', '==', cycle).limit(2001);
-  const snapshot = await ((assessmentManager(viewer) && can(viewer.access ?? viewer, 'kpi.viewTeam')) ? cycleRows : cycleRows.where('uid', '==', viewer.uid)).get();
-  if (snapshot.docs.length > 2000) throw new RangeError('ملخص الدورة تجاوز حد القراءة');
+  const cycleRows = db.collection('kpi_daily').where('cycleKey', '==', cycle).orderBy(FieldPath.documentId());
+  const snapshot = await boundedPages((assessmentManager(viewer) && can(viewer.access ?? viewer, 'kpi.viewTeam')) ? cycleRows : cycleRows.where('uid', '==', viewer.uid), 20000, 'ملخص الدورة تجاوز حد القراءة');
   const withData = new Set(snapshot.docs.map(d => d.data().uid as string));
   // Active moderators, plus anyone deactivated/archived who still has numbers in this cycle.
   const roster = (assessmentManager(viewer) && can(viewer.access ?? viewer, 'kpi.viewTeam'))
@@ -45,9 +46,8 @@ async function liveCycleReport(cycle: string, viewer: { uid: string; role: strin
     if (!allowed.has(detailUid)) {
       throw new Error('Forbidden detail uid');
     }
-    const rows = await db.collection('reply_events').where('cycleKey', '==', cycle)
-      .where('uids', 'array-contains', detailUid).limit(5001).get();
-    if (rows.docs.length > 5000) throw new RangeError('تفاصيل الردود تجاوزت حد القراءة');
+    const rows = await boundedPages(db.collection('reply_events').where('cycleKey', '==', cycle)
+      .where('uids', 'array-contains', detailUid).orderBy(FieldPath.documentId()), 50000, 'تفاصيل الردود تجاوزت حد القراءة');
     events
       = rows.docs
         .map(d => d.data() as ReplyEvent)

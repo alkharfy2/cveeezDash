@@ -94,8 +94,10 @@ export async function assignConversation(db: Firestore, params: AssignmentParams
     } else if (target && target !== 'AI' && params.to !== 'AUTO') {
       const user = await tx.get(db.collection('users').doc(target));
       if (!user.exists || !canAccessBrand(user.data(), brand)) return { changed: false, reason: 'brand_access_denied' };
-      if (user.data()?.isActive === false || !OPERATOR_ROLES.includes(user.data()?.role))
-        throw new RangeError('التعيين متاح لموظف نشط له دور في الإنبوكس فقط');
+      if (user.data()?.isActive === false || !OPERATOR_ROLES.includes(user.data()?.role)) {
+        if (params.reason === 'manual') throw new RangeError('التعيين متاح لموظف نشط له دور في الإنبوكس فقط');
+        return { changed: false, reason: 'target_ineligible' };
+      }
       if (name === undefined) name = user.data()?.name ?? target;
     }
     const patch = {

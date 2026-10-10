@@ -32,6 +32,7 @@ async function main() {
   // Serialized commits model Firestore retry isolation for 60 simultaneous AUTO callers.
   const docs = new Map<string, Record<string, unknown>>();
   const reads: string[] = [];
+  let writes = 0;
   let tail = Promise.resolve();
   const db = {
     collection: (col: string) => ({ doc: (id: string) => ({ path: `${col}/${id}` }) }),
@@ -41,9 +42,9 @@ async function main() {
           reads.push(ref.path);
           return { exists: docs.has(ref.path), data: () => docs.get(ref.path) };
         },
-        update: (ref: { path: string }, patch: Record<string, unknown>) => docs.set(ref.path, { ...docs.get(ref.path), ...patch }),
-        set: (ref: { path: string }, data: Record<string, unknown>) => docs.set(ref.path, data),
-        create: (ref: { path: string }, data: Record<string, unknown>) => docs.set(ref.path, data),
+        update: (ref: { path: string }, patch: Record<string, unknown>) => { writes++; docs.set(ref.path, { ...docs.get(ref.path), ...patch }); },
+        set: (ref: { path: string }, data: Record<string, unknown>) => { writes++; docs.set(ref.path, data); },
+        create: (ref: { path: string }, data: Record<string, unknown>) => { writes++; docs.set(ref.path, data); },
       }));
       tail = job.then(() => undefined, () => undefined);
       return job;
@@ -81,7 +82,18 @@ async function main() {
   // Disabled = isActive === false (what «تعطيل» writes); a legacy doc without the field is still an active account.
   for (const patch of [{ isActive: false }, { role: 'client' }, { role: 'designer' }]) {
     docs.set('users/invalid', { role: 'moderator', isActive: true, allowedBrands: ['cveeez'], ...patch });
-    await assert.rejects(call('invalid', { transferLock: true }), /موظف نشط/);
+    const before = writes;
+    await assert.rejects(call('invalid', { transferLock: true }), { name: 'RangeError', message: /موظف نشط/ });
+    docs.set('whatsapp_conversations/ineligible', {});
+    const params = { collection: 'whatsapp_conversations', conversationId: 'ineligible', to: 'invalid', reason: 'escalation' };
+    assert.deepEqual(await assignConversation(db, params), { changed: false, reason: 'target_ineligible' });
+    await db.runTransaction(async tx => {
+      assert.deepEqual(await assignConversation(db, { ...params, transaction: tx }), { changed: false, reason: 'target_ineligible' });
+      assert.equal(writes, before, 'manual rejection and automatic no-op must not write');
+      tx.update(db.collection('whatsapp_conversations').doc('ineligible'), { callerFact: true });
+    });
+    assert.equal(docs.get('whatsapp_conversations/ineligible')!.callerFact, true, 'automatic no-op allows the caller transaction to continue');
+    assert.equal(writes, before + 1, 'only the caller fact is written');
   }
   for (const role of ['admin', 'moderator', 'team_leader', 'moderator_manager']) {
     docs.set('users/staff', { role, isActive: true, allowedBrands: ['cveeez'] });

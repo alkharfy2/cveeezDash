@@ -16,7 +16,7 @@ const data: Record<string, Row[]> = {
   salaries: [{ id: '2026-10', advertisingCost: 0 }],
   tasks: [
     { id: 't1', createdAt: time, moderatorId: 'mod', conversationId: 'customer', financialPaid: 100, financialTotal: 100, hasUnlinkedPayment: true, clientPhone: '0100' },
-    { id: 't2', createdAt: time, moderatorId: 'mod', conversationId: 'customer', financialPaid: 100, payment1Urls: ['receipt'], linkedSmsPaymentId: 'sms', clientPhone: '0100' },
+    { id: 't2', createdAt: time, moderatorId: 'mod', conversationId: 'customer', financialPaid: 100, financialTotal: 50, clientPhone: '0100' },
     { id: 'cancel', createdAt: time, moderatorId: 'mod', status: 'cancelled', financialPaid: 100000 },
     { id: 'ai', createdAt: time, moderatorId: 'ai', financialPaid: 800 },
   ],
@@ -80,7 +80,7 @@ const output = ts.transpileModule(readFileSync(filename, 'utf8'), { compilerOpti
 const moduleMock = { exports: {} as { statementSources: typeof statementSources; loadStatementCycle: typeof loadStatementCycle; invalidateStatementCycle: () => void } };
 const requireMock = (name: string) => {
   if (name === '../../firebase-admin') {
-    return { getAdminDb: () => ({ collection: (name: string) => new Query(name) }) };
+    return { getAdminDb: () => ({ collection: (name: string) => new Query(name), runTransaction: (fn: any) => fn({ get: (ref: any) => ref.get() }) }) };
   }
   if (name === '../../attendance/settings-service') {
     return { getAttendanceSettings: async () => { reads.push('settings'); return DEFAULT_ATTENDANCE_SETTINGS; } };
@@ -106,12 +106,12 @@ async function main() {
   assert.equal(result.metrics.meanSec, 110);
   assert.equal(result.metrics.distinctCustomers, 1);
   assert.equal(result.kpi.rows[7].value, 1);
-  assert.equal(result.kpi.rows[0].value, 300);
+  assert.equal(result.kpi.rows[0].value, 100);
   assert.equal(result.kpi.rows[1].value, 1);
   assert.equal(result.kpi.rows[4].value, 1);
-  assert.equal(result.sales[0].flags.includes('possible_quick_create_fully_paid'), true);
+  assert.equal(result.sales[0].flags.includes('possible_quick_create_fully_paid'), false, 'No reliable quick-create origin marker');
   assert.equal(result.sales[0].flags.includes('duplicate_customer_amount'), true);
-  assert.equal(result.sales[1].flags.includes('receipt_and_bank_sms'), true);
+  assert.equal(result.sales[1].flags.includes('paid_exceeds_total'), true);
   assert.equal(result.payroll.manualNet, 70);
   assert.equal(result.payroll.lateMinutes, 10);
   assert.equal(result.attendance.totals.absentCount, 1);
@@ -130,7 +130,7 @@ async function main() {
   assert.equal(entered.settings.baseSalary.source, 'manual');
   assert.equal(entered.settings.pmTargetPerDay.value, 4);
   assert.equal(entered.payroll.base, 5076.92);
-  assert.equal(entered.payroll.adShare, 300); // All collections include the AI's 800 and the assistant order's 50.
+  assert.equal(entered.payroll.adShare, 121.05); // Confirmed 100 / 950 × 1150; flagged tasks await owner review.
   data.orders.push({ id: 'duplicate', collectedVerified: 100, updatedAt: time, closerUid: 'mod', customer: { phone: '0100' }, payments: [{ amount: 100, verified: true, verifiedAt: time }] });
   data.payroll_entries.push(
     { id: 'november', userId: 'mod', monthKey: '2026-11', createdAt: '2026-11-08T23:30:00+02:00', type: 'bonus', amount: 20 },
@@ -144,16 +144,16 @@ async function main() {
   const all = await Promise.all(data.users.map(u => moduleMock.exports.statementSources('2026-10', u.id, shared)));
   for (const collection of ['tasks', 'orders', 'kpi_daily']) { assert.equal(reads.filter(r => r === collection).length, 1); }
   assert.equal(reads.filter(r => r === 'pr_contacts').length, 2);
-  assert.equal(all[0].kpi.rows[0].value, 200);
-  assert.equal(all[0].payroll.adShare, 219.05); // 200 / 1050 * 1150; both task duplicates excluded company-wide.
-  assert.equal(all[0].sales.filter(r => !r.counted).length, 2);
+  assert.equal(all[0].kpi.rows[0].value, 100);
+  assert.equal(all[0].payroll.adShare, 121.05); // Both sides of a duplicate await review company-wide.
+  assert.equal(all[0].sales.filter(r => !r.counted).length, 3);
   assert.equal(all[0].payroll.manualNet, 100);
-  assert.ok(all[0].sales.find(r => r.id === 'duplicate')?.flags.includes('cross_source_duplicate_preferred'));
+  assert.ok(all[0].sales.find(r => r.id === 'duplicate')?.flags.includes('cross_source_duplicate'));
   const readCount = reads.length;
   const reused = await Promise.all([moduleMock.exports.loadStatementCycle('2026-10'), moduleMock.exports.loadStatementCycle('2026-10')]);
   assert.ok(reused.every(s => s === shared));
   await moduleMock.exports.statementSources('2026-10', 'mod'); // Same entry point used by approval.
-  assert.deepEqual(reads.slice(readCount), ['kpi_cycle'], 'Approval rechecks the cycle lock while reusing attendance and all heavy cycle reads');
+  assert.deepEqual(reads.slice(readCount), ['kpi_cycle', 'payroll_statements'], 'Approval rechecks the cycle lock while reusing attendance and all heavy cycle reads');
   await moduleMock.exports.loadStatementCycle('2026-11');
   assert.ok(reads.length > readCount, 'Cache is keyed by cycle');
   for (const status of ['returned', 'cancelled', 'refunded']) {
@@ -166,8 +166,8 @@ async function main() {
     assert.equal(refreshed[0], refreshed[1], 'Concurrent requests share one cycle load');
     assert.equal(reads.slice(before).filter(r => r === 'tasks').length, 1);
     const statement = await moduleMock.exports.statementSources('2026-10', 'mod');
-    assert.equal(statement.kpi.rows[0].value, 100, status + ' order must not resurrect matching tasks');
-    assert.equal(statement.sales.filter(r => !r.counted).length, 2);
+    assert.equal(statement.kpi.rows[0].value, status === 'cancelled' ? 100 : 0, status + ' flagged order stays uncounted; refund dated independently');
+    assert.equal(statement.sales.filter(r => !r.counted).length, status === 'cancelled' ? 2 : 3);
     assert.equal(statement.sales.some(r => r.id === 'duplicate'), status !== 'cancelled', 'Keep gross collected sale; subtract dated refunds once');
   }
   data.refunds = [{ id: 'deferred', cycleKey: '2026-10', appliesToCycle: '2026-11', kind: 'after_payroll', closerUid: 'mod', targetId: 'unseen-sale', targetType: 'task', amount: 40, voided: false }];

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { classifyTodayPresence } from '../moderators/presence-classify';
 import { aggregateToday, feminineOrdinal, forecastCollected, rankScores, rankTodayStatements, todayMetrics } from '../kpi/today-aggregations';
 import { loadToday } from '../kpi/server/today-sources';
@@ -109,9 +110,10 @@ async function main() {
   const reads: Read[] = [];
   const failures = new Set<string>();
   const countFailures = new Set<string>();
+  let failOldest = false;
   let stripOverflow = false;
-  function query(state: Read) {
-    const make = (filters = state.filters, order = state.order, limit = state.limit) => query({ ...state, filters, order, limit });
+  function query(state: Read, after = -1) {
+    const make = (filters = state.filters, order = state.order, limit = state.limit) => query({ ...state, filters, order, limit }, after);
     const value = (v: any) => v instanceof Date ? v.getTime() : typeof v?.toMillis === 'function' ? v.toMillis() : v;
     const results = () => (data[state.collection] ?? []).filter(d => state.filters.every(([field, op, expected]) => {
       if (typeof field !== 'string' || state.collection === 'kpi_daily' && field === 'uid') return true;
@@ -123,10 +125,12 @@ async function main() {
       const source = state.filters.some(f => f[0] === 'lastMessageAt' && f[1] === '<') ? 'olderWaiting'
         : state.filters.some(f => f[0] === 'assignedModerator' && f[2] === null) ? 'unassigned'
         : state.filters.some(f => f[0] === 'assignedToAi' && f[2] === true) ? 'aiWaiting' : 'waiting';
-      if (failures.has(state.collection) || count && countFailures.has(source)) throw new Error('expected source failure');
+      if (failures.has(state.collection) || count && countFailures.has(source)
+        || failOldest && !count && state.collection.endsWith('conversations')) throw new Error('expected source failure');
       reads.push({ ...state, count });
     };
     return {
+      startAfter: (doc: { id: string }) => query(state, Number(doc.id)),
       where: (...filter: unknown[]) => make([...state.filters, filter]),
       orderBy: (...order: unknown[]) => make(state.filters, [...state.order, order]),
       limit: (limit: number) => make(state.filters, state.order, limit),
@@ -136,8 +140,10 @@ async function main() {
       get: async () => {
         record(); assert.ok(state.limit, 'unbounded document query');
         const strip = state.collection === 'tasks' && !state.filters.some(f => f[0] === 'moderatorId' || f[0] === 'status');
-        const rows = strip && stripOverflow ? Array.from({ length: 151 }, () => taskData[0]) : results().slice(0, state.limit);
-        return { size: rows.length, docs: rows.map((d, i) => ({ id: String(i), data: () => d })) };
+        const ordered = results();
+        if (state.order[0]?.[0] === 'lastMessageAt') ordered.sort((a, b) => value(a.lastMessageAt) - value(b.lastMessageAt));
+        const rows = strip && stripOverflow ? Array.from({ length: Math.min(state.limit!, 20001 - after - 1) }, () => taskData[0]) : ordered.slice(after + 1, after + 1 + state.limit!);
+        return { size: rows.length, docs: rows.map((d, i) => ({ id: String(after + i + 1), data: () => d })) };
       },
     };
   }
@@ -165,13 +171,32 @@ async function main() {
   assert.equal(loadedTeam.decisions.find(d => d.label === 'مرتجعات الدورة')?.count, 1);
   const stripReads = reads.filter(r => r.collection === 'tasks' && !r.count && !r.filters.some(f => f[0] === 'moderatorId' || f[0] === 'status' || f[0] === 'clientPhone'));
   assert.equal(stripReads.length, 1);
-  assert.equal(stripReads[0].limit, 151);
+  assert.equal(stripReads[0].limit, 500);
   assert.equal(reads.filter(r => r.collection === 'orders' && !r.count).length, 1, 'orders must be reused by strip');
   stripOverflow = true;
   const capped = await loadToday(db as never, admin, now, deps);
   assert.ok(capped.team?.strip.every(s => s.sales === null));
-  assert.equal(capped.sources.strip.available, true);
+  assert.equal(capped.sources.strip.available, false);
   stripOverflow = false;
+  const savedVolume = { tasks: data.tasks, orders: data.orders, daily: data.kpi_daily, cards: data.payroll_statements };
+  try {
+    data.tasks = Array.from({ length: 501 }, () => ({ moderatorId: 'me', createdAt: start + 1000, financialPaid: 1 }));
+    data.orders = Array.from({ length: 501 }, () => ({ closerUid: 'me', updatedAt: start, payments: [{ verified: true, verifiedAt: start, amount: 2 }] }));
+    data.kpi_daily = Array.from({ length: 350 }, (_, i) => ({ ...days[0], uid: 'staff' + i }));
+    data.payroll_statements = Array.from({ length: 50 }, (_, i) => ({ uid: 'staff' + i, cycleKey: cycle, snapshot: { kpi: { score: 70 } } }));
+    const volume = await loadToday(db as never, viewer, now, deps);
+    assert.equal(volume.cycle.collected, 1503, '501 tasks and orders paginate without losing money');
+    assert.equal(volume.sources.daily.available, true, '50 staff × 7 days fits the weekly read');
+    assert.equal(volume.sources.rank.available, true, '50 historical accounts fit ranking');
+    data.tasks[0].payment1Urls = ['receipt']; data.tasks[0].linkedSmsPaymentId = 'bank';
+    assert.equal((await loadToday(db as never, viewer, now, deps)).cycle.collected, 1503, 'Receipt plus linked SMS is a normal verified payment');
+    data.tasks[0].financialTotal = 0.5;
+    assert.equal((await loadToday(db as never, viewer, now, deps)).cycle.collected, 1502, 'Payment exceeding task total waits for review');
+    data.kpi_sale_reviews = [{ cycleKey: cycle, uid: 'me', kind: 'task', id: '0', decision: 'include' }];
+    assert.equal((await loadToday(db as never, viewer, now, deps)).cycle.collected, 1503, 'Owner confirmation restores exactly one sale');
+  } finally {
+    data.tasks = savedVolume.tasks; data.orders = savedVolume.orders; data.kpi_daily = savedVolume.daily; data.payroll_statements = savedVolume.cards; data.kpi_sale_reviews = [];
+  }
   const denied = await loadToday(db as never, { ...admin, access: { role: 'admin', revokes: ['orders.manageStatus'] } }, now, deps);
   assert.ok(!denied.decisions.some(d => d.href === '/dashboard/orders'));
 
@@ -183,7 +208,7 @@ async function main() {
   const orders = rows([{ closerUid: 'colleague-alpha', customer: { phone: '+201000000000' }, payments: [{ verified: true, verifiedAt: start, amount: 500 }] }]);
   const bounds = { startMs: start, endMs: start + 86400000 };
   assert.equal(statementCollected(tasks, orders, bounds, 'me'), 123);
-  assert.equal(statementCollected(tasks, orders, bounds, 'colleague-alpha'), 500);
+  assert.equal(statementCollected(tasks, orders, bounds, 'colleague-alpha'), 0);
 
   const windowStart = now - 86400000;
   data.whatsapp_conversations = [
@@ -199,13 +224,59 @@ async function main() {
   assert.deepEqual([waitingTeam.waiting, waitingTeam.olderWaiting, waitingTeam.unassigned, waitingTeam.aiWaiting], [1, 2, 1, 1]);
   const waitingOwn = await loadToday(db as never, viewer, now, deps);
   assert.deepEqual([waitingOwn.waiting, waitingOwn.olderWaiting, waitingOwn.unassigned, waitingOwn.aiWaiting], [1, 1, null, null]);
+  assert.equal(waitingTeam.oldestWaitSec, (now - windowStart + 2) / 1000);
+  assert.equal(waitingOwn.oldestWaitSec, (now - windowStart + 1) / 1000);
+  const savedWaiting = data.whatsapp_conversations;
+  const oldestAt = windowStart - 3 * 86400000;
+  data.whatsapp_conversations = [
+    { ...savedWaiting[0], lastMessageAt: now - 16 * 3600000 },
+    ...Array.from({ length: 321 }, (_, i) => ({ ...savedWaiting[0], lastMessageAt: oldestAt - i * 1000 })),
+  ];
+  reads.length = 0;
+  const backlog = await loadToday(db as never, admin, now, deps);
+  assert.equal(backlog.olderWaiting, 321);
+  assert.equal(backlog.oldestWaitSec, (now - oldestAt) / 1000 + 320);
+  const indexes = JSON.parse(readFileSync('firestore.indexes.json', 'utf8')).indexes as { collectionGroup: string; queryScope: string; fields: { fieldPath: string; order: string }[] }[];
+  const assertOldestQueries = (older: boolean, personal: boolean) => {
+    const queries = reads.filter(r => r.collection.endsWith('conversations') && !r.count);
+    assert.equal(queries.length, 4);
+    for (const q of queries) {
+      assert.equal(q.limit, 1);
+      assert.deepEqual(q.order, [['lastMessageAt', 'asc']]);
+      assert.ok(q.filters.some(f => f[0] === 'lastMessageAt' && f[1] === (older && q.collection === 'whatsapp_conversations' ? '<' : '>=') && (f[2] as { toMillis(): number }).toMillis() === windowStart));
+      assert.ok(q.filters.some(f => f[0] === 'status' && f[2] === 'active'));
+      assert.ok(q.filters.some(f => f[0] === 'lastMessageDirection' && f[2] === 'inbound'));
+      assert.ok(q.filters.some(f => f[0] === 'assignedToAi' && f[2] === false));
+      assert.ok(q.filters.some(f => f[0] === 'assignedModerator' && f[1] === (personal ? '==' : 'not-in')));
+      const fields = ['status', 'lastMessageDirection', 'assignedToAi', ...(personal ? ['assignedModerator', 'lastMessageAt'] : ['lastMessageAt', 'assignedModerator'])];
+      assert.ok(indexes.some(index => index.collectionGroup === q.collection && index.queryScope === 'COLLECTION'
+        && JSON.stringify(index.fields.map(f => f.fieldPath)) === JSON.stringify(fields) && index.fields.every(f => f.order === 'ASCENDING')), 'oldest query must have a matching index: ' + q.collection);
+    }
+  };
+  assertOldestQueries(true, false);
+  reads.length = 0;
+  assert.equal((await loadToday(db as never, viewer, now, deps)).oldestWaitSec, backlog.oldestWaitSec);
+  assertOldestQueries(true, true);
+  data.whatsapp_conversations = [savedWaiting[0]];
+  reads.length = 0;
+  assert.equal((await loadToday(db as never, viewer, now, deps)).oldestWaitSec, 86400, 'window boundary uses the recent family');
+  assertOldestQueries(false, true);
+  data.whatsapp_conversations = savedWaiting;
   const savedError = console.error;
   console.error = () => {};
   try {
+    failOldest = true;
+    const oldestFailure = await loadToday(db as never, admin, now, deps);
+    assert.equal(oldestFailure.oldestWaitSec, null);
+    assert.deepEqual(oldestFailure.sources.oldest, { available: false, reason: 'source_failed' });
+    assert.equal(oldestFailure.sources.waiting.available, true);
+    assert.equal(oldestFailure.sources.olderWaiting.available, true);
+    failOldest = false;
     for (const source of ['olderWaiting', 'unassigned', 'aiWaiting']) {
       countFailures.add(source);
       const isolated = await loadToday(db as never, admin, now, deps);
       assert.equal(isolated.sources[source].available, false);
+      if (source === 'olderWaiting') assert.equal(isolated.sources.oldest.available, false, 'unknown older count must not display a recent-only oldest');
       for (const other of ['waiting', 'olderWaiting', 'unassigned', 'aiWaiting'].filter(s => s !== source))
         assert.equal(isolated.sources[other].available, true);
       countFailures.clear();

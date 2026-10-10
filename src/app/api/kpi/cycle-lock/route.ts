@@ -30,7 +30,7 @@ export async function POST(req: Request) {
       const statements = await Promise.all(shared.users.docs.map(d => statementSources(cycle, d.id, shared)));
       const performanceSources = await loadPerformanceSources(cycle);
       const team = teamPerformance(cycle, performanceSources);
-      return { statements: statements.map(s => ({ ...s, rank: team.find(m => m.uid === s.uid)?.rank ?? null })),
+      return { saleLines: shared.allSales, statements: statements.map(s => ({ ...s, rank: team.find(m => m.uid === s.uid)?.rank ?? null })),
         moderators: shared.users.docs.map(d => ({ uid: d.id, name: d.data().name ?? d.id, payrollPolicyVersion: d.data().payrollPolicyVersion ?? null })),
         performanceSources, team, report: await cycleReport(cycle, { uid: viewer.uid, role: 'admin' }), policyVersionId: shared.policy.id };
     });
