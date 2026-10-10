@@ -5,6 +5,7 @@ import { useState, useEffect } from 'react';
 import { useUser } from '@/firebase';
 import { useRouter } from 'next/navigation';
 import { Loader2, Sparkles, Users, Clock, Plus, Trash2, ArrowRight } from 'lucide-react';
+import { PageHeader, Section, fmtNumber } from '@/components/ds';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
@@ -248,39 +249,38 @@ export default function WhatsAppSettingsPage() {
   }
 
   return (
-    <div className="max-w-2xl mx-auto p-4 md:p-6 space-y-6" dir="rtl">
+    <div className="max-w-3xl mx-auto p-4 md:p-6 space-y-6 text-text" dir="rtl">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <Sparkles className="h-6 w-6 text-purple-500" />
-          <h1 className="text-xl font-bold">إعدادات واتساب</h1>
-        </div>
-        <div className="flex items-center gap-2">
-          <Link href="/dashboard/whatsapp/experiment">
-            <Button variant="outline" size="sm" className="gap-2">
+      <div className="relative [&_h1]:ps-9">
+        <Sparkles className="absolute start-0 top-1 h-6 w-6 text-primary" />
+        <PageHeader title="إعدادات واتساب" actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href="/dashboard/whatsapp/experiment">
+              <Button variant="outline" size="sm" className="border-border bg-surface text-text gap-2">
               🧪 تجربة الـAI
-            </Button>
-          </Link>
-          <Link href="/dashboard/whatsapp">
-            <Button variant="outline" size="sm" className="gap-2">
-              <ArrowRight className="h-4 w-4" />
+              </Button>
+            </Link>
+            <Link href="/dashboard/whatsapp">
+              <Button variant="outline" size="sm" className="border-border bg-surface text-text gap-2">
+                <ArrowRight className="h-4 w-4" />
               العودة للمحادثات
-            </Button>
-          </Link>
-        </div>
+              </Button>
+            </Link>
+          </div>
+        } />
       </div>
 
       {/* 🌙 Night-shift command center — the owner's one-glance control over AI autonomy.
           Everything here already existed as scattered Firestore fields; this card is the
           single place to see WHO answers right now and flip each capability instantly. */}
-      <div className="bg-white dark:bg-slate-950 rounded-xl border-2 border-indigo-200 dark:border-indigo-900 p-5 space-y-4">
-        <div className="flex items-center justify-between">
+      <div className="rounded-2xl border border-primary/30 bg-surface p-5 space-y-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-semibold text-base">🌙 قيادة الشيفت المسائي</h2>
           <span
             className={`text-xs px-2.5 py-1 rounded-full font-medium ${
               liveStatus.aiCoversNow
-                ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300'
-                : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                ? 'bg-primary/10 text-primary border border-primary/20'
+                : 'bg-success/10 text-success border border-success/20'
             }`}
           >
             {liveStatus.aiCoversNow ? '🤖 الـ AI مستلم دلوقتي' : '👥 الفريق مستلم دلوقتي'}
@@ -291,10 +291,10 @@ export default function WhatsAppSettingsPage() {
         {/* WORKING HOURS — the master "when does the AI answer at all" control.
             Presets on top because the owner thinks in shifts, not in cron windows;
             the raw times stay available underneath for anything in between. */}
-        <div className="py-3 border-b border-slate-100 dark:border-slate-800 space-y-3">
+        <div className="py-3 border-b border-border space-y-3">
           <div>
             <p className="text-sm font-medium">🕐 مواعيد تشغيل الـ AI</p>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-text-muted">
               بره المواعيد دي الـ AI مايردش خالص على أي محادثة — الرسايل بتستنى موظف
             </p>
           </div>
@@ -310,35 +310,35 @@ export default function WhatsAppSettingsPage() {
                 type="button"
                 disabled={settingsLoading || !aiEnabled}
                 onClick={() => applySchedulePreset(opt.key)}
-                className={`rounded-lg border-2 px-2 py-2.5 text-center transition disabled:opacity-50 ${
+                className={`rounded-xl p-3 text-center transition disabled:opacity-50 ${
                   schedulePreset === opt.key
-                    ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/40'
-                    : 'border-slate-200 dark:border-slate-800 hover:border-indigo-300'
+                    ? 'border-2 border-primary bg-primary/10 text-primary'
+                    : 'border border-border bg-surface text-text hover:border-primary/40'
                 }`}
               >
                 <span className="block text-xs font-semibold">{opt.label}</span>
-                <span className="block text-[10px] text-muted-foreground mt-0.5">{opt.sub}</span>
+                <span className="block text-[10px] text-text-muted mt-0.5">{opt.sub}</span>
               </button>
             ))}
           </div>
 
           {schedulePreset !== 'all' && (
-            <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3 space-y-3 bg-slate-50/60 dark:bg-slate-900/20">
-              <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-lg border border-border p-3 space-y-3 bg-surface">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-medium">من الساعة</label>
-                  <Input type="time" value={aiScheduleStart} onChange={(e) => setAiScheduleStart(e.target.value)} className="h-8 text-sm mt-1" dir="ltr" />
+                  <Input type="time" value={aiScheduleStart} onChange={(e) => setAiScheduleStart(e.target.value)} className="min-w-0 border-border bg-surface text-text h-8 text-sm mt-1" dir="ltr" />
                 </div>
                 <div>
                   <label className="text-xs font-medium">إلى الساعة</label>
-                  <Input type="time" value={aiScheduleEnd} onChange={(e) => setAiScheduleEnd(e.target.value)} className="h-8 text-sm mt-1" dir="ltr" />
+                  <Input type="time" value={aiScheduleEnd} onChange={(e) => setAiScheduleEnd(e.target.value)} className="min-w-0 border-border bg-surface text-text h-8 text-sm mt-1" dir="ltr" />
                 </div>
               </div>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-[11px] text-text-muted">
                 لو وقت النهاية أصغر من البداية، الفترة بتعدّي نص الليل عادي (زي 16:00 → 08:00).
                 التوقيت: {aiScheduleTimezone || 'Africa/Cairo'}.
               </p>
-              <Button size="sm" className="w-full h-9 text-sm" disabled={settingsLoading} onClick={saveAiSchedule}>
+              <Button size="sm" className="bg-primary text-primary-foreground hover:bg-primary/90 w-full h-9 text-sm" disabled={settingsLoading} onClick={saveAiSchedule}>
                 حفظ المواعيد
               </Button>
             </div>
@@ -349,8 +349,8 @@ export default function WhatsAppSettingsPage() {
               the schedule forbids from speaking, the customer gets nothing at all — and nothing
               in the logs looks broken. Warn before that combination can be saved by accident. */}
           {schedulePreset !== 'all' && eveningAiEnabled && !isHourInWindow('20:00', aiScheduleStart, aiScheduleEnd) && (
-            <div className="rounded-lg border-2 border-amber-300 bg-amber-50 dark:bg-amber-950/30 dark:border-amber-800 px-3 py-2.5">
-              <p className="text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+            <div className="rounded-xl border border-warning/40 bg-warning/10 p-4 text-xs text-warning leading-relaxed">
+              <p className="text-xs text-warning leading-relaxed">
                 ⚠️ <span className="font-semibold">تعارض:</span> «استلام الشيفت المسائي» شغال، بس مواعيد التشغيل
                 ({aiScheduleStart} → {aiScheduleEnd}) مش شاملة المساء. يعني الـ AI هياخد محادثات المساء
                 <span className="font-semibold"> ومايردش عليها</span> — العميل هيستنى من غير أي رد.
@@ -360,36 +360,36 @@ export default function WhatsAppSettingsPage() {
             </div>
           )}
 
-          <div className="flex items-center justify-between rounded-md border border-dashed px-3 py-2">
-            <p className="text-xs text-muted-foreground">
+          <div className="flex items-center justify-between gap-3 rounded-md border border-border border-dashed px-3 py-2">
+            <p className="text-xs text-text-muted">
               {schedulePreset === 'all'
                 ? 'الـ AI متاح على مدار اليوم'
                 : `الـ AI بيرد من ${aiScheduleStart} لـ ${aiScheduleEnd}`}
             </p>
-            <span className={`text-xs font-semibold px-2 py-1 rounded ${scheduleActiveNow ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300' : 'bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'}`}>
+            <span className={`text-xs font-semibold px-2 py-1 rounded ${scheduleActiveNow ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger'}`}>
               {scheduleActiveNow ? 'شغال دلوقتي ✓' : 'مقفول دلوقتي'}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center justify-between py-3 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-3 py-3 border-b border-border">
           <div>
             <p className="text-sm font-medium">استلام الشيفت المسائي (4م → 12م)</p>
-            <p className="text-xs text-muted-foreground">لما مفيش مودريتور مسائي، المحادثات الجديدة تروح للـ AI بدل ما تتساب من غير رد</p>
+            <p className="text-xs text-text-muted">لما مفيش مودريتور مسائي، المحادثات الجديدة تروح للـ AI بدل ما تتساب من غير رد</p>
           </div>
-          <Switch
+          <Switch className="shrink-0 data-[state=unchecked]:bg-border"
             checked={eveningAiEnabled}
             onCheckedChange={(v) => toggleSetting('eveningAiEnabled', v)}
             disabled={settingsLoading || !aiEnabled}
           />
         </div>
 
-        <div className="flex items-center justify-between py-3 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-3 py-3 border-b border-border">
           <div>
             <p className="text-sm font-medium">البيع الليلي الأوتوماتيكي 💰</p>
-            <p className="text-xs text-muted-foreground">إيصال موثوق من عميل جديد يفتح التاسك والبيع تلقائيًا — إيقافه يرجّع كل الإيصالات لمراجعة الصبح</p>
+            <p className="text-xs text-text-muted">إيصال موثوق من عميل جديد يفتح التاسك والبيع تلقائيًا — إيقافه يرجّع كل الإيصالات لمراجعة الصبح</p>
           </div>
-          <Switch
+          <Switch className="shrink-0 data-[state=unchecked]:bg-border"
             checked={nightSaleEnabled}
             onCheckedChange={(v) => toggleSetting('nightSaleEnabled', v)}
             disabled={settingsLoading || !aiEnabled}
@@ -399,22 +399,22 @@ export default function WhatsAppSettingsPage() {
         {gatewayBrands.length > 0 && (
           <div className="space-y-1 pt-1">
             <p className="text-sm font-medium">أرقام البوابة (WAHA)</p>
-            <p className="text-xs text-muted-foreground pb-2">الإرسال التلقائي شغال جوّا نافذة الشيفت بس (4م→8ص) وبحد 80 رسالة/رقم/يوم</p>
+            <p className="text-xs text-text-muted pb-2">الإرسال التلقائي شغال جوّا نافذة الشيفت بس (4م→8ص) وبحد 80 رسالة/رقم/يوم</p>
             {gatewayBrands.map((b) => (
-              <div key={b.id} className="flex items-center justify-between py-2 border-t border-slate-100 dark:border-slate-800">
+              <div key={b.id} className="flex flex-wrap items-center justify-between gap-3 py-2 border-t border-border">
                 <p className="text-sm">{b.label}</p>
                 <div className="flex items-center gap-4">
-                  <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <label className="flex items-center gap-1.5 text-xs text-text-muted">
                     اقتراحات
-                    <Switch
+                    <Switch className="shrink-0 data-[state=unchecked]:bg-border"
                       checked={b.aiEnabled}
                       onCheckedChange={(v) => toggleGatewayBrand(b.id, 'aiEnabled', v)}
                       disabled={settingsLoading}
                     />
                   </label>
-                  <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <label className="flex items-center gap-1.5 text-xs text-text-muted">
                     إرسال تلقائي
-                    <Switch
+                    <Switch className="shrink-0 data-[state=unchecked]:bg-border"
                       checked={b.autoSendEnabled}
                       onCheckedChange={(v) => toggleGatewayBrand(b.id, 'autoSendEnabled', v)}
                       disabled={settingsLoading || !b.aiEnabled}
@@ -428,30 +428,27 @@ export default function WhatsAppSettingsPage() {
       </div>
 
       {/* AI Settings Card */}
-      <div className="bg-white dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-5">
-        <div className="flex items-center gap-2">
-          <Sparkles className="h-5 w-5 text-purple-500" />
-          <h2 className="font-semibold text-base">إعدادات الذكاء الاصطناعي</h2>
-        </div>
+      <Section title="إعدادات الذكاء الاصطناعي" className="relative [&>h2]:ps-7 bg-surface rounded-xl border border-border p-5 space-y-5">
+        <Sparkles className="absolute start-5 top-5 h-5 w-5 text-primary !mt-0" />
 
-        <div className="flex items-center justify-between py-3 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-3 py-3 border-b border-border">
           <div>
             <p className="text-sm font-medium">تفعيل AI</p>
-            <p className="text-xs text-muted-foreground">اقتراح ردود ذكية تلقائياً</p>
+            <p className="text-xs text-text-muted">اقتراح ردود ذكية تلقائياً</p>
           </div>
-          <Switch
+          <Switch className="shrink-0 data-[state=unchecked]:bg-border"
             checked={aiEnabled}
             onCheckedChange={(v) => toggleSetting('aiEnabled', v)}
             disabled={settingsLoading}
           />
         </div>
 
-        <div className="flex items-center justify-between py-3 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-3 py-3 border-b border-border">
           <div>
             <p className="text-sm font-medium">إرسال تلقائي</p>
-            <p className="text-xs text-muted-foreground">إرسال الردود عالية الثقة تلقائياً</p>
+            <p className="text-xs text-text-muted">إرسال الردود عالية الثقة تلقائياً</p>
           </div>
-          <Switch
+          <Switch className="shrink-0 data-[state=unchecked]:bg-border"
             checked={autoSendEnabled}
             onCheckedChange={(v) => toggleSetting('autoSendEnabled', v)}
             disabled={settingsLoading || !aiEnabled}
@@ -462,8 +459,8 @@ export default function WhatsAppSettingsPage() {
             It was duplicated here as a bare toggle + time inputs; two controls writing the same
             three Firestore fields is how a setting ends up disagreeing with itself. */}
         <div className="pt-1">
-          <div className="rounded-lg border border-dashed border-slate-200 dark:border-slate-800 px-3 py-2.5">
-            <p className="text-xs text-muted-foreground">
+          <div className="rounded-lg border border-dashed border-border px-3 py-2.5">
+            <p className="text-xs text-text-muted">
               🕐 مواعيد تشغيل الـ AI موجودة فوق في كارت <span className="font-semibold">قيادة الشيفت المسائي</span> —
               حاليًا: {schedulePreset === 'all' ? 'طول اليوم' : `من ${aiScheduleStart} لـ ${aiScheduleEnd}`}
             </p>
@@ -478,30 +475,27 @@ export default function WhatsAppSettingsPage() {
                   onChange={(e) => setAiScheduleTimezone(e.target.value)}
                   placeholder="Africa/Cairo"
                   dir="ltr"
-                  className="h-8 text-sm"
+                  className="min-w-0 border-border bg-surface text-text h-8 text-sm"
                 />
-                <Button size="sm" variant="outline" className="h-8 text-xs shrink-0" disabled={settingsLoading} onClick={saveAiSchedule}>
+                <Button size="sm" variant="outline" className="border-border bg-surface text-text h-8 text-xs shrink-0" disabled={settingsLoading} onClick={saveAiSchedule}>
                   حفظ
                 </Button>
               </div>
             </div>
           )}
         </div>
-      </div>
+      </Section>
 
       {/* Distribution Settings Card */}
-      <div className="bg-white dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-5">
-        <div className="flex items-center gap-2">
-          <Users className="h-5 w-5 text-blue-500" />
-          <h2 className="font-semibold text-base">التوزيع الذكي</h2>
-        </div>
+      <Section title="التوزيع الذكي" className="relative [&>h2]:ps-7 bg-surface rounded-xl border border-border p-5 space-y-5">
+        <Users className="absolute start-5 top-5 h-5 w-5 text-info !mt-0" />
 
-        <div className="flex items-center justify-between py-3 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-3 py-3 border-b border-border">
           <div>
             <p className="text-sm font-medium">تفعيل التوزيع</p>
-            <p className="text-xs text-muted-foreground">توزيع المحادثات تلقائياً على المشرفين</p>
+            <p className="text-xs text-text-muted">توزيع المحادثات تلقائياً على المشرفين</p>
           </div>
-          <Switch
+          <Switch className="shrink-0 data-[state=unchecked]:bg-border"
             checked={distributionEnabled}
             onCheckedChange={(v) => toggleSetting('distributionEnabled', v)}
             disabled={settingsLoading}
@@ -510,17 +504,17 @@ export default function WhatsAppSettingsPage() {
 
         {distributionEnabled && (
           <>
-            <div className="py-3 border-b border-slate-100 dark:border-slate-800">
+            <div className="py-3 border-b border-border">
               <p className="text-sm font-medium mb-2">طريقة التوزيع</p>
               <Select
                 value={distributionMode}
                 onValueChange={(v) => toggleSetting('distributionMode', v)}
                 disabled={settingsLoading}
               >
-                <SelectTrigger className="h-9 text-sm">
+                <SelectTrigger className="min-w-0 border-border bg-surface text-text h-9 text-sm">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="min-w-0 border-border bg-surface text-text">
                   <SelectItem value="load_based">حسب الحمل (الأقل شغلاً)</SelectItem>
                   <SelectItem value="round_robin">بالتناوب</SelectItem>
                   <SelectItem value="hybrid">🤖 هجين (AI + مودريتور)</SelectItem>
@@ -529,22 +523,22 @@ export default function WhatsAppSettingsPage() {
             </div>
 
             {distributionMode === 'hybrid' && (
-              <div className="space-y-4 bg-violet-50 dark:bg-violet-900/10 rounded-lg p-4 border border-violet-200 dark:border-violet-800">
-                <p className="text-sm text-violet-700 dark:text-violet-300 font-semibold">⚙️ إعدادات الوضع الهجين</p>
-                <div className="flex items-center justify-between">
+              <div className="rounded-xl border border-primary/20 bg-primary/5 p-4 space-y-4">
+                <p className="text-sm text-primary font-semibold">⚙️ إعدادات الوضع الهجين</p>
+                <div className="flex items-center justify-between gap-3">
                   <div>
                     <p className="text-sm font-medium">تضمين AI في الدورة</p>
-                    <p className="text-xs text-muted-foreground">AI يرد على رسائل بالتناوب مع المودريتور</p>
+                    <p className="text-xs text-text-muted">AI يرد على رسائل بالتناوب مع المودريتور</p>
                   </div>
-                  <Switch
+                  <Switch className="shrink-0 data-[state=unchecked]:bg-border"
                     checked={hybridIncludeAi}
                     onCheckedChange={(v) => toggleSetting('hybridIncludeAi', v)}
                     disabled={settingsLoading}
                   />
                 </div>
                 <div>
-                  <p className="text-sm font-medium mb-1">حد الثقة الأدنى للرد ({Math.round(hybridAiConfidenceThreshold * 100)}%)</p>
-                  <p className="text-xs text-muted-foreground mb-3">AI يرد تلقائي فقط لو الثقة أعلى من الحد</p>
+                  <p className="text-sm font-medium mb-1">حد الثقة الأدنى للرد ({fmtNumber(Math.round(hybridAiConfidenceThreshold * 100))}%)</p>
+                  <p className="text-xs text-text-muted mb-3">AI يرد تلقائي فقط لو الثقة أعلى من الحد</p>
                   <input
                     type="range"
                     min="0.3"
@@ -553,9 +547,9 @@ export default function WhatsAppSettingsPage() {
                     value={hybridAiConfidenceThreshold}
                     onChange={(e) => toggleSetting('hybridAiConfidenceThreshold', parseFloat(e.target.value))}
                     disabled={settingsLoading}
-                    className="w-full h-2 bg-violet-200 rounded-lg appearance-none cursor-pointer dark:bg-violet-700"
+                    className="w-full h-2 bg-border accent-primary rounded-lg cursor-pointer"
                   />
-                  <div className="flex justify-between text-xs text-muted-foreground mt-1">
+                  <div className="flex justify-between text-xs text-text-muted mt-1">
                     <span>30%</span>
                     <span>60%</span>
                     <span>90%</span>
@@ -565,21 +559,18 @@ export default function WhatsAppSettingsPage() {
             )}
           </>
         )}
-      </div>
+      </Section>
 
       {/* Follow-Up Settings Card */}
-      <div className="bg-white dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-5">
-        <div className="flex items-center gap-2">
-          <Clock className="h-5 w-5 text-amber-500" />
-          <h2 className="font-semibold text-base">متابعة تلقائية (يفكر)</h2>
-        </div>
+      <Section title="متابعة تلقائية (يفكر)" className="relative [&>h2]:ps-7 bg-surface rounded-xl border border-border p-5 space-y-5">
+        <Clock className="absolute start-5 top-5 h-5 w-5 text-warning !mt-0" />
 
-        <div className="flex items-center justify-between py-3 border-b border-slate-100 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-3 py-3 border-b border-border">
           <div>
             <p className="text-sm font-medium">تفعيل المتابعة</p>
-            <p className="text-xs text-muted-foreground">إرسال رسائل تلقائية للعملاء في مرحلة &quot;يفكر&quot;</p>
+            <p className="text-xs text-text-muted">إرسال رسائل تلقائية للعملاء في مرحلة &quot;يفكر&quot;</p>
           </div>
-          <Switch
+          <Switch className="shrink-0 data-[state=unchecked]:bg-border"
             checked={followUpEnabled}
             onCheckedChange={async (v) => {
               setFollowUpEnabled(v);
@@ -600,14 +591,14 @@ export default function WhatsAppSettingsPage() {
         {followUpEnabled && (
           <div className="space-y-4">
             {followUps.map((fu, idx) => (
-              <div key={idx} className="border rounded-lg p-4 space-y-3 bg-muted/30">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium">رسالة {idx + 1}</span>
+              <div key={idx} className="border border-border rounded-lg p-4 space-y-3 bg-surface">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-sm font-medium">رسالة {fmtNumber(idx + 1)}</span>
                   {followUps.length > 1 && (
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="h-7 w-7 text-red-500"
+                      className="h-7 w-7 text-danger"
                       onClick={() => {
                         const updated = followUps.filter((_, i) => i !== idx);
                         setFollowUps(updated);
@@ -618,11 +609,11 @@ export default function WhatsAppSettingsPage() {
                   )}
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs text-muted-foreground shrink-0">بعد</span>
+                  <span className="text-xs text-text-muted shrink-0">بعد</span>
                   <Input
                     type="number"
                     min={1}
-                    className="h-8 text-sm w-20"
+                    className="min-w-0 border-border bg-surface text-text h-8 text-sm w-20"
                     value={fu.delayHours}
                     onChange={(e) => {
                       const updated = [...followUps];
@@ -630,10 +621,10 @@ export default function WhatsAppSettingsPage() {
                       setFollowUps(updated);
                     }}
                   />
-                  <span className="text-xs text-muted-foreground">ساعة</span>
+                  <span className="text-xs text-text-muted">ساعة</span>
                 </div>
                 <Textarea
-                  className="text-sm min-h-[80px] resize-none"
+                  className="min-w-0 border-border bg-surface text-text text-sm min-h-[80px] resize-none"
                   placeholder="نص الرسالة..."
                   value={fu.message}
                   onChange={(e) => {
@@ -648,15 +639,15 @@ export default function WhatsAppSettingsPage() {
               <Button
                 variant="outline"
                 size="sm"
-                className="w-full h-8 text-sm"
+                className="border-border bg-surface text-text w-full h-8 text-sm"
                 onClick={() => setFollowUps([...followUps, { delayHours: 120, message: '' }])}
               >
-                <Plus className="h-3.5 w-3.5 ml-1" /> إضافة رسالة
+                <Plus className="h-3.5 w-3.5 ms-1" /> إضافة رسالة
               </Button>
             )}
             <Button
               size="sm"
-              className="w-full h-9 text-sm"
+              className="bg-primary text-primary-foreground hover:bg-primary/90 w-full h-9 text-sm"
               disabled={settingsLoading}
               onClick={async () => {
                 setSettingsLoading(true);
@@ -676,26 +667,23 @@ export default function WhatsAppSettingsPage() {
             </Button>
           </div>
         )}
-      </div>
+      </Section>
 
       {/* AI Memory / Custom Instructions Card */}
-      <div className="bg-white dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <Sparkles className="h-5 w-5 text-purple-500" />
-          <h2 className="font-semibold text-base">ذاكرة الـ AI</h2>
-        </div>
-        <p className="text-xs text-muted-foreground">
+      <Section title="ذاكرة الـ AI" className="relative [&>h2]:ps-7 bg-surface rounded-xl border border-border p-5 space-y-4">
+        <Sparkles className="absolute start-5 top-5 h-5 w-5 text-primary !mt-0" />
+        <p className="text-xs text-text-muted">
           أضف معلومات وتعليمات إضافية للذكاء الاصطناعي (عروض، تفاصيل خدمات، سياسات...)
         </p>
         <Textarea
-          className="text-sm min-h-[140px] resize-none"
+          className="min-w-0 border-border bg-surface text-text text-sm min-h-[140px] resize-none"
           placeholder="مثال: حالياً بنقدم رصيد مجاني 100 جنيه لكل عميل جديد يسجل على الموقع..."
           value={customInstructions}
           onChange={(e) => setCustomInstructions(e.target.value)}
         />
         <Button
           size="sm"
-          className="w-full h-9 text-sm"
+          className="bg-primary text-primary-foreground hover:bg-primary/90 w-full h-9 text-sm"
           disabled={settingsLoading}
           onClick={async () => {
             setSettingsLoading(true);
@@ -711,26 +699,23 @@ export default function WhatsAppSettingsPage() {
         >
           حفظ ذاكرة الـ AI
         </Button>
-      </div>
+      </Section>
 
       {/* Delivery Policy Card */}
-      <div className="bg-white dark:bg-slate-950 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <span className="text-lg">📋</span>
-          <h2 className="font-semibold text-base">سياسة التسليم التلقائية</h2>
-        </div>
-        <div className="flex items-center justify-between py-3">
+      <Section title="سياسة التسليم التلقائية" className="relative [&>h2]:ps-7 bg-surface rounded-xl border border-border p-5 space-y-4">
+        <span className="absolute start-5 top-5 text-lg !mt-0">📋</span>
+        <div className="flex items-center justify-between gap-3 py-3">
           <div>
             <p className="text-sm font-medium">إرسال سياسة التسليم بعد البيع</p>
-            <p className="text-xs text-muted-foreground">إرسال تلقائي للعميل بعد تسجيل البيع</p>
+            <p className="text-xs text-text-muted">إرسال تلقائي للعميل بعد تسجيل البيع</p>
           </div>
-          <Switch
+          <Switch className="shrink-0 data-[state=unchecked]:bg-border"
             checked={autoPolicySendEnabled}
             onCheckedChange={(v) => toggleSetting('autoPolicySendEnabled', v)}
             disabled={settingsLoading}
           />
         </div>
-      </div>
+      </Section>
     </div>
   );
 }
