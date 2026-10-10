@@ -1,4 +1,5 @@
 'use client';
+import { Customer360Body } from '@/components/inbox/customer-360-panel';
 import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect } from 'react';
@@ -81,6 +82,8 @@ interface ConversationData {
 }
 
 interface ClientInfoPanelProps {
+  userId?: string;
+  currentOwner?: string;
   conversationId: string | null;
   channel?: WhatsAppChannel;
   /** Consolidated "info drawer" extras passed from ChatPanel (it already holds
@@ -112,7 +115,7 @@ function getStageBadge(stage: string): { label: string; className: string } {
   return stages[stage] || { label: stage, className: 'bg-gray-100 text-gray-700' };
 }
 
-export function ClientInfoPanel({ conversationId, channel = 'cveeez', linkedTaskId, qcScore, source, fromAd }: ClientInfoPanelProps) {
+export function ClientInfoPanel({ conversationId, channel = 'cveeez', linkedTaskId, qcScore, source, fromAd, userId, currentOwner }: ClientInfoPanelProps) {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [client, setClient] = useState<ClientData | null>(null);
@@ -148,11 +151,15 @@ export function ClientInfoPanel({ conversationId, channel = 'cveeez', linkedTask
       </SheetTrigger>
       <SheetContent
         side="left"
-        className="w-full max-w-[100vw] sm:max-w-[380px] md:max-w-[380px] overflow-y-auto"
+        className="w-full max-w-[100vw] sm:max-w-[380px] md:max-w-[380px] overflow-y-auto bg-surface border-border text-foreground"
       >
-        <SheetHeader>
+        <SheetHeader className="pr-8">
           <SheetTitle className="text-right md:text-left">بيانات العميل</SheetTitle>
         </SheetHeader>
+
+        {open && conversationId && (
+          <Customer360Body embedded conversationId={conversationId} channel={channel} currentOwner={currentOwner || 'غير معين'} userId={userId} />
+        )}
 
         {loading ? (
           <div className="space-y-4 mt-4">

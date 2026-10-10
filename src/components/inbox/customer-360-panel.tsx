@@ -13,18 +13,21 @@ const CHANNEL_LABEL: Record<string, string> = { cveeez: 'سيفيز', promptmast
 const STATUS_LABEL: Record<string, string> = { pending: 'مستنية', new: 'جديدة', in_progress: 'شغالة', review: 'مراجعة', revision: 'تعديل', completed: 'خلصت', done: 'خلصت', delivered: 'اتسلّمت', cancelled: 'ملغية', confirmed: 'اتأكد', shipped: 'اتشحن', returned: 'مرتجع' };
 const DONE = new Set(['completed', 'done', 'delivered']);
 
-export function Customer360Panel({ conversationId, channel, currentOwner, userId }: { conversationId: string; channel: WhatsAppChannel; currentOwner: string; userId: string }) {
-  const [collapsed, setCollapsed] = useState(true);
-  const [ready, setReady] = useState(false);
+export interface Customer360BodyProps {
+  conversationId: string;
+  channel: WhatsAppChannel;
+  currentOwner: string;
+  userId?: string;
+  onClose?: () => void;
+  embedded?: boolean;
+}
+
+export function Customer360Body({ conversationId, channel, currentOwner, userId, embedded }: Customer360BodyProps) {
   const [data, setData] = useState<Customer360Data | null>(null);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
   useEffect(() => {
-    try { setCollapsed(localStorage.getItem('inbox_c360_collapsed') === 'true'); } catch { setCollapsed(false); }
-    setReady(true);
-  }, []);
-  useEffect(() => {
-    if (!ready || collapsed || !conversationId) return;
+    if (!conversationId) return;
     const controller = new AbortController();
     setData(null); setError('');
     apiFetch(`/api/inbox/customer-360?conversationId=${encodeURIComponent(conversationId)}&channel=${channel}`, { signal: controller.signal })
@@ -32,20 +35,14 @@ export function Customer360Panel({ conversationId, channel, currentOwner, userId
       .then(d => { if (!controller.signal.aborted) setData(d); })
       .catch(() => { if (!controller.signal.aborted) setError('تعذر عرض بيانات العميل'); });
     return () => controller.abort();
-  }, [conversationId, channel, collapsed, ready]);
-  const toggle = () => setCollapsed(v => { try { localStorage.setItem('inbox_c360_collapsed', String(!v)); } catch { /* Storage unavailable. */ } return !v; });
+  }, [conversationId, channel]);
   const state = (available: boolean, count: number, noPhone = false) => !available ? 'البيانات غير متاحة حالياً' : count ? null : noPhone ? 'لا يوجد رقم هاتف مرتبط' : 'لا توجد بيانات';
-  const notes = <InternalNotes conversationId={conversationId} channel={channel} userId={userId} />;
+  const notes = userId ? <InternalNotes conversationId={conversationId} channel={channel} userId={userId} /> : undefined;
   const card = 'rounded-2xl border border-border bg-background p-3 space-y-2';
   const title = (icon: ReactNode, text: ReactNode, extra?: ReactNode) => <div className="flex items-center justify-between gap-2"><h3 className="flex items-center gap-2 text-sm font-bold">{icon}{text}</h3>{extra}</div>;
   const muted = (text: string | null) => text && <p className="text-xs text-text-muted">{text}</p>;
   const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('') || '؟';
-  return <aside dir="rtl" data-ds-redesign aria-label="ملف العميل" className={`${collapsed ? 'w-12' : 'w-[320px]'} h-full shrink-0 border-s border-border bg-surface flex flex-col text-text tabular-nums`}>
-    <header className="flex h-14 items-center justify-between border-b border-border px-3">
-      {!collapsed && <h2 className="text-sm font-bold">ملف العميل</h2>}
-      <Button variant="ghost" size="icon" onClick={toggle} aria-expanded={!collapsed} aria-label={collapsed ? 'عرض ملف العميل' : 'طي ملف العميل'}><PanelLeftOpen size={18} className={collapsed ? '' : 'rotate-180'} /></Button>
-    </header>
-    {!collapsed && <div className="flex-1 overflow-y-auto space-y-3 p-3">
+  return <div dir="rtl" data-ds-redesign className={`${embedded ? '' : 'flex-1 overflow-y-auto '}space-y-3 p-3 text-foreground tabular-nums`}>
       {error ? <p role="alert" className="text-sm text-text-muted">{error}</p> : !data ? <div role="status" aria-label="جاري التحميل" className="space-y-3">{[1, 2, 3, 4].map(n => <div key={n} className="h-24 animate-pulse rounded-2xl bg-primary/10" />)}</div> : <>
         <section className="flex flex-col items-center gap-1 rounded-2xl bg-primary/5 p-4 text-center">
           <span className="flex h-14 w-14 items-center justify-center rounded-full bg-primary text-lg font-bold text-primary-foreground">{initials(data.identity.name)}</span>
@@ -92,6 +89,22 @@ export function Customer360Panel({ conversationId, channel, currentOwner, userId
           {data.notes.recent.map(n => <div key={n.id} className="rounded-xl bg-warning/10 p-2"><p className="line-clamp-3 whitespace-pre-wrap break-words text-sm">{n.text}</p><p className="mt-1 text-xs text-text-muted">{n.author} · {n.createdAt ? fmtDate(n.createdAt) : '—'}</p></div>)}
         </section>
       </>}
-    </div>}
+  </div>;
+}
+
+export function Customer360Panel({ conversationId, channel, currentOwner, userId }: Customer360BodyProps) {
+  const [collapsed, setCollapsed] = useState(true);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    try { setCollapsed(localStorage.getItem('inbox_c360_collapsed') === 'true'); } catch { setCollapsed(false); }
+    setReady(true);
+  }, []);
+  const toggle = () => setCollapsed(v => { try { localStorage.setItem('inbox_c360_collapsed', String(!v)); } catch { /* Storage unavailable. */ } return !v; });
+  return <aside dir="rtl" data-ds-redesign aria-label="ملف العميل" className={`${collapsed ? 'w-12' : 'w-[320px]'} hidden xl:flex h-full shrink-0 border-s border-border bg-surface flex-col text-foreground tabular-nums transition-all`}>
+    <header className="flex h-14 items-center justify-between border-b border-border px-3">
+      {!collapsed && <h2 className="text-sm font-bold">ملف العميل</h2>}
+      <Button variant="ghost" size="icon" onClick={toggle} aria-expanded={!collapsed} aria-label={collapsed ? 'عرض ملف العميل' : 'طي ملف العميل'}><PanelLeftOpen size={18} className={collapsed ? '' : 'rotate-180'} /></Button>
+    </header>
+    {ready && !collapsed && <Customer360Body conversationId={conversationId} channel={channel} currentOwner={currentOwner} userId={userId} />}
   </aside>;
 }

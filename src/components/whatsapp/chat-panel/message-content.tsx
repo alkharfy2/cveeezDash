@@ -46,18 +46,21 @@ const ARABIC_ERRORS: Record<string, string> = {
 };
 const isArabic = (s?: string) => !!s && /[؀-ۿ]/.test(s);
 
-export function StatusIcon({ status }: { status: string }) {
+// `onPrimary`: the staff bubble is the solid primary fill, so grey ticks would vanish — light ticks there,
+// read stays blue and failed stays red (on a white disc so it reads on any bubble).
+export function StatusIcon({ status, onPrimary = false }: { status: string; onPrimary?: boolean }) {
+  const muted = onPrimary ? 'text-primary-foreground/70' : 'text-slate-400';
   switch (status) {
     case 'sent':
-      return <Check className="h-3 w-3 text-slate-400" />;
+      return <Check className={`h-3 w-3 ${muted}`} />;
     case 'delivered':
-      return <CheckCheck className="h-3 w-3 text-slate-400" />;
+      return <CheckCheck className={`h-3 w-3 ${muted}`} />;
     case 'read':
-      return <CheckCheck className="h-3 w-3 text-[#53bdeb]" />;
+      return <CheckCheck className={`h-3 w-3 ${onPrimary ? 'text-sky-300' : 'text-[#53bdeb]'}`} />;
     case 'failed':
-      return <AlertCircle className="h-3 w-3 text-red-500" />;
+      return <AlertCircle className={`h-3 w-3 text-red-500${onPrimary ? ' bg-white rounded-full' : ''}`} />;
     default:
-      return <Clock className="h-3 w-3 text-slate-400" />;
+      return <Clock className={`h-3 w-3 ${muted}`} />;
   }
 }
 

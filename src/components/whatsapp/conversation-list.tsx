@@ -513,8 +513,8 @@ function ConversationListImpl({
 
   if (loading) {
     return (
-      <div className="flex flex-col h-full">
-        <div className="p-3 border-b border-slate-200 dark:border-slate-800">
+      <div data-ds-redesign className="flex flex-col h-full bg-surface text-foreground">
+        <div className="p-3 border-b border-border">
           <Skeleton className="h-9 w-full rounded-md" />
         </div>
         <div className="p-3 space-y-3">
@@ -557,21 +557,21 @@ function ConversationListImpl({
   return (
     <div className="flex flex-col h-full">
       {/* Search + filters toggle */}
-      <div className="p-2 sm:p-3 border-b border-slate-200 dark:border-slate-800 space-y-2">
+      <div className="p-2 sm:p-3 border-b border-border space-y-2">
         <div className="flex items-center gap-2">
           <div className="relative flex-1 min-w-0">
-            <Search className="absolute top-1/2 -translate-y-1/2 start-3 h-4 w-4 text-muted-foreground pointer-events-none" />
+            <Search className="absolute top-1/2 -translate-y-1/2 start-3 h-4 w-4 text-text-muted pointer-events-none" />
             <Input
               placeholder="بحث بالاسم أو الرقم..."
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              className="ps-9 pe-8 h-9 text-sm rounded-lg bg-slate-100/70 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700/80 focus-visible:ring-emerald-500"
+              className="w-full ps-9 pe-8 h-9 text-sm rounded-xl bg-muted/50 border-border text-foreground placeholder:text-text-muted focus-visible:ring-primary/20 focus-visible:border-primary"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => onSearchChange('')}
-                className="absolute top-1/2 -translate-y-1/2 end-2.5 p-1 rounded-full text-muted-foreground hover:text-foreground hover:bg-slate-200/60 dark:hover:bg-slate-700/60 transition-colors"
+                className="absolute top-1/2 -translate-y-1/2 end-2.5 p-1 rounded-full text-text-muted hover:text-foreground hover:bg-muted/50 transition-colors"
                 title="مسح البحث"
               >
                 <X className="h-3.5 w-3.5" />
@@ -584,7 +584,7 @@ function ConversationListImpl({
             size="sm"
             className={cn(
               'shrink-0 h-9 px-2.5 relative gap-1 rounded-lg',
-              hasActiveFilter && 'bg-emerald-600 hover:bg-emerald-700 text-white'
+              hasActiveFilter && 'bg-primary hover:bg-primary text-primary-foreground'
             )}
             onClick={() => setFiltersOpen(v => !v)}
             title="فلاتر"
@@ -592,14 +592,14 @@ function ConversationListImpl({
             {filtersOpen ? <X className="h-3.5 w-3.5" /> : <SlidersHorizontal className="h-3.5 w-3.5" />}
             <span className="text-xs">فلاتر</span>
             {hasActiveFilter && !filtersOpen && (
-              <span className="absolute -top-0.5 -end-0.5 h-2 w-2 rounded-full bg-amber-400 border border-white dark:border-slate-950" />
+              <span className="absolute -top-0.5 -end-0.5 h-2 w-2 rounded-full bg-warning ring-2 ring-surface" />
             )}
           </Button>
           {onNewConversation && (
             <Button
               variant="outline"
               size="icon"
-              className="shrink-0 h-9 w-9 rounded-lg text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-900/30"
+              className="shrink-0 h-9 w-9 rounded-lg text-primary hover:text-primary hover:bg-primary/10"
               onClick={() => setNewConvOpen(true)}
               title="محادثة جديدة"
             >
@@ -610,7 +610,7 @@ function ConversationListImpl({
 
         {/* Quick Filter Segmented Bar */}
         <div className={cn(
-          'grid gap-1 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg text-xs select-none',
+          'grid gap-1 p-1 bg-muted/60 rounded-xl text-xs select-none',
           onMineOnlyChange ? 'grid-cols-4' : 'grid-cols-3'
         )}>
           <button
@@ -621,10 +621,10 @@ function ConversationListImpl({
               onMineOnlyChange?.(false);
             }}
             className={cn(
-              'py-1 text-center font-medium rounded-md transition-all',
+              'py-1.5 px-2 text-center font-medium rounded-lg transition-all',
               !unreadOnly && !hotNotPurchased && !mineOnly
-                ? 'bg-white dark:bg-slate-700 text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
+                ? 'bg-surface text-primary font-bold shadow-sm'
+                : 'text-text-muted hover:text-foreground'
             )}
           >
             الكل
@@ -642,10 +642,10 @@ function ConversationListImpl({
               }
             }}
             className={cn(
-              'py-1 text-center font-medium rounded-md transition-all flex items-center justify-center gap-1',
+              'py-1.5 px-2 text-center font-medium rounded-lg transition-all flex items-center justify-center gap-1',
               unreadOnly
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
+                ? 'bg-surface text-primary font-bold shadow-sm'
+                : 'text-text-muted hover:text-foreground'
             )}
           >
             غير مقروء
@@ -663,10 +663,10 @@ function ConversationListImpl({
                 }
               }}
               className={cn(
-                'py-1 text-center font-medium rounded-md transition-all',
+                'py-1.5 px-2 text-center font-medium rounded-lg transition-all',
                 mineOnly
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'text-muted-foreground hover:text-foreground'
+                  ? 'bg-surface text-primary font-bold shadow-sm'
+                  : 'text-text-muted hover:text-foreground'
               )}
             >
               محادثاتي
@@ -685,10 +685,10 @@ function ConversationListImpl({
               }
             }}
             className={cn(
-              'py-1 text-center font-medium rounded-md transition-all flex items-center justify-center gap-0.5',
+              'py-1.5 px-2 text-center font-medium rounded-lg transition-all flex items-center justify-center gap-0.5',
               hotNotPurchased
-                ? 'bg-red-600 text-white shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
+                ? 'bg-surface text-primary font-bold shadow-sm'
+                : 'text-text-muted hover:text-foreground'
             )}
           >
             🔥 ساخن
@@ -697,22 +697,22 @@ function ConversationListImpl({
 
         {/* Channel/brand filter — ALWAYS visible (primary filter, one compact row) */}
         {onChannelFilterChange && (
-          <div className="flex gap-1 flex-wrap pt-0.5">
+          <div className="flex gap-1.5 flex-wrap pt-1">
             {([
               { id: 'all' as const, label: 'الكل', color: '' },
-              { id: 'cveeez' as const, label: '🔵 سيفيز', color: 'bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border-blue-300' },
-              { id: 'promptmaster' as const, label: '🟠 برومبت', color: 'bg-orange-100 dark:bg-orange-900/30 text-orange-700 dark:text-orange-300 border-orange-300' },
-              { id: 'messenger' as const, label: '🟣 ماسنجر', color: 'bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 border-purple-300' },
-              { id: 'gateway' as const, label: '🔗 بوابة', color: 'bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 border-cyan-300' },
+              { id: 'cveeez' as const, label: '🔵 سيفيز', color: 'bg-info/10 text-info border-info/40' },
+              { id: 'promptmaster' as const, label: '🟠 برومبت', color: 'bg-warning/10 text-warning border-warning/40' },
+              { id: 'messenger' as const, label: '🟣 ماسنجر', color: 'bg-primary/10 text-primary border-primary/40' },
+              { id: 'gateway' as const, label: '🔗 بوابة', color: 'bg-success/10 text-success border-success/40' },
             ]).map(ch => (
               <button
                 key={ch.id}
                 onClick={() => onChannelFilterChange(ch.id)}
                 className={cn(
-                  'px-2 py-0.5 rounded-md text-[11px] border transition-all',
+                  'px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors',
                   channelFilter === ch.id
-                    ? (ch.color || 'bg-slate-200 dark:bg-slate-700 font-semibold border-slate-300 dark:border-slate-600')
-                    : 'border-transparent text-muted-foreground hover:bg-slate-100 dark:hover:bg-slate-800'
+                    ? 'border-primary/30 bg-primary/10 text-primary font-bold'
+                    : 'border-border text-text-muted hover:bg-muted/60 hover:text-foreground'
                 )}
               >
                 {ch.label}
@@ -729,14 +729,14 @@ function ConversationListImpl({
               <button
                 onClick={() => setSelectedNumberId(null)}
                 className={cn('px-2 py-0.5 rounded text-[11px] border transition-all',
-                  !selectedNumberId ? 'bg-slate-200 dark:bg-slate-700 font-medium border-slate-300' : 'border-transparent text-muted-foreground hover:bg-slate-100 dark:hover:bg-slate-800')}>
+                  !selectedNumberId ? 'bg-muted/50 font-medium border-border' : 'border-border text-text-muted hover:bg-muted/60 hover:text-foreground')}>
                 كل الأرقام
               </button>
               {gatewayNumbers.map(n => (
                 <button key={n.id}
                   onClick={() => setSelectedNumberId(n.id === selectedNumberId ? null : n.id)}
                   className={cn('px-2 py-0.5 rounded text-[11px] border transition-all',
-                    selectedNumberId === n.id ? 'bg-cyan-100 dark:bg-cyan-900/30 text-cyan-700 dark:text-cyan-300 border-cyan-300 font-medium' : 'border-transparent text-muted-foreground hover:bg-slate-100 dark:hover:bg-slate-800')}>
+                    selectedNumberId === n.id ? 'bg-primary/10 text-primary border-primary font-medium' : 'border-border text-text-muted hover:bg-muted/60 hover:text-foreground')}>
                   🔗 {n.label}
                 </button>
               ))}
@@ -751,8 +751,8 @@ function ConversationListImpl({
                   className={cn(
                     'w-full flex items-center justify-between gap-2 px-3 py-1.5 rounded-md border text-xs transition-all',
                     monthFilter
-                      ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-slate-50 dark:bg-slate-900/40 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      ? 'bg-primary/10 border-primary text-primary'
+                      : 'bg-muted/50 border-border text-text-muted hover:bg-muted/50'
                   )}
                 >
                   <span className="flex items-center gap-1.5 min-w-0">
@@ -766,22 +766,22 @@ function ConversationListImpl({
                 <button
                   onClick={() => { onMonthFilterChange(null); setMonthPickerOpen(false); }}
                   className={cn(
-                    'w-full text-right px-3 py-2 rounded text-xs flex items-center justify-between',
-                    !monthFilter ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 font-medium' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                    'w-full text-start px-3 py-2 rounded text-xs flex items-center justify-between',
+                    !monthFilter ? 'bg-primary/10 text-primary font-medium' : 'hover:bg-muted/50'
                   )}
                 >
                   <span>📋 كل المحادثات</span>
                   <span className="text-[10px] opacity-60">الافتراضي</span>
                 </button>
-                <div className="h-px bg-slate-200 dark:bg-slate-800 my-1" />
+                <div className="h-px bg-muted/50 my-1" />
                 <div className="max-h-64 overflow-y-auto">
                   {monthOptions.map((mk) => (
                     <button
                       key={mk}
                       onClick={() => { onMonthFilterChange(mk); setMonthPickerOpen(false); }}
                       className={cn(
-                        'w-full text-right px-3 py-2 rounded text-xs flex items-center gap-2',
-                        monthFilter === mk ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-300 font-medium' : 'hover:bg-slate-100 dark:hover:bg-slate-800'
+                        'w-full text-start px-3 py-2 rounded text-xs flex items-center gap-2',
+                        monthFilter === mk ? 'bg-primary/10 text-primary font-medium' : 'hover:bg-muted/50'
                       )}
                     >
                       <Calendar className="h-3 w-3 opacity-60" />
@@ -801,8 +801,8 @@ function ConversationListImpl({
               className={cn(
                 'px-2 py-0.5 rounded text-[11px] transition-all border w-fit',
                 mineOnly
-                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300 border-emerald-300 font-medium'
-                  : 'text-muted-foreground border-transparent hover:bg-slate-100 dark:hover:bg-slate-800'
+                  ? 'bg-primary/10 text-primary border-primary font-medium'
+                  : 'text-text-muted border-transparent hover:bg-muted/50'
               )}
               title="عرض المحادثات المسندة لي + غير المسندة فقط"
             >
@@ -818,8 +818,8 @@ function ConversationListImpl({
               className={cn(
                 'px-2 py-1 rounded text-[11px] border bg-transparent w-fit max-w-[180px]',
                 selectedModeratorId
-                  ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-300 border-indigo-300 font-medium'
-                  : 'text-muted-foreground border-slate-200 dark:border-slate-700'
+                  ? 'bg-primary/10 text-primary border-primary font-medium'
+                  : 'text-text-muted border-border'
               )}
               title="عرض محادثات مودريتور معيّن"
             >
@@ -834,9 +834,9 @@ function ConversationListImpl({
           <div className="flex gap-1 flex-wrap">
             {([
               { id: null, label: 'الكل', dot: '' },
-              { id: 'active', label: 'مفتوحة', dot: 'bg-green-500' },
-              { id: 'waiting', label: 'انتظار', dot: 'bg-amber-500' },
-              { id: 'resolved', label: 'محلولة', dot: 'bg-slate-400' },
+              { id: 'active', label: 'مفتوحة', dot: 'bg-primary' },
+              { id: 'waiting', label: 'انتظار', dot: 'bg-warning' },
+              { id: 'resolved', label: 'محلولة', dot: 'bg-muted/50' },
             ] as const).map(st => (
               <button
                 key={st.id || 'all'}
@@ -844,7 +844,7 @@ function ConversationListImpl({
                 onClick={() => setActiveStatus(activeStatus === st.id ? null : st.id)}
                 className={cn(
                   'px-2 py-0.5 rounded text-[11px] transition-all',
-                  activeStatus === st.id ? 'bg-slate-200 dark:bg-slate-700 font-medium' : 'text-muted-foreground hover:bg-slate-100 dark:hover:bg-slate-800'
+                  activeStatus === st.id ? 'bg-muted/50 font-medium' : 'text-text-muted hover:bg-muted/50'
                 )}
               >
                 {st.dot && <span className={cn('inline-block w-1.5 h-1.5 rounded-full me-1', st.dot)} />}
@@ -856,10 +856,10 @@ function ConversationListImpl({
               onClick={() => setUnreadOnly(v => !v)}
               className={cn(
                 'px-2 py-0.5 rounded text-[11px] transition-all',
-                unreadOnly ? 'bg-emerald-200 dark:bg-emerald-800 text-emerald-800 dark:text-emerald-200 font-medium' : 'text-muted-foreground hover:bg-slate-100 dark:hover:bg-slate-800'
+                unreadOnly ? 'bg-primary/10 text-primary font-medium' : 'text-text-muted hover:bg-muted/50'
               )}
             >
-              <span className="inline-block w-1.5 h-1.5 rounded-full me-1 bg-emerald-500" />
+              <span className="inline-block w-1.5 h-1.5 rounded-full me-1 bg-primary" />
               غير مقروء
             </button>
           </div>
@@ -872,8 +872,8 @@ function ConversationListImpl({
             className={cn(
               'px-2.5 py-1 rounded-full text-[11px] whitespace-nowrap border transition-all shrink-0 w-fit font-medium',
               hotNotPurchased
-                ? 'bg-gradient-to-l from-red-100 to-amber-100 text-red-700 border-red-300 dark:from-red-900/40 dark:to-amber-900/30 dark:text-red-300 dark:border-red-700'
-                : 'bg-transparent border-slate-200 dark:border-slate-700 text-muted-foreground hover:bg-slate-50 dark:hover:bg-slate-800'
+                ? 'bg-danger/10 text-danger border-danger/20'
+                : 'bg-transparent border-border text-text-muted hover:bg-muted/50'
             )}
             title="العملاء الساخنون اللي لسه ما اشتروش — اشتغل عليهم الأول"
           >
@@ -888,8 +888,8 @@ function ConversationListImpl({
             className={cn(
               'px-2.5 py-1 rounded-full text-[11px] whitespace-nowrap border transition-all shrink-0 w-fit font-medium',
               escalatedOnly
-                ? 'bg-red-100 text-red-800 border-red-300 dark:bg-red-950/60 dark:text-red-300 dark:border-red-700'
-                : 'bg-transparent border-slate-200 dark:border-slate-700 text-muted-foreground hover:bg-slate-50 dark:hover:bg-slate-800'
+                ? 'bg-danger/10 text-danger border-danger'
+                : 'bg-transparent border-border text-text-muted hover:bg-muted/50'
             )}
             title="المحادثات اللي الـ AI وقف فيها عن الرد والعميل مستني موظف — بتتقفل لوحدها بأول رد بشري"
           >
@@ -900,12 +900,12 @@ function ConversationListImpl({
               rendered as a row badge but had no filter until now; note it is only
               auto-populated on the official cveeez channel today. */}
           <div className="flex gap-1 flex-wrap items-center">
-            <span className="text-[10px] text-muted-foreground me-0.5">🤖</span>
+            <span className="text-[10px] text-text-muted me-0.5">🤖</span>
             {([
-              { id: 'hot', label: '🔥 ساخن', color: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400' },
-              { id: 'warm', label: '🟡 دافئ', color: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400' },
-              { id: 'cold', label: '🔵 بارد', color: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400' },
-              { id: 'urgent', label: '⚡ عاجل', color: 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400' },
+              { id: 'hot', label: '🔥 ساخن', color: 'bg-danger/10 text-danger' },
+              { id: 'warm', label: '🟡 دافئ', color: 'bg-warning/10 text-warning' },
+              { id: 'cold', label: '🔵 بارد', color: 'bg-info/10 text-info' },
+              { id: 'urgent', label: '⚡ عاجل', color: 'bg-primary/10 text-primary' },
             ] as const).map(cl => (
               <button
                 key={cl.id}
@@ -913,7 +913,7 @@ function ConversationListImpl({
                 onClick={() => setActiveClassification(activeClassification === cl.id ? null : cl.id)}
                 className={cn(
                   'px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap border transition-all shrink-0',
-                  activeClassification === cl.id ? cl.color + ' border-current font-medium' : 'bg-transparent border-slate-200 dark:border-slate-700 text-muted-foreground hover:bg-slate-50 dark:hover:bg-slate-800'
+                  activeClassification === cl.id ? cl.color + ' border-current font-medium' : 'bg-transparent border-border text-text-muted hover:bg-muted/50'
                 )}
               >
                 {cl.label}
@@ -926,16 +926,16 @@ function ConversationListImpl({
           <div className="flex gap-1 flex-wrap min-w-0">
             {(() => {
               const ALL_TAGS: { id: string; label: string; color: string; secondary?: boolean }[] = [
-                { id: 'vip', label: '⭐ VIP', color: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300' },
-                { id: 'urgent', label: '🔥 عاجل', color: 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300' },
-                { id: 'sales', label: '💰 مبيعات', color: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300' },
-                { id: 'support', label: '🛟 دعم', color: 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300' },
-                { id: 'inquiry', label: '❓ استفسار', color: 'bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300' },
-                { id: 'purchased', label: '💳 اشترى', color: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300' },
+                { id: 'vip', label: '⭐ VIP', color: 'bg-warning/10 text-warning' },
+                { id: 'urgent', label: '🔥 عاجل', color: 'bg-primary/10 text-primary' },
+                { id: 'sales', label: '💰 مبيعات', color: 'bg-primary/10 text-primary' },
+                { id: 'support', label: '🛟 دعم', color: 'bg-primary/10 text-primary' },
+                { id: 'inquiry', label: '❓ استفسار', color: 'bg-primary/10 text-primary' },
+                { id: 'purchased', label: '💳 اشترى', color: 'bg-primary/10 text-primary' },
                 // Operational — hidden behind "more" to cut first-use clutter.
-                { id: 'completed', label: '✅ مكتملة', color: 'bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300', secondary: true },
-                { id: 'bad_client', label: '❌ عميل خاطئ', color: 'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-300', secondary: true },
-                { id: 'rated', label: '⭐ مقيّمة', color: 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300', secondary: true },
+                { id: 'completed', label: '✅ مكتملة', color: 'bg-primary/10 text-primary', secondary: true },
+                { id: 'bad_client', label: '❌ عميل خاطئ', color: 'bg-muted/50 text-text-muted', secondary: true },
+                { id: 'rated', label: '⭐ مقيّمة', color: 'bg-warning/10 text-warning', secondary: true },
               ];
               // Show secondary tags when expanded, or when one is the active filter.
               const moreVisible = showMoreTags || ALL_TAGS.some(t => t.secondary && t.id === activeTag);
@@ -949,7 +949,7 @@ function ConversationListImpl({
                       onClick={() => setActiveTag(activeTag === tag.id ? null : tag.id)}
                       className={cn(
                         'px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap border transition-all shrink-0',
-                        activeTag === tag.id ? tag.color + ' border-current font-medium' : 'bg-transparent border-slate-200 dark:border-slate-700 text-muted-foreground hover:bg-slate-50 dark:hover:bg-slate-800'
+                        activeTag === tag.id ? tag.color + ' border-current font-medium' : 'bg-transparent border-border text-text-muted hover:bg-muted/50'
                       )}
                     >
                       {tag.label}
@@ -957,7 +957,7 @@ function ConversationListImpl({
                   ))}
                   <button
                     onClick={() => setShowMoreTags(v => !v)}
-                    className="px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap border border-slate-200 dark:border-slate-700 text-muted-foreground hover:bg-slate-50 dark:hover:bg-slate-800 transition-all shrink-0"
+                    className="px-2 py-0.5 rounded-full text-[11px] whitespace-nowrap border border-border text-text-muted hover:bg-muted/50 transition-all shrink-0"
                     title={moreVisible ? 'إخفاء التصنيفات الإضافية' : 'عرض المزيد من التصنيفات'}
                   >
                     {moreVisible ? '▲ أقل' : '▾ المزيد'}
@@ -972,7 +972,7 @@ function ConversationListImpl({
       {/* Conversation list */}
       <ScrollArea className="flex-1 [&>div>div]:!block">
         {filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-12 text-muted-foreground px-4 text-center">
+          <div className="flex flex-col items-center justify-center py-12 text-text-muted px-4 text-center">
             <MessageSquare className="h-10 w-10 mb-2 opacity-40" />
             <p className="text-sm">
               {searchQuery ? 'لا توجد نتائج'
@@ -986,7 +986,7 @@ function ConversationListImpl({
             )}
           </div>
         ) : (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800/50">
+          <div className="divide-y divide-border">
             {filtered.slice(0, visibleCount).map((conv) => {
               const chConfig = conv.channel ? CHANNELS[conv.channel] : null;
               // Gateway rows show the BRAND badge (name + color) + a 🔗 gateway marker + the number.
@@ -1012,9 +1012,9 @@ function ConversationListImpl({
                   // Perf: browser skips layout/paint for off-screen rows
                   // (near-virtualization, zero JS); intrinsic-size ~72px keeps the
                   // scrollbar stable; falls back to normal where unsupported.
-                  'w-full flex items-start gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2.5 sm:py-3 text-start cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-500 group [content-visibility:auto] [contain-intrinsic-size:auto_72px]',
+                  'w-full flex items-start gap-2.5 sm:gap-3 px-2.5 sm:px-3 py-2.5 sm:py-3 text-start cursor-pointer transition-colors hover:bg-muted/40 border-b border-border/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary group [content-visibility:auto] [contain-intrinsic-size:auto_72px]',
                   rowTint(conv.tags),
-                  selectedId === conv.id && (!selectedChannel || selectedChannel === conv.channel) && 'bg-emerald-50 dark:bg-emerald-900/20 hover:bg-emerald-50 dark:hover:bg-emerald-900/20',
+                  selectedId === conv.id && (!selectedChannel || selectedChannel === conv.channel) && 'bg-primary/10 ring-1 ring-inset ring-primary/30 hover:bg-primary/10',
                   chConfig && `border-s-[3px] ${chConfig.borderColor}`
                 )}
               >
@@ -1023,9 +1023,9 @@ function ConversationListImpl({
                     brand color is free) — the status dot below still shows conversation state. */}
                 <div className="relative shrink-0">
                   <Avatar className={cn(
-                    'h-9 w-9 sm:h-10 sm:w-10',
+                    'h-11 w-11 rounded-full ring-1 ring-border/50',
                     (conv.serviceWindowExpiresAt && conv.serviceWindowExpiresAt.seconds * 1000 > Date.now())
-                      && 'ring-2 ring-emerald-400 dark:ring-emerald-500 ring-offset-1 ring-offset-white dark:ring-offset-slate-900'
+                      && 'ring-2 ring-primary ring-offset-2 ring-offset-surface'
                   )}>
                     <AvatarFallback
                       className="text-xs font-semibold"
@@ -1035,9 +1035,9 @@ function ConversationListImpl({
                     </AvatarFallback>
                   </Avatar>
                   <span className={cn(
-                    'absolute bottom-0 end-0 w-2.5 h-2.5 rounded-full border-2 border-white dark:border-slate-900',
-                    conv.status === 'active' ? 'bg-green-500' :
-                    conv.status === 'waiting' ? 'bg-amber-500' : 'bg-slate-400'
+                    'absolute bottom-0 end-0 w-2.5 h-2.5 rounded-full border-2 border-surface',
+                    conv.status === 'active' ? 'bg-success' :
+                    conv.status === 'waiting' ? 'bg-warning' : 'bg-muted-foreground'
                   )} />
                 </div>
 
@@ -1046,7 +1046,7 @@ function ConversationListImpl({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 min-w-0">
                       <span className={cn(
-                        'font-medium text-sm truncate',
+                        'font-medium text-sm text-foreground truncate',
                         conv.unreadCount > 0 && 'font-bold'
                       )}>
                         {conv.clientName || conv.clientPhone || (conv.clientUsername ? `@${conv.clientUsername}` : '—')}
@@ -1055,13 +1055,13 @@ function ConversationListImpl({
                         // Seed brands use compiled Tailwind classes; owner-added (runtime) brands
                         // can't (arbitrary hex won't compile) → render their real color inline.
                         <span
-                          className={cn('px-1.5 py-0 rounded text-[9px] font-medium shrink-0', gwBrand.isSeed && gwBrand.badgeClass)}
+                          className={cn('px-1.5 py-0.5 rounded-md text-[10px] font-semibold border border-border/60 shrink-0', gwBrand.isSeed && gwBrand.badgeClass)}
                           style={!gwBrand.isSeed ? { backgroundColor: `${gwBrand.color}22`, color: gwBrand.color } : undefined}
                         >
                           {gwBrand.label} 🔗{conv.channelNumberDisplay ? ` · ${conv.channelNumberDisplay}` : ''}
                         </span>
                       ) : chConfig && (
-                        <span className={cn('px-1.5 py-0 rounded text-[9px] font-medium shrink-0', chConfig.badgeClass)}>
+                        <span className={cn('px-1.5 py-0.5 rounded-md text-[10px] font-semibold border border-border/60 shrink-0', chConfig.badgeClass)}>
                           {chConfig.label}
                           {/* Messenger is multi-page — name the page's brand when it isn't Cveeez. */}
                           {conv.channel === 'messenger' && conv.brandId && conv.brandId !== 'cveeez'
@@ -1074,7 +1074,7 @@ function ConversationListImpl({
                         <Badge
                           variant="default"
                           aria-label={`${conv.unreadCount} رسائل غير مقروءة`}
-                          className="bg-emerald-500 text-white h-5 min-w-[20px] rounded-full flex items-center justify-center text-[11px] font-bold px-1.5"
+                          className="bg-primary text-primary-foreground h-[18px] min-w-[18px] rounded-full flex items-center justify-center text-[10px] font-bold px-1.5 shadow-sm shadow-primary/30"
                         >
                           {conv.unreadCount}
                         </Badge>
@@ -1086,8 +1086,8 @@ function ConversationListImpl({
                         if (!waiting) {
                           return (
                             <span className={cn(
-                              'text-[11px] shrink-0 font-medium',
-                              conv.unreadCount > 0 ? 'text-emerald-600 dark:text-emerald-400 font-semibold' : 'text-muted-foreground'
+                              'text-[11px] shrink-0 font-medium tabular-nums',
+                              conv.unreadCount > 0 ? 'text-primary font-semibold' : 'text-text-muted'
                             )}>
                               {formatTime(conv.lastMessageAt)}
                             </span>
@@ -1095,7 +1095,7 @@ function ConversationListImpl({
                         }
                         return (
                           <span
-                            className={cn('text-[10px] px-1.5 py-0.5 rounded-full font-bold tabular-nums shrink-0', waiting.className)}
+                            className={cn('text-[10px] px-1.5 py-0.5 rounded-md font-bold tabular-nums shrink-0 bg-danger/10 text-danger border border-danger/20', waiting.className)}
                             title={`العميل مستني رد من ${waiting.label}`}
                           >
                             ⏱ {waiting.label}
@@ -1106,11 +1106,11 @@ function ConversationListImpl({
                   </div>
                   <div className="flex items-center gap-2 mt-1">
                     <p className={cn(
-                      'text-xs truncate leading-snug',
-                      conv.unreadCount > 0 ? 'text-slate-800 dark:text-slate-200 font-medium' : 'text-slate-500 dark:text-slate-400'
+                      'text-xs truncate leading-snug w-full',
+                      conv.unreadCount > 0 ? 'text-foreground font-semibold' : 'text-text-muted'
                     )}>
                       {conv.lastMessageDirection === 'outbound' && (
-                        <span className="text-emerald-600 dark:text-emerald-400 font-semibold">← </span>
+                        <span className="text-primary font-semibold">← </span>
                       )}
                       {conv.lastMessage || '...'}
                     </p>
@@ -1122,7 +1122,7 @@ function ConversationListImpl({
                         الاسم جنبها مقصود: اللي بيغطّي محتاج يعرف يرجّع لمين. */}
                     {coverage && (
                       <span
-                        className="text-[9px] px-1.5 py-0.5 rounded-md font-semibold shrink-0 bg-orange-100 text-orange-800 dark:bg-orange-950/60 dark:text-orange-300 border border-orange-200/60 dark:border-orange-900/60 shadow-sm"
+                        className="text-[9px] px-1.5 py-0.5 rounded-md font-semibold shrink-0 bg-warning/10 text-warning border border-warning/20 shadow-sm"
                         title={`تغطية — المحادثة دي بتاعة ${conv.ownerModeratorName || conv.assignedModeratorName || 'زميل'}، ظاهرة لك عشان العميل مستني رد. الملكية والعمولة بتفضل لصاحبها.`}
                       >
                         🤝 تغطية
@@ -1132,7 +1132,7 @@ function ConversationListImpl({
                         معلومة مهمة — العميل طلب بني آدم أو الـAI وقف عن الرد. */}
                     {conv.escalated && (
                       <span
-                        className="text-[9px] px-1.5 py-0.5 rounded-md font-semibold shrink-0 bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300 border border-red-200/60 dark:border-red-900/60 shadow-sm"
+                        className="text-[9px] px-1.5 py-0.5 rounded-md font-semibold shrink-0 bg-danger/10 text-danger border border-danger/20 shadow-sm"
                         title="متصعّدة — العميل محتاج موظف بشري والـ AI واقف عن الرد"
                       >
                         ⚠️ متصعّدة
@@ -1144,14 +1144,14 @@ function ConversationListImpl({
                         // لما تكون تغطية، الاسم ده بتاع **حد تاني** — اللون الأزرق
                         // (نفس لون «محادثتي») كان بيقرا كأنه اسمك إنت.
                         coverage
-                          ? 'text-orange-600 dark:text-orange-400'
-                          : 'text-blue-600 dark:text-blue-400',
+                          ? 'text-warning font-medium'
+                          : 'text-info',
                       )}>
                         ← {conv.assignedModeratorName}
                       </p>
                     )}
                     {conv.aiPaused && (
-                      <span className="flex items-center gap-0.5 text-[10px] text-orange-500 dark:text-orange-400 bg-orange-50 dark:bg-orange-950/50 px-1 py-0.5 rounded border border-orange-200/50" title="AI متوقف">
+                      <span className="flex items-center gap-0.5 text-[10px] text-warning bg-warning/10 px-1 py-0.5 rounded border border-warning" title="AI متوقف">
                         <BotOff className="h-3 w-3" />
                       </span>
                     )}
@@ -1160,22 +1160,22 @@ function ConversationListImpl({
                         and the customer is left holding a promise nobody knows was made. */}
                     {conv.needsMorningReview && (
                       <span
-                        className="text-[8.5px] px-1.5 py-0.5 rounded-md font-medium bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-200/60"
+                        className="text-[8.5px] px-1.5 py-0.5 rounded-md font-medium bg-warning/10 text-warning border border-warning"
                         title={`الـ AI وقف هنا ووعد العميل يرجعله — ${AI_STUCK_LABELS[conv.aiStuckReason || ''] || 'محتاجة مراجعة'}`}
                       >
                         ☀️ للمراجعة
                       </span>
                     )}
                     {(conv.hasPaymentScreenshot || conv.tags?.includes('purchased') || conv.tags?.includes('completed')) && (
-                      <span className="flex items-center gap-0.5 text-[9.5px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 px-1.5 py-0.5 rounded border border-emerald-200/60" title={`إيصال دفع${conv.lastPaymentAmount ? ` — ${conv.lastPaymentAmount} ${conv.lastPaymentCurrency || 'EGP'}` : ''}`}>
-                        <Banknote className="h-3 w-3 text-emerald-600" />
+                      <span className="flex items-center gap-0.5 text-[9.5px] font-semibold text-primary bg-primary/10 px-1.5 py-0.5 rounded border border-primary" title={`إيصال دفع${conv.lastPaymentAmount ? ` — ${conv.lastPaymentAmount} ${conv.lastPaymentCurrency || 'EGP'}` : ''}`}>
+                        <Banknote className="h-3 w-3 text-primary" />
                         {conv.lastPaymentAmount && <span>{conv.lastPaymentAmount}</span>}
                       </span>
                     )}
                     {conv.tags && conv.tags.length > 0 && (
                       <div className="flex gap-0.5">
                         {conv.tags.slice(0, 3).map(t => (
-                          <span key={t} className="text-[9px] px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200/50 dark:border-slate-700/50" title={t}>
+                          <span key={t} className="text-[9px] px-1 py-0.5 rounded bg-muted/50 border border-border" title={t}>
                             {TAG_EMOJI[t] || '🏷️'}
                           </span>
                         ))}
@@ -1183,10 +1183,10 @@ function ConversationListImpl({
                     )}
                     {conv.clientClassification && conv.clientClassification !== 'unclassified' && (
                       <span className={cn('text-[9px] px-1.5 py-0.5 rounded-md font-semibold border shadow-sm',
-                        conv.clientClassification === 'hot' && 'bg-red-50 text-red-700 border-red-200/80 dark:bg-red-950/50 dark:text-red-300 dark:border-red-900/60',
-                        conv.clientClassification === 'warm' && 'bg-yellow-50 text-yellow-700 border-yellow-200/80 dark:bg-yellow-950/50 dark:text-yellow-300 dark:border-yellow-900/60',
-                        conv.clientClassification === 'cold' && 'bg-slate-50 text-slate-600 border-slate-200/80 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700',
-                        conv.clientClassification === 'urgent' && 'bg-purple-50 text-purple-700 border-purple-200/80 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-900/60',
+                        conv.clientClassification === 'hot' && 'bg-danger/10 text-danger border-danger',
+                        conv.clientClassification === 'warm' && 'bg-warning/10 text-warning border-warning',
+                        conv.clientClassification === 'cold' && 'bg-info/10 text-info border-info',
+                        conv.clientClassification === 'urgent' && 'bg-primary/10 text-primary border-primary',
                       )}>
                         {conv.clientClassification === 'hot' ? '🔥 ساخن' : conv.clientClassification === 'warm' ? '🟡 دافئ' : conv.clientClassification === 'cold' ? '🔵 بارد' : '⚡ عاجل'}
                       </span>
@@ -1214,7 +1214,7 @@ function ConversationListImpl({
                           <Button
                             variant="ghost"
                             size="icon"
-                            className="h-6 w-6 text-blue-500 hover:text-blue-600 hover:bg-blue-100 dark:hover:bg-blue-900/30"
+                            className="h-6 w-6 text-primary hover:text-primary hover:bg-primary/10"
                             onClick={(e) => { e.stopPropagation(); }}
                             disabled={windowExpired}
                             title={windowExpired ? 'النافذة مغلقة — استخدم Template' : 'رد سريع'}
@@ -1224,13 +1224,13 @@ function ConversationListImpl({
                         </PopoverTrigger>
                         <PopoverContent className="w-[min(90vw,288px)] p-2" align="end" side="left" onClick={(e) => e.stopPropagation()}>
                           <div className="space-y-2">
-                            <p className="text-xs font-medium text-muted-foreground">رد سريع على {conv.clientName || conv.clientPhone}</p>
+                            <p className="text-xs font-medium text-text-muted">رد سريع على {conv.clientName || conv.clientPhone}</p>
                             {quickReplies.length > 0 && (
                               <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto">
                                 {quickReplies.map(qr => (
                                   <button
                                     key={qr.id}
-                                    className="text-[10px] px-2 py-1 rounded-full bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/40 transition-colors"
+                                    className="text-[10px] px-2 py-1 rounded-full bg-primary/10 text-primary hover:bg-primary/10 transition-colors"
                                     onClick={() => handleQuickReplySend(qr.text)}
                                     disabled={quickReplySending}
                                   >
@@ -1268,7 +1268,7 @@ function ConversationListImpl({
             })}
             {/* Sentinel: reveals the next page as it scrolls into view. See visibleCount. */}
             {visibleCount < filtered.length && (
-              <div ref={loadMoreRef} className="py-4 text-center text-xs text-muted-foreground">
+              <div ref={loadMoreRef} className="py-4 text-center text-xs text-text-muted">
                 … {filtered.length - visibleCount} محادثة أخرى
               </div>
             )}

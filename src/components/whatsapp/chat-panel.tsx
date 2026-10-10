@@ -47,6 +47,7 @@ import {
   Copy,
   UserCheck,
 } from 'lucide-react';
+import { getBubbleClasses } from '@/lib/inbox/bubble-styles';
 import { cn } from '@/lib/utils';
 import { collection, query, where, orderBy, onSnapshot, getDocs, limitToLast } from 'firebase/firestore';
 import { useFirestore, useUser } from '@/firebase';
@@ -2290,6 +2291,8 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             )}
 
             <ClientInfoPanel
+              userId={userId}
+              currentOwner={conversation.assignedModeratorName || 'غير معين'}
               conversationId={conversation.id}
               channel={channel}
               linkedTaskId={linkedTaskId}
@@ -2716,7 +2719,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       </div>
 
       {/* Messages */}
-      <ScrollArea ref={scrollRef} className="flex-1 wa-chat-bg">
+      <ScrollArea ref={scrollRef} data-ds-redesign className="flex-1 bg-background">
         {loading ? (
           <div className="p-4 space-y-4">
             {Array.from({ length: 4 }).map((_, i) => (
@@ -2726,12 +2729,12 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             ))}
           </div>
         ) : messages.length === 0 && loadError ? (
-          <div className="flex flex-col items-center justify-center h-full text-destructive text-sm py-20 gap-1 text-center">
+          <div className="flex flex-col items-center justify-center h-full text-danger text-sm py-20 gap-1 text-center">
             <span className="font-medium">تعذّر تحميل الرسائل</span>
-            <span className="text-xs text-muted-foreground">{loadError}</span>
+            <span className="text-xs text-text-muted">{loadError}</span>
           </div>
         ) : messages.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full text-muted-foreground text-sm py-20 gap-3">
+          <div className="flex flex-col items-center justify-center h-full text-text-muted text-sm py-20 gap-3">
             <span>لا توجد رسائل</span>
             {channel === 'gateway' && (
               <Button variant="outline" size="sm" className="text-xs gap-1.5" onClick={handleImportHistory} disabled={importingHistory}>
@@ -2747,7 +2750,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 <Button
                   variant="outline"
                   size="sm"
-                  className="text-xs gap-1.5 bg-white/70 dark:bg-slate-800/70"
+                  className="text-xs gap-1.5 bg-surface"
                   onClick={handleImportHistory}
                   disabled={importingHistory}
                   title="جلب الرسائل الأقدم من هذه المحادثة مباشرة من واتساب"
@@ -2762,7 +2765,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="text-xs text-muted-foreground"
+                  className="text-xs text-text-muted"
                   onClick={loadOlderMessages}
                 >
                   <ChevronUp className="h-3.5 w-3.5 me-1" />
@@ -2774,7 +2777,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               <div key={group.date}>
                 {/* Date separator */}
                 <div className="flex justify-center my-3 sticky top-2 z-10">
-                  <span className="text-[11px] font-medium bg-white/90 dark:bg-[#182229]/90 text-slate-600 dark:text-slate-300 px-3.5 py-1 rounded-full shadow-sm border border-black/5 dark:border-white/5 backdrop-blur-sm select-none">
+                  <span className="text-xs font-medium bg-surface/90 text-text-muted px-3.5 py-1 rounded-full shadow-sm border border-border/80 backdrop-blur-sm select-none">
                     {group.date}
                   </span>
                 </div>
@@ -2784,6 +2787,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                     msgIdx === 0 ||
                     group.messages[msgIdx - 1]?.direction !== 'inbound'
                   );
+                  const tone = getBubbleClasses({ direction: msg.direction, sentBy: msg.sentBy });
                   return (
                     <div
                       key={msg.id}
@@ -2811,22 +2815,14 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                       )}
                       <div
                         className={cn(
-                          'wa-bubble rounded-2xl px-3.5 py-2 max-w-[85%] sm:max-w-[78%] md:max-w-[70%] break-words overflow-hidden transition-all duration-150',
-                          msg.direction === 'outbound'
-                            ? (msg.sentBy === 'ai-auto-reply' || msg.sentBy === 'ai-hybrid-reply')
-                              ? 'bg-violet-100 dark:bg-violet-950/60 text-violet-950 dark:text-violet-50 border border-violet-300/60 dark:border-violet-700/60 rounded-bl-sm'
-                              : msg.sentBy === 'escalation-system'
-                                ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-950 dark:text-amber-50 border border-amber-300/60 dark:border-amber-700/60 rounded-bl-sm'
-                                : channel === 'promptmaster'
-                                  ? 'bg-[#ffe4c9] dark:bg-orange-950/60 text-slate-900 dark:text-slate-100 border border-orange-200/50 dark:border-orange-900/40 rounded-bl-sm'
-                                  : 'bg-[#d9fdd3] dark:bg-[#005c4b] text-slate-900 dark:text-emerald-50 border border-emerald-200/40 dark:border-emerald-700/30 rounded-bl-sm'
-                            // Gateway INBOUND bubbles carry the brand tint (a "different color" vs the
-                            // official white incoming bubble — R4); outbound stays neutral so direction is clear.
-                            : gatewayBrand
-                              ? cn(gatewayBrand.bubbleClass, 'text-slate-900 dark:text-slate-100 rounded-br-sm')
-                              : 'bg-white dark:bg-[#202c33] text-slate-900 dark:text-slate-100 border border-black/5 dark:border-white/5 rounded-br-sm',
-                          searchResults.some(r => r.id === msg.id) && 'ring-2 ring-amber-400/50',
-                          searchResults[searchIndex]?.id === msg.id && 'ring-2 ring-amber-500 bg-amber-50/30 dark:bg-amber-900/20',
+                          'wa-bubble px-3.5 py-2 max-w-[85%] sm:max-w-[78%] md:max-w-[70%] break-words overflow-hidden transition-all duration-150',
+                          // Gateway INBOUND bubbles keep the brand tint (R4: a different colour from the
+                          // official line's incoming bubble); everything else follows the approved tones.
+                          msg.direction === 'inbound' && gatewayBrand
+                            ? cn(gatewayBrand.bubbleClass, 'text-text border border-border/40 rounded-2xl rounded-ss-sm shadow-sm')
+                            : tone.bubbleClass,
+                          searchResults.some(r => r.id === msg.id) && 'ring-1 ring-warning/60',
+                          searchResults[searchIndex]?.id === msg.id && 'ring-2 ring-warning bg-warning/10',
                         )}
                         style={{
                           wordBreak: 'break-word',
@@ -2839,12 +2835,12 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                       >
                         {/* AI message badge + rating buttons */}
                         {msg.direction === 'outbound' && (msg.sentBy === 'ai-auto-reply' || msg.sentBy === 'ai-hybrid-reply') && (
-                          <div className="flex items-center justify-between gap-1 mb-0.5 text-[10px] text-violet-600 dark:text-violet-400 font-medium">
+                          <div className="flex items-center justify-between gap-1 mb-0.5 text-[10px] text-primary font-bold bg-primary/10 rounded-md">
                             <span className="flex items-center gap-1">
                               <Bot className="w-3 h-3" />
                               {msg.sentBy === 'ai-hybrid-reply' ? 'رد AI هجين' : 'رد AI تلقائي'}
                               {msg.aiProvider && (
-                                <span className="px-1 rounded bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300">
+                                <span className="px-1 rounded bg-primary/10 text-primary">
                                   {AI_PROVIDER_LABELS[msg.aiProvider] || msg.aiProvider}
                                 </span>
                               )}
@@ -2874,7 +2870,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                                     toast({ title: '👍 تم تقييم الرد كجيد', description: 'AI هيتعلم من ده' });
                                   } catch { /* silent */ }
                                 }}
-                                className="p-0.5 rounded hover:bg-emerald-100 dark:hover:bg-emerald-900/30"
+                                className="p-0.5 rounded hover:bg-primary/10"
                                 title="رد جيد — استخدمه كمثال"
                               >
                                 👍
@@ -2904,7 +2900,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                                     toast({ title: '👎 تم تسجيل الرد كسيء', description: 'AI هيتجنب الأسلوب ده' });
                                   } catch { /* silent */ }
                                 }}
-                                className="p-0.5 rounded hover:bg-red-100 dark:hover:bg-red-900/30"
+                                className="p-0.5 rounded hover:bg-danger/10"
                                 title="رد سيء — AI يتجنب الأسلوب ده"
                               >
                                 👎
@@ -2914,31 +2910,34 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                         )}
                         {/* System message badge */}
                         {msg.direction === 'outbound' && msg.sentBy === 'escalation-system' && (
-                          <div className="flex items-center gap-1 mb-0.5 text-[10px] text-amber-600 dark:text-amber-400 font-medium">
+                          <div className="flex items-center gap-1 mb-0.5 text-[10px] text-warning font-medium bg-warning/10 border border-warning/30 rounded-full">
                             <span>🔄 رسالة نظام</span>
                           </div>
                         )}
                         {/* Sender name (which moderator/admin sent this) */}
                         {msg.direction === 'outbound' && msg.sentByName && msg.sentBy !== 'ai-auto-reply' && msg.sentBy !== 'ai-hybrid-reply' && msg.sentBy !== 'escalation-system' && (
-                          <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400 mb-0.5">👤 {msg.sentByName}</p>
+                          <p className="text-[10px] font-medium text-primary-foreground/75 mb-0.5">👤 {msg.sentByName}</p>
                         )}
                         {msg.direction === 'inbound' && msg.metadata?.profileName && (
-                          <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400 mb-0.5">
+                          <p className="text-xs font-medium text-primary mb-0.5">
                             {msg.metadata.profileName}
                           </p>
                         )}
                         {msg.content.replyToMessageId && (
                           <div
-                            className="bg-black/5 dark:bg-white/5 rounded px-2 py-1 mb-1 border-r-2 border-emerald-500 text-[11px] cursor-pointer hover:bg-black/10"
+                            className={cn(
+                              'rounded-lg px-2 py-1 mb-1 border-s-2 border-current text-[11px] cursor-pointer',
+                              tone.onPrimary ? 'bg-primary-foreground/15 hover:bg-primary-foreground/25' : 'bg-muted/60 hover:bg-muted',
+                            )}
                             onClick={() => {
                               const el = document.querySelector(`[data-msg-id="${msg.content.replyToMessageId}"]`);
                               el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
                             }}
                           >
-                            <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                            <span className="font-medium text-inherit">
                               {msg.content.replyToDirection === 'inbound' ? conversation.clientName : 'أنت'}
                             </span>
-                            <p className="truncate text-muted-foreground">{msg.content.replyToPreview || messages.find((m) => m.id === msg.content.replyToMessageId)?.content?.text || '...'}</p>
+                            <p className="truncate text-inherit opacity-75">{msg.content.replyToPreview || messages.find((m) => m.id === msg.content.replyToMessageId)?.content?.text || '...'}</p>
                           </div>
                         )}
                         <MessageContent msg={msg} channel={channel} />
@@ -2946,25 +2945,25 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                         {msg.direction === 'inbound' && msg.content.text && /[a-zA-Z]{3,}/.test(msg.content.text) && !translations[msg.id] && (
                           <button
                             onClick={() => handleTranslate(msg.id, msg.content.text!)}
-                            className="text-[9px] text-blue-500 hover:text-blue-700 mt-0.5"
+                            className="text-[9px] text-primary hover:text-primary mt-0.5"
                           >
                             🌍 ترجم
                           </button>
                         )}
                         {translations[msg.id] && (
-                          <p className="text-[10px] text-blue-600 dark:text-blue-400 mt-1 border-t border-blue-100 dark:border-blue-800 pt-1 italic">
+                          <p className="text-[10px] text-inherit mt-1 border-t border-current pt-1 italic">
                             {translations[msg.id]}
                           </p>
                         )}
-                        <div className="flex items-center justify-end gap-1 mt-0.5">
-                          <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                        <div className={cn("flex items-center justify-end gap-1 mt-0.5", tone.metaClass)}>
+                          <span className={cn("text-[10px] tabular-nums", tone.metaClass)}>
                             {formatMessageTime(msg.timestamp)}
                           </span>
-                          {starredMessageIds.has(msg.id) && <Star className="h-2.5 w-2.5 fill-amber-500 text-amber-500" />}
-                          {msg.direction === 'outbound' && <StatusIcon status={msg.status} />}
+                          {starredMessageIds.has(msg.id) && <Star className="h-2.5 w-2.5 fill-warning text-warning" />}
+                          {msg.direction === 'outbound' && <StatusIcon status={msg.status} onPrimary={tone.onPrimary} />}
                         </div>
                         {msg.status === 'failed' && msg.metadata?.errorMessage && (
-                          <div className="text-[10px] text-red-500 dark:text-red-400 mt-0.5 flex items-center gap-1">
+                          <div className={cn('text-[10px] mt-0.5 flex items-center gap-1', tone.onPrimary ? 'text-red-200' : 'text-danger')}>
                             <AlertCircle className="h-2.5 w-2.5 shrink-0" />
                             <span>{msg.metadata.errorCode}: {msg.metadata.errorMessage}</span>
                           </div>
@@ -2974,7 +2973,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                       {reactionsByMsgId[msg.id] && (
                         <span
                           className={cn(
-                            'absolute -bottom-2 z-20 flex items-center justify-center h-5 min-w-[20px] px-1 text-xs leading-none rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-sm',
+                            'absolute -bottom-2 z-20 flex items-center justify-center h-5 min-w-[20px] px-1 text-xs leading-none rounded-full bg-surface border border-border shadow-sm',
                             msg.direction === 'inbound' ? 'right-3' : 'left-3'
                           )}
                           title="تفاعل"
@@ -2984,20 +2983,20 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                       )}
                       {/* Reply & Reaction buttons — visible on hover */}
                       <div className={cn(
-                        'opacity-0 group-hover/msg:opacity-100 transition-opacity absolute top-0 z-10 flex items-center gap-0.5 bg-white dark:bg-slate-800 rounded-full shadow-md px-1 py-0.5',
+                        'opacity-0 group-hover/msg:opacity-100 transition-opacity absolute top-0 z-10 flex items-center gap-0.5 bg-surface rounded-full shadow-md px-1 py-0.5',
                         msg.direction === 'inbound' ? 'right-2' : 'left-2'
                       )}>
                         <button
                           onClick={() => setReplyTo(msg)}
-                          className="hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full p-1"
+                          className="hover:bg-muted/50 rounded-full p-1"
                           title="رد على هذه الرسالة"
                         >
-                          <Reply className="h-3 w-3 text-slate-500" />
+                          <Reply className="h-3 w-3 text-text-muted" />
                         </button>
                         <Popover>
                           <PopoverTrigger asChild>
                             <button
-                              className="hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full p-1 text-xs"
+                              className="hover:bg-muted/50 rounded-full p-1 text-xs"
                               title="تفاعل"
                             >
                               😊
@@ -3009,7 +3008,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                                 <button
                                   key={emo}
                                   onClick={() => handleReaction(msg, emo)}
-                                  className="text-lg hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full p-1 leading-none"
+                                  className="text-lg hover:bg-muted/50 rounded-full p-1 leading-none"
                                 >
                                   {emo}
                                 </button>
@@ -3020,7 +3019,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                         {msg.direction === 'outbound' && (
                           <button
                             onClick={() => { setReplyTo(msg); setText('تصحيح: '); setTimeout(() => inputRef.current?.focus(), 0); }}
-                            className="hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full p-1"
+                            className="hover:bg-muted/50 rounded-full p-1"
                             title="إرسال تصحيح للعميل (رسالة جديدة — واتساب لا يسمح بتعديل المُرسَل)"
                           >
                             ✏️
@@ -3030,12 +3029,12 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                           <button
                             onClick={() => handleStar(msg)}
                             className={cn(
-                              'hover:bg-slate-100 dark:hover:bg-slate-700 rounded-full p-1',
-                              starredMessageIds.has(msg.id) && 'text-amber-500'
+                              'hover:bg-muted/50 rounded-full p-1',
+                              starredMessageIds.has(msg.id) && 'text-warning'
                             )}
                             title={starredMessageIds.has(msg.id) ? 'إلغاء التعلم من هذا الرد' : 'علّم الـ AI يتعلم من هذا الرد'}
                           >
-                            <Star className={cn('h-3 w-3', starredMessageIds.has(msg.id) ? 'fill-amber-500 text-amber-500' : 'text-slate-500')} />
+                            <Star className={cn('h-3 w-3', starredMessageIds.has(msg.id) ? 'fill-warning text-warning' : 'text-text-muted')} />
                           </button>
                         )}
                       </div>
@@ -3049,16 +3048,16 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
       </ScrollArea>
 
       {/* Compose */}
-      <div className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 shrink-0">
+      <div data-ds-redesign className="border-t border-border bg-surface text-foreground shrink-0">
         {/* Reply preview bar */}
         {replyTo && (
-          <div className="flex items-center gap-2 px-3 py-2 border-b bg-emerald-50/50 dark:bg-emerald-900/10 animate-in slide-in-from-bottom-2">
-            <div className="w-1 h-8 bg-emerald-500 rounded-full shrink-0" />
+          <div className="flex items-center gap-2 px-3 py-2 border-b bg-primary/10 animate-in slide-in-from-bottom-2">
+            <div className="w-1 h-8 bg-primary rounded-full shrink-0" />
             <div className="flex-1 min-w-0">
-              <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+              <span className="text-xs font-medium text-primary">
                 {replyTo.direction === 'inbound' ? conversation.clientName : 'أنت'}
               </span>
-              <p className="text-xs text-muted-foreground truncate">
+              <p className="text-xs text-text-muted truncate">
                 {replyTo.content.text || replyTo.content.caption || (replyTo.type === 'image' ? '📷 صورة' : replyTo.type === 'document' ? '📄 مستند' : replyTo.type === 'audio' ? '🎤 رسالة صوتية' : '...')}
               </p>
             </div>
@@ -3076,9 +3075,9 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
         )}
         {/* Window expired warning */}
         {windowExpired && (
-          <div className="flex items-center gap-2 px-3 py-2 bg-amber-50 dark:bg-amber-900/20 border-b border-amber-200 dark:border-amber-800">
-            <AlertCircle className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
-            <span className="text-xs text-amber-700 dark:text-amber-300">
+          <div className="flex items-center gap-2 px-3 py-2 bg-warning/10 border-b border-warning">
+            <AlertCircle className="h-4 w-4 text-warning shrink-0" />
+            <span className="text-xs text-warning">
               نافذة الـ 24 ساعة انتهت — لا يمكن إرسال رسائل نصية. استخدم قالب (Template) للتواصل مع العميل.
             </span>
           </div>
@@ -3086,24 +3085,24 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
         {/* Floating toolbar — desktop / tablet (sm+) shows full bar; mobile shows compact + plus button */}
         <div className="wa-composer-toolbar flex items-center justify-center gap-1 px-2 sm:px-3 pt-1.5 pb-0.5">
           {/* Mobile compact toolbar (xs only) */}
-          <div className="flex sm:hidden items-center gap-0.5 bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 backdrop-blur-md rounded-full px-2 py-0.5 shadow-sm">
+          <div className="flex sm:hidden items-center gap-0.5 bg-muted/50 border border-border backdrop-blur-md rounded-full px-2 py-0.5 shadow-sm">
             <Button
               variant="ghost"
               size="icon"
-              className="shrink-0 h-10 w-10 rounded-full text-emerald-600 hover:bg-emerald-100 dark:hover:bg-emerald-900/30 transition-all active:scale-95"
+              className="shrink-0 h-10 w-10 rounded-full text-primary hover:bg-primary/10 transition-all active:scale-95"
               onClick={() => setComposerToolsOpen(true)}
               disabled={sending}
               title="المزيد من الأدوات"
             >
               <Plus className="h-5 w-5" />
             </Button>
-            <div className="w-px h-5 bg-slate-300/80 dark:bg-slate-600/80" />
+            <div className="w-px h-5 bg-border" />
             {/* Emoji always quick-access on mobile */}
             <div className="relative" ref={emojiPickerMobileRef}>
               <Button
                 variant="ghost"
                 size="icon"
-                className="shrink-0 h-10 w-10 rounded-full text-amber-500 hover:text-amber-600 hover:bg-amber-100 dark:hover:bg-amber-900/30 transition-all active:scale-95"
+                className="shrink-0 h-10 w-10 rounded-full text-warning hover:text-warning hover:bg-warning/10 transition-all active:scale-95"
                 onClick={() => setShowEmojiPicker(!showEmojiPicker)}
                 disabled={sending || windowExpired}
                 title="إيموجي"
@@ -3116,11 +3115,11 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 </div>
               )}
             </div>
-            <div className="w-px h-5 bg-slate-300/80 dark:bg-slate-600/80" />
+            <div className="w-px h-5 bg-border" />
             <Button
               variant="ghost"
               size="icon"
-              className="shrink-0 h-10 w-10 rounded-full text-slate-500 hover:text-slate-600 hover:bg-slate-200/80 dark:hover:bg-slate-700 transition-all active:scale-95"
+              className="shrink-0 h-10 w-10 rounded-full text-text-muted hover:text-text-muted hover:bg-muted/50 transition-all active:scale-95"
               onClick={() => fileInputRef.current?.click()}
               disabled={sending || windowExpired}
               title="إرسال ملف / صورة / فيديو"
@@ -3129,15 +3128,15 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             </Button>
           </div>
           {/* Desktop / tablet toolbar (sm+) */}
-          <div className="hidden sm:flex items-center gap-1 bg-slate-100/90 dark:bg-slate-800/90 border border-slate-200/80 dark:border-slate-700/80 backdrop-blur-md rounded-full px-2.5 py-1 shadow-sm flex-wrap justify-center max-w-full">
+          <div className="hidden sm:flex items-center gap-1 bg-muted/50 border border-border/80 backdrop-blur-md rounded-full px-2.5 py-1 shadow-sm flex-wrap justify-center max-w-full">
             <TemplateSendPicker onSendTemplate={handleSendTemplate} disabled={sending} channel={channel} />
-            <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
+            <div className="w-px h-4 bg-border mx-0.5" />
             {/* Emoji Picker */}
             <div className="relative" ref={emojiPickerRef}>
               <Button
                 variant="ghost"
                 size="icon"
-                className="shrink-0 h-8 w-8 rounded-full text-amber-500 hover:text-amber-600 hover:bg-amber-100 dark:hover:bg-amber-900/30 transition-all active:scale-95"
+                className="shrink-0 h-8 w-8 rounded-full text-warning hover:text-warning hover:bg-warning/10 transition-all active:scale-95"
                 onClick={() => setShowEmojiPicker(!showEmojiPicker)}
                 disabled={sending || windowExpired}
                 title="إيموجي"
@@ -3150,29 +3149,29 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 </div>
               )}
             </div>
-            <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
+            <div className="w-px h-4 bg-border mx-0.5" />
             <Button
               variant="ghost"
               size="icon"
-              className="shrink-0 h-8 w-8 rounded-full text-slate-500 hover:text-slate-600 hover:bg-slate-200/80 dark:hover:bg-slate-700 transition-all active:scale-95"
+              className="shrink-0 h-8 w-8 rounded-full text-text-muted hover:text-text-muted hover:bg-muted/50 transition-all active:scale-95"
               onClick={() => fileInputRef.current?.click()}
               disabled={sending || windowExpired}
               title="إرسال ملف / صورة / فيديو"
             >
               <Paperclip className="h-4 w-4" />
             </Button>
-            <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
+            <div className="w-px h-4 bg-border mx-0.5" />
             <QuickReplies
               onSelect={(t) => setText(t)}
               onSend={(t) => handleSend(t)}
               disabled={!chatFeatures.quickReplies || sending || windowExpired}
               scope={brandScope}
             />
-            <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
+            <div className="w-px h-4 bg-border mx-0.5" />
             <ListMessageBuilder onSend={handleSendList} disabled={sending || windowExpired} />
-            <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
+            <div className="w-px h-4 bg-border mx-0.5" />
             <CtaUrlButton onSend={handleSendCtaUrl} disabled={sending || windowExpired} />
-            <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
+            <div className="w-px h-4 bg-border mx-0.5" />
             {/* Media library: official → shared 'global' lib via the Cloud number; gateway → the
                 brand's PRIVATE lib, delivered through WAHA (/api/waha/send-media); Messenger → the
                 page brand's catalog, delivered by the page (/api/messenger/send-from-library). */}
@@ -3183,12 +3182,12 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               gatewayConversationId={channel === 'gateway' ? conversation.id : undefined}
               messengerConversationId={channel === 'messenger' ? conversation.id : undefined}
             />
-            <div className="w-px h-4 bg-slate-300/80 dark:bg-slate-600/80 mx-0.5" />
+            <div className="w-px h-4 bg-border mx-0.5" />
             {/* #16 — Create task from this conversation (visible to all roles incl. admin) */}
             <Button
               variant="ghost"
               size="icon"
-              className="shrink-0 h-8 w-8 rounded-full text-violet-600 hover:text-violet-700 hover:bg-violet-100 dark:hover:bg-violet-900/30 transition-all active:scale-95"
+              className="shrink-0 h-8 w-8 rounded-full text-primary hover:text-primary hover:bg-primary/10 transition-all active:scale-95"
               onClick={() => {
                 const convoText = messages
                   .slice(-60)
@@ -3215,22 +3214,22 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
         <Sheet open={composerToolsOpen} onOpenChange={setComposerToolsOpen}>
           <SheetContent side="bottom" className="rounded-t-2xl px-3 pb-6 sm:hidden max-h-[70dvh] overflow-y-auto">
             <SheetHeader className="pb-3">
-              <SheetTitle className="text-right">أدوات الإرسال</SheetTitle>
+              <SheetTitle className="text-start">أدوات الإرسال</SheetTitle>
             </SheetHeader>
             <div className="grid grid-cols-2 gap-2">
               <button
                 onClick={() => { setComposerToolsOpen(false); fileInputRef.current?.click(); }}
                 disabled={sending || windowExpired}
-                className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50"
+                className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-muted/50 hover:bg-muted/50 disabled:opacity-50"
               >
-                <Paperclip className="h-6 w-6 text-slate-600 dark:text-slate-400" />
+                <Paperclip className="h-6 w-6 text-text-muted" />
                 <span className="text-xs">ملف / صورة</span>
               </button>
-              <div className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-blue-50 dark:bg-blue-900/20">
+              <div className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-primary/10">
                 <TemplateSendPicker onSendTemplate={handleSendTemplate} disabled={sending} channel={channel} />
                 <span className="text-xs">قوالب (Templates)</span>
               </div>
-              <div className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-purple-50 dark:bg-purple-900/20">
+              <div className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-primary/10">
                 <QuickReplies
                   onSelect={(t) => { setText(t); setComposerToolsOpen(false); }}
                   onSend={(t) => { handleSend(t); setComposerToolsOpen(false); }}
@@ -3239,11 +3238,11 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 />
                 <span className="text-xs">ردود سريعة</span>
               </div>
-              <div className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-amber-50 dark:bg-amber-900/20">
+              <div className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-warning/10">
                 <ListMessageBuilder onSend={async (p) => { await handleSendList(p); setComposerToolsOpen(false); }} disabled={sending || windowExpired} />
                 <span className="text-xs">قائمة (List)</span>
               </div>
-              <div className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-emerald-50 dark:bg-emerald-900/20">
+              <div className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-primary/10">
                 <CtaUrlButton onSend={async (p) => { await handleSendCtaUrl(p); setComposerToolsOpen(false); }} disabled={sending || windowExpired} />
                 <span className="text-xs">زر CTA</span>
               </div>
@@ -3278,9 +3277,9 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   setComposerToolsOpen(false);
                   window.location.href = '/dashboard/create-task?prefillFromChat=1';
                 }}
-                className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-violet-50 dark:bg-violet-900/20"
+                className="flex flex-col items-center justify-center gap-1.5 p-4 rounded-lg bg-primary/10"
               >
-                <ClipboardList className="h-5 w-5 text-violet-600 dark:text-violet-400" />
+                <ClipboardList className="h-5 w-5 text-primary" />
                 <span className="text-xs">إنشاء مهمة</span>
               </button>
             </div>
@@ -3297,19 +3296,19 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             Enter or click expands the reply into the composer. */}
         {slashMatches.length > 0 && (
           <div className="px-2 sm:px-3 pb-1">
-            <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm overflow-hidden max-h-48 overflow-y-auto">
+            <div className="rounded-lg border border-border bg-surface shadow-sm overflow-hidden max-h-48 overflow-y-auto">
               {slashMatches.map((qr, i) => (
                 <button
                   key={qr.id}
                   type="button"
                   onClick={() => { setText(qr.text); inputRef.current?.focus(); }}
-                  className="w-full flex items-start gap-2 px-3 py-1.5 text-start hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                  className="w-full flex items-start gap-2 px-3 py-1.5 text-start hover:bg-muted/50 transition-colors"
                 >
-                  <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5">
+                  <span className="text-[11px] font-medium text-primary shrink-0 mt-0.5">
                     {qr.shortcut ? `/${qr.shortcut}` : qr.title}
-                    {i === 0 && <span className="ms-1 text-[9px] text-muted-foreground">⏎</span>}
+                    {i === 0 && <span className="ms-1 text-[9px] text-text-muted">⏎</span>}
                   </span>
-                  <span className="text-[11px] text-muted-foreground truncate flex-1">{qr.text}</span>
+                  <span className="text-[11px] text-text-muted truncate flex-1">{qr.text}</span>
                 </button>
               ))}
             </div>
@@ -3338,7 +3337,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             onPaste={handlePaste}
             disabled={sending || windowExpired}
             rows={1}
-            className="flex-1 resize-none rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 px-4 py-2.5 text-base sm:text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 focus-visible:border-emerald-500 dark:focus-visible:border-emerald-500 transition-all shadow-sm disabled:cursor-not-allowed disabled:opacity-50 max-h-[120px] min-h-[42px]"
+            className="flex-1 resize-none rounded-2xl border border-border bg-muted/50 px-4 py-2.5 text-base sm:text-sm ring-offset-background text-foreground placeholder:text-text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/20 focus-visible:border-primary transition-all shadow-sm disabled:cursor-not-allowed disabled:opacity-50 max-h-[120px] min-h-[42px]"
           />
           {/* `|| sending` keeps the send control mounted while the request is in flight.
               The composer is now cleared optimistically, so `text` is empty the moment
@@ -3352,7 +3351,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 variant="ghost"
                 onClick={() => setScheduleDialogOpen(true)}
                 disabled={!text.trim() || sending || windowExpired}
-                className="h-10 w-10 rounded-full text-amber-600 hover:bg-amber-100 dark:hover:bg-amber-900/30 transition-transform active:scale-95"
+                className="h-10 w-10 rounded-full text-warning hover:bg-warning/10 transition-transform active:scale-95"
                 title="جدولة الرسالة"
               >
                 <CalendarClock className="h-4 w-4" />
@@ -3361,7 +3360,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 size="icon"
                 onClick={() => handleSend()}
                 disabled={!text.trim() || sending || windowExpired}
-                className="bg-emerald-600 hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-700 h-10 w-10 rounded-full shadow-md transition-transform active:scale-95"
+                className="bg-primary text-primary-foreground hover:bg-primary/90 h-10 w-10 rounded-xl shadow-md shadow-primary/25 transition-transform active:scale-95"
               >
                 {sending ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -3586,6 +3585,8 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             {/* Components with their own dialogs — render their trigger buttons inline as items */}
             <div className="flex items-center gap-3 px-3 py-2 rounded-lg">
               <ClientInfoPanel
+                userId={userId}
+                currentOwner={conversation.assignedModeratorName || 'غير معين'}
                 conversationId={conversation.id}
                 channel={channel}
                 linkedTaskId={linkedTaskId}
