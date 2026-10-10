@@ -3,6 +3,7 @@
 import { useSearchParams } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { PageHeader } from '@/components/ds';
 import { MessageSquare, ShieldAlert } from 'lucide-react';
 
 const SmsPaymentsContent = dynamic(
@@ -18,7 +19,7 @@ const UnverifiedPaymentsContent = dynamic(
 function LoadingSpinner() {
   return (
     <div className="flex items-center justify-center py-12">
-      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
+      <div className="border-2 border-primary border-t-transparent animate-spin rounded-full h-8 w-8" />
     </div>
   );
 }
@@ -28,19 +29,16 @@ export default function PaymentVerificationPage() {
   const defaultTab = searchParams.get('tab') || 'sms';
 
   return (
-    <div className="space-y-6 p-4 md:p-6">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold">التحقق من المدفوعات</h1>
-        <p className="text-sm text-muted-foreground">رسائل SMS والعمليات غير الموثقة</p>
-      </div>
+    <div className="p-4 md:p-6 space-y-6 text-start text-text min-w-0">
+      <PageHeader title="التحقق من المدفوعات" description="رسائل SMS والعمليات غير الموثقة" />
 
-      <Tabs defaultValue={defaultTab} className="space-y-4">
-        <TabsList className="grid w-full grid-cols-2">
-          <TabsTrigger value="sms" className="flex items-center gap-2">
+      <Tabs defaultValue={defaultTab} className="space-y-6">
+        <TabsList className="grid h-auto w-full grid-cols-2 rounded-xl border border-border bg-surface p-1 shadow-sm">
+          <TabsTrigger value="sms" className="flex flex-wrap items-center justify-center gap-2 whitespace-normal data-[state=active]:bg-primary/10 data-[state=active]:text-primary rounded-lg py-2.5 font-bold transition-all">
             <MessageSquare className="h-4 w-4" />
             رسائل المدفوعات
           </TabsTrigger>
-          <TabsTrigger value="unverified" className="flex items-center gap-2">
+          <TabsTrigger value="unverified" className="flex flex-wrap items-center justify-center gap-2 whitespace-normal data-[state=active]:bg-primary/10 data-[state=active]:text-primary rounded-lg py-2.5 font-bold transition-all">
             <ShieldAlert className="h-4 w-4" />
             عمليات غير موثقة
           </TabsTrigger>

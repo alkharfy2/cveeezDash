@@ -2,6 +2,7 @@
 
 import React, { useState, useMemo, useEffect } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { FilterBar } from '@/components/ds';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -111,7 +112,7 @@ const formatCurrency = (amount: number | null, currency: string = 'EGP') => {
 
 function PageSkeleton() {
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 text-start text-text min-w-0">
       <Skeleton className="h-12 w-full" />
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         {[1, 2, 3, 4].map((i) => (
@@ -447,11 +448,11 @@ export default function SmsPaymentsPage() {
   if (!canAccess) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] text-center">
-        <XCircle className="w-16 h-16 text-red-500 mb-4" />
-        <h2 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white mb-2">
+        <XCircle className="w-16 h-16 text-danger mb-4" />
+        <h2 className="text-xl sm:text-2xl font-bold text-text mb-2">
           غير مصرح
         </h2>
-        <p className="text-slate-600 dark:text-slate-400">
+        <p className="text-text-muted">
           هذه الصفحة متاحة للمديرين والمشرفين فقط
         </p>
       </div>
@@ -459,15 +460,15 @@ export default function SmsPaymentsPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 text-start text-text min-w-0">
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <MessageSquare className="w-7 h-7 text-emerald-500" />
+          <h1 className="text-xl sm:text-2xl font-bold text-text flex items-center gap-2">
+            <MessageSquare className="w-7 h-7 text-success" />
             رسائل المدفوعات
           </h1>
-          <p className="text-slate-600 dark:text-slate-400 mt-1">
+          <p className="text-text-muted mt-1">
             رسائل SMS من البنوك والمحافظ + مدفوعات Kashier أونلاين
           </p>
         </div>
@@ -479,69 +480,69 @@ export default function SmsPaymentsPage() {
 
       {/* Stats Cards */}
       {stats && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
           {/* صف 1 — الفترة المحددة + مصاريف الإعلان + المطابقة */}
-          <Card>
+          <Card className="min-w-0 rounded-xl border-border bg-surface text-text shadow-sm hover:shadow-md transition-shadow">
             <CardContent className="p-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-blue-100 dark:bg-blue-900/30">
-                  <MessageSquare className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+              <div className="flex flex-wrap items-center gap-3 [&>div]:min-w-0">
+                <div className="p-2 rounded-xl bg-surface/80 border border-border shrink-0">
+                  <MessageSquare className="w-5 h-5 text-info" />
                 </div>
                 <div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">رسائل الفترة</p>
-                  <p className="text-xl font-bold text-slate-900 dark:text-white">{stats.totalMessages}</p>
-                  <p className="text-[11px] text-slate-400">{periodLabel}</p>
+                  <p className="text-sm text-text-muted">رسائل الفترة</p>
+                  <p className="text-lg md:text-xl font-bold text-text tabular-nums break-words">{stats.totalMessages}</p>
+                  <p className="text-[11px] text-text-muted">{periodLabel}</p>
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className="min-w-0 rounded-xl border-border bg-surface text-text shadow-sm hover:shadow-md transition-shadow">
             <CardContent className="p-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-emerald-100 dark:bg-emerald-900/30">
-                  <DollarSign className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+              <div className="flex flex-wrap items-center gap-3 [&>div]:min-w-0">
+                <div className="p-2 rounded-xl bg-surface/80 border border-border shrink-0">
+                  <DollarSign className="w-5 h-5 text-success" />
                 </div>
                 <div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">إجمالي الفترة</p>
-                  <p className="text-xl font-bold text-slate-900 dark:text-white">
+                  <p className="text-sm text-text-muted">إجمالي الفترة</p>
+                  <p className="text-lg md:text-xl font-bold text-text tabular-nums break-words">
                     {formatCurrency(stats.totalAmount)}
                   </p>
-                  <p className="text-[11px] text-slate-400">{periodLabel}</p>
+                  <p className="text-[11px] text-text-muted">{periodLabel}</p>
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className="min-w-0 rounded-xl border-border bg-surface text-text shadow-sm hover:shadow-md transition-shadow">
             <CardContent className="p-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-rose-100 dark:bg-rose-900/30">
-                  <Megaphone className="w-5 h-5 text-rose-600 dark:text-rose-400" />
+              <div className="flex flex-wrap items-center gap-3 [&>div]:min-w-0">
+                <div className="p-2 rounded-xl bg-surface/80 border border-border shrink-0">
+                  <Megaphone className="w-5 h-5 text-danger" />
                 </div>
                 <div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">مصاريف الإعلان</p>
-                  <p className="text-xl font-bold text-slate-900 dark:text-white">
+                  <p className="text-sm text-text-muted">مصاريف الإعلان</p>
+                  <p className="text-lg md:text-xl font-bold text-text tabular-nums break-words">
                     {adSpendLoading ? '…' : adSpend == null ? '—' : formatCurrency(adSpend)}
                   </p>
-                  <p className="text-[11px] text-slate-400">{periodLabel}</p>
+                  <p className="text-[11px] text-text-muted">{periodLabel}</p>
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className="min-w-0 rounded-xl border-border bg-surface text-text shadow-sm hover:shadow-md transition-shadow">
             <CardContent className="p-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-purple-100 dark:bg-purple-900/30">
-                  <CheckCircle className="w-5 h-5 text-purple-600 dark:text-purple-400" />
+              <div className="flex flex-wrap items-center gap-3 [&>div]:min-w-0">
+                <div className="p-2 rounded-xl bg-surface/80 border border-border shrink-0">
+                  <CheckCircle className="w-5 h-5 text-primary" />
                 </div>
                 <div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">المطابقة</p>
+                  <p className="text-sm text-text-muted">المطابقة</p>
                   <div className="flex items-center gap-2">
-                    <span className="text-xl font-bold text-emerald-600">{stats.matchedCount}</span>
-                    <span className="text-slate-400">/</span>
-                    <span className="text-xl font-bold text-amber-600">{stats.unmatchedCount}</span>
+                    <span className="text-xl font-bold text-success">{stats.matchedCount}</span>
+                    <span className="text-text-muted">/</span>
+                    <span className="text-xl font-bold text-warning">{stats.unmatchedCount}</span>
                   </div>
                 </div>
               </div>
@@ -549,61 +550,61 @@ export default function SmsPaymentsPage() {
           </Card>
 
           {/* صف 2 — مجاميع نوافذ ثابتة (مستقلة عن الفلتر) */}
-          <Card>
+          <Card className="min-w-0 rounded-xl border-border bg-surface text-text shadow-sm hover:shadow-md transition-shadow">
             <CardContent className="p-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-amber-100 dark:bg-amber-900/30">
-                  <TrendingUp className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+              <div className="flex flex-wrap items-center gap-3 [&>div]:min-w-0">
+                <div className="p-2 rounded-xl bg-surface/80 border border-border shrink-0">
+                  <TrendingUp className="w-5 h-5 text-warning" />
                 </div>
                 <div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">النهارده</p>
-                  <p className="text-xl font-bold text-slate-900 dark:text-white">{windowStats.today.messages} رسالة</p>
-                  <p className="text-xs text-emerald-600">{formatCurrency(windowStats.today.amount)}</p>
+                  <p className="text-sm text-text-muted">النهارده</p>
+                  <p className="text-lg md:text-xl font-bold text-text tabular-nums break-words">{windowStats.today.messages} رسالة</p>
+                  <p className="text-xs text-success">{formatCurrency(windowStats.today.amount)}</p>
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className="min-w-0 rounded-xl border-border bg-surface text-text shadow-sm hover:shadow-md transition-shadow">
             <CardContent className="p-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-indigo-100 dark:bg-indigo-900/30">
-                  <Calendar className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+              <div className="flex flex-wrap items-center gap-3 [&>div]:min-w-0">
+                <div className="p-2 rounded-xl bg-surface/80 border border-border shrink-0">
+                  <Calendar className="w-5 h-5 text-info" />
                 </div>
                 <div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">آخر 3 أيام</p>
-                  <p className="text-xl font-bold text-slate-900 dark:text-white">{windowStats.last3.messages} رسالة</p>
-                  <p className="text-xs text-emerald-600">{formatCurrency(windowStats.last3.amount)}</p>
+                  <p className="text-sm text-text-muted">آخر 3 أيام</p>
+                  <p className="text-lg md:text-xl font-bold text-text tabular-nums break-words">{windowStats.last3.messages} رسالة</p>
+                  <p className="text-xs text-success">{formatCurrency(windowStats.last3.amount)}</p>
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className="min-w-0 rounded-xl border-border bg-surface text-text shadow-sm hover:shadow-md transition-shadow">
             <CardContent className="p-4">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-lg bg-cyan-100 dark:bg-cyan-900/30">
-                  <Calendar className="w-5 h-5 text-cyan-600 dark:text-cyan-400" />
+              <div className="flex flex-wrap items-center gap-3 [&>div]:min-w-0">
+                <div className="p-2 rounded-xl bg-surface/80 border border-border shrink-0">
+                  <Calendar className="w-5 h-5 text-info" />
                 </div>
                 <div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">آخر أسبوع</p>
-                  <p className="text-xl font-bold text-slate-900 dark:text-white">{windowStats.week.messages} رسالة</p>
-                  <p className="text-xs text-emerald-600">{formatCurrency(windowStats.week.amount)}</p>
+                  <p className="text-sm text-text-muted">آخر أسبوع</p>
+                  <p className="text-lg md:text-xl font-bold text-text tabular-nums break-words">{windowStats.week.messages} رسالة</p>
+                  <p className="text-xs text-success">{formatCurrency(windowStats.week.amount)}</p>
                 </div>
               </div>
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className="min-w-0 rounded-xl border-border bg-surface text-text shadow-sm hover:shadow-md transition-shadow">
             <CardContent className="p-4">
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3 [&>div]:min-w-0">
                 <div className="p-2 rounded-lg bg-teal-100 dark:bg-teal-900/30">
                   <Calendar className="w-5 h-5 text-teal-600 dark:text-teal-400" />
                 </div>
                 <div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">هذا الشهر</p>
-                  <p className="text-xl font-bold text-slate-900 dark:text-white">{windowStats.month.messages} رسالة</p>
-                  <p className="text-xs text-emerald-600">{formatCurrency(windowStats.month.amount)}</p>
+                  <p className="text-sm text-text-muted">هذا الشهر</p>
+                  <p className="text-lg md:text-xl font-bold text-text tabular-nums break-words">{windowStats.month.messages} رسالة</p>
+                  <p className="text-xs text-success">{formatCurrency(windowStats.month.amount)}</p>
                 </div>
               </div>
             </CardContent>
@@ -612,106 +613,104 @@ export default function SmsPaymentsPage() {
       )}
 
       {/* Filters */}
-      <Card>
-        <CardContent className="p-4">
-          <div className="flex flex-col sm:flex-row gap-4">
-            {/* Search */}
-            <div className="relative flex-1">
-              <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-              <Input
-                placeholder="بحث في الرسائل..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pr-10"
-              />
-            </div>
-
-            {/* Date Filter */}
-            <Select value={dateFilter} onValueChange={(v) => { setDateFilter(v); setCurrentPage(1); }}>
-              <SelectTrigger className="w-full sm:w-[160px]">
-                <Calendar className="w-4 h-4 ml-2" />
-                <SelectValue placeholder="الفترة" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">كل الوقت</SelectItem>
-                <SelectItem value="today">النهارده</SelectItem>
-                <SelectItem value="yesterday">امبارح</SelectItem>
-                <SelectItem value="dayBefore">اول امبارح</SelectItem>
-                <SelectItem value="week">هذا الأسبوع</SelectItem>
-                <SelectItem value="month">هذا الشهر</SelectItem>
-                {specificDay && (
-                  <SelectItem value="specific">{specificDay.toLocaleDateString('ar-EG')}</SelectItem>
-                )}
-              </SelectContent>
-            </Select>
-
-            {/* Specific-day picker */}
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="outline"
-                  className={cn(
-                    'w-full sm:w-auto gap-2 justify-start',
-                    dateFilter === 'specific' && 'border-emerald-500 text-emerald-600',
-                  )}
-                >
-                  <Calendar className="w-4 h-4" />
-                  {dateFilter === 'specific' && specificDay
-                    ? specificDay.toLocaleDateString('ar-EG')
-                    : 'يوم محدد'}
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent className="w-auto p-0" align="end">
-                <DayCalendar
-                  mode="single"
-                  selected={specificDay}
-                  onSelect={(d) => {
-                    if (d) {
-                      setSpecificDay(d);
-                      setDateFilter('specific');
-                      setCurrentPage(1);
-                    }
-                  }}
-                  disabled={(d) => d > new Date()}
-                  initialFocus
-                />
-              </PopoverContent>
-            </Popover>
-
-            {/* Match Filter */}
-            <Select value={matchFilter} onValueChange={setMatchFilter}>
-              <SelectTrigger className="w-full sm:w-[160px]">
-                <Filter className="w-4 h-4 ml-2" />
-                <SelectValue placeholder="الحالة" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">الكل</SelectItem>
-                <SelectItem value="matched">تم المطابقة</SelectItem>
-                <SelectItem value="unmatched">لم تتم المطابقة</SelectItem>
-              </SelectContent>
-            </Select>
-
-            {/* Wallet Filter */}
-            <Select value={walletFilter} onValueChange={setWalletFilter}>
-              <SelectTrigger className="w-full sm:w-[180px]">
-                <Phone className="w-4 h-4 ml-2" />
-                <SelectValue placeholder="المحفظة" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">كل المحافظ</SelectItem>
-                <SelectItem value="01065236963">01065236963</SelectItem>
-                <SelectItem value="01029010778">01029010778</SelectItem>
-                <SelectItem value="unknown">غير محدد</SelectItem>
-              </SelectContent>
-            </Select>
+      <FilterBar>
+        <div className="flex w-full flex-col sm:flex-row sm:flex-wrap gap-4 [&>*]:min-w-0">
+          {/* Search */}
+          <div className="relative w-full sm:min-w-[200px] flex-1">
+            <Search className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" />
+            <Input
+              placeholder="بحث في الرسائل..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pr-10 min-w-0 border-border bg-surface text-text"
+            />
           </div>
-        </CardContent>
-      </Card>
+
+          {/* Date Filter */}
+          <Select value={dateFilter} onValueChange={(v) => { setDateFilter(v); setCurrentPage(1); }}>
+            <SelectTrigger className="w-full sm:w-[160px] border-border bg-surface text-text focus:ring-primary">
+              <Calendar className="w-4 h-4 ml-2" />
+              <SelectValue placeholder="الفترة" />
+            </SelectTrigger>
+            <SelectContent className="border-border bg-surface text-text">
+              <SelectItem value="all">كل الوقت</SelectItem>
+              <SelectItem value="today">النهارده</SelectItem>
+              <SelectItem value="yesterday">امبارح</SelectItem>
+              <SelectItem value="dayBefore">اول امبارح</SelectItem>
+              <SelectItem value="week">هذا الأسبوع</SelectItem>
+              <SelectItem value="month">هذا الشهر</SelectItem>
+              {specificDay && (
+                <SelectItem value="specific">{specificDay.toLocaleDateString('ar-EG')}</SelectItem>
+              )}
+            </SelectContent>
+          </Select>
+
+          {/* Specific-day picker */}
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant="outline"
+                className={cn(
+                  'w-full sm:w-auto gap-2 justify-start',
+                  dateFilter === 'specific' && 'border-border text-success',
+                )}
+              >
+                <Calendar className="w-4 h-4" />
+                {dateFilter === 'specific' && specificDay
+                  ? specificDay.toLocaleDateString('ar-EG')
+                  : 'يوم محدد'}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-auto p-0 max-w-[calc(100vw-2rem)] border-border bg-surface text-text" align="end">
+              <DayCalendar className="bg-surface text-text [&_th]:text-text-muted"
+                mode="single"
+                selected={specificDay}
+                onSelect={(d) => {
+                  if (d) {
+                    setSpecificDay(d);
+                    setDateFilter('specific');
+                    setCurrentPage(1);
+                  }
+                }}
+                disabled={(d) => d > new Date()}
+                initialFocus
+              />
+            </PopoverContent>
+          </Popover>
+
+          {/* Match Filter */}
+          <Select value={matchFilter} onValueChange={setMatchFilter}>
+            <SelectTrigger className="w-full sm:w-[160px] border-border bg-surface text-text focus:ring-primary">
+              <Filter className="w-4 h-4 ml-2" />
+              <SelectValue placeholder="الحالة" />
+            </SelectTrigger>
+            <SelectContent className="border-border bg-surface text-text">
+              <SelectItem value="all">الكل</SelectItem>
+              <SelectItem value="matched">تم المطابقة</SelectItem>
+              <SelectItem value="unmatched">لم تتم المطابقة</SelectItem>
+            </SelectContent>
+          </Select>
+
+          {/* Wallet Filter */}
+          <Select value={walletFilter} onValueChange={setWalletFilter}>
+            <SelectTrigger className="w-full sm:w-[180px] border-border bg-surface text-text focus:ring-primary">
+              <Phone className="w-4 h-4 ml-2" />
+              <SelectValue placeholder="المحفظة" />
+            </SelectTrigger>
+            <SelectContent className="border-border bg-surface text-text">
+              <SelectItem value="all">كل المحافظ</SelectItem>
+              <SelectItem value="01065236963">01065236963</SelectItem>
+              <SelectItem value="01029010778">01029010778</SelectItem>
+              <SelectItem value="unknown">غير محدد</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </FilterBar>
 
       {/* Table */}
-      <Card>
+      <Card className="min-w-0 rounded-xl border-border bg-surface text-text shadow-sm hover:shadow-md transition-shadow">
         <CardHeader>
-          <CardTitle className="text-lg">
+          <CardTitle className="text-lg text-start text-text">
             الرسائل ({filteredPayments.length})
           </CardTitle>
         </CardHeader>
@@ -724,19 +723,19 @@ export default function SmsPaymentsPage() {
             </div>
           ) : filteredPayments.length === 0 ? (
             <div className="text-center py-12">
-              <MessageSquare className="w-12 h-12 text-slate-300 mx-auto mb-4" />
-              <h3 className="text-lg font-semibold text-slate-900 dark:text-white mb-2">
+              <MessageSquare className="w-12 h-12 text-text-muted mx-auto mb-4" />
+              <h3 className="text-lg font-semibold text-text mb-2">
                 لا توجد رسائل
               </h3>
-              <p className="text-slate-600 dark:text-slate-400">
+              <p className="text-text-muted">
                 لم يتم استلام أي رسائل دفع بعد
               </p>
             </div>
           ) : (
             <>
-              <div className="overflow-x-auto">
-                <Table className="min-w-[800px]">
-                  <TableHeader>
+              <div className="min-w-0 rounded-xl md:border md:border-border bg-surface md:overflow-x-auto [&>div]:mx-0 [&>div]:px-0">
+                <Table className="md:min-w-[800px] block md:table w-full text-start text-text [&>tbody>tr>td]:text-start [&>tbody>tr>td]:min-w-0 [&>tbody>tr>td]:break-words [&>tbody>tr>td]:block md:[&>tbody>tr>td]:table-cell [&>tbody>tr>td]:px-2 md:[&>tbody>tr>td]:px-4 [&>tbody>tr>td]:py-2 md:[&>tbody>tr>td]:py-3 [&>tbody>tr>td:last-child]:col-span-2">
+                  <TableHeader className="hidden md:table-header-group sticky top-0 z-10 bg-surface [&_th]:text-text-muted [&_tr]:border-border">
                     <TableRow>
                       <TableHead className="text-right">المرسل</TableHead>
                       <TableHead className="text-right">اسم المرسل</TableHead>
@@ -748,82 +747,82 @@ export default function SmsPaymentsPage() {
                       <TableHead className="text-center">الإجراءات</TableHead>
                     </TableRow>
                   </TableHeader>
-                  <TableBody>
+                  <TableBody className="block space-y-3 md:table-row-group md:space-y-0 [&>tr]:grid [&>tr]:grid-cols-2 [&>tr]:gap-2 [&>tr]:rounded-xl [&>tr]:border [&>tr]:border-border [&>tr]:p-3 [&>tr:last-child]:border md:[&>tr]:table-row md:[&>tr]:rounded-none md:[&>tr]:border-x-0 md:[&>tr]:border-t-0 md:[&>tr]:p-0">
                     {paginatedPayments.map((payment) => (
                       <TableRow key={payment.id}>
-                        <TableCell>
+                        <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">المرسل</span><div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <Phone className="w-4 h-4 text-slate-400" />
-                            <span className="font-medium text-slate-900 dark:text-white">
+                            <Phone className="w-4 h-4 text-text-muted" />
+                            <span className="font-medium text-text">
                               {payment.sender || 'غير معروف'}
                             </span>
                           </div>
-                        </TableCell>
-                        <TableCell>
+                        </div></TableCell>
+                        <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">اسم المرسل</span><div className="min-w-0">
                           <span className={cn(
                             "text-sm",
                             payment.senderName 
-                              ? "text-slate-900 dark:text-white font-medium"
-                              : "text-slate-400 italic"
+                              ? "text-text font-medium"
+                              : "text-text-muted italic"
                           )}>
                             {payment.senderName || '-'}
                           </span>
-                        </TableCell>
-                        <TableCell className="max-w-xs">
-                          <p className="text-sm text-slate-600 dark:text-slate-400 truncate">
+                        </div></TableCell>
+                        <TableCell className="max-w-none md:max-w-xs"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">الرسالة</span><div className="min-w-0">
+                          <p className="text-sm text-text-muted break-words md:truncate">
                             {payment.message}
                           </p>
-                        </TableCell>
-                        <TableCell>
+                        </div></TableCell>
+                        <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">المبلغ</span><div className="min-w-0">
                           <span className={cn(
                             "font-bold text-lg",
                             payment.extractedAmount 
-                              ? "text-emerald-600 dark:text-emerald-400"
-                              : "text-slate-400"
+                              ? "text-success"
+                              : "text-text-muted"
                           )}>
                             {formatCurrency(payment.extractedAmount, payment.currency)}
                           </span>
-                        </TableCell>
-                        <TableCell>
+                        </div></TableCell>
+                        <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">المحفظة المستلمة</span><div className="min-w-0">
                           {payment.receiverNumber ? (
                             <Badge 
                               className={cn(
-                                "font-mono text-xs",
+                                "font-mono text-xs px-2 py-0.5 rounded-full border border-border",
                                 payment.receiverNumber === '01065236963' 
-                                  ? "bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400"
+                                  ? "bg-info/10 text-info"
                                   : payment.receiverNumber === '01029010778'
-                                  ? "bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400"
-                                  : "bg-slate-100 text-slate-800 dark:bg-slate-900/30 dark:text-slate-400"
+                                  ? "bg-primary/10 text-primary"
+                                  : "bg-surface text-text"
                               )}
                             >
                               {payment.receiverNumber}
                             </Badge>
                           ) : (
-                            <span className="text-slate-400 text-sm">غير محدد</span>
+                            <span className="text-text-muted text-sm">غير محدد</span>
                           )}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-1 text-slate-600 dark:text-slate-400">
+                        </div></TableCell>
+                        <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">الوقت</span><div className="min-w-0">
+                          <div className="flex items-center gap-1 text-text-muted">
                             <Clock className="w-4 h-4" />
                             <span className="text-sm">
                               {formatRelativeTime(payment.receivedAt)}
                             </span>
                           </div>
-                        </TableCell>
-                        <TableCell>
+                        </div></TableCell>
+                        <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">الحالة</span><div className="min-w-0">
                           {payment.isMatched ? (
-                            <Badge className="bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400">
+                            <Badge className="bg-success/10 text-success">
                               <CheckCircle className="w-3 h-3 ml-1" />
                               تم المطابقة
                             </Badge>
                           ) : (
-                            <Badge className="bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400">
+                            <Badge className="bg-warning/10 text-warning">
                               <RefreshCw className="w-3 h-3 ml-1" />
                               بانتظار المطابقة
                             </Badge>
                           )}
-                        </TableCell>
-                        <TableCell>
+                        </div></TableCell>
+                        <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">الإجراءات</span><div className="min-w-0">
                           <div className="flex items-center justify-center gap-1">
                             <Button
                               variant="ghost"
@@ -849,7 +848,7 @@ export default function SmsPaymentsPage() {
                                   size="sm"
                                   onClick={() => openEditDialog(payment)}
                                   title="تعديل"
-                                  className="text-blue-600 hover:text-blue-700 hover:bg-blue-50 dark:hover:bg-blue-900/20"
+                                  className="text-info hover:text-info hover:bg-surface"
                                 >
                                   <Edit className="w-4 h-4" />
                                 </Button>
@@ -858,14 +857,14 @@ export default function SmsPaymentsPage() {
                                   size="sm"
                                   onClick={() => openDeleteDialog(payment)}
                                   title="حذف"
-                                  className="text-red-600 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
+                                  className="text-danger hover:text-danger hover:bg-surface"
                                 >
                                   <Trash2 className="w-4 h-4" />
                                 </Button>
                               </>
                             )}
                           </div>
-                        </TableCell>
+                        </div></TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -874,8 +873,8 @@ export default function SmsPaymentsPage() {
 
               {/* Pagination */}
               {totalPages > 1 && (
-                <div className="flex items-center justify-between mt-4 pt-4 border-t">
-                  <p className="text-sm text-slate-600 dark:text-slate-400">
+                <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-t border-border">
+                  <p className="text-sm text-text-muted">
                     عرض {((currentPage - 1) * ITEMS_PER_PAGE) + 1} - {Math.min(currentPage * ITEMS_PER_PAGE, filteredPayments.length)} من {filteredPayments.length}
                   </p>
                   <div className="flex items-center gap-2">
@@ -887,7 +886,7 @@ export default function SmsPaymentsPage() {
                     >
                       <ChevronRight className="w-4 h-4" />
                     </Button>
-                    <span className="text-sm text-slate-600 dark:text-slate-400">
+                    <span className="text-sm text-text-muted">
                       {currentPage} / {totalPages}
                     </span>
                     <Button
@@ -908,10 +907,10 @@ export default function SmsPaymentsPage() {
 
       {/* Detail Dialog */}
       <Dialog open={showDetailDialog} onOpenChange={setShowDetailDialog}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="sm:max-w-lg w-[calc(100vw-2rem)] max-w-[95vw] max-h-[90vh] overflow-y-auto border-border bg-surface text-start text-text">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <MessageSquare className="w-5 h-5 text-emerald-500" />
+              <MessageSquare className="w-5 h-5 text-success" />
               تفاصيل الرسالة
             </DialogTitle>
           </DialogHeader>
@@ -919,11 +918,11 @@ export default function SmsPaymentsPage() {
           {selectedPayment && (
             <div className="space-y-4">
               {/* المرسل */}
-              <div className="flex items-center gap-3 p-3 bg-slate-50 dark:bg-slate-900/50 rounded-lg">
-                <Phone className="w-5 h-5 text-slate-400" />
+              <div className="flex items-center gap-3 p-3 bg-surface rounded-lg">
+                <Phone className="w-5 h-5 text-text-muted" />
                 <div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">المرسل</p>
-                  <p className="font-semibold text-slate-900 dark:text-white">
+                  <p className="text-sm text-text-muted">المرسل</p>
+                  <p className="font-semibold text-text">
                     {selectedPayment.sender || 'غير معروف'}
                   </p>
                 </div>
@@ -931,11 +930,11 @@ export default function SmsPaymentsPage() {
 
               {/* اسم المرسل */}
               {selectedPayment.senderName && (
-                <div className="flex items-center gap-3 p-3 bg-orange-50 dark:bg-orange-900/20 rounded-lg">
+                <div className="flex items-center gap-3 p-3 bg-surface rounded-lg">
                   <span className="text-lg">👤</span>
                   <div>
-                    <p className="text-sm text-slate-600 dark:text-slate-400">اسم المرسل (من الرسالة)</p>
-                    <p className="font-semibold text-orange-600 dark:text-orange-400">
+                    <p className="text-sm text-text-muted">اسم المرسل (من الرسالة)</p>
+                    <p className="font-semibold text-warning">
                       {selectedPayment.senderName}
                     </p>
                   </div>
@@ -943,69 +942,69 @@ export default function SmsPaymentsPage() {
               )}
 
               {/* المبلغ */}
-              <div className="flex items-center gap-3 p-3 bg-emerald-50 dark:bg-emerald-900/20 rounded-lg">
-                <DollarSign className="w-5 h-5 text-emerald-500" />
+              <div className="flex items-center gap-3 p-3 bg-surface rounded-lg">
+                <DollarSign className="w-5 h-5 text-success" />
                 <div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">المبلغ المستخرج</p>
-                  <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400">
+                  <p className="text-sm text-text-muted">المبلغ المستخرج</p>
+                  <p className="text-2xl font-bold text-success">
                     {formatCurrency(selectedPayment.extractedAmount, selectedPayment.currency)}
                   </p>
                 </div>
               </div>
 
               {/* رقم المحفظة المستلمة */}
-              <div className="flex items-center gap-3 p-3 bg-blue-50 dark:bg-blue-900/20 rounded-lg">
-                <Phone className="w-5 h-5 text-blue-500" />
+              <div className="flex items-center gap-3 p-3 bg-surface rounded-lg">
+                <Phone className="w-5 h-5 text-info" />
                 <div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">المحفظة المستلمة</p>
+                  <p className="text-sm text-text-muted">المحفظة المستلمة</p>
                   {selectedPayment.receiverNumber ? (
                     <p className={cn(
                       "font-bold font-mono",
                       selectedPayment.receiverNumber === '01065236963' 
-                        ? "text-blue-600 dark:text-blue-400"
+                        ? "text-info"
                         : selectedPayment.receiverNumber === '01029010778'
-                        ? "text-purple-600 dark:text-purple-400"
-                        : "text-slate-900 dark:text-white"
+                        ? "text-primary"
+                        : "text-text"
                     )}>
                       {selectedPayment.receiverNumber}
                     </p>
                   ) : (
-                    <p className="text-slate-400">غير محدد</p>
+                    <p className="text-text-muted">غير محدد</p>
                   )}
                 </div>
               </div>
 
               {/* نص الرسالة */}
               <div>
-                <p className="text-sm text-slate-600 dark:text-slate-400 mb-2">نص الرسالة</p>
-                <div className="p-3 bg-slate-100 dark:bg-slate-800 rounded-lg">
-                  <p className="text-sm text-slate-900 dark:text-white whitespace-pre-wrap">
+                <p className="text-sm text-text-muted mb-2">نص الرسالة</p>
+                <div className="p-3 bg-surface rounded-lg">
+                  <p className="text-sm text-text whitespace-pre-wrap">
                     {selectedPayment.message}
                   </p>
                 </div>
               </div>
 
               {/* الوقت */}
-              <div className="flex items-center gap-3 p-3 bg-slate-50 dark:bg-slate-900/50 rounded-lg">
-                <Clock className="w-5 h-5 text-slate-400" />
+              <div className="flex items-center gap-3 p-3 bg-surface rounded-lg">
+                <Clock className="w-5 h-5 text-text-muted" />
                 <div>
-                  <p className="text-sm text-slate-600 dark:text-slate-400">وقت الاستلام</p>
-                  <p className="font-semibold text-slate-900 dark:text-white">
+                  <p className="text-sm text-text-muted">وقت الاستلام</p>
+                  <p className="font-semibold text-text">
                     {formatDate(selectedPayment.receivedAt)}
                   </p>
                 </div>
               </div>
 
               {/* الحالة */}
-              <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-900/50 rounded-lg">
-                <span className="text-sm text-slate-600 dark:text-slate-400">حالة المطابقة</span>
+              <div className="flex items-center justify-between p-3 bg-surface rounded-lg">
+                <span className="text-sm text-text-muted">حالة المطابقة</span>
                 {selectedPayment.isMatched ? (
-                  <Badge className="bg-emerald-100 text-emerald-800">
+                  <Badge className="bg-success/10 text-success">
                     <CheckCircle className="w-3 h-3 ml-1" />
                     تم المطابقة
                   </Badge>
                 ) : (
-                  <Badge className="bg-amber-100 text-amber-800">
+                  <Badge className="bg-warning/10 text-warning">
                     <RefreshCw className="w-3 h-3 ml-1" />
                     بانتظار المطابقة
                   </Badge>
@@ -1028,25 +1027,25 @@ export default function SmsPaymentsPage() {
 
       {/* Delete Confirmation Dialog */}
       <Dialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-md w-[calc(100vw-2rem)] max-w-[95vw] max-h-[90vh] overflow-y-auto border-border bg-surface text-start text-text">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-red-600">
+            <DialogTitle className="flex items-center gap-2 text-danger">
               <AlertTriangle className="w-5 h-5" />
               تأكيد الحذف
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="text-text-muted">
               الرسالة هتختفي من القايمة والمجاميع ومن المطابقة الأوتوماتيك، بس هتفضل محفوظة كدليل (مفيش مسح).
             </DialogDescription>
           </DialogHeader>
           
           {paymentToDelete && (
-            <div className="p-3 bg-slate-50 dark:bg-slate-900/50 rounded-lg">
-              <p className="text-sm text-slate-600 dark:text-slate-400 mb-1">الرسالة:</p>
-              <p className="text-sm font-medium text-slate-900 dark:text-white line-clamp-2">
+            <div className="p-3 bg-surface rounded-lg">
+              <p className="text-sm text-text-muted mb-1">الرسالة:</p>
+              <p className="text-sm font-medium text-text line-clamp-2">
                 {paymentToDelete.message}
               </p>
               {paymentToDelete.extractedAmount && (
-                <p className="text-sm text-emerald-600 mt-2">
+                <p className="text-sm text-success mt-2">
                   المبلغ: {formatCurrency(paymentToDelete.extractedAmount, paymentToDelete.currency)}
                 </p>
               )}
@@ -1074,10 +1073,10 @@ export default function SmsPaymentsPage() {
 
       {/* Edit Dialog */}
       <Dialog open={showEditDialog} onOpenChange={setShowEditDialog}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="sm:max-w-md w-[calc(100vw-2rem)] max-w-[95vw] max-h-[90vh] overflow-y-auto border-border bg-surface text-start text-text">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Edit className="w-5 h-5 text-blue-500" />
+              <Edit className="w-5 h-5 text-info" />
               تعديل الرسالة
             </DialogTitle>
           </DialogHeader>
@@ -1086,8 +1085,8 @@ export default function SmsPaymentsPage() {
             <div className="space-y-4">
               {/* نص الرسالة (للعرض فقط) */}
               <div>
-                <Label className="text-sm text-slate-600 dark:text-slate-400">نص الرسالة</Label>
-                <p className="text-sm p-2 bg-slate-50 dark:bg-slate-900/50 rounded mt-1 line-clamp-3">
+                <Label className="text-sm text-text-muted">نص الرسالة</Label>
+                <p className="text-sm p-2 bg-surface rounded mt-1 line-clamp-3">
                   {paymentToEdit.message}
                 </p>
               </div>
@@ -1101,7 +1100,7 @@ export default function SmsPaymentsPage() {
                   value={editAmount}
                   onChange={(e) => setEditAmount(e.target.value)}
                   placeholder="أدخل المبلغ"
-                  className="mt-1"
+                  className="mt-1 min-w-0 border-border bg-surface text-text"
                 />
               </div>
               
@@ -1113,7 +1112,7 @@ export default function SmsPaymentsPage() {
                   value={editNotes}
                   onChange={(e) => setEditNotes(e.target.value)}
                   placeholder="أضف ملاحظات..."
-                  className="mt-1"
+                  className="mt-1 border-border bg-surface text-text"
                   rows={3}
                 />
               </div>

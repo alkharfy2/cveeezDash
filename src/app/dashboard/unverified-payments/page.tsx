@@ -3,6 +3,7 @@
 import React, { useState, useMemo, useRef } from 'react';
 import { apiFetch } from '@/lib/api-client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { FilterBar } from '@/components/ds';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -62,10 +63,10 @@ const ITEMS_PER_PAGE = 20;
 
 // ألوان حالة التحقق
 const VERIFICATION_STATUS_COLORS: Record<PaymentVerificationStatus, { color: string; label: string; icon: any }> = {
-  pending: { color: 'bg-yellow-100 text-yellow-800', label: 'في انتظار التحقق', icon: RefreshCw },
-  matched: { color: 'bg-green-100 text-green-800', label: 'متطابق', icon: CheckCircle },
-  mismatched: { color: 'bg-red-100 text-red-800', label: 'غير متطابق', icon: XCircle },
-  approved: { color: 'bg-blue-100 text-blue-800', label: 'تمت الموافقة', icon: CheckCircle },
+  pending: { color: 'bg-warning/10 text-warning', label: 'في انتظار التحقق', icon: RefreshCw },
+  matched: { color: 'bg-success/10 text-success', label: 'متطابق', icon: CheckCircle },
+  mismatched: { color: 'bg-danger/10 text-danger', label: 'غير متطابق', icon: XCircle },
+  approved: { color: 'bg-info/10 text-info', label: 'تمت الموافقة', icon: CheckCircle },
 };
 
 // دالة لتنسيق المبلغ
@@ -80,7 +81,7 @@ const formatCurrency = (amount: number) => {
 
 function PageSkeleton() {
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 text-start text-text min-w-0">
       <Skeleton className="h-12 w-full" />
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {[1, 2, 3, 4].map((i) => (
@@ -568,30 +569,30 @@ export default function UnverifiedPaymentsPage() {
   if (!isAdmin) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[400px] text-center">
-        <FileWarning className="h-16 w-16 text-red-500 mb-4" />
-        <h2 className="text-xl font-bold text-red-600 mb-2">غير مصرح بالوصول</h2>
-        <p className="text-gray-500">هذه الصفحة متاحة للمسؤولين فقط</p>
+        <FileWarning className="h-16 w-16 text-danger mb-4" />
+        <h2 className="text-xl font-bold text-danger mb-2">غير مصرح بالوصول</h2>
+        <p className="text-text-muted">هذه الصفحة متاحة للمسؤولين فقط</p>
       </div>
     );
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 text-start text-text min-w-0">
       {/* العنوان */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
-            <AlertTriangle className="h-6 w-6 text-amber-500" />
+            <AlertTriangle className="h-6 w-6 text-warning" />
             عمليات دفع غير موثقة
           </h1>
-          <p className="text-gray-500 mt-1">
+          <p className="text-text-muted mt-1">
             مراجعة المدفوعات التي تحتاج للتحقق أو بها اختلافات
           </p>
         </div>
         <Button
           onClick={verifyAllPending}
           disabled={isVerifying}
-          className="bg-amber-600 hover:bg-amber-700"
+          className="bg-primary text-primary-foreground hover:bg-primary/90"
         >
           {isVerifying ? (
             <Loader2 className="h-4 w-4 ml-2 animate-spin" />
@@ -603,85 +604,85 @@ export default function UnverifiedPaymentsPage() {
       </div>
 
       {/* الإحصائيات */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-        <Card className="cursor-pointer hover:shadow-md transition-shadow" onClick={() => setStatusFilter('all')}>
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 md:gap-4">
+        <Card className={`cursor-pointer hover:shadow-md transition-shadow min-w-0 rounded-xl border-border bg-surface text-text shadow-sm ${statusFilter === 'all' ? 'ring-2 ring-primary' : ''}`} onClick={() => setStatusFilter('all')}>
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-500">الإجمالي</p>
+                <p className="text-sm text-text-muted">الإجمالي</p>
                 <p className="text-2xl font-bold">{stats.total}</p>
               </div>
-              <DollarSign className="h-8 w-8 text-gray-400" />
+              <DollarSign className="h-8 w-8 text-text-muted" />
             </div>
           </CardContent>
         </Card>
         
-        <Card className={cn("cursor-pointer hover:shadow-md transition-shadow", statusFilter === 'pending' && "ring-2 ring-yellow-500")} onClick={() => setStatusFilter('pending')}>
+        <Card className={`min-w-0 rounded-xl border-border bg-surface text-text shadow-sm ${cn("cursor-pointer hover:shadow-md transition-shadow", statusFilter === 'pending' && "ring-2 ring-primary")}`} onClick={() => setStatusFilter('pending')}>
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-500">في الانتظار</p>
-                <p className="text-2xl font-bold text-yellow-600">{stats.pending}</p>
+                <p className="text-sm text-text-muted">في الانتظار</p>
+                <p className="text-2xl font-bold text-warning">{stats.pending}</p>
               </div>
-              <RefreshCw className="h-8 w-8 text-yellow-400" />
+              <RefreshCw className="h-8 w-8 text-warning" />
             </div>
           </CardContent>
         </Card>
         
-        <Card className={cn("cursor-pointer hover:shadow-md transition-shadow", statusFilter === 'mismatched' && "ring-2 ring-red-500")} onClick={() => setStatusFilter('mismatched')}>
+        <Card className={`min-w-0 rounded-xl border-border bg-surface text-text shadow-sm ${cn("cursor-pointer hover:shadow-md transition-shadow", statusFilter === 'mismatched' && "ring-2 ring-primary")}`} onClick={() => setStatusFilter('mismatched')}>
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-500">غير متطابق</p>
-                <p className="text-2xl font-bold text-red-600">{stats.mismatched}</p>
+                <p className="text-sm text-text-muted">غير متطابق</p>
+                <p className="text-2xl font-bold text-danger">{stats.mismatched}</p>
               </div>
-              <XCircle className="h-8 w-8 text-red-400" />
+              <XCircle className="h-8 w-8 text-danger" />
             </div>
           </CardContent>
         </Card>
         
-        <Card className={cn("cursor-pointer hover:shadow-md transition-shadow", statusFilter === 'matched' && "ring-2 ring-green-500")} onClick={() => setStatusFilter('matched')}>
+        <Card className={`min-w-0 rounded-xl border-border bg-surface text-text shadow-sm ${cn("cursor-pointer hover:shadow-md transition-shadow", statusFilter === 'matched' && "ring-2 ring-primary")}`} onClick={() => setStatusFilter('matched')}>
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-500">متطابق</p>
-                <p className="text-2xl font-bold text-green-600">{stats.matched}</p>
+                <p className="text-sm text-text-muted">متطابق</p>
+                <p className="text-2xl font-bold text-success">{stats.matched}</p>
               </div>
-              <CheckCircle className="h-8 w-8 text-green-400" />
+              <CheckCircle className="h-8 w-8 text-success" />
             </div>
           </CardContent>
         </Card>
         
-        <Card className={cn("cursor-pointer hover:shadow-md transition-shadow", statusFilter === 'approved' && "ring-2 ring-blue-500")} onClick={() => setStatusFilter('approved')}>
+        <Card className={`min-w-0 rounded-xl border-border bg-surface text-text shadow-sm ${cn("cursor-pointer hover:shadow-md transition-shadow", statusFilter === 'approved' && "ring-2 ring-primary")}`} onClick={() => setStatusFilter('approved')}>
           <CardContent className="p-4">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-500">تمت الموافقة</p>
-                <p className="text-2xl font-bold text-blue-600">{stats.approved}</p>
+                <p className="text-sm text-text-muted">تمت الموافقة</p>
+                <p className="text-2xl font-bold text-info">{stats.approved}</p>
               </div>
-              <CheckCircle className="h-8 w-8 text-blue-400" />
+              <CheckCircle className="h-8 w-8 text-info" />
             </div>
           </CardContent>
         </Card>
       </div>
 
       {/* قسم مقارنة InstaPay */}
-      <Card className="border-2 border-dashed border-purple-300 bg-purple-50/50 dark:bg-purple-900/10">
+      <Card className="border border-border bg-surface min-w-0 rounded-xl text-text shadow-sm hover:shadow-md transition-shadow">
         <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-purple-700 dark:text-purple-400">
+          <CardTitle className="flex items-center gap-2 text-primary text-start text-text">
             <BarChart3 className="h-5 w-5" />
             مقارنة تحويلات InstaPay مع كشف البنك
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="flex flex-col md:flex-row gap-4 items-end">
+          <div className="flex flex-col md:flex-row md:flex-wrap gap-4 items-stretch md:items-end [&>*]:min-w-0">
             <div className="flex-1 space-y-2">
-              <label className="text-sm font-medium text-gray-700 dark:text-gray-300">اختر الشهر</label>
+              <label className="text-sm font-medium text-text">اختر الشهر</label>
               <Select value={selectedMonth} onValueChange={setSelectedMonth}>
-                <SelectTrigger>
+                <SelectTrigger className="border-border bg-surface text-text focus:ring-primary">
                   <SelectValue placeholder="اختر الشهر للمقارنة" />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="border-border bg-surface text-text">
                   {monthOptions.map((option) => (
                     <SelectItem key={option.value} value={option.value}>
                       {option.label}
@@ -701,7 +702,7 @@ export default function UnverifiedPaymentsPage() {
               <Button
                 onClick={() => pdfInputRef.current?.click()}
                 disabled={!selectedMonth || isUploadingPdf || isComparing}
-                className="w-full bg-purple-600 hover:bg-purple-700"
+                className="w-full bg-primary text-primary-foreground hover:bg-primary/90"
               >
                 {isUploadingPdf ? (
                   <>
@@ -722,58 +723,56 @@ export default function UnverifiedPaymentsPage() {
               </Button>
             </div>
           </div>
-          <p className="text-xs text-gray-500 mt-3">
+          <p className="text-xs text-text-muted mt-3">
             قم برفع كشف حساب البنك الأهلي المصري (NBE) بصيغة PDF لمقارنة تحويلات InstaPay الواردة مع المسجلة في النظام
           </p>
         </CardContent>
       </Card>
 
       {/* أدوات البحث والفلترة */}
-      <Card>
-        <CardContent className="p-4">
-          <div className="flex flex-col md:flex-row gap-4">
-            <div className="relative flex-1">
-              <Search className="absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
-              <Input
-                placeholder="بحث بالاسم أو الهاتف أو رقم المهمة..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pr-10"
-              />
-            </div>
-            <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-full md:w-[200px]">
-                <SelectValue placeholder="حالة التحقق" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">جميع الحالات</SelectItem>
-                <SelectItem value="pending">في انتظار التحقق</SelectItem>
-                <SelectItem value="mismatched">غير متطابق</SelectItem>
-                <SelectItem value="matched">متطابق</SelectItem>
-                <SelectItem value="approved">تمت الموافقة</SelectItem>
-              </SelectContent>
-            </Select>
+      <FilterBar>
+        <div className="flex w-full flex-col md:flex-row md:flex-wrap gap-4">
+          <div className="relative w-full sm:min-w-[200px] flex-1">
+            <Search className="absolute right-3 top-1/2 transform -translate-y-1/2 text-text-muted h-4 w-4" />
+            <Input
+              placeholder="بحث بالاسم أو الهاتف أو رقم المهمة..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pr-10 min-w-0 border-border bg-surface text-text"
+            />
           </div>
-        </CardContent>
-      </Card>
+          <Select value={statusFilter} onValueChange={setStatusFilter}>
+            <SelectTrigger className="w-full md:w-[200px] border-border bg-surface text-text focus:ring-primary">
+              <SelectValue placeholder="حالة التحقق" />
+            </SelectTrigger>
+            <SelectContent className="border-border bg-surface text-text">
+              <SelectItem value="all">جميع الحالات</SelectItem>
+              <SelectItem value="pending">في انتظار التحقق</SelectItem>
+              <SelectItem value="mismatched">غير متطابق</SelectItem>
+              <SelectItem value="matched">متطابق</SelectItem>
+              <SelectItem value="approved">تمت الموافقة</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </FilterBar>
 
       {/* جدول المهام */}
-      <Card>
+      <Card className="min-w-0 rounded-xl border-border bg-surface text-text shadow-sm hover:shadow-md transition-shadow">
         <CardContent className="p-0">
           {tasksLoading ? (
             <div className="p-4 sm:p-8 text-center">
               <Loader2 className="h-8 w-8 animate-spin mx-auto text-primary" />
-              <p className="mt-2 text-gray-500">جاري تحميل البيانات...</p>
+              <p className="mt-2 text-text-muted">جاري تحميل البيانات...</p>
             </div>
           ) : paginatedTasks.length === 0 ? (
             <div className="p-4 sm:p-8 text-center">
-              <CheckCircle className="h-12 w-12 mx-auto text-green-500 mb-4" />
-              <p className="text-gray-500">لا توجد عمليات دفع تحتاج للمراجعة</p>
+              <CheckCircle className="h-12 w-12 mx-auto text-success mb-4" />
+              <p className="text-text-muted">لا توجد عمليات دفع تحتاج للمراجعة</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <Table className="min-w-[900px]">
-                <TableHeader>
+            <div className="min-w-0 rounded-xl md:border md:border-border bg-surface md:overflow-x-auto [&>div]:mx-0 [&>div]:px-0">
+              <Table className="md:min-w-[900px] block md:table w-full text-start text-text [&>tbody>tr>td]:text-start [&>tbody>tr>td]:min-w-0 [&>tbody>tr>td]:break-words [&>tbody>tr>td]:block md:[&>tbody>tr>td]:table-cell [&>tbody>tr>td]:px-2 md:[&>tbody>tr>td]:px-4 [&>tbody>tr>td]:py-2 md:[&>tbody>tr>td]:py-3 [&>tbody>tr>td:last-child]:col-span-2">
+                <TableHeader className="hidden md:table-header-group sticky top-0 z-10 bg-surface [&_th]:text-text-muted [&_tr]:border-border">
                   <TableRow>
                     <TableHead className="text-right">رقم المهمة</TableHead>
                     <TableHead className="text-right">العميل</TableHead>
@@ -786,7 +785,7 @@ export default function UnverifiedPaymentsPage() {
                     <TableHead className="text-right">الإجراءات</TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody>
+                <TableBody className="block space-y-3 md:table-row-group md:space-y-0 [&>tr]:grid [&>tr]:grid-cols-2 [&>tr]:gap-2 [&>tr]:rounded-xl [&>tr]:border [&>tr]:border-border [&>tr]:p-3 [&>tr:last-child]:border md:[&>tr]:table-row md:[&>tr]:rounded-none md:[&>tr]:border-x-0 md:[&>tr]:border-t-0 md:[&>tr]:p-0">
                   {paginatedTasks.map((task) => {
                     const moderator = usersMap[task.moderatorId];
                     const recordedAmount = Number(task.financialPaid) || 0;
@@ -797,27 +796,27 @@ export default function UnverifiedPaymentsPage() {
 
                     return (
                       <TableRow key={task.id}>
-                        <TableCell className="font-mono text-sm">
+                        <TableCell className="font-mono text-sm"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">رقم المهمة</span><div className="min-w-0">
                           {task.taskId}
-                        </TableCell>
-                        <TableCell>
+                        </div></TableCell>
+                        <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">العميل</span><div className="min-w-0">
                           <div>
                             <p className="font-medium">{task.clientName}</p>
-                            <p className="text-xs text-gray-500">{task.clientPhone}</p>
+                            <p className="text-xs text-text-muted" dir="ltr">{task.clientPhone}</p>
                           </div>
-                        </TableCell>
-                        <TableCell>{moderator?.name || 'غير معروف'}</TableCell>
-                        <TableCell className="font-medium">
+                        </div></TableCell>
+                        <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">المودريتور</span><div className="min-w-0">{moderator?.name || 'غير معروف'}</div></TableCell>
+                        <TableCell className="font-medium"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">المبلغ المسجل</span><div className="min-w-0">
                           {formatCurrency(recordedAmount)}
-                        </TableCell>
-                        <TableCell className="font-medium">
+                        </div></TableCell>
+                        <TableCell className="font-medium"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">المبلغ المستخرج</span><div className="min-w-0">
                           {extractedAmount > 0 ? formatCurrency(extractedAmount) : '-'}
-                        </TableCell>
-                        <TableCell>
+                        </div></TableCell>
+                        <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">الفرق</span><div className="min-w-0">
                           {extractedAmount > 0 ? (
                             <span className={cn(
-                              "font-medium flex items-center gap-1",
-                              difference > 0 ? "text-green-600" : difference < 0 ? "text-red-600" : "text-gray-600"
+                              "font-semibold flex items-center gap-1",
+                              difference > 0 ? "text-success" : difference < 0 ? "text-danger" : "text-text-muted"
                             )}>
                               {difference > 0 ? (
                                 <TrendingUp className="h-4 w-4" />
@@ -827,14 +826,14 @@ export default function UnverifiedPaymentsPage() {
                               {difference !== 0 ? `${difference > 0 ? '+' : ''}${formatCurrency(difference)}` : 'متطابق'}
                             </span>
                           ) : '-'}
-                        </TableCell>
-                        <TableCell>
+                        </div></TableCell>
+                        <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">الحالة</span><div className="min-w-0">
                           <Badge className={cn(VERIFICATION_STATUS_COLORS[status as PaymentVerificationStatus]?.color)}>
                             <StatusIcon className="h-3 w-3 ml-1" />
                             {VERIFICATION_STATUS_COLORS[status as PaymentVerificationStatus]?.label || status}
                           </Badge>
-                        </TableCell>
-                        <TableCell>
+                        </div></TableCell>
+                        <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">الصورة</span><div className="min-w-0">
                           {task.payment1Urls?.[0] && (
                             <Button
                               variant="ghost"
@@ -847,8 +846,8 @@ export default function UnverifiedPaymentsPage() {
                               <ImageIcon className="h-4 w-4" />
                             </Button>
                           )}
-                        </TableCell>
-                        <TableCell>
+                        </div></TableCell>
+                        <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">الإجراءات</span><div className="min-w-0">
                           <div className="flex items-center gap-2">
                             <Button
                               variant="outline"
@@ -866,7 +865,7 @@ export default function UnverifiedPaymentsPage() {
                               <Button
                                 variant="default"
                                 size="sm"
-                                className="bg-green-600 hover:bg-green-700"
+                                className="bg-primary text-primary-foreground hover:bg-primary/90"
                                 onClick={() => {
                                   setSelectedTask(task);
                                   setShowApprovalDialog(true);
@@ -877,7 +876,7 @@ export default function UnverifiedPaymentsPage() {
                               </Button>
                             )}
                           </div>
-                        </TableCell>
+                        </div></TableCell>
                       </TableRow>
                     );
                   })}
@@ -888,8 +887,8 @@ export default function UnverifiedPaymentsPage() {
 
           {/* Pagination */}
           {totalPages > 1 && (
-            <div className="flex items-center justify-between p-4 border-t">
-              <p className="text-sm text-gray-500">
+            <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-t border-border">
+              <p className="text-sm text-text-muted">
                 عرض {((currentPage - 1) * ITEMS_PER_PAGE) + 1} إلى {Math.min(currentPage * ITEMS_PER_PAGE, filteredTasks.length)} من {filteredTasks.length}
               </p>
               <div className="flex items-center gap-2">
@@ -920,25 +919,25 @@ export default function UnverifiedPaymentsPage() {
 
       {/* Dialog للموافقة */}
       <Dialog open={showApprovalDialog} onOpenChange={setShowApprovalDialog}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-lg w-[calc(100vw-2rem)] max-w-[95vw] max-h-[90vh] overflow-y-auto border-border bg-surface text-start text-text">
           <DialogHeader>
             <DialogTitle>الموافقة على الدفعة</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             {selectedTask && (
-              <div className="bg-gray-50 dark:bg-gray-800 p-4 rounded-lg space-y-2">
+              <div className="bg-surface p-4 rounded-lg space-y-2">
                 <p><strong>رقم المهمة:</strong> {selectedTask.taskId}</p>
                 <p><strong>العميل:</strong> {selectedTask.clientName}</p>
                 <p><strong>المبلغ المسجل:</strong> {formatCurrency(Number(selectedTask.financialPaid) || 0)}</p>
                 <p><strong>المبلغ المستخرج:</strong> {formatCurrency(selectedTask.extractedPaymentAmount || 0)}</p>
-                <p className="text-red-600 font-medium">
+                <p className="text-danger font-medium">
                   <strong>الفرق:</strong> {formatCurrency((selectedTask.extractedPaymentAmount || 0) - (Number(selectedTask.financialPaid) || 0))}
                 </p>
               </div>
             )}
             <div className="space-y-2">
               <label className="text-sm font-medium">ملاحظة (اختياري)</label>
-              <Textarea
+              <Textarea className="border-border bg-surface text-text"
                 value={approvalNote}
                 onChange={(e) => setApprovalNote(e.target.value)}
                 placeholder="أضف ملاحظة عن سبب الموافقة..."
@@ -953,7 +952,7 @@ export default function UnverifiedPaymentsPage() {
             <Button 
               onClick={approvePayment} 
               disabled={isApproving}
-              className="bg-green-600 hover:bg-green-700"
+              className="bg-primary text-primary-foreground hover:bg-primary/90"
             >
               {isApproving ? (
                 <Loader2 className="h-4 w-4 ml-2 animate-spin" />
@@ -968,7 +967,7 @@ export default function UnverifiedPaymentsPage() {
 
       {/* Dialog لعرض الصورة */}
       <Dialog open={showImageDialog} onOpenChange={setShowImageDialog}>
-        <DialogContent className="max-w-[95vw] sm:max-w-3xl">
+        <DialogContent className="max-w-[95vw] sm:max-w-3xl w-[calc(100vw-2rem)] max-h-[90vh] overflow-y-auto border-border bg-surface text-start text-text">
           <DialogHeader>
             <DialogTitle>صورة إيصال الدفع</DialogTitle>
           </DialogHeader>
@@ -986,7 +985,7 @@ export default function UnverifiedPaymentsPage() {
 
       {/* Dialog نتيجة مقارنة InstaPay */}
       <Dialog open={showComparisonDialog} onOpenChange={setShowComparisonDialog}>
-        <DialogContent className="max-w-[95vw] sm:max-w-4xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-[95vw] sm:max-w-4xl max-h-[90vh] overflow-y-auto w-[calc(100vw-2rem)] border-border bg-surface text-start text-text">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <BarChart3 className="h-5 w-5" />
@@ -995,43 +994,43 @@ export default function UnverifiedPaymentsPage() {
           </DialogHeader>
           
           {comparisonResult && (
-            <div className="space-y-6">
+            <div className="space-y-6 text-start text-text min-w-0">
               {/* ملخص النتائج */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-                <Card className="bg-blue-50 dark:bg-blue-900/20">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <Card className="bg-surface min-w-0 rounded-xl border-border text-text shadow-sm hover:shadow-md transition-shadow">
                   <CardContent className="p-4 text-center">
-                    <p className="text-sm text-gray-500">في PDF</p>
-                    <p className="text-2xl font-bold text-blue-600">{comparisonResult.summary.totalInPdf}</p>
+                    <p className="text-sm text-text-muted">في PDF</p>
+                    <p className="text-2xl font-bold text-info">{comparisonResult.summary.totalInPdf}</p>
                   </CardContent>
                 </Card>
-                <Card className="bg-purple-50 dark:bg-purple-900/20">
+                <Card className="bg-surface min-w-0 rounded-xl border-border text-text shadow-sm hover:shadow-md transition-shadow">
                   <CardContent className="p-4 text-center">
-                    <p className="text-sm text-gray-500">في النظام</p>
-                    <p className="text-2xl font-bold text-purple-600">{comparisonResult.summary.totalInSystem}</p>
+                    <p className="text-sm text-text-muted">في النظام</p>
+                    <p className="text-2xl font-bold text-primary">{comparisonResult.summary.totalInSystem}</p>
                   </CardContent>
                 </Card>
-                <Card className="bg-green-50 dark:bg-green-900/20">
+                <Card className="bg-surface min-w-0 rounded-xl border-border text-text shadow-sm hover:shadow-md transition-shadow">
                   <CardContent className="p-4 text-center">
-                    <p className="text-sm text-gray-500">متطابق</p>
-                    <p className="text-2xl font-bold text-green-600">{comparisonResult.summary.matchedCount}</p>
+                    <p className="text-sm text-text-muted">متطابق</p>
+                    <p className="text-2xl font-bold text-success">{comparisonResult.summary.matchedCount}</p>
                   </CardContent>
                 </Card>
-                <Card className="bg-red-50 dark:bg-red-900/20">
+                <Card className="bg-surface min-w-0 rounded-xl border-border text-text shadow-sm hover:shadow-md transition-shadow">
                   <CardContent className="p-4 text-center">
-                    <p className="text-sm text-gray-500">مفقود</p>
-                    <p className="text-2xl font-bold text-red-600">{comparisonResult.summary.missingCount}</p>
+                    <p className="text-sm text-text-muted">مفقود</p>
+                    <p className="text-2xl font-bold text-danger">{comparisonResult.summary.missingCount}</p>
                   </CardContent>
                 </Card>
               </div>
 
               {/* المبالغ */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-gray-50 dark:bg-gray-800 rounded-lg">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 bg-surface rounded-lg">
                 <div>
-                  <p className="text-sm text-gray-500">إجمالي مبالغ PDF</p>
+                  <p className="text-sm text-text-muted">إجمالي مبالغ PDF</p>
                   <p className="text-xl font-bold">{formatCurrency(comparisonResult.summary.totalAmountPdf)}</p>
                 </div>
                 <div>
-                  <p className="text-sm text-gray-500">إجمالي مبالغ النظام</p>
+                  <p className="text-sm text-text-muted">إجمالي مبالغ النظام</p>
                   <p className="text-xl font-bold">{formatCurrency(comparisonResult.summary.totalAmountSystem)}</p>
                 </div>
               </div>
@@ -1039,13 +1038,13 @@ export default function UnverifiedPaymentsPage() {
               {/* المعاملات المفقودة */}
               {comparisonResult.missing.length > 0 && (
                 <div>
-                  <h3 className="text-lg font-semibold text-red-600 mb-3 flex items-center gap-2">
+                  <h3 className="text-lg font-semibold text-danger mb-3 flex items-center gap-2">
                     <XCircle className="h-5 w-5" />
                     معاملات مفقودة في كشف البنك ({comparisonResult.missing.length})
                   </h3>
-                  <div className="border rounded-lg overflow-x-auto">
-                    <Table>
-                      <TableHeader>
+                  <div className="border border-border bg-surface rounded-xl max-h-64 overflow-y-auto overflow-x-auto">
+                    <Table className="block md:table w-full text-start text-text [&>tbody>tr>td]:text-start [&>tbody>tr>td]:min-w-0 [&>tbody>tr>td]:break-words [&>tbody>tr>td]:block md:[&>tbody>tr>td]:table-cell [&>tbody>tr>td]:px-2 md:[&>tbody>tr>td]:px-4 [&>tbody>tr>td]:py-2 md:[&>tbody>tr>td]:py-3 [&>tbody>tr>td:last-child]:col-span-2">
+                      <TableHeader className="hidden md:table-header-group sticky top-0 z-10 bg-surface [&_th]:text-text-muted [&_tr]:border-border">
                         <TableRow>
                           <TableHead className="text-right">رقم المهمة</TableHead>
                           <TableHead className="text-right">اسم العميل</TableHead>
@@ -1054,23 +1053,23 @@ export default function UnverifiedPaymentsPage() {
                           <TableHead className="text-right">رابط</TableHead>
                         </TableRow>
                       </TableHeader>
-                      <TableBody>
+                      <TableBody className="block space-y-3 md:table-row-group md:space-y-0 [&>tr]:grid [&>tr]:grid-cols-2 [&>tr]:gap-2 [&>tr]:rounded-xl [&>tr]:border [&>tr]:border-border [&>tr]:p-3 [&>tr:last-child]:border md:[&>tr]:table-row md:[&>tr]:rounded-none md:[&>tr]:border-x-0 md:[&>tr]:border-t-0 md:[&>tr]:p-0">
                         {comparisonResult.missing.map((item, index) => (
-                          <TableRow key={index} className="bg-red-50/50 dark:bg-red-900/10">
-                            <TableCell className="font-mono">{item.taskPayment.taskRef}</TableCell>
-                            <TableCell>{item.taskPayment.clientName}</TableCell>
-                            <TableCell className="font-medium">{formatCurrency(item.taskPayment.amount)}</TableCell>
-                            <TableCell className="text-red-600 text-sm">{item.reason}</TableCell>
-                            <TableCell>
+                          <TableRow key={index} className="bg-danger/10">
+                            <TableCell className="font-mono"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">رقم المهمة</span><div className="min-w-0">{item.taskPayment.taskRef}</div></TableCell>
+                            <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">اسم العميل</span><div className="min-w-0">{item.taskPayment.clientName}</div></TableCell>
+                            <TableCell className="font-medium"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">المبلغ</span><div className="min-w-0">{formatCurrency(item.taskPayment.amount)}</div></TableCell>
+                            <TableCell className="text-danger text-sm"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">السبب</span><div className="min-w-0">{item.reason}</div></TableCell>
+                            <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">رابط</span><div className="min-w-0">
                               <Link 
                                 href={`/dashboard/tasks/${item.taskPayment.taskId}`}
                                 target="_blank"
-                                className="text-blue-600 hover:underline flex items-center gap-1"
+                                className="text-info hover:underline flex items-center gap-1"
                               >
                                 <LinkIcon className="h-4 w-4" />
                                 فتح
                               </Link>
-                            </TableCell>
+                            </div></TableCell>
                           </TableRow>
                         ))}
                       </TableBody>
@@ -1082,13 +1081,13 @@ export default function UnverifiedPaymentsPage() {
               {/* المعاملات المتطابقة */}
               {comparisonResult.matched.length > 0 && (
                 <div>
-                  <h3 className="text-lg font-semibold text-green-600 mb-3 flex items-center gap-2">
+                  <h3 className="text-lg font-semibold text-success mb-3 flex items-center gap-2">
                     <CheckCircle className="h-5 w-5" />
                     معاملات متطابقة ({comparisonResult.matched.length})
                   </h3>
-                  <div className="border rounded-lg overflow-x-auto max-h-64 overflow-y-auto">
-                    <Table>
-                      <TableHeader>
+                  <div className="border border-border bg-surface rounded-xl max-h-64 overflow-y-auto overflow-x-auto">
+                    <Table className="block md:table w-full text-start text-text [&>tbody>tr>td]:text-start [&>tbody>tr>td]:min-w-0 [&>tbody>tr>td]:break-words [&>tbody>tr>td]:block md:[&>tbody>tr>td]:table-cell [&>tbody>tr>td]:px-2 md:[&>tbody>tr>td]:px-4 [&>tbody>tr>td]:py-2 md:[&>tbody>tr>td]:py-3 [&>tbody>tr>td:last-child]:col-span-2">
+                      <TableHeader className="hidden md:table-header-group sticky top-0 z-10 bg-surface [&_th]:text-text-muted [&_tr]:border-border">
                         <TableRow>
                           <TableHead className="text-right">رقم المهمة</TableHead>
                           <TableHead className="text-right">العميل (النظام)</TableHead>
@@ -1097,23 +1096,23 @@ export default function UnverifiedPaymentsPage() {
                           <TableHead className="text-right">الثقة</TableHead>
                         </TableRow>
                       </TableHeader>
-                      <TableBody>
+                      <TableBody className="block space-y-3 md:table-row-group md:space-y-0 [&>tr]:grid [&>tr]:grid-cols-2 [&>tr]:gap-2 [&>tr]:rounded-xl [&>tr]:border [&>tr]:border-border [&>tr]:p-3 [&>tr:last-child]:border md:[&>tr]:table-row md:[&>tr]:rounded-none md:[&>tr]:border-x-0 md:[&>tr]:border-t-0 md:[&>tr]:p-0">
                         {comparisonResult.matched.map((item, index) => (
                           <TableRow key={index}>
-                            <TableCell className="font-mono">{item.taskPayment.taskRef}</TableCell>
-                            <TableCell>{item.taskPayment.clientName}</TableCell>
-                            <TableCell>{item.pdfTransaction.senderName}</TableCell>
-                            <TableCell className="font-medium">{formatCurrency(item.pdfTransaction.amount)}</TableCell>
-                            <TableCell>
+                            <TableCell className="font-mono"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">رقم المهمة</span><div className="min-w-0">{item.taskPayment.taskRef}</div></TableCell>
+                            <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">العميل (النظام)</span><div className="min-w-0">{item.taskPayment.clientName}</div></TableCell>
+                            <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">المرسل (PDF)</span><div className="min-w-0">{item.pdfTransaction.senderName}</div></TableCell>
+                            <TableCell className="font-medium"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">المبلغ</span><div className="min-w-0">{formatCurrency(item.pdfTransaction.amount)}</div></TableCell>
+                            <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">الثقة</span><div className="min-w-0">
                               <Badge className={cn(
-                                item.matchConfidence === 'high' ? 'bg-green-100 text-green-800' :
-                                item.matchConfidence === 'medium' ? 'bg-yellow-100 text-yellow-800' :
-                                'bg-orange-100 text-orange-800'
+                                item.matchConfidence === 'high' ? 'bg-success/10 text-success' :
+                                item.matchConfidence === 'medium' ? 'bg-warning/10 text-warning' :
+                                'bg-warning/10 text-warning'
                               )}>
                                 {item.matchConfidence === 'high' ? 'عالية' :
                                  item.matchConfidence === 'medium' ? 'متوسطة' : 'منخفضة'}
                               </Badge>
-                            </TableCell>
+                            </div></TableCell>
                           </TableRow>
                         ))}
                       </TableBody>

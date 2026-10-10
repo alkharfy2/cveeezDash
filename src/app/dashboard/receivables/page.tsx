@@ -7,6 +7,7 @@ import { businessYmd } from '@/lib/tz';
 import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { PageHeader, Section } from '@/components/ds';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
 import {
@@ -25,7 +26,7 @@ import { AlertTriangle, DollarSign, Clock, Users, RefreshCw } from 'lucide-react
 
 function PageSkeleton() {
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 text-start text-text min-w-0">
       <Skeleton className="h-12 w-full" />
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-28" />
@@ -190,51 +191,49 @@ export default function ReceivablesPage() {
   if (!user || !hasAccess) return <PageSkeleton />;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-headline font-bold">المستحقات والديون</h1>
-          <p className="text-muted-foreground">المبالغ المتبقية على العملاء حسب عمر الدين — الرواتب بتتحسب على المحصّل فعلاً مش على ده</p>
-        </div>
+    <div className="space-y-6 text-start text-text min-w-0">
+      <PageHeader title="المستحقات والديون" description="المبالغ المتبقية على العملاء حسب عمر الدين — الرواتب بتتحسب على المحصّل فعلاً مش على ده" actions={
         <Button variant="outline" size="sm" onClick={() => { loadTasks(); loadSettings(); }} disabled={tasksLoading} className="gap-2 shrink-0">
           <RefreshCw className={`h-4 w-4 ${tasksLoading ? 'animate-spin' : ''}`} />
           تحديث
         </Button>
-      </div>
+      } />
 
-      <Card><CardHeader><CardTitle>قفلة المستحقات</CardTitle></CardHeader><CardContent className="space-y-3">
-        <label className="flex items-center gap-2">إعدام الديون قبل <input aria-label="تاريخ قفلة المستحقات" type="date" value={cutoffDate} onChange={e => setCutoffDate(e.target.value)} className="border rounded p-2 bg-background" /></label>
-        <label className="flex items-center gap-2"><input type="checkbox" checked={monthlyClose} onChange={e => setMonthlyClose(e.target.checked)} /> قفل شهري</label>
-        <Button onClick={saveSettings} disabled={savingSettings || !settings}>حفظ</Button>
-        {settingsError && <p role="alert" className="text-destructive">{settingsError}</p>}
-      </CardContent></Card>
-      {settings && <div role="tablist" aria-label="المستحقات" className="flex gap-2 flex-wrap">
+      <Section title="قفلة المستحقات" className="rounded-xl">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-end gap-3">
+          <label className="flex flex-col sm:flex-row sm:items-center gap-2">إعدام الديون قبل <input aria-label="تاريخ قفلة المستحقات" type="date" value={cutoffDate} onChange={e => setCutoffDate(e.target.value)} className="w-full sm:w-auto border border-border rounded-lg p-2 bg-surface text-text" /></label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={monthlyClose} onChange={e => setMonthlyClose(e.target.checked)} /> قفل شهري</label>
+          <Button onClick={saveSettings} disabled={savingSettings || !settings}>حفظ</Button>
+          {settingsError && <p role="alert" className="text-danger">{settingsError}</p>}
+        </div>
+      </Section>
+      {settings && <div role="tablist" aria-label="المستحقات" className="flex gap-2 overflow-x-auto pb-1 [&>button]:shrink-0">
         {(['current', ...(settings.monthlyClose ? ['overdue'] : []), 'written-off'] as const).map(value => {
           const key = value as typeof tab;
           const total = key === 'written-off' ? settings.frozenTotal : tabRows[key].reduce((sum, row) => sum + row.remaining, 0);
           return <Button key={key} role="tab" aria-selected={tab === key} variant={tab === key ? 'default' : 'outline'} onClick={() => { setTab(key); setBucketFilter('all'); }}>{key === 'current' ? 'الحالية' : key === 'overdue' ? 'متأخرات' : 'معدومة'} — {Math.round(total).toLocaleString()} جنيه</Button>;
         })}
       </div>}
-      {tab === 'written-off' && <p className="text-muted-foreground">للقراءة فقط — الإجمالي المجمّد وقت القفلة: {Math.round(settings?.frozenTotal || 0).toLocaleString()} جنيه</p>}
+      {tab === 'written-off' && <p className="text-text-muted">للقراءة فقط — الإجمالي المجمّد وقت القفلة: {Math.round(settings?.frozenTotal || 0).toLocaleString()} جنيه</p>}
       {/* ملخص */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
-        <Card>
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 md:gap-4">
+        <Card className="min-w-0 rounded-xl border-border bg-surface text-text shadow-sm hover:shadow-md transition-shadow">
           <CardContent className="p-4">
             <div className="flex items-center gap-2">
-              <DollarSign className="h-5 w-5 text-emerald-600" />
+              <DollarSign className="h-5 w-5 text-success" />
               <div>
-                <p className="text-xs text-muted-foreground">إجمالي المستحقات</p>
-                <p className="text-lg font-bold text-emerald-700">{Math.round(tab === 'written-off' ? settings?.frozenTotal || 0 : summary.total).toLocaleString()} جنيه</p>
+                <p className="text-xs text-text-muted">إجمالي المستحقات</p>
+                <p className="text-lg font-bold text-success">{Math.round(tab === 'written-off' ? settings?.frozenTotal || 0 : summary.total).toLocaleString()} جنيه</p>
               </div>
             </div>
           </CardContent>
         </Card>
-        <Card>
+        <Card className="min-w-0 rounded-xl border-border bg-surface text-text shadow-sm hover:shadow-md transition-shadow">
           <CardContent className="p-4">
             <div className="flex items-center gap-2">
-              <Users className="h-5 w-5 text-blue-600" />
+              <Users className="h-5 w-5 text-info" />
               <div>
-                <p className="text-xs text-muted-foreground">عدد المهام</p>
+                <p className="text-xs text-text-muted">عدد المهام</p>
                 <p className="text-lg font-bold">{summary.count}</p>
               </div>
             </div>
@@ -243,15 +242,15 @@ export default function ReceivablesPage() {
         {(['0-30', '31-60', '61-90', '90+'] as Bucket[]).map(b => (
           <Card
             key={b}
-            className={`cursor-pointer transition-shadow hover:shadow-md ${bucketFilter === b ? 'ring-2 ring-primary' : ''} ${b === '90+' ? 'border-red-300 dark:border-red-800' : ''}`}
+            className={`min-w-0 rounded-xl border-border bg-surface text-text shadow-sm ${`cursor-pointer transition-shadow hover:shadow-md rounded-xl border-border bg-surface text-text shadow-sm ${bucketFilter === b ? 'ring-2 ring-primary' : ''}  ${b === '90+' ? 'border-danger/40' : ''} `}`}
             onClick={() => setBucketFilter(prev => (prev === b ? 'all' : b))}
           >
             <CardContent className="p-4">
               <div className="flex items-center gap-2">
-                {b === '90+' ? <AlertTriangle className="h-5 w-5 text-red-600" /> : <Clock className="h-5 w-5 text-amber-600" />}
+                {b === '90+' ? <AlertTriangle className="h-5 w-5 text-danger" /> : <Clock className="h-5 w-5 text-warning" />}
                 <div>
-                  <p className="text-xs text-muted-foreground">{BUCKET_LABEL[b]}</p>
-                  <p className={`text-lg font-bold ${b === '90+' ? 'text-red-600' : 'text-amber-700'}`}>
+                  <p className="text-xs text-text-muted">{BUCKET_LABEL[b]}</p>
+                  <p className={`text-lg font-bold ${b === '90+' ? 'text-danger' : 'text-warning'}`}>
                     {Math.round(summary.buckets[b]).toLocaleString()} جنيه
                   </p>
                 </div>
@@ -262,10 +261,10 @@ export default function ReceivablesPage() {
       </div>
 
       {/* الجدول */}
-      <Card>
+      <Card className="min-w-0 rounded-xl border-border bg-surface text-text shadow-sm hover:shadow-md transition-shadow">
         <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <CardTitle className="text-start text-text">
               {bucketFilter === 'all' ? 'كل المستحقات' : BUCKET_LABEL[bucketFilter]} ({filteredRows.length})
             </CardTitle>
             {bucketFilter !== 'all' && (
@@ -275,14 +274,14 @@ export default function ReceivablesPage() {
         </CardHeader>
         <CardContent>
           {filteredRows.length === 0 ? (
-            <div className="text-center py-10 text-muted-foreground">
+            <div className="text-center py-10 text-text-muted">
               <DollarSign className="h-12 w-12 mx-auto mb-3 opacity-50" />
               <p>لا توجد مستحقات في هذه الفئة 🎉</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
+            <div className="min-w-0 rounded-xl md:border md:border-border bg-surface md:overflow-x-auto [&>div]:mx-0 [&>div]:px-0">
+              <Table className="block md:table w-full text-start text-text [&>tbody>tr>td]:text-start [&>tbody>tr>td]:min-w-0 [&>tbody>tr>td]:break-words [&>tbody>tr>td]:block md:[&>tbody>tr>td]:table-cell [&>tbody>tr>td]:px-2 md:[&>tbody>tr>td]:px-4 [&>tbody>tr>td]:py-2 md:[&>tbody>tr>td]:py-3 [&>tbody>tr>td:last-child]:col-span-2">
+                <TableHeader className="hidden md:table-header-group sticky top-0 z-10 bg-surface [&_th]:text-text-muted [&_tr]:border-border">
                   <TableRow>
                     <TableHead>رقم المهمة</TableHead>
                     <TableHead>العميل</TableHead>
@@ -294,21 +293,21 @@ export default function ReceivablesPage() {
                     <TableHead className="text-center">الفئة</TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody>
+                <TableBody className="block space-y-3 md:table-row-group md:space-y-0 [&>tr]:grid [&>tr]:grid-cols-2 [&>tr]:gap-2 [&>tr]:rounded-xl [&>tr]:border [&>tr]:border-border [&>tr]:p-3 [&>tr:last-child]:border md:[&>tr]:table-row md:[&>tr]:rounded-none md:[&>tr]:border-x-0 md:[&>tr]:border-t-0 md:[&>tr]:p-0">
                   {filteredRows.map(r => (
-                    <TableRow key={r.docId} className={r.bucket === '90+' ? 'bg-red-50/60 dark:bg-red-950/20' : ''}>
-                      <TableCell className="font-medium">{r.taskId}</TableCell>
-                      <TableCell>{r.clientName}</TableCell>
-                      <TableCell className="text-center" dir="ltr">{r.clientPhone}</TableCell>
-                      <TableCell className="text-center">{Math.round(r.total).toLocaleString()}</TableCell>
-                      <TableCell className="text-center text-emerald-600">{Math.round(r.paid).toLocaleString()}</TableCell>
-                      <TableCell className="text-center font-bold text-red-600">{Math.round(r.remaining).toLocaleString()}</TableCell>
-                      <TableCell className="text-center">{r.ageDays} يوم</TableCell>
-                      <TableCell className="text-center">
-                        <span className={`text-xs px-2 py-0.5 rounded ${r.bucket === '90+' ? 'bg-red-100 text-red-700' : r.bucket === '61-90' ? 'bg-orange-100 text-orange-700' : 'bg-amber-100 text-amber-700'}`}>
+                    <TableRow key={r.docId} className={r.bucket === '90+' ? 'bg-danger/10' : ''}>
+                      <TableCell className="font-medium"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">رقم المهمة</span><div className="min-w-0">{r.taskId}</div></TableCell>
+                      <TableCell><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">العميل</span><div className="min-w-0">{r.clientName}</div></TableCell>
+                      <TableCell className="text-center" dir="ltr"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">الهاتف</span><div className="min-w-0">{r.clientPhone}</div></TableCell>
+                      <TableCell className="text-center"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">الإجمالي</span><div className="min-w-0">{Math.round(r.total).toLocaleString()}</div></TableCell>
+                      <TableCell className="text-center text-success"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">المدفوع</span><div className="min-w-0">{Math.round(r.paid).toLocaleString()}</div></TableCell>
+                      <TableCell className="text-center font-bold text-danger"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">المتبقي</span><div className="min-w-0">{Math.round(r.remaining).toLocaleString()}</div></TableCell>
+                      <TableCell className="text-center"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">العمر</span><div className="min-w-0">{r.ageDays} يوم</div></TableCell>
+                      <TableCell className="text-center"><span className="mb-1 block text-xs font-medium text-text-muted md:hidden" dir="rtl">الفئة</span><div className="min-w-0">
+                        <span className={`text-xs px-2 py-0.5 rounded ${r.bucket === '90+' ? 'bg-danger/10 text-danger' : r.bucket === '61-90' ? 'bg-warning/10 text-warning' : 'bg-warning/10 text-warning'}`}>
                           {BUCKET_LABEL[r.bucket]}
                         </span>
-                      </TableCell>
+                      </div></TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
