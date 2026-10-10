@@ -1,15 +1,15 @@
 import type { ElementType, Key, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
-export function PageHeader({ title, description, actions }: { title: string; description?: string; actions?: ReactNode }) {
+export function PageHeader({ title, description, actions }: { title: ReactNode; description?: ReactNode; actions?: ReactNode }) {
   return <header className="flex flex-wrap items-start justify-between gap-3 text-start text-text"><div><h1 className="text-2xl font-bold">{title}</h1>{description && <p className="mt-1 text-sm text-text-muted">{description}</p>}</div>{actions}</header>;
 }
 
-export function Section({ title, children, className }: { title: string; children: ReactNode; className?: string }) {
+export function Section({ title, children, className }: { title: ReactNode; children: ReactNode; className?: string }) {
   return <section className={cn('space-y-3 rounded-lg border border-border bg-surface p-4 text-start text-text', className)}><h2 className="font-semibold">{title}</h2>{children}</section>;
 }
 
-export function StatCard({ value, label, delta, helpTooltip, variant = 'default', icon, footer }: { value: string | number; footer?: ReactNode; label: string; delta?: { value: number; label?: string; isInverse?: boolean }; helpTooltip?: string; variant?: 'violet' | 'emerald' | 'orange' | 'yellow' | 'default'; icon?: ReactNode }) {
+export function StatCard({ value, label, delta, helpTooltip, variant = 'default', icon, footer }: { value: ReactNode; footer?: ReactNode; label: ReactNode; delta?: { value: number; label?: string; isInverse?: boolean }; helpTooltip?: string; variant?: 'violet' | 'emerald' | 'orange' | 'yellow' | 'default'; icon?: ReactNode }) {
   const tones = {
     default: 'border-border bg-surface text-text',
     violet: 'border-violet-100 bg-violet-50 text-violet-900 dark:border-violet-500/20 dark:bg-violet-900/10 dark:text-violet-100',
@@ -19,7 +19,7 @@ export function StatCard({ value, label, delta, helpTooltip, variant = 'default'
   };
   const positive = delta && (delta.isInverse ? delta.value < 0 : delta.value > 0);
   if (variant === 'default' && !icon) {
-    return <div className="rounded-lg border border-border bg-surface p-4 text-start text-text"><p className="text-sm text-text-muted">{label}{helpTooltip && <span className="ms-2 cursor-help" title={helpTooltip} aria-label={helpTooltip}>ⓘ</span>}</p><p className="text-2xl font-semibold tabular-nums"><bdi>{value}</bdi></p>{delta && <p className={delta.value === 0 ? 'text-text-muted' : positive ? 'text-success' : 'text-danger'}><bdi className="tabular-nums">{delta.value > 0 ? '+' : ''}{delta.value}%</bdi> {delta.label}</p>}</div>;
+    return <div className="rounded-lg border border-border bg-surface p-4 text-start text-text"><p className="text-sm text-text-muted">{label}{helpTooltip && <span className="ms-2 cursor-help" title={helpTooltip} aria-label={helpTooltip}>ⓘ</span>}</p><p className="text-2xl font-semibold tabular-nums"><bdi>{value}</bdi></p>{delta && <p className={delta.value === 0 ? 'text-text-muted' : positive ? 'text-success' : 'text-danger'}><bdi className="tabular-nums">{delta.value > 0 ? '+' : ''}{delta.value}%</bdi> {delta.label}</p>}{footer && <div className="mt-3 text-xs">{footer}</div>}</div>;
   }
   return <div className={cn(variant === 'default' ? 'rounded-lg p-4' : 'group rounded-2xl p-5 shadow-sm transition-all hover:-translate-y-1 hover:shadow-md', 'border text-start', tones[variant])}><div className="flex items-start justify-between gap-2"><p className="text-sm font-bold">{label}{helpTooltip && <span className="ms-2 cursor-help" title={helpTooltip} aria-label={helpTooltip}>ⓘ</span>}</p>{icon && <span className="rounded-xl bg-surface/60 dark:bg-surface/10 p-2" aria-hidden="true">{icon}</span>}</div><p className="mt-2 text-2xl font-semibold tabular-nums"><bdi>{value}</bdi></p>{delta && <p className={cn('mt-3 flex flex-wrap items-center gap-1 text-xs', delta.value === 0 ? 'text-text-muted' : positive ? 'text-success' : 'text-danger')}><bdi className="tabular-nums">{delta.value > 0 ? '+' : ''}{delta.value}%</bdi> {delta.label}</p>}{footer && <div className="mt-3 text-xs">{footer}</div>}</div>;
 }
@@ -37,8 +37,8 @@ export function EmptyState({ icon: Icon, title, description, action }: { icon: E
   return <div className="flex flex-col items-center gap-2 p-4 text-center text-text"><Icon className="h-5 w-5 text-text-muted" aria-hidden="true" /><h3 className="font-semibold">{title}</h3><p className="text-sm text-text-muted">{description}</p>{action}</div>;
 }
 
-export function StatusBadge({ label, variant = 'default' }: { label: string; variant: 'default' | 'success' | 'warning' | 'danger' | 'info' }) {
-  const tones = { default: 'text-text-muted', success: 'text-success [[data-ds-redesign]_&]:bg-green-100 [[data-ds-redesign]_&]:text-green-700 dark:[[data-ds-redesign]_&]:bg-green-900/30 dark:[[data-ds-redesign]_&]:text-green-400', warning: 'text-warning [[data-ds-redesign]_&]:bg-orange-100 [[data-ds-redesign]_&]:text-orange-700 dark:[[data-ds-redesign]_&]:bg-orange-900/30 dark:[[data-ds-redesign]_&]:text-orange-400', danger: 'text-danger [[data-ds-redesign]_&]:bg-red-100 [[data-ds-redesign]_&]:text-red-700 dark:[[data-ds-redesign]_&]:bg-red-900/30 dark:[[data-ds-redesign]_&]:text-red-400', info: 'text-info [[data-ds-redesign]_&]:bg-blue-100 [[data-ds-redesign]_&]:text-blue-700 dark:[[data-ds-redesign]_&]:bg-blue-900/30 dark:[[data-ds-redesign]_&]:text-blue-400' };
+export function StatusBadge({ label, variant = 'default' }: { label: ReactNode; variant: 'default' | 'success' | 'warning' | 'danger' | 'info' }) {
+  const tones = { default: 'bg-muted/20 text-text-muted', success: 'bg-success/10 text-success [[data-ds-redesign]_&]:bg-green-100 [[data-ds-redesign]_&]:text-green-700 dark:[[data-ds-redesign]_&]:bg-green-900/30 dark:[[data-ds-redesign]_&]:text-green-400', warning: 'bg-warning/10 text-warning [[data-ds-redesign]_&]:bg-orange-100 [[data-ds-redesign]_&]:text-orange-700 dark:[[data-ds-redesign]_&]:bg-orange-900/30 dark:[[data-ds-redesign]_&]:text-orange-400', danger: 'bg-danger/10 text-danger [[data-ds-redesign]_&]:bg-red-100 [[data-ds-redesign]_&]:text-red-700 dark:[[data-ds-redesign]_&]:bg-red-900/30 dark:[[data-ds-redesign]_&]:text-red-400', info: 'bg-info/10 text-info [[data-ds-redesign]_&]:bg-blue-100 [[data-ds-redesign]_&]:text-blue-700 dark:[[data-ds-redesign]_&]:bg-blue-900/30 dark:[[data-ds-redesign]_&]:text-blue-400' };
   return <span className={cn('inline-flex rounded-full border border-current bg-surface px-2 py-0.5 text-xs font-medium', tones[variant])}>{label}</span>;
 }
 

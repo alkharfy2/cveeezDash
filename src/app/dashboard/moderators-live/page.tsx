@@ -1,5 +1,6 @@
 'use client';
 
+import { PageHeader } from '@/components/ds';
 import { useState } from 'react';
 import { useUser } from '@/firebase';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -23,18 +24,15 @@ export default function ModeratorsHubPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-bold flex items-center gap-2">
+      <PageHeader title={<span className="flex items-center gap-2">
           <Users className="h-6 w-6" />
           المودريتورز
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
+        </span>} description={<>
           المتابعة المباشرة + سجل الحضور والانضباط اليومي. متاح لكل الفريق.
-        </p>
-      </div>
+        </>} />
 
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
+        <TabsList className="rounded-full bg-muted p-1">
           <TabsTrigger value="live" className="gap-1.5"><Activity className="h-4 w-4" /> مباشر</TabsTrigger>
           <TabsTrigger value="attendance" className="gap-1.5"><CalendarCheck className="h-4 w-4" /> الحضور والانضباط</TabsTrigger>
         </TabsList>

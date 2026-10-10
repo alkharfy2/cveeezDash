@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { StatCard, StatusBadge, fmtNumber } from '@/components/ds';
 import { apiFetch } from '@/lib/api-client';
 import { Card, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -28,10 +29,10 @@ const STATUS_LABEL: Record<AttendanceStatus, string> = {
   present: 'حاضر', partial: 'حضور جزئي', absent: 'غايب', off: 'غير مجدول',
 };
 const STATUS_BADGE: Record<AttendanceStatus, string> = {
-  present: 'bg-green-100 text-green-800 dark:bg-green-950 dark:text-green-300',
-  partial: 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300',
-  absent: 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300',
-  off: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400',
+  present: 'bg-success/10 text-success',
+  partial: 'bg-warning/10 text-warning',
+  absent: 'bg-danger/10 text-danger',
+  off: 'bg-muted/10 text-text-muted',
 };
 const STATUS_ORDER: Record<AttendanceStatus, number> = { absent: 0, partial: 1, present: 2, off: 3 };
 
@@ -53,9 +54,9 @@ function formatMinutes(m: number): string {
   return r > 0 ? `${h}س ${r}د` : `${h}س`;
 }
 function adherenceColor(p: number): string {
-  if (p >= 85) return 'text-green-700 dark:text-green-400';
-  if (p >= 60) return 'text-amber-700 dark:text-amber-400';
-  return 'text-red-600 dark:text-red-400';
+  if (p >= 85) return 'text-success';
+  if (p >= 60) return 'text-warning';
+  return 'text-danger';
 }
 function effStatus(r: DayRosterRow): AttendanceStatus { return r.override?.status ?? r.status; }
 
@@ -162,15 +163,15 @@ export function AttendancePanel({ canOverride }: { canOverride: boolean }) {
     <div className="space-y-4">
       {/* Mode + controls */}
       <div className="flex items-center justify-between flex-wrap gap-2">
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 rounded-full bg-muted p-1">
           {(['day', 'range'] as Mode[]).map((m) => (
             <button
               key={m}
               onClick={() => setMode(m)}
-              className={cn(
+              className={cn(cn(
                 'text-xs px-3 py-1.5 rounded-full border transition-colors',
-                mode === m ? 'bg-primary text-primary-foreground border-primary' : 'bg-background hover:bg-muted border-input',
-              )}
+                mode === m ? 'bg-primary text-primary-foreground border-primary' : 'bg-surface hover:bg-muted border-border',
+              ), 'min-h-[36px]')}
             >
               {m === 'day' ? 'يوم محدد' : 'فترة'}
             </button>
@@ -179,11 +180,11 @@ export function AttendancePanel({ canOverride }: { canOverride: boolean }) {
         <div className="flex items-center gap-2 flex-wrap">
           {mode === 'day' ? (
             <div className="flex items-center gap-1">
-              <Button size="icon" variant="outline" className="h-9 w-9" onClick={() => setDate((d) => shiftYmd(d, -1))} title="اليوم السابق">
+              <Button size="icon" variant="outline" className="h-9 w-9 min-h-[36px]" onClick={() => setDate((d) => shiftYmd(d, -1))} title="اليوم السابق">
                 <ChevronRight className="h-4 w-4" />
               </Button>
               <Input type="date" value={date} max={today} onChange={(e) => setDate(e.target.value || today)} className="w-40 h-9" />
-              <Button size="icon" variant="outline" className="h-9 w-9" disabled={date >= today} onClick={() => setDate((d) => shiftYmd(d, 1))} title="اليوم التالي">
+              <Button size="icon" variant="outline" className="h-9 w-9 min-h-[36px]" disabled={date >= today} onClick={() => setDate((d) => shiftYmd(d, 1))} title="اليوم التالي">
                 <ChevronLeft className="h-4 w-4" />
               </Button>
             </div>
@@ -205,19 +206,19 @@ export function AttendancePanel({ canOverride }: { canOverride: boolean }) {
               )}
             </>
           )}
-          <Button onClick={exportCsv} size="sm" variant="outline" disabled={loading}>
+          <Button onClick={exportCsv} size="sm" variant="outline" disabled={loading} className="min-h-[36px]">
             <Download className="h-4 w-4 me-1" /> CSV
           </Button>
         </div>
       </div>
 
       {error && (
-        <Card className="border-red-300 dark:border-red-900"><CardContent className="pt-4 text-sm text-red-600 dark:text-red-400">{error}</CardContent></Card>
+        <Card className="border-danger/30 rounded-2xl bg-surface text-text shadow-sm"><CardContent className="pt-4 text-sm text-danger">{error}</CardContent></Card>
       )}
 
       {/* Day summary */}
       {mode === 'day' && day && !loading && (
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <SummaryStat label="مجدولين" value={day.summary.scheduled} />
           <SummaryStat label="حاضرين" value={day.summary.present} tone="green" />
           <SummaryStat label="حضور جزئي" value={day.summary.partial} tone="amber" />
@@ -227,7 +228,7 @@ export function AttendancePanel({ canOverride }: { canOverride: boolean }) {
       )}
 
       {mode === 'day' && day?.fromSnapshot && (
-        <div className="text-xs text-muted-foreground flex items-center gap-1">
+        <div className="text-xs text-text-muted flex items-center gap-1">
           <Archive className="h-3 w-3" /> بيانات مؤرشفة لهذا اليوم (لا تتغيّر بأثر رجعي).
         </div>
       )}
@@ -235,52 +236,53 @@ export function AttendancePanel({ canOverride }: { canOverride: boolean }) {
       {loading ? (
         <div className="space-y-2">{[1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-11" />)}</div>
       ) : mode === 'day' ? (
-        <Card><CardContent className="pt-4">
-          <div className="overflow-x-auto">
+        <Card className="rounded-2xl border-border bg-surface text-text shadow-sm"><CardContent className="pt-4">
+          <div className="max-h-[70vh] overflow-x-auto rounded-2xl border border-border bg-surface shadow-sm">
             <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>المودريتور</TableHead>
-                  <TableHead className="text-center">الحالة</TableHead>
-                  <TableHead className="text-center">الشيفت</TableHead>
-                  <TableHead className="text-center">أول ظهور</TableHead>
-                  <TableHead className="text-center">آخر ظهور</TableHead>
-                  <TableHead className="text-center">نشاط</TableHead>
-                  <TableHead className="text-center">الالتزام</TableHead>
-                  <TableHead className="text-center">ردود</TableHead>
-                  <TableHead className="text-center">محادثات</TableHead>
-                  {canOverride && <TableHead className="text-center">تعديل</TableHead>}
+              <TableHeader className="sticky top-0 z-10 bg-muted/40 text-text-muted sr-only md:not-sr-only md:table-header-group">
+                <TableRow className="border-border transition-colors hover:bg-muted/20">
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">المودريتور</TableHead>
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">الحالة</TableHead>
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">الشيفت</TableHead>
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">أول ظهور</TableHead>
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">آخر ظهور</TableHead>
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">نشاط</TableHead>
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">الالتزام</TableHead>
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">ردود</TableHead>
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">محادثات</TableHead>
+                  {canOverride && <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">تعديل</TableHead>}
                 </TableRow>
               </TableHeader>
-              <TableBody>
+              <TableBody className="block space-y-3 p-3 md:table-row-group md:space-y-0 md:p-0">
                 {sortedRoster.length === 0 ? (
-                  <TableRow><TableCell colSpan={canOverride ? 10 : 9} className="text-center text-sm text-muted-foreground">مفيش بيانات.</TableCell></TableRow>
+                  <TableRow className="border-border transition-colors hover:bg-muted/20"><TableCell colSpan={canOverride ? 10 : 9} className="text-center text-sm text-text-muted">مفيش بيانات.</TableCell></TableRow>
                 ) : sortedRoster.map((r) => {
                   const st = effStatus(r);
                   return (
-                    <TableRow key={r.uid} className={cn(st === 'absent' && 'bg-red-50/50 dark:bg-red-950/20')}>
-                      <TableCell className="font-medium">
+                    <TableRow key={r.uid} className={cn(cn(cn(st === 'absent' && 'bg-danger/10'), 'border-border transition-colors hover:bg-muted/20'), "grid grid-cols-2 gap-2 rounded-xl border border-border bg-surface p-3 shadow-sm md:table-row md:rounded-none md:border-t md:p-0 md:shadow-none")}>
+                      <TableCell className="font-medium block min-w-0 border-0 p-0 text-start md:table-cell md:px-4 md:py-3"><span className="mb-1 block text-xs font-bold text-text-muted md:hidden">المودريتور</span>
                         {r.name}
                         {r.override && (
                           <span className="ms-1 inline-flex" title={`عُدّل يدوياً بواسطة ${r.override.byName || ''}`}>
-                            <Info className="h-3 w-3 text-blue-500" />
+                            <Info className="h-3 w-3 text-info" />
                           </span>
                         )}
                       </TableCell>
-                      <TableCell className="text-center"><Badge className={cn('font-medium', STATUS_BADGE[st])}>{STATUS_LABEL[st]}</Badge></TableCell>
-                      <TableCell className="text-center text-xs">{r.scheduledShifts.map((s) => SHIFT_LABELS_AR[s]).join(' ') || '—'}</TableCell>
-                      <TableCell className="text-center tabular-nums">{formatBusinessTime(r.firstSeenMs)}</TableCell>
-                      <TableCell className="text-center tabular-nums">{formatBusinessTime(r.lastSeenMs)}</TableCell>
-                      <TableCell className="text-center">{formatMinutes(r.activeMinutes)}</TableCell>
-                      <TableCell className={cn('text-center font-medium', r.scheduledMinutes > 0 ? adherenceColor(r.adherence) : 'text-muted-foreground')}>
+                      <TableCell className="block min-w-0 border-0 p-0 text-start md:table-cell md:px-4 md:py-3"><span className="mb-1 block text-xs font-bold text-text-muted md:hidden">الحالة</span><StatusBadge label={STATUS_LABEL[st]} variant={st === 'present' ? 'success' : st === 'partial' ? 'warning' : st === 'absent' ? 'danger' : 'default'} /></TableCell>
+                      <TableCell className="text-xs block min-w-0 border-0 p-0 text-start md:table-cell md:px-4 md:py-3"><span className="mb-1 block text-xs font-bold text-text-muted md:hidden">الشيفت</span>{r.scheduledShifts.map((s) => SHIFT_LABELS_AR[s]).join(' ') || '—'}</TableCell>
+                      <TableCell className="tabular-nums block min-w-0 border-0 p-0 text-start md:table-cell md:px-4 md:py-3"><span className="mb-1 block text-xs font-bold text-text-muted md:hidden">أول ظهور</span>{formatBusinessTime(r.firstSeenMs)}</TableCell>
+                      <TableCell className="tabular-nums block min-w-0 border-0 p-0 text-start md:table-cell md:px-4 md:py-3"><span className="mb-1 block text-xs font-bold text-text-muted md:hidden">آخر ظهور</span>{formatBusinessTime(r.lastSeenMs)}</TableCell>
+                      <TableCell className="block min-w-0 border-0 p-0 text-start md:table-cell md:px-4 md:py-3"><span className="mb-1 block text-xs font-bold text-text-muted md:hidden">نشاط</span>{formatMinutes(r.activeMinutes)}</TableCell>
+                      <TableCell className={cn(cn('text-center font-medium', r.scheduledMinutes > 0 ? adherenceColor(r.adherence) : 'text-text-muted'), "block min-w-0 border-0 p-0 text-start md:table-cell md:px-4 md:py-3")}><span className="mb-1 block text-xs font-bold text-text-muted md:hidden">الالتزام</span>
                         {r.scheduledMinutes > 0 ? `${r.adherence}%` : '—'}
+                        {r.scheduledMinutes > 0 && <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted md:hidden" aria-hidden="true"><div className={cn('h-full rounded-full', r.adherence >= 85 ? 'bg-success' : r.adherence >= 60 ? 'bg-warning' : 'bg-danger')} style={{ width: `${Math.min(100, Math.max(0, r.adherence))}%` }} /></div>}
                       </TableCell>
-                      <TableCell className="text-center">{r.replies}</TableCell>
-                      <TableCell className="text-center">{r.conversations}</TableCell>
+                      <TableCell className="block min-w-0 border-0 p-0 text-start md:table-cell md:px-4 md:py-3"><span className="mb-1 block text-xs font-bold text-text-muted md:hidden">ردود</span>{r.replies}</TableCell>
+                      <TableCell className="block min-w-0 border-0 p-0 text-start md:table-cell md:px-4 md:py-3"><span className="mb-1 block text-xs font-bold text-text-muted md:hidden">محادثات</span>{r.conversations}</TableCell>
                       {canOverride && (
-                        <TableCell className="text-center">
+                        <TableCell className="block min-w-0 border-0 p-0 text-start md:table-cell md:px-4 md:py-3"><span className="mb-1 block text-xs font-bold text-text-muted md:hidden">تعديل</span>
                           <Select value={r.override?.status ?? ''} onValueChange={(v) => setOverride(r.uid, v)}>
-                            <SelectTrigger className="h-7 w-24 text-xs mx-auto"><SelectValue placeholder="تعيين" /></SelectTrigger>
+                            <SelectTrigger className="min-h-[36px] w-24 text-xs mx-auto"><SelectValue placeholder="تعيين" /></SelectTrigger>
                             <SelectContent>
                               <SelectItem value="present">حاضر</SelectItem>
                               <SelectItem value="absent">غايب</SelectItem>
@@ -298,31 +300,31 @@ export function AttendancePanel({ canOverride }: { canOverride: boolean }) {
           </div>
         </CardContent></Card>
       ) : (
-        <Card><CardContent className="pt-4">
-          <div className="overflow-x-auto">
+        <Card className="rounded-2xl border-border bg-surface text-text shadow-sm"><CardContent className="pt-4">
+          <div className="max-h-[70vh] overflow-x-auto rounded-2xl border border-border bg-surface shadow-sm">
             <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>المودريتور</TableHead>
-                  <TableHead className="text-center">أيام حضور</TableHead>
-                  <TableHead className="text-center">أيام غياب</TableHead>
-                  <TableHead className="text-center">أيام مجدولة</TableHead>
-                  <TableHead className="text-center">الالتزام</TableHead>
-                  <TableHead className="text-center">نشاط / مجدول</TableHead>
-                  <TableHead className="text-center">ردود</TableHead>
-                  <TableHead className="text-center">محادثات</TableHead>
+              <TableHeader className="sticky top-0 z-10 bg-muted/40 text-text-muted">
+                <TableRow className="border-border transition-colors hover:bg-muted/20">
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">المودريتور</TableHead>
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">أيام حضور</TableHead>
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">أيام غياب</TableHead>
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">أيام مجدولة</TableHead>
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">الالتزام</TableHead>
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">نشاط / مجدول</TableHead>
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">ردود</TableHead>
+                  <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">محادثات</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {!range || range.rows.length === 0 ? (
-                  <TableRow><TableCell colSpan={8} className="text-center text-sm text-muted-foreground">مفيش بيانات في الفترة دي.</TableCell></TableRow>
+                  <TableRow className="border-border transition-colors hover:bg-muted/20"><TableCell colSpan={8} className="text-center text-sm text-text-muted">مفيش بيانات في الفترة دي.</TableCell></TableRow>
                 ) : [...range.rows].sort((a, b) => b.daysPresent - a.daysPresent).map((r) => (
-                  <TableRow key={r.uid}>
+                  <TableRow key={r.uid} className="border-border transition-colors hover:bg-muted/20">
                     <TableCell className="font-medium">{r.name}</TableCell>
-                    <TableCell className="text-center text-green-700 dark:text-green-400 font-medium">{r.daysPresent}</TableCell>
-                    <TableCell className={cn('text-center font-medium', r.daysAbsent > 0 ? 'text-red-600 dark:text-red-400' : 'text-muted-foreground')}>{r.daysAbsent}</TableCell>
+                    <TableCell className="text-center text-success font-medium">{r.daysPresent}</TableCell>
+                    <TableCell className={cn('text-center font-medium', r.daysAbsent > 0 ? 'text-danger' : 'text-text-muted')}>{r.daysAbsent}</TableCell>
                     <TableCell className="text-center">{r.daysScheduled}</TableCell>
-                    <TableCell className={cn('text-center font-medium', r.scheduledMinutes > 0 ? adherenceColor(r.adherence) : 'text-muted-foreground')}>
+                    <TableCell className={cn('text-center font-medium', r.scheduledMinutes > 0 ? adherenceColor(r.adherence) : 'text-text-muted')}>
                       {r.scheduledMinutes > 0 ? `${r.adherence}%` : '—'}
                     </TableCell>
                     <TableCell className="text-center text-xs">{formatMinutes(r.activeMinutes)} / {formatMinutes(r.scheduledMinutes)}</TableCell>
@@ -336,8 +338,8 @@ export function AttendancePanel({ canOverride }: { canOverride: boolean }) {
         </CardContent></Card>
       )}
 
-      <p className="text-xs text-muted-foreground flex items-start gap-1">
-        <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0 text-amber-500" />
+      <p className="text-xs text-text-muted flex items-start gap-1">
+        <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0 text-warning" />
         <span>
           الحضور محسوب من نشاط المودريتور الفعلي على الواتس داخل شيفته بتوقيت القاهرة (مش بصمة دخول). يعني «غايب» = مفيش أي نشاط مسجّل في الشيفت — لو كان في عُطل في التسجيل ممكن يبان غياب بالغلط، عشان كده المدير يقدر يعدّل الحالة يدوياً. الأيام المكتملة بتتأرشف ومتتغيّرش بأثر رجعي.
         </span>
@@ -347,15 +349,8 @@ export function AttendancePanel({ canOverride }: { canOverride: boolean }) {
 }
 
 function SummaryStat({ label, value, tone }: { label: string; value: number; tone?: 'green' | 'amber' | 'red' }) {
-  const color = tone === 'green' ? 'text-green-700 dark:text-green-400'
-    : tone === 'amber' ? 'text-amber-700 dark:text-amber-400'
-    : tone === 'red' ? 'text-red-600 dark:text-red-400' : '';
-  return (
-    <Card className={cn(tone === 'red' && value > 0 && 'border-red-300 dark:border-red-900')}>
-      <CardContent className="pt-4">
-        <div className="text-xs text-muted-foreground">{label}</div>
-        <div className={cn('text-2xl font-bold mt-1', color)}>{value}</div>
-      </CardContent>
-    </Card>
-  );
+  const color = tone === 'green' ? 'text-success'
+    : tone === 'amber' ? 'text-warning'
+    : tone === 'red' ? 'text-danger' : '';
+  return <StatCard label={label} value={<span className={color}>{fmtNumber(value)}</span>} />;
 }

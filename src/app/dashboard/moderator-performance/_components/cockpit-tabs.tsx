@@ -15,6 +15,7 @@ import {
   Settings2, TrendingUp, TrendingDown, MessageSquare,
   Wallet, Users, AlertTriangle, Clock, CalendarCheck, Briefcase, Loader2, Target, Trophy, Sparkles, ArrowUpRight, ArrowDownRight, Minus,
 } from 'lucide-react';
+import { Section, StatCard } from '@/components/ds';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -27,12 +28,12 @@ import { apiFetch } from '@/lib/api-client';
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils';
 import type { CockpitResponse, ModeratorCockpitRow } from '@/lib/server/moderator-cockpit';
-import { averageModeratorMedianMinutes, isMeasuredNumber, measuredPercent, percentLabel, responseLabel, responseMinutes } from '@/lib/moderator-metric-display';
+import { averageModeratorMedianMinutes, measuredPercent, percentLabel, responseLabel, responseMinutes } from '@/lib/moderator-metric-display';
 
 export const VIEWER_ROLES = new Set(['admin', 'team_leader', 'moderator_manager']);
 const AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 // ألوان الرسوم (hex لأن SVG ما بيقراش متغيرات CSS في الـ attributes): زمردي = مكسب، وردي = خسارة، سماوي = حجم/إيراد.
-const C = { pos: '#10b981', neg: '#f43f5e', vol: '#0ea5e9', warn: '#f59e0b', muted: '#94a3b8', grid: 'rgba(148,163,184,0.25)' };
+const C = { pos: 'hsl(var(--success))', neg: 'hsl(var(--danger))', vol: 'hsl(var(--primary))', warn: 'hsl(var(--warning))', muted: 'hsl(var(--text-muted))', grid: 'hsl(var(--border) / 0.4)' };
 
 // \u200E حوالين الرقم عشان علامة السالب تفضل شماله (bidi جوّه نص عربي)، و\u00A0 عشان «ج» ما تنزلش سطر لوحدها في الرسوم
 export const egp = (n: number) => (Number.isFinite(n) ? `\u200E${Math.round(n).toLocaleString('en-US')}\u200E\u00A0ج` : '—');
@@ -54,21 +55,21 @@ export const grossOf = (m: ModeratorCockpitRow) => m.tasks.revenue - m.economics
 
 type Tone = 'good' | 'bad' | 'neutral' | 'warn' | 'info';
 const TONE = {
-  good: { wrap: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400', text: 'text-emerald-700 dark:text-emerald-400' },
-  bad: { wrap: 'bg-rose-500/10 text-rose-600 dark:text-rose-400', text: 'text-rose-700 dark:text-rose-400' },
-  warn: { wrap: 'bg-amber-500/10 text-amber-600 dark:text-amber-400', text: 'text-foreground' },
-  info: { wrap: 'bg-sky-500/10 text-sky-600 dark:text-sky-400', text: 'text-foreground' },
-  neutral: { wrap: 'bg-muted text-muted-foreground', text: 'text-foreground' },
+  good: { wrap: 'bg-success/10 text-success', text: 'text-success' },
+  bad: { wrap: 'bg-danger/10 text-danger', text: 'text-danger' },
+  warn: { wrap: 'bg-warning/10 text-warning', text: 'text-text' },
+  info: { wrap: 'bg-info/10 text-info', text: 'text-text' },
+  neutral: { wrap: 'bg-muted text-text-muted', text: 'text-text' },
 } as const;
 
 function DeltaBadge({ now, prev, money, lowerIsBetter, compact }: { now: number; prev?: number | null; money?: boolean; lowerIsBetter?: boolean; compact?: boolean }) {
   if (prev == null) return null;
   const diff = now - prev;
-  if (diff === 0) return <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground" title="زي الشهر اللي فات"><Minus className="h-3 w-3" />{compact ? '' : 'زي الشهر اللي فات'}</span>;
+  if (diff === 0) return <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-text-muted" title="زي الشهر اللي فات"><Minus className="h-3 w-3" />{compact ? '' : 'زي الشهر اللي فات'}</span>;
   const up = diff > 0;
   const good = lowerIsBetter ? !up : up;
   return (
-    <span className={cn('inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums', good ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-rose-500/10 text-rose-700 dark:text-rose-400')} title="عن الشهر اللي فات">
+    <span className={cn('inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums', good ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger')} title="عن الشهر اللي فات">
       {up ? <ArrowUpRight className="h-3 w-3" /> : <ArrowDownRight className="h-3 w-3" />}
       {up ? '+' : ''}{money ? egp(diff) : num(diff)}{compact ? '' : ' عن الشهر اللي فات'}
     </span>
@@ -80,26 +81,18 @@ function Kpi({ label, value, sub, tone = 'neutral', icon: Icon, delta }: {
   delta?: { now: number; prev?: number | null; money?: boolean; lowerIsBetter?: boolean };
 }) {
   return (
-    <Card className="rounded-xl border-border/60">
-      <CardContent className="p-4 sm:p-5">
-        <div className="flex items-start justify-between gap-2">
-          <div className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-lg', TONE[tone].wrap)}><Icon className="h-5 w-5" /></div>
-          {delta && <DeltaBadge {...delta} compact />}
-        </div>
-        <div className="mt-3 text-xs font-medium text-muted-foreground">{label}</div>
-        <div className={cn('mt-0.5 text-2xl font-bold tabular-nums tracking-tight', TONE[tone].text)}>{value}</div>
-        {sub && <div className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{sub}</div>}
-      </CardContent>
-    </Card>
+    <StatCard label={label} value={<span className={TONE[tone].text}>{value}</span>}
+      icon={<span className={TONE[tone].wrap}><Icon className="h-5 w-5" /></span>}
+      footer={<>{delta && <DeltaBadge {...delta} compact />}{sub && <div className="mt-1 text-[11px] leading-relaxed text-text-muted">{sub}</div>}</>} />
   );
 }
 
 function Stat({ label, value, hint, tone }: { label: string; value: React.ReactNode; hint?: string; tone?: Tone }) {
   return (
     <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
-      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className="text-[11px] text-text-muted">{label}</div>
       <div className={cn('mt-0.5 text-lg font-semibold tabular-nums', tone && TONE[tone].text)}>{value}</div>
-      {hint && <div className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">{hint}</div>}
+      {hint && <div className="mt-0.5 text-[11px] leading-relaxed text-text-muted">{hint}</div>}
     </div>
   );
 }
@@ -109,7 +102,7 @@ export function Verdict({ amount, admin, size = 'md' }: { amount: number; admin:
   const good = amount >= 0;
   return (
     <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full font-semibold tabular-nums', size === 'md' ? 'px-3 py-1 text-sm' : 'px-2 py-0.5 text-xs',
-      good ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-rose-500/10 text-rose-700 dark:text-rose-400')}>
+      good ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger')}>
       {good ? <TrendingUp className={size === 'md' ? 'h-4 w-4' : 'h-3 w-3'} /> : <TrendingDown className={size === 'md' ? 'h-4 w-4' : 'h-3 w-3'} />}
       {admin ? (good ? `كسبان ${egp(amount)}` : `خسران ${egp(-amount)}`) : (good ? `+${egp(amount)}` : `−${egp(-amount)}`)}
     </span>
@@ -117,7 +110,7 @@ export function Verdict({ amount, admin, size = 'md' }: { amount: number; admin:
 }
 
 /** خلية رقم وراها شريط نسبي (الأكبر = أطول) — بيخلّي الجدول يتقري من غير ما تقارن أرقام. */
-function BarCell({ value, max, color = 'bg-sky-500/15', children }: { value: number; max: number; color?: string; children: React.ReactNode }) {
+function BarCell({ value, max, color = 'bg-primary/15', children }: { value: number; max: number; color?: string; children: React.ReactNode }) {
   const w = max > 0 ? Math.max(2, Math.round((Math.max(0, value) / max) * 100)) : 0;
   return (
     <div className="relative min-w-[72px]">
@@ -133,7 +126,7 @@ const RANK_STYLE = [
   'bg-orange-100 text-orange-800 ring-1 ring-orange-300 dark:bg-orange-900/40 dark:text-orange-300 dark:ring-orange-700',
 ];
 function Rank({ i }: { i: number }) {
-  return <span className={cn('inline-flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold tabular-nums', RANK_STYLE[i] ?? 'bg-muted text-muted-foreground')}>{i + 1}</span>;
+  return <span className={cn('inline-flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold tabular-nums', RANK_STYLE[i] ?? 'bg-muted text-text-muted')}>{i + 1}</span>;
 }
 
 // ─── Company tab ────────────────────────────────────────────────────────────
@@ -170,7 +163,7 @@ export function CompanyTab({ data, prev, onPick }: { data: CockpitResponse; prev
       </div>
 
       {/* قمع الرسايل */}
-      <Card className="rounded-xl border-border/60">
+      <Card className="rounded-2xl border-border bg-surface text-text shadow-sm">
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -186,19 +179,19 @@ export function CompanyTab({ data, prev, onPick }: { data: CockpitResponse; prev
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted">
-            <div className="bg-emerald-500 transition-all duration-500" style={{ width: seg(convAll) }} title={`باعت ${convAll}`} />
-            <div className="bg-amber-400 transition-all duration-500" style={{ width: seg(pendingAll) }} title={`معلّقة ${pendingAll}`} />
-            <div className="bg-rose-500 transition-all duration-500" style={{ width: seg(lostAll) }} title={`ضاعت ${lostAll}`} />
+            <div className="bg-success transition-all duration-500" style={{ width: seg(convAll) }} title={`باعت ${convAll}`} />
+            <div className="bg-warning transition-all duration-500" style={{ width: seg(pendingAll) }} title={`معلّقة ${pendingAll}`} />
+            <div className="bg-danger transition-all duration-500" style={{ width: seg(lostAll) }} title={`ضاعت ${lostAll}`} />
           </div>
           <div className="grid gap-2 sm:grid-cols-3">
-            <div className="flex items-center gap-2 rounded-lg border border-border/60 p-2.5 text-sm"><span className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500" /><span className="text-muted-foreground">اشترت</span><b className="tabular-nums">{num(convAll)}</b><span className="text-xs text-muted-foreground">({percentLabel(convAll, c.leads)})</span></div>
-            <div className="flex items-center gap-2 rounded-lg border border-border/60 p-2.5 text-sm"><span className="h-2.5 w-2.5 shrink-0 rounded-full bg-amber-400" /><span className="text-muted-foreground">لسه معلّقة</span><b className="tabular-nums">{num(pendingAll)}</b><span className="text-xs text-muted-foreground">أقل من {data.settings.lostAfterDays} أيام</span></div>
-            <div className="flex items-center gap-2 rounded-lg border border-border/60 p-2.5 text-sm"><span className="h-2.5 w-2.5 shrink-0 rounded-full bg-rose-500" /><span className="text-muted-foreground">ضاعت</span><b className="tabular-nums">{num(lostAll)}</b><span className="text-xs text-rose-600 dark:text-rose-400">= {egp(lostAll * lc)} راحت</span></div>
+            <div className="flex items-center gap-2 rounded-lg border border-border/60 p-2.5 text-sm"><span className="h-2.5 w-2.5 shrink-0 rounded-full bg-success" /><span className="text-text-muted">اشترت</span><b className="tabular-nums">{num(convAll)}</b><span className="text-xs text-text-muted">({percentLabel(convAll, c.leads)})</span></div>
+            <div className="flex items-center gap-2 rounded-lg border border-border/60 p-2.5 text-sm"><span className="h-2.5 w-2.5 shrink-0 rounded-full bg-warning" /><span className="text-text-muted">لسه معلّقة</span><b className="tabular-nums">{num(pendingAll)}</b><span className="text-xs text-text-muted">أقل من {data.settings.lostAfterDays} أيام</span></div>
+            <div className="flex items-center gap-2 rounded-lg border border-border/60 p-2.5 text-sm"><span className="h-2.5 w-2.5 shrink-0 rounded-full bg-danger" /><span className="text-text-muted">ضاعت</span><b className="tabular-nums">{num(lostAll)}</b><span className="text-xs text-danger">= {egp(lostAll * lc)} راحت</span></div>
           </div>
-          <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-muted-foreground">
-            <span>غير منسوبة لمودريتور: <b className="tabular-nums text-foreground">{num(data.unattributed.leads)}</b> (تكلفتها {egp(data.unattributed.leadCost)} — محدش استلمها)</span>
-            <span>صادر بلا رد (حملات/متابعة): <b className="tabular-nums text-foreground">{num(data.campaignBlasts)}</b> — مش رسايل</span>
-            <span>نفس العميل أكتر من مرة: <b className="tabular-nums text-foreground">{num(data.duplicateConversations)}</b> — اتحسبت رسالة واحدة</span>
+          <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-text-muted">
+            <span>غير منسوبة لمودريتور: <b className="tabular-nums text-text">{num(data.unattributed.leads)}</b> (تكلفتها {egp(data.unattributed.leadCost)} — محدش استلمها)</span>
+            <span>صادر بلا رد (حملات/متابعة): <b className="tabular-nums text-text">{num(data.campaignBlasts)}</b> — مش رسايل</span>
+            <span>نفس العميل أكتر من مرة: <b className="tabular-nums text-text">{num(data.duplicateConversations)}</b> — اتحسبت رسالة واحدة</span>
           </div>
         </CardContent>
       </Card>
@@ -207,23 +200,20 @@ export function CompanyTab({ data, prev, onPick }: { data: CockpitResponse; prev
         <div className="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-xl border border-border/60 bg-muted/20 px-4 py-3 text-sm">
           <span>الإعلان الفعلي المحفوظ في المحاسبة (شامل الضريبة): <b className="tabular-nums">{egp(c.adSpendSaved)}</b></span>
           <span>مقابل تقدير الرسايل: <b className="tabular-nums">{egp(c.leadCost)}</b></span>
-          {c.netUsingActualAds != null && <span>الصافي بالإعلان الفعلي: <b className={cn('tabular-nums', c.netUsingActualAds >= 0 ? 'text-emerald-600' : 'text-rose-600')}>{egp(c.netUsingActualAds)}</b></span>}
+          {c.netUsingActualAds != null && <span>الصافي بالإعلان الفعلي: <b className={cn('tabular-nums', c.netUsingActualAds >= 0 ? 'text-success' : 'text-danger')}>{egp(c.netUsingActualAds)}</b></span>}
           {c.salariesFinalized && <Badge variant="outline">مرتبات الشهر معتمدة</Badge>}
         </div>
       )}
 
-      <Card className="rounded-xl border-border/60">
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">{admin ? 'الصافي التجاري المنسوب لكل مودريتور' : 'الإيراد بعد تكلفة العملاء الجدد — لكل مودريتور'}</CardTitle>
-          <CardDescription>{admin ? `صافي كل مودريتور = إيراده − مرتبه − رسايله × ${lc} ج − نصيبه من المصاريف · اضغط على الاسم لتفاصيله` : `إيراده − رسايله × ${lc} ج · اضغط على الاسم لتفاصيله`}</CardDescription>
-        </CardHeader>
+      <Section className="rounded-2xl p-5 shadow-sm" title={<span>{admin ? 'الصافي التجاري المنسوب لكل مودريتور' : 'الإيراد بعد تكلفة العملاء الجدد — لكل مودريتور'}</span>}>
+        <CardDescription>{admin ? `صافي كل مودريتور = إيراده − مرتبه − رسايله × ${lc} ج − نصيبه من المصاريف · اضغط على الاسم لتفاصيله` : `إيراده − رسايله × ${lc} ج · اضغط على الاسم لتفاصيله`}</CardDescription>
         <CardContent>
           {/* dir=ltr: SVG text-anchor بيتعكس جوّه RTL فالأسماء كانت بتدخل تحت الأعمدة. المحور معكوس + الأسماء يمين = قراءة عربي */}
-          {chartRows.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">مفيش مودريتور عنده نشاط في الشهر ده.</p> : (
+          {chartRows.length === 0 ? <p className="py-8 text-center text-sm text-text-muted">مفيش مودريتور عنده نشاط في الشهر ده.</p> : (
             <div dir="ltr"><CompanyChart chartRows={chartRows} onPick={onPick} netKey={netKey} /></div>
           )}
         </CardContent>
-      </Card>
+      </Section>
     </>
   );
 }
@@ -262,48 +252,48 @@ export function CompareTab({ data, onPick }: { data: CockpitResponse; onPick: (u
 
   return (
     <>
-      <Card className="rounded-xl border-border/60">
+      <Card className="rounded-2xl border-border bg-surface text-text shadow-sm">
         <CardHeader className="pb-2">
-          <CardTitle className="flex items-center gap-2 text-base"><Trophy className="h-4 w-4 text-amber-500" /> جدول الصدارة</CardTitle>
+          <CardTitle className="flex items-center gap-2 text-base"><Trophy className="h-4 w-4 text-warning" /> جدول الصدارة</CardTitle>
           <CardDescription>{admin ? 'مرتّب بالصافي' : 'مرتّب بالإيراد بعد الرسايل'} · اضغط على أي صف لتفاصيل المودريتور</CardDescription>
         </CardHeader>
-        <CardContent className="overflow-x-auto p-0">
+        <CardContent className="overflow-x-auto rounded-2xl border border-border bg-surface p-0">
           <Table className="min-w-[820px]">
-            <TableHeader className="sticky top-0 z-10 bg-card/95 backdrop-blur">
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="w-10">#</TableHead>
-                <TableHead>المودريتور</TableHead>
-                <TableHead>عملاء جدد</TableHead>
-                <TableHead>باعت</TableHead>
-                <TableHead>ضاعت</TableHead>
-                <TableHead>ردود</TableHead>
-                <TableHead>عمل عليها</TableHead>
-                <TableHead>زمن الرد</TableHead>
-                <TableHead>مهام</TableHead>
-                <TableHead>حضور</TableHead>
-                <TableHead>الإيراد</TableHead>
-                {admin && <TableHead>المرتب</TableHead>}
-                <TableHead className="bg-emerald-500/5">{admin ? 'الصافي' : 'بعد الرسايل'}</TableHead>
+            <TableHeader className="sticky top-0 z-10 backdrop-blur bg-muted/40 text-text-muted">
+              <TableRow className="border-border transition-colors hover:bg-muted/20">
+                <TableHead className="w-10 px-4 py-3 text-start text-xs font-bold text-text-muted">#</TableHead>
+                <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">المودريتور</TableHead>
+                <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">عملاء جدد</TableHead>
+                <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">باعت</TableHead>
+                <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">ضاعت</TableHead>
+                <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">ردود</TableHead>
+                <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">عمل عليها</TableHead>
+                <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">زمن الرد</TableHead>
+                <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">مهام</TableHead>
+                <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">حضور</TableHead>
+                <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">الإيراد</TableHead>
+                {admin && <TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">المرتب</TableHead>}
+                <TableHead className="bg-success/5 px-4 py-3 text-start text-xs font-bold text-text-muted">{admin ? 'الصافي' : 'بعد الرسايل'}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.length === 0 && <TableRow><TableCell colSpan={admin ? 14 : 13} className="py-10 text-center text-muted-foreground">مفيش مودريتور عنده نشاط في الشهر ده.</TableCell></TableRow>}
+              {rows.length === 0 && <TableRow className="border-border transition-colors hover:bg-muted/20"><TableCell colSpan={admin ? 14 : 13} className="py-10 text-center text-text-muted">مفيش مودريتور عنده نشاط في الشهر ده.</TableCell></TableRow>}
               {rows.map((m, i) => {
                 return (
-                  <TableRow key={m.uid} className="cursor-pointer transition-colors duration-200 even:bg-muted/30 hover:bg-muted/50" onClick={() => onPick(m.uid)}>
+                  <TableRow key={m.uid} className="cursor-pointer transition-colors duration-200 even:bg-muted/30 border-border hover:bg-muted/20" onClick={() => onPick(m.uid)}>
                     <TableCell><Rank i={i} /></TableCell>
-                    <TableCell className="whitespace-nowrap font-medium">{m.name}{!m.isActive && <Badge variant="outline" className="mr-2 text-[10px] text-muted-foreground">متعطّل</Badge>}</TableCell>
-                    <TableCell><BarCell value={m.leads.total} max={maxLeads} color="bg-amber-500/15">{num(m.leads.total)}</BarCell></TableCell>
-                    <TableCell className="tabular-nums"><span className="text-emerald-600 dark:text-emerald-400">{m.leads.converted}</span> <span className="text-xs text-muted-foreground">({percentLabel(m.leads.converted, m.leads.total)})</span></TableCell>
-                    <TableCell className="tabular-nums text-rose-600 dark:text-rose-400">{m.leads.lost}</TableCell>
+                    <TableCell className="whitespace-nowrap font-medium">{m.name}{!m.isActive && <Badge variant="outline" className="mr-2 text-[10px] text-text-muted">متعطّل</Badge>}</TableCell>
+                    <TableCell><BarCell value={m.leads.total} max={maxLeads} color="bg-warning/15">{num(m.leads.total)}</BarCell></TableCell>
+                    <TableCell className="tabular-nums"><span className="text-success">{m.leads.converted}</span> <span className="text-xs text-text-muted">({percentLabel(m.leads.converted, m.leads.total)})</span></TableCell>
+                    <TableCell className="tabular-nums text-danger">{m.leads.lost}</TableCell>
                     <TableCell className="tabular-nums">{num(m.messages.replied)}</TableCell>
                     <TableCell className="tabular-nums">{num(m.messages.conversationsWorked)}</TableCell>
                     <TableCell className="tabular-nums" title={`${m.messages.responseSamples} عينة · ${m.messages.responseUnmeasured} رد بلا زمن`}>{responseLabel(m.messages.medianResponseSec, m.messages.responseSamples)}</TableCell>
                     <TableCell className="tabular-nums">{m.tasks.count}</TableCell>
-                    <TableCell className="tabular-nums">{m.attendance.presentDays}/{m.attendance.expectedDays}{m.attendance.absentDays > 0 && <span className="text-xs text-rose-600 dark:text-rose-400"> (غ {m.attendance.absentDays})</span>}</TableCell>
+                    <TableCell className="tabular-nums">{m.attendance.presentDays}/{m.attendance.expectedDays}{m.attendance.absentDays > 0 && <span className="text-xs text-danger"> (غ {m.attendance.absentDays})</span>}</TableCell>
                     <TableCell className="whitespace-nowrap"><BarCell value={m.tasks.revenue} max={maxRev}><span className="font-medium">{egp(m.tasks.revenue)}</span></BarCell></TableCell>
                     {admin && <TableCell className="whitespace-nowrap tabular-nums">{egp(m.pay?.final ?? 0)}{m.paidWhileInactive && <span title="متعطّل ولسه مرتب في ملفه"> ⚠️</span>}</TableCell>}
-                    <TableCell className="bg-emerald-500/5"><Verdict amount={admin ? (m.economics.net ?? 0) : grossOf(m)} admin={admin} size="sm" /></TableCell>
+                    <TableCell className="bg-success/5"><Verdict amount={admin ? (m.economics.net ?? 0) : grossOf(m)} admin={admin} size="sm" /></TableCell>
                   </TableRow>
                 );
               })}
@@ -312,7 +302,7 @@ export function CompareTab({ data, onPick }: { data: CockpitResponse; onPick: (u
         </CardContent>
       </Card>
 
-      <Card className="rounded-xl border-border/60">
+      <Card className="rounded-2xl border-border bg-surface text-text shadow-sm">
         <CardHeader className="pb-2">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -322,7 +312,7 @@ export function CompareTab({ data, onPick }: { data: CockpitResponse; onPick: (u
             <div className="flex flex-wrap gap-1 rounded-lg bg-muted p-1">
               {METRICS.map((mt) => (
                 <button key={mt.key} type="button" onClick={() => setMetricKey(mt.key)}
-                  className={cn('rounded-md px-2.5 py-1 text-xs font-medium transition-colors', metric.key === mt.key ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground')}>
+                  className={cn(cn('rounded-md px-2.5 py-1 text-xs font-medium transition-colors', metric.key === mt.key ? 'bg-surface text-text shadow-sm' : 'text-text-muted hover:text-text'), 'min-h-[36px]')}>
                   {mt.label}
                 </button>
               ))}
@@ -330,7 +320,7 @@ export function CompareTab({ data, onPick }: { data: CockpitResponse; onPick: (u
           </div>
         </CardHeader>
         <CardContent>
-          {dataset.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">مفيش بيانات للمقياس ده.</p> : (
+          {dataset.length === 0 ? <p className="py-8 text-center text-sm text-text-muted">مفيش بيانات للمقياس ده.</p> : (
             <div dir="ltr"><CompareChart dataset={dataset} onPick={onPick} metric={metric} barFill={barFill} /></div>
           )}
         </CardContent>
@@ -343,15 +333,9 @@ export function CompareTab({ data, onPick }: { data: CockpitResponse; onPick: (u
 
 function SectionCard({ title, icon: Icon, children, aside }: { title: string; icon: React.ComponentType<{ className?: string }>; children: React.ReactNode; aside?: React.ReactNode }) {
   return (
-    <Card className="rounded-xl border-border/60">
-      <CardHeader className="pb-3">
-        <div className="flex items-center justify-between gap-2">
-          <CardTitle className="flex items-center gap-2 text-sm"><span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary/10 text-primary"><Icon className="h-4 w-4" /></span>{title}</CardTitle>
-          {aside}
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-3">{children}</CardContent>
-    </Card>
+    <Section className="rounded-2xl p-5 shadow-sm" title={<span className="flex items-center justify-between gap-2"><span className="flex items-center gap-2 text-sm"><span className="flex h-7 w-7 items-center justify-center rounded-md bg-primary/10 text-primary"><Icon className="h-4 w-4" /></span>{title}</span>{aside}</span>}>
+      <div className="space-y-3">{children}</div>
+    </Section>
   );
 }
 
@@ -372,7 +356,7 @@ export function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; pr
   return (
     <div className="space-y-4">
       {m.paidWhileInactive && admin && (
-        <p className="flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400"><AlertTriangle className="h-3.5 w-3.5" /> متعطّل ولسه في ملفه مرتب ثابت — المحاسبة بتحسبه {egp(m.pay?.final ?? 0)} للشهر ده.</p>
+        <p className="flex items-center gap-1.5 text-xs text-warning"><AlertTriangle className="h-3.5 w-3.5" /> متعطّل ولسه في ملفه مرتب ثابت — المحاسبة بتحسبه {egp(m.pay?.final ?? 0)} للشهر ده.</p>
       )}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Kpi label="دخّل فلوس" value={egp(m.tasks.revenue)} icon={Wallet} tone={m.tasks.revenue > 0 ? 'info' : 'neutral'} delta={{ now: m.tasks.revenue, prev: prevRow?.tasks.revenue, money: true }} sub={`${m.tasks.count} مهمة · ${m.tasks.services} خدمة`} />
@@ -390,12 +374,12 @@ export function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; pr
 
       <div className="grid gap-4 lg:grid-cols-3">
         <SectionCard title="العملاء الجدد والشراء" icon={MessageSquare} aside={<DeltaBadge now={m.leads.converted} prev={prevRow?.leads.converted} compact />}>
-          <p className="text-[11px] text-muted-foreground">هذه نتيجة العملاء الجدد المنسوبين له في الشهر. المحادثات التي عمل عليها وردوده تشمل أيضًا محادثات بدأت قبل الشهر ومشاركة أكثر من مودريتور.</p>
+          <p className="text-[11px] text-text-muted">هذه نتيجة العملاء الجدد المنسوبين له في الشهر. المحادثات التي عمل عليها وردوده تشمل أيضًا محادثات بدأت قبل الشهر ومشاركة أكثر من مودريتور.</p>
           <div>
-            <div className="mb-1 flex items-center justify-between text-xs"><span className="text-muted-foreground">معدل التحويل</span><span className="tabular-nums"><b className={conv === null || teamConv === null ? '' : convGood ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>{conv === null ? 'غير متاح' : `${conv}%`}</b> <span className="text-muted-foreground">· الفريق {teamConv === null ? 'غير متاح' : `${teamConv}%`}</span></span></div>
-            {conv !== null && <Progress value={conv} className={cn('h-2', convGood ? '[&>div]:bg-emerald-500' : '[&>div]:bg-rose-500')} />}
+            <div className="mb-1 flex items-center justify-between text-xs"><span className="text-text-muted">معدل التحويل</span><span className="tabular-nums"><b className={conv === null || teamConv === null ? '' : convGood ? 'text-success' : 'text-danger'}>{conv === null ? 'غير متاح' : `${conv}%`}</b> <span className="text-text-muted">· الفريق {teamConv === null ? 'غير متاح' : `${teamConv}%`}</span></span></div>
+            {conv !== null && <Progress value={conv} className={cn('h-2', convGood ? '[&>div]:bg-success' : '[&>div]:bg-danger')} />}
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <Stat label="وصلته" value={m.leads.total} hint={`رسمي ${m.leads.official} · بوابة ${m.leads.gateway}${m.leads.messenger ? ` · ماسنجر ${m.leads.messenger}` : ''}`} />
             <Stat label="باع منها" value={m.leads.converted} tone="good" />
             <Stat label="بلا شراء بعد المهلة" value={m.leads.lost} hint={`تكلفتها التقديرية ${egp(m.economics.lostLeadCost)} — لا تثبت التقصير وحدها`} />
@@ -421,9 +405,9 @@ export function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; pr
 
         <SectionCard title={admin ? 'الالتزام والمرتب' : 'الالتزام'} icon={CalendarCheck}>
           <div>
-            <div className="mb-1 flex items-center justify-between text-xs"><span className="text-muted-foreground">الحضور</span><span className="tabular-nums"><b>{m.attendance.presentDays}</b> / {m.attendance.expectedDays} يوم</span></div>
-            {attPct !== null && <Progress value={attPct} className={cn('h-2', attPct >= 90 ? '[&>div]:bg-emerald-500' : attPct >= 70 ? '[&>div]:bg-amber-400' : '[&>div]:bg-rose-500')} />}
-            <div className="mt-1 text-[11px] text-muted-foreground">{m.attendance.unmarkedDays > 0 ? `${m.attendance.unmarkedDays} يوم من غير تسجيل حضور ولا غياب` : 'المتوقّع حسب جدول الشيفت'}</div>
+            <div className="mb-1 flex items-center justify-between text-xs"><span className="text-text-muted">الحضور</span><span className="tabular-nums"><b>{m.attendance.presentDays}</b> / {m.attendance.expectedDays} يوم</span></div>
+            {attPct !== null && <Progress value={attPct} className={cn('h-2', attPct >= 90 ? '[&>div]:bg-success' : attPct >= 70 ? '[&>div]:bg-warning' : '[&>div]:bg-danger')} />}
+            <div className="mt-1 text-[11px] text-text-muted">{m.attendance.unmarkedDays > 0 ? `${m.attendance.unmarkedDays} يوم من غير تسجيل حضور ولا غياب` : 'المتوقّع حسب جدول الشيفت'}</div>
           </div>
           <div className="grid grid-cols-2 gap-2">
             <Stat label="غاب" value={m.attendance.absentDays} tone={m.attendance.absentDays ? 'bad' : undefined} hint="يوم" />
@@ -439,20 +423,20 @@ export function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; pr
       </div>
 
       <div className="grid gap-4 lg:grid-cols-5">
-        <Card className="rounded-xl border-border/60 lg:col-span-3">
+        <Card className="lg:col-span-3 rounded-2xl border-border bg-surface text-text shadow-sm">
           <CardHeader className="pb-2"><CardTitle className="text-sm">الرسايل جاية منين</CardTitle><CardDescription className="text-xs">الحملة الإعلانية أو رقم البوابة — وكام منها اتباع</CardDescription></CardHeader>
-          <CardContent className="overflow-x-auto p-0">
-            {m.leads.sources.length === 0 ? <p className="p-4 text-sm text-muted-foreground">مفيش رسايل في الشهر ده.</p> : (
+          <CardContent className="overflow-x-auto rounded-2xl border border-border bg-surface p-0">
+            {m.leads.sources.length === 0 ? <p className="p-4 text-sm text-text-muted">مفيش رسايل في الشهر ده.</p> : (
               <Table>
-                <TableHeader><TableRow className="hover:bg-transparent"><TableHead>المصدر</TableHead><TableHead>القناة</TableHead><TableHead>رسايل</TableHead><TableHead>باعت</TableHead><TableHead>ضاعت</TableHead><TableHead>التكلفة</TableHead></TableRow></TableHeader>
+                <TableHeader className="sticky top-0 z-10 bg-muted/40 text-text-muted"><TableRow className="border-border transition-colors hover:bg-muted/20"><TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">المصدر</TableHead><TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">القناة</TableHead><TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">رسايل</TableHead><TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">باعت</TableHead><TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">ضاعت</TableHead><TableHead className="px-4 py-3 text-start text-xs font-bold text-text-muted">التكلفة</TableHead></TableRow></TableHeader>
                 <TableBody>
                   {m.leads.sources.map((s) => (
-                    <TableRow key={`${s.channel}|${s.name}`} className="even:bg-muted/30">
+                    <TableRow key={`${s.channel}|${s.name}`} className="even:bg-muted/30 border-border transition-colors hover:bg-muted/20">
                       <TableCell className="font-medium">{s.name}</TableCell>
                       <TableCell><Badge variant="outline" className="font-normal">{CHANNEL_LABEL[s.channel] ?? s.channel}</Badge></TableCell>
-                      <TableCell><BarCell value={s.leads} max={m.leads.sources[0]?.leads ?? 0} color="bg-amber-500/15">{s.leads}</BarCell></TableCell>
-                      <TableCell className="tabular-nums text-emerald-600 dark:text-emerald-400">{s.converted} <span className="text-xs text-muted-foreground">({percentLabel(s.converted, s.leads)})</span></TableCell>
-                      <TableCell className="tabular-nums text-rose-600 dark:text-rose-400">{s.lost}</TableCell>
+                      <TableCell><BarCell value={s.leads} max={m.leads.sources[0]?.leads ?? 0} color="bg-warning/15">{s.leads}</BarCell></TableCell>
+                      <TableCell className="tabular-nums text-success">{s.converted} <span className="text-xs text-text-muted">({percentLabel(s.converted, s.leads)})</span></TableCell>
+                      <TableCell className="tabular-nums text-danger">{s.lost}</TableCell>
                       <TableCell className="tabular-nums">{egp(s.leads * lc)}</TableCell>
                     </TableRow>
                   ))}
@@ -462,14 +446,14 @@ export function OneTab({ row: m, prevRow, data }: { row: ModeratorCockpitRow; pr
           </CardContent>
         </Card>
 
-        <Card className="rounded-xl border-border/60 lg:col-span-2">
+        <Card className="lg:col-span-2 rounded-2xl border-border bg-surface text-text shadow-sm">
           <CardHeader className="pb-2"><CardTitle className="flex items-center gap-2 text-sm"><Sparkles className="h-4 w-4 text-primary" /> هو فين من الفريق</CardTitle><CardDescription className="text-xs">كل عمود بوحدته المكتوبة. مقارنة زمن الرد بمتوسط وسيط المودريتورز أصحاب العينات، وليس وسيط كل ردود الفريق.</CardDescription></CardHeader>
           <CardContent>
             <div dir="ltr"><OneChart m={m} conv={conv} teamConv={teamConv} ownResponseMinutes={ownResponseMinutes} teamRespMin={teamRespMin} avg={avg} /></div>
           </CardContent>
         </Card>
       </div>
-      <p className="flex items-center gap-1 text-[11px] text-muted-foreground"><Clock className="h-3 w-3" /> الردود وزمن الرد: {data.statsSource === 'rollup' ? 'التجميع الليلي + اليوم الحالي مباشر (الزمن تقريبي بالسلال)' : 'حساب مباشر'}{admin ? ' · المرتب بنفس معادلة صفحة المحاسبة' : ''}.</p>
+      <p className="flex items-center gap-1 text-[11px] text-text-muted"><Clock className="h-3 w-3" /> الردود وزمن الرد: {data.statsSource === 'rollup' ? 'التجميع الليلي + اليوم الحالي مباشر (الزمن تقريبي بالسلال)' : 'حساب مباشر'}{admin ? ' · المرتب بنفس معادلة صفحة المحاسبة' : ''}.</p>
     </div>
   );
 }
@@ -493,11 +477,11 @@ export function SettingsPopover({ settings, onSaved }: { settings: CockpitRespon
   };
   return (
     <Popover>
-      <PopoverTrigger asChild><Button variant="outline" size="icon" title="إعدادات الحساب"><Settings2 className="h-4 w-4" /></Button></PopoverTrigger>
+      <PopoverTrigger asChild><Button variant="outline" size="icon" title="إعدادات الحساب" className="min-h-[36px]"><Settings2 className="h-4 w-4" /></Button></PopoverTrigger>
       <PopoverContent className="w-72 space-y-3" dir="rtl">
         <div className="space-y-1"><Label>تكلفة الرسالة (جنيه)</Label><Input type="number" min={0} value={leadCost} onChange={(e) => setLeadCost(e.target.value)} /></div>
         <div className="space-y-1"><Label>تعتبر ضايعة بعد (أيام)</Label><Input type="number" min={1} max={90} value={lostDays} onChange={(e) => setLostDays(e.target.value)} /></div>
-        <Button onClick={save} disabled={saving} className="w-full">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'حفظ'}</Button>
+        <Button onClick={save} disabled={saving} className="w-full min-h-[36px]">{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'حفظ'}</Button>
       </PopoverContent>
     </Popover>
   );

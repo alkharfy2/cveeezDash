@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { FilterBar, StatCard, StatusBadge, fmtNumber } from '@/components/ds';
 import { apiFetch } from '@/lib/api-client';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
+
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
@@ -44,12 +45,12 @@ const STATUS_LABEL: Record<PresenceStatus, string> = {
   online: 'متصل', away: 'بعيد', offline: 'غير متصل',
 };
 const STATUS_COLOR: Record<PresenceStatus, string> = {
-  online: 'bg-green-500', away: 'bg-amber-500', offline: 'bg-slate-400',
+  online: 'bg-success', away: 'bg-warning', offline: 'bg-muted',
 };
 const STATUS_BG: Record<PresenceStatus, string> = {
-  online: 'bg-green-50 dark:bg-green-950/30 border-green-200 dark:border-green-900',
-  away: 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900',
-  offline: 'bg-slate-50 dark:bg-slate-900/30 border-slate-200 dark:border-slate-800',
+  online: 'bg-surface border-border',
+  away: 'bg-surface border-border',
+  offline: 'bg-surface border-border',
 };
 const ROLE_LABEL: Record<string, string> = {
   moderator: 'مودريتور', team_leader: 'قائد فريق', moderator_manager: 'مدير مودريتورز',
@@ -239,76 +240,56 @@ export function LiveBoard() {
   return (
     <div className="space-y-4">
       <div className="flex items-start justify-between flex-wrap gap-3">
-        <p className="text-sm text-muted-foreground">
+        <p className="text-sm text-text-muted">
           مين شغّال دلوقتي، فتح الساعة كام، اشتغل من إمتى لإمتى، رد على كام رسالة، وخدم كام عميل النهارده.
         </p>
         <div className="flex items-center gap-2">
-          <span className="text-xs text-muted-foreground hidden sm:inline">
+          <span className="text-xs text-text-muted hidden sm:inline">
             آخر تحديث {generatedAt ? formatBusinessTime(generatedAt) : '—'}
           </span>
-          <Button onClick={() => void load()} size="sm" variant="outline" disabled={refreshing}>
+          <Button onClick={() => void load()} size="sm" variant="outline" disabled={refreshing} className="min-h-[36px]">
             <RefreshCw className={cn('h-4 w-4 me-1', refreshing && 'animate-spin')} /> تحديث
           </Button>
-          <Button onClick={exportCsv} size="sm" variant="outline" disabled={derived.length === 0}>
+          <Button onClick={exportCsv} size="sm" variant="outline" disabled={derived.length === 0} className="min-h-[36px]">
             <Download className="h-4 w-4 me-1" /> CSV
           </Button>
         </div>
       </div>
 
       {/* Summary cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-        <Card><CardContent className="pt-4">
-          <div className="text-xs text-muted-foreground">إجمالي المودريتورز</div>
-          <div className="text-2xl font-bold mt-1">{summary.total}</div>
-        </CardContent></Card>
-        <Card><CardContent className="pt-4">
-          <div className="text-xs text-muted-foreground flex items-center gap-1">
-            <span className="inline-block h-2 w-2 rounded-full bg-green-500" />متصلين الآن
-          </div>
-          <div className="text-2xl font-bold mt-1 text-green-700 dark:text-green-400">{summary.online}</div>
-        </CardContent></Card>
-        <Card><CardContent className="pt-4">
-          <div className="text-xs text-muted-foreground">على الشيفت المجدول</div>
-          <div className="text-2xl font-bold mt-1">{summary.onShiftOnline}<span className="text-sm font-normal text-muted-foreground"> / {summary.onScheduledShift}</span></div>
-        </CardContent></Card>
-        <Card className={cn(summary.onShiftMissing > 0 ? 'border-red-300 dark:border-red-900' : '')}>
-          <CardContent className="pt-4">
-            <div className="text-xs text-muted-foreground">غايبين رغم الشيفت</div>
-            <div className={cn('text-2xl font-bold mt-1', summary.onShiftMissing > 0 ? 'text-red-600 dark:text-red-400' : '')}>
-              {summary.onShiftMissing}
-            </div>
-          </CardContent>
-        </Card>
-        <Card><CardContent className="pt-4">
-          <div className="text-xs text-muted-foreground flex items-center gap-1"><MessageSquare className="h-3 w-3" />ردود اليوم</div>
-          <div className="text-2xl font-bold mt-1">{summary.replies}</div>
-        </CardContent></Card>
-        <Card><CardContent className="pt-4">
-          <div className="text-xs text-muted-foreground flex items-center gap-1"><UserPlus className="h-3 w-3" />عملاء اليوم</div>
-          <div className="text-2xl font-bold mt-1">{summary.clients}</div>
-        </CardContent></Card>
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+        <StatCard label={<span className="flex items-center gap-1">إجمالي المودريتورز</span>} value={<span className="text-text">{fmtNumber(summary.total)}</span>} />
+        <StatCard label={<span className="flex items-center gap-1">
+            <span className="inline-block h-2 w-2 rounded-full bg-success" />متصلين الآن
+          </span>} value={<span className="text-success">{fmtNumber(summary.online)}</span>} />
+        <StatCard label={<span className="flex items-center gap-1">على الشيفت المجدول</span>} value={<span className="text-text">{fmtNumber(summary.onShiftOnline)}<span className="text-sm font-normal text-text-muted"> / {fmtNumber(summary.onScheduledShift)}</span></span>} />
+        <StatCard label={<span className="flex items-center gap-1">غايبين رغم الشيفت</span>} value={<span className="text-danger">
+              {fmtNumber(summary.onShiftMissing)}
+            </span>} />
+        <StatCard label={<span className="flex items-center gap-1"><MessageSquare className="h-3 w-3" />ردود اليوم</span>} value={<span className="text-text">{fmtNumber(summary.replies)}</span>} />
+        <StatCard label={<span className="flex items-center gap-1"><UserPlus className="h-3 w-3" />عملاء اليوم</span>} value={<span className="text-text">{fmtNumber(summary.clients)}</span>} />
       </div>
 
       {/* Filters */}
-      <div className="flex items-center justify-between flex-wrap gap-2">
+      <FilterBar>
         <div className="flex items-center gap-1.5 flex-wrap">
           {filterChips.map((c) => (
             <button
               key={c.key}
               onClick={() => setFilter(c.key)}
-              className={cn(
+              className={cn(cn(
                 'text-xs px-3 py-1.5 rounded-full border transition-colors',
                 filter === c.key
                   ? 'bg-primary text-primary-foreground border-primary'
-                  : 'bg-background hover:bg-muted border-input',
-              )}
+                  : 'bg-surface hover:bg-muted border-border',
+              ), 'min-h-[36px]')}
             >
               {c.label} <span className="opacity-70">({c.count})</span>
             </button>
           ))}
         </div>
         <div className="relative w-full sm:w-56">
-          <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+          <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-text-muted" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -316,11 +297,11 @@ export function LiveBoard() {
             className="ps-8 h-9"
           />
         </div>
-      </div>
+      </FilterBar>
 
       {error && (
-        <Card className="border-red-300 dark:border-red-900">
-          <CardContent className="pt-4 text-sm text-red-600 dark:text-red-400">{error}</CardContent>
+        <Card className="border-danger/30 rounded-2xl bg-surface text-text shadow-sm">
+          <CardContent className="pt-4 text-sm text-danger">{error}</CardContent>
         </Card>
       )}
 
@@ -329,7 +310,7 @@ export function LiveBoard() {
           {[1, 2, 3, 4, 5, 6].map((i) => <Skeleton key={i} className="h-44" />)}
         </div>
       ) : visible.length === 0 ? (
-        <Card><CardContent className="pt-6 pb-6 text-center text-sm text-muted-foreground">
+        <Card className="rounded-2xl border-border bg-surface text-text shadow-sm"><CardContent className="pt-6 pb-6 text-center text-sm text-text-muted">
           مفيش مودريتور مطابق للفلتر الحالي.
         </CardContent></Card>
       ) : (
@@ -337,7 +318,7 @@ export function LiveBoard() {
           {visible.map((r) => {
             const isOpen = expanded.has(r.uid);
             return (
-              <Card key={r.uid} className={cn('border-2', STATUS_BG[r.liveStatus])}>
+              <Card key={r.uid} className={cn(cn('rounded-2xl p-1 hover:shadow-md transition-all', STATUS_BG[r.liveStatus]), 'rounded-2xl border-border bg-surface text-text shadow-sm')}>
                 <CardHeader className="pb-2">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2 min-w-0">
@@ -349,52 +330,50 @@ export function LiveBoard() {
                           {r.name}
                           {r.idle && (
                             <span title="متصل لكن مش على صفحة الواتس">
-                              <AlertTriangle className="h-3 w-3 text-amber-500" />
+                              <AlertTriangle className="h-3 w-3 text-warning" />
                             </span>
                           )}
                         </CardTitle>
-                        <div className="text-xs text-muted-foreground truncate">
-                          {ROLE_LABEL[r.role] || r.role}{r.email ? ` · ${r.email}` : ''}
+                        <div className="text-xs text-text-muted truncate">
+                          <StatusBadge variant="info" label={ROLE_LABEL[r.role] || r.role} />{r.email ? ` · ${r.email}` : ''}
                         </div>
                       </div>
                     </div>
-                    <span className={cn('h-3 w-3 rounded-full shrink-0', STATUS_COLOR[r.liveStatus])} />
+                    <span className={cn('h-3.5 w-3.5 rounded-full border-2 border-surface shrink-0', STATUS_COLOR[r.liveStatus])} />
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-1.5 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground flex items-center gap-1">
+                    <span className="text-text-muted flex items-center gap-1">
                       {r.liveStatus === 'online' ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
                       الحالة
                     </span>
-                    <Badge variant={r.liveStatus === 'online' ? 'default' : 'secondary'}>
-                      {STATUS_LABEL[r.liveStatus]}
-                    </Badge>
+                    <StatusBadge label={STATUS_LABEL[r.liveStatus]} variant={r.liveStatus === 'online' ? 'success' : r.liveStatus === 'away' ? 'warning' : 'default'} />
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground flex items-center gap-1"><Clock className="h-3 w-3" />آخر نشاط</span>
+                    <span className="text-text-muted flex items-center gap-1"><Clock className="h-3 w-3" />آخر نشاط</span>
                     <span>{formatAgo(r.lastSeenAgoMs)}</span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground">الشيفت الحالي</span>
+                    <span className="text-text-muted">الشيفت الحالي</span>
                     <span>
                       {r.scheduledShift ? (
-                        <span className={r.isOnScheduledShift ? 'text-green-700 dark:text-green-400 font-medium' : 'text-muted-foreground'}>
+                        <span className={r.isOnScheduledShift ? 'text-success font-medium' : 'text-text-muted'}>
                           {SHIFT_LABELS_AR[r.scheduledShift]}{!r.isOnScheduledShift ? ' (غير مجدول)' : ''}
                         </span>
-                      ) : <span className="text-muted-foreground">خارج الشيفتات</span>}
+                      ) : <span className="text-text-muted">خارج الشيفتات</span>}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-muted-foreground flex items-center gap-1">
+                    <span className="text-text-muted flex items-center gap-1">
                       {r.tabVisible ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
                       على صفحة الواتس
                     </span>
-                    <span className={r.isOnWhatsappPage ? '' : 'text-muted-foreground'}>{r.isOnWhatsappPage ? 'نعم' : 'لا'}</span>
+                    <span className={r.isOnWhatsappPage ? '' : 'text-text-muted'}>{r.isOnWhatsappPage ? 'نعم' : 'لا'}</span>
                   </div>
 
                   {/* Today's work window */}
-                  <div className="pt-2 mt-1 border-t grid grid-cols-2 gap-1.5">
+                  <div className="pt-3 mt-2 border-t border-border grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <Stat icon={<LogIn className="h-3 w-3" />} label="فتح الساعة" value={formatBusinessTime(r.day.firstSeenMs)} />
                     <Stat icon={<Clock className="h-3 w-3" />} label="آخر ظهور" value={formatBusinessTime(r.day.lastSeenMs)} />
                     <Stat icon={<Timer className="h-3 w-3" />} label="مدة الشغل" value={formatMinutes(r.day.activeMinutes)} />
@@ -407,13 +386,13 @@ export function LiveBoard() {
                     <>
                       <button
                         onClick={() => toggleExpand(r.uid)}
-                        className="w-full flex items-center justify-center gap-1 pt-1 text-muted-foreground hover:text-foreground transition-colors"
+                        className="w-full flex items-center justify-center gap-1 pt-1 text-text-muted hover:text-text transition-colors min-h-[36px]"
                       >
                         {isOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
                         {isOpen ? 'إخفاء الفترات' : `عرض فترات الشغل (${r.day.sessions.length})`}
                       </button>
                       {isOpen && (
-                        <div className="space-y-1.5 pt-1">
+                        <div className="space-y-1.5 p-3 bg-surface/50 border border-border rounded-lg">
                           {r.day.sessions.map((s, i) => <SessionRow key={i} s={s} />)}
                         </div>
                       )}
@@ -426,7 +405,7 @@ export function LiveBoard() {
         </div>
       )}
 
-      <p className="text-xs text-muted-foreground">
+      <p className="text-xs text-text-muted">
         الحالة والأوقات تُحسب من نشاط المودريتور الفعلي على الواتس (فتح محادثة، رد، متابعة AI) بتوقيت القاهرة، وتتحدّث تلقائياً كل {POLL_MS / 1000} ثانية.
         «عملاء اليوم» = عدد المحادثات المختلفة اللي اشتغل عليها. ⚠️ معناها متصل بس مش فاتح صفحة الواتس.
       </p>
@@ -436,8 +415,8 @@ export function LiveBoard() {
 
 function Stat({ icon, label, value, strong }: { icon?: ReactNode; label: string; value: string; strong?: boolean }) {
   return (
-    <div className="flex items-center justify-between gap-1 bg-background/60 rounded-md px-2 py-1">
-      <span className="text-muted-foreground flex items-center gap-1 truncate">{icon}{label}</span>
+    <div className="flex items-center justify-between gap-1 bg-surface/60 rounded-md px-2 py-1">
+      <span className="text-text-muted flex items-center gap-1 truncate">{icon}{label}</span>
       <span className={cn('shrink-0', strong && 'font-bold')}>{value}</span>
     </div>
   );
@@ -445,11 +424,11 @@ function Stat({ icon, label, value, strong }: { icon?: ReactNode; label: string;
 
 function SessionRow({ s }: { s: WorkSession }) {
   return (
-    <div className="flex items-center justify-between text-[11px] bg-background/60 rounded-md px-2 py-1.5 border">
+    <div className="flex items-center justify-between text-[11px] bg-surface/50 rounded-lg px-2 py-1.5 border border-border">
       <span className="font-medium tabular-nums">
         {formatBusinessTime(s.startMs)} – {formatBusinessTime(s.endMs)}
       </span>
-      <span className="flex items-center gap-2 text-muted-foreground">
+      <span className="flex items-center gap-2 text-text-muted">
         <span className="flex items-center gap-0.5"><Timer className="h-3 w-3" />{formatMinutes(s.durationMin)}</span>
         <span className="flex items-center gap-0.5"><MessageSquare className="h-3 w-3" />{s.replies}</span>
         <span className="flex items-center gap-0.5"><UserPlus className="h-3 w-3" />{s.distinctClients}</span>

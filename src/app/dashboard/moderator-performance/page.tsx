@@ -15,6 +15,7 @@
  * (كسبان/خسران) + 3 كروت موضوعية. الألوان: زمردي = مكسب، وردي = خسارة، سماوي = حجم.
  */
 
+import { PageHeader } from '@/components/ds';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronRight, ChevronLeft, RefreshCw, Users, AlertTriangle, Loader2, Inbox } from 'lucide-react';
@@ -97,51 +98,42 @@ export default function ModeratorsCockpitPage() {
   return (
     <div className="space-y-5" dir="rtl">
       {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"><Users className="h-6 w-6" /></div>
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">لوحة المودريتورز</h1>
-            <p className="text-sm text-muted-foreground">الرسايل والفلوس والحضور{admin ? ' والمرتب' : ''} لكل مودريتور{admin ? ' — وصافي الشركة' : ''} — في مكان واحد</p>
+      <PageHeader title={<span className="flex items-center gap-2"><Users className="h-6 w-6 text-primary" />لوحة المودريتورز</span>} description={<>الرسايل والفلوس والحضور{admin ? ' والمرتب' : ''} لكل مودريتور{admin ? ' — وصافي الشركة' : ''} — في مكان واحد</>} actions={<div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center rounded-lg border border-border/60 bg-surface p-1 shadow-sm">
+            <Button variant="ghost" size="icon" className="h-8 w-8 min-h-[36px]" onClick={() => setMonth((m) => shiftMonth(m, -1))} disabled={loading || monthsBack(month) >= MAX_MONTHS_BACK} title="الشهر اللي قبله"><ChevronRight className="h-4 w-4" /></Button>
+            <div className="min-w-[128px] text-center text-sm font-semibold">{monthLabel(month)}{loading && <Loader2 className="mr-2 inline h-3.5 w-3.5 animate-spin text-text-muted" />}</div>
+            <Button variant="ghost" size="icon" className="h-8 w-8 min-h-[36px]" disabled={isCurrentMonth || loading} onClick={() => setMonth((m) => shiftMonth(m, 1))} title="الشهر اللي بعده"><ChevronLeft className="h-4 w-4" /></Button>
           </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="inline-flex items-center rounded-lg border border-border/60 bg-card p-1 shadow-sm">
-            <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setMonth((m) => shiftMonth(m, -1))} disabled={loading || monthsBack(month) >= MAX_MONTHS_BACK} title="الشهر اللي قبله"><ChevronRight className="h-4 w-4" /></Button>
-            <div className="min-w-[128px] text-center text-sm font-semibold">{monthLabel(month)}{loading && <Loader2 className="mr-2 inline h-3.5 w-3.5 animate-spin text-muted-foreground" />}</div>
-            <Button variant="ghost" size="icon" className="h-8 w-8" disabled={isCurrentMonth || loading} onClick={() => setMonth((m) => shiftMonth(m, 1))} title="الشهر اللي بعده"><ChevronLeft className="h-4 w-4" /></Button>
-          </div>
-          <Button variant="outline" size="icon" onClick={() => load(month, true)} disabled={loading} title="تحديث (تجاهل الكاش)"><RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} /></Button>
+          <Button variant="outline" size="icon" onClick={() => load(month, true)} disabled={loading} title="تحديث (تجاهل الكاش)" className="min-h-[36px]"><RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} /></Button>
           {user.role === 'admin' && data && <SettingsPopover settings={data.settings} onSaved={() => load(month, true)} />}
-        </div>
-      </div>
+        </div>} />
 
       {currentError && (
-        <Card className="border-rose-300 bg-rose-50/50 dark:border-rose-900 dark:bg-rose-950/20"><CardContent className="flex items-center gap-2 p-4 text-sm text-rose-700 dark:text-rose-300"><AlertTriangle className="h-4 w-4" /> {currentError}{data && ' — الأرقام من آخر تحميل ناجح، ولم يتم تأكيد تحديثها.'}</CardContent></Card>
+        <Card className="border-danger/30 bg-danger/10 rounded-2xl text-text shadow-sm"><CardContent className="flex items-center gap-2 p-4 text-sm text-danger"><AlertTriangle className="h-4 w-4" /> {currentError}{data && ' — الأرقام من آخر تحميل ناجح، ولم يتم تأكيد تحديثها.'}</CardContent></Card>
       )}
 
       {admin && inactivePaid.length > 0 && (
-        <div className="flex items-start gap-3 rounded-xl border border-amber-300/70 bg-amber-50/60 px-4 py-3 text-sm dark:border-amber-800 dark:bg-amber-950/20">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600"><AlertTriangle className="h-4 w-4" /></div>
+        <div className="flex items-start gap-3 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-warning/15 text-warning"><AlertTriangle className="h-4 w-4" /></div>
           <div>
             <div className="font-medium">مرتبات لموظفين متعطّلين لسه في ملفهم مرتب ثابت</div>
-            <div className="text-muted-foreground">{inactivePaid.map((m) => `${m.name} (${egp(m.pay?.final ?? 0)})`).join('، ')} — المحاسبة بتحسبهم كده فعلًا. لو مش مقصود، صفّر «المرتب الثابت» في ملف الموظف أو اعتمد الشهر بعد التعديل.</div>
+            <div className="text-text-muted">{inactivePaid.map((m) => `${m.name} (${egp(m.pay?.final ?? 0)})`).join('، ')} — المحاسبة بتحسبهم كده فعلًا. لو مش مقصود، صفّر «المرتب الثابت» في ملف الموظف أو اعتمد الشهر بعد التعديل.</div>
           </div>
         </div>
       )}
 
       {!data && !currentError ? (
         <div className="space-y-4">
-          <p className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> بنجمّع الشهر من المهام والمحادثات والحضور والمرتبات — ثواني…</p>
+          <p className="flex items-center gap-2 text-sm text-text-muted"><Loader2 className="h-4 w-4 animate-spin" /> بنجمّع الشهر من المهام والمحادثات والحضور والمرتبات — ثواني…</p>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-[124px] rounded-xl" />)}</div>
           <Skeleton className="h-28 rounded-xl" />
           <Skeleton className="h-72 rounded-xl" />
         </div>
       ) : data && (
         <div className="space-y-3">
-          <p className="text-xs text-muted-foreground">الردود والمحادثات التي شارك فيها المودريتور تثبت النشاط المسجل. البيع وتكلفة العملاء الجدد مؤشرات تجارية منفصلة، ولا تثبت وحدها جودة العمل أو التقصير.</p>
+          <p className="text-xs text-text-muted">الردود والمحادثات التي شارك فيها المودريتور تثبت النشاط المسجل. البيع وتكلفة العملاء الجدد مؤشرات تجارية منفصلة، ولا تثبت وحدها جودة العمل أو التقصير.</p>
           <Tabs value={tab} onValueChange={setTab}>
-            <TabsList className="grid w-full grid-cols-3 sm:w-auto sm:inline-grid">
+            <TabsList className="grid w-full grid-cols-3 sm:w-auto sm:inline-grid rounded-full bg-muted p-1">
               <TabsTrigger value="company">الشركة</TabsTrigger>
               <TabsTrigger value="compare">المقارنة</TabsTrigger>
               <TabsTrigger value="one">مودريتور</TabsTrigger>
@@ -166,17 +158,17 @@ export default function ModeratorsCockpitPage() {
                       ))}
                     </SelectContent>
                   </Select>
-                  {current && (current.isActive ? <Badge variant="outline" className="border-emerald-300 text-emerald-700 dark:border-emerald-800 dark:text-emerald-400">نشط</Badge> : <Badge variant="outline" className="text-muted-foreground">متعطّل</Badge>)}
+                  {current && (current.isActive ? <Badge variant="outline" className="border-success/30 text-success">نشط</Badge> : <Badge variant="outline" className="text-text-muted">متعطّل</Badge>)}
                 </div>
                 {current && (
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <div className="flex items-center gap-2 text-xs text-text-muted">
                     {admin ? 'الصافي للشركة' : 'الإيراد بعد الرسايل'}
                     <Verdict amount={admin ? (current.economics.net ?? 0) : grossOf(current)} admin={admin} />
                   </div>
                 )}
               </div>
               {current ? <OneTab row={current} prevRow={prevByUid.get(current.uid)} data={data} /> : (
-                <Card className="rounded-xl"><CardContent className="flex flex-col items-center gap-2 p-10 text-center text-sm text-muted-foreground"><Inbox className="h-8 w-8 opacity-40" />مفيش مودريتور عنده نشاط في الشهر ده.</CardContent></Card>
+                <Card className="rounded-2xl border-border bg-surface text-text shadow-sm"><CardContent className="flex flex-col items-center gap-2 p-10 text-center text-sm text-text-muted"><Inbox className="h-8 w-8 opacity-40" />مفيش مودريتور عنده نشاط في الشهر ده.</CardContent></Card>
               )}
             </TabsContent>
           </Tabs>

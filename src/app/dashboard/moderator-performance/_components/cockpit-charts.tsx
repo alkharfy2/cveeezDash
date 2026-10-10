@@ -2,13 +2,13 @@
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, Cell, ReferenceLine, LabelList } from 'recharts';
 import { isMeasuredNumber } from '@/lib/moderator-metric-display';
 import type { ModeratorCockpitRow } from '@/lib/server/moderator-cockpit';
-const C = { pos: '#10b981', neg: '#f43f5e', vol: '#0ea5e9', warn: '#f59e0b', muted: '#94a3b8', grid: 'rgba(148,163,184,0.25)' };
+const C = { pos: 'hsl(var(--success))', neg: 'hsl(var(--danger))', vol: 'hsl(var(--primary))', warn: 'hsl(var(--warning))', muted: 'hsl(var(--text-muted))', grid: 'hsl(var(--border) / 0.4)' };
 const egp = (n: number) => (Number.isFinite(n) ? '\u200E' + Math.round(n).toLocaleString('en-US') + '\u200E\u00A0ج' : '—');
 const num = (n: number) => (Number.isFinite(n) ? Math.round(n).toLocaleString('en-US') : '—');
 function ChartTip({ active, payload, label, fmt }: { active?: boolean; payload?: Array<{ name: string; value: number | null; color?: string }>; label?: string; fmt: (v: number, name: string) => string }) {
   if (!active || !payload?.length) return null;
   return (
-    <div className="rounded-lg border border-border/60 bg-popover px-3 py-2 text-xs shadow-md" dir="rtl">
+    <div className="rounded-lg border border-border/60 bg-popover text-text px-3 py-2 text-xs shadow-md" dir="rtl">
       <div className="mb-1 font-semibold">{label}</div>
       {payload.flatMap((p) => isMeasuredNumber(p.value) ? [<div key={p.name} className="flex items-center gap-2 tabular-nums"><span className="h-2 w-2 rounded-full" style={{ background: p.color }} />{p.name}: {fmt(p.value, p.name)}</div>] : [])}
     </div>
@@ -28,7 +28,7 @@ export function CompanyChart({ chartRows, onPick, netKey }: { chartRows: {uid: s
                 <CartesianGrid horizontal={false} strokeDasharray="3 3" stroke={C.grid} />
                 <XAxis type="number" reversed domain={[(min: number) => Math.min(0, min), (max: number) => Math.max(0, max)]} tick={axisTick} tickFormatter={(v) => `${Math.round(Number(v) / 1000)}k`} axisLine={false} tickLine={false} />
                 <YAxis dataKey="name" type="category" orientation="right" tick={nameTick} tickFormatter={shortName} width={140} axisLine={false} tickLine={false} />
-                <Tooltip cursor={{ fill: 'rgba(148,163,184,0.08)' }} content={<ChartTip fmt={(v) => egp(v)} />} />
+                <Tooltip cursor={{ fill: 'hsl(var(--muted) / 0.2)' }} content={<ChartTip fmt={(v) => egp(v)} />} />
                 <ReferenceLine x={0} stroke={C.muted} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Bar dataKey="revenue" name="الإيراد" fill={C.vol} radius={[4, 0, 0, 4]} className="cursor-pointer" />
@@ -45,7 +45,7 @@ export function CompareChart({ dataset, onPick, metric, barFill }: { dataset: {u
                 <CartesianGrid horizontal={false} strokeDasharray="3 3" stroke={C.grid} />
                 <XAxis type="number" reversed tick={axisTick} axisLine={false} tickLine={false} />
                 <YAxis dataKey="name" type="category" orientation="right" tick={nameTick} tickFormatter={shortName} width={140} axisLine={false} tickLine={false} />
-                <Tooltip cursor={{ fill: 'rgba(148,163,184,0.08)' }} content={<ChartTip fmt={(v) => metric.fmt(v)} />} />
+                <Tooltip cursor={{ fill: 'hsl(var(--muted) / 0.2)' }} content={<ChartTip fmt={(v) => metric.fmt(v)} />} />
                 {metric.key === 'net' && <ReferenceLine x={0} stroke={C.muted} />}
                 <Bar dataKey="v" name={metric.label} radius={[4, 0, 0, 4]} className="cursor-pointer">
                   {dataset.map((d, i) => <Cell key={d.uid} fill={barFill(d.v, i)} />)}
@@ -67,7 +67,7 @@ export function OneChart({ m, conv, teamConv, ownResponseMinutes, teamRespMin, a
                 <CartesianGrid vertical={false} strokeDasharray="3 3" stroke={C.grid} />
                 <XAxis dataKey="k" tick={{ fontSize: 11, fill: 'currentColor' }} axisLine={false} tickLine={false} />
                 <YAxis tick={axisTick} axisLine={false} tickLine={false} width={32} />
-                <Tooltip cursor={{ fill: 'rgba(148,163,184,0.08)' }} content={<ChartTip fmt={(v) => v > 0 && v < 1 ? v.toFixed(2) : num(v)} />} />
+                <Tooltip cursor={{ fill: 'hsl(var(--muted) / 0.2)' }} content={<ChartTip fmt={(v) => v > 0 && v < 1 ? v.toFixed(2) : num(v)} />} />
                 <Legend wrapperStyle={{ fontSize: 12 }} />
                 <Bar dataKey="هو" fill={C.vol} radius={[4, 4, 0, 0]} />
                 <Bar dataKey="الفريق" fill={C.muted} fillOpacity={0.5} radius={[4, 4, 0, 0]} />
