@@ -153,7 +153,7 @@ async function main() {
   const reused = await Promise.all([moduleMock.exports.loadStatementCycle('2026-10'), moduleMock.exports.loadStatementCycle('2026-10')]);
   assert.ok(reused.every(s => s === shared));
   await moduleMock.exports.statementSources('2026-10', 'mod'); // Same entry point used by approval.
-  assert.equal(reads.length, readCount, 'Approval must reuse attendance and all cycle reads');
+  assert.deepEqual(reads.slice(readCount), ['kpi_cycle'], 'Approval rechecks the cycle lock while reusing attendance and all heavy cycle reads');
   await moduleMock.exports.loadStatementCycle('2026-11');
   assert.ok(reads.length > readCount, 'Cache is keyed by cycle');
   for (const status of ['returned', 'cancelled', 'refunded']) {

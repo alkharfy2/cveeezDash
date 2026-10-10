@@ -1,3 +1,6 @@
+import { effectivePolicy } from './policy-store';
+import { closedCycleVersion } from './cycle-store';
+import type { ScorecardInput } from '../scorecard';
 import { statementDuplicates, taskCollected, orderCollected } from '../statement-money';
 import { classifyRefunds } from './refunds';
 import { getAdminDb } from '../../firebase-admin';
@@ -16,8 +19,13 @@ import { getAttendanceSettings } from '../../attendance/settings-service';
 import { computeEmployeeMonthSummary } from '../../attendance/monthly-deductions';
 import type { EmployeeConfigInput } from '../../attendance/employee-config';
 import { isLivePayrollEntry } from '../../payroll';
-import type { DocumentData } from 'firebase-admin/firestore';
+import type { Query, DocumentData } from 'firebase-admin/firestore';
 
+async function bounded(query: Query, cap = 20000) {
+  const result = await query.limit(cap + 1).get();
+  if (result.docs.length > cap) throw new RangeError('بيانات الدورة تجاوزت حد القراءة؛ يلزم تقسيم القراءة قبل الحساب أو القفل');
+  return result;
+}
 function millis(v: unknown): number {
   if (typeof v === 'string') {
     return Date.parse(v);
@@ -50,23 +58,24 @@ export async function loadStatementCycle(cycle: string) {
 async function readStatementCycle(cycle: string) {
   const b = cycleBounds(cycle);
   const db = getAdminDb();
+  const policy = await effectivePolicy(db, cycle);
   const months = [...new Set(cycleYmds(cycle).map(d => d.slice(0, 7)))];
   const [tasks, orders, daily, contacted, decided, users, salary, cycleEntries, monthEntries, settings, refunds] = await Promise.all([
-    db.collection('tasks').where('createdAt', '>=', new Date(b.startMs)).where('createdAt', '<', new Date(b.endMs)).get(),
-    db.collection('orders').where('updatedAt', '>=', new Date(b.startMs)).get(),
-    db.collection('kpi_daily').where('cycleKey', '==', cycle).get(),
-    db.collection('pr_contacts').where('contactedAt', '>=', new Date(b.startMs)).where('contactedAt', '<', new Date(b.endMs)).get(),
-    db.collection('pr_contacts').where('agreement.decidedAt', '>=', new Date(b.startMs)).where('agreement.decidedAt', '<', new Date(b.endMs)).get(),
+    bounded(db.collection('tasks').where('createdAt', '>=', new Date(b.startMs)).where('createdAt', '<', new Date(b.endMs))),
+    bounded(db.collection('orders').where('updatedAt', '>=', new Date(b.startMs))),
+    bounded(db.collection('kpi_daily').where('cycleKey', '==', cycle)),
+    bounded(db.collection('pr_contacts').where('contactedAt', '>=', new Date(b.startMs)).where('contactedAt', '<', new Date(b.endMs))),
+    bounded(db.collection('pr_contacts').where('agreement.decidedAt', '>=', new Date(b.startMs)).where('agreement.decidedAt', '<', new Date(b.endMs))),
     db.collection('users').where('role', '==', 'moderator').limit(33).get(),
     db.collection('salaries').doc(cycle).get(),
-    db.collection('payroll_entries').where('cycleKey', '==', cycle).get(),
-    db.collection('payroll_entries').where('monthKey', 'in', months).get(),
+    bounded(db.collection('payroll_entries').where('cycleKey', '==', cycle)),
+    bounded(db.collection('payroll_entries').where('monthKey', 'in', months)),
     getAttendanceSettings(),
-    db.collection('refunds').where('appliesToCycle', '==', cycle).get(),
+    bounded(db.collection('refunds').where('appliesToCycle', '==', cycle)),
   ]);
   if (users.docs.length > 32) throw new RangeError('الفريق تجاوز حد القراءة (32 موظفة)');
   // Use the existing uid/approved index; never scan every approved statement.
-  const approvedByUser = await Promise.all(users.docs.map(d => db.collection('payroll_statements').where('uid', '==', d.id).where('approved', '==', true).get()));
+  const approvedByUser = await Promise.all(users.docs.map(d => bounded(db.collection('payroll_statements').where('uid', '==', d.id).where('approved', '==', true), 500)));
   const approved = { docs: approvedByUser.flatMap(s => s.docs) };
   const passedCoursesByUid = new Map(await Promise.all(users.docs.map(async d => [d.id, await dbCourses(d.id, b)] as const)));
   const manualDocs = await Promise.all(users.docs.map(d => db.collection('kpi_manual').doc(cycle + '__' + d.id).get()));
@@ -86,9 +95,19 @@ async function readStatementCycle(cycle: string) {
     }
     return grouped;
   };
-  return { assessmentsByUid, passedCoursesByUid, refunds, approved, tasks, orders, users, manualDocs, salary, settings, attendanceByUid, excludedTasks, duplicateOrders, dailyByUid: group(daily.docs, 'uid'), prByUid: group(pr.docs, 'createdBy'), entriesByUid: group(entries.docs, 'userId') };
+  return { policy, assessmentsByUid, passedCoursesByUid, refunds, approved, tasks, orders, users, manualDocs, salary, settings, attendanceByUid, excludedTasks, duplicateOrders, dailyByUid: group(daily.docs, 'uid'), prByUid: group(pr.docs, 'createdBy'), entriesByUid: group(entries.docs, 'userId') };
 }
-export async function statementSources(cycle: string, uid: string, shared?: Awaited<ReturnType<typeof loadStatementCycle>>) {
+export async function statementSources(cycle: string, uid: string, shared?: Awaited<ReturnType<typeof loadStatementCycle>>): Promise<LiveStatement> {
+  const frozen = await closedCycleVersion(getAdminDb(), cycle);
+  if (frozen) {
+    const saved = (frozen.statements as LiveStatement[]).find(s => s.uid === uid);
+    if (!saved) throw new RangeError('الموظفة غير موجودة في نسخة الدورة');
+    return { ...saved, preview: false, closed: true };
+  }
+  return liveStatementSources(cycle, uid, shared);
+}
+export type LiveStatement = Awaited<ReturnType<typeof liveStatementSources>>;
+async function liveStatementSources(cycle: string, uid: string, shared?: Awaited<ReturnType<typeof loadStatementCycle>>) {
   const b = cycleBounds(cycle);
   const inCycle = (v: unknown) => millis(v) >= b.startMs && millis(v) < b.endMs;
   const sources = shared ?? await loadStatementCycle(cycle);
@@ -195,14 +214,15 @@ export async function statementSources(cycle: string, uid: string, shared?: Awai
   const evidence = prEvidence((sources.prByUid.get(uid) ?? []).map(d => d.data()) as Parameters<typeof prEvidence>[0], uid, b.startMs, b.endMs);
   const passedCourses = sources.passedCoursesByUid.get(uid) ?? 0;
   const coursesManual = passedCourses === 0 && manual.courses !== undefined;
-  const kpi = scorecard({ ...manual, english: english.value, typing: typing.value, platformTests: platforms.value, provenance: { 9: manual.quality === undefined ? { source: 'na' } : manualProvenance(manualData, 'quality'), 10: coursesManual ? manualProvenance(manualData, 'courses') : { source: 'measured' }, 11: english.provenance, 12: typing.provenance, 13: platforms.provenance }, courses: coursesManual ? manual.courses : passedCourses, workingDays: wd, approvedLeaveDays: leaveDays, absenceDays: attendance.totals.absentCount, pmTargetPerDay: manual.pmTargetPerDay ?? 2, collected: collected - refunds, pmCopies, prAgreements: evidence.agreements, prContacts: evidence.entitiesContacted, crossSell, firstReplyMeanSec: metrics.meanSec, activeMinutes: metrics.activeMinutes, customers: customers.size, boughtCustomers: [...bought].filter(c => customers.has(c)).length });
+  const inputs: ScorecardInput = { ...manual, english: english.value, typing: typing.value, platformTests: platforms.value, provenance: { 9: manual.quality === undefined ? { source: 'na' } : manualProvenance(manualData, 'quality'), 10: coursesManual ? manualProvenance(manualData, 'courses') : { source: 'measured' }, 11: english.provenance, 12: typing.provenance, 13: platforms.provenance }, courses: coursesManual ? manual.courses : passedCourses, workingDays: wd, approvedLeaveDays: leaveDays, absenceDays: attendance.totals.absentCount, pmTargetPerDay: manual.pmTargetPerDay ?? 2, collected: collected - refunds, pmCopies, prAgreements: evidence.agreements, prContacts: evidence.entitiesContacted, crossSell, firstReplyMeanSec: metrics.meanSec, activeMinutes: metrics.activeMinutes, customers: customers.size, boughtCustomers: [...bought].filter(c => customers.has(c)).length };
+  const kpi = scorecard(inputs, sources.policy.dictionary);
   const manualNet = (sources.entriesByUid.get(uid) ?? []).map(d => d.data()).filter(e => e.userId === uid && isLivePayrollEntry(e) && !['auto', 'attendance_auto', 'rating_auto', 'payroll_v4'].includes(e.source) && (e.cycleKey === cycle || (!e.cycleKey && months.includes(e.monthKey) && inCycle(e.createdAt ?? e.date)))).reduce((s, e) => s + (e.type === 'bonus' ? 1 : -1) * (Number(e.amount) || 0), 0);
   const adSpend = typeof salary.data()?.advertisingCost === 'number' ? salary.data()!.advertisingCost as number : undefined;
   // Refunds are dated independently of sale status and attributed to the original closer.
   const presentYmds = new Set(attendance.days.filter(d => !d.excused && ['present_offline', 'present_online'].includes(d.status)).map(d => d.ymd));
   const workedDaily = days.filter(d => presentYmds.has(d.ymd));
-  const payroll = payrollV4({ workingDays: wd, baseSalary: manual.baseSalary, collected, totalCollected, adSpend, refunds, afterPayrollRefunds, previousCommissionCarry: previous?.snapshot?.payroll?.commissionDeficit ?? 0, previousUnrecoveredCarry: previous?.snapshot?.payroll?.unrecoveredCarry ?? 0, score: kpi.score, lateStartMinutes: workedDaily.reduce((s, d) => s + (d.lateStartMinutes ?? 0), 0), replyDelayMinutes: workedDaily.reduce((s, d) => s + d.replyDelayMinutes, 0), targetActive: kpi.targetActive, activeMinutes: workedDaily.reduce((s, d) => s + d.activeMinutes, 0), presentDays, absenceDays: attendance.totals.absentCount, manualNet });
-  return { cycle, uid, previousApprovedVersionId: previous?.approvedVersionId ?? null, refundRows, name: userDoc.data()?.name ?? uid, preview: true, manual: currentManual, settings: { baseSalary: { value: manual.baseSalary ?? 3000, ...(manual.baseSalary === undefined ? { source: 'default' as const } : manualProvenance(manualData, 'baseSalary')) }, pmTargetPerDay: { value: manual.pmTargetPerDay ?? 2, ...(manual.pmTargetPerDay === undefined ? { source: 'default' as const } : manualProvenance(manualData, 'pmTargetPerDay')) }, approvedLeaveDays: { value: leaveDays, ...(manual.approvedLeaveDays === undefined ? { source: 'measured' as const } : manualProvenance(manualData, 'approvedLeaveDays')) } }, kpi, payroll, sales: rows, attendance, metrics, sources: { adSpend: 'salaries/' + cycle + '.advertisingCost (accounting month as-is; inaugural cycle exception)', refunds: 'refunds.appliesToCycle (voided excluded); approved previous sales deduct from whole salary', orders: 'payments[].verifiedAt', activeMinutes: 'kpi_daily; pre-presence days from replies only' } };
+  const payroll = payrollV4({ workingDays: wd, baseSalary: manual.baseSalary, collected, totalCollected, adSpend, refunds, afterPayrollRefunds, previousCommissionCarry: previous?.snapshot?.payroll?.commissionDeficit ?? 0, previousUnrecoveredCarry: previous?.snapshot?.payroll?.unrecoveredCarry ?? 0, score: kpi.score, lateStartMinutes: workedDaily.reduce((s, d) => s + (d.lateStartMinutes ?? 0), 0), replyDelayMinutes: workedDaily.reduce((s, d) => s + d.replyDelayMinutes, 0), targetActive: kpi.targetActive, activeMinutes: workedDaily.reduce((s, d) => s + d.activeMinutes, 0), presentDays, absenceDays: attendance.totals.absentCount, manualNet }, sources.policy.dictionary.ratingThresholds);
+  return { inputs, policyVersionId: sources.policy.id, policyDictionary: sources.policy.dictionary, closed: false, cycle, uid, previousApprovedVersionId: previous?.approvedVersionId ?? null, refundRows, name: userDoc.data()?.name ?? uid, preview: true, manual: currentManual, settings: { baseSalary: { value: manual.baseSalary ?? 3000, ...(manual.baseSalary === undefined ? { source: 'default' as const } : manualProvenance(manualData, 'baseSalary')) }, pmTargetPerDay: { value: manual.pmTargetPerDay ?? 2, ...(manual.pmTargetPerDay === undefined ? { source: 'default' as const } : manualProvenance(manualData, 'pmTargetPerDay')) }, approvedLeaveDays: { value: leaveDays, ...(manual.approvedLeaveDays === undefined ? { source: 'measured' as const } : manualProvenance(manualData, 'approvedLeaveDays')) } }, kpi, payroll, sales: rows, attendance, metrics, sources: { adSpend: 'salaries/' + cycle + '.advertisingCost (accounting month as-is; inaugural cycle exception)', refunds: 'refunds.appliesToCycle (voided excluded); approved previous sales deduct from whole salary', orders: 'payments[].verifiedAt', activeMinutes: 'kpi_daily; pre-presence days from replies only' } };
 }
 
 async function dbCourses(uid: string, bounds: ReturnType<typeof cycleBounds>) {

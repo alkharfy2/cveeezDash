@@ -42,7 +42,7 @@ export async function approveStatement(db: Firestore, raw: unknown, owner: Opera
     }
     const snapshot = computed ?? saved?.snapshot;
     if (!snapshot || snapshot.cycle !== cycleKey || snapshot.uid !== uid) throw new RangeError('Statement version not found or mismatched');
-    if (fresh && JSON.stringify([snapshot.payroll, snapshot.sales, snapshot.refundRows, snapshot.previousApprovedVersionId]) !== JSON.stringify([fresh.payroll, fresh.sales, fresh.refundRows, fresh.previousApprovedVersionId])) {
+    if (fresh && JSON.stringify([snapshot.payroll, snapshot.sales, snapshot.refundRows, snapshot.previousApprovedVersionId, snapshot.kpi, snapshot.inputs, snapshot.policyVersionId]) !== JSON.stringify([fresh.payroll, fresh.sales, fresh.refundRows, fresh.previousApprovedVersionId, fresh.kpi, fresh.inputs, fresh.policyVersionId])) {
       throw new RangeError('Statement evidence changed; regenerate statement');
     }
     const cycleRefunds = await tx.get(db.collection('refunds').where('appliesToCycle', '==', cycleKey));

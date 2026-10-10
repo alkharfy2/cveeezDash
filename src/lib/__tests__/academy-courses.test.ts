@@ -31,9 +31,9 @@ class Query {
   }
 }
 class ResponseMock {
-  static json(body: unknown) { return { body }; }
+  static json(body: unknown, init?: { status: number }) { return { body, status: init?.status ?? 200 }; }
 }
-const moduleMock = { exports: {} as { GET: (request: Request) => Promise<any> } };
+const moduleMock = { exports: {} as { GET: (request: Request) => Promise<any>; POST: (request: Request) => Promise<any> } };
 const requireMock = (name: string) => {
   if (name === 'next/server') return { NextResponse: ResponseMock };
   if (name === '@/lib/api-auth') return { requireCapability: async () => actor };
@@ -68,6 +68,10 @@ async function main() {
   assert.equal(granted.manage, true);
   assert.equal(granted.results.length, 2);
   assert.ok(granted.results.every((row: any) => row.uid === 'own'), 'A management grant cannot reveal peer scores to an employee');
+  const post = () => new Request('http://localhost/api/academy/courses', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'result', courseId: 'active', uid: 'other', passed: true }) });
+  assert.equal((await moduleMock.exports.POST(post())).status, 403, 'Employee management grants cannot write assessment results');
+  actor.role = 'team_leader';
+  assert.equal((await moduleMock.exports.POST(post())).status, 403, 'Course assessment writes are admin only');
   console.log('Academy course results passed: token identity, admin/manager access, employee grants and listed course bounds');
 }
 void main().catch(error => { console.error(error); process.exitCode = 1; });

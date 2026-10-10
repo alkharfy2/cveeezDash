@@ -1,5 +1,6 @@
 {
   "indexes": [
+    {"collectionGroup":"kpi_policy","queryScope":"COLLECTION","fields":[{"fieldPath":"effectiveFrom","order":"DESCENDING"},{"fieldPath":"createdAt","order":"DESCENDING"}]},
     {"collectionGroup":"whatsapp_conversations","queryScope":"COLLECTION","fields":[{"order":"ASCENDING","fieldPath":"status"},{"order":"ASCENDING","fieldPath":"lastMessageDirection"},{"order":"ASCENDING","fieldPath":"assignedToAi"},{"order":"ASCENDING","fieldPath":"assignedModerator"}]},
     {"collectionGroup":"whatsapp_conversations","queryScope":"COLLECTION","fields":[{"order":"ASCENDING","fieldPath":"status"},{"order":"ASCENDING","fieldPath":"lastMessageDirection"},{"order":"ASCENDING","fieldPath":"assignedToAi"},{"order":"ASCENDING","fieldPath":"lastMessageAt"},{"order":"ASCENDING","fieldPath":"assignedModerator"}]},
     {"collectionGroup":"whatsapp_conversations","queryScope":"COLLECTION","fields":[{"order":"ASCENDING","fieldPath":"status"},{"order":"ASCENDING","fieldPath":"lastMessageDirection"},{"order":"ASCENDING","fieldPath":"assignedToAi"},{"order":"ASCENDING","fieldPath":"assignedModerator"},{"order":"ASCENDING","fieldPath":"lastMessageAt"}]},
@@ -1481,5 +1482,10 @@
       ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    {"collectionGroup":"employees","fieldPath":"statement","indexes":[]},
+    {"collectionGroup":"employees","fieldPath":"performanceSource","indexes":[]},
+    {"collectionGroup":"employees","fieldPath":"teamMember","indexes":[]},
+    {"collectionGroup":"employees","fieldPath":"reportModerator","indexes":[]}
+  ]
 }

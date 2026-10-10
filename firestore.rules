@@ -1028,6 +1028,22 @@ service cloud.firestore {
     match /pr_entity_locks/{docId} { allow read, write: if false; }
     match /reply_events/{docId} { allow read, write: if false; }
     match /kpi_daily/{docId} { allow read, write: if false; }
+    match /kpi_policy/{versionId} {
+      allow read: if isAdmin() || isTeamLeader();
+      allow write: if false;
+    }
+    match /kpi_cycle/{cycleKey} {
+      allow read: if isAdmin() || isTeamLeader();
+      allow write: if false;
+      match /versions/{versionId} {
+        allow read: if isAdmin() || isTeamLeader();
+        allow write: if false;
+        match /employees/{uid} {
+          allow read: if isAdmin() || isTeamLeader();
+          allow write: if false;
+        }
+      }
+    }
     match /kpi_manual/{docId} { allow read, write: if false; }
     match /kpi_manual_versions/{docId} {
       allow read: if isStaff() && getUserData().isActive == true && (isAdmin() || isTeamLeader() || resource.data.uid == request.auth.uid);

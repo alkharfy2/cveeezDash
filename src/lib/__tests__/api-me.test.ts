@@ -42,6 +42,14 @@ async function main() {
   const teamData = await (await team(req('cycle=2026-10'))).json();
   assert.equal(teamData.moderators.length, 2);
   assert.equal(teamData.moderators[0].name, 'My name');
+  let frozenReads = 0;
+  const frozenMe = createPerformanceHandler({ ...deps, frozen: async () => { frozenReads++; return teamData.moderators; }, load: async () => { throw new Error('Closed cycles must not load live evidence'); } }, 'me');
+  const frozenData = await (await frozenMe(req('cycle=2026-10&uid=secret-peer-uid'))).json();
+  assert.deepEqual(frozenData, data, 'Frozen own view keeps score, rank, pace, metrics and weekly values');
+  assert.equal(frozenReads, 1);
+  for (const secret of ['secret-peer-uid', 'Secret peer name', 'secret-customer']) assert.equal(JSON.stringify(frozenData).includes(secret), false);
+  const grantedEmployee = createPerformanceHandler({ ...deps, authorize: async () => ({ uid: 'own', name: 'own', role: 'moderator', access: { role: 'moderator', grants: ['kpi.viewTeam'] } }) }, 'team');
+  assert.equal((await grantedEmployee(req('cycle=2026-10'))).status, 403, 'An employee cannot see peers even with a delegated team grant');
   const failed = createPerformanceHandler({ authorize, load: async () => { throw new Error('injected failure'); } }, 'me');
   const original = console.error;
   console.error = () => {};

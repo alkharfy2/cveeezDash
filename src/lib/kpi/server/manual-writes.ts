@@ -1,3 +1,4 @@
+import { assertCycleWritable } from './cycle-store';
 import type { Firestore } from 'firebase-admin/firestore';
 import { manualSchema, readManual, type ManualInput } from '../manual';
 
@@ -6,6 +7,7 @@ export async function saveManual(db: Firestore, selection: { cycle: string; uid:
   const { cycle, uid } = selection;
   const ref = db.collection('kpi_manual').doc(cycle + '__' + uid);
   return db.runTransaction(async tx => {
+    await assertCycleWritable(tx, db, cycle);
     const user = await tx.get(db.collection('users').doc(uid));
     const previous = await tx.get(ref);
     if (user.data()?.role !== 'moderator') throw new RangeError('الموظفة غير موجودة');

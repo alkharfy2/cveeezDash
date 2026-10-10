@@ -1,4 +1,6 @@
 'use client';
+import { cycleBounds } from '@/lib/kpi/cycle';
+import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel, AlertDialogAction } from '@/components/ui/alert-dialog';
 import { Unauthorized } from '@/components/ds/unauthorized';
 import { can } from '@/lib/access/capabilities';
 import { PageHeader, Section, FilterBar, DataTable, StatusBadge, fmtNumber, fmtMoney } from '@/components/ds';
@@ -24,6 +26,10 @@ const fields: [keyof ManualInput, string][] = [
 ];
 export default function StatementPage() {
   const { user } = useUser();
+  const [cycleState, setCycleState] = useState('loading');
+  const [versions, setVersions] = useState<{ id: string; effectiveFrom: string; reason: string; dictionary: { missingInputs: string } }[]>([]);
+  const [lockDialog, setLockDialog] = useState(false);
+  const [reopenReason, setReopenReason] = useState('');
   const [cycle, setCycle] = useState('2026-10');
   const [uid, setUid] = useState('');
   const [roster, setRoster] = useState<{ uid: string; name: string; payrollPolicyVersion: number | null }[]>([]);
@@ -47,7 +53,9 @@ export default function StatementPage() {
     let live = true;
     setData(null);
     setUid('');
-    request('/api/kpi/statement?cycle=' + encodeURIComponent(cycle)).then(r => {
+    setCycleState('loading');
+    Promise.all([request('/api/kpi/statement?cycle=' + encodeURIComponent(cycle)), request('/api/kpi/cycle-lock?cycle=' + encodeURIComponent(cycle)), request('/api/kpi/policy-versions')]).then(([r, state, policies]) => {
+      if (live) { setCycleState(state.state); setVersions(policies.versions); }
       if (live) {
         setRoster(r.moderators);
         setStatements(r.statements);
@@ -89,6 +97,17 @@ export default function StatementPage() {
       setBusy(false);
     }
   }
+  async function cycleAction(action: 'close' | 'reopen') {
+    setBusy(true); setMessage('');
+    try {
+      const state = await request('/api/kpi/cycle-lock', { cycle, action, ...(action === 'reopen' ? { reason: reopenReason } : {}) });
+      setCycleState(state.state); setData(null); setUid(''); setReopenReason('');
+      const result = await request('/api/kpi/statement?cycle=' + encodeURIComponent(cycle));
+      setRoster(result.moderators); setStatements(result.statements);
+      setMessage(action === 'close' ? 'تم قفل الدورة وحفظ نسخة ثابتة' : 'تمت إعادة الفتح مع حفظ النسخة السابقة');
+    } catch (e) { setMessage((e as Error).message); }
+    finally { setBusy(false); }
+  }
   if (!can(user, 'kpi.statement')) {
     return <Unauthorized />;
   }
@@ -107,13 +126,30 @@ export default function StatementPage() {
     </select>
     <Button disabled={busy || !uid} onClick={() => act('load')}>عرض الكشف</Button>
     </FilterBar>
+    <Section title="الدورة وإصدارات سياسة المؤشرات">
+      <p>حالة الدورة: {cycleState === 'closed' ? 'مقفولة — القيم ثابتة' : cycleState === 'closing' ? 'جارٍ القفل' : cycleState === 'open' ? 'مفتوحة' : 'جارٍ التحميل'}</p>
+      {user?.role === 'admin' && <>
+        <Button disabled={busy || cycleState !== 'open' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(cycle) || cycle < '2026-10' || Date.now() < cycleBounds(cycle).endMs} onClick={() => setLockDialog(true)}>قفل الدورة</Button>
+        {['closed', 'closing'].includes(cycleState) && <label>سبب إعادة الفتح<Input disabled={busy} value={reopenReason} onChange={e => setReopenReason(e.target.value)} /><Button disabled={busy || !reopenReason.trim()} onClick={() => cycleAction('reopen')}>إعادة فتح الدورة</Button></label>}
+      </>}
+      <p>السياسة الفعالة في الكشف: <bdi>{data?.policyVersionId ?? 'اختاري موظفة'}</bdi></p>
+      <p>من غير إصدار محفوظ، يظل القاموس الحالي والمدخلات الناقصة موزعة على الأوزان المتاحة. الإصدارات للعرض فقط هنا.</p>
+      {versions.length === 0 ? <p>لا توجد إصدارات محفوظة — القاموس الحالي</p> : <DataTable rowKey={v => v.id} data={versions} columns={[
+        { header: 'الإصدار', cell: v => <bdi>{v.id}</bdi> }, { header: 'يسري من', cell: v => <bdi>{v.effectiveFrom}</bdi> },
+        { header: 'الناقص', cell: v => v.dictionary.missingInputs === 'zero' ? 'صفر مثل الإكسل' : 'توزيع على المتاح' }, { header: 'السبب', cell: v => v.reason },
+      ]} />}
+    </Section>
+    <AlertDialog open={lockDialog} onOpenChange={setLockDialog}><AlertDialogContent dir="rtl">
+      <AlertDialogHeader><AlertDialogTitle>تأكيد قفل الدورة</AlertDialogTitle><AlertDialogDescription>سيتم حفظ المدخلات ومصادرها والسياسة والدرجات والترتيب لكل موظفة، ومنع تعديل المدخلات والتقييمات. إعادة الفتح تحتاج سببًا مسجلًا وتحفظ النسخة السابقة.</AlertDialogDescription></AlertDialogHeader>
+      <AlertDialogFooter><AlertDialogCancel>رجوع</AlertDialogCancel><AlertDialogAction onClick={() => cycleAction('close')}>تأكيد قفل الدورة</AlertDialogAction></AlertDialogFooter>
+    </AlertDialogContent></AlertDialog>
     {message && <p role="status">{message}</p>}
     {data && <>
       <Section title={data.name}>
       <div className="grid gap-3 md:grid-cols-2">
-        {fields.map(([key, label]) => <label key={key}>{label} — {data.manual[key] == null ? 'غير مدخل' : 'يدوي'}<Input disabled={busy || user?.role !== 'admin'} type="number" step="any" value={values[key] ?? ''} onChange={e => { setValues(v => ({ ...v, [key]: e.target.value })); }} /></label>)}
+        {fields.map(([key, label]) => <label key={key}>{label} — {data.manual[key] == null ? 'غير مدخل' : 'يدوي'}<Input disabled={busy || cycleState !== 'open' || user?.role !== 'admin'} type="number" step="any" value={values[key] ?? ''} onChange={e => { setValues(v => ({ ...v, [key]: e.target.value })); }} /></label>)}
       </div>
-      <Button disabled={busy || user?.role !== 'admin'} onClick={() => act('save')}>حفظ المدخلات وإعادة الحساب</Button>
+      <Button disabled={busy || cycleState !== 'open' || user?.role !== 'admin'} onClick={() => act('save')}>حفظ المدخلات وإعادة الحساب</Button>
       {Object.entries(data.settings).map(([key, v]) => <p key={key}>{key}: {fmtNumber(v.value)}<ProvenanceLabel {...v} /></p>)}
       <p>الدرجة: {data.kpi.score === null ? 'N/A' : fmtNumber(data.kpi.score)} — {data.kpi.rating}</p>
       <DataTable rowKey={r => r.id} data={data.kpi.rows} columns={[
@@ -135,7 +171,7 @@ export default function StatementPage() {
       ]} />
       <Button disabled={busy || !can(user, 'kpi.statement.approve') || data.payroll.missing.length > 0 || roster.find(m => m.uid === uid)?.payrollPolicyVersion !== 4 || data.cycle !== cycle || data.uid !== uid || Object.entries(values).some(([k, v]) => v !== String(data.manual[k as keyof ManualInput] ?? ''))} onClick={() => act('approve')}>اعتماد نسخة الكشف</Button>
       </Section>
-      <AssessmentHistory key={data.cycle + '__' + data.uid} cycle={data.cycle} uid={data.uid} canCreate={user?.role === 'admin'} disabled={busy || data.cycle !== cycle || data.uid !== uid} onSaved={() => load(true)} onBusyChange={setBusy} />
+      <AssessmentHistory key={data.cycle + '__' + data.uid} cycle={data.cycle} uid={data.uid} canCreate={user?.role === 'admin' && cycleState === 'open'} disabled={busy || data.cycle !== cycle || data.uid !== uid} onSaved={() => load(true)} onBusyChange={setBusy} />
     </>}
   </div>;
 }
