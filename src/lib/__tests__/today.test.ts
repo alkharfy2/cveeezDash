@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { NextResponse } from 'next/server';
 import { aggregateToday } from '../kpi/today-aggregations';
 import { createTodayHandler } from '../kpi/server/today-api';
-import { loadToday, phoneVariants } from '../kpi/server/today-sources';
+import { loadToday as loadTodaySources, phoneVariants } from '../kpi/server/today-sources';
 import { statementCollected } from '../kpi/statement-money';
 import { businessStartOfDayMsForYmd } from '../tz';
 import type { Operator } from '../api-auth';
@@ -75,6 +75,9 @@ async function main() {
       return q;
     },
   };
+  const loadToday = (database: Parameters<typeof loadTodaySources>[0], operator: Operator, at: number) => loadTodaySources(database, operator, at, {
+    snapshot: async () => { if (failAll) throw new Error('snapshot unavailable'); return { rows: [], generatedAt: at }; },
+  });
   viewer = { uid: 'me', role: 'moderator', name: 'me' };
   const personal = await loadToday(db as never, viewer, now);
   assert.equal(personal.scope, 'personal'); assert.deepEqual(personal.decisions, []);
@@ -85,9 +88,9 @@ async function main() {
   reads.length = 0;
   await loadToday(db as never, { uid: 'owner', role: 'admin', name: 'owner' }, now);
   assert.ok(reads.filter(r => r.collection.endsWith('conversations') && !r.count).every(r => r.order[0][0] === 'lastMessageAt'));
-  // Worst-case cap sum (71 daily + 16 statements + 151 orders + 151 cancelled + 4 oldest + 1 ledger);
-  // task money itself is an aggregate, so the real read count scales with cancelled/order volume only.
-  assert.ok(reads.reduce((s, r) => s + (r.count ? 0 : r.limit ?? 1), 0) <= 400);
+  // Cap sum without duplicate candidates (71 daily + 16 statements + 3*151 money/strip + 4 oldest + 1 ledger);
+  // Cycle task money is an aggregate; the new strip reads today's tasks once for everyone.
+  assert.equal(reads.reduce((s, r) => s + (r.count ? 0 : r.limit ?? 1), 0), 545);
   assert.ok(reads.some(r => r.collection === 'tasks' && r.count), 'team task money must be an aggregate');
   assert.deepEqual(phoneVariants('+20 100 123 4567'), ['01001234567', '201001234567', '+201001234567', '00201001234567']);
   assert.deepEqual(phoneVariants('01001234567'), phoneVariants('00201001234567'));

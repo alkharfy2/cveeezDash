@@ -17,7 +17,7 @@ export function createTodayHandler(deps: {
     if (viewer instanceof NextResponse) return viewer;
     const now = (deps.now ?? Date.now)();
     // Include capabilities: custom grants/revokes must never reuse a broader decision payload.
-    const caps = ['finance.verifyPayments', 'attendance.requests', 'pr.approve', 'shifts.manage', 'settings.whatsapp', 'ledger.view'];
+    const caps = ['finance.verifyPayments', 'attendance.requests', 'pr.approve', 'shifts.manage', 'settings.whatsapp', 'ledger.view', 'orders.manageStatus'];
     const key = [todayScope(viewer), todayScope(viewer) === 'personal' ? viewer.uid : '',
       ...caps.map(cap => Number(can(viewer.access ?? viewer, cap)))].join(':');
     for (const [k, entry] of cache) if (entry.expires <= now) cache.delete(k);

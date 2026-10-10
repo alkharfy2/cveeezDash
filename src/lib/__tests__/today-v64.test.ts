@@ -1,0 +1,207 @@
+import assert from 'node:assert/strict';
+import { classifyTodayPresence } from '../moderators/presence-classify';
+import { aggregateToday, feminineOrdinal, forecastCollected, rankTodayStatements, todayMetrics } from '../kpi/today-aggregations';
+import { loadToday } from '../kpi/server/today-sources';
+import { createTodayHandler } from '../kpi/server/today-api';
+import { cycleKeyFor, workingDays } from '../kpi/cycle';
+import { businessStartOfDayMsForYmd } from '../tz';
+import { statementCollected } from '../kpi/statement-money';
+import type { Operator } from '../api-auth';
+
+async function main() {
+  const today = '2026-10-10';
+  const start = businessStartOfDayMsForYmd(today);
+  const now = start + 12 * 3600000;
+  const row = { lastHeartbeatMs: now - 1000, tabVisible: true, isOnWhatsappPage: true, isOnScheduledShift: false };
+  for (const scheduled of [false, true]) {
+    const r = { ...row, isOnScheduledShift: scheduled };
+    assert.equal(classifyTodayPresence(r, now), 'online');
+    assert.equal(classifyTodayPresence({ ...r, isOnWhatsappPage: false }, now), 'idle');
+    assert.equal(classifyTodayPresence({ ...r, tabVisible: false }, now), 'away');
+    assert.equal(classifyTodayPresence({ ...r, lastHeartbeatMs: now - 330000 }, now), 'away');
+    assert.equal(classifyTodayPresence({ ...r, lastHeartbeatMs: now - 360001 }, now), scheduled ? 'absent' : 'offline');
+    assert.equal(classifyTodayPresence({ ...r, lastHeartbeatMs: 0 }, now), scheduled ? 'absent' : 'offline');
+  }
+  const days = [
+    { uid: 'me', ymd: today, firstReplies: { count: 2, sumSec: 90 }, customers: ['one', 'two'], activeMinutes: 23, lateStartMinutes: 7 },
+    { uid: 'colleague-alpha', ymd: today, firstReplies: { count: 1, sumSec: 9876 }, customers: ['secret'], activeMinutes: 987, lateStartMinutes: 0,
+      activeIntervals: [{ s: start, e: start + 60000 }] },
+    { uid: 'colleague-beta', ymd: today, firstReplies: { count: 0, sumSec: 0 }, customers: [], activeMinutes: 0, lateStartMinutes: 0 },
+    { uid: 'me', ymd: '2026-10-09', firstReplies: { count: 100, sumSec: 100000 }, customers: ['yesterday'], activeMinutes: 100, lateStartMinutes: 20 },
+  ];
+  assert.deepEqual(todayMetrics([days[0]]), { firstReplyMeanSec: 45, customers: 2, activeMinutes: 23, lateStartMinutes: 7 });
+  assert.equal(todayMetrics([{ ...days[0], firstReplies: { count: 0, sumSec: 0 } }]).firstReplyMeanSec, null);
+  assert.equal(todayMetrics([days[0], { ...days[0], customers: ['two', 'three'] }]).customers, 3);
+  assert.equal(forecastCollected(100, 3, 10), 333);
+  assert.equal(forecastCollected(100, 0, 10), null);
+  assert.equal(forecastCollected(null, 3, 10), null);
+  assert.deepEqual(Array.from({ length: 10 }, (_, i) => feminineOrdinal(i + 1)),
+    ['الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة', 'السابعة', 'الثامنة', 'التاسعة', 'العاشرة']);
+  assert.equal(feminineOrdinal(11), '11');
+  const people = [
+    { ...row, uid: 'me', name: 'أنا' },
+    { ...row, uid: 'colleague-alpha', name: 'اسم زميلة سري ألفا', tabVisible: false },
+    { ...row, uid: 'colleague-beta', name: 'اسم زميلة سري بيتا', lastHeartbeatMs: 0, isOnScheduledShift: true },
+    { ...row, uid: 'idle-user', name: 'خاملة', isOnWhatsappPage: false },
+    { ...row, uid: 'offline-user', name: 'خارج الشيفت', lastHeartbeatMs: 0 },
+  ];
+  const statements = [
+    { uid: 'me', name: 'أنا', score: 17 },
+    { uid: 'colleague-alpha', name: 'اسم زميلة سري ألفا', score: 9011 },
+    { uid: 'colleague-beta', name: 'اسم زميلة سري بيتا', score: 9022 },
+    { uid: 'unscored', name: 'من غير تقييم', score: null },
+  ];
+  assert.deepEqual(rankTodayStatements(statements).map(s => s.uid), ['colleague-beta', 'colleague-alpha', 'me', 'unscored']);
+  const base = { now, dailyComplete: true, days, people, statements, waiting: 2, oldestMs: now - 60000,
+    online: 5, aiWaiting: 8, collectedToday: 123, cycleCollected: 123, scores: [17, 9011, 9022],
+    salesByUid: { me: 123, 'colleague-alpha': 65432, 'colleague-beta': 76543 },
+    decisions: [{ label: 'مراجعة سرية', count: 65432, href: '/dashboard/orders' }], openTasks: 2, pendingSwaps: 1 };
+  const team = aggregateToday({ ...base, scope: 'team' });
+  assert.deepEqual(team.team?.people.map(p => p.status), ['absent', 'idle', 'away', 'online']);
+  assert.deepEqual(team.team?.strip.find(s => s.uid === 'me'), { uid: 'me', name: 'أنا', firstReplyMeanSec: 45, customers: 2, activeMinutes: 23, lateStartMinutes: 7, sales: 123 });
+  const cycle = cycleKeyFor(now);
+  assert.equal(team.team?.todayTarget, team.cycle.target / workingDays(cycle));
+  assert.equal(team.cycle.forecast, Math.round(123 / workingDays(cycle, ['friday'], today) * workingDays(cycle)));
+  const personal = aggregateToday({ ...base, scope: 'personal', viewerUid: 'me' });
+  assert.deepEqual(personal.personal?.rank, { rank: 3, total: 4 });
+  assert.equal(personal.cycle.score, 17);
+  assert.equal(personal.firstReplyMeanSec, 45);
+  assert.equal(personal.heatmap.flatMap(r => r.hours).reduce((s, n) => s + n, 0), 0);
+  function assertPrivate(payload: unknown) {
+    const json = JSON.stringify(payload);
+    for (const forbidden of ['colleague-alpha', 'colleague-beta', 'اسم زميلة سري ألفا', 'اسم زميلة سري بيتا', '9011', '9022', '65432', '76543', 'unscored', 'من غير تقييم']) {
+      assert.ok(!json.includes(forbidden), 'personal payload leaked ' + forbidden);
+    }
+  }
+  assertPrivate(personal);
+  assert.ok(!('team' in personal));
+  assert.deepEqual(personal.decisions, []);
+
+  // DI queries record bounds and have no writes. Personal daily input is deliberately broader
+  // than its uid query, proving the payload projection protects against a broad source too.
+  const taskData = [
+    { moderatorId: 'me', createdAt: start + 1000, financialPaid: 123, status: 'new', dueDate: start + 2000 },
+    { moderatorId: 'colleague-alpha', createdAt: start + 1000, financialPaid: 65432, status: 'in_progress' },
+    { moderatorId: 'colleague-beta', createdAt: start + 1000, financialPaid: 76543, status: 'new' },
+    { moderatorId: 'me', createdAt: start + 1000, financialPaid: 0, status: 'revision', dueDate: start - 1000 },
+    { moderatorId: 'me', createdAt: start + 1000, financialPaid: 0, status: 'completed', dueDate: start + 2000 },
+    { moderatorId: 'me', createdAt: start + 1000, financialPaid: 0, status: 'new', dueDate: start + 86400000 + 2000 },
+  ];
+  type Data = Record<string, any>;
+  const data: Record<string, Data[]> = {
+    kpi_daily: days,
+    payroll_statements: statements.map(s => ({ uid: s.uid, cycleKey: cycle, snapshot: { name: s.name, kpi: { score: s.score }, sales: [{ secret: 65432 }] } })),
+    tasks: taskData,
+    orders: [
+      { status: 'ordered', createdAt: start, updatedAt: start, closerUid: 'me', payments: [] },
+      { status: 'returned', createdAt: start, updatedAt: start, payments: [] },
+      { status: 'returned', createdAt: businessStartOfDayMsForYmd('2026-09-01'), updatedAt: start, payments: [] },
+    ],
+    shift_swaps: [{ colleagueUid: 'me', status: 'pending' }, { colleagueUid: 'colleague-alpha', status: 'pending' }, { colleagueUid: 'me', status: 'accepted' }],
+  };
+  type Read = { collection: string; filters: unknown[][]; limit?: number; order: unknown[][]; count?: boolean };
+  const reads: Read[] = [];
+  const failures = new Set<string>();
+  let stripOverflow = false;
+  function query(state: Read) {
+    const make = (filters = state.filters, order = state.order, limit = state.limit) => query({ ...state, filters, order, limit });
+    const value = (v: any) => v instanceof Date ? v.getTime() : typeof v?.toMillis === 'function' ? v.toMillis() : v;
+    const results = () => (data[state.collection] ?? []).filter(d => state.filters.every(([field, op, expected]) => {
+      if (typeof field !== 'string' || state.collection === 'kpi_daily' && field === 'uid') return true;
+      const actual = value(d[field]), wanted = value(expected);
+      return op === '==' ? actual === wanted : op === '>=' ? actual >= wanted : op === '<=' ? actual <= wanted
+        : op === '<' ? actual < wanted : op === 'in' ? (wanted as unknown[]).includes(actual) : true;
+    }));
+    const record = (count = false) => {
+      if (failures.has(state.collection)) throw new Error('expected source failure');
+      reads.push({ ...state, count });
+    };
+    return {
+      where: (...filter: unknown[]) => make([...state.filters, filter]),
+      orderBy: (...order: unknown[]) => make(state.filters, [...state.order, order]),
+      limit: (limit: number) => make(state.filters, state.order, limit),
+      count: () => ({ get: async () => { record(true); return { data: () => ({ count: results().length }) }; } }),
+      aggregate: () => ({ get: async () => { record(true); return { data: () => ({ paid: results().reduce((sum, d) => sum + (d.financialPaid ?? 0), 0) }) }; } }),
+      doc: () => ({ get: async () => { record(); return { exists: false }; } }),
+      get: async () => {
+        record(); assert.ok(state.limit, 'unbounded document query');
+        const strip = state.collection === 'tasks' && !state.filters.some(f => f[0] === 'moderatorId' || f[0] === 'status');
+        const rows = strip && stripOverflow ? Array.from({ length: 151 }, () => taskData[0]) : results().slice(0, state.limit);
+        return { size: rows.length, docs: rows.map((d, i) => ({ id: String(i), data: () => d })) };
+      },
+    };
+  }
+  const db = { collection: (collection: string) => query({ collection, filters: [], order: [] }) };
+  let snapshotCalls = 0;
+  const deps = { snapshot: async () => { snapshotCalls++; return { rows: people.map(p => ({ ...p, email: '', role: 'moderator', currentPage: '', scheduledShift: null,
+    activeConversationId: null, sessionStartedMs: 0 })), generatedAt: now }; } };
+  const viewer: Operator = { uid: 'me', name: 'أنا', role: 'moderator' };
+  const own = await loadToday(db as never, viewer, now, deps);
+  assertPrivate(own);
+  assert.equal(snapshotCalls, 0, 'personal must not load live colleagues');
+  assert.equal(own.collectedToday, 123);
+  assert.equal(own.personal?.openTasks, 2);
+  assert.equal(own.personal?.pendingSwaps, 1);
+  assert.deepEqual(own.personal?.today, todayMetrics([days[0]]));
+  assert.deepEqual(own.personal?.rank, { rank: 3, total: 4 });
+  assert.ok(!reads.find(r => r.collection === 'payroll_statements')?.filters.some(f => f[0] === 'uid'));
+  assert.ok(reads.find(r => r.collection === 'tasks' && r.count)?.filters.some(f => f[0] === 'dueDate' && f[1] === '<=' && valueDate(f[2]) === businessStartOfDayMsForYmd('2026-10-11') - 1));
+  reads.length = 0;
+  const admin: Operator = { uid: 'owner', name: 'المالك', role: 'admin' };
+  const loadedTeam = await loadToday(db as never, admin, now, deps);
+  assert.equal(snapshotCalls, 1);
+  assert.equal(loadedTeam.team?.strip.find(s => s.uid === 'me')?.sales, own.collectedToday);
+  assert.equal(loadedTeam.decisions.find(d => d.label === 'طلبات مستنية تأكيد')?.count, 1);
+  assert.equal(loadedTeam.decisions.find(d => d.label === 'مرتجعات الدورة')?.count, 1);
+  const stripReads = reads.filter(r => r.collection === 'tasks' && !r.count && !r.filters.some(f => f[0] === 'moderatorId' || f[0] === 'status' || f[0] === 'clientPhone'));
+  assert.equal(stripReads.length, 1);
+  assert.equal(stripReads[0].limit, 151);
+  assert.equal(reads.filter(r => r.collection === 'orders' && !r.count).length, 1, 'orders must be reused by strip');
+  stripOverflow = true;
+  const capped = await loadToday(db as never, admin, now, deps);
+  assert.ok(capped.team?.strip.every(s => s.sales === null));
+  assert.equal(capped.sources.strip.available, true);
+  stripOverflow = false;
+  const denied = await loadToday(db as never, { ...admin, access: { role: 'admin', revokes: ['orders.manageStatus'] } }, now, deps);
+  assert.ok(!denied.decisions.some(d => d.href === '/dashboard/orders'));
+
+  // Identical statement basis: verified orders, cancelled tasks and cross-owner duplicates.
+  const rows = (data: Data[]) => ({ docs: data.map((d, i) => ({ id: String(i), data: () => d })) });
+  const tasks = rows([{ createdAt: start + 1000, moderatorId: 'me', clientPhone: '01000000000', financialPaid: 500 },
+    { createdAt: start, moderatorId: 'me', status: 'cancelled', financialPaid: 700 },
+    { createdAt: start, moderatorId: 'me', financialPaid: 123 }]);
+  const orders = rows([{ closerUid: 'colleague-alpha', customer: { phone: '+201000000000' }, payments: [{ verified: true, verifiedAt: start, amount: 500 }] }]);
+  const bounds = { startMs: start, endMs: start + 86400000 };
+  assert.equal(statementCollected(tasks, orders, bounds, 'me'), 123);
+  assert.equal(statementCollected(tasks, orders, bounds, 'colleague-alpha'), 500);
+
+  const savedError = console.error;
+  console.error = () => {};
+  try {
+    failures.add('shift_swaps');
+    const partial = await loadToday(db as never, viewer, now, deps);
+    assert.equal(partial.sources.pendingSwaps.available, false);
+    assert.equal(partial.sources.openTasks.available, true);
+    assert.equal(partial.sources.daily.available, true);
+    failures.clear();
+    failures.add('tasks');
+    const stripFailure = await loadToday(db as never, admin, now, deps);
+    assert.equal(stripFailure.sources.strip.available, false);
+    assert.equal(stripFailure.sources.people.available, true);
+    failures.clear();
+    failures.add('orders');
+    const decisionsFailure = await loadToday(db as never, admin, now, deps);
+    assert.ok(decisionsFailure.decisions.filter(d => d.href === '/dashboard/orders').every(d => d.availability?.available === false));
+    assert.equal(decisionsFailure.sources.strip.available, false);
+    assert.equal(decisionsFailure.sources.daily.available, true);
+  } finally { console.error = savedError; }
+  let calls = 0, operator = admin;
+  const handler = createTodayHandler({ authorize: async () => operator, now: () => now, load: async () => { calls++; return loadedTeam; } });
+  await handler(new Request('http://localhost/api/today'));
+  operator = { ...admin, access: { role: 'admin', revokes: ['orders.manageStatus'] } };
+  await handler(new Request('http://localhost/api/today'));
+  assert.equal(calls, 2, 'orders.manageStatus must partition the cache');
+  console.log('✓ Today §6.4 presence, strip, forecast, ordinals, rank privacy, bounded queries, sales parity and independent sources');
+}
+function valueDate(v: unknown): number { return (v as Date).getTime(); }
+main().catch(error => { console.error(error); process.exitCode = 1; });

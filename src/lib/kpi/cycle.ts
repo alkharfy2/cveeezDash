@@ -45,8 +45,8 @@ export function cycleYmds(key: string): string[] {
   }
   return days;
 }
-export function workingDays(key: string, weeklyOff: DayOfWeek[] = ['friday']): number {
+export function workingDays(key: string, weeklyOff: DayOfWeek[] = ['friday'], throughYmd?: string): number {
   return cycleYmds(key)
-    .filter(d => !weeklyOff.includes(businessWeekday(businessStartOfDayMsForYmd(d)))).length;
+    .filter(d => (!throughYmd || d <= throughYmd) && !weeklyOff.includes(businessWeekday(businessStartOfDayMsForYmd(d)))).length;
 }
 
