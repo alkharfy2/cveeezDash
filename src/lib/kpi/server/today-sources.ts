@@ -78,12 +78,15 @@ async function loadMoney(db: Firestore, load: Load, cycle: Bounds, day: Bounds, 
   };
   return { cycle: total(cycleAgg.data().paid, cycle), today: total(dayAgg.data().paid, day), orders };
 }
-// Expected admin cold Today read: ~195 billed reads = 71 daily + 16 statements + 4 oldest
+// 7 days × every staff member with activity + the team rows. 71 was hit on a normal day (≈10 people × 7),
+// which made first reply «—» for everyone; the cap only guards a runaway read.
+const DAILY_CAP = 200;
+// Expected admin cold Today read: ~205 billed reads = ≈80 daily (cap 200) + 16 statements + 4 oldest
 // + 1 reconciliation + 1 auth + ~80 money/strip docs (e.g. 30 orders, 5 cancelled,
 // 5 duplicate candidates, 40 tasks today) + ~22 count/aggregate minimum charges.
 // Presence/names reuse the live board's users cache + presence listener (no activities listener):
 // a cold process pays ~20 user docs + ~20 presence docs + 1 cached shift-config doc once.
-// Hard document caps exceed the expected estimate: 71 + 16 + 4 + 1 + 3*151
+// Hard document caps exceed the expected estimate: 200 + 16 + 4 + 1 + 3*151
 // + at most 20 duplicate-phone chunks*151. Overflow returns unknown sales, never partial sums.
 // count() costs ceil(index entries / 1000), at least one; it is not a fixed one-read guarantee.
 export async function loadToday(db: Firestore, viewer: Operator, now: number, deps: {
@@ -117,7 +120,7 @@ export async function loadToday(db: Firestore, viewer: Operator, now: number, de
   const todayBounds = { startMs: businessStartOfDayMsForYmd(today), endMs: businessStartOfDayMsForYmd(nextYmd(today)) };
   const statements = db.collection('payroll_statements').where('cycleKey', '==', cycle);
   const [days, money, cards, snapshot, openTasks, pendingSwaps] = await Promise.all([
-    load('daily', () => daily.limit(71).get(), null),
+    load('daily', () => daily.limit(DAILY_CAP).get(), null),
     loadMoney(db, load, bounds, todayBounds, uid),
     load('scores', () => statements.limit(16).get(), null),
     team ? load<LivePresenceSnapshot | null>('people', deps.snapshot ?? getLivePresenceSnapshot, null) : Promise.resolve(null),
@@ -158,7 +161,7 @@ export async function loadToday(db: Firestore, viewer: Operator, now: number, de
   }
   const oldest = waitingRows.map(r => r.oldest).filter((v): v is number => v != null && Number.isFinite(v));
   const payload = aggregateToday({
-    now, scope, days: days?.docs.map(d => d.data() as TodayDaily) ?? [], dailyComplete: days != null && days.size < 71,
+    now, scope, days: days?.docs.map(d => d.data() as TodayDaily) ?? [], dailyComplete: days != null && days.size < DAILY_CAP,
     waiting: waitingRows.reduce((s, r) => s + r.waiting, 0), oldestMs: oldest.length ? Math.min(...oldest) : null,
     online: snapshot ? snapshot.rows.filter(row => ['online', 'idle'].includes(classifyTodayPresence(row, now))).length : null,
     aiWaiting: team ? waitingRows.reduce((s, r) => s + r.ai, 0) : null,
@@ -180,9 +183,9 @@ export async function loadToday(db: Firestore, viewer: Operator, now: number, de
     oldest: combine(CONVERSATIONS.map(c => c + ':oldest')),
     ...(team ? { aiWaiting: combine(CONVERSATIONS.flatMap(c => [c + ':aiAssigned', c + ':aiUnassigned'])) } : {}),
     money: combine(['tasks', 'orders', 'tasks:today', 'tasks:cancelled', 'tasks:duplicates']),
-    ...(team ? { strip: days != null && days.size >= 71 ? { available: false, reason: 'read_cap' } : combine(['strip', 'daily', 'people', 'orders']), ranking: cards != null && cards.size >= 16
+    ...(team ? { strip: days != null && days.size >= DAILY_CAP ? { available: false, reason: 'read_cap' } : combine(['strip', 'daily', 'people', 'orders']), ranking: cards != null && cards.size >= 16
       ? { available: false, reason: 'read_cap' } : combine(['scores']) }
-      : { ownToday: days != null && days.size >= 71 ? { available: false, reason: 'read_cap' } : combine(['daily']),
+      : { ownToday: days != null && days.size >= DAILY_CAP ? { available: false, reason: 'read_cap' } : combine(['daily']),
         rank: cards != null && cards.size >= 16 ? { available: false, reason: 'read_cap' } : combine(['scores']) }),
   } };
 }

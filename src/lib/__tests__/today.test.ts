@@ -88,9 +88,9 @@ async function main() {
   reads.length = 0;
   await loadToday(db as never, { uid: 'owner', role: 'admin', name: 'owner' }, now);
   assert.ok(reads.filter(r => r.collection.endsWith('conversations') && !r.count).every(r => r.order[0][0] === 'lastMessageAt'));
-  // Cap sum without duplicate candidates (71 daily + 16 statements + 3*151 money/strip + 4 oldest + 1 ledger);
+  // Cap sum without duplicate candidates (200 daily + 16 statements + 3*151 money/strip + 4 oldest + 1 ledger);
   // Cycle task money is an aggregate; the new strip reads today's tasks once for everyone.
-  assert.equal(reads.reduce((s, r) => s + (r.count ? 0 : r.limit ?? 1), 0), 545);
+  assert.equal(reads.reduce((s, r) => s + (r.count ? 0 : r.limit ?? 1), 0), 674);
   assert.ok(reads.some(r => r.collection === 'tasks' && r.count), 'team task money must be an aggregate');
   assert.deepEqual(phoneVariants('+20 100 123 4567'), ['01001234567', '201001234567', '+201001234567', '00201001234567']);
   assert.deepEqual(phoneVariants('01001234567'), phoneVariants('00201001234567'));
