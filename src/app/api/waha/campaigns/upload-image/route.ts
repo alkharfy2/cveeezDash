@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { rateLimit } from '@/lib/rate-limiter';
 import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
 
@@ -23,9 +23,8 @@ const TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/jpg': 'jpg',
  * الرابط الراجع بيتحفظ على العرض، و`isCampaignImageUrl` بيقبل روابط R2 دي بس.
  */
 export async function POST(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireCapability(request, 'inbox.broadcast');
   if (auth instanceof NextResponse) return auth;
-  if (auth.role !== 'admin') return NextResponse.json({ error: 'admin only' }, { status: 403 });
 
   const rl = rateLimit(`waha-campaign-image:${auth.uid}`, { maxRequests: 20, windowMs: 60_000 });
   if (rl) return rl;

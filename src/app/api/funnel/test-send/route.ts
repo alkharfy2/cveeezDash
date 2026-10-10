@@ -16,7 +16,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator, STAFF_ROLES } from '@/lib/api-auth';
+import { STAFF_ROLES, requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { getFlow } from '@/lib/funnel/store';
 import { DEFAULT_FLOW_ID } from '@/lib/funnel/default-flow';
@@ -81,11 +81,8 @@ async function sendOne(to: string, msg: OutboundMessage): Promise<string> {
 }
 
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'settings.funnel');
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') {
-    return NextResponse.json({ error: 'الصفحة دي للأدمن فقط' }, { status: 403 });
-  }
 
   const last = lastSendByAdmin.get(op.uid) || 0;
   if (Date.now() - last < COOLDOWN_MS) {

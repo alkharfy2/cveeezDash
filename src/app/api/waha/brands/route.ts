@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireOperator, requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
 import { GATEWAY_BRAND_SEEDS } from '@/lib/gateway/brands';
@@ -16,9 +16,8 @@ export async function GET(request: NextRequest) {
 
 // Compatibility endpoint; mutations share the audited admin service.
 export async function POST(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireCapability(request, 'brands.manage');
   if (auth instanceof NextResponse) return auth;
-  if (auth.role !== 'admin') return NextResponse.json({ error: 'admin only' }, { status: 403 });
   try {
     const body = await request.json();
     const { mutateBrand } = await import('@/lib/brands/admin-store');

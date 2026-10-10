@@ -1,3 +1,4 @@
+import { can } from '@/lib/access/capabilities';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -119,7 +120,7 @@ export async function POST(request: NextRequest) {
   if (existing) return NextResponse.json({ ok: true, transcription: existing, alreadyDone: true });
 
   const attempts = msg.transcriptionAttempts ?? 0;
-  if (attempts >= MAX_ATTEMPTS && auth.role !== 'admin') {
+  if (attempts >= MAX_ATTEMPTS && !can(auth.access ?? auth, 'settings.whatsapp')) {
     return NextResponse.json(
       { error: 'تم تجاوز عدد محاولات التفريغ لهذه الرسالة — كلّم الأدمن' },
       { status: 429 },

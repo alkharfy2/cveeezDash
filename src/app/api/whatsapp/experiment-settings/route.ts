@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireOperator, requireCapability } from '@/lib/api-auth';
 import { getAbExperimentSettings, updateAbExperimentSettings } from '@/lib/whatsapp/ab-experiment';
 
 // GET /api/whatsapp/experiment-settings — read the AI-only experiment kill-switch + bucket size.
@@ -16,12 +16,9 @@ export async function GET(request: NextRequest) {
 
 // PATCH /api/whatsapp/experiment-settings — flip the kill-switch / change the bucket size.
 export async function PATCH(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'settings.whatsapp');
   if (op instanceof NextResponse) return op;
   // Flipping the AI-only experiment / price split affects 1-in-5 live conversations — admin only.
-  if (op.role !== 'admin') {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
   try {
     const body = await request.json();
     const updates: Record<string, unknown> = {};

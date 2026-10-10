@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
-import { requireOperator } from '@/lib/api-auth';
+import { requireOperator, requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
 import { wahaSessionApi } from '@/lib/gateway/waha-client';
@@ -8,10 +8,6 @@ import { wahaSessionApi } from '@/lib/gateway/waha-client';
 export const dynamic = 'force-dynamic';
 
 // Add/remove WhatsApp numbers is ADMIN-only (D4).
-type Op = { uid: string; role: string; name: string };
-function isAdmin(auth: Op): boolean {
-  return auth.role === 'admin';
-}
 
 /**
  * بيحوّل `http://user:pass@host:port` لشكل `config.proxy` اللي WAHA بيفهمه.
@@ -67,9 +63,8 @@ export async function GET(request: NextRequest) {
 
 // POST /api/waha/sessions — create + start a new session (scan follows via /qr or /pairing).
 export async function POST(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireCapability(request, 'settings.whatsapp');
   if (auth instanceof NextResponse) return auth;
-  if (!isAdmin(auth)) return NextResponse.json({ error: 'admin only' }, { status: 403 });
 
   let body: { brandId?: string; label?: string; engine?: string };
   try {
@@ -169,9 +164,8 @@ export async function POST(request: NextRequest) {
 // ONLY for retiring a number for good; to recover a dropped one use /api/waha/sessions/reconnect,
 // which keeps the name. Enforced server-side (not just in the dialog) so no caller can skip it.
 export async function DELETE(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireCapability(request, 'settings.whatsapp');
   if (auth instanceof NextResponse) return auth;
-  if (!isAdmin(auth)) return NextResponse.json({ error: 'admin only' }, { status: 403 });
   const name = request.nextUrl.searchParams.get('name') || '';
   if (!name) return NextResponse.json({ error: 'name required' }, { status: 400 });
 

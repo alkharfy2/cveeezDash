@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaff } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { businessYmd } from '@/lib/tz';
 import { getShiftConfig } from '@/lib/shift-service';
 import { getAttendanceSettings } from '@/lib/attendance/settings-service';
-import { ATTENDANCE_MANAGER_ROLES } from '@/lib/attendance/settings-types';
 import { computeEmployeeMonthSummary, loadTrackedEmployees } from '@/lib/attendance/monthly-deductions';
 import { formatDayFraction, formatMinutes, weekdayForYmd, daysInMonthKey } from '@/lib/attendance/deductions';
 import { readSlaCount } from '@/lib/attendance/sla';
@@ -18,11 +17,8 @@ export const maxDuration = 60;
 const MONTH_RE = /^\d{4}-\d{2}$/;
 
 export async function GET(request: NextRequest) {
-  const op = await requireStaff(request);
+  const op = await requireCapability(request, 'attendance.viewMonth');
   if (op instanceof NextResponse) return op;
-  if (!ATTENDANCE_MANAGER_ROLES.has(op.role)) {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
 
   const monthParam = new URL(request.url).searchParams.get('month') || businessYmd().slice(0, 7);
   if (!MONTH_RE.test(monthParam)) return NextResponse.json({ error: 'bad-month' }, { status: 400 });

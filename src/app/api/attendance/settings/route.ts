@@ -1,8 +1,8 @@
+import { can } from '@/lib/access/capabilities';
 import { NextRequest, NextResponse } from 'next/server';
-import { requireStaff } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAttendanceSettings, saveAttendanceSettings } from '@/lib/attendance/settings-service';
 import {
-  ATTENDANCE_MANAGER_ROLES,
   mergeAttendanceSettings,
   type AttendanceSettings,
   type LateTier,
@@ -25,20 +25,14 @@ const DAYS: ReadonlySet<string> = new Set([
 ]);
 
 export async function GET(request: NextRequest) {
-  const op = await requireStaff(request);
+  const op = await requireCapability(request, 'attendance.manage');
   if (op instanceof NextResponse) return op;
-  if (!ATTENDANCE_MANAGER_ROLES.has(op.role)) {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
   return NextResponse.json({ ok: true, settings: await getAttendanceSettings() });
 }
 
 export async function POST(request: NextRequest) {
-  const op = await requireStaff(request);
+  const op = await requireCapability(request, 'attendance.manage');
   if (op instanceof NextResponse) return op;
-  if (!ATTENDANCE_MANAGER_ROLES.has(op.role)) {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
 
   const body = (await request.json().catch(() => null)) as Partial<AttendanceSettings> | null;
   if (!body || typeof body !== 'object') {
@@ -52,7 +46,7 @@ export async function POST(request: NextRequest) {
     if (typeof body.whatsappCheckInEnabled !== 'boolean') {
       return NextResponse.json({ error: 'bad-whatsapp-check-in' }, { status: 400 });
     }
-    if (op.role !== 'admin' && body.whatsappCheckInEnabled !== current.whatsappCheckInEnabled) {
+    if (!can(op.access ?? op, 'settings.whatsapp') && body.whatsappCheckInEnabled !== current.whatsappCheckInEnabled) {
       return NextResponse.json({ error: 'forbidden' }, { status: 403 });
     }
   }

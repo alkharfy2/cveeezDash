@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireOperator, requireCapability } from '@/lib/api-auth';
 import { listMediaFolders, createMediaFolder, archiveMediaFolder } from '@/lib/gateway/media-folders';
 import { recordAudit } from '@/lib/audit/audit-log';
 
@@ -38,9 +38,8 @@ export async function POST(request: NextRequest) {
 // DELETE /api/media-library/folders?id=<folderId> — admin only. ARCHIVES the folder and its items
 // (never deletes — owner rule, Oct 2026); they leave every list but their R2 files stay.
 export async function DELETE(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireCapability(request, 'media.manage');
   if (auth instanceof NextResponse) return auth;
-  if (auth.role !== 'admin') return NextResponse.json({ error: 'admin only' }, { status: 403 });
   const id = request.nextUrl.searchParams.get('id') || '';
   if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 });
   const archived = await archiveMediaFolder(id, auth.uid);

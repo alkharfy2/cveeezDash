@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { changeUserStatus } from '@/lib/server/user-status';
 
 /**
@@ -15,11 +15,8 @@ import { changeUserStatus } from '@/lib/server/user-status';
  * deactivate themselves (avoids locking the last admin out of the app).
  */
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'settings.users');
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
 
   let body: { uid?: unknown; isActive?: unknown; reason?: unknown };
   try {

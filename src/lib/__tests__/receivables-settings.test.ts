@@ -1,3 +1,4 @@
+import { can } from '../access/capabilities';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -81,7 +82,9 @@ async function main() {
   let invalidated = 0;
   const route = load('src/app/api/finance/receivables-settings/route.ts', {
     'next/server': { NextResponse }, 'firebase-admin/firestore': { Timestamp },
-    '@/lib/api-auth': { requireOperator: async () => ({ uid: 'owner', role, name: 'Owner' }) },
+    '@/lib/api-auth': { requireCapability: async (_request: unknown, capability: string) => (assert.equal(capability, 'finance.receivables'), can({ role }, capability))
+      ? ({ uid: 'owner', role, name: 'Owner', access: { role } })
+      : NextResponse.json({ error: 'forbidden' }, { status: 403 }) },
     '@/lib/firebase-admin': { getAdminDb: () => ({ collection: () => ({ doc: () => ({ set: async (value: any) => {
       assert.ok(value.writeOffBefore instanceof Timestamp);
       assert.equal(value.updatedBy, 'owner'); writes++;

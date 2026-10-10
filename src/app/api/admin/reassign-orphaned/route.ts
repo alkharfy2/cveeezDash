@@ -8,6 +8,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperatorOrSecret } from '@/lib/api-auth';
+import { can } from '@/lib/access/capabilities';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { reassignOrphanedConversations } from '@/lib/whatsapp/reassign-orphaned';
 
@@ -29,7 +30,8 @@ async function run(req: NextRequest, dry: boolean) {
   // `requireOperatorOrSecret` بترجّع دور admin للسر، فالحارس تحت بيعدّي.
   const op = await requireOperatorOrSecret(req);
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') {
+  // Secret actors have no user access document; retain their existing authorization.
+  if (op.access && !can(op.access, 'settings.users')) {
     return NextResponse.json({ error: 'إعادة التوزيع للأدمن فقط' }, { status: 403 });
   }
 

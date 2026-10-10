@@ -1,6 +1,6 @@
 import { reverseTaskPayment } from '@/lib/money/server/reversal';
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 
 // POST /api/tasks/unlink-payment  { paymentId, taskId }
@@ -10,11 +10,8 @@ import { getAdminDb } from '@/lib/firebase-admin';
 // matching linkedSmsPaymentId/2 slot on the task, re-flagging hasUnlinkedPayment
 // when a paid amount is left without a linked payment.
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'payments.unlink');
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
 
   const body = await request.json().catch(() => ({}));
   const paymentId: string = typeof body?.paymentId === 'string' ? body.paymentId.trim() : '';

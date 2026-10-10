@@ -3,23 +3,19 @@
 // look like absence — managers correct it here. Stored in the day's snapshot
 // override map; the roster itself is never mutated.
 import { NextResponse } from 'next/server';
-import { requireStaff } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { setOverride, type AttendanceOverride } from '@/lib/attendance-snapshot';
 import type { AttendanceStatus } from '@/lib/attendance-daily';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const OVERRIDE_ROLES = new Set(['admin', 'moderator_manager', 'team_leader']);
 const VALID_STATUS = new Set<AttendanceStatus>(['present', 'partial', 'absent', 'off']);
 const YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function POST(request: Request) {
-  const staff = await requireStaff(request);
+  const staff = await requireCapability(request, 'moderators.attendanceOverride');
   if (staff instanceof NextResponse) return staff;
-  if (!OVERRIDE_ROLES.has(staff.role)) {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
 
   try {
     const body = (await request.json().catch(() => ({}))) as { date?: string; uid?: string; status?: string; note?: string };

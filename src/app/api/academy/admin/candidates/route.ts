@@ -2,7 +2,7 @@ export const runtime = 'nodejs';
 
 import { NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import {
   hashPassword,
@@ -14,15 +14,11 @@ import {
 import type { AcademyCandidateSummary, AcademyUser } from '@/lib/types/academy';
 
 // Only these operator roles may mint/list academy candidates.
-const MANAGER_ROLES = ['admin', 'moderator_manager', 'team_leader'];
 
 // POST — mint a new candidate; returns username + one-time password + invite link.
 export async function POST(request: Request) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'academy.manage');
   if (op instanceof NextResponse) return op;
-  if (!MANAGER_ROLES.includes(op.role)) {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
 
   const body = await request.json().catch(() => ({}));
   const name = typeof body?.name === 'string' ? body.name.trim() : '';
@@ -64,11 +60,8 @@ export async function POST(request: Request) {
 
 // GET — list all candidates (manager view). Never returns passwordHash.
 export async function GET(request: Request) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'academy.manage');
   if (op instanceof NextResponse) return op;
-  if (!MANAGER_ROLES.includes(op.role)) {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
 
   const db = getAdminDb();
   const [snap, resultsSnap] = await Promise.all([

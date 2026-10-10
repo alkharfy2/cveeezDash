@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { rateLimit } from '@/lib/rate-limiter';
 import { buildAudienceForFilter } from '@/lib/gateway/campaign-store';
 import { FIRST_CONTACT_INTRO } from '@/lib/gateway/campaign-first-contact';
@@ -22,11 +22,8 @@ export const maxDuration = 300; // 4 أرقام × قوايم شاتات + كت�
  * فعل بيبدأ محادثات مع مئات الناس.
  */
 export async function POST(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireCapability(request, 'inbox.broadcast');
   if (auth instanceof NextResponse) return auth;
-  if (auth.role !== 'admin') {
-    return NextResponse.json({ error: 'admin only' }, { status: 403 });
-  }
 
   // كل نداء بيمشي على WAHA بالصفحات وبيقرا مئات المستندات — نقفل باب الضغط المتكرر
   const rl = rateLimit(`waha-campaign-preview:${auth.uid}`, { maxRequests: 10, windowMs: 60_000 });

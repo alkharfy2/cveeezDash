@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { businessYmd } from '@/lib/tz';
 import {
   buildModeratorCockpit, loadCockpitSettings, stripPay, COCKPIT_SETTINGS_PATH, DEFAULT_COCKPIT_SETTINGS,
@@ -11,7 +11,6 @@ export const maxDuration = 60;
 
 // لوحة المودريتورز — إدارة بس. المودريتور نفسه بيشوف مرتبه من /dashboard/salary.
 // المرتبات والصافي أدمن فقط (نفس صلاحيات صفحة المحاسبة) — المدراء بيشوفوا الباقي.
-const VIEWER_ROLES = new Set(['admin', 'team_leader', 'moderator_manager']);
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 // كاش في الذاكرة لكل شهر: الصفحة بتطلب الشهر الحالي + اللي قبله في كل فتح، والتجميع
@@ -24,9 +23,8 @@ const TTL_CURRENT_MS = 60_000;
 const TTL_PAST_MS = 10 * 60_000;
 
 export async function GET(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'performance.viewTeam');
   if (op instanceof NextResponse) return op;
-  if (!VIEWER_ROLES.has(op.role)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
 
   const nowYm = businessYmd().slice(0, 7);
   const month = request.nextUrl.searchParams.get('month') || nowYm;
@@ -76,9 +74,8 @@ export async function GET(request: NextRequest) {
 
 /** تعديل تكلفة الرسالة / مهلة الضياع — أدمن فقط (بيغيّر أرقام الربح لكل الفريق). */
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'finance.accounting');
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
 
   const body = (await request.json().catch(() => ({}))) as { leadCostEgp?: unknown; lostAfterDays?: unknown };
   const leadCostEgp = Number(body.leadCostEgp);

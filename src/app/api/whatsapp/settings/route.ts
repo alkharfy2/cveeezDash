@@ -1,3 +1,4 @@
+import { can } from '@/lib/access/capabilities';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from "@/lib/api-auth";
 import {
@@ -114,7 +115,7 @@ export async function PATCH(request: NextRequest) {
     // full seed fields — a doc holding only the toggled flag would make label/aiEnabled undefined
     // and silently break the inbox badge + the AI gate (same trap apply-config avoided).
     let saveGatewayBrands: (() => Promise<void>) | null = null;
-    if (op.role === 'admin' && body.gatewayBrands && typeof body.gatewayBrands === 'object') {
+    if (can(op.access ?? op, 'settings.whatsapp') && body.gatewayBrands && typeof body.gatewayBrands === 'object') {
       saveGatewayBrands = async () => {
         const { getBrandRegistry } = await import('@/lib/brands/server');
         const { mutateBrand } = await import('@/lib/brands/admin-store');

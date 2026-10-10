@@ -3,7 +3,7 @@ import { getApps, initializeApp, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
 import { normalizePhoneNumberToE164 } from '@/lib/phone';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 
 function getAdminApp() {
   if (getApps().length > 0) return getApps()[0];
@@ -37,11 +37,8 @@ export async function POST(request: NextRequest) {
     // any session at all. Any admin uid (rendered in plain text on users/[id]/edit, and present in
     // many payloads) was enough to POST here unauthenticated and mint a new ADMIN account.
     // Mirrors the sibling route set-user-active, which already did this correctly.
-    const op = await requireOperator(request);
+    const op = await requireCapability(request, 'settings.users');
     if (op instanceof NextResponse) return op;
-    if (op.role !== 'admin') {
-      return NextResponse.json({ error: 'غير مصرح' }, { status: 403 });
-    }
 
     const body = await request.json();
     const { name, email, password, phoneNumber, role } = body;

@@ -1,3 +1,4 @@
+import { can } from '@/lib/access/capabilities';
 import { assignConversation } from '@/lib/whatsapp/assign';
 import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 import { NextRequest, NextResponse } from 'next/server';
@@ -54,7 +55,7 @@ export async function PATCH(request: NextRequest) {
         }
         const result = await (async () => {
           const assignmentDb = db;
-          const assignmentParams: import('@/lib/whatsapp/assign').AssignmentParams = { collection: CONV_COLLECTION, conversationId, to: moderatorId, name: moderatorName, reason: 'manual', by: op.uid, transferLock: ['admin', 'team_leader', 'moderator_manager'].includes(op.role) };
+          const assignmentParams: import('@/lib/whatsapp/assign').AssignmentParams = { collection: CONV_COLLECTION, conversationId, to: moderatorId, name: moderatorName, reason: 'manual', by: op.uid, transferLock: can(op.access ?? op, 'inbox.unlockOwnership') };
           return assignmentDb.runTransaction(async tx => {
             const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
             const currentSnap = await tx.get(assignmentRef);

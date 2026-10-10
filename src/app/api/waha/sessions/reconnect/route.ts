@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { wahaSessionApi } from '@/lib/gateway/waha-client';
 
 export const dynamic = 'force-dynamic';
@@ -22,10 +22,9 @@ export const maxDuration = 30;
 // Try `restart` first: it fixes the common "number went offline / engine wedged" case without ever
 // touching the phone. `logout` is only for when the authentication itself is genuinely gone.
 export async function POST(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireCapability(request, 'settings.whatsapp');
   if (auth instanceof NextResponse) return auth;
   // Linking/unlinking a number is admin-only, same as create/delete (D4).
-  if (auth.role !== 'admin') return NextResponse.json({ error: 'admin only' }, { status: 403 });
 
   let body: { name?: string; mode?: string };
   try {

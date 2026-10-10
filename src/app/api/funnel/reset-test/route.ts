@@ -16,7 +16,7 @@ import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { safeNormalizePhone } from '@/lib/phone';
 import { getFunnelRuntime, isTestPhone } from '@/lib/funnel/gate';
@@ -24,11 +24,8 @@ import { getFunnelRuntime, isTestPhone } from '@/lib/funnel/gate';
 export const runtime = 'nodejs';
 
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'settings.funnel');
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') {
-    return NextResponse.json({ error: 'الأدمن فقط' }, { status: 403 });
-  }
 
   const body = await request.json().catch(() => null);
   const e164 = safeNormalizePhone(String((body as { phone?: unknown })?.phone || ''));

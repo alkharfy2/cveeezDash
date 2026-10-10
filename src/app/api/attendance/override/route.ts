@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
-import { requireStaff } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { businessYmd } from '@/lib/tz';
-import { ATTENDANCE_MANAGER_ROLES } from '@/lib/attendance/settings-types';
 
 // POST /api/attendance/override — a manager/admin sets an employee's attendance status for a
 // day (e.g. accept a check-in that was closed past the cutoff, or fix a wrong status).
@@ -13,9 +12,8 @@ export const dynamic = 'force-dynamic';
 const ALLOWED = new Set(['present_offline', 'present_online', 'leave_planned', 'emergency', 'absent']);
 
 export async function POST(request: NextRequest) {
-  const op = await requireStaff(request);
+  const op = await requireCapability(request, 'attendance.manage');
   if (op instanceof NextResponse) return op;
-  if (!ATTENDANCE_MANAGER_ROLES.has(op.role)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
 
   const body = (await request.json().catch(() => ({}))) as {
     uid?: string; ymd?: string; status?: string;

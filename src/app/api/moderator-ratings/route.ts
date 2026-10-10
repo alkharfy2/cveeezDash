@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
 import { tallyRatings, settleRatings, conversationVerdict } from '@/lib/conversation-rating';
@@ -17,14 +17,10 @@ export const dynamic = 'force-dynamic';
  * المودريتور بيشوف **الأثر المالي** بس في صفحة المرتب (بند «تقييم المحادثات»)،
  * زي أي بند تاني — عشان مايتفاجئش بخصم مالوش تفسير.
  */
-const VIEWER_ROLES = new Set(['admin', 'team_leader', 'moderator_manager']);
 
 export async function GET(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'performance.viewTeam');
   if (op instanceof NextResponse) return op;
-  if (!VIEWER_ROLES.has(op.role)) {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
 
   const month = request.nextUrl.searchParams.get('month') || new Date().toISOString().slice(0, 7);
   if (!/^\d{4}-\d{2}$/.test(month)) {

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { logActivityAdmin } from '@/lib/activity-logger-admin';
 import {
   createCampaign, listCampaigns, validateCampaignInput, sanitizeVariants, sanitizeSalutations,
@@ -17,9 +17,8 @@ const VALID_TIERS: AudienceTier[] = ['inbound_last', 'outbound_last', 'no_histor
  * إطلاق حملة = بدء محادثات مع مئات الناس من رقم واتساب شخصي. ده مش فعل مودريتور.
  */
 export async function GET(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireCapability(request, 'inbox.broadcast');
   if (auth instanceof NextResponse) return auth;
-  if (auth.role !== 'admin') return NextResponse.json({ error: 'admin only' }, { status: 403 });
 
   try {
     const campaigns = await listCampaigns(50);
@@ -37,9 +36,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireCapability(request, 'inbox.broadcast');
   if (auth instanceof NextResponse) return auth;
-  if (auth.role !== 'admin') return NextResponse.json({ error: 'admin only' }, { status: 403 });
 
   let body: Record<string, unknown>;
   try {

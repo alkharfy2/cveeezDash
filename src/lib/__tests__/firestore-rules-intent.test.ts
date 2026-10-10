@@ -26,7 +26,7 @@ async function main() {
   assert.ok(!dialog.includes('updateDoc('));
   assert.ok(dialog.includes('if (!policyRes.ok) throw new Error'));
   const settingsRoute = readFileSync('src/app/api/attendance/settings/route.ts', 'utf8');
-  assert.ok(settingsRoute.includes("op.role !== 'admin' && body.whatsappCheckInEnabled !== current.whatsappCheckInEnabled"));
+  assert.ok(settingsRoute.includes("!can(op.access ?? op, 'settings.whatsapp') && body.whatsappCheckInEnabled !== current.whatsappCheckInEnabled"));
   assert.ok(settingsRoute.includes("typeof body.whatsappCheckInEnabled !== 'boolean'"));
 
   let calls = 0;

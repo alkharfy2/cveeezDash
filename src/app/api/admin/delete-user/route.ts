@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminAuth, getAdminDb } from '@/lib/firebase-admin';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { changeUserStatus } from '@/lib/server/user-status';
 
 /**
@@ -12,11 +12,8 @@ import { changeUserStatus } from '@/lib/server/user-status';
  * Re-activating from the users page restores it. The path/method stay so the UI keeps working.
  */
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'settings.users');
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
 
   let body: { uid?: unknown; reason?: unknown };
   try {
