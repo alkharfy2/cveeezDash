@@ -1,11 +1,14 @@
 'use client';
 
+import { AttendanceNav } from '@/components/attendance/attendance-nav';
+
 // Manager view for the WhatsApp employee-attendance feature. Merges the tracked
 // staff roster (users) with the day's check-in docs (employee_attendance) so a
 // manager sees EVERYONE's status — including designers, who the activity-based
 // moderator attendance page can't see. Read-only (docs are Admin-SDK written).
 import React, { useEffect, useMemo, useState } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
+import { PageHeader, Section } from '@/components/ds';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useFirestore, useUser } from '@/firebase';
@@ -24,15 +27,15 @@ type Status =
   | 'emergency' | 'late_extended' | 'absent' | 'pending' | 'none' | 'no_phone';
 
 const STATUS_META: Record<Status, { label: string; cls: string }> = {
-  present_offline: { label: 'حاضر أوفلاين', cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' },
-  present_online: { label: 'حاضر أونلاين', cls: 'bg-teal-100 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300' },
-  leave_planned: { label: 'إجازة متفق عليها', cls: 'bg-sky-100 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300' },
-  emergency: { label: 'طوارئ', cls: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300' },
-  late_extended: { label: 'هيتأخر ربع ساعة', cls: 'bg-orange-100 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300' },
-  absent: { label: 'غياب', cls: 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' },
-  pending: { label: 'بانتظار', cls: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' },
-  none: { label: 'لم يسجّل', cls: 'bg-slate-100 text-slate-500 dark:bg-slate-800/60 dark:text-slate-400' },
-  no_phone: { label: 'لا يوجد رقم واتساب', cls: 'bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300' },
+  present_offline: { label: 'حاضر أوفلاين', cls: 'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' },
+  present_online: { label: 'حاضر أونلاين', cls: 'bg-teal-500/10 text-teal-700 dark:bg-teal-950/40 dark:text-teal-300' },
+  leave_planned: { label: 'إجازة متفق عليها', cls: 'bg-sky-500/10 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300' },
+  emergency: { label: 'طوارئ', cls: 'bg-amber-500/10 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300' },
+  late_extended: { label: 'هيتأخر ربع ساعة', cls: 'bg-orange-500/10 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300' },
+  absent: { label: 'غياب', cls: 'bg-rose-500/10 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' },
+  pending: { label: 'بانتظار', cls: 'bg-surface border border-border/50 text-text-muted' },
+  none: { label: 'لم يسجّل', cls: 'bg-surface border border-border/50 text-text-muted' },
+  no_phone: { label: 'لا يوجد رقم واتساب', cls: 'bg-red-500/10 text-red-700 dark:bg-red-950/40 dark:text-red-300' },
 };
 
 const ROLE_LABEL: Record<string, string> = {
@@ -222,45 +225,44 @@ export default function AttendancePage() {
   // Deny unless the role is KNOWN and allowed. `user.role &&` used to short-circuit, so a
   // profile whose role had not resolved (or was empty) rendered the full roster.
   if (!userLoading && (!user || !ALLOWED_VIEWERS.includes(user.role ?? ''))) {
-    return <div className="py-20 text-center text-sm text-muted-foreground">غير مصرّح بعرض هذه الصفحة.</div>;
+    return <div className="py-20 text-center text-sm text-text-muted">غير مصرّح بعرض هذه الصفحة.</div>;
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-headline font-bold flex items-center gap-2">
-            <Users2 className="h-6 w-6 text-emerald-600" /> الحضور والغياب
-          </h1>
-          <p className="text-sm text-muted-foreground">تسجيل الحضور عبر واتساب — المصممين والمودريتور.</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => shiftDay(-1)}><ChevronRight className="h-4 w-4" /></Button>
-          <input
-            type="date"
-            value={ymd}
-            max={businessYmd()}
-            onChange={(e) => e.target.value && setYmd(e.target.value)}
-            className="rounded-md border bg-background px-2 py-1.5 text-sm"
-          />
-          <Button variant="outline" size="sm" onClick={() => shiftDay(1)} disabled={isToday}><ChevronLeft className="h-4 w-4" /></Button>
-        </div>
-      </div>
+    <div className="min-w-0 max-w-full space-y-6 text-text">
+      <AttendanceNav />
+      <PageHeader
+        title={<><Users2 className="inline-block h-6 w-6 text-emerald-600 me-2" /> الحضور والغياب</>}
+        description="تسجيل الحضور عبر واتساب — المصممين والمودريتور."
+        actions={
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 bg-surface border border-border p-1 rounded-lg">
+            <Button variant="outline" size="sm" onClick={() => shiftDay(-1)}><ChevronRight className="h-4 w-4" /></Button>
+            <input
+              type="date"
+              value={ymd}
+              max={businessYmd()}
+              onChange={(e) => e.target.value && setYmd(e.target.value)}
+              className="border px-2 py-1.5 text-sm border-border bg-surface text-text rounded-lg h-9 tabular-nums"
+            />
+            <Button variant="outline" size="sm" onClick={() => shiftDay(1)} disabled={isToday}><ChevronLeft className="h-4 w-4" /></Button>
+          </div>
+        }
+      />
 
       {/* Summary tiles */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         {[
-          { k: 'present', label: 'حاضر', v: summary.present, cls: 'text-emerald-600' },
-          { k: 'late', label: 'متأخر ¼', v: summary.late, cls: 'text-orange-600' },
-          { k: 'leave', label: 'إجازة', v: summary.leave, cls: 'text-sky-600' },
-          { k: 'emergency', label: 'طوارئ', v: summary.emergency, cls: 'text-amber-600' },
-          { k: 'absent', label: 'غياب', v: summary.absent, cls: 'text-rose-600' },
-          { k: 'none', label: 'لم يسجّل', v: summary.none, cls: 'text-slate-500' },
+          { k: 'present', label: 'حاضر', v: summary.present, cls: 'text-success' },
+          { k: 'late', label: 'متأخر ¼', v: summary.late, cls: 'text-warning' },
+          { k: 'leave', label: 'إجازة', v: summary.leave, cls: 'text-info' },
+          { k: 'emergency', label: 'طوارئ', v: summary.emergency, cls: 'text-amber-500' },
+          { k: 'absent', label: 'غياب', v: summary.absent, cls: 'text-danger' },
+          { k: 'none', label: 'لم يسجّل', v: summary.none, cls: 'text-text-muted' },
         ].map((t) => (
-          <Card key={t.k}>
-            <CardContent className="p-4 text-center">
-              <div className={`text-2xl font-bold ${t.cls}`}>{t.v}</div>
-              <div className="text-xs text-muted-foreground mt-1">{t.label}</div>
+          <Card key={t.k} className="rounded-xl border border-border bg-surface text-text">
+            <CardContent className="p-3.5 text-center">
+              <div className={`tabular-nums text-2xl font-bold ${t.cls}`}><bdi>{t.v}</bdi></div>
+              <div className="text-xs text-text-muted mt-1">{t.label}</div>
             </CardContent>
           </Card>
         ))}
@@ -268,58 +270,55 @@ export default function AttendancePage() {
 
       {summary.noPhone > 0 && (
         <div className="rounded-lg border border-red-200 bg-red-50 dark:border-red-900/50 dark:bg-red-950/30 px-3 py-2 text-sm text-red-700 dark:text-red-300">
-          ⚠️ {summary.noPhone} موظف مفعّل للحضور من غير رقم واتساب صحيح — مش هيوصله تنبيه ولا هيتسجّل غيابه. صحّح الرقم من إدارة المستخدمين.
+          ⚠️ <bdi className="tabular-nums">{summary.noPhone}</bdi> موظف مفعّل للحضور من غير رقم واتساب صحيح — مش هيوصله تنبيه ولا هيتسجّل غيابه. صحّح الرقم من إدارة المستخدمين.
         </div>
       )}
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">
-            سجل يوم {ymd} {isToday && <span className="text-xs font-normal text-muted-foreground">(النهاردة)</span>}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
+      <Section title={<>
+            سجل يوم <bdi className="tabular-nums">{ymd}</bdi> {isToday && <span className="text-xs font-normal text-text-muted">(النهاردة)</span>}
+          </>} className="min-w-0 rounded-2xl">
+        <div>
           {staff === null ? (
             <div className="space-y-2">
               {Array.from({ length: 5 }).map((_, i) => <Skeleton key={i} className="h-12 w-full" />)}
             </div>
           ) : rows.length === 0 ? (
-            <p className="py-8 text-center text-sm text-muted-foreground">مفيش موظفين مفعّل لهم تتبّع الحضور بعد. فعّلها من إدارة المستخدمين.</p>
+            <p className="py-8 text-center text-sm text-text-muted">مفيش موظفين مفعّل لهم تتبّع الحضور بعد. فعّلها من إدارة المستخدمين.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="min-w-0 max-w-full overflow-x-auto rounded-xl border border-border bg-surface">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b text-muted-foreground text-xs">
-                    <th className="text-right py-2 px-2 font-medium">الاسم</th>
-                    <th className="text-right py-2 px-2 font-medium">الدور</th>
-                    <th className="text-right py-2 px-2 font-medium">النوع</th>
-                    <th className="text-right py-2 px-2 font-medium">الحالة</th>
-                    <th className="text-right py-2 px-2 font-medium">وقت الحضور</th>
-                    <th className="text-right py-2 px-2 font-medium">تعديل</th>
+                  <tr className="border-b border-border bg-surface/50 text-xs font-semibold text-text-muted">
+                    <th className="text-start py-2 px-2 font-medium">الاسم</th>
+                    <th className="text-start py-2 px-2 font-medium">الدور</th>
+                    <th className="text-start py-2 px-2 font-medium">النوع</th>
+                    <th className="text-start py-2 px-2 font-medium">الحالة</th>
+                    <th className="text-start py-2 px-2 font-medium">وقت الحضور</th>
+                    <th className="text-start py-2 px-2 font-medium">تعديل</th>
                   </tr>
                 </thead>
                 <tbody>
                   {rows.map((r) => {
                     const meta = STATUS_META[r.status];
                     return (
-                      <tr key={r.uid} className="border-b last:border-0 hover:bg-slate-50 dark:hover:bg-slate-900/40">
+                      <tr key={r.uid} className="border-b border-border last:border-0 hover:bg-surface/60 transition-colors text-text">
                         <td className="py-2.5 px-2 font-medium">{r.name}</td>
-                        <td className="py-2.5 px-2 text-muted-foreground">{ROLE_LABEL[r.role] || r.role}</td>
-                        <td className="py-2.5 px-2 text-muted-foreground">{r.mode === 'remote' ? 'ريموت' : 'مكتب'}</td>
+                        <td className="py-2.5 px-2 text-text-muted">{ROLE_LABEL[r.role] || r.role}</td>
+                        <td className="py-2.5 px-2 text-text-muted">{r.mode === 'remote' ? 'ريموت' : 'مكتب'}</td>
                         <td className="py-2.5 px-2">
                           <span className={`inline-block rounded-full px-2.5 py-1 text-xs font-medium ${meta.cls}`}>{meta.label}</span>
                           {r.late && (
-                            <span className="mr-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-medium bg-orange-100 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300">
-                              متأخر {r.lateMinutes}د
+                            <span className="ms-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold bg-warning/10 text-warning">
+                              متأخر <bdi className="tabular-nums">{r.lateMinutes}</bdi>د
                             </span>
                           )}
                         </td>
-                        <td className="py-2.5 px-2 text-muted-foreground">{r.checkInMs ? formatBusinessTime(r.checkInMs) : '—'}</td>
+                        <td className="py-2.5 px-2 text-text-muted"><bdi className="tabular-nums">{r.checkInMs ? formatBusinessTime(r.checkInMs) : '—'}</bdi></td>
                         <td className="py-2.5 px-2">
                           <select
                             defaultValue=""
                             onChange={(e) => { override(r.uid, e.target.value); e.target.value = ''; }}
-                            className="rounded-md border bg-background px-1.5 py-1 text-xs text-muted-foreground"
+                            className="border px-2 py-1 text-xs border-border bg-surface text-text rounded-md h-9 focus:ring-1 focus:ring-primary"
                           >
                             <option value="">تعديل…</option>
                             {OVERRIDE_OPTIONS.map((o) => (
@@ -334,37 +333,37 @@ export default function AttendancePage() {
               </table>
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </Section>
 
       {/* Monthly office/home breakdown — for the owner's penalty/bonus review */}
-      <Card>
-        <CardHeader>
+      <Section title={<>
+              <CalendarRange className="inline-block h-5 w-5 text-teal-600 me-2" /> ملخص الشهر (مكتب / بيت)
+            </>} className="min-w-0 rounded-2xl">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <CardTitle className="text-lg flex items-center gap-2">
-              <CalendarRange className="h-5 w-5 text-teal-600" /> ملخص الشهر (مكتب / بيت)
-            </CardTitle>
+
             <input
               type="month"
               value={month}
               max={businessYmd().slice(0, 7)}
               onChange={(e) => e.target.value && setMonth(e.target.value)}
-              className="rounded-md border bg-background px-2 py-1.5 text-sm"
+              className="border px-2 py-1.5 text-sm border-border bg-surface text-text rounded-lg h-9 tabular-nums"
             />
           </div>
-        </CardHeader>
-        <CardContent>
+        </div>
+        <div>
           {staff === null ? (
             <div className="space-y-2">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-10 w-full" />)}</div>
           ) : monthlyRows.length === 0 ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">مفيش موظفين متتبّعين.</p>
+            <p className="py-6 text-center text-sm text-text-muted">مفيش موظفين متتبّعين.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="min-w-0 max-w-full overflow-x-auto rounded-xl border border-border bg-surface">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b text-muted-foreground text-xs">
-                    <th className="text-right py-2 px-2 font-medium">الاسم</th>
-                    <th className="text-right py-2 px-2 font-medium">النوع</th>
+                  <tr className="border-b border-border bg-surface/50 text-xs font-semibold text-text-muted">
+                    <th className="text-start py-2 px-2 font-medium">الاسم</th>
+                    <th className="text-start py-2 px-2 font-medium">النوع</th>
                     <th className="text-center py-2 px-2 font-medium">مكتب</th>
                     <th className="text-center py-2 px-2 font-medium">بيت</th>
                     <th className="text-center py-2 px-2 font-medium">النصيب</th>
@@ -375,26 +374,26 @@ export default function AttendancePage() {
                 </thead>
                 <tbody>
                   {monthlyRows.map((r) => (
-                    <tr key={r.uid} className="border-b last:border-0 hover:bg-slate-50 dark:hover:bg-slate-900/40">
+                    <tr key={r.uid} className="border-b border-border last:border-0 hover:bg-surface/60 transition-colors text-text">
                       <td className="py-2 px-2 font-medium">{r.name}</td>
-                      <td className="py-2 px-2 text-muted-foreground">{r.policy === 'office_only' ? 'مكتب دائم' : 'هايبرد'}</td>
-                      <td className="py-2 px-2 text-center text-emerald-600 font-semibold">{r.agg.officeDays}</td>
-                      <td className="py-2 px-2 text-center text-sky-600 font-semibold">{r.agg.homeDays}</td>
-                      <td className="py-2 px-2 text-center text-muted-foreground">{r.agg.quota}</td>
-                      <td className={`py-2 px-2 text-center font-semibold ${r.agg.overQuota > 0 ? 'text-red-600' : 'text-slate-400'}`}>{r.agg.overQuota}</td>
-                      <td className={`py-2 px-2 text-center font-semibold ${r.agg.penalty > 0 ? 'text-red-600' : 'text-slate-400'}`}>{r.agg.penalty > 0 ? `${r.agg.penalty} ج` : '—'}</td>
-                      <td className={`py-2 px-2 text-center font-semibold ${r.agg.officeOverQuota > 0 ? 'text-emerald-600' : 'text-slate-400'}`}>{r.agg.officeOverQuota || '—'}</td>
+                      <td className="py-2 px-2 text-text-muted">{r.policy === 'office_only' ? 'مكتب دائم' : 'هايبرد'}</td>
+                      <td className="py-2 px-2 text-center text-emerald-600 font-semibold"><bdi className="tabular-nums">{r.agg.officeDays}</bdi></td>
+                      <td className="py-2 px-2 text-center text-sky-600 font-semibold"><bdi className="tabular-nums">{r.agg.homeDays}</bdi></td>
+                      <td className="py-2 px-2 text-center text-text-muted"><bdi className="tabular-nums">{r.agg.quota}</bdi></td>
+                      <td className={`py-2 px-2 text-center font-semibold ${r.agg.overQuota > 0 ? 'text-danger' : 'text-text-muted'}`}><bdi className="tabular-nums">{r.agg.overQuota}</bdi></td>
+                      <td className={`py-2 px-2 text-center font-semibold ${r.agg.penalty > 0 ? 'text-danger' : 'text-text-muted'}`}><bdi className="tabular-nums">{r.agg.penalty > 0 ? `${r.agg.penalty} ج` : '—'}</bdi></td>
+                      <td className={`py-2 px-2 text-center font-semibold ${r.agg.officeOverQuota > 0 ? 'text-emerald-600' : 'text-text-muted'}`}><bdi className="tabular-nums">{r.agg.officeOverQuota || '—'}</bdi></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-              <p className="text-[11px] text-muted-foreground mt-3">
+              <p className="text-[11px] text-text-muted mt-3">
                 الخصم بيتحسب ويتسجّل تلقائيًا في «الجزاءات» بصفحة المحاسبة. «مكتب فوق النصاب» = مرشّح للمكافأة — تقدر تضيفها يدويًا من المحاسبة (بند «مكافأة»).
               </p>
             </div>
           )}
-        </CardContent>
-      </Card>
+        </div>
+      </Section>
     </div>
   );
 }

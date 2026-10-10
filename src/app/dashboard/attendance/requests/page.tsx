@@ -1,5 +1,7 @@
 'use client';
 
+import { AttendanceNav } from '@/components/attendance/attendance-nav';
+
 // طلبات الإجازة والتظلّمات — شاشة قرار المدير.
 // الموافقة بتتنفّذ فعلاً على أيام الحضور في السيرفر (إجازة معتمدة / يوم معذور)،
 // فالقرار هنا بيغيّر المرتب مباشرة مش بس بيقفل الطلب.
@@ -7,8 +9,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUser } from '@/firebase';
 import { Loader2, Check, X, Inbox } from 'lucide-react';
+import { PageHeader, Section, EmptyState } from '@/components/ds';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/hooks/use-toast';
 import { apiFetch } from '@/lib/api-client';
@@ -39,9 +41,9 @@ const DECIDE_ERRORS: Record<string, string> = {
 };
 
 const STATUS_META: Record<Row['status'], { label: string; cls: string }> = {
-  pending: { label: 'بانتظار القرار', cls: 'bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300' },
-  approved: { label: 'مقبول', cls: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300' },
-  rejected: { label: 'مرفوض', cls: 'bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300' },
+  pending: { label: 'بانتظار القرار', cls: 'bg-amber-500/10 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300' },
+  approved: { label: 'مقبول', cls: 'bg-success/10 text-success' },
+  rejected: { label: 'مرفوض', cls: 'bg-danger/10 text-danger' },
 };
 
 export default function LeaveRequestsPage() {
@@ -102,78 +104,72 @@ export default function LeaveRequestsPage() {
   };
 
   if (userLoading || loading) {
-    return <div className="flex items-center justify-center py-24"><Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /></div>;
+    return <div className="flex items-center justify-center py-24"><Loader2 className="h-6 w-6 animate-spin text-text-muted" /></div>;
   }
 
   const pending = rows.filter((r) => r.status === 'pending');
   const decided = rows.filter((r) => r.status !== 'pending');
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-headline font-bold">طلبات الإجازة والتظلّمات</h1>
-        <p className="text-muted-foreground">الموافقة بتشيل الخصم من الأيام على طول.</p>
-      </div>
+    <div className="min-w-0 max-w-full space-y-6 text-text">
+      <AttendanceNav />
+      <PageHeader title="طلبات الإجازة والتظلّمات" description="الموافقة بتشيل الخصم من الأيام على طول." />
 
-      <Card>
-        <CardHeader><CardTitle className="text-lg">بانتظار القرار ({pending.length})</CardTitle></CardHeader>
-        <CardContent className="space-y-3">
+      <Section title={<>بانتظار القرار (<bdi className="tabular-nums">{pending.length}</bdi>)</>} className="min-w-0 rounded-2xl">
+        <div className="space-y-3">
           {pending.length === 0 && (
-            <p className="text-sm text-muted-foreground flex items-center gap-2 py-6 justify-center">
-              <Inbox className="h-4 w-4" /> مفيش طلبات مستنية.
-            </p>
+            <EmptyState icon={Inbox} title="مفيش طلبات مستنية." description="" />
           )}
           {pending.map((r) => (
-            <div key={r.id} className="rounded-lg border p-3 space-y-2">
+            <div key={r.id} className="rounded-xl border border-border bg-surface p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <span className="font-medium">{r.userName}</span>
-                  <span className="text-xs mr-2 rounded-full bg-muted px-2 py-0.5">
+                  <span className="text-xs font-semibold ms-2 rounded-full bg-primary/10 text-primary px-2.5 py-0.5">
                     {r.kind === 'appeal' ? 'تظلّم' : 'إجازة'}
                   </span>
                 </div>
-                <span className="text-sm text-muted-foreground font-mono">
+                <bdi className="text-sm text-text-muted font-mono tabular-nums">
                   {r.fromYmd}{r.toYmd !== r.fromYmd ? ` → ${r.toYmd} (${r.dayCount} يوم)` : ''}
-                </span>
+                </bdi>
               </div>
               <p className="text-sm">{r.reason}</p>
               <Input
                 placeholder="ملاحظة للموظف (اختياري)"
                 value={notes[r.id] || ''}
-                onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })}
+                onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })} className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
               />
               {/* السيرفر بيرفض إن حد يقرّر على طلبه هو — فمنعرضش زراير بتفشل دايمًا. */}
               {role !== 'admin' ? (
-                <p className="text-sm text-muted-foreground">القرار للأدمن فقط.</p>
+                <p className="text-sm text-text-muted">القرار للأدمن فقط.</p>
               ) : r.userId === user?.uid ? (
-                <p className="text-sm text-muted-foreground">ده طلبك إنت — لازم مدير تاني يقرّر فيه.</p>
+                <p className="text-sm text-text-muted">ده طلبك إنت — لازم مدير تاني يقرّر فيه.</p>
               ) : (
                 <div className="flex gap-2">
-                  <Button size="sm" disabled={busy === r.id} onClick={() => void decide(r.id, 'approved')} className="gap-1.5">
+                  <Button size="sm" disabled={busy === r.id} onClick={() => void decide(r.id, 'approved')} className="gap-1.5 bg-success text-white hover:bg-success/90">
                     {busy === r.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />} موافقة
                   </Button>
-                  <Button size="sm" variant="outline" disabled={busy === r.id} onClick={() => void decide(r.id, 'rejected')} className="gap-1.5">
+                  <Button size="sm" variant="outline" disabled={busy === r.id} onClick={() => void decide(r.id, 'rejected')} className="gap-1.5 border-danger/30 text-danger hover:bg-danger/10">
                     <X className="h-4 w-4" /> رفض
                   </Button>
                 </div>
               )}
             </div>
           ))}
-        </CardContent>
-      </Card>
+        </div>
+      </Section>
 
       {decided.length > 0 && (
-        <Card>
-          <CardHeader><CardTitle className="text-lg">قرارات سابقة</CardTitle></CardHeader>
-          <CardContent className="space-y-2 text-sm">
+        <Section title={<>قرارات سابقة</>} className="min-w-0 rounded-2xl">
+          <div className="space-y-2 text-sm">
             {decided.slice(0, 50).map((r) => (
-              <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 border-b last:border-0 pb-2">
+              <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-border last:border-0 py-2.5">
                 <div className="min-w-0">
                   <span className="font-medium">{r.userName}</span>
-                  <span className="text-muted-foreground text-xs mr-2">
-                    {r.kind === 'appeal' ? 'تظلّم' : 'إجازة'} · {r.fromYmd}{r.toYmd !== r.fromYmd ? ` → ${r.toYmd}` : ''}
+                  <span className="text-text-muted text-xs ms-2">
+                    {r.kind === 'appeal' ? 'تظلّم' : 'إجازة'} · <bdi className="tabular-nums">{r.fromYmd}{r.toYmd !== r.fromYmd ? ` → ${r.toYmd}` : ''}</bdi>
                   </span>
-                  {r.decisionNote && <div className="text-xs text-muted-foreground">{r.decisionNote}</div>}
+                  {r.decisionNote && <div className="text-xs text-text-muted">{r.decisionNote}</div>}
                 </div>
                 <span className={`text-xs rounded-full px-2 py-0.5 ${STATUS_META[r.status].cls}`}>
                   {STATUS_META[r.status].label}
@@ -181,8 +177,8 @@ export default function LeaveRequestsPage() {
                 </span>
               </div>
             ))}
-          </CardContent>
-        </Card>
+          </div>
+        </Section>
       )}
     </div>
   );
