@@ -132,7 +132,8 @@ const retainedChecks = [
   { route: 'attendance/leave', check: 'ATTENDANCE_MANAGER_ROLES.has(op.role)' },
   { route: 'cron/attendance-summary', check: 'TRACKED_ROLES.has(data.role)' },
   { route: 'moderators/attendance', check: 'TRACKED_ROLES.has(data.role)' },
-  { route: 'moderators/live', check: 'TRACKED_ROLES.has(data.role)' },
+  // The live board's snapshot moved to a shared module (also read by Today); its staff scope stays role-based.
+  { route: 'moderators/live', file: 'src/lib/moderators/live-snapshot.ts', check: 'TRACKED_ROLES.has(data.role)' },
   { route: 'moderators/cockpit', check: "op.role === 'admin' ? data : stripPay(data)" },
   { route: 'mcp-oauth/authorize', check: 'isStaticToken(token, result.role)' },
   { route: 'list-templates/seed', check: "if (role !== 'admin')" },
@@ -144,7 +145,7 @@ const retainedChecks = [
   { route: 'admin/reassign-orphaned', check: "if (op.access && !can(op.access, 'settings.users'))" },
   { route: 'cron/ledger-reconcile', check: "request.headers.get('authorization') !== 'Bearer ' + secret" },
 ];
-for (const { route, check } of retainedChecks) {
-  assert.ok(readFileSync('src/app/api/' + route + '/route.ts', 'utf8').includes(check), route + ':retained check');
+for (const { route, check, file } of retainedChecks as { route: string; check: string; file?: string }[]) {
+  assert.ok(readFileSync(file ?? 'src/app/api/' + route + '/route.ts', 'utf8').includes(check), route + ':retained check');
 }
 console.log('✓ ' + new Set(routes.map(({ route }) => route)).size + ' route files / ' + routes.length + ' exact capability role sets');
