@@ -102,7 +102,7 @@ const formatRelativeTime = (date: any) => {
 // دالة لتنسيق المبلغ
 const formatCurrency = (amount: number | null, currency: string = 'EGP') => {
   if (amount === null) return 'غير محدد';
-  return new Intl.NumberFormat('ar-EG', {
+  return new Intl.NumberFormat('ar-EG-u-nu-latn', {
     style: 'currency',
     currency: currency,
     minimumFractionDigits: 0,

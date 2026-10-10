@@ -226,7 +226,7 @@ export default function MonthlyAttendancePage() {
                 <Stat label="مخالفات رد" value={String(row.slaViolations)} />
                 <Stat
                   label="إجمالي الخصم"
-                  value={`${row.amounts.total.toLocaleString('ar-EG')} ج`}
+                  value={`${row.amounts.total.toLocaleString('en-US')} ج`}
                   strong={row.amounts.total > 0}
                 />
               </div>

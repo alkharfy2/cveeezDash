@@ -14,6 +14,7 @@
  * identically to a user comparing them. Only the input control changes.
  */
 
+import { fmtNumber } from '@/components/ds';
 import React, { useEffect, useState } from 'react';
 import { useEditor } from '@/lib/cv-v2/editor/store';
 import type { Profile } from '@/lib/cv-v2';
@@ -233,7 +234,7 @@ export function ImportTextPanel() {
 
                   <div className="flex items-center justify-between text-xs">
                     <span className={charCount > MAX_CHARS ? 'text-red-600 font-semibold' : 'text-muted-foreground'}>
-                      {charCount.toLocaleString(isAr ? 'ar' : 'en')} / {MAX_CHARS.toLocaleString(isAr ? 'ar' : 'en')}
+                      {fmtNumber(charCount)} / {fmtNumber(MAX_CHARS)}
                     </span>
                     <span className="text-muted-foreground">
                       {isAr ? `الحد الأدنى ${MIN_CHARS} حرف` : `Min ${MIN_CHARS} characters`}

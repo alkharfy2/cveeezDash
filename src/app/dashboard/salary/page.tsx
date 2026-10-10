@@ -8,6 +8,7 @@
 //
 // كل الأرقام من `/api/my-earnings` اللي بيستخدم نفس معادلة صفحة المحاسبة بالحرف،
 // فرقم الموظف = رقم المدير دايمًا. مفيش أي حسبة في الملف ده.
+import { fmtNumber } from '@/components/ds';
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUser } from '@/firebase';
@@ -69,7 +70,7 @@ interface SalaryData {
   entries?: Entry[];
 }
 
-const money = (n: number) => `${Math.round(n).toLocaleString('ar-EG')} ج`;
+const money = (n: number) => `${fmtNumber(Math.round(n))} ج`;
 
 export default function SalaryPage() {
   const { user, loading: userLoading } = useUser();

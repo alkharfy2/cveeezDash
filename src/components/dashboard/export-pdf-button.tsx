@@ -129,7 +129,7 @@ export function ExportPDFButton({
               <div style="text-align: center; margin-bottom: 30px; border-bottom: 3px solid #10b981; padding-bottom: 20px;">
                 <h1 style="color: #10b981; font-size: 32px; margin: 0;">Cveezy</h1>
                 <h2 style="color: #333; font-size: 24px; margin: 10px 0;">تقرير العملاء</h2>
-                <p style="color: #666;">إجمالي العملاء: ${clients.length} | إجمالي الإيرادات: ${totalRevenue.toLocaleString('ar-EG')} ج.م</p>
+                <p style="color: #666;">إجمالي العملاء: ${clients.length} | إجمالي الإيرادات: ${totalRevenue.toLocaleString('en-US')} ج.م</p>
               </div>
               <table style="width: 100%; border-collapse: collapse; font-size: 12px;">
                 <thead>
@@ -152,7 +152,7 @@ export function ExportPDFButton({
                       <td style="padding: 10px 8px; text-align: center; border: 1px solid #e5e7eb;">${getTierLabel(c.tier)}</td>
                       <td style="padding: 10px 8px; text-align: center; border: 1px solid #e5e7eb;">${c.totalTasks}</td>
                       <td style="padding: 10px 8px; text-align: center; border: 1px solid #e5e7eb;">${c.completedTasks}</td>
-                      <td style="padding: 10px 8px; text-align: center; border: 1px solid #e5e7eb; color: #059669;">${c.totalSpent.toLocaleString('ar-EG')}</td>
+                      <td style="padding: 10px 8px; text-align: center; border: 1px solid #e5e7eb; color: #059669;">${c.totalSpent.toLocaleString('en-US')}</td>
                     </tr>
                   `).join('')}
                 </tbody>

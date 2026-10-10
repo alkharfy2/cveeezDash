@@ -37,7 +37,7 @@ export function MonthlyRevenueChart({ monthly }: MonthlyRevenueChartProps) {
       <CardHeader>
         <CardTitle>الإيرادات الشهرية</CardTitle>
         <CardDescription>
-          تتبع الإيرادات خلال آخر {monthly.length} أشهر - الإجمالي: {totalRevenue.toLocaleString()} ج.م
+          تتبع الإيرادات خلال آخر {monthly.length} أشهر - الإجمالي: {totalRevenue.toLocaleString('en-US')} ج.م
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -63,7 +63,7 @@ export function MonthlyRevenueChart({ monthly }: MonthlyRevenueChartProps) {
                       <p className="font-semibold mb-2">{payload[0].payload.month}</p>
                       {payload.map((entry, index) => (
                         <p key={index} className="text-sm" style={{ color: entry.color }}>
-                          {entry.name}: {Number(entry.value).toLocaleString()} ج.م
+                          {entry.name}: {Number(entry.value).toLocaleString('en-US')} ج.م
                         </p>
                       ))}
                     </div>

@@ -230,7 +230,7 @@ export function PaymentRemindersPanel() {
             </div>
             <div className="text-center p-3 sm:p-4 rounded-lg bg-blue-50 dark:bg-blue-950">
               <div className="text-xl sm:text-2xl font-bold text-blue-600">
-                {totalOverdue.toLocaleString()}
+                {totalOverdue.toLocaleString('en-US')}
               </div>
               <div className="text-xs sm:text-sm text-blue-600">ج.م متأخر</div>
             </div>
@@ -277,7 +277,7 @@ export function PaymentRemindersPanel() {
                     <div className="flex flex-wrap items-center gap-3 sm:gap-4 mt-2">
                       <div className="flex items-center gap-1 text-xs sm:text-sm">
                         <DollarSign className="h-3 w-3 sm:h-4 sm:w-4" />
-                        <span className="font-semibold">{payment.financialRemaining.toLocaleString()} ج.م</span>
+                        <span className="font-semibold">{payment.financialRemaining.toLocaleString('en-US')} ج.م</span>
                       </div>
                       <div className="text-xs sm:text-sm text-muted-foreground">
                         متأخر {payment.daysOverdue} يوم

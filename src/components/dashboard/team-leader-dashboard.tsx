@@ -1,5 +1,6 @@
 'use client';
 
+import { fmtNumber } from '@/components/ds';
 import React, { useMemo, useState, useEffect } from 'react';
 import { useFirestore, useCollection } from '@/firebase';
 import { collection, query, where, doc, onSnapshot } from 'firebase/firestore';
@@ -338,7 +339,7 @@ export default function TeamLeaderDashboard({ user }: { user: UserType }) {
                 <p className="text-sm font-medium text-muted-foreground">راتب الشهر الحالي</p>
                 <p className="text-2xl sm:text-3xl font-bold mt-2 text-green-700">
                   {currentMonthSalary !== null 
-                    ? `${Math.round(currentMonthSalary).toLocaleString()} جنيه`
+                    ? `${fmtNumber(Math.round(currentMonthSalary))} جنيه`
                     : 'لم يُحسب بعد'}
                 </p>
                 {currentMonthSalary === null && (
@@ -359,7 +360,7 @@ export default function TeamLeaderDashboard({ user }: { user: UserType }) {
                 <p className="text-sm font-medium text-muted-foreground">راتب الشهر السابق</p>
                 <p className="text-2xl sm:text-3xl font-bold mt-2">
                   {previousMonthSalary !== null 
-                    ? `${Math.round(previousMonthSalary).toLocaleString()} جنيه`
+                    ? `${fmtNumber(Math.round(previousMonthSalary))} جنيه`
                     : 'لا توجد بيانات'}
                 </p>
               </div>

@@ -4,7 +4,7 @@ import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { PageHeader } from '@/components/ds';
+import { fmtNumber, PageHeader } from '@/components/ds';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -568,19 +568,19 @@ export default function DailyProfitsPage() {
               <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span>مصروف الإعلان</span>
                 <span className="font-medium">
-                  {currentAdSpend.toLocaleString()} جنيه
+                  {currentAdSpend.toLocaleString('en-US')} جنيه
                 </span>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 text-sm mt-1">
                 <span>+ ضريبة القيمة المضافة (18%)</span>
                 <span className="font-medium">
-                  {Math.round(currentAdSpend * 0.18).toLocaleString()} جنيه
+                  {fmtNumber(Math.round(currentAdSpend * 0.18))} جنيه
                 </span>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 text-sm mt-2 pt-2 border-t border-border">
                 <span className="font-bold">إجمالي المصروف</span>
                 <span className="font-bold text-danger">
-                  {Math.round(stats.adSpendWithVAT).toLocaleString()} جنيه
+                  {fmtNumber(Math.round(stats.adSpendWithVAT))} جنيه
                 </span>
               </div>
             </div>
@@ -597,7 +597,7 @@ export default function DailyProfitsPage() {
               <div>
                 <p className="text-sm text-text-muted">إجمالي الإيراد</p>
                 <p className="text-2xl tabular-nums font-bold mt-1">
-                  {stats.totalRevenue.toLocaleString()}
+                  {stats.totalRevenue.toLocaleString('en-US')}
                 </p>
                 <p className="text-xs text-text-muted">جنيه</p>
               </div>
@@ -615,7 +615,7 @@ export default function DailyProfitsPage() {
               <div>
                 <p className="text-sm text-text-muted">مصروف الإعلان</p>
                 <p className="text-2xl tabular-nums font-bold mt-1 text-danger">
-                  {Math.round(stats.adSpendWithVAT).toLocaleString()}
+                  {fmtNumber(Math.round(stats.adSpendWithVAT))}
                 </p>
                 <p className="text-xs text-text-muted">شامل الضريبة</p>
               </div>
@@ -635,7 +635,7 @@ export default function DailyProfitsPage() {
                   {stats.isLoss ? 'صافي الخسارة' : 'صافي الربح'}
                 </p>
                 <p className={`text-2xl tabular-nums font-bold mt-1 ${stats.isLoss ? 'text-danger' : 'text-success'} `}>
-                  {stats.isLoss ? '-' : ''}{Math.abs(Math.round(stats.netProfit)).toLocaleString()}
+                  {stats.isLoss ? '-' : ''}{fmtNumber(Math.abs(Math.round(stats.netProfit)))}
                 </p>
                 <p className="text-xs text-text-muted">جنيه</p>
               </div>
@@ -677,7 +677,7 @@ export default function DailyProfitsPage() {
                   نسبة المودريتور
                 </p>
                 <p className="text-2xl tabular-nums font-bold mt-1 text-warning">
-                  {Math.round(stats.moderatorShare).toLocaleString()}
+                  {fmtNumber(Math.round(stats.moderatorShare))}
                 </p>
                 <p className="text-xs text-text-muted">بنسبة كل مودريتور الفعلية — نفس حساب المحاسبة</p>
               </div>
@@ -698,7 +698,7 @@ export default function DailyProfitsPage() {
                   نسبة المصمم
                 </p>
                 <p className="text-2xl tabular-nums font-bold mt-1 text-primary">
-                  {Math.round(stats.designerShare).toLocaleString()}
+                  {fmtNumber(Math.round(stats.designerShare))}
                 </p>
                 <p className="text-xs text-text-muted">بنسبة كل مصمم الفعلية — نفس حساب المحاسبة</p>
               </div>
@@ -719,13 +719,13 @@ export default function DailyProfitsPage() {
                   {stats.isLoss ? 'خسارة المالك' : 'ربح المالك'}
                 </p>
                 <p className={`text-2xl tabular-nums font-bold mt-1 ${stats.isLoss ? 'text-danger' : 'text-success'} `}>
-                  {stats.isLoss ? '-' : ''}{Math.abs(Math.round(stats.ownerProfit)).toLocaleString()}
+                  {stats.isLoss ? '-' : ''}{fmtNumber(Math.abs(Math.round(stats.ownerProfit)))}
                 </p>
                 <p className="text-xs text-text-muted">
                   {stats.isLoss
                     ? 'الخسارة الكاملة'
                     : stats.includeFixedSalaries
-                      ? `الصافي بعد الأنصبة الفعلية${stats.fixedSalariesTotal > 0 ? ` والمرتبات الثابتة (${Math.round(stats.fixedSalariesTotal).toLocaleString()})` : ''}`
+                      ? `الصافي بعد الأنصبة الفعلية${stats.fixedSalariesTotal > 0 ? ` والمرتبات الثابتة (${fmtNumber(Math.round(stats.fixedSalariesTotal))})` : ''}`
                       : 'الصافي بعد الأنصبة الفعلية — غير شامل المرتبات الثابتة (شهرية)'}
                 </p>
               </div>
@@ -767,7 +767,7 @@ export default function DailyProfitsPage() {
                     <TableCell className="py-3 px-4 text-text border-border tabular-nums text-sm font-medium">{item.method}</TableCell>
                     <TableCell className="py-3 px-4 text-text border-border tabular-nums text-sm text-center">{item.count}</TableCell>
                     <TableCell className="py-3 px-4 text-text border-border tabular-nums text-sm text-end font-bold">
-                      {Math.round(item.amount).toLocaleString()} جنيه
+                      {fmtNumber(Math.round(item.amount))} جنيه
                     </TableCell>
                   </TableRow>
                 ))}
@@ -778,7 +778,7 @@ export default function DailyProfitsPage() {
                     {paymentBreakdown.reduce((sum, item) => sum + item.count, 0)}
                   </TableCell>
                   <TableCell className="py-3 px-4 text-text border-border tabular-nums text-sm text-end">
-                    {stats.totalRevenue.toLocaleString()} جنيه
+                    {stats.totalRevenue.toLocaleString('en-US')} جنيه
                   </TableCell>
                 </TableRow>
               </TableBody>
@@ -801,7 +801,7 @@ export default function DailyProfitsPage() {
             <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-border">
               <span className="text-text-muted">إجمالي الإيراد</span>
               <span className="font-bold text-success">
-                +{stats.totalRevenue.toLocaleString()} جنيه
+                +{stats.totalRevenue.toLocaleString('en-US')} جنيه
               </span>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-border">
@@ -809,7 +809,7 @@ export default function DailyProfitsPage() {
                 مصروف الإعلان (شامل 18% ضريبة)
               </span>
               <span className="font-bold text-danger">
-                -{Math.round(stats.adSpendWithVAT).toLocaleString()} جنيه
+                -{fmtNumber(Math.round(stats.adSpendWithVAT))} جنيه
               </span>
             </div>
             <div className={`flex flex-wrap items-center justify-between gap-2 py-2 border-b border-border ${stats.isLoss ? 'bg-surface -mx-3 px-3 rounded' : ''} `}>
@@ -817,19 +817,19 @@ export default function DailyProfitsPage() {
                 {stats.isLoss ? 'صافي الخسارة' : 'صافي الربح'}
               </span>
               <span className={`font-bold ${stats.isLoss ? 'text-danger' : 'text-success'} `}>
-                {stats.isLoss ? '-' : ''}{Math.abs(Math.round(stats.netProfit)).toLocaleString()} جنيه
+                {stats.isLoss ? '-' : ''}{fmtNumber(Math.abs(Math.round(stats.netProfit)))} جنيه
               </span>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-border ps-4">
               <span className="text-text-muted">← نسبة المودريتور (20%)</span>
               <span className="font-medium text-warning">
-                {Math.round(stats.moderatorShare).toLocaleString()} جنيه
+                {fmtNumber(Math.round(stats.moderatorShare))} جنيه
               </span>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2 py-2 border-b border-border ps-4">
               <span className="text-text-muted">← نسبة المصمم (30%)</span>
               <span className="font-medium text-primary">
-                {Math.round(stats.designerShare).toLocaleString()} جنيه
+                {fmtNumber(Math.round(stats.designerShare))} جنيه
               </span>
             </div>
             <div className={`flex flex-wrap items-center justify-between gap-2 py-3 rounded-lg px-3 -mx-3 ${stats.isLoss ? 'bg-surface' : 'bg-surface'} `}>
@@ -837,7 +837,7 @@ export default function DailyProfitsPage() {
                 {stats.isLoss ? '← خسارة المالك' : '← ربح المالك (50%)'}
               </span>
               <span className={`font-bold text-xl tabular-nums ${stats.isLoss ? 'text-danger' : 'text-success'} `}>
-                {stats.isLoss ? '-' : ''}{Math.abs(Math.round(stats.ownerProfit)).toLocaleString()} جنيه
+                {stats.isLoss ? '-' : ''}{fmtNumber(Math.abs(Math.round(stats.ownerProfit)))} جنيه
               </span>
             </div>
           </div>
