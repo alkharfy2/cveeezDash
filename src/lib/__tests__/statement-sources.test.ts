@@ -28,8 +28,8 @@ const data: Record<string, Row[]> = {
   ],
   pr_contacts: [{ id: 'pr', createdBy: 'mod', entityKey: 'school', contactedAt: time, agreement: { status: 'approved', decidedAt: time } }],
   kpi_daily: [
-    { id: 'd1', ymd: '2026-10-12', cycleKey: '2026-10', uid: 'mod', customers: ['whatsapp_conversations__customer'], firstReplies: { count: 1, sumSec: 80, buckets: [] }, activeMinutes: 300, lateStartMinutes: 10, replyDelayMinutes: 0 },
-    { id: 'd2', ymd: '2026-10-13', cycleKey: '2026-10', uid: 'mod', customers: ['whatsapp_conversations__customer'], firstReplies: { count: 3, sumSec: 360, buckets: [] }, activeMinutes: 300, lateStartMinutes: 500, replyDelayMinutes: 300 },
+    { id: 'd1', ymd: '2026-10-12', cycleKey: '2026-10', uid: 'mod', customers: ['whatsapp_messages__customer'], firstReplies: { count: 1, sumSec: 80, buckets: [] }, activeMinutes: 300, lateStartMinutes: 10, replyDelayMinutes: 0 },
+    { id: 'd2', ymd: '2026-10-13', cycleKey: '2026-10', uid: 'mod', customers: ['whatsapp_messages__customer'], firstReplies: { count: 3, sumSec: 360, buckets: [] }, activeMinutes: 300, lateStartMinutes: 500, replyDelayMinutes: 300 },
   ],
   payroll_entries: [
     { id: 'bonus', userId: 'mod', monthKey: '2026-10', type: 'bonus', amount: 100 },
@@ -118,7 +118,7 @@ async function main() {
   assert.equal(result.attendance.totals.earlyLeaveMinutes, 120);
   assert.ok(result.attendance.totals.hoursShortfallDays > 0);
   assert.equal(result.attendance.days[0].autoCheckout, true);
-  assert.equal(result.payroll.timeDeductionDays, 2);
+  assert.equal(result.payroll.timeDeductionDays, 1); // One present day missing KPI evidence; other present day met target. Absence excluded.
   assert.equal(result.payroll.adShare, 0);
   assert.equal(typeof result.payroll.finalSalary, 'number');
   assert.deepEqual(result.payroll.missing, []);
@@ -197,6 +197,12 @@ async function main() {
   const manualCourseStatement = await moduleMock.exports.statementSources('2026-10', 'mod');
   assert.equal(manualCourseStatement.kpi.rows.find((r: Row) => r.name === 'الكورسات')?.value, 3);
   assert.equal(manualCourseStatement.kpi.rows.find((r: Row) => r.name === 'الكورسات')?.source, 'manual');
+  // Ensure conversion is credited by an order alone against existing message-collection keys.
+  for (const task of data.tasks) task.conversationId = undefined;
+  moduleMock.exports.invalidateStatementCycle();
+  const orderConversion = await moduleMock.exports.statementSources('2026-10', 'mod');
+  assert.equal(orderConversion.inputs.customers, 1);
+  assert.equal(orderConversion.inputs.boughtCustomers, 1);
   console.log('Statement sources passed: cycle evidence, mean, union, flags, manual/default settings and dated refunds');
 }
 void main().catch(error => {

@@ -52,7 +52,7 @@ export function TodayDashboard({ uid }: { uid: string }) {
     {!data && !error && <p role="status">جاري تحميل ملخص اليوم…</p>}
     {data && <>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4 md:gap-6">
-        <StatCard variant="violet" label="محادثات مستنية ردّ (آخر 24 ساعة)" value={failed('waiting') ? unavailable : data.waiting} icon={<MessageSquare className="h-5 w-5" />} footer={<>أقدم انتظار {failed('oldest') ? unavailable : <DurationText seconds={data.oldestWaitSec} />}</>} />
+        <StatCard variant="violet" label="محادثات مستنية ردّ (آخر 24 ساعة)" value={failed('waiting') ? unavailable : data.waiting} icon={<MessageSquare className="h-5 w-5" />} footer={<><div>أقدم انتظار {failed('oldest') ? unavailable : <DurationText seconds={data.oldestWaitSec} />}</div><div>مستنية أكتر من 24 ساعة: {failed('olderWaiting') ? unavailable : fmtNumber(data.olderWaiting)}</div>{team && <div>مش متوزعة: {failed('unassigned') ? unavailable : fmtNumber(data.unassigned ?? 0)}</div>}</>} />
         <StatCard variant="emerald" label="محصّل النهارده" value={failed('money') ? unavailable : data.collectedToday == null ? '—' : data.collectedToday.toLocaleString('en-US') + ' ج'} icon={<Wallet className="h-5 w-5" />} />
         <StatCard variant="orange" label="متوسط أول رد" value={failed('daily') ? unavailable : data.firstReplyMeanSec == null ? '—' : Math.floor(data.firstReplyMeanSec / 60) + ':' + String(Math.round(data.firstReplyMeanSec) % 60).padStart(2, '0')} icon={<Clock className="h-5 w-5" />} />
         <StatCard variant="yellow" label={team ? 'مودريتورز أونلاين' : 'باقي في الدورة'} value={team ? failed('people') ? unavailable : data.online ?? '—' : data.cycle.daysLeft + ' يوم'} icon={<Users className="h-5 w-5" />} />
@@ -107,7 +107,7 @@ export function TodayDashboard({ uid }: { uid: string }) {
           <div className="flex justify-end gap-1 text-xs text-text-muted">أقل <span className="h-3 w-3 rounded bg-violet-200" /><span className="h-3 w-3 rounded bg-violet-400" /><span className="h-3 w-3 rounded bg-violet-600" /> أكثر</div></>}
         </Section>
         <div className="flex flex-col gap-6">
-          {team && <Section title="مستنية مع الذكاء الاصطناعي" className={panel}><div className="flex items-center justify-between"><p className="text-3xl font-bold">{failed('aiWaiting') ? unavailable : data.aiWaiting ?? '—'}</p><Bot className="text-primary" /></div><Link href="/dashboard/whatsapp" className="text-sm text-primary">افتح الإنبوكس <ArrowLeft className="inline h-4 w-4" /></Link></Section>}
+          {team && <Section title="مستنية مع الذكاء الاصطناعي" className={panel}><div className="flex items-center justify-between"><p className="text-3xl font-bold">{failed('aiWaiting') ? unavailable : data.aiWaiting == null ? '—' : fmtNumber(data.aiWaiting)}</p><Bot className="text-primary" /></div><Link href="/dashboard/whatsapp" className="text-sm text-primary">افتح الإنبوكس <ArrowLeft className="inline h-4 w-4" /></Link></Section>}
           <Section title="مؤشر الأداء" className={panel + ' flex-1'}>
             {failed('scores') ? <p>{unavailable}</p> : <svg viewBox="0 0 100 60" className="mx-auto mt-6 w-56 max-w-full" role="img" aria-label={'مؤشر الأداء: ' + (data.cycle.score ?? 'غير متاح')}>
               <path d="M10 50 A40 40 0 0 1 90 50" fill="none" className="stroke-slate-100 dark:stroke-slate-800" strokeWidth="8" strokeLinecap="round" />

@@ -495,16 +495,20 @@ export async function updateOrder(id: string, raw: unknown, op: Operator) {
     ok: true
   };
 }
-export async function credentials(id: string, op: Operator) {
-  const { o } = await readableOrder(id, op);
-  if (!can(op.access ?? op, 'orders.manageStatus') && o.createdBy !== op.uid) {
+export async function credentials(id: string, op: Operator, deps = {
+  readOrder: readableOrder,
+  db: getAdminDb,
+  audit: recordAudit,
+}) {
+  const { o } = await deps.readOrder(id, op);
+  if (op.role !== 'admin' && o.createdBy !== op.uid) {
     throw new ApiError('بيانات الدخول للمدير أو المنشئ فقط', 403);
   }
-  const data = (await getAdminDb().collection('service_credentials').doc(id).get()).data();
+  const data = (await deps.db().collection('service_credentials').doc(id).get()).data();
   if (!data) {
     throw new ApiError('لا توجد بيانات دخول', 404);
   }
-  await recordAudit({
+  await deps.audit({
     action: 'orders.credentials.read',
     actorUid: op.uid,
     actorName: op.name,

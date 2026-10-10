@@ -5,7 +5,7 @@ import { voidPayrollEntryFields, isLivePayrollEntry } from '../../payroll';
 import { usesPolicy4 } from '../policy';
 import { cycleBounds } from '../cycle';
 import { documentId } from './refunds';
-import { assertCycleWritable } from './cycle-store';
+
 export const approvalSchema = z.object({ cycleKey: z.string(), uid: documentId, versionId: documentId });
 export function payrollLines(p: DocumentData) {
   if (p.missing?.length || typeof p.finalSalary !== 'number') throw new RangeError('Incomplete statement');
@@ -31,29 +31,41 @@ export async function approveStatement(db: Firestore, raw: unknown, owner: Opera
   const root = db.collection('payroll_statements').doc(cycleKey + '__' + uid);
   const version = root.collection('versions').doc(versionId);
   return db.runTransaction(async tx => {
-    await assertCycleWritable(tx, db, cycleKey);
+    const cycleRef = db.collection('kpi_cycle').doc(cycleKey);
+    const cycle = (await tx.get(cycleRef)).data();
+    if (cycle?.state === 'closing') throw new RangeError('جارٍ قفل الدورة؛ انتظري انتهاء القفل قبل الاعتماد');
+    const closed = cycle?.state === 'closed';
+    // Read the exact frozen employee snapshot under the transaction's cycle-state fence.
+    const frozenVersion = closed ? cycleRef.collection('versions').doc(cycle!.versionId) : undefined;
+    const frozenPolicy = frozenVersion ? (await tx.get(frozenVersion)).data()?.moderators?.find((m: DocumentData) => m.uid === uid)?.payrollPolicyVersion : undefined;
+    const frozen = frozenVersion ? (await tx.get(frozenVersion.collection('employees').doc(uid))).data()?.statement : undefined;
+    if (closed && !frozen) throw new RangeError('الموظفة غير موجودة في نسخة الدورة المقفولة');
     const user = (await tx.get(db.collection('users').doc(uid))).data();
-    if (!user || !usesPolicy4(user, cycleKey)) throw new RangeError('User is not on policy 4 for this cycle');
+    if (closed ? frozenPolicy !== 4 : !user || !usesPolicy4(user, cycleKey)) throw new RangeError('User is not on policy 4 for this cycle');
     const current = (await tx.get(root)).data();
     const saved = (await tx.get(version)).data();
-    const history = await tx.get(db.collection('payroll_statements').where('uid', '==', uid).where('approved', '==', true));
+    const history = await tx.get(db.collection('payroll_statements').where('uid', '==', uid).where('approved', '==', true).limit(501));
+    if (history.docs.length > 500) throw new RangeError('سجل الاعتماد تجاوز حد القراءة');
     if (history.docs.some(d => d.data().cycleKey > cycleKey)) throw new RangeError('A later cycle is approved; earlier carry is locked');
     if (saved?.approved === true) {
       if (current?.approvedVersionId !== versionId) throw new RangeError('Superseded version');
       return { ok: true, versionId, preview: false, missing: [], alreadyApproved: true };
     }
-    const snapshot = computed ?? saved?.snapshot;
+    if (!computed && !saved) throw new RangeError('Statement version not found');
+    const snapshot = closed ? frozen : computed ?? saved?.snapshot;
     if (!snapshot || snapshot.cycle !== cycleKey || snapshot.uid !== uid) throw new RangeError('Statement version not found or mismatched');
-    if (fresh && JSON.stringify([snapshot.payroll, snapshot.sales, snapshot.refundRows, snapshot.previousApprovedVersionId, snapshot.kpi, snapshot.inputs, snapshot.policyVersionId]) !== JSON.stringify([fresh.payroll, fresh.sales, fresh.refundRows, fresh.previousApprovedVersionId, fresh.kpi, fresh.inputs, fresh.policyVersionId])) {
+    if (!closed && fresh && JSON.stringify([snapshot.payroll, snapshot.sales, snapshot.refundRows, snapshot.previousApprovedVersionId, snapshot.kpi, snapshot.inputs, snapshot.policyVersionId]) !== JSON.stringify([fresh.payroll, fresh.sales, fresh.refundRows, fresh.previousApprovedVersionId, fresh.kpi, fresh.inputs, fresh.policyVersionId])) {
       throw new RangeError('Statement evidence changed; regenerate statement');
     }
-    const cycleRefunds = await tx.get(db.collection('refunds').where('appliesToCycle', '==', cycleKey));
+    const cycleRefunds = closed ? { docs: [] } : await tx.get(db.collection('refunds').where('appliesToCycle', '==', cycleKey).limit(20001));
+    if (cycleRefunds.docs.length > 20000) throw new RangeError('الاستردادات تجاوزت حد القراءة');
     const activeRefunds = cycleRefunds.docs.map(d => ({ id: d.id, ...d.data() })).filter((r: DocumentData) => r.voided !== true && r.closerUid === uid);
-    if (JSON.stringify(activeRefunds) !== JSON.stringify(snapshot.refundRows ?? [])) throw new RangeError('Refund evidence changed; regenerate statement');
+    if (!closed && JSON.stringify(activeRefunds) !== JSON.stringify(snapshot.refundRows ?? [])) throw new RangeError('Refund evidence changed; regenerate statement');
     const previous = history.docs.map(d => d.data()).filter(d => d.cycleKey < cycleKey).sort((a, b) => b.cycleKey.localeCompare(a.cycleKey))[0];
-    if ((snapshot.previousApprovedVersionId ?? null) !== (previous?.approvedVersionId ?? null)) throw new RangeError('Previous carry changed; regenerate statement');
+    if (!closed && (snapshot.previousApprovedVersionId ?? null) !== (previous?.approvedVersionId ?? null)) throw new RangeError('Previous carry changed; regenerate statement');
     const lines = payrollLines(snapshot.payroll);
-    const entries = await tx.get(db.collection('payroll_entries').where('userId', '==', uid));
+    const entries = await tx.get(db.collection('payroll_entries').where('userId', '==', uid).limit(20001));
+    if (entries.docs.length > 20000) throw new RangeError('قيود المرتب تجاوزت حد القراءة');
     const now = Timestamp.now();
     const prefix = 'v4_' + cycleKey + '_' + uid + '_';
     for (const entry of entries.docs) {

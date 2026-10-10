@@ -81,9 +81,9 @@ async function loadMoney(db: Firestore, load: Load, cycle: Bounds, day: Bounds, 
 // 7 days × every staff member with activity + the team rows. 71 was hit on a normal day (≈10 people × 7),
 // which made first reply «—» for everyone; the cap only guards a runaway read.
 const DAILY_CAP = 200;
-// Expected admin cold Today read: ~205 billed reads = ≈80 daily (cap 200) + 16 statements + 4 oldest
+// Expected admin cold Today read: ~209 billed reads = ≈80 daily (cap 200) + 16 statements + 4 oldest
 // + 1 reconciliation + 1 auth + ~80 money/strip docs (e.g. 30 orders, 5 cancelled,
-// 5 duplicate candidates, 40 tasks today) + ~22 count/aggregate minimum charges.
+// 5 duplicate candidates, 40 tasks today) + ~26 count/aggregate minimum charges.
 // Presence/names reuse the live board's users cache + presence listener (no activities listener):
 // a cold process pays ~20 user docs + ~20 presence docs + 1 cached shift-config doc once.
 // Hard document caps exceed the expected estimate: 200 + 16 + 4 + 1 + 3*151
@@ -104,16 +104,17 @@ export async function loadToday(db: Firestore, viewer: Operator, now: number, de
     const human = team
       ? base.where('assignedModerator', 'not-in', ['AI', '']).where('assignedToAi', '==', false)
       : base.where('assignedModerator', '==', viewer.uid).where('assignedToAi', '==', false);
-    // «Waiting now» = inbound inside the last 24h; older unanswered threads are history, not today's queue.
+    // Keep older unanswered human threads visible as an independent count.
     const recent = human.where('lastMessageAt', '>=', Timestamp.fromMillis(now - WAITING_WINDOW_MS));
     // not-in excludes null/missing owners; separate AI/unassigned counts avoid human double-counting.
-    const [waiting, oldest, aiAssigned, aiUnassigned] = await Promise.all([
+    const [waiting, older, oldest, aiAssigned, unassigned] = await Promise.all([
       load(collection + ':waiting', () => count(recent), 0),
+      load(collection + ':older', () => count(human.where('lastMessageAt', '<', Timestamp.fromMillis(now - WAITING_WINDOW_MS))), 0),
       load(collection + ':oldest', () => recent.orderBy('lastMessageAt', 'asc').limit(1).get(), null),
       team ? load(collection + ':aiAssigned', () => count(base.where('assignedToAi', '==', true)), 0) : Promise.resolve(0),
-      team ? load(collection + ':aiUnassigned', () => count(base.where('assignedModerator', '==', null).where('assignedToAi', '==', false)), 0) : Promise.resolve(0),
+      team ? load(collection + ':unassigned', () => count(base.where('assignedModerator', '==', null).where('assignedToAi', '==', false)), 0) : Promise.resolve(0),
     ]);
-    return { waiting, oldest: oldest && oldest.docs.length ? moneyMillis(oldest.docs[0].data().lastMessageAt) : null, ai: aiAssigned + aiUnassigned };
+    return { waiting, older, unassigned, oldest: oldest && oldest.docs.length ? moneyMillis(oldest.docs[0].data().lastMessageAt) : null, ai: aiAssigned };
   }));
   let daily: Query = db.collection('kpi_daily').where('ymd', '>=', nextYmd(today, -6)).where('ymd', '<=', today);
   if (uid) daily = daily.where('uid', '==', uid);
@@ -162,7 +163,9 @@ export async function loadToday(db: Firestore, viewer: Operator, now: number, de
   const oldest = waitingRows.map(r => r.oldest).filter((v): v is number => v != null && Number.isFinite(v));
   const payload = aggregateToday({
     now, scope, days: days?.docs.map(d => d.data() as TodayDaily) ?? [], dailyComplete: days != null && days.size < DAILY_CAP,
-    waiting: waitingRows.reduce((s, r) => s + r.waiting, 0), oldestMs: oldest.length ? Math.min(...oldest) : null,
+    waiting: waitingRows.reduce((s, r) => s + r.waiting, 0),
+    olderWaiting: waitingRows.reduce((s, r) => s + r.older, 0),
+    unassigned: team ? waitingRows.reduce((s, r) => s + r.unassigned, 0) : null, oldestMs: oldest.length ? Math.min(...oldest) : null,
     online: snapshot ? snapshot.rows.filter(row => ['online', 'idle'].includes(classifyTodayPresence(row, now))).length : null,
     aiWaiting: team ? waitingRows.reduce((s, r) => s + r.ai, 0) : null,
     collectedToday: money.today,
@@ -181,7 +184,8 @@ export async function loadToday(db: Firestore, viewer: Operator, now: number, de
     ...sources,
     waiting: combine(CONVERSATIONS.map(c => c + ':waiting')),
     oldest: combine(CONVERSATIONS.map(c => c + ':oldest')),
-    ...(team ? { aiWaiting: combine(CONVERSATIONS.flatMap(c => [c + ':aiAssigned', c + ':aiUnassigned'])) } : {}),
+    olderWaiting: combine(CONVERSATIONS.map(c => c + ':older')),
+    ...(team ? { aiWaiting: combine(CONVERSATIONS.map(c => c + ':aiAssigned')), unassigned: combine(CONVERSATIONS.map(c => c + ':unassigned')) } : {}),
     money: combine(['tasks', 'orders', 'tasks:today', 'tasks:cancelled', 'tasks:duplicates']),
     ...(team ? { strip: days != null && days.size >= DAILY_CAP ? { available: false, reason: 'read_cap' } : combine(['strip', 'daily', 'people', 'orders']), ranking: cards != null && cards.size >= 16
       ? { available: false, reason: 'read_cap' } : combine(['scores']) }

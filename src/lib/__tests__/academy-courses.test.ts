@@ -6,8 +6,8 @@ import { assessmentManager } from '../kpi/assessments';
 import { recordCourseResult } from '../kpi/server/course-assessment';
 
 const courses = [
-  { id: 'active', active: true },
-  { id: 'inactive', active: false },
+  { id: 'active', active: true, archivedAt: null },
+  { id: 'inactive', active: false, archivedAt: null },
   { id: 'archived', active: true, archivedAt: true },
 ];
 const rows = courses.flatMap(c => ['own', 'other'].map(uid => ({ courseId: c.id, uid })));
@@ -16,12 +16,13 @@ const filtersRead: [string, unknown][][] = [];
 const wrap = (value: any) => ({ id: value.id, data: () => ({ ...value, examDate: { toDate: () => new Date(0) } }) });
 class Query {
   constructor(readonly name: string, readonly filters: [string, unknown][] = []) {}
-  limit() { return this; }
+  limit(cap: number) { assert.ok(cap === 101 || cap === 501 || cap === 201); return this; }
   where(field: string, op: string, value: unknown) {
     assert.equal(op, '==');
     return new Query(this.name, [...this.filters, [field, value]]);
   }
   async get() {
+    if (this.name === 'courses') assert.ok(this.filters.some(([field, value]) => field === 'archivedAt' && value === null), 'Archived courses excluded before the bounded read');
     if (this.name === 'course_results') {
       assert.ok(this.filters.some(([field]) => field === 'courseId'), 'Results must be bounded by listed courses');
       filtersRead.push(this.filters);
@@ -63,6 +64,11 @@ async function main() {
     assert.ok(all.results.every((r: any) => r.courseId !== 'archived'));
     assert.ok(filtersRead.every(filters => !filters.some(([field]) => field === 'uid')));
   }
+  for (let i = 0; i < 110; i++) courses.push({ id: 'archive-' + i, active: true, archivedAt: true });
+  assert.equal((await moduleMock.exports.GET(request)).status, 200, 'Archives do not consume the ceiling');
+  for (let i = 0; i < 100; i++) courses.push({ id: 'extra-' + i, active: true, archivedAt: null });
+  assert.equal((await moduleMock.exports.GET(request)).status, 400, 'Non-archived overflow is explicit');
+  courses.splice(3);
   actor.role = 'moderator';
   actor.access.grants = ['academy.manage'];
   const granted = (await moduleMock.exports.GET(request)).body;

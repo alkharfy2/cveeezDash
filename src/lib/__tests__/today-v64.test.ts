@@ -108,6 +108,7 @@ async function main() {
   type Read = { collection: string; filters: unknown[][]; limit?: number; order: unknown[][]; count?: boolean };
   const reads: Read[] = [];
   const failures = new Set<string>();
+  const countFailures = new Set<string>();
   let stripOverflow = false;
   function query(state: Read) {
     const make = (filters = state.filters, order = state.order, limit = state.limit) => query({ ...state, filters, order, limit });
@@ -116,10 +117,13 @@ async function main() {
       if (typeof field !== 'string' || state.collection === 'kpi_daily' && field === 'uid') return true;
       const actual = value(d[field]), wanted = value(expected);
       return op === '==' ? actual === wanted : op === '>=' ? actual >= wanted : op === '<=' ? actual <= wanted
-        : op === '<' ? actual < wanted : op === 'in' ? (wanted as unknown[]).includes(actual) : true;
+        : op === '<' ? actual < wanted : op === 'not-in' ? actual != null && !(wanted as unknown[]).includes(actual) : op === 'in' ? (wanted as unknown[]).includes(actual) : true;
     }));
     const record = (count = false) => {
-      if (failures.has(state.collection)) throw new Error('expected source failure');
+      const source = state.filters.some(f => f[0] === 'lastMessageAt' && f[1] === '<') ? 'olderWaiting'
+        : state.filters.some(f => f[0] === 'assignedModerator' && f[2] === null) ? 'unassigned'
+        : state.filters.some(f => f[0] === 'assignedToAi' && f[2] === true) ? 'aiWaiting' : 'waiting';
+      if (failures.has(state.collection) || count && countFailures.has(source)) throw new Error('expected source failure');
       reads.push({ ...state, count });
     };
     return {
@@ -181,9 +185,31 @@ async function main() {
   assert.equal(statementCollected(tasks, orders, bounds, 'me'), 123);
   assert.equal(statementCollected(tasks, orders, bounds, 'colleague-alpha'), 500);
 
+  const windowStart = now - 86400000;
+  data.whatsapp_conversations = [
+    { status: 'active', lastMessageDirection: 'inbound', assignedModerator: 'me', assignedToAi: false, lastMessageAt: windowStart },
+    { status: 'active', lastMessageDirection: 'inbound', assignedModerator: 'me', assignedToAi: false, lastMessageAt: windowStart - 1 },
+    { status: 'active', lastMessageDirection: 'inbound', assignedModerator: 'colleague-alpha', assignedToAi: false, lastMessageAt: windowStart - 2 },
+    { status: 'active', lastMessageDirection: 'inbound', assignedModerator: null, assignedToAi: false, lastMessageAt: now },
+    { status: 'active', lastMessageDirection: 'inbound', assignedModerator: 'me', assignedToAi: true, lastMessageAt: now },
+    { status: 'closed', lastMessageDirection: 'inbound', assignedModerator: 'me', assignedToAi: false, lastMessageAt: windowStart - 3 },
+    { status: 'active', lastMessageDirection: 'outbound', assignedModerator: 'me', assignedToAi: false, lastMessageAt: windowStart - 4 },
+  ];
+  const waitingTeam = await loadToday(db as never, admin, now, deps);
+  assert.deepEqual([waitingTeam.waiting, waitingTeam.olderWaiting, waitingTeam.unassigned, waitingTeam.aiWaiting], [1, 2, 1, 1]);
+  const waitingOwn = await loadToday(db as never, viewer, now, deps);
+  assert.deepEqual([waitingOwn.waiting, waitingOwn.olderWaiting, waitingOwn.unassigned, waitingOwn.aiWaiting], [1, 1, null, null]);
   const savedError = console.error;
   console.error = () => {};
   try {
+    for (const source of ['olderWaiting', 'unassigned', 'aiWaiting']) {
+      countFailures.add(source);
+      const isolated = await loadToday(db as never, admin, now, deps);
+      assert.equal(isolated.sources[source].available, false);
+      for (const other of ['waiting', 'olderWaiting', 'unassigned', 'aiWaiting'].filter(s => s !== source))
+        assert.equal(isolated.sources[other].available, true);
+      countFailures.clear();
+    }
     failures.add('shift_swaps');
     const partial = await loadToday(db as never, viewer, now, deps);
     assert.equal(partial.sources.pendingSwaps.available, false);

@@ -36,6 +36,7 @@ class MemoryDb {
 }
 class Ref {
   constructor(public db: MemoryDb, public path: string, public isDoc: boolean, public filters: [string, unknown][] = []) {}
+  limit() { return this; }
   get id() { return this.path.split('/').at(-1)!; }
   doc(id = 'auto' + ++this.db.seq) { return new Ref(this.db, this.path + '/' + id, true); }
   collection(name: string) { return new Ref(this.db, this.path + '/' + name, false); }
@@ -143,6 +144,28 @@ async function main() {
   p.data.set('refunds/stale', { ...p.data.get('refunds/stale'), voided: true });
   p.data.set('payroll_statements/2026-11__employee', { uid: 'employee', cycleKey: '2026-11', approved: true, approvedVersionId: 'later' });
   await assert.rejects(approveStatement(p.asFirestore(), { cycleKey: cycle, uid: 'employee', versionId: 'locked' }, owner, snapshot), /later cycle/);
+
+  const frozenDb = new MemoryDb();
+  const frozenSnapshot = { ...snapshot, refundRows: [{ id: 'frozen-refund', amount: 1 }], payroll: updated.payroll };
+  frozenDb.data.set('kpi_cycle/' + cycle, { state: 'closed', versionId: 'close1' });
+  frozenDb.data.set('kpi_cycle/' + cycle + '/versions/close1', { moderators: [{ uid: 'employee', payrollPolicyVersion: 4 }] });
+  frozenDb.data.set('kpi_cycle/' + cycle + '/versions/close1/employees/employee', { statement: frozenSnapshot });
+  // Current user policy, refunds and calculations have changed after closing.
+  frozenDb.data.set('users/employee', { payrollPolicyVersion: 3 });
+  frozenDb.data.set('refunds/new', { appliesToCycle: cycle, closerUid: 'employee', amount: 999 });
+  await approveStatement(frozenDb.asFirestore(), { cycleKey: cycle, uid: 'employee', versionId: 'frozen' }, owner, snapshot, snapshot);
+  assert.deepEqual(frozenDb.data.get('payroll_statements/' + cycle + '__employee')!.snapshot, frozenSnapshot);
+  assert.deepEqual(frozenDb.data.get('payroll_entries/v4_' + cycle + '_employee_base_salary')!.approvedPayroll, frozenSnapshot.payroll);
+  // The saved-version route must also approve the frozen snapshot, not an old saved preview.
+  frozenDb.data.set('payroll_statements/' + cycle + '__employee/versions/preview', { snapshot });
+  await approveStatement(frozenDb.asFirestore(), { cycleKey: cycle, uid: 'employee', versionId: 'preview' }, owner, undefined, snapshot);
+  assert.deepEqual(frozenDb.data.get('payroll_statements/' + cycle + '__employee/versions/preview')!.snapshot, frozenSnapshot);
+  frozenDb.data.set('kpi_cycle/' + cycle, { state: 'closing' });
+  const commitsBefore = frozenDb.commits.length;
+  await assert.rejects(approveStatement(frozenDb.asFirestore(), { cycleKey: cycle, uid: 'employee', versionId: 'blocked' }, owner, snapshot), /جارٍ قفل/);
+  assert.equal(frozenDb.commits.length, commitsBefore);
+  frozenDb.data.set('kpi_cycle/' + cycle, { state: 'closed', versionId: 'missing' });
+  await assert.rejects(approveStatement(frozenDb.asFirestore(), { cycleKey: cycle, uid: 'employee', versionId: 'missing' }, owner, snapshot), /غير موجودة/);
 
   const guard = createCapabilityGuard({ verifyToken: async () => ({ uid: 'token-user' }), loadUser: async () => ({ role: 'admin', name: 'Owner' }) });
   for (const cap of ['kpi.refund', 'kpi.statement.approve']) {

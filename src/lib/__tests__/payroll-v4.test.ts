@@ -13,9 +13,17 @@ assert.equal(result.dayValue, 115.38);
 assert.equal(result.adShare, 1000);
 assert.equal(result.netProfit, 38820);
 assert.equal(result.commission, 1164.6);
-assert.equal(result.timeDeductionDays, 2);
+assert.equal(result.timeDeductionDays, 1);
 // Monetary components use the worked example cent-rounding convention.
-assert.equal(result.finalSalary, 5041.53);
+// §5.3 excludes the overlapping 200 late-start minutes: 350 - 200 = 150,
+// so the worked example has one lateness day and zero shortfall days (+115.38).
+assert.equal(result.finalSalary, 5156.91);
+assert.equal(payrollV4({ ...input, lateStartMinutes: 300, targetActive: 600, activeMinutes: 300 }).timeDeductionDays, 1);
+const timeDay = { lateStartMinutes: 300, replyDelayMinutes: 600, targetActive: 900, activeMinutes: 0 };
+assert.equal(payrollV4({ ...input, timeDays: [timeDay] }).timeDeductionDays, 1, 'per-day cap');
+assert.equal(payrollV4({ ...input, timeDays: [timeDay, { ...timeDay, absent: true }], absenceDays: 1 }).timeDeductionDays, 1, 'absent day excluded');
+assert.equal(payrollV4({ ...input, timeDays: [{ ...timeDay, absent: true }], absenceDays: 1 }).absenceDeductionDays, 2);
+assert.equal(payrollV4({ ...input, timeDays: [{ ...timeDay, lateStartMinutes: 300, replyDelayMinutes: 0, targetActive: 600, activeMinutes: 300 }, { ...timeDay, lateStartMinutes: 0, replyDelayMinutes: 0, targetActive: 300, activeMinutes: 600 }] }).timeDeductionDays, 1, 'extra activity on another day cannot erase deduction');
 assert.deepEqual([0, 1, 3].map(absenceDeductionDays), [0, 2, 10]);
 assert.equal(payrollV4({ ...input, lateStartMinutes: 999999, activeMinutes: 0, presentDays: 3 }).timeDeductionDays, 3);
 assert.equal(payrollV4({ ...input, collected: 100, totalCollected: 100, adSpend: 10000 }).commission, 0);

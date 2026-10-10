@@ -26,7 +26,7 @@ const PATCH = (request: { json: () => Promise<any> }) => request.json().then(bod
 }));
 const request = (body: Record<string, unknown>) => ({ json: async () => ({ conversationId: 'c', moderatorId: 'new', moderatorName: 'New', ...body }) });
 async function main() {
-  docs.set('users/new', { role: 'moderator', allowedBrands: ['cveeez'] });
+  docs.set('users/new', { role: 'moderator', isActive: true, allowedBrands: ['cveeez'] });
   docs.set('whatsapp_conversations/c', { assignedModerator: 'old', assignedModeratorName: 'Old', ownerLocked: true, ownerModerator: 'old', ownerModeratorName: 'Old' });
   let response = await PATCH(request({ action: 'transfer', transferredBy: 'forged', by: 'forged' }));
   assert.equal(response.status, 200);
@@ -47,6 +47,16 @@ async function main() {
   response = await PATCH(request({ action: 'assign' }));
   assert.equal(response.status, 200);
   assert.equal(docs.get('whatsapp_conversations/c')!.assignedModerator, 'new', 'ordinary assign still writes');
+  for (const action of ['assign', 'transfer']) {
+    for (const target of [{ role: 'moderator', isActive: false }, { role: 'client', isActive: true }, { role: 'designer', isActive: true }]) {
+      docs.set('users/invalid', { ...target, allowedBrands: ['cveeez'] });
+      const before: number = writes;
+      const rejected = await PATCH(request({ action, moderatorId: 'invalid' }));
+      assert.equal(rejected.status, 400);
+      assert.match((await rejected.json()).error, /موظف نشط/);
+      assert.equal(writes, before);
+    }
+  }
   console.log('✓ manual assign writes, transfer is atomic with buyer lock/provenance, management guard and token-derived audit identity');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

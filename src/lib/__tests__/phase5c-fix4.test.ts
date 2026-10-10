@@ -28,7 +28,7 @@ const outbound = { session: 'session', customerPhone: '201000000000', providerMe
   conversationId: 'c', brandId: 'cveeez', text: 'persisted', sentBy: 'sender', sentByName: 'Sender' };
 const locked = { assignedModerator: null, ownerLocked: true, ownerModerator: 'buyer', ownerModeratorName: 'Buyer' };
 async function main() {
-  docs.set('users/sender', { role: 'moderator', allowedBrands: ['cveeez'] });
+  docs.set('users/sender', { role: 'moderator', isActive: true, allowedBrands: ['cveeez'] });
   docs.set('gateway_conversations/c', { ...locked, needsCoverage: true });
   await saveGatewayOutboundMessage(outbound, gatewayDeps);
   let conv = docs.get('gateway_conversations/c')!;

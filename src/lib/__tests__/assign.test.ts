@@ -45,7 +45,7 @@ async function main() {
         set: (ref: { path: string }, data: Record<string, unknown>) => docs.set(ref.path, data),
         create: (ref: { path: string }, data: Record<string, unknown>) => docs.set(ref.path, data),
       }));
-      tail = job.then(() => undefined);
+      tail = job.then(() => undefined, () => undefined);
       return job;
     },
   } as unknown as Firestore;
@@ -73,11 +73,20 @@ async function main() {
   assert.equal((await call('b')).reason, 'locked');
   assert.equal((await call('AUTO', { brand: 'cveeez', roster })).assignedTo, 'a');
   assert.equal((await call('b', { transferLock: true })).reason, 'brand_access_denied');
-  docs.set('users/b', { role: 'moderator', allowedBrands: ['promptmaster'] });
+  docs.set('users/b', { role: 'moderator', isActive: true, allowedBrands: ['promptmaster'] });
   assert.equal((await call('b', { transferLock: true })).reason, 'brand_access_denied');
-  docs.set('users/b', { role: 'moderator', allowedBrands: ['cveeez'] });
+  docs.set('users/b', { role: 'moderator', isActive: true, allowedBrands: ['cveeez'] });
   assert.equal((await call('b', { transferLock: true, fields: { custom: 42 } })).changed, true);
   assert(!Object.hasOwn(docs.get('whatsapp_conversations/guard')!, 'custom'));
+  // Disabled = isActive === false (what «تعطيل» writes); a legacy doc without the field is still an active account.
+  for (const patch of [{ isActive: false }, { role: 'client' }, { role: 'designer' }]) {
+    docs.set('users/invalid', { role: 'moderator', isActive: true, allowedBrands: ['cveeez'], ...patch });
+    await assert.rejects(call('invalid', { transferLock: true }), /موظف نشط/);
+  }
+  for (const role of ['admin', 'moderator', 'team_leader', 'moderator_manager']) {
+    docs.set('users/staff', { role, isActive: true, allowedBrands: ['cveeez'] });
+    assert.equal((await call('staff', { transferLock: true })).changed, true);
+  }
   assert(docs.get('whatsapp_conversations/guard')!.assignmentLog);
   assert.equal((await call('AI', { guard: () => false })).reason, 'precondition_failed');
   docs.set('whatsapp_conversations/empty', {});

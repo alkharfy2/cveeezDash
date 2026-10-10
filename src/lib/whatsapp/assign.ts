@@ -1,3 +1,4 @@
+import { OPERATOR_ROLES } from '../api-auth';
 import { resolvedSchedule } from '../shift-overrides';
 import { loadShiftOverrides } from '../shift-override-store';
 import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
@@ -93,6 +94,8 @@ export async function assignConversation(db: Firestore, params: AssignmentParams
     } else if (target && target !== 'AI' && params.to !== 'AUTO') {
       const user = await tx.get(db.collection('users').doc(target));
       if (!user.exists || !canAccessBrand(user.data(), brand)) return { changed: false, reason: 'brand_access_denied' };
+      if (user.data()?.isActive === false || !OPERATOR_ROLES.includes(user.data()?.role))
+        throw new RangeError('التعيين متاح لموظف نشط له دور في الإنبوكس فقط');
       if (name === undefined) name = user.data()?.name ?? target;
     }
     const patch = {

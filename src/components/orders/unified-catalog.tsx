@@ -1,4 +1,5 @@
 'use client';
+import { CatalogMediaPreview } from './catalog-media-preview';
 import { useCallback, useEffect, useState } from 'react';
 import { useUser } from '@/firebase';
 import { can } from '@/lib/access/capabilities';
@@ -118,10 +119,10 @@ export function UnifiedCatalog({ brand }: { brand: string }) {
           }
         });
       }} />
-      <div className="grid grid-cols-2 gap-3 mt-4">{photos.map(item => <div key={item.id} className="rounded border border-border bg-surface p-2 space-y-2"><a href={item.r2Url} target="_blank" rel="noreferrer"><img src={item.r2Url} alt={item.name} className="w-full h-28 object-cover" /></a>{ownImage(item) && <Button variant="outline" disabled={busy} onClick={() => { if (confirm('حذف الصورة من الكتالوج؟ ستظل متاحة في الرسائل والطلبات القديمة.')) void run(async () => { await request(`/api/media-library?id=${item.id}`, { method: 'DELETE' }); }); }}>حذف</Button>}</div>)}</div>
+      <div className="grid grid-cols-2 gap-3 mt-4">{photos.map(item => <div key={item.id} className="rounded border border-border bg-surface p-2 space-y-2"><CatalogMediaPreview item={item} />{ownImage(item) && <Button variant="outline" disabled={busy} onClick={() => { if (confirm('حذف الصورة من الكتالوج؟ ستظل متاحة في الرسائل والطلبات القديمة.')) void run(async () => { await request(`/api/media-library?id=${item.id}`, { method: 'DELETE' }); }); }}>حذف</Button>}</div>)}</div>
       {!busy && !photos.length && <p className="text-text-muted">الفولدر بدون صور.</p>}
     </SheetContent></Sheet>
-    {operator && <Section title="صور بدون فولدر"><div className="grid grid-cols-2 md:grid-cols-4 gap-3">{loose.map(item => <div key={item.id} className="rounded border border-border bg-surface p-3 space-y-2"><a href={item.r2Url} target="_blank" rel="noreferrer"><img src={item.r2Url} alt={item.name} className="w-full h-28 object-cover" /></a><p>{item.name}</p>{ownImage(item) && <Button variant="outline" disabled={busy} onClick={() => { setMove(item); setTarget(''); setSearch(''); }}>نقل لفولدر</Button>}</div>)}</div>{!loose.length && <p className="text-text-muted">لا توجد صور بدون فولدر.</p>}</Section>}
+    {operator && <Section title="صور بدون فولدر"><div className="grid grid-cols-2 md:grid-cols-4 gap-3">{loose.map(item => <div key={item.id} className="rounded border border-border bg-surface p-3 space-y-2"><CatalogMediaPreview item={item} /><p>{item.name}</p>{ownImage(item) && <Button variant="outline" disabled={busy} onClick={() => { setMove(item); setTarget(''); setSearch(''); }}>نقل لفولدر</Button>}</div>)}</div>{!loose.length && <p className="text-text-muted">لا توجد صور بدون فولدر.</p>}</Section>}
     <Dialog open={!!move} onOpenChange={v => { if (!v && !busy) setMove(null); }}><DialogContent dir="rtl" className="text-text"><DialogHeader><DialogTitle>نقل لفولدر</DialogTitle></DialogHeader><StateViews error={error} /><Input placeholder="ابحث عن فولدر" value={search} onChange={e => setSearch(e.target.value)} /><select aria-label="الفولدر" className="border border-border bg-surface p-2" value={target} onChange={e => setTarget(e.target.value)}><option value="">اختر الفولدر</option>{targets.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}</select><Button disabled={busy || !target} onClick={() => run(async () => { await request('/api/media-library', json({ mediaId: move?.id, folderId: target }, 'PATCH')); setMove(null); })}>نقل</Button></DialogContent></Dialog>
   </div>;
 }

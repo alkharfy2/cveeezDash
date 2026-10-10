@@ -19,7 +19,7 @@ export async function GET(request: Request) {
   if (actor.role === 'client') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   const db = getAdminDb(), manage = actor.role === 'admin' || can(actor.access, 'academy.manage');
   // Fail explicitly on overflow rather than show partial employee results.
-  const courses = await db.collection('courses').limit(101).get();
+  const courses = await db.collection('courses').where('archivedAt', '==', null).limit(101).get();
   if (courses.docs.length > 100) return NextResponse.json({ error: 'الكورسات تجاوزت حد القراءة (100 كورس)' }, { status: 400 });
   const listed = courses.docs.filter(d => !d.data().archivedAt && (manage || d.data().active));
   const resultPages = await Promise.all(listed.map(course => {

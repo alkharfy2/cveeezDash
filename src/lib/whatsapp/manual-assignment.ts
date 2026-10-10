@@ -10,6 +10,7 @@ export async function handleManualAssignment(
   col: string,
   deps: { db: () => Firestore; assignModerator: typeof assignModerator; addConversationNote: typeof addConversationNote },
 ): Promise<Response> {
+  try {
   const { conversationId, moderatorId, moderatorName } = body;
   if (body.action === 'assign') {
     if (!moderatorId || !moderatorName) {
@@ -91,4 +92,8 @@ export async function handleManualAssignment(
 
   }
   return Response.json({ success: true });
+  } catch (error) {
+    if (error instanceof RangeError) return Response.json({ error: error.message }, { status: 400 });
+    throw error;
+  }
 }

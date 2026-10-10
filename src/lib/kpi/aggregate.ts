@@ -1,3 +1,4 @@
+import { canonicalCustomerKey } from './customer-key';
 import type { Daily } from './server/processor';
 
 export interface CycleMetrics {
@@ -39,7 +40,7 @@ export function aggregateDaily(days: Daily[], uid: string, name = uid): CycleMet
     count += d.firstReplies.count;
     sum += d.firstReplies.sumSec;
     d.firstReplies.buckets.forEach((v, i) => buckets[i] += v);
-    d.customers.forEach(c => customers.add(c));
+    d.customers.forEach(c => customers.add(canonicalCustomerKey(c)));
     out.customersCapped ||= d.customers.length >= 2000;
     for (const k of [
       'placeholders',

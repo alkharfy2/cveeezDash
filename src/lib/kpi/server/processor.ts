@@ -1,3 +1,4 @@
+import { canonicalCustomerKey } from '../customer-key';
 import { buildTimeline, assignedAtFor, holderAt } from '../assignments';
 import { isDeepStrictEqual } from 'node:util';
 import { Timestamp, FieldPath, type Query, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
@@ -367,7 +368,7 @@ export async function recomputeDaily(
       d.humanMessages++;
       brand(row.data().brandId || source.brand || 'unknown').humanMessages++;
       if (row.data().conversationId) {
-        customers.add(source.collection + '__' + row.data().conversationId);
+        customers.add(canonicalCustomerKey(source.collection, row.data().conversationId));
       }
     }
   }

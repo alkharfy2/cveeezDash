@@ -33,7 +33,7 @@ const db = {
 } as unknown as Firestore;
 const conversation = 'whatsapp_conversations/c';
 async function main() {
-  docs.set('users/sender', { role: 'moderator', allowedBrands: ['cveeez'] });
+  docs.set('users/sender', { role: 'moderator', isActive: true, allowedBrands: ['cveeez'] });
   docs.set('gateway_conversations/c', {});
   const outbound = { session: 'session', customerPhone: '201000000000', providerMessageId: 'outbound',
     conversationId: 'c', brandId: 'cveeez', text: 'message', sentBy: 'sender', sentByName: 'Sender' };

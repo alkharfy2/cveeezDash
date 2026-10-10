@@ -304,7 +304,7 @@ export function OrderDetailSheet({ id, onClose, onChanged }: {
             </Button>
           </div>}
         </div>
-        {order.service && (can(user, 'orders.manageStatus') || user?.uid === order.createdBy) && <div>
+        {order.service && (user?.role === 'admin' || user?.uid === order.createdBy) && <div>
           <Button
             disabled={busy}
             variant="outline"

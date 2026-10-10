@@ -1,4 +1,5 @@
 'use client';
+import { mostSpecificSidebarHref } from '@/lib/sidebar-active';
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
@@ -285,12 +286,6 @@ export function DashboardSidebar() {
     setOpenMobile(false);
   };
 
-  // Check if a path is active
-  const isActive = useCallback((href: string) => {
-    if (href === '/dashboard') return pathname === '/dashboard';
-    return pathname?.startsWith(href) ?? false;
-  }, [pathname]);
-
   // Filter items by user role
   const filterByRole = useCallback((items: SidebarItem[]) => {
     if (!user?.role) return [];
@@ -344,6 +339,9 @@ export function DashboardSidebar() {
       }))
       .filter(section => section.items.length > 0);
   }, [isSectionVisible, filterByRole, waUnreadCount, waSalesUnreadCount]);
+
+  const activeHref = mostSpecificSidebarHref(pathname, visibleSections.flatMap(section => section.items.map(item => item.href)));
+  const isActive = (href: string) => href === activeHref;
 
   return (
     <Sidebar side={dir === 'rtl' ? 'right' : 'left'} collapsible="icon" className="bg-[#0F172A] text-slate-400 border-r border-slate-800/50 [&>[data-sidebar=sidebar]]:text-slate-400">

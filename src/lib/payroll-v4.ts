@@ -1,6 +1,14 @@
 import { KPI_DICTIONARY } from './kpi/dictionary';
 
+export interface PayrollTimeDay {
+  activeMinutes: number;
+  lateStartMinutes: number;
+  replyDelayMinutes: number;
+  targetActive: number;
+  absent?: boolean;
+}
 export interface PayrollV4Input {
+  timeDays?: PayrollTimeDay[];
   workingDays: number;
   baseSalary?: number;
   collected: number;
@@ -46,7 +54,12 @@ export function payrollV4(i: PayrollV4Input, ratingThresholds = KPI_DICTIONARY.r
   const [excellent, good, acceptable] = ratingThresholds;
   const ratingBonus = i.score === null ? 'missing' as const : i.score >= excellent ? 300 : i.score >= good ? 150 : i.score >= acceptable ? 0 : -150;
   const lateMinutes = Math.max(0, i.lateStartMinutes) + Math.max(0, i.replyDelayMinutes);
-  const timeDeductionDays = Math.min(Math.max(0, i.presentDays), Math.floor(lateMinutes / 180) + Math.floor(Math.max(0, i.targetActive - i.activeMinutes) / 300));
+  // §5.3: late starts already charged as lateness cannot also count as missing activity.
+  const deduction = (d: PayrollTimeDay) => Math.floor((Math.max(0, d.lateStartMinutes) + Math.max(0, d.replyDelayMinutes)) / 180)
+    + Math.floor(Math.max(0, d.targetActive - d.activeMinutes - Math.max(0, d.lateStartMinutes)) / 300);
+  const timeDeductionDays = i.timeDays
+    ? i.timeDays.reduce((sum, d) => sum + (d.absent ? 0 : Math.min(1, deduction(d))), 0)
+    : Math.min(Math.max(0, i.presentDays), deduction(i));
   const absenceDays = absenceDeductionDays(i.absenceDays);
   // Round the payable day rate and components to cents, matching the approved worked example.
   const totalDeduction = round((timeDeductionDays + absenceDays) * round(dayValue));

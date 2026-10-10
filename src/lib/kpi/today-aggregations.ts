@@ -54,6 +54,7 @@ export interface Decision { label: string; count: number; href: string; availabi
 export interface TodayPayload {
   scope: 'team' | 'personal'; generatedAt: number;
   sources?: Record<string, SourceAvailability>;
+  olderWaiting: number; unassigned: number | null;
   waiting: number; oldestWaitSec: number | null; online: number | null; aiWaiting: number | null;
   collectedToday: number | null; firstReplyMeanSec: number | null;
   heatmap: { ymd: string; hours: number[] }[];
@@ -69,6 +70,7 @@ export interface TodayPayload {
 }
 export function aggregateToday(input: {
   now: number; scope: TodayPayload['scope']; days: TodayDaily[]; dailyComplete: boolean;
+  olderWaiting?: number; unassigned?: number | null;
   waiting: number; oldestMs: number | null; online: number | null; aiWaiting: number | null;
   collectedToday: number | null; cycleCollected: number | null; scores: number[]; decisions: Decision[];
   viewerUid?: string; people?: TodayPerson[]; statements?: TodayStatement[];
@@ -107,6 +109,7 @@ export function aggregateToday(input: {
   const presenceOrder = { absent: 0, idle: 1, away: 2, online: 3 };
   return {
     scope: input.scope, generatedAt: input.now, waiting: input.waiting,
+    olderWaiting: input.olderWaiting ?? 0, unassigned: team ? input.unassigned ?? 0 : null,
     oldestWaitSec: input.oldestMs == null ? null : Math.max(0, (input.now - input.oldestMs) / 1000),
     online: team ? input.online : null, aiWaiting: team ? input.aiWaiting : null, collectedToday: input.collectedToday,
     firstReplyMeanSec: input.dailyComplete && count ? replies.reduce((s, d) => s + (d.firstReplies?.sumSec ?? 0), 0) / count : null,
