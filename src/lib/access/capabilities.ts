@@ -262,6 +262,43 @@ export const CAPABILITY_ROLES: Readonly<Record<string, readonly string[]>> = {
     "team_leader",
     "designer_manager",
     "moderator_manager"
+  ],
+  "inbox.unlockOwnership": [
+    "admin",
+    "team_leader",
+    "moderator_manager"
+  ],
+  "attendance.manage": [
+    "admin",
+    "team_leader",
+    "moderator_manager",
+    "designer_manager"
+  ],
+  "moderators.attendanceOverride": [
+    "admin",
+    "team_leader",
+    "moderator_manager"
+  ],
+  "brands.manage": [
+    "admin"
+  ],
+  "quality.settings": [
+    "admin"
+  ],
+  "tasks.deliverUnpaid": [
+    "admin"
+  ],
+  "attendance.decideLeave": [
+    "admin"
+  ],
+  "media.manage": [
+    "admin"
+  ],
+  "ledger.reconcile": [
+    "admin"
+  ],
+  "payments.unlink": [
+    "admin"
   ]
 };
 export const CAPABILITIES = Object.keys(CAPABILITY_ROLES);

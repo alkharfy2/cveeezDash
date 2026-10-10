@@ -1,14 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { wahaRequestPairing } from '@/lib/gateway/waha-client';
 
 export const dynamic = 'force-dynamic';
 
 // POST /api/waha/sessions/pairing  { name, phoneNumber } — phone-number login (alt to QR).
 export async function POST(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireCapability(request, 'settings.whatsapp');
   if (auth instanceof NextResponse) return auth;
-  if (auth.role !== 'admin') return NextResponse.json({ error: 'admin only' }, { status: 403 }); // linking is admin-only (D4)
   let body: { name?: string; phoneNumber?: string };
   try {
     body = await request.json();

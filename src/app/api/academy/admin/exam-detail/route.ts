@@ -1,18 +1,16 @@
 export const runtime = 'nodejs';
 
 import { NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import type { ExamGradedEntry } from '@/lib/types/academy';
 
-const MANAGER_ROLES = ['admin', 'moderator_manager', 'team_leader'];
 
 // GET ?userId= — the candidate's Stage-3 exam detail so the manager doesn't certify blind.
 // Managers ARE allowed to see scores/verdicts (they are the final authority).
 export async function GET(request: Request) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'academy.manage');
   if (op instanceof NextResponse) return op;
-  if (!MANAGER_ROLES.includes(op.role)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
 
   const userId = new URL(request.url).searchParams.get('userId') || '';
   if (!userId) return NextResponse.json({ error: 'bad_request' }, { status: 400 });

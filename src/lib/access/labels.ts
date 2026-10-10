@@ -42,6 +42,16 @@ export const CAPABILITY_LABELS: Record<string, string> = {
   "profile.viewOwn": "ملفي الشخصي",
   "salary.viewOwn": "مرتبي",
   "performance.viewOwn": "أدائي",
-  "dashboard.view": "لوحة التحكم"
+  "dashboard.view": "لوحة التحكم",
+  "inbox.unlockOwnership": "فك قفل ملكية المحادثات",
+  "attendance.manage": "تعديل الحضور وإعداداته",
+  "moderators.attendanceOverride": "تعديل حضور المودريتورز",
+  "brands.manage": "إدارة البراندات",
+  "quality.settings": "إعدادات الجودة",
+  "tasks.deliverUnpaid": "تسليم مهمة من غير دفع",
+  "attendance.decideLeave": "قبول ورفض الإجازات",
+  "media.manage": "حذف من مكتبة الوسائط",
+  "ledger.reconcile": "تشغيل مراجعة دفتر الفلوس",
+  "payments.unlink": "فك ربط الدفعات بالمهام"
 };
 export const ROLE_LABELS: Record<string, string> = { admin: 'مدير', moderator: 'مشرف', designer: 'مصمم', team_leader: 'قائد فريق', designer_manager: 'مدير مصممين', moderator_manager: 'مدير مشرفين', client: 'عميل' };

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { wahaSessionApi } from '@/lib/gateway/waha-client';
 
@@ -10,9 +10,8 @@ export const dynamic = 'force-dynamic';
 // Run this once after ANY change to the `events` list below — a live session keeps whatever config it
 // was created with, so an added/removed event does nothing for already-linked numbers until this runs.
 export async function POST(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireCapability(request, 'settings.whatsapp');
   if (auth instanceof NextResponse) return auth;
-  if (auth.role !== 'admin') return NextResponse.json({ error: 'admin only' }, { status: 403 });
 
   const hookUrl = (process.env.WAHA_HOOK_URL || '').trim();
   const hmacKey = (process.env.WAHA_WEBHOOK_HMAC_KEY || '').trim();

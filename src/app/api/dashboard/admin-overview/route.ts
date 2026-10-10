@@ -1,12 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { buildAdminOverview, type AdminOverview } from '@/lib/server/admin-overview';
 
 export const maxDuration = 30;
 
 // AdminDashboard بيتعرض للأدمن بس (dashboard/page.tsx) — الـ API بنفس الحد: الفواتير وإيراد الشركة كله.
-const VIEWER_ROLES = new Set(['admin']);
 
 // كاش قصير في الذاكرة: الصفحة الرئيسية بتتفتح كتير في اليوم من كذا أدمن، والأرقام
 // «كل الوقت» ما بتتغيّرش بالثانية. 60 ثانية كفاية وبتشيل 90%+ من التجميعات.
@@ -14,9 +13,8 @@ let cache: { at: number; data: AdminOverview } | null = null;
 const TTL_MS = 60_000;
 
 export async function GET(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'finance.dailyProfits');
   if (op instanceof NextResponse) return op;
-  if (!VIEWER_ROLES.has(op.role)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
 
   const fresh = request.nextUrl.searchParams.get('fresh') === '1';
   try {

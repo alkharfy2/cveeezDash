@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
-import { requireStaff } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { businessYmdRange } from '@/lib/tz';
 import { sendPushToUsers } from '@/lib/push-fcm';
@@ -20,11 +20,8 @@ const LEAVE_COLLECTION = 'leave_requests';
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 export async function POST(request: NextRequest) {
-  const op = await requireStaff(request);
+  const op = await requireCapability(request, 'attendance.decideLeave');
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') {
-    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
-  }
 
   const body = (await request.json().catch(() => ({}))) as {
     id?: string; decision?: string; note?: string;

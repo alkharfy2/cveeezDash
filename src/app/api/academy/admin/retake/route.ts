@@ -2,18 +2,16 @@ export const runtime = 'nodejs';
 
 import { NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import type { AcademyUser } from '@/lib/types/academy';
 
-const MANAGER_ROLES = ['admin', 'moderator_manager', 'team_leader'];
 
 // POST { candidateId, toStage } — grant a retake: reset the candidate to re-attempt a stage.
 // Clears the Stage-3 exam battery (and the theory attempt if toStage===1).
 export async function POST(request: Request) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'academy.manage');
   if (op instanceof NextResponse) return op;
-  if (!MANAGER_ROLES.includes(op.role)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
 
   const body = await request.json().catch(() => ({}));
   const candidateId = String(body?.candidateId || '');

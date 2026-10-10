@@ -1,3 +1,4 @@
+import { can } from '@/lib/access/capabilities';
 import { NextRequest, NextResponse } from 'next/server';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { requireStaff } from '@/lib/api-auth';
@@ -20,7 +21,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Only upload your own profile photo (or admin uploading for anyone).
-    if (op.uid !== userId && op.role !== 'admin') {
+    if (op.uid !== userId && !can(op.access ?? op, 'settings.users')) {
       return NextResponse.json({ error: 'forbidden' }, { status: 403 });
     }
 

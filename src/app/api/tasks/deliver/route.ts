@@ -1,3 +1,4 @@
+import { can } from '@/lib/access/capabilities';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireTaskActorOrSecret } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -40,7 +41,7 @@ export async function POST(request: NextRequest) {
   const deliveryUrls = Array.isArray(body?.deliveryUrls) ? body.deliveryUrls.filter((u: unknown) => typeof u === 'string') : undefined;
   const deliveryLink = typeof body?.deliveryLink === 'string' ? body.deliveryLink : undefined;
   const cvUrls = Array.isArray(body?.cvUrls) ? body.cvUrls.filter((u: unknown) => typeof u === 'string') : undefined;
-  const override = body?.override === true && op.role === 'admin';
+  const override = body?.override === true && can(op.access ?? op, 'tasks.deliverUnpaid');
   const overrideReason = typeof body?.overrideReason === 'string' ? body.overrideReason.trim() : '';
 
   // Designers may submit their own work or mark it complete — advancing to

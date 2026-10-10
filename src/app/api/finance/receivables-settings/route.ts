@@ -1,23 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Timestamp } from 'firebase-admin/firestore';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { recordAudit } from '@/lib/audit/audit-log';
 import { getReceivablesSettings, clearReceivablesSettingsCache, getFrozenReceivablesTotal } from '@/lib/server/receivables-settings';
 import { businessStartOfDayMsForYmd, businessYmd } from '@/lib/tz';
 export const dynamic = 'force-dynamic';
 export async function GET(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'finance.receivables');
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'admin only' }, { status: 403 });
   const settings = await getReceivablesSettings();
   const frozenTotal = await getFrozenReceivablesTotal(settings.writeOffBefore, op.uid);
   return NextResponse.json({ writeOffBefore: settings.writeOffBefore.toDate().toISOString(), monthlyClose: settings.monthlyClose, frozenTotal });
 }
 export async function PUT(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'finance.receivables');
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'admin only' }, { status: 403 });
   const body = await request.json().catch(() => null);
   if (!body || typeof body.writeOffBefore !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.writeOffBefore) || typeof body.monthlyClose !== 'boolean') return NextResponse.json({ error: 'invalid settings' }, { status: 400 });
   const ms = businessStartOfDayMsForYmd(body.writeOffBefore);

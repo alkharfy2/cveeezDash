@@ -12,7 +12,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { safeNormalizePhone } from '@/lib/phone';
 import {
@@ -31,11 +31,8 @@ function ms(v: unknown): number | null {
 }
 
 export async function GET(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'settings.funnel');
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') {
-    return NextResponse.json({ error: 'الأدمن فقط' }, { status: 403 });
-  }
 
   const raw = request.nextUrl.searchParams.get('phone') || '';
   const e164 = safeNormalizePhone(raw);

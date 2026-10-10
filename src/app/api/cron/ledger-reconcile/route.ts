@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { previousCairoDay, reconcileLedger } from '@/lib/money/server/reconcile';
 export const runtime = 'nodejs';
@@ -8,9 +8,8 @@ export const maxDuration = 300;
 export async function GET(request: NextRequest) {
   const secret = process.env.CRON_SECRET?.trim();
   if (!secret || request.headers.get('authorization') !== 'Bearer ' + secret) {
-    const op = await requireOperator(request);
+    const op = await requireCapability(request, 'ledger.reconcile');
     if (op instanceof NextResponse) return op;
-    if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
   try {
     const date = request.nextUrl.searchParams.get('date') || previousCairoDay();

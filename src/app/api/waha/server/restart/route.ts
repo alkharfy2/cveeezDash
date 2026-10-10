@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { wahaSessionApi } from '@/lib/gateway/waha-client';
 
 export const dynamic = 'force-dynamic';
@@ -17,9 +17,8 @@ export const maxDuration = 30;
 // ⚠️ This depends on the container running with `restart: always` (verified in docker-compose.waha.yml).
 // If that policy is ever removed, this would stop the gateway WITHOUT bringing it back.
 export async function POST(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireCapability(request, 'settings.whatsapp');
   if (auth instanceof NextResponse) return auth;
-  if (auth.role !== 'admin') return NextResponse.json({ error: 'admin only' }, { status: 403 });
 
   try {
     // force:true = don't wait to gracefully close sessions (we want a fast, clean bounce).

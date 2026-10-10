@@ -2,17 +2,15 @@ export const runtime = 'nodejs';
 
 import { NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import type { ReviewItem } from '@/lib/types/academy';
 
-const MANAGER_ROLES = ['admin', 'moderator_manager', 'team_leader'];
 
 // GET — list Stage-3 review items (the manager is the FINAL certification authority, spec H6).
 export async function GET(request: Request) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'academy.manage');
   if (op instanceof NextResponse) return op;
-  if (!MANAGER_ROLES.includes(op.role)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
 
   const db = getAdminDb();
   const snap = await db.collection('academy_review').orderBy('at', 'desc').limit(200).get();
@@ -37,9 +35,8 @@ export async function GET(request: Request) {
 
 // POST { reviewId, humanVerdict } — resolve. THE ONLY place academy_users.status becomes passed/failed.
 export async function POST(request: Request) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'academy.manage');
   if (op instanceof NextResponse) return op;
-  if (!MANAGER_ROLES.includes(op.role)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
 
   const body = await request.json().catch(() => ({}));
   const reviewId = String(body?.reviewId || '');

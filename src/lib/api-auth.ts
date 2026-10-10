@@ -147,7 +147,7 @@ export async function requireAuthenticatedUser(request: Request): Promise<Operat
   if (!data.role || ![...STAFF_ROLES, 'client'].includes(data.role)) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
-  return { uid: decoded.uid, role: data.role, name: data.name || decoded.name || 'Unknown' };
+  return { uid: decoded.uid, role: data.role, name: data.name || decoded.name || 'Unknown', access: data };
 }
 
 /**
@@ -210,7 +210,7 @@ export async function requireTaskActorOrSecret(request: Request, taskId: string)
 
   // Operators are always allowed.
   if (data.role && OPERATOR_ROLES.includes(data.role)) {
-    return { uid: decoded.uid, role: data.role, name: data.name || decoded.name || 'Unknown' };
+    return { uid: decoded.uid, role: data.role, name: data.name || decoded.name || 'Unknown', access: data };
   }
 
   // Otherwise, allow the designer assigned to this task.
@@ -218,7 +218,7 @@ export async function requireTaskActorOrSecret(request: Request, taskId: string)
     const taskSnap = await getAdminDb().collection('tasks').doc(taskId).get();
     const designerId = taskSnap.data()?.designerId as string | undefined;
     if (designerId && designerId === decoded.uid) {
-      return { uid: decoded.uid, role: data.role || 'designer', name: data.name || decoded.name || 'Designer' };
+      return { uid: decoded.uid, role: data.role || 'designer', name: data.name || decoded.name || 'Designer', access: data };
     }
   } catch {
     /* fall through to forbidden */

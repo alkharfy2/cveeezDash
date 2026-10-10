@@ -7,7 +7,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getFlow } from '@/lib/funnel/store';
 import { DEFAULT_FLOW_ID } from '@/lib/funnel/default-flow';
 import { editFunnelWithAi } from '@/ai/flows/funnel-editor';
@@ -18,11 +18,8 @@ export const maxDuration = 60;
 const MAX_INSTRUCTION_CHARS = 1000;
 
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'settings.funnel');
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') {
-    return NextResponse.json({ error: 'الصفحة دي للأدمن فقط' }, { status: 403 });
-  }
 
   const body = await request.json().catch(() => null);
   const instruction = String((body as { instruction?: unknown })?.instruction || '').trim();

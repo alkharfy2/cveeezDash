@@ -1,22 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { Timestamp } from 'firebase-admin/firestore';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { recordAudit } from '@/lib/audit/audit-log';
 import { clearAttendanceSessionCache } from '@/lib/attendance/resolve-session';
 import { wahaSessionApi } from '@/lib/gateway/waha-client';
 export const dynamic = 'force-dynamic';
 export async function GET(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'settings.whatsapp');
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'admin only' }, { status: 403 });
   const snap = await getAdminDb().collection('settings').doc('notifications').get();
   return NextResponse.json({ staffLineSession: snap.data()?.staffLineSession ?? null });
 }
 export async function PUT(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'settings.whatsapp');
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') return NextResponse.json({ error: 'admin only' }, { status: 403 });
   const body = await request.json().catch(() => null);
   if (!body || !(body.staffLineSession === null || (typeof body.staffLineSession === 'string' && body.staffLineSession.trim() && body.staffLineSession.length <= 200))) return NextResponse.json({ error: 'invalid session' }, { status: 400 });
   if (body.staffLineSession !== null) {

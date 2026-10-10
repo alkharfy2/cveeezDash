@@ -16,7 +16,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireOperator, requireCapability } from '@/lib/api-auth';
 import { getFunnelRuntime, setFunnelKilled, setFunnelTestPhones } from '@/lib/funnel/gate';
 
 export const runtime = 'nodejs';
@@ -35,11 +35,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'settings.funnel');
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') {
-    return NextResponse.json({ error: 'الأدمن فقط' }, { status: 403 });
-  }
 
   const body = await request.json().catch(() => null);
 

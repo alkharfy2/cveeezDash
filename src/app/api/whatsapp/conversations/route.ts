@@ -2,14 +2,14 @@ import { handleManualAssignment } from '@/lib/whatsapp/manual-assignment';
 import { assignConversation } from '@/lib/whatsapp/assign';
 import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from "@/lib/api-auth";
+import { requireOperator } from '@/lib/api-auth';
+import { can } from '@/lib/access/capabilities';
 import { getConversations, markConversationRead, assignModerator, setConversationAiPaused, updateConversationTags, updateConversationStatus, addConversationNote, getConversation, getClientForConversation, sendFeedbackRequest } from '@/lib/whatsapp-firestore';
 import { sendLeadEvent } from '@/lib/facebook-conversions';
 import { sendConversationPurchase } from '@/lib/whatsapp/purchase-capi';
 import { officialLine } from '@/lib/whatsapp/official-line';
 
 /** الأدوار اللي بتقدر تفك حصرية محادثة مقفولة على مودريتور (action: unlockOwnership). */
-const MANAGER_ROLES: ReadonlySet<string> = new Set(['admin', 'team_leader', 'moderator_manager']);
 
 // GET /api/whatsapp/conversations — fetch conversation list
 export async function GET(request: Request) {
@@ -217,7 +217,7 @@ export async function PATCH(request: NextRequest) {
         //
         // مقصور على الأدمن/المدير عن قصد: لو المودريتور قدر يفك القفل بنفسه،
         // مكانش القفل هيبقى قفل — أي حد كان هيفك حصرية زميله وياخد عميله.
-        if (!MANAGER_ROLES.has(op.role)) {
+        if (!can(op.access ?? op, 'inbox.unlockOwnership')) {
           return NextResponse.json({ error: 'فك الحصرية للإدارة فقط' }, { status: 403 });
         }
         const { getFirestore: getFsUnlock, Timestamp: TsUnlock } = await import('firebase-admin/firestore');

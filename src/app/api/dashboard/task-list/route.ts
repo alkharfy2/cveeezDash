@@ -2,9 +2,10 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { requireAuthenticatedUser } from '@/lib/api-auth';
+import { can } from '@/lib/access/capabilities';
 import { createTaskListStore } from '@/lib/server/task-list-store';
 import {
-  CLIENT_LIST_ROLES, scopeListTasks, filterListTasks, toClientRows, filterClientRows,
+  scopeListTasks, filterListTasks, toClientRows, filterClientRows,
   paginateList, taskListSummary, clientListSummary,
 } from '@/lib/task-list';
 import { isFirestoreQuotaError, FIRESTORE_QUOTA_MESSAGE } from '@/lib/firestore-errors';
@@ -44,7 +45,7 @@ export async function POST(request: Request) {
   const parsed = requestSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: 'invalid_list_request' }, { status: 400 });
   const input = parsed.data;
-  if (input.view === 'clients' && !CLIENT_LIST_ROLES.has(actor.role)) {
+  if (input.view === 'clients' && !can(actor.access ?? actor, 'clients.view')) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
   const filters = input.view === 'tasks' ? taskFilters.safeParse(input.filters) : clientFilters.safeParse(input.filters);

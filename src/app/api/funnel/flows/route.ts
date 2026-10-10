@@ -14,7 +14,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import {
   getFlow, listVersions, saveFlow, rollbackFlow, seedDefaultFlow, setFlowEnabled,
 } from '@/lib/funnel/store';
@@ -26,11 +26,8 @@ export const runtime = 'nodejs';
 type Admin = { uid: string; name: string };
 
 async function requireAdmin(request: NextRequest): Promise<Admin | NextResponse> {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'settings.funnel');
   if (op instanceof NextResponse) return op;
-  if (op.role !== 'admin') {
-    return NextResponse.json({ error: 'الصفحة دي للأدمن فقط' }, { status: 403 });
-  }
   return { uid: op.uid, name: op.name };
 }
 

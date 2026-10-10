@@ -2,12 +2,11 @@ export const runtime = 'nodejs';
 
 import { NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
-import { requireOperator } from '@/lib/api-auth';
+import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { provisionStaffUser } from '@/lib/provision-user';
 import type { AcademyUser } from '@/lib/types/academy';
 
-const MANAGER_ROLES = ['admin', 'moderator_manager', 'team_leader'];
 const CLAIM_TTL_MS = 120000; // a stuck claim (crash mid-provision) auto-releases after 2 min
 
 function tsMs(v: unknown): number {
@@ -22,9 +21,8 @@ function tsMs(v: unknown): number {
 // POST { candidateId, email, phoneNumber, password } — D8 handoff: provision the real dashboard
 // account AFTER a pass. Manager-initiated, never automatic. Idempotent + concurrency-safe.
 export async function POST(request: Request) {
-  const op = await requireOperator(request);
+  const op = await requireCapability(request, 'academy.manage');
   if (op instanceof NextResponse) return op;
-  if (!MANAGER_ROLES.includes(op.role)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
 
   const body = await request.json().catch(() => ({}));
   const candidateId = String(body?.candidateId || '');
