@@ -997,7 +997,7 @@ export default function TaskDetailsPage() {
                 <div className="flex flex-wrap items-center gap-2 text-sm text-text-muted">
                   <div className="inline-flex items-center gap-1.5 bg-surface px-3 py-1.5 rounded-lg">
                     <FileText className="h-3.5 w-3.5" />
-                    <span className="font-medium">#{task.taskId.slice(-8)}</span>
+                    <span className="font-medium">#{(task.taskId || task.id).slice(-8)}</span>
                   </div>
                   {/* Ad source — campaign → ad set → ad (CTWA attribution) */}
                   {task.campaign?.campaignName && (
