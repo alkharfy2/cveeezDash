@@ -85,9 +85,9 @@ async function main() {
   reads.length = 0;
   await loadToday(db as never, { uid: 'owner', role: 'admin', name: 'owner' }, now);
   assert.ok(reads.filter(r => r.collection.endsWith('conversations') && !r.count).every(r => r.order[0][0] === 'lastMessageAt'));
-  // Worst-case cap sum (71 daily + 16 statements + 151 orders + 151 cancelled + 4 oldest + 1 ledger);
+  // Worst-case cap sum (200 daily + 16 statements + 151 orders + 151 cancelled + 4 oldest + 1 ledger);
   // task money itself is an aggregate, so the real read count scales with cancelled/order volume only.
-  assert.ok(reads.reduce((s, r) => s + (r.count ? 0 : r.limit ?? 1), 0) <= 400);
+  assert.ok(reads.reduce((s, r) => s + (r.count ? 0 : r.limit ?? 1), 0) <= 525);
   assert.ok(reads.some(r => r.collection === 'tasks' && r.count), 'team task money must be an aggregate');
   assert.deepEqual(phoneVariants('+20 100 123 4567'), ['01001234567', '201001234567', '+201001234567', '00201001234567']);
   assert.deepEqual(phoneVariants('01001234567'), phoneVariants('00201001234567'));

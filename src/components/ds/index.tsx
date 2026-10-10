@@ -50,9 +50,15 @@ export function MoneyText({ amount, currency = 'ج' }: { amount?: number | null;
 export function DurationText({ seconds, compact = false }: { seconds?: number | null; compact?: boolean }) {
   if (seconds == null || Number.isNaN(seconds)) return <bdi className="tabular-nums">—</bdi>;
   const value = Math.max(0, Math.round(seconds));
-  const minutes = Math.floor(value / 60);
+  const hours = Math.floor(value / 3600);
+  const minutes = Math.floor((value % 3600) / 60);
   const remainder = value % 60;
-  return <bdi dir={compact ? 'ltr' : 'rtl'} className="tabular-nums">{compact ? minutes + ':' + String(remainder).padStart(2, '0') : minutes + ' دقيقة و' + remainder + ' ثانية'}</bdi>;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  // From an hour up: hours + minutes («17 ساعة و27 دقيقة», «17:27:05») instead of «1047 دقيقة و32 ثانية».
+  const text = compact
+    ? (hours ? hours + ':' + pad(minutes) + ':' + pad(remainder) : minutes + ':' + pad(remainder))
+    : (hours ? hours + ' ساعة و' + minutes + ' دقيقة' : minutes + ' دقيقة و' + remainder + ' ثانية');
+  return <bdi dir={compact ? 'ltr' : 'rtl'} className="tabular-nums">{text}</bdi>;
 }
 
 export { StateViews } from './state-views';

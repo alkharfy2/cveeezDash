@@ -76,7 +76,10 @@ async function loadMoney(db: Firestore, load: Load, cycle: Bounds, day: Bounds, 
   };
   return { cycle: total(cycleAgg.data().paid, cycle), today: total(dayAgg.data().paid, day) };
 }
-// Cold request: 71 daily + 16 statements + 4 oldest + 1 reconciliation + 1 auth, plus money
+// 7 days × every staff member with activity + the team rows. 71 was hit on a normal day (≈10 people × 7),
+// which made first reply «—» for everyone; the cap only guards a runaway read.
+const DAILY_CAP = 200;
+// Cold request: ≤200 daily (real ≈ 80) + 16 statements + 4 oldest + 1 reconciliation + 1 auth, plus money
 // (team: 2 aggregates + cancelled/duplicate tasks + cycle orders, each capped at 151 — real sets are small),
 // plus count/aggregate index billing.
 // count() costs ceil(index entries / 1000), at least one; it is not a fixed one-read guarantee.
@@ -110,7 +113,7 @@ export async function loadToday(db: Firestore, viewer: Operator, now: number): P
   let statements: Query = db.collection('payroll_statements').where('cycleKey', '==', cycle);
   if (uid) statements = statements.where('uid', '==', uid);
   const [days, money, cards, online] = await Promise.all([
-    load('daily', () => daily.limit(71).get(), null),
+    load('daily', () => daily.limit(DAILY_CAP).get(), null),
     loadMoney(db, load, bounds, todayBounds, uid),
     load('scores', () => statements.limit(16).get(), null),
     team ? load('online', () => count(db.collection('moderator_presence').where('status', '==', 'online').where('lastHeartbeatAt', '>=', Timestamp.fromMillis(now - 300000))), null) : Promise.resolve(null),
@@ -134,7 +137,7 @@ export async function loadToday(db: Firestore, viewer: Operator, now: number): P
   }
   const oldest = waitingRows.map(r => r.oldest).filter((v): v is number => v != null && Number.isFinite(v));
   const payload = aggregateToday({
-    now, scope, days: days?.docs.map(d => d.data() as TodayDaily) ?? [], dailyComplete: days != null && days.size < 71,
+    now, scope, days: days?.docs.map(d => d.data() as TodayDaily) ?? [], dailyComplete: days != null && days.size < DAILY_CAP,
     waiting: waitingRows.reduce((s, r) => s + r.waiting, 0), oldestMs: oldest.length ? Math.min(...oldest) : null,
     online, aiWaiting: team ? waitingRows.reduce((s, r) => s + r.ai, 0) : null,
     collectedToday: money.today,
