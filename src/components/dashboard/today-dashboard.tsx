@@ -3,13 +3,27 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { MessageSquare, Wallet, Clock, Users, Bot, ArrowLeft } from 'lucide-react';
 import { apiFetch } from '@/lib/api-client';
-import { PageHeader, Section, StatCard, MoneyText, DurationText } from '@/components/ds';
+import { PageHeader, Section, StatCard, MoneyText, DurationText, DataTable, fmtNumber } from '@/components/ds';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
-import type { TodayPayload } from '@/lib/kpi/today-aggregations';
+import { feminineOrdinal, type TodayPayload, type TodayMetrics, type TodayStripRow } from '@/lib/kpi/today-aggregations';
 
 const unavailable = 'مش متاح دلوقتي';
 const panel = 'rounded-2xl p-5 shadow-sm border-slate-100 dark:border-slate-800';
+const presenceLabels = { absent: 'غايب من الشيفت', idle: 'خامل', away: 'بعيد', online: 'أونلاين' };
+const presenceTone = { absent: 'text-danger', idle: 'text-warning', away: 'text-warning', online: 'text-success' };
+const presenceDot = { absent: 'bg-danger', idle: 'bg-warning', away: 'bg-warning', online: 'bg-success' };
+function LateFlag({ minutes }: { minutes: number }) {
+  return minutes > 0 ? <span className="text-warning">متأخرة {fmtNumber(minutes)} دقيقة</span> : <span className="text-text-muted">—</span>;
+}
+function TodayNumbers({ metrics }: { metrics: TodayMetrics }) {
+  return <dl className="grid grid-cols-2 gap-3 text-sm tabular-nums">
+    <div><dt className="text-text-muted">أول رد</dt><dd><DurationText seconds={metrics.firstReplyMeanSec} compact /></dd></div>
+    <div><dt className="text-text-muted">عملاء النهارده</dt><dd>{fmtNumber(metrics.customers)}</dd></div>
+    <div><dt className="text-text-muted">الدقايق النشطة</dt><dd>{fmtNumber(metrics.activeMinutes)} دقيقة</dd></div>
+    <div><dt className="text-text-muted">التأخير</dt><dd><LateFlag minutes={metrics.lateStartMinutes} /></dd></div>
+  </dl>;
+}
 export function TodayDashboard({ uid }: { uid: string }) {
   const [data, setData] = useState<TodayPayload | null>(null);
   const [error, setError] = useState(false);
@@ -43,6 +57,46 @@ export function TodayDashboard({ uid }: { uid: string }) {
         <StatCard variant="orange" label="متوسط أول رد" value={failed('daily') ? unavailable : data.firstReplyMeanSec == null ? '—' : Math.floor(data.firstReplyMeanSec / 60) + ':' + String(Math.round(data.firstReplyMeanSec) % 60).padStart(2, '0')} icon={<Clock className="h-5 w-5" />} />
         <StatCard variant="yellow" label={team ? 'مودريتورز أونلاين' : 'باقي في الدورة'} value={team ? failed('online') ? unavailable : data.online ?? '—' : data.cycle.daysLeft + ' يوم'} icon={<Users className="h-5 w-5" />} />
       </div>
+      {team && data.team && <>
+        <Section title="دلوقتي" className={panel}>
+          {failed('people') ? <p>{unavailable}</p> : <div className="flex flex-wrap gap-2">
+            {data.team.people.map(person => <span key={person.uid} className="inline-flex items-center gap-2 rounded-full border border-border bg-surface px-3 py-1 text-sm text-text">
+              <span aria-hidden="true" className={'h-2 w-2 shrink-0 rounded-full ' + presenceDot[person.status]} />
+              {person.name} <span className={'text-xs ' + presenceTone[person.status]}>{presenceLabels[person.status]}</span>
+            </span>)}
+            {!data.team.people.length && <p className="text-sm text-text-muted">مفيش مودريتورز على الشيفت أو متصلين دلوقتي</p>}
+          </div>}
+          <Link href="/dashboard/moderators-live" className="text-sm text-primary">لوحة المودريتورز <ArrowLeft className="inline h-4 w-4" /></Link>
+        </Section>
+        <Section title="النهارده" className={panel}>
+          <div className="flex flex-wrap justify-between gap-3 text-sm"><span>محصّل النهارده: {failed('money') ? unavailable : <MoneyText amount={data.collectedToday} />}</span><span className="text-text-muted">هدف اليوم: <MoneyText amount={Math.round(data.team.todayTarget)} /></span></div>
+          <Progress value={data.team.todayProgress ?? 0} className="h-3 bg-muted [&>div]:bg-success" aria-label="تحصيل النهارده من هدف اليوم" />
+          {failed('strip') ? <p>{unavailable}</p> : <div className="[&_td]:!px-3 [&_td]:!py-2 [&_th]:!px-3 [&_th]:!py-2"><DataTable<TodayStripRow>
+            data={data.team.strip} rowKey={row => row.uid}
+            columns={[
+              { header: 'المودريتور', cell: row => <span className="font-medium">{row.name}</span> },
+              { header: 'أول رد', cell: row => <DurationText seconds={row.firstReplyMeanSec} compact /> },
+              { header: 'عملاء النهارده', cell: row => fmtNumber(row.customers) },
+              { header: 'مبيعات النهارده', cell: row => <MoneyText amount={row.sales} /> },
+              { header: 'الدقايق النشطة', cell: row => fmtNumber(row.activeMinutes) },
+              { header: 'التأخير', cell: row => <LateFlag minutes={row.lateStartMinutes} /> },
+            ]}
+            mobileCardFallback={row => <article className="space-y-3 rounded-xl border border-border bg-surface p-4"><h3 className="font-semibold">{row.name}</h3><TodayNumbers metrics={row} /><p className="text-sm">مبيعات النهارده: <MoneyText amount={row.sales} /></p></article>}
+          /></div>}
+        </Section>
+      </>}
+      {!team && data.personal && <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <Section title="النهارده" className={panel}>
+          {failed('ownToday') ? <p>{unavailable}</p> : <TodayNumbers metrics={data.personal.today} />}
+          <p className="text-sm">ترتيبي: {failed('rank') ? unavailable : data.personal.rank
+            ? <>{feminineOrdinal(data.personal.rank.rank)} من <bdi>{fmtNumber(data.personal.rank.total)}</bdi></> : '—'}</p>
+        </Section>
+        <Section title="اللي مستنيكي" className={panel}>
+          <div className="flex justify-between gap-3 text-sm"><Link href="/dashboard/whatsapp" className="text-primary">محادثات مستنية رد</Link><bdi>{failed('waiting') ? unavailable : fmtNumber(data.waiting)}</bdi></div>
+          <div className="flex justify-between gap-3 text-sm"><Link href="/dashboard/my-tasks" className="text-primary">مهام مفتوحة مستحقة لحد آخر النهارده</Link><bdi>{failed('openTasks') ? unavailable : fmtNumber(data.personal.openTasks)}</bdi></div>
+          <div className="flex justify-between gap-3 text-sm"><Link href="/dashboard/attendance/swaps" className="text-primary">طلبات تبديل مستنية ردّك</Link><bdi>{failed('pendingSwaps') ? unavailable : fmtNumber(data.personal.pendingSwaps)}</bdi></div>
+        </Section>
+      </div>}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <Section title="نشاط آخر 7 أيام" className={panel + ' lg:col-span-2'}>
           <p className="text-xs text-text-muted">دقائق النشاط حسب الساعة • توقيت القاهرة</p>
@@ -66,13 +120,21 @@ export function TodayDashboard({ uid }: { uid: string }) {
       </div>
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Section title={team ? 'محتاج قرارك' : 'خطوات سريعة'} className={panel}>
-          {team ? data.decisions.map(item => <div key={item.href} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-3 dark:bg-slate-900"><span className="text-sm font-bold">{item.label} <bdi className="ms-2 text-primary">{item.availability?.available === false ? unavailable : item.count}</bdi></span><Button asChild variant="outline" size="sm"><Link href={item.href}>مراجعة</Link></Button></div>) : <div className="flex flex-wrap gap-3"><Button asChild><Link href="/dashboard/create-task">سجّل بيع</Link></Button><Button asChild variant="outline"><Link href="/dashboard/pr">سجّل تواصل</Link></Button></div>}
+          {team ? data.decisions.map(item => <div key={item.href + item.label} className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-3 dark:bg-slate-900"><span className="text-sm font-bold">{item.label} <bdi className="ms-2 text-primary">{item.availability?.available === false ? unavailable : fmtNumber(item.count)}</bdi></span><Button asChild variant="outline" size="sm"><Link href={item.href}>مراجعة</Link></Button></div>) : <div className="flex flex-wrap gap-3"><Button asChild><Link href="/dashboard/create-task">سجّل بيع</Link></Button><Button asChild variant="outline"><Link href="/dashboard/pr">سجّل تواصل</Link></Button></div>}
           {team && !data.decisions.length && <p className="text-sm text-text-muted">لا توجد قرارات متاحة لحسابك</p>}
         </Section>
         <Section title="الدورة الحالية" className={panel + ' flex flex-col justify-center'}>
           <div className="flex justify-between gap-4"><div><p className="text-sm text-text-muted">{team ? 'تحصيل الفريق' : 'تحصيلي'}</p><p className="text-3xl font-bold">{failed('money') ? unavailable : <MoneyText amount={data.cycle.collected} />}</p></div><div><p className="text-sm text-text-muted">هدف الفريق</p><p className="text-xl font-bold"><MoneyText amount={data.cycle.target} /></p></div></div>
           {team && <><Progress value={data.cycle.progress ?? 0} className="h-4 bg-muted [&>div]:bg-success" aria-label="تحصيل الفريق من الهدف" /><div className="flex justify-between text-sm"><span>{failed('money') ? unavailable : data.cycle.progress == null ? '—' : Math.round(data.cycle.progress) + '%'} من الهدف</span><span className="rounded-full bg-orange-50 px-3 py-1 text-orange-600 dark:bg-orange-900/20">باقي {data.cycle.daysLeft} يوم</span></div></>}
           {!team && <p className="text-sm text-text-muted">باقي {data.cycle.daysLeft} يوم</p>}
+          <p className="text-sm text-text-muted">توقع تحصيل الدورة: {failed('money') ? unavailable : <MoneyText amount={data.cycle.forecast} />}</p>
+          {team && data.team && <div className="space-y-2 border-t border-border pt-3">
+            <h3 className="text-sm font-semibold">ترتيب المودريتورز</h3>
+            {failed('ranking') ? <p>{unavailable}</p> : <ol className="space-y-2 text-sm">
+              {data.team.ranking.map(row => <li key={row.uid} className="flex items-center justify-between gap-3"><span><bdi className="me-2 text-text-muted">{fmtNumber(row.rank)}</bdi>{row.name}</span><bdi>{row.score == null ? '—' : fmtNumber(row.score, 1)}</bdi></li>)}
+              {!data.team.ranking.length && <li className="text-text-muted">لا توجد كشوف للدورة</li>}
+            </ol>}
+          </div>}
         </Section>
       </div>
       {data.incomplete && <p role="status" className="text-sm text-text-muted">بعض الأرقام غير متاحة لأن مصادر الملخص تجاوزت حد القراءة. النشاط المعروض قد يكون جزئيًا؛ التفاصيل الكاملة في لوحة التحكم أدناه.</p>}

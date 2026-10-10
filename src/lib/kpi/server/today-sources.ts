@@ -1,4 +1,4 @@
-import { AggregateField, Filter, Timestamp, type Firestore, type Query } from 'firebase-admin/firestore';
+import { AggregateField, Filter, Timestamp, type Firestore, type Query, type QuerySnapshot } from 'firebase-admin/firestore';
 import type { Operator } from '../../api-auth';
 import { can } from '../../access/capabilities';
 import { businessYmd, businessStartOfDayMsForYmd } from '../../tz';
@@ -6,6 +6,7 @@ import { cycleBounds, cycleKeyFor, nextYmd } from '../cycle';
 import { statementCollected, statementDuplicates, taskCollected, orderCollected, moneyMillis } from '../statement-money';
 import { aggregateToday, type TodayDaily, type Decision, type TodayPayload, type SourceAvailability } from '../today-aggregations';
 import { todayScope } from './today-api';
+import { getLivePresenceSnapshot, type LivePresenceSnapshot } from '../../moderators/live-snapshot';
 
 // Catch at the source boundary so one failed query cannot reject the screen.
 export function createTodaySourceLoader(log: (source: string, error: unknown) => void = (source, error) => console.error('[today:' + source + ']', error)) {
@@ -43,18 +44,18 @@ export function phoneVariants(raw: unknown): string[] {
 
 // Statement basis (tasks by createdAt, orders by verified payments) without reading every task:
 // team = aggregate sum − cancelled − task/order duplicates; personal = the moderator's own tasks.
-async function loadMoney(db: Firestore, load: Load, cycle: Bounds, day: Bounds, uid?: string): Promise<{ cycle: number | null; today: number | null }> {
-  const none = { cycle: null, today: null };
+async function loadMoney(db: Firestore, load: Load, cycle: Bounds, day: Bounds, uid?: string): Promise<{ cycle: number | null; today: number | null; orders: QuerySnapshot | null }> {
   const tasks = db.collection('tasks');
   const range = (q: Query, b: Bounds) => q.where('createdAt', '>=', new Date(b.startMs)).where('createdAt', '<', new Date(b.endMs));
   const within = (v: unknown, b: Bounds) => { const ms = moneyMillis(v); return ms >= b.startMs && ms < b.endMs; };
   const orders = await load('orders', () => db.collection('orders').where('updatedAt', '>=', new Date(cycle.startMs)).limit(MONEY_CAP + 1).get(), null);
+  const none = { cycle: null, today: null, orders };
   if (orders == null || orders.size > MONEY_CAP) return none;
   if (uid) {
     // orderBy matches the deployed (moderatorId, createdAt DESC) index.
     const own = await load('tasks', () => range(tasks.where('moderatorId', '==', uid), cycle).orderBy('createdAt', 'desc').limit(MONEY_CAP + 1).get(), null);
     if (own == null || own.size > MONEY_CAP) return none;
-    return { cycle: statementCollected(own, orders, cycle, uid), today: statementCollected(own, orders, day, uid, cycle) };
+    return { cycle: statementCollected(own, orders, cycle, uid), today: statementCollected(own, orders, day, uid, cycle), orders };
   }
   const phones = [...new Set(orders.docs.filter(o => orderCollected(o.data(), cycle.startMs, cycle.endMs) > 0).flatMap(o => phoneVariants(o.data().customer?.phone)))];
   const chunks: string[][] = [];
@@ -74,13 +75,19 @@ async function loadMoney(db: Firestore, load: Load, cycle: Bounds, day: Bounds, 
       + matched.docs.filter(d => excludedTasks.has(d.id) && within(d.data().createdAt, b)).reduce((s, d) => s + taskCollected(d.data()), 0);
     return Math.max(0, (Number(paid) || 0) - minus) + orders.docs.reduce((s, d) => s + orderCollected(d.data(), b.startMs, b.endMs), 0);
   };
-  return { cycle: total(cycleAgg.data().paid, cycle), today: total(dayAgg.data().paid, day) };
+  return { cycle: total(cycleAgg.data().paid, cycle), today: total(dayAgg.data().paid, day), orders };
 }
-// Cold request: 71 daily + 16 statements + 4 oldest + 1 reconciliation + 1 auth, plus money
-// (team: 2 aggregates + cancelled/duplicate tasks + cycle orders, each capped at 151 — real sets are small),
-// plus count/aggregate index billing.
+// Expected admin cold Today read: ~195 billed reads = 71 daily + 16 statements + 4 oldest
+// + 1 reconciliation + 1 auth + ~80 money/strip docs (e.g. 30 orders, 5 cancelled,
+// 5 duplicate candidates, 40 tasks today) + ~22 count/aggregate minimum charges.
+// Presence/names reuse the live board's users cache + presence listener (no activities listener):
+// a cold process pays ~20 user docs + ~20 presence docs + 1 cached shift-config doc once.
+// Hard document caps exceed the expected estimate: 71 + 16 + 4 + 1 + 3*151
+// + at most 20 duplicate-phone chunks*151. Overflow returns unknown sales, never partial sums.
 // count() costs ceil(index entries / 1000), at least one; it is not a fixed one-read guarantee.
-export async function loadToday(db: Firestore, viewer: Operator, now: number): Promise<TodayPayload & { sources: Record<string, SourceAvailability> }> {
+export async function loadToday(db: Firestore, viewer: Operator, now: number, deps: {
+  snapshot?: () => Promise<LivePresenceSnapshot>;
+} = {}): Promise<TodayPayload & { sources: Record<string, SourceAvailability> }> {
   const { sources, load } = createTodaySourceLoader();
   const scope = todayScope(viewer), team = scope === 'team';
   const access = viewer.access ?? viewer;
@@ -107,24 +114,41 @@ export async function loadToday(db: Firestore, viewer: Operator, now: number): P
   let daily: Query = db.collection('kpi_daily').where('ymd', '>=', nextYmd(today, -6)).where('ymd', '<=', today);
   if (uid) daily = daily.where('uid', '==', uid);
   const todayBounds = { startMs: businessStartOfDayMsForYmd(today), endMs: businessStartOfDayMsForYmd(nextYmd(today)) };
-  let statements: Query = db.collection('payroll_statements').where('cycleKey', '==', cycle);
-  if (uid) statements = statements.where('uid', '==', uid);
-  const [days, money, cards, online] = await Promise.all([
+  const statements = db.collection('payroll_statements').where('cycleKey', '==', cycle);
+  const [days, money, cards, online, snapshot, openTasks, pendingSwaps] = await Promise.all([
     load('daily', () => daily.limit(71).get(), null),
     loadMoney(db, load, bounds, todayBounds, uid),
     load('scores', () => statements.limit(16).get(), null),
     team ? load('online', () => count(db.collection('moderator_presence').where('status', '==', 'online').where('lastHeartbeatAt', '>=', Timestamp.fromMillis(now - 300000))), null) : Promise.resolve(null),
+    team ? load<LivePresenceSnapshot | null>('people', deps.snapshot ?? getLivePresenceSnapshot, null) : Promise.resolve(null),
+    uid ? load('openTasks', () => count(db.collection('tasks').where('moderatorId', '==', uid)
+      .where('status', 'in', ['new', 'in_progress', 'revision']).where('dueDate', '<=', new Date(todayBounds.endMs - 1))), 0) : Promise.resolve(0),
+    uid ? load('pendingSwaps', () => count(db.collection('shift_swaps').where('colleagueUid', '==', uid).where('status', '==', 'pending')), 0) : Promise.resolve(0),
   ]);
+  const salesByUid = team ? await load('strip', async () => {
+    // One exact today task read for every moderator; orders are the same bounded cycle read as money.
+    const tasks = await db.collection('tasks').where('createdAt', '>=', new Date(todayBounds.startMs))
+      .where('createdAt', '<', new Date(todayBounds.endMs)).limit(MONEY_CAP + 1).get();
+    const exact = tasks.size <= MONEY_CAP && money.orders != null && money.orders.size <= MONEY_CAP;
+    return Object.fromEntries((snapshot?.rows ?? []).map(row => [row.uid, exact
+      ? statementCollected(tasks, money.orders!, todayBounds, row.uid, bounds) : null]));
+  }, {} as Record<string, number | null>) : undefined;
   const decisions: Decision[] = [];
   const rules = [
     ['finance.verifyPayments', 'دفعات مستنية تأكيد', '/dashboard/unverified-payments', db.collection('tasks').where(Filter.or(Filter.where('paymentVerificationStatus', '==', 'pending'), Filter.where('paymentVerified', '==', false)))],
+    ['orders.manageStatus', 'طلبات مستنية تأكيد', '/dashboard/orders', db.collection('orders').where('status', '==', 'ordered')],
+    ['orders.manageStatus', 'مرتجعات الدورة', '/dashboard/orders', db.collection('orders').where('status', '==', 'returned').where('createdAt', '>=', new Date(bounds.startMs)).orderBy('createdAt', 'desc')],
     ['attendance.requests', 'طلبات إجازة', '/dashboard/attendance/requests', db.collection('leave_requests').where('status', '==', 'pending')],
     ['pr.approve', 'اتفاقيات مستنية موافقة', '/dashboard/pr?pending=1', db.collection('pr_contacts').where('agreement.status', '==', 'pending')],
     ['shifts.manage', 'طلبات تبديل شيفت', '/dashboard/attendance/swaps', db.collection('shift_swaps').where('status', '==', 'pending')],
     ['settings.whatsapp', 'أرقام واتساب فاصلة', '/dashboard/whatsapp/numbers', db.collection('gateway_sessions').where('status', 'in', ['SCAN_QR_CODE', 'FAILED', 'STOPPED'])],
   ] as const;
   if (team) {
-    const items = await Promise.all(rules.filter(([cap]) => can(access, cap)).map(async ([, label, href, q]) => { const value = await load(href, () => count(q), 0); return { label, href, count: value, availability: sources[href] }; }));
+    const items = await Promise.all(rules.filter(([cap]) => can(access, cap)).map(async ([, label, href, q]) => {
+      const source = href === '/dashboard/orders' ? href + ':' + label : href;
+      const value = await load(source, () => count(q), 0);
+      return { label, href, count: value, availability: sources[source] };
+    }));
     decisions.push(...items);
     if (can(access, 'ledger.view')) {
       const log = await load('ledger', () => db.collection('ledger_reconciliation').doc(nextYmd(today, -1)).get(), null);
@@ -139,7 +163,13 @@ export async function loadToday(db: Firestore, viewer: Operator, now: number): P
     online, aiWaiting: team ? waitingRows.reduce((s, r) => s + r.ai, 0) : null,
     collectedToday: money.today,
     cycleCollected: money.cycle,
-    scores: cards != null && cards.size < 16 ? cards.docs.map(d => d.data().snapshot?.kpi?.score).filter((v): v is number => typeof v === 'number') : [],
+    scores: cards != null && cards.size < 16 ? cards.docs.filter(d => team || d.data().uid === uid)
+      .map(d => d.data().snapshot?.kpi?.score).filter((v): v is number => typeof v === 'number') : [],
+    viewerUid: uid, people: snapshot?.rows, salesByUid, openTasks, pendingSwaps,
+    statements: cards != null && cards.size < 16 ? cards.docs.map(d => ({
+      uid: d.data().uid, name: d.data().snapshot?.name,
+      score: typeof d.data().snapshot?.kpi?.score === 'number' && Number.isFinite(d.data().snapshot.kpi.score) ? d.data().snapshot.kpi.score : null,
+    })) : [],
     decisions,
   });
   const combine = (names: string[]): SourceAvailability => names.map(name => sources[name]).find(status => status?.available === false) ?? { available: true };
@@ -149,5 +179,9 @@ export async function loadToday(db: Firestore, viewer: Operator, now: number): P
     oldest: combine(CONVERSATIONS.map(c => c + ':oldest')),
     ...(team ? { aiWaiting: combine(CONVERSATIONS.flatMap(c => [c + ':aiAssigned', c + ':aiUnassigned'])) } : {}),
     money: combine(['tasks', 'orders', 'tasks:today', 'tasks:cancelled', 'tasks:duplicates']),
+    ...(team ? { strip: days != null && days.size >= 71 ? { available: false, reason: 'read_cap' } : combine(['strip', 'daily', 'people', 'orders']), ranking: cards != null && cards.size >= 16
+      ? { available: false, reason: 'read_cap' } : combine(['scores']) }
+      : { ownToday: days != null && days.size >= 71 ? { available: false, reason: 'read_cap' } : combine(['daily']),
+        rank: cards != null && cards.size >= 16 ? { available: false, reason: 'read_cap' } : combine(['scores']) }),
   } };
 }

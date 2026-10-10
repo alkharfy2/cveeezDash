@@ -1,11 +1,45 @@
 import { businessYmd, businessHour, businessStartOfDayMsForYmd } from '../tz';
-import { cycleBounds, cycleKeyFor, nextYmd } from './cycle';
+import { cycleBounds, cycleKeyFor, nextYmd, workingDays } from './cycle';
 import { mergeIntervals } from './active-time';
+import { classifyTodayPresence, type TodayPresenceRow, type TodayPresenceStatus } from '../moderators/presence-classify';
+
+const CYCLE_TARGET = 180000;
 
 export interface TodayDaily {
   uid: string; ymd: string;
   firstReplies?: { count: number; sumSec: number };
   activeIntervals?: { s: number; e: number }[];
+  customers?: string[];
+  activeMinutes?: number;
+  lateStartMinutes?: number;
+}
+export interface TodayMetrics {
+  firstReplyMeanSec: number | null; customers: number; activeMinutes: number; lateStartMinutes: number;
+}
+export interface TodayStripRow extends TodayMetrics { uid: string; name: string; sales: number | null }
+export interface TodayStatement { uid: string; name?: string; score: number | null }
+export interface TodayPerson extends TodayPresenceRow { uid: string; name: string }
+export function todayMetrics(days: TodayDaily[]): TodayMetrics {
+  const count = days.reduce((sum, d) => sum + (d.firstReplies?.count ?? 0), 0);
+  return {
+    firstReplyMeanSec: count ? days.reduce((sum, d) => sum + (d.firstReplies?.sumSec ?? 0), 0) / count : null,
+    customers: new Set(days.flatMap(d => d.customers ?? [])).size,
+    activeMinutes: days.reduce((sum, d) => sum + (d.activeMinutes ?? 0), 0),
+    lateStartMinutes: days.reduce((sum, d) => sum + (d.lateStartMinutes ?? 0), 0),
+  };
+}
+export function forecastCollected(collected: number | null, elapsed: number, total: number): number | null {
+  return collected == null || elapsed <= 0 ? null : Math.round(collected / elapsed * total);
+}
+export function feminineOrdinal(rank: number): string {
+  return ['الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة', 'السابعة', 'الثامنة', 'التاسعة', 'العاشرة'][rank - 1] ?? String(rank);
+}
+export function rankTodayStatements(statements: TodayStatement[]): TodayStatement[] {
+  return [...statements].sort((a, b) => {
+    const aScore = a.score != null && Number.isFinite(a.score) ? a.score : null;
+    const bScore = b.score != null && Number.isFinite(b.score) ? b.score : null;
+    return (aScore == null ? bScore == null ? 0 : 1 : bScore == null ? -1 : bScore - aScore) || a.uid.localeCompare(b.uid);
+  });
 }
 export type SourceAvailability = { available: true } | { available: false; reason: string };
 export interface Decision { label: string; count: number; href: string; availability?: SourceAvailability }
@@ -15,19 +49,32 @@ export interface TodayPayload {
   waiting: number; oldestWaitSec: number | null; online: number | null; aiWaiting: number | null;
   collectedToday: number | null; firstReplyMeanSec: number | null;
   heatmap: { ymd: string; hours: number[] }[];
-  cycle: { key: string; collected: number | null; target: number; progress: number | null; daysLeft: number; score: number | null };
+  cycle: { key: string; collected: number | null; target: number; progress: number | null; daysLeft: number; score: number | null; forecast: number | null };
+  team?: {
+    people: { uid: string; name: string; status: Exclude<TodayPresenceStatus, 'offline'> }[];
+    strip: TodayStripRow[];
+    todayTarget: number; todayProgress: number | null;
+    ranking: { uid: string; name: string; score: number | null; rank: number }[];
+  };
+  personal?: { today: TodayMetrics; rank: { rank: number; total: number } | null; openTasks: number; pendingSwaps: number };
   decisions: Decision[]; incomplete: boolean;
 }
 export function aggregateToday(input: {
   now: number; scope: TodayPayload['scope']; days: TodayDaily[]; dailyComplete: boolean;
   waiting: number; oldestMs: number | null; online: number | null; aiWaiting: number | null;
   collectedToday: number | null; cycleCollected: number | null; scores: number[]; decisions: Decision[];
+  viewerUid?: string; people?: TodayPerson[]; statements?: TodayStatement[];
+  salesByUid?: Record<string, number | null>; openTasks?: number; pendingSwaps?: number;
 }): TodayPayload {
   const today = businessYmd(input.now);
-  const days = input.days.filter(d => d.uid !== '_team');
+  const team = input.scope === 'team';
+  // Privacy boundary: even broader injected inputs never become a personal response.
+  const days = input.days.filter(d => d.uid !== '_team' && (team || d.uid === input.viewerUid));
   const replies = days.filter(d => d.ymd === today);
   const count = replies.reduce((s, d) => s + (d.firstReplies?.count ?? 0), 0);
   const key = cycleKeyFor(input.now);
+  const totalWorkingDays = workingDays(key);
+  const ranking = rankTodayStatements(input.statements ?? []);
   const heatmap = Array.from({ length: 7 }, (_, i) => ({ ymd: nextYmd(today, i - 6), hours: Array<number>(24).fill(0) }));
   // Activity minutes, not fabricated hourly message counts. Merge overlapping intervals per person.
   for (const uid of new Set(days.map(d => d.uid))) {
@@ -40,17 +87,34 @@ export function aggregateToday(input: {
       }
     }
   }
-  const scores = input.scores.filter(Number.isFinite);
+  const scores = (team ? input.scores : (input.statements ?? []).filter(s => s.uid === input.viewerUid).map(s => s.score))
+    .filter((score): score is number => typeof score === 'number' && Number.isFinite(score));
+  const people = input.people ?? [];
+  const todayTarget = CYCLE_TARGET / totalWorkingDays;
+  const rankIndex = ranking.findIndex(s => s.uid === input.viewerUid);
+  const presenceOrder = { absent: 0, idle: 1, away: 2, online: 3 };
   return {
     scope: input.scope, generatedAt: input.now, waiting: input.waiting,
     oldestWaitSec: input.oldestMs == null ? null : Math.max(0, (input.now - input.oldestMs) / 1000),
-    online: input.online, aiWaiting: input.aiWaiting, collectedToday: input.collectedToday,
+    online: team ? input.online : null, aiWaiting: team ? input.aiWaiting : null, collectedToday: input.collectedToday,
     firstReplyMeanSec: input.dailyComplete && count ? replies.reduce((s, d) => s + (d.firstReplies?.sumSec ?? 0), 0) / count : null,
     heatmap,
-    cycle: { key, collected: input.cycleCollected, target: 180000,
-      progress: input.cycleCollected == null ? null : Math.max(0, Math.min(100, input.cycleCollected / 180000 * 100)),
+    cycle: { key, collected: input.cycleCollected, target: CYCLE_TARGET,
+      progress: input.cycleCollected == null ? null : Math.max(0, Math.min(100, input.cycleCollected / CYCLE_TARGET * 100)),
       daysLeft: Math.max(0, Math.round((Date.parse(cycleBounds(key).endYmdExclusive) - Date.parse(today)) / 86400000)),
-      score: scores.length ? scores.reduce((s, v) => s + v, 0) / scores.length : null },
-    decisions: input.decisions, incomplete: !input.dailyComplete || input.collectedToday == null || input.cycleCollected == null,
+      score: scores.length ? scores.reduce((s, v) => s + v, 0) / scores.length : null,
+      forecast: forecastCollected(input.cycleCollected, workingDays(key, ['friday'], today), totalWorkingDays) },
+    ...(team ? { team: {
+      people: people.map(p => ({ uid: p.uid, name: p.name, status: classifyTodayPresence(p, input.now) }))
+        .filter((p): p is { uid: string; name: string; status: Exclude<TodayPresenceStatus, 'offline'> } => p.status !== 'offline')
+        .sort((a, b) => presenceOrder[a.status] - presenceOrder[b.status] || a.name.localeCompare(b.name)),
+      strip: people.map(p => ({ uid: p.uid, name: p.name, ...todayMetrics(replies.filter(d => d.uid === p.uid)), sales: input.salesByUid?.[p.uid] ?? null })),
+      todayTarget, todayProgress: input.collectedToday == null ? null : Math.max(0, Math.min(100, input.collectedToday / todayTarget * 100)),
+      ranking: ranking.map((s, i) => ({ uid: s.uid, name: people.find(p => p.uid === s.uid)?.name ?? s.name ?? s.uid, score: s.score, rank: i + 1 })),
+    } } : { personal: {
+      today: todayMetrics(replies), rank: rankIndex < 0 ? null : { rank: rankIndex + 1, total: ranking.length },
+      openTasks: input.openTasks ?? 0, pendingSwaps: input.pendingSwaps ?? 0,
+    } }),
+    decisions: team ? input.decisions : [], incomplete: !input.dailyComplete || input.collectedToday == null || input.cycleCollected == null,
   };
 }

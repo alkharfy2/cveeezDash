@@ -14,7 +14,7 @@ import {
   RefreshCw, Download, Search, ChevronDown, ChevronUp, AlertTriangle, Timer,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { getLivePresenceStatus } from '@/lib/moderator-presence-utils';
+import { classifyTodayPresence } from '@/lib/moderators/presence-classify';
 import { formatBusinessTime, businessYmd } from '@/lib/tz';
 import { SHIFT_LABELS_AR, type ShiftName } from '@/lib/shift-types';
 import type { PresenceStatus } from '@/lib/types/moderator-presence';
@@ -82,6 +82,7 @@ interface DerivedRow extends ApiRow {
   lastSeenAgoMs: number;
   /** Online but parked off the WhatsApp inbox — a soft "not really working" flag. */
   idle: boolean;
+  missing: boolean;
 }
 
 export function LiveBoard() {
@@ -155,15 +156,14 @@ export function LiveBoard() {
 
   const derived: DerivedRow[] = useMemo(() => {
     return rows.map((r) => {
-      const liveStatus = getLivePresenceStatus(
-        { lastHeartbeatAt: r.lastHeartbeatMs, tabVisible: r.tabVisible },
-        now,
-      );
+      const status = classifyTodayPresence(r, now);
+      const liveStatus: PresenceStatus = status === 'idle' ? 'online' : status === 'absent' ? 'offline' : status;
       return {
         ...r,
         liveStatus,
         lastSeenAgoMs: r.lastHeartbeatMs > 0 ? now - r.lastHeartbeatMs : 0,
-        idle: liveStatus === 'online' && !r.isOnWhatsappPage,
+        idle: status === 'idle',
+        missing: status === 'absent',
       };
     }).sort((a, b) => {
       const order: Record<PresenceStatus, number> = { online: 0, away: 1, offline: 2 };
@@ -181,7 +181,7 @@ export function LiveBoard() {
       offline: derived.filter((r) => r.liveStatus === 'offline').length,
       onScheduledShift: onShift.length,
       onShiftOnline: onShift.filter((r) => r.liveStatus === 'online').length,
-      onShiftMissing: onShift.filter((r) => r.liveStatus === 'offline').length,
+      onShiftMissing: derived.filter((r) => r.missing).length,
       replies: derived.reduce((s, r) => s + r.day.replies, 0),
       clients: derived.reduce((s, r) => s + r.day.distinctClients, 0),
     };
