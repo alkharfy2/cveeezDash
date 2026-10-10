@@ -1,5 +1,6 @@
 import { can } from '@/lib/access/capabilities';
-import { Timestamp } from 'firebase-admin/firestore';
+import { createUnifiedItem, updateUnifiedItem, archiveUnifiedItem, UnifiedCatalogError } from '../../catalog/unified-catalog';
+import { listMediaLibrary } from '../../media-library';
 import { getAdminDb } from '@/lib/firebase-admin';
 import type { Operator } from '@/lib/api-auth';
 import { catalogItemSchema, type CatalogItem } from '../catalog';
@@ -8,31 +9,38 @@ import { ApiError, serialize, validId } from './common';
 import { brandAccess } from './brand-common';
 export async function listCatalog(brand: string, op: Operator, all = false) {
   await brandAccess(brand, op);
-  const snap = await getAdminDb().collection('brand_catalog').doc(brand).collection('items').get();
-  return snap.docs.map(d => ({ id: d.id, ...serialize(d.data()) } as CatalogItem)).filter(i => all && can(op.access ?? op, 'catalog.manage') || i.active && !i.archivedAt).sort((a,b) => a.sortOrder - b.sortOrder);
+  const collection = getAdminDb().collection('brand_catalog').doc(brand).collection('items');
+  let snap = await collection.limit(500).get();
+  const docs = [...snap.docs];
+  while (snap.size === 500) {
+    snap = await collection.startAfter(snap.docs[snap.size - 1]).limit(500).get();
+    docs.push(...snap.docs);
+  }
+  const items = docs.map(d => ({ id: d.id, ...serialize(d.data()) } as CatalogItem)).filter(i => all && can(op.access ?? op, 'catalog.manage') || i.active && !i.archivedAt).sort((a,b) => a.sortOrder - b.sortOrder);
+  return Promise.all(items.map(async item => {
+    const media = item.archivedAt ? [] : await listMediaLibrary(brand, item.id);
+    const images = media.filter(m => m.mimeType?.startsWith('image/')).map(m => m.r2Url);
+    // Once legacy URLs have been migrated, archiving the last photo must not revive
+    // it through the compatibility array. Historical orders keep their own snapshots.
+    const effectiveImages = images.length ? images : item.mediaMigratedAt ? [] : item.images;
+    const folder = (await getAdminDb().collection('gateway_media_folders').doc(item.id).get()).data();
+    return { ...item, images: effectiveImages, coverUrl: folder?.coverUrl || (images.length ? images[images.length - 1] : effectiveImages[0]) || null, itemCount: folder?.itemCount ?? media.length };
+  }));
 }
 export async function saveCatalogItem(brand: string, id: string | undefined, raw: unknown, op: Operator) {
   await brandAccess(brand, op, 'catalog.manage');
   const data = catalogItemSchema.parse(raw);
   if (data.kind !== (await getBrandRegistry()).find(b => b.id === brand)!.kind) throw new ApiError('نوع الصنف لا يطابق البراند');
-  const db = getAdminDb();
-  const ref = db.collection('brand_catalog').doc(brand).collection('items').doc(id ? validId(id) : db.collection('brand_catalog').doc().id);
-  await db.runTransaction(async tx => {
-    const old = await tx.get(ref);
-    if (id && !old.exists) throw new ApiError('الصنف غير موجود', 404);
-    if (old.data()?.archivedAt) throw new ApiError('الصنف مؤرشف');
-    const now = Timestamp.now();
-    tx.set(ref, { ...data, updatedAt: now, updatedBy: op.uid, ...(old.exists ? {} : { createdAt: now, createdBy: op.uid }) }, { merge: true });
-  });
-  return { id: ref.id };
+  try {
+    if (!id) return await createUnifiedItem(brand, { ...data, images: [] }, op);
+    const { images: _legacyImages, ...patch } = data;
+    await updateUnifiedItem(brand, validId(id), patch, op);
+    return { id };
+  } catch (e) { throw e instanceof ApiError ? e : new ApiError((e as Error).message, e instanceof UnifiedCatalogError ? e.status : 400); }
 }
 export async function archiveCatalogItem(brand: string, id: string, op: Operator) {
   await brandAccess(brand, op, 'catalog.manage');
-  const ref = getAdminDb().collection('brand_catalog').doc(brand).collection('items').doc(validId(id));
-  await getAdminDb().runTransaction(async tx => {
-    const old = await tx.get(ref);
-    if (!old.exists) throw new ApiError('الصنف غير موجود', 404);
-    if (!old.data()?.archivedAt) tx.update(ref, { active: false, archivedAt: Timestamp.now(), updatedAt: Timestamp.now(), updatedBy: op.uid });
-  });
+  try { await archiveUnifiedItem(brand, validId(id), op); }
+  catch (e) { throw new ApiError((e as Error).message, e instanceof UnifiedCatalogError ? e.status : 400); }
   return { ok: true };
 }

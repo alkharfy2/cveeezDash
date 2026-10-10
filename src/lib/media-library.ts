@@ -39,9 +39,26 @@ export async function listMediaLibrary(scope: string = 'global', folderId?: stri
     const snap = folderId
       ? await col.where('folderId', '==', folderId).limit(1000).get()
       : scope !== 'global'
-        ? await col.where('brandScope', '==', scope).limit(1500).get()
-        : await col.orderBy('createdAt', 'desc').limit(2000).get();
-    return snap.docs
+        ? await col.where('brandScope', '==', scope).limit(500).get()
+        : await col.orderBy('createdAt', 'desc').limit(500).get();
+    // Preserve the existing 1500/2000 loose-library windows with bounded page reads.
+    const docs = [...snap.docs];
+    if (folderId) {
+      let page = snap;
+      while (page.size === 1000) {
+        page = await col.where('folderId', '==', folderId).startAfter(page.docs[page.size - 1]).limit(1000).get();
+        docs.push(...page.docs);
+      }
+    } else {
+      const window = scope === 'global' ? 2000 : 1500;
+      let page = snap;
+      while (page.size === 500 && docs.length < window) {
+        const query = scope === 'global' ? col.orderBy('createdAt', 'desc') : col.where('brandScope', '==', scope);
+        page = await query.startAfter(page.docs[page.size - 1]).limit(500).get();
+        docs.push(...page.docs);
+      }
+    }
+    return docs
       // أرشفة بدل مسح (أكتوبر 2026): المؤرشف بيفضل في R2 (رسايل قديمة بتشاور عليه) بس مابيظهرش.
       .filter((d) => !d.data().archivedAt)
       .map((d) => {
@@ -89,11 +106,22 @@ export async function addMediaLibraryItem(input: {
   // "Cannot use 'undefined' as a Firestore value (found in field 'folderId')". The conditional
   // spread below could never remove a key the earlier spread had already added.
   const { folderId, brandScope, ...rest } = input;
-  const ref = await getFirestore().collection(COLLECTION).add({
+  const db = getFirestore();
+  const ref = db.collection(COLLECTION).doc();
+  const data = {
     ...rest,
     brandScope: brandScope || 'global',
     ...(folderId ? { folderId } : {}),
     createdAt: Timestamp.now(),
+  };
+  await db.runTransaction(async tx => {
+    if (folderId) {
+      const folder = await tx.get(db.collection('gateway_media_folders').doc(folderId));
+      if (!folder.exists || folder.data()?.archivedAt) throw new Error('الفولدر غير متاح');
+      data.brandScope = folder.data()!.brandScope || 'global';
+      tx.set(folder.ref, { updatedAt: Timestamp.now() }, { merge: true });
+    }
+    tx.set(ref, data);
   });
   return ref.id;
 }
@@ -104,12 +132,19 @@ export async function addMediaLibraryItem(input: {
  */
 export async function archiveMediaLibraryItem(id: string, archivedBy: string): Promise<MediaLibraryItem | null> {
   const ref = getFirestore().collection(COLLECTION).doc(id);
-  const snap = await ref.get();
-  if (!snap.exists) return null;
-  const data = snap.data()!;
-  await ref.update({ archivedAt: Timestamp.now(), archivedBy });
+  const data = await getFirestore().runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) return null;
+    const data = snap.data()!;
+    const folder = data.folderId ? await tx.get(getFirestore().collection('gateway_media_folders').doc(data.folderId)) : null;
+    const now = Timestamp.now();
+    tx.update(ref, { archivedAt: now, archivedBy });
+    if (folder?.exists) tx.set(folder.ref, { updatedAt: now }, { merge: true });
+    return data;
+  });
+  if (!data) return null;
   return {
-    id: snap.id,
+    id,
     name: data.name,
     tags: Array.isArray(data.tags) ? data.tags : [],
     r2Url: data.r2Url,

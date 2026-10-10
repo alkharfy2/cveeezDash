@@ -11,7 +11,7 @@ export const catalogItemSchema = z.object({
   active: z.boolean().default(true),
   sortOrder: z.number().int().default(0)
 }).refine(i => i.maxDiscount <= i.price, 'الخصم أكبر من السعر');
-export type CatalogItem = z.infer<typeof catalogItemSchema> & { id: string; archivedAt?: unknown; createdAt?: unknown; createdBy?: string; updatedAt?: unknown; updatedBy?: string };
+export type CatalogItem = z.infer<typeof catalogItemSchema> & { id: string; coverUrl?: string | null; itemCount?: number; mediaMigratedAt?: unknown; archivedAt?: unknown; createdAt?: unknown; createdBy?: string; updatedAt?: unknown; updatedBy?: string };
 export function validateDiscountCap(items: { catalogItemId?: string; qty: number }[], catalog: CatalogItem[], discount = 0) {
   const cap = items.reduce((sum, item) => {
     const model = catalog.find(c => c.id === item.catalogItemId);
@@ -24,7 +24,7 @@ export function validateDiscountCap(items: { catalogItemId?: string; qty: number
 export function validateCatalogSelection(items: { catalogItemId?: string; qty: number; unitPrice: number; color?: string; size?: string }[], catalog: CatalogItem[], discount: number) {
   for (const item of items) {
     const model = catalog.find(c => c.id === item.catalogItemId);
-    if (!model || !model.active || model.archivedAt) throw new Error('الصنف غير متاح');
+    if (!model || !model.active || model.archivedAt || model.price <= 0) throw new Error('الصنف غير متاح');
     if (item.unitPrice !== model.price) throw new Error('سعر الصنف تغير، أعد اختيار الصنف');
     if ((model.colors.length ? !model.colors.includes(item.color || '') : !!item.color) || (model.sizes.length ? !model.sizes.includes(item.size || '') : !!item.size)) throw new Error('اللون أو المقاس غير صحيح');
   }

@@ -4,16 +4,14 @@ import { can } from '@/lib/access/capabilities';
 import { Unauthorized } from '@/components/ds/unauthorized';
 import Link from 'next/link';
 import { useUser } from '@/firebase';
-import { PageHeader, FilterBar, Section, DataTable, MoneyText } from '@/components/ds';
+import { PageHeader, FilterBar, Section, DataTable } from '@/components/ds';
 import { EmptyState as GridEmptyState, StateViews } from '@/components/ds';
 import { Inbox as GridInbox } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { apiFetch } from '@/lib/api-client';
-import { uploadFile } from '@/lib/storage-service';
-import { resolveRegistryBrand, activeBrands } from '@/lib/brands/registry';
+import { UnifiedCatalog } from './unified-catalog';
 import { useBrandRegistryState } from '@/lib/brands/use-brand-registry';
 import type { OrderBrand } from '@/lib/orders/brand-forms';
 import { type CatalogItem } from '@/lib/orders/catalog';
@@ -31,13 +29,11 @@ export function BrandAdmin({ resource }: { resource: Resource }) {
   const [low, setLow] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [draft, setDraft] = useState<CatalogItem | null>(null);
-  const [colorsText, setColorsText] = useState('');
-  const [sizesText, setSizesText] = useState('');
   const [optionsText, setOptionsText] = useState<Record<string, string>>({});
   const [adjust, setAdjust] = useState<{ itemId: string; color: string; size: string; delta: number; reason: 'restock' | 'adjust'; note: string } | null>(null);
   const load = useCallback(async () => {
     if (!(resource === 'forms' ? user?.role === 'admin' : can(user, resource + '.manage'))) return;
+    if (resource === 'catalog') return;
     setBusy(true);
     setError('');
     try {
@@ -53,7 +49,7 @@ export function BrandAdmin({ resource }: { resource: Resource }) {
       if (resource === 'inventory') setStock(data[1].inventory);
     } catch(e) { setError((e as Error).message); } finally { setBusy(false); }
   }, [user, brand, resource, low]);
-  useEffect(() => { setDraft(null); setAdjust(null); void load(); }, [load]);
+  useEffect(() => { setAdjust(null); void load(); }, [load]);
   async function save(data: unknown) {
     setBusy(true);
     setError('');
@@ -61,43 +57,17 @@ export function BrandAdmin({ resource }: { resource: Resource }) {
       const r = await apiFetch('/api/brands/' + brand + '/' + resource, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
       const result = await r.json();
       if (!r.ok) throw new Error(result.error);
-      setDraft(null); setAdjust(null); await load();
+      setAdjust(null); await load();
     } catch(e) { setError((e as Error).message); } finally { setBusy(false); }
   }
-  function openDraft(item: CatalogItem) {
-    setColorsText(item.colors.join('، '));
-    setSizesText(item.sizes.join('، '));
-    setDraft(item);
-  }
+
   const splitOptions = (value: string) => value.split(/[,،]/).map(v => v.trim()).filter(Boolean);
-  const listInput = (label: string, key: 'colors' | 'sizes') => <label>{label}<Input value={key === 'colors' ? colorsText : sizesText} onChange={e => (key === 'colors' ? setColorsText : setSizesText)(e.target.value)} /></label>;
   if (!(resource === 'forms' ? user?.role === 'admin' : can(user, resource + '.manage'))) return <Unauthorized />;
   return <main dir="rtl" className="p-6 space-y-5 text-text">
     <PageHeader title={titles[resource]} actions={<div className="flex gap-3">{(['catalog','forms','inventory'] as const).map(r => <Link key={r} href={'/dashboard/brands/' + r}>{titles[r]}</Link>)}</div>} />
     <FilterBar><label>البراند<select className="block border border-border bg-surface p-2" disabled={busy} value={brand} onChange={e => setBrand(e.target.value as OrderBrand)}>{registry.map(b => [b.id, b] as const).map(([id,b]) => <option key={id} value={id}>{b.label}</option>)}</select></label>{resource === 'inventory' && <label><input type="checkbox" checked={low} onChange={e => setLow(e.target.checked)} /> مخزون منخفض (٥ أو أقل)</label>}</FilterBar>
     <StateViews error={error} />
-    {resource === 'catalog' && <Section title="الأصناف">
-      <Button disabled={busy || !registryLoaded || !registry.some(b => b.id === brand)} onClick={() => openDraft({ id: '', name: '', kind: resolveRegistryBrand(brand, registry).kind, price: 0, maxDiscount: 0, colors: [], sizes: [], images: [], active: true, sortOrder: 0 })}>إضافة صنف</Button>
-      <DataTable loading={busy} emptyState={<GridEmptyState icon={GridInbox} title="لا توجد بيانات" description="البيانات المطابقة تظهر هنا." />} data={catalog} rowKey={i => i.id} columns={[
-        { header: 'الصنف', cell: i => i.name }, { header: 'السعر', cell: i => <MoneyText amount={i.price} /> },
-        { header: 'أقصى خصم', cell: i => <MoneyText amount={i.maxDiscount} /> }, { header: 'الحالة', cell: i => i.archivedAt ? 'مؤرشف' : i.active ? 'نشط' : 'غير نشط' },
-        { header: 'إجراءات', cell: i => !i.archivedAt && <><Button disabled={busy} onClick={() => openDraft(i)}>تعديل</Button><Button disabled={busy} variant="outline" onClick={() => save({ action: 'archive', id: i.id })}>أرشفة</Button></> }
-      ]} />
-    </Section>}
-    <Sheet open={!!draft} onOpenChange={v => { if (!v && !busy) setDraft(null); }}><SheetContent dir="rtl" className="overflow-y-auto"><SheetHeader><SheetTitle>الصنف</SheetTitle></SheetHeader>{error && <p role="alert" className="text-danger">{error}</p>}{draft && <div className="space-y-3">
-      <label>الاسم<Input value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
-      {(['price','maxDiscount','sortOrder'] as const).map(k => <label key={k} className="block">{{ price: 'السعر', maxDiscount: 'أقصى خصم', sortOrder: 'الترتيب' }[k]}<Input type="number" value={draft[k]} onChange={e => setDraft({ ...draft, [k]: Number(e.target.value) })} /></label>)}
-      {listInput('الألوان (افصل بفاصلة)', 'colors')}{listInput('المقاسات (افصل بفاصلة)', 'sizes')}
-      <label className="block"><input type="checkbox" checked={draft.active} onChange={e => setDraft({ ...draft, active: e.target.checked })} /> نشط</label>
-      <label className="block">صور الصنف<Input type="file" accept="image/*" disabled={busy} onChange={async e => {
-        const file = e.target.files?.[0]; if (!file) return;
-        setBusy(true);
-        try { const result = await uploadFile(file, 'catalog-' + crypto.randomUUID(), 'catalog'); if (result.error) throw new Error(result.error); setDraft(d => d && ({ ...d, images: [...d.images, result.url] })); }
-        catch(e) { setError((e as Error).message); } finally { setBusy(false); }
-      }} /></label>
-      {draft.images.map(url => <a className="block underline" key={url} href={url} target="_blank" rel="noreferrer">عرض الصورة</a>)}
-      <Button disabled={busy} onClick={() => save({ ...draft, colors: splitOptions(colorsText), sizes: splitOptions(sizesText), id: draft.id || undefined })}>حفظ</Button>
-    </div>}</SheetContent></Sheet>
+    {resource === 'catalog' && <UnifiedCatalog key={brand} brand={brand} />}
     {resource === 'forms' && <Section title={'أسئلة الطلب — النسخة ' + form.version}>
       {!busy && !error && !form.questions.length && <GridEmptyState icon={GridInbox} title="لا توجد أسئلة" description="أضف سؤالاً لإنشاء نسخة جديدة." />}
       <StateViews loading={busy} />
