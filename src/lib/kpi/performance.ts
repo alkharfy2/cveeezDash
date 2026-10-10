@@ -1,5 +1,5 @@
 import { aggregateWeekly, performanceMetrics } from './weekly';
-import { rankTeam, REPLY_TARGET_SEC, type Scorecard } from './rank';
+import { rankTeam, type Scorecard } from './rank';
 import type { Daily } from './server/processor';
 import { cycleBounds, cycleYmds } from './cycle';
 import { businessStartOfDayMsForYmd, businessWeekday, businessYmd } from '../tz';
@@ -15,7 +15,7 @@ export function teamPerformance(cycle: string, sources: PerformanceSource[], now
     const metrics = performanceMetrics(days, s.uid, s.name);
     const targetPace = workdays.length ? s.card.targetActive * elapsed / workdays.length : 0;
     const flags: { label: string; variant: 'warning' | 'danger' }[] = [];
-    if (metrics.meanSec !== null && metrics.meanSec > REPLY_TARGET_SEC) flags.push({ label: 'أول رد أبطأ من الهدف', variant: 'warning' });
+    if (metrics.meanSec !== null && metrics.meanSec > s.card.rows[5].target) flags.push({ label: 'أول رد أبطأ من الهدف', variant: 'warning' });
     if (metrics.activeMinutes < targetPace) flags.push({ label: 'النشاط أقل من وتيرة الهدف', variant: 'warning' });
     if (metrics.unanswered > 0) flags.push({ label: 'محادثات بدون رد', variant: 'danger' });
     return { uid: s.uid, name: s.name, metrics, weekly: aggregateWeekly(cycle, days, s.uid), scorecard: s.card, rank: rank(s.uid), targetPace, flags };
@@ -31,6 +31,6 @@ export function privatePerformance(cycle: string, uid: string, team: TeamMember[
     return [key, values.length ? values.reduce((sum, v) => sum + v, 0) / values.length : null];
   })) as Record<typeof averageKeys[number], number | null>;
   // Explicit projection: no source docs, customer IDs, attendance, sales, or peer records.
-  return { cycle, metrics: own.metrics, weekly: own.weekly, scorecard: own.scorecard, rank: own.rank, targetPace: own.targetPace, teamAverage, replyTargetSec: REPLY_TARGET_SEC };
+  return { cycle, metrics: own.metrics, weekly: own.weekly, scorecard: own.scorecard, rank: own.rank, targetPace: own.targetPace, teamAverage, replyTargetSec: own.scorecard.rows[5].target };
 }
 export type PrivatePerformance = ReturnType<typeof privatePerformance>;

@@ -110,7 +110,7 @@ const routes = [
   { route: 'src/app/api/admin/reassign-orphaned/route.ts', capability: 'settings.users', roles: ['admin'],
     oldChecks: ['op.role !== \'admin\''] },
   { route: 'src/app/api/kpi/statement/route.ts', capability: 'kpi.statement', roles: ['admin'],
-    oldChecks: ['viewer.role !== \'admin\'', 'requireStatementAdmin'] },
+    oldChecks: ['requireStatementAdmin'] },
 ];
 
 for (const { route, capability, roles, oldChecks } of routes) {
@@ -126,6 +126,10 @@ for (const { route, capability, roles, oldChecks } of routes) {
     assert.equal(can({ role, grants: [capability], revokes: [capability] }, capability), false, route + ':revoke:' + role);
   }
 }
+
+// Phase 8: statement snapshots are admin-only writes, even when a capability
+// is delegated. GET retains its capability guard; the role fence is deliberate.
+assert.ok(readFileSync('src/app/api/kpi/statement/route.ts', 'utf8').includes("viewer.role !== 'admin'"));
 
 // Scope-only branches and credential protocols retain their legacy rules.
 const retainedChecks = [

@@ -1,3 +1,5 @@
+import { KPI_DICTIONARY } from './kpi/dictionary';
+
 export interface PayrollV4Input {
   workingDays: number;
   baseSalary?: number;
@@ -20,7 +22,7 @@ export interface PayrollV4Input {
 export function absenceDeductionDays(absence: number) {
   return absence <= 0 ? 0 : 2 + (absence - 1) * 4;
 }
-export function payrollV4(i: PayrollV4Input) {
+export function payrollV4(i: PayrollV4Input, ratingThresholds = KPI_DICTIONARY.ratingThresholds) {
   const round = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
   const base = (i.baseSalary ?? 3000) * i.workingDays / 26;
   const dayValue = i.workingDays > 0 ? base / i.workingDays : 0;
@@ -41,7 +43,8 @@ export function payrollV4(i: PayrollV4Input) {
   const commissionDeficit = round(previousCommissionCarry - commissionCarryApplied + Math.max(0, (i.refunds ?? 0) - i.collected));
   const afterPayrollRefunds = Math.max(0, i.afterPayrollRefunds ?? 0);
   const previousUnrecoveredCarry = Math.max(0, i.previousUnrecoveredCarry ?? 0);
-  const ratingBonus = i.score === null ? 'missing' as const : i.score >= 90 ? 300 : i.score >= 75 ? 150 : i.score >= 60 ? 0 : -150;
+  const [excellent, good, acceptable] = ratingThresholds;
+  const ratingBonus = i.score === null ? 'missing' as const : i.score >= excellent ? 300 : i.score >= good ? 150 : i.score >= acceptable ? 0 : -150;
   const lateMinutes = Math.max(0, i.lateStartMinutes) + Math.max(0, i.replyDelayMinutes);
   const timeDeductionDays = Math.min(Math.max(0, i.presentDays), Math.floor(lateMinutes / 180) + Math.floor(Math.max(0, i.targetActive - i.activeMinutes) / 300));
   const absenceDays = absenceDeductionDays(i.absenceDays);

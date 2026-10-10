@@ -5,6 +5,7 @@ import { voidPayrollEntryFields, isLivePayrollEntry } from '../../payroll';
 import { usesPolicy4 } from '../policy';
 import { cycleBounds } from '../cycle';
 import { documentId } from './refunds';
+import { assertCycleWritable } from './cycle-store';
 export const approvalSchema = z.object({ cycleKey: z.string(), uid: documentId, versionId: documentId });
 export function payrollLines(p: DocumentData) {
   if (p.missing?.length || typeof p.finalSalary !== 'number') throw new RangeError('Incomplete statement');
@@ -30,6 +31,7 @@ export async function approveStatement(db: Firestore, raw: unknown, owner: Opera
   const root = db.collection('payroll_statements').doc(cycleKey + '__' + uid);
   const version = root.collection('versions').doc(versionId);
   return db.runTransaction(async tx => {
+    await assertCycleWritable(tx, db, cycleKey);
     const user = (await tx.get(db.collection('users').doc(uid))).data();
     if (!user || !usesPolicy4(user, cycleKey)) throw new RangeError('User is not on policy 4 for this cycle');
     const current = (await tx.get(root)).data();
@@ -42,7 +44,7 @@ export async function approveStatement(db: Firestore, raw: unknown, owner: Opera
     }
     const snapshot = computed ?? saved?.snapshot;
     if (!snapshot || snapshot.cycle !== cycleKey || snapshot.uid !== uid) throw new RangeError('Statement version not found or mismatched');
-    if (fresh && JSON.stringify([snapshot.payroll, snapshot.sales, snapshot.refundRows, snapshot.previousApprovedVersionId]) !== JSON.stringify([fresh.payroll, fresh.sales, fresh.refundRows, fresh.previousApprovedVersionId])) {
+    if (fresh && JSON.stringify([snapshot.payroll, snapshot.sales, snapshot.refundRows, snapshot.previousApprovedVersionId, snapshot.kpi, snapshot.inputs, snapshot.policyVersionId]) !== JSON.stringify([fresh.payroll, fresh.sales, fresh.refundRows, fresh.previousApprovedVersionId, fresh.kpi, fresh.inputs, fresh.policyVersionId])) {
       throw new RangeError('Statement evidence changed; regenerate statement');
     }
     const cycleRefunds = await tx.get(db.collection('refunds').where('appliesToCycle', '==', cycleKey));

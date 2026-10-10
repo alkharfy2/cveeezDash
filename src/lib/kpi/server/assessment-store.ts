@@ -1,3 +1,4 @@
+import { assertCycleWritable } from './cycle-store';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
 import { assessmentSchema, assessmentReadUid, type AssessmentInput, type Assessment } from '../assessments';
 import { cycleBounds } from '../cycle';
@@ -11,6 +12,7 @@ function attemptQuery(db: Firestore, input: Pick<AssessmentInput, 'uid' | 'type'
 }
 export async function prepareAssessment(tx: Transaction, db: Firestore, input: AssessmentInput, gradedBy: string, gradedAt: unknown) {
   const values = assessmentSchema.parse(input);
+  await assertCycleWritable(tx, db, values.cycleKey);
   // A stream head locks even the first (empty-query) attempt against concurrent saves.
   // It is mutable numbering metadata only; attempt documents remain append-only.
   const key = encodeURIComponent(JSON.stringify([values.uid, values.type, values.cycleKey, values.courseId ?? null]));

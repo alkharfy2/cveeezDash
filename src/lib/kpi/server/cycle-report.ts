@@ -1,3 +1,5 @@
+import { assessmentManager } from '../assessments';
+import { closedCycleVersion } from './cycle-store';
 import { can } from '@/lib/access/capabilities';
 import { getAdminDb } from '../../firebase-admin';
 import { cycleBounds } from '../cycle';
@@ -11,12 +13,26 @@ export async function cycleReport(cycle: string, viewer: {
 }, detailUid?: string) {
   cycleBounds(cycle);
   const db = getAdminDb();
-  const users = can(viewer.access ?? viewer, 'kpi.viewTeam') ? (await db.collection('users').where('role', '==', 'moderator').get()).docs : [];
-  const cycleRows = db.collection('kpi_daily').where('cycleKey', '==', cycle);
-  const snapshot = await (can(viewer.access ?? viewer, 'kpi.viewTeam') ? cycleRows : cycleRows.where('uid', '==', viewer.uid)).get();
+  const frozen = await closedCycleVersion(db, cycle);
+  if (frozen) {
+    const report = frozen.report as Awaited<ReturnType<typeof liveCycleReport>>;
+    if (detailUid && !(assessmentManager(viewer) && can(viewer.access ?? viewer, 'kpi.viewTeam')) && detailUid !== viewer.uid) throw new RangeError('غير مسموح');
+    if ((assessmentManager(viewer) && can(viewer.access ?? viewer, 'kpi.viewTeam'))) return report;
+    const own = report.moderators.filter(m => m.uid === viewer.uid);
+    return { ...report, moderators: own, team: own[0] ?? aggregateDaily([], viewer.uid), events: [], teamCounters: { episodes: 0, answered: 0, unanswered: 0, unattributed: 0, aiFirstExcluded: 0, placeholders: 0 } };
+  }
+  return liveCycleReport(cycle, viewer, detailUid);
+}
+async function liveCycleReport(cycle: string, viewer: { uid: string; role: string; access?: import('@/lib/access/capabilities').AccessConfig }, detailUid?: string) {
+  const db = getAdminDb();
+  const users = (assessmentManager(viewer) && can(viewer.access ?? viewer, 'kpi.viewTeam')) ? (await db.collection('users').where('role', '==', 'moderator').limit(33).get()).docs : [];
+  if (users.length > 32) throw new RangeError('حد الفريق 32 موظفة');
+  const cycleRows = db.collection('kpi_daily').where('cycleKey', '==', cycle).limit(2001);
+  const snapshot = await ((assessmentManager(viewer) && can(viewer.access ?? viewer, 'kpi.viewTeam')) ? cycleRows : cycleRows.where('uid', '==', viewer.uid)).get();
+  if (snapshot.docs.length > 2000) throw new RangeError('ملخص الدورة تجاوز حد القراءة');
   const withData = new Set(snapshot.docs.map(d => d.data().uid as string));
   // Active moderators, plus anyone deactivated/archived who still has numbers in this cycle.
-  const roster = can(viewer.access ?? viewer, 'kpi.viewTeam')
+  const roster = (assessmentManager(viewer) && can(viewer.access ?? viewer, 'kpi.viewTeam'))
     ? users
       .filter(d => (d.data().isActive !== false && !d.data().archivedAt) || withData.has(d.id))
       .map(d => ({ uid: d.id, name: d.data().name || d.id }))
@@ -30,7 +46,8 @@ export async function cycleReport(cycle: string, viewer: {
       throw new Error('Forbidden detail uid');
     }
     const rows = await db.collection('reply_events').where('cycleKey', '==', cycle)
-      .where('uids', 'array-contains', detailUid).get();
+      .where('uids', 'array-contains', detailUid).limit(5001).get();
+    if (rows.docs.length > 5000) throw new RangeError('تفاصيل الردود تجاوزت حد القراءة');
     events
       = rows.docs
         .map(d => d.data() as ReplyEvent)
@@ -45,7 +62,7 @@ export async function cycleReport(cycle: string, viewer: {
     aiFirstExcluded: 0,
     placeholders: 0,
   };
-  if (can(viewer.access ?? viewer, 'kpi.viewTeam')) {
+  if ((assessmentManager(viewer) && can(viewer.access ?? viewer, 'kpi.viewTeam'))) {
     for (const doc of snapshot.docs) {
       const row = doc.data();
       if (row.uid !== '_team') {

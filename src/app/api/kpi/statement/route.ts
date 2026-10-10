@@ -1,3 +1,4 @@
+import { closedCycleVersion } from '@/lib/kpi/server/cycle-store';
 import { requireCapability } from '@/lib/api-auth';
 import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
@@ -12,6 +13,7 @@ export async function GET(req: Request) {
   if (viewer instanceof NextResponse) {
     return viewer;
   }
+  if (!['admin', 'team_leader', 'moderator_manager', 'designer_manager'].includes(viewer.role)) return NextResponse.json({ error: 'غير مسموح' }, { status: 403 });
   try {
     const params = new URL(req.url).searchParams;
     const cycle = params.get('cycle') ?? '2026-10';
@@ -21,6 +23,8 @@ export async function GET(req: Request) {
       return NextResponse.json(await statementSources(selection.cycle, selection.uid));
     }
     statementSelection({ cycle, uid: viewer.uid });
+    const frozen = await closedCycleVersion(getAdminDb(), cycle);
+    if (frozen) return NextResponse.json({ cycle, statements: frozen.statements.map((s: Record<string, unknown>) => ({ ...s, closed: true, preview: false })), moderators: frozen.moderators });
     const shared = await loadStatementCycle(cycle);
     const statements = await Promise.all(shared.users.docs.map(d => statementSources(cycle, d.id, shared)));
     return NextResponse.json({ cycle, statements, moderators: shared.users.docs.map(d => ({ uid: d.id, name: d.data().name ?? d.id, payrollPolicyVersion: d.data().payrollPolicyVersion ?? null })) });
@@ -34,6 +38,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const viewer = await requireCapability(req, 'kpi.statement');
   if (viewer instanceof NextResponse) return viewer;
+  if (viewer.role !== 'admin') return NextResponse.json({ error: 'للأدمن فقط' }, { status: 403 });
   try {
     const { cycle, uid } = statementSelection(await req.json());
     invalidateStatementCycle();

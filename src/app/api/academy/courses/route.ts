@@ -36,6 +36,7 @@ export async function POST(request: Request) {
   if (actor.role === 'client') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   try {
     const body = payload.parse(await request.json()), db = getAdminDb(), now = new Date();
+    if (body.action === 'result' && actor.role !== 'admin') return NextResponse.json({ error: 'تسجيل التقييمات للأدمن فقط' }, { status: 403 });
     await db.runTransaction(async tx => {
       if (body.action === 'result') {
         const course = await tx.get(db.collection('courses').doc(body.courseId));

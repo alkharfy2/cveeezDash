@@ -1,3 +1,4 @@
+import { assessmentManager } from '@/lib/kpi/assessments';
 import { can } from '@/lib/access/capabilities';
 import { NextResponse } from 'next/server';
 import { requireCapability } from '@/lib/api-auth';
@@ -20,7 +21,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: 'Invalid cycle' }, { status: 400 });
   }
   const uid = params.get('uid') ?? undefined;
-  if (uid && !can(viewer.access ?? viewer, 'kpi.viewTeam') && uid !== viewer.uid) {
+  if (uid && !(assessmentManager(viewer) && can(viewer.access ?? viewer, 'kpi.viewTeam')) && uid !== viewer.uid) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
   try {
