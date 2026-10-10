@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
+import { PageHeader } from '@/components/ds';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -81,7 +82,7 @@ const DailyProfitsContent = dynamic(
 
 function PageSkeleton() {
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6 text-text">
       <Skeleton className="h-12 w-full" />
       <Skeleton className="h-96" />
     </div>
@@ -1181,24 +1182,24 @@ export default function AccountingPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6 text-text">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-headline font-bold">الحسابات والرواتب</h1>
-          <p className="text-muted-foreground">إدارة رواتب الموظفين وتكاليف الإعلانات والمدفوعات المتأخرة</p>
-        </div>
-        <Button variant="outline" onClick={handleExportPayroll} className="gap-2 shrink-0">
-          <FileDown className="h-4 w-4" />
-          تصدير كشف المرتبات (Excel)
-        </Button>
-      </div>
+      <PageHeader
+        title="الحسابات والرواتب"
+        description="إدارة رواتب الموظفين وتكاليف الإعلانات والمدفوعات المتأخرة"
+        actions={
+          <Button variant="outline" onClick={handleExportPayroll} className="gap-2 shrink-0 border-border bg-surface text-text hover:bg-surface/80 hover:text-text">
+            <FileDown className="h-4 w-4" />
+            تصدير كشف المرتبات (Excel)
+          </Button>
+        }
+      />
 
       {/* ⚠️ فشل قراءة إعدادات الحضور: شرائح العمولة المعروضة وقتها افتراضية، فأي مودريتور
           على نظام «ثابت + عمولة» ممكن يبان برقم مختلف عن صفحته. لازم يتقال بصوت عالي. */}
       {attendanceSettingsError && (
-        <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-lg">
-          <p className="text-sm text-amber-800 dark:text-amber-200">
+        <div className="p-3.5 bg-surface border border-border border-s-4 border-s-warning rounded-xl">
+          <p className="text-sm text-warning">
             ⚠️ متعرفناش نقرا إعدادات الحضور، فشرائح العمولة المعروضة دلوقتي هي الافتراضية.
             لو فيه مودريتور على نظام «مرتب ثابت + عمولة» متعتمدش على رقمه لحد ما الصفحة تتحمّل تاني.
           </p>
@@ -1207,9 +1208,9 @@ export default function AccountingPage() {
 
       {/* 🔒 بانر القفل: أرشيف (شهر قديم) أو معتمَد (مجمّد) */}
       {isReadOnly && (
-        <div className="flex items-center justify-between gap-2 p-3 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg">
-          <p className="text-sm text-slate-700 dark:text-slate-200 flex items-center gap-2">
-            <span className="text-lg">🔒</span>
+        <div className="rounded-xl border border-border bg-surface/60 p-3.5 text-text flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-text-muted flex items-center gap-2">
+            <span className="text-lg tabular-nums">🔒</span>
             {isFinalized ? (
               // البانر ده كان بيوعد بالتجميد الكامل لأي شهر مُعتمَد. اللقطات اللي اتحفظت قبل
               // ما `totalMonthRevenue` يتخزّن مفيهاش الرقم ده، فبترجع للحساب الحي وبتفضل
@@ -1225,7 +1226,7 @@ export default function AccountingPage() {
             )}
           </p>
           {isFinalized && (
-            <Button variant="outline" size="sm" onClick={handleReopen} disabled={saving} className="shrink-0 gap-1">
+            <Button variant="outline" size="sm" onClick={handleReopen} disabled={saving} className="shrink-0 gap-1 border-border bg-surface text-text hover:bg-surface/80 hover:text-text">
               <RotateCcw className="h-4 w-4" />
               إعادة فتح
             </Button>
@@ -1239,7 +1240,7 @@ export default function AccountingPage() {
           variant="outline"
           size="sm"
           onClick={() => setShowReminders(v => !v)}
-          className="gap-2"
+          className="gap-2 border-border bg-surface text-text hover:bg-surface/80 hover:text-text"
         >
           <Bell className="h-4 w-4" />
           {showReminders ? 'إخفاء المدفوعات المتأخرة' : 'عرض المدفوعات المتأخرة'}
@@ -1252,19 +1253,19 @@ export default function AccountingPage() {
       </div>
 
       {/* الفلاتر وتكلفة الإعلان */}
-      <Card>
-        <CardHeader>
+      <Card className="min-w-0 rounded-2xl border-border bg-surface text-text shadow-sm">
+        <CardHeader className="p-5">
           <CardTitle className="flex items-center gap-2">
             إعدادات الشهر
             {isRefreshing && (
-              <span className="text-xs font-normal text-muted-foreground flex items-center gap-1">
+              <span className="text-xs font-normal text-text-muted flex items-center gap-1">
                 <RotateCcw className="h-3 w-3 animate-spin" /> جارٍ تحديث الشهر…
               </span>
             )}
           </CardTitle>
         </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 sm:gap-4">
+        <CardContent className="p-5 pt-0">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 items-end [&>div]:min-w-0">
             {/* اختيار السنة */}
             <div>
               <Label>السنة</Label>
@@ -1272,10 +1273,10 @@ export default function AccountingPage() {
                 value={selectedYear.toString()}
                 onValueChange={(v) => { handleAdCostBlur(); handleAdditionalBlur(); setSelectedYear(parseInt(v)); }}
               >
-                <SelectTrigger>
+                <SelectTrigger className="min-w-0 border-border bg-surface text-text focus-visible:ring-primary">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="border-border bg-surface text-text">
                   {years.map(year => (
                     <SelectItem key={year} value={year.toString()}>
                       {year}
@@ -1292,10 +1293,10 @@ export default function AccountingPage() {
                 value={selectedMonth.toString()}
                 onValueChange={(v) => { handleAdCostBlur(); handleAdditionalBlur(); setSelectedMonth(parseInt(v)); }}
               >
-                <SelectTrigger>
+                <SelectTrigger className="min-w-0 border-border bg-surface text-text focus-visible:ring-primary">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="border-border bg-surface text-text">
                   {months.map(month => (
                     <SelectItem key={month.value} value={month.value.toString()}>
                       {month.label}
@@ -1309,7 +1310,7 @@ export default function AccountingPage() {
             <div>
               <Label>تكلفة الإعلان (جنيه)</Label>
               <div className="flex items-center gap-2">
-                <Input
+                <Input className="min-w-0 border-border bg-surface text-text focus-visible:ring-primary"
                   type="number"
                   placeholder="50000"
                   value={advertisingCost}
@@ -1327,13 +1328,13 @@ export default function AccountingPage() {
                     onClick={handleFetchFbSpend}
                     disabled={fetchingFb}
                     title="اسحب مصروف الإعلان من فيسبوك"
-                    className="shrink-0"
+                    className="shrink-0 border-border bg-surface text-text hover:bg-surface/80 hover:text-text"
                   >
-                    <RefreshCw className={`h-4 w-4 ${fetchingFb ? 'animate-spin' : ''}`} />
+                    <RefreshCw className={`h-4 w-4 ${fetchingFb ? 'animate-spin' : ''} `} />
                   </Button>
                 )}
               </div>
-              <p className="text-[11px] text-muted-foreground mt-1">
+              <p className="text-[11px] text-text-muted mt-1">
                 {isReadOnly ? 'شهر مؤرشف — للقراءة فقط' : savingAdCost ? 'جارٍ حفظ التكلفة...' : fetchingFb ? 'جارٍ السحب من فيسبوك...' : 'بتتحفظ تلقائياً • أو اسحبها من فيسبوك 🔄'}
               </p>
             </div>
@@ -1341,7 +1342,7 @@ export default function AccountingPage() {
             {/* مصاريف إضافية */}
             <div>
               <Label>مصاريف إضافية (جنيه)</Label>
-              <Input
+              <Input className="min-w-0 border-border bg-surface text-text focus-visible:ring-primary"
                 type="number"
                 placeholder="0"
                 value={additionalCosts}
@@ -1351,15 +1352,15 @@ export default function AccountingPage() {
                 min="0"
                 step="100"
               />
-              <p className="text-[11px] text-muted-foreground mt-1">
+              <p className="text-[11px] text-text-muted mt-1">
                 {isReadOnly ? 'شهر مؤرشف' : 'مصاريف بتتوزع على الكل (بدون ضريبة)'}
               </p>
             </div>
 
             {/* أزرار الحفظ والاعتماد */}
-            <div className="flex items-end gap-2">
+            <div className="flex flex-wrap items-end gap-2">
               <Button onClick={() => handleSave(false)} disabled={saving || isReadOnly} className="flex-1">
-                <Save className="h-4 w-4 mr-2" />
+                <Save className="h-4 w-4 me-2" />
                 {saving ? 'جاري الحفظ...' : isReadOnly ? 'مقفول' : 'حفظ'}
               </Button>
               {!isReadOnly && (
@@ -1372,7 +1373,7 @@ export default function AccountingPage() {
                   }}
                   disabled={saving}
                   title="اعتماد وتجميد الشهر"
-                  className="shrink-0"
+                  className="shrink-0 border-border bg-surface text-text hover:bg-surface/80 hover:text-text"
                 >
                   اعتماد الشهر
                 </Button>
@@ -1381,81 +1382,81 @@ export default function AccountingPage() {
           </div>
 
           {/* معلومات إضافية */}
-          <div className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-8 gap-2 sm:gap-3 mt-4 pt-4 border-t transition-opacity ${isRefreshing ? 'opacity-50' : ''}`}>
-            <div className="flex items-center gap-2">
-              <Calculator className="h-4 w-4 sm:h-5 sm:w-5 text-blue-600" />
+          <div className={`grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3 mt-4 pt-4 border-t border-border transition-opacity ${isRefreshing ? 'opacity-50' : ''} `}>
+            <div className="min-w-0 flex flex-col items-start gap-2 p-3 rounded-xl border border-border/60 bg-surface/40 text-start">
+              <Calculator className="h-4 w-4 sm:h-5 sm:w-5 text-primary" />
               <div>
-                <p className="text-xs sm:text-sm text-muted-foreground">إجمالي الخدمات</p>
-                <p className="text-base sm:text-lg font-bold">{displayTotalServices}</p>
+                <p className="text-xs sm:text-sm text-text-muted">إجمالي الخدمات</p>
+                <p className="text-base tabular-nums sm:text-lg font-bold">{displayTotalServices}</p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <DollarSign className="h-4 w-4 sm:h-5 sm:w-5 text-emerald-600" />
+            <div className="min-w-0 flex flex-col items-start gap-2 p-3 rounded-xl border border-border/60 bg-surface/40 text-start">
+              <DollarSign className="h-4 w-4 sm:h-5 sm:w-5 text-success" />
               <div>
-                <p className="text-xs sm:text-sm text-muted-foreground">إجمالي الإيرادات</p>
-                <p className="text-base sm:text-lg font-bold">
+                <p className="text-xs sm:text-sm text-text-muted">إجمالي الإيرادات</p>
+                <p className="text-base tabular-nums sm:text-lg font-bold">
                   {Math.round(displayTotalMonthRevenue).toLocaleString()} جنيه
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <TrendingDown className="h-4 w-4 sm:h-5 sm:w-5 text-red-600" />
+            <div className="min-w-0 flex flex-col items-start gap-2 p-3 rounded-xl border border-border/60 bg-surface/40 text-start">
+              <TrendingDown className="h-4 w-4 sm:h-5 sm:w-5 text-danger" />
               <div>
-                <p className="text-xs sm:text-sm text-muted-foreground">{vatRate > 0 ? 'الإعلان (شامل 18% ضريبة)' : 'تكلفة الإعلان'}</p>
-                <p className="text-base sm:text-lg font-bold text-red-600">
+                <p className="text-xs sm:text-sm text-text-muted">{vatRate > 0 ? 'الإعلان (شامل 18% ضريبة)' : 'تكلفة الإعلان'}</p>
+                <p className="text-base tabular-nums sm:text-lg font-bold text-danger">
                   {Math.round(totalAdCostWithVat).toLocaleString()} جنيه
                 </p>
               </div>
             </div>
             {additionalCostsNum > 0 && (
-              <div className="flex items-center gap-2">
-                <TrendingDown className="h-4 w-4 sm:h-5 sm:w-5 text-orange-600" />
+              <div className="min-w-0 flex flex-col items-start gap-2 p-3 rounded-xl border border-border/60 bg-surface/40 text-start">
+                <TrendingDown className="h-4 w-4 sm:h-5 sm:w-5 text-warning" />
                 <div>
-                  <p className="text-xs sm:text-sm text-muted-foreground">مصاريف إضافية</p>
-                  <p className="text-base sm:text-lg font-bold text-orange-600">
+                  <p className="text-xs sm:text-sm text-text-muted">مصاريف إضافية</p>
+                  <p className="text-base tabular-nums sm:text-lg font-bold text-warning">
                     {Math.round(additionalCostsNum).toLocaleString()} جنيه
                   </p>
                 </div>
               </div>
             )}
-            <div className="flex items-center gap-2">
+            <div className="min-w-0 flex flex-col items-start gap-2 p-3 rounded-xl border border-border/60 bg-surface/40 text-start">
               {displayIsLoss
-                ? <TrendingDown className="h-4 w-4 sm:h-5 sm:w-5 text-red-600" />
-                : <DollarSign className="h-4 w-4 sm:h-5 sm:w-5 text-green-700" />}
+                ? <TrendingDown className="h-4 w-4 sm:h-5 sm:w-5 text-danger" />
+                : <DollarSign className="h-4 w-4 sm:h-5 sm:w-5 text-success" />}
               <div>
-                <p className="text-xs sm:text-sm text-muted-foreground">{displayIsLoss ? 'صافي الخسارة' : 'صافي الإيرادات'}</p>
-                <p className={`text-base sm:text-lg font-bold ${displayIsLoss ? 'text-red-600' : 'text-green-700'}`}>
+                <p className="text-xs sm:text-sm text-text-muted">{displayIsLoss ? 'صافي الخسارة' : 'صافي الإيرادات'}</p>
+                <p className={`text-base tabular-nums sm:text-lg font-bold ${displayIsLoss ? 'text-danger' : 'text-success'} `}>
                   {displayIsLoss ? '-' : ''}{Math.abs(Math.round(displayNetRevenue)).toLocaleString()} جنيه
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <TrendingUp className="h-4 w-4 sm:h-5 sm:w-5 text-purple-600" />
+            <div className="min-w-0 flex flex-col items-start gap-2 p-3 rounded-xl border border-border/60 bg-surface/40 text-start">
+              <TrendingUp className="h-4 w-4 sm:h-5 sm:w-5 text-primary" />
               <div>
-                <p className="text-xs sm:text-sm text-muted-foreground">إجمالي الرواتب</p>
-                <p className="text-base sm:text-lg font-bold">
+                <p className="text-xs sm:text-sm text-text-muted">إجمالي الرواتب</p>
+                <p className="text-base tabular-nums sm:text-lg font-bold">
                   {Math.round(totalSalaries).toLocaleString()} جنيه
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              <PiggyBank className={`h-4 w-4 sm:h-5 sm:w-5 ${ownerProfit >= 0 ? 'text-emerald-700' : 'text-red-600'}`} />
+            <div className="min-w-0 flex flex-col items-start gap-2 p-3 rounded-xl border border-border/60 bg-surface/40 text-start">
+              <PiggyBank className={`h-4 w-4 sm:h-5 sm:w-5 ${ownerProfit >= 0 ? 'text-success' : 'text-danger'} `} />
               <div>
-                <p className="text-xs sm:text-sm text-muted-foreground">{ownerProfit >= 0 ? 'ربح المالك' : 'خسارة المالك'}</p>
-                <p className={`text-base sm:text-lg font-bold ${ownerProfit >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                <p className="text-xs sm:text-sm text-text-muted">{ownerProfit >= 0 ? 'ربح المالك' : 'خسارة المالك'}</p>
+                <p className={`text-base tabular-nums sm:text-lg font-bold ${ownerProfit >= 0 ? 'text-success' : 'text-danger'} `}>
                   {ownerProfit < 0 ? '-' : ''}{Math.abs(Math.round(ownerProfit)).toLocaleString()} جنيه
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="min-w-0 flex flex-col items-start gap-2 p-3 rounded-xl border border-border/60 bg-surface/40 text-start">
               <div className={`h-4 w-4 sm:h-5 sm:w-5 rounded-full ${
-                Math.abs(salaryPercentage - targetPct) < 1 ? 'bg-green-600' : 'bg-orange-600'
-              }`} />
+                Math.abs(salaryPercentage - targetPct) < 1 ? 'bg-success' : 'bg-warning'
+              } `} />
               <div>
-                <p className="text-xs sm:text-sm text-muted-foreground">نسبة الرواتب</p>
-                <p className={`text-base sm:text-lg font-bold ${
-                  Math.abs(salaryPercentage - targetPct) < 1 ? 'text-green-600' : 'text-orange-600'
-                }`}>
+                <p className="text-xs sm:text-sm text-text-muted">نسبة الرواتب</p>
+                <p className={`text-base tabular-nums sm:text-lg font-bold ${
+                  Math.abs(salaryPercentage - targetPct) < 1 ? 'text-success' : 'text-warning'
+                } `}>
                   {salaryPercentage.toFixed(1)}%
                 </p>
               </div>
@@ -1464,9 +1465,9 @@ export default function AccountingPage() {
 
           {/* تحذير إذا لم يتم إدخال تكلفة الإعلان */}
           {!advertisingCost && !isReadOnly && (
-            <div className="flex items-center gap-2 mt-4 p-3 bg-yellow-50 border border-yellow-200 rounded-lg">
-              <AlertCircle className="h-5 w-5 text-yellow-600" />
-              <p className="text-sm text-yellow-800">
+            <div className="flex items-start gap-3 mt-4 p-3.5 bg-surface border border-border border-s-4 border-s-warning rounded-xl">
+              <AlertCircle className="h-5 w-5 text-warning" />
+              <p className="text-sm text-warning">
                 الرجاء إدخال تكلفة الإعلان لحساب الرواتب بدقة
               </p>
             </div>
@@ -1474,13 +1475,13 @@ export default function AccountingPage() {
 
           {/* تحذير شهر الخسارة */}
           {isLoss && !isReadOnly && (
-            <div className="flex items-center gap-2 mt-4 p-3 bg-red-50 border border-red-200 rounded-lg">
-              <TrendingDown className="h-5 w-5 text-red-600 flex-shrink-0" />
+            <div className="flex items-start gap-3 mt-4 p-3.5 bg-surface border border-border border-s-4 border-s-danger rounded-xl">
+              <TrendingDown className="h-5 w-5 text-danger flex-shrink-0" />
               <div className="flex-1">
-                <p className="text-sm font-semibold text-red-800">
+                <p className="text-sm font-semibold text-danger">
                   ⚠️ شهر خسارة: تكلفة الإعلان (شاملة الضريبة) أكبر من الإيراد
                 </p>
-                <p className="text-xs text-red-700 mt-1">
+                <p className="text-xs text-danger mt-1">
                   صافي الخسارة: {Math.abs(Math.round(netRevenue)).toLocaleString()} جنيه — تم تصفير كل الرواتب لهذا الشهر.
                 </p>
               </div>
@@ -1489,16 +1490,16 @@ export default function AccountingPage() {
 
           {/* تحذير إذا كانت نسبة الرواتب ليست 50% */}
           {!isLoss && !isReadOnly && metricAssignedNetRevenue > 0 && Math.abs(salaryPercentage - targetPct) > 1 && (
-            <div className="flex items-center gap-2 mt-4 p-3 bg-orange-50 border border-orange-200 rounded-lg">
-              <AlertCircle className="h-5 w-5 text-orange-600 flex-shrink-0" />
+            <div className="flex items-start gap-3 mt-4 p-3.5 bg-surface border border-border border-s-4 border-s-warning rounded-xl">
+              <AlertCircle className="h-5 w-5 text-warning flex-shrink-0" />
               <div className="flex-1">
-                <p className="text-sm font-semibold text-orange-800">
+                <p className="text-sm font-semibold text-warning">
                   تنبيه: نسبة الرواتب {salaryPercentage.toFixed(1)}% من صافي إيراد الشغل المتعيّن
                 </p>
-                <p className="text-xs text-orange-700 mt-1">
+                <p className="text-xs text-warning mt-1">
                   المفروض تكون {targetPct}% (30% مصممين + 20% مودريتورات)
                 </p>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2 text-xs text-orange-700">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mt-2 text-xs text-warning">
                   <div>
                     <p>• إجمالي الإيرادات: {Math.round(totalMonthRevenue).toLocaleString()} جنيه</p>
                     <p>• تكلفة الإعلان (شامل الضريبة): {Math.round(totalAdCostWithVat).toLocaleString()} جنيه</p>
@@ -1508,15 +1509,15 @@ export default function AccountingPage() {
                     <p className="font-bold">• الفرق: {Math.round(Math.abs(metricAssignedNetRevenue * (targetPct / 100) - baseTotalSalaries)).toLocaleString()} جنيه</p>
                   </div>
                   {(tasksWithoutDesigner > 0 || tasksWithoutModerator > 0) && (
-                    <div className="bg-red-50 p-2 rounded border border-red-200">
-                      <p className="font-bold text-red-700 mb-1">⚠️ مهام بدون تعيين:</p>
+                    <div className="bg-surface p-2 rounded border border-border">
+                      <p className="font-bold text-danger mb-1">⚠️ مهام بدون تعيين:</p>
                       {tasksWithoutDesigner > 0 && (
-                        <p className="text-red-600">• {tasksWithoutDesigner} مهمة بدون مصمم ({Math.round(revenueWithoutDesigner).toLocaleString()} جنيه)</p>
+                        <p className="text-danger">• {tasksWithoutDesigner} مهمة بدون مصمم ({Math.round(revenueWithoutDesigner).toLocaleString()} جنيه)</p>
                       )}
                       {tasksWithoutModerator > 0 && (
-                        <p className="text-red-600">• {tasksWithoutModerator} مهمة بدون مودريتور ({Math.round(revenueWithoutModerator).toLocaleString()} جنيه)</p>
+                        <p className="text-danger">• {tasksWithoutModerator} مهمة بدون مودريتور ({Math.round(revenueWithoutModerator).toLocaleString()} جنيه)</p>
                       )}
-                      <p className="mt-1 text-red-700 font-semibold">هذه المهام لا يُحسب لها رواتب!</p>
+                      <p className="mt-1 text-danger font-semibold">هذه المهام لا يُحسب لها رواتب!</p>
                     </div>
                   )}
                 </div>
@@ -1527,70 +1528,70 @@ export default function AccountingPage() {
       </Card>
 
       {/* التبويبات */}
-      <Tabs defaultValue="designers" className={`space-y-4 transition-opacity ${isRefreshing ? 'opacity-50' : ''}`}>
-        <TabsList className={`grid w-full ${displayManagerPayouts.length > 0 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'}`}>
-          <TabsTrigger value="designers">
+      <Tabs defaultValue="designers" className={`space-y-4 transition-opacity ${isRefreshing ? 'opacity-50' : ''} `}>
+        <TabsList className={`grid h-auto min-h-11 w-full gap-1 rounded-xl border border-border bg-surface/50 p-1 ${displayManagerPayouts.length > 0 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'} `}>
+          <TabsTrigger className="min-h-11 text-text-muted data-[state=active]:bg-surface data-[state=active]:text-text data-[state=active]:shadow-sm" value="designers">
             المصممين ({displayDesignerPayouts.length})
           </TabsTrigger>
-          <TabsTrigger value="moderators">
+          <TabsTrigger className="min-h-11 text-text-muted data-[state=active]:bg-surface data-[state=active]:text-text data-[state=active]:shadow-sm" value="moderators">
             المودريتورات ({displayModeratorPayouts.length})
           </TabsTrigger>
           {displayManagerPayouts.length > 0 && (
-            <TabsTrigger value="managers">
+            <TabsTrigger className="min-h-11 text-text-muted data-[state=active]:bg-surface data-[state=active]:text-text data-[state=active]:shadow-sm" value="managers">
               المديرين ({displayManagerPayouts.length})
             </TabsTrigger>
           )}
-          <TabsTrigger value="daily-profits">
+          <TabsTrigger className="min-h-11 text-text-muted data-[state=active]:bg-surface data-[state=active]:text-text data-[state=active]:shadow-sm" value="daily-profits">
             الأرباح اليومية
           </TabsTrigger>
         </TabsList>
 
         {/* تاب المصممين */}
         <TabsContent value="designers">
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between">
+          <Card className="min-w-0 rounded-2xl border-border bg-surface text-text shadow-sm">
+            <CardHeader className="p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <CardTitle>رواتب المصممين</CardTitle>
-                <div className="text-sm text-muted-foreground">
-                  إجمالي: <span className="font-bold text-foreground">
+                <div className="text-sm text-text-muted">
+                  إجمالي: <span className="font-bold text-text">
                     {Math.round(totalDesignerSalaries).toLocaleString()} جنيه
                   </span>
                 </div>
               </div>
             </CardHeader>
-            <CardContent>
+            <CardContent className="p-5 pt-0">
               {displayDesignerPayouts.length === 0 ? (
-                <div className="text-center py-8 text-muted-foreground">
+                <div className="text-center py-8 text-text-muted">
                   <Users className="h-12 w-12 mx-auto mb-4 opacity-50" />
                   <p>لا توجد بيانات للمصممين في هذا الشهر</p>
                 </div>
               ) : (
                 <div className="space-y-4">
                   {displayDesignerPayouts.map((payout) => (
-                    <div key={payout.userId} className="border rounded-lg p-4 hover:shadow-md transition-shadow">
+                    <div key={payout.userId} className="min-w-0 rounded-xl border border-border bg-surface p-4 hover:border-border/80 hover:shadow-sm transition-all space-y-3">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-purple-500 to-blue-600 flex items-center justify-center text-white font-bold shrink-0">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <div className="w-10 h-10 rounded-full bg-primary flex items-center justify-center text-primary-foreground font-bold shrink-0">
                             {payout.userName?.charAt(0) || 'D'}
                           </div>
                           <div>
                             <p className="font-bold">{payout.userName}</p>
-                            <div className="flex items-center gap-1">
-                              <p className="text-xs text-muted-foreground">مصمم</p>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <p className="text-xs text-text-muted">مصمم</p>
                               {payout.isCustomPercentage && (
-                                <span className="text-xs bg-orange-100 text-orange-700 px-1.5 py-0.5 rounded">
+                                <span className="text-xs font-semibold border border-warning/20 bg-warning/10 text-warning px-2 py-0.5 rounded-full">
                                   نسبة مخصصة
                                 </span>
                               )}
                             </div>
                           </div>
                         </div>
-                        <div className="flex items-center gap-3">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
                           <Button
                             variant="ghost"
                             size="sm"
                             onClick={() => handleDownloadSalaryPDF(payout, 'designer')}
-                            className="text-muted-foreground hover:text-foreground"
+                            className="h-11 w-11 sm:h-9 sm:w-9 shrink-0 p-0 text-text-muted hover:bg-surface/80 hover:text-text hover:bg-surface/80 hover:text-text"
                             title="تحميل كشف الراتب PDF"
                           >
                             <FileText className="h-4 w-4" />
@@ -1612,7 +1613,7 @@ export default function AccountingPage() {
                                 setEditFixedSalary(u?.fixedSalary != null ? String(u.fixedSalary) : '');
                                 setNewPercentage(payout.percentage.toString());
                               }}
-                              className="text-muted-foreground hover:text-foreground"
+                              className="h-11 w-11 sm:h-9 sm:w-9 shrink-0 p-0 text-text-muted hover:bg-surface/80 hover:text-text hover:bg-surface/80 hover:text-text"
                               title="نسبة / مرتب ثابت"
                             >
                               <Settings2 className="h-4 w-4" />
@@ -1623,7 +1624,7 @@ export default function AccountingPage() {
                               variant="ghost"
                               size="sm"
                               onClick={() => openAdjustmentDialog(payout.userId, payout.userName)}
-                              className="text-muted-foreground hover:text-foreground"
+                              className="h-11 w-11 sm:h-9 sm:w-9 shrink-0 p-0 text-text-muted hover:bg-surface/80 hover:text-text hover:bg-surface/80 hover:text-text"
                               title="خصم / إضافة (تعديل واحد)"
                             >
                               <Wallet className="h-4 w-4" />
@@ -1634,41 +1635,41 @@ export default function AccountingPage() {
                               variant="ghost"
                               size="sm"
                               onClick={() => openEntriesDialog(payout.userId, payout.userName)}
-                              className="text-muted-foreground hover:text-foreground"
+                              className="h-11 w-11 sm:h-9 sm:w-9 shrink-0 p-0 text-text-muted hover:bg-surface/80 hover:text-text hover:bg-surface/80 hover:text-text"
                               title="سلف / جزاءات / مكافآت"
                             >
                               <HandCoins className="h-4 w-4" />
                             </Button>
                           )}
-                          <div className="text-right">
-                            <p className="text-2xl font-bold text-green-600">
+                          <div className="text-start">
+                            <p className="text-2xl tabular-nums font-bold text-success">
                               {Math.round(payout.salary).toLocaleString()} جنيه
                             </p>
-                            <p className="text-xs text-muted-foreground">
+                            <p className="text-xs text-text-muted">
                               {payout.isFixedSalary ? (
-                                <span className="text-indigo-600 font-semibold">مرتب ثابت</span>
+                                <span className="text-primary font-semibold">مرتب ثابت</span>
                               ) : (
                                 <>
                                   الراتب ({payout.percentage}%)
                                   {payout.isCustomPercentage && payout.percentage !== payout.defaultPercentage && (
-                                    <span className="text-orange-600"> ← {payout.defaultPercentage}%</span>
+                                    <span className="text-warning"> ← {payout.defaultPercentage}%</span>
                                   )}
                                 </>
                               )}
                             </p>
                             {payout.ratingBonus ? (
-                              <p className={`text-[11px] ${payout.ratingBonus >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                              <p className={`text-[11px] ${payout.ratingBonus >= 0 ? 'text-success' : 'text-danger'} `}>
                                 مكافأة تقييم {payout.ratingBonus >= 0 ? '+' : '-'}{Math.abs(Math.round(payout.ratingBonus)).toLocaleString()} ({payout.ratingExcellent || 0}★/{payout.ratingNegative || 0}👎)
                               </p>
                             ) : null}
                             {payout.adjustmentAmount ? (
-                              <p className={`text-[11px] ${payout.adjustmentAmount >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                              <p className={`text-[11px] ${payout.adjustmentAmount >= 0 ? 'text-success' : 'text-danger'} `}>
                                 {payout.adjustmentAmount >= 0 ? '+' : '-'}{Math.abs(Math.round(payout.adjustmentAmount)).toLocaleString()}
                                 {payout.adjustmentMode === 'percent' ? ` (${payout.adjustmentValue}%)` : ''} • الأساس {Math.round(payout.baseSalary || 0).toLocaleString()}
                               </p>
                             ) : null}
                             {computeEntriesNet(entriesByUser[payout.userId] || []) !== 0 && (
-                              <p className={`text-[11px] ${computeEntriesNet(entriesByUser[payout.userId] || []) >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                              <p className={`text-[11px] ${computeEntriesNet(entriesByUser[payout.userId] || []) >= 0 ? 'text-success' : 'text-danger'} `}>
                                 سلف/جزاءات {computeEntriesNet(entriesByUser[payout.userId] || []) >= 0 ? '+' : '-'}{Math.abs(Math.round(computeEntriesNet(entriesByUser[payout.userId] || []))).toLocaleString()}
                               </p>
                             )}
@@ -1676,15 +1677,15 @@ export default function AccountingPage() {
                                 السطر ده الفرق كان بيختفي خالص — لا بيتخصم ولا بيترحّل ولا بيتسجل.
                                 الترحيل بموافقة الإدارة (قرار المالك) مش تلقائي. */}
                             {(payout.unrecovered ?? 0) > 0 && (
-                              <div className="mt-1 flex flex-wrap items-center gap-2">
-                                <p className="text-[11px] text-red-700 dark:text-red-400 font-semibold">
+                              <div className="mt-1 p-2.5 rounded-lg border border-danger/20 bg-danger/10 text-danger flex flex-wrap items-center gap-2">
+                                <p className="text-[11px] text-danger font-semibold">
                                   متبقي عليه {Math.round(payout.unrecovered!).toLocaleString()} جنيه (الراتب مكفّاش)
                                 </p>
                                 {!isReadOnly && (
                                   <Button
                                     variant="outline"
                                     size="sm"
-                                    className="h-7 text-[11px] gap-1"
+                                    className="min-h-11 sm:min-h-9 text-[11px] gap-1 border-border bg-surface text-text hover:bg-surface/80 hover:text-text"
                                     disabled={carryingOver === payout.userId}
                                     onClick={() => handleCarryForward(payout)}
                                   >
@@ -1698,33 +1699,33 @@ export default function AccountingPage() {
                       </div>
 
                       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 text-xs sm:text-sm">
-                        <div className="bg-blue-50 p-2 rounded text-center">
-                          <p className="font-bold text-blue-700">{payout.servicesCount}</p>
-                          <p className="text-xs text-muted-foreground">خدمات</p>
+                        <div className="p-2 rounded-lg border border-border/50 bg-surface/50 text-center">
+                          <p className="font-bold text-primary">{payout.servicesCount}</p>
+                          <p className="text-xs text-text-muted">خدمات</p>
                         </div>
-                        <div className="bg-green-50 p-2 rounded text-center">
-                          <p className="font-bold text-green-700">
+                        <div className="p-2 rounded-lg border border-border/50 bg-surface/50 text-center">
+                          <p className="font-bold text-success">
                             {Math.round(payout.totalRevenue).toLocaleString()}
                           </p>
-                          <p className="text-xs text-muted-foreground">إجمالي</p>
+                          <p className="text-xs text-text-muted">إجمالي</p>
                         </div>
-                        <div className="bg-red-50 p-2 rounded text-center">
-                          <p className="font-bold text-red-700">
+                        <div className="p-2 rounded-lg border border-border/50 bg-surface/50 text-center">
+                          <p className="font-bold text-danger">
                             {Math.round(payout.advertisingCost).toLocaleString()}
                           </p>
-                          <p className="text-xs text-muted-foreground">إعلان</p>
+                          <p className="text-xs text-text-muted">إعلان</p>
                         </div>
-                        <div className="bg-purple-50 p-2 rounded text-center">
-                          <p className="font-bold text-purple-700">
+                        <div className="p-2 rounded-lg border border-border/50 bg-surface/50 text-center">
+                          <p className="font-bold text-primary">
                             {Math.round(payout.netProfit).toLocaleString()}
                           </p>
-                          <p className="text-xs text-muted-foreground">صافي الربح</p>
+                          <p className="text-xs text-text-muted">صافي الربح</p>
                         </div>
-                        <div className={`p-2 rounded text-center ${payout.isFixedSalary ? 'bg-indigo-50' : payout.isCustomPercentage ? 'bg-orange-50' : 'bg-emerald-50'}`}>
-                          <p className={`font-bold ${payout.isFixedSalary ? 'text-indigo-700' : payout.isCustomPercentage ? 'text-orange-700' : 'text-emerald-700'}`}>
+                        <div className={`p-2 rounded-lg border border-border/50 text-center ${payout.isFixedSalary ? 'bg-surface' : payout.isCustomPercentage ? 'bg-surface' : 'bg-surface'} `}>
+                          <p className={`font-bold ${payout.isFixedSalary ? 'text-primary' : payout.isCustomPercentage ? 'text-warning' : 'text-success'} `}>
                             {payout.isFixedSalary ? 'ثابت' : `${payout.percentage}%`}
                           </p>
-                          <p className="text-xs text-muted-foreground">نسبة</p>
+                          <p className="text-xs text-text-muted">نسبة</p>
                         </div>
                       </div>
                     </div>
@@ -1737,50 +1738,50 @@ export default function AccountingPage() {
 
         {/* تاب المودريتورات */}
         <TabsContent value="moderators">
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between">
+          <Card className="min-w-0 rounded-2xl border-border bg-surface text-text shadow-sm">
+            <CardHeader className="p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <CardTitle>رواتب المودريتورات</CardTitle>
-                <div className="text-sm text-muted-foreground">
-                  إجمالي: <span className="font-bold text-foreground">
+                <div className="text-sm text-text-muted">
+                  إجمالي: <span className="font-bold text-text">
                     {Math.round(totalModeratorSalaries).toLocaleString()} جنيه
                   </span>
                 </div>
               </div>
             </CardHeader>
-            <CardContent>
+            <CardContent className="p-5 pt-0">
               {displayModeratorPayouts.length === 0 ? (
-                <div className="text-center py-8 text-muted-foreground">
+                <div className="text-center py-8 text-text-muted">
                   <Users className="h-12 w-12 mx-auto mb-4 opacity-50" />
                   <p>لا توجد بيانات للمودريتورات في هذا الشهر</p>
                 </div>
               ) : (
                 <div className="space-y-4">
                   {displayModeratorPayouts.map((payout) => (
-                    <div key={payout.userId} className="border rounded-lg p-4 hover:shadow-md transition-shadow">
+                    <div key={payout.userId} className="min-w-0 rounded-xl border border-border bg-surface p-4 hover:border-border/80 hover:shadow-sm transition-all space-y-3">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-orange-500 to-red-600 flex items-center justify-center text-white font-bold shrink-0">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <div className="w-10 h-10 rounded-full bg-primary flex items-center justify-center text-primary-foreground font-bold shrink-0">
                             {payout.userName?.charAt(0) || 'M'}
                           </div>
                           <div>
                             <p className="font-bold">{payout.userName}</p>
                             <div className="flex items-center gap-1">
-                              <p className="text-xs text-muted-foreground">مودريتور</p>
+                              <p className="text-xs text-text-muted">مودريتور</p>
                               {payout.isCustomPercentage && (
-                                <span className="text-xs bg-orange-100 text-orange-700 px-1.5 py-0.5 rounded">
+                                <span className="text-xs font-semibold border border-warning/20 bg-warning/10 text-warning px-2 py-0.5 rounded-full">
                                   نسبة مخصصة
                                 </span>
                               )}
                             </div>
                           </div>
                         </div>
-                        <div className="flex items-center gap-3">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
                           <Button
                             variant="ghost"
                             size="sm"
                             onClick={() => handleDownloadSalaryPDF(payout, 'moderator')}
-                            className="text-muted-foreground hover:text-foreground"
+                            className="h-11 w-11 sm:h-9 sm:w-9 shrink-0 p-0 text-text-muted hover:bg-surface/80 hover:text-text hover:bg-surface/80 hover:text-text"
                             title="تحميل كشف الراتب PDF"
                           >
                             <FileText className="h-4 w-4" />
@@ -1802,7 +1803,7 @@ export default function AccountingPage() {
                                 setEditFixedSalary(u?.fixedSalary != null ? String(u.fixedSalary) : '');
                                 setNewPercentage(payout.percentage.toString());
                               }}
-                              className="text-muted-foreground hover:text-foreground"
+                              className="h-11 w-11 sm:h-9 sm:w-9 shrink-0 p-0 text-text-muted hover:bg-surface/80 hover:text-text hover:bg-surface/80 hover:text-text"
                               title="نسبة / مرتب ثابت"
                             >
                               <Settings2 className="h-4 w-4" />
@@ -1813,7 +1814,7 @@ export default function AccountingPage() {
                               variant="ghost"
                               size="sm"
                               onClick={() => openAdjustmentDialog(payout.userId, payout.userName)}
-                              className="text-muted-foreground hover:text-foreground"
+                              className="h-11 w-11 sm:h-9 sm:w-9 shrink-0 p-0 text-text-muted hover:bg-surface/80 hover:text-text hover:bg-surface/80 hover:text-text"
                               title="خصم / إضافة (تعديل واحد)"
                             >
                               <Wallet className="h-4 w-4" />
@@ -1824,41 +1825,41 @@ export default function AccountingPage() {
                               variant="ghost"
                               size="sm"
                               onClick={() => openEntriesDialog(payout.userId, payout.userName)}
-                              className="text-muted-foreground hover:text-foreground"
+                              className="h-11 w-11 sm:h-9 sm:w-9 shrink-0 p-0 text-text-muted hover:bg-surface/80 hover:text-text hover:bg-surface/80 hover:text-text"
                               title="سلف / جزاءات / مكافآت"
                             >
                               <HandCoins className="h-4 w-4" />
                             </Button>
                           )}
-                          <div className="text-right">
-                            <p className="text-2xl font-bold text-green-600">
+                          <div className="text-start">
+                            <p className="text-2xl tabular-nums font-bold text-success">
                               {Math.round(payout.salary).toLocaleString()} جنيه
                             </p>
-                            <p className="text-xs text-muted-foreground">
+                            <p className="text-xs text-text-muted">
                               {payout.isFixedSalary ? (
-                                <span className="text-indigo-600 font-semibold">مرتب ثابت</span>
+                                <span className="text-primary font-semibold">مرتب ثابت</span>
                               ) : (
                                 <>
                                   الراتب ({payout.percentage}%)
                                   {payout.isCustomPercentage && payout.percentage !== payout.defaultPercentage && (
-                                    <span className="text-orange-600"> ← {payout.defaultPercentage}%</span>
+                                    <span className="text-warning"> ← {payout.defaultPercentage}%</span>
                                   )}
                                 </>
                               )}
                             </p>
                             {payout.ratingBonus ? (
-                              <p className={`text-[11px] ${payout.ratingBonus >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                              <p className={`text-[11px] ${payout.ratingBonus >= 0 ? 'text-success' : 'text-danger'} `}>
                                 مكافأة تقييم {payout.ratingBonus >= 0 ? '+' : '-'}{Math.abs(Math.round(payout.ratingBonus)).toLocaleString()} ({payout.ratingExcellent || 0}★/{payout.ratingNegative || 0}👎)
                               </p>
                             ) : null}
                             {payout.adjustmentAmount ? (
-                              <p className={`text-[11px] ${payout.adjustmentAmount >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                              <p className={`text-[11px] ${payout.adjustmentAmount >= 0 ? 'text-success' : 'text-danger'} `}>
                                 {payout.adjustmentAmount >= 0 ? '+' : '-'}{Math.abs(Math.round(payout.adjustmentAmount)).toLocaleString()}
                                 {payout.adjustmentMode === 'percent' ? ` (${payout.adjustmentValue}%)` : ''} • الأساس {Math.round(payout.baseSalary || 0).toLocaleString()}
                               </p>
                             ) : null}
                             {computeEntriesNet(entriesByUser[payout.userId] || []) !== 0 && (
-                              <p className={`text-[11px] ${computeEntriesNet(entriesByUser[payout.userId] || []) >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+                              <p className={`text-[11px] ${computeEntriesNet(entriesByUser[payout.userId] || []) >= 0 ? 'text-success' : 'text-danger'} `}>
                                 سلف/جزاءات {computeEntriesNet(entriesByUser[payout.userId] || []) >= 0 ? '+' : '-'}{Math.abs(Math.round(computeEntriesNet(entriesByUser[payout.userId] || []))).toLocaleString()}
                               </p>
                             )}
@@ -1866,15 +1867,15 @@ export default function AccountingPage() {
                                 السطر ده الفرق كان بيختفي خالص — لا بيتخصم ولا بيترحّل ولا بيتسجل.
                                 الترحيل بموافقة الإدارة (قرار المالك) مش تلقائي. */}
                             {(payout.unrecovered ?? 0) > 0 && (
-                              <div className="mt-1 flex flex-wrap items-center gap-2">
-                                <p className="text-[11px] text-red-700 dark:text-red-400 font-semibold">
+                              <div className="mt-1 p-2.5 rounded-lg border border-danger/20 bg-danger/10 text-danger flex flex-wrap items-center gap-2">
+                                <p className="text-[11px] text-danger font-semibold">
                                   متبقي عليه {Math.round(payout.unrecovered!).toLocaleString()} جنيه (الراتب مكفّاش)
                                 </p>
                                 {!isReadOnly && (
                                   <Button
                                     variant="outline"
                                     size="sm"
-                                    className="h-7 text-[11px] gap-1"
+                                    className="min-h-11 sm:min-h-9 text-[11px] gap-1 border-border bg-surface text-text hover:bg-surface/80 hover:text-text"
                                     disabled={carryingOver === payout.userId}
                                     onClick={() => handleCarryForward(payout)}
                                   >
@@ -1888,33 +1889,33 @@ export default function AccountingPage() {
                       </div>
 
                       <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 text-xs sm:text-sm">
-                        <div className="bg-blue-50 p-2 rounded text-center">
-                          <p className="font-bold text-blue-700">{payout.servicesCount}</p>
-                          <p className="text-xs text-muted-foreground">خدمات</p>
+                        <div className="p-2 rounded-lg border border-border/50 bg-surface/50 text-center">
+                          <p className="font-bold text-primary">{payout.servicesCount}</p>
+                          <p className="text-xs text-text-muted">خدمات</p>
                         </div>
-                        <div className="bg-green-50 p-2 rounded text-center">
-                          <p className="font-bold text-green-700">
+                        <div className="p-2 rounded-lg border border-border/50 bg-surface/50 text-center">
+                          <p className="font-bold text-success">
                             {Math.round(payout.totalRevenue).toLocaleString()}
                           </p>
-                          <p className="text-xs text-muted-foreground">إجمالي</p>
+                          <p className="text-xs text-text-muted">إجمالي</p>
                         </div>
-                        <div className="bg-red-50 p-2 rounded text-center">
-                          <p className="font-bold text-red-700">
+                        <div className="p-2 rounded-lg border border-border/50 bg-surface/50 text-center">
+                          <p className="font-bold text-danger">
                             {Math.round(payout.advertisingCost).toLocaleString()}
                           </p>
-                          <p className="text-xs text-muted-foreground">إعلان</p>
+                          <p className="text-xs text-text-muted">إعلان</p>
                         </div>
-                        <div className="bg-purple-50 p-2 rounded text-center">
-                          <p className="font-bold text-purple-700">
+                        <div className="p-2 rounded-lg border border-border/50 bg-surface/50 text-center">
+                          <p className="font-bold text-primary">
                             {Math.round(payout.netProfit).toLocaleString()}
                           </p>
-                          <p className="text-xs text-muted-foreground">صافي الربح</p>
+                          <p className="text-xs text-text-muted">صافي الربح</p>
                         </div>
-                        <div className={`p-2 rounded text-center ${payout.isFixedSalary ? 'bg-indigo-50' : payout.isCustomPercentage ? 'bg-orange-50' : 'bg-emerald-50'}`}>
-                          <p className={`font-bold ${payout.isFixedSalary ? 'text-indigo-700' : payout.isCustomPercentage ? 'text-orange-700' : 'text-emerald-700'}`}>
+                        <div className={`p-2 rounded-lg border border-border/50 text-center ${payout.isFixedSalary ? 'bg-surface' : payout.isCustomPercentage ? 'bg-surface' : 'bg-surface'} `}>
+                          <p className={`font-bold ${payout.isFixedSalary ? 'text-primary' : payout.isCustomPercentage ? 'text-warning' : 'text-success'} `}>
                             {payout.isFixedSalary ? 'ثابت' : `${payout.percentage}%`}
                           </p>
-                          <p className="text-xs text-muted-foreground">نسبة</p>
+                          <p className="text-xs text-text-muted">نسبة</p>
                         </div>
                       </div>
                     </div>
@@ -1928,38 +1929,38 @@ export default function AccountingPage() {
         {/* تاب المديرين (للشهور القديمة المؤرشفة فقط) */}
         {displayManagerPayouts.length > 0 && (
           <TabsContent value="managers">
-            <Card>
-              <CardHeader>
-                <div className="flex items-center justify-between">
+            <Card className="min-w-0 rounded-2xl border-border bg-surface text-text shadow-sm">
+              <CardHeader className="p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <CardTitle>رواتب المديرين (أرشيف)</CardTitle>
-                  <div className="text-sm text-muted-foreground">
-                    إجمالي: <span className="font-bold text-foreground">
+                  <div className="text-sm text-text-muted">
+                    إجمالي: <span className="font-bold text-text">
                       {Math.round(totalManagerSalaries).toLocaleString()} جنيه
                     </span>
                   </div>
                 </div>
               </CardHeader>
-              <CardContent>
+              <CardContent className="p-5 pt-0">
                 <div className="space-y-4">
                   {displayManagerPayouts.map((payout) => (
-                    <div key={payout.userId} className="border rounded-lg p-4">
+                    <div key={payout.userId} className="min-w-0 rounded-xl border border-border bg-surface p-4">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center text-white font-bold shrink-0">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <div className="w-10 h-10 rounded-full bg-primary flex items-center justify-center text-primary-foreground font-bold shrink-0">
                             {payout.userName?.charAt(0) || 'M'}
                           </div>
                           <div>
                             <p className="font-bold">{payout.userName}</p>
-                            <p className="text-xs text-muted-foreground">
+                            <p className="text-xs text-text-muted">
                               {payout.managerType === 'designer_manager' ? 'مدير المصممين' : 'مدير المودريتور'}
                             </p>
                           </div>
                         </div>
-                        <div className="text-right">
-                          <p className="text-2xl font-bold text-green-600">
+                        <div className="text-start">
+                          <p className="text-2xl tabular-nums font-bold text-success">
                             {Math.round(payout.salary).toLocaleString()} جنيه
                           </p>
-                          <p className="text-xs text-muted-foreground">الراتب ({payout.percentage}%)</p>
+                          <p className="text-xs text-text-muted">الراتب ({payout.percentage}%)</p>
                         </div>
                       </div>
                     </div>
@@ -1978,13 +1979,13 @@ export default function AccountingPage() {
 
       {/* نافذة تعديل النسبة / المرتب الثابت */}
       <Dialog open={!!editingPercentage} onOpenChange={(open) => !open && setEditingPercentage(null)}>
-        <DialogContent className="sm:max-w-[425px]">
+        <DialogContent className="border-border bg-surface text-text sm:max-w-[425px]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Percent className="h-5 w-5" />
               نظام راتب الموظف
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="text-text-muted">
               <span className="font-bold">{editingPercentage?.userName}</span>
               <br />
               <span className="text-xs">
@@ -2007,13 +2008,13 @@ export default function AccountingPage() {
             {editSalaryMode === 'percentage' ? (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-4 items-center gap-4">
-                  <Label htmlFor="percentage" className="text-right">النسبة الجديدة</Label>
-                  <div className="col-span-3 flex items-center gap-2">
-                    <Input id="percentage" type="number" min="0" max="100" step="0.5" value={newPercentage} onChange={(e) => setNewPercentage(e.target.value)} className="flex-1" />
-                    <span className="text-lg font-bold">%</span>
+                  <Label htmlFor="percentage" className="text-start">النسبة الجديدة</Label>
+                  <div className="sm:col-span-3 min-w-0 flex items-center gap-2">
+                    <Input id="percentage" type="number" min="0" max="100" step="0.5" value={newPercentage} onChange={(e) => setNewPercentage(e.target.value)} className="min-w-0 border-border bg-surface text-text focus-visible:ring-primary flex-1" />
+                    <span className="text-lg tabular-nums font-bold">%</span>
                   </div>
                 </div>
-                <div className="text-sm text-muted-foreground">
+                <div className="text-sm text-text-muted">
                   <p>• النسبة الحالية: <span className="font-bold">{editingPercentage?.currentPercentage}%</span></p>
                   <p>• النسبة الافتراضية: <span className="font-bold">{editingPercentage?.defaultPercentage}%</span></p>
                 </div>
@@ -2021,13 +2022,13 @@ export default function AccountingPage() {
             ) : (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-4 items-center gap-4">
-                  <Label htmlFor="fixedSalary" className="text-right">المرتب الشهري</Label>
-                  <div className="col-span-3 flex items-center gap-2">
-                    <Input id="fixedSalary" type="number" min="0" step="100" placeholder="مثال: 8000" value={editFixedSalary} onChange={(e) => setEditFixedSalary(e.target.value)} className="flex-1" />
-                    <span className="text-lg font-bold">ج</span>
+                  <Label htmlFor="fixedSalary" className="text-start">المرتب الشهري</Label>
+                  <div className="sm:col-span-3 min-w-0 flex items-center gap-2">
+                    <Input id="fixedSalary" type="number" min="0" step="100" placeholder="مثال: 8000" value={editFixedSalary} onChange={(e) => setEditFixedSalary(e.target.value)} className="min-w-0 border-border bg-surface text-text focus-visible:ring-primary flex-1" />
+                    <span className="text-lg tabular-nums font-bold">ج</span>
                   </div>
                 </div>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-xs text-text-muted">
                   مبلغ ثابت شهرياً — لا يتأثر بالنسبة ولا يُصفّر في شهر الخسارة. (الموظف هيشوف "مرتبك الثابت" بدل النسبة).
                 </p>
               </>
@@ -2035,7 +2036,7 @@ export default function AccountingPage() {
           </div>
           <DialogFooter className="flex gap-2 sm:gap-0">
             {editSalaryMode === 'percentage' && editingPercentage?.currentPercentage !== editingPercentage?.defaultPercentage && (
-              <Button variant="outline" onClick={handleResetPercentage} disabled={savingPercentage} className="flex items-center gap-1">
+              <Button variant="outline" onClick={handleResetPercentage} disabled={savingPercentage} className="flex items-center gap-1 border-border bg-surface text-text hover:bg-surface/80 hover:text-text">
                 <RotateCcw className="h-4 w-4" />
                 إعادة للافتراضي
               </Button>
@@ -2049,13 +2050,13 @@ export default function AccountingPage() {
 
       {/* نافذة السلف / الجزاءات / المكافآت (بنود متعددة) */}
       <Dialog open={!!managingEntries} onOpenChange={(open) => !open && setManagingEntries(null)}>
-        <DialogContent className="sm:max-w-[520px]">
+        <DialogContent className="border-border bg-surface text-text sm:max-w-[520px]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <HandCoins className="h-5 w-5" />
               السلف / الجزاءات / المكافآت
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="text-text-muted">
               لـ <span className="font-bold">{managingEntries?.userName}</span> — لشهر {selectedMonth}/{selectedYear}
               <br />
               <span className="text-xs">سلفة وجزاء = خصم من الراتب • مكافأة = إضافة</span>
@@ -2065,26 +2066,26 @@ export default function AccountingPage() {
           {/* قائمة البنود الحالية */}
           <div className="max-h-48 overflow-y-auto space-y-2">
             {(entriesByUser[managingEntries?.userId || ''] || []).length === 0 ? (
-              <p className="text-sm text-muted-foreground text-center py-3">لا توجد بنود لهذا الشهر</p>
+              <p className="text-sm text-text-muted text-center py-3">لا توجد بنود لهذا الشهر</p>
             ) : (
               (entriesByUser[managingEntries?.userId || ''] || [])
                 .slice()
                 .sort((a, b) => toDate(b.createdAt).getTime() - toDate(a.createdAt).getTime())
                 .map(e => (
-                  <div key={e.id} className="flex items-center justify-between gap-2 p-2 rounded border bg-muted/30">
+                  <div key={e.id} className="flex items-center justify-between gap-2 p-2 rounded border border-border bg-surface/50">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className={`text-xs font-semibold px-1.5 py-0.5 rounded ${e.type === 'bonus' ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
+                      <span className={`text-xs font-semibold px-1.5 py-0.5 rounded ${e.type === 'bonus' ? 'bg-success/10 text-success border border-success/20' : 'bg-danger/10 text-danger border border-danger/20'} `}>
                         {e.type === 'bonus' ? 'مكافأة' : e.type === 'advance' ? 'سلفة' : 'جزاء'}
                       </span>
-                      <span className={`text-sm font-bold ${e.type === 'bonus' ? 'text-emerald-600' : 'text-red-600'}`}>
+                      <span className={`text-sm font-bold ${e.type === 'bonus' ? 'text-success' : 'text-danger'} `}>
                         {e.type === 'bonus' ? '+' : '-'}{Math.abs(Math.round(e.amount)).toLocaleString()} ج
                       </span>
-                      {e.reason ? <span className="text-xs text-muted-foreground truncate">• {e.reason}</span> : null}
+                      {e.reason ? <span className="text-xs text-text-muted truncate">• {e.reason}</span> : null}
                     </div>
                     {/* بدون h-7 w-7: كان 28px جنب سطر سلفة/جزاء، أقل من حد الـ 44px
                         الآمن للمس — والدوسة الغلط هنا بتمسح بند مرتّب. */}
                     {!isReadOnly && e.source !== 'payroll_v4' && (
-                      <Button variant="ghost" size="icon" className="shrink-0 text-red-500 hover:text-red-700" onClick={() => handleDeleteEntry(e.id)} title="حذف">
+                      <Button variant="ghost" size="icon" className="h-11 w-11 sm:h-9 sm:w-9 shrink-0 text-danger hover:bg-surface/80 hover:text-danger hover:bg-surface/80 hover:text-text" onClick={() => handleDeleteEntry(e.id)} title="حذف">
                         <Trash2 className="h-4 w-4" />
                       </Button>
                     )}
@@ -2097,7 +2098,7 @@ export default function AccountingPage() {
           {(() => {
             const net = computeEntriesNet(entriesByUser[managingEntries?.userId || ''] || []);
             return net !== 0 ? (
-              <div className={`text-sm font-semibold ${net >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+              <div className={`text-sm font-semibold ${net >= 0 ? 'text-success' : 'text-danger'} `}>
                 صافي البنود: {net >= 0 ? '+' : '-'}{Math.abs(Math.round(net)).toLocaleString()} ج
               </div>
             ) : null;
@@ -2105,17 +2106,17 @@ export default function AccountingPage() {
 
           {/* إضافة بند جديد */}
           {!isReadOnly && (
-            <div className="border-t pt-3 space-y-3">
+            <div className="border-t border-border pt-3 space-y-3">
               <div className="flex items-center gap-2">
                 <Button type="button" variant={entryType === 'advance' ? 'default' : 'outline'} size="sm" onClick={() => setEntryType('advance')} className="flex-1">سلفة</Button>
                 <Button type="button" variant={entryType === 'penalty' ? 'default' : 'outline'} size="sm" onClick={() => setEntryType('penalty')} className="flex-1">جزاء</Button>
                 <Button type="button" variant={entryType === 'bonus' ? 'default' : 'outline'} size="sm" onClick={() => setEntryType('bonus')} className="flex-1">مكافأة</Button>
               </div>
               <div className="flex items-center gap-2">
-                <Input type="number" min="0" step="50" placeholder="المبلغ (جنيه)" value={entryAmount} onChange={(e) => setEntryAmount(e.target.value)} className="flex-1" />
-                <span className="text-lg font-bold">ج</span>
+                <Input type="number" min="0" step="50" placeholder="المبلغ (جنيه)" value={entryAmount} onChange={(e) => setEntryAmount(e.target.value)} className="min-w-0 border-border bg-surface text-text focus-visible:ring-primary flex-1" />
+                <span className="text-lg tabular-nums font-bold">ج</span>
               </div>
-              <Input type="text" placeholder="السبب (اختياري)" value={entryReason} onChange={(e) => setEntryReason(e.target.value)} />
+              <Input className="min-w-0 border-border bg-surface text-text focus-visible:ring-primary" type="text" placeholder="السبب (اختياري)" value={entryReason} onChange={(e) => setEntryReason(e.target.value)} />
               <Button onClick={handleSaveEntry} disabled={savingEntry} className="w-full gap-1">
                 <Plus className="h-4 w-4" />
                 {savingEntry ? 'جاري الإضافة...' : 'إضافة'}
@@ -2127,13 +2128,13 @@ export default function AccountingPage() {
 
       {/* نافذة الخصم / الإضافة */}
       <Dialog open={!!editingAdjustment} onOpenChange={(open) => !open && setEditingAdjustment(null)}>
-        <DialogContent className="sm:max-w-[425px]">
+        <DialogContent className="border-border bg-surface text-text sm:max-w-[425px]">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Wallet className="h-5 w-5" />
               خصم / إضافة على الراتب
             </DialogTitle>
-            <DialogDescription>
+            <DialogDescription className="text-text-muted">
               لـ <span className="font-bold">{editingAdjustment?.userName}</span> — لشهر {selectedMonth}/{selectedYear}
               <br />
               <span className="text-xs">قيمة موجبة = إضافة (مكافأة) • قيمة سالبة = خصم</span>
@@ -2167,11 +2168,11 @@ export default function AccountingPage() {
                 placeholder={adjMode === 'percent' ? 'مثال: -10 أو 5' : 'مثال: -200 أو 500'}
                 value={adjValue}
                 onChange={(e) => setAdjValue(e.target.value)}
-                className="flex-1"
+                className="min-w-0 border-border bg-surface text-text focus-visible:ring-primary flex-1"
               />
-              <span className="text-lg font-bold">{adjMode === 'percent' ? '%' : 'ج'}</span>
+              <span className="text-lg tabular-nums font-bold">{adjMode === 'percent' ? '%' : 'ج'}</span>
             </div>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-text-muted">
               {adjMode === 'percent'
                 ? 'النسبة بتتحسب من راتبه الأساسي للشهر ده.'
                 : 'المبلغ بيتضاف/يتخصم من راتبه النهائي.'}
@@ -2179,7 +2180,7 @@ export default function AccountingPage() {
           </div>
           <DialogFooter className="flex gap-2 sm:gap-0">
             {editingAdjustment && adjustments[editingAdjustment.userId] && (
-              <Button variant="outline" onClick={handleRemoveAdjustment} disabled={savingAdjustment} className="flex items-center gap-1">
+              <Button variant="outline" onClick={handleRemoveAdjustment} disabled={savingAdjustment} className="flex items-center gap-1 border-border bg-surface text-text hover:bg-surface/80 hover:text-text">
                 <RotateCcw className="h-4 w-4" />
                 إلغاء التعديل
               </Button>
