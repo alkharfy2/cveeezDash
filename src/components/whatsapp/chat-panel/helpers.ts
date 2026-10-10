@@ -19,7 +19,7 @@ export const LOST_REASONS = [
 
 export function formatMessageTime(ts: { seconds: number }): string {
   if (!ts?.seconds) return '';
-  return new Date(ts.seconds * 1000).toLocaleTimeString('ar-EG', {
+  return new Date(ts.seconds * 1000).toLocaleTimeString('ar-EG-u-nu-latn', {
     hour: '2-digit',
     minute: '2-digit',
   });
@@ -36,7 +36,7 @@ export function formatDate(ts: { seconds: number }): string {
 
   if (isToday) return 'اليوم';
   if (isYesterday) return 'أمس';
-  return date.toLocaleDateString('ar-EG', {
+  return date.toLocaleDateString('ar-EG-u-nu-latn', {
     year: 'numeric',
     month: 'long',
     day: 'numeric',

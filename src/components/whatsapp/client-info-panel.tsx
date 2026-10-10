@@ -96,7 +96,7 @@ interface ClientInfoPanelProps {
 
 function formatDate(ts: { _seconds: number } | undefined): string {
   if (!ts?._seconds) return '-';
-  return new Date(ts._seconds * 1000).toLocaleDateString('ar-EG', {
+  return new Date(ts._seconds * 1000).toLocaleDateString('ar-EG-u-nu-latn', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',

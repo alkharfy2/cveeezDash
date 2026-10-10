@@ -232,7 +232,7 @@ export async function POST(req: NextRequest) {
       await docRef.collection('versions').doc(`v-rebuild-${Date.now().toString(36)}`).set({
         profile: prior.document.profile ?? null,
         document: prior.document,
-        label: `قبل إعادة الإنشاء · ${new Date().toLocaleString('ar-EG')}`,
+        label: `قبل إعادة الإنشاء · ${new Date().toLocaleString('ar-EG-u-nu-latn')}`,
         source: 'manual',
         createdAt: new Date().toISOString(),
         savedBy: actor.uid,

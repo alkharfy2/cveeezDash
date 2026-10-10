@@ -472,7 +472,7 @@ export function TaskComments({
   const fmtMsgTime = (ms: number) => {
     if (!ms) return '';
     try {
-      return new Date(ms).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' });
+      return new Date(ms).toLocaleString('ar-EG-u-nu-latn', { dateStyle: 'short', timeStyle: 'short' });
     } catch {
       return '';
     }

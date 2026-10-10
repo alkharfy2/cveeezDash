@@ -58,7 +58,7 @@ export function RejectionHistory({ taskId, rejectionCount }: RejectionHistoryPro
         {rejections.map((r) => {
           const catInfo = REJECTION_CATEGORIES[r.category] || { label: r.category, icon: '📝' };
           const date = r.createdAt?.toDate
-            ? r.createdAt.toDate().toLocaleDateString('ar-EG', {
+            ? r.createdAt.toDate().toLocaleDateString('ar-EG-u-nu-latn', {
                 year: 'numeric',
                 month: 'short',
                 day: 'numeric',

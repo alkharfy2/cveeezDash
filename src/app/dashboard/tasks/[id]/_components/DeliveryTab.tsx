@@ -87,7 +87,7 @@ export function DeliveryTab({
             </CardTitle>
             {task.cvGeneratedAt && (
               <p className="text-xs text-text-muted">
-                تم الإنشاء: {new Date(task.cvGeneratedAt.toDate()).toLocaleString('ar-EG')}
+                تم الإنشاء: {new Date(task.cvGeneratedAt.toDate()).toLocaleString('ar-EG-u-nu-latn')}
               </p>
             )}
           </CardHeader>

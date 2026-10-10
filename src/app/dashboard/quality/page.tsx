@@ -24,7 +24,7 @@ const bandClass = {
 };
 const intentLabel = { hot: 'ساخن', warm: 'دافئ', cold: 'بارد' } as const;
 const VIEWERS = new Set(['admin', 'team_leader', 'moderator_manager', 'moderator']);
-const formatDate = (ms: number) => ms > 0 ? new Date(ms).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo' }) : 'غير متاح';
+const formatDate = (ms: number) => ms > 0 ? new Date(ms).toLocaleString('ar-EG-u-nu-latn', { timeZone: 'Africa/Cairo' }) : 'غير متاح';
 
 function ScoreChip({ total }: { total: number | null }) {
   if (total === null || !Number.isFinite(total)) return <Badge variant="outline">غير متاح</Badge>;

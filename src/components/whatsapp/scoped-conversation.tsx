@@ -22,7 +22,7 @@ interface Props {
 function fmtTime(ms: number): string {
   if (!ms) return '';
   try {
-    return new Date(ms).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+    return new Date(ms).toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' });
   } catch {
     return '';
   }

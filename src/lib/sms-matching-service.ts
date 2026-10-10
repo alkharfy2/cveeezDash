@@ -317,7 +317,7 @@ export function formatSmsPaymentForDropdown(payment: SmsPayment): string {
   
   const date = payment.receivedAt?.toDate?.();
   const timeStr = date 
-    ? date.toLocaleString('ar-EG', {
+    ? date.toLocaleString('ar-EG-u-nu-latn', {
         day: '2-digit',
         month: '2-digit',
         hour: '2-digit',

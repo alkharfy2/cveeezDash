@@ -89,7 +89,7 @@ function field(label: string, valueHtml: string): string {
 }
 
 function buildDossierHtml(task: Task, embedded: Map<string, string>, attachments: Attachment[]): string {
-  const today = new Date().toLocaleDateString('ar-EG');
+  const today = new Date().toLocaleDateString('ar-EG-u-nu-latn');
 
   const services =
     (task.services || [])

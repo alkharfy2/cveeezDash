@@ -10,6 +10,7 @@ const dateAllowList: ReadonlyArray<{ file: string; line: string }> = [];
 
 const root = resolve(__dirname, '../../..');
 const violations: string[] = [];
+const arabicDigitDates: string[] = [];
 const usedAllowListEntries = new Set<number>();
 let scanned = 0;
 
@@ -22,6 +23,10 @@ function scan(directory: string): void {
       scanned++;
       const file = relative(root, fullPath).split(sep).join('/');
       const source = readFileSync(fullPath, 'utf8');
+      // Dates/times: 'ar'/'ar-EG' alone print Arabic-Indic digits; 'ar-EG-u-nu-latn' keeps Arabic words, Western digits.
+      for (const match of source.matchAll(/(?:toLocaleTimeString|toLocaleDateString|toLocaleString|DateTimeFormat)\(\s*'ar(?:-EG)?'/g)) {
+        arabicDigitDates.push(`${file}:${source.slice(0, match.index!).split('\n').length}`);
+      }
       for (const match of source.matchAll(/\.\s*toLocaleString\s*\(\s*\)/g)) {
         const offset = match.index!;
         const lineStart = source.lastIndexOf('\n', offset) + 1;
@@ -45,4 +50,5 @@ scan(join(root, 'src/components'));
 assert.ok(scanned > 0, 'The Western digits guard must scan TSX files.');
 assert.deepEqual(violations, [], `Locale-dependent toLocaleString() calls:\n${violations.join('\n')}`);
 assert.equal(usedAllowListEntries.size, dateAllowList.length, 'Remove stale date allow-list entries.');
+assert.deepEqual(arabicDigitDates, [], `Arabic-digit date/time formatting (use 'ar-EG-u-nu-latn'):\n${arabicDigitDates.join('\n')}`);
 console.log(`✓ Western digits guard: ${scanned} TSX files checked.`);

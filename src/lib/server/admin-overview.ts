@@ -161,7 +161,7 @@ export async function buildAdminOverview(db: Firestore, nowMs = Date.now()): Pro
       const d = agg.data();
       const [yy, mm] = mo.ym.split('-').map(Number);
       return {
-        ym: mo.ym, label: new Date(Date.UTC(yy, mm - 1, 15)).toLocaleDateString('ar-EG', { year: 'numeric', month: 'short' }),
+        ym: mo.ym, label: new Date(Date.UTC(yy, mm - 1, 15)).toLocaleDateString('ar-EG-u-nu-latn', { year: 'numeric', month: 'short' }),
         tasks: num(d.n), total: num(d.total), paid: num(d.paid), remaining: num(d.remaining), clients,
       } as MonthBucket;
     })),

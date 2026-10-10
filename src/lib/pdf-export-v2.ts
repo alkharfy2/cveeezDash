@@ -46,7 +46,7 @@ export const createPDFFromElement = async (
 
 // Format currency
 const formatCurrency = (amount: number, currency: string = 'EGP'): string => {
-  return `${amount.toLocaleString('ar-EG')} ${currency === 'EGP' ? 'ج.م' : currency}`;
+  return `${amount.toLocaleString('ar-EG-u-nu-latn')} ${currency === 'EGP' ? 'ج.م' : currency}`;
 };
 
 // Status translations
@@ -71,7 +71,7 @@ export const generateTasksReportHTML = (
   } = {}
 ): string => {
   const { title = 'تقرير المهام', dateRange } = options;
-  const today = new Date().toLocaleDateString('ar-EG');
+  const today = new Date().toLocaleDateString('ar-EG-u-nu-latn');
 
   const stats = {
     total: tasks.length,
@@ -138,9 +138,9 @@ export const generateTasksReportHTML = (
                   ${getStatusText(task.status)}
                 </span>
               </td>
-              <td style="padding: 10px 8px; text-align: center; border: 1px solid #e5e7eb;">${(task.financialTotal || 0).toLocaleString('ar-EG')}</td>
-              <td style="padding: 10px 8px; text-align: center; border: 1px solid #e5e7eb; color: #059669;">${(task.financialPaid || 0).toLocaleString('ar-EG')}</td>
-              <td style="padding: 10px 8px; text-align: center; border: 1px solid #e5e7eb; color: #dc2626;">${(task.financialRemaining || 0).toLocaleString('ar-EG')}</td>
+              <td style="padding: 10px 8px; text-align: center; border: 1px solid #e5e7eb;">${(task.financialTotal || 0).toLocaleString('ar-EG-u-nu-latn')}</td>
+              <td style="padding: 10px 8px; text-align: center; border: 1px solid #e5e7eb; color: #059669;">${(task.financialPaid || 0).toLocaleString('ar-EG-u-nu-latn')}</td>
+              <td style="padding: 10px 8px; text-align: center; border: 1px solid #e5e7eb; color: #dc2626;">${(task.financialRemaining || 0).toLocaleString('ar-EG-u-nu-latn')}</td>
             </tr>
           `).join('')}
         </tbody>
@@ -170,7 +170,7 @@ export const generateFinancialReportHTML = (
   // توزيع الأرباح يظهر فقط لو اتبعتت الحصص (مش محسوبة بمعادلة تقديرية مضللة)
   const hasProfitSplit = data.adminShare != null && data.moderatorShare != null && data.designerShare != null;
   const { title = 'التقرير المالي', period } = options;
-  const today = new Date().toLocaleDateString('ar-EG');
+  const today = new Date().toLocaleDateString('ar-EG-u-nu-latn');
 
   return `
     <div dir="rtl" style="font-family: 'Segoe UI', Tahoma, Arial, sans-serif; padding: 30px; background: white; max-width: 800px; margin: 0 auto;">
@@ -263,14 +263,14 @@ export const generateSalaryStatementHTML = (
   options: { monthLabel: string; year: number; frozenNotice?: boolean }
 ): string => {
   const { monthLabel, year, frozenNotice } = options;
-  const today = new Date().toLocaleDateString('ar-EG');
+  const today = new Date().toLocaleDateString('ar-EG-u-nu-latn');
   const tasksCount = tasks.length;
   const ratingBonus = payout.ratingBonus || 0;
   const adjustmentAmount = payout.adjustmentAmount || 0;
   const entriesNet = payout.entriesNet || 0;
   // راتب النسبة/الثابت الصافي = النهائي ناقص كل الإضافات المدمجة فيه (يضمن تطابق البنود مع الإجمالي)
   const baseOnly = payout.salary - ratingBonus - adjustmentAmount - entriesNet;
-  const fmtSigned = (v: number) => `${v >= 0 ? '+' : '-'} ${Math.round(Math.abs(v)).toLocaleString('ar-EG')}`;
+  const fmtSigned = (v: number) => `${v >= 0 ? '+' : '-'} ${Math.round(Math.abs(v)).toLocaleString('ar-EG-u-nu-latn')}`;
 
   return `
     <div dir="rtl" style="font-family: 'Segoe UI', Tahoma, Arial, sans-serif; padding: 24px; background: white; color: #1f2937; max-width: 900px; margin: 0 auto;">
@@ -291,19 +291,19 @@ export const generateSalaryStatementHTML = (
       <!-- Salary Summary -->
       <div style="display: flex; gap: 12px; margin: 22px 0; flex-wrap: wrap;">
         <div style="flex: 1; min-width: 140px; background: #f0fdf4; padding: 16px; border-radius: 10px; text-align: center;">
-          <div style="font-size: 22px; font-weight: bold; color: #166534;">${payout.totalRevenue.toLocaleString('ar-EG')}</div>
+          <div style="font-size: 22px; font-weight: bold; color: #166534;">${payout.totalRevenue.toLocaleString('ar-EG-u-nu-latn')}</div>
           <div style="color: #15803d; font-size: 13px;">إجمالي المهام (مدفوع)</div>
         </div>
         <div style="flex: 1; min-width: 140px; background: #fef2f2; padding: 16px; border-radius: 10px; text-align: center;">
-          <div style="font-size: 22px; font-weight: bold; color: #dc2626;">- ${Math.round(payout.advertisingCost).toLocaleString('ar-EG')}</div>
+          <div style="font-size: 22px; font-weight: bold; color: #dc2626;">- ${Math.round(payout.advertisingCost).toLocaleString('ar-EG-u-nu-latn')}</div>
           <div style="color: #b91c1c; font-size: 13px;">نصيبه من الإعلان (شامل 18% ضريبة)</div>
         </div>
         <div style="flex: 1; min-width: 140px; background: #faf5ff; padding: 16px; border-radius: 10px; text-align: center;">
-          <div style="font-size: 22px; font-weight: bold; color: #7c3aed;">${Math.round(payout.netProfit).toLocaleString('ar-EG')}</div>
+          <div style="font-size: 22px; font-weight: bold; color: #7c3aed;">${Math.round(payout.netProfit).toLocaleString('ar-EG-u-nu-latn')}</div>
           <div style="color: #6d28d9; font-size: 13px;">صافي الربح</div>
         </div>
         <div style="flex: 1; min-width: 140px; background: linear-gradient(135deg, #ecfdf5 0%, #d1fae5 100%); padding: 16px; border-radius: 10px; text-align: center;">
-          <div style="font-size: 24px; font-weight: bold; color: #059669;">${Math.round(payout.salary).toLocaleString('ar-EG')} ج.م</div>
+          <div style="font-size: 24px; font-weight: bold; color: #059669;">${Math.round(payout.salary).toLocaleString('ar-EG-u-nu-latn')} ج.م</div>
           <div style="color: #047857; font-size: 13px;">صافي الراتب${payout.isFixedSalary ? ' (ثابت)' : ` (${payout.percentage}%)`}</div>
         </div>
       </div>
@@ -312,17 +312,17 @@ export const generateSalaryStatementHTML = (
       <div style="background: #f8fafc; padding: 14px 18px; border-radius: 10px; margin-bottom: 22px; border-right: 4px solid #10b981; color: #334155; font-size: 14px;">
         <div style="display:flex; justify-content:space-between; padding:3px 0;">
           <span>${payout.isFixedSalary ? 'المرتب الثابت' : `راتب النسبة (${payout.percentage}%)`}</span>
-          <strong>${Math.round(baseOnly).toLocaleString('ar-EG')} ج</strong>
+          <strong>${Math.round(baseOnly).toLocaleString('ar-EG-u-nu-latn')} ج</strong>
         </div>
         ${ratingBonus ? `<div style="display:flex; justify-content:space-between; padding:3px 0; color:${ratingBonus >= 0 ? '#059669' : '#dc2626'};"><span>مكافأة التقييمات</span><strong>${fmtSigned(ratingBonus)} ج</strong></div>` : ''}
         ${adjustmentAmount ? `<div style="display:flex; justify-content:space-between; padding:3px 0; color:${adjustmentAmount >= 0 ? '#059669' : '#dc2626'};"><span>تعديل يدوي</span><strong>${fmtSigned(adjustmentAmount)} ج</strong></div>` : ''}
         ${entriesNet ? `<div style="display:flex; justify-content:space-between; padding:3px 0; color:${entriesNet >= 0 ? '#059669' : '#dc2626'};"><span>السلف / الجزاءات / المكافآت</span><strong>${fmtSigned(entriesNet)} ج</strong></div>` : ''}
         <div style="display:flex; justify-content:space-between; padding:7px 0 0 0; margin-top:5px; border-top:1px dashed #cbd5e1; font-size:15px;">
           <span style="font-weight:bold;">صافي الراتب</span>
-          <strong style="color:#059669;">${Math.round(payout.salary).toLocaleString('ar-EG')} ج.م</strong>
+          <strong style="color:#059669;">${Math.round(payout.salary).toLocaleString('ar-EG-u-nu-latn')} ج.م</strong>
         </div>
         <div style="margin-top:8px; font-size:12px; color:#64748b;">
-          ${payout.isFixedSalary ? 'مرتب ثابت شهري' : `الأساس = (إجمالي المهام ${payout.totalRevenue.toLocaleString('ar-EG')} − الإعلان شامل الضريبة ${Math.round(payout.advertisingCost).toLocaleString('ar-EG')}) × ${payout.percentage}%`} &nbsp;·&nbsp; عدد المهام: ${tasksCount} &nbsp;·&nbsp; عدد الخدمات: ${payout.servicesCount}
+          ${payout.isFixedSalary ? 'مرتب ثابت شهري' : `الأساس = (إجمالي المهام ${payout.totalRevenue.toLocaleString('ar-EG-u-nu-latn')} − الإعلان شامل الضريبة ${Math.round(payout.advertisingCost).toLocaleString('ar-EG-u-nu-latn')}) × ${payout.percentage}%`} &nbsp;·&nbsp; عدد المهام: ${tasksCount} &nbsp;·&nbsp; عدد الخدمات: ${payout.servicesCount}
         </div>
       </div>
 
@@ -345,12 +345,12 @@ export const generateSalaryStatementHTML = (
               <td style="padding: 9px 8px; text-align: center; border: 1px solid #e5e7eb; color: #374151;">${task.taskId || task.id}</td>
               <td style="padding: 9px 8px; text-align: right; border: 1px solid #e5e7eb; color: #1f2937;">${task.clientName || '-'}</td>
               <td style="padding: 9px 8px; text-align: right; border: 1px solid #e5e7eb; color: #374151;">${(task.services || []).map(s => s.type).join('، ') || '-'}</td>
-              <td style="padding: 9px 8px; text-align: center; border: 1px solid #e5e7eb; color: #059669; font-weight: bold;">${(task.financialPaid || 0).toLocaleString('ar-EG')}</td>
+              <td style="padding: 9px 8px; text-align: center; border: 1px solid #e5e7eb; color: #059669; font-weight: bold;">${(task.financialPaid || 0).toLocaleString('ar-EG-u-nu-latn')}</td>
             </tr>
           `).join('')}
           <tr style="background: #ecfdf5; font-weight: bold;">
             <td colspan="4" style="padding: 11px 8px; text-align: left; border: 1px solid #d1fae5; color: #166534;">الإجمالي</td>
-            <td style="padding: 11px 8px; text-align: center; border: 1px solid #d1fae5; color: #166534;">${payout.totalRevenue.toLocaleString('ar-EG')}</td>
+            <td style="padding: 11px 8px; text-align: center; border: 1px solid #d1fae5; color: #166534;">${payout.totalRevenue.toLocaleString('ar-EG-u-nu-latn')}</td>
           </tr>
         </tbody>
       </table>

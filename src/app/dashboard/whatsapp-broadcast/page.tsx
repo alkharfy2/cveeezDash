@@ -1169,7 +1169,7 @@ function CampaignDetail({
                             </td>
                             <td className="py-2 px-2 hidden sm:table-cell text-xs text-text-muted">
                               {r.sentAt?._seconds
-                                ? new Date(r.sentAt._seconds * 1000).toLocaleTimeString('ar-EG')
+                                ? new Date(r.sentAt._seconds * 1000).toLocaleTimeString('ar-EG-u-nu-latn')
                                 : '—'}
                             </td>
                           </tr>

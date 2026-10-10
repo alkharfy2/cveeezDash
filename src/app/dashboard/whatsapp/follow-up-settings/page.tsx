@@ -451,7 +451,7 @@ export default function FollowUpSettingsPage() {
                 <Label>آخر فحص للمتابعة الذكية</Label>
                 {fuStats.lastRun.ranAt && (
                   <span className="text-xs text-text-muted">
-                    {new Date(fuStats.lastRun.ranAt).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo', dateStyle: 'short', timeStyle: 'short' })}
+                    {new Date(fuStats.lastRun.ranAt).toLocaleString('ar-EG-u-nu-latn', { timeZone: 'Africa/Cairo', dateStyle: 'short', timeStyle: 'short' })}
                   </span>
                 )}
               </div>

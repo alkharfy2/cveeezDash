@@ -82,7 +82,7 @@ function dayKey(ts?: { seconds: number } | null): string {
 
 function fmtDate(ts?: { seconds: number } | null): string {
   if (!ts?.seconds) return '';
-  return new Date(ts.seconds * 1000).toLocaleDateString('ar-EG', {
+  return new Date(ts.seconds * 1000).toLocaleDateString('ar-EG-u-nu-latn', {
     weekday: 'long',
     year: 'numeric',
     month: 'long',
@@ -92,7 +92,7 @@ function fmtDate(ts?: { seconds: number } | null): string {
 
 function fmtTime(ts?: { seconds: number } | null): string {
   if (!ts?.seconds) return '';
-  return new Date(ts.seconds * 1000).toLocaleTimeString('ar-EG', {
+  return new Date(ts.seconds * 1000).toLocaleTimeString('ar-EG-u-nu-latn', {
     hour: '2-digit',
     minute: '2-digit',
   });
@@ -238,7 +238,7 @@ function dateSepHtml(label: string): string {
 }
 
 function headerHtml(conv: ChatPdfConversation, channelLabel: string, count: number, brand: string): string {
-  const exportedAt = new Date().toLocaleString('ar-EG');
+  const exportedAt = new Date().toLocaleString('ar-EG-u-nu-latn');
   return `
     <div style="background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;border-top:4px solid ${brand};padding:14px 16px;margin-bottom:4px;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;">

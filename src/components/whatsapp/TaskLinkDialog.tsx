@@ -43,7 +43,7 @@ const digits10 = (p?: string) => (p || '').replace(/\D/g, '').slice(-10);
 function fmtDate(ms: number): string {
   if (!ms) return '';
   try {
-    return new Date(ms).toLocaleDateString('ar-EG', { day: '2-digit', month: '2-digit' });
+    return new Date(ms).toLocaleDateString('ar-EG-u-nu-latn', { day: '2-digit', month: '2-digit' });
   } catch {
     return '';
   }

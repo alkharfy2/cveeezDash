@@ -205,9 +205,9 @@ function rowTint(tags?: string[]): string {
 
 // Intl formatters are expensive to construct — building three of them per row per
 // render was the single largest slice of the list's render cost. Construct once.
-const TIME_FMT = new Intl.DateTimeFormat('ar-EG', { hour: '2-digit', minute: '2-digit' });
-const DATE_FMT = new Intl.DateTimeFormat('ar-EG', { month: 'short', day: 'numeric' });
-const DATE_YEAR_FMT = new Intl.DateTimeFormat('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' });
+const TIME_FMT = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' });
+const DATE_FMT = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { month: 'short', day: 'numeric' });
+const DATE_YEAR_FMT = new Intl.DateTimeFormat('ar-EG-u-nu-latn', { year: 'numeric', month: 'short', day: 'numeric' });
 
 // Day boundaries as epoch ms, recomputed at most once a minute instead of running
 // three `toDateString()` calls (full date→string formatting) per row per render.

@@ -53,7 +53,7 @@ export function RefundPanel({ targetId, targetType, verified, status, onRecorded
     <Textarea aria-label="سبب الاسترداد أو إلغائه" placeholder="سبب الاسترداد (أو سبب إلغاء استرداد خاطئ)" value={reason} onChange={e => setReason(e.target.value)} />
     <Button disabled={busy || !reason.trim() || !method.trim() || !date || Number(amount) <= 0 || Number(amount) > remaining} onClick={() => void send('/api/kpi/refund', { targetId, targetType, amount: Number(amount), date: new Date(businessStartOfDayMsForYmd(date)).toISOString(), reason, method, ...(status ? { status } : {}) })}>تسجيل استرداد</Button>
     {error && <p role="alert" className="text-destructive">{error}</p>}
-    {rows.map(r => <div key={r.id} className="border-t pt-2"><p>{r.amount} ج — {new Date(r.at).toLocaleDateString('ar-EG')} — {r.reason}</p>
+    {rows.map(r => <div key={r.id} className="border-t pt-2"><p>{r.amount} ج — {new Date(r.at).toLocaleDateString('ar-EG-u-nu-latn')} — {r.reason}</p>
       {r.voided ? <p>ملغي: {r.voidReason}</p> : <Button variant="outline" disabled={busy || !reason.trim()} onClick={() => void send('/api/kpi/void-refund', { id: r.id, reason })}>إلغاء استرداد خاطئ بالسبب</Button>}
     </div>)}
   </section>;

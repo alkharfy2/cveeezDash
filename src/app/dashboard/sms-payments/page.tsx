@@ -72,7 +72,7 @@ const ITEMS_PER_PAGE = 20;
 const formatDate = (date: any) => {
   if (!date) return 'غير محدد';
   const d = date.toDate ? date.toDate() : new Date(date);
-  return d.toLocaleDateString('ar-EG', {
+  return d.toLocaleDateString('ar-EG-u-nu-latn', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -259,7 +259,7 @@ export default function SmsPaymentsPage() {
       case 'dayBefore': return 'اول امبارح';
       case 'week': return 'آخر أسبوع';
       case 'month': return 'هذا الشهر';
-      case 'specific': return specificDay ? specificDay.toLocaleDateString('ar-EG') : 'يوم محدد';
+      case 'specific': return specificDay ? specificDay.toLocaleDateString('ar-EG-u-nu-latn') : 'يوم محدد';
       default: return 'هذا الشهر';
     }
   }, [dateFilter, specificDay]);
@@ -640,7 +640,7 @@ export default function SmsPaymentsPage() {
               <SelectItem value="week">هذا الأسبوع</SelectItem>
               <SelectItem value="month">هذا الشهر</SelectItem>
               {specificDay && (
-                <SelectItem value="specific">{specificDay.toLocaleDateString('ar-EG')}</SelectItem>
+                <SelectItem value="specific">{specificDay.toLocaleDateString('ar-EG-u-nu-latn')}</SelectItem>
               )}
             </SelectContent>
           </Select>
@@ -657,7 +657,7 @@ export default function SmsPaymentsPage() {
               >
                 <Calendar className="w-4 h-4" />
                 {dateFilter === 'specific' && specificDay
-                  ? specificDay.toLocaleDateString('ar-EG')
+                  ? specificDay.toLocaleDateString('ar-EG-u-nu-latn')
                   : 'يوم محدد'}
               </Button>
             </PopoverTrigger>

@@ -251,7 +251,7 @@ export function OrderDetailSheet({ id, onClose, onChanged }: {
               ج —
               {p.method}
               —
-              {new Date(p.at).toLocaleString('ar-EG')}
+              {new Date(p.at).toLocaleString('ar-EG-u-nu-latn')}
             </p>
             <p>
               سجلها:
@@ -357,7 +357,7 @@ export function OrderDetailSheet({ id, onClose, onChanged }: {
                 {statusLabels[e.to] || e.to}
               </p>
               <p>
-                {new Date(e.at).toLocaleString('ar-EG')}
+                {new Date(e.at).toLocaleString('ar-EG-u-nu-latn')}
                 —
                 {e.by}
               </p>

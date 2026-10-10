@@ -165,7 +165,7 @@ const LEVEL_UI: Record<RiskLevel, { dot: string; text: string; box: string }> = 
 
 function fmtTime(ts?: { seconds: number } | null): string {
   if (!ts?.seconds) return '—';
-  return new Date(ts.seconds * 1000).toLocaleString('ar-EG', {
+  return new Date(ts.seconds * 1000).toLocaleString('ar-EG-u-nu-latn', {
     timeZone: 'Africa/Cairo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit',
   });
 }

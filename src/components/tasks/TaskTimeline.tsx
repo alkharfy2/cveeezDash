@@ -37,7 +37,7 @@ interface TaskTimelineProps {
 const formatDateTime = (date: any) => {
   if (!date) return '';
   const d = date.toDate ? date.toDate() : new Date(date);
-  return d.toLocaleDateString('ar-EG', {
+  return d.toLocaleDateString('ar-EG-u-nu-latn', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',

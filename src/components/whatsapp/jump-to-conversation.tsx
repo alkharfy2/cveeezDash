@@ -19,9 +19,9 @@ function timeLabel(ts: { seconds: number } | null | undefined): string {
   const d = new Date(ts.seconds * 1000);
   const now = new Date();
   if (d.toDateString() === now.toDateString()) {
-    return d.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+    return d.toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' });
   }
-  return d.toLocaleDateString('ar-EG', { month: 'short', day: 'numeric' });
+  return d.toLocaleDateString('ar-EG-u-nu-latn', { month: 'short', day: 'numeric' });
 }
 
 /**

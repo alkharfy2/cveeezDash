@@ -121,7 +121,7 @@ export function useAutoSnapshot() {
           id: newVersionId(),
           label: snapLang === 'en'
             ? `Auto · ${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}`
-            : `تلقائي · ${new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' })}`,
+            : `تلقائي · ${new Date().toLocaleTimeString('ar-EG-u-nu-latn', { hour: '2-digit', minute: '2-digit' })}`,
           profile,
           // Snapshot the DESIGN only in `document` — `profile` above is the
           // content half. The store's document may still carry a stale embedded

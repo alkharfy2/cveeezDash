@@ -94,7 +94,7 @@ const getStatusText = (status: string) => {
 const formatDate = (date: any) => {
   if (!date) return 'غير محدد';
   const d = date.toDate ? date.toDate() : new Date(date);
-  return d.toLocaleDateString('ar-EG', {
+  return d.toLocaleDateString('ar-EG-u-nu-latn', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',

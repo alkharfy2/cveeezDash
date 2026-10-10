@@ -132,7 +132,7 @@ export function InternalNotes({ conversationId, userId, userName, channel = 'cve
                   >
                     <p className="whitespace-pre-wrap text-slate-800 dark:text-slate-200">{note.text}</p>
                     <div className="flex items-center justify-between mt-2 text-[10px] text-muted-foreground">
-                      <span>{note.createdByName} — {new Date(note.createdAt._seconds * 1000).toLocaleDateString('ar-EG', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                      <span>{note.createdByName} — {new Date(note.createdAt._seconds * 1000).toLocaleDateString('ar-EG-u-nu-latn', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
                       {note.createdBy === userId && (
                         <button onClick={() => handleDelete(note.id)} className="text-red-400 hover:text-red-600">
                           <Trash2 className="h-3 w-3" />

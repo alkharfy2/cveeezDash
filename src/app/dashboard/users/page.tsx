@@ -166,7 +166,7 @@ function toJsDate(v: unknown): Date | null {
 function fmtDate(v: unknown): string {
   const d = toJsDate(v);
   if (!d) return '—';
-  return d.toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' });
+  return d.toLocaleDateString('ar-EG-u-nu-latn', { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
 function getInitials(name?: string): string {
