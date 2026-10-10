@@ -13,7 +13,7 @@
 #      the old slot never stopped serving
 #   4. `caddy reload` (no-op unless the Caddyfile changed)
 #   5. drain the old slot: touch /tmp/draining → /api/health = 503 → Caddy stops
-#      routing NEW requests to it within one health interval (5s); wait, then wait
+#      routing NEW requests to it within two health intervals (≤10s); wait, then wait
 #      again for in-flight requests to finish; then stop it
 #   6. tags: :previous = what was serving, :latest = what serves now
 #

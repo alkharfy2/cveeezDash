@@ -31,15 +31,21 @@
 	# active health check on /api/health is what moves it: a draining slot answers
 	# 503 and is dropped within one interval while its in-flight requests finish.
 	# A stopped slot simply fails DNS and stays marked down.
+	# Tolerance (Oct-10): /api/health normally answers in ~250 ms but spikes to 7–8 s now and then.
+	# With health_timeout 5s + one failure, a single spike marked the ONLY running slot down and every
+	# request got an empty 503 (attendance heartbeats included). Now a check may take 10 s, two checks in
+	# a row must fail, and passive failures need 3 within 10 s. A draining slot (503 on health) is still
+	# dropped within 2 intervals (10 s) — rollout.sh waits 12 s + 10 s before stopping it.
 	reverse_proxy app_a:3000 app_b:3000 {
 		lb_policy first
-		lb_try_duration 5s
+		lb_try_duration 10s
 		lb_try_interval 250ms
 		health_uri /api/health
 		health_interval 5s
-		health_timeout 5s
-		fail_duration 30s
-		max_fails 1
+		health_timeout 10s
+		health_fails 2
+		fail_duration 10s
+		max_fails 3
 		# Vercel set x-real-ip; the app's rate limiter reads it before falling
 		# back to x-forwarded-for. Set it from the TCP peer so per-IP buckets
 		# (login, SMS webhook) stay per-client and unspoofable.
