@@ -60,6 +60,8 @@ export default function EditUserPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const [formData, setFormData] = useState({
     name: '',
@@ -96,6 +98,7 @@ export default function EditUserPage() {
     salaryType: 'percentage' as 'percentage' | 'fixed' | 'fixed_plus_commission',
     fixedSalary: 0,
     payrollPolicy4: false,
+    photoURL: '',
   });
   const [brandOptions, setBrandOptions] = useState<{ id: string; label: string }[]>([]);
 
@@ -184,6 +187,7 @@ export default function EditUserPage() {
           salaryType: userData.salaryType || 'percentage',
           fixedSalary: userData.fixedSalary ?? 0,
           payrollPolicy4: userData.payrollPolicyVersion === 4,
+          photoURL: userData.photoURL || '',
         });
       } catch (error: any) {
         toast({
@@ -275,6 +279,7 @@ export default function EditUserPage() {
     }
 
     if (formData.payrollPolicy4 !== (user?.payrollPolicyVersion === 4)) updateData.payrollPolicyVersion = formData.payrollPolicy4 ? 4 : null;
+    updateData.photoURL = formData.photoURL || null;
     return updateData;
   };
 
@@ -285,6 +290,36 @@ export default function EditUserPage() {
     JSON.stringify(initialChanges.current?.[key] ?? null) !== JSON.stringify(value)
   ));
   const needsReason = profileRequiresReason(changes);
+
+  // Same rules as the self-service profile photo; the URL is saved with the form («حفظ»), so it lands in the audit log.
+  const handleEmployeePhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/jpg', 'image/webp'].includes(file.type)) {
+      toast({ title: 'نوع ملف غير صالح', description: 'يرجى اختيار صورة بصيغة JPG أو PNG أو WEBP', variant: 'destructive' });
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      toast({ title: 'حجم الملف كبير جداً', description: 'يرجى اختيار صورة أصغر من 5 ميجابايت', variant: 'destructive' });
+      return;
+    }
+    setUploadingPhoto(true);
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      body.append('userId', userId);
+      const res = await apiFetch('/api/profile-upload', { method: 'POST', body });
+      const data = await res.json();
+      if (!res.ok || typeof data.url !== 'string') throw new Error(data.error || 'فشل رفع الصورة');
+      setFormData(f => ({ ...f, photoURL: data.url }));
+      toast({ title: 'اترفعت الصورة', description: 'دوس «حفظ» عشان تتسجل للموظف' });
+    } catch (error: any) {
+      toast({ title: 'فشل رفع الصورة', description: error.message || 'حدث خطأ أثناء رفع الصورة', variant: 'destructive' });
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -632,6 +667,21 @@ export default function EditUserPage() {
 <p>نسخة السياسة: {formData.payrollPolicy4 ? 4 : (user.payrollPolicyVersion ?? 'النظام القديم')}</p><Link href="/dashboard/kpi/statement" className="underline">كشف المرتب</Link></Section></TabsContent>
               <TabsContent value="basic" className="space-y-6">
                 <label><Checkbox checked={access.isActive} onCheckedChange={checked => setAccess(a => ({ ...a, isActive: checked === true }))} /> حساب نشط</label>
+            {/* صورة الموظف — مسار ملف على جهاز (مش https) بيتعرض أول حرفين بدل صورة مكسورة */}
+            <div className="flex flex-wrap items-center gap-4">
+              {/^https?:\/\//.test(formData.photoURL)
+                ? <img src={formData.photoURL} alt="" className="h-16 w-16 shrink-0 rounded-full border border-border object-cover" />
+                : <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-semibold text-text-muted">{formData.name.slice(0, 2) || '—'}</div>}
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" size="sm" disabled={uploadingPhoto} onClick={() => photoInputRef.current?.click()}>
+                  {uploadingPhoto && <Loader2 className="h-4 w-4 ml-2 animate-spin" />}
+                  تغيير صورة الموظف
+                </Button>
+                {formData.photoURL && <Button type="button" variant="ghost" size="sm" disabled={uploadingPhoto} onClick={() => setFormData(f => ({ ...f, photoURL: '' }))}>إزالة الصورة</Button>}
+                <input ref={photoInputRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={handleEmployeePhoto} />
+              </div>
+              <p className="basis-full text-xs text-text-muted">الصورة بتتسجل لما تدوس «حفظ».</p>
+            </div>
             {/* الاسم الكامل */}
             <div className="space-y-2">
               <Label htmlFor="name">الاسم الكامل *</Label>

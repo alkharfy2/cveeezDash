@@ -31,6 +31,8 @@ export const profilePatchSchema = z.object({
     startYmd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(), deductionsEnabled: z.boolean().nullable().optional(),
   }).strict().nullable().optional(),
   payrollPolicyVersion: z.union([z.literal(4), z.null()]).optional(),
+  // Uploaded through /api/profile-upload (R2, https). null removes the photo.
+  photoURL: z.string().max(2000).refine(v => /^https:\/\//.test(v), 'https only').nullable().optional(),
   salaryType: z.enum(['percentage', 'fixed', 'fixed_plus_commission']).optional(),
   fixedSalary: z.number().min(0).nullable().optional(),
   salaryTypeEffectiveFrom: z.string().regex(/^\d{4}-\d{2}$/).optional(),
