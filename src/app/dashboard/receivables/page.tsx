@@ -216,7 +216,7 @@ export default function ReceivablesPage() {
       </div>}
       {tab === 'written-off' && <p className="text-text-muted">للقراءة فقط — الإجمالي المجمّد وقت القفلة: {fmtNumber(Math.round(settings?.frozenTotal || 0))} جنيه</p>}
       {/* ملخص */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 md:gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 md:gap-4">
         <Card className="min-w-0 rounded-xl border-border bg-surface text-text shadow-sm hover:shadow-md transition-shadow">
           <CardContent className="p-4">
             <div className="flex items-center gap-2">
