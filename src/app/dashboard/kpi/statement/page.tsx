@@ -9,6 +9,8 @@ import type { statementSources } from '@/lib/kpi/server/scorecard-sources';
 import type { ManualInput } from '@/lib/kpi/manual';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { ProvenanceLabel } from '@/components/kpi/provenance-label';
+import { AssessmentHistory } from '@/components/kpi/assessment-history';
 type Statement = Awaited<ReturnType<typeof statementSources>>;
 const fields: [keyof ManualInput, string][] = [
   ['baseSalary', 'الأساسي (افتراضي 3000)'],
@@ -64,14 +66,14 @@ export default function StatementPage() {
     const result: Statement = cached ?? await request('/api/kpi/statement?cycle=' + encodeURIComponent(cycle) + '&uid=' + encodeURIComponent(uid));
     setData(result);
     setStatements(previous => [...previous.filter(s => s.uid !== result.uid || s.cycle !== result.cycle), result]);
-    setValues(Object.fromEntries(Object.entries(result.manual).map(([k, v]) => [k, String(v)])));
+    setValues(Object.fromEntries(fields.map(([key]) => [key, String(result.manual[key] ?? '')])));
   }
   async function act(action: 'load' | 'save' | 'approve') {
     setBusy(true);
     setMessage('');
     try {
       if (action === 'save') {
-        await request('/api/kpi/manual', { cycle, uid, values: Object.fromEntries(Object.entries(values).filter(([, v]) => v !== '').map(([k, v]) => [k, Number(v)])) });
+        await request('/api/kpi/manual', { cycle, uid, values: Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== String(data?.manual[key as keyof ManualInput] ?? '')).map(([key, value]) => [key, value === '' ? null : Number(value)])) });
       }
       if (action === 'approve') {
         const draft = await request('/api/kpi/statement', { cycle, uid });
@@ -109,14 +111,14 @@ export default function StatementPage() {
     {data && <>
       <Section title={data.name}>
       <div className="grid gap-3 md:grid-cols-2">
-        {fields.map(([key, label]) => <label key={key}>{label} — {data.manual[key] === undefined ? 'غير مدخل' : 'مدخل'}<Input disabled={busy} type="number" step="any" value={values[key] ?? ''} onChange={e => { setValues(v => ({ ...v, [key]: e.target.value })); }} /></label>)}
+        {fields.map(([key, label]) => <label key={key}>{label} — {data.manual[key] == null ? 'غير مدخل' : 'يدوي'}<Input disabled={busy || user?.role !== 'admin'} type="number" step="any" value={values[key] ?? ''} onChange={e => { setValues(v => ({ ...v, [key]: e.target.value })); }} /></label>)}
       </div>
-      <Button disabled={busy} onClick={() => act('save')}>حفظ المدخلات وإعادة الحساب</Button>
-      {Object.entries(data.settings).map(([key, v]) => <p key={key}>{key}: {fmtNumber(v.value)} — {v.source === 'entered' ? 'مدخل' : v.source === 'default' ? 'افتراضي' : 'من الحضور'}</p>)}
+      <Button disabled={busy || user?.role !== 'admin'} onClick={() => act('save')}>حفظ المدخلات وإعادة الحساب</Button>
+      {Object.entries(data.settings).map(([key, v]) => <p key={key}>{key}: {fmtNumber(v.value)}<ProvenanceLabel {...v} /></p>)}
       <p>الدرجة: {data.kpi.score === null ? 'N/A' : fmtNumber(data.kpi.score)} — {data.kpi.rating}</p>
       <DataTable rowKey={r => r.id} data={data.kpi.rows} columns={[
         { header: 'المؤشر', cell: r => r.name },
-        { header: 'القيمة', cell: r => r.value === null ? 'N/A' : r.id === 1 ? fmtMoney(r.value) : [8, 9, 13].includes(r.id) ? fmtNumber(r.value * 100, 1) + '%' : fmtNumber(r.value) },
+        { header: 'القيمة', cell: r => <>{r.value === null ? '—' : r.id === 1 ? fmtMoney(r.value) : [8, 9, 13].includes(r.id) ? fmtNumber(r.value * 100, 1) + '%' : fmtNumber(r.value)}<ProvenanceLabel {...r} /></> },
         { header: 'الهدف', cell: r => r.id === 1 ? fmtMoney(r.target) : [8, 9, 13].includes(r.id) ? fmtNumber(r.target * 100, 1) + '%' : fmtNumber(r.target) },
         { header: 'الوزن', cell: r => fmtNumber(r.weight) },
         { header: 'الإنجاز', cell: r => r.achievement === null ? 'N/A' : fmtNumber(r.achievement * 100, 1) + '%' },
@@ -133,6 +135,7 @@ export default function StatementPage() {
       ]} />
       <Button disabled={busy || !can(user, 'kpi.statement.approve') || data.payroll.missing.length > 0 || roster.find(m => m.uid === uid)?.payrollPolicyVersion !== 4 || data.cycle !== cycle || data.uid !== uid || Object.entries(values).some(([k, v]) => v !== String(data.manual[k as keyof ManualInput] ?? ''))} onClick={() => act('approve')}>اعتماد نسخة الكشف</Button>
       </Section>
+      <AssessmentHistory key={data.cycle + '__' + data.uid} cycle={data.cycle} uid={data.uid} canCreate={user?.role === 'admin'} disabled={busy || data.cycle !== cycle || data.uid !== uid} onSaved={() => load(true)} onBusyChange={setBusy} />
     </>}
   </div>;
 }

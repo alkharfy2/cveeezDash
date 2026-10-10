@@ -3,6 +3,8 @@ import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { can } from '@/lib/access/capabilities';
 import { invalidateStatementCycle } from '@/lib/kpi/server/scorecard-sources';
+import { assessmentManager } from '@/lib/kpi/assessments';
+import { recordCourseResult } from '@/lib/kpi/server/course-assessment';
 import { z } from 'zod';
 const id = z.string().min(1).regex(/^[^/]+$/);
 const payload = z.discriminatedUnion('action', [
@@ -15,13 +17,17 @@ export async function GET(request: Request) {
   if (actor instanceof NextResponse) return actor;
   if (actor.role === 'client') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   const db = getAdminDb(), manage = actor.role === 'admin' || can(actor.access, 'academy.manage');
-  const courses = await db.collection('courses').get();
+  // Fail explicitly on overflow rather than show partial employee results.
+  const courses = await db.collection('courses').limit(101).get();
+  if (courses.docs.length > 100) return NextResponse.json({ error: 'الكورسات تجاوزت حد القراءة (100 كورس)' }, { status: 400 });
   const listed = courses.docs.filter(d => !d.data().archivedAt && (manage || d.data().active));
   const resultPages = await Promise.all(listed.map(course => {
     const query = db.collection('course_results').where('courseId', '==', course.id);
-    return (manage ? query : query.where('uid', '==', actor.uid)).get();
+    return (assessmentManager(actor) ? query : query.where('uid', '==', actor.uid)).limit(501).get();
   }));
-  const users = manage ? await db.collection('users').where('role', '==', 'moderator').get() : null;
+  if (resultPages.some(page => page.docs.length > 500)) return NextResponse.json({ error: 'نتائج كورس تجاوزت حد القراءة (500 نتيجة)' }, { status: 400 });
+  const users = manage ? await db.collection('users').where('role', '==', 'moderator').limit(33).get() : null;
+  if (users && users.docs.length > 32) return NextResponse.json({ error: 'الفريق تجاوز حد القراءة (32 موظفة)' }, { status: 400 });
   return NextResponse.json({ manage, courses: listed.map(d => ({ id: d.id, ...d.data(), examDate: d.data().examDate.toDate().toISOString() })), results: resultPages.flatMap(page => page.docs.map(d => d.data())), users: users?.docs.map(d => ({ uid: d.id, name: d.data().name })) ?? [] });
 }
 export async function POST(request: Request) {
@@ -35,7 +41,7 @@ export async function POST(request: Request) {
         const course = await tx.get(db.collection('courses').doc(body.courseId));
         const user = await tx.get(db.collection('users').doc(body.uid));
         if (!course.exists || course.data()?.archivedAt || !user.exists || user.data()?.role !== 'moderator') throw new RangeError('الكورس أو الموظفة غير موجود');
-        tx.set(db.collection('course_results').doc(body.courseId + '__' + body.uid), { courseId: body.courseId, uid: body.uid, passed: body.passed, ...(body.score === undefined ? {} : { score: body.score }), decidedBy: actor.uid, decidedAt: now });
+        await recordCourseResult(tx, db, body, String(course.data()?.contentVersion ?? 'legacy-v1'), actor.uid, now);
       } else {
         const ref = body.action === 'save' && !body.id ? db.collection('courses').doc() : db.collection('courses').doc(body.id!);
         const old = await tx.get(ref);

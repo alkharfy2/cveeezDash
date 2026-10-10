@@ -3,6 +3,7 @@ import { memo } from 'react';
 import Link from 'next/link';
 import type { TeamMember } from '@/lib/kpi/performance';
 import { fmtNumber, fmtMoney, fmtDuration, StatusBadge } from '@/components/ds';
+import { ProvenanceLabel } from './provenance-label';
 export const ModeratorCard = memo(function ModeratorCard({ member, cycle }: { member: TeamMember; cycle: string }) {
   const score = member.scorecard.score;
   const collected = member.scorecard.rows.find(row => row.id === 1)?.value;
@@ -19,7 +20,7 @@ export const ModeratorCard = memo(function ModeratorCard({ member, cycle }: { me
     <p className="my-2 text-sm font-bold">{score === null ? '—' : fmtNumber(score) + '%'}</p>
     <StatusBadge label={member.scorecard.rating} variant={score === null ? 'default' : score < 60 ? 'warning' : 'success'} />
     <div className="mt-5 grid w-full grid-cols-3 gap-2 border-t border-border pt-4 text-center">
-      {[['أول رد', member.metrics.meanSec === null ? '—' : fmtDuration(member.metrics.meanSec)], ['دقايق نشطة', fmtNumber(member.metrics.activeMinutes)], ['محصّل', collected == null ? '—' : fmtMoney(collected)]].map(([label, value]) => <div key={label}><p className="mb-1 text-[10px] text-text-muted">{label}</p><bdi className="text-sm font-bold">{value}</bdi></div>)}
+      {([{ label: 'أول رد', value: member.metrics.meanSec === null ? '—' : fmtDuration(member.metrics.meanSec), row: member.scorecard.rows[5] }, { label: 'دقايق نشطة', value: fmtNumber(member.metrics.activeMinutes), row: member.scorecard.rows[6] }, { label: 'محصّل', value: collected == null ? '—' : fmtMoney(collected), row: member.scorecard.rows[0] }]).map(({ label, value, row }) => <div key={label}><p className="mb-1 text-[10px] text-text-muted">{label}</p><bdi className="text-sm font-bold">{value}</bdi><ProvenanceLabel {...row} /></div>)}
     </div>
     <div role="img" aria-label="النشاط في أسابيع الدورة" className="mt-5 flex h-8 w-full items-end justify-between gap-2 px-3">
       {Array.from({ length: 5 }, (_, index) => { const week = weeks[index]; return <span key={index} title={week ? week.startYmd + ': ' + fmtNumber(week.activeMinutes) + ' د' : 'لا توجد بيانات'} className="w-5 rounded-sm bg-violet-500" style={{ height: week ? Math.max(2, week.activeMinutes / max * 100) + '%' : '0%' }} />; })}
