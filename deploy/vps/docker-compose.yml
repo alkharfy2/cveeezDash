@@ -29,6 +29,10 @@ x-app: &app
   environment:
     PORT: "3000"
     HOSTNAME: "0.0.0.0"
+    # Oct-11: next-server was OOM-killed at the 1536m cap 22× on Oct 10 (each kill = 5–8 s down + lost sends/heartbeats).
+    # The V8 heap is capped at ~792 MB yet RSS sat at 1.33 GB anon while idle: glibc per-thread malloc arenas
+    # fragmenting native memory (gRPC/Firestore buffers, PDFs). Two arenas is the standard Node-in-a-container fix.
+    MALLOC_ARENA_MAX: "2"
   expose:
     - "3000"
   shm_size: 1g
