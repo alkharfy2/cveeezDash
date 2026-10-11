@@ -8,6 +8,27 @@ export function dashboardMonths(now = new Date()) {
   };
   return { start: boundary(-1), current: boundary(0), end: boundary(1) };
 }
+/**
+ * What actually sells, from TASKS (most cveeez sales are tasks, not orders): one row per sold package — the task's
+ * service types + language, e.g. «سيرة ذاتية (ATS) — عربي» or «… + تحسين بروفايل لينكدإن» — so a bundle's money is
+ * counted once. Cancelled tasks are left out; «المدفوع» = collected so far, by task creation date like the statement.
+ */
+export function aggregateServiceMix(tasks: { createdAt?: unknown; status?: unknown; financialPaid?: unknown; services?: unknown }[], start: Date, end: Date) {
+  const rows = new Map<string, { id: string; name: string; count: number; paid: number }>();
+  for (const t of tasks) {
+    const at = t.createdAt instanceof Date ? t.createdAt.getTime() : new Date(String(t.createdAt)).getTime();
+    if (!(at >= start.getTime() && at < end.getTime()) || t.status === 'cancelled') continue;
+    const services = (Array.isArray(t.services) ? t.services : []) as { type?: string; language?: string }[];
+    const types = [...new Set(services.map(s => s.type).filter((x): x is string => !!x))].sort();
+    const languages = [...new Set(services.map(s => s.language).filter((x): x is string => !!x))].sort();
+    const name = types.length ? types.join(' + ') + (languages.length ? ' — ' + languages.join(' / ') : '') : 'من غير خدمة مسجّلة';
+    const row = rows.get(name) || { id: name, name, count: 0, paid: 0 };
+    row.count++;
+    row.paid = roundMoney(row.paid + Math.max(0, Number(t.financialPaid) || 0));
+    rows.set(name, row);
+  }
+  return [...rows.values()].sort((a, b) => b.count - a.count || b.paid - a.paid).slice(0, 15);
+}
 export function aggregateDashboard(orders: any[], start: Date, end: Date) {
   const inRange = (value: unknown) => { const at = new Date(String(value)).getTime(); return at >= start.getTime() && at < end.getTime(); };
   const selected = orders.filter(o => inRange(o.createdAt));

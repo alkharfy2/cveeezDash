@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { answersSnapshot, orderSchema } from '../orders/logic';
-import { aggregateDashboard, dashboardMonths } from '../orders/dashboard';
+import { aggregateDashboard, aggregateServiceMix, dashboardMonths } from '../orders/dashboard';
 const order = orderSchema.parse({ brandId: 'makkah-store', customer: { name: 'عميل', phone: '010' }, items: [{ name: 'صنف', qty: 1, unitPrice: 100, catalogItemId: 'a' }], formVersion: 2, customAnswers: { note: 'الإجابة' } });
 const form = { version: 2, questions: [{ id: 'note', label: 'السؤال القديم', type: 'text' as const, required: true }] };
 const snapshot = answersSnapshot(order, form);
@@ -21,4 +21,16 @@ assert.equal(metrics.collected, 45);
 assert.equal(metrics.deposits, 50);
 assert.equal(metrics.returns, 1);
 assert.equal(metrics.moderators[0].value, 100);
-console.log('✓ immutable form snapshot and Cairo month metrics with old-order verified payments');
+const ats = { type: 'سيرة ذاتية (ATS)', language: 'عربي' }, linkedin = { type: 'تحسين بروفايل لينكدإن', language: 'عربي' };
+const mix = aggregateServiceMix([
+  { createdAt: new Date('2026-10-02T10:00:00Z'), status: 'done', financialPaid: 250, services: [ats] },
+  { createdAt: new Date('2026-10-05T10:00:00Z'), status: 'new', financialPaid: 125, services: [ats] },
+  { createdAt: new Date('2026-10-06T10:00:00Z'), status: 'done', financialPaid: 500, services: [linkedin, ats] }, // a bundle is one row, money once
+  { createdAt: new Date('2026-10-07T10:00:00Z'), status: 'cancelled', financialPaid: 250, services: [ats] }, // cancelled → out
+  { createdAt: new Date('2026-09-20T10:00:00Z'), status: 'done', financialPaid: 250, services: [ats] }, // previous month → out
+], bounds.current, bounds.end);
+assert.deepEqual(mix.map(r => [r.name, r.count, r.paid]), [
+  ['سيرة ذاتية (ATS) — عربي', 2, 375],
+  ['تحسين بروفايل لينكدإن + سيرة ذاتية (ATS) — عربي', 1, 500],
+]);
+console.log('✓ immutable form snapshot and Cairo month metrics with old-order verified payments; task package mix');
