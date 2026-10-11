@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
+import { isGatewayConversationId } from '@/lib/gateway/normalize';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,8 +31,9 @@ export async function PATCH(request: NextRequest) {
 
   const conversationId = String(body.conversationId || '');
   const action = String(body.action || '');
-  const phonePart = conversationId.split('__').slice(1).join('__');
-  if (!conversationId.includes('__') || !/^\d{10,15}$/.test(phonePart)) {
+  // Phone threads are `<session>__<digits>`; customers WhatsApp hides the number for are `<session>__lid_<digits>`.
+  // Accepting only the first silently refused every tag/stage/assign/AI-pause on ~1 in 4 active threads (Oct-11).
+  if (!isGatewayConversationId(conversationId)) {
     return NextResponse.json({ error: 'bad id' }, { status: 400 });
   }
   if (!action) {
@@ -110,6 +112,23 @@ export async function PATCH(request: NextRequest) {
         const paused = body.paused === true;
         await ref.set({ aiPaused: paused, updatedAt: now }, { merge: true });
         break;
+      }
+
+      case 'setStage': {
+        // «التصنيف» — same writer as the official lines (stage-write.ts). بيفكر = عميل مهم → Lead for cveeez threads
+        // with a known number (cveeez's pixel until each brand's own pixel is wired into sending).
+        const { setConversationStage } = await import('@/lib/whatsapp/stage-write');
+        const { sendLeadEvent } = await import('@/lib/facebook-conversions');
+        try {
+          const result = await setConversationStage(getAdminDb(), CONV_COLLECTION, conversationId, body, auth, {
+            sendLead: async c => c.brandId === 'cveeez' && !!c.clientPhone
+              && (await sendLeadEvent({ phone: String(c.clientPhone), externalId: c.clientId ? String(c.clientId) : undefined })).success,
+          });
+          return NextResponse.json({ success: true, ok: true, ...result });
+        } catch (e) {
+          if (e instanceof RangeError) return NextResponse.json({ error: e.message }, { status: 400 });
+          throw e;
+        }
       }
 
       default:

@@ -84,6 +84,12 @@ export function buildGatewayLidConversationId(sessionName: string, lid: string):
   return `${sessionName}__lid_${lidDigits(lid) ?? 'unknown'}`;
 }
 
+/** A gateway conversation id of either shape: `<session>__<phone digits>` or `<session>__lid_<digits>`. */
+export function isGatewayConversationId(id: string): boolean {
+  const sep = id.indexOf('__');
+  return sep > 0 && /^(\d{10,15}|lid_\d{5,25})$/.test(id.slice(sep + 2));
+}
+
 /**
  * عنوان الإرسال لمحادثة بوابة: الرقم لو موجود، وإلا الـlid.
  *

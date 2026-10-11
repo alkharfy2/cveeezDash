@@ -180,34 +180,22 @@ export async function PATCH(request: NextRequest) {
         // التحويل.
         //
         // مجموعة `leads` اتشالت — المحادثة هي السجل. شوف ترويسة pipeline-stage.ts.
-        const VALID = ['new', 'in_conversation', 'thinking', 'lost'];
-        const stage = String(body.stage || '');
-        if (stage === 'sold') {
-          // البيع بيتسجّل من «سجّل بيع» عشان يتكتب في `sales` وتتبعت لميتا
-          // ويتقفل على البايع. تعليم المرحلة من هنا كان هيخلي رقم البورد يفرق
-          // عن رقم المحاسبة.
-          return NextResponse.json(
-            { error: 'البيع بيتسجّل من نافذة «سجّل بيع» مش من هنا' },
-            { status: 400 },
-          );
+        // البيع بيتسجّل من «سجّل بيع» (عشان يتكتب في `sales` وتتبعت لميتا ويتقفل على البايع)،
+        // و`col` مش whatsapp_conversations ثابتة: الكتابة الواحدة لكل القنوات في stage-write.ts.
+        const { getFirestore: getFsStage } = await import('firebase-admin/firestore');
+        const { setConversationStage } = await import('@/lib/whatsapp/stage-write');
+        try {
+          const result = await setConversationStage(getFsStage(), col, conversationId, body, op, {
+            // بيفكر = عميل مهم → Lead (بيكسل cveeez لحد ما إعدادات كل براند تتربط بالإرسال).
+            sendLead: lineId === 'cveeez'
+              ? async c => !!c.clientPhone && (await sendLeadEvent({ phone: String(c.clientPhone), externalId: c.clientId ? String(c.clientId) : undefined })).success
+              : undefined,
+          });
+          return NextResponse.json({ success: true, ...result });
+        } catch (e) {
+          if (e instanceof RangeError) return NextResponse.json({ error: e.message }, { status: 400 });
+          throw e;
         }
-        if (!VALID.includes(stage)) {
-          return NextResponse.json({ error: 'bad-stage' }, { status: 400 });
-        }
-        const { getFirestore: getFsStage, Timestamp: TsStage } = await import('firebase-admin/firestore');
-        // `col`, not a hardcoded whatsapp_conversations: a stage change on a PromptMaster thread
-        // used to create a phantom Cveeez doc (or, for a phone on both lines, overwrite the
-        // Cveeez thread's stage) while the PromptMaster thread itself never changed.
-        await getFsStage().collection(col).doc(conversationId).set({
-          stageOverride: stage,
-          stageOverrideAt: TsStage.now(),
-          stageOverrideBy: op.name || op.uid,
-          // سبب الخسارة بيتمسح لما المحادثة تخرج من «خسارة» — سبب قديم على
-          // عميل رجع بيبقى تضليل مباشر للمودريتور اللي هيفتحه.
-          lostReason: stage === 'lost' ? (String(body.lostReason || '') || 'غير محدد') : null,
-          updatedAt: TsStage.now(),
-        }, { merge: true });
-        return NextResponse.json({ success: true, stage });
       }
       case 'unlockOwnership': {
         // ── فك الحصرية (للمدير بس) ─────────────────────────────────────────

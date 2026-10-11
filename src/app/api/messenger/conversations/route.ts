@@ -83,6 +83,17 @@ export async function PATCH(request: NextRequest) {
         break;
       }
 
+      case 'setStage': {
+        // «التصنيف» — same writer as every channel. No phone on Messenger, so no Lead event here.
+        const { setConversationStage } = await import('@/lib/whatsapp/stage-write');
+        try {
+          return NextResponse.json({ success: true, ...(await setConversationStage(db, CONV_COLLECTION, String(conversationId), body, op)) });
+        } catch (e) {
+          if (e instanceof RangeError) return NextResponse.json({ error: e.message }, { status: 400 });
+          throw e;
+        }
+      }
+
       default:
         return NextResponse.json({ error: `إجراء غير مدعوم على ماسنجر: ${action}` }, { status: 400 });
     }

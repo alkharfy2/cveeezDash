@@ -87,6 +87,7 @@ import {
   DropdownMenuSub,
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
+  DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import {
   Dialog,
@@ -140,16 +141,13 @@ const AI_PROVIDER_LABELS: Record<string, string> = {
 // (sale_<id>, ad-attributed) AND the automatic feedback request to the client, and removing it
 // resets feedbackSent so it can be re-sent. Keep the ids in sync with TAG_EMOJI in
 // conversation-list.tsx and the `updateTags` case in the conversations routes.
-const CONVERSATION_TAGS: { id: string; label: string }[] = [
-  { id: 'vip', label: '⭐ VIP' },
-  { id: 'urgent', label: '🔥 عاجل' },
-  { id: 'sales', label: '💰 مبيعات' },
-  { id: 'support', label: '🛟 دعم' },
-  { id: 'inquiry', label: '❓ استفسار' },
-  { id: 'purchased', label: '💳 اشترى' },
-  { id: 'completed', label: '✅ مكتملة' },
-  { id: 'bad_client', label: '❌ عميل خاطئ' },
-];
+// «التصنيف» (owner decision Oct-11 2026): the four stages + «عاجل». VIP/مبيعات/دعم/استفسار/اشترى/مكتملة/عميل خاطئ
+// were on 5% of gateway threads in two months (three never used) — they are only hidden; stored tags stay.
+// «اشترى» opens «سجّل بيع» (sales + Meta Purchase + ownership lock); «مكتملة» lives on as the official line's
+// «اتسلّم — ابعت طلب تقييم» action because it is the only trigger of the client feedback request.
+const CLASSIFY_STAGES = ['in_conversation', 'thinking', 'sold', 'lost'] as const;
+const URGENT_TAG = { id: 'urgent', label: '🔥 عاجل' };
+const DELIVERED_TAG = { id: 'completed', label: '✅ اتسلّم — ابعت طلب تقييم' };
 
 // ─── Composer drafts ────────────────────────────────────────────────────────
 // Kept outside React because the panel remounts on every conversation switch.
@@ -918,7 +916,8 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     }
     setLeadLoading(true);
     try {
-      const res = await apiFetch('/api/whatsapp/conversations', {
+      // The channel's own route: a gateway/Messenger stage used to be posted to the official line and never saved.
+      const res = await apiFetch(chConfig.conversationsEndpoint, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ conversationId: conversation.id, action: 'setStage', stage: newStage, channel }),
@@ -942,7 +941,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     if (!conversation || leadLoading) return;
     setLeadLoading(true);
     try {
-      const res = await apiFetch('/api/whatsapp/conversations', {
+      const res = await apiFetch(chConfig.conversationsEndpoint, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1985,7 +1984,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end">
-                  {Object.entries(LEAD_STAGE_CONFIG).map(([key, config]) => (
+                  {Object.entries(LEAD_STAGE_CONFIG).filter(([key]) => key !== 'new').map(([key, config]) => (
                     <DropdownMenuItem
                       key={key}
                       onClick={() => handleChangeLeadStage(key)}
@@ -2247,7 +2246,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-40">
-                  {Object.entries(LEAD_STAGE_CONFIG).map(([key, config]) => (
+                  {Object.entries(LEAD_STAGE_CONFIG).filter(([key]) => key !== 'new').map(([key, config]) => (
                     <DropdownMenuItem
                       key={key}
                       onClick={() => handleChangeLeadStage(key)}
@@ -2337,18 +2336,27 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger className="text-xs flex items-center gap-2 py-1.5 cursor-pointer">
                     <Tag className="h-3.5 w-3.5 text-slate-500" />
-                    <span>تصنيف المحادثة{conversation?.tags?.length ? ` (${conversation.tags.length})` : ''}</span>
+                    <span>التصنيف{leadStage && LEAD_STAGE_CONFIG[leadStage] ? ` — ${LEAD_STAGE_CONFIG[leadStage].label}` : ''}</span>
                   </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent className="w-44">
-                    {CONVERSATION_TAGS.map(tag => (
+                  <DropdownMenuSubContent className="w-52">
+                    {CLASSIFY_STAGES.map(key => (
+                      <DropdownMenuItem
+                        key={key}
+                        onClick={() => handleChangeLeadStage(key)}
+                        disabled={leadLoading || key === leadStage}
+                        className={cn('text-xs flex items-center justify-between cursor-pointer', LEAD_STAGE_CONFIG[key].color, key === leadStage && 'font-bold bg-muted')}
+                      >
+                        <span>{LEAD_STAGE_CONFIG[key].label}</span>
+                        {key === leadStage && <CheckCircle2 className="h-3.5 w-3.5" />}
+                      </DropdownMenuItem>
+                    ))}
+                    <DropdownMenuSeparator />
+                    {[URGENT_TAG, ...(channel === 'cveeez' ? [DELIVERED_TAG] : [])].map(tag => (
                       <DropdownMenuItem
                         key={tag.id}
                         onSelect={(e) => { e.preventDefault(); handleToggleTag(tag.id); }}
                         disabled={!!tagSaving}
-                        className={cn(
-                          'text-xs flex items-center justify-between cursor-pointer',
-                          conversation?.tags?.includes(tag.id) && 'font-bold bg-muted'
-                        )}
+                        className={cn('text-xs flex items-center justify-between cursor-pointer', conversation?.tags?.includes(tag.id) && 'font-bold bg-muted')}
                       >
                         <span>{tag.label}</span>
                         {tagSaving === tag.id
@@ -3656,9 +3664,27 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 and the revamp deleted it, so `completed` (CAPI Purchase + feedback request)
                 became unreachable on every screen size. */}
             <div className="px-3 py-2">
-              <p className="text-xs text-muted-foreground mb-2 text-right">تصنيف المحادثة</p>
+              <p className="text-xs text-muted-foreground mb-2 text-right">التصنيف</p>
               <div className="flex flex-wrap gap-1.5">
-                {CONVERSATION_TAGS.map(tag => (
+                {CLASSIFY_STAGES.map(key => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => { setMoreOpen(false); handleChangeLeadStage(key); }}
+                    disabled={leadLoading || key === leadStage}
+                    className={cn(
+                      'text-xs px-2.5 py-1.5 rounded-full border transition-colors disabled:opacity-60',
+                      key === leadStage
+                        ? cn(LEAD_STAGE_CONFIG[key].bgColor, LEAD_STAGE_CONFIG[key].color, 'border-current font-medium')
+                        : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-muted-foreground'
+                    )}
+                  >
+                    {LEAD_STAGE_CONFIG[key].label}
+                  </button>
+                ))}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {[URGENT_TAG, ...(channel === 'cveeez' ? [DELIVERED_TAG] : [])].map(tag => (
                   <button
                     key={tag.id}
                     type="button"
