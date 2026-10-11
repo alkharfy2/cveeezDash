@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Timestamp, FieldPath, type Query, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { getAdminDb } from '../../firebase-admin';
 import type { ShiftOverrides } from '../../shift-overrides';
-import { shiftWindows } from '../shift-windows';
+import { shiftWindows, lastShiftWait } from '../shift-windows';
 import { getShiftConfig } from '../../shift-service';
 import type { WeekSchedule, ShiftName } from '../../shift-types';
 import { businessYmd, businessStartOfDayMsForYmd, businessWeekday, businessHour } from '../../tz';
@@ -143,6 +143,10 @@ export async function createContext(deadline = Date.now() + 240000) {
   const users = await db.collection('users').where('role', 'in', ['moderator', 'team_leader', 'moderator_manager']).get();
   const schedules = new Map<string, WeekSchedule>();
   users.forEach(d => schedules.set(d.id, d.data().shiftSchedule ?? {}));
+  /** Has at least one shift in her weekly schedule (no schedule → the on-shift wait can't be measured). */
+  function scheduled(uid: string) {
+    return Object.values(schedules.get(uid) ?? {}).some(day => Object.values(day ?? {}).some(Boolean));
+  }
   function check() {
     if (Date.now() >= deadline) {
       throw new Error('KPI deadline reached; cursor retained for retry');
@@ -190,6 +194,7 @@ export async function createContext(deadline = Date.now() + 240000) {
     db,
     check,
     windows,
+    scheduled,
     loadOverrides,
     shift,
     pages,
@@ -546,7 +551,9 @@ export async function processKpi(options: {
       }
       const newIds = new Set<string>();
       const timeline = buildTimeline(conv);
-      for (const e of computeEpisodes(messages, ctx.shift, { assignedAtFor: assignedAtFor(timeline) })) {
+      const offShiftWait = (uid: string, fromMs: number, toMs: number) =>
+        ctx.scheduled?.(uid) ? lastShiftWait(ymd => ctx.windows(uid, ymd), fromMs, toMs) : undefined;
+      for (const e of computeEpisodes(messages, ctx.shift, { assignedAtFor: assignedAtFor(timeline), offShiftWait })) {
         const firstSeen = messages.find(m => m.direction === 'inbound' && m.atMs === e.firstInboundMs);
         const holder = holderAt(timeline, firstSeen?.seenMs ?? e.firstInboundMs);
         // An AI/unassigned holder and episodes before the first record earn no human attribution.

@@ -48,6 +48,11 @@ export function computeEpisodes(messages: EpisodeMessage[], shiftWindowFor: (uid
   placeholderPhrases?: string[];
   /** §5.4: when the conversation reached `uid` between `fromMs` and `toMs` (a transfer), if known. */
   assignedAtFor?: (uid: string, fromMs: number, toMs: number) => number | undefined;
+  /**
+   * §5 indicator 6 («داخل شيفتها بس»): for a reply sent OUTSIDE her shift, the on-shift part of the wait and where it
+   * starts (see `lastShiftWait`). `undefined` = she has no schedule at all, so the wall-clock wait is kept.
+   */
+  offShiftWait?: (uid: string, fromMs: number, toMs: number) => { ms: number; firstMs: number | null } | undefined;
 } = {}): Episode[] {
   const out: Episode[] = [];
   let current: Episode | undefined;
@@ -105,10 +110,16 @@ export function computeEpisodes(messages: EpisodeMessage[], shiftWindowFor: (uid
     const w = shiftWindowFor(m.uid, m.atMs);
     // §5.4: after a transfer, her clock starts when the conversation reached her.
     const assignedAtMs = m.assignedAtMs ?? opts.assignedAtFor?.(m.uid, current.startMs, m.atMs);
-    current.clockStartMs = Math.max(firstSeenMs, w?.startMs ?? firstSeenMs, assignedAtMs ?? firstSeenMs);
+    // The plan counts the wait «داخل شيفتها بس». An in-shift reply is clipped to her current shift; a reply sent
+    // outside her shift (before it opens, or on her day off) used to fall back to the arrival time, so a midnight
+    // message answered at 09:42 cost ten hours. It now counts only the on-shift part of the wait.
+    const offShift = w ? undefined : opts.offShiftWait?.(m.uid, Math.max(firstSeenMs, assignedAtMs ?? firstSeenMs), m.atMs);
+    current.clockStartMs = offShift
+      ? offShift.firstMs ?? m.atMs
+      : Math.max(firstSeenMs, w?.startMs ?? firstSeenMs, assignedAtMs ?? firstSeenMs);
     current.replyAtMs = m.atMs;
     current.replierUid = m.uid;
-    current.waitSec = Math.max(0, (m.atMs - current.clockStartMs) / 1000);
+    current.waitSec = offShift ? offShift.ms / 1000 : Math.max(0, (m.atMs - current.clockStartMs) / 1000);
     current.unanswered = false;
     // §4.6: AI only excludes off-shift arrivals; credit belongs to the actual replier (ق10).
     const inboundWindow = shiftWindowFor(m.uid, current.firstInboundMs);

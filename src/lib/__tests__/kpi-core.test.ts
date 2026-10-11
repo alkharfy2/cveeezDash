@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { cycleBounds, cycleKeyFor, cycleYmds, workingDays } from '../kpi/cycle';
+import { cycleBounds, cycleKeyFor, cycleYmds, workingDays, nextYmd } from '../kpi/cycle';
 import { classifyActor } from '../kpi/actor';
 import { computeEpisodes, replyDelayMinutes, type EpisodeMessage } from '../kpi/episodes';
+import { lastShiftWait } from '../kpi/shift-windows';
 import { activeTime } from '../kpi/active-time';
 import { businessStartOfDayMsForYmd as day, businessYmd } from '../tz';
 import { aggregateDaily } from '../kpi/aggregate';
@@ -314,6 +315,38 @@ test(
       assignedAtFor: () => undefined,
     })[0];
     assert.equal(other.waitSec, 720);
+  }
+);
+test(
+  'a reply OUTSIDE her shift counts only the on-shift part of the wait (night, early-morning and day-off replies)',
+  () => {
+    const h = 60 * min;
+    // Her shift: 09:00–17:00 Cairo every day except Friday.
+    const windowsFor = (ymd: string) => new Date(day(ymd) + 12 * h).getUTCDay() === 5 ? [] : [{ startMs: day(ymd) + 9 * h, endMs: day(ymd) + 17 * h }];
+    const shiftFor = (_uid: string, t: number) => windowsFor(businessYmd(t)).find(w => w.startMs <= t && t < w.endMs) ?? null;
+    const offShiftWait = (_uid: string, from: number, to: number) => lastShiftWait(windowsFor, from, to);
+    const run = (arrive: number, reply: number, extra: Partial<EpisodeMessage> = {}) =>
+      computeEpisodes([msg('inbound', arrive), msg('outbound', reply, extra)], shiftFor, { offShiftWait })[0];
+    const tue = day('2026-11-10'), wed = day('2026-11-11'), fri = day('2026-11-13');
+    // 23:30 message answered at 08:00 next morning, before her shift opens → no delay (was 8.5 hours).
+    const early = run(tue + 23.5 * h, wed + 8 * h);
+    assert.equal(early.waitSec, 0);
+    assert.equal(replyDelayMinutes(early), 0);
+    // 01:51 Friday message answered 11:45 on her day off → no delay (was 9.9 hours).
+    assert.equal(run(fri + 1.85 * h, fri + 11.75 * h).waitSec, 0);
+    // 16:30 message answered at 18:00 after her shift → the 30 minutes she was still on shift.
+    const tail = run(tue + 16.5 * h, tue + 18 * h);
+    assert.equal(tail.waitSec, 30 * 60);
+    assert.equal(tail.clockStartMs, tue + 16.5 * h);
+    // A hand-over at 16:00 → her clock starts then, even for an off-shift reply.
+    assert.equal(run(tue + 10 * h, tue + 18 * h, { assignedAtMs: tue + 16 * h }).waitSec, 60 * 60);
+    // In-shift replies are unchanged: clipped to the current shift.
+    assert.equal(run(tue + 16.5 * h, wed + 9 * h + 10 * min).waitSec, 10 * 60);
+    // No schedule at all → the wall-clock wait is kept.
+    assert.equal(computeEpisodes([msg('inbound', tue), msg('outbound', tue + 9 * h)], () => null, { offShiftWait: () => undefined })[0].waitSec, 9 * 3600);
+    // An evening shift running into a night shift is one shift across midnight.
+    const lateShifts = (ymd: string) => [{ startMs: day(ymd), endMs: day(ymd) + 8 * h }, { startMs: day(ymd) + 16 * h, endMs: day(nextYmd(ymd)) }];
+    assert.deepEqual(lastShiftWait(lateShifts, tue + 23 * h, wed + 9 * h), { ms: 9 * h, firstMs: tue + 23 * h });
   }
 );
 console.log(passed + ' KPI tests passed');
