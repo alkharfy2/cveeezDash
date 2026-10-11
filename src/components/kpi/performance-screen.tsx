@@ -14,6 +14,7 @@ import { PerformanceDetails } from './performance-details';
 import { ProvenanceLabel } from './provenance-label';
 
 import { ModeratorCard } from './moderator-card';
+import { PeriodComparison } from './period-comparison';
 import { Users, Clock, Activity, Wallet, LayoutGrid, List, Star } from 'lucide-react';
 const fmt = (value: number | null) => value === null ? '—' : fmtNumber(value);
 const comparison = (value: number | null, average: number | null, isInverse = false) => value === null || average === null || average === 0 ? undefined : { value: Math.round((value - average) / average * 100), label: 'مقارنة بمتوسط الفريق', isInverse };
@@ -105,6 +106,7 @@ export function PerformanceScreen({ team = false }: { team?: boolean }) {
       { header: 'تأخير الرد / البداية (د)', cell: m => fmt(m.metrics.replyDelayMinutes) + ' / ' + fmt(m.metrics.lateStartMinutes) },
       { header: 'النشاط أسبوعيًا', cell: m => <TrendSparkline values={m.weekly.map(w => w.activeMinutes)} label="النشاط الأسبوعي" /> },
       { header: 'تنبيهات', cell: m => <div className="flex flex-wrap gap-1">{m.flags.map(f => <StatusBadge key={f.label} {...f} />)}</div> }
-    ]} /></Section>}</>}
+    ]} /></Section>}
+      <PeriodComparison members={members} loading={busy} /></>}
   </div>;
 }
