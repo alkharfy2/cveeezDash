@@ -59,14 +59,14 @@ export default function BrandAdsPage() {
           <p className="text-sm font-semibold">أرقام حسابات الإعلانات</p>
           {accounts.length === 0 && <p className="text-sm text-text-muted">مفيش حساب متسجل. ضيف رقم الحساب اللي بتصرف منه على البراند ده.</p>}
           {accounts.map((id, i) => <div key={i} className="flex flex-wrap items-center gap-2">
-            <Input aria-label={'رقم حساب الإعلانات ' + (i + 1)} className="max-w-xs tabular-nums" dir="ltr" inputMode="numeric" value={id} placeholder="1234567890123456" onChange={e => setAds(a => ({ ...a, meta: { ...a.meta, adAccountIds: a.meta.adAccountIds.map((v, j) => j === i ? e.target.value : v) } }))} />
+            <Input aria-label={'رقم حساب الإعلانات ' + (i + 1)} className="max-w-xs tabular-nums" dir="ltr" inputMode="numeric" value={id} placeholder="مثال: 1234567890123456" onChange={e => setAds(a => ({ ...a, meta: { ...a.meta, adAccountIds: a.meta.adAccountIds.map((v, j) => j === i ? e.target.value : v) } }))} />
             <Button variant="outline" size="sm" disabled={busy} onClick={() => setAds(a => ({ ...a, meta: { ...a.meta, adAccountIds: a.meta.adAccountIds.filter((_, j) => j !== i) } }))}>شيل</Button>
           </div>)}
           <Button variant="outline" size="sm" disabled={busy || accounts.length >= 10} onClick={() => setAds(a => ({ ...a, meta: { ...a.meta, adAccountIds: [...a.meta.adAccountIds, ''] } }))}>إضافة حساب إعلانات</Button>
         </div>
         <label className="block space-y-1">
           <span className="text-sm font-semibold">رقم البيكسل (Dataset)</span>
-          <Input className="max-w-xs tabular-nums" dir="ltr" inputMode="numeric" value={ads.meta.pixelId} placeholder="123456789012345" onChange={e => setAds(a => ({ ...a, meta: { ...a.meta, pixelId: e.target.value } }))} />
+          <Input className="max-w-xs tabular-nums" dir="ltr" inputMode="numeric" value={ads.meta.pixelId} placeholder="مثال: 123456789012345" onChange={e => setAds(a => ({ ...a, meta: { ...a.meta, pixelId: e.target.value } }))} />
         </label>
       </div>
     </Section>
@@ -102,16 +102,13 @@ export default function BrandAdsPage() {
 
     <Section title="الأحداث اللي تتبعت لميتا">
       <div className="space-y-3">
-        <div className="overflow-x-auto rounded-lg border border-border">
-          <table className="w-full min-w-[560px] text-sm">
-            <thead className="bg-surface-muted text-xs text-text-muted"><tr><th className="p-3 text-start">الحدث</th><th className="p-3 text-start">يتبعت؟</th><th className="p-3 text-start">اسمه في ميتا</th></tr></thead>
-            <tbody>{AD_EVENT_KEYS.map(key => { const e = ads.events[key]; const names = [...new Set([...META_EVENT_NAMES, e.name])]; return <tr key={key} className="border-t border-border align-top">
-              <td className="p-3"><p className="font-semibold">{AD_EVENT_LABELS[key].title}</p><p className="text-xs text-text-muted">{AD_EVENT_LABELS[key].hint}</p></td>
-              <td className="p-3"><label className="flex min-h-10 items-center gap-2"><input type="checkbox" className="accent-primary" checked={e.send} onChange={ev => setEvent(key, { send: ev.target.checked })} /> {e.send ? 'أيوه' : 'لأ'}</label></td>
-              <td className="p-3"><select aria-label={'اسم حدث ' + AD_EVENT_LABELS[key].title} className={fieldClass} dir="ltr" value={e.name} disabled={!e.send} onChange={ev => setEvent(key, { name: ev.target.value })}>{names.map(n => <option key={n} value={n}>{n}</option>)}</select></td>
-            </tr>; })}</tbody>
-          </table>
-        </div>
+        <ul className="divide-y divide-border rounded-lg border border-border">
+          {AD_EVENT_KEYS.map(key => { const e = ads.events[key]; const names = [...new Set([...META_EVENT_NAMES, e.name])]; return <li key={key} className="grid gap-2 p-3 sm:grid-cols-[minmax(0,1fr)_7rem_12rem] sm:items-center">
+            <div className="min-w-0"><p className="font-semibold">{AD_EVENT_LABELS[key].title}</p><p className="text-xs text-text-muted">{AD_EVENT_LABELS[key].hint}</p></div>
+            <label className="flex min-h-10 items-center gap-2 text-sm"><input type="checkbox" className="accent-primary" checked={e.send} onChange={ev => setEvent(key, { send: ev.target.checked })} /> {e.send ? 'يتبعت' : 'مايتبعتش'}</label>
+            <select aria-label={'اسم حدث ' + AD_EVENT_LABELS[key].title} className={fieldClass + ' w-full'} dir="ltr" value={e.name} disabled={!e.send} onChange={ev => setEvent(key, { name: ev.target.value })}>{names.map(n => <option key={n} value={n}>{n}</option>)}</select>
+          </li>; })}
+        </ul>
         <label className="flex flex-wrap items-center gap-2 text-sm">
           لو المودريتور ماحددتش العميل مهم ولا لأ خلال
           <Input type="number" min={1} max={720} className="w-24 tabular-nums" value={ads.aiDecidesAfterHours} onChange={e => setAds(a => ({ ...a, aiDecidesAfterHours: Number(e.target.value) }))} />
