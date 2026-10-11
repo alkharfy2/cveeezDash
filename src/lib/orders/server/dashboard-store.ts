@@ -23,8 +23,9 @@ export async function brandDashboard(brand: string, op: Operator) {
 const TASK_MIX_CAP = 3000;
 /** Tasks carry no brand: they are the cveeez CV business. Only the fields the mix needs are read. */
 async function taskServiceMix(bounds: ReturnType<typeof dashboardMonths>) {
+  // Newest first: if the cap is ever reached, last month is cut — never this month.
   const snap = await getAdminDb().collection('tasks').where('createdAt', '>=', bounds.start).where('createdAt', '<', bounds.end)
-    .select('createdAt', 'status', 'financialPaid', 'services').limit(TASK_MIX_CAP + 1).get();
+    .orderBy('createdAt', 'desc').select('createdAt', 'status', 'financialPaid', 'services').limit(TASK_MIX_CAP + 1).get();
   const tasks = snap.docs.slice(0, TASK_MIX_CAP).map(d => {
     const t = d.data();
     return { ...t, createdAt: typeof t.createdAt?.toDate === 'function' ? t.createdAt.toDate() : t.createdAt };

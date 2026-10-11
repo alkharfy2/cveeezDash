@@ -32,7 +32,9 @@ export async function POST(req: Request) {
       const team = teamPerformance(cycle, performanceSources);
       return { saleLines: shared.allSales, statements: statements.map(s => ({ ...s, rank: team.find(m => m.uid === s.uid)?.rank ?? null })),
         moderators: shared.users.docs.map(d => ({ uid: d.id, name: d.data().name ?? d.id, payrollPolicyVersion: d.data().payrollPolicyVersion ?? null })),
-        performanceSources, team, report: await cycleReport(cycle, { uid: viewer.uid, role: 'admin' }), policyVersionId: shared.policy.id };
+        // The frozen statement already holds every sale line; reading a closed cycle takes them from there.
+        performanceSources: performanceSources.map(({ sales: _sales, ...source }) => source),
+        team, report: await cycleReport(cycle, { uid: viewer.uid, role: 'admin' }), policyVersionId: shared.policy.id };
     });
     invalidateStatementCycle();
     return NextResponse.json({ ok: true, ...await readCycle(db, cycle) });

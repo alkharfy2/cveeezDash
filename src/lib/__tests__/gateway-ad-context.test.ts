@@ -17,6 +17,10 @@ assert.equal(noweb?.conversionSource, 'FB_Ads');
 assert.equal(noweb?.sourceId, '42');
 assert.equal(noweb?.ctwaClid, 'clid-1');
 
+// A reply quoting an older ad message is not a new click; a link preview without a tracking id is not an ad.
+assert.equal(extractAdContext({ _data: { quotedMsg: { ctwaContext: { sourceId: '1', conversionSource: 'FB_Ads', title: 'قديم' } } } }), null);
+assert.equal(extractAdContext({ _data: { message: { extendedTextMessage: { contextInfo: { quotedMessage: { extendedTextMessage: { contextInfo: { externalAdReply: { sourceId: '9', title: 'قديم' } } } } } } } } }), null);
+assert.equal(extractAdContext({ _data: { message: { extendedTextMessage: { contextInfo: { externalAdReply: { title: 'مقال', sourceUrl: 'https://example.com' } } } } } }), null);
 // Ordinary messages and empty containers → nothing (so nothing is written).
 assert.equal(extractAdContext({ id: 'x', body: 'بكام السي في', _data: { notifyName: 'a', type: 'chat' } }), null);
 assert.equal(extractAdContext({ _data: { ctwaContext: {} } }), null);

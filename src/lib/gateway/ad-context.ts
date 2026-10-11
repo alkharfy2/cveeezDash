@@ -35,7 +35,8 @@ function summarize(node: Record<string, unknown>, path: string, parent?: Record<
     const value = names.map(n => node[n] ?? parent?.[n]).find(v => typeof v === 'string' || typeof v === 'number');
     if (value !== undefined && String(value).trim()) out[field] = String(value).slice(0, 300);
   }
-  return Object.keys(out).length > 1 ? out : null;
+  // A plain link preview can carry a title/url too; an ad always carries a tracking id.
+  return out.sourceId || out.conversionSource || out.ctwaClid ? out : null;
 }
 export function extractAdContext(raw: unknown): AdContext | null {
   const queue: { node: unknown; path: string; depth: number }[] = [{ node: raw, path: '', depth: 0 }];
@@ -51,7 +52,8 @@ export function extractAdContext(raw: unknown): AdContext | null {
       }
     }
     if (typeof obj.conversionSource === 'string' && (obj.sourceUrl || obj.sourceId)) return summarize(obj, path || '(root)');
-    if (depth < 6) for (const [k, v] of Object.entries(obj)) if (v && typeof v === 'object') queue.push({ node: v, path: (path ? path + '.' : '') + k, depth: depth + 1 });
+    // A quoted older message can carry that message's ad — it is not a new click.
+    if (depth < 6) for (const [k, v] of Object.entries(obj)) if (v && typeof v === 'object' && !/^quoted/i.test(k)) queue.push({ node: v, path: (path ? path + '.' : '') + k, depth: depth + 1 });
   }
   return null;
 }
