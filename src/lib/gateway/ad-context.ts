@@ -17,9 +17,16 @@ export interface AdContext {
   mediaUrl?: string;
   conversionSource?: string;
   ctwaClid?: string;
+  /** Where the click id was found, when it is not a plain field of the ad container. */
+  clidPath?: string;
+  /** Every field name the engine sent with the ad (names only) — the live payload was never documented. */
+  keys?: string[];
+  /** Opaque click data WhatsApp attaches to the ad (may carry the click id). */
+  conversionData?: string;
 }
 const CONTAINERS = ['ctwaContext', 'externalAdReply'];
-const FIELDS: Record<Exclude<keyof AdContext, 'path'>, string[]> = {
+type SummaryField = 'title' | 'body' | 'sourceUrl' | 'sourceId' | 'sourceType' | 'mediaUrl' | 'conversionSource' | 'ctwaClid';
+const FIELDS: Record<SummaryField, string[]> = {
   title: ['title'],
   body: ['body', 'description'],
   sourceUrl: ['sourceUrl', 'sourceURL'],
@@ -27,18 +34,45 @@ const FIELDS: Record<Exclude<keyof AdContext, 'path'>, string[]> = {
   sourceType: ['sourceType'],
   mediaUrl: ['mediaUrl', 'mediaURL'],
   conversionSource: ['conversionSource'],
-  ctwaClid: ['ctwaClid'],
+  ctwaClid: ['ctwaClid', 'ctwa_clid', 'clid'],
 };
 function summarize(node: Record<string, unknown>, path: string, parent?: Record<string, unknown>): AdContext | null {
   const out: AdContext = { path };
-  for (const [field, names] of Object.entries(FIELDS) as [Exclude<keyof AdContext, 'path'>, string[]][]) {
+  for (const [field, names] of Object.entries(FIELDS) as [SummaryField, string[]][]) {
     const value = names.map(n => node[n] ?? parent?.[n]).find(v => typeof v === 'string' || typeof v === 'number');
     if (value !== undefined && String(value).trim()) out[field] = String(value).slice(0, 300);
   }
   // A plain link preview can carry a title/url too; an ad always carries a tracking id.
-  return out.sourceId || out.conversionSource || out.ctwaClid ? out : null;
+  if (!(out.sourceId || out.conversionSource || out.ctwaClid)) return null;
+  out.keys = Object.keys(node).slice(0, 40);
+  const data = node.conversionData ?? parent?.conversionData;
+  if (typeof data === 'string' && data) out.conversionData = data.slice(0, 1000);
+  else if (data && typeof data === 'object') out.conversionData = JSON.stringify(data).slice(0, 1000);
+  return out;
+}
+/** Any `*clid*` string anywhere in the payload (quoted messages excluded), with its path. */
+function findClid(raw: unknown): { value: string; path: string } | null {
+  const queue: { node: unknown; path: string; depth: number }[] = [{ node: raw, path: '', depth: 0 }];
+  for (let seen = 0; queue.length && seen < 800; seen++) {
+    const { node, path, depth } = queue.shift()!;
+    if (!node || typeof node !== 'object' || Array.isArray(node)) continue;
+    for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+      const at = (path ? path + '.' : '') + k;
+      if (/clid/i.test(k) && (typeof v === 'string' || typeof v === 'number') && String(v).trim()) return { value: String(v).slice(0, 300), path: at };
+      if (v && typeof v === 'object' && depth < 8 && !/^quoted/i.test(k)) queue.push({ node: v, path: at, depth: depth + 1 });
+    }
+  }
+  return null;
 }
 export function extractAdContext(raw: unknown): AdContext | null {
+  const found = findAdContainer(raw);
+  if (found && !found.ctwaClid) {
+    const clid = findClid(raw);
+    if (clid) { found.ctwaClid = clid.value; found.clidPath = clid.path; }
+  }
+  return found;
+}
+function findAdContainer(raw: unknown): AdContext | null {
   const queue: { node: unknown; path: string; depth: number }[] = [{ node: raw, path: '', depth: 0 }];
   for (let seen = 0; queue.length && seen < 500; seen++) {
     const { node, path, depth } = queue.shift()!;

@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
 import { extractAdContext } from '../gateway/ad-context';
 
-// WEBJS engine: _data.ctwaContext
-assert.deepEqual(extractAdContext({ id: 'x', body: 'السلام عليكم', _data: { notifyName: 'عميل', ctwaContext: {
-  conversionSource: 'FB_Ads', sourceUrl: 'https://fb.me/abc', sourceId: '120245134397480484', sourceType: 'ad', title: 'سي في ATS بـ250', description: 'اطلب دلوقتي', mediaUrl: 'https://cdn/x.jpg', thumbnail: 'AAAA'.repeat(200),
-} } }), {
-  path: '_data.ctwaContext', title: 'سي في ATS بـ250', body: 'اطلب دلوقتي', sourceUrl: 'https://fb.me/abc', sourceId: '120245134397480484', sourceType: 'ad', mediaUrl: 'https://cdn/x.jpg', conversionSource: 'FB_Ads',
+// WEBJS engine: _data.ctwaContext — the summary, the field names WhatsApp sent, and the opaque click data
+const webjs = extractAdContext({ id: 'x', body: 'السلام عليكم', _data: { notifyName: 'عميل', ctwaContext: {
+  conversionSource: 'FB_Ads', conversionData: 'Q2xpY2tEYXRh', sourceUrl: 'https://fb.me/abc', sourceId: '120245134397480484', sourceType: 'ad', title: 'سي في ATS بـ250', description: 'اطلب دلوقتي', mediaUrl: 'https://cdn/x.jpg', thumbnail: 'AAAA'.repeat(200),
+} } });
+const { keys, ...summary } = webjs!;
+assert.deepEqual(summary, {
+  path: '_data.ctwaContext', title: 'سي في ATS بـ250', body: 'اطلب دلوقتي', sourceUrl: 'https://fb.me/abc', sourceId: '120245134397480484', sourceType: 'ad', mediaUrl: 'https://cdn/x.jpg', conversionSource: 'FB_Ads', conversionData: 'Q2xpY2tEYXRh',
 });
+assert.deepEqual(keys, ['conversionSource', 'conversionData', 'sourceUrl', 'sourceId', 'sourceType', 'title', 'description', 'mediaUrl', 'thumbnail']);
+// A click id elsewhere in the payload (any *clid* key) is picked up with its path.
+const elsewhere = extractAdContext({ _data: { ctwaContext: { sourceId: '7', conversionSource: 'FB_Ads' }, extra: { adInfo: { ctwa_clid: 'ARAkLz' } } } });
+assert.equal(elsewhere?.ctwaClid, 'ARAkLz');
+assert.equal(elsewhere?.clidPath, '_data.extra.adInfo.ctwa_clid');
 
 // NOWEB/GOWS engines: …contextInfo.externalAdReply, conversionSource on the contextInfo itself
 const noweb = extractAdContext({ _data: { message: { extendedTextMessage: { text: 'hi', contextInfo: {
