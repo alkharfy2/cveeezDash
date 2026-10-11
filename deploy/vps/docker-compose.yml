@@ -36,8 +36,11 @@ x-app: &app
   expose:
     - "3000"
   shm_size: 1g
-  mem_limit: 1536m
-  memswap_limit: 2048m
+  # 1536m → 1792m (Oct-11): idle RSS sits at ~1.45 GB after a normal browse of the heavy pages, so 1536m left ~50 MB
+  # and every busy hour ended in an OOM kill. +256 MB keeps the box safe for WAHA (~2.1 GB was free, incl. the
+  # second slot during a rollout). The real fix is finding what holds that memory — see the Oct-11 report.
+  mem_limit: 1792m
+  memswap_limit: 2304m
   logging:
     driver: json-file
     options:
