@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { resolveLidToPhone } from './waha-client';
+import { extractAdContext } from './ad-context';
 import { supersedeGatewaySuggestions } from './gateway-ai';
 import { isHumanSender, coverageOnInbound, type OwnableConversation } from '@/lib/whatsapp/ownership';
 import {
@@ -285,14 +286,19 @@ export async function saveGatewayInboundMessage(
     .then(r => r.uids)
     .catch(() => null);
 
+  // Ad click → which ad (see ad-context.ts). The first ad stays on the conversation; a later click updates `lastAdContext`.
+  const adContext = extractAdContext(p);
   const wasDuplicate = await db.runTransaction(async (tx) => {
     // all reads before any writes (Firestore rule)
     const msgSnap = await tx.get(msgRef);
     const convSnap = await tx.get(convRef);
     if (msgSnap.exists) return true; // truly already fully processed
-    tx.set(msgRef, messageData);
+    tx.set(msgRef, adContext ? { ...messageData, adContext } : messageData);
+    const ad = adContext
+      ? { lastAdContext: adContext, lastAdContextAt: now, ...(convSnap.data()?.adContext ? {} : { adContext, adContextAt: now }) }
+      : {};
     if (!convSnap.exists) {
-      tx.set(convRef, { ...commonConv, firstMessageAt: msgTimestamp, createdAt: now, unreadCount: 1, messageCount: 1 });
+      tx.set(convRef, { ...commonConv, ...ad, firstMessageAt: msgTimestamp, createdAt: now, unreadCount: 1, messageCount: 1 });
     } else {
       // نفس قاعدة القناة الرسمية بالحرف — نداء واحد مشترك عشان القناتين عمرهم
       // ما يختلفوا (`coverageOnInbound` في `ownership.ts`). `null` = ما تلمسش.
@@ -302,7 +308,7 @@ export async function saveGatewayInboundMessage(
         : { needsCoverage: shouldCover, coverageSince: shouldCover ? now : null };
       tx.set(
         convRef,
-        { ...commonConv, ...coverage, unreadCount: FieldValue.increment(1), messageCount: FieldValue.increment(1) },
+        { ...commonConv, ...coverage, ...ad, unreadCount: FieldValue.increment(1), messageCount: FieldValue.increment(1) },
         { merge: true },
       );
     }
