@@ -143,9 +143,10 @@ export async function createContext(deadline = Date.now() + 240000) {
   const users = await db.collection('users').where('role', 'in', ['moderator', 'team_leader', 'moderator_manager']).get();
   const schedules = new Map<string, WeekSchedule>();
   users.forEach(d => schedules.set(d.id, d.data().shiftSchedule ?? {}));
-  /** Has at least one shift in her weekly schedule (no schedule → the on-shift wait can't be measured). */
+  /** Has a weekly schedule or a loaded one-off shift override (neither → the on-shift wait can't be measured). */
   function scheduled(uid: string) {
-    return Object.values(schedules.get(uid) ?? {}).some(day => Object.values(day ?? {}).some(Boolean));
+    return Object.values(schedules.get(uid) ?? {}).some(day => Object.values(day ?? {}).some(Boolean))
+      || [...overrides.keys()].some(key => key.endsWith('__' + uid));
   }
   function check() {
     if (Date.now() >= deadline) {
