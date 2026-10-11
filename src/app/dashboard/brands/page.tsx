@@ -48,7 +48,7 @@ export default function BrandsPage() {
       { header: 'البراند', cell: b => <span style={{ color: b.color }}>{b.label}</span> },
       { header: 'الحالة', cell: b => <StatusBadge label={b.status === 'stopped' ? 'موقوف' : 'نشط'} variant={b.status === 'stopped' ? 'warning' : 'success'} /> },
       { header: 'القنوات', cell: b => b.channels.map(c => c.type + ': ' + (channels.find(n => n.type === c.type && n.id === c.id)?.label || c.id)).join('، ') },
-      { header: 'الصفحات', cell: b => <div className="flex gap-2"><Link href={'/dashboard/brands/' + encodeURIComponent(b.id)}>لوحة</Link><Link href={'/dashboard/brands/catalog?brand=' + encodeURIComponent(b.id)}>كتالوج</Link><Link href={'/dashboard/brands/forms?brand=' + encodeURIComponent(b.id)}>أسئلة</Link></div> },
+      { header: 'الصفحات', cell: b => <div className="flex gap-2"><Link href={'/dashboard/brands/' + encodeURIComponent(b.id)}>لوحة</Link><Link href={'/dashboard/brands/catalog?brand=' + encodeURIComponent(b.id)}>كتالوج</Link><Link href={'/dashboard/brands/forms?brand=' + encodeURIComponent(b.id)}>أسئلة</Link><Link href={'/dashboard/brands/' + encodeURIComponent(b.id) + '/ads'}>إعلانات</Link></div> },
       { header: 'إجراءات', cell: b => <div className="flex gap-2"><Button disabled={busy} onClick={() => { setAdding(false); setDraft(b); }}>تعديل</Button><Button disabled={busy} variant="outline" onClick={() => mutate(b.id, b.status === 'stopped' ? 'reactivate' : 'stop')}>{b.status === 'stopped' ? 'إعادة تفعيل' : 'إيقاف'}</Button></div> }
     ]} mobileCardFallback={b => (
       <div className="bg-surface rounded-xl border border-border p-4 space-y-3">
@@ -62,6 +62,7 @@ export default function BrandsPage() {
             <Link href={'/dashboard/brands/' + encodeURIComponent(b.id)}>لوحة</Link>
             <Link href={'/dashboard/brands/catalog?brand=' + encodeURIComponent(b.id)}>كتالوج</Link>
             <Link href={'/dashboard/brands/forms?brand=' + encodeURIComponent(b.id)}>أسئلة</Link>
+            <Link href={'/dashboard/brands/' + encodeURIComponent(b.id) + '/ads'}>إعلانات</Link>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button disabled={busy} onClick={() => { setAdding(false); setDraft(b); }}>تعديل</Button>

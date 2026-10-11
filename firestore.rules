@@ -593,6 +593,10 @@ service cloud.firestore {
       allow read: if isGatewayReader();
       allow write: if false; // Admin SDK only
     }
+    // Per-brand access tokens (Meta …). Server-only: no browser may read or write them, admins included.
+    match /brand_secrets/{brandId} {
+      allow read, write: if false;
+    }
     match /gateway_sessions/{sessionId} {
       // Same audience as the other gateway_* collections: isTeamLeader() wrongly ADMITTED
       // designer_manager (contradicting the PII-exclusion model) and EXCLUDED moderator, the role
