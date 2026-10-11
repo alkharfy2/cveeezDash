@@ -11,6 +11,7 @@ import { resolveRegistryBrand, activeBrands } from '@/lib/brands/registry';
 import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
 import type { OrderBrand } from '@/lib/orders/brand-forms';
 import type { aggregateDashboard, aggregateServiceMix } from '@/lib/orders/dashboard';
+import { AdsPerformanceSection } from '@/components/brands/ads-performance-section';
 type Metrics = ReturnType<typeof aggregateDashboard>;
 type Mix = ReturnType<typeof aggregateServiceMix>;
 type Dashboard = { current: Metrics; previous: Metrics; lowStock: { id: string; itemId: string; color: string; size: string; qty: number }[]; services?: { current: Mix; previous: Mix; incomplete: boolean } | null };
@@ -29,6 +30,7 @@ export default function BrandPage() {
   }, [brandId, user?.uid]);
   return <main dir="rtl" className="p-6 space-y-5 text-text">
     <PageHeader title={'لوحة ' + (resolveRegistryBrand(brandId as OrderBrand, registry)?.label || brandId)} actions={<Link href="/dashboard/kpi/statement">كشف المستحقات</Link>} />
+    {user?.role === 'admin' && <AdsPerformanceSection brandId={brandId} />}
     <StateViews error={error} />
     <StateViews loading={!data && !error} />
     {data && <>
