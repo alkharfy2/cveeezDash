@@ -31,8 +31,9 @@ export default function BrandAdsPage() {
 
   async function call(payload?: unknown) {
     const r = await apiFetch('/api/brands/' + encodeURIComponent(brandId) + '/ads', payload === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-    const d = await r.json();
-    if (!r.ok) throw new Error(d.error || 'تعذر الاتصال');
+    // An empty or non-JSON body (proxy error, restart) must read as a connection problem, not a JS parse error.
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || 'تعذر الاتصال بالسيرفر — جرّب تاني');
     return d;
   }
   async function run(work: () => Promise<void>, done?: string) {
@@ -114,7 +115,7 @@ export default function BrandAdsPage() {
           <Input type="number" min={1} max={720} className="w-24 tabular-nums" value={ads.aiDecidesAfterHours} onChange={e => setAds(a => ({ ...a, aiDecidesAfterHours: Number(e.target.value) }))} />
           ساعة، الذكاء الاصطناعي يحدد.
         </label>
-        <p className="text-xs text-text-muted">الإعدادات دي بتتحفظ دلوقتي، وهتبدأ تتبعت لميتا لما ربط الإرسال يخلص.</p>
+        <p className="text-xs text-text-muted">«عميل مهم» و«شراء» شغالين: بيروحوا على بيكسل البراند ده أول ما تحفظ البيكسل والتوكن. لحد كده بيروحوا زي الأول (cveeez كله على البيكسل العام، وباقي البراندات الشراء بس). «أول رسالة من إعلان» و«الاشتراك» لسه مش متربطين، وتحديد الذكاء الاصطناعي بعد المدة دي جاي بعد ما مفاتيح الذكاء الاصطناعي تتصلّح.</p>
       </div>
     </Section>
 
