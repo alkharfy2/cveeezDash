@@ -186,10 +186,9 @@ export async function PATCH(request: NextRequest) {
         const { setConversationStage } = await import('@/lib/whatsapp/stage-write');
         try {
           const result = await setConversationStage(getFsStage(), col, conversationId, body, op, {
-            // بيفكر = عميل مهم → Lead (بيكسل cveeez لحد ما إعدادات كل براند تتربط بالإرسال).
-            sendLead: lineId === 'cveeez'
-              ? async c => !!c.clientPhone && (await sendLeadEvent({ phone: String(c.clientPhone), externalId: c.clientId ? String(c.clientId) : undefined })).success
-              : undefined,
+            // بيفكر = عميل مهم → حدث «عميل مهم» بتاع البراند (brands/meta-events.ts): بيكسله لو اتظبط، وإلا
+            // cveeez على البيكسل العام زي الأول وPromptMaster مابيبعتش.
+            sendLead: async c => (await import('@/lib/brands/meta-events')).sendBrandQualifiedLead(getFsStage(), lineId, c),
           });
           return NextResponse.json({ success: true, ...result });
         } catch (e) {

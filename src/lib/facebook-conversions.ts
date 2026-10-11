@@ -50,15 +50,20 @@ interface ConversionEventParams {
   whatsappBusinessAccountId?: string;
 }
 
+/** A brand's own pixel + token (brands/meta-events.ts). Absent → the global META_PIXEL_ID / CAPI_ACCESS_TOKEN. */
+export interface MetaTarget { pixelId: string; token: string }
+/** Where and under which name an event goes — resolved per brand by routeBrandEvent. */
+export interface MetaRoute { target?: MetaTarget | null; eventName?: string }
+
 export interface ConversionResult {
   success: boolean;
   eventsReceived?: number;
   messages?: string[];
 }
 
-export async function sendConversionEvent(params: ConversionEventParams): Promise<ConversionResult> {
-  const META_PIXEL_ID = process.env.META_PIXEL_ID;
-  const CAPI_ACCESS_TOKEN = process.env.CAPI_ACCESS_TOKEN;
+export async function sendConversionEvent(params: ConversionEventParams, target?: MetaTarget | null): Promise<ConversionResult> {
+  const META_PIXEL_ID = target?.pixelId || process.env.META_PIXEL_ID;
+  const CAPI_ACCESS_TOKEN = target?.token || process.env.CAPI_ACCESS_TOKEN;
 
   if (!META_PIXEL_ID || !CAPI_ACCESS_TOKEN) {
     console.error('Facebook CAPI: META_PIXEL_ID or CAPI_ACCESS_TOKEN not configured');
@@ -170,7 +175,7 @@ interface PurchaseEventParams {
   contentIds?: string[];// Package id(s)
 }
 
-export async function sendPurchaseEvent(params: PurchaseEventParams): Promise<ConversionResult> {
+export async function sendPurchaseEvent(params: PurchaseEventParams, route: MetaRoute = {}): Promise<ConversionResult> {
   // Guard: never emit a Purchase without a real, positive value. value=0 is
   // exactly what Meta flags as "missing/invalid price" and it poisons ROAS +
   // value-based optimization. Sanitize to a clean 2-decimal number.
@@ -210,7 +215,7 @@ export async function sendPurchaseEvent(params: PurchaseEventParams): Promise<Co
 
   const eventTime = params.eventTime && params.eventTime > 0 ? params.eventTime : Math.floor(Date.now() / 1000);
   const eventId = params.eventId || generateEventId();
-  const baseEvent = { eventName: 'Purchase', eventTime, eventId, userData, customData };
+  const baseEvent = { eventName: route.eventName || 'Purchase', eventTime, eventId, userData, customData };
 
   // CTWA-attributed sales try the WhatsApp business_messaging dataset first (keeps
   // the ad → conversion attribution). But if WHATSAPP_DATASET_ID points at a
@@ -225,12 +230,12 @@ export async function sendPurchaseEvent(params: PurchaseEventParams): Promise<Co
       messagingChannel: 'whatsapp',
       ctwaClid: params.ctwaClid,
       whatsappBusinessAccountId: WABA_ID,
-    });
+    }, route.target);
     if (bm.success) return bm;
     console.warn('Facebook CAPI: business_messaging dataset failed, falling back to pixel:', bm.messages);
   }
 
-  return sendConversionEvent({ ...baseEvent, actionSource: 'other' });
+  return sendConversionEvent({ ...baseEvent, actionSource: 'other' }, route.target);
 }
 
 interface LeadEventParams {
@@ -238,7 +243,7 @@ interface LeadEventParams {
   externalId?: string;
 }
 
-export async function sendLeadEvent(params: LeadEventParams): Promise<ConversionResult> {
+export async function sendLeadEvent(params: LeadEventParams, route: MetaRoute = {}): Promise<ConversionResult> {
   const userData: { phone?: string; country?: string; externalId?: string } = {
     phone: hashPhone(params.phone),
     country: hashData('eg'),
@@ -246,10 +251,10 @@ export async function sendLeadEvent(params: LeadEventParams): Promise<Conversion
   if (params.externalId) userData.externalId = hashData(params.externalId);
 
   return sendConversionEvent({
-    eventName: 'Lead',
+    eventName: route.eventName || 'Lead',
     eventTime: Math.floor(Date.now() / 1000),
     eventId: generateEventId(),
     userData,
     actionSource: 'other',
-  });
+  }, route.target);
 }

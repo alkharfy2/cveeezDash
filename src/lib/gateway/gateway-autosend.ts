@@ -41,12 +41,15 @@ const HALT_DURATION_MS = 6 * 60 * 60 * 1000;
 /** Drafts below this confidence stay suggestions. Higher than the official channel's 0.5 on purpose. */
 const MIN_CONFIDENCE = 0.7;
 
+// Built once: a `new Intl.DateTimeFormat` per call leaks ICU memory and OOM-killed the app (Oct-2026, tz.ts).
+const CAIRO_HOUR = new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', hour12: false });
+const CAIRO_WEEKDAY = new Intl.DateTimeFormat('en-US', { timeZone: 'Africa/Cairo', weekday: 'short' });
+const CAIRO_DAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
+
 /** Cairo local hour, using the current DST offset from Intl. */
 export function cairoHour(now: Date = new Date()): number {
   try {
-    const h = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Africa/Cairo', hour: '2-digit', hour12: false,
-    }).format(now);
+    const h = CAIRO_HOUR.format(now);
     const parsed = Number(h);
     return Number.isFinite(parsed) ? parsed % 24 : -1;
   } catch {
@@ -64,7 +67,7 @@ export function isInAiShiftWindow(now: Date = new Date()): boolean {
 /** يوم الأسبوع بتوقيت القاهرة (0=الأحد … 6=السبت)، أو -1 لو تعذّر. */
 export function cairoWeekday(now: Date = new Date()): number {
   try {
-    const name = new Intl.DateTimeFormat('en-US', { timeZone: 'Africa/Cairo', weekday: 'short' }).format(now);
+    const name = CAIRO_WEEKDAY.format(now);
     const idx = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(name);
     return idx;
   } catch {
@@ -90,7 +93,7 @@ export async function claimNumberSendSlot(params: {
   /** أقل فجوة بين إرسالين على نفس الرقم (ملي ثانية). */
   minGapMs: number;
   /** بيتسجّل في العدّاد الفرعي عشان التقارير تفرق بين مصدر ومصدر. */
-  kind: 'ai' | 'campaign';
+  kind: 'ai' | 'campaign' | 'followup';
 }): Promise<AutoSendDecision> {
   const { session, dailyCap, minGapMs, kind } = params;
   if (!session) return { allowed: false, reason: 'no_session' };
@@ -134,9 +137,7 @@ export async function claimNumberSendSlot(params: {
 /** مفتاح اليوم بتوقيت القاهرة — نفس اللي بيسمّي مستندات `gateway_autosend_limits`. */
 export function dayKey(now: Date = new Date()): string {
   try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',
-    }).format(now);
+    return CAIRO_DAY.format(now);
   } catch {
     return 'unknown';
   }

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { proactiveAiPermission } from '@/lib/whatsapp/ai-policy-gate';
 
 function ensureAdmin() {
   if (getApps().length > 0) return;
@@ -54,6 +55,9 @@ export async function GET(req: NextRequest) {
       if (data.escalated === true) { skipped++; continue; }
       if ((data.tags || []).includes('completed')) { skipped++; continue; } // already done business
       if ((data.tags || []).includes('bad_client')) { skipped++; continue; }
+      // Owner rule (Oct-11 2026): a buyer hears nothing automated for 30 days, and a classified customer follows their
+      // classification. With a 3–7-day window this route sends nothing — it is not scheduled on the VPS either.
+      if (data.optedOut === true || !proactiveAiPermission(data, Date.now()).allowed) { skipped++; continue; }
 
       const phone = ((data.clientPhone as string) || '').replace(/^\+/, '');
       const clientName = (data.clientName as string) || '';

@@ -9,6 +9,7 @@ export interface AiReplyDependencies {
 }
 import type { OfficialLineId } from './official-line';
 import { resolveBrand } from '../gateway/brands';
+import { pipelineStage, type StageableConversation } from './pipeline-stage';
 import type { GatewayBrand } from '../types/gateway';
 
 export const HUMAN_REPLY_COOLDOWN_MS = 15 * 60_000;
@@ -17,9 +18,37 @@ function millis(value: unknown): number {
   if (typeof value === 'number') return value;
   return (value as { toMillis?: () => number } | undefined)?.toMillis?.() || 0;
 }
+/**
+ * A moderator's «التصنيف» (stage-write.ts) that is still in force — the migration's old `thinking` values carry no
+ * source and do not count, and a registered sale beats any earlier classification (pipeline-stage.ts), so a buyer is
+ * never held to the «في محادثة» / «بيفكر» they had before paying.
+ */
+function moderatorStage(conversation: Conversation): string | null {
+  if (conversation.stageSource !== 'moderator' || typeof conversation.stageOverride !== 'string') return null;
+  return pipelineStage(conversation as StageableConversation) === conversation.stageOverride ? conversation.stageOverride : null;
+}
+export const SOLD_AI_SILENCE_DAYS = 30;
+/**
+ * Messages the AI starts by itself (timed follow-ups, post-sale nudges, cross-sell). Owner decision Oct-11 2026:
+ * a customer a moderator classified is handled by that classification — «في محادثة» by the moderator, «بيفكر» by the
+ * ready-made reminders (stage-follow-up.ts), «خسران» goes to the exclusion audience — and a buyer hears nothing
+ * automated for 30 days. `ownerLockedAt` is also restamped on a transfer, which only lengthens the silence.
+ */
+export function proactiveAiPermission(conversation: Conversation, nowMs: number): { allowed: boolean; reason?: string } {
+  const stage = moderatorStage(conversation);
+  if (stage === 'in_conversation' || stage === 'thinking' || stage === 'lost') return { allowed: false, reason: 'classified_' + stage };
+  const tags = Array.isArray(conversation.tags) ? conversation.tags : [];
+  if (conversation.ownerLocked === true || tags.includes('purchased') || tags.includes('completed')) {
+    const soldAt = millis(conversation.ownerLockedAt);
+    if (!soldAt || nowMs - soldAt < SOLD_AI_SILENCE_DAYS * 86_400_000) return { allowed: false, reason: 'bought_within_30_days' };
+  }
+  return { allowed: true };
+}
 export function conversationAiPermission(conversation: Conversation, nowMs: number): { allowed: boolean; reason?: string } {
   if (conversation.aiPaused === true) return { allowed: false, reason: 'ai_paused' };
   if (conversation.optedOut === true) return { allowed: false, reason: 'opted_out' };
+  // «في محادثة» = the moderator is talking to this customer: the AI never answers in their place (owner, Oct-11).
+  if (moderatorStage(conversation) === 'in_conversation') return { allowed: false, reason: 'moderator_in_conversation' };
   const lastHuman = Math.max(millis(conversation.lastHumanReplyAt), millis(conversation.episodeFirstHumanReplyAt));
   if (lastHuman > 0 && nowMs - lastHuman < HUMAN_REPLY_COOLDOWN_MS) return { allowed: false, reason: 'human_replied_recently' };
   return { allowed: true };

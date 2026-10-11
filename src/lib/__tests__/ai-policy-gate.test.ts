@@ -1,5 +1,25 @@
 import assert from 'node:assert/strict';
-import { canAiAutoReply, aiPolicyLine, conversationAiPermission, HUMAN_REPLY_COOLDOWN_MS, type AiReplyDependencies } from '../whatsapp/ai-policy-gate';
+import { canAiAutoReply, aiPolicyLine, conversationAiPermission, proactiveAiPermission, HUMAN_REPLY_COOLDOWN_MS, type AiReplyDependencies } from '../whatsapp/ai-policy-gate';
+
+// «التصنيف» (owner, Oct-11): في محادثة silences the AI completely; any classification or a sale within 30 days
+// silences the messages the AI starts by itself. Only a moderator's stage counts (migration values carry no source).
+{
+  const now = Date.UTC(2026, 9, 11);
+  const mod = (stage: string) => ({ stageOverride: stage, stageSource: 'moderator' });
+  assert.equal(conversationAiPermission(mod('in_conversation'), now).reason, 'moderator_in_conversation');
+  assert.equal(conversationAiPermission({ stageOverride: 'in_conversation' }, now).allowed, true, 'derived/legacy stage does not silence');
+  for (const stage of ['thinking', 'lost']) assert.equal(conversationAiPermission(mod(stage), now).allowed, true, stage + ': the AI may still answer a customer who writes');
+  for (const stage of ['in_conversation', 'thinking', 'lost']) assert.equal(proactiveAiPermission(mod(stage), now).allowed, false);
+  assert.equal(proactiveAiPermission({ stageOverride: 'thinking' }, now).allowed, true, 'the 245 migrated «thinking» threads keep their old behaviour');
+  assert.equal(proactiveAiPermission({ ownerLocked: true, ownerLockedAt: now - 29 * 86_400_000 }, now).reason, 'bought_within_30_days');
+  assert.equal(proactiveAiPermission({ ownerLocked: true, ownerLockedAt: now - 31 * 86_400_000 }, now).allowed, true);
+  assert.equal(proactiveAiPermission({ tags: ['purchased'] }, now).allowed, false, 'a sale with no time fails closed');
+  assert.equal(proactiveAiPermission({}, now).allowed, true);
+  // A sale beats the earlier classification: the AI may serve a paying customer at night, and the 30 days still end.
+  assert.equal(conversationAiPermission({ ...mod('in_conversation'), ownerLocked: true }, now).allowed, true);
+  assert.equal(proactiveAiPermission({ ...mod('thinking'), ownerLocked: true, ownerLockedAt: now - 40 * 86_400_000 }, now).allowed, true);
+  assert.equal(proactiveAiPermission({ ...mod('lost'), ownerLocked: true, ownerLockedAt: now - 40 * 86_400_000 }, now).allowed, false, 'a refund marked «خسران» stays silent');
+}
 
 let decision = { ok: true, reason: 'night_no_human' };
 let calls = 0;

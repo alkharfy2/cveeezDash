@@ -115,14 +115,13 @@ export async function PATCH(request: NextRequest) {
       }
 
       case 'setStage': {
-        // «التصنيف» — same writer as the official lines (stage-write.ts). بيفكر = عميل مهم → Lead for cveeez threads
-        // with a known number (cveeez's pixel until each brand's own pixel is wired into sending).
+        // «التصنيف» — same writer as the official lines (stage-write.ts). بيفكر = عميل مهم → the brand's own Lead event
+        // (brands/meta-events.ts: its pixel once set up; until then cveeez keeps the global pixel, others send nothing).
         const { setConversationStage } = await import('@/lib/whatsapp/stage-write');
-        const { sendLeadEvent } = await import('@/lib/facebook-conversions');
+        const { sendBrandQualifiedLead } = await import('@/lib/brands/meta-events');
         try {
           const result = await setConversationStage(getAdminDb(), CONV_COLLECTION, conversationId, body, auth, {
-            sendLead: async c => c.brandId === 'cveeez' && !!c.clientPhone
-              && (await sendLeadEvent({ phone: String(c.clientPhone), externalId: c.clientId ? String(c.clientId) : undefined })).success,
+            sendLead: async c => !!c.brandId && sendBrandQualifiedLead(getAdminDb(), String(c.brandId), c),
           });
           return NextResponse.json({ success: true, ok: true, ...result });
         } catch (e) {

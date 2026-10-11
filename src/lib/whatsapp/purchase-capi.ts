@@ -116,6 +116,12 @@ export async function sendConversationPurchase(
     if (typeof totalSpent === 'number' && totalSpent > 0) value = totalSpent;
   }
 
+  // Each brand reports to its own pixel once set up (brands/meta-events.ts); official-line threads carry no brandId
+  // and are cveeez's. Until a brand is set up its sales keep going to the global pixel, as they always did.
+  const { routeBrandEvent } = await import('../brands/meta-events');
+  const route = await routeBrandEvent(getDb(), String(conversation?.brandId || 'cveeez'), 'purchase');
+  if (!route.send) return { success: false, messages: ['Purchase not sent: ' + route.reason] };
+
   return sendPurchaseEvent({
     phone: clientPhone,
     ctwaClid,
@@ -129,5 +135,5 @@ export async function sendConversationPurchase(
     eventTime,
     contentName,
     contentIds,
-  });
+  }, route);
 }

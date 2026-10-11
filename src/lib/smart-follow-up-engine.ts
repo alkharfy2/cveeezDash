@@ -1,4 +1,4 @@
-import { canAiAutoReply } from './whatsapp/ai-policy-gate';
+import { canAiAutoReply, proactiveAiPermission } from './whatsapp/ai-policy-gate';
 /**
  * Smart Follow-Up Engine
  *
@@ -733,6 +733,8 @@ async function processConversationFollowUp(
   if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: conv, nowMs: now })).allowed) {
     return { type: 'skipped', reason: 'ai_policy' };
   }
+  const proactive = proactiveAiPermission(conv, now);
+  if (!proactive.allowed) return { type: 'skipped', reason: proactive.reason || 'classified' };
 
   // ═══ Skip conditions ═══
 

@@ -36,7 +36,16 @@ export async function setConversationStage(
   const conversation = snap.data() ?? {};
   const before = pipelineStage(conversation as Parameters<typeof pipelineStage>[0]);
   const now = Timestamp.now();
+  // «بيفكر» reminders (stage-follow-up.ts): entering the stage starts the sequence from step 1 (due 0 = the next run
+  // plans it); any other stage takes the thread out of the reminder queue.
+  // Picking «بيفكر» again also (re)queues a thread that never got a due time — classified before the reminders
+  // existed, or carrying the old migration's sourceless `thinking`.
+  const enteringThinking = stage === 'thinking' && (conversation.stageOverride !== 'thinking'
+    || conversation.stageSource !== 'moderator' || conversation.stageFollowUpDueAt === undefined);
+  const followUp = enteringThinking ? { stageFollowUp: null, stageFollowUpDueAt: 0 }
+    : stage === 'thinking' ? {} : { stageFollowUpDueAt: null };
   await ref.set({
+    ...followUp,
     stageOverride: stage,
     stageOverrideAt: now,
     stageOverrideBy: actor.name || actor.uid,

@@ -38,7 +38,10 @@ async function main() {
   assert.equal(saved.stageSource, 'moderator');
   assert.equal(saved.stageOverrideByUid, 'mod1');
   assert.ok(saved.leadEventSentAt);
+  assert.equal(saved.stageFollowUpDueAt, 0, 'entering بيفكر queues the reminder sequence');
+  assert.equal(saved.stageFollowUp, null);
   await setConversationStage(fs, 'gateway_conversations', 's__201001234567', { stage: 'in_conversation' }, actor, { sendLead });
+  assert.equal((db.store.get('gateway_conversations/s__201001234567') as Record<string, unknown>).stageFollowUpDueAt, null, 'leaving بيفكر stops the reminders');
   await setConversationStage(fs, 'gateway_conversations', 's__201001234567', { stage: 'thinking' }, actor, { sendLead });
   assert.equal(leads, 1, 'flipping stages never repeats the Lead');
 
@@ -47,6 +50,11 @@ async function main() {
   assert.equal((db.store.get('gateway_conversations/s__201001234567') as { lostReason: string }).lostReason, 'السعر');
   await setConversationStage(fs, 'gateway_conversations', 's__201001234567', { stage: 'in_conversation' }, actor);
   assert.equal((db.store.get('gateway_conversations/s__201001234567') as { lostReason: unknown }).lostReason, null);
+
+  // Re-picking «بيفكر» on a thread that never got a due time (old migration value / classified before reminders) queues it.
+  const db3 = fakeDb({ 'gateway_conversations/s__201004445556': { stageOverride: 'thinking', clientPhone: '+201004445556' } });
+  await setConversationStage(db3 as unknown as Firestore, 'gateway_conversations', 's__201004445556', { stage: 'thinking' }, actor);
+  assert.equal((db3.store.get('gateway_conversations/s__201004445556') as Record<string, unknown>).stageFollowUpDueAt, 0);
 
   // A failed Meta call is reported and not marked as sent (so a later «بيفكر» can retry).
   const db2 = fakeDb({ 'whatsapp_conversations/c1': { clientPhone: '01001234567' } });

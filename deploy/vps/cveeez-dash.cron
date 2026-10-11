@@ -36,6 +36,9 @@ RUN=/opt/cveeez-dash/cron.sh
 # v2 scoring (conversation_scores): hourly so every finished conversation is scored the same day.
 20 * * * *    root $RUN /api/cron/conversation-qc
 */5 * * * *   root $RUN /api/cron/gateway-campaign-tick
+# «بيفكر» reminders (owner decision 11-Oct). Sends nothing until a brand is switched ON in
+# /dashboard/brands/<id>/follow-up; hours (default 10:00–22:00 Cairo) are enforced by the route.
+2-59/5 * * * * root $RUN /api/cron/stage-follow-up
 
 # ── The routes that lived on cron-job.org (moved 2026-09-16) ─────────────────
 # What cron-job.org REALLY had (owner screenshot, 16-Sep): attendance (daily 08:00),
