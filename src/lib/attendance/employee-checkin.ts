@@ -277,9 +277,10 @@ export function isExpectedOnDay(
     : { expected: false, startHour: null, endHour: null };
 }
 
+// Reused: the 2-minute sweep calls this for every employee (a formatter per call leaks ICU memory, see tz.ts).
+const minuteFormatter = new Intl.DateTimeFormat('en-GB', { timeZone: BUSINESS_TZ, hour: '2-digit', minute: '2-digit', hour12: false });
 function cairoMinuteOfDay(nowMs: number): number {
-  const [h, m] = new Intl.DateTimeFormat('en-GB', { timeZone: BUSINESS_TZ, hour: '2-digit', minute: '2-digit', hour12: false })
-    .format(nowMs).split(':').map(Number);
+  const [h, m] = minuteFormatter.format(nowMs).split(':').map(Number);
   return h * 60 + m;
 }
 

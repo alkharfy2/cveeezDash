@@ -119,14 +119,16 @@ function parseHHmmToMinutes(value: string): number | null {
   return h * 60 + m;
 }
 
+// One formatter per timezone, reused (a formatter per message leaks ICU memory, see tz.ts).
+const minuteFormatters = new Map<string, Intl.DateTimeFormat>();
 function getMinutesInTimeZone(now: Date, timeZone: string): number | null {
   try {
-    const parts = new Intl.DateTimeFormat('en-GB', {
-      timeZone,
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }).formatToParts(now);
+    let formatter = minuteFormatters.get(timeZone);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hour12: false });
+      minuteFormatters.set(timeZone, formatter);
+    }
+    const parts = formatter.formatToParts(now);
     const hour = Number(parts.find((p) => p.type === 'hour')?.value ?? 'NaN');
     const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? 'NaN');
     if (!Number.isFinite(hour) || !Number.isFinite(minute)) return null;

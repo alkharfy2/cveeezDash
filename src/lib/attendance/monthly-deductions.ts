@@ -228,10 +228,9 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+const cairoYmdFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
 function todayYmdCairo(): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit',
-  }).format(new Date());
+  return cairoYmdFormatter.format(new Date());
 }
 
 /**

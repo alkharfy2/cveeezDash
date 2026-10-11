@@ -14,17 +14,30 @@ const businessDateFormatter = new Intl.DateTimeFormat('en-US', {
 // also keeps resolving a DST boundary from repeating on every dashboard poll.
 const dayStarts = new Map<number, number>();
 
+// ⚠️ Formatters are built ONCE and reused. A `new Intl.DateTimeFormat` per call allocates ICU memory the GC does
+// not see: measured 400k calls → RSS 50 MB → 5.4 GB with a 100 MB heap (and 35 s of CPU). The shift/KPI loops call
+// these helpers thousands of times a minute, so on the VPS the container was OOM-killed 22× on Oct 10.
+const offsetFormatters = new Map<string, Intl.DateTimeFormat>();
+const timeFormatter = new Intl.DateTimeFormat('en-GB', { timeZone: BUSINESS_TZ, hour: '2-digit', minute: '2-digit', hour12: false });
+const ymdFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: BUSINESS_TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+const hourFormatter = new Intl.DateTimeFormat('en-US', { timeZone: BUSINESS_TZ, hour: '2-digit', hourCycle: 'h23' });
+const weekdayFormatter = new Intl.DateTimeFormat('en-US', { timeZone: BUSINESS_TZ, weekday: 'long' });
+
 /**
  * Offset (ms) of `tz` from UTC at instant `at` — i.e. wall-clock-as-UTC minus
  * the real instant. Cairo ≈ +2h ⇒ ~+7,200,000. DST-aware via Intl.
  */
 function tzOffsetMs(tz: string, at: number): number {
-  const dtf = new Intl.DateTimeFormat('en-US', {
-    timeZone: tz,
-    hourCycle: 'h23',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
-  });
+  let dtf = offsetFormatters.get(tz);
+  if (!dtf) {
+    dtf = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      hourCycle: 'h23',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    });
+    offsetFormatters.set(tz, dtf);
+  }
   const parts = dtf.formatToParts(new Date(at)).reduce<Record<string, string>>((acc, p) => {
     if (p.type !== 'literal') acc[p.type] = p.value;
     return acc;
@@ -79,16 +92,12 @@ export function businessStartOfDayMs(at: number = Date.now()): number {
 /** "14:30" in Cairo time (24h, Latin digits). Returns '—' for empty/invalid. */
 export function formatBusinessTime(ms: number | null | undefined): string {
   if (!ms || ms <= 0) return '—';
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: BUSINESS_TZ, hour: '2-digit', minute: '2-digit', hour12: false,
-  }).format(new Date(ms));
+  return timeFormatter.format(new Date(ms));
 }
 
 /** "2026-06-15" for the Cairo calendar day containing `ms`. */
 export function businessYmd(ms: number = Date.now()): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: BUSINESS_TZ, year: 'numeric', month: '2-digit', day: '2-digit',
-  }).format(new Date(ms));
+  return ymdFormatter.format(new Date(ms));
 }
 
 /** Earliest instant in a given Cairo "YYYY-MM-DD" calendar date. */
@@ -99,16 +108,12 @@ export function businessStartOfDayMsForYmd(ymd: string): number {
 
 /** Cairo wall-clock hour (0–23) at `ms`. DST-aware. */
 export function businessHour(ms: number = Date.now()): number {
-  const hour = new Intl.DateTimeFormat('en-US', {
-    timeZone: BUSINESS_TZ, hour: '2-digit', hourCycle: 'h23',
-  }).format(new Date(ms));
-  return Number(hour) % 24;
+  return Number(hourFormatter.format(new Date(ms))) % 24;
 }
 
 /** Cairo weekday ('sunday'…'saturday') for the calendar day containing `ms`. */
 export function businessWeekday(ms: number): DayOfWeek {
-  return new Intl.DateTimeFormat('en-US', { timeZone: BUSINESS_TZ, weekday: 'long' })
-    .format(new Date(ms)).toLowerCase() as DayOfWeek;
+  return weekdayFormatter.format(new Date(ms)).toLowerCase() as DayOfWeek;
 }
 
 /** Inclusive list of "YYYY-MM-DD" Cairo dates from `fromYmd` to `toYmd`. */
