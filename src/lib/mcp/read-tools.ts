@@ -1260,7 +1260,8 @@ function registerMoneyTools(server: McpServer): void {
       description:
         "Read one monthly payroll document `salaries/{YYYY-MM}` together with every `payroll_entries` row for that month (advances, penalties and bonuses, matched on monthKey). " +
         'The salary doc holds advertisingCost, additionalCosts, per-user designerPayouts / moderatorPayouts / managerPayouts and the `finalized` freeze flag. ' +
-        'Payroll model: 30% of net profit to designers, 20% to moderators, ad spend carries +18% VAT, no manager salary line; a loss month zeroes pay. All amounts EGP.',
+        'Payroll model: 30% of net profit to designers, 20% to moderators, ad spend carries +18% VAT, no manager salary line; a loss month zeroes pay. All amounts EGP. ' +
+        'Cycle-based payroll v4 for opted-in users (payrollPolicyVersion = 4) starts with cycleKey 2026-10 on 2026-10-01, including October 1–8, and lives in `payroll_statements` / `kpi_cycle`, readable with read_collection / query_collection.',
       inputSchema: {
         month: z.string().describe("Payroll month as 'YYYY-MM' (this is the salaries document id, e.g. '2026-07')."),
       },

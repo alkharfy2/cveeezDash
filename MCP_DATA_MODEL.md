@@ -2,7 +2,7 @@
 
 > **الملف التنفيذي المقابل:** `src/lib/mcp/registry.ts` — كل ما في هذا المستند مطبَّق هناك في الكود.
 > **تاريخ الاكتشاف:** 2026-07-23
-> **عدد المسارات:** 91 مسار حي (84 مجموعة top-level + 7 مسارات subcollection)، مُمثَّلة بـ **90 مدخلًا** في `MCP_COLLECTIONS`.
+> **عدد المسارات:** 120 مسار حي (111 مجموعة top-level + 9 مسارات subcollection)، مُمثَّلة بـ **118 مدخلًا** في `MCP_COLLECTIONS` (تحديث Dashboard v2: 2026-10-12).
 
 ---
 
@@ -22,7 +22,7 @@
 
 **مستثنى عمدًا:** `whatsapp_sales_conversations` — خطأ إملائي ميت (اسمها الصحيح `sales_whatsapp_conversations`). تُقرأ في مكان واحد فقط، والمجموعة فارغة دائمًا. لم تُدرَج حتى لا تُنتِج نتائج فارغة مضلِّلة.
 
-**لماذا 90 مدخلًا لـ 91 مسارًا:** مجموعة `notes` الفرعية مشتركة بين ثلاث مجموعات أب (`whatsapp_conversations`, `sales_whatsapp_conversations`, `gateway_conversations`) لأنها تُكتب من helper واحد بمعامل — وأسماء السجل يجب أن تكون فريدة، فأُدرجت مرة واحدة بنمط يغطّي الثلاثة.
+**لماذا 118 مدخلًا لـ 120 مسارًا:** مجموعة `notes` الفرعية مشتركة بين ثلاث مجموعات أب (`whatsapp_conversations`, `sales_whatsapp_conversations`, `gateway_conversations`) لأنها تُكتب من helper واحد بمعامل — وأسماء السجل يجب أن تكون فريدة، فأُدرجت مرة واحدة بنمط يغطّي الثلاثة.
 
 **رموز الحساسية:** `PII` بيانات شخصية لعملاء/موظفين · `FIN` مال · `AUTH` بيانات اعتماد/توكنات/مفاتيح إجابات · `INT` تشغيلي داخلي.
 
@@ -30,7 +30,7 @@
 
 ---
 
-## ٢. الجدول الكامل — 91 مسارًا
+## ٢. الجدول الكامل — 120 مسارًا
 
 ### Core business (13)
 
@@ -66,7 +66,7 @@
 
 | # | Collection | Scope | Purpose | Key fields | Sens. | MCP write policy | Source |
 |---|---|---|---|---|---|---|---|
-| 21 | `users` | top (`{uid}`) | Staff + client accounts, roles, pay config, brand scope | email, name, role, isActive, phoneNumber, allowedBrands[], customPercentage, salaryType, fixedSalary | PII+FIN+AUTH | **field-locked** (role, isActive, allowedBrands, pay fields, email, uid) | rules |
+| 21 | `users` | top (`{uid}`) | Staff + client accounts, capabilities, pay config, brand scope and activation/archive state | uid, email, name, role, isActive, phoneNumber, allowedBrands, customPercentage, salaryType, fixedSalary, attendanceProfile, shiftSchedule, presetId, grants, revokes, services, payrollPolicyVersion, payrollPolicyEffectiveFrom, salaryTypeEffectiveFrom, prevSalaryType, prevFixedSalary, managerType, serviceExpertise, isTrainee, maxDailyTasks, priorityWeight, archivedAt, createdAt, lastLoginAt | PII+FIN+AUTH | **field-locked** (full list below) | rules + code |
 | 22 | `devices` | sub — `users/{uid}/devices` | FCM push tokens per device | token, platform, userAgent, lastSeenAt | AUTH | open | rules |
 | 23 | `prefs` | sub — `users/{uid}/prefs` (doc `notifications`) | Per-user notification prefs | pushEnabled, events{} | INT | open | rules |
 | 24 | `moderator_presence` | top (`{uid}`) | Live heartbeat / online state | status, lastHeartbeatAt, currentPage, scheduledShift, activeConversationId | INT | open | rules |
@@ -180,7 +180,85 @@
 | 90 | `airtable_sync_state` | top (doc `state`) | Airtable reconcile cursors | `Record<collectionKey, ISO string>` | INT | **locked** | code |
 | 91 | `daily-reports` | top | Cloud-Function daily/weekly AI reports (only hyphenated name) | type, aiReport, createdAt | INT | open | rules |
 
-**الإجمالي: 91 مسارًا** — 39 منها مقفولة للكتابة، 2 منها field-locked، 3 منها محجوبة عن القراءة تمامًا.
+### Dashboard v2 (29 new read-only entries)
+
+All rows below are `readable: true`, `write: locked`. Sources are actual writers under `src/`; only existing composite indexes are listed in the registry.
+
+| Collection | Scope / pattern | Purpose | Key fields (writer types) | Sens. | secretFields | defaultOrderBy | Source |
+|---|---|---|---|---|---|---|---|
+| `orders` | top | Product and service orders, customer details, payment totals and sales attribution. | `brandId`: string; `kind`: 'product'\|'service'; `status`: string; `customer`: { name; phone; whatsapp?; governorate?; city?; address?; landmark? }; `items`: Array<{ catalogItemId?; name; color?; size?; qty; unitPrice; imageUrl? }>?; `service`: { packageName; email; subscriptionImageUrl?; startDate? }?; `subtotal`: number; `total`: number; `deposit`: number; `shippingFee`: number; `discount`: number; `collected`: number; `collectedVerified`: number; `payments`: object[]; `closerUid`: string; `closerName`: string; `assistUids`: string[]; `involvedUids`: string[]; `crossSell`: boolean; `answersSnapshot`: Array<{ label; value }>; `formVersion`: number; `customAnswers`: Record<string, string>?; `createdBy`: string; `createdAt`: Timestamp; `updatedAt`: Timestamp | PII+FIN | — | `createdAt` | src/lib/orders/server/store.ts:157 |
+| `items` | sub — `brand_catalog/{brandId}/items` | Per-brand product/service catalog paired with media folders. | `name`: string; `kind`: 'product'\|'service'; `price`: number; `maxDiscount`: number; `colors`: string[]; `sizes`: string[]; `images`: string[]; `active`: boolean; `sortOrder`: number; `createdAt`: Timestamp; `createdBy`: string; `updatedAt`: Timestamp?; `updatedBy`: string?; `archivedAt`: Timestamp? | INT | — | `sortOrder` | src/lib/catalog/unified-catalog.ts:45; src/lib/catalog/migration.ts:77 |
+| `brand_forms` | top | Versioned per-brand order questions. | `version`: number; `questions`: Array<{ id; label; type; options?; required }>; `updatedAt`: Timestamp; `updatedBy`: string | INT | — | `updatedAt` | src/lib/orders/server/form-store.ts:23 |
+| `inventory` | top | Stock quantities by brand, catalog item, color and size. | `brandId`: string; `itemId`: string; `color`: string; `size`: string; `qty`: number; `updatedAt`: Timestamp; `updatedBy`: string | INT | — | `updatedAt` | src/lib/orders/server/inventory-store.ts:30 |
+| `inventory_movements` | top | Stock movement evidence for adjustments and order transitions. | `brandId`: string; `itemId`: string; `color`: string; `size`: string; `delta`: number; `reason`: string; `note`: string?; `orderId`: string?; `by`: string; `at`: Timestamp | INT | — | `at` | src/lib/orders/server/inventory-store.ts:31 |
+| `money_events` | top | Idempotent receipt, refund and reversal ledger events. | `id`: string; `evidenceId`: string; `provider`: string; `amount`: number; `currency`: string; `reference`: string \| null; `recordedAt`: Date \| Timestamp; `originalEventId`: string?; `refundId`: string?; `by`: string?; `reversal`: boolean? | FIN | — | `recordedAt` | src/lib/money/server/receipt.ts:35; src/lib/kpi/server/refunds.ts:72 |
+| `money_allocations` | top | Ledger event amounts allocated to tasks or orders. | `eventId`: string; `target`: { type: 'task'\|'order'; id: string }; `amount`: number; `allocatedAt`: Date \| Timestamp; `allocatedBy`: string; `reversal`: boolean?; `operationId`: string? | FIN | — | `allocatedAt` | src/lib/money/server/receipt.ts:36 |
+| `refunds` | top | Refunds routed to the applicable payroll cycle, with void history. | `targetId`: string; `targetType`: 'task'\|'order'; `amount`: number; `date`: string; `reason`: string; `method`: string; `at`: Timestamp; `by`: string; `cycleKey`: string; `appliesToCycle`: string; `kind`: 'in_cycle'\|'after_payroll'; `closerUid`: string; `voided`: boolean; `moneyEventId`: string; `createdAt`: Timestamp; `voidedAt`: Timestamp? | FIN | — | `createdAt` | src/lib/kpi/server/refunds.ts:70 |
+| `payment_evidence` | top | Raw receipt/provider evidence backing ledger events. | `id`: string; `provider`: string; `rawAmount`: number; `currency`: string; `reference`: string \| null; `recordedAt`: Date \| Timestamp; `payload`: unknown (redacted); `by`: string? | PII+FIN | `payload` | `recordedAt` | src/lib/money/server/receipt.ts:34; src/lib/kpi/server/refunds.ts:71 |
+| `ledger_reconciliation` | top | Daily comparison of verified task/order collections against ledger allocations. | `date`: string; `mismatches`: object[]; `touched`: number | FIN | — | `date` | src/lib/money/server/reconcile.ts:50 |
+| `ledger_health` | top | Daily ledger shadow-write failure counts (document id = Cairo date). | `failures`: number | FIN | — | `failures` | src/lib/money/server/shadow.ts:52 |
+| `receivable_closes` | top | Frozen unpaid receivables total at a write-off cutoff. | `writeOffBefore`: Timestamp; `total`: number; `closedAt`: Timestamp; `closedBy`: string | FIN | — | `closedAt` | src/lib/server/receivables-settings.ts:41 |
+| `payroll_statements` | top | Approved cycle-based employee payroll statements (document id = cycleKey__uid). | `uid`: string; `cycleKey`: string; `approved`: boolean; `approvedBy`: string; `approvedAt`: Timestamp; `approvedVersionId`: string; `snapshot`: object | FIN+PII | — | `approvedAt` | src/lib/kpi/server/approve-statement.ts:104 |
+| `kpi_cycle` | top | Cycle close/reopen state and payroll sale-review revision (document id = YYYY-MM). | `state`: 'open'\|'closing'\|'closed'?; `closingId`: string?; `closingBy`: string?; `closingAt`: Date?; `versionId`: string?; `closedBy`: string?; `closedAt`: Date?; `reopenedBy`: string?; `reopenedAt`: Date?; `reopenReason`: string?; `saleReviewRevision`: number? | FIN | — | `__name__` | src/lib/kpi/server/cycle-store.ts:36; src/lib/kpi/server/sale-reviews.ts:58 |
+| `kpi_daily` | top | Computed daily employee and team reply, availability and work-time metrics. | `uid`: string; `ymd`: string; `cycleKey`: string; `firstReplies`: { count; sumSec; buckets }?; `unanswered`: number; `placeholders`: number; `humanMessages`: number?; `customers`: string[]?; `activeMinutes`: number?; `activeIntervals`: Array<{ s; e }>?; `quietMinutes`: number?; `lateStartMinutes`: number?; `byBrand`: object?; `computedAt`: number (millis); `version`: number | FIN+PII | — | `computedAt` | src/lib/kpi/server/processor.ts:278; src/lib/kpi/server/processor.ts:417 |
+| `kpi_policy` | top | Versioned KPI scoring dictionaries and their effective cycles. | `effectiveFrom`: string; `dictionary`: object; `reason`: string; `createdBy`: string; `createdAt`: Date | FIN | — | `createdAt` | src/lib/kpi/server/policy-store.ts:33 |
+| `kpi_manual` | top | Manual employee inputs for a cycle (document id = cycle__uid). | `baseSalary`: number \| null?; `pmTargetPerDay`: 2 \| 4 \| null?; `approvedLeaveDays`: number \| null?; `quality`: number \| null?; `courses`: number \| null?; `english`: number \| null?; `typing`: number \| null?; `platformTests`: number \| null?; `provenance`: Record<string, { enteredBy; enteredAt }>?; `updatedBy`: string; `updatedAt`: Date \| Timestamp | FIN+PII | — | `updatedAt` | src/lib/kpi/server/manual-writes.ts:21 |
+| `kpi_manual_versions` | top | Append-only before/after history of validated manual KPI inputs. | `cycle`: string; `uid`: string; `changes`: Record<string, { before; after }>; `reason`: string?; `by`: string; `at`: Date \| Timestamp | FIN+PII | — | `at` | src/lib/kpi/server/manual-writes.ts:22 |
+| `kpi_sale_reviews` | top | Owner decisions and history for flagged sales in employee payroll statements. | `cycleKey`: string; `uid`: string; `kind`: 'task'\|'order'; `id`: string; `decision`: 'include'\|'exclude'; `note`: string; `decidedBy`: string; `decidedAt`: Timestamp; `history`: Array<{ decision; note; decidedBy; decidedAt }> | FIN+PII | — | `decidedAt` | src/lib/kpi/server/sale-reviews.ts:57 |
+| `staff_assessments` | top | Append-only employee test/manual assessment attempts used by KPI scoring. | `uid`: string; `type`: 'english'\|'typing'\|'platforms'\|'course'; `cycleKey`: string; `weekKey`: string?; `courseId`: string?; `contentVersion`: string; `score`: number; `accuracy`: number?; `details`: object? (redacted); `source`: 'manual'\|'test'; `attempt`: number; `gradedBy`: string; `gradedAt`: Date \| Timestamp | FIN+PII | `details` | `gradedAt` | src/lib/kpi/server/assessment-store.ts:28 |
+| `staff_assessment_heads` | top | Latest assessment attempt number per employee/type/cycle/course stream. | `attempt`: number | FIN+PII | — | `attempt` | src/lib/kpi/server/assessment-store.ts:27 |
+| `reply_events` | top | Computed conversation reply episodes with employee attribution and response timing. | `episodeId`: string; `startMs`: number; `firstInboundMs`: number; `clockStartMs`: number; `replyAtMs`: number \| null; `replierUid`: string \| null; `assigneeUid`: string \| null; `waitSec`: number \| null; `unanswered`: boolean; `placeholders`: number; `placeholderUids`: Record<string, number>; `aiReplied`: boolean; `excluded`: string \| null; `collection`: string; `conversationId`: string; `brand`: string; `channel`: string; `ymd`: string; `cycleKey`: string; `metricUid`: string \| null; `uids`: string[]; `computedAt`: number (millis); `version`: number; `superseded`: boolean; `supersededAt`: number \| null | FIN+PII | — | `computedAt` | src/lib/kpi/server/processor.ts:592 |
+| `presence_minutes` | top | Deduplicated employee online/idle/inbox minute marks by Cairo day. | `uid`: string; `ymd`: string; `open`: number[]?; `idle`: number[]?; `inbox`: number[]?; `updatedAt`: Timestamp | PII | — | `updatedAt` | src/app/api/moderator/heartbeat/route.ts:218 |
+| `leave_requests` | top | Employee leave and attendance appeal requests with manager decisions. | `userId`: string; `requestedBy`: string; `requestedAt`: number (millis); `userName`: string; `role`: string; `kind`: 'leave'\|'appeal'; `fromYmd`: string; `toYmd`: string; `dayCount`: number; `reason`: string; `status`: 'pending'\|'approved'\|'rejected'; `createdAt`: Timestamp; `updatedAt`: Timestamp; `decidedBy`: string?; `decidedByName`: string?; `decidedAt`: Timestamp?; `decisionNote`: string \| null? | PII | — | `createdAt` | src/app/api/attendance/leave/route.ts:84; src/lib/attendance/employee-checkin.ts:415 |
+| `shift_swaps` | top | Employee-to-employee shift swap requests and decisions. | `requesterUid`: string; `colleagueUid`: string; `ymd`: string; `requesterShift`: string; `colleagueShift`: string; `status`: 'pending'\|'accepted'\|'declined'\|'cancelled'; `createdAt`: Date; `decidedAt`: Date \| null | PII | — | `createdAt` | src/app/api/attendance/swaps/route.ts:55 |
+| `shift_overrides` | top | Accepted swap shift replacement for a day/employee (document id = ymd__uid). | `shift`: string; `sourceSwapId`: string; `createdAt`: Date | PII | — | `createdAt` | src/app/api/attendance/swaps/route.ts:57 |
+| `audit_log` | top | Append-only business, profile and payroll action metadata. | `action`: string; `actorUid`: string; `actorName`: string \| null?; `targetCollection`: string?; `targetId`: string?; `reason`: string \| null?; `before`: unknown (redacted); `after`: unknown (redacted); `changes`: unknown (redacted); `at`: Timestamp \| Date | FIN+PII | `before`, `after`, `changes` | `at` | src/lib/audit/audit-log.ts:27; src/lib/access/profile-handler.ts:55 |
+| `distribution_state` | top | Per-brand daily moderator assignment counts and last-assigned times. | `ymd`: string; `counts`: Record<string, number>; `lastAssignedAt`: Record<string, number>; `updatedAt`: Timestamp | INT | — | `updatedAt` | src/lib/whatsapp/assign.ts:116 |
+| `pr_contacts` | top | Business outreach contacts and agreement requests/approvals. | `entityName`: string; `entityType`: string; `contactPerson`: string?; `phone`: string?; `channel`: string; `contactedAt`: Timestamp; `notes`: string?; `entityKey`: string; `createdBy`: string; `createdByName`: string; `createdAt`: Timestamp; `agreement`: object? (redacted; includes accountData); `agreementHistory`: object[]? (redacted) | PII | `agreement`, `agreementHistory` | `createdAt` | src/lib/pr/server/store.ts:48; src/lib/pr/server/store.ts:168 |
+
+Concrete write locks:
+
+| Collection | Why a direct write is wrong |
+|---|---|
+| `orders` | order routes validate catalog prices and transitions, update stock with movement rows, record payment evidence in the ledger and append events/audits; direct writes bypass those transactions |
+| `items` | catalog mutations validate the brand kind and discount cap and atomically synchronize the media folder identity and archive state; direct writes leave the catalog and folder inconsistent |
+| `brand_forms` | saving a form checks the current version and preserves the previous version in a transaction so historical order answers remain interpretable; direct writes discard that version history |
+| `inventory` | stock changes validate variants and nonnegative quantities and append an inventory movement in the same transaction; direct writes bypass stock validation and erase movement provenance |
+| `inventory_movements` | movement rows are created atomically with validated stock changes; editing or inventing a row corrupts the stock audit without updating inventory |
+| `money_events` | receipt and refund writers derive idempotent event identities and coordinate evidence, allocations and refund limits; direct writes fabricate money outside the ledger workflow |
+| `money_allocations` | allocations use deterministic identities tied to receipt/link/reversal operations; direct writes double-credit targets or make ledger balances disagree with verified collections |
+| `refunds` | refund transactions enforce collected-money limits, route deductions around approved payroll, create evidence/events and restore stock when needed; direct writes bypass these financial safeguards |
+| `payment_evidence` | receipt/refund writers preserve idempotent source evidence alongside ledger events; direct writes forge payment proof or sever its association with the money ledger |
+| `ledger_reconciliation` | the reconciliation job scans targets and allocations to calculate discrepancies; direct writes can conceal real ledger mismatches without reconciling any money |
+| `ledger_health` | the shadow writer atomically increments this counter on evidence/event/allocation failures; editing it hides failed financial writes or invents ledger incidents |
+| `receivable_closes` | the close helper calculates unpaid task balances and freezes the first total in a transaction; direct writes replace an accounting close without recalculating its source receivables |
+| `payroll_statements` | approval verifies current evidence and cycle state, freezes a version, replaces payroll entries and appends an audit row atomically; direct writes forge an approved salary without those payroll changes |
+| `kpi_cycle` | cycle routes fence concurrent KPI writes, freeze employee snapshots and audit close/reopen decisions; direct writes bypass the freeze and evidence revision guards used by payroll approval |
+| `kpi_daily` | the KPI processor recomputes these aggregates from attributed replies, shifts and presence; direct writes fabricate performance and paid work time without recalculating source evidence |
+| `kpi_policy` | policy creation validates the dictionary, rejects past/closed cycles, requires confirmation for the current cycle and records an audit; direct writes silently change payroll scoring outside that workflow |
+| `kpi_manual` | manual saves enforce the cycle fence and moderator identity and append field provenance, an immutable version and an audit in one transaction; direct writes alter payroll inputs without attribution |
+| `kpi_manual_versions` | these versions are appended atomically with manual input/provenance updates; changing them erases who changed the evidence used to calculate employee pay |
+| `kpi_sale_reviews` | owner review checks flagged sale evidence and unapproved statements and increments the cycle revision atomically; direct writes change commission eligibility without invalidating stale payroll previews |
+| `staff_assessments` | assessment writes validate scores and cycle state, advance a transaction-protected attempt head and append an audit; direct writes forge grades or break attempt ordering used by payroll scoring |
+| `staff_assessment_heads` | the assessment transaction advances this head together with an immutable attempt; direct writes cause duplicate or skipped attempt numbers and change which assessment payroll selects |
+| `reply_events` | the processor derives episodes from message and assignment timelines and recomputes affected daily aggregates; direct writes forge reply attribution or timing without updating downstream KPI/payroll evidence |
+| `presence_minutes` | the authenticated heartbeat validates gaps and unions minute marks to deduplicate tabs; direct writes fabricate availability evidence used by work-time and payroll calculations |
+| `leave_requests` | leave decisions reject self-approval and atomically update the affected attendance days and deduction exemptions; direct writes mark a request approved without applying its attendance/payroll effects |
+| `shift_swaps` | the swap route validates both schedules and decision authority, creates paired overrides and notifications atomically, and invalidates roster/payroll caches; direct writes bypass consent and scheduling effects |
+| `shift_overrides` | paired overrides are created only by the accepted-swap transaction and require roster, attendance and payroll cache invalidation; direct writes silently alter shifts without an accepted swap |
+| `audit_log` | dashboard mutations append these rows as evidence of who changed sensitive business records; direct writes forge or erase the audit trail without performing the recorded operation |
+| `distribution_state` | AUTO assignment increments fairness counters in the same transaction as conversation ownership; direct writes reset or bias the rotation without making the corresponding assignments |
+| `pr_contacts` | PR routes serialize entity ownership, check duplicate approved agreements, enforce approval capabilities and append audits; direct writes bypass agreement approval and can assign an entity to conflicting owners |
+
+Read redaction: `ALWAYS_STRIP` in `serialize.ts` only checks top-level field names. `audit_log.before`, `after`, `changes`, `payment_evidence.payload`, `staff_assessments.details`, and both `pr_contacts.agreement` / `agreementHistory` are therefore hidden as complete containers. The latter can hold free-form `accountData`. `docToJson` replaces each with `[redacted]`; `generic-tools.ts` also rejects filters, ordering and projections on these fields or their descendants, including count queries. Payroll snapshots contain the server-computed statement shape, rather than arbitrary user/provider documents.
+
+`brand_catalog` has no parent-document writer in `src/`: all catalog writes target `brand_catalog/{brandId}/items/{itemId}`. Only the `items` subcollection is exposed; no top-level `items` entry is registered. `kpi_manual_versions` is a real top-level collection, written by `manual-writes.ts:22`.
+
+`kpi_cycle` can be created by a sale review with only `saleReviewRevision` (sale-reviews.ts:58), while close/reopen paths write different state/timestamp fields. Its default is Firestore document name (`__name__`), which exists on every row, to avoid silently dropping revision-only rows.
+
+Payroll v4 is explicit per-user opt-in: `usesPolicy4` (`src/lib/kpi/policy.ts:3`) requires `payrollPolicyVersion === 4` and an effective cycle at least `2026-10`. `cycleBounds` (`src/lib/kpi/cycle.ts:21`) starts the inaugural cycle on **2026-10-01**, including October 1–8, and ends it on November 9. **2026-10-09** is `ATTENDANCE_RULES_V4_FROM` (`src/lib/attendance/deductions.ts:27`), not the cycle start. `get_salary_month` retains its monthly logic and points callers to `payroll_statements` / `kpi_cycle` through the generic read tools.
+
+**الإجمالي: 120 مسارًا / 118 مدخلًا** — 68 مدخلًا مقفولًا للكتابة، 2 field-locked، 3 محجوبة عن القراءة تمامًا. العدّ مبني على السجل التنفيذي الحالي؛ `notes` يمثل ثلاثة مسارات.
 
 ---
 
@@ -282,7 +360,7 @@
 | `academy_users` | `passwordHash` | تجزئة scrypt (`salt:hash`) لحساب مرشّح — لا سبب لتصديرها إلى نموذج سحابي. |
 | `messenger_meta` | `accessToken` | توكن SendPulse حيّ؛ من يقرأه يستطيع الإرسال باسم الصفحة. |
 | `academy_exams` | `questions` | مصفوفة `StoredQuestion[]` تتضمّن **مفتاح الإجابات** داخل كل محاولة امتحان. باقي المستند (الدرجة، النجاح، الإجابات) يعود طبيعيًا. |
-| `users` | — | لا شيء يُحجب. الحماية هنا على **الكتابة** (field-locked)، لا على القراءة. |
+| `users` | `fcmToken` + `ALWAYS_STRIP` | حقول بيانات الاعتماد تُحجب عند القراءة؛ قفل صلاحيات وسياسة وأرشفة الحساب مطبّق أيضًا على الكتابة. |
 
 الحجب يتم في `redactSecrets()` (`src/lib/mcp/serialize.ts`) بناءً على `secretFields` في السجل، ويُطبَّق على كل مسار قراءة.
 
@@ -291,7 +369,7 @@
 | Collection | Locked fields | لماذا |
 |---|---|---|
 | `tasks` | `deliveryUrls`, `deliveryLink`, `cvUrls`, `deliveredAt`, `completedAt`, `financialTotal`, `financialPaid`, `financialRemaining`, `paymentStatus`, `linkedSmsPaymentId` | `firestore.rules` تجعلها server-only للجميع (حتى الأدمن) لفرض بوابة "لا تسليم بلا دفع". يجب أن تمر الكتابات عبر `/api/tasks/deliver` و`/api/tasks/add-payment` حتى تعمل البوابة وصف التدقيق وإشعار الواتساب. |
-| `users` | `role`, `isActive`, `allowedBrands`, `customPercentage`, `fixedSalary`, `salaryType`, `email`, `uid` | تصعيد صلاحيات أو تغيير أجور. و`isActive` له أثر جانبي على **Firebase Auth** (تعطيل الحساب) لا تستطيع كتابة Firestore تكراره — فالكتابة المباشرة تترك المستخدم قادرًا على تسجيل الدخول. |
+| `users` | `role`, `isActive`, `allowedBrands`, `customPercentage`, `fixedSalary`, `salaryType`, `email`, `uid`, `presetId`, `grants`, `revokes`, `services`, `attendanceProfile`, `shiftSchedule`, `payrollPolicyVersion`, `salaryTypeEffectiveFrom`, `prevSalaryType`, `prevFixedSalary`, `managerType`, `serviceExpertise`, `isTrainee`, `maxDailyTasks`, `priorityWeight`, `payrollPolicyEffectiveFrom`, `archivedAt` | القائمة تجمع الحقول الثمانية الأصلية مع `SENSITIVE_PROFILE_FIELDS` من `src/lib/access/profile.ts` بدون تكرار، وتضيف `payrollPolicyEffectiveFrom` (كاتبها `src/app/api/kpi/policy/route.ts:24`) و`archivedAt` (كاتبها `src/lib/server/user-status.ts:56`, ويطبّقها `ref.update` في السطر 63). صلاحيات وأجور وحالة الحساب لا تتغير خارج مسارات التدقيق وFirebase Auth. |
 
 ---
 

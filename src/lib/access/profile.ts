@@ -40,7 +40,8 @@ export const profilePatchSchema = z.object({
   prevFixedSalary: z.number().min(0).nullable().optional(),
 }).strict();
 export const profileRequestSchema = z.object({ changes: profilePatchSchema, reason: z.string().trim().max(2000).optional() }).strict();
-const sensitive = new Set(['role', 'isActive', 'presetId', 'grants', 'revokes', 'allowedBrands', 'services', 'attendanceProfile', 'shiftSchedule', 'payrollPolicyVersion', 'salaryType', 'fixedSalary', 'salaryTypeEffectiveFrom', 'prevSalaryType', 'prevFixedSalary', 'managerType', 'serviceExpertise', 'isTrainee', 'maxDailyTasks', 'priorityWeight']);
+export const SENSITIVE_PROFILE_FIELDS = ['role', 'isActive', 'presetId', 'grants', 'revokes', 'allowedBrands', 'services', 'attendanceProfile', 'shiftSchedule', 'payrollPolicyVersion', 'salaryType', 'fixedSalary', 'salaryTypeEffectiveFrom', 'prevSalaryType', 'prevFixedSalary', 'managerType', 'serviceExpertise', 'isTrainee', 'maxDailyTasks', 'priorityWeight'] as const;
+const sensitive = new Set<string>(SENSITIVE_PROFILE_FIELDS);
 export function profileRequiresReason(changes: Record<string, unknown>) {
   return Object.keys(changes).some(key => sensitive.has(key));
 }
