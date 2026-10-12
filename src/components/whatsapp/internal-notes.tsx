@@ -1,14 +1,14 @@
 'use client';
 import { apiFetch } from '@/lib/api-client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { StickyNote, Trash2, Loader2 } from 'lucide-react';
 import { type WhatsAppChannel } from '@/lib/channel-config';
 
-interface Note {
+export interface Note {
   id: string;
   text: string;
   createdBy: string;
@@ -22,9 +22,13 @@ interface InternalNotesProps {
   userId: string;
   userName?: string;
   channel?: WhatsAppChannel;
+  /** Replaces the default icon button (the sheet's trigger). */
+  trigger?: ReactNode;
+  /** Called with the list after every load / delete, so a summary elsewhere can stay current. */
+  onNotesLoaded?: (notes: Note[]) => void;
 }
 
-export function InternalNotes({ conversationId, userId, userName, channel = 'cveeez' }: InternalNotesProps) {
+export function InternalNotes({ conversationId, userId, userName, channel = 'cveeez', trigger, onNotesLoaded }: InternalNotesProps) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [newNote, setNewNote] = useState('');
   const [loading, setLoading] = useState(false);
@@ -36,7 +40,7 @@ export function InternalNotes({ conversationId, userId, userName, channel = 'cve
     try {
       const res = await apiFetch(`/api/whatsapp/notes?conversationId=${encodeURIComponent(conversationId)}&channel=${channel}`);
       const data = await res.json();
-      if (data.notes) setNotes(data.notes);
+      if (data.notes) { setNotes(data.notes); onNotesLoaded?.(data.notes); }
     } catch { /* ignore */ }
     setLoading(false);
   };
@@ -74,21 +78,25 @@ export function InternalNotes({ conversationId, userId, userName, channel = 'cve
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ conversationId, noteId, channel }),
       });
-      setNotes(prev => prev.filter(n => n.id !== noteId));
+      const rest = notes.filter(n => n.id !== noteId);
+      setNotes(rest);
+      onNotesLoaded?.(rest);
     } catch { /* ignore */ }
   };
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 text-amber-600 dark:text-amber-400"
-          title="ملاحظات داخلية"
-        >
-          <StickyNote className="h-3.5 w-3.5" />
-        </Button>
+        {trigger ?? (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 text-amber-600 dark:text-amber-400"
+            title="ملاحظات داخلية"
+          >
+            <StickyNote className="h-3.5 w-3.5" />
+          </Button>
+        )}
       </SheetTrigger>
       <SheetContent side="left" className="w-80 sm:w-96 flex flex-col">
         <SheetHeader className="shrink-0">

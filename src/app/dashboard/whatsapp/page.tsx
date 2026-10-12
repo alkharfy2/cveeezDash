@@ -10,6 +10,7 @@ import { Loader2, Sparkles, Settings2, Zap, Link2, Image as ImageIcon, Megaphone
 import { cn } from '@/lib/utils';
 import { ConversationList, type ConversationItem } from '@/components/whatsapp/conversation-list';
 import { Customer360Panel } from '@/components/inbox/customer-360-panel';
+import { Customer360SlotProvider } from '@/components/inbox/customer-360-slots';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { ChatPanel } from '@/components/whatsapp/chat-panel';
 import { JumpToConversation } from '@/components/whatsapp/jump-to-conversation';
@@ -1095,6 +1096,8 @@ export default function WhatsAppInboxPage() {
       )}
 
       <div className="flex flex-1 min-h-0 rounded-b-xl border border-slate-200/80 dark:border-slate-800/80 overflow-hidden bg-white dark:bg-slate-950 shadow-sm">
+      {/* Lets ChatPanel render its header controls inside «ملف العميل» (no DOM of its own). */}
+      <Customer360SlotProvider>
         {/* Conversation List — hidden on mobile when chat is open */}
       <div
         className={cn(
@@ -1173,6 +1176,7 @@ export default function WhatsAppInboxPage() {
           userId={userId}
         />
       )}
+      </Customer360SlotProvider>
       </div>
 
       {/* Ctrl/Cmd+K jump-to-conversation palette */}

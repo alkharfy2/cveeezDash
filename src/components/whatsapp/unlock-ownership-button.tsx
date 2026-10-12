@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
 import { LockOpen, Loader2 } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
 interface Props {
   conversationId: string;
@@ -25,9 +26,12 @@ interface Props {
   onUnlocked?: () => void;
   /** الخط الرسمي — برومبت ماستر محادثاتها في مجموعة تانية بنفس الـid أحيانًا. */
   channel?: string;
+  /** Shown beside the icon (side panel); omitted → icon-only header button. */
+  label?: string;
+  className?: string;
 }
 
-export function UnlockOwnershipButton({ conversationId, ownerName, onUnlocked, channel }: Props) {
+export function UnlockOwnershipButton({ conversationId, ownerName, onUnlocked, channel, label, className }: Props) {
   const { toast } = useToast();
   const [loading, setLoading] = useState(false);
 
@@ -62,12 +66,17 @@ export function UnlockOwnershipButton({ conversationId, ownerName, onUnlocked, c
       <AlertDialogTrigger asChild>
         <Button
           variant="ghost"
-          size="icon"
-          className="h-7 w-7 text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+          size={label ? 'sm' : 'icon'}
+          className={cn(
+            'text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 hover:bg-amber-100 dark:hover:bg-amber-900/40',
+            label ? 'h-8 min-h-0 gap-1.5 px-2.5 text-xs' : 'h-7 w-7',
+            className,
+          )}
           title="فك حصرية المحادثة"
           disabled={loading}
         >
           {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <LockOpen className="h-3.5 w-3.5" />}
+          {label}
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent>

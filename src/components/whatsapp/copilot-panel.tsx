@@ -17,12 +17,15 @@ export function CopilotSuggestButton({
   onUseReply,
   onSendReply,
   compact = false,
+  dropUp = false,
 }: {
   conversationId: string;
   clientName?: string;
   onUseReply: (text: string) => void;
   onSendReply: (text: string) => void;
   compact?: boolean;
+  /** In the composer toolbar: open above the button, growing toward the chat. */
+  dropUp?: boolean;
 }) {
   const { toast } = useToast();
   const [open, setOpen] = useState(false);
@@ -83,7 +86,7 @@ export function CopilotSuggestButton({
         <>
           {/* click-away backdrop */}
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} />
-          <div className="absolute z-50 mt-1 end-0 w-[min(92vw,360px)] rounded-lg border border-purple-200 dark:border-purple-800/60 bg-white dark:bg-slate-900 shadow-lg p-2 space-y-2">
+          <div className={cn('absolute z-50 w-[min(92vw,360px)] rounded-lg border border-purple-200 dark:border-purple-800/60 bg-white dark:bg-slate-900 shadow-lg p-2 space-y-2', dropUp ? 'bottom-full mb-2 start-0' : 'mt-1 end-0')}>
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1 text-xs font-semibold text-purple-800 dark:text-purple-200">
                 <Sparkles className="h-3.5 w-3.5" /> الرد المقترح

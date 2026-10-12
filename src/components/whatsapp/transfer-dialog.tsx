@@ -1,7 +1,7 @@
 'use client';
 import { apiFetch } from '@/lib/api-client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -33,9 +33,11 @@ interface TransferDialogProps {
   disabled?: boolean;
   onTransfer?: () => void;
   channel?: WhatsAppChannel;
+  /** Replaces the default icon button (the dialog's trigger). */
+  trigger?: ReactNode;
 }
 
-export function TransferDialog({ conversationId, currentModeratorId, disabled, onTransfer, channel = 'cveeez' }: TransferDialogProps) {
+export function TransferDialog({ conversationId, currentModeratorId, disabled, onTransfer, channel = 'cveeez', trigger }: TransferDialogProps) {
   const firestore = useFirestore();
   const [open, setOpen] = useState(false);
   const [moderators, setModerators] = useState<Moderator[]>([]);
@@ -96,9 +98,11 @@ export function TransferDialog({ conversationId, currentModeratorId, disabled, o
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="ghost" size="icon" className="h-7 w-7" disabled={disabled} title="تحويل المحادثة">
-          <ArrowRightLeft className="h-3.5 w-3.5" />
-        </Button>
+        {trigger ?? (
+          <Button variant="ghost" size="icon" className="h-7 w-7" disabled={disabled} title="تحويل المحادثة">
+            <ArrowRightLeft className="h-3.5 w-3.5" />
+          </Button>
+        )}
       </DialogTrigger>
       <DialogContent className="w-[95vw] max-w-sm max-h-[85dvh] flex flex-col p-0">
         <DialogHeader className="px-4 pt-4 pb-2 shrink-0">

@@ -4,7 +4,10 @@ import { conversationBrand } from '@/lib/whatsapp/brand-access';
 import { apiFetch } from '@/lib/api-client';
 
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, memo } from 'react';
+import { createPortal } from 'react-dom';
 import dynamic from 'next/dynamic';
+import { useCustomer360Slots } from '@/components/inbox/customer-360-slots';
+import { SideControlsCard, SideControlsRail, type SideControlsProps } from './chat-panel/side-controls';
 import { useRouter } from 'next/navigation';
 import { LazyEmojiPicker } from './emoji-picker-lazy';
 import { FunnelUnlockBanner } from './funnel-unlock-banner';
@@ -194,6 +197,10 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
   const router = useRouter();
   const { toast } = useToast();
   const chConfig = CHANNELS[channel];
+  // «ملف العميل» is showing (xl+, open or folded) → the conversation controls live there and the
+  // desktop header keeps only who the client is. Below xl the header keeps everything.
+  const c360Slots = useCustomer360Slots();
+  const inPanel = !!(c360Slots.card || c360Slots.rail);
 
   const gatewayBrands = useGatewayBrands(); // seeds + owner-added, so runtime brands resolve
   const saleBrand = resolveBrand(conversationBrand(channel, conversation?.brandId, gatewayBrands), gatewayBrands);
@@ -401,6 +408,11 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     if (!expiresAt || !expiresAt.seconds) return true; // No expiry data = expired
     return Date.now() > expiresAt.seconds * 1000;
   }, [conversation, channel]);
+  // Whole hours left in the window, for «ملف العميل». Refreshes with the conversation doc.
+  const windowHoursLeft = useMemo(() => {
+    const s = conversation?.serviceWindowExpiresAt?.seconds;
+    return s ? Math.max(0, Math.floor((s * 1000 - Date.now()) / 3_600_000)) : null;
+  }, [conversation]);
 
   // Sound notification
   const playNotificationSound = useCallback(() => {
@@ -1901,6 +1913,76 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     );
   }
 
+  // Header chips, shared by the desktop header and «ملف العميل».
+  const lineChip = gatewayBrand ? (
+    <span
+      className={cn('px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 shadow-sm', gatewayBrand.isSeed && gatewayBrand.badgeClass)}
+      style={!gatewayBrand.isSeed ? { backgroundColor: `${gatewayBrand.color}22`, color: gatewayBrand.color } : undefined}
+    >
+      {gatewayBrand.label} 🔗{conversation.channelNumberDisplay ? ` · ${conversation.channelNumberDisplay}` : ''}
+    </span>
+  ) : (
+    <span className={cn('px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 shadow-sm', chConfig.badgeClass)}>
+      {channelLabel}
+    </span>
+  );
+  const classification = conversation.clientClassification;
+  const classificationBadge = classification && classification !== 'unclassified' ? (
+    <Badge variant="outline" className={cn('shrink-0', inPanel ? 'text-[11px] h-5' : 'text-[10px] h-4',
+      classification === 'hot' ? 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300 border-red-200 dark:border-red-800' :
+      classification === 'warm' ? 'bg-yellow-50 text-yellow-700 dark:bg-yellow-950/50 dark:text-yellow-300 border-yellow-200 dark:border-yellow-800' :
+      classification === 'cold' ? 'bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border-slate-200 dark:border-slate-700' :
+      'bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 border-purple-200 dark:border-purple-800'
+    )} title={conversation.classificationReason || ''}>
+      {classification === 'hot' ? '🔥 ساخن' : classification === 'warm' ? '🟡 دافئ' : classification === 'cold' ? '🔵 بارد' : '⚡ عاجل'}
+    </Badge>
+  ) : null;
+  const ratingBadge = conversation.feedbackRating ? (
+    <Badge variant="outline" className={cn('text-[10px] h-4 shrink-0',
+      conversation.feedbackRating >= 5 ? 'bg-green-50 text-green-700 dark:bg-green-950/50 dark:text-green-300 border-green-200 dark:border-green-800' :
+      conversation.feedbackRating >= 3 ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300 border-amber-200 dark:border-amber-800' :
+      'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300 border-red-200 dark:border-red-800'
+    )}>
+      {conversation.feedbackRating >= 5 ? '⭐ ممتاز' : conversation.feedbackRating >= 3 ? '👍 جيد' : '👎 ضعيف'}
+    </Badge>
+  ) : null;
+  const qcBadge = convQc ? (
+    <button
+      type="button"
+      onClick={() => setConvQcOpen(true)}
+      className={cn('shrink-0 inline-flex items-center gap-1 h-4 px-1.5 rounded border text-[10px]',
+        convQc.score >= 5 ? 'bg-green-50 text-green-700 border-green-200 dark:bg-green-950/50 dark:text-green-300 dark:border-green-800' :
+        convQc.score >= 3 ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800' :
+        'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-800'
+      )}
+      title="افتح تفاصيل تقييم المحادثة"
+    >
+      <ShieldCheck className="h-3 w-3" />
+      QC {convQc.score}/6
+    </button>
+  ) : null;
+  const sideControls: SideControlsProps | null = inPanel ? {
+    conversationId: conversation.id,
+    channel,
+    userId,
+    aiPaused,
+    aiLoading: pauseLoading,
+    onToggleAi: handleToggleAiPause,
+    stage: leadStage,
+    stageLoading: leadLoading,
+    onChangeStage: handleChangeLeadStage,
+    canRegisterSale: canRegisterBrandSale,
+    onRegisterSale: () => setSaleDialogOpen(true),
+    line: lineChip,
+    serviceWindow: channel === 'gateway' ? { kind: 'none' } : windowExpired ? { kind: 'closed' } : { kind: 'open', hoursLeft: windowHoursLeft },
+    ownerName: conversation.assignedModeratorName || 'غير معين',
+    ownerLocked: !!conversation.ownerLocked,
+    lockedOwnerName: conversation.ownerModeratorName,
+    assignedModeratorId: conversation.assignedModeratorId,
+    canManageOwnership: canUnlockOwnership,
+    signals: ratingBadge || qcBadge ? <>{ratingBadge}{qcBadge}</> : undefined,
+  } : null;
+
   return (
     <div
       className="flex flex-col h-full relative"
@@ -1917,7 +1999,9 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
         </div>
       )}
       {/* Header */}
-      <div className="wa-chat-header px-2 sm:px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 shrink-0 md:space-y-1">
+      {/* Beside «ملف العميل» the header is one row — pinned to the pane header's 56px so the two
+          bottom borders meet in one line. */}
+      <div className={cn('wa-chat-header px-2 sm:px-3 py-1.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 shrink-0 md:space-y-1', inPanel && 'md:h-14 md:py-0 md:flex md:flex-col md:justify-center')}>
         {/* Row 1 — Mobile compact: Back + Avatar + Name(+phone) + Lead chip + Kebab — single row */}
         <div className="flex md:hidden items-center gap-1.5">
           {showBackButton && (
@@ -2088,9 +2172,12 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             {/* name over phone; the status badges are a separate header item (below) so the
                 identity stays as narrow as its longest line. */}
             <div className="min-w-0 flex flex-col">
-              <h3 className="font-semibold text-sm truncate text-foreground leading-tight max-w-full">
-                {conversation.clientName || conversation.clientPhone}
-              </h3>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <h3 className="font-semibold text-sm truncate text-foreground leading-tight max-w-full">
+                  {conversation.clientName || conversation.clientPhone}
+                </h3>
+                {inPanel && classificationBadge}
+              </div>
               <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
                 <button
                   type="button"
@@ -2100,14 +2187,16 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                       toast({ title: 'تم نسخ الرقم 📋', description: conversation.clientPhone });
                     }
                   }}
-                  className="flex items-center gap-1 hover:text-foreground transition-colors group/copy"
+                  // min-h-0: the global 44px button rule made this one line 44px tall and the
+                  // whole header 83px (the panel beside it is 56px).
+                  className="flex items-center gap-1 min-h-0 hover:text-foreground transition-colors group/copy"
                   title="اضغط لنسخ رقم الهاتف"
                 >
                   <Phone className="h-3 w-3 shrink-0 text-slate-400 group-hover/copy:text-emerald-500" />
                   <span dir="ltr" className="font-mono text-[11px]">{conversation.clientPhone || (conversation.clientUsername ? `@${conversation.clientUsername}` : 'بدون رقم')}</span>
                   <Copy className="h-2.5 w-2.5 opacity-0 group-hover/copy:opacity-100 transition-opacity" />
                 </button>
-                {conversation.assignedModeratorName && (
+                {!inPanel && conversation.assignedModeratorName && (
                   <span className="text-[11px] text-slate-400">· 👤 {conversation.assignedModeratorName}</span>
                 )}
               </div>
@@ -2116,19 +2205,8 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
 
           {/* Status badges as their own header item: beside the identity when the row has room,
               never stacked under the name (that cost a whole line of chat height). */}
-              <div className="flex flex-wrap items-center gap-1 min-w-0">
-                {gatewayBrand ? (
-                  <span
-                    className={cn('px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 shadow-sm', gatewayBrand.isSeed && gatewayBrand.badgeClass)}
-                    style={!gatewayBrand.isSeed ? { backgroundColor: `${gatewayBrand.color}22`, color: gatewayBrand.color } : undefined}
-                  >
-                    {gatewayBrand.label} 🔗{conversation.channelNumberDisplay ? ` · ${conversation.channelNumberDisplay}` : ''}
-                  </span>
-                ) : chConfig && channel !== 'cveeez' && (
-                  <span className={cn('px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 shadow-sm', chConfig.badgeClass)}>
-                    {channelLabel}
-                  </span>
-                )}
+              {!inPanel && <div className="flex flex-wrap items-center gap-1 min-w-0">
+                {(gatewayBrand || channel !== 'cveeez') && lineChip}
                 {!windowExpired ? (
                   <Badge variant="outline" className="text-[10px] h-4 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800">
                     24h ✓
@@ -2140,41 +2218,10 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 )}
                 {/* Signals the revamp dropped from the header. They decide how the moderator
                     opens the conversation, so they belong on screen, not behind a menu. */}
-                {conversation.clientClassification && conversation.clientClassification !== 'unclassified' && (
-                  <Badge variant="outline" className={cn('text-[10px] h-4 shrink-0',
-                    conversation.clientClassification === 'hot' ? 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300 border-red-200 dark:border-red-800' :
-                    conversation.clientClassification === 'warm' ? 'bg-yellow-50 text-yellow-700 dark:bg-yellow-950/50 dark:text-yellow-300 border-yellow-200 dark:border-yellow-800' :
-                    conversation.clientClassification === 'cold' ? 'bg-slate-50 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border-slate-200 dark:border-slate-700' :
-                    'bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 border-purple-200 dark:border-purple-800'
-                  )} title={conversation.classificationReason || ''}>
-                    {conversation.clientClassification === 'hot' ? '🔥 ساخن' : conversation.clientClassification === 'warm' ? '🟡 دافئ' : conversation.clientClassification === 'cold' ? '🔵 بارد' : '⚡ عاجل'}
-                  </Badge>
-                )}
-                {conversation.feedbackRating && (
-                  <Badge variant="outline" className={cn('text-[10px] h-4 shrink-0',
-                    conversation.feedbackRating >= 5 ? 'bg-green-50 text-green-700 dark:bg-green-950/50 dark:text-green-300 border-green-200 dark:border-green-800' :
-                    conversation.feedbackRating >= 3 ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300 border-amber-200 dark:border-amber-800' :
-                    'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300 border-red-200 dark:border-red-800'
-                  )}>
-                    {conversation.feedbackRating >= 5 ? '⭐ ممتاز' : conversation.feedbackRating >= 3 ? '👍 جيد' : '👎 ضعيف'}
-                  </Badge>
-                )}
-                {convQc && (
-                  <button
-                    type="button"
-                    onClick={() => setConvQcOpen(true)}
-                    className={cn('shrink-0 inline-flex items-center gap-1 h-4 px-1.5 rounded border text-[10px]',
-                      convQc.score >= 5 ? 'bg-green-50 text-green-700 border-green-200 dark:bg-green-950/50 dark:text-green-300 dark:border-green-800' :
-                      convQc.score >= 3 ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800' :
-                      'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-800'
-                    )}
-                    title="افتح تفاصيل تقييم المحادثة"
-                  >
-                    <ShieldCheck className="h-3 w-3" />
-                    QC {convQc.score}/6
-                  </button>
-                )}
-              </div>
+                {classificationBadge}
+                {ratingBadge}
+                {qcBadge}
+              </div>}
 
           {/* AI pill + actions move as ONE block: when the pane is narrow the header becomes
               exactly two rows (identity / controls) instead of three. */}
@@ -2182,7 +2229,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
           {/* Middle Cluster: Copilot & AI Toggle Pill.
               `flex` (not `lg:flex`) on purpose: the mobile header is md:hidden, so gating this
               at lg left tablets (768–1023px) with NO AI on/off switch and no Co-Pilot at all. */}
-          <div className="flex shrink-0 items-center gap-1 bg-slate-100/80 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-800/80 rounded-full px-2 py-0.5">
+          {!inPanel && <div className="flex shrink-0 items-center gap-1 bg-slate-100/80 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-800/80 rounded-full px-2 py-0.5">
             <CopilotSuggestButton
               conversationId={conversation.id}
               clientName={conversation.clientName || undefined}
@@ -2217,11 +2264,11 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
                 </>
               )}
             </Button>
-          </div>
+          </div>}
 
           {/* Right Cluster: Lead Stage, Register Sale, Client Info, More Actions */}
           <div className="flex items-center gap-1 shrink-0">
-            {leadStage ? (
+            {!inPanel && leadStage ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
@@ -2261,7 +2308,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               </DropdownMenu>
             ) : null}
 
-            {canRegisterBrandSale && (
+            {!inPanel && canRegisterBrandSale && (
               <Button
                 variant="outline"
                 size="sm"
@@ -2289,20 +2336,23 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               />
             )}
 
-            <ClientInfoPanel
-              userId={userId}
-              currentOwner={conversation.assignedModeratorName || 'غير معين'}
-              conversationId={conversation.id}
-              channel={channel}
-              linkedTaskId={linkedTaskId}
-              qcScore={convQc?.score ?? null}
-              source={conversation.source}
-              fromAd={!!conversation.ctwaClid}
-            />
+            {/* On xl+ these live in «ملف العميل» (portaled below), so the header keeps only the client. */}
+            {!inPanel && (
+              <ClientInfoPanel
+                userId={userId}
+                currentOwner={conversation.assignedModeratorName || 'غير معين'}
+                conversationId={conversation.id}
+                channel={channel}
+                linkedTaskId={linkedTaskId}
+                qcScore={convQc?.score ?? null}
+                source={conversation.source}
+                fromAd={!!conversation.ctwaClid}
+              />
+            )}
 
-            <InternalNotes conversationId={conversation.id} userId={userId} channel={channel} />
+            {!inPanel && <InternalNotes conversationId={conversation.id} userId={userId} channel={channel} />}
 
-            {canUnlockOwnership && (
+            {!inPanel && canUnlockOwnership && (
               <TransferDialog
                 conversationId={conversation.id}
                 currentModeratorId={conversation.assignedModeratorId}
@@ -2310,7 +2360,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
               />
             )}
 
-            {conversation.ownerLocked && canUnlockOwnership && (
+            {!inPanel && conversation.ownerLocked && canUnlockOwnership && (
               <UnlockOwnershipButton
                 conversationId={conversation.id}
                 ownerName={conversation.ownerModeratorName}
@@ -2515,6 +2565,10 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
           </div>
         </div>
       </div>
+
+      {/* The header's controls, rendered inside «ملف العميل» (open → cards, folded → icon rail). */}
+      {sideControls && c360Slots.card && createPortal(<SideControlsCard {...sideControls} />, c360Slots.card)}
+      {sideControls && c360Slots.rail && createPortal(<SideControlsRail {...sideControls} />, c360Slots.rail)}
 
       {/* Co-Pilot Mistake Guard — shown when moderator's draft has warnings */}
       <MistakeGuardBanner
@@ -3137,6 +3191,19 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
           </div>
           {/* Desktop / tablet toolbar (sm+) */}
           <div className="hidden sm:flex items-center gap-1 bg-muted/50 border border-border/80 backdrop-blur-md rounded-full px-2.5 py-1 shadow-sm flex-wrap justify-center max-w-full">
+            {/* ✨ moves here from the header once «ملف العميل» holds the header's controls. */}
+            {inPanel && (
+              <>
+                <CopilotSuggestButton
+                  conversationId={conversation.id}
+                  clientName={conversation.clientName || undefined}
+                  onUseReply={(t) => { setText(t); inputRef.current?.focus(); }}
+                  onSendReply={(t) => handleSend(t)}
+                  dropUp
+                />
+                <div className="w-px h-4 bg-border mx-0.5" />
+              </>
+            )}
             <TemplateSendPicker onSendTemplate={handleSendTemplate} disabled={sending} channel={channel} />
             <div className="w-px h-4 bg-border mx-0.5" />
             {/* Emoji Picker */}
