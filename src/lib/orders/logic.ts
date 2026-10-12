@@ -11,6 +11,14 @@ const url = z.string().url('رابط غير صحيح').max(2000).optional();
 export const methods = [
   'cash', 'instapay', 'vodafone_cash', 'bank', 'kashier', 'other'
 ] as const;
+export const methodLabels: Record<typeof methods[number], string> = {
+  cash: 'كاش',
+  instapay: 'إنستاباي',
+  vodafone_cash: 'فودافون كاش',
+  bank: 'تحويل بنكي',
+  kashier: 'كاشير',
+  other: 'أخرى'
+};
 export const paymentSchema = z.object({
   amount: money.positive('المبلغ يجب أن يكون أكبر من صفر'),
   method: z.enum(methods),

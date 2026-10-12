@@ -572,6 +572,14 @@ input[type="date"] {
   }
 }
 
+/* Side sheets are full-height drawers (inset-y-0 h-full): the 90vh cap above cut them at 90% and left the page
+   (sidebar «تسجيل الخروج») showing underneath, and the mobile margin pushed their bottom off-screen. */
+[role="dialog"][data-sheet-side="right"],
+[role="dialog"][data-sheet-side="left"] {
+  max-height: none;
+  margin: 0;
+}
+
 /* =====================================================
    MOBILE TABLE STYLES
    ===================================================== */

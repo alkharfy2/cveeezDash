@@ -9,7 +9,7 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Download, X, ChevronLeft, ChevronRight, FileText } from 'lucide-react';
+import { Download, ChevronLeft, ChevronRight, FileText } from 'lucide-react';
 
 interface FilePreviewModalProps {
   isOpen: boolean;
@@ -44,8 +44,8 @@ export function FilePreviewModal({
   const hasMultiple = files.length > 1;
 
   // تحديد نوع الملف من الامتداد
-  const getFileType = (url: string): 'image' | 'pdf' | 'other' => {
-    if (currentFile.type) return currentFile.type;
+  const getFileType = ({ url, type }: { url: string; type?: 'image' | 'pdf' | 'other' }): 'image' | 'pdf' | 'other' => {
+    if (type) return type;
 
     const extension = url.split('.').pop()?.toLowerCase();
     if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'].includes(extension || '')) {
@@ -57,7 +57,7 @@ export function FilePreviewModal({
     return 'other';
   };
 
-  const fileType = getFileType(currentFile.url);
+  const fileType = getFileType(currentFile);
 
   // التنقل للملف التالي
   const handleNext = () => {
@@ -116,13 +116,6 @@ export function FilePreviewModal({
                 title="تحميل"
               >
                 <Download className="h-4 w-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={onClose}
-              >
-                <X className="h-4 w-4" />
               </Button>
             </div>
           </div>
@@ -197,7 +190,7 @@ export function FilePreviewModal({
           <div className="border-t p-4 bg-surface">
             <div className="flex gap-2 overflow-x-auto">
               {files.map((file, index) => {
-                const thumbType = getFileType(file.url);
+                const thumbType = getFileType(file);
                 return (
                   <button
                     key={index}

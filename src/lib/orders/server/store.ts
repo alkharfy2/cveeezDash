@@ -307,9 +307,18 @@ async function readableOrder(id: string, op: Operator) {
 export async function getOrder(id: string, op: Operator) {
   const { ref, o } = await readableOrder(id, op);
   const events = await ref.collection('events').orderBy('at', 'asc').get();
+  // The detail sheet shows who recorded/confirmed/changed what — names, not raw uids.
+  const uids = [...new Set([
+    o.createdBy, o.closerUid, ...(o.assistUids || []),
+    ...(o.payments || []).flatMap((p: { by?: string; verifiedBy?: string }) => [p.by, p.verifiedBy]),
+    ...events.docs.map(d => d.data().by)
+  ].filter((u): u is string => typeof u === 'string' && /^[^/]{1,128}$/.test(u)))].slice(0, 50);
+  const db = getAdminDb();
+  const users = uids.length ? await db.getAll(...uids.map(u => db.collection('users').doc(u)), { fieldMask: ['name'] }) : [];
   return {
     id,
     ...serialize(o),
+    names: Object.fromEntries(users.filter(d => d.get('name')).map(d => [d.id, String(d.get('name'))])),
     events: events.docs.map(d => ({
       id: d.id,
       ...serialize(d.data())

@@ -61,6 +61,7 @@ const SheetContent = React.forwardRef<
     <SheetOverlay />
     <SheetPrimitive.Content
       ref={ref}
+      data-sheet-side={side}
       className={cn(sheetVariants({ side }), className)}
       {...props}
     >

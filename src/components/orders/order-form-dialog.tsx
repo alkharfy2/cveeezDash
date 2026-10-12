@@ -11,7 +11,7 @@ import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
 import type { OrderBrand } from '@/lib/orders/brand-forms';
 import { validateCatalogSelection, type CatalogItem } from '@/lib/orders/catalog';
 import { validateCustomAnswers, type BrandForm } from '@/lib/orders/forms';
-import { methods, createOrderSchema, totals, answersSnapshot, type OrderInput } from '@/lib/orders/logic';
+import { methods, methodLabels, createOrderSchema, totals, answersSnapshot, type OrderInput } from '@/lib/orders/logic';
 export function UploadField({ label, value, onChange, onBusy, onError }: {
   label: string;
   value?: string;
@@ -49,8 +49,8 @@ export function UploadField({ label, value, onChange, onBusy, onError }: {
     {busy && <span>
       جاري الرفع...
     </span>}
-    {value && <a href={value} target="_blank" rel="noreferrer" className="text-primary underline">
-      عرض المرفق
+    {value && <a href={value} target="_blank" rel="noreferrer" className="block w-fit">
+      {/\.pdf(?:[?#]|$)/i.test(value) ? <span className="text-primary underline">عرض المرفق (PDF)</span> : <img src={value} alt={label} className="h-20 w-20 rounded-lg border border-border object-cover" />}
     </a>}
   </label>;
 }
@@ -409,8 +409,8 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
         <label>
           طريقة الدفع
           <select className="block border rounded p-2" value={method} onChange={e => setMethod(e.target.value as typeof method)}>
-            {methods.map(m => <option key={m}>
-              {m}
+            {methods.map(m => <option key={m} value={m}>
+              {methodLabels[m]}
             </option>)}
           </select>
         </label>
@@ -487,7 +487,9 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
               :
             </dt>
             <dd className="break-all">
-              {a.value}
+              {/^https?:\/\/\S+\.(?:jpe?g|png|webp|gif)(?:[?#]|$)/i.test(a.value) ? <a href={a.value} target="_blank" rel="noreferrer" className="block w-fit">
+                <img src={a.value} alt={a.label} className="h-20 w-20 rounded-lg border border-border object-cover" />
+              </a> : a.value}
             </dd>
           </div>)}
         </dl>
