@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
-import { buildAdsPerformance, metaSpendLookup } from '../brands/ads-performance';
+import { buildAdsPerformance, metaSpendLookup, AD_CAPTURE_START } from '../brands/ads-performance';
 
 const H = 3_600_000;
 const T = Date.UTC(2026, 9, 11, 6);
@@ -31,10 +31,13 @@ async function main() {
     'sales/s1': { conversationId: 'b', finalAmount: 250, createdAt: T + H },
     'sales/s2': { conversationId: 'zzz', finalAmount: 999, createdAt: T + H },        // unrelated thread
   });
-  const spend = async (ids: string[]) => ({ byAd: new Map(ids.map(id => [id, { spend: id === 'AD1' ? 300 : 50, adName: id === 'AD1' ? 'Ad one' : undefined }])), error: null });
+  let askedFrom = 0;
+  const spend = async (ids: string[], from: number) => (askedFrom = from, { byAd: new Map(ids.map(id => [id, { spend: id === 'AD1' ? 300 : 50, adName: id === 'AD1' ? 'Ad one' : undefined }])), error: null });
   const r = await buildAdsPerformance(db, 'cveeez', T - 7 * 24 * H, T + 2 * H, spend);
   assert.deepEqual(r.ads.map(a => [a.adId, a.conversations, a.buyers, a.revenue, a.spend]), [['AD1', 3, 1, 250, 300], ['AD2', 2, 0, 0, 50]]);
   assert.equal(r.ads[0].adName, 'Ad one');
+  // Spend before ad capture started has no conversations to set against it → never asked for.
+  assert.equal(askedFrom, AD_CAPTURE_START); assert.equal(r.spendFrom, AD_CAPTURE_START);
   assert.deepEqual(r.ads[0].moderators.map(m => [m.name, m.conversations, m.buyers]), [['آية', 2, 1], ['سارة', 1, 0]]);
   assert.deepEqual(r.moderators.map(m => [m.name, m.conversations]), [['آية', 2], ['سارة', 2], ['الذكاء الاصطناعي', 1]]);
   assert.deepEqual(r.totals, { conversations: 5, buyers: 1, revenue: 250, spend: 350 });

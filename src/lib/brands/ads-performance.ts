@@ -16,7 +16,14 @@ export interface AdsPerformance {
   brandId: string; from: number; to: number; ads: AdRow[]; moderators: ModeratorCell[];
   totals: { conversations: number; buyers: number; revenue: number; spend: number | null };
   spendError: string | null;
+  /** Spend is counted from here: never before ad capture started, or cost per conversation would be inflated. */
+  spendFrom: number;
 }
+/**
+ * Gateway threads record their ad only since this moment (ad-context.ts went live). Spend before it has no
+ * conversations to set against it — counted, it made the first week's cost per conversation look 5× too high.
+ */
+export const AD_CAPTURE_START = Date.parse('2026-10-11T05:27:00Z');
 export type SpendLookup = (adIds: string[], from: number, to: number) => Promise<{ byAd: Map<string, { spend: number; adName?: string; campaignName?: string }>; error: string | null }>;
 
 const ms = (v: unknown): number => typeof v === 'number' ? v
@@ -74,8 +81,9 @@ export async function buildAdsPerformance(db: Firestore, brandId: string, from: 
     for (const m of [cell(mine, owner), cell(team, owner)]) { m.conversations++; if (bought) m.buyers++; }
   }
   let spendError: string | null = null;
+  const spendFrom = Math.max(from, AD_CAPTURE_START);
   if (ads.size && spendFor) {
-    const res = await spendFor([...ads.keys()], from, to).catch(e => ({ byAd: new Map(), error: e instanceof Error ? e.message : 'تعذر جلب الصرف' }));
+    const res = await spendFor([...ads.keys()], spendFrom, to).catch(e => ({ byAd: new Map(), error: e instanceof Error ? e.message : 'تعذر جلب الصرف' }));
     spendError = res.error;
     for (const [id, s] of res.byAd) {
       const row = ads.get(id);
@@ -92,6 +100,7 @@ export async function buildAdsPerformance(db: Firestore, brandId: string, from: 
       revenue: rows.reduce((s, r) => s + r.revenue, 0), spend: anySpend ? rows.reduce((s, r) => s + (r.spend ?? 0), 0) : null,
     },
     spendError,
+    spendFrom,
   };
 }
 

@@ -51,6 +51,7 @@ export function AdsPerformanceSection({ brandId }: { brandId: string }) {
           <div className="rounded-xl border border-border bg-surface p-4"><p className="text-sm text-text-muted">الصرف</p><p className="text-2xl font-bold">{report.totals.spend === null ? '—' : <MoneyText amount={Math.round(report.totals.spend)} />}</p></div>
         </div>
         {report.spendSource === 'none' && <p className="text-xs text-text-muted">الصرف بيظهر لما تحفظ توكن ميتا في صفحة «إعلانات» للبراند ده.</p>}
+        {report.spendSource !== 'none' && report.spendFrom > report.from && <p className="text-xs text-text-muted">الصرف محسوب من {new Date(report.spendFrom).toLocaleDateString('ar-EG-u-nu-latn', { day: 'numeric', month: 'long' })} بس — من ساعة ما تسجيل الإعلان على المحادثات بدأ — عشان تكلفة المحادثة تبقى صح.</p>}
         {report.spendError && <p className="text-xs text-warning">ميتا: {report.spendError}</p>}
         <DataTable loading={false} data={report.ads} rowKey={r => r.adId} emptyState={<p className="p-4 text-sm text-text-muted">مفيش محادثات من إعلانات في المدة دي. تسجيل الإعلان على أرقام البوابة شغال من 11 أكتوبر.</p>} columns={[
           { header: 'الإعلان', cell: (r: AdRow) => <div className="min-w-0"><p className="font-semibold">{r.adName || r.title || 'إعلان'}</p><p className="text-xs text-text-muted"><bdi dir="ltr">{r.adId}</bdi>{r.campaignName ? ' · ' + r.campaignName : ''}</p></div> },
