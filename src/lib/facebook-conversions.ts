@@ -48,6 +48,8 @@ interface ConversionEventParams {
   messagingChannel?: string;
   ctwaClid?: string;
   whatsappBusinessAccountId?: string;
+  /** Events Manager «Test events» code: the event shows up there only and never counts in stats or ads. */
+  testEventCode?: string;
 }
 
 /** A brand's own pixel + token (brands/meta-events.ts). Absent → the global META_PIXEL_ID / CAPI_ACCESS_TOKEN. */
@@ -128,6 +130,7 @@ export async function sendConversionEvent(params: ConversionEventParams, target?
         },
         body: JSON.stringify({
           data: [eventData],
+          ...(params.testEventCode ? { test_event_code: params.testEventCode } : {}),
         }),
       }
     );

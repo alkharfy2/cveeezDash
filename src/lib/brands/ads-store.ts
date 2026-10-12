@@ -1,4 +1,7 @@
 import { Timestamp, type Firestore } from 'firebase-admin/firestore';
+import { randomUUID } from 'crypto';
+import { z } from 'zod';
+import { hashData, sendConversionEvent } from '../facebook-conversions';
 import { brandAdsSchema, normalizeBrandAds, tokenSchema, type BrandAds, type TokenStatus } from './ads-config';
 import { brandIdSchema } from './mutations';
 
@@ -104,4 +107,33 @@ export async function testBrandMeta(deps: Deps, actor: Actor, rawId: string, fet
     ...(ads.meta.pixelId ? [ask('pixel', ads.meta.pixelId, 'name,last_fired_time')] : []),
   ]);
   return { tokenSet: true, checks };
+}
+
+const testCodeSchema = z.string().trim().regex(/^[A-Za-z0-9_-]{4,40}$/, 'انسخ كود الاختبار من «Test events» في مدير الأحداث زي ما هو');
+const testEventSchema = z.object({ code: testCodeSchema, event: z.enum(['qualifiedLead', 'purchase']) });
+export type TestEventResult = { ok: boolean; eventName: string; pixelId: string; received?: number; error?: string };
+/**
+ * «إرسال حدث تجريبي»: sends ONE event with Meta's test code, through exactly the path real events take (the brand's
+ * pixel, token and event name). It appears only under Events Manager → Test events and never counts in stats or ads —
+ * the proof that the saved token may SEND events, which the connection test (a read) cannot give.
+ */
+export async function sendBrandTestEvent(deps: Deps, actor: Actor, rawId: string, raw: unknown, send = sendConversionEvent): Promise<TestEventResult> {
+  adminOnly(actor);
+  const id = await brandRef(deps, rawId);
+  const input = testEventSchema.parse(raw);
+  const creds = await brandMetaCredentials(deps.db, id);
+  if (!creds) throw new RangeError('احفظ توكن ميتا الأول');
+  if (!creds.pixelId) throw new RangeError('احفظ رقم البيكسل الأول');
+  const eventName = creds.events[input.event].name;
+  // No real customer: a hashed placeholder id gives Meta the one match key it requires.
+  const userData = { externalId: hashData('dashboard-test-' + id), country: hashData('eg') };
+  const result = await send({
+    eventName, eventTime: Math.floor(Date.now() / 1000), eventId: 'dashboard_test_' + randomUUID(), userData,
+    ...(input.event === 'purchase' ? { customData: { value: 1, currency: 'EGP' } } : {}),
+    actionSource: 'other', testEventCode: input.code,
+  }, { pixelId: creds.pixelId, token: creds.token });
+  try { await deps.db.collection('audit_log').doc().create({ action: 'brands.ads.test_event', actorUid: actor.uid, actorName: actor.name ?? null, targetCollection: 'gateway_brands', targetId: id, after: { eventName, ok: result.success }, at: Timestamp.now() }); } catch { /* audit only */ }
+  return result.success
+    ? { ok: true, eventName, pixelId: creds.pixelId, received: result.eventsReceived }
+    : { ok: false, eventName, pixelId: creds.pixelId, error: String(result.messages?.join(' — ') || 'ميتا رفضت الحدث').replaceAll(creds.token, '***').slice(0, 300) };
 }

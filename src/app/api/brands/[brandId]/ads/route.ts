@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { requireCapability } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { getBrandRegistry, invalidateBrandRegistry } from '@/lib/brands/server';
-import { readBrandAds, saveBrandAds, setBrandMetaToken, clearBrandMetaToken, testBrandMeta } from '@/lib/brands/ads-store';
+import { readBrandAds, saveBrandAds, setBrandMetaToken, clearBrandMetaToken, testBrandMeta, sendBrandTestEvent } from '@/lib/brands/ads-store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,6 +14,7 @@ const body = z.discriminatedUnion('action', [
   z.object({ action: z.literal('setToken'), token: z.unknown() }),
   z.object({ action: z.literal('clearToken') }),
   z.object({ action: z.literal('test') }),
+  z.object({ action: z.literal('testEvent'), code: z.unknown(), event: z.unknown() }),
 ]);
 function fail(e: unknown) {
   const message = e instanceof z.ZodError ? e.issues[0]?.message ?? 'البيانات غير صحيحة' : e instanceof RangeError ? e.message : 'تعذر حفظ إعدادات الإعلانات';
@@ -34,6 +35,7 @@ export async function POST(request: Request, context: { params: Promise<{ brandI
     const id = (await context.params).brandId;
     const input = body.parse(await request.json());
     if (input.action === 'test') return NextResponse.json(await testBrandMeta(deps(), actor, id));
+    if (input.action === 'testEvent') return NextResponse.json(await sendBrandTestEvent(deps(), actor, id, { code: input.code, event: input.event }));
     const result = input.action === 'save' ? await saveBrandAds(deps(), actor, id, input.ads)
       : input.action === 'setToken' ? await setBrandMetaToken(deps(), actor, id, input.token)
       : await clearBrandMetaToken(deps(), actor, id);

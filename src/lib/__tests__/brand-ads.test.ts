@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
 import { normalizeBrandAds, brandAdsSchema, DEFAULT_BRAND_ADS } from '../brands/ads-config';
-import { readBrandAds, saveBrandAds, setBrandMetaToken, clearBrandMetaToken, testBrandMeta, brandMetaCredentials, BRAND_SECRETS } from '../brands/ads-store';
+import { readBrandAds, saveBrandAds, setBrandMetaToken, clearBrandMetaToken, testBrandMeta, brandMetaCredentials, sendBrandTestEvent, BRAND_SECRETS } from '../brands/ads-store';
 
 // ---- config normalisation: stored junk never breaks the screen ----
 assert.deepEqual(normalizeBrandAds(undefined), DEFAULT_BRAND_ADS);
@@ -57,6 +57,22 @@ async function main() {
   assert.ok(audit.length === 2 && audit.every(row => !row.includes(TOKEN)), 'audit rows never contain the token');
   await assert.rejects(setBrandMetaToken(deps, admin, 'cveeez', 'short'), /قصير/);
   assert.equal((await brandMetaCredentials(db as unknown as Firestore, 'cveeez'))?.pixelId, '555666777888');
+
+  // «إرسال حدث تجريبي»: the real path (brand pixel + token + event name) with Meta's test code; errors never show the token.
+  const sent: { params: Record<string, unknown>; target: unknown }[] = [];
+  const fakeSend = (async (params: Record<string, unknown>, target: unknown) => { sent.push({ params, target }); return { success: true, eventsReceived: 1 }; }) as never;
+  const t1 = await sendBrandTestEvent(deps, admin, 'cveeez', { code: 'TEST12345', event: 'qualifiedLead' }, fakeSend);
+  assert.deepEqual(t1, { ok: true, eventName: 'Lead', pixelId: '555666777888', received: 1 });
+  assert.equal(sent[0].params.testEventCode, 'TEST12345'); assert.equal(sent[0].params.actionSource, 'other');
+  assert.deepEqual(sent[0].target, { pixelId: '555666777888', token: TOKEN });
+  await sendBrandTestEvent(deps, admin, 'cveeez', { code: 'TEST12345', event: 'purchase' }, fakeSend);
+  assert.deepEqual(sent[1].params.customData, { value: 1, currency: 'EGP' });
+  await assert.rejects(sendBrandTestEvent(deps, admin, 'cveeez', { code: 'كود', event: 'purchase' }, fakeSend), /Test events/);
+  await assert.rejects(sendBrandTestEvent(deps, moderator, 'cveeez', { code: 'TEST12345', event: 'purchase' }, fakeSend), /للمدير فقط/);
+  const refused = (async () => ({ success: false, messages: ['Invalid OAuth access token ' + TOKEN] })) as never;
+  const bad = await sendBrandTestEvent(deps, admin, 'cveeez', { code: 'TEST12345', event: 'qualifiedLead' }, refused);
+  assert.equal(bad.ok, false); assert.match(bad.error!, /Invalid OAuth/); assert.equal(bad.error!.includes(TOKEN), false);
+  await assert.rejects(sendBrandTestEvent(deps, admin, 'promptmaster', { code: 'TEST12345', event: 'qualifiedLead' }, fakeSend), /توكن ميتا الأول/);
 
   // «اختبار الاتصال»: one call per account + the pixel; Meta errors are shown with the token masked.
   const urls: string[] = [];

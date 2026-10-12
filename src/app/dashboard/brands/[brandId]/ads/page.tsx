@@ -24,6 +24,9 @@ export default function BrandAdsPage() {
   const [newToken, setNewToken] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
   const [checks, setChecks] = useState<Check[] | null>(null);
+  const [testCode, setTestCode] = useState('');
+  const [testEvent, setTestEvent] = useState<'qualifiedLead' | 'purchase'>('qualifiedLead');
+  const [testResult, setTestResult] = useState<{ ok: boolean; eventName: string; pixelId: string; error?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -98,6 +101,24 @@ export default function BrandAdsPage() {
               <span>{c.kind === 'account' ? 'حساب إعلانات' : 'بيكسل'} <bdi dir="ltr" className="tabular-nums">{c.id}</bdi>{c.ok ? ' — ' + (c.name || '') + (c.detail ? ' (' + c.detail + ')' : '') : ' — ' + c.error}</span>
             </li>)}</ul>)}
         </div>
+        <div className="space-y-2 border-t border-border pt-3">
+          <p className="text-sm font-semibold">إرسال حدث تجريبي</p>
+          <p className="text-xs text-text-muted">بيثبت إن التوكن ده بيقدر <b>يبعت</b> أحداث (الاختبار اللي فوق بيقرا الأسماء بس). من مدير الأحداث ← البيكسل ← «اختبار الأحداث» (Test events) انسخ الكود اللي شكله TEST12345 والصقه هنا. الحدث بيظهر هناك بس، ومابيتحسبش في الأرقام ولا الإعلانات.</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input aria-label="كود الاختبار" dir="ltr" className="w-40" value={testCode} placeholder="TEST12345" onChange={e => setTestCode(e.target.value)} />
+            <select aria-label="الحدث التجريبي" className={fieldClass} value={testEvent} onChange={e => setTestEvent(e.target.value as 'qualifiedLead' | 'purchase')}>
+              <option value="qualifiedLead">عميل مهم ({ads.events.qualifiedLead.name})</option>
+              <option value="purchase">شراء ({ads.events.purchase.name} بـ 1 ج)</option>
+            </select>
+            <Button variant="outline" disabled={busy || !token?.set || !testCode.trim()} onClick={() => run(async () => { setTestResult(await call({ action: 'testEvent', code: testCode.trim(), event: testEvent })); })}>إرسال حدث تجريبي</Button>
+          </div>
+          {testResult && <p className={'flex flex-wrap items-center gap-2 text-sm ' + (testResult.ok ? '' : 'text-danger')}>
+            <StatusBadge label={testResult.ok ? 'وصل' : 'اترفض'} variant={testResult.ok ? 'success' : 'danger'} />
+            {testResult.ok
+              ? <>ميتا استلمت «<bdi dir="ltr">{testResult.eventName}</bdi>» على البيكسل <bdi dir="ltr" className="tabular-nums">{testResult.pixelId}</bdi>. افتح «اختبار الأحداث» هتلاقيه خلال ثواني.</>
+              : <>ميتا رفضت «<bdi dir="ltr">{testResult.eventName}</bdi>»: {testResult.error}</>}
+          </p>}
+        </div>
       </div>
     </Section>
 
@@ -148,7 +169,7 @@ export default function BrandAdsPage() {
             <li>من إعدادات النشاط التجاري ← المستخدمون ← مستخدمو النظام ← إضافة (صلاحية مسؤول).</li>
             <li>«إضافة أصول»: اختار حساب الإعلانات (عرض الأداء وإدارة) والبيكسل (إدارة).</li>
             <li>«إنشاء رمز جديد»: اختار التطبيق، والصلاحيات <bdi dir="ltr" className="font-mono">ads_read</bdi> و<bdi dir="ltr" className="font-mono">ads_management</bdi> و<bdi dir="ltr" className="font-mono">business_management</bdi>، ومدة الصلاحية «أبداً».</li>
-            <li>انسخ الرمز والصقه فوق في «توكن ميتا»، وبعدين دوس «اختبار الاتصال بميتا».</li>
+            <li>انسخ الرمز والصقه فوق في «توكن ميتا»، وبعدين دوس «اختبار الاتصال بميتا»، وبعده «إرسال حدث تجريبي» عشان تتأكد إن الأحداث بتوصل.</li>
           </ol>
           <p className="mt-2 text-text-muted">بديل أسرع لإرسال الأحداث بس: مدير الأحداث ← البيكسل ← الإعدادات ← Conversions API ← «إنشاء رمز وصول». الرمز ده بيبعت الأحداث، بس مابيقراش صرف الإعلانات.</p>
         </details>
