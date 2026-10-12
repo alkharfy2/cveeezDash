@@ -332,7 +332,7 @@ export function OrderDetailSheet({ id, onClose, onChanged }: {
     }
   }}>
     <SheetContent dir="rtl" className="w-full overflow-y-auto sm:max-w-2xl">
-      <SheetHeader className="space-y-1 pr-8 text-start sm:text-start">
+      <SheetHeader className="space-y-1 pr-16 text-start sm:text-start">
         <p className="text-xs text-text-muted">تفاصيل الطلب</p>
         <div className="flex flex-wrap items-center gap-2">
           <SheetTitle className="text-xl">
