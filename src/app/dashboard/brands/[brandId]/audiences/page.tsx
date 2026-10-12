@@ -11,8 +11,8 @@ import { resolveRegistryBrand } from '@/lib/brands/registry';
 import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
 import { businessYmd } from '@/lib/tz';
 
-type Row = { conversationId: string; channel: 'gateway' | 'official'; name: string; phoneLast4: string; at: number; reason: 'lost' | 'one_question'; detail: string | null };
-type Report = { month: string; scanned: number; checkedThreads: number; truncated: boolean; lost: Row[]; oneQuestion: Row[]; audience: { id: string; lastSyncAt: string | null; lastCount: number | null } | null };
+type Row = { conversationId: string; channel: 'gateway' | 'official'; name: string; phoneLast4: string; at: number; reason: 'lost' | 'one_question' | 'unqualified'; detail: string | null };
+type Report = { month: string; scanned: number; checkedThreads: number; truncated: boolean; lost: Row[]; oneQuestion: Row[]; unqualified: Row[]; audience: { id: string; lastSyncAt: string | null; lastCount: number | null } | null };
 const fieldClass = 'h-10 rounded-lg border border-border bg-surface px-3 text-sm text-text';
 
 /** The last 6 months, newest first ('YYYY-MM'), in Cairo time. */
@@ -58,7 +58,7 @@ export default function BrandAudiencesPage() {
     setNotice(`اتضاف ${d.sent} رقم لجمهور الاستبعاد في ميتا`);
     setReport(r => r && { ...r, audience: { id: d.audienceId, lastSyncAt: new Date().toISOString(), lastCount: d.sent } });
   });
-  const total = report ? report.lost.length + report.oneQuestion.length : 0;
+  const total = report ? report.lost.length + report.oneQuestion.length + (report.unqualified?.length ?? 0) : 0;
   const table = (rows: Row[], empty: string) => rows.length === 0 ? <p className="text-sm text-text-muted">{empty}</p> : (
     <ul className="divide-y divide-border rounded-lg border border-border text-sm">
       {rows.slice(0, 200).map(r => <li key={r.conversationId} className="flex flex-wrap items-center gap-x-3 gap-y-1 p-2">
@@ -87,9 +87,10 @@ export default function BrandAudiencesPage() {
     </Section>
 
     {report && <>
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-border bg-surface p-4"><p className="text-sm text-text-muted">خسران</p><p className="text-2xl font-bold tabular-nums">{report.lost.length}</p></div>
         <div className="rounded-xl border border-border bg-surface p-4"><p className="text-sm text-text-muted">سؤال واحد ومردّش</p><p className="text-2xl font-bold tabular-nums">{report.oneQuestion.length}</p></div>
+        <div className="rounded-xl border border-border bg-surface p-4"><p className="text-sm text-text-muted">غير مهم (الذكاء الاصطناعي)</p><p className="text-2xl font-bold tabular-nums">{report.unqualified?.length ?? 0}</p></div>
         <div className="rounded-xl border border-border bg-surface p-4"><p className="text-sm text-text-muted">محادثات الشهر اللي اتراجعت</p><p className="text-2xl font-bold tabular-nums">{report.scanned}</p></div>
       </div>
 
@@ -116,6 +117,10 @@ export default function BrandAudiencesPage() {
         <p className="mb-2 text-xs text-text-muted">كتب في أول ربع ساعة بس، اترد عليه، وساكت من أكتر من 7 أيام. المحادثات اللي إحنا بدأناها (حملات) والمشترين مش هنا.</p>
         {report.truncated && <p className="mb-2 text-xs text-warning">الشهر ده كبير: اتراجع أول {report.checkedThreads} محادثة بس، فالعدد الحقيقي أكبر شوية.</p>}
         {table(report.oneQuestion, 'مفيش حد بالشكل ده الشهر ده.')}
+      </Section>
+      <Section title={'غير مهم — حكم الذكاء الاصطناعي (' + (report.unqualified?.length ?? 0) + ')'}>
+        <p className="mb-2 text-xs text-text-muted">المودريتور ماصنّفتهمش خلال المدة اللي في صفحة «إعلانات»، والذكاء الاصطناعي حكم إنهم مش مهتمين. مابيتبعتوش لميتا كحدث، بس بيتضافوا هنا للاستبعاد.</p>
+        {table(report.unqualified ?? [], 'مفيش حد اتحكم عليه «غير مهم» الشهر ده.')}
       </Section>
     </>}
   </main>;

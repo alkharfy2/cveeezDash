@@ -3,6 +3,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { hashPhone } from '../facebook-conversions';
 import { safeNormalizePhone } from '../phone';
 import { businessStartOfDayMsForYmd } from '../tz';
+import { CLASSIFIED_SOURCES } from '../whatsapp/pipeline-stage';
 
 /**
  * Monthly exclusion audience per brand (owner decision Oct-11 2026): people Meta should stop spending on.
@@ -11,12 +12,12 @@ import { businessStartOfDayMsForYmd } from '../tz';
  *     for 7+ days. Threads we started (campaigns) and buyers are never in it.
  * Only hashed phones leave the server (Meta's PHONE_SHA256), for the CSV and for the audience upload.
  */
-export type ExclusionReason = 'lost' | 'one_question';
+export type ExclusionReason = 'lost' | 'one_question' | 'unqualified';
 export interface ExclusionEntry {
   conversationId: string; channel: 'gateway' | 'official'; name: string; phoneLast4: string; phoneHash: string;
   at: number; reason: ExclusionReason; detail: string | null;
 }
-export interface ExclusionReport { brandId: string; month: string; lost: ExclusionEntry[]; oneQuestion: ExclusionEntry[]; scanned: number; checkedThreads: number; truncated: boolean }
+export interface ExclusionReport { brandId: string; month: string; lost: ExclusionEntry[]; oneQuestion: ExclusionEntry[]; unqualified: ExclusionEntry[]; scanned: number; checkedThreads: number; truncated: boolean }
 
 const SILENT_MS = 7 * 86_400_000;
 const FIRST_BURST_MS = 15 * 60_000;
@@ -62,7 +63,7 @@ export function isOneQuestion(messages: { direction?: unknown; timestamp?: unkno
 
 export async function buildExclusionReport(db: Firestore, brandId: string, month: string, now = Date.now()): Promise<ExclusionReport> {
   const [start, end] = monthBounds(month);
-  const report: ExclusionReport = { brandId, month, lost: [], oneQuestion: [], scanned: 0, checkedThreads: 0, truncated: false };
+  const report: ExclusionReport = { brandId, month, lost: [], oneQuestion: [], unqualified: [], scanned: 0, checkedThreads: 0, truncated: false };
   const seen = new Set<string>();
   const add = (list: ExclusionEntry[], e: ExclusionEntry | null) => { if (e && !seen.has(e.phoneHash)) { seen.add(e.phoneHash); list.push(e); } };
 
@@ -77,6 +78,19 @@ export async function buildExclusionReport(db: Firestore, brandId: string, month
       add(report.lost, entry(doc, src.channel, 'lost', at, typeof c.lostReason === 'string' ? c.lostReason : null));
     }
   }
+  // «غير مهم» — the AI's call after the brand's hours with no moderator classification (ai-stage-decide.ts). Gateway only:
+  // that is where the AI decides. Never sent to Meta as an event (owner choice أ) — the exclusion audience only.
+  // `leadUnqualifiedAt` is written only on that verdict, so the month's range reads exactly those threads.
+  const weak = await db.collection('gateway_conversations')
+    .where('leadUnqualifiedAt', '>=', Timestamp.fromMillis(start)).where('leadUnqualifiedAt', '<', Timestamp.fromMillis(end)).get();
+  for (const doc of weak.docs) {
+    const c = doc.data();
+    const at = ms(c.leadUnqualifiedAt);
+    const tags = Array.isArray(c.tags) ? c.tags : [];
+    // A buyer, or anyone a moderator classified since, is never excluded.
+    if (c.leadQuality !== 'unqualified' || c.brandId !== brandId || c.stageSource || c.ownerLocked === true || tags.includes('purchased') || tags.includes('completed')) continue;
+    add(report.unqualified, entry(doc, 'gateway', 'unqualified', at, typeof c.leadQualityReason === 'string' ? c.leadQualityReason : null));
+  }
   for (const src of SOURCES) {
     if (src.channel === 'official' && brandId !== 'cveeez') continue;
     const snap = await db.collection(src.conversations)
@@ -87,7 +101,7 @@ export async function buildExclusionReport(db: Firestore, brandId: string, month
       const tags = Array.isArray(c.tags) ? c.tags : [];
       return belongs(c, src.channel, brandId) && c.lastMessageDirection === 'outbound' && now - ms(c.lastMessageAt) >= SILENT_MS
         && c.ownerLocked !== true && !tags.includes('purchased') && !tags.includes('completed')
-        && !(c.stageSource === 'moderator' && c.stageOverride === 'thinking')
+        && !(CLASSIFIED_SOURCES.includes(String(c.stageSource)) && c.stageOverride === 'thinking')
         // ≥2: a question and an answer. A campaign nobody answered is a single outbound message (1,427 of September's
         // 1,847 gateway threads) and is never worth reading.
         && (Number(c.messageCount) || 0) >= 2 && (Number(c.messageCount) || 0) <= 12
@@ -108,10 +122,11 @@ export async function buildExclusionReport(db: Firestore, brandId: string, month
   }
   report.lost.sort((a, b) => b.at - a.at);
   report.oneQuestion.sort((a, b) => b.at - a.at);
+  report.unqualified.sort((a, b) => b.at - a.at);
   return report;
 }
 
 /** Meta's customer-list file: one SHA-256 phone per row under the `phone` header. */
 export function exclusionCsv(report: ExclusionReport): string {
-  return ['phone', ...[...report.lost, ...report.oneQuestion].map(e => e.phoneHash)].join('\n') + '\n';
+  return ['phone', ...[...report.lost, ...report.oneQuestion, ...report.unqualified].map(e => e.phoneHash)].join('\n') + '\n';
 }

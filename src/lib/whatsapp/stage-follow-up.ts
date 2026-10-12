@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { pipelineStage, type StageableConversation } from './pipeline-stage';
+import { pipelineStage, CLASSIFIED_SOURCES, type StageableConversation } from './pipeline-stage';
 
 /**
  * «بيفكر» follow-ups (owner decision Oct-11 2026): a customer the moderator classified «بيفكر» gets ready-made
@@ -92,10 +92,10 @@ const stepGap = (config: StageFollowUpConfig, step: number) =>
  * Which step (if any) is due now. The anchor is the last real message: a reply from the customer or a moderator after
  * our last reminder restarts the sequence from step 1. Steps keep their own spacing even when a conversation is
  * classified late, so an old thread never gets several reminders in a row.
- * Only a moderator's «بيفكر» counts: 245 official-line threads carry a `thinking` written by an old leads migration.
+ * Only a moderator's (or the AI's 48-hour) «بيفكر» counts: 245 official-line threads carry a `thinking` written by an old leads migration.
  */
 export function nextFollowUp(conv: Conv, config: StageFollowUpConfig, now: number): FollowUpDecision {
-  if (conv.stageOverride !== 'thinking' || conv.stageSource !== 'moderator') return { send: false, reason: 'not_thinking', dueAt: null };
+  if (conv.stageOverride !== 'thinking' || !CLASSIFIED_SOURCES.includes(String(conv.stageSource))) return { send: false, reason: 'not_thinking', dueAt: null };
   if (conv.optedOut === true) return { send: false, reason: 'opted_out', dueAt: null };
   // A registered sale beats the classification (pipeline-stage.ts) — a buyer is never reminded.
   if (conv.ownerLocked === true || pipelineStage(conv as StageableConversation, now) === 'sold') return { send: false, reason: 'sold', dueAt: null };

@@ -1,6 +1,7 @@
 import type { DocumentData, DocumentReference, Firestore } from 'firebase-admin/firestore';
 import { nextFollowUp, dueAfterSend, normalizeStageFollowUp, renderFollowUpText, inSendingHours, type FollowUpState, type StageFollowUpConfig } from './stage-follow-up';
 import { gatewaySendAddress, normalizePhoneForConversationId } from '../gateway/normalize';
+import { CLASSIFIED_SOURCES } from './pipeline-stage';
 
 /** Ends in `-system`: inbox, KPI and ownership all read it as automation, never as a moderator's reply. */
 export const FOLLOW_UP_SENDER = 'stage-follow-up-system';
@@ -55,7 +56,7 @@ async function releaseLock(db: Firestore, token: string, extra: Record<string, u
  */
 async function requeueStragglers(db: Firestore): Promise<number> {
   const snap = await db.collection('gateway_conversations').where('stageOverride', '==', 'thinking').get();
-  const missing = snap.docs.filter(d => d.data().stageSource === 'moderator' && d.data()[DUE_FIELD] === undefined);
+  const missing = snap.docs.filter(d => CLASSIFIED_SOURCES.includes(String(d.data().stageSource)) && d.data()[DUE_FIELD] === undefined);
   await Promise.all(missing.map(d => d.ref.set({ [DUE_FIELD]: 0 }, { merge: true })));
   return missing.length;
 }

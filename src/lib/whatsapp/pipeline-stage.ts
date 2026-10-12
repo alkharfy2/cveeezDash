@@ -31,6 +31,12 @@ export const PIPELINE_STAGES: PipelineStage[] = ['new', 'in_conversation', 'thin
  */
 export const LOST_AFTER_SILENT_DAYS = 30;
 
+/**
+ * Who may set a classification that drives «بيفكر» reminders and the AI silence rules: a moderator, or the AI after the
+ * brand's hours with no moderator call (ai-stage-decide.ts). The old leads migration's sourceless `thinking` does not.
+ */
+export const CLASSIFIED_SOURCES: readonly string[] = ['moderator', 'ai'];
+
 /** الحد الأدنى من حقول المحادثة المطلوبة — شكل بنيوي مش نوع كامل. */
 export interface StageableConversation {
   /** البيع اتسجّل والمحادثة اتقفلت على البايع. */

@@ -42,7 +42,7 @@ export async function GET(request: Request, context: { params: Promise<{ brandId
     const audience = (await db.collection('gateway_brands').doc(g.brand.id).get()).data()?.exclusionAudience;
     return NextResponse.json({
       month: report.month, scanned: report.scanned, checkedThreads: report.checkedThreads, truncated: report.truncated,
-      lost: report.lost.map(forView), oneQuestion: report.oneQuestion.map(forView),
+      lost: report.lost.map(forView), oneQuestion: report.oneQuestion.map(forView), unqualified: report.unqualified.map(forView),
       audience: audience ? { id: audience.id, lastSyncAt: audience.lastSyncAt?.toDate?.().toISOString() ?? null, lastCount: audience.lastCount ?? null } : null,
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
@@ -60,7 +60,7 @@ export async function POST(request: Request, context: { params: Promise<{ brandI
     const db = getAdminDb();
     const report = await buildExclusionReport(db, g.brand.id, body.data.month);
     const { syncExclusionAudience } = await import('@/lib/brands/meta-audience');
-    const result = await syncExclusionAudience(db, g.brand.id, g.brand.label || g.brand.id, [...report.lost, ...report.oneQuestion].map(e => e.phoneHash));
+    const result = await syncExclusionAudience(db, g.brand.id, g.brand.label || g.brand.id, [...report.lost, ...report.oneQuestion, ...report.unqualified].map(e => e.phoneHash));
     await db.collection('audit_log').add({ action: 'brands.audience.sync', actorUid: g.actor.uid, actorName: g.actor.name ?? null, targetCollection: 'gateway_brands', targetId: g.brand.id, after: { month: body.data.month, ok: result.ok, sent: result.sent ?? 0, error: result.error ?? null }, at: new Date() });
     return NextResponse.json(result, { status: result.ok ? 200 : 400 });
   } catch (e) {

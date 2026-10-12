@@ -34,6 +34,7 @@ function fakeDb(seed: Record<string, Doc>) {
     get: async () => {
       const docs = docsOf(c).filter(d => f.every(([k, op, v]) => {
         const x = d.data()[k];
+        if (op !== '==' && x == null) return false; // like Firestore: a range never matches a missing field
         return op === '==' ? x === v : op === '>=' ? ms(x) >= ms(v) : ms(x) < ms(v);
       }));
       reads += docs.length;
@@ -65,6 +66,9 @@ async function main() {
     'whatsapp_conversations/f': conv({ clientPhone: '01011112222', brandId: undefined }),
     'whatsapp_messages/f1': { conversationId: 'f', ...msg('inbound', T) },
     'whatsapp_messages/f2': { conversationId: 'f', ...msg('outbound', T + M) },
+    // the AI's «غير مهم» in September → in; one that later bought → out
+    'gateway_conversations/u': conv({ clientPhone: '+201003334445', leadQuality: 'unqualified', leadUnqualifiedAt: T + 2 * D, leadQualityReason: 'سؤال عام' }),
+    'gateway_conversations/v': conv({ clientPhone: '+201004445556', leadQuality: 'unqualified', leadUnqualifiedAt: T + 2 * D, tags: ['purchased'] }),
     // a hidden-number customer cannot be matched → out
     'gateway_conversations/g': conv({ clientPhone: null, clientLid: '123@lid' }),
   });
@@ -72,6 +76,7 @@ async function main() {
   assert.deepEqual(r.lost.map(x => x.conversationId), ['d']);
   assert.equal(r.lost[0].detail, 'السعر');
   assert.deepEqual(r.oneQuestion.map(x => x.conversationId).sort(), ['a', 'f']);
+  assert.deepEqual(r.unqualified.map(x => [x.conversationId, x.detail]), [['u', 'سؤال عام']]);
   assert.equal(r.oneQuestion.find(x => x.conversationId === 'f')!.phoneHash, hashPhone('+201011112222'));
   assert.equal(r.oneQuestion[0].phoneLast4.length, 4);
   // Too recent: silence shorter than 7 days is not «never replied» yet.
@@ -80,7 +85,7 @@ async function main() {
   const mk = await buildExclusionReport(db, 'makkah-store', '2026-09', T + 30 * D);
   assert.deepEqual(mk.oneQuestion.map(x => x.conversationId), ['c']);
   const csv = exclusionCsv(r).trim().split('\n');
-  assert.equal(csv[0], 'phone'); assert.equal(csv.length, 4); assert.match(csv[1], /^[0-9a-f]{64}$/);
+  assert.equal(csv[0], 'phone'); assert.equal(csv.length, 5); assert.match(csv[1], /^[0-9a-f]{64}$/);
   console.log('✓ exclusion audience: moderator «خسران» + one-question-never-replied, buyers/campaigns/other brands/hidden numbers out, hashed phones only');
 }
 main().catch(e => { console.error(e); process.exit(1); });

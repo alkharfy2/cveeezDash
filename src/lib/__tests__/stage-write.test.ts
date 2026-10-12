@@ -56,6 +56,12 @@ async function main() {
   await setConversationStage(db3 as unknown as Firestore, 'gateway_conversations', 's__201004445556', { stage: 'thinking' }, actor);
   assert.equal((db3.store.get('gateway_conversations/s__201004445556') as Record<string, unknown>).stageFollowUpDueAt, 0);
 
+  // A thread that got a price quote derives «بيفكر» on its own — classifying it «بيفكر» must still send the Lead.
+  const db4 = fakeDb({ 'gateway_conversations/s__201006667778': { clientPhone: '+201006667778', hasReceivedQuote: true } });
+  let quoted = 0;
+  const r4 = await setConversationStage(db4 as unknown as Firestore, 'gateway_conversations', 's__201006667778', { stage: 'thinking' }, actor, { sendLead: async () => { quoted++; return true; } });
+  assert.equal(r4.before, 'thinking'); assert.equal(quoted, 1);
+
   // A failed Meta call is reported and not marked as sent (so a later «بيفكر» can retry).
   const db2 = fakeDb({ 'whatsapp_conversations/c1': { clientPhone: '01001234567' } });
   const r = await setConversationStage(db2 as unknown as Firestore, 'whatsapp_conversations', 'c1', { stage: 'thinking' }, actor, { sendLead: async () => { throw new Error('meta down'); } });

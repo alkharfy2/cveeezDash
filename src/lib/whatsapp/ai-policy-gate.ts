@@ -9,7 +9,7 @@ export interface AiReplyDependencies {
 }
 import type { OfficialLineId } from './official-line';
 import { resolveBrand } from '../gateway/brands';
-import { pipelineStage, type StageableConversation } from './pipeline-stage';
+import { pipelineStage, CLASSIFIED_SOURCES, type StageableConversation } from './pipeline-stage';
 import type { GatewayBrand } from '../types/gateway';
 
 export const HUMAN_REPLY_COOLDOWN_MS = 15 * 60_000;
@@ -24,7 +24,7 @@ function millis(value: unknown): number {
  * never held to the «في محادثة» / «بيفكر» they had before paying.
  */
 function moderatorStage(conversation: Conversation): string | null {
-  if (conversation.stageSource !== 'moderator' || typeof conversation.stageOverride !== 'string') return null;
+  if (!CLASSIFIED_SOURCES.includes(String(conversation.stageSource)) || typeof conversation.stageOverride !== 'string') return null;
   return pipelineStage(conversation as StageableConversation) === conversation.stageOverride ? conversation.stageOverride : null;
 }
 export const SOLD_AI_SILENCE_DAYS = 30;
