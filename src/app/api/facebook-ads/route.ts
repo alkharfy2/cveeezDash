@@ -18,6 +18,30 @@ export async function GET(request: NextRequest) {
   const endDate = searchParams.get('end_date');
   const wantDaily = searchParams.get('daily') === '1';
 
+  // The ad accounts saved per brand (brands/<id>/ads), each with its brand's token — owner decision Oct-12 2026. Only
+  // when no brand has an account yet does the old env account below answer. A Firestore failure is an error, never a
+  // silent fall back: the accounting page saves whatever comes back as the month's ad cost.
+  try {
+    const { brandAdAccounts, sumAdSpend } = await import('@/lib/brands/ad-spend');
+    const { getAdminDb } = await import('@/lib/firebase-admin');
+    const accounts = await brandAdAccounts(getAdminDb());
+    if (accounts.length) {
+      try {
+        const t = await sumAdSpend(accounts, startDate && endDate ? { since: startDate, until: endDate } : null, wantDaily);
+        return NextResponse.json({
+          date: startDate || new Date().toISOString().split('T')[0], spend: t.spend, impressions: t.impressions, clicks: t.clicks,
+          accountId: t.accountIds.join(','), source: 'brands', ...(wantDaily ? { daily: t.daily ?? [] } : {}),
+        });
+      } catch (e) {
+        console.error('Facebook API Error (brand accounts):', e);
+        return NextResponse.json({ error: e instanceof Error ? e.message : 'تعذر جلب صرف الإعلانات' }, { status: 400 });
+      }
+    }
+  } catch (e) {
+    console.error('Error reading brand ad accounts:', e);
+    return NextResponse.json({ error: 'تعذر قراءة حسابات الإعلانات المحفوظة' }, { status: 500 });
+  }
+
   const accessToken = process.env.FACEBOOK_ACCESS_TOKEN;
   const adAccountId = process.env.FACEBOOK_AD_ACCOUNT_ID;
 
