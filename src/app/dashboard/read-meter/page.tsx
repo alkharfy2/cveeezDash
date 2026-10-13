@@ -14,8 +14,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 type Row = { source: string; collection: string; kind: string; reads: number; calls: number };
 type Payload = { days: { ymd: string; total: number }[]; rows: Row[] };
 
-// Firestore Standard: 0.03$ لكل 100 ألف قراءة (us-central1) — المناطق المتعددة ضعف كده.
-const USD_PER_READ = 0.03 / 100_000;
+// الداتا بيز في nam5 (أمريكا، متعددة المناطق) — Standard ≈ 0.06$ لكل 100 ألف قراءة (us-central1 = 0.03$).
+const USD_PER_READ = 0.06 / 100_000;
 const KIND_LABELS: Record<string, string> = { live: 'مستمع لحظي', get: 'استعلام', doc: 'مستند', count: 'عدّ', tx: 'معاملة' };
 
 function sourceLabel(source: string) {
@@ -81,7 +81,7 @@ export default function ReadMeterPage() {
       <StatCard label={span === 1 ? 'قراءات النهارده (لحد دلوقتي)' : 'قراءات الفترة'} value={fmtNumber(total)} />
       <StatCard label="متوسط اليوم" value={fmtNumber(Math.round(perDay))} />
       <StatCard label="تقدير الشهر لو فضل كده" value={'≈ ' + (Math.max(0, perDay - 50_000) * 30 * USD_PER_READ).toFixed(2) + ' $'}
-        footer="بعد الـ50 ألف المجانية يوميًا، بسعر 0.03$ لكل 100 ألف (لو الداتا بيز متعددة المناطق: الضعف)." />
+        footer="بعد الـ50 ألف المجانية يوميًا، بسعر ≈ 0.06$ لكل 100 ألف (منطقة الداتا بيز nam5)." />
     </div>
     <p className="text-sm text-text-muted">
       «النهارده» بيتحسب من وقت تشغيل العدّاد بس. أرقام المتصفح أقل من الحقيقة شوية: مستمع رجع بعد أكتر من نص ساعة بيتحاسب على النتيجة كلها،
