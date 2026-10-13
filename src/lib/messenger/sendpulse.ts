@@ -9,21 +9,27 @@
 // fetched once per contact via GET /contacts/get and cached in Firestore
 // (`sendpulse_contacts/{contactId}` + `sendpulseContactId` on the conversation).
 
-import { getDb, Timestamp } from '../whatsapp/db';
+import crypto from 'crypto';
+import { getDb, Timestamp, FieldValue } from '../whatsapp/db';
 
 const SP_BASE = 'https://api.sendpulse.com';
 const FB_BASE = `${SP_BASE}/messenger`; // Facebook bots ONLY (not /live-chat or /chatbots)
 
+// Either a static API key (Settings → API → API keys, sent as the Bearer token as-is) or
+// the OAuth client id/secret pair (Settings → API → Client credentials).
+const getApiKey = () => (process.env.SENDPULSE_API_KEY || '').trim();
 const getClientId = () => (process.env.SENDPULSE_CLIENT_ID || '').trim();
 const getClientSecret = () => (process.env.SENDPULSE_CLIENT_SECRET || '').trim();
 const getPageId = () => (process.env.MESSENGER_PAGE_ID || '').trim();
 
-export const isSendpulseConfigured = () => !!(getClientId() && getClientSecret());
+export const isSendpulseConfigured = () => !!(getApiKey() || (getClientId() && getClientSecret()));
 
 // ====== OAuth token (valid 1h; SendPulse asks to reuse until expiry) ======
 let cachedToken: { token: string; expiresAt: number } | null = null;
 
 async function getToken(): Promise<string> {
+  const apiKey = getApiKey();
+  if (apiKey) return apiKey;
   if (cachedToken && Date.now() < cachedToken.expiresAt) return cachedToken.token;
   const res = await fetch(`${SP_BASE}/oauth/access_token`, {
     method: 'POST',
@@ -60,21 +66,40 @@ async function spFetch(path: string, init?: { method?: string; body?: Record<str
   return data;
 }
 
-// ====== Bot resolution (one-time, cached in Firestore) ======
-export async function resolveBotId(): Promise<string | null> {
+// ====== Bot resolution (one bot per Facebook Page, cached in Firestore) ======
+// `messenger_meta/sendpulse` keeps `botIds.{pageId}`; the original single `botId` field is
+// the primary page's. A page with no SendPulse bot is remembered in memory for a while so
+// every send to it doesn't re-list the bots.
+const NO_BOT_TTL_MS = 10 * 60 * 1000;
+const noBotUntil = new Map<string, number>();
+
+export async function resolveBotId(pageId: string = getPageId()): Promise<string | null> {
+  const isPrimary = pageId === getPageId();
   const envBot = (process.env.SENDPULSE_FB_BOT_ID || '').trim();
-  if (envBot) return envBot;
+  if (envBot && isPrimary) return envBot;
+  if ((noBotUntil.get(pageId) || 0) > Date.now()) return null;
 
   const db = getDb();
   const metaRef = db.collection('messenger_meta').doc('sendpulse');
-  const cached = await metaRef.get();
-  if (cached.exists && cached.data()?.botId) return cached.data()!.botId as string;
+  const cached = (await metaRef.get()).data();
+  const cachedId = cached?.botIds?.[pageId] || (isPrimary ? cached?.botId : null);
+  if (cachedId) return cachedId as string;
 
   const res = await spFetch('/bots');
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const bot = (res.data || []).find((b: any) => String(b.channel_data?.id) === getPageId());
-  if (!bot) return null;
-  await metaRef.set({ botId: bot.id, botName: bot.channel_data?.name || '', updatedAt: Timestamp.now() }, { merge: true });
+  const bot = (res.data || []).find((b: any) => String(b.channel_data?.id) === pageId);
+  if (!bot) {
+    noBotUntil.set(pageId, Date.now() + NO_BOT_TTL_MS);
+    return null;
+  }
+  await metaRef.set(
+    {
+      botIds: { [pageId]: bot.id },
+      ...(isPrimary ? { botId: bot.id, botName: bot.channel_data?.name || '' } : {}),
+      updatedAt: Timestamp.now(),
+    },
+    { merge: true }
+  );
   return bot.id as string;
 }
 
@@ -117,9 +142,14 @@ export async function mapContactToPsid(contactId: string): Promise<SpContactInfo
   return info;
 }
 
-// Find the SendPulse contact id for a PSID. Order: conversation doc → mapping
-// collection → paged /chats scan (bounded; respects the 10 req/s cap).
-export async function resolveSpContactId(psid: string): Promise<string | null> {
+// Find the SendPulse contact id for a PSID on `pageId`'s bot. Order: conversation doc →
+// mapping collection → paged /chats scan (bounded; respects the 10 req/s cap). A PSID is
+// scoped to one page, so a cached mapping can't belong to another page's bot. Pages
+// without a SendPulse bot resolve to null before any Firestore read.
+export async function resolveSpContactId(psid: string, pageId?: string): Promise<string | null> {
+  const botId = await resolveBotId(pageId);
+  if (!botId) return null;
+
   const db = getDb();
   const conv = await db.collection('messenger_conversations').doc(psid).get();
   if (conv.exists && conv.data()?.sendpulseContactId) return conv.data()!.sendpulseContactId as string;
@@ -131,8 +161,6 @@ export async function resolveSpContactId(psid: string): Promise<string | null> {
     return contactId;
   }
 
-  const botId = await resolveBotId();
-  if (!botId) return null;
   for (let skip = 0; skip < 500; skip += 50) {
     const res = await spFetch(`/chats?bot_id=${encodeURIComponent(botId)}&size=50&skip=${skip}`);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -172,19 +200,64 @@ async function sendSpMessage(contactId: string, message: Record<string, any>): P
   }
 }
 
-export async function sendSpText(contactId: string, text: string): Promise<void> {
+// `psid` registers the send as an echo the poll importer must skip (see below).
+export async function sendSpText(contactId: string, text: string, psid?: string): Promise<void> {
   await sendSpMessage(contactId, { content_type: 'message', text });
   pauseSpAutomation(contactId);
+  if (psid) await rememberSpEcho(psid, text);
 }
 
-export async function sendSpImage(contactId: string, imageUrl: string): Promise<void> {
+export async function sendSpImage(contactId: string, imageUrl: string, psid?: string): Promise<void> {
   await sendSpMessage(contactId, { content_type: 'media_img', img: imageUrl });
   pauseSpAutomation(contactId);
+  if (psid) await rememberSpEcho(psid, '');
 }
 
-export async function sendSpFile(contactId: string, fileUrl: string): Promise<void> {
+export async function sendSpFile(contactId: string, fileUrl: string, psid?: string): Promise<void> {
   await sendSpMessage(contactId, { content_type: 'media_file', file: fileUrl });
   pauseSpAutomation(contactId);
+  if (psid) await rememberSpEcho(psid, '');
+}
+
+// ====== Echo suppression for the poll importer ======
+// A SendPulse send doesn't hand back the Graph message id, yet the page inbox shows the
+// message as sent by the page — so the poll (src/lib/messenger/poll-import.ts) would import
+// it a second time next to the copy the send route already saved. Each send leaves a
+// pending marker per (psid, text); the poll consumes one marker per matching outbound
+// message and leaves a per-mid tombstone so later polls skip that mid too.
+// Attachments have no text on either side, so they share the '' key.
+const ECHO_WINDOW_MS = 30 * 60 * 1000;
+
+function echoKey(psid: string, text: string): string {
+  const norm = text.replace(/\s+/g, ' ').trim();
+  return `${psid}_${crypto.createHash('sha1').update(norm).digest('hex').slice(0, 20)}`;
+}
+
+async function rememberSpEcho(psid: string, text: string): Promise<void> {
+  try {
+    await getDb().collection('messenger_sp_echo').doc(echoKey(psid, text)).set(
+      { psid, pending: FieldValue.increment(1), at: Timestamp.now() },
+      { merge: true }
+    );
+  } catch (e) {
+    console.warn('[sendpulse] echo marker not saved (poll may show a duplicate):', e);
+  }
+}
+
+/** True when this polled outbound message is the page-side copy of a SendPulse send we already saved. */
+export async function isSpEcho(psid: string, mid: string, text: string, createdMs: number): Promise<boolean> {
+  const col = getDb().collection('messenger_sp_echo');
+  const tomb = col.doc(`mid_${mid}`);
+  if ((await tomb.get()).exists) return true;
+
+  const ref = col.doc(echoKey(psid, text));
+  const snap = await ref.get();
+  const d = snap.data();
+  const atMs = d?.at?.toMillis?.() || 0;
+  if (!d || !(d.pending > 0) || Math.abs(createdMs - atMs) > ECHO_WINDOW_MS) return false;
+  await ref.set({ pending: FieldValue.increment(-1) }, { merge: true });
+  await tomb.set({ psid, at: Timestamp.now() });
+  return true;
 }
 
 // API sends are NOT documented to auto-pause SendPulse automations (only manual

@@ -52,10 +52,10 @@ export async function POST(request: NextRequest) {
 
     // SendPulse bridge: while our own app awaits pages_messaging review, sends
     // to real customers only work through SendPulse's approved app. Resolve the
-    // SendPulse contact id for this PSID; when available, prefer that path.
-    // The SendPulse bot is bound to the primary page only.
-    const spContactId = page.primary && isSendpulseConfigured() && type !== 'reaction'
-      ? await resolveSpContactId(to).catch(() => null)
+    // SendPulse contact id for this PSID on the page's own SendPulse bot; when
+    // available, prefer that path (pages without a bot fall through to Graph).
+    const spContactId = isSendpulseConfigured() && type !== 'reaction'
+      ? await resolveSpContactId(to, page.pageId).catch(() => null)
       : null;
 
     // Best-effort typing indicator — no DB record, return early.
@@ -81,7 +81,7 @@ export async function POST(request: NextRequest) {
           return NextResponse.json({ error: 'نص الرسالة مطلوب' }, { status: 400 });
         }
         if (spContactId) {
-          await sendSpText(spContactId, content.text);
+          await sendSpText(spContactId, content.text, to);
           messageId = `sp_out_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
         } else {
           messageId = await sendMessengerTextSmart(to, content.text, page.pageId);
@@ -93,7 +93,7 @@ export async function POST(request: NextRequest) {
           return NextResponse.json({ error: 'رابط الصورة مطلوب' }, { status: 400 });
         }
         if (spContactId) {
-          await sendSpImage(spContactId, content.imageUrl);
+          await sendSpImage(spContactId, content.imageUrl, to);
           messageId = `sp_out_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
         } else {
           messageId = await sendMessengerAttachmentSmart(to, content.imageUrl, 'image', page.pageId);
@@ -102,7 +102,7 @@ export async function POST(request: NextRequest) {
         // caption as a follow-up text bubble.
         if (content.caption) {
           try {
-            if (spContactId) await sendSpText(spContactId, content.caption);
+            if (spContactId) await sendSpText(spContactId, content.caption, to);
             else await sendMessengerTextSmart(to, content.caption, page.pageId);
           } catch { /* non-fatal */ }
         }

@@ -67,12 +67,12 @@ export async function POST(request: NextRequest) {
 
     const publicUrl = `${R2_PUBLIC_URL}/${key}`;
 
-    // Prefer the SendPulse bridge (works for real customers pre-review) — primary page only.
+    // Prefer the SendPulse bridge (works for real customers pre-review) when the page has a bot there.
     let messageId: string;
-    const spContactId = page.primary && isSendpulseConfigured() ? await resolveSpContactId(to).catch(() => null) : null;
+    const spContactId = isSendpulseConfigured() ? await resolveSpContactId(to, page.pageId).catch(() => null) : null;
     if (spContactId) {
-      if (mapping.att === 'image') await sendSpImage(spContactId, publicUrl);
-      else await sendSpFile(spContactId, publicUrl);
+      if (mapping.att === 'image') await sendSpImage(spContactId, publicUrl, to);
+      else await sendSpFile(spContactId, publicUrl, to);
       messageId = `sp_out_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
     } else {
       messageId = await sendMessengerAttachmentSmart(to, publicUrl, mapping.att, page.pageId);

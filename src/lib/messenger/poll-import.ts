@@ -18,6 +18,7 @@
 import { getDb, Timestamp, FieldValue } from '../whatsapp/db';
 import { getMessengerPages, getMessengerPageToken, type MessengerPage } from './pages';
 import { isAiEnabledBrand } from '../gateway/brands';
+import { isSendpulseConfigured, isSpEcho } from './sendpulse';
 
 const GRAPH = () =>
   `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || 'v22.0'}`;
@@ -152,6 +153,10 @@ async function pollPage(page: MessengerPage, force: boolean): Promise<PollResult
       if ((await msgRef.get()).exists) continue; // idempotent
 
       const direction = m.from?.id === psid ? 'inbound' : 'outbound';
+      // Our own dashboard reply sent through SendPulse — already saved by the send route.
+      if (direction === 'outbound' && isSendpulseConfigured() && (await isSpEcho(psid, m.id, m.message || '', new Date(m.created_time).getTime()))) {
+        continue;
+      }
       const ts = Timestamp.fromDate(new Date(m.created_time));
       await msgRef.set({
         conversationId: psid,
