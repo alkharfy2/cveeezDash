@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import { doc, onSnapshot } from 'firebase/firestore';
+import { meterSnapshot } from '@/lib/read-meter-client';
 import { Capacitor } from '@capacitor/core';
 import { useAuth, useFirestore } from '../provider';
 import type { User } from '@/lib/types';
@@ -123,6 +124,7 @@ export function useUser(): UseUserResponse {
     const unsubscribe = onSnapshot(
       userDocRef,
       (docSnap) => {
+        meterSnapshot('users-self', docSnap);
         if (docSnap.exists()) {
           const userData = docSnap.data() as User;
           const merged = {

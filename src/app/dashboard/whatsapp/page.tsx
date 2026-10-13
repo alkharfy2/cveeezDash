@@ -1,5 +1,7 @@
 'use client';
 import { apiFetch } from '@/lib/api-client';
+import { meterSnapshot } from '@/lib/read-meter-client';
+import { listenRecentConversations, type FeedView } from '@/lib/inbox/feed-client';
 
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useUser, useFirestore } from '@/firebase';
@@ -69,6 +71,17 @@ function getStartOfYesterdayTimestamp(): Timestamp {
   return Timestamp.fromDate(yesterday);
 }
 
+/**
+ * The «newest conversations» lists come from the shared server feed (one Firestore listener for
+ * everyone — src/lib/inbox/feed-client.ts) showing exactly the window each client's own query
+ * used to fetch. The server window is 400 = LIST_LIMIT_DESKTOP. A month filter (null) still
+ * queries Firestore directly, and so does any channel whose feed gives up.
+ */
+function recentFeedView(isApp: boolean, monthFilter: string | null): FeedView | null {
+  if (isApp) return { limit: LIST_LIMIT_COMPACT, sinceMs: getStartOfYesterdayTimestamp().toMillis() };
+  return monthFilter ? null : { limit: LIST_LIMIT_DESKTOP };
+}
+
 // Cheap signature of the fields the chat panel actually renders from the
 // conversation doc. Used to skip setSelectedConv (and the resulting re-render
 // of the ~3000-line ChatPanel) when a snapshot carries no relevant change.
@@ -116,9 +129,14 @@ function convSignature(c: ConversationItem): string {
  */
 function applySnapshot(
   cache: Map<string, ConversationItem>,
-  snapshot: { docChanges: () => Array<{ type: string; doc: { id: string; data: () => unknown } }> },
+  snapshot: {
+    docChanges: () => Array<{ type: string; doc: { id: string; data: () => unknown } }>;
+    metadata: { fromCache: boolean; hasPendingWrites: boolean };
+  },
   channel: WhatsAppChannel,
 ): void {
+  // Every inbox list listener lands here, so this one call meters all of them.
+  meterSnapshot('conv-' + channel, snapshot);
   for (const change of snapshot.docChanges()) {
     if (change.type === 'removed') {
       cache.delete(change.doc.id);
@@ -460,18 +478,20 @@ export default function WhatsAppInboxPage() {
     // No includeMetadataChanges: we never read snapshot.metadata, and enabling
     // it doubled every local write into a pending + acknowledged snapshot, each
     // remapping ~1000 docs and re-rendering the list for no visible change.
-    const unsubRecent = onSnapshot(
-      recentQ,
-      (snapshot) => {
+    const unsubRecent = listenRecentConversations({
+      channel: 'cveeez',
+      query: recentQ,
+      view: recentFeedView(isApp, monthFilter),
+      next: (snapshot) => {
         applySnapshot(recentMap, snapshot, 'cveeez');
         merge();
         handleRecentSnapshot();
       },
-      (error) => {
+      error: (error) => {
         console.error('Error listening to conversations:', error);
         setConvsLoading(false);
-      }
-    );
+      },
+    });
 
     // Mobile-only: also subscribe to tagged conversations (purchased/completed) regardless of date
     let unsubTagged: (() => void) | null = null;
@@ -572,18 +592,20 @@ export default function WhatsAppInboxPage() {
       }
     };
 
-    const unsubRecent = onSnapshot(
-      recentQ,
-      (snapshot) => {
+    const unsubRecent = listenRecentConversations({
+      channel: 'promptmaster',
+      query: recentQ,
+      view: recentFeedView(isApp, monthFilter),
+      next: (snapshot) => {
         applySnapshot(recentSalesMap, snapshot, 'promptmaster');
         mergeSales();
         handleSalesSnapshot();
       },
-      (error) => {
+      error: (error) => {
         console.error('Error listening to sales conversations:', error);
         setSalesConvsLoading(false);
-      }
-    );
+      },
+    });
 
     let unsubTagged: (() => void) | null = null;
     if (isApp) {
@@ -655,9 +677,11 @@ export default function WhatsAppInboxPage() {
       }
     };
 
-    const unsub = onSnapshot(
-      recentQ,
-      (snapshot) => {
+    const unsub = listenRecentConversations({
+      channel: 'messenger',
+      query: recentQ,
+      view: recentFeedView(isApp, monthFilter),
+      next: (snapshot) => {
         applySnapshot(messengerMap, snapshot, 'messenger');
         const convs = Array.from(messengerMap.values())
           .sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
@@ -665,11 +689,11 @@ export default function WhatsAppInboxPage() {
         setMessengerConvsLoading(false);
         handleMessengerSnapshot(convs);
       },
-      (error) => {
+      error: (error) => {
         console.error('Error listening to messenger conversations:', error);
         setMessengerConvsLoading(false);
-      }
-    );
+      },
+    });
 
     return () => unsub();
   }, [firestore, monthFilter, userLoading]);
@@ -693,9 +717,11 @@ export default function WhatsAppInboxPage() {
     } else {
       recentQ = query(baseRef, orderBy('lastMessageAt', 'desc'), limit(LIST_LIMIT_DESKTOP));
     }
-    const unsub = onSnapshot(
-      recentQ,
-      (snapshot) => {
+    const unsub = listenRecentConversations({
+      channel: 'gateway',
+      query: recentQ,
+      view: recentFeedView(isApp, monthFilter),
+      next: (snapshot) => {
         applySnapshot(gatewayMap, snapshot, 'gateway');
         const convs = Array.from(gatewayMap.values())
           .sort((a, b) => (b.lastMessageAt?.seconds || 0) - (a.lastMessageAt?.seconds || 0));
@@ -723,11 +749,11 @@ export default function WhatsAppInboxPage() {
           }
         }
       },
-      (error) => {
+      error: (error) => {
         console.error('Error listening to gateway conversations:', error);
         setGatewayConvsLoading(false);
-      }
-    );
+      },
+    });
     return () => unsub();
   }, [firestore, monthFilter, userLoading]);
 

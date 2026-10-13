@@ -276,6 +276,13 @@ const sidebarChecks = [
     ]
   },
   {
+    "id": "read-meter",
+    "cap": "finance.accounting",
+    "roles": [
+      "admin"
+    ]
+  },
+  {
     "id": "notif-settings",
     "cap": "settings.notifications",
     "roles": [

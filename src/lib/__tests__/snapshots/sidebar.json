@@ -422,6 +422,16 @@
         ]
       },
       {
+        "id": "read-meter",
+        "label": "استهلاك القراءات",
+        "icon": "Activity",
+        "href": "/dashboard/read-meter",
+        "roles": [
+          "admin"
+        ],
+        "capability": "finance.accounting"
+      },
+      {
         "id": "notif-settings",
         "label": "sidebar.notif_settings",
         "icon": "Bell",

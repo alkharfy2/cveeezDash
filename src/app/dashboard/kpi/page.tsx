@@ -29,9 +29,11 @@ export default function KpiPage() {
   const [events, setEvents] = useState<ReplyEvent[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // A boolean, not the user object: a profile snapshot must not refetch the whole cycle.
+  const canViewTeam = can(user, 'kpi.viewTeam');
   useEffect(
     () => {
-      if (!can(user, 'kpi.viewTeam')) {
+      if (!canViewTeam) {
         return;
       }
       let live = true;
@@ -60,7 +62,7 @@ export default function KpiPage() {
         live = false;
       };
     },
-    [cycle, user]
+    [cycle, canViewTeam]
   );
   useEffect(
     () => {

@@ -30,8 +30,10 @@ export function TodayDashboard({ uid }: { uid: string }) {
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
+    let loadedAt = 0;
     setData(null); setError(false);
     async function load() {
+      loadedAt = Date.now();
       try {
         const response = await apiFetch('/api/today', { signal: controller.signal, cache: 'no-store' });
         if (!response.ok) throw new Error('today');
@@ -40,8 +42,12 @@ export function TodayDashboard({ uid }: { uid: string }) {
       } catch { if (!controller.signal.aborted) setError(true); }
     }
     void load();
-    const interval = setInterval(() => void load(), 60000);
-    return () => { controller.abort(); clearInterval(interval); };
+    // Every refresh costs server-side Firestore reads, and a home tab left open in the background
+    // kept refreshing all day. Poll only while visible; coming back refreshes if a minute has passed.
+    const interval = setInterval(() => { if (document.visibilityState === 'visible') void load(); }, 60000);
+    const onVisible = () => { if (document.visibilityState === 'visible' && Date.now() - loadedAt >= 60000) void load(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => { controller.abort(); clearInterval(interval); document.removeEventListener('visibilitychange', onVisible); };
   }, [uid, retry]);
   const failed = (source: string) => data?.sources?.[source]?.available === false;
   const team = data?.scope === 'team';

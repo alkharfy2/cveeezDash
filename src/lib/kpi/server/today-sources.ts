@@ -8,6 +8,7 @@ import { boundedPages } from './bounded-pages';
 import { aggregateToday, type TodayDaily, type Decision, type TodayPayload, type SourceAvailability } from '../today-aggregations';
 import { todayScope } from './today-api';
 import { getLivePresenceSnapshot, type LivePresenceSnapshot } from '../../moderators/live-snapshot';
+import { createTodayLiveSources, type LiveRows, type TodayLiveSources } from './today-live-sources';
 import { classifyTodayPresence } from '../../moderators/presence-classify';
 
 // Catch at the source boundary so one failed query cannot reject the screen.
@@ -43,14 +44,16 @@ export function phoneVariants(raw: unknown): string[] {
 }
 
 // Read full cycle evidence so a daily/personal projection retains suspicious pairs.
-async function loadMoney(db: Firestore, load: Load, cycle: Bounds, day: Bounds, uid?: string) {
+async function loadMoney(db: Firestore, load: Load, cycle: Bounds, day: Bounds, uid?: string, live?: TodayLiveSources) {
+  const key = cycleKeyFor(cycle.startMs);
   const [tasks, orders, reviews] = await Promise.all([
-    load('tasks', () => boundedPages(db.collection('tasks').where('createdAt', '>=', new Date(cycle.startMs)).where('createdAt', '<', new Date(cycle.endMs))
+    load<LiveRows | null>('tasks', () => live ? live.tasks(key) : boundedPages(db.collection('tasks').where('createdAt', '>=', new Date(cycle.startMs)).where('createdAt', '<', new Date(cycle.endMs))
       .orderBy('createdAt', 'desc').orderBy(FieldPath.documentId(), 'desc'), TEAM_MONEY_CAP, 'المبيعات تجاوزت حد القراءة'), null),
-    load('orders', () => boundedPages(db.collection('orders').where('updatedAt', '>=', new Date(cycle.startMs))
+    load<LiveRows | null>('orders', () => live ? live.orders(key) : boundedPages(db.collection('orders').where('updatedAt', '>=', new Date(cycle.startMs))
       .orderBy('updatedAt').orderBy(FieldPath.documentId()), TEAM_MONEY_CAP, 'الطلبات تجاوزت حد القراءة'), null),
     load('saleReviews', async () => {
-      const rows = await db.collection('kpi_sale_reviews').where('cycleKey', '==', cycleKeyFor(cycle.startMs)).limit(20001).get();
+      if (live) return live.saleReviews(key);
+      const rows = await db.collection('kpi_sale_reviews').where('cycleKey', '==', key).limit(20001).get();
       if (rows.docs.length > 20000) throw new RangeError('مراجعات المبيعات تجاوزت حد القراءة');
       return rows.docs.map(d => d.data() as SaleReview);
     }, null),
@@ -66,8 +69,17 @@ async function loadMoney(db: Firestore, load: Load, cycle: Bounds, day: Bounds, 
 }
 // 50 accounts × 7 days × 5, plus team rows.
 const DAILY_CAP = 2000;
+/** Production wiring (see /api/today): one shared set of live listeners per server process. */
+let liveSources: { db: Firestore; sources: TodayLiveSources } | null = null;
+export function todayLiveSources(db: Firestore): TodayLiveSources {
+  if (liveSources?.db !== db) liveSources = { db, sources: createTodayLiveSources(db, { money: TEAM_MONEY_CAP, statements: TEAM_READ_CAP, daily: DAILY_CAP }) };
+  return liveSources.sources;
+}
+
 export async function loadToday(db: Firestore, viewer: Operator, now: number, deps: {
   snapshot?: () => Promise<LivePresenceSnapshot>;
+  /** Shared live listeners instead of re-reading the cycle per request. Tests omit it. */
+  live?: TodayLiveSources;
 } = {}): Promise<TodayPayload & { sources: Record<string, SourceAvailability> }> {
   const { sources, load } = createTodaySourceLoader();
   const scope = todayScope(viewer), team = scope === 'team';
@@ -101,10 +113,12 @@ export async function loadToday(db: Firestore, viewer: Operator, now: number, de
   if (uid) daily = daily.where('uid', '==', uid);
   const todayBounds = { startMs: businessStartOfDayMsForYmd(today), endMs: businessStartOfDayMsForYmd(nextYmd(today)) };
   const statements = db.collection('payroll_statements').where('cycleKey', '==', cycle);
+  const live = deps.live;
   const [days, money, cards, snapshot, openTasks, pendingSwaps] = await Promise.all([
-    load('daily', () => daily.limit(DAILY_CAP + 1).get(), null),
-    loadMoney(db, load, bounds, todayBounds, uid),
-    load('scores', () => statements.limit(TEAM_READ_CAP + 1).get(), null),
+    // Personal scope stays a direct read: it is the viewer's own 7 rows.
+    load<LiveRows | null>('daily', () => live && !uid ? live.teamDaily(nextYmd(today, -6), today) : daily.limit(DAILY_CAP + 1).get(), null),
+    loadMoney(db, load, bounds, todayBounds, uid, live),
+    load<LiveRows | null>('scores', () => live ? live.statements(cycle) : statements.limit(TEAM_READ_CAP + 1).get(), null),
     team ? load<LivePresenceSnapshot | null>('people', deps.snapshot ?? getLivePresenceSnapshot, null) : Promise.resolve(null),
     uid ? load('openTasks', () => count(db.collection('tasks').where('moderatorId', '==', uid)
       .where('status', 'in', ['new', 'in_progress', 'revision']).where('dueDate', '<=', new Date(todayBounds.endMs - 1))), 0) : Promise.resolve(0),

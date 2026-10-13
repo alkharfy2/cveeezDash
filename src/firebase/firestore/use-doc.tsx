@@ -8,6 +8,7 @@ import {
   FirestoreError,
   DocumentSnapshot,
 } from 'firebase/firestore';
+import { collectionLabel, meterSnapshot } from '@/lib/read-meter-client';
 
 interface UseDocResponse<T> {
   data: T | null;
@@ -30,10 +31,12 @@ export function useDoc<T>(ref: DocumentReference | null): UseDocResponse<T> {
     }
 
     setLoading(true);
+    const label = collectionLabel(ref);
     const unsubscribe = onSnapshot(
       ref,
       { includeMetadataChanges: true },
       (docSnap: DocumentSnapshot<DocumentData>) => {
+        meterSnapshot(label, docSnap);
         if (docSnap.exists()) {
           setData({ id: docSnap.id, ...docSnap.data() } as T);
         } else {

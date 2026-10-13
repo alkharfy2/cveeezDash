@@ -58,10 +58,14 @@ export default function DashboardPage() {
   const { user, loading: userLoading } = useUser();
   const firestore = useFirestore();
 
+  // Keyed on the uid, not the user object: the profile snapshot replaces that object right after
+  // the cached one, which re-subscribed this doc, flashed the skeleton and remounted every
+  // dashboard below (their listeners and the Today fetch) on each visit.
+  const uid = user?.uid;
   const userProfileRef = useMemo(() => {
-    if (!firestore || !user) return null;
-    return doc(firestore, 'users', user.uid) as DocumentReference<User>;
-  }, [firestore, user]);
+    if (!firestore || !uid) return null;
+    return doc(firestore, 'users', uid) as DocumentReference<User>;
+  }, [firestore, uid]);
 
   const { data: userProfile, loading: profileLoading } = useDoc<User>(userProfileRef);
 

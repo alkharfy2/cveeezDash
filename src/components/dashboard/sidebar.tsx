@@ -32,6 +32,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { getAuth, signOut } from "firebase/auth";
 import { useFirebaseApp, useUser, useFirestore } from "@/firebase";
 import { collection, query, where, onSnapshot, limit, orderBy } from "firebase/firestore";
+import { meterSnapshot } from "@/lib/read-meter-client";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useQuickCreate } from "@/contexts/QuickCreateContext";
@@ -121,6 +122,7 @@ const SIDEBAR_SECTIONS: SidebarSection[] = [
     { id: 'users',      label: 'nav.users',       icon: Users,     href: '/dashboard/users',      roles: ['admin'] },
     { id: 'funnel',     label: 'sidebar.funnel',   icon: Workflow,  href: '/dashboard/settings/funnel', roles: ['admin'] },
     { id: 'wa-settings', label: 'sidebar.wa_settings', icon: Settings, href: '/dashboard/whatsapp/settings', roles: ['admin'] },
+    { id: 'read-meter', label: 'استهلاك القراءات', icon: Activity, href: '/dashboard/read-meter', roles: ['admin'], capability: 'finance.accounting' },
     { id: 'notif-settings', label: 'sidebar.notif_settings', icon: Bell,  href: '/dashboard/settings/notifications', roles: ALL },
     { id: 'profile',        label: 'nav.profile',           icon: User,  href: '/dashboard/profile',                roles: ALL },
   ] },
@@ -188,6 +190,7 @@ export function DashboardSidebar() {
     );
 
     const unsubscribe = onSnapshot(q, (snapshot) => {
+      meterSnapshot('sidebar-unread-cveeez', snapshot);
       const totalUnread = snapshot.docs.reduce((sum, doc) => {
         const data = doc.data();
         return sum + (data.unreadCount || 0);
@@ -227,6 +230,7 @@ export function DashboardSidebar() {
     );
 
     const unsubscribe = onSnapshot(q, (snapshot) => {
+      meterSnapshot('sidebar-unread-promptmaster', snapshot);
       const totalUnread = snapshot.docs.reduce((sum, doc) => {
         const data = doc.data();
         return sum + (data.unreadCount || 0);

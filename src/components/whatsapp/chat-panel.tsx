@@ -2,6 +2,7 @@
 import { resolveRegistryBrand, resolveChatFeatures } from '@/lib/brands/registry';
 import { conversationBrand } from '@/lib/whatsapp/brand-access';
 import { apiFetch } from '@/lib/api-client';
+import { meterSnapshot } from '@/lib/read-meter-client';
 
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
@@ -560,6 +561,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
     const unsubscribe = onSnapshot(
       q,
       (snapshot) => {
+        meterSnapshot(chConfig.messagesCollection, snapshot);
         const msgs = snapshot.docs.map((doc) => ({
           id: doc.id,
           ...doc.data(),

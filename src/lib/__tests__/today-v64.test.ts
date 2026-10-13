@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { classifyTodayPresence } from '../moderators/presence-classify';
 import { aggregateToday, feminineOrdinal, forecastCollected, rankScores, rankTodayStatements, todayMetrics } from '../kpi/today-aggregations';
-import { loadToday } from '../kpi/server/today-sources';
+import { loadToday, todayLiveSources } from '../kpi/server/today-sources';
 import { createTodayHandler } from '../kpi/server/today-api';
 import { cycleKeyFor, workingDays } from '../kpi/cycle';
 import { businessStartOfDayMsForYmd } from '../tz';
@@ -134,6 +134,12 @@ async function main() {
       where: (...filter: unknown[]) => make([...state.filters, filter]),
       orderBy: (...order: unknown[]) => make(state.filters, [...state.order, order]),
       limit: (limit: number) => make(state.filters, state.order, limit),
+      // Live listener for the shared Today sources: the whole (limited) result arrives as 'added'.
+      onSnapshot: (next: (snap: unknown) => void) => {
+        const rows = results().slice(0, state.limit ?? Infinity);
+        next({ docChanges: () => rows.map((d, i) => ({ type: 'added', doc: { id: String(i), data: () => d } })) });
+        return () => {};
+      },
       count: () => ({ get: async () => { record(true); return { data: () => ({ count: results().length }) }; } }),
       aggregate: () => ({ get: async () => { record(true); return { data: () => ({ paid: results().reduce((sum, d) => sum + (d.financialPaid ?? 0), 0) }) }; } }),
       doc: () => ({ get: async () => { record(); return { exists: false }; } }),
@@ -173,6 +179,14 @@ async function main() {
   assert.equal(stripReads.length, 1);
   assert.equal(stripReads[0].limit, 500);
   assert.equal(reads.filter(r => r.collection === 'orders' && !r.count).length, 1, 'orders must be reused by strip');
+  // Production wiring: shared live listeners must render exactly what direct reads render.
+  const live = todayLiveSources(db as never);
+  reads.length = 0;
+  assert.deepEqual(await loadToday(db as never, viewer, now, { ...deps, live }), own, 'live sources = direct reads (personal)');
+  assert.deepEqual(await loadToday(db as never, admin, now, { ...deps, live }), loadedTeam, 'live sources = direct reads (team)');
+  assert.ok(!reads.some(r => !r.count && ['tasks', 'orders', 'kpi_sale_reviews', 'payroll_statements'].includes(r.collection)
+    && !r.filters.some(f => f[0] === 'moderatorId' || f[0] === 'status')), 'live path must not re-read the cycle per request');
+  assert.ok(!reads.some(r => r.collection === 'kpi_daily' && !r.filters.some(f => f[0] === 'uid')), 'team daily comes from the live window');
   stripOverflow = true;
   const capped = await loadToday(db as never, admin, now, deps);
   assert.ok(capped.team?.strip.every(s => s.sales === null));

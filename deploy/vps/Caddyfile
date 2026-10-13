@@ -4,7 +4,10 @@
 # until then Caddy just retries quietly.
 
 {$DASH_DOMAIN:dash.cveeez.net} {
-	encode zstd gzip
+	# The inbox stream (Server-Sent Events) must reach the browser event by event; compressing it
+	# would hold events in the encoder's buffer. Everything else is compressed as before.
+	@compressible not path /api/inbox/stream
+	encode @compressible zstd gzip
 
 	# Access log = the inbound audit trail (Meta/WAHA/Kashier webhooks: who
 	# called, status, latency) — Vercel's Observability tab, at home.

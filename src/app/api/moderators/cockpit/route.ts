@@ -14,13 +14,14 @@ export const maxDuration = 60;
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 // كاش في الذاكرة لكل شهر: الصفحة بتطلب الشهر الحالي + اللي قبله في كل فتح، والتجميع
-// ~5 ثواني وآلاف القراءات. الشهر الجاري بيتغيّر → 60 ثانية؛ الشهور اللي فاتت 10 دقايق.
-// per-instance على Vercel (مش مشترك) — يعني في أسوأ الأحوال بيتحسب مرة لكل instance.
+// ~5 ثواني وآلاف القراءات. الشهر الجاري 5 دقايق؛ الشهور اللي فاتت ساعة (أرقامها شبه ثابتة).
+// زرار التحديث في الصفحة بيبعت fresh=1 فبيتخطى الكاش لما حد عايز رقم اللحظة.
+// (أكتوبر 2026: كانت 60 ثانية/10 دقايق — كل فتحة بعد دقيقة كانت بتعيد قراءة الشهر كله.)
 const cache = new Map<string, { at: number; data: CockpitResponse }>();
 const inFlight = new Map<string, Promise<CockpitResponse>>();
 let settingsRevision = 0;
-const TTL_CURRENT_MS = 60_000;
-const TTL_PAST_MS = 10 * 60_000;
+const TTL_CURRENT_MS = 5 * 60_000;
+const TTL_PAST_MS = 60 * 60_000;
 
 export async function GET(request: NextRequest) {
   const op = await requireCapability(request, 'performance.viewTeam');

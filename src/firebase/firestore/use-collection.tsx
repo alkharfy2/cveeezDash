@@ -8,6 +8,7 @@ import {
   FirestoreError,
   QuerySnapshot,
 } from 'firebase/firestore';
+import { collectionLabel, meterSnapshot } from '@/lib/read-meter-client';
 
 interface UseCollectionResponse<T> {
   data: T[] | null;
@@ -30,10 +31,12 @@ export function useCollection<T>(q: Query | null): UseCollectionResponse<T> {
     }
 
     setLoading(true);
+    const label = collectionLabel(q);
     const unsubscribe = onSnapshot(
       q,
       { includeMetadataChanges: true },
       (querySnapshot: QuerySnapshot<DocumentData>) => {
+        meterSnapshot(label, querySnapshot);
         const items: T[] = [];
         querySnapshot.forEach((doc) => {
           items.push({ id: doc.id, ...doc.data() } as T);
