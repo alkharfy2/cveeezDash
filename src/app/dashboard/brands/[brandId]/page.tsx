@@ -11,10 +11,11 @@ import { resolveRegistryBrand, activeBrands } from '@/lib/brands/registry';
 import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
 import type { OrderBrand } from '@/lib/orders/brand-forms';
 import type { aggregateDashboard, aggregateServiceMix } from '@/lib/orders/dashboard';
+import { optionsText } from '@/lib/orders/attributes';
 import { AdsPerformanceSection } from '@/components/brands/ads-performance-section';
 type Metrics = ReturnType<typeof aggregateDashboard>;
 type Mix = ReturnType<typeof aggregateServiceMix>;
-type Dashboard = { current: Metrics; previous: Metrics; lowStock: { id: string; itemId: string; color: string; size: string; qty: number }[]; services?: { current: Mix; previous: Mix; incomplete: boolean } | null };
+type Dashboard = { current: Metrics; previous: Metrics; lowStock: { id: string; itemId: string; itemName?: string; options?: { label: string; value: string }[]; unit?: string; color?: string; size?: string; qty: number }[]; services?: { current: Mix; previous: Mix; incomplete: boolean } | null };
 export default function BrandPage() {
   const registry = useBrandRegistry();
   const { brandId } = useParams<{ brandId: string }>();
@@ -55,7 +56,7 @@ export default function BrandPage() {
         { header: 'الصنف', cell: r => r.name }, { header: 'الكمية', cell: r => r.qty }, { header: 'القيمة', cell: r => <MoneyText amount={r.value} /> }
       ]} /></Section>
       <Section title="المخزون المنخفض"><DataTable loading={false} emptyState={<GridEmptyState icon={GridInbox} title="لا توجد بيانات" description="البيانات المطابقة تظهر هنا." />} data={data.lowStock} rowKey={r => r.id} columns={[
-        { header: 'الصنف', cell: r => r.itemId }, { header: 'اللون', cell: r => r.color }, { header: 'المقاس', cell: r => r.size }, { header: 'الكمية', cell: r => r.qty }
+        { header: 'الصنف', cell: r => r.itemName || r.itemId }, { header: 'المواصفات', cell: r => optionsText(r.options) || [r.color, r.size].filter(Boolean).join(' / ') || '—' }, { header: 'الكمية', cell: r => r.unit ? r.qty + ' ' + r.unit : r.qty }
       ]} /></Section>
     </>}
   </main>;

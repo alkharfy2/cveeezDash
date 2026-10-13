@@ -1,9 +1,11 @@
 import { can } from '@/lib/access/capabilities';
-import { createUnifiedItem, updateUnifiedItem, archiveUnifiedItem, UnifiedCatalogError } from '../../catalog/unified-catalog';
+import { createUnifiedItem, updateUnifiedItem, archiveUnifiedItem, adoptUnifiedFolder, UnifiedCatalogError } from '../../catalog/unified-catalog';
 import { listMediaLibrary } from '../../media-library';
 import { getAdminDb } from '@/lib/firebase-admin';
 import type { Operator } from '@/lib/api-auth';
-import { catalogItemSchema, type CatalogItem } from '../catalog';
+import { catalogItemSchema, normalizeCatalogItem, type CatalogItem } from '../catalog';
+import { applyTemplate } from '../attributes';
+import { loadBrandAttributes } from './attributes-store';
 import { getBrandRegistry } from '../../brands/server';
 import { ApiError, serialize, validId } from './common';
 import { brandAccess } from './brand-common';
@@ -17,7 +19,7 @@ export async function listCatalog(brand: string, op: Operator, all = false) {
     snap = await collection.startAfter(snap.docs[snap.size - 1]).limit(500).get();
     docs.push(...snap.docs);
   }
-  const items = docs.map(d => ({ id: d.id, ...serialize(d.data()) } as CatalogItem)).filter(i => all && can(op.access ?? op, 'catalog.manage') || i.active && !i.archivedAt).sort((a,b) => a.sortOrder - b.sortOrder);
+  const items = docs.map(d => normalizeCatalogItem({ id: d.id, ...serialize(d.data()) }) as CatalogItem).filter(i => all && can(op.access ?? op, 'catalog.manage') || i.active && !i.archivedAt).sort((a,b) => a.sortOrder - b.sortOrder);
   return Promise.all(items.map(async item => {
     // Bounded: the list shows thumbnails and an order snapshots the first image; the folder doc has the real count.
     const media = item.archivedAt ? [] : await listMediaLibrary(brand, item.id, { limit: CATALOG_IMAGES_PER_ITEM });
@@ -31,9 +33,14 @@ export async function listCatalog(brand: string, op: Operator, all = false) {
 }
 export async function saveCatalogItem(brand: string, id: string | undefined, raw: unknown, op: Operator) {
   await brandAccess(brand, op, 'catalog.manage');
-  const data = catalogItemSchema.parse(raw);
-  if (data.kind !== (await getBrandRegistry()).find(b => b.id === brand)!.kind) throw new ApiError('نوع الصنف لا يطابق البراند');
+  const parsed = catalogItemSchema.parse(raw);
+  if (parsed.kind !== (await getBrandRegistry()).find(b => b.id === brand)!.kind) throw new ApiError('نوع الصنف لا يطابق البراند');
+  let data;
+  try { data = parsed.kind === 'product' ? { ...parsed, ...applyTemplate(await loadBrandAttributes(brand), parsed) } : parsed; }
+  catch (e) { throw e instanceof ApiError ? e : new ApiError((e as Error).message); }
   try {
+    // A photo folder without commerce data becomes an item under the same id; its photos stay put.
+    if (id && (raw as { adopt?: unknown })?.adopt === true) return await adoptUnifiedFolder(brand, validId(id), { ...data, images: [] }, op);
     if (!id) return await createUnifiedItem(brand, { ...data, images: [] }, op);
     const { images: _legacyImages, ...patch } = data;
     await updateUnifiedItem(brand, validId(id), patch, op);

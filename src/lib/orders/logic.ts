@@ -39,9 +39,15 @@ export const createOrderSchema = (resolve: (id: string) => Brand = resolveRegist
   items: z.array(z.object({
     catalogItemId: optionalText,
     name: text,
+    /** Template variant values by property id; the server re-derives the snapshots below from it. */
+    variant: z.record(z.string().trim().max(100)).optional(),
+    options: z.array(z.object({ label: z.string().max(100), value: z.string().max(100) })).max(10).optional(),
+    unit: z.string().trim().max(30).optional(),
+    /** Free-text orders (brand without a catalog) and orders saved before the template. */
     color: optionalText,
     size: optionalText,
-    qty: z.number().int().positive().max(10000),
+    // Up to 3 decimals for items sold by weight; the item's unit decides whether fractions are allowed.
+    qty: z.number().positive().max(10000).refine(n => Math.abs(n * 1000 - Math.round(n * 1000)) < 1e-6, 'الكمية بحد أقصى 3 أرقام عشرية'),
     unitPrice: money,
     imageUrl: url
   })).max(100).optional(),
@@ -186,9 +192,10 @@ export function answersSnapshot(o: OrderInput, form?: BrandForm, resolve: (id: s
     add(label, o.customer[key as keyof typeof o.customer]);
   o.items?.forEach((i, n) => {
     add('الصنف ' + (n + 1), i.name);
+    for (const option of i.options || []) add(option.label, option.value);
     add('اللون', i.color);
     add('المقاس', i.size);
-    add('الكمية', i.qty);
+    add('الكمية', i.unit ? i.qty + ' ' + i.unit : i.qty);
     add('سعر الوحدة', i.unitPrice);
     add('صورة الصنف', i.imageUrl);
   });

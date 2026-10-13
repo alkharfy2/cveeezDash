@@ -82,6 +82,8 @@ type Detail = {
   };
   items?: {
     name: string;
+    options?: { label: string; value: string }[];
+    unit?: string;
     color?: string;
     size?: string;
     qty: number;
@@ -390,12 +392,14 @@ export function OrderDetailSheet({ id, onClose, onChanged }: {
               {item.imageUrl ? <Thumb url={item.imageUrl} label={'صورة الموديل — ' + item.name} onOpen={() => open(item.imageUrl!)} className="h-24 w-24 sm:h-32 sm:w-32" /> : <NoImage label="بدون صورة" className="h-24 w-24 sm:h-32 sm:w-32" />}
               <div className="min-w-0 flex-1 space-y-2">
                 <p className="font-semibold leading-snug">{item.name}</p>
-                {(item.color || item.size) && <div className="flex flex-wrap gap-1.5 text-xs">
-                  {item.color && <span className="rounded-full bg-surface-muted px-2.5 py-1">اللون: <strong>{item.color}</strong></span>}
-                  {item.size && <span className="rounded-full bg-surface-muted px-2.5 py-1">المقاس: <strong>{item.size}</strong></span>}
-                </div>}
+                {(() => {
+                  const specs = [...(item.options || []), ...(item.color ? [{ label: 'اللون', value: item.color }] : []), ...(item.size ? [{ label: 'المقاس', value: item.size }] : [])];
+                  return !!specs.length && <div className="flex flex-wrap gap-1.5 text-xs">
+                    {specs.map(o => <span key={o.label} className="rounded-full bg-surface-muted px-2.5 py-1">{o.label}: <strong>{o.value}</strong></span>)}
+                  </div>;
+                })()}
                 <p className="text-sm text-text-muted">
-                  <bdi>{item.qty}</bdi> × <MoneyText amount={item.unitPrice} /> = <strong className="text-text"><MoneyText amount={Math.round(item.qty * item.unitPrice * 100) / 100} /></strong>
+                  <bdi>{item.qty}{item.unit ? ' ' + item.unit : ''}</bdi> × <MoneyText amount={item.unitPrice} /> = <strong className="text-text"><MoneyText amount={Math.round(item.qty * item.unitPrice * 100) / 100} /></strong>
                 </p>
               </div>
             </li>)}

@@ -15,7 +15,9 @@ export function unifiedCatalogDependencies(db: Firestore = getAdminDb(), kind: U
     get: async path => (await db.doc(path).get()).data(),
     transaction: work => db.runTransaction(tx => work({
       get: async path => (await tx.get(db.doc(path))).data(),
-      set: (path, data) => { tx.set(db.doc(path), data, { merge: true }); },
+      // Shallow merge: each written field is replaced whole (a map like an item's `variants` must lose
+      // removed keys); fields not written are kept.
+      set: (path, data) => { tx.set(db.doc(path), data, { mergeFields: Object.keys(data) }); },
     })),
     page: async (collection, field, value, after) => {
       let query: FirebaseFirestore.Query = db.collection(collection);

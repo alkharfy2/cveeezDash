@@ -4,6 +4,8 @@ import { orderPaymentReceipts } from '@/lib/money/server/order-receipts';
 import { getBrandForm } from './form-store';
 import { listCatalog } from './catalog-store';
 import { validateCatalogSelection } from '../catalog';
+import { cleanVariant, unitOf, variantImage, variantOptions } from '../attributes';
+import { loadBrandAttributes } from './attributes-store';
 import { validateCustomAnswers } from '../forms';
 import { orderStock } from './inventory-store';
 import { randomUUID } from 'node:crypto';
@@ -64,7 +66,7 @@ export async function createOrder(raw: unknown, op: Operator) {
     assertBrand(user, o.conversation.brandId);
   }
   const form = await getBrandForm(o.brandId, op);
-  const catalog = await listCatalog(o.brandId, op);
+  const [catalog, template] = await Promise.all([listCatalog(o.brandId, op), brand.kind === 'product' ? loadBrandAttributes(o.brandId) : undefined]);
   try {
     if (form) {
       if (o.formVersion !== form.version) throw new Error('الفورم تغير، أعد فتح الطلب');
@@ -72,12 +74,17 @@ export async function createOrder(raw: unknown, op: Operator) {
     } else if (o.formVersion || Object.keys(o.customAnswers || {}).length) throw new Error('الفورم غير موجود');
     if (catalog.length || o.items?.some(i => i.catalogItemId) || o.serviceCatalogItemId) {
       const selected = o.items || [{ catalogItemId: o.serviceCatalogItemId, qty: 1, unitPrice: o.price! }];
-      validateCatalogSelection(selected, catalog, o.discount);
+      validateCatalogSelection(selected, catalog, o.discount, template);
       if (o.items) for (const item of o.items) {
         const model = catalog.find(c => c.id === item.catalogItemId)!;
         item.unitPrice = model.price;
         item.name = model.name;
-        item.imageUrl = model.images[0];
+        item.variant = cleanVariant(item.variant);
+        // Snapshots: the order keeps its labels and unit if the template changes later.
+        item.options = variantOptions(template!, item.variant);
+        item.unit = unitOf(template!, model.unit).label;
+        delete item.color; delete item.size;
+        item.imageUrl = variantImage(template!, model, item.variant) || model.images[0];
       }
       if (o.service) {
         const model = catalog.find(c => c.id === o.serviceCatalogItemId)!;
@@ -85,6 +92,8 @@ export async function createOrder(raw: unknown, op: Operator) {
         o.service.packageName = model.name;
       }
     }
+    // Without a catalog nothing can vouch for variant snapshots; free-text colour/size stay as typed.
+    else for (const item of o.items || []) { delete item.variant; delete item.options; delete item.unit; }
   } catch(e) { throw new ApiError((e as Error).message); }
   let amounts;
   try {

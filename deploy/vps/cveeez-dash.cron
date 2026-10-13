@@ -83,3 +83,7 @@ RUN=/opt/cveeez-dash/cron.sh
 17 * * * * root $RUN /api/cron/kpi-processor
 
 10 23 * * * root $RUN /api/cron/ledger-reconcile
+
+# Stock expiry digest (owner decision 13-Oct): bell + push to admins at 05:30 UTC (07:30/08:30 Cairo) for stock
+# whose nearest expiry is inside the brand's window. No-op until a brand marks a batch date as its expiry.
+30 5 * * *    root $RUN /api/cron/inventory-expiry

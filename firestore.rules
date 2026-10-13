@@ -1025,6 +1025,7 @@ service cloud.firestore {
     }
     match /brand_catalog/{docId}/{document=**} { allow read, write: if false; }
     match /brand_forms/{docId}/{document=**} { allow read, write: if false; }
+    match /brand_attributes/{docId} { allow read, write: if false; }
     match /inventory/{docId} { allow read, write: if false; }
     match /inventory_movements/{docId} { allow read, write: if false; }
     match /service_credentials/{docId} { allow read, write: if false; }

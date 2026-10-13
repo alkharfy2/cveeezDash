@@ -9,47 +9,45 @@ import { EmptyState as GridEmptyState, StateViews } from '@/components/ds';
 import { Inbox as GridInbox } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { apiFetch } from '@/lib/api-client';
 import { UnifiedCatalog } from './unified-catalog';
+import { InventoryPanel } from './inventory-panel';
+import { NativeSelect } from './fields';
 import { useBrandRegistryState } from '@/lib/brands/use-brand-registry';
 import type { OrderBrand } from '@/lib/orders/brand-forms';
-import { type CatalogItem } from '@/lib/orders/catalog';
 import { type BrandForm } from '@/lib/orders/forms';
 type Resource = 'catalog' | 'forms' | 'inventory';
-type Stock = { id: string; itemId: string; color: string; size: string; qty: number; updatedAt: string };
 const titles = { catalog: 'الكتالوج', forms: 'أسئلة الطلب', inventory: 'المخزون' };
 export function BrandAdmin({ resource }: { resource: Resource }) {
   const { brands: registry, loaded: registryLoaded } = useBrandRegistryState();
   const { user } = useUser();
   const [brand, setBrand] = useState<OrderBrand>(() => typeof window === 'undefined' ? 'promptmaster' : new URLSearchParams(window.location.search).get('brand') || 'promptmaster');
-  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
-  const [stock, setStock] = useState<Stock[]>([]);
   const [form, setForm] = useState<BrandForm>({ version: 1, questions: [] });
-  const [low, setLow] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [optionsText, setOptionsText] = useState<Record<string, string>>({});
-  const [adjust, setAdjust] = useState<{ itemId: string; color: string; size: string; delta: number; reason: 'restock' | 'adjust'; note: string } | null>(null);
   const load = useCallback(async () => {
     if (!(resource === 'forms' ? user?.role === 'admin' : can(user, resource + '.manage'))) return;
-    if (resource === 'catalog') return;
+    // Catalog and inventory load inside their own panels (keyed by brand).
+    if (resource !== 'forms') return;
     setBusy(true);
     setError('');
     try {
-      const responses = await Promise.all([apiFetch('/api/brands/' + brand + '/catalog?all=1'), apiFetch('/api/brands/' + brand + '/' + resource + '?all=1&low=' + (low ? '1' : '0'))]);
-      const data = await Promise.all(responses.map(r => r.json()));
-      if (responses.some(r => !r.ok)) throw new Error(data.find((_,i) => !responses[i].ok)?.error);
-      setCatalog(data[0].items);
-      if (resource === 'forms') {
-        const nextForm = data[1].form || { version: 1, questions: [] };
-        setForm(nextForm);
-        setOptionsText(Object.fromEntries(nextForm.questions.map((q: BrandForm['questions'][number]) => [q.id, q.options?.join('، ') || ''])));
-      }
-      if (resource === 'inventory') setStock(data[1].inventory);
+      const response = await apiFetch('/api/brands/' + brand + '/forms?all=1');
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      const nextForm = data.form || { version: 1, questions: [] };
+      setForm(nextForm);
+      setOptionsText(Object.fromEntries(nextForm.questions.map((q: BrandForm['questions'][number]) => [q.id, q.options?.join('، ') || ''])));
     } catch(e) { setError((e as Error).message); } finally { setBusy(false); }
-  }, [user, brand, resource, low]);
-  useEffect(() => { setAdjust(null); void load(); }, [load]);
+  }, [user, brand, resource]);
+  useEffect(() => { void load(); }, [load]);
+  // Stock exists only for product brands; the default brand is a service brand.
+  const productBrand = registry.some(b => b.id === brand && b.kind === 'product');
+  useEffect(() => {
+    const first = registry.find(b => b.kind === 'product');
+    if (resource === 'inventory' && registryLoaded && first && !productBrand) setBrand(first.id as OrderBrand);
+  }, [resource, registryLoaded, registry, productBrand]);
   async function save(data: unknown) {
     setBusy(true);
     setError('');
@@ -57,7 +55,7 @@ export function BrandAdmin({ resource }: { resource: Resource }) {
       const r = await apiFetch('/api/brands/' + brand + '/' + resource, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
       const result = await r.json();
       if (!r.ok) throw new Error(result.error);
-      setAdjust(null); await load();
+      await load();
     } catch(e) { setError((e as Error).message); } finally { setBusy(false); }
   }
 
@@ -65,7 +63,7 @@ export function BrandAdmin({ resource }: { resource: Resource }) {
   if (!(resource === 'forms' ? user?.role === 'admin' : can(user, resource + '.manage'))) return <Unauthorized />;
   return <main dir="rtl" className="p-6 space-y-5 text-text">
     <PageHeader title={titles[resource]} actions={<div className="flex gap-3">{(['catalog','forms','inventory'] as const).map(r => <Link key={r} href={'/dashboard/brands/' + r}>{titles[r]}</Link>)}</div>} />
-    <FilterBar><label>البراند<select className="block border border-border bg-surface p-2" disabled={busy} value={brand} onChange={e => setBrand(e.target.value as OrderBrand)}>{registry.map(b => [b.id, b] as const).map(([id,b]) => <option key={id} value={id}>{b.label}</option>)}</select></label>{resource === 'inventory' && <label><input type="checkbox" checked={low} onChange={e => setLow(e.target.checked)} /> مخزون منخفض (٥ أو أقل)</label>}</FilterBar>
+    <FilterBar><label className="block min-w-56 space-y-1 text-sm"><span className="font-medium">البراند</span><NativeSelect disabled={busy} value={brand} onChange={e => setBrand(e.target.value as OrderBrand)}>{(resource === 'inventory' ? registry.filter(b => b.kind === 'product') : registry).map(b => <option key={b.id} value={b.id}>{b.label}</option>)}</NativeSelect></label></FilterBar>
     <StateViews error={error} />
     {resource === 'catalog' && <UnifiedCatalog key={brand} brand={brand} />}
     {resource === 'forms' && <Section title={'أسئلة الطلب — النسخة ' + form.version}>
@@ -83,21 +81,6 @@ export function BrandAdmin({ resource }: { resource: Resource }) {
       <Button disabled={busy || !registryLoaded || !registry.some(b => b.id === brand)} onClick={() => setForm(f => ({ ...f, questions: [...f.questions, { id: crypto.randomUUID(), label: '', type: 'text', required: false }] }))}>إضافة سؤال</Button>
       <Button disabled={busy} onClick={() => save({ ...form, questions: form.questions.map(q => q.type === 'choice' ? { ...q, options: splitOptions(optionsText[q.id] ?? q.options?.join('، ') ?? '') } : q) })}>حفظ نسخة جديدة</Button>
     </Section>}
-    {resource === 'inventory' && <Section title="رصيد المخزون">
-      <Button disabled={busy} onClick={() => setAdjust({ itemId: '', color: '', size: '', delta: 1, reason: 'restock', note: '' })}>توريد / تعديل</Button>
-      <DataTable loading={busy} emptyState={<GridEmptyState icon={GridInbox} title="لا توجد بيانات" description="البيانات المطابقة تظهر هنا." />} data={stock} rowKey={i => i.id} columns={[
-        { header: 'الصنف', cell: i => catalog.find(c => c.id === i.itemId)?.name || i.itemId }, { header: 'اللون', cell: i => i.color }, { header: 'المقاس', cell: i => i.size },
-        { header: 'الكمية', cell: i => i.qty }, { header: 'آخر تعديل', cell: i => new Date(i.updatedAt).toLocaleString('ar-EG-u-nu-latn') },
-        { header: '', cell: i => <Button disabled={busy} onClick={() => setAdjust({ itemId: i.itemId, color: i.color, size: i.size, delta: 1, reason: 'restock', note: '' })}>تعديل الرصيد</Button> }
-      ]} />
-    </Section>}
-    <Dialog open={!!adjust} onOpenChange={v => { if (!v && !busy) setAdjust(null); }}><DialogContent dir="rtl"><DialogHeader><DialogTitle>توريد / تعديل المخزون</DialogTitle></DialogHeader>{error && <p role="alert" className="text-danger">{error}</p>}{adjust && <div className="space-y-3">
-      <select aria-label="الصنف" value={adjust.itemId} onChange={e => setAdjust({ ...adjust, itemId: e.target.value, color: '', size: '' })}><option value="">اختر الصنف</option>{catalog.filter(i => i.kind === 'product').map(i => <option key={i.id} value={i.id}>{i.name}</option>)}</select>
-      {(['color','size'] as const).map(k => <label key={k}>{k === 'color' ? 'اللون' : 'المقاس'}<select value={adjust[k]} onChange={e => setAdjust({ ...adjust, [k]: e.target.value })}><option value="">اختر</option>{(catalog.find(i => i.id === adjust.itemId)?.[k === 'color' ? 'colors' : 'sizes'] || []).map(v => <option key={v}>{v}</option>)}</select></label>)}
-      <label className="block">التغيير في الكمية<Input type="number" value={adjust.delta} onChange={e => setAdjust({ ...adjust, delta: Number(e.target.value) })} /></label>
-      <select aria-label="نوع الحركة" value={adjust.reason} onChange={e => setAdjust({ ...adjust, reason: e.target.value as 'restock' | 'adjust' })}><option value="restock">توريد</option><option value="adjust">تعديل</option></select>
-      <label className="block">السبب (مطلوب)<Input value={adjust.note} onChange={e => setAdjust({ ...adjust, note: e.target.value })} /></label>
-      <Button disabled={busy || !adjust.note.trim() || !adjust.itemId} onClick={() => save(adjust)}>حفظ الحركة</Button>
-    </div>}</DialogContent></Dialog>
+    {resource === 'inventory' && productBrand && <InventoryPanel key={brand} brand={brand} />}
   </main>;
 }

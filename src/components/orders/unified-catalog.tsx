@@ -7,6 +7,9 @@ import { canAccessBrand } from '@/lib/whatsapp/brand-access';
 import { apiFetch } from '@/lib/api-client';
 import { compressCatalogImage } from '@/lib/catalog/compress-image';
 import { catalogItemSchema, type CatalogItem } from '@/lib/orders/catalog';
+import { itemVariantAttributes, liveAttributes, roleLabels, ATTRIBUTE_ROLES, unitOf, type BrandAttributes } from '@/lib/orders/attributes';
+import { CatalogItemEditor, type CatalogDraft } from './catalog-item-editor';
+import { AttributesEditor } from './attributes-editor';
 import { useBrandRegistryState } from '@/lib/brands/use-brand-registry';
 import { resolveRegistryBrand } from '@/lib/brands/registry';
 import type { MediaLibraryItem } from '@/lib/media-library';
@@ -39,9 +42,9 @@ export function UnifiedCatalog({ brand }: { brand: string }) {
   const [loose, setLoose] = useState<MediaLibraryItem[]>([]);
   const [photos, setPhotos] = useState<MediaLibraryItem[]>([]);
   const [openFolder, setOpenFolder] = useState<{ id: string; name: string } | null>(null);
-  const [draft, setDraft] = useState<CatalogItem | null>(null);
-  const [colors, setColors] = useState('');
-  const [sizes, setSizes] = useState('');
+  const [draft, setDraft] = useState<CatalogDraft | null>(null);
+  const [template, setTemplate] = useState<BrandAttributes | null>(null);
+  const [editTemplate, setEditTemplate] = useState(false);
   const [folderName, setFolderName] = useState('');
   const [move, setMove] = useState<MediaLibraryItem | null>(null);
   const [target, setTarget] = useState('');
@@ -50,11 +53,11 @@ export function UnifiedCatalog({ brand }: { brand: string }) {
   const [error, setError] = useState('');
   const load = useCallback(async () => {
     const [c, f, l] = await Promise.all([
-      viewCommerce ? request(`/api/brands/${brand}/catalog?all=1`).catch(e => { setError(e.message); return { items: [] }; }) : { items: [] },
+      viewCommerce ? request(`/api/brands/${brand}/catalog?all=1`).catch(e => { setError(e.message); return { items: [], attributes: null }; }) : { items: [], attributes: null },
       operator ? request(`/api/media-library/folders?scope=${encodeURIComponent(brand)}`) : { folders: [] },
       operator ? request(`/api/media-library?scope=${encodeURIComponent(brand)}`) : { items: [] },
     ]);
-    setCatalog(c.items); setFolders(f.folders); setLoose(l.items);
+    setCatalog(c.items); setTemplate(c.attributes); setFolders(f.folders); setLoose(l.items);
   }, [brand, operator, viewCommerce]);
   useEffect(() => {
     setOpenFolder(null); setDraft(null); setMove(null); setCatalog([]); setFolders([]); setLoose([]); setError('');
@@ -74,7 +77,11 @@ export function UnifiedCatalog({ brand }: { brand: string }) {
     catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
-  function edit(item: CatalogItem) { setDraft(item); setColors(item.colors.join('، ')); setSizes(item.sizes.join('، ')); }
+  const kind = loaded ? resolveRegistryBrand(brand, brands).kind : null;
+  const blank = (name: string) => catalogItemSchema.parse({ name, kind: resolveRegistryBrand(brand, brands).kind, price: 0, maxDiscount: 0, unit: template?.units[0]?.id });
+  const edit = (item: CatalogDraft) => setDraft(item);
+  // One line per property: Latin sizes inside an Arabic sentence would read backwards.
+  const specs = (i: Partial<CatalogItem>) => !template || !i.variants ? [] : itemVariantAttributes(template, i).map(a => <span key={a.id} className="block"><span className="text-text-muted">{a.label}:</span> <bdi>{i.variants![a.id].join('، ')}</bdi></span>);
   const rows: (Partial<CatalogItem> & { id: string; name: string })[] = [...catalog];
   for (const folder of folders) if (!rows.some(i => i.id === folder.id)) rows.push({ id: folder.id, name: folder.name, coverUrl: folder.coverUrl, itemCount: folder.itemCount });
   const ownImage = (item: MediaLibraryItem) => operator && (user?.role === 'admin' || item.uploadedBy === user?.uid);
@@ -82,33 +89,41 @@ export function UnifiedCatalog({ brand }: { brand: string }) {
 
   return <div className="space-y-5 text-text">
     <StateViews error={error} />
+    {kind === 'product' && template && viewCommerce && <Section title="خصائص الأصناف">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <dl className="grid flex-1 gap-2 text-sm sm:grid-cols-2">
+          {ATTRIBUTE_ROLES.map(role => <div key={role}><dt className="text-text-muted">{roleLabels[role]}</dt><dd className="font-medium">{liveAttributes(template, role).map(a => a.label + (a.expiry ? ' (الصلاحية)' : '')).join('، ') || '—'}</dd></div>)}
+          <div><dt className="text-text-muted">وحدات القياس</dt><dd className="font-medium">{template.units.map(u => u.label).join('، ')}</dd></div>
+        </dl>
+        {commerce && <Button variant="outline" disabled={busy} onClick={() => setEditTemplate(true)}>تعديل الخصائص</Button>}
+      </div>
+    </Section>}
     <Section title="الأصناف والفولدرات">
       <div className="flex flex-wrap gap-2 mb-3">
-        {commerce && <Button disabled={busy || !loaded} onClick={() => edit({ id: '', ...catalogItemSchema.parse({ name: 'صنف جديد', kind: resolveRegistryBrand(brand, brands).kind, price: 0, maxDiscount: 0 }) })}>إضافة صنف</Button>}
+        {commerce && <Button disabled={busy || !loaded} onClick={() => edit({ id: '', ...blank('صنف جديد') })}>إضافة صنف</Button>}
         {operator && <><Input aria-label="اسم الفولدر الجديد" value={folderName} onChange={e => setFolderName(e.target.value)} className="max-w-xs" /><Button disabled={busy || !folderName.trim()} onClick={() => run(async () => { await request('/api/media-library/folders', json({ scope: brand, name: folderName })); setFolderName(''); })}>إنشاء فولدر</Button></>}
       </div>
       <DataTable loading={busy} data={rows} rowKey={i => i.id} emptyState={<EmptyState icon={Inbox} title="لا توجد أصناف" description="أضف صنفًا أو فولدرًا للبراند." />} columns={[
         { header: 'الصنف', cell: i => <div className="flex gap-2 items-center">{(i.coverUrl || i.images?.[0]) && <img src={i.coverUrl || i.images?.[0]} alt="" className="h-14 w-14 rounded object-cover" />}{i.name}</div> },
         { header: 'السعر', cell: i => i.price === undefined ? '—' : i.price > 0 ? <MoneyText amount={i.price} /> : <span className="text-text-muted">بدون سعر</span> },
         { header: 'أقصى خصم', cell: i => i.maxDiscount === undefined ? '—' : <MoneyText amount={i.maxDiscount} /> },
-        { header: 'الألوان والمقاسات', cell: i => [i.colors?.join('، '), i.sizes?.join('، ')].filter(Boolean).join(' / ') || '—' },
+        { header: 'المواصفات', cell: i => i.kind ? <span className="block text-sm">{specs(i).length ? specs(i) : '—'}{template && i.kind === 'product' && <span className="block text-xs text-text-muted">الوحدة: {unitOf(template, i.unit).label}</span>}</span> : <span className="text-sm text-text-muted">صور بس — محتاج سعر</span> },
         { header: 'الصور', cell: i => `${fmtNumber(i.itemCount ?? folders.find(f => f.id === i.id)?.itemCount ?? 0)} صورة` },
         { header: 'الحالة', cell: i => i.archivedAt ? 'مؤرشف' : i.active === false ? 'غير نشط' : 'نشط' },
         { header: 'إجراءات', cell: i => !i.archivedAt && <div className="flex flex-wrap gap-2">
           {commerce && i.kind && <Button disabled={busy} onClick={() => edit(i as CatalogItem)}>تعديل البيانات</Button>}
+          {commerce && !i.kind && loaded && <Button disabled={busy} onClick={() => edit({ ...blank(i.name), id: i.id, adopt: true })}>تحويل لصنف</Button>}
           {operator && <Button variant="outline" disabled={busy} onClick={() => run(async () => { setPhotos([]); await loadPhotos(i.id); setOpenFolder({ id: i.id, name: i.name }); })}>إدارة الصور</Button>}
           {(commerce && i.kind || archiveFolder) && <Button variant="outline" disabled={busy} onClick={() => { if (confirm(`أرشفة «${i.name}» وكل صوره؟`)) void run(async () => { if (commerce && i.kind) await request(`/api/brands/${brand}/catalog`, json({ action: 'archive', id: i.id })); else await request(`/api/media-library/folders?id=${encodeURIComponent(i.id)}`, { method: 'DELETE' }); }); }}>أرشفة</Button>}
         </div> },
       ]} />
     </Section>
-    <Sheet open={!!draft} onOpenChange={v => { if (!v && !busy) setDraft(null); }}><SheetContent dir="rtl" className="overflow-y-auto text-text"><SheetHeader><SheetTitle>تعديل البيانات</SheetTitle></SheetHeader><StateViews error={error} />{draft && <div className="space-y-3">
-      <label>الاسم<Input value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
-      {(['price', 'maxDiscount', 'sortOrder'] as const).map(key => <label className="block" key={key}>{{ price: 'السعر', maxDiscount: 'أقصى خصم', sortOrder: 'الترتيب' }[key]}<Input type="number" value={draft[key]} onChange={e => setDraft({ ...draft, [key]: Number(e.target.value) })} /></label>)}
-      <label className="block">الألوان (افصل بفاصلة)<Input value={colors} onChange={e => setColors(e.target.value)} /></label>
-      <label className="block">المقاسات (افصل بفاصلة)<Input value={sizes} onChange={e => setSizes(e.target.value)} /></label>
-      <label className="block"><input type="checkbox" checked={draft.active} onChange={e => setDraft({ ...draft, active: e.target.checked })} /> نشط</label>
-      <Button disabled={busy} onClick={() => run(async () => { const split = (s: string) => s.split(/[,،]/).map(v => v.trim()).filter(Boolean); await request(`/api/brands/${brand}/catalog`, json({ ...draft, id: draft.id || undefined, colors: split(colors), sizes: split(sizes) })); setDraft(null); })}>حفظ</Button>
-    </div>}</SheetContent></Sheet>
+    <CatalogItemEditor brand={brand} draft={draft} template={template} onClose={() => setDraft(null)} onSave={async item => {
+      await request(`/api/brands/${brand}/catalog`, json({ ...item, id: item.id || undefined }));
+      setDraft(null);
+      await run(async () => {});
+    }} />
+    {template && <AttributesEditor brand={brand} template={template} open={editTemplate} onOpenChange={setEditTemplate} onSaved={() => void run(async () => {})} />}
     <Sheet open={!!openFolder} onOpenChange={v => { if (!v && !busy) setOpenFolder(null); }}><SheetContent dir="rtl" className="overflow-y-auto text-text"><SheetHeader><SheetTitle>إدارة الصور — {openFolder?.name}</SheetTitle></SheetHeader><StateViews error={error} />
       <Input aria-label="رفع صور متعددة" type="file" accept="image/png,image/jpeg,image/webp" multiple disabled={busy} onChange={e => {
         const files = Array.from(e.target.files || []); e.target.value = '';

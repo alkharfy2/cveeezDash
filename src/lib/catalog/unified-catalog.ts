@@ -17,7 +17,7 @@ export interface UnifiedCatalogDependencies {
   page(collection: string, field?: string, value?: string, after?: string): Promise<UnifiedDocument[]>;
   write(documents: { path: string; data: Data }[]): Promise<void>;
 }
-export type UnifiedInput = { name: string; kind?: 'product' | 'service'; price?: number; maxDiscount?: number; colors?: string[]; sizes?: string[]; active?: boolean; sortOrder?: number; images?: string[] };
+export type UnifiedInput = { name: string; kind?: 'product' | 'service'; price?: number; maxDiscount?: number; unit?: string; info?: Record<string, string>; variants?: Record<string, string[]>; variantImages?: Record<string, Record<string, string>>; active?: boolean; sortOrder?: number; images?: string[] };
 export class UnifiedCatalogError extends Error {
   constructor(message: string, public status = 400) { super(message); }
 }
@@ -37,12 +37,30 @@ export function createUnifiedCatalog(deps: UnifiedCatalogDependencies) {
     identity(brand);
     const kind = brand === 'global' ? 'service' : await deps.kind(brand);
     if (input.kind && input.kind !== kind) throw new Error('نوع الصنف لا يطابق البراند');
-    const data = catalogItemSchema.parse({ kind, price: 0, maxDiscount: 0, colors: [], sizes: [], ...input, images: [] });
+    const data = catalogItemSchema.parse({ kind, price: 0, maxDiscount: 0, ...input, images: [] });
     const id = deps.newId();
     const at = deps.now();
     await deps.transaction(async tx => {
       tx.set(folderPath(id), { ...folderData(brand, data.name, op, at), active: data.active });
       if (brand !== 'global') tx.set(itemPath(brand, id), { ...data, createdAt: at, createdBy: op.uid, updatedAt: at, updatedBy: op.uid });
+    });
+    return { id };
+  }
+
+  /** Gives an existing photo folder (no commerce data yet) its item document under the same id. */
+  async function adoptFolder(brand: string, id: string, input: UnifiedInput, op: Pick<Operator, 'uid'>) {
+    identity(brand, id);
+    const kind = await deps.kind(brand);
+    if (input.kind && input.kind !== kind) throw new Error('نوع الصنف لا يطابق البراند');
+    const data = catalogItemSchema.parse({ kind, price: 0, maxDiscount: 0, ...input, images: [] });
+    await deps.transaction(async tx => {
+      const [item, folder] = await Promise.all([tx.get(itemPath(brand, id)), tx.get(folderPath(id))]);
+      if (item) throw new UnifiedCatalogError('الصنف موجود بالفعل، أعد تحميل الصفحة', 409);
+      if (!folder || folder.archivedAt) throw new UnifiedCatalogError('الفولدر غير موجود', 404);
+      if (folder.brandScope !== brand) throw new Error('الفولدر تابع لبراند آخر');
+      const at = deps.now();
+      tx.set(itemPath(brand, id), { ...data, createdAt: at, createdBy: op.uid, updatedAt: at, updatedBy: op.uid });
+      tx.set(folderPath(id), { name: data.name, active: data.active, updatedAt: at, updatedBy: op.uid });
     });
     return { id };
   }
@@ -125,7 +143,7 @@ export function createUnifiedCatalog(deps: UnifiedCatalogDependencies) {
     });
     await refreshFolderMeta(folderId);
   }
-  return { createUnifiedItem, updateUnifiedItem, archiveUnifiedItem, assignLooseMediaToFolder, refreshFolderMeta };
+  return { createUnifiedItem, adoptFolder, updateUnifiedItem, archiveUnifiedItem, assignLooseMediaToFolder, refreshFolderMeta };
 }
 
 async function runtime() {
@@ -133,6 +151,7 @@ async function runtime() {
   return createUnifiedCatalog(unifiedCatalogDependencies());
 }
 export async function createUnifiedItem(brand: string, input: UnifiedInput, op: Pick<Operator, 'uid'>) { return (await runtime()).createUnifiedItem(brand, input, op); }
+export async function adoptUnifiedFolder(brand: string, id: string, input: UnifiedInput, op: Pick<Operator, 'uid'>) { return (await runtime()).adoptFolder(brand, id, input, op); }
 export async function updateUnifiedItem(brand: string, id: string, patch: Partial<CatalogItem>, op: Pick<Operator, 'uid'>) { return (await runtime()).updateUnifiedItem(brand, id, patch, op); }
 export async function archiveUnifiedItem(brand: string, id: string, op: Pick<Operator, 'uid'>) { return (await runtime()).archiveUnifiedItem(brand, id, op); }
 export async function assignLooseMediaToFolder(mediaId: string, folderId: string, op: Pick<Operator, 'uid' | 'role'>) { return (await runtime()).assignLooseMediaToFolder(mediaId, folderId, op); }

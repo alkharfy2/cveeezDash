@@ -11,8 +11,8 @@
  * `firestore.indexes.json`). See `MCP_DATA_MODEL.md` at the repo root for the
  * human-readable version of this table.
  *
- * 120 live Firestore paths are represented (111 top-level + 9 subcollection
- * paths) by 118 entries below: the three `notes`
+ * 121 live Firestore paths are represented (112 top-level + 9 subcollection
+ * paths) by 119 entries below: the three `notes`
  * subcollections (`whatsapp_conversations`, `sales_whatsapp_conversations`,
  * `gateway_conversations`) share one registry entry because they are written by
  * one parametrized helper and registry names must be unique.
@@ -1919,7 +1919,8 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
     purpose: 'Per-brand product/service catalog paired with media folders.',
     keyFields: {
       name: 'string', kind: "'product'|'service'", price: 'number', maxDiscount: 'number',
-      colors: 'string[]', sizes: 'string[]', images: 'string[]', active: 'boolean', sortOrder: 'number',
+      unit: 'string (brand_attributes unit id)', info: 'Record<propertyId, string>', variants: 'Record<propertyId, string[]>',
+      variantImages: 'Record<propertyId, Record<value, url>>', images: 'string[]', active: 'boolean', sortOrder: 'number',
       createdAt: 'Timestamp', createdBy: 'string', updatedAt: 'Timestamp?', updatedBy: 'string?', archivedAt: 'Timestamp?',
     },
     sensitivity: ['INT'], readable: true, write: 'locked',
@@ -1935,9 +1936,17 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
     defaultOrderBy: 'updatedAt',
   },
   {
+    name: 'brand_attributes', scope: 'top',
+    purpose: 'Per-brand item template: properties (info / variant / batch, one batch date may be the expiry), units of measure and the expiry alert window.',
+    keyFields: { version: 'number', attributes: 'Array<{ id; label; role; type; options; required; expiry; valueImages; archived }>', units: 'Array<{ id; label; decimals }>', expiryAlertDays: 'number', lastExpiryAlertYmd: 'string?', updatedAt: 'Timestamp', updatedBy: 'string' },
+    sensitivity: ['INT'], readable: true, write: 'locked',
+    lockReason: 'saving checks the version and forbids deleting or re-roling a property because stock document ids and stored item values are keyed by property id; direct writes can orphan stock rows',
+    defaultOrderBy: 'updatedAt',
+  },
+  {
     name: 'inventory', scope: 'top',
-    purpose: 'Stock quantities by brand, catalog item, color and size.',
-    keyFields: { brandId: 'string', itemId: 'string', color: 'string', size: 'string', qty: 'number', updatedAt: 'Timestamp', updatedBy: 'string' },
+    purpose: 'Stock per brand, catalog item and variant (template variant values), with delivery batches taken earliest-expiry first.',
+    keyFields: { brandId: 'string', itemId: 'string', itemName: 'string?', unit: 'string? (label)', variant: 'Record<propertyId, value>', variantKey: 'string', options: 'Array<{ label; value }>?', qty: 'number (≤3 decimals)', batches: 'Array<{ id; qty; values; expiry?; receivedMs }>?', nextExpiry: 'YYYY-MM-DD|null', updatedAt: 'Timestamp', updatedBy: 'string' },
     sensitivity: ['INT'], readable: true, write: 'locked',
     lockReason: 'stock changes validate variants and nonnegative quantities and append an inventory movement in the same transaction; direct writes bypass stock validation and erase movement provenance',
     defaultOrderBy: 'updatedAt', indexedQueries: ['brandId == X, qty <= Y, orderBy qty asc'],
@@ -1945,7 +1954,7 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
   {
     name: 'inventory_movements', scope: 'top',
     purpose: 'Stock movement evidence for adjustments and order transitions.',
-    keyFields: { brandId: 'string', itemId: 'string', color: 'string', size: 'string', delta: 'number', reason: 'string', note: 'string?', orderId: 'string?', by: 'string', at: 'Timestamp' },
+    keyFields: { brandId: 'string', itemId: 'string', variant: 'Record<propertyId, value>', delta: 'number', reason: 'string', note: 'string?', batch: 'Record<propertyId, value>? (delivery values)', batches: 'Array<batch taken>?', orderId: 'string?', by: 'string', at: 'Timestamp' },
     sensitivity: ['INT'], readable: true, write: 'locked',
     lockReason: 'movement rows are created atomically with validated stock changes; editing or inventing a row corrupts the stock audit without updating inventory',
     defaultOrderBy: 'at',

@@ -10,6 +10,8 @@ import { resolveRegistryBrand, activeBrands } from '@/lib/brands/registry';
 import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
 import type { OrderBrand } from '@/lib/orders/brand-forms';
 import { validateCatalogSelection, type CatalogItem } from '@/lib/orders/catalog';
+import { defaultBrandAttributes, itemVariantAttributes, unitOf, variantImage, variantOptions, type BrandAttributes, type VariantOption } from '@/lib/orders/attributes';
+import { NativeSelect } from './fields';
 import { validateCustomAnswers, type BrandForm } from '@/lib/orders/forms';
 import { methods, methodLabels, createOrderSchema, totals, answersSnapshot, type OrderInput } from '@/lib/orders/logic';
 export function UploadField({ label, value, onChange, onBusy, onError }: {
@@ -59,6 +61,9 @@ const emptyItem = () => ({
   name: '',
   color: '',
   size: '',
+  variant: {} as Record<string, string>,
+  options: undefined as VariantOption[] | undefined,
+  unit: undefined as string | undefined,
   qty: 1,
   unitPrice: 0,
   imageUrl: undefined as string | undefined
@@ -115,21 +120,25 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
   const [uploads, setUploads] = useState(0);
   const [review, setReview] = useState(false);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [template, setTemplate] = useState<BrandAttributes | null>(null);
   const [customForm, setCustomForm] = useState<BrandForm | null>(null);
   const [customAnswers, setCustomAnswers] = useState<Record<string, string>>({});
   const [serviceCatalogItemId, setServiceCatalogItemId] = useState<string>();
   const [configLoading, setConfigLoading] = useState(true);
   const [configError, setConfigError] = useState('');
   const orderSchema = createOrderSchema(id => resolveRegistryBrand(id, registry));
+  const tpl = template ?? defaultBrandAttributes();
+  // Snapshot of the chosen variant: labels for the review, and «صورة لكل لون» shown as soon as the value is picked.
+  const withVariant = (model: CatalogItem, variant: Record<string, string>) => ({ variant, options: variantOptions(tpl, variant), imageUrl: variantImage(tpl, model, variant) || model.images[0] });
   const kind = resolveRegistryBrand(brand, registry).kind;
   useEffect(() => {
     if (!open) return;
     let active = true;
-    setConfigLoading(true); setConfigError(''); setCatalog([]); setCustomForm(null); setCustomAnswers({}); setServiceCatalogItemId(undefined); setReview(false);
+    setConfigLoading(true); setConfigError(''); setCatalog([]); setTemplate(null); setCustomForm(null); setCustomAnswers({}); setServiceCatalogItemId(undefined); setReview(false);
     setItems([emptyItem()]); setService({ packageName: '', email: '', startDate: '', subscriptionImageUrl: undefined }); setPrice(0); setDiscount(0);
     Promise.all(['catalog','forms'].map(r => apiFetch('/api/brands/' + brand + '/' + r).then(async response => {
       const data = await response.json(); if (!response.ok) throw new Error(data.error); return data;
-    }))).then(([c,f]) => { if (active) { setCatalog(c.items); setCustomForm(f.form); } }).catch(e => { if (active) setConfigError(e.message); }).finally(() => { if (active) setConfigLoading(false); });
+    }))).then(([c,f]) => { if (active) { setCatalog(c.items); setTemplate(c.attributes); setCustomForm(f.form); } }).catch(e => { if (active) setConfigError(e.message); }).finally(() => { if (active) setConfigLoading(false); });
     return () => { active = false; };
   }, [open, brand]);
   useEffect(() => {
@@ -226,7 +235,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
   const validateConfig = () => {
     if (configLoading || configError) throw new Error(configError || 'جاري تحميل إعدادات البراند');
     if (customForm) validateCustomAnswers(customAnswers, customForm);
-    if (catalog.length) validateCatalogSelection(kind === 'product' ? items : [{ catalogItemId: serviceCatalogItemId, qty: 1, unitPrice: price }], catalog, discount);
+    if (catalog.length) validateCatalogSelection(kind === 'product' ? items : [{ catalogItemId: serviceCatalogItemId, qty: 1, unitPrice: price }], catalog, discount, tpl);
   };
   const save = async () => {
     setBusy(true);
@@ -285,10 +294,9 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
         {error}
       </p>}
       {!review ? <div className="space-y-4">
-        {!brandId && <label>
+        {!brandId && <label className="block space-y-1">
           البراند
-          <select
-            className="block border rounded p-2"
+          <NativeSelect
             value={brand}
             disabled={uploads > 0 || busy}
             onChange={e => {
@@ -298,7 +306,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
             {brands.filter(b => resolveRegistryBrand(b, registry).status !== 'stopped').map(b => <option key={b} value={b}>
               {resolveRegistryBrand(b, registry).label}
             </option>)}
-          </select>
+          </NativeSelect>
         </label>}
         <div className="grid grid-cols-2 gap-3">
           {Object.entries({
@@ -322,9 +330,9 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
           <table className="w-full">
             <thead>
               <tr>
-                {[
+                {(catalog.length ? ['الصنف', 'المواصفات', 'الكمية', 'سعر الوحدة', 'الصورة', ''] : [
                   'الصنف', 'اللون', 'المقاس', 'الكمية', 'سعر الوحدة', 'الصورة', ''
-                ].map((h, n) => <th key={n}>
+                ]).map((h, n) => <th key={n} className="whitespace-nowrap px-1 pb-2 text-start text-sm font-medium">
                   {h}
                 </th>)}
               </tr>
@@ -332,12 +340,22 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
             <tbody>
               {items.map((item, n) => <tr key={n}>
                 {catalog.length > 0 && <>
-                  <td><select aria-label="الموديل" value={item.catalogItemId || ''} onChange={e => {
+                  <td className="min-w-40 align-top"><NativeSelect aria-label="الموديل" value={item.catalogItemId || ''} onChange={e => {
                     const model = catalog.find(c => c.id === e.target.value);
-                    setItems(list => list.map((i,idx) => idx === n ? { ...emptyItem(), qty: i.qty, catalogItemId: model?.id, name: model?.name || '', unitPrice: model?.price || 0, imageUrl: model?.images[0], color: model?.colors.length === 1 ? model.colors[0] : '', size: model?.sizes.length === 1 ? model.sizes[0] : '' } : i)); setReview(false);
-                  }}><option value="">اختر الموديل</option>{catalog.map(c => <option key={c.id} value={c.id} disabled={c.price <= 0}>{c.name}{c.price <= 0 ? ' — بدون سعر' : ''}</option>)}</select></td>
-                  {(['color','size'] as const).map(k => <td key={k}><select aria-label={k === 'color' ? 'اللون' : 'المقاس'} disabled={!item.catalogItemId || k === 'size' && !!catalog.find(c => c.id === item.catalogItemId)?.colors.length && !item.color} value={item[k]} onChange={e => { setItems(list => list.map((i,idx) => idx === n ? { ...i, [k]: e.target.value, ...(k === 'color' ? { size: '' } : {}) } : i)); setReview(false); }}><option value="">اختر</option>{(catalog.find(c => c.id === item.catalogItemId)?.[k === 'color' ? 'colors' : 'sizes'] || []).map(v => <option key={v}>{v}</option>)}</select></td>)}
-                  <td><Input aria-label="الكمية" type="number" value={item.qty} onChange={e => { setItems(list => list.map((i,idx) => idx === n ? { ...i, qty: Number(e.target.value) } : i)); setReview(false); }} /></td>
+                    // A property with a single value is picked for her.
+                    const variant = model ? Object.fromEntries(itemVariantAttributes(tpl, model).filter(a => model.variants[a.id].length === 1).map(a => [a.id, model.variants[a.id][0]])) : {};
+                    setItems(list => list.map((i,idx) => idx === n ? { ...emptyItem(), qty: i.qty, catalogItemId: model?.id, name: model?.name || '', unitPrice: model?.price || 0, unit: model ? unitOf(tpl, model.unit).label : undefined, ...(model ? withVariant(model, variant) : {}) } : i)); setReview(false);
+                  }}><option value="">اختر الموديل</option>{catalog.map(c => <option key={c.id} value={c.id} disabled={c.price <= 0}>{c.name}{c.price <= 0 ? ' — بدون سعر' : ''}</option>)}</NativeSelect></td>
+                  <td className="min-w-36 align-top">{(() => {
+                    const model = catalog.find(c => c.id === item.catalogItemId);
+                    const attrs = model ? itemVariantAttributes(tpl, model) : [];
+                    if (!model || !attrs.length) return <span className="text-sm text-text-muted">—</span>;
+                    return <div className="space-y-1.5">{attrs.map(a => <NativeSelect key={a.id} aria-label={a.label} value={item.variant[a.id] || ''} onChange={e => {
+                      const variant = { ...item.variant, [a.id]: e.target.value };
+                      setItems(list => list.map((i,idx) => idx === n ? { ...i, ...withVariant(model, variant) } : i)); setReview(false);
+                    }}><option value="">{a.label}</option>{model.variants[a.id].map(v => <option key={v} value={v}>{v}</option>)}</NativeSelect>)}</div>;
+                  })()}</td>
+                  <td className="min-w-24 align-top"><Input aria-label="الكمية" type="number" min={0} step={(() => { const model = catalog.find(c => c.id === item.catalogItemId); return model && unitOf(tpl, model.unit).decimals ? '0.001' : '1'; })()} value={item.qty} onChange={e => { setItems(list => list.map((i,idx) => idx === n ? { ...i, qty: Number(e.target.value) } : i)); setReview(false); }} />{item.unit && <span className="text-xs text-text-muted">{item.unit}</span>}</td>
                   <td>{item.unitPrice}</td>
                 </>}
                 {!catalog.length && ([
@@ -352,8 +370,9 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
                       [key]: key === 'qty' || key === 'unitPrice' ? Number(e.target.value) : e.target.value
                     } : i))} />
                 </td>)}
-                <td>
-                  <UploadField
+                <td className="align-top">
+                  {/* Catalog items: the server stores the catalog photo (the chosen colour's when it has one), so show it instead of an upload box that would be ignored. */}
+                  {catalog.length ? item.imageUrl ? <a href={item.imageUrl} target="_blank" rel="noreferrer" className="block w-fit"><img src={item.imageUrl} alt={item.name} className="h-20 w-20 rounded-lg border border-border object-cover" /></a> : <span className="text-sm text-text-muted">—</span> : <UploadField
                     label="صورة الصنف"
                     value={item.imageUrl}
                     onChange={url => setItems(list => list.map((i, idx) => idx === n ? {
@@ -361,7 +380,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
                       imageUrl: url
                     } : i))}
                     onBusy={onUploadBusy}
-                    onError={setError} />
+                    onError={setError} />}
                 </td>
                 <td>
                   <Button variant="ghost" onClick={() => setItems(list => list.filter((_, idx) => idx !== n))}>
@@ -377,9 +396,9 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
             إضافة صنف
           </Button>
         </div> : <div className="grid grid-cols-2 gap-3">
-          {catalog.length ? <label>الباقة<select value={serviceCatalogItemId || ''} onChange={e => {
+          {catalog.length ? <label className="block space-y-1">الباقة<NativeSelect value={serviceCatalogItemId || ''} onChange={e => {
             const model = catalog.find(c => c.id === e.target.value); setServiceCatalogItemId(model?.id); setService(v => ({ ...v, packageName: model?.name || '', subscriptionImageUrl: model?.images[0] })); setPrice(model?.price || 0); setReview(false);
-          }}><option value="">اختر الباقة</option>{catalog.map(c => <option key={c.id} value={c.id} disabled={c.price <= 0}>{c.name}{c.price <= 0 ? ' — بدون سعر' : ''}</option>)}</select></label> : field('الباقة', service.packageName, v => setService(s => ({ ...s, packageName: v })))}
+          }}><option value="">اختر الباقة</option>{catalog.map(c => <option key={c.id} value={c.id} disabled={c.price <= 0}>{c.name}{c.price <= 0 ? ' — بدون سعر' : ''}</option>)}</NativeSelect></label> : field('الباقة', service.packageName, v => setService(s => ({ ...s, packageName: v })))}
           {field('البريد', service.email, v => setService(s => ({
             ...s,
             email: v
@@ -406,13 +425,13 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
           {field('الديبوزت (افتراضي 50٪)', deposit ?? math.deposit, v => setDeposit(v === '' ? undefined : Number(v)), 'number')}
           {field('المحصّل فعلاً الآن', amount, v => setAmount(Number(v)), 'number')}
         </div>
-        <label>
+        <label className="block space-y-1">
           طريقة الدفع
-          <select className="block border rounded p-2" value={method} onChange={e => setMethod(e.target.value as typeof method)}>
+          <NativeSelect value={method} onChange={e => setMethod(e.target.value as typeof method)}>
             {methods.map(m => <option key={m} value={m}>
               {methodLabels[m]}
             </option>)}
-          </select>
+          </NativeSelect>
         </label>
         <UploadField
           label="إيصال أول دفعة (اختياري)"
@@ -421,7 +440,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
           onBusy={onUploadBusy}
           onError={setError} />
         {customForm?.questions.map(q => <label key={q.id} className="block space-y-1">{q.label}{q.required && ' *'}
-          {q.type === 'text' ? <Input value={customAnswers[q.id] || ''} onChange={e => { setCustomAnswers(a => ({ ...a, [q.id]: e.target.value })); setReview(false); }} /> : <select value={customAnswers[q.id] || ''} onChange={e => { setCustomAnswers(a => ({ ...a, [q.id]: e.target.value })); setReview(false); }}><option value="">اختر</option>{(q.type === 'yesno' ? ['نعم','لا'] : q.options || []).map(v => <option key={v}>{v}</option>)}</select>}
+          {q.type === 'text' ? <Input value={customAnswers[q.id] || ''} onChange={e => { setCustomAnswers(a => ({ ...a, [q.id]: e.target.value })); setReview(false); }} /> : <NativeSelect value={customAnswers[q.id] || ''} onChange={e => { setCustomAnswers(a => ({ ...a, [q.id]: e.target.value })); setReview(false); }}><option value="">اختر</option>{(q.type === 'yesno' ? ['نعم','لا'] : q.options || []).map(v => <option key={v}>{v}</option>)}</NativeSelect>}
         </label>)}
         <fieldset>
           <legend>
