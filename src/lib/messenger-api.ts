@@ -138,7 +138,7 @@ export function friendlyMessengerError(message: string): { error: string; code: 
   // Free SendPulse plan: replies go through the «dash reply» flow (src/lib/messenger/sendpulse.ts).
   if (/SENDPULSE_REPLY_FLOW_MISSING/.test(message)) {
     return {
-      error: 'SendPulse المجاني مش بيسمح بالإرسال المباشر. لازم يتعمل في SendPulse للصفحة دي: متغيّر dash_reply (من Audience) وflow اسمه «dash reply» فيه رسالة {{dash_reply}}.',
+      error: "SendPulse المجاني مش بيسمح بالإرسال المباشر. لازم يتعمل في SendPulse للصفحة دي flow اسمه «dash reply» فيه رسالة واحدة مكتوب فيها {{$['dash_reply']}}.",
       code: 'messenger_sendpulse_flow_missing',
       status: 409,
     };

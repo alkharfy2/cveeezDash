@@ -203,19 +203,22 @@ export async function resolveSpTarget(
   return { contactId, psid, pageId, windowOpen: !expiresMs || expiresMs > Date.now() };
 }
 
-// Free SendPulse plans refuse /contacts/send ("Available only on a paid tariff",
-// error_code 3005 — probed 2026-10-13) but still let the API run a flow for a contact.
-// So on a free plan a reply is written into the contact variable `dash_reply` and the
-// bot's «dash reply» flow (one Message block containing {{dash_reply}}) is run — both made
-// once by hand in SendPulse (Audience → Create variable; Bot structure → Flows). Media
-// can't ride a variable, so on that path an image/file goes out as its link.
+// Free SendPulse plans refuse /contacts/send AND /contacts/setVariable ("Available only on
+// a paid tariff", error_code 3005 — both proven 2026-10-13) but still let the API run a
+// flow for a contact. flows/run takes `external_data`, which the flow's Message element
+// reads as a JSON path (SendPulse OpenAPI facebook.yaml: {{$['tracking_number']}}). So on a
+// free plan the reply rides external_data into the bot's «dash reply» flow — one Message
+// block containing {{$['dash_reply']}}, made once by hand in SendPulse (Bot structure →
+// Flows). Media can't ride text, so on that path an image/file goes out as its link.
 const PAID_ONLY_RE = /paid tariff|"error_code":3005/;
-const REPLY_VAR = 'dash_reply';
+const REPLY_KEY = 'dash_reply';
 const REPLY_FLOW_NAMES = ['dash reply', 'dash_reply'];
-const FLOW_CHUNK = 250; // String variables hold 255 characters
-const FLOW_SETTLE_MS = 2000; // flows run asynchronously — don't overwrite the variable under one
-// Learned on the first refusal; a restart (e.g. after upgrading the plan) tries direct again.
-let directSendPaidOnly = false;
+const FLOW_CHUNK = 600;
+const FLOW_SETTLE_MS = 1000; // flows run asynchronously — keep the pieces of one reply in order
+// After a refusal, flows carry the replies for a while, then direct is tried again — so a
+// plan upgrade (or a trial) takes effect without a restart.
+const DIRECT_RETRY_MS = 10 * 60 * 1000;
+let directPaidOnlyUntil = 0;
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -259,7 +262,7 @@ async function resolveReplyFlowId(botId: string): Promise<string | null> {
   return id;
 }
 
-/** Split on line/word boundaries so every piece fits a String variable. */
+/** Split on line/word boundaries so a long reply goes out as a few readable messages. */
 function chunkText(text: string, size: number): string[] {
   const out: string[] = [];
   let rest = text.trim();
@@ -274,8 +277,8 @@ function chunkText(text: string, size: number): string[] {
   return out;
 }
 
-// One flow send at a time per contact, and the next one waits until the previous flow
-// had time to read the variable — otherwise two quick replies could both send the second.
+// One flow send at a time per contact, spaced out — flows run asynchronously, so two
+// quick replies (or the pieces of a long one) could otherwise arrive out of order.
 const contactQueue = new Map<string, Promise<void>>();
 
 function inContactQueue(contactId: string, job: () => Promise<void>): Promise<void> {
@@ -299,13 +302,9 @@ async function sendViaReplyFlow(t: SpTarget, text: string): Promise<string[]> {
   await inContactQueue(t.contactId, async () => {
     for (let i = 0; i < chunks.length; i++) {
       if (i > 0) await new Promise((r) => setTimeout(r, FLOW_SETTLE_MS));
-      await spFetch('/contacts/setVariable', {
-        method: 'POST',
-        body: { contact_id: t.contactId, variable_name: REPLY_VAR, variable_value: chunks[i] },
-      });
       await spFetch('/flows/run', {
         method: 'POST',
-        body: { contact_id: t.contactId, flow_id: flowId, external_data: {} },
+        body: { contact_id: t.contactId, flow_id: flowId, external_data: { [REPLY_KEY]: chunks[i] } },
       });
     }
   });
@@ -320,13 +319,14 @@ async function deliver(
   shownText: string,
   flowText: string
 ): Promise<string[]> {
-  if (!directSendPaidOnly) {
+  if (Date.now() >= directPaidOnlyUntil) {
     try {
       await sendSpMessage(t.contactId, message);
+      directPaidOnlyUntil = 0;
       return [shownText];
     } catch (e) {
       if (!PAID_ONLY_RE.test(errText(e))) throw e;
-      directSendPaidOnly = true;
+      directPaidOnlyUntil = Date.now() + DIRECT_RETRY_MS;
       console.warn('[sendpulse] direct sends are paid-only on this plan — using the «dash reply» flow');
     }
   }
