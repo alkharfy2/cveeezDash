@@ -4,8 +4,14 @@ import { BROAD_TASK_ROLES, listDateMs, type ListActor, type ListStaff } from '..
 import { SharedQueryCache } from './shared-query-cache';
 
 // One listener per scope per warm process, rather than one full-collection listener per browser.
-// It stays up to date by document changes (including deletion/late creation), and closes after
-// 10 minutes without a list request. No timer rescans the collection.
+// It stays up to date by document changes (including deletion/late creation). No timer rescans
+// the collection.
+//
+// Kept warm for 12 idle hours (was 10 minutes): every (re)start downloads the WHOLE collection
+// (~2,750 tasks, Oct 2026) while staying subscribed costs one read per changed task. With 10
+// minutes, any lull — or every visit to a background tab, which stops polling — paid the full
+// collection again. Now a restart happens once per deploy, or after a night nobody looked.
+const IDLE_MS = 12 * 60 * 60_000;
 const LIST_FIELDS = [
   'taskId', 'clientId', 'clientName', 'clientJobTitle', 'clientPhone', 'clientEmail', 'clientWhatsapp',
   'services', 'designerId', 'designerName', 'moderatorId', 'status', 'priority', 'paymentStatus',
@@ -30,7 +36,7 @@ export function listTaskFromDocument(id: string, data: Record<string, unknown>):
 
 function liveStore<T>(makeQuery: () => Query, convert: (id: string, data: Record<string, unknown>) => T) {
   return new SharedQueryCache<T>({
-    idleMs: 10 * 60_000,
+    idleMs: IDLE_MS,
     subscribe: (receive, fail) => makeQuery().onSnapshot(snapshot => receive(snapshot.docChanges().map(change => ({
       type: change.type, id: change.doc.id,
       value: change.type === 'removed' ? undefined : convert(change.doc.id, change.doc.data()),

@@ -3,8 +3,7 @@
 // Why: every open home tab refreshes Today once a minute, and each refresh downloaded the whole
 // cycle's tasks, orders and sale reviews again — team-wide even for a moderator's personal view —
 // plus the statements and the team's last 7 kpi_daily days. These listeners read each set once,
-// then only the documents that change, and every viewer on the process shares them. They close
-// after 10 idle minutes (SharedQueryCache), so a closed dashboard stops costing anything.
+// then only the documents that change, and every viewer on the process shares them.
 //
 // Values are the Admin SDK's DocumentData objects, shared by every request: consumers must treat
 // `data()` as read-only (saleLines/aggregateToday build new objects and never mutate rows).
@@ -27,8 +26,14 @@ export interface TodayLiveSources {
   teamDaily(fromYmd: string, toYmd: string): Promise<LiveRows>;
 }
 
+// Kept warm through the day: a home tab in the background stops polling, so with the default
+// 10 idle minutes every return to it re-downloaded the cycle; staying subscribed costs one read
+// per changed document (same reasoning as the task list store).
+const IDLE_MS = 12 * 60 * 60_000;
+
 function live(query: () => Query) {
   return new SharedQueryCache<DocumentData>({
+    idleMs: IDLE_MS,
     subscribe: (receive, fail) => query().onSnapshot(snapshot => receive(snapshot.docChanges().map(change => ({
       type: change.type, id: change.doc.id,
       value: change.type === 'removed' ? undefined : change.doc.data(),
