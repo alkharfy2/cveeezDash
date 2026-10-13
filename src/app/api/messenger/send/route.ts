@@ -8,7 +8,7 @@ import {
 } from '@/lib/messenger-api';
 import {
   isSendpulseConfigured,
-  resolveSpContactId,
+  resolveSpTarget,
   sendSpText,
   sendSpImage,
   sendSpTyping,
@@ -54,14 +54,14 @@ export async function POST(request: NextRequest) {
     // to real customers only work through SendPulse's approved app. Resolve the
     // SendPulse contact id for this PSID on the page's own SendPulse bot; when
     // available, prefer that path (pages without a bot fall through to Graph).
-    const spContactId = isSendpulseConfigured() && type !== 'reaction'
-      ? await resolveSpContactId(to, page.pageId).catch(() => null)
+    const sp = isSendpulseConfigured() && type !== 'reaction'
+      ? await resolveSpTarget(to, page.pageId, convSnap.data()).catch(() => null)
       : null;
 
     // Best-effort typing indicator — no DB record, return early.
     if (type === 'typing') {
       try {
-        if (spContactId) await sendSpTyping(spContactId);
+        if (sp) await sendSpTyping(sp.contactId);
         else await sendMessengerTypingOn(to, page.pageId);
       } catch { /* best-effort */ }
       return NextResponse.json({ success: true });
@@ -80,8 +80,8 @@ export async function POST(request: NextRequest) {
         if (!content?.text) {
           return NextResponse.json({ error: 'نص الرسالة مطلوب' }, { status: 400 });
         }
-        if (spContactId) {
-          await sendSpText(spContactId, content.text, to);
+        if (sp) {
+          await sendSpText(sp, content.text);
           messageId = `sp_out_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
         } else {
           messageId = await sendMessengerTextSmart(to, content.text, page.pageId);
@@ -92,8 +92,8 @@ export async function POST(request: NextRequest) {
         if (!content?.imageUrl) {
           return NextResponse.json({ error: 'رابط الصورة مطلوب' }, { status: 400 });
         }
-        if (spContactId) {
-          await sendSpImage(spContactId, content.imageUrl, to);
+        if (sp) {
+          await sendSpImage(sp, content.imageUrl);
           messageId = `sp_out_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
         } else {
           messageId = await sendMessengerAttachmentSmart(to, content.imageUrl, 'image', page.pageId);
@@ -102,7 +102,7 @@ export async function POST(request: NextRequest) {
         // caption as a follow-up text bubble.
         if (content.caption) {
           try {
-            if (spContactId) await sendSpText(spContactId, content.caption, to);
+            if (sp) await sendSpText(sp, content.caption);
             else await sendMessengerTextSmart(to, content.caption, page.pageId);
           } catch { /* non-fatal */ }
         }

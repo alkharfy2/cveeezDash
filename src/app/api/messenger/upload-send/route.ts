@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { r2Client, R2_BUCKET, R2_PUBLIC_URL } from '@/lib/r2';
 import { sendMessengerAttachmentSmart, friendlyMessengerError, type MessengerAttachmentType } from '@/lib/messenger-api';
-import { isSendpulseConfigured, resolveSpContactId, sendSpImage, sendSpFile } from '@/lib/messenger/sendpulse';
+import { isSendpulseConfigured, resolveSpTarget, sendSpImage, sendSpFile } from '@/lib/messenger/sendpulse';
 import { saveOutboundMessengerMessage } from '@/lib/messenger/save-message';
 import { pageForConversation } from '@/lib/messenger/pages';
 import { getDb } from '@/lib/whatsapp/db';
@@ -69,10 +69,10 @@ export async function POST(request: NextRequest) {
 
     // Prefer the SendPulse bridge (works for real customers pre-review) when the page has a bot there.
     let messageId: string;
-    const spContactId = isSendpulseConfigured() ? await resolveSpContactId(to, page.pageId).catch(() => null) : null;
-    if (spContactId) {
-      if (mapping.att === 'image') await sendSpImage(spContactId, publicUrl, to);
-      else await sendSpFile(spContactId, publicUrl, to);
+    const sp = isSendpulseConfigured() ? await resolveSpTarget(to, page.pageId, convSnap.data()).catch(() => null) : null;
+    if (sp) {
+      if (mapping.att === 'image') await sendSpImage(sp, publicUrl);
+      else await sendSpFile(sp, publicUrl);
       messageId = `sp_out_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
     } else {
       messageId = await sendMessengerAttachmentSmart(to, publicUrl, mapping.att, page.pageId);

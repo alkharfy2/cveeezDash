@@ -2,7 +2,7 @@ import { brandFeatureGuard } from '@/lib/brands/feature-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { sendMessengerAttachmentSmart, friendlyMessengerError } from '@/lib/messenger-api';
-import { isSendpulseConfigured, resolveSpContactId, sendSpImage, sendSpFile } from '@/lib/messenger/sendpulse';
+import { isSendpulseConfigured, resolveSpTarget, sendSpImage, sendSpFile } from '@/lib/messenger/sendpulse';
 import { saveOutboundMessengerMessage } from '@/lib/messenger/save-message';
 import { pageForConversation } from '@/lib/messenger/pages';
 import { getMediaLibraryItem } from '@/lib/media-library';
@@ -47,10 +47,10 @@ export async function POST(request: NextRequest) {
     const isImage = item.mimeType.startsWith('image/');
     let messageId: string;
     // SendPulse bridge when the page has a bot there (same rule as /api/messenger/upload-send).
-    const spContactId = isSendpulseConfigured() ? await resolveSpContactId(to, page.pageId).catch(() => null) : null;
-    if (spContactId) {
-      if (isImage) await sendSpImage(spContactId, item.r2Url, to);
-      else await sendSpFile(spContactId, item.r2Url, to);
+    const sp = isSendpulseConfigured() ? await resolveSpTarget(to, page.pageId, convSnap.data()).catch(() => null) : null;
+    if (sp) {
+      if (isImage) await sendSpImage(sp, item.r2Url);
+      else await sendSpFile(sp, item.r2Url);
       messageId = `sp_out_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
     } else {
       messageId = await sendMessengerAttachmentSmart(to, item.r2Url, isImage ? 'image' : 'file', page.pageId);

@@ -182,6 +182,43 @@ export async function resolveSpContactId(psid: string, pageId?: string): Promise
 }
 
 // ====== Sending ======
+// Who a send goes to: the SendPulse contact, the PSID it maps to (echo markers), the page
+// whose bot owns the contact, and whether Meta's 24h window is still open (from the
+// conversation doc the poll keeps — unknown counts as open).
+export interface SpTarget {
+  contactId: string;
+  psid: string;
+  pageId: string;
+  windowOpen: boolean;
+}
+
+export async function resolveSpTarget(
+  psid: string,
+  pageId: string,
+  conv: { serviceWindowExpiresAt?: { toMillis?: () => number } | null } | undefined
+): Promise<SpTarget | null> {
+  const contactId = await resolveSpContactId(psid, pageId);
+  if (!contactId) return null;
+  const expiresMs = conv?.serviceWindowExpiresAt?.toMillis?.() || 0;
+  return { contactId, psid, pageId, windowOpen: !expiresMs || expiresMs > Date.now() };
+}
+
+// Free SendPulse plans refuse /contacts/send ("Available only on a paid tariff",
+// error_code 3005 — probed 2026-10-13) but still let the API run a flow for a contact.
+// So on a free plan a reply is written into the contact variable `dash_reply` and the
+// bot's «dash reply» flow (one Message block containing {{dash_reply}}) is run — both made
+// once by hand in SendPulse (Audience → Create variable; Bot structure → Flows). Media
+// can't ride a variable, so on that path an image/file goes out as its link.
+const PAID_ONLY_RE = /paid tariff|"error_code":3005/;
+const REPLY_VAR = 'dash_reply';
+const REPLY_FLOW_NAMES = ['dash reply', 'dash_reply'];
+const FLOW_CHUNK = 250; // String variables hold 255 characters
+const FLOW_SETTLE_MS = 2000; // flows run asynchronously — don't overwrite the variable under one
+// Learned on the first refusal; a restart (e.g. after upgrading the plan) tries direct again.
+let directSendPaidOnly = false;
+
+const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 // RESPONSE works inside Meta's 24h window; on failure retry once as
 // MESSAGE_TAG + HUMAN_AGENT (human replies allowed up to 7 days).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -192,31 +229,126 @@ async function sendSpMessage(contactId: string, message: Record<string, any>): P
       body: { contact_id: contactId, message: { type: 'RESPONSE', ...message } },
     });
   } catch (e) {
-    console.warn('[sendpulse] RESPONSE send failed, retrying as HUMAN_AGENT:', e instanceof Error ? e.message : e);
-    await spFetch('/contacts/send', {
-      method: 'POST',
-      body: { contact_id: contactId, message: { type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT', ...message } },
-    });
+    if (PAID_ONLY_RE.test(errText(e))) throw e;
+    console.warn('[sendpulse] RESPONSE send failed, retrying as HUMAN_AGENT:', errText(e));
+    try {
+      await spFetch('/contacts/send', {
+        method: 'POST',
+        body: { contact_id: contactId, message: { type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT', ...message } },
+      });
+    } catch (e2) {
+      // A refused retry must not hide why the first attempt failed.
+      if (PAID_ONLY_RE.test(errText(e2))) throw e;
+      throw e2;
+    }
   }
 }
 
-// `psid` registers the send as an echo the poll importer must skip (see below).
-export async function sendSpText(contactId: string, text: string, psid?: string): Promise<void> {
-  await sendSpMessage(contactId, { content_type: 'message', text });
-  pauseSpAutomation(contactId);
-  if (psid) await rememberSpEcho(psid, text);
+const replyFlowIds = new Map<string, { id: string | null; at: number }>();
+
+async function resolveReplyFlowId(botId: string): Promise<string | null> {
+  const envFlow = (process.env.SENDPULSE_REPLY_FLOW_ID || '').trim();
+  if (envFlow) return envFlow;
+  const cached = replyFlowIds.get(botId);
+  if (cached && (cached.id || Date.now() - cached.at < 2 * 60 * 1000)) return cached.id;
+  const res = await spFetch(`/flows?bot_id=${encodeURIComponent(botId)}`);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const flow = (res.data || []).find((f: any) => REPLY_FLOW_NAMES.includes(String(f.name || '').trim().toLowerCase()));
+  const id = flow?.id ? String(flow.id) : null;
+  replyFlowIds.set(botId, { id, at: Date.now() });
+  return id;
 }
 
-export async function sendSpImage(contactId: string, imageUrl: string, psid?: string): Promise<void> {
-  await sendSpMessage(contactId, { content_type: 'media_img', img: imageUrl });
-  pauseSpAutomation(contactId);
-  if (psid) await rememberSpEcho(psid, '');
+/** Split on line/word boundaries so every piece fits a String variable. */
+function chunkText(text: string, size: number): string[] {
+  const out: string[] = [];
+  let rest = text.trim();
+  while (rest.length > size) {
+    let cut = rest.lastIndexOf('\n', size);
+    if (cut < size / 2) cut = rest.lastIndexOf(' ', size);
+    if (cut < size / 2) cut = size;
+    out.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) out.push(rest);
+  return out;
 }
 
-export async function sendSpFile(contactId: string, fileUrl: string, psid?: string): Promise<void> {
-  await sendSpMessage(contactId, { content_type: 'media_file', file: fileUrl });
-  pauseSpAutomation(contactId);
-  if (psid) await rememberSpEcho(psid, '');
+// One flow send at a time per contact, and the next one waits until the previous flow
+// had time to read the variable — otherwise two quick replies could both send the second.
+const contactQueue = new Map<string, Promise<void>>();
+
+function inContactQueue(contactId: string, job: () => Promise<void>): Promise<void> {
+  const prev = contactQueue.get(contactId) || Promise.resolve();
+  const run = prev.then(job);
+  const tail = run.catch(() => {}).then(() => new Promise<void>((r) => setTimeout(r, FLOW_SETTLE_MS)));
+  contactQueue.set(contactId, tail);
+  tail.then(() => {
+    if (contactQueue.get(contactId) === tail) contactQueue.delete(contactId);
+  });
+  return run;
+}
+
+async function sendViaReplyFlow(t: SpTarget, text: string): Promise<string[]> {
+  // A flow send can't report a closed window (flows/run just says "true"), so check first.
+  if (!t.windowOpen) throw new Error('SendPulse flow: customer is outside the 24h messaging window');
+  const botId = await resolveBotId(t.pageId);
+  const flowId = botId ? await resolveReplyFlowId(botId) : null;
+  if (!flowId) throw new Error('SENDPULSE_REPLY_FLOW_MISSING');
+  const chunks = chunkText(text, FLOW_CHUNK);
+  await inContactQueue(t.contactId, async () => {
+    for (let i = 0; i < chunks.length; i++) {
+      if (i > 0) await new Promise((r) => setTimeout(r, FLOW_SETTLE_MS));
+      await spFetch('/contacts/setVariable', {
+        method: 'POST',
+        body: { contact_id: t.contactId, variable_name: REPLY_VAR, variable_value: chunks[i] },
+      });
+      await spFetch('/flows/run', {
+        method: 'POST',
+        body: { contact_id: t.contactId, flow_id: flowId, external_data: {} },
+      });
+    }
+  });
+  return chunks;
+}
+
+/** Direct send when the plan allows it, else the reply flow. Returns the texts the page inbox will show. */
+async function deliver(
+  t: SpTarget,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  message: Record<string, any>,
+  shownText: string,
+  flowText: string
+): Promise<string[]> {
+  if (!directSendPaidOnly) {
+    try {
+      await sendSpMessage(t.contactId, message);
+      return [shownText];
+    } catch (e) {
+      if (!PAID_ONLY_RE.test(errText(e))) throw e;
+      directSendPaidOnly = true;
+      console.warn('[sendpulse] direct sends are paid-only on this plan — using the «dash reply» flow');
+    }
+  }
+  return sendViaReplyFlow(t, flowText);
+}
+
+async function finish(t: SpTarget, shown: string[]): Promise<void> {
+  pauseSpAutomation(t.contactId);
+  for (const s of shown) await rememberSpEcho(t.psid, s);
+}
+
+export async function sendSpText(t: SpTarget, text: string): Promise<void> {
+  await finish(t, await deliver(t, { content_type: 'message', text }, text, text));
+}
+
+// Attachments have no text in the page inbox — unless they went out as a link via the flow.
+export async function sendSpImage(t: SpTarget, imageUrl: string): Promise<void> {
+  await finish(t, await deliver(t, { content_type: 'media_img', img: imageUrl }, '', imageUrl));
+}
+
+export async function sendSpFile(t: SpTarget, fileUrl: string): Promise<void> {
+  await finish(t, await deliver(t, { content_type: 'media_file', file: fileUrl }, '', fileUrl));
 }
 
 // ====== Echo suppression for the poll importer ======
@@ -225,7 +357,7 @@ export async function sendSpFile(contactId: string, fileUrl: string, psid?: stri
 // it a second time next to the copy the send route already saved. Each send leaves a
 // pending marker per (psid, text); the poll consumes one marker per matching outbound
 // message and leaves a per-mid tombstone so later polls skip that mid too.
-// Attachments have no text on either side, so they share the '' key.
+// Attachments sent directly have no text on either side, so they share the '' key.
 const ECHO_WINDOW_MS = 30 * 60 * 1000;
 
 function echoKey(psid: string, text: string): string {
