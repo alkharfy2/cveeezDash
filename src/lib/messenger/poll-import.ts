@@ -179,7 +179,17 @@ async function pollPage(page: MessengerPage, force: boolean): Promise<PollResult
       if (direction === 'inbound') newInboundText = m.message || '';
     }
 
-    if (newInThisConv === 0) continue;
+    if (newInThisConv === 0) {
+      // The webhook already saved these messages (it delivers since Oct-13-2026) but could not
+      // read the customer's profile on Standard Access, so its conversation has no name. This
+      // list names them — fill it in (one read, only for threads that changed since last poll).
+      if (clientName) {
+        const ref = db.collection('messenger_conversations').doc(psid);
+        const snap = await ref.get();
+        if (snap.exists && !snap.data()?.clientName) await ref.update({ clientName });
+      }
+      continue;
+    }
 
     const last = msgs[msgs.length - 1];
     const lastDirection = last.from?.id === psid ? 'inbound' : 'outbound';

@@ -199,11 +199,20 @@ export async function getMessengerProfile(psid: string, pageId?: string | null):
       () => fetch(url, { headers: { Authorization: `Bearer ${page.token}` } }),
       'Messenger Profile API'
     );
-    if (!result.ok) return {};
-    return {
-      name: result.data?.name || undefined,
-      profilePic: result.data?.profile_pic || undefined,
-    };
+    if (result.ok && result.data?.name) {
+      return { name: result.data.name, profilePic: result.data?.profile_pic || undefined };
+    }
+    // Standard Access refuses the profile of anyone without a role on the app (#100), which is
+    // every real customer — yet the page's own conversation list (what the poll reads) names
+    // them. Without this a webhook-first conversation stayed nameless for good: the poll skips
+    // messages the webhook already saved, so it never rewrote the name.
+    const conv = await fetch(
+      `${getApiBase()}/${page.pageId}/conversations?platform=messenger&user_id=${encodeURIComponent(psid)}&fields=participants`,
+      { headers: { Authorization: `Bearer ${page.token}` } }
+    ).then((r) => r.json()).catch(() => null);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const who = (conv?.data?.[0]?.participants?.data || []).find((p: any) => p.id === psid);
+    return who?.name ? { name: String(who.name) } : {};
   } catch {
     return {};
   }
