@@ -41,8 +41,6 @@ interface ChannelState {
   failures: number;
 }
 
-/** Off until verified end-to-end; then every list uses the feed (server kill-switch: INBOX_FEED=off). */
-const FEED_ENABLED = false;
 const RETAIN_MS = 10 * 60_000;   // keep a loaded list this long after the inbox closes
 const DISABLE_MS = 10 * 60_000;  // after repeated failures, use direct listeners for a while
 const MAX_FAILURES = 5;
@@ -268,7 +266,7 @@ export function listenRecentConversations(opts: {
   error: (error: Error) => void;
 }): () => void {
   const direct = () => onSnapshot(opts.query, opts.next as (s: QuerySnapshot) => void, opts.error);
-  if (!FEED_ENABLED || !opts.view || Date.now() < disabledUntil) return direct();
+  if (!opts.view || Date.now() < disabledUntil) return direct();
   let unsubscribe = subscribeInboxFeed(opts.channel, opts.view, opts.next, () => { unsubscribe = direct(); });
   return () => unsubscribe();
 }
