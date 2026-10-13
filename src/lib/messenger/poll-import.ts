@@ -19,6 +19,7 @@ import { getDb, Timestamp, FieldValue } from '../whatsapp/db';
 import { getMessengerPages, getMessengerPageToken, type MessengerPage } from './pages';
 import { isAiEnabledBrand } from '../gateway/brands';
 import { isSendpulseConfigured, isSpEcho } from './sendpulse';
+import { distributeMessengerInbound } from './distribute';
 
 const GRAPH = () =>
   `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || 'v22.0'}`;
@@ -147,6 +148,7 @@ async function pollPage(page: MessengerPage, force: boolean): Promise<PollResult
 
     let newInThisConv = 0;
     let latestNewInbound: { mid: string } | null = null;
+    let newInboundText: string | null = null; // null = no new inbound message in this poll
 
     for (const m of msgs) {
       const msgRef = db.collection('messenger_messages').doc(m.id);
@@ -174,6 +176,7 @@ async function pollPage(page: MessengerPage, force: boolean): Promise<PollResult
       importedMessages++;
       newInThisConv++;
       if (direction === 'inbound' && m.message) latestNewInbound = { mid: m.id };
+      if (direction === 'inbound') newInboundText = m.message || '';
     }
 
     if (newInThisConv === 0) continue;
@@ -207,7 +210,9 @@ async function pollPage(page: MessengerPage, force: boolean): Promise<PollResult
           // Only bump unread for genuinely new inbound messages.
           ...(lastDirection === 'inbound'
             ? { unreadCount: FieldValue.increment(newInThisConv) }
-            : {}),
+            // Someone answered from Meta Business Suite = the customer got a reply, so
+            // the coverage wait is over (same rule as a gateway reply from the phone).
+            : { needsCoverage: false, coverageSince: null }),
           messageCount: FieldValue.increment(newInThisConv),
         },
         { merge: true }
@@ -222,6 +227,16 @@ async function pollPage(page: MessengerPage, force: boolean): Promise<PollResult
         polled: true,
       });
       importedConversations++;
+    }
+
+    // Distribution to moderators, like WhatsApp (src/lib/messenger/distribute.ts). Not for a
+    // newly connected page's history — those threads are old, not new work.
+    if (!backfill && newInboundText !== null) {
+      try {
+        await distributeMessengerInbound({ psid, brandId: page.brandId, clientName, messageText: newInboundText });
+      } catch (e) {
+        console.error('[messenger-poll] distribution failed (non-fatal):', e);
+      }
     }
 
     // Draft a Co-Pilot suggestion for the newest fresh inbound text.

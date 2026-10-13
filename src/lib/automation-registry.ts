@@ -47,6 +47,7 @@ export const ALLOWED_EXCEPTIONS: Record<string, string> = {
   'src/lib/whatsapp/shift-checkin.ts': 'staff notifications',
   'src/lib/whatsapp/team-alerts.ts': 'staff notifications',
   'src/lib/whatsapp/distribution.ts': 'staff assignment notifications',
+  'src/lib/messenger/distribute.ts': 'staff assignment notifications (Messenger distribution)',
   'src/lib/gateway/session-alerts.ts': 'staff session health alerts',
   'src/lib/orders/server/expiry-alerts.ts': 'staff stock-expiry digest (bell + push to admins)',
   'src/lib/moderator-alerts.ts': 'staff notifications',

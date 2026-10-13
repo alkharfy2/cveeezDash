@@ -99,6 +99,16 @@ export async function POST(request: NextRequest) {
           pageId: page.pageId,
           brandId: page.brandId,
         });
+        // Distribution to moderators, like WhatsApp (the poll path does the same).
+        const distBrand = page.brandId;
+        after(async () => {
+          try {
+            const { distributeMessengerInbound } = await import('@/lib/messenger/distribute');
+            await distributeMessengerInbound({ psid, brandId: distBrand, messageText: msg.text || '' });
+          } catch (e) {
+            console.error('[messenger-webhook] distribution failed (non-fatal):', e);
+          }
+        });
       } catch (err) {
         console.error('Messenger inbound save failed:', err);
       }

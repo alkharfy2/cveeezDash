@@ -78,9 +78,11 @@ export const COVERAGE_TTL_MS = 24 * 60 * 60_000;
  * cveeez بالظبط». بقت بتتوزّع على الشيفت وبتتقفل على البايع بنفس الكود
  * (`official-line.ts`)، و`assignedModerator` بقى بيتكتب عليها فعلاً.
  *
- * الماسنجر لسه مشترك عن قصد — شغل جماعي بطبيعته والمالك سابه.
+ * `messenger` انضم في أكتوبر 2026 بقرار المالك: «تتوزع على المودريتور زي ما رسايل الواتساب
+ * بتتوزع بالظبط». كان مشترك عن قصد لحد ما بقى فيه رد فعلي من الداشبورد (SendPulse). التوزيع
+ * في `src/lib/messenger/distribute.ts`، واستلام الملكية بالرد في `saveOutboundMessengerMessage`.
  */
-const OWNED_CHANNELS: ReadonlySet<string> = new Set(['cveeez', 'gateway', 'promptmaster']);
+const OWNED_CHANNELS: ReadonlySet<string> = new Set(['cveeez', 'gateway', 'promptmaster', 'messenger']);
 
 /** هل القناة دي عليها ملكية؟ (القناة الفاضية = القناة الرسمية). */
 export function isOwnedChannel(channel?: string | null): boolean {

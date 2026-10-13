@@ -1,6 +1,6 @@
 import { can } from '@/lib/access/capabilities';
-import { assignConversation } from '@/lib/whatsapp/assign';
-import { assignmentLogFields } from '@/lib/whatsapp/assignment-log';
+import { handleManualAssignment } from '@/lib/whatsapp/manual-assignment';
+import { assignModerator, addConversationNote } from '@/lib/whatsapp-firestore';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { getDb, Timestamp } from '@/lib/whatsapp/db';
@@ -48,33 +48,44 @@ export async function PATCH(request: NextRequest) {
         break;
       }
 
-      case 'assign': {
-        const { moderatorId, moderatorName } = body;
-        if (!moderatorId || !moderatorName) {
-          return NextResponse.json({ error: 'moderatorId و moderatorName مطلوبان' }, { status: 400 });
+      case 'assign':
+      case 'transfer': {
+        // Same rules as WhatsApp to the letter (src/lib/whatsapp/manual-assignment.ts): a moderator
+        // may only take a thread for themself, moving it to someone else is for management, and
+        // a transfer leaves a «🔄 تحويل من … إلى …» note. The transfer dialog sends 'transfer',
+        // which this route used to reject — Messenger transfers silently did nothing.
+        const { getFirestore } = await import('firebase-admin/firestore');
+        return await handleManualAssignment(body, op, CONV_COLLECTION, { db: getFirestore, assignModerator, addConversationNote });
+      }
+
+      case 'unlockOwnership': {
+        // فك الحصرية (للإدارة بس) — نفس روت الواتساب بالحرف، لأن الماسنجر بقى عليه ملكية.
+        if (!can(op.access ?? op, 'inbox.unlockOwnership')) {
+          return NextResponse.json({ error: 'فك الحصرية للإدارة فقط' }, { status: 403 });
         }
-        const result = await (async () => {
-          const assignmentDb = db;
-          const assignmentParams: import('@/lib/whatsapp/assign').AssignmentParams = { collection: CONV_COLLECTION, conversationId, to: moderatorId, name: moderatorName, reason: 'manual', by: op.uid, transferLock: can(op.access ?? op, 'inbox.unlockOwnership') };
-          return assignmentDb.runTransaction(async tx => {
-            const assignmentRef = assignmentDb.collection(assignmentParams.collection).doc(assignmentParams.conversationId);
-            const currentSnap = await tx.get(assignmentRef);
-            const callerPatch: Record<string, unknown> = { updatedAt: now };
-            const { assignedModerator, assignedModeratorName, assignedToAi, assignmentLog, ...facts } = callerPatch;
-            const result = await assignConversation(assignmentDb, { ...assignmentParams, transaction: tx });
-            if (currentSnap.exists) tx.update(assignmentRef, {
-              ...facts,
-              ...(result.changed ? result.ownershipFields : {}),
-              ...(result.changed && assignmentParams.transferLock && currentSnap.data()?.ownerLocked === true ? {
-                ownerModerator: moderatorId, ownerModeratorName: moderatorName,
-                ownerLockedAt: now, ownerLockedReason: 'transfer',
-              } : {}),
-            });
-            return result;
-          });
-        })();
-        if (!result.changed) return NextResponse.json({ error: result.reason }, { status: 409 });
-        break;
+        const snap = await ref.get();
+        if (!snap.exists) {
+          return NextResponse.json({ error: 'المحادثة غير موجودة' }, { status: 404 });
+        }
+        const prevOwnerName = (snap.data()?.ownerModeratorName as string | undefined) || 'صاحبها';
+        await ref.update({
+          ownerLocked: false,
+          ownerUnlockedAt: now,
+          ownerUnlockedBy: op.uid,
+          ownerUnlockedByName: op.name || null,
+          // بتفتح للتغطية فوراً — العميل مستني دلوقتي.
+          needsCoverage: true,
+          coverageSince: now,
+          updatedAt: now,
+        });
+        await addConversationNote(
+          conversationId,
+          `🔓 الإدارة فكّت حصرية المحادثة (كانت مقفولة على ${prevOwnerName}) — بقت متاحة لكل اللي على الشيفت`,
+          'system',
+          'نظام',
+          CONV_COLLECTION,
+        );
+        return NextResponse.json({ success: true, unlocked: true });
       }
 
       case 'toggleAiPause': {

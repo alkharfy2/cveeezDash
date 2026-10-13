@@ -61,8 +61,12 @@ ok('🔴 البوابة بقى عليها ملكية — أرقام الموظف
   assert.strictEqual(canSeeConversation({ channel: 'gateway' }, ME), true, 'بلا صاحب لسه متاحة للّي يلقطها');
 });
 
-ok('الماسنجر لسه مشترك (قرار المالك)', () => {
-  assert.strictEqual(canSeeConversation({ assignedModerator: 'other', channel: 'messenger' }, ME), true);
+ok('🔴 الماسنجر بقى عليه ملكية زي الواتساب بالظبط (أكتوبر 2026)', () => {
+  assert.strictEqual(canSeeConversation({ assignedModerator: 'other', channel: 'messenger' }, ME), false);
+  assert.strictEqual(canSeeConversation({ assignedModerator: 'me', channel: 'messenger' }, ME), true);
+  assert.strictEqual(canSeeConversation({ channel: 'messenger' }, ME), true, 'بلا صاحب لسه متاحة للّي يلقطها');
+  assert.strictEqual(canSeeConversation({ assignedModerator: 'other', channel: 'messenger', needsCoverage: true }, ME), true, 'التغطية شغالة');
+  assert.strictEqual(canSeeConversation({ assignedModerator: 'other', channel: 'messenger' }, BOSS), true);
 });
 
 ok('🔴 برومبت ماستر بقى عليها ملكية زي سيفيز بالظبط (أكتوبر 2026)', () => {

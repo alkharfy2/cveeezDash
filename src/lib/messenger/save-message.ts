@@ -13,6 +13,8 @@ import { resolveSenderName } from '../whatsapp/messages';
 import { getMessengerProfile } from '../messenger-api';
 import type { WhatsAppMessageType } from '../types';
 import { isAutomatedEvidence } from '../quality/conversation-evidence';
+import { isHumanSender } from '../whatsapp/ownership';
+import { assignConversation } from '../whatsapp/assign';
 
 const CONV_COLLECTION = 'messenger_conversations';
 const MSG_COLLECTION = 'messenger_messages';
@@ -165,10 +167,12 @@ export async function saveOutboundMessengerMessage(data: {
   });
 
   const convRef = db.collection(CONV_COLLECTION).doc(psid);
-  const convSnap = await convRef.get();
   const preview = getMessagePreview(data.type, data.content);
+  const humanSender = isHumanSender(data.sentBy, data.automated);
 
-  if (convSnap.exists) {
+  const existed = await db.runTransaction(async (tx) => {
+    const convSnap = await tx.get(convRef);
+    if (!convSnap.exists) return false;
     const convData = convSnap.data();
     const update: Record<string, unknown> = {
       lastMessage: preview,
@@ -183,8 +187,37 @@ export async function saveOutboundMessengerMessage(data: {
         update.responseTimeSeconds = Math.round((Date.now() - convData.firstMessageAt.toMillis()) / 1000);
       }
     }
-    await convRef.update(update);
-  } else {
+    // Ownership like the gateway (saveGatewayOutboundMessage) and the official line: a
+    // human reply ends the coverage wait, the first human reply on an unowned thread takes
+    // it, and a colleague who covers keeps seeing the thread through `coveredBy`.
+    let ownershipFields = {};
+    if (humanSender) {
+      const owner = convData?.assignedModerator as string | undefined;
+      Object.assign(update, {
+        unreadCount: 0,
+        needsCoverage: false,
+        coverageSince: null,
+        ...(owner && owner !== 'AI' && owner !== data.sentBy
+          ? { coveredBy: FieldValue.arrayUnion(data.sentBy) }
+          : owner === data.sentBy
+            ? { coveredBy: [] }
+            : {}),
+        ...(!convData?.firstModeratorReplyAt ? { firstModeratorReplyAt: now } : {}),
+      });
+      if (!owner) {
+        const result = await assignConversation(db, {
+          collection: CONV_COLLECTION, conversationId: psid,
+          to: data.sentBy, name: sentByName ?? null, reason: 'manual', by: data.sentBy,
+          transaction: tx, guard: (c) => !c.assignedModerator,
+        });
+        if (result.changed) ownershipFields = result.ownershipFields || {};
+      }
+    }
+    tx.update(convRef, { ...update, ...ownershipFields });
+    return true;
+  });
+
+  if (!existed) {
     await convRef.set({
       clientName: data.clientName || '',
       clientPhone: psid,
