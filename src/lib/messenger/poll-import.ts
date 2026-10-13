@@ -20,6 +20,7 @@ import { getMessengerPages, getMessengerPageToken, type MessengerPage } from './
 import { isAiEnabledBrand } from '../gateway/brands';
 import { isSendpulseConfigured, isSpEcho } from './sendpulse';
 import { distributeMessengerInbound } from './distribute';
+import { graphAttachmentMedia, rehostMessengerMedia } from './media';
 
 const GRAPH = () =>
   `https://graph.facebook.com/${process.env.WHATSAPP_API_VERSION || 'v22.0'}`;
@@ -36,6 +37,7 @@ interface GraphMessage {
   message?: string;
   created_time: string;
   from?: { id?: string; name?: string };
+  attachments?: { data?: Parameters<typeof graphAttachmentMedia>[0][] };
 }
 
 type PollResult = { importedMessages: number; importedConversations: number; skipped: boolean };
@@ -101,7 +103,7 @@ async function pollPage(page: MessengerPage, force: boolean): Promise<PollResult
 
   const url =
     `${GRAPH()}/${PAGE_ID}/conversations?platform=messenger` +
-    `&fields=updated_time,unread_count,participants,messages.limit(10){message,from,created_time,id}` +
+    `&fields=updated_time,unread_count,participants,messages.limit(10){message,from,created_time,id,attachments{mime_type,name,file_url,image_data,video_data}}` +
     `&limit=15&access_token=${encodeURIComponent(token)}`;
   const readInbox = async () => (await fetch(url)).json();
   let json = await readInbox();
@@ -160,13 +162,25 @@ async function pollPage(page: MessengerPage, force: boolean): Promise<PollResult
         continue;
       }
       const ts = Timestamp.fromDate(new Date(m.created_time));
+      // Attachments used to be dropped here («[مرفق]»). Keep the first one, re-hosted on R2
+      // (Meta's link expires); if the copy fails the Meta link is still better than nothing.
+      const att = m.attachments?.data?.map(graphAttachmentMedia).find(Boolean) || null;
+      const mediaUrl = att ? (await rehostMessengerMedia(att.url, m.id, att.mime)) || att.url : null;
       await msgRef.set({
         conversationId: psid,
         from: direction === 'inbound' ? psid : PAGE_ID,
         to: direction === 'inbound' ? PAGE_ID : psid,
         direction,
-        type: 'text' as const,
-        content: { text: m.message || '[مرفق]' },
+        type: att ? att.type : ('text' as const),
+        content: att
+          ? {
+              mediaUrl,
+              storedMediaUrl: mediaUrl,
+              ...(att.mime ? { mimeType: att.mime } : {}),
+              ...(att.fileName ? { fileName: att.fileName } : {}),
+              ...(m.message ? { caption: m.message } : {}),
+            }
+          : { text: m.message || '[مرفق]' },
         status: direction === 'inbound' ? ('delivered' as const) : ('sent' as const),
         timestamp: ts,
         metadata: { psid, polled: true, pageId: PAGE_ID },

@@ -99,6 +99,22 @@ export async function POST(request: NextRequest) {
           pageId: page.pageId,
           brandId: page.brandId,
         });
+        // Keep the customer's photo/file on our R2 — Meta's attachment link is signed and expires
+        // (src/lib/messenger/media.ts). First attachment = the one the message doc was typed from.
+        const firstAtt = attachments?.[0];
+        if (firstAtt?.url) {
+          const attUrl = firstAtt.url;
+          after(async () => {
+            const { rehostMessengerMedia } = await import('@/lib/messenger/media');
+            const r2 = await rehostMessengerMedia(attUrl, mid);
+            if (r2) {
+              const { getDb } = await import('@/lib/whatsapp/db');
+              await getDb().collection('messenger_messages').doc(mid)
+                .update({ 'content.mediaUrl': r2, 'content.storedMediaUrl': r2 })
+                .catch((e) => console.error('[messenger-webhook] media url update failed', mid, e));
+            }
+          });
+        }
         // Distribution to moderators, like WhatsApp (the poll path does the same).
         const distBrand = page.brandId;
         after(async () => {

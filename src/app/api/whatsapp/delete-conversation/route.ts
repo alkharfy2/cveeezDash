@@ -3,6 +3,7 @@ import { Timestamp } from 'firebase-admin/firestore';
 import { requireOperator } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { recordAudit } from '@/lib/audit/audit-log';
+import { getChannelById } from '@/lib/channel-config';
 
 // DELETE /api/whatsapp/delete-conversation — ARCHIVES a conversation (never deletes).
 //
@@ -23,8 +24,10 @@ export async function DELETE(request: NextRequest) {
     }
 
     const db = getAdminDb();
-    const isSales = channel === 'promptmaster';
-    const convsCollection = isSales ? 'sales_whatsapp_conversations' : 'whatsapp_conversations';
+    // Every inbox channel archives the same way (a stamp the inbox filter reads). This used to
+    // pick only between the two official lines, so a Messenger (PSID) or gateway
+    // (`session__phone`) id was looked up in whatsapp_conversations → «المحادثة مش موجودة».
+    const convsCollection = getChannelById(String(channel || 'cveeez'))?.conversationsCollection || 'whatsapp_conversations';
     const ref = db.collection(convsCollection).doc(conversationId);
     const snap = await ref.get();
     if (!snap.exists) return NextResponse.json({ error: 'المحادثة مش موجودة' }, { status: 404 });
