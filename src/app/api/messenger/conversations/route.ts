@@ -1,6 +1,7 @@
 import { can } from '@/lib/access/capabilities';
 import { handleManualAssignment } from '@/lib/whatsapp/manual-assignment';
 import { assignModerator, addConversationNote } from '@/lib/whatsapp-firestore';
+import { notesCollection } from '@/lib/inbox/notes-config';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/api-auth';
 import { getDb, Timestamp } from '@/lib/whatsapp/db';
@@ -55,7 +56,13 @@ export async function PATCH(request: NextRequest) {
         // a transfer leaves a «🔄 تحويل من … إلى …» note. The transfer dialog sends 'transfer',
         // which this route used to reject — Messenger transfers silently did nothing.
         const { getFirestore } = await import('firebase-admin/firestore');
-        return await handleManualAssignment(body, op, CONV_COLLECTION, { db: getFirestore, assignModerator, addConversationNote });
+        // Notes of a Messenger thread live where «ملاحظات داخلية» reads them (notes-config.ts),
+        // not under messenger_conversations — else the «🔄 تحويل» note was written but never shown.
+        return await handleManualAssignment(body, op, CONV_COLLECTION, {
+          db: getFirestore,
+          assignModerator,
+          addConversationNote: (id, text, by, byName) => addConversationNote(id, text, by, byName, notesCollection('messenger')),
+        });
       }
 
       case 'unlockOwnership': {
@@ -83,7 +90,7 @@ export async function PATCH(request: NextRequest) {
           `🔓 الإدارة فكّت حصرية المحادثة (كانت مقفولة على ${prevOwnerName}) — بقت متاحة لكل اللي على الشيفت`,
           'system',
           'نظام',
-          CONV_COLLECTION,
+          notesCollection('messenger'),
         );
         return NextResponse.json({ success: true, unlocked: true });
       }
