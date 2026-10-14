@@ -92,15 +92,16 @@ export default function DashboardPage() {
     }
   })();
 
-  // Daily check-in widget above the dashboard for tracked staff (same rule as the sweep).
+  // Daily check-in widget for tracked staff (same rule as the sweep). It sits FIRST: below the Today
+  // dashboard it was a long scroll away, so moderators found check-in once and never the check-out.
   const ap = userProfile.attendanceProfile;
   const autoTrack = userProfile.role === 'moderator' || userProfile.role === 'designer';
   const attendanceTracked = ap?.track === false ? false : ap?.track === true ? true : autoTrack;
 
   return (
     <div className="flex flex-col gap-4 sm:gap-8">
-      {['admin', 'moderator', 'team_leader', 'moderator_manager'].includes(userProfile.role) && <><TodayDashboard uid={user!.uid} /><div className="border-t-2 border-border pt-6"><h2 className="text-xl font-bold">لوحة التحكم القديمة</h2></div></>}
       {attendanceTracked && <DailyCheckinWidget user={userProfile} />}
+      {['admin', 'moderator', 'team_leader', 'moderator_manager'].includes(userProfile.role) && <><TodayDashboard uid={user!.uid} /><div className="border-t-2 border-border pt-6"><h2 className="text-xl font-bold">لوحة التحكم القديمة</h2></div></>}
       {dash}
     </div>
   );

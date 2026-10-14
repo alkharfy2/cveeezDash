@@ -26,6 +26,8 @@ export interface ShiftConfig {
  *
  * ⚠️ ده الافتراضي بس. لو فيه مستند محفوظ في `shift_settings/config` هو اللي
  * بيغلب — لازم يتظبط من صفحة الشيفتات كمان، وإلا التغيير ده مش هيبان في الإنتاج.
+ * ده اللي حصل فعلاً: المستند فضل 8→16 / 16→24 من أغسطس لحد 14 أكتوبر، فكل حضور
+ * 9:00 أو 17:00 اتسجّل «متأخر ساعة». اتصلّح بـ scripts/attendance-shift-hours-fix.mts.
  */
 export const DEFAULT_SHIFT_CONFIG: ShiftConfig = {
   morning: { startHour: 9, endHour: 17 },

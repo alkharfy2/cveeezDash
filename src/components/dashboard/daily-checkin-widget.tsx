@@ -6,17 +6,18 @@
 //
 // حضور البيت يحتاج إذن الموقع؛ السيرفر يتحقق من الإحداثيات الخام.
 // حضور المكتب لا يحتاج GPS. ضعف الدقة يتسجل للمراجعة بدون رفض تلقائي.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { doc, type DocumentReference } from 'firebase/firestore';
 import { useFirestore, useDoc } from '@/firebase';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/hooks/use-toast';
 import { apiFetch } from '@/lib/api-client';
-import { businessYmd, formatBusinessTime } from '@/lib/tz';
+import { businessWeekday, businessYmd, formatBusinessTime } from '@/lib/tz';
+import { DAY_LABELS_AR } from '@/lib/shift-types';
 import {
   Building2, Home, Plane, AlertTriangle, Loader2, CheckCircle2, CalendarClock,
-  LogOut, MapPin, MapPinOff, type LucideIcon,
+  LogOut, MapPin, MapPinOff, History, ChevronDown, type LucideIcon,
 } from 'lucide-react';
 import { LeaveRequestDialog } from '@/components/dashboard/leave-request-dialog';
 import type { User } from '@/lib/types';
@@ -46,6 +47,7 @@ interface TodayDoc {
   status?: string;
   checkInAt?: { toMillis?: () => number };
   checkOutAtMs?: number;
+  autoCheckout?: boolean;
   locationVerified?: boolean;
   earlyLeaveMinutes?: number;
   workedMinutes?: number;
@@ -74,6 +76,7 @@ export function DailyCheckinWidget({ user }: { user: User }) {
   const { toast } = useToast();
   const [busy, setBusy] = useState<CheckinStatus | 'checkout' | null>(null);
   const [leaveOpen, setLeaveOpen] = useState(false);
+  const [logOpen, setLogOpen] = useState(false);
   const [locating, setLocating] = useState(false);
 
   const requireLocation = user.attendanceProfile?.requireLocation === true;
@@ -184,7 +187,9 @@ export function DailyCheckinWidget({ user }: { user: User }) {
               <p className="text-xs text-emerald-600 flex items-center gap-1 flex-wrap">
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> {STATUS_LABEL[current!]}
                 {checkInMs ? ` · ${formatBusinessTime(checkInMs)}` : ''}
-                {checkedOut ? ` · انصراف ${formatBusinessTime(today?.checkOutAtMs)}` : ' — تقدر تغيّره لو عايز'}
+                {checkedOut
+                  ? ` · انصراف ${formatBusinessTime(today?.checkOutAtMs)}${today?.autoCheckout ? ' (اتقفل تلقائي على نهاية الشيفت)' : ''}`
+                  : ' — تقدر تغيّره لو عايز'}
               </p>
             ) : (
               <p className="text-xs text-muted-foreground">اختار مكانك النهاردة</p>
@@ -242,8 +247,115 @@ export function DailyCheckinWidget({ user }: { user: User }) {
         <div className="flex flex-wrap gap-1 mt-2 pt-2 border-t">
           <LeaveRequestDialog kind="leave" open={leaveOpen} onOpenChange={setLeaveOpen} />
           <LeaveRequestDialog kind="appeal" />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="gap-1.5 text-xs"
+            aria-expanded={logOpen}
+            onClick={() => setLogOpen((v) => !v)}
+          >
+            <History className="h-3.5 w-3.5" /> سجل حضوري الشهر ده
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${logOpen ? 'rotate-180' : ''}`} />
+          </Button>
         </div>
+
+        {logOpen && <MyMonthLog />}
       </CardContent>
     </Card>
+  );
+}
+
+interface MonthDay {
+  ymd: string;
+  status: string;
+  checkInMs: number | null;
+  checkOutMs: number | null;
+  autoCheckout: boolean;
+  lateMinutes: number;
+  earlyLeaveMinutes: number;
+  excused: boolean;
+}
+
+interface MonthLog {
+  totals: { present: number; absent: number; lateDays: number; lateLabel: string };
+  days: MonthDay[];
+}
+
+const LOG_STATUS: Record<string, { label: string; tone: string }> = {
+  present_offline: { label: 'حاضر — مكتب', tone: 'text-emerald-600' },
+  present_online: { label: 'حاضر — بيت', tone: 'text-emerald-600' },
+  absent: { label: 'غياب', tone: 'text-rose-600' },
+  leave_planned: { label: 'إجازة', tone: 'text-sky-600' },
+  emergency: { label: 'طوارئ', tone: 'text-amber-600' },
+  late_extended: { label: 'متأخر ربع ساعة', tone: 'text-amber-600' },
+  pending: { label: 'لسه ماتسجّلش', tone: 'text-muted-foreground' },
+  off: { label: 'مش يوم شغل', tone: 'text-muted-foreground' },
+};
+
+function dayLabel(ymd: string): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return `${DAY_LABELS_AR[businessWeekday(Date.UTC(y, m - 1, d, 12))]} ${d}/${m}`;
+}
+
+/** سجل الشهر الجاري يوم بيوم — بيتحمّل بس لما الموظف يفتحه. */
+function MyMonthLog() {
+  const [data, setData] = useState<MonthLog | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    apiFetch('/api/attendance/my-month')
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = (await res.json()) as MonthLog;
+        if (alive) setData(json);
+      })
+      .catch(() => { if (alive) setFailed(true); });
+    return () => { alive = false; };
+  }, []);
+
+  if (failed) return <p className="text-xs text-muted-foreground mt-2">متعرفناش نحمّل السجل — حدّث الصفحة وجرّب تاني.</p>;
+  if (!data) {
+    return (
+      <p className="text-xs text-muted-foreground mt-2 flex items-center gap-1">
+        <Loader2 className="h-3 w-3 animate-spin" /> بنحمّل السجل…
+      </p>
+    );
+  }
+
+  const t = data.totals;
+  return (
+    <div className="mt-2 space-y-2">
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
+        <span>حضور: <b className="text-emerald-600">{t.present}</b></span>
+        <span>غياب: <b className={t.absent > 0 ? 'text-rose-600' : ''}>{t.absent}</b></span>
+        <span>أيام تأخير: <b className={t.lateDays > 0 ? 'text-amber-600' : ''}>{t.lateDays}</b></span>
+        <span>إجمالي التأخير: <b>{t.lateLabel}</b></span>
+      </div>
+      <div className="max-h-72 overflow-y-auto rounded-md border divide-y text-xs">
+        {data.days.map((d) => {
+          const s = LOG_STATUS[d.status] ?? { label: d.status, tone: 'text-muted-foreground' };
+          return (
+            <div key={d.ymd} className="flex items-start justify-between gap-3 px-2.5 py-1.5">
+              <div className="min-w-0">
+                <div className="font-medium">{dayLabel(d.ymd)}</div>
+                {(d.checkInMs || d.checkOutMs) && (
+                  <div className="text-muted-foreground">
+                    {d.checkInMs ? `حضور ${formatBusinessTime(d.checkInMs)}` : ''}
+                    {d.checkOutMs ? ` · انصراف ${formatBusinessTime(d.checkOutMs)}${d.autoCheckout ? ' (تلقائي)' : ''}` : ''}
+                  </div>
+                )}
+              </div>
+              <div className="shrink-0 text-end">
+                <div className={s.tone}>{d.excused ? 'معذور' : s.label}</div>
+                {d.lateMinutes > 0 && <div className="text-amber-600">متأخر {d.lateMinutes} د</div>}
+                {d.earlyLeaveMinutes > 0 && <div className="text-amber-600">انصراف بدري {d.earlyLeaveMinutes} د</div>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
