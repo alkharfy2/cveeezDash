@@ -99,8 +99,14 @@ export interface AttendanceSettings {
 
   // الانصراف
   earlyLeaveEnabled: boolean;
-  /** نسي الانصراف: اليوم يتقفل تلقائي على ميعاد الشيفت، **بدون خصم** (قرار المالك). */
+  /** @deprecated عمره ما اتقرا — اتبدل بـ`autoCheckoutPenaltyMinutes`. */
   autoCheckoutPenaltyDays: number;
+  /**
+   * نسي الانصراف (قرار المالك، أكتوبر 2026 — كان «بدون خصم» قبل كده): اليوم اللي بيتقفل
+   * لوحده بيتخصم عليه الدقايق دي، كجزء من اليوم بحسب طول شيفته (ساعة من شيفت 8 ساعات =
+   * ⅛ يوم). جوّه سقف اليوم. 0 = من غير خصم.
+   */
+  autoCheckoutPenaltyMinutes: number;
 
   // الغياب
   /**
@@ -188,6 +194,7 @@ export const DEFAULT_ATTENDANCE_SETTINGS: AttendanceSettings = {
 
   earlyLeaveEnabled: true,
   autoCheckoutPenaltyDays: 0,
+  autoCheckoutPenaltyMinutes: 60,
 
   // غياب 1 و2 = يومين لكل واحد، ومن التالت وطالع = 4 أيام (قرار المالك).
   absentTiers: [

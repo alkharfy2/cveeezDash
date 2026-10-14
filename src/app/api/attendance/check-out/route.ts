@@ -6,6 +6,7 @@ import { getAttendanceSettings } from '@/lib/attendance/settings-service';
 import { resolveEmployeeConfig, type EmployeeConfigInput } from '@/lib/attendance/employee-config';
 import { formatMinutes } from '@/lib/attendance/deductions';
 import { formatBusinessTime } from '@/lib/tz';
+import { officeRefusalMessage } from '@/lib/attendance/location-ref';
 import type { WeekSchedule } from '@/lib/shift-types';
 
 // POST /api/attendance/check-out — الموظف بيسجّل انصرافه بنفسه من الداش بورد.
@@ -46,14 +47,7 @@ export async function POST(request: NextRequest) {
     if (res.error === 'checkout-closed') {
       message = `ميعاد تسجيل الانصراف خلص الساعة ${formatBusinessTime(res.checkoutUntilMs)} — اليوم هيتقفل تلقائي على نهاية الشيفت.`;
     } else if (res.error === 'not-at-office') {
-      const v = res.location;
-      message = v.reason === 'no-fix'
-        ? (body.permissionDenied
-          ? 'لازم تسمح للمتصفح بالوصول للموقع عشان تسجّل الانصراف من المكتب.'
-          : 'الجهاز ما حدّدش موقعك. شغّل الموقع وجرّب تاني، أو سجّل من موبايلك وانت في المكتب.')
-        : v.reason === 'poor-accuracy'
-          ? 'دقة تحديد الموقع ضعيفة. جرّب تاني بعد شوية أو سجّل من موبايلك وانت في المكتب.'
-          : `لازم تكون في المكتب عشان تسجّل الانصراف — موقعك دلوقتي على بعد ${v.distanceMeters ?? '؟'} متر من المكتب.`;
+      message = officeRefusalMessage(res.location, body.permissionDenied === true, 'الانصراف');
     } else {
       message = res.error === 'not-checked-in'
         ? 'مسجّلتش حضور النهاردة، فمفيش انصراف نسجّله.'

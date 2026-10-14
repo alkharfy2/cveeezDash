@@ -592,6 +592,8 @@ export async function recordCheckinForUser(params: {
 }): Promise<{
   status: EmployeeAttendanceStatus; wasLateCorrection: boolean; rejected?: boolean;
   late?: boolean; lateMinutes?: number; location?: LocationVerdict;
+  /** حاضر «من المكتب» وهو مش في المكتب — الحضور ما اتسجّلش. */
+  notAtOffice?: LocationVerdict;
 }> {
   if (params.status === 'leave_planned' || params.status === 'emergency') {
     return { status: params.status, wasLateCorrection: false, rejected: true };
@@ -628,6 +630,21 @@ export async function recordCheckinForUser(params: {
       ? [{ id: 'home', label: 'البيت', ...params.homeLocation, radiusMeters: 300 }]
       : configured.map(l => ({ ...l, radiusMeters: 300 }));
     locationVerdict = verifyHomeLocation(params.location, locations);
+  }
+  // «حاضر من المكتب» لازم يكون فعلاً جوّه نطاق المكتب (قرار المالك، أكتوبر 2026 — كان من
+  // غير تحقق). مكتب مش متسجّل في الإعدادات = إعداد ناقص، فبنسجّل «غير مؤكد» مش بنرفض.
+  if (params.status === 'present_offline') {
+    locationVerdict = verifyLocation(params.location, settings, params.allowedLocationIds);
+    if (!locationVerdict.verified && locationVerdict.reason !== 'no-locations-configured') {
+      await ref.set({
+        uid: params.uid, name: params.name, role: params.role, ymd, updatedAt: now,
+        history: FieldValue.arrayUnion({
+          at: now, intent: params.source, status: 'rejected_not_at_office',
+          text: `${locationVerdict.reason}${locationVerdict.distanceMeters != null ? ` · ${locationVerdict.distanceMeters}م` : ''}`,
+        }),
+      }, { merge: true });
+      return { status: params.status, wasLateCorrection: false, notAtOffice: locationVerdict };
+    }
   }
 
   // Timing (present only): CLOSED past the cutoff → reject (don't set present).
@@ -672,7 +689,6 @@ export async function recordCheckinForUser(params: {
     lateMinutes: late ? lateMinutes : null,
     history: FieldValue.arrayUnion({ at: now, intent: params.source, status: params.status, text: '' }),
   };
-  if (params.status === 'present_offline') write.locationVerdict = 'verified';
   if (shiftEndMs > 0) write.shiftEndMs = shiftEndMs; // انصراف: نهاية الشيفت المتوقّعة
   if (checkoutUntilMs > 0) write.checkoutUntilMs = checkoutUntilMs; // آخر ميعاد لزرار الانصراف
   if (locationVerdict) {

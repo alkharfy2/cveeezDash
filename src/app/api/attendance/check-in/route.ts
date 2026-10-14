@@ -4,7 +4,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { recordCheckinForUser } from '@/lib/attendance/employee-checkin';
 import { getAttendanceSettings } from '@/lib/attendance/settings-service';
 import { resolveEmployeeConfig } from '@/lib/attendance/employee-config';
-import { extractCoordinates } from '@/lib/attendance/location-ref';
+import { extractCoordinates, officeRefusalMessage } from '@/lib/attendance/location-ref';
 import { POST as requestLeave } from '../leave/route';
 import { businessYmd } from '@/lib/tz';
 import { LOCATION_REASON_AR } from '@/lib/attendance/settings-types';
@@ -74,8 +74,16 @@ export async function POST(request: NextRequest) {
     // الأماكن المسموح بيها للموظف ده تحديداً. الشيفت المسائي من البيت وبيت كل
     // مودريتور مكان مختلف — من غير التقييد ده كان أي حد يعدّي من بيت زميله.
     allowedLocationIds: cfg.allowedLocationIds,
-    location: home ? parseFix(body.location) : null,
+    // البيت والمكتب الاتنين محتاجين الإحداثيات الخام دلوقتي — المكتب لازم يتأكّد إنه في المكتب.
+    location: parseFix(body.location),
   });
+
+  if (res.notAtOffice) {
+    return NextResponse.json({
+      ok: false, error: 'not-at-office',
+      message: officeRefusalMessage(res.notAtOffice, body.permissionDenied === true, 'الحضور'),
+    }, { status: 409 });
+  }
 
   // Past the cutoff → the check-in is closed (stays absent, needs a manager override).
   if (res.rejected) {

@@ -5,8 +5,8 @@
 // لمستند اليوم بتاعه هو بس (employee_attendance مقروء للموظفين).
 //
 // حضور البيت يحتاج إذن الموقع؛ السيرفر يتحقق من الإحداثيات الخام.
-// حضور المكتب لا يحتاج GPS، بس **انصراف** المكتب لازم يتسجّل من جوّه نطاق المكتب
-// (قرار المالك، أكتوبر 2026) — والحكم في السيرفر.
+// حضور **وانصراف** المكتب لازم يتسجّلوا من جوّه نطاق المكتب (قرار المالك، أكتوبر 2026)
+// — والحكم في السيرفر.
 import { useEffect, useMemo, useState } from 'react';
 import { doc, type DocumentReference } from 'firebase/firestore';
 import { useFirestore, useDoc } from '@/firebase';
@@ -115,10 +115,10 @@ export function DailyCheckinWidget({ user }: { user: User }) {
     }
     setBusy(status);
     try {
-      // GPS مطلوب لحضور البيت فقط.
+      // GPS مطلوب للبيت (يتأكّد إنه بيته) وللمكتب (لازم يكون في المكتب) — الحكم في السيرفر.
       let location: GeoFix | null = null;
       let permissionDenied = false;
-      if (status === 'present_online') {
+      if (status === 'present_online' || status === 'present_offline') {
         setLocating(true);
         const fix = await getFix();
         location = fix.location;
@@ -132,14 +132,18 @@ export function DailyCheckinWidget({ user }: { user: User }) {
         body: JSON.stringify({ status, location, permissionDenied }),
       });
       const data = (await res.json().catch(() => ({}))) as {
-        error?: string; rejected?: boolean; late?: boolean; lateMinutes?: number;
+        error?: string; message?: string; rejected?: boolean; late?: boolean; lateMinutes?: number;
         location?: { verified: boolean; reasonAr: string; distanceMeters: number | null; label: string | null } | null;
       };
       if (res.status === 409 && data.rejected) {
         toast({ variant: 'destructive', title: 'الحضور اتقفل', description: 'اتأخرت عن ميعادك أكتر من المسموح — كلّم الإدارة عشان يتسجّل.' });
         return;
       }
-      if (!res.ok) throw new Error(data?.error || 'failed');
+      if (data.error === 'not-at-office') {
+        toast({ variant: 'destructive', title: 'الحضور ماتسجّلش', description: data.message });
+        return;
+      }
+      if (!res.ok) throw new Error(data?.message || data?.error || 'failed');
 
       const bits = [`اتسجّل: ${STATUS_LABEL[status]}`];
       if (data.late) bits.push(`متأخر ${data.lateMinutes} دقيقة`);
@@ -260,13 +264,13 @@ export function DailyCheckinWidget({ user }: { user: User }) {
             </Button>
             <p className="text-[11px] text-muted-foreground mt-1">
               {current === 'present_offline' ? 'الانصراف لازم يتسجّل وانت في المكتب. ' : ''}
-              {checkoutUntilMs > 0 ? `متاح لحد ${formatBusinessTime(checkoutUntilMs)}.` : ''}
+              {checkoutUntilMs > 0 ? `متاح لحد ${formatBusinessTime(checkoutUntilMs)} — بعدها اليوم بيتقفل لوحده ويتحسب «نسي الانصراف».` : ''}
             </p>
           </>
         )}
         {isPresent && !checkedOut && !checkoutOpen && (
           <p className="text-xs text-muted-foreground mt-2">
-            ميعاد تسجيل الانصراف خلص — اليوم هيتقفل تلقائي على نهاية الشيفت.
+            ميعاد تسجيل الانصراف خلص — اليوم هيتقفل تلقائي ويتحسب «نسي الانصراف».
           </p>
         )}
 
@@ -307,6 +311,7 @@ interface MonthDay {
   lateMinutes: number;
   earlyLeaveMinutes: number;
   excused: boolean;
+  notes?: string[];
 }
 
 interface MonthLog {
@@ -377,6 +382,9 @@ function MyMonthLog() {
                     {d.checkInMs ? `حضور ${formatBusinessTime(d.checkInMs)}` : ''}
                     {d.checkOutMs ? ` · انصراف ${formatBusinessTime(d.checkOutMs)}${d.autoCheckout ? ' (تلقائي)' : ''}` : ''}
                   </div>
+                )}
+                {d.notes && d.notes.length > 0 && (
+                  <div className="text-rose-600">{d.notes.join(' · ')}</div>
                 )}
               </div>
               <div className="shrink-0 text-end">

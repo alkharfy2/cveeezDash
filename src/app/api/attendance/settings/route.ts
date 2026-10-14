@@ -82,6 +82,7 @@ function sanitize(
     ['lateCutoffMinutes', 5, 1440],
     ['lateExtensionMinutes', 0, 240],
     ['autoCheckoutPenaltyDays', 0, 5],
+    ['autoCheckoutPenaltyMinutes', 0, 480],
     ['absentFirstDays', 0, 30],
     ['absentRepeatDays', 0, 30],
     ['maxDailyDeductionDays', 0, 5],

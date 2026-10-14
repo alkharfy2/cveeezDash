@@ -72,6 +72,19 @@ export async function resolveMapCoordinates(
   return null;
 }
 
+/** رسالة الرفض للموظف لما حضوره/انصرافه «من المكتب» يتسجّل وهو مش في المكتب. */
+export function officeRefusalMessage(v: LocationVerdict, permissionDenied: boolean, action: 'الحضور' | 'الانصراف'): string {
+  if (v.reason === 'no-fix') {
+    return permissionDenied
+      ? `لازم تسمح للمتصفح بالوصول للموقع عشان تسجّل ${action} من المكتب.`
+      : 'الجهاز ما حدّدش موقعك. شغّل الموقع وجرّب تاني، أو سجّل من موبايلك وانت في المكتب.';
+  }
+  if (v.reason === 'poor-accuracy') {
+    return 'دقة تحديد الموقع ضعيفة. جرّب تاني بعد شوية، أو سجّل من موبايلك وانت في المكتب.';
+  }
+  return `لازم تكون في المكتب عشان تسجّل ${action} — موقعك دلوقتي على بعد ${v.distanceMeters ?? '؟'} متر من المكتب.`;
+}
+
 export function verifyHomeLocation(
   fix: { lat: number; lng: number; accuracy?: number | null } | null | undefined,
   homes: { id: string; label: string; lat: number; lng: number }[],

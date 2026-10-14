@@ -26,6 +26,9 @@ import {
 import { tallyRatings, settleRatings, ratingEntryReason } from '../conversation-rating';
 import { isLivePayrollEntry, voidPayrollEntryFields } from '../payroll';
 
+/** حالات اليوم المحسومة — غيرها (pending / late_extended / مفيش) لسه مستني النهارده. */
+const FINAL_STATUSES: ReadonlySet<string> = new Set(['present_offline', 'present_online', 'absent', 'leave_planned', 'emergency']);
+
 /** الأدوار اللي النبضة + مجموعة الأنشطة بتقيس وجودهم — مطابقة لـ TRACKED_ROLES في مسار النبضة. */
 const HOURS_TRACKED_ROLES: ReadonlySet<string> = new Set(['moderator', 'team_leader', 'moderator_manager']);
 
@@ -140,12 +143,16 @@ export async function computeEmployeeMonthSummary(params: {
   const overrides: ShiftOverrides = new Map((await Promise.all(ymds.map(loadShiftOverrides))).flatMap(m => [...m]));
   const days: AttendanceDayInput[] = ymds.map((ymd) => {
     const d = byYmd.get(ymd);
-    const { expected } = isExpectedOnDay(user.role, resolvedSchedule(shiftSchedule, user.uid, ymd, overrides), ymd, shiftConfig, settings, cfg.weeklyOffDays);
+    const { expected, startHour, endHour } = isExpectedOnDay(user.role, resolvedSchedule(shiftSchedule, user.uid, ymd, overrides), ymd, shiftConfig, settings, cfg.weeklyOffDays);
 
     // قبل تاريخ بدء النظام على الموظف ده = مش يوم شغل بالنسبة للخصم (بس بيفضل معروض).
     const beforeStart = !!cfg.startYmd && ymd < cfg.startYmd;
     // بكرة وما بعده — الشهر الجاري لسه بيجري، ومينفعش يوم لسه ماجاش يتحسب غياب.
-    const inFuture = ymd > todayYmdCairo();
+    // والنهارده من غير حالة نهائية برضه لسه مااتحسمش: الغياب بيكتبه كرون الحضور عند قفل
+    // التسجيل. من غير الشرط ده كل الناس كانت بتبان «غياب» من 12 بالليل لحد ما يسجّلوا.
+    const today = todayYmdCairo();
+    const undecidedToday = ymd === today && !FINAL_STATUSES.has(String(d?.status));
+    const inFuture = ymd > today || undecidedToday;
 
     // «قاعدة أون سكرين» بتتحسب بالأكرم من الاتنين: دقايق التاب المفتوح (من النبضة)
     // أو دقايق الشغل الحقيقي المسجّلة. الشغل بيثبّت الوجود (قرار المالك) — يعني
@@ -169,6 +176,7 @@ export async function computeEmployeeMonthSummary(params: {
       excused: d?.excused === true,
       off: !expected || beforeStart || inFuture,
       autoCheckout: d?.autoCheckout === true,
+      shiftMinutes: expected && startHour != null && endHour != null ? (endHour - startHour) * 60 : 0,
     };
   });
 

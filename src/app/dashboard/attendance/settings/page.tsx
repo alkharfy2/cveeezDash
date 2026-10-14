@@ -385,6 +385,13 @@ export default function AttendanceSettingsPage() {
             </div>
             <Switch checked={s.earlyLeaveEnabled} onCheckedChange={(v) => set('earlyLeaveEnabled', v)} />
           </div>
+
+          <NumberField
+            label="نسي يسجّل الانصراف = خصم (دقيقة)"
+            hint="اليوم اللي بيتقفل لوحده (ماداسش «انصراف» لحد آخر ميعاد) بيتخصم عليه المدة دي من قيمة اليوم. 0 = من غير خصم."
+            value={s.autoCheckoutPenaltyMinutes}
+            onChange={(v) => set('autoCheckoutPenaltyMinutes', v)}
+          />
         </CardContent>
       </Card>
 

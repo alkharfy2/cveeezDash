@@ -25,6 +25,11 @@ import type { EmployeeAttendanceStatus } from './employee-checkin';
 
 // Cairo business date: strict attendance rules never change historical payroll.
 export const ATTENDANCE_RULES_V4_FROM = '2026-10-09';
+/**
+ * أول يوم بيتخصم فيه «نسي الانصراف» (قرار المالك، 15 أكتوبر 2026). قبله زرار الانصراف كان
+ * بيختفي الساعة 4 بسبب مواعيد الشيفت الغلط، فالقفل التلقائي ما كانش ذنب الموظف.
+ */
+export const AUTO_CHECKOUT_PENALTY_FROM = '2026-10-15';
 
 /** يوم واحد كما هو مسجّل — الشكل ده مستقل عن Firestore عن قصد. */
 export interface AttendanceDayInput {
@@ -42,8 +47,10 @@ export interface AttendanceDayInput {
   excused?: boolean;
   /** مش مطلوب منه شغل (إجازة أسبوعية / أجازة رسمية / مش على شيفت). */
   off?: boolean;
-  /** نسي يسجّل الانصراف واتقفل تلقائي — للعرض عند المدير. */
+  /** نسي يسجّل الانصراف واتقفل تلقائي — عليه خصم `autoCheckoutPenaltyMinutes`. */
   autoCheckout?: boolean;
+  /** طول شيفت اليوم بالدقايق — عشان «ساعة» تتحوّل لجزء اليوم الصح (⅛ للصباحي، 1/7 للمسائي). */
+  shiftMinutes?: number;
 }
 
 export interface DayDeduction {
@@ -67,6 +74,9 @@ export interface MonthDeductionTotals {
   lateDays: number;
   earlyLeaveMinutes: number;
   earlyLeaveDays: number;
+  /** أيام «نسي الانصراف» وخصمها (قبل سقف اليوم). */
+  autoCheckoutCount: number;
+  autoCheckoutDays: number;
   hoursShortfallDays: number;
   absentCount: number;
   absentDays: number;
@@ -145,6 +155,7 @@ export function computeMonthDeductions(params: {
   const totals: MonthDeductionTotals = {
     lateMinutes: 0, lateDays: 0,
     earlyLeaveMinutes: 0, earlyLeaveDays: 0,
+    autoCheckoutCount: 0, autoCheckoutDays: 0,
     hoursShortfallDays: 0,
     absentCount: 0, absentDays: 0,
     excusedCount: 0,
@@ -249,6 +260,17 @@ export function computeMonthDeductions(params: {
     }
     totals.earlyLeaveMinutes += earlyLeaveMinutes;
 
+    // نسي يسجّل الانصراف → اليوم اتقفل لوحده. خصم بالدقايق محوّل لجزء من شيفته هو.
+    const forgotMinutes = Math.max(0, s.autoCheckoutPenaltyMinutes ?? 0);
+    if (day.autoCheckout && day.ymd >= AUTO_CHECKOUT_PENALTY_FROM && forgotMinutes > 0) {
+      const shiftMinutes = day.shiftMinutes && day.shiftMinutes > 0 ? day.shiftMinutes : 480;
+      const forgotDays = Math.min(1, forgotMinutes / shiftMinutes);
+      partial += forgotDays;
+      totals.autoCheckoutCount++;
+      totals.autoCheckoutDays += forgotDays;
+      reasons.push(`نسي يسجّل الانصراف — خصم ${formatMinutes(forgotMinutes)} (${formatDayFraction(round2(forgotDays))})`);
+    }
+
     const targetHours = Math.max(0, day.targetHours ?? 0);
     if (targetHours > 0) {
       const hoursDays = hoursShortfallDeductionDays(day.onScreenMinutes ?? 0, targetHours, s);
@@ -274,6 +296,7 @@ export function computeMonthDeductions(params: {
   totals.totalDays = round2(out.reduce((sum, d) => sum + d.totalDays, 0));
   totals.lateDays = round2(totals.lateDays);
   totals.earlyLeaveDays = round2(totals.earlyLeaveDays);
+  totals.autoCheckoutDays = round2(totals.autoCheckoutDays);
   totals.hoursShortfallDays = round2(totals.hoursShortfallDays);
 
   return { days: out, totals };

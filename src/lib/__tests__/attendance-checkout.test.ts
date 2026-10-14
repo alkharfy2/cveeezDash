@@ -7,6 +7,7 @@ import { checkoutDecision } from '../attendance/checkin-timing';
 import { DEFAULT_ATTENDANCE_SETTINGS, verifyLocation } from '../attendance/settings-types';
 import { extractCoordinates, isShortMapLink, resolveMapCoordinates } from '../attendance/location-ref';
 import { checkoutUntilHourOf, DEFAULT_SHIFT_CONFIG } from '../shift-types';
+import { computeMonthDeductions } from '../attendance/deductions';
 
 const H = 3_600_000;
 const day = Date.UTC(2026, 9, 15, 0, 0) - 3 * H; // Cairo midnight (UTC+3 in October)
@@ -41,6 +42,18 @@ assert.deepEqual(checkoutDecision({ status: 'present_offline', nowMs: until + 60
 assert.deepEqual(checkoutDecision({ status: 'present_offline', nowMs: end - 30 * 60_000, endMs: end, checkoutUntilMs: until, officeVerdict: atOffice }), { ok: true, earlyLeaveMinutes: 30 });
 // تسجيل قديم من غير ميعاد = مفيش قفل.
 assert.equal(checkoutDecision({ status: 'present_online', nowMs: day + 30 * H, endMs: 0, checkoutUntilMs: 0, officeVerdict: null }).ok, true);
+
+// نسي الانصراف = خصم ساعة من شيفته (من 15 أكتوبر)، جوّه سقف اليوم، والمعذور مالوش خصم.
+const present = { status: 'present_offline' as const, lateMinutes: 0, earlyLeaveMinutes: 0, autoCheckout: true };
+const forgot = (days: Parameters<typeof computeMonthDeductions>[0]['days']) => computeMonthDeductions({ days, settings: DEFAULT_ATTENDANCE_SETTINGS });
+assert.equal(DEFAULT_ATTENDANCE_SETTINGS.autoCheckoutPenaltyMinutes, 60);
+assert.equal(forgot([{ ymd: '2026-10-15', ...present, shiftMinutes: 480 }]).days[0].totalDays, 0.13, 'an hour of an 8-hour morning');
+assert.equal(forgot([{ ymd: '2026-10-15', ...present, shiftMinutes: 420 }]).days[0].totalDays, 0.14, 'an hour of a 7-hour evening');
+assert.equal(forgot([{ ymd: '2026-10-14', ...present, shiftMinutes: 480 }]).days[0].totalDays, 0, 'never before the decision date');
+assert.equal(forgot([{ ymd: '2026-10-15', ...present, shiftMinutes: 480, excused: true }]).days[0].totalDays, 0, 'excused = no deduction');
+assert.equal(forgot([{ ymd: '2026-10-15', ...present, autoCheckout: false, shiftMinutes: 480 }]).days[0].totalDays, 0, 'checked out = no deduction');
+assert.equal(computeMonthDeductions({ days: [{ ymd: '2026-10-15', ...present, shiftMinutes: 480 }], settings: { ...DEFAULT_ATTENDANCE_SETTINGS, autoCheckoutPenaltyMinutes: 0 } }).days[0].totalDays, 0, '0 = off');
+assert.match(forgot([{ ymd: '2026-10-15', ...present, shiftMinutes: 480 }]).days[0].reasons.join(), /نسي يسجّل الانصراف/);
 
 // لينكات خرائط جوجل.
 assert.deepEqual(extractCoordinates('https://www.google.com/maps/search/26.565136,+31.711132?entry=tts'), { lat: 26.565136, lng: 31.711132 });

@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireStaff } from '@/lib/api-auth';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { businessYmd } from '@/lib/tz';
-import { ATTENDANCE_COLLECTION } from '@/lib/attendance/employee-checkin';
+import { ATTENDANCE_COLLECTION, isExpectedOnDay } from '@/lib/attendance/employee-checkin';
+import { getShiftConfig } from '@/lib/shift-service';
+import { resolvedSchedule } from '@/lib/shift-overrides';
+import { loadShiftOverrides } from '@/lib/shift-override-store';
+import type { WeekSchedule } from '@/lib/shift-types';
 import { getAttendanceSettings } from '@/lib/attendance/settings-service';
 import { resolveEmployeeConfig, type EmployeeConfigInput } from '@/lib/attendance/employee-config';
 import { computeEmployeeMonthSummary } from '@/lib/attendance/monthly-deductions';
@@ -43,17 +47,24 @@ export async function GET(request: NextRequest) {
       const d = s.data() as Record<string, unknown> | undefined;
       if (d && typeof d.ymd === 'string') raw.set(d.ymd, d);
     }
-    const summary = await computeEmployeeMonthSummary({
-      user, monthKey, settings, preloadedDays: [...raw.values()],
-    });
+    const [summary, shiftConfig, overrides] = await Promise.all([
+      computeEmployeeMonthSummary({ user, monthKey, settings, preloadedDays: [...raw.values()] }),
+      getShiftConfig(),
+      loadShiftOverrides(today),
+    ]);
+    // المحرّك بيعتبر النهارده «مش محسوم» (off) لحد ما يتسجّل حضور أو غياب — للعرض بنفرّق
+    // بين «لسه ماسجّلتش» و«النهارده إجازة».
+    const expectedToday = isExpectedOnDay(
+      op.role, resolvedSchedule(u.shiftSchedule as WeekSchedule | undefined, op.uid, today, overrides),
+      today, shiftConfig, settings, resolveEmployeeConfig(user, settings, monthKey).weeklyOffDays,
+    ).expected;
 
     const days = summary.deductions.days
       .filter((d) => d.ymd <= today)
       .map((d) => {
         const doc = raw.get(d.ymd);
         const checkIn = doc?.checkInAt as { toMillis?: () => number } | undefined;
-        // النهارده من غير تسجيل لسه مش غياب — الشيفت ممكن يكون ما بدأش.
-        const status = d.ymd === today && !doc && d.status !== 'off' ? 'pending' : d.status;
+        const status = d.ymd === today && d.status === 'off' && expectedToday ? 'pending' : d.status;
         return {
           ymd: d.ymd,
           status,
@@ -63,6 +74,8 @@ export async function GET(request: NextRequest) {
           lateMinutes: d.lateMinutes,
           earlyLeaveMinutes: d.earlyLeaveMinutes,
           excused: d.excused,
+          // بنود الخصم المحسوبة لليوم (تأخير/نسي الانصراف/…) — نفس اللي في صفحة المرتب.
+          notes: d.totalDays > 0 ? d.reasons : [],
         };
       })
       .reverse();

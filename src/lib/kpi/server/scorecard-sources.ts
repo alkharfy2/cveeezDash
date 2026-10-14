@@ -16,7 +16,7 @@ import { manualProvenance } from '../provenance';
 import { assessmentMetric } from '../assessments';
 import { readLatestAssessments } from './assessment-store';
 import { prEvidence } from '../../pr/kpis';
-import { computeMonthDeductions } from '../../attendance/deductions';
+import { AUTO_CHECKOUT_PENALTY_FROM, computeMonthDeductions } from '../../attendance/deductions';
 import { getAttendanceSettings } from '../../attendance/settings-service';
 import { computeEmployeeMonthSummary } from '../../attendance/monthly-deductions';
 import type { EmployeeConfigInput } from '../../attendance/employee-config';
@@ -210,12 +210,16 @@ async function liveStatementSources(cycle: string, uid: string, shared?: Awaited
   const workedDaily = days.filter(d => presentYmds.has(d.ymd));
   // The policy supplies each day's activity target (300 minutes by default).
   // Include present days without a KPI row; exclude absence/leave/off/future days.
+  // «نسي الانصراف» (قرار المالك، أكتوبر 2026): اليوم اللي اتقفل لوحده عليه دقايق خصم بتتجمّع
+  // مع دقايق التأخير — نفس عملة السياسة 4 (Σ دقايق ÷ 180 = أيام).
+  const forgotMinutes = Math.max(0, settings.autoCheckoutPenaltyMinutes ?? 0);
+  const forgotYmds = new Set(attendance.days.filter(d => d.autoCheckout && !d.excused && d.ymd >= AUTO_CHECKOUT_PENALTY_FROM).map(d => d.ymd));
   const timeDays = [...presentYmds].map(ymd => {
     const d = workedDaily.find(row => row.ymd === ymd);
     return { targetActive: sources.policy.dictionary.indicators[6].target,
-      activeMinutes: d?.activeMinutes ?? 0, lateStartMinutes: d?.lateStartMinutes ?? 0, replyDelayMinutes: d?.replyDelayMinutes ?? 0 };
+      activeMinutes: d?.activeMinutes ?? 0, lateStartMinutes: (d?.lateStartMinutes ?? 0) + (forgotYmds.has(ymd) ? forgotMinutes : 0), replyDelayMinutes: d?.replyDelayMinutes ?? 0 };
   });
-  const payrollInput: PayrollV4Input = { timeDays, workingDays: wd, baseSalary: manual.baseSalary, collected, totalCollected, adSpend, refunds, afterPayrollRefunds, previousCommissionCarry: previous?.snapshot?.payroll?.commissionDeficit ?? 0, previousUnrecoveredCarry: previous?.snapshot?.payroll?.unrecoveredCarry ?? 0, score: kpi.score, lateStartMinutes: workedDaily.reduce((s, d) => s + (d.lateStartMinutes ?? 0), 0), replyDelayMinutes: workedDaily.reduce((s, d) => s + d.replyDelayMinutes, 0), targetActive: kpi.targetActive, activeMinutes: workedDaily.reduce((s, d) => s + d.activeMinutes, 0), presentDays, absenceDays: attendance.totals.absentCount, manualNet };
+  const payrollInput: PayrollV4Input = { timeDays, workingDays: wd, baseSalary: manual.baseSalary, collected, totalCollected, adSpend, refunds, afterPayrollRefunds, previousCommissionCarry: previous?.snapshot?.payroll?.commissionDeficit ?? 0, previousUnrecoveredCarry: previous?.snapshot?.payroll?.unrecoveredCarry ?? 0, score: kpi.score, lateStartMinutes: timeDays.reduce((s, d) => s + d.lateStartMinutes, 0), replyDelayMinutes: workedDaily.reduce((s, d) => s + d.replyDelayMinutes, 0), targetActive: kpi.targetActive, activeMinutes: workedDaily.reduce((s, d) => s + d.activeMinutes, 0), presentDays, absenceDays: attendance.totals.absentCount, manualNet };
   const payroll = payrollV4(payrollInput, sources.policy.dictionary.ratingThresholds);
   return { approved: false, inputs, payrollInput, saleReviewRevision: sources.saleReviewRevision, saleReviewUnavailable: false, policyVersionId: sources.policy.id, policyDictionary: sources.policy.dictionary, closed: false, cycle, uid, previousApprovedVersionId: previous?.approvedVersionId ?? null, refundRows, name: userDoc.data()?.name ?? uid, preview: true, manual: currentManual, settings: { baseSalary: { value: manual.baseSalary ?? 3000, ...(manual.baseSalary === undefined ? { source: 'default' as const } : manualProvenance(manualData, 'baseSalary')) }, pmTargetPerDay: { value: manual.pmTargetPerDay ?? 2, ...(manual.pmTargetPerDay === undefined ? { source: 'default' as const } : manualProvenance(manualData, 'pmTargetPerDay')) }, approvedLeaveDays: { value: leaveDays, ...(manual.approvedLeaveDays === undefined ? { source: 'measured' as const } : manualProvenance(manualData, 'approvedLeaveDays')) } }, kpi, payroll, sales: rows, attendance, metrics, sources: { adSpend: 'salaries/' + cycle + '.advertisingCost (accounting month as-is; inaugural cycle exception)', refunds: 'refunds.appliesToCycle (voided excluded); approved previous sales deduct from whole salary', orders: 'payments[].verifiedAt', activeMinutes: 'kpi_daily; pre-presence days from replies only' } };
 }
