@@ -17,7 +17,7 @@ import type { Operator } from '@/lib/api-auth';
 import { STAFF_ROLES } from '@/lib/api-auth';
 import { recordAudit } from '@/lib/audit/audit-log';
 import { getChannelById } from '@/lib/channel-config';
-import { conversationBrand } from '@/lib/whatsapp/brand-access';
+import { canAccessConversationBrand, conversationBrand } from '@/lib/whatsapp/brand-access';
 import { registerSaleCore } from '@/lib/whatsapp/register-sale-core';
 import { getBrandRegistry, requireActiveBrand } from '../../brands/server';
 import {
@@ -34,7 +34,7 @@ import {
   verifyPayment,
   type Kind
 } from '../logic';
-import { ApiError, assertBrand, brandUser, validId, cycleFilterBounds, clean, serialize, encodeCursor, decodeCursor } from './common';
+import { ApiError, assertBrand, assertBrandVia, brandUser, validId, cycleFilterBounds, clean, serialize, encodeCursor, decodeCursor } from './common';
 export async function createOrder(raw: unknown, op: Operator) {
   const id = z.object({ brandId: z.string() }).parse(raw).brandId;
   const brand = await requireActiveBrand(id).catch(e => { throw new ApiError((e as Error).message, 409); });
@@ -42,7 +42,9 @@ export async function createOrder(raw: unknown, op: Operator) {
   const resolve = () => brand;
   const o = createOrderSchema(resolve).parse(raw);
   const user = await brandUser(op);
-  assertBrand(user, o.brandId);
+  // The owner exception (brand taken away, their own customer) only for an order raised from that chat.
+  const via = o.conversation ? { channel: o.conversation.channel, id: validId(o.conversation.id) } : undefined;
+  await assertBrandVia(user, o.brandId, op.uid, via);
   const db = getAdminDb();
   for (const uid of [
     ...new Set(o.assistUids)
@@ -63,10 +65,10 @@ export async function createOrder(raw: unknown, op: Operator) {
       throw new ApiError('المحادثة غير موجودة', 404);
     }
     o.conversation.brandId = conversationBrand(o.conversation.channel, conv.brandId, await getBrandRegistry());
-    assertBrand(user, o.conversation.brandId);
+    if (!canAccessConversationBrand({ ...user, uid: op.uid }, o.conversation.brandId, conv)) throw new ApiError('ليس لديك صلاحية لهذا البراند', 403);
   }
-  const form = await getBrandForm(o.brandId, op);
-  const [catalog, template] = await Promise.all([listCatalog(o.brandId, op), brand.kind === 'product' ? loadBrandAttributes(o.brandId) : undefined]);
+  const form = await getBrandForm(o.brandId, op, undefined, via);
+  const [catalog, template] = await Promise.all([listCatalog(o.brandId, op, false, via), brand.kind === 'product' ? loadBrandAttributes(o.brandId) : undefined]);
   try {
     if (form) {
       if (o.formVersion !== form.version) throw new Error('الفورم تغير، أعد فتح الطلب');

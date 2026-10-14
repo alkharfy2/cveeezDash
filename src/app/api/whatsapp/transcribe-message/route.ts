@@ -5,7 +5,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { rateLimit } from '@/lib/rate-limiter';
 import { CHANNELS, type WhatsAppChannel } from '@/lib/channel-config';
 import { getBrandRegistry } from '@/lib/brands/server';
-import { canAccessBrand, conversationBrand } from '@/lib/whatsapp/brand-access';
+import { canAccessBrand, conversationBrand, ownsConversation } from '@/lib/whatsapp/brand-access';
 import { transcribeAndStore } from '@/lib/transcribe-message';
 import { R2_PUBLIC_URL } from '@/lib/r2';
 
@@ -112,7 +112,10 @@ export async function POST(request: NextRequest) {
   const userSnap = await db.collection('users').doc(auth.uid).get();
   const allowedBrands = userSnap.data()?.allowedBrands as string[] | undefined;
   if (!canAccessBrand({ role: auth.role, allowedBrands }, brand)) {
-    return NextResponse.json({ error: 'forbidden_brand' }, { status: 403 });
+    // Their own customer in a brand taken away from them stays workable (owner decision Oct-2026).
+    const convId = String(msg.conversationId || '');
+    const conv = convId && !convId.includes('/') ? (await db.collection(chConfig.conversationsCollection).doc(convId).get()).data() : undefined;
+    if (!ownsConversation(auth.uid, conv)) return NextResponse.json({ error: 'forbidden_brand' }, { status: 403 });
   }
 
   // Idempotent: already transcribed → just hand back what we have (no second inference billed).

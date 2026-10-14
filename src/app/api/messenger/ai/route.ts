@@ -30,7 +30,7 @@ export async function POST(request: NextRequest) {
         // a CV-sales reply. Legacy docs without brandId are the primary (Cveeez) page.
         const conv = (await getDb().collection('messenger_conversations').doc(String(conversationId)).get()).data();
         const brand = (conv?.brandId as string | undefined) || 'cveeez';
-        const denied = await brandFeatureGuard(brand, 'aiSuggestions', 'messenger', op);
+        const denied = await brandFeatureGuard(brand, 'aiSuggestions', 'messenger', op, { data: conv });
         if (denied) return denied;
         if (!isAiEnabledBrand(brand, await getBrandRegistry())) {
           return NextResponse.json({ error: 'اقتراحات الذكاء الاصطناعي مش مفعّلة لصفحة المحادثة دي' }, { status: 400 });

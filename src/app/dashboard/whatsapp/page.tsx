@@ -19,7 +19,7 @@ import { JumpToConversation } from '@/components/whatsapp/jump-to-conversation';
 import { Button } from '@/components/ui/button';
 import { type WhatsAppChannel } from '@/lib/channel-config';
 import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
-import { conversationBrand } from '@/lib/whatsapp/brand-access';
+import { conversationBrand, ownsConversation } from '@/lib/whatsapp/brand-access';
 import { canSeeConversation, canKeepOpen, ownerOf, type OwnableConversation } from '@/lib/whatsapp/ownership';
 import { isHiddenByArchive } from '@/lib/whatsapp/archive';
 import Link from 'next/link';
@@ -924,9 +924,12 @@ export default function WhatsAppInboxPage() {
     }
     // Per-brand access (Phase-6): a brand-scoped moderator sees ONLY their allowed brands (official +
     // gateway). Managers/admin and unscoped moderators (empty allowedBrands) see everything.
+    // + قرار المالك (أكتوبر 2026): عملاؤه هو في براند اتشال منه بيفضلوا ظاهرين له (التوزيع الجاي
+    // بس هو اللي بيتقفل) — نفس `canAccessConversationBrand` اللي السيرفر بيستخدمها.
     if (userRole === 'moderator' && allowedBrandsKey) {
       const allowed = allowedBrandsKey.split(',');
-      merged = merged.filter(c => allowed.includes(conversationBrand(c.channel, (c as { brandId?: string }).brandId, registry)));
+      merged = merged.filter(c => allowed.includes(conversationBrand(c.channel, (c as { brandId?: string }).brandId, registry))
+        || ownsConversation(userId, c as Parameters<typeof ownsConversation>[1]));
     }
     // ── الحصرية (سياسة المالك، أغسطس 2026) ──────────────────────────────────
     // المودريتور بيشوف محادثاته هو بس + اللي بلا صاحب + بتاعت الـAI. مش سويتش
@@ -981,7 +984,7 @@ export default function WhatsAppInboxPage() {
       // حد البراند بيتفحص على **كل** تحديث عن قصد — ده حد صلاحيات حقيقي
       // (المودريتور المقيّد بعلامة تجارية) مش علامة تشغيلية بتتقلب في اليوم
       // عشرين مرة، فمينفعش يستفيد من التثبيت اللي تحت.
-      if (!allowed.includes(brand)) { setSelectedConv(null); return; }
+      if (!allowed.includes(brand) && !ownsConversation(userId, selectedConv as Parameters<typeof ownsConversation>[1])) { setSelectedConv(null); return; }
     }
     // حارس الحصرية على **الفتح**، مش على العرض بس. الفلتر فوق بيشيل المحادثة من
     // القايمة، لكن `?conversation=<id>` بيختار المحادثة من غير ما يعدّي على القايمة

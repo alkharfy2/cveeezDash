@@ -2,10 +2,10 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import type { Operator } from '@/lib/api-auth';
 import { type Transaction, type DocumentReference, Timestamp } from 'firebase-admin/firestore';
 import { brandFormSchema, nextFormVersion, type BrandForm } from '../forms';
-import { ApiError, serialize } from './common';
+import { ApiError, serialize, type ViaConversation } from './common';
 import { brandAccess } from './brand-common';
-export async function getBrandForm(brand: string, op: Operator, version?: number) {
-  await brandAccess(brand, op);
+export async function getBrandForm(brand: string, op: Operator, version?: number, via?: ViaConversation) {
+  await brandAccess(brand, op, false, undefined, via);
   const ref = getAdminDb().collection('brand_forms').doc(brand);
   return serialize((await (version ? ref.collection('versions').doc(String(version)) : ref).get()).data() || null);
 }

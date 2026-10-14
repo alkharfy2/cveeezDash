@@ -11,8 +11,11 @@ import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
 import type { OrderBrand } from '@/lib/orders/brand-forms';
 import { useUser } from '@/firebase';
 import { canAccessBrand } from '@/lib/whatsapp/brand-access';
-type Props = React.ComponentProps<typeof RegisterSaleDialog>;
-export function ChatSaleDialog(props: Props) {
+type Props = React.ComponentProps<typeof RegisterSaleDialog> & {
+  /** The viewer owns this chat — their customer stays sellable in a brand taken away from them. */
+  ownsConversation?: boolean;
+};
+export function ChatSaleDialog({ ownsConversation: owns, ...props }: Props) {
   const registry = useBrandRegistry();
   const { user } = useUser();
   const [internalOpen, setInternalOpen] = useState(false);
@@ -41,7 +44,7 @@ export function ChatSaleDialog(props: Props) {
             اختر فورم البيع
           </DialogTitle>
         </DialogHeader>
-        {activeBrands(registry).filter(b => b.id !== 'cveeez' && b.features.registerSale !== false).map(b => b.id).filter(b => canAccessBrand(user, b)).map(
+        {activeBrands(registry).filter(b => b.id !== 'cveeez' && b.features.registerSale !== false).map(b => b.id).filter(b => canAccessBrand(user, b) || (owns && b === brand)).map(
           b => <Button key={b} onClick={() => setChoice(b)}>
             {resolveRegistryBrand(b, registry).label}
           </Button>)}

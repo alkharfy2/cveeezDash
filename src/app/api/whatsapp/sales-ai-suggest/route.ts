@@ -8,8 +8,6 @@ export async function POST(request: NextRequest) {
   try {
     const op = await requireOperator(request);
     if (op instanceof NextResponse) return op;
-    const denied = await brandFeatureGuard('promptmaster', 'aiSuggestions', 'promptmaster', op);
-    if (denied) return denied;
     // Cost guard: cap AI generation per operator (generous — won't hit normal use).
     const limited = rateLimit(`sales-ai-suggest:${op.uid}`, { maxRequests: 60, windowMs: 60_000 });
     if (limited) return limited;
@@ -19,6 +17,8 @@ export async function POST(request: NextRequest) {
     if (!conversationId) {
       return NextResponse.json({ error: 'conversationId required' }, { status: 400 });
     }
+    const denied = await brandFeatureGuard('promptmaster', 'aiSuggestions', 'promptmaster', op, { collection: 'sales_whatsapp_conversations', id: String(conversationId) });
+    if (denied) return denied;
 
     // Get conversation history from Firestore
     const history = await getConversationContext(conversationId);

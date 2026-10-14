@@ -1,7 +1,7 @@
 import { getBrandRegistry } from '../brands/server';
 import { assignConversation, readAssignmentRoster } from './assign';
 import { canAccessBrand } from './brand-access';
-import { pickModerator } from './distribution-pick';
+import { planPick, stateAfterPick } from './distribution-pick';
 import { getDb, Timestamp } from './db';
 import { getDistributionSettings, type DistributionSettings } from './settings';
 import { isLocked } from './ownership';
@@ -23,10 +23,19 @@ export async function findBestModerator(
   const settings = await getDistributionSettings();
   if (!settings.distributionEnabled) return null;
   const nowMs = Date.now();
-  const roster = (await readAssignmentRoster(db, brand || 'cveeez', nowMs))
-    .filter(u => !opts.excludeUids?.includes(u.uid) && canAccessBrand(u, brand || 'cveeez') && (!Array.isArray(registryBrand?.whoReplies) || registryBrand.whoReplies.includes(u.uid)));
-  const state = await db.collection('distribution_state').doc(brand || 'cveeez').get();
-  const chosen = pickModerator(roster, state.data() || {}, nowMs);
+  const brandId = brand || 'cveeez';
+  const roster = (await readAssignmentRoster(db, brandId, nowMs))
+    .filter(u => !opts.excludeUids?.includes(u.uid) && canAccessBrand(u, brandId) && (!Array.isArray(registryBrand?.whoReplies) || registryBrand.whoReplies.includes(u.uid)));
+  // The pick takes the turn: transfers/handoffs/escalations walk the same rotation as new
+  // conversations (assistants included). Before, the choice was never recorded, so a cron
+  // moving several conversations in one run handed every one of them to the same person.
+  const stateRef = db.collection('distribution_state').doc(brandId);
+  const chosen = roster.length ? await db.runTransaction(async tx => {
+    const state = (await tx.get(stateRef)).data() || {};
+    const plan = planPick(roster, state, brandId);
+    if (plan.chosen) tx.set(stateRef, { ...stateAfterPick(state, plan.chosen.uid, plan.rotation, nowMs), updatedAt: Timestamp.now() });
+    return plan.chosen;
+  }) : null;
   if (chosen) return { id: chosen.uid, name: chosen.name };
   const { canAiTakeOver } = await import('./ai-policy');
   const lineId = brand === 'promptmaster' ? 'promptmaster' : 'cveeez';

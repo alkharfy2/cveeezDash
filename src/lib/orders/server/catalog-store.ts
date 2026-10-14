@@ -7,11 +7,11 @@ import { catalogItemSchema, normalizeCatalogItem, type CatalogItem } from '../ca
 import { applyTemplate } from '../attributes';
 import { loadBrandAttributes } from './attributes-store';
 import { getBrandRegistry } from '../../brands/server';
-import { ApiError, serialize, validId } from './common';
+import { ApiError, serialize, validId, type ViaConversation } from './common';
 import { brandAccess } from './brand-common';
 const CATALOG_IMAGES_PER_ITEM = 12;
-export async function listCatalog(brand: string, op: Operator, all = false) {
-  await brandAccess(brand, op);
+export async function listCatalog(brand: string, op: Operator, all = false, via?: ViaConversation) {
+  await brandAccess(brand, op, false, undefined, via);
   const collection = getAdminDb().collection('brand_catalog').doc(brand).collection('items');
   let snap = await collection.limit(500).get();
   const docs = [...snap.docs];

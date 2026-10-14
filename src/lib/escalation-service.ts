@@ -1,7 +1,7 @@
 import { initializeApp, getApps, cert, App } from 'firebase-admin/app';
 import { getFirestore, Timestamp, Firestore } from 'firebase-admin/firestore';
 import type { EscalationReason } from './types';
-import { canAccessBrand } from './whatsapp/brand-access';
+import { assistantRatio, canAccessBrand } from './whatsapp/brand-access';
 
 let app: App;
 let db: Firestore;
@@ -219,7 +219,7 @@ export async function getSmartModerator(brand?: string): Promise<{ id: string; n
     !brand || canAccessBrand({ role: 'moderator', allowedBrands: doc.data().allowedBrands as string[] | undefined }, brand);
 
   // PRIORITY 1: on-shift moderators (regardless of online status)
-  let moderators: { id: string; name: string }[] = [];
+  let moderators: { id: string; name: string; assistant: boolean }[] = [];
   try {
     const { getShiftConfig, getCurrentShiftSlot } = await import('./shift-service');
     const shiftConfig = await getShiftConfig();
@@ -235,7 +235,10 @@ export async function getSmartModerator(brand?: string): Promise<{ id: string; n
         .map(doc => ({
           id: (doc.data().uid as string) || doc.id,
           name: doc.data().name as string,
+          assistant: !!brand && assistantRatio(doc.data(), brand) !== null,
         }));
+      // «مساعد» في البراند بياخد تصعيد بس لو مفيش أساسي على الشيفت (نفس قاعدة التوزيع).
+      if (moderators.some(m => !m.assistant)) moderators = moderators.filter(m => !m.assistant);
     }
   } catch { /* fall through to online-only */ }
 
@@ -275,10 +278,10 @@ export async function getSmartModerator(brand?: string): Promise<{ id: string; n
 
   // Pick moderator with lowest load
   const scored = moderators
-    .map(m => ({ ...m, load: convCount[m.id] || 0 }))
+    .map(m => ({ id: m.id, name: m.name, load: convCount[m.id] || 0 }))
     .sort((a, b) => a.load - b.load);
 
-  return scored[0] || null;
+  return scored[0] ? { id: scored[0].id, name: scored[0].name } : null;
 }
 
 /**

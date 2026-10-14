@@ -1,6 +1,6 @@
 'use client';
 import { resolveRegistryBrand, resolveChatFeatures } from '@/lib/brands/registry';
-import { conversationBrand } from '@/lib/whatsapp/brand-access';
+import { conversationBrand, ownsConversation } from '@/lib/whatsapp/brand-access';
 import { apiFetch } from '@/lib/api-client';
 import { meterSnapshot } from '@/lib/read-meter-client';
 
@@ -205,7 +205,9 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
 
   const gatewayBrands = useGatewayBrands(); // seeds + owner-added, so runtime brands resolve
   const saleBrand = resolveBrand(conversationBrand(channel, conversation?.brandId, gatewayBrands), gatewayBrands);
-  const chatFeatures = resolveChatFeatures(resolveRegistryBrand(saleBrand.id, gatewayBrands), channel, currentUser);
+  // Their own customer stays workable in a brand taken away from them (owner decision Oct-2026).
+  const ownsThisConversation = ownsConversation(userId, conversation as Parameters<typeof ownsConversation>[1]);
+  const chatFeatures = resolveChatFeatures(resolveRegistryBrand(saleBrand.id, gatewayBrands), channel, currentUser, ownsThisConversation);
   const canRegisterBrandSale = chatFeatures.registerSale && saleBrand.status !== 'stopped' && saleBrand.features?.registerSale !== false && (chConfig.enableRegisterSale || (channel === 'messenger' && !!conversation?.brandId && conversation.brandId !== 'cveeez'));
   // Gateway (WAHA) bubbles are tinted by the conversation's BRAND (cyan/amber/emerald/pink…)
   // so they read as a "different color" inline vs the official green/orange channels (R4).
@@ -2324,6 +2326,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
 
             {canRegisterBrandSale && (
               <RegisterSaleDialog
+                ownsConversation={ownsThisConversation}
                 clientName={conversation.clientName || 'غير معروف'}
                 clientPhone={conversation.clientPhone || officialSendAddress(conversation)}
                 conversationId={conversation.id}
@@ -3704,6 +3707,7 @@ function ChatPanelImpl({ conversation, userId, onBack, showBackButton, channel =
             {canRegisterBrandSale && (
               <div className="flex items-center gap-3 px-3 py-2 rounded-lg">
                 <RegisterSaleDialog
+                  ownsConversation={ownsThisConversation}
                   clientName={conversation.clientName || 'غير معروف'}
                   clientPhone={conversation.clientPhone || officialSendAddress(conversation)}
                   conversationId={conversation.id}

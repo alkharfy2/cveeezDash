@@ -67,6 +67,8 @@ export interface User {
   grants?: string[];
   revokes?: string[];
   allowedBrands?: string[];
+  /** brandId → N: «مساعد» in that brand (1 new conversation per N rounds of the primaries). Missing = primary. */
+  assistantBrands?: Record<string, number>;
   services?: string[];
   shiftSchedule?: WeekSchedule;
   phoneNumber?: string;

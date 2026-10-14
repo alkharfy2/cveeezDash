@@ -136,7 +136,7 @@ export function OrderFormDialog({ open, onOpenChange, brandId, conversation, cus
     let active = true;
     setConfigLoading(true); setConfigError(''); setCatalog([]); setTemplate(null); setCustomForm(null); setCustomAnswers({}); setServiceCatalogItemId(undefined); setReview(false);
     setItems([emptyItem()]); setService({ packageName: '', email: '', startDate: '', subscriptionImageUrl: undefined }); setPrice(0); setDiscount(0);
-    Promise.all(['catalog','forms'].map(r => apiFetch('/api/brands/' + brand + '/' + r).then(async response => {
+    Promise.all(['catalog','forms'].map(r => apiFetch('/api/brands/' + brand + '/' + r + (conversation ? '?conversation=' + encodeURIComponent(conversation.channel + ':' + conversation.id) : '')).then(async response => {
       const data = await response.json(); if (!response.ok) throw new Error(data.error); return data;
     }))).then(([c,f]) => { if (active) { setCatalog(c.items); setTemplate(c.attributes); setCustomForm(f.form); } }).catch(e => { if (active) setConfigError(e.message); }).finally(() => { if (active) setConfigLoading(false); });
     return () => { active = false; };

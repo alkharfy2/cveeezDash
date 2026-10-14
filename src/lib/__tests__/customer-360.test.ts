@@ -22,7 +22,10 @@ async function main() {
   const viewer = { uid: 'u1', role: 'moderator', access: { allowedBrands: ['cveeez'] } };
   const accessDb = (data: any, exists = true) => ({ collection: () => ({ doc: () => ({ get: async () => ({ exists, id: 'c', data: () => data }) }) }) });
   assert.deepEqual(await loadVisibleConversation(accessDb({ assignedModerator: 'other' }), viewer, 'c', 'cveeez'), { status: 403 });
-  assert.deepEqual(await loadVisibleConversation(accessDb({ assignedModerator: 'u1', brandId: 'promptmaster' }), viewer, 'c', 'gateway'), { status: 403 });
+  // Brand taken away (owner decision Oct-2026): their own customer stays visible, a colleague's does not.
+  assert.ok('conv' in await loadVisibleConversation(accessDb({ assignedModerator: 'u1', brandId: 'promptmaster' }), viewer, 'c', 'gateway'));
+  assert.deepEqual(await loadVisibleConversation(accessDb({ assignedModerator: 'other', brandId: 'promptmaster', needsCoverage: true }), viewer, 'c', 'gateway'), { status: 403 });
+  assert.deepEqual(await loadVisibleConversation(accessDb({ brandId: 'promptmaster' }), viewer, 'c', 'gateway'), { status: 403 });
   assert.deepEqual(await loadVisibleConversation(accessDb({}, false), viewer, 'c', 'cveeez'), { status: 404 });
   assert.ok('conv' in await loadVisibleConversation(accessDb({ assignedModerator: 'u1' }), viewer, 'c', 'cveeez'));
   let totalReads = 2;

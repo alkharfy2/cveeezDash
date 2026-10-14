@@ -4,7 +4,7 @@ import { getAdminDb } from '@/lib/firebase-admin';
 import { isWahaConfigured, wahaFetchChatMessages } from '@/lib/gateway/waha-client';
 import { saveHistoricalGatewayMessage } from '@/lib/gateway/save';
 import { normalizePhoneForConversationId, toWahaChatId } from '@/lib/gateway/normalize';
-import { canAccessBrand } from '@/lib/whatsapp/brand-access';
+import { canAccessConversationBrand } from '@/lib/whatsapp/brand-access';
 import { rateLimit } from '@/lib/rate-limiter';
 import type { WahaMessagePayload, WahaWebhookEnvelope } from '@/lib/types/gateway';
 
@@ -68,7 +68,8 @@ export async function POST(request: NextRequest) {
   // requireOperator doesn't surface allowedBrands, so read it off the caller's user doc.
   const userSnap = await getAdminDb().collection('users').doc(auth.uid).get();
   const allowedBrands = userSnap.data()?.allowedBrands as string[] | undefined;
-  if (!canAccessBrand({ role: auth.role, allowedBrands }, brandId)) {
+  // …or it's their own customer in a brand taken away from them (owner decision Oct-2026).
+  if (!canAccessConversationBrand({ uid: auth.uid, role: auth.role, allowedBrands }, brandId, convSnap.data())) {
     return NextResponse.json({ error: 'forbidden_brand' }, { status: 403 });
   }
 

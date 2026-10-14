@@ -80,8 +80,10 @@ export function brandForChannel(channel: string, brandId?: string | null, brands
   if (channel === 'gateway' || channel === 'messenger') return brandId || (channel === 'messenger' ? 'cveeez' : 'unknown');
   return brands.find(b => b.channels.some(c => c.type === 'official' && c.id === channel))?.id || 'cveeez';
 }
-export function resolveChatFeatures(brand: Brand, transport: string, user: { allowedBrands?: string[]; uid?: string; role?: string } | null) {
-  const allowed = !!user && (!user.allowedBrands?.length || user.allowedBrands.includes(brand.id) || ['admin','team_leader','moderator_manager'].includes(user.role || ''));
+/** `ownsConversation`: the user owns the open conversation — their customers stay workable in a
+ *  brand taken away from them (owner decision Oct-2026, `canAccessConversationBrand`). */
+export function resolveChatFeatures(brand: Brand, transport: string, user: { allowedBrands?: string[]; uid?: string; role?: string } | null, ownsConversation = false) {
+  const allowed = !!user && (ownsConversation || !user.allowedBrands?.length || user.allowedBrands.includes(brand.id) || ['admin','team_leader','moderator_manager'].includes(user.role || ''));
   return Object.fromEntries(Object.entries(brand.features).map(([key, enabled]) => [key, enabled && allowed &&
     (key !== 'registerSale' || brand.status !== 'stopped') && (key !== 'templates' || transport !== 'gateway')]));
 }

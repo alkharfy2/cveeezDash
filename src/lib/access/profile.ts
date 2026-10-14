@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CAPABILITIES, LEGACY_ROLES } from './capabilities';
+import { ASSISTANT_RATIO_MAX, ASSISTANT_RATIO_MIN } from '../whatsapp/brand-access';
 const strings = z.array(z.string().trim().min(1).max(200)).max(200);
 const caps = strings.refine(values => values.every(v => CAPABILITIES.includes(v)), 'Unknown capability');
 const day = z.enum(['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']);
@@ -15,6 +16,8 @@ export const profilePatchSchema = z.object({
   grants: caps.optional(),
   revokes: caps.optional(),
   allowedBrands: strings.optional(),
+  // brandId → N: «مساعد» in that brand, 1 new conversation per N rounds of the primaries.
+  assistantBrands: z.record(z.string().trim().min(1).max(200), z.number().int().min(ASSISTANT_RATIO_MIN).max(ASSISTANT_RATIO_MAX)).optional(),
   services: strings.optional(),
   serviceExpertise: strings.optional(),
   managerType: z.enum(['designer_manager', 'moderator_manager']).nullable().optional(),
@@ -40,7 +43,7 @@ export const profilePatchSchema = z.object({
   prevFixedSalary: z.number().min(0).nullable().optional(),
 }).strict();
 export const profileRequestSchema = z.object({ changes: profilePatchSchema, reason: z.string().trim().max(2000).optional() }).strict();
-export const SENSITIVE_PROFILE_FIELDS = ['role', 'isActive', 'presetId', 'grants', 'revokes', 'allowedBrands', 'services', 'attendanceProfile', 'shiftSchedule', 'payrollPolicyVersion', 'salaryType', 'fixedSalary', 'salaryTypeEffectiveFrom', 'prevSalaryType', 'prevFixedSalary', 'managerType', 'serviceExpertise', 'isTrainee', 'maxDailyTasks', 'priorityWeight'] as const;
+export const SENSITIVE_PROFILE_FIELDS = ['role', 'isActive', 'presetId', 'grants', 'revokes', 'allowedBrands', 'assistantBrands', 'services', 'attendanceProfile', 'shiftSchedule', 'payrollPolicyVersion', 'salaryType', 'fixedSalary', 'salaryTypeEffectiveFrom', 'prevSalaryType', 'prevFixedSalary', 'managerType', 'serviceExpertise', 'isTrainee', 'maxDailyTasks', 'priorityWeight'] as const;
 const sensitive = new Set<string>(SENSITIVE_PROFILE_FIELDS);
 export function profileRequiresReason(changes: Record<string, unknown>) {
   return Object.keys(changes).some(key => sensitive.has(key));

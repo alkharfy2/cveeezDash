@@ -1934,9 +1934,11 @@ export function scheduleAiProcessing(
                   .where('role', '==', 'moderator')
                   .get();
                 const tenMinAgoN = TsNotif.fromMillis(Date.now() - 10 * 60 * 1000);
+                const { canAccessBrand } = await import('@/lib/whatsapp/brand-access');
                 const onlineNotif = usersNotif.docs.filter(d => {
                   const ls = d.data().lastSeenAt;
-                  return ls && ls.toMillis() > tenMinAgoN.toMillis() && !d.data().isTrainee;
+                  // official Meta line = cveeez brand — never ping someone scoped to other brands
+                  return ls && ls.toMillis() > tenMinAgoN.toMillis() && !d.data().isTrainee && canAccessBrand(d.data(), 'cveeez');
                 });
                 if (onlineNotif.length > 0) {
                   const targetUid = onlineNotif[0].data().uid;

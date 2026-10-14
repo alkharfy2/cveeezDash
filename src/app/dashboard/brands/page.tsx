@@ -11,12 +11,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { normalizeBrand, type Brand } from '@/lib/brands/registry';
+import { BrandTeamDialog } from '@/components/brands/brand-team-dialog';
 type Channel = { type: 'official' | 'gateway' | 'messenger'; id: string; label: string };
 export default function BrandsPage() {
   const { user } = useUser();
   const [brands, setBrands] = useState<Brand[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [draft, setDraft] = useState<Brand | null>(null);
+  const [team, setTeam] = useState<Brand | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -49,7 +51,7 @@ export default function BrandsPage() {
       { header: 'الحالة', cell: b => <StatusBadge label={b.status === 'stopped' ? 'موقوف' : 'نشط'} variant={b.status === 'stopped' ? 'warning' : 'success'} /> },
       { header: 'القنوات', cell: b => b.channels.map(c => c.type + ': ' + (channels.find(n => n.type === c.type && n.id === c.id)?.label || c.id)).join('، ') },
       { header: 'الصفحات', cell: b => <div className="flex gap-2"><Link href={'/dashboard/brands/' + encodeURIComponent(b.id)}>لوحة</Link><Link href={'/dashboard/brands/catalog?brand=' + encodeURIComponent(b.id)}>كتالوج</Link><Link href={'/dashboard/brands/forms?brand=' + encodeURIComponent(b.id)}>أسئلة</Link><Link href={'/dashboard/brands/' + encodeURIComponent(b.id) + '/ads'}>إعلانات</Link><Link href={'/dashboard/brands/' + encodeURIComponent(b.id) + '/follow-up'}>متابعة</Link><Link href={'/dashboard/brands/' + encodeURIComponent(b.id) + '/audiences'}>استبعاد</Link></div> },
-      { header: 'إجراءات', cell: b => <div className="flex gap-2"><Button disabled={busy} onClick={() => { setAdding(false); setDraft(b); }}>تعديل</Button><Button disabled={busy} variant="outline" onClick={() => mutate(b.id, b.status === 'stopped' ? 'reactivate' : 'stop')}>{b.status === 'stopped' ? 'إعادة تفعيل' : 'إيقاف'}</Button></div> }
+      { header: 'إجراءات', cell: b => <div className="flex gap-2"><Button disabled={busy} variant="outline" onClick={() => setTeam(b)}>الفريق</Button><Button disabled={busy} onClick={() => { setAdding(false); setDraft(b); }}>تعديل</Button><Button disabled={busy} variant="outline" onClick={() => mutate(b.id, b.status === 'stopped' ? 'reactivate' : 'stop')}>{b.status === 'stopped' ? 'إعادة تفعيل' : 'إيقاف'}</Button></div> }
     ]} mobileCardFallback={b => (
       <div className="bg-surface rounded-xl border border-border p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -67,12 +69,13 @@ export default function BrandsPage() {
             <Link href={'/dashboard/brands/' + encodeURIComponent(b.id) + '/audiences'}>استبعاد</Link>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button disabled={busy} onClick={() => { setAdding(false); setDraft(b); }}>تعديل</Button>
+            <Button disabled={busy} variant="outline" onClick={() => setTeam(b)}>الفريق</Button><Button disabled={busy} onClick={() => { setAdding(false); setDraft(b); }}>تعديل</Button>
             <Button disabled={busy} variant="outline" onClick={() => mutate(b.id, b.status === 'stopped' ? 'reactivate' : 'stop')}>{b.status === 'stopped' ? 'إعادة تفعيل' : 'إيقاف'}</Button>
           </div>
         </div>
       </div>
     )} />
+    <BrandTeamDialog brand={team} allBrandIds={brands.map(b => b.id)} onOpenChange={v => { if (!v) setTeam(null); }} />
     <Dialog open={!!draft} onOpenChange={v => { if (!v && !busy) setDraft(null); }}><DialogContent dir="rtl" className="max-h-[90vh] overflow-y-auto bg-surface border-border text-text rounded-2xl"><DialogHeader><DialogTitle>{adding ? 'إضافة براند' : 'تعديل البراند'}</DialogTitle></DialogHeader>
       {error && <p role="alert" className="text-danger">{error}</p>}
       {draft && <div className="space-y-3">

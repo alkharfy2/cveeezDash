@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { pickModerator, currentDistributionState, eligibleModerator, type DistributionState } from '../whatsapp/distribution-pick';
+import { pickModerator, planPick, stateAfterPick, currentDistributionState, eligibleModerator, type DistributionState } from '../whatsapp/distribution-pick';
 import { assignConversation } from '../whatsapp/assign';
 import { businessYmd } from '../tz';
 import type { Firestore } from 'firebase-admin/firestore';
@@ -19,15 +19,15 @@ async function main() {
   let state: DistributionState = currentDistributionState({}, now);
   for (let i = 0; i < 60; i++) {
     const before = JSON.stringify(state);
-    const mod = pickModerator(roster, state, now + i)!;
+    const plan = planPick(roster, state, 'cveeez');
     assert.equal(JSON.stringify(state), before, 'pick is pure');
-    state = { ...state, counts: { ...state.counts, [mod.uid]: (state.counts[mod.uid] || 0) + 1 },
-      lastAssignedAt: { ...state.lastAssignedAt, [mod.uid]: now + i } };
+    state = stateAfterPick(state, plan.chosen!.uid, plan.rotation, now + i);
   }
   assert.equal(Math.max(...Object.values(state.counts)) - Math.min(...Object.values(state.counts)), 0);
-  assert.equal(pickModerator([], state, now), null);
-  assert.equal(pickModerator(roster, { ymd: businessYmd(now), counts: {}, lastAssignedAt: { a: 4, b: 3, c: 2, d: 1 } }, now)?.uid, 'd');
+  assert.equal(pickModerator([], state, 'cveeez'), null);
+  assert.equal(pickModerator(roster, { ymd: businessYmd(now), counts: { a: 9 }, lastAssignedAt: { a: 4, b: 3, c: 2, d: 1 } }, 'cveeez')?.uid, 'a', 'turn order, not daily counts');
   assert.deepEqual(currentDistributionState({ ...state, ymd: '2000-01-01' }, now).counts, {});
+  assert.deepEqual(currentDistributionState({ ...state, ymd: '2000-01-01' }, now).rotation, state.rotation, 'the turn survives the day change');
 
   // Serialized commits model Firestore retry isolation for 60 simultaneous AUTO callers.
   const docs = new Map<string, Record<string, unknown>>();
@@ -119,6 +119,13 @@ async function main() {
   assert.equal((await assignConversation(db, { collection: 'whatsapp_conversations', conversationId: 'created',
     to: 'b', reason: 'mcp', createIfMissing: true })).reason, 'already_exists');
   await assert.rejects(call('AUTO'), /requires a brand/);
+  // Brand taken away (owner decision Oct-2026): the owner keeps their own customer — e.g. the buyer
+  // lock after their own sale — but nobody else can be handed a conversation of that brand.
+  docs.set('users/pmOnly', { role: 'moderator', isActive: true, allowedBrands: ['promptmaster'] });
+  docs.set('whatsapp_conversations/own', { assignedModerator: 'pmOnly' });
+  assert.equal((await assignConversation(db, { collection: 'whatsapp_conversations', conversationId: 'own', to: 'pmOnly', reason: 'sale_lock', expectedOwner: 'pmOnly' })).changed, true);
+  docs.set('whatsapp_conversations/notOwn', { assignedModerator: 'a' });
+  assert.equal((await assignConversation(db, { collection: 'whatsapp_conversations', conversationId: 'notOwn', to: 'pmOnly', reason: 'manual', transferLock: true })).reason, 'brand_access_denied');
   console.log('✓ pure fair rotation, daily reset, concurrent AUTO isolation, transaction reads, buyer/owner/brand guards and ownership-only writes');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

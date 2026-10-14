@@ -10,8 +10,6 @@ export async function POST(request: NextRequest) {
   try {
     const op = await requireOperator(request);
     if (op instanceof NextResponse) return op;
-    const denied = await brandFeatureGuard('cveeez', 'aiSuggestions', 'cveeez', op);
-    if (denied) return denied;
     // Cost guard: cap AI generation per operator (generous — won't hit normal use).
     const limited = rateLimit(`ai:${op.uid}`, { maxRequests: 60, windowMs: 60_000 });
     if (limited) return limited;
@@ -24,6 +22,8 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+    const denied = await brandFeatureGuard('cveeez', 'aiSuggestions', 'cveeez', op, { collection: 'whatsapp_conversations', id: String(conversationId) });
+    if (denied) return denied;
 
     // Get conversation messages
     const rawMessages = await getConversationMessages(conversationId, 20);

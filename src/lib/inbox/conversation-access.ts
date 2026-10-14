@@ -1,5 +1,5 @@
 import { getChannelById } from '../channel-config';
-import { canAccessBrand, conversationBrand } from '../whatsapp/brand-access';
+import { canAccessConversationBrand, conversationBrand } from '../whatsapp/brand-access';
 import { canKeepOpen, canSeeConversation, type OwnableConversation } from '../whatsapp/ownership';
 export interface Viewer { uid: string; role: string; allowedBrands?: string[]; access?: object }
 export interface AccessDb { collection(name: string): { doc(id: string): { get(): Promise<{ exists: boolean; id: string; data(): any }> } } }
@@ -8,7 +8,7 @@ export interface AccessDb { collection(name: string): { doc(id: string): { get()
 export function isVisible(conv: any, op: Viewer, channel: string, keepOpen = false) {
   const viewer = { uid: op.uid, role: op.role };
   const c = { ...conv, channel } as OwnableConversation;
-  return canAccessBrand({ role: op.role, allowedBrands: op.allowedBrands ?? (op.access as { allowedBrands?: string[] } | undefined)?.allowedBrands }, conversationBrand(channel, conv.brandId)) && (keepOpen ? canKeepOpen(c, viewer) : canSeeConversation(c, viewer));
+  return canAccessConversationBrand({ uid: op.uid, role: op.role, allowedBrands: op.allowedBrands ?? (op.access as { allowedBrands?: string[] } | undefined)?.allowedBrands }, conversationBrand(channel, conv.brandId), conv) && (keepOpen ? canKeepOpen(c, viewer) : canSeeConversation(c, viewer));
 }
 export async function loadVisibleConversation(db: AccessDb, op: Viewer, id: string, channel: string) {
   const collection = getChannelById(channel)?.conversationsCollection;

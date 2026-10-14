@@ -42,7 +42,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'صفحة المحادثة دي مش مربوطة بالداشبورد' }, { status: 409 });
     }
 
-    const denied = await brandFeatureGuard(page.brandId, 'mediaLibrary', 'messenger', op);
+    const denied = await brandFeatureGuard(page.brandId, 'mediaLibrary', 'messenger', op, { data: convSnap.data() });
     if (denied) return denied;
     const isImage = item.mimeType.startsWith('image/');
     let messageId: string;

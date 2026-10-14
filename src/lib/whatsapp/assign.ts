@@ -4,8 +4,8 @@ import { loadShiftOverrides } from '../shift-override-store';
 import { Timestamp, type Firestore, type Transaction } from 'firebase-admin/firestore';
 import { assignmentLogFields, type AssignmentReason } from './assignment-log';
 import { isLocked } from './ownership';
-import { canAccessBrand } from './brand-access';
-import { currentDistributionState, pickModerator, eligibleModerator, type ModeratorSlot } from './distribution-pick';
+import { canAccessBrand, ownsConversation } from './brand-access';
+import { planPick, stateAfterPick, eligibleModerator, type DistributionState, type ModeratorSlot } from './distribution-pick';
 
 export async function readAssignmentRoster(db: Firestore, brand: string, nowMs: number): Promise<ModeratorSlot[]> {
   const { getShiftConfig, getCurrentShiftSlot } = await import('../shift-service');
@@ -79,21 +79,24 @@ export async function assignConversation(db: Firestore, params: AssignmentParams
       name = c.ownerModeratorName || c.assignedModeratorName;
     }
     const brand = String(c.brandId || c.brand || (c.channelId === 'promptmaster' ? 'promptmaster' : undefined) || (params.collection === 'sales_whatsapp_conversations' ? 'promptmaster' : params.brand || 'cveeez'));
-    let distribution: ReturnType<typeof currentDistributionState> | undefined;
+    let distribution: DistributionState | undefined;
     const stateRef = db.collection('distribution_state').doc(brand);
     if (target === 'AUTO') {
       const registryBrand = await tx.get(db.collection('gateway_brands').doc(brand));
       if (registryBrand.data()?.status === 'stopped') return { changed: false, reason: 'brand_stopped' };
       const policy = registryBrand.data()?.whoReplies;
-      const state = await tx.get(stateRef);
-      distribution = currentDistributionState(state.data() || {}, nowMs);
-      const chosen = pickModerator(roster.filter(u => canAccessBrand(u, brand) && (!Array.isArray(policy) || policy.includes(u.uid))), distribution, nowMs);
-      if (!chosen) return { changed: false, reason: 'no_eligible_moderator' };
-      target = chosen.uid;
-      name = chosen.name;
+      const state = (await tx.get(stateRef)).data() || {};
+      const plan = planPick(roster.filter(u => canAccessBrand(u, brand) && (!Array.isArray(policy) || policy.includes(u.uid))), state, brand);
+      if (!plan.chosen) return { changed: false, reason: 'no_eligible_moderator' };
+      distribution = stateAfterPick(state, plan.chosen.uid, plan.rotation, nowMs);
+      target = plan.chosen.uid;
+      name = plan.chosen.name;
     } else if (target && target !== 'AI' && params.to !== 'AUTO') {
       const user = await tx.get(db.collection('users').doc(target));
-      if (!user.exists || !canAccessBrand(user.data(), brand)) return { changed: false, reason: 'brand_access_denied' };
+      // Re-assigning a conversation to the person who already owns it (e.g. the buyer lock after
+      // their own sale) is not new distribution — they keep their customers in a brand taken
+      // away from them (canAccessConversationBrand). Anyone else must be allowed on the brand.
+      if (!user.exists || (!canAccessBrand(user.data(), brand) && !ownsConversation(target, c))) return { changed: false, reason: 'brand_access_denied' };
       if (user.data()?.isActive === false || !OPERATOR_ROLES.includes(user.data()?.role)) {
         if (params.reason === 'manual') throw new RangeError('التعيين متاح لموظف نشط له دور في الإنبوكس فقط');
         return { changed: false, reason: 'target_ineligible' };
@@ -110,11 +113,7 @@ export async function assignConversation(db: Firestore, params: AssignmentParams
       if (!snap.exists) tx.set(ref, patch, { merge: true });
       else tx.update(ref, patch);
     }
-    if (distribution && target) {
-      distribution.counts[target] = (distribution.counts[target] || 0) + 1;
-      distribution.lastAssignedAt[target] = nowMs;
-      tx.set(stateRef, { ...distribution, updatedAt: Timestamp.now() });
-    }
+    if (distribution && target) tx.set(stateRef, { ...distribution, updatedAt: Timestamp.now() });
     return { changed: true, reason: params.reason, ownershipFields: patch, ...(target ? { assignedTo: target, assignedName: name || target } : {}) };
   };
   return params.transaction ? run(params.transaction) : db.runTransaction(run);

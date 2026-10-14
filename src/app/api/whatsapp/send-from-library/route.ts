@@ -41,14 +41,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'forbidden' }, { status: 403 });
     }
 
-    const denied = await brandFeatureGuard('cveeez', 'mediaLibrary', 'cveeez', { uid: decoded.uid, role, name: String(userDoc.data()?.name || '') });
-    if (denied) return denied;
     const { mediaLibraryId, to, caption } = (await request.json()) as {
       mediaLibraryId?: string; to?: string; caption?: string;
     };
     if (!mediaLibraryId || !to) {
       return NextResponse.json({ error: 'mediaLibraryId و to مطلوبان' }, { status: 400 });
     }
+    // conversation id = the recipient without the + (same rule as saveOutboundMessage).
+    const denied = await brandFeatureGuard('cveeez', 'mediaLibrary', 'cveeez', { uid: decoded.uid, role, name: String(userDoc.data()?.name || '') }, { collection: 'whatsapp_conversations', id: String(to).replace(/^\+/, '') });
+    if (denied) return denied;
 
     const item = await getMediaLibraryItem(mediaLibraryId);
     if (!item) return NextResponse.json({ error: 'الصورة غير موجودة' }, { status: 404 });

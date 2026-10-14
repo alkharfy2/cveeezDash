@@ -511,6 +511,7 @@ export const MCP_COLLECTIONS: readonly McpCollectionMeta[] = [
       isActive: 'boolean (deactivation lockout gate)',
       phoneNumber: 'string? (matched against WhatsApp/WAHA)',
       allowedBrands: 'string[]? (empty/absent = all brands)',
+      assistantBrands: 'Record<brandId, number>? («مساعد»: 1 new conversation per N rounds of that brand\'s primaries; absent = primary)',
       customPercentage: 'number?',
       salaryType: "'percentage'|'fixed'|'fixed_plus_commission'?",
       fixedSalary: 'number | null?',

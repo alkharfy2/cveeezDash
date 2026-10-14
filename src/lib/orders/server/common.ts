@@ -3,7 +3,9 @@ import { NextResponse } from 'next/server';
 import { ZodError } from 'zod';
 import { Timestamp } from 'firebase-admin/firestore';
 import { getAdminDb } from '@/lib/firebase-admin';
-import { canAccessBrand } from '@/lib/whatsapp/brand-access';
+import { canAccessBrand, conversationBrand, ownsConversation } from '@/lib/whatsapp/brand-access';
+import { getChannelById } from '@/lib/channel-config';
+import { getBrandRegistry } from '@/lib/brands/server';
 import type { Operator } from '@/lib/api-auth';
 export class ApiError extends Error {
   constructor(message: string, public status = 400) {
@@ -50,6 +52,28 @@ export function assertBrand(user: Parameters<typeof canAccessBrand>[0], brand: s
   if (!canAccessBrand(user, brand)) {
     throw new ApiError('ليس لديك صلاحية لهذا البراند', 403);
   }
+}
+/** The chat a sale is registered from («تسجيل بيع» inside a conversation). */
+export interface ViaConversation { channel: string; id: string }
+/** `?conversation=<channel>:<id>` → ViaConversation. */
+export function parseVia(param: string | null | undefined): ViaConversation | undefined {
+  const i = (param || '').indexOf(':');
+  if (i <= 0) return undefined;
+  const channel = param!.slice(0, i), id = param!.slice(i + 1);
+  return id && !id.includes('/') && id.length <= 1500 ? { channel, id } : undefined;
+}
+/**
+ * assertBrand + the owner exception (قرار المالك، أكتوبر 2026): لما براند يتشال من مودريتور،
+ * بيفضل يبيع لعملائه اللي معاه فعلاً — بشرط إن الطلب جاي من **محادثته هو** في **نفس** البراند.
+ */
+export async function assertBrandVia(user: Parameters<typeof canAccessBrand>[0], brand: string, uid: string, via?: ViaConversation) {
+  if (canAccessBrand(user, brand)) return;
+  if (via) {
+    const collection = getChannelById(via.channel)?.conversationsCollection;
+    const conv = collection ? (await getAdminDb().collection(collection).doc(via.id).get()).data() : undefined;
+    if (conv && ownsConversation(uid, conv) && conversationBrand(via.channel, conv.brandId, await getBrandRegistry()) === brand) return;
+  }
+  throw new ApiError('ليس لديك صلاحية لهذا البراند', 403);
 }
 export function validId(id: string) {
   if (typeof id !== 'string' || !id || id.includes('/') || id.length > 1500) {

@@ -31,6 +31,8 @@ import { Badge } from '@/components/ui/badge';
 import { Checkbox } from '@/components/ui/checkbox';
 import { apiFetch } from '@/lib/api-client';
 import { cn } from '@/lib/utils';
+import { BrandRoleControl } from '@/components/users/brand-role-control';
+import { allBrandsScope, brandRole, isAllBrands, readBrandScope, setBrandRole } from '@/lib/brands/brand-roles';
 import { DAYS_ORDERED, DAY_LABELS_AR, type DayOfWeek } from '@/lib/shift-types';
 import type { User, ServiceType } from '@/lib/types';
 
@@ -73,6 +75,7 @@ export default function EditUserPage() {
     maxDailyTasks: 5,
     priorityWeight: 0,
     allowedBrands: [] as string[], // brands a moderator may see/reply to; empty = ALL brands
+    assistantBrands: {} as Record<string, number>, // brandId → N: «مساعد» there (1 كل N دورات)
     attendanceMode: 'office' as 'office' | 'remote', // الوضع الافتراضي للتسجيل السريع
     attendanceTrack: true, // تتبّع الحضور
     attendancePolicy: 'hybrid' as 'office_only' | 'hybrid', // سياسة المكتب/البيت الشهرية
@@ -100,14 +103,14 @@ export default function EditUserPage() {
     payrollPolicy4: false,
     photoURL: '',
   });
-  const [brandOptions, setBrandOptions] = useState<{ id: string; label: string }[]>([]);
+  const [brandOptions, setBrandOptions] = useState<{ id: string; label: string; stopped: boolean }[]>([]);
 
   // Brand list = the gateway brand registry (seeds cveeez/promptmaster/makkah-store/wazaef + any
   // owner-added) — the same unified brands used across official + gateway channels.
   useEffect(() => {
     apiFetch('/api/waha/brands')
       .then((r) => r.json())
-      .then((d) => { if (Array.isArray(d.brands)) setBrandOptions(d.brands.map((b: { id: string; label: string }) => ({ id: b.id, label: b.label }))); })
+      .then((d) => { if (Array.isArray(d.brands)) setBrandOptions(d.brands.map((b: { id: string; label: string; status?: string }) => ({ id: b.id, label: b.label, stopped: b.status === 'stopped' }))); })
       .catch(() => {});
   }, []);
 
@@ -161,7 +164,7 @@ export default function EditUserPage() {
           isTrainee: userData.isTrainee === true,
           maxDailyTasks: userData.maxDailyTasks ?? 5,
           priorityWeight: userData.priorityWeight ?? 0,
-          allowedBrands: (userData as { allowedBrands?: string[] }).allowedBrands || [],
+          ...readBrandScope(userData as { allowedBrands?: unknown; assistantBrands?: unknown }),
           attendanceMode: userData.attendanceProfile?.mode === 'remote' ? 'remote' : 'office',
           // default tracking: on for مودريتور/مصمم, off for باقي الأدوار — unless explicitly set.
           attendanceTrack:
@@ -215,6 +218,7 @@ export default function EditUserPage() {
       priorityWeight: formData.priorityWeight,
       // Only a moderator is brand-scoped; other roles store [] (= all brands / not applicable).
       allowedBrands: formData.allowedBrands,
+      assistantBrands: formData.assistantBrands,
       ...access,
       services: servicesText.split(/[,،]/).map(v => v.trim()).filter(Boolean),
       shiftSchedule,
@@ -400,46 +404,54 @@ export default function EditUserPage() {
               <TabsList className="flex flex-wrap h-auto bg-surface/50 border border-border p-1 gap-1">{[['basic', 'البيانات'], ['permissions', 'الصلاحيات'], ['brands', 'البراندات'], ['shift', 'الشيفت'], ['attendance', 'الحضور'], ['payroll', 'المرتب'], ...(formData.role === 'designer' ? [['services', 'الخدمات']] : []), ['audit', 'السجل']].map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}</TabsList>
               <ProfileAccessTabs userId={userId} access={access} setAccess={setAccess} servicesText={servicesText} setServicesText={setServicesText} shiftSchedule={shiftSchedule} setShiftSchedule={setShiftSchedule} />
               <TabsContent value="brands"><Section title="البراندات">
-            {(
-              <div className="space-y-2 rounded-lg border border-border p-3 bg-surface/50">
-                <Label>البراندات المسموح بها</Label>
-                <p className="text-xs text-text-muted">
-                  حدّد البراندات اللي المشرف يشوفها ويرد عليها (رسمي + بوابة). لو مفيش اختيار = كل البراندات.
-                </p>
-                <div className="flex flex-wrap gap-2 pt-1">
-                  {brandOptions.map((b) => {
-                    const checked = formData.allowedBrands.includes(b.id);
-                    return (
-                      <button
-                        type="button"
-                        key={b.id}
-                        aria-pressed={checked}
-                        onClick={() => setFormData((f) => ({
-                          ...f,
-                          allowedBrands: checked ? f.allowedBrands.filter((x) => x !== b.id) : [...f.allowedBrands, b.id],
-                        }))}
-                        className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition ${
-                          checked
-                            ? 'border-success bg-success/10 text-success'
-                            : 'border-border bg-surface text-text hover:bg-surface/80'
-                        }`}
-                      >
-                        <span
-                          aria-hidden="true"
-                          className={cn('flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border', checked ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-slate-400 dark:border-slate-500')}
-                        >
-                          {checked && <Check className="h-3 w-3" />}
+            {(() => {
+              const scope = { allowedBrands: formData.allowedBrands, assistantBrands: formData.assistantBrands };
+              const allIds = brandOptions.map((b) => b.id);
+              const apply = (next: ReturnType<typeof setBrandRole>) => {
+                if ('error' in next) { toast({ variant: 'destructive', title: 'مينفعش', description: next.error }); return; }
+                setFormData((f) => ({ ...f, ...next }));
+              };
+              return (
+                <div className="space-y-3 rounded-lg border border-border p-3 bg-surface/50">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-1">
+                      <Label>الدور في كل براند</Label>
+                      <p className="text-xs text-text-muted max-w-2xl">
+                        <b>مقفول</b>: مش بيتوزع عليه ومش بيشوفه · <b>أساسي</b>: بياخد دوره كامل · <b>مساعد</b>: بياخد عميل جديد واحد كل كام دورة (الدورة = كل أساسي متاح ياخد عميل).
+                        لو قفلت براند، العملاء اللي معاه فعلاً بيفضلوا معاه — التوزيع الجاي بس هو اللي بيتقفل.
+                      </p>
+                    </div>
+                    {!isAllBrands(scope) && (
+                      <Button type="button" variant="outline" size="sm" onClick={() => setFormData((f) => ({ ...f, ...allBrandsScope() }))}>
+                        كل البراندات (والجديدة كمان)
+                      </Button>
+                    )}
+                  </div>
+                  <div className="divide-y divide-border rounded-md border border-border bg-surface">
+                    {brandOptions.map((b) => (
+                      <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                        <span className="text-sm font-medium">
+                          {b.label}
+                          {b.stopped && <span className="ms-2 text-[11px] text-text-muted">(موقوف)</span>}
                         </span>
-                        {b.label}
-                      </button>
-                    );
-                  })}
+                        <BrandRoleControl
+                          label={b.label}
+                          role={brandRole(scope, b.id)}
+                          ratio={formData.assistantBrands[b.id] ?? 4}
+                          onRole={(role) => apply(setBrandRole(scope, b.id, role, allIds))}
+                          onRatio={(n) => apply(setBrandRole(scope, b.id, 'assistant', allIds, n))}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  {isAllBrands(scope) ? (
+                    <p className="text-[11px] text-warning">⚠️ كل البراندات مفتوحة له، وأي براند جديد هيتفتح له تلقائي.</p>
+                  ) : (
+                    <p className="text-[11px] text-text-muted">أي براند جديد هيتضاف هيبقى مقفول عليه لحد ما تفتحه من هنا.</p>
+                  )}
                 </div>
-                {formData.allowedBrands.length === 0 && (
-                  <p className="text-[11px] text-warning">⚠️ مفيش اختيار = المشرف يشوف كل البراندات.</p>
-                )}
-              </div>
-            )}
+              );
+            })()}
 
 </Section></TabsContent>
               <TabsContent value="attendance"><Section title="الحضور">

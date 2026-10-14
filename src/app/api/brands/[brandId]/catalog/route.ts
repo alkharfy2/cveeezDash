@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireCapability } from '@/lib/api-auth';
-import { apiError } from '@/lib/orders/server/common';
+import { apiError, parseVia } from '@/lib/orders/server/common';
 import { listCatalog, saveCatalogItem, archiveCatalogItem } from '@/lib/orders/server/catalog-store';
 import { loadBrandAttributes, saveBrandAttributes } from '@/lib/orders/server/attributes-store';
 type Context = { params: Promise<{ brandId: string }> };
@@ -10,7 +10,7 @@ export async function GET(request: NextRequest, context: Context) {
   try {
     const { brandId } = await context.params;
     // listCatalog checks brand access first; the template is the same brand's (one extra read).
-    const items = await listCatalog(brandId, op, request.nextUrl.searchParams.get('all') === '1');
+    const items = await listCatalog(brandId, op, request.nextUrl.searchParams.get('all') === '1', parseVia(request.nextUrl.searchParams.get('conversation')));
     return NextResponse.json({ items, attributes: await loadBrandAttributes(brandId) }, { headers: { 'Cache-Control': 'no-store' } });
   } catch(e) { return apiError(e); }
 }
