@@ -33,6 +33,9 @@ import { getAuth, signOut } from "firebase/auth";
 import { useFirebaseApp, useUser, useFirestore } from "@/firebase";
 import { collection, query, where, onSnapshot, limit, orderBy } from "firebase/firestore";
 import { meterSnapshot } from "@/lib/read-meter-client";
+import { playAlertSound } from "@/lib/alert-sound";
+import { detectInboundAlert } from "@/lib/whatsapp/inbound-alert";
+import type { Viewer } from "@/lib/inbox/conversation-access";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useQuickCreate } from "@/contexts/QuickCreateContext";
@@ -165,8 +168,14 @@ export function DashboardSidebar() {
   // WhatsApp unread count for badge
   const [waUnreadCount, setWaUnreadCount] = useState(0);
   const [waSalesUnreadCount, setWaSalesUnreadCount] = useState(0);
-  const prevUnreadRef = useRef(0);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
+  // Per-channel baseline of unread counts for the loud-alert detector (null until the first snapshot).
+  const officialUnreadSeenRef = useRef<Map<string, number> | null>(null);
+  const salesUnreadSeenRef = useRef<Map<string, number> | null>(null);
+  // Read from inside the snapshot listeners without re-subscribing them when the user doc refreshes.
+  const alertViewerRef = useRef<Viewer | null>(null);
+  alertViewerRef.current = user?.uid && user?.role
+    ? { uid: user.uid, role: user.role, allowedBrands: (user as { allowedBrands?: string[] }).allowedBrands }
+    : null;
 
   // Listen to WhatsApp conversations with unread messages
   useEffect(() => {
@@ -197,18 +206,13 @@ export function DashboardSidebar() {
       }, 0);
       setWaUnreadCount(totalUnread);
 
-      // Play notification sound on new messages (when count increases)
-      if (totalUnread > prevUnreadRef.current && prevUnreadRef.current >= 0) {
-        try {
-          if (!audioRef.current) {
-            audioRef.current = new Audio('/notification.mp3');
-            audioRef.current.volume = 0.5;
-          }
-          audioRef.current.currentTime = 0;
-          audioRef.current.play().catch(() => {});
-        } catch {}
+      // Loud 2-second alert for a NEW customer message on a conversation that's mine / unclaimed / AI's
+      const viewer = alertViewerRef.current;
+      if (viewer) {
+        const r = detectInboundAlert(snapshot, officialUnreadSeenRef.current, viewer, 'cveeez');
+        officialUnreadSeenRef.current = r.seen;
+        if (r.alert) void playAlertSound();
       }
-      prevUnreadRef.current = totalUnread;
     }, () => {
       // Silently ignore errors (missing index, etc.)
     });
@@ -236,6 +240,13 @@ export function DashboardSidebar() {
         return sum + (data.unreadCount || 0);
       }, 0);
       setWaSalesUnreadCount(totalUnread);
+
+      const viewer = alertViewerRef.current;
+      if (viewer) {
+        const r = detectInboundAlert(snapshot, salesUnreadSeenRef.current, viewer, 'promptmaster');
+        salesUnreadSeenRef.current = r.seen;
+        if (r.alert) void playAlertSound();
+      }
     }, () => {});
 
     return () => unsubscribe();

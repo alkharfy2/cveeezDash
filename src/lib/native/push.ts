@@ -5,6 +5,8 @@ import type { PluginListenerHandle } from '@capacitor/core';
 import { PushNotifications, type Token, type PushNotificationSchema, type ActionPerformed } from '@capacitor/push-notifications';
 import { getFirestore, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { getApps, getApp } from 'firebase/app';
+import { playAlertSound } from '@/lib/alert-sound';
+import { shouldRingLoud, URGENT_CHANNEL_ID } from '@/lib/push-channel';
 
 let initialized = false;
 let listenersAdded = false;
@@ -19,6 +21,11 @@ function addGlobalListeners() {
 
   PushNotifications.addListener('pushNotificationReceived', (notification: PushNotificationSchema) => {
     console.log('[push] received in foreground', notification);
+    // With the app open Android shows NO system notification (and so no channel sound) for an FCM
+    // notification message — this is the only place the customer alert can still be heard. The
+    // Firestore listener in the sidebar may fire for the same message; playAlertSound de-dupes.
+    const { event, audience } = notification.data ?? {};
+    if (shouldRingLoud(event, audience === 'admin' ? 'admin' : 'direct')) void playAlertSound();
   });
 
   PushNotifications.addListener('pushNotificationActionPerformed', (action: ActionPerformed) => {
@@ -27,6 +34,16 @@ function addGlobalListeners() {
       window.location.href = `/dashboard/whatsapp?conversation=${conversationId}`;
     }
   });
+}
+
+/** `whatsapp_urgent` when the installed APK created that channel, otherwise null. Never throws. */
+async function installedAlertChannel(): Promise<string | null> {
+  try {
+    const { channels } = await PushNotifications.listChannels();
+    return channels.some((c) => c.id === URGENT_CHANNEL_ID) ? URGENT_CHANNEL_ID : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface InitPushResult {
@@ -89,6 +106,9 @@ export async function initPushNotifications(userId: string): Promise<InitPushRes
           {
             fcmToken: token.value,
             platform: Capacitor.getPlatform(),
+            // Which loud channel THIS install actually has (null on an APK from before it existed) —
+            // the server only targets `whatsapp_urgent` for devices that report it. See push-channel.ts.
+            alertChannel: await installedAlertChannel(),
             updatedAt: serverTimestamp(),
           },
           { merge: true }

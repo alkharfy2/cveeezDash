@@ -15,6 +15,7 @@ import { QuickCreateProvider } from "@/contexts/QuickCreateContext";
 import { usePresenceHeartbeat } from "@/hooks/use-presence-heartbeat";
 import { AccountDisabledScreen } from "@/components/auth/account-disabled";
 import { useMediaQuery } from "@/hooks/use-media-query";
+import { installAlertSoundUnlock } from "@/lib/alert-sound";
 
 function DashboardContent({
   children,
@@ -37,6 +38,10 @@ function DashboardContent({
       router.push('/login');
     }
   }, [user, loading, router]);
+
+  // The loud new-message alert can only play after the first click/tap on the page (browser
+  // autoplay policy) — prime it on the first gesture so it works from a background tab afterwards.
+  useEffect(() => installAlertSoundUnlock(), []);
 
   // One-time native init (status bar, splash, back button) — no-op on web
   useEffect(() => {

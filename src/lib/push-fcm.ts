@@ -4,6 +4,7 @@ import { getApps } from 'firebase-admin/app';
 import { getAdminApp } from './firebase-admin';
 import type { NotificationEvent, NotificationPrefs } from './notification-prefs';
 import { isEventEnabled } from './notification-prefs';
+import { androidNotificationFor, type PushAudience } from './push-channel';
 
 interface PushOptions {
   userIds: string[];
@@ -84,22 +85,31 @@ export async function sendPushToUsers({ userIds, title, body, conversationId, li
       return;
     }
 
-    const tokens: string[] = [];
     const tokenToDevice: Map<string, { uid: string; deviceId: string }> = new Map();
+    // Devices that reported the loud channel need their own multicast (the channel is per-message),
+    // everyone else keeps the channel they always had.
+    const groups = new Map<string, { android: ReturnType<typeof androidNotificationFor>; audience: PushAudience; tokens: string[] }>();
 
     for (const uid of allowedUsers) {
+      const audience: PushAudience = userIds.includes(uid) ? 'direct' : 'admin';
       const snap = await db.collection('users').doc(uid).collection('devices').get();
       snap.forEach((d) => {
-        const t = d.data()?.fcmToken;
+        const data = d.data();
+        const t = data?.fcmToken;
         if (typeof t === 'string' && t) {
-          tokens.push(t);
           tokenToDevice.set(t, { uid, deviceId: d.id });
+          const android = androidNotificationFor(event, data?.alertChannel, audience);
+          const key = `${android.channelId}|${audience}`;
+          const group = groups.get(key) ?? { android, audience, tokens: [] };
+          group.tokens.push(t);
+          groups.set(key, group);
         }
       });
     }
 
-    console.log(`[push-fcm] found ${tokens.length} device tokens for ${allowedUsers.length} users`);
-    if (tokens.length === 0) return;
+    const tokenCount = [...groups.values()].reduce((n, g) => n + g.tokens.length, 0);
+    console.log(`[push-fcm] found ${tokenCount} device tokens for ${allowedUsers.length} users`);
+    if (tokenCount === 0) return;
 
     const dataPayload: Record<string, string> = {};
     if (conversationId) dataPayload.conversationId = conversationId;
@@ -107,31 +117,32 @@ export async function sendPushToUsers({ userIds, title, body, conversationId, li
     if (event) dataPayload.event = event;
 
     const messaging = getMessaging();
-    const result = await messaging.sendEachForMulticast({
-      tokens,
-      notification: { title, body },
-      data: Object.keys(dataPayload).length > 0 ? dataPayload : undefined,
-      android: {
-        priority: 'high',
-        notification: { channelId: event?.startsWith('task') ? 'tasks' : 'whatsapp_messages', sound: 'default' },
-      },
-    });
-
     const cleanups: Promise<unknown>[] = [];
-    result.responses.forEach((r, i) => {
-      if (!r.success && r.error) {
-        console.log(`[push-fcm] token[${i}] failed: ${r.error.code}`);
-        const code = r.error.code;
-        if (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token') {
-          const dev = tokenToDevice.get(tokens[i]);
-          if (dev) {
-            cleanups.push(db.collection('users').doc(dev.uid).collection('devices').doc(dev.deviceId).delete());
+    for (const { android, audience, tokens } of groups.values()) {
+      // `audience` lets the foreground app decide whether to play the loud sound itself (no system
+      // notification is shown while the app is open) — see src/lib/native/push.ts.
+      const result = await messaging.sendEachForMulticast({
+        tokens,
+        notification: { title, body },
+        data: { ...dataPayload, audience },
+        android: { priority: 'high', notification: android },
+      });
+
+      result.responses.forEach((r, i) => {
+        if (!r.success && r.error) {
+          console.log(`[push-fcm] token[${i}] failed: ${r.error.code}`);
+          const code = r.error.code;
+          if (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token') {
+            const dev = tokenToDevice.get(tokens[i]);
+            if (dev) {
+              cleanups.push(db.collection('users').doc(dev.uid).collection('devices').doc(dev.deviceId).delete());
+            }
           }
+        } else if (r.success) {
+          console.log(`[push-fcm] token[${i}] sent OK (${android.channelId}): ${r.messageId}`);
         }
-      } else if (r.success) {
-        console.log(`[push-fcm] token[${i}] sent OK: ${r.messageId}`);
-      }
-    });
+      });
+    }
     if (cleanups.length) await Promise.allSettled(cleanups);
   } catch (err) {
     console.error('[push-fcm] error', err);

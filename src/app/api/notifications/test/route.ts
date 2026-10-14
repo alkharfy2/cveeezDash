@@ -3,6 +3,7 @@ import { initializeApp, getApps, cert } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getMessaging } from 'firebase-admin/messaging';
+import { androidNotificationFor, URGENT_CHANNEL_ID } from '@/lib/push-channel';
 
 function getAdmin() {
   if (getApps().length > 0) return getApps()[0];
@@ -74,35 +75,41 @@ export async function POST(req: NextRequest) {
 
     // Get FCM tokens for this user
     const devicesSnap = await db.collection('users').doc(uid).collection('devices').get();
-    const tokens: string[] = [];
+    const devices: { token: string; alertChannel: unknown }[] = [];
     devicesSnap.forEach((d) => {
       const t = d.data()?.fcmToken;
-      if (typeof t === 'string' && t) tokens.push(t);
+      if (typeof t === 'string' && t) devices.push({ token: t, alertChannel: d.data()?.alertChannel });
     });
 
-    if (tokens.length === 0) {
+    if (devices.length === 0) {
       return NextResponse.json({ error: 'no_tokens', message: 'لا يوجد توكن مسجّل لهذا المستخدم', uid }, { status: 404 });
     }
 
+    // Sent as a WhatsApp event on purpose: the test must exercise the same (loud) channel a real
+    // customer message uses — otherwise a green test says nothing about the alert you actually hear.
     const messaging = getMessaging(app);
-    const result = await messaging.sendEachForMulticast({
-      tokens,
-      notification: { title: '🔔 اختبار الإشعارات', body: 'إذا وصلك هذا الإشعار فكل شيء يعمل بشكل صحيح ✅' },
-      android: {
-        priority: 'high',
-        notification: { channelId: 'whatsapp_messages', sound: 'default' },
-      },
-    });
+    const sent = await Promise.all(devices.map(async (dev) => {
+      const r = await messaging.sendEachForMulticast({
+        tokens: [dev.token],
+        notification: { title: '🔔 اختبار الإشعارات', body: 'إذا وصلك هذا الإشعار فكل شيء يعمل بشكل صحيح ✅' },
+        data: { event: 'whatsapp_message' },
+        android: { priority: 'high', notification: androidNotificationFor('whatsapp_message', dev.alertChannel) },
+      });
+      return { token: dev.token, loud: dev.alertChannel === URGENT_CHANNEL_ID, response: r.responses[0] };
+    }));
+    const successCount = sent.filter((s) => s.response.success).length;
 
     return NextResponse.json({
       success: true,
-      tokenCount: tokens.length,
-      successCount: result.successCount,
-      failureCount: result.failureCount,
-      responses: result.responses.map((r, i) => ({
-        token: tokens[i].slice(-10),
-        success: r.success,
-        error: r.error?.code,
+      tokenCount: devices.length,
+      successCount,
+      failureCount: devices.length - successCount,
+      loudDevices: sent.filter((s) => s.loud).length,
+      responses: sent.map((s) => ({
+        token: s.token.slice(-10),
+        success: s.response.success,
+        loud: s.loud,
+        error: s.response.error?.code,
       })),
     });
   } catch (err) {

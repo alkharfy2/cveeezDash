@@ -5,7 +5,8 @@ import { useState, useEffect, useCallback } from 'react';
 import { useUser, useFirestore } from '@/firebase';
 import { doc, getDoc, setDoc, serverTimestamp, collection, getDocs } from 'firebase/firestore';
 import { Capacitor } from '@capacitor/core';
-import { Loader2, Bell, BellOff, Save, Smartphone, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
+import { Loader2, Bell, BellOff, Save, Smartphone, CheckCircle2, AlertCircle, RefreshCw, Volume2 } from 'lucide-react';
+import { isAlertSoundEnabled, playAlertSound, setAlertSoundEnabled } from '@/lib/alert-sound';
 import { PageHeader, Section, StatusBadge, fmtNumber } from '@/components/ds';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -173,13 +174,30 @@ export default function NotificationsSettingsPage() {
       if (res.ok) {
         toast({
           title: data.successCount > 0 ? '✅ تم إرسال إشعار اختباري' : '⚠️ الإرسال فشل',
-          description: `tokens: ${data.tokenCount}, نجح: ${data.successCount}, فشل: ${data.failureCount}`,
+          description: `tokens: ${data.tokenCount}, نجح: ${data.successCount}, فشل: ${data.failureCount}` +
+            (typeof data.loudDevices === 'number'
+              ? data.loudDevices > 0 ? ` · الصوت العالي: ${data.loudDevices}` : ' · الصوت العالي: لسه (محتاج تحديث التطبيق)'
+              : ''),
         });
       } else {
         toast({ variant: 'destructive', title: 'فشل', description: data.message || data.error || 'unknown' });
       }
     } catch (err) {
       toast({ variant: 'destructive', title: 'خطأ', description: `${err}` });
+    }
+  };
+
+  const [soundOn, setSoundOn] = useState(true);
+  useEffect(() => { setSoundOn(isAlertSoundEnabled()); }, []);
+
+  const handleTestSound = async () => {
+    const started = await playAlertSound({ force: true });
+    if (!started) {
+      toast({
+        variant: 'destructive',
+        title: 'المتصفح منع الصوت',
+        description: 'اضغط في أي مكان في الصفحة وجرّب تاني. ولو لسه: تأكد إن الموقع مش متكتّم (أيقونة القفل ← الصوت) وإن صوت الجهاز مرفوع.',
+      });
     }
   };
 
@@ -270,6 +288,37 @@ export default function NotificationsSettingsPage() {
               </Button>
             </div>
           ) : null}
+        </CardContent>
+      </Card>
+
+      {/* Loud customer-message alert (browser tab / app while open) */}
+      <Card className="rounded-2xl border-border bg-surface text-text">
+        <CardContent className="pt-6 space-y-3">
+          <div className="flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <Volume2 className={`h-5 w-5 ${soundOn ? 'text-success' : 'text-text-muted'}`} />
+              <div>
+                <p className="font-medium">صوت تنبيه رسائل العملاء</p>
+                <p className="text-xs text-text-muted">صوت عالي حوالي ثانيتين لما عميل يبعت رسالة على محادثة بتاعتك، أو محادثة لسه محدش استلمها</p>
+              </div>
+            </div>
+            <Switch className="shrink-0 data-[state=unchecked]:bg-border"
+              checked={soundOn}
+              onCheckedChange={(v) => { setSoundOn(v); setAlertSoundEnabled(v); }}
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" onClick={handleTestSound}>
+              <Volume2 className="h-4 w-4 me-1" />
+              جرّب الصوت
+            </Button>
+            <span className="text-xs text-text-muted">الاختيار ده على الجهاز/المتصفح ده بس</span>
+          </div>
+          {isNative && (
+            <p className="text-xs text-text-muted">
+              لما التطبيق يكون مقفول، أندرويد هو اللي بيشغّل الصوت: Settings ← Apps ← cveeez ← Notifications ← «تنبيه واتساب (صوت عالي)» — ولازم صوت الرنين على الموبايل مش صامت.
+            </p>
+          )}
         </CardContent>
       </Card>
 
