@@ -5,6 +5,7 @@ import { recordCheckoutForUser } from '@/lib/attendance/employee-checkin';
 import { getAttendanceSettings } from '@/lib/attendance/settings-service';
 import { resolveEmployeeConfig, type EmployeeConfigInput } from '@/lib/attendance/employee-config';
 import { formatMinutes } from '@/lib/attendance/deductions';
+import { formatBusinessTime } from '@/lib/tz';
 import type { WeekSchedule } from '@/lib/shift-types';
 
 // POST /api/attendance/check-out — الموظف بيسجّل انصرافه بنفسه من الداش بورد.
@@ -14,6 +15,7 @@ export const dynamic = 'force-dynamic';
 
 interface CheckOutBody {
   location?: { lat?: unknown; lng?: unknown; accuracy?: unknown } | null;
+  permissionDenied?: boolean;
 }
 
 export async function POST(request: NextRequest) {
@@ -35,15 +37,29 @@ export async function POST(request: NextRequest) {
     source: 'dashboard',
     shiftSchedule: u.shiftSchedule as WeekSchedule | undefined,
     weeklyOffDays: cfg.weeklyOffDays,
+    allowedLocationIds: cfg.allowedLocationIds,
     location: parseFix(body.location),
   });
 
   if (!res.ok) {
-    const messages: Record<string, string> = {
-      'not-checked-in': 'مسجّلتش حضور النهاردة، فمفيش انصراف نسجّله.',
-      'already-checked-out': 'إنت سجّلت انصرافك بالفعل النهاردة.',
-    };
-    return NextResponse.json({ ok: false, error: res.error, message: messages[res.error] }, { status: 409 });
+    let message: string;
+    if (res.error === 'checkout-closed') {
+      message = `ميعاد تسجيل الانصراف خلص الساعة ${formatBusinessTime(res.checkoutUntilMs)} — اليوم هيتقفل تلقائي على نهاية الشيفت.`;
+    } else if (res.error === 'not-at-office') {
+      const v = res.location;
+      message = v.reason === 'no-fix'
+        ? (body.permissionDenied
+          ? 'لازم تسمح للمتصفح بالوصول للموقع عشان تسجّل الانصراف من المكتب.'
+          : 'الجهاز ما حدّدش موقعك. شغّل الموقع وجرّب تاني، أو سجّل من موبايلك وانت في المكتب.')
+        : v.reason === 'poor-accuracy'
+          ? 'دقة تحديد الموقع ضعيفة. جرّب تاني بعد شوية أو سجّل من موبايلك وانت في المكتب.'
+          : `لازم تكون في المكتب عشان تسجّل الانصراف — موقعك دلوقتي على بعد ${v.distanceMeters ?? '؟'} متر من المكتب.`;
+    } else {
+      message = res.error === 'not-checked-in'
+        ? 'مسجّلتش حضور النهاردة، فمفيش انصراف نسجّله.'
+        : 'إنت سجّلت انصرافك بالفعل النهاردة.';
+    }
+    return NextResponse.json({ ok: false, error: res.error, message }, { status: 409 });
   }
 
   return NextResponse.json({
@@ -61,6 +77,7 @@ function parseFix(raw: CheckOutBody['location']): { lat: number; lng: number; ac
   const lng = Number(raw.lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
   if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
-  const acc = Number(raw.accuracy);
+  // null مش صفر: Number(null) = 0 كانت هتتقري «دقة مثالية» في حكم المكتب.
+  const acc = raw.accuracy == null ? NaN : Number(raw.accuracy);
   return { lat, lng, accuracy: Number.isFinite(acc) ? acc : null };
 }

@@ -1,5 +1,5 @@
 'use client';
-import { extractCoordinates } from '@/lib/attendance/location-ref';
+import { extractCoordinates, isShortMapLink } from '@/lib/attendance/location-ref';
 
 import { useUser } from '@/firebase';
 import { Section, PageHeader } from '@/components/ds';
@@ -131,6 +131,34 @@ export default function EditUserPage() {
       .catch(() => setLocationsFailed(true));
   }, []);
 
+  // لينك البيت المختصر (maps.app.goo.gl — اللي بيطلع من «مشاركة الموقع» في الموبايل) مفيهوش
+  // إحداثيات، والمتصفح مبيقدرش يفتح التحويل بتاعه — فالسيرفر بيقراه ونعرض الدبوس للتأكيد.
+  const [resolvedHome, setResolvedHome] = useState<{ url: string; lat: number; lng: number } | null>(null);
+  const [resolvingHome, setResolvingHome] = useState(false);
+  const homeUrl = formData.homeMapUrl.trim();
+  useEffect(() => {
+    if (!isShortMapLink(homeUrl) || resolvedHome?.url === homeUrl) return;
+    let alive = true;
+    const t = setTimeout(() => {
+      setResolvingHome(true);
+      apiFetch('/api/attendance/resolve-map-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: homeUrl }),
+      })
+        .then((r) => r.json())
+        .then((d) => { if (alive && Number.isFinite(d?.lat) && Number.isFinite(d?.lng)) setResolvedHome({ url: homeUrl, lat: d.lat, lng: d.lng }); })
+        .catch(() => {})
+        .finally(() => { if (alive) setResolvingHome(false); });
+    }, 500);
+    return () => { alive = false; clearTimeout(t); };
+  }, [homeUrl, resolvedHome?.url]);
+  // نفس اللينك المحفوظ → نحتفظ بالإحداثيات المحفوظة لو قراءة اللينك فشلت (ما نمسحهاش بـnull).
+  const storedHome = user?.attendanceProfile?.homeMapUrl === homeUrl ? user?.attendanceProfile?.homeLocation ?? null : null;
+  const homeCoords = extractCoordinates(homeUrl)
+    ?? (resolvedHome?.url === homeUrl ? { lat: resolvedHome.lat, lng: resolvedHome.lng } : null)
+    ?? storedHome;
+
   // Load user data
   useEffect(() => {
     const loadUser = async () => {
@@ -239,7 +267,7 @@ export default function EditUserPage() {
           mode: formData.attendanceMode,
           officeMapUrl: formData.officeMapUrl.trim(),
           homeMapUrl: formData.homeMapUrl.trim(),
-          homeLocation: extractCoordinates(formData.homeMapUrl) ?? null,
+          homeLocation: homeCoords,
           track: formData.attendanceTrack,
           policy: formData.attendancePolicy,
           requireLocation: formData.attendanceRequireLocation,
@@ -584,11 +612,27 @@ export default function EditUserPage() {
                   <Label>رابط موقع المكتب</Label>
                   <Input className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary" value={formData.officeMapUrl} onChange={e => setFormData(f => ({ ...f, officeMapUrl: e.target.value }))} />
                   {/^https?:\/\//.test(formData.officeMapUrl) && <a className="block underline" href={formData.officeMapUrl} target="_blank" rel="noreferrer">عرض موقع المكتب</a>}
+                  <p className="text-[11px] text-text-muted">
+                    للعرض بس — المكتب اللي الحضور والانصراف بيتقاسوا عليه بيتحدد من «إعدادات الحضور ← مواقع المكتب».
+                  </p>
                   <Label>رابط موقع البيت</Label>
                   <Input className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary" value={formData.homeMapUrl} onChange={e => setFormData(f => ({ ...f, homeMapUrl: e.target.value }))} />
-                  {/^https?:\/\//.test(formData.homeMapUrl) && <a className="block underline" href={formData.homeMapUrl} target="_blank" rel="noreferrer">عرض موقع البيت</a>}
-                  {formData.homeMapUrl && !extractCoordinates(formData.homeMapUrl) && (
-                    <p className="text-xs text-warning">استخدم رابط خرائط كامل يحتوي على الإحداثيات؛ الروابط المختصرة لا يمكن استخراج الموقع منها.</p>
+                  <p className="text-[11px] text-text-muted">
+                    الموظف يفتح خرائط جوجل وهو في البيت ← يدوس على النقطة الزرقا ← «مشاركة» ← ينسخ اللينك. اللينك المختصر مقبول.
+                  </p>
+                  {homeUrl && (
+                    resolvingHome && !homeCoords ? (
+                      <p className="text-xs text-text-muted flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" /> بنقرا اللينك…</p>
+                    ) : homeCoords ? (
+                      <p className="text-xs text-success">
+                        📍 {homeCoords.lat.toFixed(6)}, {homeCoords.lng.toFixed(6)} —{' '}
+                        <a className="underline" href={`https://www.google.com/maps?q=${homeCoords.lat},${homeCoords.lng}`} target="_blank" rel="noreferrer">
+                          اتأكد من الدبوس على الخريطة
+                        </a>
+                      </p>
+                    ) : (
+                      <p className="text-xs text-warning">مقدرناش نطلّع مكان من اللينك ده — ابعت لينك من «مشاركة» في خرائط جوجل.</p>
+                    )
                   )}
                 </div>
                 {formData.attendanceRequireLocation && (

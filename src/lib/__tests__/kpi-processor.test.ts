@@ -251,7 +251,8 @@ async function main() {
   assert.equal(daily.quietMinutes, 0);
   assert.equal(daily.activeMinutesFromReplies, 10);
   store('presence_minutes').set('2026-10-03_' + uid, { open: [600, 601, 642, 645, 646] });
-  store('employee_attendance').set('2026-10-03_' + uid, { checkInAt: { toMillis: () => businessStartOfDayMsForYmd('2026-10-03') + 12 * 60000 } });
+  // تأخير البداية بييجي من سجل الحضور نفسه (lateMinutes) — مش حساب موازي.
+  store('employee_attendance').set('2026-10-03_' + uid, { checkInAt: { toMillis: () => businessStartOfDayMsForYmd('2026-10-03') + 12 * 60000 }, lateMinutes: 12 });
   await processKpi(options);
   const withPresence = store('kpi_daily').get('2026-10-03__' + uid)!;
   assert.equal(withPresence.presenceAvailable, true);

@@ -12,7 +12,6 @@ import { cycleKeyFor, nextYmd, KPI_EPOCH_MS } from '../cycle';
 import { classifyActor } from '../actor';
 import { computeEpisodes, replyDelayMinutes, type Episode, type EpisodeMessage, type ShiftWindow } from '../episodes';
 import { activeTime, type Interval } from '../active-time';
-import { computeStartLateness } from '../lateness';
 import { computeQuietAvailableIntervals } from '../quiet-time';
 
 export const SOURCES = [
@@ -390,8 +389,12 @@ export async function recomputeDaily(
     db.collection('employee_attendance').doc(ymd + '_' + uid).get(),
   ]);
   d.presenceAvailable = presenceDoc.exists;
+  // تأخير البداية = اللي سجل الحضور نفسه قاله، بالحرف. الحساب الموازي القديم (سماح 10
+  // ثابت ومن غير الإجازات/«مد ربع ساعة») كان بيوري «متأخر» في لوحة اليوم لنفس الحضور اللي
+  // صفحة الحضور شايفاه في الميعاد — فالمودريتور يشوف رقمين مختلفين لنفس اليوم.
   const checkIn = millis(attendanceDoc.data()?.checkInAt);
-  if (checkIn && windows.length) d.lateStartMinutes = computeStartLateness(checkIn, windows[0].startMs);
+  const recordedLate = Number(attendanceDoc.data()?.lateMinutes);
+  if (checkIn && windows.length) d.lateStartMinutes = Number.isFinite(recordedLate) && recordedLate > 0 ? recordedLate : 0;
   const waiting: Interval[] = [];
   for (const e of events.values()) {
     if (e.unanswered && e.assigneeUid === uid) {

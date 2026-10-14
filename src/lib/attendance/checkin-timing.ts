@@ -1,4 +1,26 @@
-import type { AttendanceSettings } from './settings-types';
+import type { AttendanceSettings, LocationVerdict } from './settings-types';
+
+/**
+ * حكم طلب الانصراف (قرار المالك، أكتوبر 2026):
+ *  - الزرار متاح لحد `checkoutUntilMs` بس (الصباحي لحد 7). بعده اليوم بيتقفل تلقائي.
+ *  - اللي حاضر «من المكتب» لازم يكون فعلاً في المكتب وهو بيسجّل الانصراف.
+ *    مكتب مش متسجّل في الإعدادات = إعداد ناقص مش مخالفة، فمبنرفضش.
+ */
+export function checkoutDecision(p: {
+  status: string;
+  nowMs: number;
+  endMs: number;
+  checkoutUntilMs: number;
+  officeVerdict: LocationVerdict | null;
+}): { ok: true; earlyLeaveMinutes: number } | { ok: false; error: 'checkout-closed' | 'not-at-office' } {
+  if (p.checkoutUntilMs > 0 && p.nowMs > p.checkoutUntilMs) return { ok: false, error: 'checkout-closed' };
+  if (p.status === 'present_offline' && p.officeVerdict
+      && !p.officeVerdict.verified && p.officeVerdict.reason !== 'no-locations-configured') {
+    return { ok: false, error: 'not-at-office' };
+  }
+  const earlyLeaveMinutes = p.endMs > 0 && p.nowMs < p.endMs ? Math.max(1, Math.round((p.endMs - p.nowMs) / 60_000)) : 0;
+  return { ok: true, earlyLeaveMinutes };
+}
 
 export function classifyTiming(deadlineMs: number, nowMs: number, lateExtendedUntilMs: number, settings: AttendanceSettings): 'ontime' | 'late' | 'closed' {
   const graceEnd = Math.max(deadlineMs + settings.graceMinutes * 60_000, lateExtendedUntilMs || 0);

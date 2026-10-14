@@ -11,8 +11,9 @@ import { activeMinutesFrom } from '@/lib/attendance-daily';
 // عليه `autoCheckout` عشان المدير يشوفه في الجدول جنبه آخر نشاط حقيقي ويحكم بنفسه.
 // الخصم التلقائي هنا كان هيعاقب على النسيان، والنسيان ده بيحصل كل يوم تقريبًا.
 //
-// الشرط مربوط بـ `shiftEndMs` المخزّن وقت الحضور، مش بساعة تشغيل الكرون — فبيشتغل
-// صح مع الصباحي والمسائي والليلي مهما كان الميعاد.
+// الشرط مربوط بـ `checkoutUntilMs` (آخر ميعاد للانصراف) و`shiftEndMs` المخزّنين وقت
+// الحضور، مش بساعة تشغيل الكرون — فبيشتغل صح مع الصباحي والمسائي والليلي مهما كان
+// الميعاد. اليوم بيتقفل بعد آخر ميعاد للانصراف، بس بيتسجّل على نهاية الشيفت.
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -64,7 +65,10 @@ export async function GET(req: NextRequest) {
         if (d.checkOutAt || d.checkOutAtMs) continue; // سجّل انصرافه بنفسه
         const shiftEndMs = typeof d.shiftEndMs === 'number' ? (d.shiftEndMs as number) : 0;
         if (shiftEndMs <= 0) continue;              // تسجيل قديم من غير نهاية شيفت — نسيبه للمدير
-        if (shiftEndMs >= nowMs) continue; // الشيفت لسه شغال
+        // زرار الانصراف بيفضل متاح لحد `checkoutUntilMs` (الصباحي لحد 7) — القفل التلقائي
+        // قبلها كان هيشيل الزرار من قدام اللي لسه شغال بعد نهاية الشيفت.
+        const closeAfterMs = Math.max(shiftEndMs, typeof d.checkoutUntilMs === 'number' ? (d.checkoutUntilMs as number) : 0);
+        if (closeAfterMs >= nowMs) continue; // لسه في ميعاد الانصراف
 
         const didClose = await db.runTransaction(async tx => {
           const current = (await tx.get(doc.ref)).data();

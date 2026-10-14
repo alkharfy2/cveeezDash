@@ -27,6 +27,26 @@ interface ModeratorRow {
 
 const SHIFTS: ShiftName[] = ['morning', 'evening', 'night'];
 
+/** رسالة بالعربي لو المواعيد مش منطقية، وإلا null. */
+function shiftConfigProblem(c: ShiftConfig): string | null {
+  const whole = (v: unknown) => Number.isInteger(v);
+  for (const name of ['morning', 'evening'] as const) {
+    const s = c[name];
+    const label = SHIFT_LABELS_AR[name];
+    if (!whole(s.startHour) || !whole(s.endHour) || s.startHour < 0 || s.endHour > 24 || s.startHour >= s.endHour) {
+      return `${label}: ساعة البداية لازم تكون قبل ساعة النهاية (من 0 لـ24).`;
+    }
+    if (s.checkoutUntilHour != null && (!whole(s.checkoutUntilHour) || s.checkoutUntilHour < s.endHour || s.checkoutUntilHour > 24)) {
+      return `${label}: «الانصراف متاح لحد» لازم يكون من نهاية الشيفت (${s.endHour}) لحد 24.`;
+    }
+  }
+  const n = c.night;
+  if (n && (!whole(n.startHour) || !whole(n.endHour) || n.startHour < 0 || n.startHour > 23 || n.endHour < 1 || n.endHour > 24 || n.startHour === n.endHour)) {
+    return `${SHIFT_LABELS_AR.night}: المواعيد مش مظبوطة.`;
+  }
+  return null;
+}
+
 export default function ShiftsPage() {
   const { user, loading: userLoading } = useUser();
   const router = useRouter();
@@ -36,6 +56,10 @@ export default function ShiftsPage() {
 
   const [moderators, setModerators] = useState<ModeratorRow[]>([]);
   const [config, setConfig] = useState<ShiftConfig>(DEFAULT_SHIFT_CONFIG);
+  // آخر نسخة محفوظة — عشان نعرف إن فيه تعديل في المواعيد لسه ما اتحفظش. الصفحة فيها
+  // زرارين حفظ، وتعديل المواعيد ثم «حفظ الجدول» كان بيضيّع المواعيد في صمت.
+  const [savedConfig, setSavedConfig] = useState('');
+  const configDirty = savedConfig !== '' && JSON.stringify(config) !== savedConfig;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
@@ -53,9 +77,10 @@ export default function ShiftsPage() {
     try {
       // Load config
       const cfgSnap = await getDoc(doc(firestore, 'shift_settings', 'config'));
-      if (cfgSnap.exists()) {
-        setConfig({ ...DEFAULT_SHIFT_CONFIG, ...(cfgSnap.data() as Partial<ShiftConfig>) });
-      }
+      const { updatedAt: _ignored, ...stored } = (cfgSnap.exists() ? cfgSnap.data() : {}) as Partial<ShiftConfig> & { updatedAt?: unknown };
+      const loaded = { ...DEFAULT_SHIFT_CONFIG, ...stored };
+      setConfig(loaded);
+      setSavedConfig(JSON.stringify(loaded));
 
       // Load moderators — فلترة النشاط client-side: where('isActive','==',true) بتخفي
       // مودريتور مستنده ناقص الحقل (فخ Firestore الموثّق في src/lib/users.ts)، فما
@@ -109,6 +134,7 @@ export default function ShiftsPage() {
 
   const handleSave = async () => {
     if (!firestore) return;
+    if (configDirty && !(await handleSaveConfig())) return;
     setSaving(true);
     try {
       await Promise.all(
@@ -126,8 +152,14 @@ export default function ShiftsPage() {
     }
   };
 
-  const handleSaveConfig = async () => {
-    if (!firestore) return;
+  /** بيرجّع true لو اتحفظ. المواعيد دي هي اللي الحضور والتأخير والانصراف بيتحسبوا عليها. */
+  const handleSaveConfig = async (): Promise<boolean> => {
+    if (!firestore) return false;
+    const problem = shiftConfigProblem(config);
+    if (problem) {
+      toast({ variant: 'destructive', title: 'المواعيد مش مظبوطة', description: problem });
+      return false;
+    }
     setSavingConfig(true);
     try {
       await setDoc(
@@ -135,9 +167,12 @@ export default function ShiftsPage() {
         { ...config, updatedAt: serverTimestamp() },
         { merge: true }
       );
-      toast({ title: 'تم الحفظ ✅', description: 'إعدادات الشيفتات اتحدّثت' });
+      setSavedConfig(JSON.stringify(config));
+      toast({ title: 'تم الحفظ ✅', description: 'مواعيد الشيفتات اتحدّثت — الحضور هيتحسب عليها خلال 5 دقايق.' });
+      return true;
     } catch (err) {
       toast({ variant: 'destructive', title: 'خطأ', description: `${err}` });
+      return false;
     } finally {
       setSavingConfig(false);
     }
@@ -164,7 +199,10 @@ export default function ShiftsPage() {
       {/* Shift hours config */}
       <Section title={<>⏰ مواعيد الشيفتات</>} className="min-w-0 rounded-2xl">
         <div className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <p className="text-xs text-text-muted">
+            المواعيد دي هي اللي ميعاد الحضور والتأخير والانصراف وتوزيع المحادثات بيتحسبوا عليها. الساعات بنظام 24 (5 العصر = 17، 12 بالليل = 24).
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             <div>
               <Label className="text-xs">🌅 الصباحي — من</Label>
               <Input
@@ -186,6 +224,16 @@ export default function ShiftsPage() {
               />
             </div>
             <div>
+              <Label className="text-xs">🌅 زرار الانصراف متاح لحد</Label>
+              <Input
+                type="number"
+                min={config.morning.endHour} max={24}
+                value={config.morning.checkoutUntilHour ?? config.morning.endHour}
+                onChange={(e) => setConfig((c) => ({ ...c, morning: { ...c.morning, checkoutUntilHour: Number(e.target.value) } }))}
+                className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
+              />
+            </div>
+            <div>
               <Label className="text-xs">🌆 المسائي — من</Label>
               <Input
                 type="number"
@@ -202,6 +250,16 @@ export default function ShiftsPage() {
                 min={0} max={24}
                 value={config.evening.endHour}
                 onChange={(e) => setConfig((c) => ({ ...c, evening: { ...c.evening, endHour: Number(e.target.value) } }))}
+                className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
+              />
+            </div>
+            <div>
+              <Label className="text-xs">🌆 زرار الانصراف متاح لحد</Label>
+              <Input
+                type="number"
+                min={config.evening.endHour} max={24}
+                value={config.evening.checkoutUntilHour ?? config.evening.endHour}
+                onChange={(e) => setConfig((c) => ({ ...c, evening: { ...c.evening, checkoutUntilHour: Number(e.target.value) } }))}
                 className="border-border bg-surface text-text rounded-lg h-9 tabular-nums"
               />
             </div>
@@ -248,10 +306,13 @@ export default function ShiftsPage() {
               />
             </div>
           </div>
-          <Button onClick={handleSaveConfig} disabled={savingConfig} size="sm">
-            {savingConfig ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}
-            حفظ الإعدادات
-          </Button>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button onClick={() => void handleSaveConfig()} disabled={savingConfig} size="sm">
+              {savingConfig ? <Loader2 className="h-4 w-4 animate-spin me-1" /> : <Save className="h-4 w-4 me-1" />}
+              حفظ المواعيد
+            </Button>
+            {configDirty && <span className="text-xs text-warning">⚠️ فيه تعديل في المواعيد لسه ما اتحفظش</span>}
+          </div>
         </div>
       </Section>
 

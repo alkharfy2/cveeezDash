@@ -1,13 +1,29 @@
 export type DayOfWeek = 'sunday' | 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday';
 export type ShiftName = 'morning' | 'evening' | 'night';
 
+export interface ShiftHours {
+  startHour: number;
+  endHour: number;
+  /**
+   * آخر ساعة زرار «تسجيل الانصراف» بيفضل متاح فيها (قرار المالك، أكتوبر 2026: الصباحي
+   * لحد 7 بالليل). بعدها اليوم بيتقفل تلقائي على نهاية الشيفت. مش موجود = نهاية الشيفت.
+   */
+  checkoutUntilHour?: number;
+}
+
 export interface ShiftConfig {
-  morning: { startHour: number; endHour: number };
-  evening: { startHour: number; endHour: number };
-  night: { startHour: number; endHour: number };
+  morning: ShiftHours;
+  evening: ShiftHours;
+  night: ShiftHours;
   timezone: string;
   escalationMinutes: number;
   adminAlertThreshold: number;
+}
+
+/** آخر ساعة للانصراف — محصورة بين نهاية الشيفت و24 (اليوم بيتقفل على منتصف الليل). */
+export function checkoutUntilHourOf(s: ShiftHours): number {
+  const v = Number(s.checkoutUntilHour);
+  return Number.isFinite(v) ? Math.min(24, Math.max(s.endHour, v)) : s.endHour;
 }
 
 /**
@@ -30,7 +46,7 @@ export interface ShiftConfig {
  * 9:00 أو 17:00 اتسجّل «متأخر ساعة». اتصلّح بـ scripts/attendance-shift-hours-fix.mts.
  */
 export const DEFAULT_SHIFT_CONFIG: ShiftConfig = {
-  morning: { startHour: 9, endHour: 17 },
+  morning: { startHour: 9, endHour: 17, checkoutUntilHour: 19 },
   evening: { startHour: 17, endHour: 24 },
   night: { startHour: 0, endHour: 8 },
   timezone: 'Africa/Cairo',

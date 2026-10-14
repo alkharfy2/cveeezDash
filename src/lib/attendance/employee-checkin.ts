@@ -1,4 +1,4 @@
-import { classifyTiming, checkInTiming } from './checkin-timing';
+import { classifyTiming, checkInTiming, checkoutDecision } from './checkin-timing';
 // Server-only. Employee attendance check-in over the dedicated WAHA number.
 //
 // Flow:
@@ -26,12 +26,12 @@ import { resolveLidToPhone, sendWahaText } from '@/lib/gateway/waha-client';
 import { sendPushToUsers } from '@/lib/push-fcm';
 import { classifyAttendanceIntent, type AttendanceIntent } from './keywords';
 import { getAttendanceSettings } from './settings-service';
-import { LOCATION_REASON_AR, type AttendanceSettings, type LocationVerdict } from './settings-types';
+import { LOCATION_REASON_AR, verifyLocation, type AttendanceSettings, type LocationVerdict } from './settings-types';
 import { resolvedSchedule } from '../shift-overrides';
 import { loadShiftOverrides } from '../shift-override-store';
 import { getShiftConfig } from '@/lib/shift-service';
 import { resolveAttendanceSession } from './resolve-session';
-import type { ShiftConfig, WeekSchedule, DayOfWeek } from '@/lib/shift-types';
+import { checkoutUntilHourOf, type ShiftConfig, type ShiftHours, type WeekSchedule, type DayOfWeek } from '@/lib/shift-types';
 import type { WahaWebhookEnvelope, WahaMessagePayload } from '@/lib/types/gateway';
 import type { AttendancePolicy } from '@/lib/types/user';
 
@@ -220,7 +220,7 @@ function shiftHoursFor(
   config: ShiftConfig,
   settings: AttendanceSettings,
   weeklyOffDays?: DayOfWeek[],
-): { startHour: number; endHour: number } | null {
+): { startHour: number; endHour: number; checkoutUntilHour: number } | null {
   // Weekly off-day + official holidays are configurable now (per employee, falling back to
   // the company-wide list). Friday used to be hard-coded in three places.
   const offDays = weeklyOffDays && weeklyOffDays.length > 0 ? weeklyOffDays : settings.weeklyOffDays;
@@ -230,7 +230,7 @@ function shiftHoursFor(
   if (shiftSchedule) {
     const day = shiftSchedule[weekday];
     if (!day) return null; // scheduled worker, off today
-    const spans: Array<{ startHour: number; endHour: number }> = [];
+    const spans: ShiftHours[] = [];
     if (day.morning) spans.push(config.morning);
     if (day.evening) spans.push(config.evening);
     if (day.night && config.night) spans.push(config.night);
@@ -240,26 +240,32 @@ function shiftHoursFor(
     return {
       startHour: Math.min(...spans.map((s) => s.startHour)),
       endHour: Math.max(...spans.map((s) => s.endHour)),
+      checkoutUntilHour: Math.max(...spans.map(checkoutUntilHourOf)),
     };
   }
   // No schedule set: a moderator's shift is unknown → treat as OFF (don't guess 10:00 and wrongly
   // absent an evening/night moderator whose grid was never saved). Designers/others → fixed hour.
   if (role === 'moderator') return null;
-  return { startHour: DESIGNER_DEADLINE_HOUR, endHour: config.morning.endHour };
+  return { startHour: DESIGNER_DEADLINE_HOUR, endHour: config.morning.endHour, checkoutUntilHour: checkoutUntilHourOf(config.morning) };
 }
 
 /** { off, deadlineMs, endMs } for an employee on a Cairo day. off ⇒ not expected (no absence). */
 function employeeDeadline(
   role: string, shiftSchedule: WeekSchedule | undefined, ymd: string,
   config: ShiftConfig, settings: AttendanceSettings, weeklyOffDays?: DayOfWeek[],
-): { off: boolean; deadlineMs: number; endMs: number } {
+): { off: boolean; deadlineMs: number; endMs: number; checkoutUntilMs: number } {
   const span = shiftHoursFor(role, shiftSchedule, weekdayForYmd(ymd), ymd, config, settings, weeklyOffDays);
-  if (!span) return { off: true, deadlineMs: 0, endMs: 0 };
+  if (!span) return { off: true, deadlineMs: 0, endMs: 0, checkoutUntilMs: 0 };
   const dayStart = businessStartOfDayMsForYmd(ymd);
   // endHour 24 (evening shift) lands on the next Cairo midnight — that is the intended
   // instant, and businessStartOfDayMsForYmd + 24h is DST-correct here because Egypt's
   // transitions happen at midnight, never mid-shift.
-  return { off: false, deadlineMs: dayStart + span.startHour * 3_600_000, endMs: dayStart + span.endHour * 3_600_000 };
+  return {
+    off: false,
+    deadlineMs: dayStart + span.startHour * 3_600_000,
+    endMs: dayStart + span.endHour * 3_600_000,
+    checkoutUntilMs: dayStart + span.checkoutUntilHour * 3_600_000,
+  };
 }
 
 /**
@@ -538,6 +544,12 @@ async function recordCheckin(
     lateMinutes: late ? lateMinutes : null,
   };
   if (wasAbsent) write.lateCorrection = true;
+  // نفس حقول الانصراف اللي تسجيل الداشبورد بيكتبها — من غيرها اليوم ده ما كانش
+  // بيتقفل تلقائي ولا الانصراف بيعرف نهاية الشيفت.
+  if ((status === 'present_offline' || status === 'present_online') && !dl.off) {
+    write.shiftEndMs = dl.endMs;
+    write.checkoutUntilMs = dl.checkoutUntilMs;
+  }
   await ref.set(write, { merge: true });
 
   const outcome: CheckinOutcome = {
@@ -622,10 +634,12 @@ export async function recordCheckinForUser(params: {
   let late = false;
   let lateMinutes = 0;
   let shiftEndMs = 0;
+  let checkoutUntilMs = 0;
   if (isPresent) {
     const config = await getShiftConfig();
     const dl = employeeDeadline(params.role, resolvedSchedule(params.shiftSchedule, params.uid, ymd, await loadShiftOverrides(ymd)), ymd, config, settings, params.weeklyOffDays);
     shiftEndMs = dl.endMs;
+    checkoutUntilMs = dl.checkoutUntilMs;
     if (!dl.off) {
       const timing = checkInTiming(existing, dl.deadlineMs, nowMs, settings);
       if (timing.rejected) {
@@ -660,6 +674,7 @@ export async function recordCheckinForUser(params: {
   };
   if (params.status === 'present_offline') write.locationVerdict = 'verified';
   if (shiftEndMs > 0) write.shiftEndMs = shiftEndMs; // انصراف: نهاية الشيفت المتوقّعة
+  if (checkoutUntilMs > 0) write.checkoutUntilMs = checkoutUntilMs; // آخر ميعاد لزرار الانصراف
   if (locationVerdict) {
     write.locationVerdict = locationVerdict.verified ? 'verified' : 'unverified';
     // Unverified GPS is review evidence, never an owner-decided violation.
@@ -711,9 +726,13 @@ export async function recordCheckoutForUser(params: {
   shiftSchedule?: WeekSchedule;
   weeklyOffDays?: DayOfWeek[];
   location?: { lat: number; lng: number; accuracy?: number | null } | null;
+  /** الأماكن المسموح للموظف ده (بالـid) — نفس قايمة الحضور. فاضية = أي مكتب متسجّل. */
+  allowedLocationIds?: string[] | null;
 }): Promise<
   | { ok: true; earlyLeaveMinutes: number; workedMinutes: number }
   | { ok: false; error: 'not-checked-in' | 'already-checked-out' }
+  | { ok: false; error: 'checkout-closed'; checkoutUntilMs: number }
+  | { ok: false; error: 'not-at-office'; location: LocationVerdict }
 > {
   const db = getAdminDb();
   const nowMs = params.nowMs ?? Date.now();
@@ -733,29 +752,55 @@ export async function recordCheckoutForUser(params: {
   const dl = employeeDeadline(params.role, resolvedSchedule(params.shiftSchedule, params.uid, ymd, await loadShiftOverrides(ymd)), ymd, config, settings, params.weeklyOffDays);
   // نهاية الشيفت المخزّنة وقت الحضور هي المرجع؛ لو مش موجودة (تسجيل قديم) نحسبها دلوقتي.
   const endMs = typeof existing.shiftEndMs === 'number' ? (existing.shiftEndMs as number) : dl.endMs;
-  const earlyLeaveMinutes = endMs > 0 && nowMs < endMs ? Math.max(1, Math.round((endMs - nowMs) / MIN)) : 0;
+  const checkoutUntilMs = typeof existing.checkoutUntilMs === 'number'
+    ? (existing.checkoutUntilMs as number)
+    : Math.max(endMs, dl.checkoutUntilMs);
+  // حاضر من المكتب = لازم يكون في المكتب وهو بيمشي. الحكم في السيرفر من الإحداثيات الخام.
+  const officeVerdict = status === 'present_offline'
+    ? verifyLocation(params.location, settings, params.allowedLocationIds)
+    : null;
+
+  const decision = checkoutDecision({ status, nowMs, endMs, checkoutUntilMs, officeVerdict });
+  const now = Timestamp.now();
+  if (!decision.ok) {
+    // المحاولة المرفوضة بتتسجّل (من غير ما تقفل اليوم) عشان المدير يشوفها لو حصل خلاف.
+    await ref.set({
+      updatedAt: now,
+      history: FieldValue.arrayUnion({
+        at: now, intent: params.source, status: `checkout_rejected_${decision.error}`,
+        text: officeVerdict ? `${officeVerdict.reason}${officeVerdict.distanceMeters != null ? ` · ${officeVerdict.distanceMeters}م` : ''}` : '',
+      }),
+    }, { merge: true });
+    return decision.error === 'checkout-closed'
+      ? { ok: false, error: 'checkout-closed', checkoutUntilMs }
+      : { ok: false, error: 'not-at-office', location: officeVerdict! };
+  }
 
   const checkInMs = (existing.checkInAt as Timestamp | undefined)?.toMillis() ?? nowMs;
   const workedMinutes = Math.max(0, Math.round((nowMs - checkInMs) / MIN));
-  const now = Timestamp.now();
 
   await ref.set(
     {
       checkOutAt: now,
       checkOutAtMs: nowMs,
       checkOutSource: params.source,
-      earlyLeaveMinutes,
+      earlyLeaveMinutes: decision.earlyLeaveMinutes,
       workedMinutes,
       checkOutLocationFix: params.location
         ? { lat: params.location.lat, lng: params.location.lng, accuracy: params.location.accuracy ?? null }
         : null,
+      ...(officeVerdict ? {
+        checkOutLocationVerdict: officeVerdict.verified ? 'verified' : 'unverified',
+        checkOutLocationReason: officeVerdict.reason,
+        checkOutLocationDistanceMeters: officeVerdict.distanceMeters ?? null,
+      } : {}),
       updatedAt: now,
       history: FieldValue.arrayUnion({ at: now, intent: params.source, status: 'checked_out', text: '' }),
     },
     { merge: true },
   );
 
-  return { ok: true, earlyLeaveMinutes, workedMinutes };
+  return { ok: true, earlyLeaveMinutes: decision.earlyLeaveMinutes, workedMinutes };
 }
 
 // ---- Inbound webhook entry point (from the WAHA route) --------------------------

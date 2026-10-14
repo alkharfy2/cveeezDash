@@ -5,8 +5,9 @@
 // لمستند اليوم بتاعه هو بس (employee_attendance مقروء للموظفين).
 //
 // حضور البيت يحتاج إذن الموقع؛ السيرفر يتحقق من الإحداثيات الخام.
-// حضور المكتب لا يحتاج GPS. ضعف الدقة يتسجل للمراجعة بدون رفض تلقائي.
-import { useEffect, useState } from 'react';
+// حضور المكتب لا يحتاج GPS، بس **انصراف** المكتب لازم يتسجّل من جوّه نطاق المكتب
+// (قرار المالك، أكتوبر 2026) — والحكم في السيرفر.
+import { useEffect, useMemo, useState } from 'react';
 import { doc, type DocumentReference } from 'firebase/firestore';
 import { useFirestore, useDoc } from '@/firebase';
 import { Card, CardContent } from '@/components/ui/card';
@@ -48,6 +49,9 @@ interface TodayDoc {
   checkInAt?: { toMillis?: () => number };
   checkOutAtMs?: number;
   autoCheckout?: boolean;
+  shiftEndMs?: number;
+  /** آخر ميعاد لزرار الانصراف (الصباحي لحد 7) — بيتكتب وقت الحضور. */
+  checkoutUntilMs?: number;
   locationVerified?: boolean;
   earlyLeaveMinutes?: number;
   workedMinutes?: number;
@@ -78,11 +82,22 @@ export function DailyCheckinWidget({ user }: { user: User }) {
   const [leaveOpen, setLeaveOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const [locating, setLocating] = useState(false);
+  // ساعة بتتحدّث كل نص دقيقة عشان زرار الانصراف يختفي لوحده بعد آخر ميعاد.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
 
   const requireLocation = user.attendanceProfile?.requireLocation === true;
 
-  const ymd = businessYmd();
-  const ref = firestore ? (doc(firestore, 'employee_attendance', `${ymd}_${user.uid}`) as DocumentReference<TodayDoc>) : null;
+  const ymd = businessYmd(nowMs);
+  // useDoc بيعيد الاشتراك لما المرجع يتغيّر — من غير useMemo كان كل تحديث للساعة
+  // (كل 30 ثانية) هيفتح listener جديد ويحسب قراءة.
+  const ref = useMemo(
+    () => (firestore ? (doc(firestore, 'employee_attendance', `${ymd}_${user.uid}`) as DocumentReference<TodayDoc>) : null),
+    [firestore, ymd, user.uid],
+  );
   const { data: today } = useDoc<TodayDoc>(ref);
 
   const current = today?.status;
@@ -90,6 +105,8 @@ export function DailyCheckinWidget({ user }: { user: User }) {
   const isPresent = !!current && PRESENT.has(current);
   const checkInMs = today?.checkInAt?.toMillis?.();
   const checkedOut = !!today?.checkOutAtMs;
+  const checkoutUntilMs = Math.max(today?.checkoutUntilMs ?? 0, today?.shiftEndMs ?? 0);
+  const checkoutOpen = isPresent && !checkedOut && (checkoutUntilMs <= 0 || nowMs <= checkoutUntilMs);
 
   const submit = async (status: CheckinStatus) => {
     if (status === 'leave_planned' || status === 'emergency') {
@@ -144,15 +161,19 @@ export function DailyCheckinWidget({ user }: { user: User }) {
     setBusy('checkout');
     try {
       let location: GeoFix | null = null;
-      if (requireLocation) {
+      let permissionDenied = false;
+      // حاضر من المكتب = الانصراف لازم يتسجّل من المكتب (قرار المالك)، فالموقع مطلوب دايمًا.
+      if (current === 'present_offline' || requireLocation) {
         setLocating(true);
-        location = (await getFix()).location;
+        const fix = await getFix();
+        location = fix.location;
+        permissionDenied = fix.permissionDenied;
         setLocating(false);
       }
       const res = await apiFetch('/api/attendance/check-out', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ location }),
+        body: JSON.stringify({ location, permissionDenied }),
       });
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean; message?: string; error?: string;
@@ -224,23 +245,34 @@ export function DailyCheckinWidget({ user }: { user: User }) {
           })}
         </div>
 
-        {/* الانصراف بيظهر بس بعد حضور فعلي — من غير حضور مالوش أي معنى، والسيرفر برضه بيرفضه. */}
-        {isPresent && !checkedOut && (
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={busy !== null}
-            onClick={checkOut}
-            className="w-full mt-2 gap-2"
-          >
-            {busy === 'checkout' ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogOut className="h-4 w-4" />}
-            تسجيل الانصراف
-          </Button>
+        {/* الانصراف بيظهر بس بعد حضور فعلي ولحد آخر ميعاد للانصراف — والسيرفر بيرفض غير كده برضه. */}
+        {checkoutOpen && (
+          <>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy !== null}
+              onClick={checkOut}
+              className="w-full mt-2 gap-2"
+            >
+              {busy === 'checkout' ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogOut className="h-4 w-4" />}
+              تسجيل الانصراف
+            </Button>
+            <p className="text-[11px] text-muted-foreground mt-1">
+              {current === 'present_offline' ? 'الانصراف لازم يتسجّل وانت في المكتب. ' : ''}
+              {checkoutUntilMs > 0 ? `متاح لحد ${formatBusinessTime(checkoutUntilMs)}.` : ''}
+            </p>
+          </>
+        )}
+        {isPresent && !checkedOut && !checkoutOpen && (
+          <p className="text-xs text-muted-foreground mt-2">
+            ميعاد تسجيل الانصراف خلص — اليوم هيتقفل تلقائي على نهاية الشيفت.
+          </p>
         )}
 
         {locating && (
           <p className="text-xs text-muted-foreground mt-2 flex items-center gap-1">
-            <Loader2 className="h-3 w-3 animate-spin" /> بنحدّد موقعك… يرجى السماح بالوصول للموقع لتسجيل الحضور من البيت.
+            <Loader2 className="h-3 w-3 animate-spin" /> بنحدّد موقعك… اسمح للمتصفح بالوصول للموقع.
           </p>
         )}
 
