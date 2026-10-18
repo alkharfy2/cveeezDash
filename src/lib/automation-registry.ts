@@ -6,13 +6,15 @@ export const GATED_AUTOMATIONS = [
   'src/lib/gateway/gateway-autosend.ts',
   'src/lib/funnel/gate.ts',
   'src/lib/funnel/runtime.ts',
-  'src/lib/smart-follow-up-engine.ts',
 ] as const;
 
 /** Explicit inventory: adding a sender without a policy or a reviewed reason fails the guard. */
 export const ALLOWED_EXCEPTIONS: Record<string, string> = {
   'src/lib/whatsapp/process-scheduled.ts': 'human queued scheduled sends; service row of §4.6',
   'src/lib/whatsapp/pipeline.ts': 'scheduled queue only; human queued sends and task status services',
+  // Owner decision 2-أ (Oct-19-2026): in-window follow-ups run 10:00–22:00 (quiet hours), not in the AI night window.
+  'src/lib/smart-follow-up-engine.ts': 'owner decision 2-أ: per-conversation guards via conversationAiPermission + quiet hours',
+  'src/app/api/cron/stage-follow-up/route.ts': 'owner decision Oct-11: ready-made «بيفكر» reminders (text/folder image/offer), brand switch + 10–22 + shared number cap',
   'src/lib/night-sale.ts': 'ق48 payment confirmation and purchased-order data request; no sales pitch',
   'src/lib/payment-analyzer.ts': 'ق48 receipt acknowledgement',
   'src/lib/funnel/unlock-core.ts': 'ق48 paid file delivery and payment confirmation',
