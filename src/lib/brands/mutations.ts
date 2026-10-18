@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Brand } from './registry';
-export const brandIdSchema = z.string().trim().min(1).max(100).regex(/^[a-zA-Z0-9_-]+$/).refine(id => !['global','unknown','catalog','forms','inventory'].includes(id), 'معرف محجوز');
+export const brandIdSchema = z.string().trim().min(1).max(100).regex(/^[a-zA-Z0-9_-]+$/).refine(id => !['global','unknown','catalog','forms','inventory','new'].includes(id), 'معرف محجوز');
 export const brandEditSchema = z.object({
   label: z.string().trim().min(1).max(200), color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
   logo: z.union([z.string().url(), z.literal('')]).optional(), kind: z.enum(['service','product']),

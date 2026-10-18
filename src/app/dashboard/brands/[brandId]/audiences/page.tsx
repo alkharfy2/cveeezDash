@@ -1,6 +1,5 @@
 'use client';
 import { useState } from 'react';
-import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
@@ -71,8 +70,8 @@ export default function BrandAudiencesPage() {
       {rows.length > 200 && <li className="p-2 text-xs text-text-muted">وكمان {rows.length - 200} — كلهم في الملف.</li>}
     </ul>);
 
-  return <main dir="rtl" className="mx-auto max-w-4xl space-y-5 p-4 text-start text-text sm:p-6">
-    <PageHeader title={'جمهور الاستبعاد — ' + label} description="الناس اللي مالهاش لازمة تتصرف عليهم إعلانات: اللي اتصنّفوا «خسران»، واللي بعتوا سؤال واحد واترد عليهم ومارجعوش تاني." actions={<Link className="underline" href="/dashboard/brands">رجوع للبراندات</Link>} />
+  return <div className="space-y-5">
+    <PageHeader title="جمهور الاستبعاد" description="الناس اللي مالهاش لازمة تتصرف عليهم إعلانات: اللي اتصنّفوا «خسران»، واللي بعتوا سؤال واحد واترد عليهم ومارجعوش تاني." />
     <StateViews error={error} />
     {notice && <p role="status" className="rounded-lg border border-success/40 bg-success/10 p-3 text-sm text-success">{notice}</p>}
 
@@ -123,5 +122,5 @@ export default function BrandAudiencesPage() {
         {table(report.unqualified ?? [], 'مفيش حد اتحكم عليه «غير مهم» الشهر ده.')}
       </Section>
     </>}
-  </main>;
+  </div>;
 }

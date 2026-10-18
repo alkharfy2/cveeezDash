@@ -4,12 +4,12 @@ import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
-import { PageHeader, StatCard, Section, DataTable, MoneyText, fmtNumber } from '@/components/ds';
+import { StatCard, Section, DataTable, MoneyText, fmtNumber } from '@/components/ds';
 import { EmptyState as GridEmptyState, StateViews } from '@/components/ds';
 import { Inbox as GridInbox } from 'lucide-react';
-import { resolveRegistryBrand, activeBrands } from '@/lib/brands/registry';
+import { resolveRegistryBrand, brandTracksStock } from '@/lib/brands/registry';
 import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
-import type { OrderBrand } from '@/lib/orders/brand-forms';
+import { BrandSetupChecklist } from '@/components/brands/brand-setup-checklist';
 import type { aggregateDashboard, aggregateServiceMix } from '@/lib/orders/dashboard';
 import { optionsText } from '@/lib/orders/attributes';
 import { AdsPerformanceSection } from '@/components/brands/ads-performance-section';
@@ -29,8 +29,9 @@ export default function BrandPage() {
     apiFetch('/api/brands/' + encodeURIComponent(brandId) + '/dashboard').then(async r => { const d = await r.json(); if (!r.ok) throw new Error(d.error); if (active) setData(d); }).catch(e => { if (active) setError(e.message); });
     return () => { active = false; };
   }, [brandId, user?.uid]);
-  return <main dir="rtl" className="p-6 space-y-5 text-text">
-    <PageHeader title={'لوحة ' + (resolveRegistryBrand(brandId as OrderBrand, registry)?.label || brandId)} actions={<Link href="/dashboard/kpi/statement">كشف المستحقات</Link>} />
+  return <div className="space-y-5">
+    <Link className="inline-block text-sm text-primary underline" href="/dashboard/kpi/statement">كشف المستحقات</Link>
+    {user?.role === 'admin' && <BrandSetupChecklist brandId={brandId} />}
     {user?.role === 'admin' && <AdsPerformanceSection brandId={brandId} />}
     <StateViews error={error} />
     <StateViews loading={!data && !error} />
@@ -55,9 +56,9 @@ export default function BrandPage() {
       <Section title="الأصناف الأكثر مبيعاً"><DataTable loading={false} emptyState={<GridEmptyState icon={GridInbox} title="لا توجد بيانات" description="البيانات المطابقة تظهر هنا." />} data={data.current.items} rowKey={r => r.id} columns={[
         { header: 'الصنف', cell: r => r.name }, { header: 'الكمية', cell: r => r.qty }, { header: 'القيمة', cell: r => <MoneyText amount={r.value} /> }
       ]} /></Section>
-      <Section title="المخزون المنخفض"><DataTable loading={false} emptyState={<GridEmptyState icon={GridInbox} title="لا توجد بيانات" description="البيانات المطابقة تظهر هنا." />} data={data.lowStock} rowKey={r => r.id} columns={[
+      {brandTracksStock(resolveRegistryBrand(brandId, registry)) && <Section title="المخزون المنخفض"><DataTable loading={false} emptyState={<GridEmptyState icon={GridInbox} title="لا توجد بيانات" description="البيانات المطابقة تظهر هنا." />} data={data.lowStock} rowKey={r => r.id} columns={[
         { header: 'الصنف', cell: r => r.itemName || r.itemId }, { header: 'المواصفات', cell: r => optionsText(r.options) || [r.color, r.size].filter(Boolean).join(' / ') || '—' }, { header: 'الكمية', cell: r => r.unit ? r.qty + ' ' + r.unit : r.qty }
-      ]} /></Section>
+      ]} /></Section>}
     </>}
-  </main>;
+  </div>;
 }

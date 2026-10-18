@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
+import { brandTracksStock } from '@/lib/brands/registry';
 import { can } from '@/lib/access/capabilities';
 import { Unauthorized } from '@/components/ds/unauthorized';
 import Link from 'next/link';
@@ -42,10 +43,10 @@ export function BrandAdmin({ resource }: { resource: Resource }) {
     } catch(e) { setError((e as Error).message); } finally { setBusy(false); }
   }, [user, brand, resource]);
   useEffect(() => { void load(); }, [load]);
-  // Stock exists only for product brands; the default brand is a service brand.
-  const productBrand = registry.some(b => b.id === brand && b.kind === 'product');
+  // The inventory picker only offers brands that count stock.
+  const productBrand = registry.some(b => b.id === brand && brandTracksStock(b));
   useEffect(() => {
-    const first = registry.find(b => b.kind === 'product');
+    const first = registry.find(brandTracksStock);
     if (resource === 'inventory' && registryLoaded && first && !productBrand) setBrand(first.id as OrderBrand);
   }, [resource, registryLoaded, registry, productBrand]);
   async function save(data: unknown) {
@@ -63,7 +64,7 @@ export function BrandAdmin({ resource }: { resource: Resource }) {
   if (!(resource === 'forms' ? user?.role === 'admin' : can(user, resource + '.manage'))) return <Unauthorized />;
   return <main dir="rtl" className="p-6 space-y-5 text-text">
     <PageHeader title={titles[resource]} actions={<div className="flex gap-3">{(['catalog','forms','inventory'] as const).map(r => <Link key={r} href={'/dashboard/brands/' + r}>{titles[r]}</Link>)}</div>} />
-    <FilterBar><label className="block min-w-56 space-y-1 text-sm"><span className="font-medium">البراند</span><NativeSelect disabled={busy} value={brand} onChange={e => setBrand(e.target.value as OrderBrand)}>{(resource === 'inventory' ? registry.filter(b => b.kind === 'product') : registry).map(b => <option key={b.id} value={b.id}>{b.label}</option>)}</NativeSelect></label></FilterBar>
+    <FilterBar><label className="block min-w-56 space-y-1 text-sm"><span className="font-medium">البراند</span><NativeSelect disabled={busy} value={brand} onChange={e => setBrand(e.target.value as OrderBrand)}>{(resource === 'inventory' ? registry.filter(brandTracksStock) : registry).map(b => <option key={b.id} value={b.id}>{b.label}</option>)}</NativeSelect></label></FilterBar>
     <StateViews error={error} />
     {resource === 'catalog' && <UnifiedCatalog key={brand} brand={brand} />}
     {resource === 'forms' && <Section title={'أسئلة الطلب — النسخة ' + form.version}>
