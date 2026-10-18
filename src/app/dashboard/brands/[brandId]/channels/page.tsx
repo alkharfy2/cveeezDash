@@ -11,6 +11,7 @@ import { Unauthorized } from '@/components/ds/unauthorized';
 import { Button } from '@/components/ui/button';
 
 type Channel = Brand['channels'][number] & { label: string; status?: string };
+const SESSION_STATUS: Record<string, string> = { WORKING: 'متصل', SCAN_QR_CODE: 'محتاج مسح QR', STARTING: 'بيشتغل', STOPPED: 'متوقف', FAILED: 'واقع' };
 export default function BrandChannelsPage() {
   const { brandId } = useParams<{ brandId: string }>(); const { user } = useUser();
   const [brands, setBrands] = useState<Brand[]>([]); const [channels, setChannels] = useState<Channel[]>([]);
@@ -45,7 +46,7 @@ export default function BrandChannelsPage() {
       {channels.map(c => { const owner = brands.find(b => b.channels.some(n => n.type === c.type && n.id === c.id)); return <label key={c.type + ':' + c.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-3 text-sm">
         <input type="checkbox" className="accent-primary" disabled={busy || c.type === 'official'} checked={selected.some(n => n.type === c.type && n.id === c.id)} onChange={e => setSelected(cs => e.target.checked ? [...cs, { type: c.type, id: c.id }] : cs.filter(n => n.type !== c.type || n.id !== c.id))} />
         <span className="min-w-0 break-words font-medium">{c.label}</span><span className="text-text-muted">{owner ? 'البراند الحالي: ' + owner.label : 'مش مربوط ببراند'}</span>
-        {c.type === 'gateway' && <StatusBadge label={c.status === 'WORKING' ? 'متصل' : c.status || 'غير معروف'} variant={c.status === 'WORKING' ? 'success' : 'warning'} />}
+        {c.type === 'gateway' && <StatusBadge label={SESSION_STATUS[c.status || ''] || c.status || 'غير معروف'} variant={c.status === 'WORKING' ? 'success' : 'warning'} />}
       </label>; })}
       <Button disabled={busy} onClick={() => save()}>حفظ القنوات</Button>
     </div></Section>

@@ -31,7 +31,7 @@ export function BrandSetupChecklist({ brandId }: { brandId: string }) {
     { title: 'العروض', tab: 'follow-up', ok: data.offers.ok, line: `${data.offers.live} عرض ساري` },
     { title: 'الحملات', tab: 'campaigns', ok: data.campaigns.ok, line: `${data.campaigns.count} حملة` },
   ] : [];
-  return <Section title="إعداد البراند"><StateViews loading={!data && !error} error={error} /><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+  return <Section title="إعداد البراند"><StateViews loading={!data && !error} error={error} /><div className="grid keep-grid-2 grid-cols-2 gap-3 lg:grid-cols-3">
     {cards.map(c => <div key={c.title} className="min-w-0 space-y-2 rounded-xl border border-border bg-surface p-3"><div className="flex items-center gap-2"><StatusBadge label={c.ok ? '✓' : '!'} variant={c.ok ? 'success' : 'warning'} /><h3 className="font-semibold">{c.title}</h3></div><p className="text-sm text-text-muted">{c.line}</p><Link className="inline-block text-sm text-primary underline" href={'/dashboard/brands/' + encodeURIComponent(brandId) + '/' + c.tab}>افتح</Link></div>)}
   </div></Section>;
 }

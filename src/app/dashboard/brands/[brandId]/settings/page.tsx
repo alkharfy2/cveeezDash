@@ -38,7 +38,7 @@ export default function BrandSettingsPage() {
   return <div className="space-y-5"><StateViews loading={!draft && !error} error={error} />{notice && <p role="status" className="text-success">{notice}</p>}
     {draft && <><Section title="الأساسيات"><form onSubmit={submit}><fieldset disabled={busy} className="space-y-4">
       <label className="block space-y-1">الاسم<Input required maxLength={200} value={draft.label} onChange={e => setDraft({ ...draft, label: e.target.value })} /></label>
-      <label className="block space-y-1">اللون<Input type="color" value={draft.color} onChange={e => setDraft({ ...draft, color: e.target.value })} /></label>
+      <label className="block space-y-1">اللون<Input type="color" className="block h-10 w-20 cursor-pointer p-1" value={draft.color} onChange={e => setDraft({ ...draft, color: e.target.value })} /></label>
       <label className="block space-y-1">رابط الشعار<Input type="url" dir="ltr" value={draft.logo || ''} onChange={e => setDraft({ ...draft, logo: e.target.value })} /></label>
       <label className="block space-y-1">النوع<select className="block w-full rounded-lg border border-border bg-surface p-2" value={draft.kind} onChange={e => setDraft({ ...draft, kind: e.target.value as Brand['kind'] })}><option value="service">خدمة</option><option value="product">منتج</option></select></label>
       <p className="text-sm text-text-muted">لو الكتالوج فيه أصناف من النوع التاني، تغيير النوع هيترفض.</p>
