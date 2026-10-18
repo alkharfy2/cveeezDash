@@ -76,6 +76,10 @@ export function resolveRegistryBrand(id: string, runtime?: GatewayBrand[]): Bran
   return normalizeBrand(id, b);
 }
 export function activeBrands(brands: Brand[]): Brand[] { return brands.filter(b => b.status !== 'stopped'); }
+/** Stock is counted for this brand (inventory screens, low-stock, orders taking stock). Default: product brands. */
+export function brandTracksStock(brand: Pick<Brand, 'kind' | 'hasInventory'>): boolean {
+  return brand.kind === 'product' && brand.hasInventory !== false;
+}
 export function brandForChannel(channel: string, brandId?: string | null, brands = FALLBACK_BRANDS): string {
   if (channel === 'gateway' || channel === 'messenger') return brandId || (channel === 'messenger' ? 'cveeez' : 'unknown');
   return brands.find(b => b.channels.some(c => c.type === 'official' && c.id === channel))?.id || 'cveeez';
