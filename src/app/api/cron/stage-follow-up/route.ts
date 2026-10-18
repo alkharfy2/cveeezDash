@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { loadBrandKnowledge } from '@/lib/brands/knowledge-store';
+import { listMediaLibrary } from '@/lib/media-library';
 import { getAdminDb } from '@/lib/firebase-admin';
 
 export const dynamic = 'force-dynamic';
@@ -15,16 +17,22 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
   try {
-    const [{ runStageFollowUps }, autosend, { sendWahaText }, { saveGatewayOutboundMessage }, { isSessionUnusableError }] = await Promise.all([
+    const [{ runStageFollowUps }, autosend, { sendWahaText, sendWahaMedia }, { saveGatewayOutboundMessage }, { isSessionUnusableError }] = await Promise.all([
       import('@/lib/whatsapp/stage-follow-up-run'), import('@/lib/gateway/gateway-autosend'), import('@/lib/gateway/waha-client'),
       import('@/lib/gateway/save'), import('@/lib/gateway/session-heal'),
     ]);
+    const db = getAdminDb();
     const result = await runStageFollowUps({
-      db: getAdminDb(),
+      db,
       now: Date.now(),
       cairoHour: autosend.cairoHour(),
       claimSlot: p => autosend.claimNumberSendSlot({ ...p, kind: 'followup' }),
       sendText: sendWahaText,
+      sendImage: (session, address, url, fileName, mimeType, caption) => sendWahaMedia(session, address, 'image', url, fileName, mimeType, caption),
+      loadOffers: brandId => loadBrandKnowledge(db, brandId).then(k => k.offers),
+      loadFolderImages: async (brandId, folderId) => (await listMediaLibrary(brandId, folderId, { limit: 200 }))
+        .filter(i => i.brandScope === brandId && i.mimeType.startsWith('image/')).sort((a, b) => b.createdAt - a.createdAt)
+        .map(i => ({ url: i.r2Url, fileName: i.name, mimeType: i.mimeType })),
       saveOutbound: saveGatewayOutboundMessage,
       isNumberDown: isSessionUnusableError,
       onSent: s => autosend.recordGatewayAutoSend(s, ''),
