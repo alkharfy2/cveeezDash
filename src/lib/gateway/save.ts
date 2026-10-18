@@ -257,6 +257,7 @@ export async function saveGatewayInboundMessage(
     lastMessage: preview,
     lastMessageAt: msgTimestamp,
     lastMessageDirection: 'inbound',
+    lastInboundAt: msgTimestamp, // Customer replies stop follow-ups; lastMessageAt also moves on our replies.
     status: 'active',
     updatedAt: now,
     isInServiceWindow: true,

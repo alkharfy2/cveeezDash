@@ -1,6 +1,7 @@
 import type { DocumentData, DocumentReference, Firestore } from 'firebase-admin/firestore';
-import { nextFollowUp, dueAfterSend, normalizeStageFollowUp, renderFollowUpText, inSendingHours, type FollowUpState, type StageFollowUpConfig } from './stage-follow-up';
+import { nextFollowUp, dueAfterSend, normalizeStageFollowUp, composeFollowUpMessage, inSendingHours, type FollowUpState, type StageFollowUpConfig } from './stage-follow-up';
 import { gatewaySendAddress, normalizePhoneForConversationId } from '../gateway/normalize';
+import type { BrandOffer } from '../brands/knowledge';
 import { CLASSIFIED_SOURCES } from './pipeline-stage';
 
 /** Ends in `-system`: inbox, KPI and ownership all read it as automation, never as a moderator's reply. */
@@ -15,6 +16,9 @@ const TIME_BUDGET_MS = 4 * 60_000;
 const MIN = 60_000;
 const LOCK_DOC = 'stage-follow-up';
 
+type FolderImage = { url: string; fileName: string; mimeType: string };
+type ContentCache = { offers: Map<string, BrandOffer[]>; images: Map<string, FolderImage[]> };
+
 export interface RunDeps {
   db: Firestore;
   now: number;
@@ -22,7 +26,10 @@ export interface RunDeps {
   claimSlot: (p: { session: string; dailyCap: number; minGapMs: number }) => Promise<{ allowed: boolean; reason: string }>;
   /** Resolves to WAHA's id (or null when WAHA answered OK without one — the message still went out); throws on failure. */
   sendText: (session: string, address: string, text: string) => Promise<string | null>;
-  saveOutbound: (opts: { session: string; brandId: string; channelNumberDisplay?: string | null; customerPhone: string | null; customerLid?: string | null; conversationId: string; text: string; providerMessageId: string; sentBy: string; sentByName?: string; automated?: boolean }) => Promise<void>;
+  sendImage?: (session: string, address: string, url: string, fileName: string, mimeType: string, caption: string) => Promise<string | null>;
+  loadOffers?: (brandId: string) => Promise<BrandOffer[]>;
+  loadFolderImages?: (brandId: string, folderId: string) => Promise<FolderImage[]>;
+  saveOutbound: (opts: { session: string; brandId: string; channelNumberDisplay?: string | null; customerPhone: string | null; customerLid?: string | null; conversationId: string; text: string; providerMessageId: string; sentBy: string; sentByName?: string; automated?: boolean; mediaType?: 'image'; mediaUrl?: string; caption?: string; fileName?: string; mimeType?: string }) => Promise<void>;
   /** The number itself is unusable (logged out / session gone) — not this customer's fault. */
   isNumberDown: (e: unknown) => boolean;
   onSent?: (session: string) => Promise<void>;
@@ -84,10 +91,11 @@ export async function runStageFollowUps(deps: RunDeps): Promise<RunSummary> {
       .where(DUE_FIELD, '<=', deps.now).orderBy(DUE_FIELD).limit(SCAN_LIMIT).get();
     // Per run: a number's status is read once, and a number that refused a send is not asked again.
     const numbers = new Map<string, string>();
+    const content: ContentCache = { offers: new Map(), images: new Map() };
     for (const doc of snap.docs) {
       if (Date.now() - started > TIME_BUDGET_MS) { skip('time_budget'); break; }
       summary.scanned++;
-      const reason = await processOne(deps, doc.ref, doc.id, doc.data(), configs, numbers, summary);
+      const reason = await processOne(deps, doc.ref, doc.id, doc.data(), configs, numbers, summary, content);
       if (reason) skip(reason);
     }
   } finally {
@@ -99,7 +107,7 @@ export async function runStageFollowUps(deps: RunDeps): Promise<RunSummary> {
 const later = (ref: DocumentReference, dueAt: number | null, extra: Record<string, unknown> = {}) =>
   ref.set({ [DUE_FIELD]: dueAt, ...extra }, { merge: true });
 
-async function processOne(deps: RunDeps, ref: DocumentReference, id: string, conv: DocumentData, configs: Map<string, StageFollowUpConfig>, numbers: Map<string, string>, summary: RunSummary): Promise<string | null> {
+async function processOne(deps: RunDeps, ref: DocumentReference, id: string, conv: DocumentData, configs: Map<string, StageFollowUpConfig>, numbers: Map<string, string>, summary: RunSummary, content: ContentCache): Promise<string | null> {
   const brandId = String(conv.brandId || '');
   const config = configs.get(brandId);
   // Checked again soon rather than dropped: switching the brand on (or reaching its hours) must pick these up.
@@ -110,6 +118,18 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
   if (!decision.send) {
     await later(ref, decision.dueAt, decision.state && decision.state.done !== (conv.stageFollowUp?.done === true) ? { stageFollowUp: decision.state } : {});
     return decision.reason;
+  }
+  const step = config.steps[decision.step];
+  if (step.attach === 'offer' && !content.offers.has(brandId)) content.offers.set(brandId, await deps.loadOffers?.(brandId) ?? []);
+  const folderKey = brandId + '/' + step.folderId;
+  if (step.attach === 'folder' && step.folderId && !content.images.has(folderKey)) content.images.set(folderKey, await deps.loadFolderImages?.(brandId, step.folderId) ?? []);
+  const message = composeFollowUpMessage(step, { clientName: conv.clientName, nowMs: deps.now, offers: content.offers.get(brandId) ?? [], folderImages: content.images.get(folderKey) });
+  if (message.kind === 'skip') {
+    const sent = decision.step + 1;
+    await later(ref, dueAfterSend(decision.anchorMs, decision.step, deps.now, config), {
+      stageFollowUp: { anchorMs: decision.anchorMs, sent, lastSentAt: deps.now, failures: decision.state.failures, done: sent >= config.steps.length } satisfies FollowUpState,
+    });
+    return 'step_skipped_' + message.reason;
   }
   const session = String(conv.channelNumberId || '');
   const address = gatewaySendAddress(conv);
@@ -130,10 +150,19 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
     return 'number_' + slot.reason.replace(/_\d+\/\d+$/, '');
   }
 
-  const text = renderFollowUpText(config.steps[decision.step].text, conv.clientName);
+  const text = message.text;
+  let imageSent = false;
   let providerId: string | null;
   try {
-    providerId = await deps.sendText(session, address, text);
+    if (message.kind === 'image' && deps.sendImage) {
+      try {
+        providerId = await deps.sendImage(session, address, message.imageUrl, message.fileName, message.mimeType, text);
+        imageSent = true;
+      } catch (e) {
+        if (deps.isNumberDown(e) || !text) throw e;
+        providerId = await deps.sendText(session, address, text);
+      }
+    } else providerId = await deps.sendText(session, address, text);
   } catch (e) {
     await deps.onFailed?.(session).catch(() => undefined);
     if (deps.isNumberDown(e)) { numbers.set(session, 'DOWN'); await later(ref, deps.now + 30 * MIN); return 'number_offline'; }
@@ -149,6 +178,7 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
       session, brandId, channelNumberDisplay: conv.channelNumberDisplay ?? null,
       customerPhone: normalizePhoneForConversationId(conv.clientPhone) || null,
       customerLid: conv.clientLid ?? null, conversationId: id, text, providerMessageId: providerId ?? '',
+      ...(imageSent && message.kind === 'image' ? { mediaType: 'image' as const, mediaUrl: message.imageUrl, caption: text, fileName: message.fileName, mimeType: message.mimeType } : {}),
       sentBy: FOLLOW_UP_SENDER, sentByName: 'متابعة «بيفكر»', automated: true,
     });
   } catch (e) {

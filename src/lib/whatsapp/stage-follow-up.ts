@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isOfferLive, type BrandOffer } from '../brands/knowledge';
 import { pipelineStage, CLASSIFIED_SOURCES, type StageableConversation } from './pipeline-stage';
 
 /**
@@ -24,9 +25,22 @@ export const NAME_PLACEHOLDER = '{الاسم}';
 
 const int = (min: number, max: number, what: string) =>
   z.number({ invalid_type_error: what + ' لازم رقم' }).int(what + ' لازم رقم صحيح').min(min, `${what} من ${min} لـ ${max}`).max(max, `${what} من ${min} لـ ${max}`);
-const stepSchema = z.object({ afterHours: int(1, 24 * 365, 'مدة الخطوة بالساعات'), text: z.string().trim().min(2, 'نص الرسالة فاضي').max(1000, 'نص الرسالة طويل') }).strict();
+const stepSchema = z.object({
+  afterHours: int(1, 24 * 365, 'مدة الخطوة بالساعات'),
+  text: z.string().trim().max(1000, 'نص الرسالة طويل').default(''),
+  attach: z.enum(['none', 'folder', 'offer']).default('none'),
+  folderId: z.string().regex(/^[A-Za-z0-9_-]{1,100}$/).optional(),
+  pick: z.enum(['random', 'latest']).default('random'),
+  offerId: z.string().regex(/^[a-z0-9]{8}$/).optional(),
+}).strict().superRefine((s, ctx) => {
+  if (s.attach !== 'offer' && s.text.length < 2) ctx.addIssue({ code: 'custom', path: ['text'], message: 'نص الرسالة فاضي' });
+  if (s.attach === 'folder' && !s.folderId) ctx.addIssue({ code: 'custom', path: ['folderId'], message: 'اختار فولدر الصور' });
+  if (s.attach === 'offer' && !s.offerId) ctx.addIssue({ code: 'custom', path: ['offerId'], message: 'اختار العرض' });
+});
+export type FollowUpStep = z.infer<typeof stepSchema>;
 export const stageFollowUpSchema = z.object({
   enabled: z.boolean(),
+  onReply: z.enum(['restart', 'stop']).default('restart'),
   steps: z.array(stepSchema).min(1, 'لازم خطوة واحدة على الأقل').max(12, 'أقصى حاجة 12 خطوة').refine(s => s.every((x, i) => i === 0 || x.afterHours > s[i - 1].afterHours), 'كل خطوة لازم تيجي بعد اللي قبلها'),
   startHour: int(0, 23, 'ساعة البداية'),
   endHour: int(1, 24, 'ساعة النهاية'),
@@ -37,7 +51,8 @@ export type StageFollowUpConfig = z.infer<typeof stageFollowUpSchema>;
 
 export const DEFAULT_STAGE_FOLLOW_UP: StageFollowUpConfig = {
   enabled: false,
-  steps: DEFAULT_STEP_HOURS.map((afterHours, i) => ({ afterHours, text: DEFAULT_TEXTS[i] })),
+  onReply: 'restart',
+  steps: DEFAULT_STEP_HOURS.map((afterHours, i) => ({ afterHours, text: DEFAULT_TEXTS[i], attach: 'none', pick: 'random' })),
   startHour: 10,
   endHour: 22,
   dailyCapPerNumber: 30,
@@ -106,6 +121,9 @@ export function nextFollowUp(conv: Conv, config: StageFollowUpConfig, now: numbe
   const state: FollowUpState = reset
     ? { anchorMs: lastAt, sent: 0, lastSentAt: 0, failures: prev?.failures ?? 0, done: false }
     : { anchorMs: prev.anchorMs ?? lastAt, sent: prev.sent ?? 0, lastSentAt: prev.lastSentAt ?? 0, failures: prev.failures ?? 0, done: prev.done === true };
+  if (config.onReply === 'stop' && (prev?.sent ?? 0) > 0 && prev?.lastSentAt && ms(conv.lastInboundAt) > prev.lastSentAt + 1000) {
+    return { send: false, reason: 'customer_replied', state: { ...state, ...prev, done: true }, dueAt: null };
+  }
   if (state.failures >= 2) return { send: false, reason: 'send_failures', state, dueAt: null };
   // The customer's last message is still unanswered → that is a moderator's job, a reminder would hide it. Checked
   // whether or not the anchor moved (a reply landing within the 1-second tolerance must still block). Any answer comes
@@ -128,4 +146,34 @@ export function dueAfterSend(anchorMs: number, sentStep: number, sentAt: number,
 /** Inside the brand's sending hours (Cairo)? */
 export function inSendingHours(cairoHour: number, config: StageFollowUpConfig): boolean {
   return cairoHour >= config.startHour && cairoHour < config.endHour;
+}
+
+export type FollowUpMessage =
+  | { kind: 'skip'; reason: string }
+  | { kind: 'text'; text: string; note?: string }
+  | { kind: 'image'; text: string; imageUrl: string; fileName: string; mimeType: string };
+
+export function composeFollowUpMessage(step: FollowUpStep, ctx: {
+  clientName: unknown; nowMs: number; offers: BrandOffer[];
+  folderImages?: { url: string; fileName: string; mimeType: string }[];
+  random?: () => number;
+}): FollowUpMessage {
+  const text = renderFollowUpText(step.text, ctx.clientName);
+  if (step.attach === 'none') return { kind: 'text', text };
+  if (step.attach === 'folder') {
+    const images = ctx.folderImages ?? [];
+    if (!images.length) return { kind: 'text', text, note: 'folder_empty' };
+    const index = step.pick === 'latest' ? 0 : Math.max(0, Math.min(images.length - 1, Math.floor((ctx.random ?? Math.random)() * images.length)));
+    const image = images[index];
+    return { kind: 'image', text, imageUrl: image.url, fileName: image.fileName, mimeType: image.mimeType };
+  }
+  const offer = ctx.offers.find(o => o.id === step.offerId);
+  if (!offer || !isOfferLive(offer, ctx.nowMs)) return text.length >= 2
+    ? { kind: 'text', text, note: 'offer_not_live' } : { kind: 'skip', reason: 'offer_not_live' };
+  const message = [text, renderFollowUpText(offer.text, ctx.clientName)].filter(Boolean).join('\n\n');
+  if (!offer.imageUrl) return { kind: 'text', text: message };
+  const fileName = new URL(offer.imageUrl).pathname.split('/').pop() || 'offer.jpg';
+  const ext = fileName.split('.').pop()?.toLowerCase();
+  const mimeType = ({ png: 'image/png', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', svg: 'image/svg+xml' } as Record<string, string>)[ext ?? ''] || 'image/jpeg';
+  return { kind: 'image', text: message, imageUrl: offer.imageUrl, fileName, mimeType };
 }
