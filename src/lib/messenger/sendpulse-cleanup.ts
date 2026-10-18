@@ -25,14 +25,16 @@ export interface SpAccountInfo {
 export async function getSpAccountInfo(token?: string): Promise<SpAccountInfo> {
   const res = await spFetch('/account', undefined, token);
   const d = res?.data || {};
-  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  // The live API names it `tariff` (seen 2026-10-18); the OpenAPI spec says `plan`.
+  const p = d.tariff || d.plan || {};
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
   return {
-    plan: String(d.plan?.code || ''),
-    maxContacts: num(d.plan?.max_contacts),
+    plan: String(p.code || ''),
+    maxContacts: num(p.max_contacts),
     contacts: num(d.statistics?.contacts),
-    exceeded: !!d.plan?.is_exceeded,
-    expired: !!d.plan?.is_expired,
-    expiredAt: d.plan?.expired_at ? String(d.plan.expired_at) : null,
+    exceeded: !!p.is_exceeded,
+    expired: !!p.is_expired,
+    expiredAt: p.expired_at ? String(p.expired_at) : null,
   };
 }
 

@@ -360,7 +360,7 @@ async function deliver(
   shownText: string,
   flowText: string
 ): Promise<string[]> {
-  if (Date.now() >= directPaidOnlyUntil) {
+  const tryDirect = async (): Promise<string[] | null> => {
     try {
       await sendSpMessage(t.contactId, message);
       directPaidOnlyUntil = 0;
@@ -369,9 +369,24 @@ async function deliver(
       if (!PAID_ONLY_RE.test(errText(e))) throw e;
       directPaidOnlyUntil = Date.now() + DIRECT_RETRY_MS;
       console.warn('[sendpulse] direct sends are paid-only on this plan — using the «dash reply» flow');
+      return null;
     }
+  };
+  const triedDirect = Date.now() >= directPaidOnlyUntil;
+  if (triedDirect) {
+    const sent = await tryDirect();
+    if (sent) return sent;
   }
-  return sendViaReplyFlow(t, flowText);
+  try {
+    return await sendViaReplyFlow(t, flowText);
+  } catch (e) {
+    // No flow to fall back on and the refusal is only remembered — the plan may have been
+    // upgraded since (a trial started right after a refused send): ask SendPulse again now.
+    if (triedDirect || !/SENDPULSE_REPLY_FLOW_MISSING/.test(errText(e))) throw e;
+    const sent = await tryDirect();
+    if (sent) return sent;
+    throw e;
+  }
 }
 
 // Refusals that say nothing about the contact itself — no point re-resolving it.
