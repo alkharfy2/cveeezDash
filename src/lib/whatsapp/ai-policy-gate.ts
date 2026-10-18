@@ -1,3 +1,4 @@
+import { GATEWAY_BRAND_SEEDS } from '../brands/registry';
 import type { canAiTakeOver } from './ai-policy';
 import type { Firestore } from 'firebase-admin/firestore';
 import type { assignConversation } from './assign';
@@ -73,11 +74,10 @@ async function decideAiAutoReply(params: {
   if (process.env.AI_GATE_MODE === 'off') return { allowed: true };
   const local = conversationAiPermission(params.conversation, params.nowMs);
   if (!local.allowed) return local;
-  const lineId = aiPolicyLine(params);
-  if (!lineId) {
-    // TODO: verify in code: which official policy should new gateway brands use?
-    return { allowed: false, reason: 'brand_policy_unmapped' };
-  }
+  const registered = GATEWAY_BRAND_SEEDS.some(b => b.id === params.brand) || params.runtimeBrands?.some(b => b.id === params.brand);
+  // Registered gateway brands share the night/global switch policy; presence still checks THIS brand.
+  const lineId = aiPolicyLine(params) || (registered ? 'cveeez' : null);
+  if (!lineId) return { allowed: false, reason: 'brand_policy_unmapped' };
   try {
     const policy = deps?.canAiTakeOver || (await import('./ai-policy')).canAiTakeOver;
     const decision = await policy(lineId, params.nowMs, params.brand || lineId);

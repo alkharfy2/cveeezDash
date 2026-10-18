@@ -1,6 +1,5 @@
 'use client';
 import { useEffect, useState } from 'react';
-import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
@@ -8,8 +7,6 @@ import { PageHeader, Section, StatusBadge, StateViews } from '@/components/ds';
 import { Unauthorized } from '@/components/ds/unauthorized';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { resolveRegistryBrand } from '@/lib/brands/registry';
-import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
 import { AD_EVENT_KEYS, AD_EVENT_LABELS, DEFAULT_BRAND_ADS, META_EVENT_NAMES, type BrandAds, type TokenStatus } from '@/lib/brands/ads-config';
 
 type Check = { kind: 'account' | 'pixel'; id: string; ok: boolean; name?: string; detail?: string; error?: string };
@@ -17,7 +14,6 @@ const fieldClass = 'h-10 rounded-lg border border-border bg-surface px-3 text-sm
 
 export default function BrandAdsPage() {
   const { brandId } = useParams<{ brandId: string }>();
-  const registry = useBrandRegistry();
   const { user } = useUser();
   const [ads, setAds] = useState<BrandAds>(DEFAULT_BRAND_ADS);
   const [token, setToken] = useState<TokenStatus | null>(null);
@@ -30,7 +26,6 @@ export default function BrandAdsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const label = resolveRegistryBrand(brandId, registry)?.label || brandId;
 
   async function call(payload?: unknown) {
     const r = await apiFetch('/api/brands/' + encodeURIComponent(brandId) + '/ads', payload === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -52,8 +47,8 @@ export default function BrandAdsPage() {
   const setEvent = (key: typeof AD_EVENT_KEYS[number], patch: Partial<BrandAds['events'][typeof key]>) => setAds(a => ({ ...a, events: { ...a.events, [key]: { ...a.events[key], ...patch } } }));
   const accounts = ads.meta.adAccountIds;
 
-  return <main dir="rtl" className="mx-auto max-w-4xl space-y-5 p-4 text-start text-text sm:p-6">
-    <PageHeader title={'الإعلانات والتتبع — ' + label} description="حساب الإعلانات والبيكسل والتوكن والأحداث بتاعة البراند ده بس. أي براند جديد بيتظبط من هنا من غير كود." actions={<Link className="underline" href="/dashboard/brands">رجوع للبراندات</Link>} />
+  return <div className="space-y-5">
+    <PageHeader title="الإعلانات والتتبع" description="حساب الإعلانات والبيكسل والتوكن والأحداث بتاعة البراند ده بس. أي براند جديد بيتظبط من هنا من غير كود." />
     <StateViews error={error} />
     {notice && <p role="status" className="rounded-lg border border-success/40 bg-success/10 p-3 text-sm text-success">{notice}</p>}
 
@@ -175,5 +170,5 @@ export default function BrandAdsPage() {
         </details>
       </div>
     </Section>
-  </main>;
+  </div>;
 }

@@ -1,3 +1,4 @@
+import { getBrandRegistry } from '@/lib/brands/server';
 import { NextRequest, NextResponse } from 'next/server';
 import { after } from 'next/server';
 import crypto from 'crypto';
@@ -159,18 +160,16 @@ export async function POST(request: NextRequest) {
       }
 
       // Co-Pilot: draft an AI suggestion for this inbound text message (after the
-      // 200 response, non-blocking). Suggestion-only — never auto-sends. The AI speaks
-      // as Cveeez, so pages of brands without AI (e.g. مكة ستور) get no draft.
+      // 200 response, non-blocking). Runtime settings decide which brands get drafts.
       if (msg.text) {
-        const aiEnabled = isAiEnabledBrand(page.brandId);
         after(async () => {
-          if (aiEnabled) {
-            try {
+          try {
+            if (isAiEnabledBrand(page.brandId, await getBrandRegistry())) {
               const { generateAndSaveMessengerSuggestion } = await import('@/lib/messenger/ai-suggestion');
               await generateAndSaveMessengerSuggestion(psid, mid);
-            } catch (e) {
-              console.error('Messenger suggestion scheduling failed (non-fatal):', e);
             }
+          } catch (e) {
+            console.error('Messenger suggestion scheduling failed (non-fatal):', e);
           }
           // Heat classification so the inbox heat filter works on messenger too.
           try {

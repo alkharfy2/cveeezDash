@@ -34,7 +34,7 @@ const PRICE_REGEX = /(\d{2,5})\s*(?:جنيه|ج\.م|EGP|egp|le|ج(?![؀-ۿ]))/gi
 // A "بـ250"-style form was added alongside this and removed with the discount floor it served.
 // It must not come back as a general price matcher: with no floor to enforce it only widens the
 // net around the 100 sanity bound, where "بـ 10 مواقع" and similar non-price numbers live.
-const FORBIDDEN_PHRASES = [
+export const FORBIDDEN_PHRASES = [
   'مضمون 100%', // Cannot guarantee outcomes
   'وظيفة مضمونة',
   'وظيفتك مضمونة',
@@ -49,7 +49,7 @@ const FORBIDDEN_PHRASES = [
 // Garbage/nonsense patterns that low-quality fallback models leak to customers. Kept literal and
 // specific (mostly second-person/meta constructions) so they don't false-positive on the AI
 // empathetically echoing a customer's words. Any match blocks the reply → routed to a human.
-const QUALITY_BLOCK_PATTERNS: RegExp[] = [
+export const QUALITY_BLOCK_PATTERNS: RegExp[] = [
   // leaked prompt scaffolding / meta-text (model echoing its own instructions)
   /هذا ردّ?ي|هاد[يى] رسالة|رسالة محددة جدا|الرد المقترح|الردّ? بتاعي|رسالتي ليك|دي رسالتي/,
   /here is my (response|reply)|as an ai\b|as a language model|system prompt/i,
@@ -95,7 +95,7 @@ const EG_MOBILE_REGEX = /0[\s-]*1[\s-]*[0125](?:[\s-]*\d){8}/g;
 // Normalize Arabic-Indic (٠-٩) and Extended Arabic-Indic/Persian (۰-۹) digits to ASCII so a wrong
 // wallet number written in Arabic numerals (e.g. ٠١٥٥٠٣٦٣٧٣٨) can't slip past the ASCII-only
 // EG_MOBILE_REGEX. Pure digit remapping — adds no false positives.
-function toAsciiDigits(s: string): string {
+export function toAsciiDigits(s: string): string {
   return s
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06F0));

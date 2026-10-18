@@ -45,6 +45,8 @@ export interface GatewayBrand {
    * never start auto-sending on their own. See gateway-autosend.ts for the full guard list.
    */
   autoSendEnabled?: boolean;
+  /** The brand counts stock (orders take from inventory). Absent = `kind === 'product'`. See `brandTracksStock`. */
+  hasInventory?: boolean;
   officialChannel: 'cveeez' | 'promptmaster' | null;
   isSeed?: boolean;
   createdBy?: string;

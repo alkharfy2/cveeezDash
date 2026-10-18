@@ -1,3 +1,6 @@
+import { generateBrandReply } from '../brands/brand-ai';
+import { hasBuiltInBrain } from '../brands/knowledge';
+import { resolveRegistryBrand } from '../brands/registry';
 import { getBrandRegistry } from '../brands/server';
 import { canAiAutoReply } from '../whatsapp/ai-policy-gate';
 // Gateway AI co-pilot (suggestion-only, D1). Mirrors messenger/ai-suggestion.ts on gateway_*
@@ -33,7 +36,7 @@ export async function saveGatewaySuggestion(
   brandId: string,
   channelNumberId: string,
   messageTimestampMs: number | null,
-  suggestion: { suggestedReply: string; intent: string; confidence: number; suggestedAction: string; aiProvider?: string },
+  suggestion: { suggestedReply: string; intent: string; confidence: number; suggestedAction: string; escalateReason?: string; aiProvider?: string },
 ): Promise<void> {
   const db = getDb();
   const now = Timestamp.now();
@@ -171,7 +174,7 @@ export async function generateGatewaySuggestion(
   brandId: string,
   clientName?: string,
   runtimeBrands?: GatewayBrand[],
-): Promise<{ reply: string; intent: string; confidence: number; suggestedAction: string; aiProvider?: string; messageTsMs: number | null } | null> {
+): Promise<{ reply: string; intent: string; confidence: number; suggestedAction: string; escalateReason?: string; aiProvider?: string; messageTsMs: number | null } | null> {
   if (process.env.GATEWAY_AI_SUGGESTIONS_DISABLED === 'true') return null;
   if (!isAiEnabledBrand(brandId, runtimeBrands)) return null; // B2 (runtime-aware)
 
@@ -183,7 +186,7 @@ export async function generateGatewaySuggestion(
   if (shouldSkipAi(lastInboundText).skip) return null;
 
   let customInstructions: string | undefined;
-  try {
+  if (brandId === 'cveeez' || brandId === 'promptmaster') try {
     const { getWhatsAppSettings } = await import('@/lib/whatsapp-firestore');
     customInstructions = (await getWhatsAppSettings()).customInstructions || undefined;
   } catch {
@@ -207,7 +210,8 @@ export async function generateGatewaySuggestion(
     const { generateAutoReply } = await import('@/ai/flows/whatsapp-ai');
     result = await generateAutoReply({ clientMessage: lastInboundText, conversationHistory: history, clientName: clientName || undefined, customInstructions });
   } else {
-    return null; // A new brand must never inherit another brand's sales knowledge.
+    result = await generateBrandReply({ brandId, brand: resolveRegistryBrand(brandId, runtimeBrands), clientMessage: lastInboundText, conversationHistory: history, clientName, extraContext: campaignNote });
+    if (!result) return null;
   }
   return {
     reply: result.reply,
@@ -215,6 +219,7 @@ export async function generateGatewaySuggestion(
     confidence: result.confidence,
     suggestedAction: result.suggestedAction || 'none',
     aiProvider: 'aiProvider' in result ? result.aiProvider : undefined,
+    escalateReason: 'escalateReason' in result ? result.escalateReason : undefined,
     messageTsMs: lastInboundTsMs,
   };
 }
@@ -246,6 +251,7 @@ export async function generateAndSaveGatewaySuggestion(
       intent: result.intent,
       confidence: result.confidence,
       suggestedAction: result.suggestedAction,
+      escalateReason: result.escalateReason,
       aiProvider: 'aiProvider' in result ? result.aiProvider : undefined,
     });
 
@@ -311,6 +317,9 @@ export async function generateAndSaveGatewaySuggestion(
         sentBy: 'ai-gateway',
         sentByName: 'AI',
       });
+      if (!hasBuiltInBrain(brandId) && result.suggestedAction === 'escalate') {
+        await getDb().collection(CONV_COLLECTION).doc(conversationId).set({ escalated: true, escalatedAt: Timestamp.now(), escalationReason: 'brand_ai:' + (result.escalateReason || 'unknown_info') }, { merge: true });
+      }
       await recordGatewayAutoSend(channelNumberId, conversationId);
       console.log(`[gateway-autosend] auto-sent on ${channelNumberId} for ${conversationId}`);
     } catch (autoErr) {

@@ -19,6 +19,7 @@ import { recordAudit } from '@/lib/audit/audit-log';
 import { getChannelById } from '@/lib/channel-config';
 import { canAccessConversationBrand, conversationBrand } from '@/lib/whatsapp/brand-access';
 import { registerSaleCore } from '@/lib/whatsapp/register-sale-core';
+import { brandTracksStock } from '../../brands/registry';
 import { getBrandRegistry, requireActiveBrand } from '../../brands/server';
 import {
   createOrderSchema,
@@ -134,6 +135,7 @@ export async function createOrder(raw: unknown, op: Operator) {
     status: 'ordered',
     customer: o.customer,
     ...(kind === 'product' ? {
+      trackStock: brandTracksStock(brand),
       items: o.items
     } : {
       service: o.service

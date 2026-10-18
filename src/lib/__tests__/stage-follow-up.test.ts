@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import type { Firestore } from 'firebase-admin/firestore';
-import { DEFAULT_STAGE_FOLLOW_UP, normalizeStageFollowUp, nextFollowUp, dueAfterSend, renderFollowUpText, inSendingHours, stageFollowUpSchema } from '../whatsapp/stage-follow-up';
+import { DEFAULT_STAGE_FOLLOW_UP, normalizeStageFollowUp, nextFollowUp, dueAfterSend, renderFollowUpText, inSendingHours, stageFollowUpSchema, composeFollowUpMessage, type FollowUpStep } from '../whatsapp/stage-follow-up';
 import { runStageFollowUps, FOLLOW_UP_SENDER, DUE_FIELD, type RunDeps } from '../whatsapp/stage-follow-up-run';
+import { brandOfferSchema } from '../brands/knowledge';
 import { classifyActor } from '../kpi/actor';
 import { isHumanSender } from '../whatsapp/ownership';
 
@@ -54,6 +55,36 @@ assert.equal(nextFollowUp(thinking({ stageFollowUp: { ...sent1, lastSentAt: T0 +
 const finished = nextFollowUp(thinking({ lastMessageAt: T0 + 1440 * H, stageFollowUp: { anchorMs: T0, sent: 8, lastSentAt: T0 + 1440 * H, failures: 0, done: true } }), on, T0 + 2000 * H);
 assert.equal(!finished.send && finished.dueAt, null);
 assert.equal(dueAfterSend(T0, 7, T0 + 1440 * H, on), null);
+
+// Legacy defaults preserve custom copy and validate attachment requirements.
+const legacy = normalizeStageFollowUp({ ...on, onReply: undefined, steps: [{ afterHours: 2, text: 'نص قديم مخصص' }] });
+assert.equal(legacy.steps[0].text, 'نص قديم مخصص'); assert.equal(legacy.steps[0].attach, 'none'); assert.equal(legacy.steps[0].pick, 'random'); assert.equal(legacy.onReply, 'restart');
+const parseStep = (step: unknown) => stageFollowUpSchema.safeParse({ ...on, steps: [step] });
+for (const step of [{ afterHours: 2 }, { afterHours: 2, text: 'نص', attach: 'folder' }, { afterHours: 2, attach: 'offer' }, { afterHours: 2, text: 'نص', extra: 1 }, { afterHours: 2, text: 'نص', folderId: '../bad' }, { afterHours: 2, attach: 'offer', offerId: 'BAD' }]) assert.equal(parseStep(step).success, false);
+assert.equal(parseStep({ afterHours: 2, attach: 'offer', offerId: 'abcd1234' }).success, true);
+assert.equal(parseStep({ afterHours: 2, text: 'x'.repeat(1001) }).success, false);
+const stopped = nextFollowUp(thinking({ lastMessageAt: T0 + 30 * H, lastInboundAt: T0 + 29 * H, lastMessageDirection: 'inbound', stageFollowUp: sent1 }), { ...on, onReply: 'stop' }, T0 + 43 * H);
+assert.equal(!stopped.send && stopped.reason, 'customer_replied'); assert.equal(!stopped.send && stopped.state?.done, true); assert.equal(!stopped.send && stopped.dueAt, null);
+assert.equal((r => !r.send && r.reason)(nextFollowUp(thinking({ lastMessageAt: T0 + 30 * H, lastInboundAt: T0 + 29 * H, lastMessageDirection: 'inbound', stageFollowUp: sent1 }), on, T0 + 43 * H)), 'customer_waiting');
+assert.equal((r => !r.send && r.reason)(nextFollowUp(thinking({ lastMessageAt: T0 + 30 * H, lastInboundAt: T0 + 11 * H, stageFollowUp: sent1 }), { ...on, onReply: 'stop' }, T0 + 43 * H)), false, 'moderator messages still restart');
+assert.equal((r => !r.send && r.reason)(nextFollowUp(thinking({ lastMessageAt: T0 + 30 * H, lastInboundAt: sent1.lastSentAt - 5_000, stageFollowUp: sent1 }), { ...on, onReply: 'stop' }, T0 + 43 * H)), 'customer_replied', 'a reply that landed while the reminder was in flight stops it');
+for (const flag of [{ aiPaused: true }, { escalated: true }]) { const d = nextFollowUp(thinking({ ...flag, stageFollowUp: sent1 }), on, T0 + 43 * H); assert.equal(!d.send && d.reason, 'paused_or_escalated'); assert.equal(!d.send && d.dueAt, T0 + 49 * H, 'rechecked later, not dropped'); }
+const offer = brandOfferSchema.parse({ id: 'abcd1234', title: 'عرض', text: 'خصم ليك يا {الاسم}' });
+const image = { url: 'https://example.com/new.png', fileName: 'new.png', mimeType: 'image/png' };
+const older = { ...image, url: 'https://example.com/old.png' };
+const baseStep: FollowUpStep = { afterHours: 1, text: 'أهلا {الاسم}', attach: 'none', pick: 'random' };
+const ctx = { clientName: 'منى علي', nowMs: T0, offers: [offer], folderImages: [image, older] };
+assert.deepEqual(composeFollowUpMessage(baseStep, ctx), { kind: 'text', text: 'أهلا منى' });
+assert.deepEqual(composeFollowUpMessage({ ...baseStep, attach: 'folder', pick: 'latest' }, ctx), { kind: 'image', text: 'أهلا منى', imageUrl: image.url, fileName: image.fileName, mimeType: image.mimeType });
+assert.equal((m => m.kind === 'image' && m.imageUrl)(composeFollowUpMessage({ ...baseStep, attach: 'folder' }, { ...ctx, random: () => 0.9 })), older.url);
+assert.deepEqual(composeFollowUpMessage({ ...baseStep, attach: 'folder' }, { ...ctx, folderImages: [] }), { kind: 'text', text: 'أهلا منى', note: 'folder_empty' });
+const offerStep: FollowUpStep = { ...baseStep, attach: 'offer', offerId: offer.id };
+assert.deepEqual(composeFollowUpMessage(offerStep, ctx), { kind: 'text', text: 'أهلا منى\n\nخصم ليك يا منى' });
+assert.deepEqual(composeFollowUpMessage({ ...offerStep, text: '' }, { ...ctx, offers: [{ ...offer, imageUrl: 'https://example.com/offer.webp?q=1' }] }), { kind: 'image', text: 'خصم ليك يا منى', imageUrl: 'https://example.com/offer.webp?q=1', fileName: 'offer.webp', mimeType: 'image/webp' });
+for (const offers of [[], [{ ...offer, active: false }], [{ ...offer, archived: true }], [{ ...offer, validUntil: '2020-01-01' }]]) {
+  assert.deepEqual(composeFollowUpMessage(offerStep, { ...ctx, offers }), { kind: 'text', text: 'أهلا منى', note: 'offer_not_live' });
+  assert.deepEqual(composeFollowUpMessage({ ...offerStep, text: '' }, { ...ctx, offers }), { kind: 'skip', reason: 'offer_not_live' });
+}
 
 // ── automation is never a moderator ──
 assert.equal(classifyActor({ direction: 'outbound', sentBy: FOLLOW_UP_SENDER, automated: true }), 'system');
@@ -186,6 +217,54 @@ async function main() {
   const w = deps(wait.db);
   await runStageFollowUps(w.d);
   assert.equal(w.sent.length, 0); assert.equal(wait.store.get(CONV)![DUE_FIELD], T0 + 25 * H);
+  const imageConfig = { ...on, steps: [{ ...baseStep, attach: 'folder' as const, folderId: 'photos' }] };
+  const photoDb = fakeDb(seed({ followUp: imageConfig }));
+  const imageCalls: unknown[][] = [];
+  const photo = deps(photoDb.db, { loadFolderImages: async () => [image], sendImage: async (...args) => { imageCalls.push(args); return 'image-id'; } });
+  assert.equal((await runStageFollowUps(photo.d)).sent, 1); assert.equal(photo.sent.length, 0); assert.equal(imageCalls.length, 1);
+  assert.deepEqual(imageCalls[0], ['s1', '201001234567', image.url, image.fileName, image.mimeType, 'أهلا منى']);
+  for (const [key, value] of Object.entries({ mediaType: 'image', mediaUrl: image.url, caption: 'أهلا منى', text: 'أهلا منى', fileName: image.fileName, mimeType: image.mimeType })) assert.equal(photo.saved[0][key], value);
+  let attempts = 0;
+  const fallbackDb = fakeDb(seed({ followUp: imageConfig }));
+  const fallback = deps(fallbackDb.db, { loadFolderImages: async () => [image], sendImage: async () => { attempts++; throw new Error('/api/sendImage failed: HTTP 500 — getter id'); } });
+  await runStageFollowUps(fallback.d); assert.equal(attempts, 1); assert.equal(fallback.sent.length, 1); assert.equal(fallback.saved[0].mediaType, undefined);
+  // A timeout may have delivered the image: no second (text) send, the step is retried later like any failure.
+  const timeoutDb = fakeDb(seed({ followUp: imageConfig }));
+  const timedOut = deps(timeoutDb.db, { loadFolderImages: async () => [image], sendImage: async () => { throw Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }); } });
+  assert.equal((await runStageFollowUps(timedOut.d)).failed, 1); assert.equal(timedOut.sent.length, 0, 'no text after an ambiguous image failure');
+  const imageDown = fakeDb(seed({ followUp: imageConfig }));
+  const downPhoto = deps(imageDown.db, { loadFolderImages: async () => [image], sendImage: async () => { throw new Error('SCAN_QR'); } });
+  await runStageFollowUps(downPhoto.d); assert.equal(downPhoto.sent.length, 0); assert.equal(imageDown.store.get(CONV)!.stageFollowUp, undefined);
+  const bothFailDb = fakeDb(seed({ followUp: imageConfig }));
+  let textFailures = 0;
+  const bothFail = deps(bothFailDb.db, { loadFolderImages: async () => [image], sendImage: async () => { throw new Error('/api/sendImage failed: HTTP 500'); }, sendText: async () => { textFailures++; throw new Error('text error'); } });
+  assert.equal((await runStageFollowUps(bothFail.d)).failed, 1); assert.equal(textFailures, 1);
+  assert.equal((bothFailDb.store.get(CONV)!.stageFollowUp as { failures: number }).failures, 1);
+  const noImageDb = fakeDb(seed({ followUp: imageConfig }));
+  const noImage = deps(noImageDb.db, { loadFolderImages: async () => [image] });
+  assert.equal((await runStageFollowUps(noImage.d)).sent, 1); assert.equal(noImage.sent.length, 1);
+  const two = 'gateway_conversations/second';
+  const skipConfig = { ...on, steps: [{ ...offerStep, text: '' }, { ...baseStep, afterHours: 2 }] };
+  const skipDb = fakeDb({ ...seed({ followUp: skipConfig }), [two]: { ...thinking(), brandId: 'cveeez', channelNumberId: 's1', clientPhone: '+201009998887', [DUE_FIELD]: 0 } });
+  let slots = 0, loads = 0;
+  const sk = deps(skipDb.db, { claimSlot: async () => { slots++; return { allowed: true, reason: 'ok' }; }, loadOffers: async () => { loads++; return []; } });
+  const skipResult = await runStageFollowUps(sk.d); assert.equal(slots, 0); assert.equal(loads, 1); assert.equal(skipResult.skipped.step_skipped_offer_not_live, 2);
+  assert.equal((skipDb.store.get(CONV)!.stageFollowUp as { sent: number }).sent, 1);
+  assert.equal((skipDb.store.get(CONV)!.stageFollowUp as { lastSentAt: number }).lastSentAt, sk.d.now);
+  assert.equal(skipDb.store.get(CONV)![DUE_FIELD], sk.d.now + H);
+  const afterSkip = nextFollowUp(skipDb.store.get(CONV)!, skipConfig, sk.d.now + H);
+  assert.equal(afterSkip.send && afterSkip.step, 1);
+  const shared = fakeDb({ ...seed({ followUp: { ...on, steps: [offerStep] } }), [two]: { ...thinking(), brandId: 'cveeez', channelNumberId: 's2', clientPhone: '+201009998887', [DUE_FIELD]: 0 }, 'gateway_sessions/s2': { status: 'WORKING' } });
+  loads = 0;
+  const sh = deps(shared.db, { loadOffers: async () => { loads++; return [offer]; } });
+  assert.equal((await runStageFollowUps(sh.d)).sent, 2); assert.equal(loads, 1);
+  const finalSkipDb = fakeDb(seed({ followUp: { ...on, steps: [{ ...offerStep, text: '' }] } }));
+  await runStageFollowUps(deps(finalSkipDb.db).d);
+  assert.equal(finalSkipDb.store.get(CONV)![DUE_FIELD], null); assert.equal((finalSkipDb.store.get(CONV)!.stageFollowUp as { done: boolean }).done, true);
+  const folderShared = fakeDb({ ...seed({ followUp: imageConfig }), [two]: { ...thinking(), brandId: 'cveeez', channelNumberId: 's2', clientPhone: '+201009998887', [DUE_FIELD]: 0 }, 'gateway_sessions/s2': { status: 'WORKING' } });
+  let folderLoads = 0;
+  await runStageFollowUps(deps(folderShared.db, { loadFolderImages: async () => { folderLoads++; return [image]; } }).d);
+  assert.equal(folderLoads, 1);
   console.log('✓ «بيفكر» follow-ups: ships OFF, legacy/sold/opted-out/waiting never reminded, spacing never bursts, one run at a time, failures end it, automation never counts as a moderator');
 }
 main().catch(e => { console.error(e); process.exit(1); });
