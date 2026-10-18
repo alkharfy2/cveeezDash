@@ -4,7 +4,7 @@ import { apiFetch } from '@/lib/api-client';
 import { useState, useEffect, useCallback } from 'react';
 import { useUser } from '@/firebase';
 import { useRouter } from 'next/navigation';
-import { Loader2, RefreshCw, ArrowLeft, MessageCircle, KeyRound, Eraser, Copy } from 'lucide-react';
+import { Loader2, RefreshCw, ArrowLeft, MessageCircle, KeyRound, Eraser } from 'lucide-react';
 import { PageHeader } from '@/components/ds';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,7 +19,7 @@ interface LastCleanup {
 }
 interface SettingsData {
   source: 'dashboard' | 'env' | 'none'; keyHint: string; cleanup: Cleanup; lastCleanup: LastCleanup | null;
-  updatedAt: string | null; webhookUrl: string | null; account: Account | null; bots: Bot[]; accountError?: string;
+  updatedAt: string | null; account: Account | null; bots: Bot[]; accountError?: string;
 }
 
 const SOURCE_LABEL: Record<SettingsData['source'], string> = {
@@ -224,18 +224,6 @@ export default function SendpulseSettingsPage() {
               <button type="button" onClick={useEnvKey} disabled={savingKey} className="text-xs text-text-muted underline hover:text-text">
                 ارجع لمفتاح السيرفر الأصلي
               </button>
-            )}
-            {data.webhookUrl && (
-              <div className="text-xs text-text-muted space-y-1">
-                <div>لو الأكاونت الجديد Pro، حط اللينك ده في SendPulse ← Bot settings ← Webhooks (incoming message):</div>
-                <div className="flex items-center gap-1">
-                  <code className="min-w-0 flex-1 truncate rounded bg-border/50 px-2 py-1" dir="ltr">{data.webhookUrl}</code>
-                  <Button variant="ghost" size="icon" className="h-7 w-7 shrink-0" title="نسخ"
-                    onClick={() => { navigator.clipboard?.writeText(data.webhookUrl || '').then(() => setMsg('✅ اتنسخ اللينك')).catch(() => {}); }}>
-                    <Copy className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
-              </div>
             )}
           </section>
 

@@ -25,10 +25,10 @@ export async function GET(request: NextRequest) {
     lastCleanup: doc.lastCleanup
       ? { ...doc.lastCleanup, at: doc.lastCleanup.at?.toDate?.()?.toISOString?.() || null }
       : null,
+    // No SendPulse webhook URL here on purpose: inbound already arrives via Meta (webhook + poll),
+    // and sendpulse-webhook only accepts the primary (Cveeez) page — wiring it for another page
+    // would at best be dropped, at worst create a duplicate conversation without its brand.
     updatedAt: doc.updatedAt?.toDate?.()?.toISOString?.() || null,
-    webhookUrl: process.env.SENDPULSE_WEBHOOK_TOKEN
-      ? `https://${process.env.DASH_DOMAIN || 'dash.cveeez.net'}/api/messenger/sendpulse-webhook?token=${process.env.SENDPULSE_WEBHOOK_TOKEN.trim()}`
-      : null,
   };
   if (!(await isSendpulseConfigured())) return NextResponse.json({ ...base, account: null, bots: [] });
 
