@@ -1,3 +1,4 @@
+import { generateBrandReply } from '../brands/brand-ai';
 import { getBrandRegistry } from '../brands/server';
 // Messenger AI suggestion (Co-Pilot, suggestion-only). Mirrors the WhatsApp AI
 // suggestion pipeline (src/lib/whatsapp/starred-replies.ts) but on the
@@ -120,7 +121,7 @@ export async function generateMessengerSuggestion(
   if (!lastInboundText) return null;
 
   let customInstructions: string | undefined;
-  try {
+  if (brandId === 'cveeez' || brandId === 'promptmaster') try {
     const { getWhatsAppSettings } = await import('@/lib/whatsapp-firestore');
     customInstructions = (await getWhatsAppSettings()).customInstructions || undefined;
   } catch {
@@ -134,7 +135,10 @@ export async function generateMessengerSuggestion(
   } else if (brandId === 'cveeez') {
     const { generateAutoReply } = await import('@/ai/flows/whatsapp-ai');
     result = await generateAutoReply({ clientMessage: lastInboundText, conversationHistory: history, clientName: clientName || undefined, customInstructions });
-  } else return null;
+  } else {
+    result = await generateBrandReply({ brandId, brand, clientMessage: lastInboundText, conversationHistory: history.replaceAll('CVeeez:', brand.label + ':'), clientName });
+    if (!result) return null;
+  }
 
   return {
     reply: result.reply,

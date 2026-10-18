@@ -1,3 +1,4 @@
+import { getBrandRegistry } from '../brands/server';
 // Polling importer for Messenger — the workaround while pages_messaging is on
 // Standard Access. Meta does NOT deliver `messages` webhooks for the general
 // public until App Review approves Advanced Access, but Graph READS of the
@@ -119,8 +120,8 @@ async function pollPage(page: MessengerPage, force: boolean): Promise<PollResult
     return none(false);
   }
 
-  // The AI drafts as Cveeez — pages of brands without AI (e.g. مكة ستور) get no draft.
-  const aiEnabled = isAiEnabledBrand(page.brandId);
+  // Runtime settings include the owner’s AI toggle for each page’s brand.
+  const aiEnabled = isAiEnabledBrand(page.brandId, await getBrandRegistry());
   const cutoffMs = lastSuccessMs > 0 ? lastSuccessMs - OVERLAP_MS : 0;
   // First poll of a newly connected page imports its recent history — old threads
   // shouldn't all light up as unread.

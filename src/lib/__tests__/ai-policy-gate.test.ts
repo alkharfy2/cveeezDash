@@ -45,7 +45,9 @@ async function main() {
   assert.equal((await canAiAutoReply({ brand: 'promptmaster', conversation: {}, nowMs: now }, deps)).allowed, false);
   assert.equal((await canAiAutoReply({ brand: 'unknown', conversation: {}, nowMs: now }, deps)).reason, 'brand_policy_unmapped');
   assert.equal((await canAiAutoReply({ lineId: 'cveeez', conversation: {}, nowMs: now }, deps)).allowed, true);
+  assert.equal((await canAiAutoReply({ brand: 'makkah-store', conversation: {}, nowMs: now }, deps)).allowed, true);
   decision = { ok: false, reason: 'human_active' };
+  assert.equal((await canAiAutoReply({ brand: 'makkah-store', conversation: {}, nowMs: now }, deps)).reason, 'human_active');
   assert.equal((await canAiAutoReply({ lineId: 'cveeez', conversation: {}, nowMs: now }, deps)).reason, 'human_active');
   decision = { ok: false, reason: 'outside_ai_window' };
   assert.equal((await canAiAutoReply({ brand: 'cveeez', conversation: {}, nowMs: now }, deps)).allowed, false);
