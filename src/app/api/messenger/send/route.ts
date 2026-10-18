@@ -54,7 +54,7 @@ export async function POST(request: NextRequest) {
     // to real customers only work through SendPulse's approved app. Resolve the
     // SendPulse contact id for this PSID on the page's own SendPulse bot; when
     // available, prefer that path (pages without a bot fall through to Graph).
-    const sp = isSendpulseConfigured() && type !== 'reaction'
+    const sp = (await isSendpulseConfigured()) && type !== 'reaction'
       ? await resolveSpTarget(to, page.pageId, convSnap.data()).catch(() => null)
       : null;
 

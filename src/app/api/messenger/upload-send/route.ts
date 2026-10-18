@@ -69,7 +69,7 @@ export async function POST(request: NextRequest) {
 
     // Prefer the SendPulse bridge (works for real customers pre-review) when the page has a bot there.
     let messageId: string;
-    const sp = isSendpulseConfigured() ? await resolveSpTarget(to, page.pageId, convSnap.data()).catch(() => null) : null;
+    const sp = (await isSendpulseConfigured()) ? await resolveSpTarget(to, page.pageId, convSnap.data()).catch(() => null) : null;
     if (sp) {
       if (mapping.att === 'image') await sendSpImage(sp, publicUrl);
       else await sendSpFile(sp, publicUrl);

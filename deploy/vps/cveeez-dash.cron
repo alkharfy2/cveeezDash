@@ -79,6 +79,10 @@ RUN=/opt/cveeez-dash/cron.sh
 # by Graph reads (throttled to 3 min via a shared Firestore state doc, so an
 # extra caller anywhere is a no-op). Piggybacked on the WhatsApp webhook too.
 */3 * * * *   root $RUN /api/messenger/poll
+# SendPulse caps subscribers (500 on Free / the cheapest Pro tier) and ad traffic fills it in
+# ~3 days: delete the stalest contacts down to the target set in /dashboard/whatsapp/sendpulse.
+# No-op while under target or when the owner turns auto-cleanup off.
+25 * * * *    root $RUN /api/cron/sendpulse-cleanup
 
 17 * * * * root $RUN /api/cron/kpi-processor
 

@@ -158,7 +158,7 @@ async function pollPage(page: MessengerPage, force: boolean): Promise<PollResult
 
       const direction = m.from?.id === psid ? 'inbound' : 'outbound';
       // Our own dashboard reply sent through SendPulse — already saved by the send route.
-      if (direction === 'outbound' && isSendpulseConfigured() && (await isSpEcho(psid, m.id, m.message || '', new Date(m.created_time).getTime()))) {
+      if (direction === 'outbound' && (await isSendpulseConfigured()) && (await isSpEcho(psid, m.id, m.message || '', new Date(m.created_time).getTime()))) {
         continue;
       }
       const ts = Timestamp.fromDate(new Date(m.created_time));

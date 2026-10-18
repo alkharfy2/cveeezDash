@@ -8,7 +8,7 @@ import { useUser, useFirestore } from '@/firebase';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { collection, query, where, orderBy, onSnapshot, limit, Timestamp, getDocs, doc, getDoc } from 'firebase/firestore';
 import { Capacitor } from '@capacitor/core';
-import { Loader2, Sparkles, Settings2, Zap, Link2, Image as ImageIcon, Megaphone } from 'lucide-react';
+import { Loader2, Sparkles, Settings2, Zap, Link2, Image as ImageIcon, Megaphone, MessageCircle } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ConversationList, type ConversationItem } from '@/components/whatsapp/conversation-list';
 import { Customer360Panel } from '@/components/inbox/customer-360-panel';
@@ -1094,6 +1094,12 @@ export default function WhatsAppInboxPage() {
               <Button variant="ghost" size="sm" className="h-7 px-2 text-xs gap-1.5 text-slate-600 dark:text-slate-400 hover:text-cyan-600 hover:bg-cyan-50 dark:hover:bg-cyan-950/40 rounded-lg" title="أرقام وبراندات البوابة">
                 <Link2 className="h-3.5 w-3.5 text-cyan-600" />
                 <span className="hidden lg:inline">الأرقام</span>
+              </Button>
+            </Link>
+            <Link href="/dashboard/whatsapp/sendpulse">
+              <Button variant="ghost" size="sm" className="h-7 px-2 text-xs gap-1.5 text-slate-600 dark:text-slate-400 hover:text-violet-600 hover:bg-violet-50 dark:hover:bg-violet-950/40 rounded-lg" title="ماسنجر — أكاونت SendPulse وتنضيف المشتركين">
+                <MessageCircle className="h-3.5 w-3.5 text-violet-600" />
+                <span className="hidden lg:inline">ماسنجر</span>
               </Button>
             </Link>
             <Link href="/dashboard/whatsapp/catalog">

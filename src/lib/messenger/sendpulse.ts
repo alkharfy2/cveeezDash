@@ -11,33 +11,35 @@
 
 import crypto from 'crypto';
 import { getDb, Timestamp, FieldValue } from '../whatsapp/db';
+import { getSpSettings } from './sendpulse-settings';
 
 const SP_BASE = 'https://api.sendpulse.com';
 const FB_BASE = `${SP_BASE}/messenger`; // Facebook bots ONLY (not /live-chat or /chatbots)
 
-// Either a static API key (Settings → API → API keys, sent as the Bearer token as-is) or
-// the OAuth client id/secret pair (Settings → API → Client credentials).
-const getApiKey = () => (process.env.SENDPULSE_API_KEY || '').trim();
-const getClientId = () => (process.env.SENDPULSE_CLIENT_ID || '').trim();
-const getClientSecret = () => (process.env.SENDPULSE_CLIENT_SECRET || '').trim();
+// Credentials come from sendpulse-settings.ts (dashboard-saved key, else env): either a static
+// API key (Settings → API → API keys, sent as the Bearer token as-is) or the OAuth client
+// id/secret pair (Settings → API → Client credentials).
 const getPageId = () => (process.env.MESSENGER_PAGE_ID || '').trim();
 
-export const isSendpulseConfigured = () => !!(getApiKey() || (getClientId() && getClientSecret()));
+export async function isSendpulseConfigured(): Promise<boolean> {
+  const s = await getSpSettings();
+  return !!(s.apiKey || (s.clientId && s.clientSecret));
+}
 
 // ====== OAuth token (valid 1h; SendPulse asks to reuse until expiry) ======
-let cachedToken: { token: string; expiresAt: number } | null = null;
+let cachedToken: { token: string; expiresAt: number; clientId: string } | null = null;
 
 async function getToken(): Promise<string> {
-  const apiKey = getApiKey();
-  if (apiKey) return apiKey;
-  if (cachedToken && Date.now() < cachedToken.expiresAt) return cachedToken.token;
+  const s = await getSpSettings();
+  if (s.apiKey) return s.apiKey;
+  if (cachedToken && cachedToken.clientId === s.clientId && Date.now() < cachedToken.expiresAt) return cachedToken.token;
   const res = await fetch(`${SP_BASE}/oauth/access_token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       grant_type: 'client_credentials',
-      client_id: getClientId(),
-      client_secret: getClientSecret(),
+      client_id: s.clientId,
+      client_secret: s.clientSecret,
     }),
   });
   const data = await res.json();
@@ -45,13 +47,26 @@ async function getToken(): Promise<string> {
     throw new Error(`SendPulse auth failed (HTTP ${res.status}): ${JSON.stringify(data).slice(0, 200)}`);
   }
   // Cache for 50 min (expires_in is 3600s) — module-level survives warm invocations.
-  cachedToken = { token: data.access_token, expiresAt: Date.now() + 50 * 60 * 1000 };
+  cachedToken = { token: data.access_token, expiresAt: Date.now() + 50 * 60 * 1000, clientId: s.clientId };
   return data.access_token;
 }
 
+/** Forget everything tied to the old account — called when the dashboard switches SendPulse accounts. */
+export async function resetSpAccountCaches(): Promise<void> {
+  cachedToken = null;
+  noBotUntil.clear();
+  replyFlowIds.clear();
+  directPaidOnlyUntil = 0;
+  await getDb().collection('messenger_meta').doc('sendpulse').set(
+    { botIds: FieldValue.delete(), botId: FieldValue.delete(), botName: FieldValue.delete(), updatedAt: Timestamp.now() },
+    { merge: true }
+  );
+}
+
+// `token` lets the settings route test a candidate key before saving it.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function spFetch(path: string, init?: { method?: string; body?: Record<string, any> }): Promise<any> {
-  const token = await getToken();
+export async function spFetch(path: string, init?: { method?: string; body?: Record<string, any> }, token?: string): Promise<any> {
+  token = token || (await getToken());
   const res = await fetch(`${FB_BASE}${path}`, {
     method: init?.method || 'GET',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -75,7 +90,7 @@ const noBotUntil = new Map<string, number>();
 
 export async function resolveBotId(pageId: string = getPageId()): Promise<string | null> {
   const isPrimary = pageId === getPageId();
-  const envBot = (process.env.SENDPULSE_FB_BOT_ID || '').trim();
+  const envBot = (await getSpSettings()).envBotId;
   if (envBot && isPrimary) return envBot;
   if ((noBotUntil.get(pageId) || 0) > Date.now()) return null;
 
@@ -108,6 +123,7 @@ export interface SpContactInfo {
   psid: string;
   name?: string;
   profilePic?: string;
+  botId?: string;
 }
 
 // Fetch contact details from SendPulse (channel_data.id IS the Messenger PSID).
@@ -116,9 +132,27 @@ export async function getSpContact(contactId: string): Promise<SpContactInfo | n
     const res = await spFetch(`/contacts/get?id=${encodeURIComponent(contactId)}`);
     const ch = res.data?.channel_data;
     if (!ch?.id) return null;
-    return { psid: String(ch.id), name: ch.name || undefined, profilePic: ch.profile_pic || undefined };
+    return {
+      psid: String(ch.id),
+      name: ch.name || undefined,
+      profilePic: ch.profile_pic || undefined,
+      ...(res.data?.bot_id ? { botId: String(res.data.bot_id) } : {}),
+    };
   } catch {
     return null;
+  }
+}
+
+/** Drop a contact id that no longer exists in SendPulse (deleted by cleanup, by hand, or an
+ *  account switch) so the next send re-resolves the customer's current contact. */
+export async function forgetSpContact(contactId: string, psid?: string): Promise<void> {
+  const db = getDb();
+  await db.collection('sendpulse_contacts').doc(contactId).delete().catch(() => {});
+  if (!psid) return;
+  const convRef = db.collection('messenger_conversations').doc(psid);
+  const conv = await convRef.get();
+  if (conv.exists && conv.data()?.sendpulseContactId === contactId) {
+    await convRef.update({ sendpulseContactId: FieldValue.delete(), sendpulseBotId: FieldValue.delete() });
   }
 }
 
@@ -136,11 +170,16 @@ export async function mapContactToPsid(contactId: string): Promise<SpContactInfo
   await mapRef.set({ ...info, createdAt: Timestamp.now() }, { merge: true });
   // Stamp the PSID-keyed conversation with the send address.
   await db.collection('messenger_conversations').doc(info.psid).set(
-    { sendpulseContactId: contactId },
+    { sendpulseContactId: contactId, ...(info.botId ? { sendpulseBotId: info.botId } : {}) },
     { merge: true }
   );
   return info;
 }
+
+// A cached contact id is only trusted for the bot it was found on — after an account switch
+// the page has a new bot, so old ids are skipped (legacy entries without a bot are trusted;
+// a stale one is caught by the send-side retry in withLiveContact).
+const sameBot = (stored: unknown, botId: string) => !stored || stored === botId;
 
 // Find the SendPulse contact id for a PSID on `pageId`'s bot. Order: conversation doc →
 // mapping collection → paged /chats scan (bounded; respects the 10 req/s cap). A PSID is
@@ -152,12 +191,14 @@ export async function resolveSpContactId(psid: string, pageId?: string): Promise
 
   const db = getDb();
   const conv = await db.collection('messenger_conversations').doc(psid).get();
-  if (conv.exists && conv.data()?.sendpulseContactId) return conv.data()!.sendpulseContactId as string;
+  const cd = conv.data();
+  if (cd?.sendpulseContactId && sameBot(cd.sendpulseBotId, botId)) return cd.sendpulseContactId as string;
 
-  const mapped = await db.collection('sendpulse_contacts').where('psid', '==', psid).limit(1).get();
-  if (!mapped.empty) {
-    const contactId = mapped.docs[0].id;
-    await db.collection('messenger_conversations').doc(psid).set({ sendpulseContactId: contactId }, { merge: true });
+  const mapped = await db.collection('sendpulse_contacts').where('psid', '==', psid).limit(5).get();
+  const hitDoc = mapped.docs.find((d) => sameBot(d.data().botId, botId));
+  if (hitDoc) {
+    const contactId = hitDoc.id;
+    await db.collection('messenger_conversations').doc(psid).set({ sendpulseContactId: contactId, sendpulseBotId: botId }, { merge: true });
     return contactId;
   }
 
@@ -170,10 +211,10 @@ export async function resolveSpContactId(psid: string, pageId?: string): Promise
     if (hit?.contact?.id) {
       const contactId = String(hit.contact.id);
       await db.collection('sendpulse_contacts').doc(contactId).set(
-        { psid, name: hit.contact.channel_data?.name || '', createdAt: Timestamp.now() },
+        { psid, botId, name: hit.contact.channel_data?.name || '', createdAt: Timestamp.now() },
         { merge: true }
       );
-      await db.collection('messenger_conversations').doc(psid).set({ sendpulseContactId: contactId }, { merge: true });
+      await db.collection('messenger_conversations').doc(psid).set({ sendpulseContactId: contactId, sendpulseBotId: botId }, { merge: true });
       return contactId;
     }
     if (chats.length < 50) break;
@@ -250,8 +291,8 @@ async function sendSpMessage(contactId: string, message: Record<string, any>): P
 const replyFlowIds = new Map<string, { id: string | null; at: number }>();
 
 async function resolveReplyFlowId(botId: string): Promise<string | null> {
-  const envFlow = (process.env.SENDPULSE_REPLY_FLOW_ID || '').trim();
-  if (envFlow) return envFlow;
+  const pinnedFlow = (await getSpSettings()).replyFlowId;
+  if (pinnedFlow) return pinnedFlow;
   const cached = replyFlowIds.get(botId);
   if (cached && (cached.id || Date.now() - cached.at < 2 * 60 * 1000)) return cached.id;
   const res = await spFetch(`/flows?bot_id=${encodeURIComponent(botId)}`);
@@ -333,22 +374,41 @@ async function deliver(
   return sendViaReplyFlow(t, flowText);
 }
 
-async function finish(t: SpTarget, shown: string[]): Promise<void> {
-  pauseSpAutomation(t.contactId);
-  for (const s of shown) await rememberSpEcho(t.psid, s);
+// Refusals that say nothing about the contact itself — no point re-resolving it.
+const NOT_A_CONTACT_PROBLEM_RE = /paid tariff|"error_code":3005|outside the 24h|SENDPULSE_REPLY_FLOW_MISSING|auth failed|HTTP 401|HTTP 429/;
+
+// The cleanup cron (sendpulse-cleanup.ts) deletes idle contacts, and a customer who writes
+// again comes back as a NEW SendPulse contact. A send to the old id then fails — so when a
+// send fails and the contact is gone, re-resolve the customer's current contact and retry once.
+async function withLiveContact(t: SpTarget, send: (t: SpTarget) => Promise<string[]>): Promise<{ t: SpTarget; shown: string[] }> {
+  try {
+    return { t, shown: await send(t) };
+  } catch (e) {
+    if (NOT_A_CONTACT_PROBLEM_RE.test(errText(e)) || (await getSpContact(t.contactId))) throw e;
+    await forgetSpContact(t.contactId, t.psid);
+    const fresh = await resolveSpContactId(t.psid, t.pageId).catch(() => null);
+    if (!fresh || fresh === t.contactId) throw e;
+    const t2 = { ...t, contactId: fresh };
+    return { t: t2, shown: await send(t2) };
+  }
+}
+
+async function finish(r: { t: SpTarget; shown: string[] }): Promise<void> {
+  pauseSpAutomation(r.t.contactId);
+  for (const s of r.shown) await rememberSpEcho(r.t.psid, s);
 }
 
 export async function sendSpText(t: SpTarget, text: string): Promise<void> {
-  await finish(t, await deliver(t, { content_type: 'message', text }, text, text));
+  await finish(await withLiveContact(t, (x) => deliver(x, { content_type: 'message', text }, text, text)));
 }
 
 // Attachments have no text in the page inbox — unless they went out as a link via the flow.
 export async function sendSpImage(t: SpTarget, imageUrl: string): Promise<void> {
-  await finish(t, await deliver(t, { content_type: 'media_img', img: imageUrl }, '', imageUrl));
+  await finish(await withLiveContact(t, (x) => deliver(x, { content_type: 'media_img', img: imageUrl }, '', imageUrl)));
 }
 
 export async function sendSpFile(t: SpTarget, fileUrl: string): Promise<void> {
-  await finish(t, await deliver(t, { content_type: 'media_file', file: fileUrl }, '', fileUrl));
+  await finish(await withLiveContact(t, (x) => deliver(x, { content_type: 'media_file', file: fileUrl }, '', fileUrl)));
 }
 
 // ====== Echo suppression for the poll importer ======
