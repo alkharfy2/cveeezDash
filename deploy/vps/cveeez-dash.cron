@@ -16,6 +16,9 @@ RUN=/opt/cveeez-dash/cron.sh
 
 # Push alerts (WhatsApp via WAHA) — app down / webhook silence / cron failures / disk.
 */5 * * * *   root /opt/cveeez-dash/alert.sh
+# WAHA guard (18-Oct-2026 outage): stops a second WAHA on the sessions volume (a rollback copy a
+# reboot resurrected), restarts numbers stuck in STARTING 8+ min, alerts admins. See the script header.
+*/2 * * * *   root /opt/cveeez-dash/waha-guard.sh
 
 # Verify managed daily backups (>=30-day retention); keep the billable Cloud Storage
 # export fallback until a READY copy of this database is verified within 36 hours.

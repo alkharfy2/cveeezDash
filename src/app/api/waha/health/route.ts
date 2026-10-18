@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
 import { Timestamp } from 'firebase-admin/firestore';
-import { sendPushToUsers } from '@/lib/push-fcm';
+import { sendPushToUsers, getAdminUserIds } from '@/lib/push-fcm';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,24 +34,43 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// POST /api/waha/health — the self-heal monitor reports an event here. Used mainly for the cases the
-// monitor CANNOT WhatsApp the owner (WAHA is down / heal failed): we push to admins (FCM) and persist
-// a record the dashboard can surface. Body: { event, message, version? }.
+// Events from /opt/waha/selfheal.sh (healed / heal_failed / down_no_fix) and from
+// deploy/vps/waha-guard.sh (the rest).
+const TITLES: Record<string, string> = {
+  healed: '✅ البوابة اتصلّحت تلقائيًا',
+  heal_failed: '🚨 البوابة واقعة — الإصلاح التلقائي فشل (محتاجة تدخّل)',
+  down_no_fix: '🚨 البوابة واقعة — لسه مفيش نسخة إصلاح من WAHA',
+  duplicate_stopped: '🛠️ نسخة بوابة زيادة اتقفلت تلقائيًا',
+  stuck_restarted: '🔄 أرقام بوابة كانت معلّقة — اتعمل ريستارت تلقائي',
+  stuck_no_fix: '🚨 أرقام البوابة لسه معلّقة — محتاجة تدخّل',
+  api_down: '🚨 البوابة (WAHA) مش بترد',
+  recovered: '✅ البوابة رجعت تمام',
+};
+
+// POST /api/waha/health — the VPS monitors report an event here. Used mainly for the cases they
+// CANNOT WhatsApp the owner (WAHA is down / heal failed): admin bell + push (FCM), and a record in
+// gateway_health_alerts. Body: { event, message, version? }.
 export async function POST(request: NextRequest) {
   if (!authed(request)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   let body: { event?: string; message?: string; version?: string };
   try { body = await request.json(); } catch { return NextResponse.json({ error: 'bad json' }, { status: 400 }); }
   const event = String(body.event || 'info').slice(0, 40);
   const message = String(body.message || '').slice(0, 300);
-  const title =
-    event === 'healed' ? '✅ البوابة اتصلّحت تلقائيًا'
-      : event === 'heal_failed' ? '🚨 البوابة واقعة — الإصلاح التلقائي فشل (محتاجة تدخّل)'
-        : event === 'down_no_fix' ? '🚨 البوابة واقعة — لسه مفيش نسخة إصلاح من WAHA'
-          : 'ℹ️ حالة البوابة';
+  const title = TITLES[event] || 'ℹ️ حالة البوابة';
   try {
-    await getAdminDb().collection('gateway_health_alerts').add({
-      event, message, version: body.version ?? null, at: Timestamp.now(),
+    const db = getAdminDb();
+    const now = Timestamp.now();
+    await db.collection('gateway_health_alerts').add({
+      event, message, version: body.version ?? null, at: now,
     });
+    // Bell too, not only push: on 18-Oct-2026 the whole gateway sat in STARTING for ~45 min and the
+    // only signal was moderators' failed sends. Same bell shape as session-alerts.ts.
+    const admins = await getAdminUserIds();
+    await Promise.all(admins.map((uid) =>
+      db.collection('notifications').add({
+        userId: uid, title, message: message || title, type: 'system', link: '/dashboard/whatsapp/numbers', isRead: false, createdAt: now,
+      }).catch((e) => console.error('[waha-health] bell write failed', e)),
+    ));
     await sendPushToUsers({
       userIds: [],
       includeAdmins: true,

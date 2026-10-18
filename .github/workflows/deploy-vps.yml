@@ -123,7 +123,7 @@ jobs:
 
           # Compose bundle — the repo is the source of truth for these files.
           scp -q -i ~/.ssh/deploy_key deploy/vps/docker-compose.yml deploy/vps/Caddyfile \
-              deploy/vps/cron.sh deploy/vps/alert.sh deploy/vps/rollout.sh deploy/vps/cveeez-dash.cron deploy/vps/logrotate.conf \
+              deploy/vps/cron.sh deploy/vps/alert.sh deploy/vps/waha-guard.sh deploy/vps/rollout.sh deploy/vps/cveeez-dash.cron deploy/vps/logrotate.conf \
               "root@$VPS_HOST:/opt/cveeez-dash/"
 
           # The image itself: ~1.75GB uncompressed → ~500MB over the wire.
@@ -132,7 +132,7 @@ jobs:
           $SSH 'bash -s' <<EOF
             set -euo pipefail
             cd /opt/cveeez-dash
-            chmod +x cron.sh alert.sh rollout.sh
+            chmod +x cron.sh alert.sh waha-guard.sh rollout.sh
 
             # Blue/green: new image into the idle slot, health-gated, old slot
             # drained through Caddy before it stops — no dropped requests. Fails

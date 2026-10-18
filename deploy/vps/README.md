@@ -22,6 +22,9 @@ push على main
 | `cron.sh` | بينادي مسار كرون واحد بـ`Bearer CRON_SECRET` على 127.0.0.1:3100 |
 | `cveeez-dash.cron` | الـ12 كرون بتوع `vercel.json` بتوقيت UTC (متركّب في `/etc/cron.d/` من 15 سبتمبر؛ الـdeploy بيحدّثه تلقائيًا) |
 | `logrotate.conf` | تدوير `/var/log/cveeez-cron.log` أسبوعيًا |
+| `waha-guard.sh` | كل دقيقتين: يقفل أي WAHA تاني على `/opt/waha/sessions` (نسخ `*_ROLLBACK` تتعمل `restart=no`)، ويعمل ريستارت للأرقام المعلّقة على STARTING 8+ دقايق، وينبّه الأدمن (جرس + push). اللوج في `/var/log/cveeez-alerts.log` |
+
+> **ممنوع تشغيل كونتينر WAHA تاني على `/opt/waha/sessions`** ولو للتجربة. يوم 18 أكتوبر 2026 السيرفر عمل reboot، ورجعت معاه نسخة rollback قديمة (`restart=always`) جنب `waha`. النسختين اتخانقوا على نفس الأرقام، وكل الأرقام فضلت STARTING حوالي 45 دقيقة. `waha-guard.sh` بيمنع ده دلوقتي تلقائيًا.
 
 ## أوامر يومية
 

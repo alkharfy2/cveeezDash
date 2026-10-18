@@ -24,7 +24,9 @@ LOG=/var/log/cveeez-alerts.log
 DOMAIN=$(grep -E '^DASH_DOMAIN=' "$ENV" | cut -d= -f2- | tr -d '"'); DOMAIN=${DOMAIN:-dash.cveeez.net}
 SESSION=$(grep -E '^ATTENDANCE_WAHA_SESSION=' "$ENV" | cut -d= -f2- | tr -d '"')
 TO=$(grep -E '^ALERT_WHATSAPP=' "$ENV" | cut -d= -f2- | tr -d '"' | tr -dc '0-9')
-WAHA_KEY=$(docker inspect waha --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | grep -E '^WAHA_API_KEY=' | cut -d= -f2-)
+# The container env holds only the sha512 HASH of the key (→ 401); the plain key lives in selfheal.key.
+WAHA_KEY=$(tr -d '\r\n' < /opt/waha/selfheal.key 2>/dev/null)
+[ -n "$WAHA_KEY" ] || WAHA_KEY=$(docker inspect waha --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | grep -E '^WAHA_API_KEY=' | cut -d= -f2-)
 mkdir -p "$STATE"
 now=$(date -u +%FT%TZ)
 
