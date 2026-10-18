@@ -66,7 +66,9 @@ assert.equal(parseStep({ afterHours: 2, text: 'x'.repeat(1001) }).success, false
 const stopped = nextFollowUp(thinking({ lastMessageAt: T0 + 30 * H, lastInboundAt: T0 + 29 * H, lastMessageDirection: 'inbound', stageFollowUp: sent1 }), { ...on, onReply: 'stop' }, T0 + 43 * H);
 assert.equal(!stopped.send && stopped.reason, 'customer_replied'); assert.equal(!stopped.send && stopped.state?.done, true); assert.equal(!stopped.send && stopped.dueAt, null);
 assert.equal((r => !r.send && r.reason)(nextFollowUp(thinking({ lastMessageAt: T0 + 30 * H, lastInboundAt: T0 + 29 * H, lastMessageDirection: 'inbound', stageFollowUp: sent1 }), on, T0 + 43 * H)), 'customer_waiting');
-assert.equal((r => !r.send && r.reason)(nextFollowUp(thinking({ lastMessageAt: T0 + 30 * H, lastInboundAt: T0 + 12 * H + 500, stageFollowUp: sent1 }), { ...on, onReply: 'stop' }, T0 + 43 * H)), false, 'moderator messages still restart');
+assert.equal((r => !r.send && r.reason)(nextFollowUp(thinking({ lastMessageAt: T0 + 30 * H, lastInboundAt: T0 + 11 * H, stageFollowUp: sent1 }), { ...on, onReply: 'stop' }, T0 + 43 * H)), false, 'moderator messages still restart');
+assert.equal((r => !r.send && r.reason)(nextFollowUp(thinking({ lastMessageAt: T0 + 30 * H, lastInboundAt: sent1.lastSentAt - 5_000, stageFollowUp: sent1 }), { ...on, onReply: 'stop' }, T0 + 43 * H)), 'customer_replied', 'a reply that landed while the reminder was in flight stops it');
+for (const flag of [{ aiPaused: true }, { escalated: true }]) { const d = nextFollowUp(thinking({ ...flag, stageFollowUp: sent1 }), on, T0 + 43 * H); assert.equal(!d.send && d.reason, 'paused_or_escalated'); assert.equal(!d.send && d.dueAt, T0 + 49 * H, 'rechecked later, not dropped'); }
 const offer = brandOfferSchema.parse({ id: 'abcd1234', title: 'عرض', text: 'خصم ليك يا {الاسم}' });
 const image = { url: 'https://example.com/new.png', fileName: 'new.png', mimeType: 'image/png' };
 const older = { ...image, url: 'https://example.com/old.png' };
@@ -224,14 +226,18 @@ async function main() {
   for (const [key, value] of Object.entries({ mediaType: 'image', mediaUrl: image.url, caption: 'أهلا منى', text: 'أهلا منى', fileName: image.fileName, mimeType: image.mimeType })) assert.equal(photo.saved[0][key], value);
   let attempts = 0;
   const fallbackDb = fakeDb(seed({ followUp: imageConfig }));
-  const fallback = deps(fallbackDb.db, { loadFolderImages: async () => [image], sendImage: async () => { attempts++; throw new Error('image error'); } });
+  const fallback = deps(fallbackDb.db, { loadFolderImages: async () => [image], sendImage: async () => { attempts++; throw new Error('/api/sendImage failed: HTTP 500 — getter id'); } });
   await runStageFollowUps(fallback.d); assert.equal(attempts, 1); assert.equal(fallback.sent.length, 1); assert.equal(fallback.saved[0].mediaType, undefined);
+  // A timeout may have delivered the image: no second (text) send, the step is retried later like any failure.
+  const timeoutDb = fakeDb(seed({ followUp: imageConfig }));
+  const timedOut = deps(timeoutDb.db, { loadFolderImages: async () => [image], sendImage: async () => { throw Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }); } });
+  assert.equal((await runStageFollowUps(timedOut.d)).failed, 1); assert.equal(timedOut.sent.length, 0, 'no text after an ambiguous image failure');
   const imageDown = fakeDb(seed({ followUp: imageConfig }));
   const downPhoto = deps(imageDown.db, { loadFolderImages: async () => [image], sendImage: async () => { throw new Error('SCAN_QR'); } });
   await runStageFollowUps(downPhoto.d); assert.equal(downPhoto.sent.length, 0); assert.equal(imageDown.store.get(CONV)!.stageFollowUp, undefined);
   const bothFailDb = fakeDb(seed({ followUp: imageConfig }));
   let textFailures = 0;
-  const bothFail = deps(bothFailDb.db, { loadFolderImages: async () => [image], sendImage: async () => { throw new Error('image error'); }, sendText: async () => { textFailures++; throw new Error('text error'); } });
+  const bothFail = deps(bothFailDb.db, { loadFolderImages: async () => [image], sendImage: async () => { throw new Error('/api/sendImage failed: HTTP 500'); }, sendText: async () => { textFailures++; throw new Error('text error'); } });
   assert.equal((await runStageFollowUps(bothFail.d)).failed, 1); assert.equal(textFailures, 1);
   assert.equal((bothFailDb.store.get(CONV)!.stageFollowUp as { failures: number }).failures, 1);
   const noImageDb = fakeDb(seed({ followUp: imageConfig }));

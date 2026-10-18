@@ -484,7 +484,12 @@ export async function saveGatewayPhoneOutbound(
       // بيدّي حد صلاحية رؤية جديدة. مربوطة بـ`isNewest` عشان استيراد أرشيف
       // قديم ما يقفلش انتظار قايم دلوقتي.
       const coverage = isNewest ? { needsCoverage: false, coverageSince: null } : {};
-      tx.set(convRef, { ...identity, ...(isNewest ? summary : {}), ...coverage, messageCount: FieldValue.increment(1) }, { merge: true });
+      // A human answering from the phone ends an AI hand-off just like a dashboard reply. The minute of grace keeps
+      // the echo of the AI's own hand-off line (when WAHA gave it no id to dedupe on) from clearing it.
+      const escalatedAtMs = (convSnap.data()?.escalatedAt as Timestamp | undefined)?.toMillis?.() || 0;
+      const resolve = isNewest && convSnap.data()?.escalated === true && tsMs - escalatedAtMs > 60_000
+        ? { escalated: false, escalationResolvedAt: now } : {};
+      tx.set(convRef, { ...identity, ...(isNewest ? summary : {}), ...coverage, ...resolve, messageCount: FieldValue.increment(1) }, { merge: true });
     }
     return false;
   });

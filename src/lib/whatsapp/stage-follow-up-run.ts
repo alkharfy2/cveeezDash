@@ -159,7 +159,10 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
         providerId = await deps.sendImage(session, address, message.imageUrl, message.fileName, message.mimeType, text);
         imageSent = true;
       } catch (e) {
-        if (deps.isNumberDown(e) || !text) throw e;
+        // Fall back to text only when WAHA REFUSED the image (an HTTP status came back). A timeout or a dropped
+        // connection may still have delivered it, and a second send from a personal number is the worse mistake.
+        const refused = e instanceof Error && /failed: HTTP \d{3}/.test(e.message);
+        if (deps.isNumberDown(e) || !text || !refused) throw e;
         providerId = await deps.sendText(session, address, text);
       }
     } else providerId = await deps.sendText(session, address, text);

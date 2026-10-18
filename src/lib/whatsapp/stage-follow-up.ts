@@ -90,6 +90,8 @@ function ms(v: unknown): number {
   return typeof t?.seconds === 'number' ? t.seconds * 1000 : typeof t?._seconds === 'number' ? t._seconds * 1000 : 0;
 }
 const H = 3_600_000;
+/** Longest a reminder send can take (media timeout) — a customer message inside it is a reply to that reminder. */
+const REPLY_IN_FLIGHT_MS = 30_000;
 
 /**
  * `dueAt` is stored on the conversation as `stageFollowUpDueAt` and is what the cron queries, so a run reads only the
@@ -114,6 +116,8 @@ export function nextFollowUp(conv: Conv, config: StageFollowUpConfig, now: numbe
   if (conv.optedOut === true) return { send: false, reason: 'opted_out', dueAt: null };
   // A registered sale beats the classification (pipeline-stage.ts) — a buyer is never reminded.
   if (conv.ownerLocked === true || pipelineStage(conv as StageableConversation, now) === 'sold') return { send: false, reason: 'sold', dueAt: null };
+  // A paused conversation or one handed to a human (escalated) gets no automation — rechecked later, not dropped.
+  if (conv.aiPaused === true || conv.escalated === true) return { send: false, reason: 'paused_or_escalated', dueAt: now + 6 * H };
   const lastAt = ms(conv.lastMessageAt);
   if (!lastAt) return { send: false, reason: 'no_messages', dueAt: null };
   const prev = conv.stageFollowUp;
@@ -121,7 +125,8 @@ export function nextFollowUp(conv: Conv, config: StageFollowUpConfig, now: numbe
   const state: FollowUpState = reset
     ? { anchorMs: lastAt, sent: 0, lastSentAt: 0, failures: prev?.failures ?? 0, done: false }
     : { anchorMs: prev.anchorMs ?? lastAt, sent: prev.sent ?? 0, lastSentAt: prev.lastSentAt ?? 0, failures: prev.failures ?? 0, done: prev.done === true };
-  if (config.onReply === 'stop' && (prev?.sent ?? 0) > 0 && prev?.lastSentAt && ms(conv.lastInboundAt) > prev.lastSentAt + 1000) {
+  // lastSentAt is written after the send returns, so a reply that landed while it was in flight counts too.
+  if (config.onReply === 'stop' && (prev?.sent ?? 0) > 0 && prev?.lastSentAt && ms(conv.lastInboundAt) > prev.lastSentAt - REPLY_IN_FLIGHT_MS) {
     return { send: false, reason: 'customer_replied', state: { ...state, ...prev, done: true }, dueAt: null };
   }
   if (state.failures >= 2) return { send: false, reason: 'send_failures', state, dueAt: null };
