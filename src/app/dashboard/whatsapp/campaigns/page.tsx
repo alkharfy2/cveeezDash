@@ -3,9 +3,9 @@ import { useBrandRegistry } from '@/lib/brands/use-brand-registry';
 import { activeBrands } from '@/lib/brands/registry';
 import { apiFetch } from '@/lib/api-client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useUser } from '@/firebase';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   Loader2, Plus, ArrowLeft, Play, Pause, X, Users, Send, AlertTriangle,
@@ -224,12 +224,21 @@ function formFromCampaign(c: Campaign): FormState {
 }
 
 export default function GatewayCampaignsPage() {
+  return <Suspense fallback={null}><GatewayCampaignsContent /></Suspense>;
+}
+
+function GatewayCampaignsContent() {
   const registry = useBrandRegistry();
   const { user, loading: userLoading } = useUser();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const brandFilter = searchParams.get('brand') || '';
+  const newCampaign = searchParams.get('new') === '1';
+  const openedQuery = useRef('');
   const userRole = (user as { role?: string })?.role;
 
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const visibleCampaigns = brandFilter ? campaigns.filter(c => c.brandId === brandFilter) : campaigns;
   const [risk, setRisk] = useState<Record<string, CampaignRisk>>({});
   const [sessions, setSessions] = useState<GwSession[]>([]);
   const [loading, setLoading] = useState(true);
@@ -241,6 +250,18 @@ export default function GatewayCampaignsPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Campaign | null>(null);
   const [form, setForm] = useState<FormState>(DEFAULT_FORM);
+  useEffect(() => {
+    const key = newCampaign ? 'new:' + brandFilter : '';
+    if (!key) { openedQuery.current = ''; return; }
+    if (userRole !== 'admin' || openedQuery.current === key) return;
+    // Wait for a newly added brand to appear in the registry before selecting it.
+    if (brandFilter && !registry.some(b => b.id === brandFilter)) return;
+    openedQuery.current = key;
+    setEditing(null);
+    setForm({ ...DEFAULT_FORM, brandId: brandFilter || activeBrands(registry)[0]?.id || '' });
+    setPreview(null); setErr(null); setMsg(null);
+    setFormOpen(true);
+  }, [newCampaign, brandFilter, registry, userRole]);
   const setF = (patch: Partial<FormState>) => setForm((f) => ({ ...f, ...patch }));
   const [salInput, setSalInput] = useState('');
   const [preview, setPreview] = useState<PreviewResult | null>(null);
@@ -343,7 +364,7 @@ export default function GatewayCampaignsPage() {
     setForm((f) => ({ ...f, variants: f.variants.map((x, j) => (j === i ? { ...x, ...patch } : x)) }));
 
   const openCreate = () => {
-    setEditing(null); setForm({ ...DEFAULT_FORM, brandId: activeBrands(registry)[0]?.id || '' }); setPreview(null); setErr(null); setMsg(null);
+    setEditing(null); setForm({ ...DEFAULT_FORM, brandId: brandFilter || activeBrands(registry)[0]?.id || '' }); setPreview(null); setErr(null); setMsg(null);
     setFormOpen(true);
   };
 
@@ -924,16 +945,20 @@ export default function GatewayCampaignsPage() {
         </div>
       )}
 
+      {brandFilter && <div className="overflow-x-auto"><Button variant="outline" size="sm" className="min-h-0 whitespace-nowrap" onClick={() => {
+        const params = new URLSearchParams(searchParams.toString()); params.delete('brand'); params.delete('new');
+        router.replace('/dashboard/whatsapp/campaigns' + (params.size ? '?' + params.toString() : ''));
+      }}>براند: {registry.find(b => b.id === brandFilter)?.label || brandFilter} ✕</Button></div>}
       {loading ? (
         <div className="flex h-40 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin" /></div>
-      ) : campaigns.length === 0 ? (
+      ) : visibleCampaigns.length === 0 ? (
         <div className="rounded-lg border border-border p-8 text-center text-[13px] text-text-muted">
           <MessageSquare className="mx-auto mb-2 h-8 w-8 opacity-40" />
           مفيش حملات لسه
         </div>
       ) : (
         <div className="space-y-2">
-          {campaigns.map((c) => {
+          {visibleCampaigns.map((c) => {
             const done = c.stats.sent + c.stats.failed + c.stats.skipped;
             const pctDone = c.stats.total ? Math.round((done / c.stats.total) * 100) : 0;
             const r = risk[c.id];

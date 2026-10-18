@@ -14,7 +14,7 @@ export async function GET(request: Request) {
     const primary = (process.env.MESSENGER_PAGE_ID || '').trim();
     return NextResponse.json({ brands, channels: [
       ...(['cveeez','promptmaster'] as const).map(id => ({ type: 'official', id, label: CHANNELS[id].label })),
-      ...sessions.docs.map(d => ({ type: 'gateway', id: d.id, label: d.data().label || d.id })),
+      ...sessions.docs.map(d => ({ type: 'gateway', id: d.id, label: d.data().label || d.id, status: d.data().status || '' })),
       ...(primary ? [{ type: 'messenger', id: primary, label: 'Cveeez' }] : []),
       ...extra.map((p: { pageId: string; name?: string }) => ({ type: 'messenger', id: p.pageId, label: p.name || p.pageId }))
     ] }, { headers: { 'Cache-Control': 'no-store' } });

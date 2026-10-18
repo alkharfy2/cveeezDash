@@ -64,7 +64,7 @@ export async function adjustInventory(brand: string, raw: unknown, op: Operator)
 }
 export async function orderStock(tx: Transaction, order: any, orderId: string, to: string, op: Operator, dependencies: { db: Firestore; at: Timestamp } = { db: getAdminDb(), at: Timestamp.now() }) {
   const reason = stockAction(to, !!order.stockApplied, !!order.stockRestored);
-  if (!reason || order.kind !== 'product') return {};
+  if (!reason || order.kind !== 'product' || order.trackStock === false) return {};
   const lines: StockLine[] = reason === 'order' ? stockLines(order.items || []) : order.stockLines || [];
   const db = dependencies.db;
   // Read every variant before making any writes (Firestore transaction requirement).
