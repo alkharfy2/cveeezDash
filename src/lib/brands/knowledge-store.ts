@@ -1,3 +1,4 @@
+import { invalidateBrandAiContext } from './brand-ai-cache';
 import { Timestamp, type Firestore } from 'firebase-admin/firestore';
 import { brandIdSchema } from './mutations';
 import { brandMemorySchema, brandOfferSchema, normalizeBrandKnowledge, MAX_OFFERS, type BrandKnowledge } from './knowledge';
@@ -31,6 +32,7 @@ export async function saveBrandMemory(deps: Deps, actor: Actor, rawId: string, r
   batch.set(deps.db.collection(KNOWLEDGE_COLLECTION).doc(id), { memory, memoryUpdatedAt: now, memoryUpdatedBy: actor.uid }, { merge: true });
   batch.create(deps.db.collection('audit_log').doc(), { action: 'brands.memory.save', actorUid: actor.uid, actorName: actor.name ?? null, targetCollection: KNOWLEDGE_COLLECTION, targetId: id, after: memory, at: now });
   await batch.commit();
+  invalidateBrandAiContext(id);
   return { ok: true, memory };
 }
 
@@ -50,6 +52,7 @@ export async function saveBrandOffer(deps: Deps, actor: Actor, rawId: string, ra
     tx.create(deps.db.collection('audit_log').doc(), { action: before ? 'brands.offer.edit' : 'brands.offer.add', actorUid: actor.uid, actorName: actor.name ?? null, targetCollection: KNOWLEDGE_COLLECTION, targetId: id, before, after: offer, at: now });
     return next;
   });
+  invalidateBrandAiContext(id);
   return { ok: true, offers };
 }
 
@@ -67,5 +70,6 @@ export async function archiveBrandOffer(deps: Deps, actor: Actor, rawId: string,
     tx.create(deps.db.collection('audit_log').doc(), { action: 'brands.offer.archive', actorUid: actor.uid, actorName: actor.name ?? null, targetCollection: KNOWLEDGE_COLLECTION, targetId: id, before, at: now });
     return next;
   });
+  invalidateBrandAiContext(id);
   return { ok: true, offers };
 }

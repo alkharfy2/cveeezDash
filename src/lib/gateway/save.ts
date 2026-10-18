@@ -711,7 +711,7 @@ export async function saveGatewayOutboundMessage(opts: {
       const firstReply = humanSender && !convSnap.data()?.firstModeratorReplyAt
         ? { firstModeratorReplyAt: now }
         : {};
-      const patch = stripUndef({ ...common, ...coverage, ...firstReply, messageCount: FieldValue.increment(1) });
+      const patch = stripUndef({ ...common, ...coverage, ...firstReply, ...(humanSender && convSnap.data()?.escalated === true ? { escalated: false, escalationResolvedAt: now } : {}), messageCount: FieldValue.increment(1) });
       let ownershipFields = {};
       if (takeover.assignedModerator) {
         const result = await (deps?.assignConversation || assignConversation)(db, {
