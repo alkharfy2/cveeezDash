@@ -1,4 +1,4 @@
-import { canAiAutoReply, proactiveAiPermission } from './whatsapp/ai-policy-gate';
+import { conversationAiPermission, proactiveAiPermission } from './whatsapp/ai-policy-gate';
 /**
  * Smart Follow-Up Engine
  *
@@ -730,9 +730,12 @@ async function processConversationFollowUp(
   dryRun: boolean = false,
 ): Promise<ProcessResult> {
   const conversationId = doc.id;
-  if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: conv, nowMs: now })).allowed) {
-    return { type: 'skipped', reason: 'ai_policy' };
-  }
+  // Per-conversation guards only (paused / opted out / «في محادثة» / a human replied < 15 min).
+  // NOT the night takeover window (canAiAutoReply = 00:00–09:00 + no moderator online): that rule
+  // is about the AI holding a live chat, and applied here it blocked every follow-up from Oct-8 on
+  // (108/108 `ai_policy`). Owner decision Oct-19 «2-أ»: follow-ups run 10:00–22:00 via quiet hours.
+  const local = conversationAiPermission(conv, now);
+  if (!local.allowed) return { type: 'skipped', reason: local.reason || 'ai_policy' };
   const proactive = proactiveAiPermission(conv, now);
   if (!proactive.allowed) return { type: 'skipped', reason: proactive.reason || 'classified' };
 
@@ -1017,9 +1020,8 @@ async function processConversationFollowUp(
   // normal free-form text message — free, no Meta template, no approval needed.
 
   const { sendTextMessage } = await import('@/lib/whatsapp-api');
-  if (!(await canAiAutoReply({ conversationId, lineId: 'cveeez', conversation: conv, nowMs: Date.now() })).allowed) {
-    return { type: 'skipped', reason: 'ai_policy' };
-  }
+  const preSend = conversationAiPermission(conv, Date.now());
+  if (!preSend.allowed) return { type: 'skipped', reason: preSend.reason || 'ai_policy' };
   const waMessageId = await sendTextMessage(phone, message);
 
   // ═══ Record outbound message ═══
