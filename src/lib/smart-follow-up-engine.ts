@@ -538,6 +538,17 @@ export function isQuietHour(cairoHour: number, start: number, end: number): bool
   return start < end ? cairoHour >= start && cairoHour < end : cairoHour >= start || cairoHour < end;
 }
 
+/**
+ * Owner decision Oct-19 «2-أ»: follow-ups go out 10:00–22:00 Cairo only. The quiet-hours setting can narrow this,
+ * never widen it — production had quiet hours 0→1, so on Oct-19 three follow-ups went out at 01:00/02:00/06:00.
+ */
+export const FOLLOW_UP_SEND_START_HOUR = 10;
+export const FOLLOW_UP_SEND_END_HOUR = 22;
+
+export function isFollowUpQuietHour(cairoHour: number, start: number, end: number): boolean {
+  return cairoHour < FOLLOW_UP_SEND_START_HOUR || cairoHour >= FOLLOW_UP_SEND_END_HOUR || isQuietHour(cairoHour, start, end);
+}
+
 // ══════════════════════════════════════════════════════════════════
 // Core Engine
 // ══════════════════════════════════════════════════════════════════
@@ -578,7 +589,7 @@ export async function processSmartFollowUps(opts: ProcessFollowUpOptions = {}): 
     await recordLastRun(db, result, dryRun);
     return result; // engine disabled from the dashboard
   }
-  if (!ignoreQuietHours && isQuietHour(getCairoHour(now), settings.quietHoursStart, settings.quietHoursEnd)) {
+  if (!ignoreQuietHours && isFollowUpQuietHour(getCairoHour(now), settings.quietHoursStart, settings.quietHoursEnd)) {
     result.shortCircuit = 'quiet_hours';
     await recordLastRun(db, result, dryRun);
     return result; // quiet hours — don't message clients in the middle of the night

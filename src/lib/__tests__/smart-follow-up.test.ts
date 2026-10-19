@@ -345,6 +345,15 @@ assert(isQuietHour(10, 0, 10) === false, '10am exactly = active (exclusive end)'
 assert(isQuietHour(23, 22, 8) === true, 'overnight wrap: 11pm quiet (22→8)');
 assert(isQuietHour(12, 22, 8) === false, 'overnight wrap: noon active (22→8)');
 
+console.log('\n=== isFollowUpQuietHour (fixed 10–22) ===');
+import { isFollowUpQuietHour } from '../smart-follow-up-engine';
+assert(isFollowUpQuietHour(2, 0, 1) === true, 'prod setting 0→1 no longer opens 02:00');
+assert(isFollowUpQuietHour(6, 0, 1) === true, '06:00 quiet whatever the setting');
+assert(isFollowUpQuietHour(22, 0, 1) === true, '22:00 quiet (exclusive end)');
+assert(isFollowUpQuietHour(10, 0, 1) === false, '10:00 open');
+assert(isFollowUpQuietHour(21, 0, 1) === false, '21:00 open');
+assert(isFollowUpQuietHour(15, 14, 16) === true, 'setting can still narrow the window');
+
 console.log('\n=== firstNameForGreeting ===');
 import { firstNameForGreeting } from '../smart-follow-up-engine';
 
