@@ -62,7 +62,7 @@ export const BrandOutputSchema = z.object({
   reply: z.string(), intent: z.enum(['greeting', 'inquiry', 'pricing', 'buying', 'objection', 'support', 'other']), confidence: z.number().min(0).max(1), suggestedAction: z.enum(['none', 'escalate']),
   escalateReason: z.enum(['price_negotiation', 'not_in_catalog', 'unknown_info', 'wants_to_order', 'human_request', 'complaint']).optional(),
 });
-export type BrandAiResult = z.infer<typeof BrandOutputSchema> & { aiProvider: 'gemini' | 'groq-fallback' };
+export type BrandAiResult = z.infer<typeof BrandOutputSchema> & { aiProvider: 'gemini' | 'diffgemma-fallback' | 'groq-fallback' };
 const InputSchema = z.object({ system: z.string(), user: z.string() });
 function defineBrandFlow(ai: Genkit, idx: number) {
   const prompt = ai.definePrompt({ name: `brandReply_${idx}`, input: { schema: InputSchema }, output: { schema: BrandOutputSchema }, config: { maxOutputTokens: 8192 }, prompt: `{{{system}}}\n\n{{{user}}}` });
@@ -102,10 +102,14 @@ export async function runBrandReply(params: Params): Promise<RunResult> {
     let result: BrandAiResult;
     try { result = { ...await runGemini({ system, user }), aiProvider: 'gemini' }; }
     catch {
-      const { generateGroqReply } = await import('../ai-fallback');
-      const fallback = await generateGroqReply({ system, user, maxTokens: 600, temperature: 0.3 });
+      // Gemini's free tier runs out daily and the Groq key is dead (probed Oct-19), so DiffusionGemma leads.
+      // Plain text can't fill the schema: conf 0.5 keeps it a suggestion (gateway auto-send needs 0.7).
+      const { generateDiffusionGemmaReply, generateGroqReply } = await import('../ai-fallback');
+      const plain = { system: system + '\nاكتب نص الرد للعميل بس، من غير JSON ولا أسماء حقول ولا أي شرح.', user, maxTokens: 600, temperature: 0.3 };
+      const diffusion = await generateDiffusionGemmaReply(plain);
+      const fallback = diffusion ?? await generateGroqReply(plain);
       if (!fallback?.text) return { result: null, reason: 'ai_failed' };
-      result = { reply: fallback.text.trim(), intent: 'other', confidence: 0.5, suggestedAction: 'none', aiProvider: 'groq-fallback' };
+      result = { reply: fallback.text.trim(), intent: 'other', confidence: 0.5, suggestedAction: 'none', aiProvider: diffusion ? 'diffgemma-fallback' : 'groq-fallback' };
     }
     const guard = validateBrandReply(result.reply, context);
     if (!guard.ok) { console.warn(`[brand-ai] guard blocked ${guard.reason} ${guard.flagged || ''}`); return { result: null, reason: 'guard_blocked', guard: { reason: guard.reason, flagged: guard.flagged } }; }

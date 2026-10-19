@@ -116,7 +116,7 @@ export default function BrandAiPage() {
             <div aria-live="polite" className="max-h-96 space-y-3 overflow-auto">
               {turns.map((turn, i) => <div key={i} className={'min-w-0 whitespace-pre-wrap break-words rounded-lg border p-3 text-sm ' + (turn.from === 'brand' ? 'bg-primary/5' : 'bg-muted/30')}>
                 <b>{turn.from === 'client' ? 'العميل' : brand.label}: </b>{turn.text}
-                {turn.result && <div className="mt-2 flex flex-wrap gap-2 text-xs text-text-muted"><span>النية: {intents[turn.result.intent] || turn.result.intent}</span><span>الثقة: {Math.round(turn.result.confidence * 100)}%</span>{turn.result.suggestedAction === 'escalate' && <span className="rounded bg-warning/15 px-2 py-1 text-warning">هيحوّل للمودريتور — {reasons[turn.result.escalateReason || 'unknown_info']}</span>}</div>}
+                {turn.result && <div className="mt-2 flex flex-wrap gap-2 text-xs text-text-muted"><span>النية: {intents[turn.result.intent] || turn.result.intent}</span><span>الثقة: {Math.round(turn.result.confidence * 100)}%</span>{turn.result.aiProvider !== 'gemini' && <span>محرك احتياطي — هيفضل اقتراح بس</span>}{turn.result.suggestedAction === 'escalate' && <span className="rounded bg-warning/15 px-2 py-1 text-warning">هيحوّل للمودريتور — {reasons[turn.result.escalateReason || 'unknown_info']}</span>}</div>}
               </div>)}
             </div>
             {testNotice && <p role="status" className="break-words text-sm">{testNotice}</p>}
