@@ -69,12 +69,14 @@ async function main() {
     ['gateway_sessions/session-1', { brandId: 'brand-fp8aof' }]
   ]);
   let serial = 0;
-  const collection = (name: string) => ({ path: name, doc: (id = 'auto-' + ++serial) => ({ path: name + '/' + id }) });
+  const collection = (name: string) => ({ path: name, doc: (id = 'auto-' + ++serial) => ({ path: name + '/' + id,
+    collection: (sub: string) => ({ where: (field: string, _op: string, value: unknown) => ({ limit: () => ({ path: name + '/' + id + '/' + sub, where: [field, value] }) }) }) }) });
   const db = { collection, runTransaction: async (body: any) => {
     const writes: (() => void)[] = [];
     const tx = {
       get: async (ref: any) => {
         assert.equal(writes.length, 0, 'Firestore reads must precede writes');
+        if (ref.where) return { docs: [...saved].filter(([p, d]) => p.startsWith(ref.path + '/') && d[ref.where[0]] === ref.where[1]).map(([, d]) => ({ data: () => d })) };
         if (ref.path === 'gateway_brands') return { docs: [...saved].filter(([p]) => p.startsWith('gateway_brands/')).map(([p,data]) => ({ id: p.split('/')[1], ref: { path: p }, data: () => data })) };
         return { exists: saved.has(ref.path), data: () => saved.get(ref.path) };
       },
@@ -100,6 +102,14 @@ async function main() {
   assert.equal(saved.get('gateway_sessions/session-1').brandId, 'brand-p4o9v6');
   assert.deepEqual(saved.get('gateway_brands/brand-fp8aof').channels, []);
   assert([...saved].some(([p,d]) => p.startsWith('audit_log/') && d.action === 'brands.channel.rebind'));
+  // Kind change: blocked while live items of the old kind exist; partial edits leave other fields alone.
+  saved.set('brand_catalog/brand-fp8aof/items/i1', { kind: 'product' });
+  await assert.rejects(mutateBrand(db, admin, { id: 'brand-fp8aof', action: 'edit', data: { kind: 'service' } }), /أرشفها/);
+  assert.equal(saved.get('gateway_brands/brand-fp8aof').kind, 'product');
+  saved.set('brand_catalog/brand-fp8aof/items/i1', { kind: 'product', archivedAt: 'x' });
+  await mutateBrand(db, admin, { id: 'brand-fp8aof', action: 'edit', data: { kind: 'service' } });
+  assert.equal(saved.get('gateway_brands/brand-fp8aof').kind, 'service');
+  assert.equal(saved.get('gateway_brands/brand-fp8aof').label, 'محلك', 'partial edit keeps the label');
   console.log('✓ registry compatibility, stopped history, admin transitions, observed-id migration, DI cache and dynamic order defaults');
 }
 main().catch(e => { console.error(e); process.exitCode = 1; });

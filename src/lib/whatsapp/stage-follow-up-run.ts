@@ -14,10 +14,13 @@ const LOCK_MS = 10 * 60_000;
 /** A run stops picking new threads after this, well inside the lock, so an expired lock never overlaps a live run. */
 const TIME_BUDGET_MS = 4 * 60_000;
 const MIN = 60_000;
+/** How late WAHA may still deliver (and echo) a send this run gave up on. */
+const ECHO_GRACE_MS = 2 * MIN;
 const LOCK_DOC = 'stage-follow-up';
 
 type FolderImage = { url: string; fileName: string; mimeType: string };
 type ContentCache = { offers: Map<string, BrandOffer[]>; images: Map<string, FolderImage[]> };
+type NumberState = { status: string; brandId: string };
 
 export interface RunDeps {
   db: Firestore;
@@ -90,7 +93,7 @@ export async function runStageFollowUps(deps: RunDeps): Promise<RunSummary> {
     const snap = await deps.db.collection('gateway_conversations')
       .where(DUE_FIELD, '<=', deps.now).orderBy(DUE_FIELD).limit(SCAN_LIMIT).get();
     // Per run: a number's status is read once, and a number that refused a send is not asked again.
-    const numbers = new Map<string, string>();
+    const numbers = new Map<string, NumberState>();
     const content: ContentCache = { offers: new Map(), images: new Map() };
     for (const doc of snap.docs) {
       if (Date.now() - started > TIME_BUDGET_MS) { skip('time_budget'); break; }
@@ -107,7 +110,7 @@ export async function runStageFollowUps(deps: RunDeps): Promise<RunSummary> {
 const later = (ref: DocumentReference, dueAt: number | null, extra: Record<string, unknown> = {}) =>
   ref.set({ [DUE_FIELD]: dueAt, ...extra }, { merge: true });
 
-async function processOne(deps: RunDeps, ref: DocumentReference, id: string, conv: DocumentData, configs: Map<string, StageFollowUpConfig>, numbers: Map<string, string>, summary: RunSummary, content: ContentCache): Promise<string | null> {
+async function processOne(deps: RunDeps, ref: DocumentReference, id: string, conv: DocumentData, configs: Map<string, StageFollowUpConfig>, numbers: Map<string, NumberState>, summary: RunSummary, content: ContentCache): Promise<string | null> {
   const brandId = String(conv.brandId || '');
   const config = configs.get(brandId);
   // Checked again soon rather than dropped: switching the brand on (or reaching its hours) must pick these up.
@@ -124,6 +127,11 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
   const folderKey = brandId + '/' + step.folderId;
   if (step.attach === 'folder' && step.folderId && !content.images.has(folderKey)) content.images.set(folderKey, await deps.loadFolderImages?.(brandId, step.folderId) ?? []);
   const message = composeFollowUpMessage(step, { clientName: conv.clientName, nowMs: deps.now, offers: content.offers.get(brandId) ?? [], folderImages: content.images.get(folderKey) });
+  // Loading media takes time; a reply or opt-out in that window must win.
+  conv = (await ref.get()).data() ?? {};
+  const recheck = nextFollowUp(conv, config, Date.now());
+  if (!recheck.send) { await later(ref, recheck.dueAt); return 'changed_before_send_' + recheck.reason; }
+  if (recheck.step !== decision.step) return 'changed_before_send';
   if (message.kind === 'skip') {
     const sent = decision.step + 1;
     await later(ref, dueAfterSend(decision.anchorMs, decision.step, deps.now, config), {
@@ -134,17 +142,27 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
   const session = String(conv.channelNumberId || '');
   const address = gatewaySendAddress(conv);
   if (!session || !address) { await later(ref, null); return 'no_address'; }
-  if (!numbers.has(session)) numbers.set(session, String((await deps.db.collection('gateway_sessions').doc(session).get()).data()?.status ?? 'UNKNOWN'));
-  if (numbers.get(session) === 'BUSY') return 'number_busy'; // a gap / short halt → stays due for the next run
+  let ownerReadNow = false;
+  if (!numbers.has(session)) {
+    const data = (await deps.db.collection('gateway_sessions').doc(session).get()).data();
+    numbers.set(session, { status: String(data?.status ?? 'UNKNOWN'), brandId: String(data?.brandId || '') });
+    ownerReadNow = true;
+  }
+  const number = numbers.get(session)!;
+  if (number.status === 'BUSY') return 'number_busy'; // a gap / short halt → stays due for the next run
   // The number used up its day: every one of its threads waits, not just the first one that found out.
-  if (numbers.get(session) === 'CAPPED') { await later(ref, deps.now + 120 * MIN); return 'number_daily_cap'; }
-  if (numbers.get(session) !== 'WORKING') { await later(ref, deps.now + 30 * MIN); return 'number_offline'; }
+  if (number.status === 'CAPPED') { await later(ref, deps.now + 120 * MIN); return 'number_daily_cap'; }
+  if (number.status !== 'WORKING') { await later(ref, deps.now + 30 * MIN); return 'number_offline'; }
+  // Ownership is re-read before every later send of the run (status stays cached): a number re-bound to another brand
+  // mid-run must never carry the old brand's offer or image.
+  if (!ownerReadNow) number.brandId = String((await deps.db.collection('gateway_sessions').doc(session).get()).data()?.brandId || '');
+  if (number.brandId && number.brandId !== String(conv.brandId || '')) { await later(ref, null); return 'number_moved_brand'; }
   // Claimed last, right before sending: the counter is shared with the AI and campaigns, so a skipped thread must
   // never consume one of the number's sends.
   const slot = await deps.claimSlot({ session, dailyCap: config.dailyCapPerNumber, minGapMs: config.minGapMinutes * MIN });
   if (!slot.allowed) {
     const capped = slot.reason.startsWith('daily_cap');
-    numbers.set(session, capped ? 'CAPPED' : 'BUSY');
+    number.status = capped ? 'CAPPED' : 'BUSY';
     // Daily cap: the number is done for hours; a gap or a halted number clears within a run or two.
     if (capped) await later(ref, deps.now + 120 * MIN);
     return 'number_' + slot.reason.replace(/_\d+\/\d+$/, '');
@@ -153,6 +171,7 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
   const text = message.text;
   let imageSent = false;
   let providerId: string | null;
+  const sendStartedAt = Date.now();
   try {
     if (message.kind === 'image' && deps.sendImage) {
       try {
@@ -168,7 +187,24 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
     } else providerId = await deps.sendText(session, address, text);
   } catch (e) {
     await deps.onFailed?.(session).catch(() => undefined);
-    if (deps.isNumberDown(e)) { numbers.set(session, 'DOWN'); await later(ref, deps.now + 30 * MIN); return 'number_offline'; }
+    if (deps.isNumberDown(e)) { number.status = 'DOWN'; await later(ref, deps.now + 30 * MIN); return 'number_offline'; }
+    const error = e as { name?: string; message?: string; cause?: { code?: string } } | null;
+    const errorMessage = String(error?.message ?? e);
+    // Definitely never left this server: WAHA not configured, nothing listening, DNS, or the connection never opened →
+    // the normal retry below. Every other failure without an HTTP status (timeout, reset, broken pipe…) may have been
+    // delivered.
+    const neverSent = /not configured|ECONNREFUSED|ENOTFOUND|EAI_AGAIN/.test(errorMessage)
+      || ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT'].includes(String(error?.cause?.code));
+    if (!/failed: HTTP \d{3}/.test(errorMessage) && !neverSent) {
+      // WAHA may have delivered it; only its phone echo may mirror an ambiguous send. lastSentAt is pushed past that
+      // echo, which would otherwise read as a moderator's message and restart the sequence at step 1.
+      const sentAt = Date.now(), sent = decision.step + 1;
+      await later(ref, dueAfterSend(decision.anchorMs, decision.step, sentAt, config), {
+        stageFollowUp: { anchorMs: decision.anchorMs, sent, lastSentAt: sentAt + ECHO_GRACE_MS, sendStartedAt, failures: 0, done: sent >= config.steps.length } satisfies FollowUpState,
+      });
+      console.warn('[stage-follow-up] ambiguous send (step advanced to prevent a duplicate)', id, e);
+      return 'send_ambiguous';
+    }
     // Blocked / number gone: two of these end the sequence for this customer.
     summary.failed++;
     const failures = decision.state.failures + 1;
@@ -192,7 +228,7 @@ async function processOne(deps: RunDeps, ref: DocumentReference, id: string, con
   const sentAt = Date.now();
   const sent = decision.step + 1;
   await later(ref, dueAfterSend(decision.anchorMs, decision.step, sentAt, config), {
-    stageFollowUp: { anchorMs: decision.anchorMs, sent, lastSentAt: sentAt, failures: 0, done: sent >= config.steps.length } satisfies FollowUpState,
+    stageFollowUp: { anchorMs: decision.anchorMs, sent, lastSentAt: sentAt, sendStartedAt, failures: 0, done: sent >= config.steps.length } satisfies FollowUpState,
   });
   summary.sent++;
   return null;

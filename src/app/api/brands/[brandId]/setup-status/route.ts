@@ -12,6 +12,7 @@ import { CAMPAIGNS_COLLECTION } from '@/lib/gateway/campaign-store';
 export async function GET(request: Request, context: { params: Promise<{ brandId: string }> }) {
   const actor = await requireCapability(request, 'brands.manage');
   if (actor instanceof NextResponse) return actor;
+  if (actor.role !== 'admin') return NextResponse.json({ error: 'للمدير فقط' }, { status: 403 });
   try {
     const { brandId: id } = await context.params;
     const brand = (await getBrandRegistry()).find(b => b.id === id);

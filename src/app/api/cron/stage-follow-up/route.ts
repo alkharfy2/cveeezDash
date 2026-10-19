@@ -5,6 +5,18 @@ import { getAdminDb } from '@/lib/firebase-admin';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
+type FolderImage = { url: string; fileName: string; mimeType: string };
+const folderImages = new Map<string, { at: number; images: FolderImage[] }>();
+async function loadFolderImages(brandId: string, folderId: string): Promise<FolderImage[]> {
+  const key = brandId + '/' + folderId, hit = folderImages.get(key);
+  if (hit && Date.now() - hit.at < 10 * 60_000) return hit.images;
+  // Read the whole folder so latest stays correct beyond the first page; reuse across cron runs.
+  const images = (await listMediaLibrary(brandId, folderId))
+    .filter(i => i.brandScope === brandId && i.mimeType.startsWith('image/')).sort((a, b) => b.createdAt - a.createdAt)
+    .map(i => ({ url: i.r2Url, fileName: i.name, mimeType: i.mimeType }));
+  folderImages.set(key, { at: Date.now(), images });
+  return images;
+}
 
 /**
  * «بيفكر» reminders (stage-follow-up.ts) — every 5 minutes; at most one send per number per run, so the per-number
@@ -30,9 +42,7 @@ export async function GET(request: NextRequest) {
       sendText: sendWahaText,
       sendImage: (session, address, url, fileName, mimeType, caption) => sendWahaMedia(session, address, 'image', url, fileName, mimeType, caption),
       loadOffers: brandId => loadBrandKnowledge(db, brandId).then(k => k.offers),
-      loadFolderImages: async (brandId, folderId) => (await listMediaLibrary(brandId, folderId, { limit: 200 }))
-        .filter(i => i.brandScope === brandId && i.mimeType.startsWith('image/')).sort((a, b) => b.createdAt - a.createdAt)
-        .map(i => ({ url: i.r2Url, fileName: i.name, mimeType: i.mimeType })),
+      loadFolderImages,
       saveOutbound: saveGatewayOutboundMessage,
       isNumberDown: isSessionUnusableError,
       onSent: s => autosend.recordGatewayAutoSend(s, ''),

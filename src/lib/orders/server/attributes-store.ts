@@ -5,6 +5,7 @@ import { getBrandRegistry } from '../../brands/server';
 import { brandAttributesSchema, defaultBrandAttributes, type BrandAttributes } from '../attributes';
 import { ApiError } from './common';
 import { brandAccess } from './brand-common';
+import { invalidateBrandAiContext } from '@/lib/brands/brand-ai-cache';
 const ref = (brand: string) => getAdminDb().collection('brand_attributes').doc(brand);
 /** Internal read (callers check brand access). A brand that never saved one gets the colour/size default. */
 export async function loadBrandAttributes(brand: string): Promise<BrandAttributes> {
@@ -23,7 +24,7 @@ export async function saveBrandAttributes(brand: string, raw: unknown, op: Opera
   if ((await getBrandRegistry()).find(b => b.id === brand)?.kind !== 'product') throw new ApiError('الخصائص لبراندات المنتجات بس');
   const input = brandAttributesSchema.parse(raw);
   const db = getAdminDb();
-  return db.runTransaction(async tx => {
+  const result = await db.runTransaction(async tx => {
     const stored = (await tx.get(ref(brand))).data();
     const current = stored ? brandAttributesSchema.parse(stored) : defaultBrandAttributes();
     if (input.version !== current.version) throw new ApiError('الخصائص اتغيرت من مكان تاني، أعد تحميل الصفحة', 409);
@@ -42,4 +43,6 @@ export async function saveBrandAttributes(brand: string, raw: unknown, op: Opera
     tx.set(ref(brand), { ...input, version, updatedAt: Timestamp.now(), updatedBy: op.uid }, { merge: true });
     return { version };
   });
+  invalidateBrandAiContext(brand);
+  return result;
 }

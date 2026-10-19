@@ -287,9 +287,16 @@ export async function generateAndSaveGatewaySuggestion(
         return;
       }
 
-      // Escalation/opt-out must block an automated send exactly as they do on the official line.
-      if (convData?.escalated === true || convData?.optedOut === true || convData?.aiPaused === true) {
+      // Generation takes seconds; a moderator reply / opt-out / pause in that window must win.
+      const fresh = (await getDb().collection(CONV_COLLECTION).doc(conversationId).get()).data() ?? convData ?? {};
+      if (fresh.escalated === true || fresh.optedOut === true || fresh.aiPaused === true) {
         console.log(`[gateway-autosend] ${conversationId} is escalated/paused/opted-out — suggestion only`);
+        return;
+      }
+      // The draft answers the customer's last message; anything sent after it (a moderator from the dashboard or the
+      // phone, a campaign) already answered — a dashboard reply doesn't touch the fields the policy reads.
+      if (fresh.lastMessageDirection === 'outbound') {
+        console.log(`[gateway-autosend] ${conversationId} was answered during generation — suggestion only`);
         return;
       }
 
@@ -297,7 +304,11 @@ export async function generateAndSaveGatewaySuggestion(
       const { saveGatewayOutboundMessage } = await import('./save');
       let providerMessageId: string | null = null;
       try {
-        if (!(await canAiAutoReply({ conversationId, collection: 'gateway_conversations', brand: brandId, conversation: convData || {}, nowMs: Date.now(), runtimeBrands })).allowed) return;
+        if (!(await canAiAutoReply({ conversationId, collection: 'gateway_conversations', brand: brandId, conversation: fresh, nowMs: Date.now(), runtimeBrands })).allowed) return;
+        // A human reply after delivery clears this normally; a failed mirror must not lose the hand-off.
+        if (!hasBuiltInBrain(brandId) && result.suggestedAction === 'escalate') {
+          await getDb().collection(CONV_COLLECTION).doc(conversationId).set({ escalated: true, escalatedAt: Timestamp.now(), escalationReason: 'brand_ai:' + (result.escalateReason || 'unknown_info') }, { merge: true });
+        }
         providerMessageId = await sendWahaText(channelNumberId, address, result.reply);
       } catch (sendErr) {
         await recordGatewayAutoSendFailure(channelNumberId);
@@ -317,9 +328,6 @@ export async function generateAndSaveGatewaySuggestion(
         sentBy: 'ai-gateway',
         sentByName: 'AI',
       });
-      if (!hasBuiltInBrain(brandId) && result.suggestedAction === 'escalate') {
-        await getDb().collection(CONV_COLLECTION).doc(conversationId).set({ escalated: true, escalatedAt: Timestamp.now(), escalationReason: 'brand_ai:' + (result.escalateReason || 'unknown_info') }, { merge: true });
-      }
       await recordGatewayAutoSend(channelNumberId, conversationId);
       console.log(`[gateway-autosend] auto-sent on ${channelNumberId} for ${conversationId}`);
     } catch (autoErr) {

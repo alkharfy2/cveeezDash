@@ -9,6 +9,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: Request, context: { params: Promise<{ brandId: string }> }) {
   const actor = await requireCapability(request, 'brands.manage');
   if (actor instanceof NextResponse) return actor;
+  if (actor.role !== 'admin') return NextResponse.json({ error: 'للمدير فقط' }, { status: 403 });
   const id = (await context.params).brandId;
   const brand = (await getBrandRegistry()).find(b => b.id === id);
   if (!brand) return NextResponse.json({ error: 'البراند غير موجود' }, { status: 404 });

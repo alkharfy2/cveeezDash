@@ -4,7 +4,6 @@ import { useParams } from 'next/navigation';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
 import type { Brand } from '@/lib/brands/registry';
-import { toBrandEditPayload } from '@/lib/brands/mutations';
 import { BrandTeamPanel } from '@/components/brands/brand-team-panel';
 import { Section, StateViews, StatusBadge } from '@/components/ds';
 import { Unauthorized } from '@/components/ds/unauthorized';
@@ -31,7 +30,7 @@ export default function BrandChannelsPage() {
     if (!brand || busy) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      const data = toBrandEditPayload(brand, resetReplies ? { whoReplies: 'all' } : { channels: selected });
+      const data = resetReplies ? { whoReplies: 'all' as const } : { channels: selected };
       const r = await apiFetch('/api/brands', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: brandId, action: 'edit', data }) });
       const d = await r.json(); if (!r.ok) throw new Error(d.error);
       const next = { ...brand, ...data }; setBrand(next);

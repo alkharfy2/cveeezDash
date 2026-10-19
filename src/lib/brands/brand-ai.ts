@@ -7,7 +7,7 @@ import { brandTracksStock, type Brand } from './registry';
 import { hasBuiltInBrain, liveOffers, memoryIsFilled } from './knowledge';
 import { loadBrandKnowledge } from './knowledge-store';
 import { collectAllowedNumbers, validateBrandReply, type BrandGuardResult } from './brand-ai-guard';
-import { readBrandAiCache, writeBrandAiCache } from './brand-ai-cache';
+import { brandAiCacheVersion, readBrandAiCache, writeBrandAiCache } from './brand-ai-cache';
 export { invalidateBrandAiContext } from './brand-ai-cache';
 
 export function buildCatalogLines(items: CatalogItem[], opts: { stockByItem?: Map<string, number>; labels?: Map<string, string> } = {}): string {
@@ -28,6 +28,7 @@ export function buildCatalogLines(items: CatalogItem[], opts: { stockByItem?: Ma
 export async function loadBrandAiContext(brandId: string, brand: Brand, opts: { fresh?: boolean; db?: Firestore } = {}) {
   const hit = opts.fresh ? undefined : readBrandAiCache<BrandAiContext>(brandId);
   if (hit) return hit;
+  const version = brandAiCacheVersion(brandId);
   const db = opts.db ?? getAdminDb();
   const { memory, offers } = await loadBrandKnowledge(db, brandId);
   let items: CatalogItem[] = [];
@@ -38,7 +39,8 @@ export async function loadBrandAiContext(brandId: string, brand: Brand, opts: { 
     const [snapshot, template, stock] = await Promise.all([
       db.collection('brand_catalog').doc(brandId).collection('items').limit(300).get(),
       loadBrandAttributes(brandId),
-      brandTracksStock(brand) ? db.collection('inventory').where('brandId', '==', brandId).get() : undefined,
+      // Bound context reads even when the brand has a large stock history.
+      brandTracksStock(brand) ? db.collection('inventory').where('brandId', '==', brandId).limit(1000).get() : undefined,
     ]);
     items = snapshot.docs.map(d => normalizeCatalogItem({ ...d.data(), id: d.id }) as CatalogItem).filter(i => i.active && !i.archivedAt && i.price > 0);
     for (const property of [...template.attributes, ...template.units]) labels.set(property.id, property.label);
@@ -51,7 +53,7 @@ export async function loadBrandAiContext(brandId: string, brand: Brand, opts: { 
   const offersText = live.map(o => `- ${o.title}: ${o.text}${o.price !== null ? ` — ${o.price} ج` : ''}${o.validUntil ? ` (لحد ${o.validUntil})` : ''}`).join('\n');
   const numbers = collectAllowedNumbers([memory.about, memory.tone, memory.shippingPayment, ...memory.faqs.map(f => f.a), ...live.map(o => o.text)]);
   const context = { ready: memoryIsFilled(memory), memory, catalogText: buildCatalogLines(items, { labels, stockByItem }), offersText, allowedPrices: [...new Set([...items.map(i => i.price), ...live.flatMap(o => o.price === null ? [] : [o.price]), ...numbers.prices])], allowedPhones: numbers.phones, catalogCount: items.length, liveOfferCount: live.length };
-  writeBrandAiCache(brandId, context);
+  writeBrandAiCache(brandId, context, version);
   return context;
 }
 type BrandAiContext = { ready: boolean; memory: import('./knowledge').BrandMemory; catalogText: string; offersText: string; allowedPrices: number[]; allowedPhones: string[]; catalogCount: number; liveOfferCount: number };

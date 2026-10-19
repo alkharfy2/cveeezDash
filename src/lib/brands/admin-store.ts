@@ -12,8 +12,13 @@ export async function mutateBrand(db: Firestore, actor: { uid: string; role: str
     const old = snap.exists ? normalizeBrand(id, snap.data()) : FALLBACK_BRANDS.find(b => b.id === id);
     const at = new Date().toISOString();
     const patch = planBrandMutation(actor.role, input.action, old, input.data, input.reason || '', at);
+    // The settings page promises this: items of the old kind would no longer pass catalog validation.
+    if ('kind' in patch && patch.kind && old && patch.kind !== old.kind) {
+      const items = await tx.get(db.collection('brand_catalog').doc(id).collection('items').where('kind', '==', old.kind).limit(50));
+      if (items.docs.some(d => !d.data().archivedAt)) throw new Error('الكتالوج فيه أصناف من النوع الحالي — أرشفها الأول قبل تغيير النوع');
+    }
     const beforeChannels = old?.channels || [];
-    const afterChannels = 'channels' in patch ? patch.channels : beforeChannels;
+    const afterChannels = 'channels' in patch ? patch.channels ?? beforeChannels : beforeChannels;
     const bindings: { ref: FirebaseFirestore.DocumentReference; brandId: string }[] = [];
     const pagesRef = db.collection('messenger_meta').doc('pages');
     const pageSnap = await tx.get(pagesRef);
@@ -51,7 +56,8 @@ export async function mutateBrand(db: Firestore, actor: { uid: string; role: str
     }
     for (const b of bindings) tx.update(b.ref, { brandId: b.brandId });
     if (affected.some(c => c.type === 'messenger')) tx.set(pagesRef, { extra }, { merge: true });
-    tx.set(ref, { ...(snap.exists ? {} : normalizeBrand(id)), ...patch, updatedAt: at, updatedBy: actor.uid, ...(old ? {} : { createdAt: at, createdBy: actor.uid }) }, { merge: true });
+    // A seed brand edited for the first time keeps its seed (label, channels…) under a partial patch.
+    tx.set(ref, { ...(snap.exists ? {} : old ?? normalizeBrand(id)), ...patch, updatedAt: at, updatedBy: actor.uid, ...(old ? {} : { createdAt: at, createdBy: actor.uid }) }, { merge: true });
     tx.create(db.collection('audit_log').doc(), { action: 'brands.' + input.action, actorUid: actor.uid, actorName: actor.name, targetCollection: 'gateway_brands', targetId: id, before: old || null, after: patch, reason: input.reason || null, at });
   });
   invalidateBrandRegistry();

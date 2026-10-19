@@ -10,7 +10,7 @@ export const brandEditSchema = z.object({
   aiEnabled: z.boolean().optional(), autoSendEnabled: z.boolean().optional(), hasInventory: z.boolean().optional(),
 });
 export type BrandEditPayload = z.infer<typeof brandEditSchema>;
-/** A full `edit` payload from a loaded brand + the fields a screen changed (the API replaces the editable set). */
+/** A full payload for adding a brand from a draft. Edits send only the screen's fields. */
 export function toBrandEditPayload(brand: Brand, patch: Partial<BrandEditPayload> = {}): BrandEditPayload {
   const next = { ...brand, ...patch };
   return {
@@ -32,5 +32,7 @@ export function planBrandMutation(role: string, action: string, old: Brand | und
   if (action !== 'add' && action !== 'edit') throw new Error('إجراء غير صحيح');
   if (action === 'add' && old) throw new Error('البراند موجود');
   if (action === 'edit' && !old) throw new Error('البراند غير موجود');
-  return { ...brandEditSchema.parse(raw), ...(action === 'add' ? { status: 'active' as const } : {}) };
+  if (action === 'add') return { ...brandEditSchema.parse(raw), status: 'active' as const };
+  const patch = brandEditSchema.partial().parse(raw);
+  return { ...patch, ...(patch.features ? { features: { ...(old?.features ?? {}), ...patch.features } } : {}) };
 }

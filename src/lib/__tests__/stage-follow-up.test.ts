@@ -68,6 +68,9 @@ assert.equal(!stopped.send && stopped.reason, 'customer_replied'); assert.equal(
 assert.equal((r => !r.send && r.reason)(nextFollowUp(thinking({ lastMessageAt: T0 + 30 * H, lastInboundAt: T0 + 29 * H, lastMessageDirection: 'inbound', stageFollowUp: sent1 }), on, T0 + 43 * H)), 'customer_waiting');
 assert.equal((r => !r.send && r.reason)(nextFollowUp(thinking({ lastMessageAt: T0 + 30 * H, lastInboundAt: T0 + 11 * H, stageFollowUp: sent1 }), { ...on, onReply: 'stop' }, T0 + 43 * H)), false, 'moderator messages still restart');
 assert.equal((r => !r.send && r.reason)(nextFollowUp(thinking({ lastMessageAt: T0 + 30 * H, lastInboundAt: sent1.lastSentAt - 5_000, stageFollowUp: sent1 }), { ...on, onReply: 'stop' }, T0 + 43 * H)), 'customer_replied', 'a reply that landed while the reminder was in flight stops it');
+const longSend = { ...sent1, sendStartedAt: sent1.lastSentAt - 90_000 };
+assert.equal((r => !r.send && r.reason)(nextFollowUp(thinking({ lastMessageAt: longSend.lastSentAt, lastInboundAt: longSend.sendStartedAt + 40_000, stageFollowUp: longSend }), { ...on, onReply: 'stop' }, T0 + 43 * H)), 'customer_replied', 'a long send uses its actual start, not the legacy 30-second window');
+assert.equal((r => r.send && r.state.sendStartedAt)(nextFollowUp(thinking({ lastMessageAt: longSend.lastSentAt, stageFollowUp: longSend }), on, T0 + 43 * H)), longSend.sendStartedAt, 'state reader preserves send start');
 for (const flag of [{ aiPaused: true }, { escalated: true }]) { const d = nextFollowUp(thinking({ ...flag, stageFollowUp: sent1 }), on, T0 + 43 * H); assert.equal(!d.send && d.reason, 'paused_or_escalated'); assert.equal(!d.send && d.dueAt, T0 + 49 * H, 'rechecked later, not dropped'); }
 const offer = brandOfferSchema.parse({ id: 'abcd1234', title: 'عرض', text: 'خصم ليك يا {الاسم}' });
 const image = { url: 'https://example.com/new.png', fileName: 'new.png', mimeType: 'image/png' };
@@ -139,6 +142,8 @@ function deps(db: Firestore, over: Partial<RunDeps> = {}) {
 }
 
 async function main() {
+  const realNow = Date.now; Date.now = () => T0 + 13 * H;
+  try {
   // Every brand OFF → the run reads the brands collection and nothing else.
   const off = fakeDb(seed({ followUp: DEFAULT_STAGE_FOLLOW_UP }));
   const r0 = await runStageFollowUps(deps(off.db).d);
@@ -157,6 +162,7 @@ async function main() {
   assert.equal(a.saved[0].sentBy, FOLLOW_UP_SENDER); assert.equal(a.saved[0].automated, true);
   const after = live.store.get(CONV)!;
   assert.equal((after.stageFollowUp as { sent: number }).sent, 1);
+  assert.equal((after.stageFollowUp as { sendStartedAt: number }).sendStartedAt, a.d.now);
   assert.ok(Number(after[DUE_FIELD]) >= T0 + 24 * H, 'next due is step 2');
   assert.equal(live.store.get('cron_locks/stage-follow-up')!.until, 0, 'lock released');
   // The same run again: nothing is due → no second send.
@@ -174,13 +180,24 @@ async function main() {
   await runStageFollowUps(c.d);
   assert.equal(c.sent.length, 0); assert.equal(capped.store.get(CONV)![DUE_FIELD], 0);
 
+  const moved = fakeDb({ ...seed({ followUp: on }), 'gateway_sessions/s1': { status: 'WORKING', brandId: 'other-brand' } });
+  let movedSlots = 0;
+  const mv = deps(moved.db, { claimSlot: async () => { movedSlots++; return { allowed: true, reason: 'ok' }; } });
+  assert.equal((await runStageFollowUps(mv.d)).skipped.number_moved_brand, 1); assert.equal(mv.sent.length, 0); assert.equal(movedSlots, 0); assert.equal(moved.store.get(CONV)![DUE_FIELD], null);
+
+  // The opt-out lands while the attachment is loading, after the scan snapshot.
+  const opted = fakeDb(seed({ followUp: { ...on, steps: [offerStep] } }));
+  let optedSlots = 0;
+  const opt = deps(opted.db, { loadOffers: async () => { opted.store.set(CONV, { ...opted.store.get(CONV)!, optedOut: true }); return [offer]; }, claimSlot: async () => { optedSlots++; return { allowed: true, reason: 'ok' }; } });
+  assert.equal((await runStageFollowUps(opt.d)).skipped.changed_before_send_opted_out, 1); assert.equal(opt.sent.length, 0); assert.equal(optedSlots, 0); assert.equal(opted.store.get(CONV)![DUE_FIELD], null);
+
   // Number offline → skipped without touching the customer's failure count.
   const down = fakeDb(seed({ followUp: on }));
   await runStageFollowUps(deps(down.db, { sendText: async () => { throw new Error('session status SCAN_QR_CODE'); } }).d);
   assert.equal(down.store.get(CONV)!.stageFollowUp, undefined);
   // Customer-side failure twice → the sequence ends (due null).
   const blocked = fakeDb(seed({ followUp: on }));
-  const fail = deps(blocked.db, { sendText: async () => { throw new Error('HTTP 500'); } });
+  const fail = deps(blocked.db, { sendText: async () => { throw new Error('/api/sendText failed: HTTP 500'); } });
   await runStageFollowUps(fail.d);
   assert.equal((blocked.store.get(CONV)!.stageFollowUp as { failures: number }).failures, 1);
   blocked.store.set(CONV, { ...blocked.store.get(CONV)!, [DUE_FIELD]: 0 });
@@ -228,16 +245,36 @@ async function main() {
   const fallbackDb = fakeDb(seed({ followUp: imageConfig }));
   const fallback = deps(fallbackDb.db, { loadFolderImages: async () => [image], sendImage: async () => { attempts++; throw new Error('/api/sendImage failed: HTTP 500 — getter id'); } });
   await runStageFollowUps(fallback.d); assert.equal(attempts, 1); assert.equal(fallback.sent.length, 1); assert.equal(fallback.saved[0].mediaType, undefined);
-  // A timeout may have delivered the image: no second (text) send, the step is retried later like any failure.
+  // A timeout may have delivered the image: advance without a mirror or a duplicate next run.
   const timeoutDb = fakeDb(seed({ followUp: imageConfig }));
-  const timedOut = deps(timeoutDb.db, { loadFolderImages: async () => [image], sendImage: async () => { throw Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }); } });
-  assert.equal((await runStageFollowUps(timedOut.d)).failed, 1); assert.equal(timedOut.sent.length, 0, 'no text after an ambiguous image failure');
+  let timeoutAttempts = 0, failedCalls = 0;
+  const timedOut = deps(timeoutDb.db, { loadFolderImages: async () => [image], sendImage: async () => { timeoutAttempts++; throw Object.assign(new Error('This operation was aborted'), { name: 'AbortError' }); }, onFailed: async () => { failedCalls++; } });
+  const ambiguous = await runStageFollowUps(timedOut.d);
+  assert.equal(ambiguous.failed, 0); assert.equal(ambiguous.sent, 0); assert.equal(ambiguous.skipped.send_ambiguous, 1); assert.equal(failedCalls, 1);
+  assert.equal(timedOut.sent.length, 0); assert.equal(timedOut.saved.length, 0);
+  assert.deepEqual(timeoutDb.store.get(CONV)!.stageFollowUp, { anchorMs: T0, sent: 1, lastSentAt: timedOut.d.now + 2 * 60_000, sendStartedAt: timedOut.d.now, failures: 0, done: true });
+  await runStageFollowUps(timedOut.d); assert.equal(timeoutAttempts, 1); assert.equal(timedOut.saved.length, 0);
+  // WAHA delivered 35 s after we gave up: its echo must not read as a moderator message and restart at step 1.
+  const echoed: Record<string, unknown> = { ...timeoutDb.store.get(CONV)!, lastMessageAt: { seconds: (timedOut.d.now + 35_000) / 1000 } };
+  const twoSteps = { ...on, steps: [on.steps[0], { ...on.steps[0], afterHours: on.steps[0].afterHours + 24 }] };
+  const afterEcho = nextFollowUp({ ...echoed, stageFollowUp: { ...(echoed.stageFollowUp as object), done: false } } as never, twoSteps, timedOut.d.now + 60_000);
+  assert.equal(!afterEcho.send && afterEcho.state?.sent, 1, 'late echo keeps progress');
+  for (const error of [new Error('connect ECONNREFUSED'), Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED' } }), new Error('WAHA_BASE_URL / WAHA_API_KEY not configured')]) {
+    const refusedDb = fakeDb(seed({ followUp: imageConfig })); let refusedAttempts = 0;
+    const refused = deps(refusedDb.db, { loadFolderImages: async () => [image], sendImage: async () => { refusedAttempts++; throw error; } });
+    assert.equal((await runStageFollowUps(refused.d)).failed, 1); assert.equal(refusedDb.store.get(CONV)![DUE_FIELD], refused.d.now + H);
+    assert.equal((refusedDb.store.get(CONV)!.stageFollowUp as { failures: number }).failures, 1); assert.equal(refused.sent.length, 0); assert.equal(refused.saved.length, 0);
+    await runStageFollowUps(refused.d); assert.equal(refusedAttempts, 1, 'wait for retry time');
+    refused.d.now += H; Date.now = () => refused.d.now;
+    assert.equal((await runStageFollowUps(refused.d)).failed, 1); assert.equal(refusedAttempts, 2, 'definite non-delivery retries later');
+    Date.now = () => T0 + 13 * H;
+  }
   const imageDown = fakeDb(seed({ followUp: imageConfig }));
   const downPhoto = deps(imageDown.db, { loadFolderImages: async () => [image], sendImage: async () => { throw new Error('SCAN_QR'); } });
   await runStageFollowUps(downPhoto.d); assert.equal(downPhoto.sent.length, 0); assert.equal(imageDown.store.get(CONV)!.stageFollowUp, undefined);
   const bothFailDb = fakeDb(seed({ followUp: imageConfig }));
   let textFailures = 0;
-  const bothFail = deps(bothFailDb.db, { loadFolderImages: async () => [image], sendImage: async () => { throw new Error('/api/sendImage failed: HTTP 500'); }, sendText: async () => { textFailures++; throw new Error('text error'); } });
+  const bothFail = deps(bothFailDb.db, { loadFolderImages: async () => [image], sendImage: async () => { throw new Error('/api/sendImage failed: HTTP 500'); }, sendText: async () => { textFailures++; throw new Error('/api/sendText failed: HTTP 500'); } });
   assert.equal((await runStageFollowUps(bothFail.d)).failed, 1); assert.equal(textFailures, 1);
   assert.equal((bothFailDb.store.get(CONV)!.stageFollowUp as { failures: number }).failures, 1);
   const noImageDb = fakeDb(seed({ followUp: imageConfig }));
@@ -266,5 +303,6 @@ async function main() {
   await runStageFollowUps(deps(folderShared.db, { loadFolderImages: async () => { folderLoads++; return [image]; } }).d);
   assert.equal(folderLoads, 1);
   console.log('✓ «بيفكر» follow-ups: ships OFF, legacy/sold/opted-out/waiting never reminded, spacing never bursts, one run at a time, failures end it, automation never counts as a moderator');
+  } finally { Date.now = realNow; }
 }
 main().catch(e => { console.error(e); process.exit(1); });

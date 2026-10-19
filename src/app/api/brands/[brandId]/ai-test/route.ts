@@ -11,6 +11,7 @@ const schema = z.object({ message: z.string().trim().min(1).max(1000), history: 
 export async function POST(request: Request, context: { params: Promise<{ brandId: string }> }) {
   const actor = await requireCapability(request, 'brands.manage');
   if (actor instanceof NextResponse) return actor;
+  if (actor.role !== 'admin') return NextResponse.json({ error: 'للمدير فقط' }, { status: 403 });
   const limited = rateLimit('brand-ai-test:' + actor.uid, { maxRequests: 20, windowMs: 60_000 });
   if (limited) return limited;
   const input = schema.safeParse(await request.json().catch(() => null));

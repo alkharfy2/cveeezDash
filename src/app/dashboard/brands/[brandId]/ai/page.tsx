@@ -10,7 +10,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import type { Brand } from '@/lib/brands/registry';
-import { toBrandEditPayload } from '@/lib/brands/mutations';
 import { EMPTY_BRAND_MEMORY, hasBuiltInBrain, memoryIsFilled, type BrandMemory } from '@/lib/brands/knowledge';
 import type { BrandAiResult } from '@/lib/brands/brand-ai';
 
@@ -78,8 +77,9 @@ export default function BrandAiPage() {
         {mode !== 'off' && !builtIn && !memoryIsFilled(memory) && <p role="status" className="mt-3 text-sm text-warning">الـAI هيفضل ساكت لحد ما «نبذة عن البراند» يبقى فيها 20 حرف على الأقل.</p>}
         <Button className="mt-3" disabled={busy} onClick={() => void run(async () => {
           const aiEnabled = mode !== 'off'; const autoSendEnabled = mode === 'night';
-          await call('/api/brands', { id: brandId, action: 'edit', data: toBrandEditPayload(brand, { aiEnabled, autoSendEnabled, features: { ...brand.features, aiSuggestions: aiEnabled } }) });
-          setBrand({ ...brand, aiEnabled, autoSendEnabled, features: { ...brand.features, aiSuggestions: aiEnabled } });
+          const data = { aiEnabled, autoSendEnabled, features: { aiSuggestions: aiEnabled } };
+          await call('/api/brands', { id: brandId, action: 'edit', data });
+          setBrand({ ...brand, ...data, features: { ...brand.features, ...data.features } });
         }, 'اتحفظ وضع التشغيل')}>حفظ التشغيل</Button>
       </Section>
       {builtIn ? <Section title="مخ البراند"><p className="text-sm">البراند ده مخّه جاهز بأسعاره وباقاته. تعليماته الإضافية موجودة في <Link className="underline" href="/dashboard/whatsapp/settings">إعدادات الواتساب</Link>.</p></Section> : <>

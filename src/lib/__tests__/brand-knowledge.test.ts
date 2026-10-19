@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { brandMemorySchema, brandOfferSchema, normalizeBrandKnowledge, isOfferLive, liveOffers, memoryIsFilled, newOfferId, hasBuiltInBrain, cairoYmd, EMPTY_BRAND_MEMORY } from '../brands/knowledge';
-import { toBrandEditPayload, brandEditSchema } from '../brands/mutations';
+import { toBrandEditPayload, brandEditSchema, planBrandMutation } from '../brands/mutations';
 import { normalizeBrand, brandTracksStock } from '../brands/registry';
 
 // ── memory ──
@@ -43,6 +43,10 @@ const payload = toBrandEditPayload(makkah, { autoSendEnabled: true });
 assert.equal(brandEditSchema.parse(payload).autoSendEnabled, true, 'payload passes the API schema');
 assert.equal('hasInventory' in payload, false, 'absent stays absent (default = product tracks stock)');
 assert.equal(toBrandEditPayload(makkah, { hasInventory: false }).hasInventory, false);
+assert.deepEqual(planBrandMutation('admin', 'edit', makkah, { color: '#123456' }, '', ''), { color: '#123456' }, 'partial edits only return touched fields');
+assert.deepEqual(planBrandMutation('admin', 'edit', makkah, { features: { aiSuggestions: true } }, '', ''), { features: { ...makkah.features, aiSuggestions: true } }, 'feature patches preserve other flags');
+assert.throws(() => planBrandMutation('admin', 'add', undefined, { color: '#123456' }, '', ''), 'add still requires the full payload');
+assert.equal(planBrandMutation('admin', 'add', undefined, payload, '', '').status, 'active');
 assert.equal(brandTracksStock(makkah), true);
 assert.equal(brandTracksStock({ kind: 'product', hasInventory: false }), false);
 assert.equal(brandTracksStock({ kind: 'service', hasInventory: true }), false, 'services never count stock');

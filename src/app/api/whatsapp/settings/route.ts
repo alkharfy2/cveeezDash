@@ -129,7 +129,9 @@ export async function PATCH(request: NextRequest) {
           if (!Object.keys(updates).length) continue;
           const brand = registry.find(b => b.id === id);
           if (!brand) continue;
-          await mutateBrand(getAdminDb(), op, { id, action: 'edit', data: { ...brand, ...updates, features: { ...brand.features, ...(typeof flags.aiEnabled === 'boolean' ? { aiSuggestions: flags.aiEnabled } : {}) } } });
+          // Only the toggled flags: edits are partial (a stale full copy would revert channels/features saved elsewhere),
+          // and mutateBrand seeds a missing doc from the code seed.
+          await mutateBrand(getAdminDb(), op, { id, action: 'edit', data: { ...updates, ...(typeof flags.aiEnabled === 'boolean' ? { features: { aiSuggestions: flags.aiEnabled } } : {}) } });
         }
       };
     }

@@ -4,7 +4,6 @@ import { useParams } from 'next/navigation';
 import { useUser } from '@/firebase';
 import { apiFetch } from '@/lib/api-client';
 import { type Brand, brandTracksStock } from '@/lib/brands/registry';
-import { toBrandEditPayload } from '@/lib/brands/mutations';
 import { Section, StateViews } from '@/components/ds';
 import { Unauthorized } from '@/components/ds/unauthorized';
 import { Button } from '@/components/ui/button';
@@ -25,10 +24,10 @@ export default function BrandSettingsPage() {
     if (!brand || !draft || busy) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      const data = toBrandEditPayload(brand, { label: draft.label, color: draft.color, logo: draft.logo || '', kind: draft.kind, hasInventory: draft.hasInventory, defaultDepositPercent: draft.defaultDepositPercent, serviceLines: lines.split(/[,،]/).map(s => s.trim()).filter(Boolean), features: draft.features });
+      const data = { label: draft.label, color: draft.color, logo: draft.logo || '', kind: draft.kind, ...(typeof draft.hasInventory === 'boolean' ? { hasInventory: draft.hasInventory } : {}), defaultDepositPercent: draft.defaultDepositPercent, serviceLines: lines.split(/[,،]/).map(s => s.trim()).filter(Boolean), features: { quickReplies: draft.features.quickReplies, mediaLibrary: draft.features.mediaLibrary, registerSale: draft.features.registerSale } };
       const r = await apiFetch('/api/brands', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: brandId, action, ...(action === 'edit' ? { data } : { reason }) }) });
       const d = await r.json(); if (!r.ok) throw new Error(d.error);
-      if (action === 'edit') { const next = { ...brand, ...data }; setBrand(next); setDraft(next); }
+      if (action === 'edit') { const next = { ...brand, ...data, features: { ...brand.features, ...data.features } }; setBrand(next); setDraft(next); }
       else { const status = action === 'stop' ? 'stopped' : 'active'; setBrand({ ...brand, status }); setDraft({ ...draft, status }); setReason(''); }
       setNotice('اتحفظت التغييرات');
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }

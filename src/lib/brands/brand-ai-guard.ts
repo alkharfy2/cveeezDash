@@ -1,28 +1,43 @@
 import { FORBIDDEN_PHRASES, QUALITY_BLOCK_PATTERNS, toAsciiDigits } from '../hallucination-guard';
 
-// Egyptian mobile, local (010…) or international (+20 10… / 0020 10…), tolerant of spaces/dashes.
-const mobile = /(?<![\d+])(?:(?:\+|00)[\s-]*2[\s-]*0[\s-]*|0[\s-]*)1[\s-]*[0125](?:[\s-]*\d){8}(?!\d)/g;
+// Mobile and landline formats share extraction and stripping so phones never become prices. Mobiles (01[0125] + 8)
+// accept dot/slash separators and a bare «20» (wa.me links). Landlines need a leading 0 or an explicit +20/0020 and
+// only space/dash separators — a bare «20…» or slashed groups are years, dates, sizes or order numbers.
+const phone = /(?<![\d+])(?:(?:(?:\+|00)?[\s.\/-]*2[\s.\/-]*0[\s.\/-]*|0[\s.\/-]*)1[\s.\/-]*[0125](?:[\s.\/-]*\d){8}|(?:(?:\+|00)[\s-]*2[\s-]*0[\s-]*|0[\s-]*)[2-9](?:[\s-]*\d){7,8})(?!\d)/g;
 const number = '\\d+(?:\\.\\d+)?';
 const letter = '\\u0621-\\u064a';
-const UNIT_AFTER = new RegExp(`^\\s*(?:قطعة|قطع|حبة|يوم|أيام|ساعة|ساعات|%|كيلو|متر)(?![${letter}])`);
+const UNIT_AFTER = new RegExp(`^\\s*(?:قطعة|قطع|حبة|يوم|أيام|ساعة|ساعات|%|كيلو|متر|شهر|شهور|أشهر|اشهر|سنة|سنه|سنين|سنوات|أسبوع|اسبوع|أسابيع|اسابيع|لون|ألوان|الوان|مقاس|مقاسات|دقيقة|دقايق|دقائق|مرة|مرات|مره|قطعه|حبه|جرام|جم|لتر|سم|مم|كجم|علبة|عبوة|كرتونة|دستة|نجوم|نجمة)(?![${letter}])`);
+const currency = `(?:جنيهات|جنيه|جنية|ج\\.م|EGP|LE|ج(?![${letter}]))`;
+const numberWords = 'واحد|اتنين|اثنين|تلاتة|ثلاثة|اربعة|أربعة|خمسة|ستة|سبعة|تمانية|ثمانية|تسعة|عشرة|عشرين|تلاتين|ثلاثين|اربعين|أربعين|خمسين|ستين|سبعين|تمانين|ثمانين|تسعين|مية|ميه|مائة|مئة|ميت|ميتين|مئتين|تلتمية|ثلاثمائة|ربعمية|أربعمائة|خمسمية|خمسمائة|ستمية|ستمائة|سبعمية|سبعمائة|تمنمية|ثمانمائة|تسعمية|تسعمائة|ألف|الف|آلاف|الاف|ألفين|الفين';
+const WORD_PRICE = new RegExp(`(?<![${letter}])(?:بـ?\\s*)?(?:${numberWords})(?:\\s*و\\s*(?:${numberWords}))*\\s*${currency}(?![${letter}])`, 'gi');
 /** Every way a reply can state an amount: «450 ج», «EGP 450», «السعر 450», «بـ450». */
 const PRICE_FORMS = [
-  new RegExp(`(?<![\\d.])(${number})\\s*(?:جنيه|جنيهات|ج\\.م|EGP|LE|ج(?![${letter}]))`, 'gi'),
+  new RegExp(`(?<![\\d.])(${number})\\s*${currency}`, 'gi'),
   new RegExp(`(?:EGP|LE|ج\\.م|جنيه)\\s*:?\\s*(${number})(?![\\d.])`, 'gi'),
   new RegExp(`(?<![${letter}])(?:ال)?سعر[${letter}]*\\s*(?:هو|هي|:)?\\s*(?:بـ?\\s*)?(${number})(?![\\d.])`, 'g'),
   // «بـ» only as its own prefix — a word that merely ends in ب («أسلوب 10 دقايق») is not a price.
   new RegExp(`(?<![${letter}])بـ?\\s*(${number})(?![\\d.])`, 'g'),
+  // A range «100-150 جنيه»: the first end is a price too. No «/» — «مقاس 42 / 450 جنيه» is a size and a price.
+  new RegExp(`(?<![\\d.])(${number})\\s*(?:-|–|لـ?|ل|إلى|الى|و|أو|او)\\s*${number}\\s*${currency}`, 'gi'),
 ];
 
 function normalize(text: string): string {
-  return toAsciiDigits(text).replace(/٪/g, '%').replace(/(?<=\d)[,٬.](?=\d{3}(?:\D|$))/g, '');
+  const thousand = `(?:ألف|الف|آلاف|الاف|الآف)(?![${letter}])`;
+  return toAsciiDigits(text).replace(/٪/g, '%').replace(/(?<=\d)[,٬.](?=\d{3}(?:\D|$))/g, '')
+    // Whole amounts first: «3 آلاف و500» is 3500 (not an allowed 3000 plus an allowed 500), and «3-5 آلاف» is 3000–5000.
+    .replace(new RegExp(`(${number})\\s*${thousand}\\s*و\\s*(\\d{1,3})(?![\\d.])`, 'g'), (_, n: string, rest: string) => String(Number(n) * 1000 + Number(rest)))
+    .replace(new RegExp(`(?<![\\d.])(${number})(\\s*(?:-|–|لـ?|ل|إلى|الى|أو|او)\\s*)(${number})\\s*${thousand}`, 'g'), (_, a: string, sep: string, b: string) => `${Number(a) * 1000}${sep}${Number(b) * 1000}`)
+    .replace(new RegExp(`(${number})\\s*${thousand}`, 'g'), (_, n: string) => String(Number(n) * 1000))
+    .replace(new RegExp(`(?<![${letter}])(?:ألفين|الفين)(?=\\s*${currency})`, 'gi'), '2000')
+    .replace(new RegExp(`(?<![${letter}])(?:ألف|الف)(?=\\s*${currency})`, 'gi'), '1000');
 }
-/** The same subscriber written as 01145166166, +20 114 516 6166 or 00201145166166 → 01145166166. */
+/** Strip only the country prefix so mobiles and shorter landlines retain the same local form. */
 function canonicalPhone(raw: string): string {
-  return '0' + raw.replace(/\D/g, '').slice(-10);
+  const digits = raw.replace(/\D/g, '');
+  return digits.startsWith('0020') ? '0' + digits.slice(4) : digits.startsWith('20') ? '0' + digits.slice(2) : digits;
 }
 function phonesIn(text: string): string[] {
-  return [...toAsciiDigits(text).matchAll(mobile)].map(m => canonicalPhone(m[0]));
+  return [...toAsciiDigits(text).matchAll(phone)].map(m => canonicalPhone(m[0]));
 }
 function pricesIn(ascii: string): number[] {
   const found: number[] = [];
@@ -45,7 +60,7 @@ export function collectAllowedNumbers(texts: string[]): { prices: number[]; phon
   for (const text of texts) {
     for (const phone of phonesIn(text)) phones.add(phone);
     // Phone digits are not amounts: drop them before looking for prices.
-    for (const price of pricesIn(normalize(toAsciiDigits(text).replace(mobile, ' ')))) prices.add(price);
+    for (const price of pricesIn(normalize(toAsciiDigits(text).replace(phone, ' ')))) prices.add(price);
   }
   return { prices: [...prices], phones: [...phones] };
 }
@@ -63,7 +78,9 @@ export function validateBrandReply(reply: string, opts: { allowedPrices: number[
   for (const phrase of genericClaims) if (ascii.toLowerCase().includes(phrase)) return { ok: false, reason: 'forbidden_claim', flagged: phrase };
   const allowedPhones = new Set(opts.allowedPhones.map(canonicalPhone));
   for (const phone of phonesIn(reply)) if (!allowedPhones.has(phone)) return { ok: false, reason: 'phone_not_allowed', flagged: phone };
-  const withoutPhones = normalize(toAsciiDigits(reply).replace(mobile, ' '));
+  const withoutPhones = normalize(toAsciiDigits(reply).replace(phone, ' '));
+  const wordPrice = [...withoutPhones.matchAll(WORD_PRICE)][0];
+  if (wordPrice) return { ok: false, reason: 'price_not_allowed', flagged: wordPrice[0] };
   for (const price of pricesIn(withoutPhones)) if (!opts.allowedPrices.includes(price)) return { ok: false, reason: 'price_not_allowed', flagged: String(price) };
   return { ok: true };
 }

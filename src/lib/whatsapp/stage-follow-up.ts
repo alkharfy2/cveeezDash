@@ -75,7 +75,7 @@ export function renderFollowUpText(text: string, clientName: unknown): string {
 }
 
 /** Per-conversation progress, stored on the conversation as `stageFollowUp`. */
-export interface FollowUpState { anchorMs: number; sent: number; lastSentAt: number; failures: number; done: boolean }
+export interface FollowUpState { anchorMs: number; sent: number; lastSentAt: number; sendStartedAt?: number; failures: number; done: boolean }
 
 type Conv = {
   stageOverride?: unknown; stageSource?: unknown; optedOut?: unknown; ownerLocked?: unknown;
@@ -90,7 +90,7 @@ function ms(v: unknown): number {
   return typeof t?.seconds === 'number' ? t.seconds * 1000 : typeof t?._seconds === 'number' ? t._seconds * 1000 : 0;
 }
 const H = 3_600_000;
-/** Longest a reminder send can take (media timeout) — a customer message inside it is a reply to that reminder. */
+/** Old states lack a send start, so keep their 30-second allowance for replies during delivery. */
 const REPLY_IN_FLIGHT_MS = 30_000;
 
 /**
@@ -124,9 +124,9 @@ export function nextFollowUp(conv: Conv, config: StageFollowUpConfig, now: numbe
   const reset = !prev || !prev.lastSentAt || lastAt > (prev.lastSentAt ?? 0) + 1000;
   const state: FollowUpState = reset
     ? { anchorMs: lastAt, sent: 0, lastSentAt: 0, failures: prev?.failures ?? 0, done: false }
-    : { anchorMs: prev.anchorMs ?? lastAt, sent: prev.sent ?? 0, lastSentAt: prev.lastSentAt ?? 0, failures: prev.failures ?? 0, done: prev.done === true };
+    : { anchorMs: prev.anchorMs ?? lastAt, sent: prev.sent ?? 0, lastSentAt: prev.lastSentAt ?? 0, ...(prev.sendStartedAt === undefined ? {} : { sendStartedAt: prev.sendStartedAt }), failures: prev.failures ?? 0, done: prev.done === true };
   // lastSentAt is written after the send returns, so a reply that landed while it was in flight counts too.
-  if (config.onReply === 'stop' && (prev?.sent ?? 0) > 0 && prev?.lastSentAt && ms(conv.lastInboundAt) > prev.lastSentAt - REPLY_IN_FLIGHT_MS) {
+  if (config.onReply === 'stop' && (prev?.sent ?? 0) > 0 && prev?.lastSentAt && ms(conv.lastInboundAt) > (prev.sendStartedAt ?? (prev.lastSentAt - REPLY_IN_FLIGHT_MS))) {
     return { send: false, reason: 'customer_replied', state: { ...state, ...prev, done: true }, dueAt: null };
   }
   if (state.failures >= 2) return { send: false, reason: 'send_failures', state, dueAt: null };

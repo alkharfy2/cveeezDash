@@ -9,6 +9,7 @@ import { loadBrandAttributes } from './attributes-store';
 import { getBrandRegistry } from '../../brands/server';
 import { ApiError, serialize, validId, type ViaConversation } from './common';
 import { brandAccess } from './brand-common';
+import { invalidateBrandAiContext } from '@/lib/brands/brand-ai-cache';
 const CATALOG_IMAGES_PER_ITEM = 12;
 export async function listCatalog(brand: string, op: Operator, all = false, via?: ViaConversation) {
   await brandAccess(brand, op, false, undefined, via);
@@ -40,10 +41,11 @@ export async function saveCatalogItem(brand: string, id: string | undefined, raw
   catch (e) { throw e instanceof ApiError ? e : new ApiError((e as Error).message); }
   try {
     // A photo folder without commerce data becomes an item under the same id; its photos stay put.
-    if (id && (raw as { adopt?: unknown })?.adopt === true) return await adoptUnifiedFolder(brand, validId(id), { ...data, images: [] }, op);
-    if (!id) return await createUnifiedItem(brand, { ...data, images: [] }, op);
+    if (id && (raw as { adopt?: unknown })?.adopt === true) { const result = await adoptUnifiedFolder(brand, validId(id), { ...data, images: [] }, op); invalidateBrandAiContext(brand); return result; }
+    if (!id) { const result = await createUnifiedItem(brand, { ...data, images: [] }, op); invalidateBrandAiContext(brand); return result; }
     const { images: _legacyImages, ...patch } = data;
     await updateUnifiedItem(brand, validId(id), patch, op);
+    invalidateBrandAiContext(brand);
     return { id };
   } catch (e) { throw e instanceof ApiError ? e : new ApiError((e as Error).message, e instanceof UnifiedCatalogError ? e.status : 400); }
 }
@@ -51,5 +53,6 @@ export async function archiveCatalogItem(brand: string, id: string, op: Operator
   await brandAccess(brand, op, 'catalog.manage');
   try { await archiveUnifiedItem(brand, validId(id), op); }
   catch (e) { throw new ApiError((e as Error).message, e instanceof UnifiedCatalogError ? e.status : 400); }
+  invalidateBrandAiContext(brand);
   return { ok: true };
 }
