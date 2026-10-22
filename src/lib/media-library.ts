@@ -1,5 +1,6 @@
-import { getFirestore, Timestamp } from 'firebase-admin/firestore';
+import { getFirestore, Timestamp, type DocumentData, type Query, type QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { getApps } from 'firebase-admin/app';
+import { SharedQueryCache } from './server/shared-query-cache';
 
 const COLLECTION = 'media_library';
 
@@ -22,6 +23,55 @@ export interface MediaLibraryItem {
   folderId?: string;
 }
 
+// NOTE (Phase-5 review #4/#5): the LOOSE views (no folderId) fetch a window then filter in memory,
+// so a very large catalog (many folder items sharing this collection) could push a brand's/official's
+// LOOSE items out of the window. Windows are raised as a mitigation. The catalog itself is unaffected
+// (folderId is an exact equality query below). Proper fix if catalogs reach 10k+: a separate
+// gateway_folder_items collection, or backfill folderId:null + a (brandScope,folderId) composite index.
+const FOLDER_WINDOW = 5000;
+const looseWindow = (scope: string) => (scope === 'global' ? 2000 : 1500);
+function viewQuery(scope: string, folderId?: string): Query {
+  const col = getFirestore().collection(COLLECTION);
+  return folderId ? col.where('folderId', '==', folderId)
+    : scope !== 'global' ? col.where('brandScope', '==', scope)
+      : col.orderBy('createdAt', 'desc');
+}
+
+// One shared listener per scope/folder per process (globalThis: the inbox picker, the AI senders and
+// MCP live in different route bundles). Every picker open used to re-read the whole 1,500–2,000-doc
+// window (~150K reads/week on the Oct-22 meter); now an open costs nothing while the view is warm and
+// uploads/archives/moves still show up immediately. Idle views close after 10 min.
+const LIVE_KEY = Symbol.for('cveeez.mediaLibrary.live');
+function liveView(scope: string, folderId?: string): SharedQueryCache<DocumentData> {
+  const g = globalThis as unknown as Record<symbol, Map<string, SharedQueryCache<DocumentData>> | undefined>;
+  const views = g[LIVE_KEY] ??= new Map();
+  const key = folderId ? 'folder:' + folderId : 'scope:' + scope;
+  let view = views.get(key);
+  if (!view) {
+    const query = viewQuery(scope, folderId).limit(folderId ? FOLDER_WINDOW : looseWindow(scope));
+    view = new SharedQueryCache<DocumentData>({ subscribe: (receive, fail) => query.onSnapshot(snap => {
+      receive(snap.docChanges().map(change => ({ id: change.doc.id, type: change.type,
+        value: change.type === 'removed' ? undefined : change.doc.data() })));
+    }, fail) });
+    views.set(key, view);
+  }
+  return view;
+}
+
+/** Bounded paged read — the fallback when the listener fails, and the catalog's small `limit` reads. */
+async function directDocs(scope: string, folderId?: string, limit?: number): Promise<QueryDocumentSnapshot[]> {
+  const pageSize = folderId ? 1000 : 500;
+  const window = limit ?? (folderId ? FOLDER_WINDOW : looseWindow(scope));
+  const docs: QueryDocumentSnapshot[] = [];
+  let page = await viewQuery(scope, folderId).limit(Math.min(pageSize, window)).get();
+  docs.push(...page.docs);
+  while (page.size === pageSize && docs.length < window) {
+    page = await viewQuery(scope, folderId).startAfter(page.docs[page.size - 1]).limit(pageSize).get();
+    docs.push(...page.docs);
+  }
+  return docs;
+}
+
 /**
  * List library items. Without folderId → the LOOSE items of a scope (not in any folder), i.e. the
  * flat library. With folderId → exactly that folder's items. Query-level equality filters (auto
@@ -30,33 +80,14 @@ export interface MediaLibraryItem {
 export async function listMediaLibrary(scope: string = 'global', folderId?: string, options: { limit?: number } = {}): Promise<MediaLibraryItem[]> {
   if (getApps().length === 0) return [];
   try {
-    const col = getFirestore().collection(COLLECTION);
-    // NOTE (Phase-5 review #4/#5): the LOOSE views (no folderId) fetch a window then filter in memory,
-    // so a very large catalog (many folder items sharing this collection) could push a brand's/official's
-    // LOOSE items out of the window. Windows are raised as a mitigation. The catalog itself is unaffected
-    // (folderId is an exact equality query below). Proper fix if catalogs reach 10k+: a separate
-    // gateway_folder_items collection, or backfill folderId:null + a (brandScope,folderId) composite index.
-    const snap = folderId
-      ? await col.where('folderId', '==', folderId).limit(options.limit ?? 1000).get()
-      : scope !== 'global'
-        ? await col.where('brandScope', '==', scope).limit(500).get()
-        : await col.orderBy('createdAt', 'desc').limit(500).get();
-    // Preserve the existing 1500/2000 loose-library windows with bounded page reads.
-    const docs = [...snap.docs];
-    if (folderId) {
-      let page = snap;
-      // A limited read stays one page; a full folder read stops at 5,000 images.
-      while (!options.limit && page.size === 1000 && docs.length < 5000) {
-        page = await col.where('folderId', '==', folderId).startAfter(page.docs[page.size - 1]).limit(1000).get();
-        docs.push(...page.docs);
-      }
-    } else {
-      const window = scope === 'global' ? 2000 : 1500;
-      let page = snap;
-      while (page.size === 500 && docs.length < window) {
-        const query = scope === 'global' ? col.orderBy('createdAt', 'desc') : col.where('brandScope', '==', scope);
-        page = await query.startAfter(page.docs[page.size - 1]).limit(500).get();
-        docs.push(...page.docs);
+    let docs: Array<{ id: string; data: () => DocumentData }>;
+    if (options.limit) docs = await directDocs(scope, folderId, options.limit);
+    else {
+      try {
+        docs = [...(await liveView(scope, folderId).read()).entries()].map(([id, data]) => ({ id, data: () => data }));
+      } catch (e) {
+        console.warn('[media-library] live view unavailable, direct read', e);
+        docs = await directDocs(scope, folderId);
       }
     }
     return docs
