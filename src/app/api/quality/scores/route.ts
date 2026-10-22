@@ -10,7 +10,11 @@ export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 export const maxDuration = 30;
 const CAN_SEE_ALL = new Set(['admin', 'team_leader', 'moderator_manager']);
-let store: { day: number; value: ReturnType<typeof createQualityReviewStore> } | null = null;
+let store: { day: number; span: number; value: ReturnType<typeof createQualityReviewStore> } | null = null;
+// The page offers 7/14/30 days; a 90-day store cost ~19K reads per cold start (meter, Oct-22).
+// Load only the tier the request needs (+7 days so a stale marker still attributes a pending row).
+const SPANS = [14, 30, 90];
+const SPAN_BUFFER_DAYS = 7;
 
 function daysBefore(day: number, days: number) {
   const ymd = businessYmd(day);
@@ -38,11 +42,17 @@ export async function GET(request: NextRequest) {
     const now = Date.now();
     const day = businessStartOfDayMs(now);
     const end = businessStartOfDayMs(day + 36 * 60 * 60_000) - 1;
-    if (store?.day !== day) {
+    const span = SPANS.find(s => s >= days) ?? 90;
+    if (store?.day !== day || store.span < span) {
       store?.value.dispose();
-      store = { day, value: createQualityReviewStore(getAdminDb(), daysBefore(day, 89), end) };
+      store = { day, span, value: createQualityReviewStore(getAdminDb(), daysBefore(day, span - 1 + SPAN_BUFFER_DAYS), end) };
     }
-    const snapshot = await store.value.read();
+    const current = store.value;
+    // A concurrent wider request may have replaced (and closed) the store this one was reading.
+    const snapshot = await current.read().catch(error => {
+      if (store && store.value !== current) return store.value.read();
+      throw error;
+    });
     return NextResponse.json(buildQualityResponse(snapshot, { days, page, pageSize, moderator,
       scope: seeAll ? (moderator ? 'moderator' : 'all') : 'self', now,
       range: { start: daysBefore(day, days - 1), end: Math.min(now, end) },

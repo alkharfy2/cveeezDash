@@ -18,6 +18,7 @@ import { ATTENDANCE_RULES_V4_FROM } from './deductions';
 import { verifyHomeLocation } from './location-ref';
 import { after } from 'next/server';
 import { getAdminDb } from '@/lib/firebase-admin';
+import { SharedQueryCache } from '@/lib/server/shared-query-cache';
 import { Timestamp, FieldValue } from 'firebase-admin/firestore';
 import { safeNormalizePhone, samePhoneNumber } from '@/lib/phone';
 import { businessYmd, businessWeekday, businessStartOfDayMsForYmd, BUSINESS_TZ } from '@/lib/tz';
@@ -154,14 +155,37 @@ export async function resolveAttendanceSessionNames(): Promise<Set<string>> {
 let _staffCache: { at: number; list: StaffRef[]; byPhone: Map<string, StaffRef> } | null = null;
 const STAFF_TTL_MS = 5 * MIN;
 
+// One live `users` listener per process, shared across route bundles (globalThis): the 2-min sweep's
+// `force` read re-fetched every staff doc per run (~32K reads/day on the Oct-22 meter). The listener
+// pays the snapshot once, then one read per changed user — and stays as fresh as the forced read was.
+const STAFF_LIVE_KEY = Symbol.for('cveeez.attendance.staffLive');
+function staffLive(): SharedQueryCache<Record<string, unknown>> {
+  const g = globalThis as unknown as Record<symbol, SharedQueryCache<Record<string, unknown>> | undefined>;
+  return g[STAFF_LIVE_KEY] ??= new SharedQueryCache<Record<string, unknown>>({
+    idleMs: 12 * 60 * MIN,
+    subscribe: (receive, fail) => getAdminDb().collection('users').where('role', 'in', STAFF_ROLES).onSnapshot(snap => {
+      receive(snap.docChanges().map(change => ({ id: change.doc.id, type: change.type,
+        value: change.type === 'removed' ? undefined : change.doc.data() })));
+    }, fail),
+  });
+}
+
+async function staffDocs(): Promise<Array<[string, Record<string, unknown>]>> {
+  try {
+    return [...(await staffLive().read()).entries()];
+  } catch (e) {
+    console.warn('[attendance] staff listener unavailable, direct read', e);
+    const snap = await getAdminDb().collection('users').where('role', 'in', STAFF_ROLES).get();
+    return snap.docs.map(d => [d.id, d.data() as Record<string, unknown>]);
+  }
+}
+
 async function loadStaff(force = false): Promise<{ list: StaffRef[]; byPhone: Map<string, StaffRef> }> {
   if (!force && _staffCache && Date.now() - _staffCache.at < STAFF_TTL_MS) return _staffCache;
-  const db = getAdminDb();
-  const snap = await db.collection('users').where('role', 'in', STAFF_ROLES).get();
+  const docs = await staffDocs();
   const raw: StaffRef[] = [];
   const phoneCount = new Map<string, number>();
-  snap.forEach((d) => {
-    const u = d.data() as Record<string, unknown>;
+  docs.forEach(([id, u]) => {
     if (u.isActive === false) return;
     const e164 = safeNormalizePhone(u.phoneNumber as string | undefined);
 
@@ -178,7 +202,7 @@ async function loadStaff(force = false): Promise<{ list: StaffRef[]; byPhone: Ma
       weeklyOffDays: Array.isArray(ap?.weeklyOffDays) && ap.weeklyOffDays.length > 0 ? ap.weeklyOffDays : undefined,
       requireLocation: ap?.requireLocation === true,
       startYmd: typeof ap?.startYmd === 'string' && ap.startYmd ? ap.startYmd : undefined,
-      uid: d.id,
+      uid: id,
       name: (u.name as string) || 'زميلنا',
       role,
       phoneNumber: (u.phoneNumber as string) || '',

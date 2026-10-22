@@ -108,20 +108,33 @@ export async function GET(req: NextRequest) {
  * دقايق الشغل الفعلي لكل موظف في يوم قاهرة — من مجموعة `activities`، بنفس تعريف
  * «شغّال فعلاً» اللي بتعرضه شاشة المودريتور المباشرة (`activeMinutesFrom`).
  */
+// تراكمي: كل تشغيل كان بيقرا أنشطة اليومين من الأول (~48 ألف قراءة/يوم في عدّاد 22 أكتوبر).
+// دلوقتي بنقرا الجديد بس من آخر مرة، ومعاه 15 دقيقة تداخل لأي نشاط اتكتب متأخر، والتكرار
+// بيتشال بالـid. السيرفر لما يتعمل له restart بيقرا اليوم كامل مرة واحدة بس.
+const ACTIVITY_OVERLAP_MS = 15 * 60_000;
+const activityByDay = new Map<string, { seen: Set<string>; byUid: Map<string, number[]>; readUntilMs: number }>();
+
 async function activityMinutesForDay(
   db: FirebaseFirestore.Firestore,
   ymd: string,
 ): Promise<Map<string, number>> {
   const startMs = businessStartOfDayMsForYmd(ymd);
   const endMs = startMs + DAY_MS;
-  const byUid = new Map<string, number[]>();
+  // أيام قديمة خلاص مش هتتقري تاني.
+  for (const key of activityByDay.keys()) if (key < businessYmd(Date.now() - DAY_MS)) activityByDay.delete(key);
+  const cached = activityByDay.get(ymd) ?? { seen: new Set<string>(), byUid: new Map<string, number[]>(), readUntilMs: startMs };
+  const { byUid } = cached;
 
   try {
+    const fromMs = Math.max(startMs, cached.readUntilMs - ACTIVITY_OVERLAP_MS);
+    const readAtMs = Date.now();
     const snap = await db.collection('activities')
-      .where('createdAt', '>=', new Date(startMs))
+      .where('createdAt', '>=', new Date(fromMs))
       .where('createdAt', '<', new Date(endMs))
       .get();
     snap.forEach((d) => {
+      if (cached.seen.has(d.id)) return;
+      cached.seen.add(d.id);
       const a = d.data() as { userId?: string; entityType?: string; createdAt?: { toMillis?: () => number } };
       if (!a.userId || a.entityType !== 'conversation') return;
       const ms = a.createdAt?.toMillis?.() ?? 0;
@@ -130,6 +143,8 @@ async function activityMinutesForDay(
       list.push(ms);
       byUid.set(a.userId, list);
     });
+    cached.readUntilMs = Math.min(readAtMs, endMs);
+    activityByDay.set(ymd, cached);
   } catch (e) {
     // مجموعة الأنشطة ممكن تكون فاضية أو الفهرس ناقص — بنرجّع خريطة فاضية بدل ما
     // نوقّف القفل التلقائي، والنبضة لوحدها تفضل مصدر الساعات.
