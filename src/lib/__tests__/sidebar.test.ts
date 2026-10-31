@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
+import { capabilitiesForPath } from '../access/routes';
 
 // Evaluate only the actual configuration declarations. Inject icon names so the
 // snapshot covers icons without loading Next, React contexts or Firebase listeners.
@@ -18,7 +19,12 @@ function readSidebarConfiguration(source: string, icons: Record<string, string>)
   const { outputText } = ts.transpileModule(declarations + '\nSIDEBAR_SECTIONS;', {
     compilerOptions: { target: ts.ScriptTarget.ES2017 },
   });
-  return JSON.parse(JSON.stringify(runInNewContext(outputText, { ...icons }, { timeout: 1000 })));
+  const sections = JSON.parse(JSON.stringify(runInNewContext(outputText, { ...icons }, { timeout: 1000 })));
+  // Who sees an item comes from its page's capability in src/lib/access/routes.ts — snapshot that too.
+  return sections.map((section: { items: { href: string }[] }) => ({
+    ...section,
+    items: section.items.map(item => ({ ...item, capabilities: capabilitiesForPath(item.href) })),
+  }));
 }
 
 const source = readFileSync(join(process.cwd(), 'src/components/dashboard/sidebar.tsx'), 'utf8');
@@ -30,5 +36,5 @@ assert.deepEqual(readSidebarConfiguration(source, icons), snapshot,
   'Sidebar items, order, labels, icons, roles, capabilities, links, badges and section rules must remain unchanged');
 
 // Prove the guard catches a permission change, rather than merely saving a new baseline.
-assert.notDeepEqual(readSidebarConfiguration(source.replace("capability: 'orders.view'", "capability: 'orders.edit'"), icons), snapshot);
+assert.notDeepEqual(readSidebarConfiguration(source.replace("href: '/dashboard/orders'", "href: '/dashboard/team'"), icons), snapshot);
 console.log('  ✓ sidebar configuration matches the original snapshot; permission mutation is detected');

@@ -8,6 +8,8 @@ import type { User } from '@/lib/types';
 import { Skeleton } from '@/components/ui/skeleton';
 import { TodayDashboard } from '@/components/dashboard/today-dashboard';
 import { DailyCheckinWidget } from '@/components/dashboard/daily-checkin-widget';
+import { canOpen } from '@/lib/access/routes';
+import { isAttendanceTracked } from '@/lib/attendance/employee-config';
 
 // Lazy-load role-specific dashboards — user only downloads their own role's bundle
 const ModeratorDashboard = dynamic(() => import('@/components/dashboard/moderator-dashboard'), { ssr: false });
@@ -73,6 +75,16 @@ export default function DashboardPage() {
     return <DashboardSkeleton />;
   }
 
+  // Daily check-in widget for tracked staff (same rule as the sweep). It sits FIRST: below the Today
+  // dashboard it was a long scroll away, so moderators found check-in once and never the check-out.
+  const attendanceTracked = isAttendanceTracked(userProfile);
+
+  // «لوحة التحكم» taken away in «الصلاحيات»: check-in/out only (the route guard sends untracked staff
+  // to their first tab instead).
+  if (!canOpen(userProfile, 'dashboard.view')) {
+    return attendanceTracked ? <DailyCheckinWidget user={userProfile} /> : null;
+  }
+
   const dash = (() => {
     switch (userProfile.role) {
       case 'moderator':
@@ -91,12 +103,6 @@ export default function DashboardPage() {
         return <div>Unknown role. Please contact support.</div>;
     }
   })();
-
-  // Daily check-in widget for tracked staff (same rule as the sweep). It sits FIRST: below the Today
-  // dashboard it was a long scroll away, so moderators found check-in once and never the check-out.
-  const ap = userProfile.attendanceProfile;
-  const autoTrack = userProfile.role === 'moderator' || userProfile.role === 'designer';
-  const attendanceTracked = ap?.track === false ? false : ap?.track === true ? true : autoTrack;
 
   return (
     <div className="flex flex-col gap-4 sm:gap-8">

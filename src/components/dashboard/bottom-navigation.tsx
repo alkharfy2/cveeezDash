@@ -1,12 +1,16 @@
 'use client';
 
-import { Home, ListTodo, Plus, Bell, CheckSquare } from 'lucide-react';
+import { Home, ListTodo, Plus, Bell, CheckSquare, MessageCircle, type LucideIcon } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { useUser } from '@/firebase';
 import { useQuickCreate } from '@/contexts/QuickCreateContext';
+import { canOpenPath, isPathRevoked } from '@/lib/access/routes';
+import { isAttendanceTracked } from '@/lib/attendance/employee-config';
+
+type NavItem = { href: string; icon: LucideIcon; label: string; active?: boolean; isCenter?: boolean; badge?: number };
 
 interface BottomNavigationProps {
   unreadNotifications?: number;
@@ -15,21 +19,28 @@ interface BottomNavigationProps {
 export function BottomNavigation({ unreadNotifications = 0 }: BottomNavigationProps) {
   const pathname = usePathname();
   const { user } = useUser();
-  const { openQuickCreate } = useQuickCreate();
+  const { openQuickCreate, canCreate } = useQuickCreate();
 
-  const canCreateTask = user?.role === 'admin' || user?.role === 'moderator' || user?.role === 'team_leader' || user?.role === 'designer_manager' || user?.role === 'moderator_manager';
-
-  const navItems = [
-    { href: '/dashboard', icon: Home, label: 'الرئيسية', active: pathname === '/dashboard' },
-    { href: '/dashboard/my-tasks', icon: CheckSquare, label: 'مهامي', active: pathname?.startsWith('/dashboard/my-tasks') },
-    ...(canCreateTask ? [{
+  // Only a tab taken away in «الصلاحيات» drops out — the rest stays exactly as each role had it.
+  const shown = (href: string) => !isPathRevoked(user, href);
+  const mainItems: NavItem[] = [
+    ...(shown('/dashboard') || (user && isAttendanceTracked(user)) ? [{ href: '/dashboard', icon: Home, label: 'الرئيسية', active: pathname === '/dashboard' }] : []),
+    ...(shown('/dashboard/my-tasks') ? [{ href: '/dashboard/my-tasks', icon: CheckSquare, label: 'مهامي', active: pathname?.startsWith('/dashboard/my-tasks') }] : []),
+    ...(canCreate ? [{
       href: '/dashboard/create-task',
       icon: Plus,
       label: 'إنشاء سريع',
       active: pathname === '/dashboard/create-task',
       isCenter: true,
     }] : []),
-    { href: '/dashboard/tasks', icon: ListTodo, label: 'المهام', active: pathname?.startsWith('/dashboard/tasks') },
+    ...(shown('/dashboard/tasks') ? [{ href: '/dashboard/tasks', icon: ListTodo, label: 'المهام', active: pathname?.startsWith('/dashboard/tasks') }] : []),
+  ];
+  // Fills a slot the hidden tabs freed (a «واتساب بس» moderator), never squeezes a full bar.
+  if (mainItems.length < 4 && user && canOpenPath(user, '/dashboard/whatsapp')) {
+    mainItems.push({ href: '/dashboard/whatsapp', icon: MessageCircle, label: 'واتساب', active: pathname?.startsWith('/dashboard/whatsapp') });
+  }
+  const navItems: NavItem[] = [
+    ...mainItems,
     { href: '/dashboard/notifications', icon: Bell, label: 'الإشعارات', active: pathname === '/dashboard/notifications', badge: unreadNotifications },
   ];
 

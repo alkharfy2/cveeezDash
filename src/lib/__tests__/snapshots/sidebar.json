@@ -8,7 +8,9 @@
         "label": "nav.dashboard",
         "icon": "LayoutDashboard",
         "href": "/dashboard",
-        "roles": []
+        "capabilities": [
+          "dashboard.view"
+        ]
       }
     ]
   },
@@ -21,11 +23,8 @@
         "label": "whatsapp.title",
         "icon": "MessageCircle",
         "href": "/dashboard/whatsapp",
-        "roles": [
-          "admin",
-          "moderator",
-          "team_leader",
-          "moderator_manager"
+        "capabilities": [
+          "inbox.view"
         ]
       },
       {
@@ -33,8 +32,8 @@
         "label": "sidebar.whatsapp_broadcast",
         "icon": "Megaphone",
         "href": "/dashboard/whatsapp-broadcast",
-        "roles": [
-          "admin"
+        "capabilities": [
+          "inbox.broadcast"
         ]
       },
       {
@@ -42,10 +41,9 @@
         "label": "sidebar.conversations_export",
         "icon": "FileSpreadsheet",
         "href": "/dashboard/conversations-export",
-        "roles": [
-          "admin"
-        ],
-        "capability": "export.conversations"
+        "capabilities": [
+          "export.conversations"
+        ]
       }
     ]
   },
@@ -58,8 +56,8 @@
         "label": "sidebar.brands",
         "icon": "ListTodo",
         "href": "/dashboard/brands",
-        "roles": [
-          "admin"
+        "capabilities": [
+          "brands.manage"
         ]
       },
       {
@@ -67,47 +65,35 @@
         "label": "sidebar.brand_catalog",
         "icon": "ListTodo",
         "href": "/dashboard/brands/catalog",
-        "roles": [
-          "admin"
-        ],
-        "capability": "catalog.manage"
+        "capabilities": [
+          "catalog.manage"
+        ]
       },
       {
         "id": "brand-inventory",
         "label": "sidebar.brand_inventory",
         "icon": "ListTodo",
         "href": "/dashboard/brands/inventory",
-        "roles": [
-          "admin"
-        ],
-        "capability": "inventory.manage"
+        "capabilities": [
+          "inventory.manage"
+        ]
       },
       {
         "id": "orders",
         "label": "sidebar.orders",
         "icon": "ListTodo",
         "href": "/dashboard/orders",
-        "roles": [
-          "admin",
-          "moderator",
-          "designer",
-          "team_leader",
-          "designer_manager",
-          "moderator_manager"
-        ],
-        "capability": "orders.view"
+        "capabilities": [
+          "orders.view"
+        ]
       },
       {
         "id": "create-task",
         "label": "nav.create_task",
         "icon": "PlusCircle",
         "href": "/dashboard/create-task",
-        "roles": [
-          "admin",
-          "moderator",
-          "team_leader",
-          "designer_manager",
-          "moderator_manager"
+        "capabilities": [
+          "tasks.create"
         ]
       },
       {
@@ -115,19 +101,17 @@
         "label": "nav.tasks",
         "icon": "ListTodo",
         "href": "/dashboard/tasks",
-        "roles": []
+        "capabilities": [
+          "tasks.viewAll"
+        ]
       },
       {
         "id": "my-tasks",
         "label": "nav.my_tasks",
         "icon": "CheckSquare",
         "href": "/dashboard/my-tasks",
-        "roles": [
-          "moderator",
-          "designer",
-          "team_leader",
-          "designer_manager",
-          "moderator_manager"
+        "capabilities": [
+          "tasks.viewOwn"
         ]
       },
       {
@@ -135,11 +119,8 @@
         "label": "sidebar.clients",
         "icon": "User",
         "href": "/dashboard/clients",
-        "roles": [
-          "admin",
-          "team_leader",
-          "designer_manager",
-          "moderator_manager"
+        "capabilities": [
+          "clients.view"
         ]
       }
     ]
@@ -153,13 +134,8 @@
         "label": "الكورسات",
         "icon": "GraduationCap",
         "href": "/dashboard/academy/courses",
-        "roles": [
-          "admin",
-          "moderator",
-          "designer",
-          "team_leader",
-          "designer_manager",
-          "moderator_manager"
+        "capabilities": [
+          "courses.view"
         ]
       },
       {
@@ -167,13 +143,8 @@
         "label": "طلبات التبديل",
         "icon": "Calendar",
         "href": "/dashboard/attendance/swaps",
-        "roles": [
-          "admin",
-          "moderator",
-          "designer",
-          "team_leader",
-          "designer_manager",
-          "moderator_manager"
+        "capabilities": [
+          "shifts.swap"
         ]
       },
       {
@@ -181,13 +152,8 @@
         "label": "دليل الاستخدام",
         "icon": "FileText",
         "href": "/dashboard/help",
-        "roles": [
-          "admin",
-          "moderator",
-          "designer",
-          "team_leader",
-          "designer_manager",
-          "moderator_manager"
+        "capabilities": [
+          "help.view"
         ]
       },
       {
@@ -195,62 +161,53 @@
         "label": "sidebar.my_performance",
         "icon": "BarChart3",
         "href": "/dashboard/me/performance",
-        "roles": [
-          "moderator"
-        ],
-        "capability": "kpi.viewOwn"
+        "capabilities": [
+          "kpi.viewOwn"
+        ]
       },
       {
         "id": "team-hub",
         "label": "sidebar.team_hub",
         "icon": "Users",
         "href": "/dashboard/team",
-        "roles": [
-          "admin"
-        ],
-        "capability": "kpi.viewTeam"
+        "capabilities": [
+          "kpi.viewTeam"
+        ]
       },
       {
         "id": "pr",
         "label": "sidebar.pr",
         "icon": "Users",
         "href": "/dashboard/pr",
-        "roles": [
-          "admin",
-          "moderator",
-          "designer",
-          "team_leader",
-          "designer_manager",
-          "moderator_manager"
-        ],
-        "capability": "pr.log"
+        "capabilities": [
+          "pr.log"
+        ]
       },
       {
         "id": "kpi",
         "label": "sidebar.kpi",
         "icon": "BarChart3",
         "href": "/dashboard/kpi",
-        "roles": [
-          "admin"
-        ],
-        "capability": "kpi.viewTeam"
+        "capabilities": [
+          "kpi.viewTeam"
+        ]
       },
       {
         "id": "moderators-live",
         "label": "sidebar.moderators_live",
         "icon": "Activity",
         "href": "/dashboard/moderators-live",
-        "roles": []
+        "capabilities": [
+          "moderators.viewLive"
+        ]
       },
       {
         "id": "moderator-performance",
         "label": "sidebar.moderators_cockpit",
         "icon": "UserCheck",
         "href": "/dashboard/moderator-performance",
-        "roles": [
-          "admin",
-          "team_leader",
-          "moderator_manager"
+        "capabilities": [
+          "performance.viewTeam"
         ]
       },
       {
@@ -258,11 +215,8 @@
         "label": "sidebar.quality",
         "icon": "Star",
         "href": "/dashboard/quality",
-        "roles": [
-          "admin",
-          "team_leader",
-          "moderator_manager",
-          "moderator"
+        "capabilities": [
+          "quality.view"
         ]
       },
       {
@@ -270,10 +224,8 @@
         "label": "sidebar.academy",
         "icon": "GraduationCap",
         "href": "/dashboard/academy",
-        "roles": [
-          "admin",
-          "team_leader",
-          "moderator_manager"
+        "capabilities": [
+          "academy.manage"
         ]
       },
       {
@@ -281,11 +233,8 @@
         "label": "sidebar.attendance",
         "icon": "ClipboardCheck",
         "href": "/dashboard/attendance",
-        "roles": [
-          "admin",
-          "team_leader",
-          "moderator_manager",
-          "designer_manager"
+        "capabilities": [
+          "attendance.viewTeam"
         ]
       },
       {
@@ -293,11 +242,8 @@
         "label": "sidebar.attendance_month",
         "icon": "CalendarRange",
         "href": "/dashboard/attendance/month",
-        "roles": [
-          "admin",
-          "team_leader",
-          "moderator_manager",
-          "designer_manager"
+        "capabilities": [
+          "attendance.viewMonth"
         ]
       },
       {
@@ -305,11 +251,8 @@
         "label": "sidebar.leave_requests",
         "icon": "Inbox",
         "href": "/dashboard/attendance/requests",
-        "roles": [
-          "admin",
-          "team_leader",
-          "moderator_manager",
-          "designer_manager"
+        "capabilities": [
+          "attendance.requests"
         ]
       },
       {
@@ -317,8 +260,8 @@
         "label": "sidebar.shifts",
         "icon": "Calendar",
         "href": "/dashboard/shifts",
-        "roles": [
-          "admin"
+        "capabilities": [
+          "shifts.manage"
         ]
       }
     ]
@@ -334,18 +277,17 @@
         "label": "دفتر الفلوس (تجريبي)",
         "icon": "Wallet",
         "href": "/dashboard/finance/ledger",
-        "roles": [
-          "admin"
-        ],
-        "capability": "ledger.view"
+        "capabilities": [
+          "ledger.view"
+        ]
       },
       {
         "id": "daily-profits",
         "label": "sidebar.daily_profits",
         "icon": "BarChart3",
         "href": "/dashboard/daily-profits",
-        "roles": [
-          "admin"
+        "capabilities": [
+          "finance.dailyProfits"
         ]
       },
       {
@@ -353,8 +295,8 @@
         "label": "sidebar.accounting",
         "icon": "Calculator",
         "href": "/dashboard/accounting",
-        "roles": [
-          "admin"
+        "capabilities": [
+          "finance.accounting"
         ]
       },
       {
@@ -362,8 +304,8 @@
         "label": "sidebar.receivables",
         "icon": "AlertTriangle",
         "href": "/dashboard/receivables",
-        "roles": [
-          "admin"
+        "capabilities": [
+          "finance.receivables"
         ]
       },
       {
@@ -371,9 +313,8 @@
         "label": "sidebar.payment_verification",
         "icon": "ClipboardCheck",
         "href": "/dashboard/payment-verification",
-        "roles": [
-          "admin",
-          "moderator"
+        "capabilities": [
+          "finance.verifyPayments"
         ]
       },
       {
@@ -381,9 +322,8 @@
         "label": "sidebar.sms_payments",
         "icon": "FileText",
         "href": "/dashboard/sms-payments",
-        "roles": [
-          "admin",
-          "moderator"
+        "capabilities": [
+          "finance.smsPayments"
         ]
       }
     ]
@@ -399,8 +339,8 @@
         "label": "nav.users",
         "icon": "Users",
         "href": "/dashboard/users",
-        "roles": [
-          "admin"
+        "capabilities": [
+          "settings.users"
         ]
       },
       {
@@ -408,8 +348,8 @@
         "label": "sidebar.funnel",
         "icon": "Workflow",
         "href": "/dashboard/settings/funnel",
-        "roles": [
-          "admin"
+        "capabilities": [
+          "settings.funnel"
         ]
       },
       {
@@ -417,8 +357,8 @@
         "label": "sidebar.wa_settings",
         "icon": "Settings",
         "href": "/dashboard/whatsapp/settings",
-        "roles": [
-          "admin"
+        "capabilities": [
+          "settings.whatsapp"
         ]
       },
       {
@@ -426,24 +366,27 @@
         "label": "استهلاك القراءات",
         "icon": "Activity",
         "href": "/dashboard/read-meter",
-        "roles": [
-          "admin"
-        ],
-        "capability": "finance.accounting"
+        "capabilities": [
+          "finance.accounting"
+        ]
       },
       {
         "id": "notif-settings",
         "label": "sidebar.notif_settings",
         "icon": "Bell",
         "href": "/dashboard/settings/notifications",
-        "roles": []
+        "capabilities": [
+          "settings.notifications"
+        ]
       },
       {
         "id": "profile",
         "label": "nav.profile",
         "icon": "User",
         "href": "/dashboard/profile",
-        "roles": []
+        "capabilities": [
+          "profile.viewOwn"
+        ]
       }
     ]
   },
@@ -456,9 +399,8 @@
         "label": "sidebar.salary",
         "icon": "Wallet",
         "href": "/dashboard/salary",
-        "roles": [
-          "designer",
-          "moderator"
+        "capabilities": [
+          "salary.viewOwn"
         ]
       },
       {
@@ -466,10 +408,8 @@
         "label": "sidebar.my_performance",
         "icon": "Activity",
         "href": "/dashboard/my-performance",
-        "roles": [
-          "designer",
-          "team_leader",
-          "designer_manager"
+        "capabilities": [
+          "performance.viewOwn"
         ]
       }
     ]

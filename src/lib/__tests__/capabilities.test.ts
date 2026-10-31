@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { can, presetFor, LEGACY_ROLES, CAPABILITIES } from '../access/capabilities';
+import { canOpenPath, capabilitiesForPath } from '../access/routes';
 const sidebarChecks = [
   { "id": "courses", "cap": "courses.view", "roles": ["admin", "moderator", "designer", "team_leader", "designer_manager", "moderator_manager"] },
   { "id": "shift-swaps", "cap": "shifts.swap", "roles": ["admin", "moderator", "designer", "team_leader", "designer_manager", "moderator_manager"] },
@@ -563,28 +564,25 @@ const kpiSidebarChecks = [
   { id: 'my-kpi-performance', cap: 'kpi.viewOwn', roles: ['moderator'], capabilityRoles: ['admin', 'moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'] },
   { id: 'team-hub', cap: 'kpi.viewTeam', roles: ['admin'], capabilityRoles: ['admin'] },
 ];
+// Every item's visibility now comes from its page's capability in src/lib/access/routes.ts; the role
+// sets above are what each item showed for before the map, so nothing moved for anyone.
 const source = readFileSync('src/components/dashboard/sidebar.tsx', 'utf8');
-const actualItems = [...source.matchAll(/\{ id: '([^']+)'[^\n]+roles: (ALL|STAFF|MANAGEMENT|\[[^\]]*\])/g)].filter(item => item[1] !== 'brands');
-assert.match(source, /id: 'brands'[^\n]+href: '\/dashboard\/brands'[^\n]+roles: \['admin'\]/);
-assert.equal(actualItems.length, sidebarChecks.length + kpiSidebarChecks.length);
-const staff = LEGACY_ROLES.filter(role => role !== 'client');
-for (const item of actualItems.filter(item => !kpiSidebarChecks.some(check => check.id === item[1]))) {
-  const check = sidebarChecks.find(check => check.id === item[1]);
-  assert.ok(check, 'Uncovered sidebar item: ' + item[1]);
-  const oldRoles: readonly string[] = item[2] === 'ALL' ? LEGACY_ROLES : item[2] === 'STAFF' ? staff : item[2] === 'MANAGEMENT' ? staff.filter(role => role !== 'designer') : [...item[2].matchAll(/'([^']+)'/g)].map(match => match[1]);
-  for (const role of LEGACY_ROLES) assert.equal(can(presetFor(role), check.cap), oldRoles.includes(role), check.id + ':' + role);
+const actualItems = [...source.matchAll(/\{ id: '([^']+)'[^\n]+href: '([^']+)' \}/g)];
+assert.doesNotMatch(source, /roles: (ALL|STAFF|MANAGEMENT|\[)/);
+assert.equal(actualItems.length, sidebarChecks.length + kpiSidebarChecks.length + 1);
+for (const [, id, href] of actualItems) {
+  const kpi = kpiSidebarChecks.find(check => check.id === id);
+  const check: { cap: string; roles: readonly string[] } | undefined = id === 'brands' ? { cap: 'brands.manage', roles: ['admin'] } : sidebarChecks.find(check => check.id === id) ?? kpi;
+  assert.ok(check, 'Uncovered sidebar item: ' + id);
+  assert.deepEqual(capabilitiesForPath(href), [check.cap], id + ':capability');
+  const visibleTo = kpi ? kpi.capabilityRoles : check.roles;
+  for (const role of LEGACY_ROLES) assert.equal(canOpenPath(presetFor(role), href), visibleTo.includes(role), id + ':visible:' + role);
 }
 for (const check of sidebarChecks) {
-  assert.ok(readFileSync('src/components/dashboard/sidebar.tsx', 'utf8').includes("id: '" + check.id + "'"));
   for (const role of LEGACY_ROLES) assert.equal(can(presetFor(role), check.cap), check.roles.includes(role), check.id + ':' + role);
 }
 assert.match(source, /if \(item.id === 'my-kpi-performance' && user.role !== 'moderator'\) return false;/);
 for (const check of kpiSidebarChecks) {
-  const items = actualItems.filter(item => item[1] === check.id);
-  assert.equal(items.length, 1, check.id + ':sidebar entry');
-  assert.ok((source.split('\n').find(line => line.includes("id: '" + check.id + "'")) ?? '').includes("capability: '" + check.cap + "'"), check.id + ':capability');
-  const roles = [...items[0][2].matchAll(/'([^']+)'/g)].map(match => match[1]);
-  assert.deepEqual(roles, check.roles, check.id + ':sidebar roles');
   for (const role of LEGACY_ROLES) {
     assert.equal(can(presetFor(role), check.cap), check.capabilityRoles.includes(role), check.id + ':capability:' + role);
     const visible = (check.id !== 'my-kpi-performance' || role === 'moderator') && can(presetFor(role), check.cap);

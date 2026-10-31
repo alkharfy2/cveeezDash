@@ -3,6 +3,7 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
 import { QuickCreateModal } from '@/components/tasks/QuickCreateModal';
 import { useUser } from '@/firebase';
+import { canOpen } from '@/lib/access/routes';
 
 export interface QuickCreatePrefill {
   clientName?: string;
@@ -13,22 +14,23 @@ export interface QuickCreatePrefill {
 
 interface QuickCreateContextValue {
   openQuickCreate: (prefill?: QuickCreatePrefill) => void;
+  /** Role allows it and «إنشاء المهام» wasn't taken away — the buttons that open it hide otherwise. */
+  canCreate: boolean;
 }
 
 const QuickCreateContext = createContext<QuickCreateContextValue>({
   openQuickCreate: () => {},
+  canCreate: false,
 });
 
 export const useQuickCreate = () => useContext(QuickCreateContext);
-
-const CAN_CREATE_ROLES = ['admin', 'moderator', 'team_leader', 'designer_manager', 'moderator_manager'];
 
 export function QuickCreateProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [prefillData, setPrefillData] = useState<QuickCreatePrefill | undefined>();
   const { user } = useUser();
 
-  const canCreate = user?.role ? CAN_CREATE_ROLES.includes(user.role) : false;
+  const canCreate = !!user && canOpen(user, 'tasks.create');
 
   const openQuickCreate = useCallback((prefill?: QuickCreatePrefill) => {
     if (canCreate) {
@@ -58,7 +60,7 @@ export function QuickCreateProvider({ children }: { children: ReactNode }) {
   }, [canCreate]);
 
   return (
-    <QuickCreateContext.Provider value={{ openQuickCreate }}>
+    <QuickCreateContext.Provider value={{ openQuickCreate, canCreate }}>
       {children}
       {canCreate && <QuickCreateModal open={open} onOpenChange={handleOpenChange} prefill={prefillData} />}
     </QuickCreateContext.Provider>

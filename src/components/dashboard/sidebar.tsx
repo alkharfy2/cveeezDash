@@ -24,7 +24,7 @@ import {
   Activity, AlertTriangle, Megaphone, 
   ChevronDown, ClipboardCheck, Zap,
   ChevronsLeft, ChevronsRight, Bell, Calendar, CalendarRange, Inbox, FileSpreadsheet, Wallet, GraduationCap,
-  Workflow, Star,
+  Workflow, Star, CalendarClock,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
@@ -40,7 +40,9 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { useTheme } from "@/contexts/ThemeContext";
 import { useQuickCreate } from "@/contexts/QuickCreateContext";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { can } from '@/lib/access/capabilities';
+import type { AccessConfig } from '@/lib/access/capabilities';
+import { canOpen, canOpenPath } from '@/lib/access/routes';
+import { isAttendanceTracked } from '@/lib/attendance/employee-config';
 import { cn } from "@/lib/utils";
 import { useMediaQuery } from "@/hooks/use-media-query";
 import NotificationsDropdown from "./notifications-dropdown";
@@ -54,9 +56,8 @@ interface SidebarItem {
   id: string;
   label: string;
   icon: LucideIcon;
+  /** Who sees it comes from the page's capability in src/lib/access/routes.ts. */
   href: string;
-  roles: string[]; // empty = all roles
-  capability?: string;
   badge?: number;
 }
 
@@ -70,70 +71,83 @@ interface SidebarSection {
   visibleToRoles?: string[];
 }
 
-// ─── All roles shorthand ─────────────────────────────────────
-const ALL: string[] = [];
-const STAFF = ['admin', 'moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'];
-const MANAGEMENT = ['admin', 'moderator', 'team_leader', 'designer_manager', 'moderator_manager'];
-
 // ─── Sidebar Configuration ──────────────────────────────────
 // `title`/`label` hold i18n keys resolved with t() at render time (see translations.ts).
 const SIDEBAR_SECTIONS: SidebarSection[] = [
   { id: 'main', title: 'sidebar.main', items: [
-    { id: 'dashboard',    label: 'nav.dashboard',  icon: LayoutDashboard,  href: '/dashboard',               roles: ALL },
+    { id: 'dashboard',    label: 'nav.dashboard',  icon: LayoutDashboard,  href: '/dashboard' },
   ] },
   { id: 'conversations', title: 'sidebar.conversations', items: [
-    { id: 'whatsapp',             label: 'whatsapp.title',               icon: MessageCircle,     href: '/dashboard/whatsapp',               roles: ['admin', 'moderator', 'team_leader', 'moderator_manager'] },
-    { id: 'whatsapp-broadcast',   label: 'sidebar.whatsapp_broadcast',         icon: Megaphone,         href: '/dashboard/whatsapp-broadcast',     roles: ['admin'] },
-    { id: 'conversations-export',  label: 'sidebar.conversations_export',      icon: FileSpreadsheet,   href: '/dashboard/conversations-export',   roles: ['admin'], capability: 'export.conversations' },
+    { id: 'whatsapp',             label: 'whatsapp.title',               icon: MessageCircle,     href: '/dashboard/whatsapp' },
+    { id: 'whatsapp-broadcast',   label: 'sidebar.whatsapp_broadcast',         icon: Megaphone,         href: '/dashboard/whatsapp-broadcast' },
+    { id: 'conversations-export',  label: 'sidebar.conversations_export',      icon: FileSpreadsheet,   href: '/dashboard/conversations-export' },
   ] },
   { id: 'sales', title: 'sidebar.sales', items: [
-    { id: 'brands', label: 'sidebar.brands', icon: ListTodo, href: '/dashboard/brands', roles: ['admin'] },
-    { id: 'brand-catalog', label: 'sidebar.brand_catalog', icon: ListTodo, href: '/dashboard/brands/catalog', roles: ['admin'], capability: 'catalog.manage' },
-    { id: 'brand-inventory', label: 'sidebar.brand_inventory', icon: ListTodo, href: '/dashboard/brands/inventory', roles: ['admin'], capability: 'inventory.manage' },
-    { id: 'orders', label: 'sidebar.orders', icon: ListTodo, href: '/dashboard/orders', roles: STAFF, capability: 'orders.view' },
-    { id: 'create-task',  label: 'nav.create_task',   icon: PlusCircle,       href: '/dashboard/create-task',    roles: MANAGEMENT },
-    { id: 'tasks',        label: 'nav.tasks',        icon: ListTodo,         href: '/dashboard/tasks',          roles: ALL },
-    { id: 'my-tasks',     label: 'nav.my_tasks',         icon: CheckSquare,      href: '/dashboard/my-tasks',       roles: ['moderator', 'designer', 'team_leader', 'designer_manager', 'moderator_manager'] },
-    { id: 'clients',              label: 'sidebar.clients',              icon: User,              href: '/dashboard/clients',                roles: ['admin', 'team_leader', 'designer_manager', 'moderator_manager'] },
+    { id: 'brands', label: 'sidebar.brands', icon: ListTodo, href: '/dashboard/brands' },
+    { id: 'brand-catalog', label: 'sidebar.brand_catalog', icon: ListTodo, href: '/dashboard/brands/catalog' },
+    { id: 'brand-inventory', label: 'sidebar.brand_inventory', icon: ListTodo, href: '/dashboard/brands/inventory' },
+    { id: 'orders', label: 'sidebar.orders', icon: ListTodo, href: '/dashboard/orders' },
+    { id: 'create-task',  label: 'nav.create_task',   icon: PlusCircle,       href: '/dashboard/create-task' },
+    { id: 'tasks',        label: 'nav.tasks',        icon: ListTodo,         href: '/dashboard/tasks' },
+    { id: 'my-tasks',     label: 'nav.my_tasks',         icon: CheckSquare,      href: '/dashboard/my-tasks' },
+    { id: 'clients',              label: 'sidebar.clients',              icon: User,              href: '/dashboard/clients' },
   ] },
   { id: 'team', title: 'sidebar.team', items: [
-    { id: 'courses', label: 'الكورسات', icon: GraduationCap, href: '/dashboard/academy/courses', roles: STAFF },
-    { id: 'shift-swaps', label: 'طلبات التبديل', icon: Calendar, href: '/dashboard/attendance/swaps', roles: STAFF },
-    { id: 'help', label: 'دليل الاستخدام', icon: FileText, href: '/dashboard/help', roles: STAFF },
-    { id: 'my-kpi-performance', label: 'sidebar.my_performance', icon: BarChart3, href: '/dashboard/me/performance', roles: ['moderator'], capability: 'kpi.viewOwn' },
-    { id: 'team-hub', label: 'sidebar.team_hub', icon: Users, href: '/dashboard/team', roles: ['admin'], capability: 'kpi.viewTeam' },
-    { id: 'pr', label: 'sidebar.pr', icon: Users, href: '/dashboard/pr', roles: STAFF, capability: 'pr.log' },
-    { id: 'kpi', label: 'sidebar.kpi', icon: BarChart3, href: '/dashboard/kpi', roles: ['admin'], capability: 'kpi.viewTeam' },
-    { id: 'moderators-live', label: 'sidebar.moderators_live', icon: Activity,      href: '/dashboard/moderators-live', roles: ALL },
-    { id: 'moderator-performance', label: 'sidebar.moderators_cockpit',        icon: UserCheck,         href: '/dashboard/moderator-performance',  roles: ['admin', 'team_leader', 'moderator_manager'] },
-    { id: 'quality',               label: 'sidebar.quality',                    icon: Star,              href: '/dashboard/quality',                roles: ['admin', 'team_leader', 'moderator_manager', 'moderator'] },
-    { id: 'academy',               label: 'sidebar.academy',                    icon: GraduationCap,     href: '/dashboard/academy',                roles: ['admin', 'team_leader', 'moderator_manager'] },
-    { id: 'attendance',              label: 'sidebar.attendance',         icon: ClipboardCheck,    href: '/dashboard/attendance',             roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
-    { id: 'attendance-month',        label: 'sidebar.attendance_month',   icon: CalendarRange,     href: '/dashboard/attendance/month',       roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
-    { id: 'leave-requests',          label: 'sidebar.leave_requests',     icon: Inbox,             href: '/dashboard/attendance/requests',    roles: ['admin', 'team_leader', 'moderator_manager', 'designer_manager'] },
-    { id: 'shifts',     label: 'sidebar.shifts', icon: Calendar,  href: '/dashboard/shifts',     roles: ['admin'] },
+    { id: 'courses', label: 'الكورسات', icon: GraduationCap, href: '/dashboard/academy/courses' },
+    { id: 'shift-swaps', label: 'طلبات التبديل', icon: Calendar, href: '/dashboard/attendance/swaps' },
+    { id: 'help', label: 'دليل الاستخدام', icon: FileText, href: '/dashboard/help' },
+    { id: 'my-kpi-performance', label: 'sidebar.my_performance', icon: BarChart3, href: '/dashboard/me/performance' },
+    { id: 'team-hub', label: 'sidebar.team_hub', icon: Users, href: '/dashboard/team' },
+    { id: 'pr', label: 'sidebar.pr', icon: Users, href: '/dashboard/pr' },
+    { id: 'kpi', label: 'sidebar.kpi', icon: BarChart3, href: '/dashboard/kpi' },
+    { id: 'moderators-live', label: 'sidebar.moderators_live', icon: Activity,      href: '/dashboard/moderators-live' },
+    { id: 'moderator-performance', label: 'sidebar.moderators_cockpit',        icon: UserCheck,         href: '/dashboard/moderator-performance' },
+    { id: 'quality',               label: 'sidebar.quality',                    icon: Star,              href: '/dashboard/quality' },
+    { id: 'academy',               label: 'sidebar.academy',                    icon: GraduationCap,     href: '/dashboard/academy' },
+    { id: 'attendance',              label: 'sidebar.attendance',         icon: ClipboardCheck,    href: '/dashboard/attendance' },
+    { id: 'attendance-month',        label: 'sidebar.attendance_month',   icon: CalendarRange,     href: '/dashboard/attendance/month' },
+    { id: 'leave-requests',          label: 'sidebar.leave_requests',     icon: Inbox,             href: '/dashboard/attendance/requests' },
+    { id: 'shifts',     label: 'sidebar.shifts', icon: Calendar,  href: '/dashboard/shifts' },
   ] },
   { id: 'financial', title: 'sidebar.financial', collapsible: true, defaultCollapsed: true, items: [
-    { id: 'ledger', label: 'دفتر الفلوس (تجريبي)', icon: Wallet, href: '/dashboard/finance/ledger', roles: ['admin'], capability: 'ledger.view' },
-    { id: 'daily-profits', label: 'sidebar.daily_profits', icon: BarChart3, href: '/dashboard/daily-profits', roles: ['admin'] },
-    { id: 'accounting',            label: 'sidebar.accounting',   icon: Calculator,        href: '/dashboard/accounting',              roles: ['admin'] },
-    { id: 'receivables',           label: 'sidebar.receivables',  icon: AlertTriangle,     href: '/dashboard/receivables',             roles: ['admin'] },
-    { id: 'payment-verification',  label: 'sidebar.payment_verification', icon: ClipboardCheck,    href: '/dashboard/payment-verification',    roles: ['admin', 'moderator'] },
-    { id: 'sms-payments', label: 'sidebar.sms_payments', icon: FileText, href: '/dashboard/sms-payments', roles: ['admin', 'moderator'] },
+    { id: 'ledger', label: 'دفتر الفلوس (تجريبي)', icon: Wallet, href: '/dashboard/finance/ledger' },
+    { id: 'daily-profits', label: 'sidebar.daily_profits', icon: BarChart3, href: '/dashboard/daily-profits' },
+    { id: 'accounting',            label: 'sidebar.accounting',   icon: Calculator,        href: '/dashboard/accounting' },
+    { id: 'receivables',           label: 'sidebar.receivables',  icon: AlertTriangle,     href: '/dashboard/receivables' },
+    { id: 'payment-verification',  label: 'sidebar.payment_verification', icon: ClipboardCheck,    href: '/dashboard/payment-verification' },
+    { id: 'sms-payments', label: 'sidebar.sms_payments', icon: FileText, href: '/dashboard/sms-payments' },
   ] },
   { id: 'settings', title: 'nav.settings', collapsible: true, defaultCollapsed: true, items: [
-    { id: 'users',      label: 'nav.users',       icon: Users,     href: '/dashboard/users',      roles: ['admin'] },
-    { id: 'funnel',     label: 'sidebar.funnel',   icon: Workflow,  href: '/dashboard/settings/funnel', roles: ['admin'] },
-    { id: 'wa-settings', label: 'sidebar.wa_settings', icon: Settings, href: '/dashboard/whatsapp/settings', roles: ['admin'] },
-    { id: 'read-meter', label: 'استهلاك القراءات', icon: Activity, href: '/dashboard/read-meter', roles: ['admin'], capability: 'finance.accounting' },
-    { id: 'notif-settings', label: 'sidebar.notif_settings', icon: Bell,  href: '/dashboard/settings/notifications', roles: ALL },
-    { id: 'profile',        label: 'nav.profile',           icon: User,  href: '/dashboard/profile',                roles: ALL },
+    { id: 'users',      label: 'nav.users',       icon: Users,     href: '/dashboard/users' },
+    { id: 'funnel',     label: 'sidebar.funnel',   icon: Workflow,  href: '/dashboard/settings/funnel' },
+    { id: 'wa-settings', label: 'sidebar.wa_settings', icon: Settings, href: '/dashboard/whatsapp/settings' },
+    { id: 'read-meter', label: 'استهلاك القراءات', icon: Activity, href: '/dashboard/read-meter' },
+    { id: 'notif-settings', label: 'sidebar.notif_settings', icon: Bell,  href: '/dashboard/settings/notifications' },
+    { id: 'profile',        label: 'nav.profile',           icon: User,  href: '/dashboard/profile' },
   ] },
   { id: 'personal', title: 'sidebar.personal', items: [
-    { id: 'salary', label: 'sidebar.salary', icon: Wallet, href: '/dashboard/salary', roles: ['designer', 'moderator'] },
-    { id: 'my-performance', label: 'sidebar.my_performance', icon: Activity, href: '/dashboard/my-performance', roles: ['designer', 'team_leader', 'designer_manager'] },
+    { id: 'salary', label: 'sidebar.salary', icon: Wallet, href: '/dashboard/salary' },
+    { id: 'my-performance', label: 'sidebar.my_performance', icon: Activity, href: '/dashboard/my-performance' },
   ] },
 ];
+
+type SidebarUser = AccessConfig & { attendanceProfile?: { track?: boolean | null } | null };
+
+function isSidebarItemVisible(user: SidebarUser, item: SidebarItem): boolean {
+  if (item.id === 'my-kpi-performance' && user.role !== 'moderator') return false;
+  // Check-in/out lives on the home page, so taking «لوحة التحكم» away keeps it as «تسجيل الحضور».
+  if (item.id === 'dashboard') return canOpenPath(user, item.href) || isAttendanceTracked(user);
+  return canOpenPath(user, item.href);
+}
+
+/** Where to send someone whose page was taken away: their first visible tab, or null if none. */
+export function firstAllowedSidebarHref(user: SidebarUser | null | undefined): string | null {
+  if (!user?.role) return null;
+  for (const section of SIDEBAR_SECTIONS) {
+    for (const item of section.items) if (isSidebarItemVisible(user, item)) return item.href;
+  }
+  return null;
+}
 
 // ─── localStorage key for collapsed state ────────────────────
 const COLLAPSED_KEY = 'cveeez-sidebar-collapsed';
@@ -161,7 +175,7 @@ export function DashboardSidebar() {
   const { user } = useUser();
   const { setOpenMobile, state, toggleSidebar } = useSidebar();
   const { theme, setTheme, resolvedTheme } = useTheme();
-  const { openQuickCreate } = useQuickCreate();
+  const { openQuickCreate, canCreate } = useQuickCreate();
   const isCollapsed = state === 'collapsed';
   const isDesktop = useMediaQuery('(min-width: 768px)');
 
@@ -177,11 +191,12 @@ export function DashboardSidebar() {
     ? { uid: user.uid, role: user.role, allowedBrands: (user as { allowedBrands?: string[] }).allowedBrands }
     : null;
 
+  // No badge or loud alert for someone whose «واتساب» tab was taken away.
+  const inboxOpen = !!user && canOpen(user, 'inbox.view');
+
   // Listen to WhatsApp conversations with unread messages
   useEffect(() => {
-    if (!firestore || !user?.role) return;
-    const whatsappRoles = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
-    if (!whatsappRoles.includes(user.role)) return;
+    if (!firestore || !inboxOpen) return;
 
     // orderBy DESC matters: with a range filter and no explicit orderBy, Firestore
     // orders ASCENDING on the range field, so this was summing the fifty
@@ -218,13 +233,11 @@ export function DashboardSidebar() {
     });
 
     return () => unsubscribe();
-  }, [firestore, user?.role]);
+  }, [firestore, inboxOpen]);
 
   // Listen to Sales WhatsApp conversations with unread messages
   useEffect(() => {
-    if (!firestore || !user?.role) return;
-    const whatsappRoles = ['admin', 'moderator', 'team_leader', 'moderator_manager'];
-    if (!whatsappRoles.includes(user.role)) return;
+    if (!firestore || !inboxOpen) return;
 
     const q = query(
       collection(firestore, 'sales_whatsapp_conversations'),
@@ -250,7 +263,7 @@ export function DashboardSidebar() {
     }, () => {});
 
     return () => unsubscribe();
-  }, [firestore, user?.role]);
+  }, [firestore, inboxOpen]);
 
   // Collapsible sections state
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
@@ -301,13 +314,10 @@ export function DashboardSidebar() {
     setOpenMobile(false);
   };
 
-  // Filter items by user role
+  // Filter items by the role and this person's «الصلاحيات»
   const filterByRole = useCallback((items: SidebarItem[]) => {
     if (!user?.role) return [];
-    return items.filter(item => {
-      if (item.id === 'my-kpi-performance' && user.role !== 'moderator') return false;
-      return item.capability ? can(user, item.capability) : item.roles.length === 0 || item.roles.includes(user.role!);
-    });
+    return items.filter(item => isSidebarItemVisible(user, item));
   }, [user]);
 
   // Check if section is visible to user
@@ -349,11 +359,15 @@ export function DashboardSidebar() {
           if (item.id === 'whatsapp' && (waUnreadCount + waSalesUnreadCount) > 0) {
             return { ...item, badge: waUnreadCount + waSalesUnreadCount };
           }
+          // «لوحة التحكم» taken away: the home page shows check-in only.
+          if (item.id === 'dashboard' && user && !canOpenPath(user, item.href)) {
+            return { ...item, label: 'تسجيل الحضور', icon: CalendarClock };
+          }
           return item;
         }),
       }))
       .filter(section => section.items.length > 0);
-  }, [isSectionVisible, filterByRole, waUnreadCount, waSalesUnreadCount]);
+  }, [isSectionVisible, filterByRole, waUnreadCount, waSalesUnreadCount, user]);
 
   const activeHref = mostSpecificSidebarHref(pathname, visibleSections.flatMap(section => section.items.map(item => item.href)));
   const isActive = (href: string) => href === activeHref;
@@ -419,8 +433,8 @@ export function DashboardSidebar() {
       </SidebarHeader>
 
       <SidebarContent className="px-2 py-2">
-        {/* Quick Create Button — visible to management roles */}
-        {user?.role && MANAGEMENT.includes(user.role) && !isCollapsed && (
+        {/* Quick Create Button — role allows it and «إنشاء المهام» wasn't taken away */}
+        {canCreate && !isCollapsed && (
           <div className="px-2 mb-2">
             <button
               onClick={() => { openQuickCreate(); handleLinkClick(); }}
@@ -434,7 +448,7 @@ export function DashboardSidebar() {
             </button>
           </div>
         )}
-        {user?.role && MANAGEMENT.includes(user.role) && isCollapsed && (
+        {canCreate && isCollapsed && (
           <div className="flex justify-center mb-2">
             <button
               onClick={() => { openQuickCreate(); handleLinkClick(); }}
@@ -556,14 +570,14 @@ export function DashboardSidebar() {
         )}
 
         <SidebarMenu className="gap-1">
-          <SidebarMenuItem>
+          {user && canOpenPath(user, '/dashboard/profile') && <SidebarMenuItem>
             <SidebarMenuButton asChild tooltip={t('nav.settings')} isActive={pathname === '/dashboard/profile'} className="rounded-xl hover:bg-slate-800 hover:text-white data-[active=true]:bg-primary data-[active=true]:text-white data-[active=true]:shadow-lg data-[active=true]:shadow-primary/30">
               <Link href="/dashboard/profile" onClick={handleLinkClick} className="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all">
                 <Settings className="w-5 h-5" />
                 <span className="font-medium">{t('nav.settings')}</span>
               </Link>
             </SidebarMenuButton>
-          </SidebarMenuItem>
+          </SidebarMenuItem>}
           <SidebarMenuItem>
             <SidebarMenuButton onClick={handleLogout} tooltip={t('nav.logout')} className="flex items-center gap-3 px-3 py-2.5 rounded-xl transition-all hover:bg-red-950/20 hover:text-red-400">
               <LogOut className="w-5 h-5" />

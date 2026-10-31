@@ -5,14 +5,16 @@ import { TabsContent } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { CAPABILITIES, LEGACY_ROLES } from '@/lib/access/capabilities';
 import { CAPABILITY_LABELS, ROLE_LABELS } from '@/lib/access/labels';
+import { ACTION_CAPABILITIES, PAGE_CAPABILITIES, roleOpens } from '@/lib/access/routes';
 import { DAYS_ORDERED, DAY_LABELS_AR, SHIFT_LABELS_AR, type WeekSchedule } from '@/lib/shift-types';
 import { apiFetch } from '@/lib/api-client';
 export type ProfileAccessState = { presetId: string; grants: string[]; revokes: string[]; services: string[]; isActive: boolean };
 type AuditRow = { id: string; timestamp: string | null; actorName?: string; reason?: string; changes?: unknown; before?: unknown; after?: unknown };
 type Props = {
   userId: string;
+  /** The role picked in the form — the ceiling of what the checkboxes can leave on. */
+  role: string;
   access: ProfileAccessState;
   setAccess: Dispatch<SetStateAction<ProfileAccessState>>;
   servicesText: string;
@@ -20,7 +22,23 @@ type Props = {
   shiftSchedule: WeekSchedule;
   setShiftSchedule: Dispatch<SetStateAction<WeekSchedule>>;
 };
-export function ProfileAccessTabs({ userId, access, setAccess, servicesText, setServicesText, shiftSchedule, setShiftSchedule }: Props) {
+const capLabel = (cap: string) => CAPABILITY_LABELS[cap] ?? cap;
+
+export function ProfileAccessTabs({ userId, role, access, setAccess, servicesText, setServicesText, shiftSchedule, setShiftSchedule }: Props) {
+  const inRole = (cap: string) => roleOpens({ role }, cap);
+  const groups = [
+    { title: 'التابات والصفحات', caps: PAGE_CAPABILITIES.filter(inRole) },
+    { title: 'صلاحيات جوه الصفحات', caps: ACTION_CAPABILITIES.filter(inRole) },
+  ];
+  const revoked = new Set(access.revokes);
+  const setAllowed = (cap: string, allowed: boolean) => setAccess(value => ({
+    ...value,
+    revokes: allowed ? value.revokes.filter(item => item !== cap) : [...value.revokes.filter(item => item !== cap), cap],
+  }));
+  // Older saves (two lists, منح + سحب): a key ticked in both — the take-away won — or a grant beyond
+  // the role, which never opened a tab. The next save keeps the take-aways only.
+  const bothWays = access.grants.filter(cap => revoked.has(cap));
+  const outsideRole = access.grants.filter(cap => !inRole(cap));
   const [audit, setAudit] = useState<AuditRow[]>([]);
   const [auditError, setAuditError] = useState('');
   const [auditLoading, setAuditLoading] = useState(false);
@@ -41,24 +59,28 @@ export function ProfileAccessTabs({ userId, access, setAccess, servicesText, set
   return <>
     <TabsContent value="permissions">
       <Section title="الصلاحيات">
-        <Label>قالب الصلاحيات
-          <select className="block rounded border border-border bg-surface p-2" value={access.presetId} onChange={event => setAccess(value => ({ ...value, presetId: event.target.value }))}>
-            <option value="">حسب الدور الحالي</option>
-            {LEGACY_ROLES.map(role => <option key={role} value={role}>{ROLE_LABELS[role]}</option>)}
-          </select>
-        </Label>
-        {(['grants', 'revokes'] as const).map(key => <fieldset key={key} className="space-y-2 rounded-lg border border-border bg-surface/50 p-3">
-          <legend className="px-1 text-sm font-semibold text-text">{key === 'grants' ? 'منح الصلاحيات' : 'سحب الصلاحيات'}</legend>
+        <p className="text-sm text-text-muted">
+          الموظف بيشوف اللي دوره ({ROLE_LABELS[role] ?? role}) بيفتحه، وتقدر تشيل منه أي حاجة: التاب يختفي من القائمة والصفحة تتقفل لو اتفتحت بلينك. عشان تديله صفحات أكتر من دوره غيّر الدور.
+        </p>
+        {(bothWays.length > 0 || outsideRole.length > 0 || access.presetId) && <div role="note" className="space-y-1 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-text">
+          {bothWays.length > 0 && <p>متعلّم عليها في المنح والسحب مع بعض، والسحب هو اللي كان شغال (فهي ظاهرة تحت مقفولة): {bothWays.map(capLabel).join('، ')}.</p>}
+          {outsideRole.length > 0 && <p>ممنوحة قبل كده بره الدور ومكانتش بتفتح تاب، وهتتمسح مع الحفظ: {outsideRole.map(capLabel).join('، ')}.</p>}
+          {access.presetId && <p>كان متحدد له قالب «{ROLE_LABELS[access.presetId] ?? access.presetId}»، وهيرجع لصلاحيات دوره مع الحفظ.</p>}
+        </div>}
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" size="sm" onClick={() => setAccess(value => ({ ...value, revokes: [...new Set([...value.revokes, ...groups[0].caps])] }))}>إخفاء كل التابات</Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => setAccess(value => ({ ...value, revokes: [] }))}>رجوع لصلاحيات الدور كاملة</Button>
+        </div>
+        {groups.map(group => group.caps.length > 0 && <fieldset key={group.title} className="space-y-2 rounded-lg border border-border bg-surface/50 p-3">
+          <legend className="px-1 text-sm font-semibold text-text">{group.title} <span className="font-normal text-text-muted">(<bdi className="tabular-nums">{group.caps.filter(cap => !revoked.has(cap)).length}/{group.caps.length}</bdi>)</span></legend>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {CAPABILITIES.map(cap => <label key={cap} className="flex gap-2">
-              <input type="checkbox" checked={access[key].includes(cap)} onChange={event => setAccess(value => ({
-                ...value,
-                [key]: event.target.checked ? [...value[key], cap] : value[key].filter(item => item !== cap),
-              }))} />
-              {CAPABILITY_LABELS[cap]}
+            {group.caps.map(cap => <label key={cap} className="flex items-center gap-2">
+              <input type="checkbox" checked={!revoked.has(cap)} onChange={event => setAllowed(cap, event.target.checked)} />
+              {capLabel(cap)}
             </label>)}
           </div>
         </fieldset>)}
+        {revoked.has('dashboard.view') && <p className="text-xs text-text-muted">من غير «لوحة التحكم»: لو مطلوب منه حضور، الرئيسية بتبقى «تسجيل الحضور» بس.</p>}
       </Section>
     </TabsContent>
     <TabsContent value="shift">

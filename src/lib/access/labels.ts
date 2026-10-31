@@ -52,6 +52,11 @@ export const CAPABILITY_LABELS: Record<string, string> = {
   "attendance.decideLeave": "قبول ورفض الإجازات",
   "media.manage": "حذف من مكتبة الوسائط",
   "ledger.reconcile": "تشغيل مراجعة دفتر الفلوس",
-  "payments.unlink": "فك ربط الدفعات بالمهام"
+  "payments.unlink": "فك ربط الدفعات بالمهام",
+  "courses.view": "الكورسات",
+  "shifts.swap": "طلبات تبديل الشيفت",
+  "help.view": "دليل الاستخدام",
+  "kpi.refund": "تسجيل الاسترداد في المرتب",
+  "kpi.statement.approve": "اعتماد كشف المرتب"
 };
 export const ROLE_LABELS: Record<string, string> = { admin: 'مدير', moderator: 'مشرف', designer: 'مصمم', team_leader: 'قائد فريق', designer_manager: 'مدير مصممين', moderator_manager: 'مدير مشرفين', client: 'عميل' };

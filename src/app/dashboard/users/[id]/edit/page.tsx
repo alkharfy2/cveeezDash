@@ -9,6 +9,7 @@ import { ProfileAccessTabs } from '@/components/users/profile-access-tabs';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import React, { useState, useEffect, useRef } from 'react';
 import { profileRequiresReason } from '@/lib/access/profile';
+import { isNormalizedAccess, normalizeAccess } from '@/lib/access/routes';
 import { useRouter, useParams } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -248,6 +249,8 @@ export default function EditUserPage() {
       allowedBrands: formData.allowedBrands,
       assistantBrands: formData.assistantBrands,
       ...access,
+      // The «الصلاحيات» screen keeps take-aways inside the role only (src/lib/access/routes.ts).
+      ...normalizeAccess(formData.role, access.revokes),
       services: servicesText.split(/[,،]/).map(v => v.trim()).filter(Boolean),
       shiftSchedule,
     };
@@ -321,6 +324,9 @@ export default function EditUserPage() {
   const changes = Object.fromEntries(Object.entries(currentChanges).filter(([key, value]) =>
     JSON.stringify(initialChanges.current?.[key] ?? null) !== JSON.stringify(value)
   ));
+  // An older save (grants beyond the role, a preset, a key both granted and revoked) is rewritten
+  // clean on the next save even when the checkboxes weren't touched.
+  if (user && !isNormalizedAccess(user.role || '', user)) for (const key of ['presetId', 'grants', 'revokes']) changes[key] = currentChanges[key];
   const needsReason = profileRequiresReason(changes);
 
   // Same rules as the self-service profile photo; the URL is saved with the form («حفظ»), so it lands in the audit log.
@@ -430,7 +436,7 @@ export default function EditUserPage() {
             {needsReason && <Label>سبب التعديل<Input className="bg-surface border-border text-text placeholder:text-text-muted focus-visible:ring-primary" value={reason} onChange={e => setReason(e.target.value)} /></Label>}
             <Tabs defaultValue="basic">
               <TabsList className="flex flex-wrap h-auto bg-surface/50 border border-border p-1 gap-1">{[['basic', 'البيانات'], ['permissions', 'الصلاحيات'], ['brands', 'البراندات'], ['shift', 'الشيفت'], ['attendance', 'الحضور'], ['payroll', 'المرتب'], ...(formData.role === 'designer' ? [['services', 'الخدمات']] : []), ['audit', 'السجل']].map(([value, label]) => <TabsTrigger key={value} value={value}>{label}</TabsTrigger>)}</TabsList>
-              <ProfileAccessTabs userId={userId} access={access} setAccess={setAccess} servicesText={servicesText} setServicesText={setServicesText} shiftSchedule={shiftSchedule} setShiftSchedule={setShiftSchedule} />
+              <ProfileAccessTabs userId={userId} role={formData.role} access={access} setAccess={setAccess} servicesText={servicesText} setServicesText={setServicesText} shiftSchedule={shiftSchedule} setShiftSchedule={setShiftSchedule} />
               <TabsContent value="brands"><Section title="البراندات">
             {(() => {
               const scope = { allowedBrands: formData.allowedBrands, assistantBrands: formData.assistantBrands };

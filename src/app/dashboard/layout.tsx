@@ -7,6 +7,7 @@ import {
 import DashboardHeader from "@/components/dashboard/header";
 import { DashboardSidebar } from "@/components/dashboard/sidebar";
 import { BottomNavigation } from "@/components/dashboard/bottom-navigation";
+import { RouteAccessGuard } from "@/components/dashboard/route-access-guard";
 import { useUser } from "@/firebase";
 import { useRouter } from "next/navigation";
 import { useEffect } from "react";
@@ -105,7 +106,7 @@ function DashboardContent({
           {!isDesktop && <DashboardHeader />}
           <main className="p-3 sm:p-4 md:p-6 lg:p-8 pb-28 md:pb-8 min-w-0 max-w-full overflow-x-hidden">
             <ErrorBoundary>
-              {children}
+              <RouteAccessGuard>{children}</RouteAccessGuard>
             </ErrorBoundary>
           </main>
           <BottomNavigation />

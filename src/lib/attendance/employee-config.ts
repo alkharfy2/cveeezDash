@@ -113,6 +113,12 @@ function normalizeSalaryType(v: unknown): ResolvedSalaryType {
   return v === 'fixed' || v === 'fixed_plus_commission' ? v : 'percentage';
 }
 
+/** مطلوب منه تسجيل حضور؟ الصريح في بروفايله، وإلا المودريتور والمصمم بس. */
+export function isAttendanceTracked(u: { role?: string | null; attendanceProfile?: { track?: boolean | null } | null }): boolean {
+  const track = u.attendanceProfile?.track;
+  return track === false ? false : track === true ? true : u.role === 'moderator' || u.role === 'designer';
+}
+
 /** إعدادات الحضور الفعلية لموظف = بروفايله فوق الإعدادات العامة. */
 export function resolveEmployeeConfig(
   u: EmployeeConfigInput,
@@ -120,8 +126,7 @@ export function resolveEmployeeConfig(
   monthKey?: string,
 ): ResolvedEmployeeConfig {
   const ap = u.attendanceProfile ?? null;
-  const autoTrack = u.role === 'moderator' || u.role === 'designer';
-  const tracked = ap?.track === false ? false : ap?.track === true ? true : autoTrack;
+  const tracked = isAttendanceTracked(u);
 
   // الخصم بيحتاج «قيمة يوم»، والقيمة دي مشتقة من المرتب الثابت. موظف بالنسبة بس
   // مالوش قيمة يوم معروفة، فالافتراضي عنده = تسجيل وتنبيهات من غير خصم (وضع دينا
