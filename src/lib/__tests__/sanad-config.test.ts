@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import { resolveSanadRuntime } from '../sanad/config';
+
+const OFF = { enabled: false, killed: false, dryRun: true };
+const prod = { NODE_ENV: 'production', SANAD_ENABLED: 'true', SANAD_DRY_RUN: 'false' };
+
+// Default: nothing set → off and dry.
+assert.deepEqual(resolveSanadRuntime({}, null), OFF);
+assert.deepEqual(resolveSanadRuntime({ NODE_ENV: 'production' }, { dryRun: false }), OFF);
+// Only the exact string "true" enables (trimmed, case-insensitive) — "1"/"yes" do not.
+assert.equal(resolveSanadRuntime({ SANAD_ENABLED: '1' }, null).enabled, false);
+assert.equal(resolveSanadRuntime({ SANAD_ENABLED: 'yes' }, null).enabled, false);
+assert.equal(resolveSanadRuntime({ SANAD_ENABLED: ' TRUE\r\n' }, null).enabled, true);
+console.log('✓ off and dry unless SANAD_ENABLED=true');
+
+// Enabled is still dry unless ALL four conditions hold.
+assert.equal(resolveSanadRuntime({ SANAD_ENABLED: 'true' }, null).dryRun, true);
+assert.equal(resolveSanadRuntime(prod, null).dryRun, true, 'no runtime doc → dry');
+assert.equal(resolveSanadRuntime(prod, {}).dryRun, true, 'doc without dryRun → dry');
+assert.equal(resolveSanadRuntime(prod, { dryRun: 'false' }).dryRun, true, 'string "false" in doc is not false');
+assert.equal(resolveSanadRuntime({ ...prod, NODE_ENV: 'development' }, { dryRun: false }).dryRun, true, 'dev → dry');
+assert.equal(resolveSanadRuntime({ ...prod, SANAD_DRY_RUN: undefined }, { dryRun: false }).dryRun, true, 'env unset → dry');
+assert.equal(resolveSanadRuntime({ ...prod, SANAD_DRY_RUN: '0' }, { dryRun: false }).dryRun, true);
+assert.deepEqual(resolveSanadRuntime(prod, { dryRun: false }), { enabled: true, killed: false, dryRun: false });
+console.log('✓ real sends need production + SANAD_DRY_RUN=false + runtime doc dryRun:false');
+
+// Kill switch wins over everything, from env or doc.
+assert.deepEqual(resolveSanadRuntime({ ...prod, SANAD_KILL: 'true' }, { dryRun: false }), { enabled: false, killed: true, dryRun: true });
+assert.deepEqual(resolveSanadRuntime(prod, { dryRun: false, killed: true }), { enabled: false, killed: true, dryRun: true });
+assert.equal(resolveSanadRuntime(prod, { dryRun: false, killed: 'true' }).killed, false, 'only boolean true kills from the doc');
+console.log('✓ kill switch overrides enable and real-send');

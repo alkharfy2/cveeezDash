@@ -75,3 +75,8 @@ leads-backup-*.json
 probe-shots/
 
 .vercel
+
+# Firebase emulator logs
+firestore-debug.log
+firebase-debug.log
+ui-debug.log

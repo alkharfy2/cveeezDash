@@ -10,7 +10,8 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/run-tests.mjs"
+    "test": "node scripts/run-tests.mjs",
+    "test:emu": "firebase emulators:exec --only firestore --project demo-sanad \"node scripts/run-tests.mjs emu\""
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1002.0",
