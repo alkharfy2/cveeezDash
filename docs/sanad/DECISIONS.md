@@ -70,9 +70,19 @@ Gemini "thinking" tokens could raise its figure further *(unverified)*.
 - **WAHA port 3000 is public.** It listens on `0.0.0.0:3000` and `[::]:3000`, and `ufw` is inactive. The app reaches WAHA through the public IP (`WAHA_BASE_URL=http://169.58.4.4:3000`), so closing the port first needs the app moved to the Docker network.
 - **`ATTENDANCE_WAHA_SESSION=gw_cveeez_45f977a6` has no session folder in WAHA.** WhatsApp alerts from `alert.sh` and attendance messages over WAHA are probably not being sent; the local alert log still records them. *(Not verified by a send.)*
 
+## Round 2, 2026-11-20
+
+| # | Topic | Decision |
+|---|---|---|
+| 8 | LLM | **Claude Haiku 5.5 primary, paid Gemini fallback, after the bake-off.** The Anthropic key comes **last**, once the owner has actually funded it. Until then everything is built and tested against a fake provider. |
+| 9 | Sanad WAHA engine | **GOWS** (browserless) with a hard `--memory 768m`. Measure the real footprint and test polls and `@lid` before go-live. |
+| 10 | Numbers | The owner re-links **38** using «إعادة ربط» (reconnect), which keeps the session name `gw_cveeez_e895cf80` so its history stays attached. **501 is retired for good** (access lost): the owner deletes it from the dashboard, and the guarded delete archives its record to `gateway_sessions_archive`. 99 moves to Sanad after 38 is WORKING. |
+| 11 | Backup number | The owner will send it later. |
+| 12 | Pasted English memo | **Not the owner's decisions.** It was copied from another Claude session without being read. Only the owner's own answers count. Anything from it comes back only as a new question. |
+
+**Engineering rule that follows from #1 and #8:** Sanad sends customer data (CVs, profiles, voice, matching, tailoring) **only to paid providers**: Haiku 5.5 and paid Gemini. It never sends it to the free Groq/Zen/NVIDIA steps of `runStructuredWithFallback`. Public job posts may use the existing ladder.
+
 ## Still open
 
-1. LLM: stay on Gemini, or Haiku 5.5 primary with Gemini fallback (after the bake-off).
-2. Sanad WAHA engine: GOWS, NOWEB, or WEBJS with freed or added RAM.
-3. Sanad's backup number, and whether 38 or 501 is re-scanned before 99 moves.
-4. Whether the non-conflicting parts of the pasted English memo count as decisions (non-blocking answers, 3-week scope cut, Day-0 line).
+1. Side findings above: the public WAHA port and the missing attendance session.
+2. Sanad's backup number (owner, #11).
