@@ -247,8 +247,32 @@ const MONEY_PATTERNS: { re: RegExp; label: string }[] = [
   { re: / vodafone cash/g, label: 'vodafone cash' },
 ];
 
-/** A match is ignored when one of these appears within the few words before it. */
-const NEGATIONS = / (?:لا|بدون|مفيش|من غير|دون|مجانا|مجاني|ببلاش|no|without|free of|zero|never|not) /;
+/**
+ * A negation only cancels a fee phrase it is attached to, inside the same clause: «بدون رسوم
+ * تسجيل», "no application fees", «ولا توجد أي رسوم», "free of registration fees", or after it:
+ * "registration fee is not required". An unrelated negation earlier in the post («بدون خبرة،
+ * لازم تدفع رسوم ملف», "No experience. Pay a fee") never cancels it (review W4, 2026-11-21).
+ */
+const CLAUSE_SPLIT = /[.!?؟;؛,،:\n\r]+|\s[-–—]\s/u;
+const NEGATION_WORDS = new Set(['لا', 'ولا', 'بلا', 'بدون', 'وبدون', 'مفيش', 'ومفيش', 'دون', 'غير', 'مجانا', 'مجاني', 'ببلاش', 'no', 'without', 'zero', 'never', 'not', 'free']);
+/** Words allowed between a leading negation and the fee phrase. */
+const LEAD_FILLERS = new Set(['توجد', 'يوجد', 'اي', 'هناك', 'فيه', 'من', 'اطلاقا', 'any', 'there', 'is', 'are', 'of', 'a', 'an', 'the']);
+/** "fee is not required" / «الرسوم مش مطلوبه». */
+const TRAIL_FILLERS = new Set(['is', 'are', 'will', 'be', 'هي', 'دي', 'ده']);
+const TRAIL_NEGATIONS = new Set(['not', 'never', 'مش', 'غير', 'لا']);
+const TRAIL_PREDICATES = new Set(['required', 'needed', 'charged', 'applicable', 'مطلوب', 'مطلوبه', 'ضروري', 'ضروريه', 'لازم']);
+
+function negatedBefore(words: string[]): boolean {
+  let i = words.length - 1;
+  for (let skipped = 0; i >= 0 && LEAD_FILLERS.has(words[i]) && skipped < 3; skipped++) i--;
+  return i >= 0 && NEGATION_WORDS.has(words[i]);
+}
+
+function negatedAfter(words: string[]): boolean {
+  let i = 0;
+  while (i < words.length && TRAIL_FILLERS.has(words[i]) && i < 2) i++;
+  return TRAIL_NEGATIONS.has(words[i] ?? '') && TRAIL_PREDICATES.has(words[i + 1] ?? '');
+}
 
 export interface MoneyRequestResult {
   found: boolean;
@@ -256,15 +280,21 @@ export interface MoneyRequestResult {
 }
 
 export function detectMoneyRequest(rawText: string): MoneyRequestResult {
-  const t = ` ${normalizeText(rawText).replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim()} `;
-  const matches: string[] = [];
-  for (const { re, label } of MONEY_PATTERNS) {
-    for (const m of t.matchAll(re)) {
-      const before = ` ${t.slice(Math.max(0, (m.index ?? 0) - 24), m.index ?? 0)} `;
-      if (NEGATIONS.test(before)) continue;
-      matches.push(label);
-      break;
+  const matches = new Set<string>();
+  for (const clause of String(rawText ?? '').split(CLAUSE_SPLIT)) {
+    const t = ` ${normalizeText(clause).replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim()} `;
+    if (t.trim() === '') continue;
+    for (const { re, label } of MONEY_PATTERNS) {
+      if (matches.has(label)) continue;
+      for (const m of t.matchAll(re)) {
+        const start = m.index ?? 0;
+        const before = t.slice(0, start).trim().split(' ').filter(Boolean);
+        const after = t.slice(start + m[0].length).trim().split(' ').filter(Boolean);
+        if (negatedBefore(before) || negatedAfter(after)) continue;
+        matches.add(label);
+        break;
+      }
     }
   }
-  return { found: matches.length > 0, matches };
+  return { found: matches.size > 0, matches: [...matches] };
 }

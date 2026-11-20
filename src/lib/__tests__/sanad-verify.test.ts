@@ -89,6 +89,12 @@ async function main() {
     'Registration fee of 300 EGP is required before the interview.',
     'Candidates must pay a refundable deposit.',
     'ادفع الاشتراك عن طريق انستاباي',
+    // Review W4: an unrelated earlier negation must not cancel the fee phrase.
+    'No experience. Pay a fee of 300 EGP.',
+    'No experience needed Registration fee 300 EGP',
+    'بدون خبرة، لازم تدفع رسوم ملف 200ج',
+    'لا يشترط خبرة. رسوم التسجيل 300 جنيه',
+    'مش لازم خبرة - مطلوب سداد رسوم التدريب',
   ];
   for (const t of yes) assert.equal(detectMoneyRequest(t).found, true, `should flag: ${t}`);
   const no = [
@@ -97,6 +103,10 @@ async function main() {
     'Reconcile bank deposits and supplier payments.',
     'No application fees. Send your CV to hr@acme.com',
     'مهندس مدني، بدون رسوم تسجيل',
+    'There is no registration fee.',
+    'Registration fee is not required.',
+    'free of registration fees',
+    'التقديم من غير رسوم تسجيل',
   ];
   for (const t of no) assert.equal(detectMoneyRequest(t).found, false, `should NOT flag: ${t}`);
   console.log('✓ money requests flagged; duties and "no fees" are not');

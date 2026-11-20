@@ -108,6 +108,56 @@ Gemini "thinking" tokens could raise its figure further *(unverified)*.
 | 22 | Gmail scopes | **`gmail.send` + `openid` + `email`.** The identity scopes are non-sensitive; they let Sanad store the connected address and use it as the verified email fallback. The callback rejects any other scope set. |
 | 23 | Email extractor review | **Closed by the owner** after 9 rounds: rare RFC syntax (quoted local parts, comments, obsolete forms) is out of scope for now. Safety rests on: strict whole-token extraction (48 regression cases), auto-fill only with exactly one valid address and no other `@` in the post, and moderator approval of every job. |
 
+## Round 6, 2026-11-21 (PLAN v1.0 Phase B rejected)
+
+The owner rejected PLAN v1.0 Phase B (moderators type jobs in by hand) as not automatic enough. The owner set the customer flow:
+
+1. CV.
+2. Profile card «انت: …» with the roles that fit.
+3. Confirm or edit.
+4. 3 matching jobs.
+5. «تحب تشترك؟»
+6. A moderator handles payment.
+7. Sanad marks the number as paid. Until then Sanad answers very briefly and does nothing else.
+
+Jobs come from search APIs, and search results are cached.
+
+| # | Topic | Decision |
+|---|---|---|
+| 24 | Job sources | **JSearch is the primary source.** The other sources are SerpApi as backup, public Telegram channels, customer forwards, and **Apify scrapers for Wuzzuf, Bayt and Tanqeeb**. **No LinkedIn Job Search API.** The owner accepts the risk that Wuzzuf's terms allow its content for personal, non-commercial use only. This replaces the brief's rule that jobs come from moderator entry. |
+| 25 | Jobs with no apply email | Sanad sends an **apply kit**: a CV tailored to the job plus the link, and the customer applies. The job is labelled that way from the first message. |
+| 26 | Free preview | Sanad shows 3 jobs. **Contact details are hidden on two and shown on one** as proof. Each number gets one free preview. |
+| 27 | Moderator job review | **None: jobs are checked by code only.** This replaces the brief's "moderators check every job in v1". Default compensating controls, set by Claude: <br>• the existing code checks: verbatim email, MX, fee and scam detection, freshness, duplicates; <br>• a job whose apply address is on a free-mail domain (gmail, yahoo, hotmail, outlook) is never sent automatically, and the customer approves it; <br>• the customer approves the first 5 applications (brief §4); <br>• a random audit. |
+| 28 | Non-subscriber data | Deleted **90 days** after the last message. The owner wrote "4-ب" twice; the second one is read as 5-ب. |
+| 29 | The paid promise | One honest pitch for every track: «بدوّرلك كل يوم وبفصّل CV لكل وظيفة. اللي بالإيميل بقدّم عليها بنفسي، واللي على المواقع ببعتلك الملف واللينك وتدوس تقديم». Sanad never says "I'll apply for you" about a job that has no apply email. |
+
+**JSearch spike (2026-11-21, 32 of the 200 free requests):**
+
+- **Queries:** 15, run with `country=eg` and `date_posted=week`.
+- **Raw results:** 176 job ids. After merging the same title and employer, **65 distinct accounting vacancies and 78 engineering**.
+- **Fresh (≤ 72 h, calendar):** 37 accounting and 39 engineering.
+- **With an apply email in the description:** **1 accounting (≈2%) and 9 engineering (≈12%).** After duplicates: about 4 fresh engineering email vacancies in 72 h and 1 accounting.
+- **Publishers:** Wuzzuf 41, Trabajo 23, LinkedIn 20, BeBee 17, Tanqeeb 10, and others. Wuzzuf and Tanqeeb jobs already arrive through JSearch.
+- **Data quirks:**
+  - the posted date is only a relative Arabic string («قبل يومين»), precise to the day;
+  - `job_country` and `job_city` are usually empty, and the location is Arabic free text;
+  - the same vacancy appears under several publishers, for example one job three times.
+- **Meaning:** JSearch gives enough jobs for the free preview and for apply kits. But jobs Sanad can apply to by email are rare: about 1–2 a day for engineers and close to none for accountants. Email-apply supply still comes mostly from Telegram and Facebook posts (`PLAN.md` §0).
+
+## Round 7, 2026-11-21 (Sanad inside the existing WhatsApp)
+
+The owner proposed running Sanad on the dashboard's existing WhatsApp instead of a separate number and container. Sanad owns the conversation. If the customer asks for a CV to be made, the conversation goes to a moderator; otherwise Sanad asks and continues. No number is removed.
+
+| # | Topic | Decision |
+|---|---|---|
+| 30 | Where Sanad runs | **On the existing gateway (WAHA) session of number 99, which stays a sales number too.** There is no Sanad container, no GOWS, no 99 cutover and no backup number. This supersedes #2 (second container), #9 (GOWS) and the 99 move in #10. 38 still gets re-linked for sales, but Sanad no longer waits for it. After a measured week on 99, other gateway numbers are a new owner decision. The official 011 line is out for now: it allows proactive messages outside 24 h only through paid, Meta-approved templates. |
+| 31 | Handoff | **Inside the same conversation, in the existing inbox.** A request to make a CV goes to the normal sales flow: a moderator by day; at night (16:00–08:00) the sales AI, as today. The subscription payment is handled the same way. This answers PLAN v1.1 §7 Q1. |
+
+**Engineering consequences** (Claude, from the code, 2026-11-21):
+- **One shared send counter:** gateway sends share one per-number daily counter (`claimNumberSendSlot`, 80 a day), which the AI and campaigns already share. Sanad's replies and digests claim from the same counter, under a Sanad sub-cap.
+- **Sales AI stays silent:** the sales AI already skips conversations marked `escalated`, `optedOut` or `aiPaused` (`gateway-ai.ts:292`). A Sanad-owned conversation must be skipped the same way by the AI draft and by heat classification. Classification calls an LLM on the text.
+- **Private media:** inbound gateway media is stored on R2 under a **public** URL (`waha-client.ts:247–258`). This affects every gateway CV today, not only Sanad. Media in Sanad-owned conversations must go to private storage instead.
+
 ## Still open
 
 1. Side findings above: the public WAHA port and the missing attendance session.
