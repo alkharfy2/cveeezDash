@@ -82,6 +82,24 @@ Gemini "thinking" tokens could raise its figure further *(unverified)*.
 
 **Engineering rule that follows from #1 and #8:** Sanad sends customer data (CVs, profiles, voice, matching, tailoring) **only to paid providers**: Haiku 5.5 and paid Gemini. It never sends it to the free Groq/Zen/NVIDIA steps of `runStructuredWithFallback`. Public job posts may use the existing ladder.
 
+## Round 3, 2026-11-20 (goals for `PLAN.md`)
+
+| # | Topic | Decision |
+|---|---|---|
+| 13 | VPS memory headroom (safety goal S5) | **≥ 0.5 GB available on the host at peak**, measured during a deploy with concurrent PDF rendering. |
+| 14 | Monthly LLM cap (S7) | **30 USD a month** for all Sanad calls, fallbacks included. Enforced before each call. |
+| 15 | PDPL (S8) | **The pilot may start while the PDPL licence and cross-border permit filings are in progress.** The owner takes the legal risk; this is not legal advice. |
+| 16 | Supply measurement | The owner proposed measuring supply by searching the internet and job sites. A public Telegram sample was done (`PLAN.md` §0). LinkedIn/Facebook automation is ruled out: it breaks the brief's non-goals and LinkedIn's terms. Moderators reading by hand is fine. |
+
+## Round 4, 2026-11-20
+
+| # | Topic | Decision |
+|---|---|---|
+| 17 | Voice transcription | **Groq Whisper stays the transcriber** for Sanad voice notes. Groq's services agreement (per third-party summaries) forbids training on inputs, and by default it keeps no inference data. Recommended: turn on Zero Data Retention in the Groq console. Zen, NVIDIA and free-tier Gemini remain excluded for customer data. |
+| 18 | Scope and pilot size | **Full scope before the first real customer** (no reduced pilot): autopilot, Day-0 and the status page all ship. **The owner delegated pilot size and the decisive metric to Claude**, to be fixed after Phase B: seats per track from the seat rule, engineers only if accountants fail it, decisive metric O2 ≥ 40% at day 30, early stop on O4 < 4% at day 14. Revenue per conversation (O5) is post-pilot. |
+| 19 | Reviewers | **آيات (primary) and آية (backup)**, 10:00–18:00 Cairo on working days. Primary/backup order follows the owner's message. |
+| 20 | Deletion | «امسح بياناتي» → purge after **30 days**; only a log without personal data (hashed ids) is kept as proof. |
+
 ## Still open
 
 1. Side findings above: the public WAHA port and the missing attendance session.

@@ -12,7 +12,13 @@ import { normalizeText } from '@/lib/funnel/arabic';
 /** Bidi marks and zero-width characters ride along in anything pasted or forwarded. */
 const INVISIBLE = /[​-‏؜﻿‪-‮⁦-⁩]/g;
 
-const EMAIL_RE = /[a-z0-9](?:[a-z0-9._%+-]{0,63})@(?:[a-z0-9-]+\.)+[a-z]{2,24}/g;
+/**
+ * A whole mailbox token only. The lookbehind refuses a match that starts in the middle of a
+ * longer token (`jobs!hr@x.com` must NOT yield `hr@x.com` — a different mailbox), and the
+ * lookahead refuses one that continues (`a@b.com@c.org`). Malformed text yields no address,
+ * so the post is flagged instead of sending to a shorter guess.
+ */
+const EMAIL_RE = /(?<![a-z0-9._%+\-!#$&'*/=?^`{|}~@])[a-z0-9][a-z0-9._%+-]{0,63}@(?:[a-z0-9-]+\.)+[a-z]{2,24}(?![a-z0-9@_-]|\.[a-z0-9])/g;
 
 /** Canonical form used for comparing and storing an address (the HR inbox key). */
 export function normalizeEmail(raw: string): string {

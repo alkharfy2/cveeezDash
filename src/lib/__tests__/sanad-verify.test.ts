@@ -15,7 +15,14 @@ async function main() {
   assert.deepEqual(findEmailsInText('send to a@b.com. or c@d.org, thanks'), ['a@b.com', 'c@d.org'], 'trailing dot dropped');
   assert.deepEqual(findEmailsInText('a..b@x.com'), [], 'double dot is not an address');
   assert.equal(normalizeEmail('  "Jobs@X.COM".'), 'jobs@x.com');
-  console.log('✓ apply email must be verbatim in the post');
+  // Whole-token only: never a shorter mailbox carved out of a longer one (review R1).
+  assert.deepEqual(findEmailsInText('apply: jobs!hr@example.com'), [], 'suffix of a longer token is refused');
+  assert.equal(isEmailVerbatim('hr@example.com', 'apply: jobs!hr@example.com'), false);
+  assert.deepEqual(findEmailsInText('a@b.com@c.org'), [], 'address that continues with @ is refused');
+  assert.deepEqual(findEmailsInText('hr@x.com.eg123'), [], 'domain that continues past the TLD is refused');
+  assert.deepEqual(findEmailsInText('(hr@x.com) و careers-eg.jobs@sub.x.com.eg، الايميل:ops@y.org'), ['hr@x.com', 'careers-eg.jobs@sub.x.com.eg', 'ops@y.org']);
+  assert.deepEqual(findEmailsInText('الإيميلhr@x.com'), ['hr@x.com'], 'Arabic letter before the address is a boundary');
+  console.log('✓ apply email must be verbatim in the post, whole token only');
 
   // ── MX (never throws) ──
   const at = () => new Date('2026-11-20T08:00:00Z');
