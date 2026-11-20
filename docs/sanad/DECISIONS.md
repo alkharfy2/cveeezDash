@@ -100,6 +100,14 @@ Gemini "thinking" tokens could raise its figure further *(unverified)*.
 | 19 | Reviewers | **آيات (primary) and آية (backup)**, 10:00–18:00 Cairo on working days. Primary/backup order follows the owner's message. |
 | 20 | Deletion | «امسح بياناتي» → purge after **30 days**; only a log without personal data (hashed ids) is kept as proof. |
 
+## Round 5, 2026-11-21
+
+| # | Topic | Decision |
+|---|---|---|
+| 21 | Freshness | **Friday, Saturday and Egyptian public holidays don't age a post.** "Fresh" = posted less than 72 hours ago, counting working days only; the 10-day maximum stays in calendar days. Customer-facing copy says «وظايف جديدة من آخر 3 أيام شغل». |
+| 22 | Gmail scopes | **`gmail.send` + `openid` + `email`.** The identity scopes are non-sensitive; they let Sanad store the connected address and use it as the verified email fallback. The callback rejects any other scope set. |
+| 23 | Email extractor review | **Closed by the owner** after 9 rounds: rare RFC syntax (quoted local parts, comments, obsolete forms) is out of scope for now. Safety rests on: strict whole-token extraction (48 regression cases), auto-fill only with exactly one valid address and no other `@` in the post, and moderator approval of every job. |
+
 ## Still open
 
 1. Side findings above: the public WAHA port and the missing attendance session.

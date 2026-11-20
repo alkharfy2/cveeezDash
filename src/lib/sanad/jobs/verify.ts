@@ -1,6 +1,6 @@
 /**
  * Job-post checks that never trust the model (brief §5 step 3, guardrails G2 and G8):
- *  - the apply email must appear verbatim in the post (case-insensitive, invisible chars removed);
+ *  - the apply email must appear in the post as a complete, strictly valid mailbox token;
  *  - its domain must have a usable MX record (5 s timeout; a failure is reported, never thrown);
  *  - the post must not ask applicants for money.
  */
@@ -9,38 +9,169 @@ import { normalizeText } from '@/lib/funnel/arabic';
 
 // ── Emails ─────────────────────────────────────────────────────────────────────
 
-/** Bidi marks and zero-width characters ride along in anything pasted or forwarded. */
-const INVISIBLE = /[​-‏؜﻿‪-‮⁦-⁩]/g;
+/*
+ * TOKENISE, THEN VALIDATE THE WHOLE TOKEN. Three rounds of hostile review broke a
+ * find-anywhere regex the same way each time: it carved a valid mailbox out of a longer
+ * malformed one (`jobs!hr@x.com`, `hr@x.com..evil.org`, `"hr@x.com"@evil.org`,
+ * `hr@x.com%evil.org`, `ｈｒ＠x.com` after NFKC, `h​r@x.com` after stripping invisibles).
+ * Each of those is a DIFFERENT recipient. So:
+ *  1. split only at characters that can never be inside an unquoted mailbox;
+ *  2. peel only what can't change the mailbox: invisible characters at the edges, trailing
+ *     sentence punctuation, and matched wrapper pairs ("…", «…», *…*);
+ *  3. the remaining token must match a strict ASCII mailbox from its first to its last
+ *     character. Anything else that looks like an address is reported as malformed and yields
+ *     NOTHING — the post is flagged for a moderator, never sent to a guess.
+ * No NFKC and no removal of interior characters: the text is never rewritten before matching.
+ */
+
+/** Unicode format characters: zero-width chars, bidi marks, word joiner, BOM… */
+const FORMAT_CHAR = /\p{Cf}/u;
+
+/*
+ * Two levels of splitting (round 8 broke single-level splitting with RFC comments and
+ * quoted local parts, e.g. `hr@acme.com(note).evil.org` really goes to acme.com.evil.org):
+ *  - CHUNKS: real spaces only, listed explicitly (JS `\s` also matches the invisible U+FEFF,
+ *    which would split `h﻿r@x.com`). Unicode space separators (NBSP…) are word
+ *    boundaries, as every reader treats them.
+ *  - Inside a chunk, SUB_SEPARATORS: RFC 5322 specials that never appear in an unquoted
+ *    mailbox and are not comment or quote syntax: `< > [ ] , ; :`. Parentheses and quotes
+ *    are NOT split on: they are peeled at the edges only, and anywhere else they make the
+ *    token malformed. Atext (`| { } ! / %` …) is never split on.
+ * Internationalised (non-ASCII) mailboxes are unsupported.
+ */
+const SPACE_CLASS = '\\t\\n\\v\\f\\r\\p{Zs}\\u2028\\u2029';
+const CHUNKS = new RegExp(`[${SPACE_CLASS}]+`, 'u');
+/** List and label separators only (`a@x.com,b@x.com`, `mailto:`, `Email:`). */
+const SUB_SEPARATORS = /[,;:]+/;
 
 /**
- * A whole mailbox token only. The lookbehind refuses a match that starts in the middle of a
- * longer token (`jobs!hr@x.com` must NOT yield `hr@x.com` — a different mailbox), and the
- * lookahead refuses one that continues (`a@b.com@c.org`). Malformed text yields no address,
- * so the post is flagged instead of sending to a shorter guess.
+ * An ASCII `"` followed by an @ — directly, after spaces, or after a `(comment)` — is
+ * quoted-local syntax. Anything visible inside the quotes may not be the real mailbox, and
+ * escaped quotes make the span impossible to delimit safely, so the whole post yields NO
+ * address and is flagged.
  */
-const EMAIL_RE = /(?<![a-z0-9._%+\-!#$&'*/=?^`{|}~@])[a-z0-9][a-z0-9._%+-]{0,63}@(?:[a-z0-9-]+\.)+[a-z]{2,24}(?![a-z0-9@_-]|\.[a-z0-9])/g;
+const QUOTE_BEFORE_AT = new RegExp(`"(?:[${SPACE_CLASS}]|\\([^()]*\\))*[@\\uFF20\\uFE6B]`, 'u');
 
-/** Canonical form used for comparing and storing an address (the HR inbox key). */
-export function normalizeEmail(raw: string): string {
-  return raw.normalize('NFKC').replace(INVISIBLE, '').trim().toLowerCase().replace(/^[<(\["'\s]+|[>)\]"'.,;:\s]+$/g, '');
+/*
+ * Edge peeling (round 9: a peel must never cut a token that continues):
+ *  - LEADING: only non-ASCII punctuation/symbols/marks/format chars («, “, ✉, U+FE0F, RLM)
+ *    and the ASCII OPENERS `( [ < "`. Never `.` or other ASCII: `.recruit@x.com` is malformed.
+ *  - TRAILING: sentence punctuation `. ! ? , ; :`, the ASCII CLOSERS `) ] > "`, and non-ASCII
+ *    punctuation/symbols/format chars (…, ، , ؟, », ”). Never an opener: `hr@x.com(` is
+ *    malformed, because `hr@x.com(note).evil.org` is a different domain.
+ *  - Trailing combining marks are NOT peeled: they render onto the domain's last letter.
+ * A bracket or quote left INSIDE the token makes it malformed.
+ */
+const NON_ASCII = '(?![\\u0000-\\u007F])';
+const LEAD_PEEL = new RegExp(`^(?:[(\\[<"]|${NON_ASCII}[\\p{P}\\p{S}\\p{M}\\p{Cf}])+`, 'u');
+const TRAIL_PEEL = new RegExp(`(?:[.!?,;:)\\]>"]|${NON_ASCII}[\\p{P}\\p{S}\\p{Cf}])+$`, 'u');
+
+/** A social-media handle (no dots: `@evil.org` is not a handle). */
+const HANDLE_ONLY = /^@[A-Za-z0-9_]{1,30}$/;
+
+/**
+ * ASCII-atext wrappers, removed only as a matched pair around the whole token (the literal is
+ * invalid anyway, because the domain can't end with them). `_` is NOT a wrapper:
+ * `_hr@x.com_` could mean `_hr@x.com` or `hr@x.com`, so it stays malformed.
+ */
+const WRAPPER_PAIRS: Record<string, string> = { "'": "'", '*': '*', '~': '~', '`': '`' };
+
+/** Anything that signals "this token is meant to be an address", including look-alike @s. */
+const AT_SIGN = /[@＠﹫]/;
+const AT_SIGNS_GLOBAL = /[@＠﹫]/g;
+
+/** How many @-like characters the text holds. Auto-fill needs exactly one (see parse.ts). */
+export function countAtSigns(rawText: string): number {
+  return rawText.match(AT_SIGNS_GLOBAL)?.length ?? 0;
 }
 
-/** Every address written in the text, normalised, de-duplicated, in order of appearance. */
-export function findEmailsInText(rawText: string): string[] {
-  const cleaned = rawText.normalize('NFKC').replace(INVISIBLE, '').toLowerCase();
-  const seen = new Set<string>();
-  for (const m of cleaned.matchAll(EMAIL_RE)) {
-    const e = normalizeEmail(m[0]).replace(/\.+$/, '');
-    if (e.includes('..')) continue;
-    seen.add(e);
+const LOCAL = '[A-Za-z0-9_%+-]+(?:\\.[A-Za-z0-9_%+-]+)*';
+const LABEL = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?';
+const TLD = '(?:[A-Za-z]{2,24}|xn--[A-Za-z0-9](?:[A-Za-z0-9-]{0,57}[A-Za-z0-9])?)';
+/** Case-insensitive: DNS ignores case (`XN--P1AI`); the local part is returned as written anyway. */
+const MAILBOX_RE = new RegExp(`^(${LOCAL})@((?:${LABEL}\\.)+${TLD})$`, 'i');
+
+/**
+ * The mailbox if `token` is EXACTLY one strictly valid address, else null. The local part is
+ * kept as written (it may be case-sensitive); the domain is lower-cased (DNS is not).
+ */
+export function parseMailbox(token: string): string | null {
+  if (token.length > 254) return null;
+  const m = MAILBOX_RE.exec(token);
+  if (!m || m[1].length > 64) return null;
+  return `${m[1]}@${m[2].toLowerCase()}`;
+}
+
+function peel(token: string): string {
+  let t = token;
+  for (let i = 0; i < 6; i++) {
+    const before = t;
+    t = t.replace(LEAD_PEEL, '').replace(TRAIL_PEEL, '');
+    const close = WRAPPER_PAIRS[t[0]];
+    if (close && t.length > 2 && t.endsWith(close)) t = t.slice(1, -1);
+    if (t === before) break;
   }
-  return [...seen];
+  return t;
 }
 
-/** G2, first half: the address must be in the post itself — never inferred or "fixed". */
+/** Strip only invisible format characters at the edges (for a model's proposed address). */
+export function trimFormatEdges(s: string): string {
+  return s.replace(/^[\p{Cf}\s]+|[\p{Cf}\s]+$/gu, '');
+}
+
+export interface EmailScan {
+  /** Valid mailboxes as written (domain lower-cased), de-duplicated, in order of appearance. */
+  emails: string[];
+  /** Address-like tokens that failed validation (at most 5, each cut to 100 chars). */
+  malformed: string[];
+}
+
+export function scanEmails(rawText: string): EmailScan {
+  const emails: string[] = [];
+  const malformed: string[] = [];
+  const quoted = QUOTE_BEFORE_AT.exec(rawText);
+  if (quoted) {
+    malformed.push(rawText.slice(Math.max(0, quoted.index - 60), quoted.index + 40));
+    return { emails, malformed };
+  }
+  for (const chunk of rawText.split(CHUNKS)) {
+    if (!AT_SIGN.test(chunk)) continue;
+    for (const raw of chunk.split(SUB_SEPARATORS)) {
+      if (!AT_SIGN.test(raw)) continue;
+      const t = peel(raw);
+      if (t.length === 0 || HANDLE_ONLY.test(t)) continue;
+      const mailbox = FORMAT_CHAR.test(t) ? null : parseMailbox(t);
+      if (mailbox) {
+        if (!emails.includes(mailbox)) emails.push(mailbox);
+      } else if (malformed.length < 5) {
+        malformed.push(t.slice(0, 100));
+      }
+    }
+  }
+  return { emails, malformed };
+}
+
+/** Every valid mailbox written in the text (see `scanEmails`). */
+export function findEmailsInText(rawText: string): string[] {
+  return scanEmails(rawText).emails;
+}
+
+/**
+ * G2, first half: `email` must itself be one strictly valid mailbox, and that exact mailbox
+ * (local part case-sensitive) must be written in the post. Used again at dispatch.
+ */
 export function isEmailVerbatim(email: string | null | undefined, rawText: string): boolean {
   if (!email) return false;
-  return findEmailsInText(rawText).includes(normalizeEmail(email));
+  const mailbox = parseMailbox(trimFormatEdges(email));
+  return mailbox !== null && findEmailsInText(rawText).includes(mailbox);
+}
+
+/**
+ * The HR-inbox KEY for caps, de-duplication and fingerprints: a validated mailbox,
+ * lower-cased. Never used to choose or rewrite a recipient.
+ */
+export function normalizeEmail(mailbox: string): string {
+  return mailbox.trim().toLowerCase();
 }
 
 export function emailDomain(email: string): string | null {

@@ -94,6 +94,27 @@ async function main() {
   assert.deepEqual(i.flags, ['multiple_emails']);
   assert.deepEqual(i.emailCandidates, ['attacker@evil.com', 'hr@acme.com']);
 
+  // 9b. A malformed address next to a valid one blocks auto-fill (it may be the real one).
+  const mal = await parse('CV: hr@acme.com or jobs!careers@acme.com', job());
+  assert.equal(mal.applyEmail, null);
+  assert.ok(mal.flags.includes('malformed_email'));
+  assert.deepEqual(mal.malformedEmails, ['jobs!careers@acme.com']);
+  // 9c. The recipient is the post's token, never the model's spelling of it.
+  const cs = await parse('Send CV to HR.Team@Acme.com', job({ applyEmail: 'hr.team@acme.com' }));
+  assert.equal(cs.applyEmail, 'HR.Team@acme.com');
+  assert.deepEqual(cs.flags, []);
+
+  // 9e. One valid address but another @ in the post (a handle) → a moderator confirms.
+  const handle = await parse('Follow @cveeez. CV to hr@acme.com', job());
+  assert.equal(handle.applyEmail, null);
+  assert.deepEqual(handle.flags, ['other_at_signs']);
+  assert.deepEqual(handle.emailCandidates, ['hr@acme.com']);
+
+  // 9d. A model that copies the post's bidi marks with the address is still verbatim.
+  const bidi = await parse('CV: ‏hr@acme.com‏', job({ applyEmail: '‏hr@acme.com‏' }));
+  assert.equal(bidi.applyEmail, 'hr@acme.com');
+  assert.deepEqual(bidi.flags, []);
+
   // 10. Truncation of an over-long paste is flagged.
   const long = await parse('Accountant. hr@acme.com ' + 'x'.repeat(13_000), job());
   assert.ok(long.flags.includes('truncated'));

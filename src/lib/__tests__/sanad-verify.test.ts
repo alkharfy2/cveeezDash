@@ -1,28 +1,67 @@
 import assert from 'node:assert/strict';
-import { checkMx, detectMoneyRequest, findEmailsInText, isEmailVerbatim, normalizeEmail } from '../sanad/jobs/verify';
+import { checkMx, detectMoneyRequest, findEmailsInText, isEmailVerbatim, normalizeEmail, scanEmails } from '../sanad/jobs/verify';
 import { jobFingerprint, normalizeCompany } from '../sanad/jobs/fingerprint';
 
 async function main() {
   // ── Verbatim email (G2) ──
   const post = 'مطلوب محاسب بخبرة 3 سنوات. ابعت الـ CV على:‏ HR.Jobs@Acme-Eg.com‏ مع كتابة الراتب المتوقع.';
-  assert.deepEqual(findEmailsInText(post), ['hr.jobs@acme-eg.com']);
-  assert.equal(isEmailVerbatim('hr.jobs@acme-eg.com', post), true, 'case-insensitive + bidi marks');
-  assert.equal(isEmailVerbatim(' <HR.JOBS@ACME-EG.COM> ', post), true, 'wrapping brackets stripped');
+  // Bidi marks at the edges are peeled; the local part keeps its case, the domain is lower-cased.
+  assert.deepEqual(findEmailsInText(post), ['HR.Jobs@acme-eg.com']);
+  assert.equal(isEmailVerbatim('HR.Jobs@Acme-Eg.com', post), true, 'domain case does not matter');
+  assert.equal(isEmailVerbatim('hr.jobs@acme-eg.com', post), false, 'local-part case is kept exactly');
+  assert.equal(isEmailVerbatim(' <HR.Jobs@acme-eg.com> ', post), false, 'a wrapped value is not one mailbox');
   assert.equal(isEmailVerbatim('hr@acme-eg.com', post), false, 'a guessed address is refused');
-  assert.equal(isEmailVerbatim('hr.jobs@acme-eg.co', post), false, 'a prefix of the domain is refused');
+  assert.equal(isEmailVerbatim('HR.Jobs@acme-eg.co', post), false, 'a prefix of the domain is refused');
   assert.equal(isEmailVerbatim(null, post), false);
   assert.equal(isEmailVerbatim('careers@acme.com', 'no email in this post'), false);
   assert.deepEqual(findEmailsInText('send to a@b.com. or c@d.org, thanks'), ['a@b.com', 'c@d.org'], 'trailing dot dropped');
-  assert.deepEqual(findEmailsInText('a..b@x.com'), [], 'double dot is not an address');
-  assert.equal(normalizeEmail('  "Jobs@X.COM".'), 'jobs@x.com');
-  // Whole-token only: never a shorter mailbox carved out of a longer one (review R1).
-  assert.deepEqual(findEmailsInText('apply: jobs!hr@example.com'), [], 'suffix of a longer token is refused');
-  assert.equal(isEmailVerbatim('hr@example.com', 'apply: jobs!hr@example.com'), false);
-  assert.deepEqual(findEmailsInText('a@b.com@c.org'), [], 'address that continues with @ is refused');
-  assert.deepEqual(findEmailsInText('hr@x.com.eg123'), [], 'domain that continues past the TLD is refused');
+  assert.equal(normalizeEmail(' Jobs@x.com '), 'jobs@x.com', 'inbox key is lower-case');
+
+  // Separators, wrappers and punctuation that can't change the mailbox.
   assert.deepEqual(findEmailsInText('(hr@x.com) و careers-eg.jobs@sub.x.com.eg، الايميل:ops@y.org'), ['hr@x.com', 'careers-eg.jobs@sub.x.com.eg', 'ops@y.org']);
-  assert.deepEqual(findEmailsInText('الإيميلhr@x.com'), ['hr@x.com'], 'Arabic letter before the address is a boundary');
-  console.log('✓ apply email must be verbatim in the post, whole token only');
+  assert.deepEqual(findEmailsInText('ابعت على hr@example.com... وشكرا'), ['hr@example.com'], 'trailing ellipsis is punctuation');
+  assert.deepEqual(findEmailsInText('CV to hr@example.com..'), ['hr@example.com']);
+  assert.deepEqual(findEmailsInText('mailto:hr@example.com <ops@example.com>'), ['hr@example.com', 'ops@example.com']);
+  assert.deepEqual(findEmailsInText('"hr@x.com" «jobs@x.com» *cv@x.com*. ‏a@x.com‏'), ['hr@x.com', 'jobs@x.com', 'cv@x.com', 'a@x.com']);
+  assert.deepEqual(findEmailsInText('+hr@example.com and hr@example.xn--p1ai'), ['+hr@example.com', 'hr@example.xn--p1ai']);
+  assert.deepEqual(findEmailsInText('HR@example.com hr@example.com'), ['HR@example.com', 'hr@example.com'], 'different local case = two candidates');
+  assert.deepEqual(findEmailsInText('follow @cveeez or email me@'), [], 'handles are not addresses');
+  assert.deepEqual(scanEmails('follow @cveeez and @hr_team').malformed, [], 'a handle is not reported as malformed');
+  assert.deepEqual(findEmailsInText('hr@example.XN--P1AI'), ['hr@example.xn--p1ai'], 'domain case ignored, incl. punycode');
+  assert.deepEqual(findEmailsInText('﻿hr@x.com﻿ jobs@x.com ops@x.com'), ['hr@x.com', 'jobs@x.com', 'ops@x.com'], 'edge BOM peeled; NBSP is a word boundary');
+  assert.deepEqual(findEmailsInText('(hr@x.com, ops@x.com) ✉️cv@x.com jobs@x.com… “a@x.com”'), ['hr@x.com', 'ops@x.com', 'cv@x.com', 'jobs@x.com', 'a@x.com'], 'edge punctuation and emoji peeled');
+  assert.deepEqual(findEmailsInText('Email: careers@x.com; hr@x.com'), ['careers@x.com', 'hr@x.com']);
+  // One quote-before-@ anywhere makes the whole post yield nothing (quoted-local syntax).
+  assert.deepEqual(scanEmails('Apply: hr@x.com — note "x"@y.com').emails, []);
+
+  // Every one of these must yield NO address (and be reported as malformed), never a shorter
+  // or rewritten mailbox. Reviews R1, V1 and round 6.
+  const MUST_REJECT = [
+    'jobs!hr@example.com', 'a@b.com@c.org', 'hr@x.com.eg123', 'a..b@x.com',
+    'hr@example.com..evil.org', 'hr@example.com...evil', 'hr@example.com.-x',
+    'ｈｒ＠example.com', 'ℌr@example.com', 'hr@example.com​.evil.org', 'h​r@example.com',
+    'h⁠r@example.com', 'joséhr@example.com', 'hr@x.com.рф', 'hr@x.coḿ',
+    'hr@example.com%evil.org', 'hr@example.com+evil.org', 'hr@example.com/path', 'https://x.com/hr@y.com',
+    '"hr@example.com"@evil.org', 'hr.@example.com', 'hr@example-.com', 'hr@-example.com',
+    'الإيميلhr@x.com', '"hr"@example.com', 'x'.repeat(65) + '@example.com', 'hr@example.' + 'a'.repeat(25),
+    // Round 7:
+    'jobs|hr@example.com', 'jobs{hr@example.com', 'h﻿r@example.com', 'hr@example.com﻿.evil.org',
+    '"prefix hr@example.com @"@evil.org', 'hr@example.xn--p1ai-', '_hr@example.com_', 'jobs،hr@example.com',
+    'a@', 'me@',
+    // Round 8 (quoted local parts and RFC comments):
+    'hr@example.com"foo"@evil.org', '"prefix hr@example.com \\""@evil.org', '"prefix hr@example.com " @evil.org',
+    'hr@example.com(note).evil.org', 'first.(note)last@example.com', 'hr@example.com✉️',
+    // Round 9 (last round; the owner closed the rare-format review on 2026-11-21):
+    '.recruit@example.com', 'hr@example.com( note ).evil.org', 'hr@example.com(,).evil.org',
+    '"hr@example.com" () @evil.org', 'hr@[careers@example.com]',
+  ];
+  for (const t of MUST_REJECT) {
+    const s = scanEmails(`apply: ${t} now`);
+    assert.deepEqual(s.emails, [], `no address from ${JSON.stringify(t)}`);
+    assert.equal(s.malformed.length, 1, `reported as malformed: ${JSON.stringify(t)}`);
+    assert.equal(isEmailVerbatim('hr@example.com', t), false);
+  }
+  console.log(`✓ apply email: whole token, strict mailbox, ${MUST_REJECT.length} salvage attacks rejected`);
 
   // ── MX (never throws) ──
   const at = () => new Date('2026-11-20T08:00:00Z');

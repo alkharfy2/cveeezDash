@@ -1,6 +1,6 @@
 # Sanad — delivery plan
 
-**Status:** DRAFT v0.4 · 2026-11-20 · reviews applied: rounds 1 and 3 Codex, round 2 Gemini (§10). Owner answers through round 4 are in `DECISIONS.md` (#13–#20); one open question (weekend freshness).
+**Status:** v1.0 · 2026-11-21 · **for owner approval**. Nine review rounds (Codex ×7, Gemini ×2) are logged in §10. All owner questions are answered (`DECISIONS.md` #1–#23).
 **Inputs:** `SANAD_BRIEF.md` (what to build), `AUDIT.md` (what exists), `DECISIONS.md` (owner decisions; they override the brief where they differ).
 **Review loop:** Codex `gpt-6.1-sol` (xhigh) ↔ Gemini 3.8 Flash (high) ↔ Claude, until a round finds no new critical or major issue. Every round is logged in §10.
 
@@ -29,7 +29,7 @@ Every goal names its owner, cohort, clock, denominator and data source. For O2 a
 
 | ID | Goal | Target | Denominator · clock | Source | Owner |
 |---|---|---|---|---|---|
-| O1 | Fresh matching supply | ≥ 3 eligible, matching email-apply jobs per subscriber per working day, each posted < 72 **elapsed** hours, as the brief says. Whether weekends should pause the clock is an **open owner question** (DECISIONS, round 5); Phase B reports both views | Active subscribers that day · Cairo working day | Allocation report (Phase H) | Owner (weekly review) |
+| O1 | Fresh matching supply | ≥ 3 eligible, matching email-apply jobs per subscriber per working day, each posted < 72 hours ago **counting working days only**: Friday, Saturday and public holidays don't age a post (DECISIONS #21) | Active subscribers that day · Cairo working day | Allocation report (Phase H) | Owner (weekly review) |
 | O2 | Interviews | ≥ 40% get a call or interview invite | Subscribers who reached day 30 · from activation | Outcome reports (poll + customer messages, deduplicated) | Owner |
 | O3 | Renewal | ≥ 30% renew | Subscribers at day 30 not reported hired · day 30 | Payments + activation records | Owner |
 | O4 | Early signal | ≥ 4% of sends lead to a reported call or reply | Per activation cohort, at its day-14 cutoff: **all sends by that cohort through the cutoff**. No report = no response. A send whose attribution is still unresolved stays out of the numerator. Zero sends → autopilot holds and the cohort is reviewed | Outcome reports: the customer names the company or role (HR in Egypt calls from unknown numbers and never quotes an id); matched to that customer's sends of the last 30 days, a moderator resolves ties. Poll coverage is shown separately | Owner (weekly review) |
@@ -87,7 +87,7 @@ As brief §3. Also out until after the pilot: CVeeez jobs-site feed, Telegram ch
 
 | Level | What | Notes |
 |---|---|---|
-| L0 Guard | Test runs refuse non-loopback service URLs and production credentials. Sanad suites run as `npm test -- sanad-`. An import-boundary test fails if any file in `src/lib/sanad/**` imports a dashboard AI ladder (`src/ai/gateway.ts`, `src/lib/cv-v2/ai/**`, `runStructuredWithFallback`), **except** the public-only adapter from B0 | Built in B0 |
+| L0 Guard | Test runs refuse non-loopback service URLs and production credentials. Sanad suites run as `npm test -- sanad-`. An import-boundary test fails if any file in `src/lib/sanad/**` imports a dashboard AI ladder (`src/ai/gateway.ts`, `src/lib/cv-v2/ai/**`, `runStructuredWithFallback`). No exceptions | Built in B0 |
 | L1 Unit | Pure logic: parsers, caps arithmetic, time windows, grammar | Every commit |
 | L2 Emulator | Transactions, ledger, leases, races, rules for `sanad_*` | `cd C:\cvz; npm run test:emu` |
 | L3 Contract | Our code against local fake WAHA, Gmail/OAuth and LLM servers: request shape, signatures, retries, crash windows | Every integration commit |
@@ -112,8 +112,12 @@ Decision log; docs moved; runtime switches; emulator; job schema; LLM boundary; 
 ### Phase B — Supply: intake + measurement (R1) · M+M
 
 - B1 `sanad.jobs.review` capability + "Sanad moderator" preset.
-- B0 **Public-post provider path.** A public-only adapter, `src/lib/sanad/llm/public-ladder.ts`, wraps the existing Gemini ladder. It accepts only `dataClass: 'public'`, and it is the only Sanad file allowed to import that ladder (L0). If no provider answers, the moderator types the fields by hand. The L0 test guard is built here, before the first live provider request. While the ladder runs on free tiers it costs nothing; the spend guard (D3) is required before any paid provider is called.
-- B2 Intake API: text or screenshot → parse → verify → duplicate candidates. Links stored, never fetched. Screenshot OCR runs through the B0 path only. Adds the code-only email de-obfuscation (S4), with tests for `hr [at] x [dot] com` and Arabic-script variants. Emails are extracted as **whole tokens only**; malformed text yields no address, never a shorter one (done in code: `verify.ts`, review R1). The same validation runs at intake and at dispatch.
+- B0 **Public-post provider path + spend guard** (reviews R7, H3).
+  - Parsing and screenshot OCR make **one direct Gemini call** per post, with SDK retries off. Sanad does not use the dashboard's ladder, because it walks many keys and models, and each attempt may be billed once billing is on (DECISIONS #1).
+  - The spend guard (D3) is built here and wraps every call, so Phase B already charges against the 30 USD cap.
+  - Cap reached, or no answer → the moderator types the fields by hand.
+  - The L0 test guard is built here, before the first live provider request.
+- B2 Intake API: text or screenshot → parse → verify → duplicate candidates. Links stored, never fetched. Screenshot OCR runs through the B0 path only. Adds the code-only email de-obfuscation (S4), with tests for `hr [at] x [dot] com` and Arabic-script variants. Emails: **tokenise, then validate the whole token** (done in code: `scanEmails` / `parseMailbox` in `verify.ts`, after reviews R1, V1 and round 6 broke a find-anywhere regex eight ways). The text is split only at characters that can never be inside an unquoted mailbox. Only edge invisibles, trailing sentence punctuation and matched wrapper pairs are peeled. The token must then be a strict ASCII mailbox from its first to its last character. No NFKC and no removal of interior characters. Anything address-like that fails is flagged `malformed_email`, yields nothing, and blocks auto-fill. The recipient is always the post's own token (local part as written), never the model's spelling. 27 attack inputs are regression tests. The same validation runs at intake and at dispatch.
 - B3 Moderator screen: editable fields; badges (duplicate, verbatim, MX, fee, scam); pick the apply email when there are several; approve/reject with a mandatory reason.
 - B4 **Canonical vacancy:** duplicate *candidates* = same fingerprint **or** same apply inbox within 30 days, shown side by side to the moderator.
   - **Never merged automatically.** Big employers use one inbox for many roles, so different roles that share an inbox stay separate vacancies. They still share the 10-per-inbox-per-7-days cap.
@@ -123,7 +127,7 @@ Decision log; docs moved; runtime switches; emulator; job schema; LLM boundary; 
   - `source`: the post time Facebook, LinkedIn or Telegram shows, confirmed by the moderator;
   - `capture`: when we entered it.
 
-  Only `stated` and `source` count toward freshness. Age is elapsed time; a date with no time counts from 00:00 Cairo of that day (the older reading). Maximum age is 10 elapsed calendar days. B6 also reports a working-day view, so the owner can decide the weekend question with data. Tests cover weekend and holiday boundaries.
+  Only `stated` and `source` count toward freshness. Freshness counts working hours only: Friday, Saturday and public holidays (a config list) don't age a post (DECISIONS #21). A date with no time counts from 00:00 Cairo of that day (the older reading). Maximum age is 10 calendar days. Tests cover weekend and holiday boundaries.
 - B6 **Supply report** computed from `sanad_jobs` over the last 10 days (bounded query or a daily rollup that rebuilds, never increment-only). Shows < 72 h, < 10 days, by track/city/discipline/seniority, plus unapprovals and merges.
 - **Tests:** L1 field rules, date validation (impossible/future dates); L2 approval, merge, unapprove under concurrency; rules deny browsers; L4a ≥ 15 anonymised posts.
 - **Demo:** a moderator enters 5 posts incl. a bilingual duplicate and a fee request.
@@ -134,7 +138,7 @@ Decision log; docs moved; runtime switches; emulator; job schema; LLM boundary; 
 Staff-only preparation may run in parallel with B (F27).
 
 - C1 Token crypto: AES-256-GCM, `SANAD_TOKEN_KEY`, key id stored with each ciphertext.
-- C2 OAuth: the landing page detects embedded in-app browsers (Facebook, Instagram, Messenger, TikTok and other WebViews that Google blocks with `disallowed_useragent`). It shows "copy the link and open it in Chrome" on Android, or "open it in Safari" on iOS. System browsers are not blocked. Real-device check: Android and iOS, with the link opened from WhatsApp and from Facebook. Exactly `gmail.send`, `access_type=offline`, `prompt=consent`; PKCE; `state` single-use, expiring, bound to the onboarding session and the PKCE verifier; callback rejects any other scope set; revoke calls Google and deletes the token.
+- C2 OAuth: the landing page detects embedded in-app browsers (Facebook, Instagram, Messenger, TikTok and other WebViews that Google blocks with `disallowed_useragent`). It shows "copy the link and open it in Chrome" on Android, or "open it in Safari" on iOS. System browsers are not blocked. Real-device check: Android and iOS, with the link opened from WhatsApp and from Facebook. Scopes: exactly `gmail.send` + `openid` + `email` (DECISIONS #22). `gmail.send` alone can't tell us the customer's address (`users.getProfile` needs a read scope); the identity scopes are non-sensitive. Gmail fills `From` with the account's own address. Always `access_type=offline`, `prompt=consent`; PKCE; `state` single-use, expiring, bound to the onboarding session and the PKCE verifier; callback rejects any other scope set; revoke calls Google and deletes the token.
 - C3 Sender library: MIME + PDF, subject per post. `sending` is written with a fencing token before the call, and message/thread ids after it. **A `sending` attempt that is ambiguous, or abandoned because its lease expired → `needs_review`, never retried automatically.** SDK auto-retry is off. `invalid_grant` → disconnected.
 - C4 `sanad.cveeez.net`: Caddy site block + TLS, exact OAuth redirect URIs (prod + dev project).
 - C5 Verification pack: privacy policy (send-only), scope justification, demo-video script, homepage checklist, DNS + Search Console steps for the owner. **Submission waits for a real staff end-to-end send (D2)**, so the video shows the product's real use of the scope.
@@ -150,7 +154,7 @@ Staff-only preparation may run in parallel with B (F27).
   - Sanad never calls `src/ai/gateway.ts`, `runStructuredWithFallback` or `cv-import-from-file.ts`.
   - Verify each account's tier and each model's modalities.
   - The provider gate's `tier` field in `src/lib/sanad/llm/types.ts` changes to mean "may train on inputs".
-- D3 Spend guard, one Firestore counter per month:
+- D3 Spend guard (built in B0; Phase D extends it to audio and image billing), one Firestore counter per month:
   - before each provider attempt, atomically reserve an upper bound for **every billable unit**: the whole input, bounded output and reasoning, image/PDF charges, and audio duration or the provider's minimum charge;
   - **SDK auto-retries are disabled** (the Groq SDK retries twice by default); every explicit retry or fallback reserves again;
   - unknown bounds or an expired tariff fail closed;
@@ -168,10 +172,13 @@ Staff-only preparation may run in parallel with B (F27).
 - E1 `createWahaClient({baseUrl, apiKey})`; existing exports unchanged (snapshot tests).
 - E2 Sanad WAHA container: GOWS, `--memory 768m`, own key + HMAC, own volumes. A private Docker network `sanad-net` is attached to both app slots in `deploy/vps/docker-compose.yml` and kept by `rollout.sh`. No public port; own guard script. The owner runs the host commands.
 - E3 `/api/sanad/wa/webhook` (own HMAC; inbound message ids consumed once); the sales webhook drops Sanad sessions. The Sanad session subscribes to **`message.ack`** (the sales session config omits it). Delivery acks are matched by session, recipient and message id; HTTP acceptance is not delivery. Tests: duplicate, delayed, wrong-session and missing acks.
-- E4 Outbox + dispatcher: idempotency key; ≤ 2 proactive/customer/Cairo day; random gaps; wording variants; per-session slot; Firestore lease + fencing. **Immediately before each transport call, an uncached check of runtime switches, customer kill, opt-in, consent and status.** Ambiguous WhatsApp acceptance → no auto-resend. Leases last ≤ 90 s with a heartbeat. On SIGTERM a worker takes no new work. An in-flight send is never released: it ends as sent or `needs_review`.
+- E4 Outbox + dispatcher: idempotency key; ≤ 2 proactive/customer/Cairo day; random gaps; wording variants; per-session slot; Firestore lease + fencing. **Immediately before each transport call, an uncached check of runtime switches, customer kill, opt-in, consent and status.** Ambiguous WhatsApp acceptance → no auto-resend. Leases last ≤ 90 s with a heartbeat. On SIGTERM a worker takes no new work. An in-flight send is never released: it ends as sent or `needs_review`. **Clarification and eligibility questions are never standalone proactive messages** (review H6): they ride in the 09:00 digest, or go as a reply right after an inbound customer message, so they never use up the 2-per-day allowance.
 - E5 Opt-in: per-client single-use, expiring, high-entropy codes bound to the client; capacity assignment ≤ 150; **STOP/resume** commands cancel pending work; the one redirect reply to non-subscribers, deduplicated through `sanad_redirects {addressHash, at}` (no message content kept).
 - E6 Failover: health events, independent admin alert, atomic move of customers + pending outbox to the backup (caps and idempotency kept), capacity check. Drill: simulated primary ban, then backup failure.
-  - **Every fallback destination is verified, never just typed in.** WhatsApp: at onboarding the customer sends one message from their own WhatsApp to the backup number. That proves control and opens the chat; a same-account LID/phone mapping also counts. Email: only the Gmail address the customer connected through OAuth.
+  - **Every fallback destination is verified, never just typed in.**
+    - WhatsApp: F3 sends a `wa.me/<backup>?text=VERIFY-<single-use token>` link. Receiving that message from the customer's own WhatsApp proves control, binds the destination and opens the chat. A same-account LID/phone mapping also counts.
+    - If the backup number isn't live yet, WhatsApp failover is marked unconfigured for that customer.
+    - Email: only the address Google returns for the connected account (`email` scope, C2).
   - Dispatch checks opt-in for the **actual destination and channel**. An unverified destination → hold and alert staff.
 - E7 **99 cutover.**
   - **Precondition:** 38 has stayed WORKING and carried real sales traffic for **48 hours**.
@@ -191,7 +198,7 @@ Staff-only preparation may run in parallel with B (F27).
 
 - F1 CV (PDF, photo, voice) → profile + facts `{id, type, valueAr, valueEn, source}` through the D2 adapters. Most posts want an English CV, while many customers describe themselves in Arabic, so each fact gets both forms at extraction. **The confirmed source-language claim is the truth; `valueEn` is only a proposed rendering.** It is checked in the first-3-CV review, and after that every English claim is still checked against its confirmed source claim (I3).
 - F2 Confirmation card «1 صح / 2 عدّل»; a fact counts only once the customer confirms it.
-- F3 Questions: residency, military status, notice, salary floor, excluded companies, **phone (for backup)**; current employer auto-excluded.
+- F3 Questions: residency, military status, notice, salary floor, excluded companies; current employer auto-excluded. **Backup number:** a `wa.me` verify link (E6) instead of a typed phone number.
 - F4 Consent: inbound message id + reply text + immutable consent-text record `{version, textSha256}` + time. Gmail connect refused before consent.
 - F5 Eligibility facts are `known` / `unknown`; unknown required facts trigger a question (Phase H blocks allocation until answered).
 - **Tests:** L1 reply parsing (Arabic-Indic digits, «صح», voice transcript); L4a synthetic CVs; L3 flow from opt-in to consent on fake WAHA. **Exit:** a staff member onboards in < 5 min (dry run).
@@ -209,7 +216,7 @@ Staff-only preparation may run in parallel with B (F27).
 - H1 Hard requirements → pass / fail / unknown. Unknown blocks allocation and triggers a question. A confidential employer needs moderator resolution before the current-employer exclusion can pass.
 - H2 Score 0–100 with plain reasons. The minimum threshold is set after Phase B from the score distribution (delegated, DECISIONS #18).
 - H3 **Batch allocation per vacancy:** eligibility snapshot → descending score → deterministic tie-break → reserve top ≤ 3 (F16).
-- H4 **Reservation ledger** keyed by application id. States: reserved → authorised-at-send → consumed / released. Every send is authorised atomically against the Cairo-day, rolling-7-day HR inbox, vacancy and 60-day re-apply limits. Release rules for cancel, definite failure, and `needs_review` (an ambiguous send keeps its slot).
+- H4 **Reservation ledger** keyed by application id. States: reserved → authorised-at-send → consumed / released. Every send is authorised atomically against the Cairo-day, rolling-7-day HR inbox, vacancy and 60-day re-apply limits. Release rules for cancel, definite failure, and `needs_review` (an ambiguous send keeps its slot). **Digest reservations expire** (review H4): if the digest has no delivered ack by 13:00 Cairo, its autopilot reservations are released; any digest item still unapproved at the end of the working day is released too. A late «1 3» after release gets a clarifying reply (J1), never a send.
 - H5 **Day-0 preview (R3), moved here from J.**
   - Within 5 minutes **of CV receipt**: 3 matching vacancies with reasons and contacts hidden. If there are none, an honest "none this week" message; if information is missing, it says which.
   - A **read-only ranking path**: it never calls H3's reservation and uses no allocation slot.
@@ -222,7 +229,7 @@ Staff-only preparation may run in parallel with B (F27).
 - I1 Tailoring prefers **selecting and reordering confirmed clauses**; new paraphrase or translation is allowed only if the validator can trace every claim, otherwise it goes to moderator review.
 - I2 Email ≤ 120 words, the post's language, its subject instruction and requested fields; the unknown-answer question goes to the customer.
 - I3 **Claim-level validator** on the final email text and the final PDF text: employer–role–date relationships, quantities, qualifiers, skills. Each claim maps to confirmed fact ids. Artifact hashes and fact versions stored; any edit invalidates validation and approval. An English claim passes only if it matches its **confirmed source-language claim** and that claim's relationships; otherwise the translation goes to bilingual review. A translation edit invalidates dependent validation and approval.
-- I4 PDF gate: extracted text equals approved content; Arabic shaping and clipping checked by rendering fixtures; page rule 1 page ≤ 5 years, max 2; readable minimum font size; a non-empty text layer alone never passes. The font check method is spiked first.
+- I4 PDF gate: the **normalised** extracted text (whitespace, line breaks, bullet glyphs and Arabic presentation forms normalised) must contain every approved claim and section, with nothing added or missing; exact string equality is not used (review H5); Arabic shaping and clipping checked by rendering fixtures; page rule 1 page ≤ 5 years, max 2; readable minimum font size; a non-empty text layer alone never passes. The font check method is spiked first.
 - I5 Model evals (L4b): parser field accuracy ≥ 95% on critical fields (role, city; apply email = 100%); validator **0 misses** on ≥ 50 planted cases; **false-block rate ≤ 10%** on 30 Arabic-profile / English-post pairs (a higher rate floods the review queue).
 - **Exit gate:** the owner reads 10 tailored pairs from staff profiles and finds no invented claim.
 
@@ -243,7 +250,7 @@ Staff-only preparation may run in parallel with B (F27).
 - K2 Metrics page with §1 goals, unknowns shown separately.
 - K3 Review operations: reviewers **آيات (primary) and آية (backup)**, 10:00–18:00 Cairo on working days (DECISIONS #19); first 3 CVs and the 5% sample are held until approved; no reviewer on duty → those sends pause.
 - K4 Deletion: inventory of every location (Firestore, private storage, WAHA media, logs, backups); «امسح بياناتي» → soft delete → purge after **30 days** (DECISIONS #20); Gmail revoked; only hashed proof kept. The confirmation message says plainly that emails already sent stay in the customer's own Gmail Sent folder, because send-only access can't delete them.
-- K5 Acceptance matrix R1–R10 × G1–G16 × S1–S9, each row linked to its test.
+- K5 Acceptance matrix R1–R10 × G1–G16 × S1–S9, each row linked to its test. It also lists every accepted review finding (`docs/sanad/reviews/`, §10.1) with the test that proves it.
 - **Exit gate:** the matrix passes.
 
 ### Phase L — Dogfood · 5 working days
@@ -302,7 +309,7 @@ Past engineer/accountant buyers invited one by one (no bulk). Seats per track/ci
 
 Asked in chat; answers go to `DECISIONS.md`.
 
-Goal questions #13–#20 are answered. **Open:** should the 72-hour freshness clock pause on Friday, Saturday and public holidays (review R4 vs G5)? Phase B reports both views.
+All goal questions are answered (DECISIONS #13–#23). None open.
 
 ---
 
@@ -337,6 +344,10 @@ Goal questions #13–#20 are answered. **Open:** should the 72-hour freshness cl
 | 1 | Codex gpt-6.1-sol, xhigh | major-rework | 30 (5/24/1) | 28 in full | F26: already a pending owner question; reworded so any scope cut needs an explicit decision. F30: sources and a counsel check added; facts kept as "to verify". | v0.2 |
 | 2 | Gemini 3.8 Flash, high | needs-changes | 18 (4/9/5) + 5 cuts | G1, G2, G5–G9, G11–G18 and cut 5 (no polls). G4 accepted with a correction: pairing GOWS does **not** unlink the WEBJS session (WhatsApp allows several linked devices), so the sales session is logged out explicitly. G11: submission moved later; the pilot runs unverified under the cap. G13: code-only transform, not moderator typing. | G3: already candidates-only, clarified. G10: leases kept with TTL and SIGTERM rules, but in-flight sends are never released. Cuts 1, 2, 4 contradict owner decisions (full scope; Haiku). Cut 3: provider consoles don't hard-stop everywhere, so a simpler counter stays. | v0.3 |
 | 3 | Codex gpt-6.1-sol, xhigh | needs-changes; not ready for Phase B | 11 (0/6/5) | All 11. R1 was a real code defect, fixed in `verify.ts` with tests. R4 reverted the working-day freshness from round 2: it changed the brief's promise without an owner decision, so it is now an owner question, and Phase B reports both views. | — | v0.4 |
+| 4 | Gemini 3.8 Flash, high | needs-changes; **ready for Phase B: yes** | 7 (1/4/2) + R7, R11 not fully fixed | H1 (as an owner question: identity scope), H2, H3 + R7 (spend guard moved into B0; B0 now makes one direct call instead of using the ladder), H4, H5, H6. | H7/R11: original texts already preserved in `reviews/`; per-finding test links belong in K5, where the tests exist, rather than in a 60-row table now. | v0.5 |
+| 5 | Codex gpt-6.1-sol, xhigh (final pass) | needs-changes; 1 new major | 1 (0/1/0) | V1: a second email-salvage defect (`hr@example.com..evil.org`), fixed in `verify.ts` with regression tests. All six other round-4 changes judged OK. | — | v0.5 |
+| 6 | Codex, high (narrow: email extractor) | 8 new majors | 8 (0/8/3) | All. The regex approach was replaced by tokenise-then-validate; local-part case is kept; every attack input is a test. | — | v0.5 |
+| 7–9 | Codex, high (narrow: email extractor) | 4, 5, 5 majors, each rarer | 14 | All: RFC specials-only splitting, explicit spaces (not JS `\s`), quote-before-@ blocks the whole post, openers peeled only at the start and closers only at the end, auto-fill needs exactly one `@` in the post. 48 regression cases. | Round 8 first run was refused by OpenAI's cyber filter; re-asked as a correctness review. **Owner closed this review on 2026-11-21 (DECISIONS #23).** | **v1.0** |
 
 ### 10.1 Traceability
 
@@ -375,6 +386,11 @@ The full text of every review and its prompt is kept in `docs/sanad/reviews/` (`
 | G2, R9 | H5 |
 | G9 | C2 |
 | G11 | D2, C5 |
-| G13, R1 | S4, B2 |
-| R7 | B0 |
-| R11 | this section |
+| G13, R1, V1 | S4, B2 |
+| R7, H3 | B0, D3 |
+| R11, H7 | this section + K5 |
+| H1 | C2, E6, open question |
+| H2 | E6, F3 |
+| H4 | H4 (digest reservation expiry) |
+| H5 | I4 |
+| H6 | E4 |
