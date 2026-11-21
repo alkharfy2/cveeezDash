@@ -53,7 +53,7 @@ const RAW: [string[], Governorate | null, Metro | null][] = [
   [['المنوفيه', 'monufia', 'مدينه السادات', 'sadat city'], 'monufia', null],
   [['البحيره', 'beheira', 'دمنهور'], 'beheira', null],
   [['الغردقه', 'hurghada', 'البحر الاحمر', 'red sea'], 'red_sea', null],
-  [['شرم الشيخ', 'sharm el sheikh', 'جنوب سيناء'], 'south_sinai', null],
+  [['شرم الشيخ', 'sharm el sheikh', 'جنوب سينا'], 'south_sinai', null],
   [['دمياط', 'damietta'], 'damietta', null],
 ];
 
@@ -114,7 +114,8 @@ function foreignWorkPlace(rawText: string): boolean {
     for (const w of NON_EGYPT) {
       const wl = w.split(' ').length;
       for (let i = 0; i + wl <= words.length; i++) {
-        if (words.slice(i, i + wl).join(' ') !== w) continue;
+        if (words.slice(i, i + wl).join(' ') !== w
+          && !(wl === 1 && ['ب', 'ل', 'و', 'ف', 'وب', 'ول', 'فب'].some((prefix) => words[i] === `${prefix}${w}`))) continue;
         if (STREET_BEFORE.has(words[i - 1] ?? '') || STREET_AFTER.has(words[i + wl] ?? '')) continue;
         let cue: 'work' | 'exp' | null = null;
         for (let j = i - 1; j >= Math.max(0, i - LOOKBACK); j--) {

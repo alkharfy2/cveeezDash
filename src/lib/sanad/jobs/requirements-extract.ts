@@ -43,7 +43,7 @@ const CERTIFICATES: Record<SanadCertificateId, string[]> = {
 };
 
 interface Token { word: string; start: number; end: number }
-interface Clause { text: string; tokens: Token[] }
+interface Clause { text: string; tokens: Token[]; preferredDefault?: boolean }
 interface Mention<T extends string> { id: T; start: number; end: number; charStart: number; charEnd: number }
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const words = (s: string) => normalizeText(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(/\s+/).filter(Boolean);
@@ -62,7 +62,7 @@ function mentions<T extends string>(c: Clause, dict: Record<T, string[]>, conjun
     const attached = conjunction && c.tokens[i].word === `و${e.parts[0]}`;
     if (!e.parts.every((p, j) => !consumed.has(i + j) && (c.tokens[i + j].word === p || (j === 0 && attached)))) continue;
     const end = i + e.parts.length;
-    if (['cma', 'cpa', 'acca', 'cia'].includes(e.id) && /^(firm|firms|approved|employer|careers|global|jobs)$/.test(c.tokens[end]?.word ?? '')) continue;
+    if (['cma', 'cpa', 'acca', 'cia'].includes(e.id) && /^(firm|firms|approved|employer|careers|global|jobs|cgm)$/.test(c.tokens[end]?.word ?? '')) continue;
     if (e.id === 'excel' && c.tokens[end - 1].word === 'excel'
       && (c.tokens[end - 2]?.word === 'to' || /^(in|at)$/.test(c.tokens[end]?.word ?? ''))) continue;
     hits.push({ id: e.id, start: i, end, charStart: c.tokens[i].start + (attached ? 1 : 0), charEnd: c.tokens[end - 1].end });
@@ -73,17 +73,33 @@ function mentions<T extends string>(c: Clause, dict: Record<T, string[]>, conjun
 const sortedIds = <T extends string>(order: readonly T[], ids: readonly T[]) => order.filter((id) => ids.includes(id));
 const CUES = {
   required: ['يشترط', 'شرط', 'لازم', 'ضروري', 'مطلوب', 'must', 'required', 'mandatory', 'essential', 'should have', 'holder of'],
-  preferred: ['يفضل', 'ويفضل', 'يستحسن', 'ميزه', 'ميزه اضافيه', 'preferred', 'preferably', 'plus', 'advantage', 'desirable', 'nice to have'],
+  preferred: ['يفضل', 'ويفضل', 'يستحسن', 'ميزه', 'ميزه اضافيه', 'مميزات اضافيه', 'preferred', 'preferably', 'plus', 'pluses', 'bonus', 'advantage', 'advantages', 'desired', 'desirable', 'nice to have', 'good to have'],
 };
+const NEGATION = { negation: ['not required', 'not a must', 'not mandatory', 'not necessary', 'optional',
+  'لا يشترط', 'غير مطلوب', 'غير مطلوبه', 'مش شرط', 'مش مطلوب', 'مش مطلوبه', 'غير ضروري', 'مش ضروري', 'غير اساسي'] };
+function itemBounds(c: Clause, start: number, end: number): [number, number] {
+  let first = start, last = end;
+  while (first > 0 && !/[,،]/u.test(c.text.slice(c.tokens[first - 1].end, c.tokens[first].start))) first--;
+  while (last < c.tokens.length && !/[,،]/u.test(c.text.slice(c.tokens[last - 1].end, c.tokens[last].start))) last++;
+  return [first, last];
+}
+function negated(c: Clause, start: number, end: number): boolean {
+  const [first, last] = itemBounds(c, start, end);
+  return mentions(c, NEGATION).some((h) => h.start >= first && h.end <= last
+    && (h.start >= end ? h.start - end < 4 : h.end <= start ? start - h.end < 4 : true));
+}
 function preferred(c: Clause, start: number, end: number): boolean {
+  const [first, last] = itemBounds(c, start, end);
+  const negative = mentions(c, NEGATION);
   let best: { distance: number; ahead: boolean; preferred: boolean } | null = null;
   for (const cue of mentions(c, CUES)) {
+    if (cue.start < first || cue.end > last || negative.some((h) => cue.start < h.end && cue.end > h.start)) continue;
     const ahead = cue.start >= end;
     const distance = ahead ? cue.start - end : start - cue.end;
     if (distance < 0 || distance >= (ahead ? 4 : 6)) continue;
     if (!best || distance < best.distance || (distance === best.distance && ahead && !best.ahead)) best = { distance, ahead, preferred: cue.id === 'preferred' };
   }
-  return best?.preferred ?? false;
+  return best?.preferred ?? c.preferredDefault ?? false;
 }
 function preferredSpan(c: Clause, start: number, end: number): boolean {
   const first = c.tokens.findIndex((t) => t.end > start);
@@ -105,21 +121,41 @@ export function extractSkills(text: string): SanadSkillId[] {
   return sortedIds(SANAD_SKILL_IDS, ids);
 }
 export function extractCertificateMentions(text: string): SanadCertificateId[] {
-  return sortedIds(SANAD_CERTIFICATE_IDS, clauses(text).flatMap((c) => mentions(c, CERTIFICATES, true).map((m) => m.id)));
+  return sortedIds(SANAD_CERTIFICATE_IDS, clauses(text).flatMap((c) => mentions(c, CERTIFICATES, true)
+    .filter((m) => !negated(c, m.start, m.end)).map((m) => m.id)));
 }
-const LIST_GLUE = /^(?:\s|[,،/&]|\bor\b|\band\b|(?<![\p{L}\p{N}])او(?![\p{L}\p{N}])|و)+$/u;
+// Strip descriptors before classifying each edge. Commas inherit the next explicit edge in the run.
+function certificateEdge(glue: string): 'and' | 'or' | 'comma' | 'bare' | null {
+  const t = glue.replace(/\b(?:certification|certificate|certified|holder|holders)\b|حاصل علي|شهاده|زماله/gu, ' ');
+  const connectors = t.match(/and\/or|\band\b|\bor\b|او|و|[,&/،]/gu) ?? [];
+  if (t.replace(/and\/or|\band\b|\bor\b|او|و|[,&/،\s]/gu, '')) return null;
+  if (connectors.some((x) => ['and', 'و', '&'].includes(x))) return 'and';
+  if (connectors.some((x) => ['or', 'او', '/', 'and/or'].includes(x))) return 'or';
+  return connectors.length ? 'comma' : 'bare';
+}
 function certificateGroups(c: Clause, r: JobRequirements) {
   const hits = mentions(c, CERTIFICATES, true);
   for (let i = 0; i < hits.length;) {
-    const group = [hits[i++]];
+    const run = [hits[i++]];
+    const edges: NonNullable<ReturnType<typeof certificateEdge>>[] = [];
     while (i < hits.length) {
-      const glue = c.text.slice(group[group.length - 1].charEnd, hits[i].charStart);
-      if (!LIST_GLUE.test(glue) || !/[,،/&]|\bor\b|\band\b|(?<![\p{L}\p{N}])او(?![\p{L}\p{N}])|و/u.test(glue)) break;
-      group.push(hits[i++]);
+      const edge = certificateEdge(c.text.slice(run[run.length - 1].charEnd, hits[i].charStart));
+      if (edge === null) break;
+      edges.push(edge); run.push(hits[i++]);
     }
-    const ids = sortedIds(SANAD_CERTIFICATE_IDS, group.map((m) => m.id));
-    if (preferred(c, group[0].start, group[group.length - 1].end)) r.preferredCertificates.push(...ids);
-    else r.certificates.push({ anyOf: ids });
+    let group: SanadCertificateId[] = [];
+    const flush = () => { if (group.length) r.certificates.push({ anyOf: group }); group = []; };
+    for (let j = 0; j < run.length; j++) {
+      if (j) {
+        const edge = edges[j - 1] === 'comma' ? edges.slice(j).find((e) => e === 'and' || e === 'or') ?? 'or' : edges[j - 1];
+        if (edge === 'and' || edge === 'bare') flush();
+      }
+      const h = run[j];
+      if (negated(c, h.start, h.end)) continue;
+      if (preferred(c, h.start, h.end)) r.preferredCertificates.push(h.id);
+      else group.push(h.id);
+    }
+    flush();
   }
 }
 
@@ -140,23 +176,55 @@ const anyNationality = (text: string) => mentions(clause(text), { any: [
   'any nationality', 'nationality any', 'all nationalities', 'regardless of nationality',
   'جميع الجنسيات', 'اي جنسيه', 'الجنسيه اي', 'بغض النظر عن الجنسيه',
 ] }).length > 0;
-const NAT_WORD = '[\\p{L}]+';
-const NAT_LIST = `${NAT_WORD}(?:(?:\\s*[,،/]\\s*|\\s+(?:or|and|او|و)\\s+)${NAT_WORD}|\\s+و${NAT_WORD})*`;
+const ARAB_NATIONALITY = new Set(['عربي', 'عربيه', 'arab', 'arabic']);
+function nationalityWord(word: string): boolean {
+  return ARAB_NATIONALITY.has(word) || Object.values(NATIONALITY_ALIASES).some((xs) => xs.includes(word))
+    || /^[a-z]{3,}(?:an|ian|ese|i|ish)$/u.test(word) || /^[\p{Script=Arabic}]+(?:ي|يه|ين|يون)$/u.test(word);
+}
 function nationalityPhrases(text: string): string[] {
-  const regex = new RegExp(`(?<![\\p{L}\\p{N}])(?:(?:${NAT_LIST})\\s+(?:الجنسيه|nationality|nationals(?: only)?)|(?:الجنسيه|nationality)\\s*:?\\s*(?:${NAT_LIST})|(?:للمصريين(?: فقط)?|مصريين فقط|egyptians only|only egyptians))(?![\\p{L}\\p{N}])`, 'gu');
-  return [...text.matchAll(regex)].map((m) => m[0]);
+  const c = clause(text);
+  const phrases: string[] = [];
+  const nat = (i: number) => nationalityWord(c.tokens[i]?.word ?? '')
+    || (c.tokens[i]?.word.startsWith('و') && nationalityWord(c.tokens[i].word.slice(1)));
+  const connector = (i: number) => ['or', 'and', 'او', 'و'].includes(c.tokens[i]?.word ?? '');
+  for (const label of mentions(c, { label: ['الجنسيه', 'nationality', 'nationals'] })) {
+    let first = label.start, last = label.end;
+    // Lists stop at the first non-nationality item/word; never swallow age or other fields.
+    if (nat(last)) {
+      last++;
+      while (last < c.tokens.length) {
+        if (connector(last) && nat(last + 1)) last += 2;
+        else if (nat(last) && (/[,،/]/u.test(c.text.slice(c.tokens[last - 1].end, c.tokens[last].start)) || c.tokens[last].word.startsWith('و'))) last++;
+        else break;
+      }
+    } else if (nat(first - 1)) {
+      first--;
+      while (first > 0) {
+        if (connector(first - 1) && nat(first - 2)) first -= 2;
+        else if (nat(first - 1) && (/[,،/]/u.test(c.text.slice(c.tokens[first - 1].end, c.tokens[first].start)) || c.tokens[first].word.startsWith('و'))) first--;
+        else break;
+      }
+    } else continue;
+    phrases.push(c.text.slice(c.tokens[first].start, c.tokens[last - 1].end));
+  }
+  for (const h of mentions(c, { egypt: ['للمصريين فقط', 'للمصريين', 'مصريين فقط', 'egyptians only', 'only egyptians'] })) {
+    phrases.push(c.text.slice(h.charStart, h.charEnd));
+  }
+  return [...new Set(phrases)];
 }
 /** Also accepts a bare nationality value, as supplied by the parser. Intake enforces the anchors. */
 export function mapNationality(text: string): { codes: string[] } | { other: string } | null {
   const t = normalizeText(text);
   if (!t || anyNationality(t)) return null;
   const phrases = nationalityPhrases(t);
-  if (!phrases.length && !new RegExp(`^(?:${NAT_LIST})$`, 'u').test(t)) return null;
+  if (!phrases.length && !/^[\p{L}]+(?:(?:\s*[,،/]\s*|\s+(?:or|and|او|و)\s+)[\p{L}]+|\s+و[\p{L}]+)*$/u.test(t)) return null;
   const value = phrases.length ? phrases.join(' , ') : t;
   const c = clause(value.replace(/للمصريين/gu, 'مصريين'));
   const hits = mentions(c, NATIONALITY_ALIASES, true);
   const remainder = c.tokens.filter((_, i) => !hits.some((h) => i >= h.start && i < h.end)).map((x) => x.word)
     .filter((w) => !['الجنسيه', 'nationality', 'nationals', 'only', 'فقط', 'او', 'و', 'or', 'and'].includes(w));
+  if (remainder.length && remainder.every((w) => ARAB_NATIONALITY.has(w))) return { other: short(phrases[0] ?? t) };
+  if (remainder.some((w) => !nationalityWord(w.replace(/^و/u, '')) && !nationalityWord(w))) return null;
   if (!hits.length || remainder.length) return { other: short(phrases[0] ?? t) };
   return { codes: [...new Set(hits.map((h) => h.id))].sort(compare) };
 }
@@ -176,69 +244,113 @@ const GENDER_CUES = { cue: ['فقط', 'بس', 'only', 'النوع', 'الجنس'
 function genderMentions(c: Clause): Mention<'male' | 'female'>[] {
   const strong = mentions(c, STRONG_GENDER, true);
   const weak = mentions(c, WEAK_GENDER, true);
-  if (mentions(c, GENDER_CUES).length) return [...strong, ...weak];
-  // A demographic bullet may pair its gender with a bare age range.
-  const label = clause(c.text.replace(/(?<![\p{L}\p{N}])(?:1[5-9]|[2-9]\d)\s*[-–]\s*\d{2}\s*(?:years?|yrs?|سنه|سنوات)(?![\p{L}\p{N}])/gu, ''));
-  const labels = mentions(label, WEAK_GENDER, true);
-  const optional = mentions(label, { ...CUES, ...GENDER_CUES });
-  const standalone = label.tokens.every((t, i) => ['و', 'or', 'and'].includes(t.word)
-    || [...labels, ...optional].some((h) => i >= h.start && i < h.end));
-  return standalone ? [...strong, ...weak] : strong;
+  return [...strong, ...weak.filter((h) => {
+    const [first, last] = itemBounds(c, h.start, h.end);
+    const cues = mentions(c, GENDER_CUES).filter((x) => x.start >= first && x.end <= last);
+    if (cues.some((x) => {
+      const distance = x.start >= h.end ? x.start - h.end : h.start - x.end;
+      return distance >= 0 && distance < 2 && (c.tokens[x.start].word !== 'بس' || (x.end === last && x.start >= h.end));
+    })) return true;
+    // Keep demographic age bullets, while experience's per-number guards reject their ages.
+    const label = clause(c.tokens.slice(first, last).map((t) => t.word).join(' ')
+      .replace(/(?<![\p{L}\p{N}])(?:1[5-9]|[2-9]\d)\s+\d{2}\s*(?:years?|yrs?|سنه|سنوات)(?![\p{L}\p{N}])/gu, ''));
+    const allowed = mentions(label, { ...WEAK_GENDER, ...CUES, ...GENDER_CUES, label: ['candidates', 'applicants'] }, true);
+    return label.tokens.every((t, i) => ['و', 'or', 'and'].includes(t.word)
+      || allowed.some((x) => i >= x.start && i < x.end));
+  })];
 }
-const BOTH = ['للجنسين', 'من الجنسين', 'both genders', 'any gender'];
+const BOTH = ['للجنسين', 'من الجنسين', 'both genders', 'any gender', 'regardless of gender',
+  'irrespective of gender', 'all genders', 'بغض النظر عن النوع', 'بغض النظر عن الجنس', 'ذكور واناث', 'شباب وبنات'];
+
 const MILITARY = { military: ['الخدمه العسكريه', 'خدمه عسكريه', 'التجنيد', 'تجنيد', 'موقف التجنيد', 'الموقف من التجنيد', 'military service', 'military status', 'military obligation', 'military obligations', 'conscription'] };
 const RESIDENCY = { residency: ['من سكان', 'سكان', 'المقيمين في', 'المقيمين ب', 'للمقيمين في', 'للمقيمين ب', 'مقيم في', 'مقيم ب', 'يقيم في', 'يقيم ب', 'القاطنين في', 'القاطنين ب', 'residents of', 'resident of', 'residing in', 'living in', 'must live in', 'must live near', 'lives in'] };
 function residencyClause(c: Clause): Clause {
   // Arabic ب is normally attached to the place, e.g. «المقيمين بالقاهره».
   return clause(c.text.replace(/((?:للمقيمين|المقيمين|مقيم|يقيم|القاطنين)\s+)ب(?=[\p{L}])/gu, '$1ب '));
 }
+const GOVERNORATE_NAMES = new Set([
+  'القاهره', 'محافظه القاهره', 'cairo', 'cairo governorate', 'الجيزه', 'جيزه', 'محافظه الجيزه', 'giza',
+  'الاسكندريه', 'اسكندريه', 'محافظه الاسكندريه', 'alexandria', 'alex', 'القليوبيه', 'qalyubia',
+  'الشرقيه', 'sharqia', 'السويس', 'suez', 'الاسماعيليه', 'ismailia', 'بورسعيد', 'port said',
+  'الدقهليه', 'dakahlia', 'الغربيه', 'gharbia', 'المنوفيه', 'monufia', 'البحيره', 'beheira',
+  'البحر الاحمر', 'red sea', 'جنوب سينا', 'دمياط', 'damietta',
+]);
 function setResidency(r: JobRequirements, text: string, fallback = text) {
   const p = resolvePlace(text);
-  if (!p.nonEgypt && !p.conflict && (p.governorate || p.metro)) r.residency = { governorate: p.governorate, metro: p.metro, text: short(text) };
-  else if (text.trim()) r.other.push({ field: 'residency', text: short(fallback) });
+  const greaterCairo = /(?<![\p{L}\p{N}])(?:القاهره الكبري|greater cairo)(?![\p{L}\p{N}])/u.test(text);
+  if (!p.nonEgypt && !p.conflict && (greaterCairo || (p.governorate && p.matched.every((a) => GOVERNORATE_NAMES.has(a))))) {
+    const next = { governorate: greaterCairo ? null : p.governorate, metro: greaterCairo ? 'greater_cairo' as const : p.metro, text: short(text) };
+    if (r.conflicts.includes('residency')) return;
+    if (r.residency && (r.residency.governorate !== next.governorate || r.residency.metro !== next.metro)) {
+      r.residency = null; r.conflicts.push('residency');
+    } else r.residency = next;
+  } else if (text.trim()) r.other.push({ field: 'residency', text: short(fallback) });
 }
 
 // Extend roles.ts's experience-before/after anchoring with spelled numbers and bound qualifiers.
 const NUMBER_WORDS: Record<string, number> = {
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20,
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
   واحده: 1, ثلاث: 3, ثلاثه: 3, تلات: 3, تلاته: 3, اربع: 4, اربعه: 4, خمس: 5, خمسه: 5,
   ست: 6, سته: 6, سبع: 7, سبعه: 7, ثمان: 8, ثماني: 8, تمن: 8, تسع: 9, تسعه: 9, عشر: 10, عشره: 10,
+};
+const COMPOUND_NUMBERS: Record<string, number> = {
+  'احدي عشر': 11, 'احد عشر': 11, 'اثني عشر': 12, 'اثنا عشر': 12, اتناشر: 12,
+  'ثلاثه عشر': 13, تلاتاشر: 13, 'اربعه عشر': 14, اربعتاشر: 14, 'خمسه عشر': 15, خمستاشر: 15,
+  'سته عشر': 16, ستاشر: 16, 'سبعه عشر': 17, سبعتاشر: 17, 'ثمانيه عشر': 18, تمنتاشر: 18,
+  'تسعه عشر': 19, تسعتاشر: 19, عشرين: 20, عشرون: 20,
 };
 const YEAR_UNIT = '(?:years?|yrs?|سنوات|سنين|سنه|اعوام|عام|عاما)';
 const EXP = '(?<![\\p{L}\\p{N}])(?:experience|exp|خبره|خبرات)(?![\\p{L}\\p{N}])';
 const MAX = '(?:up to|maximum(?: of)?|max|not more than|no more than|لا تزيد عن|حتي|بحد اقصي)';
 const MIN = '(?:at least|minimum(?: of)?|min|لا تقل عن|علي الاقل|اكثر من)';
 function experience(c: Clause): { index: number; min: number | null; max: number | null; explicit: boolean; preferred: boolean }[] {
-  if (c.tokens.some((t) => ['السن', 'سن', 'العمر', 'عمر', 'age', 'aged'].includes(t.word)) || /\byears old\b/.test(c.text)) return [];
-  const t = c.text.replace(/[\p{L}]+/gu, (w) => w === 'سنتين' || w === 'عامين' ? '2 سنوات' : NUMBER_WORDS[w] !== undefined ? String(NUMBER_WORDS[w]) : w)
-    .replace(/سنه واحده/gu, '1 سنه');
+  let t = c.text;
+  for (const [phrase, n] of Object.entries(COMPOUND_NUMBERS).sort(([a], [b]) => b.length - a.length)) {
+    t = t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${phrase}(?![\\p{L}\\p{N}])`, 'gu'), String(n));
+  }
+  t = t.replace(/[\p{L}]+/gu, (w) => w === 'سنتين' || w === 'عامين' ? '2 سنوات' : NUMBER_WORDS[w] !== undefined ? String(NUMBER_WORDS[w]) : w)
+    .replace(/سنه 1/gu, '1 سنه');
   const results: ReturnType<typeof experience> = [];
-  const numericClause = clause(t);
-  // Unit required after the count, unless a bound is explicitly attached to an experience anchor.
+  const numericClause = { ...clause(t), preferredDefault: c.preferredDefault };
+  const guarded = (at: number, end: number) => {
+    const firstNumber = numericClause.tokens.findIndex((x) => x.start >= at && /^\d+$/u.test(x.word));
+    if (firstNumber < 0) return true;
+    const [first, last] = itemBounds(numericClause, firstNumber, firstNumber + 1);
+    const item = numericClause.tokens.slice(first, last).map((x) => x.word).join(' ');
+    if (/(?<![\p{L}\p{N}])(?:established|founded|since|history|serving|in business|in the market|تاسست|منذ|تاريخ|في السوق|عريقه)(?![\p{L}\p{N}])/u.test(item)) return true;
+    for (let i = firstNumber; i < last && numericClause.tokens[i].start < end; i++) {
+      if (!/^\d+$/u.test(numericClause.tokens[i].word)) continue;
+      if (numericClause.tokens.slice(Math.max(first, i - 4), i).some((x) => /^(?:السن|سن|العمر|عمر|عمره|عمرها|age|aged|ages)$/u.test(x.word))) return true;
+      if (/^\s*(?:(?:years?|yrs?)\s+old|(?:سنه|سنوات|عاما?)?\s*من العمر)/u.test(t.slice(numericClause.tokens[i].end))) return true;
+    }
+    return false;
+  };
   const re = new RegExp(`(?<![\\p{L}\\p{N}])(?:(?<bound>${MAX}|${MIN})\\s*)?(?<a>\\d{1,3})(?:\\s*(?<plus>\\+)|\\s*(?:-|–|to|الي|او)\\s*(?<b>\\d{1,3}))?\\s*(?<unit>${YEAR_UNIT})?(?![\\p{L}\\p{N}])`, 'gu');
   for (const m of t.matchAll(re)) {
     const g = m.groups!;
-    const before = t.slice(Math.max(0, m.index! - 45), m.index!);
-    const after = t.slice(m.index! + m[0].length, m.index! + m[0].length + 45);
-    const anchored = new RegExp(`${EXP}[^\\d.!?;]{0,30}$`, 'u').test(before) || new RegExp(`^\\s*(?:of\\s+|من\\s+)?${EXP}(?![\\p{L}])`, 'u').test(after);
-    // A bare years range is a common qualifications bullet (also used by JSearch).
-    if ((!anchored && !(g.b && g.unit)) || (!g.unit && !g.bound) || (!anchored && Number(g.a) >= 15)) continue;
+    if (guarded(m.index!, m.index! + m[0].length)) continue;
+    const before = t.slice(Math.max(0, m.index! - 60), m.index!);
+    const after = t.slice(m.index! + m[0].length, m.index! + m[0].length + 60);
+    const anchored = new RegExp(`${EXP}[^\\d.!?;]{0,45}$`, 'u').test(before)
+      || new RegExp(`^\\s*['’]?\\s*(?:of\\s+|من\\s+)?${EXP}`, 'u').test(after);
+    const trailingMin = /^\s*(?:علي الاقل|فاكثر|او اكثر|or more|فما فوق|at least|minimum(?: of)?|min)(?![\p{L}])/u.test(after);
+    const unanchoredMin = g.plus || trailingMin || (g.bound && new RegExp(`^${MIN}$`, 'u').test(g.bound));
+    if ((!anchored && !(g.b && g.unit) && !unanchoredMin) || (!g.unit && !g.bound && !g.plus && !trailingMin) || (!anchored && Number(g.a) >= 15)) continue;
     let min: number | null = Number(g.a), max: number | null = g.b ? Number(g.b) : null;
     if (g.bound && new RegExp(`^${MAX}$`, 'u').test(g.bound)) { max = min; min = null; }
-    if (/^\s*علي الاقل/u.test(after)) max = null;
     results.push({ index: m.index!, min, max, explicit: true, preferred: preferredSpan(numericClause, m.index!, m.index! + m[0].length) });
   }
-  // A singular Arabic year can carry its own count.
-  const singular = new RegExp(`${EXP}\\s+سنه(?:\\s+1)?(?![\\p{L}])|سنه\\s+(?:من\\s+)?${EXP}`, 'gu');
+  const singular = new RegExp(`${EXP}\\s+سنه(?![\\p{L}])|سنه\\s+(?:من\\s+)?${EXP}`, 'gu');
   for (const m of t.matchAll(singular)) results.push({ index: m.index!, min: 1, max: null, explicit: true, preferred: preferredSpan(numericClause, m.index!, m.index! + m[0].length) });
   const fresh = /(?<![\p{L}\p{N}])(?:fresh graduates?|fresh grad|حديث التخرج|حديثي التخرج|حديثي تخرج|بدون خبره|no experience required|لا يشترط خبره)(?![\p{L}\p{N}])/gu;
   for (const m of t.matchAll(fresh)) {
     const noExperience = /no experience required|لا يشترط خبره/u.test(m[0]);
-    if (!noExperience && results.some((r) => r.explicit)) continue;
     results.push({ index: m.index!, min: 0, max: noExperience ? null : 1, explicit: false, preferred: preferredSpan(numericClause, m.index!, m.index! + m[0].length) });
   }
   return results.sort((a, b) => a.index - b.index || Number(b.explicit) - Number(a.explicit));
 }
+
 function setYears(r: JobRequirements, min: number | null, max: number | null) {
   r.minYears = min === null || !Number.isFinite(min) ? null : Math.max(0, Math.min(40, min));
   r.maxYears = max === null || !Number.isFinite(max) ? null : Math.max(0, Math.min(50, max));
@@ -247,43 +359,65 @@ function setYears(r: JobRequirements, min: number | null, max: number | null) {
   }
 }
 
+const HEADING_WORDS = new Set(words([
+  ...CUES.preferred, 'requirements qualifications skills responsibilities duties benefits what we offer about us additional information how to apply certifications certificates',
+  'المتطلبات الشروط الموهلات المهام المسووليات المسيوليات المميزات نقدم المطلوب طريقه التقديم',
+].join(' ')));
+function heading(c: Clause): boolean {
+  if (!c.tokens.length || c.tokens.length > 6) return false;
+  if (nationalityPhrases(c.text).length || experience(c).length) return false;
+  if (mentions(c, { ...CERTIFICATES, ...SKILLS, ...MILITARY, ...RESIDENCY, ...NATIONALITY_ALIASES,
+    gender: [...STRONG_GENDER.male, ...STRONG_GENDER.female, ...WEAK_GENDER.male, ...WEAK_GENDER.female], experience: ['خبره', 'experience'] }, true).length) return false;
+  return c.text.endsWith(':') || c.tokens.every((t) => HEADING_WORDS.has(t.word));
+}
 export function extractJobRequirements(title: string, description: string): JobRequirements {
   const r = empty();
-  const parts = clauses(`${title}\n${description}`);
   const genders = new Set<'male' | 'female'>();
-  const allGenders = new Set<string>();
-  let both = false, residencySeen = false;
+  let both = false, preferredDefault = false;
   const experiences: ReturnType<typeof experience> = [];
-  for (const c of parts) {
+  for (const part of clauses(`${title}\n${description}`)) {
+    if (heading(part)) { preferredDefault = mentions(part, { preferred: CUES.preferred }).length > 0; continue; }
+    const c = { ...part, preferredDefault };
     const gh = genderMentions(c);
-    for (const h of mentions(c, WEAK_GENDER, true)) allGenders.add(h.id);
-    for (const h of gh) { allGenders.add(h.id); if (!preferred(c, h.start, h.end)) genders.add(h.id); }
-    both ||= mentions(c, { both: BOTH }).length > 0;
-    const mh = mentions(c, MILITARY);
-    if (mh.some((h) => !preferred(c, h.start, h.end)) && !mentions(c, { negation: ['لا يشترط', 'غير مطلوب', 'مش شرط', 'not required', 'not a must'] }).length) r.militaryRequired = true;
-    certificateGroups(c, r);
-    if (!residencySeen) {
-      const rc = residencyClause(c);
-      const h = mentions(rc, RESIDENCY)[0];
-      if (h) {
-        residencySeen = true;
-        if (!preferred(rc, h.start, h.end)) setResidency(r,
-          rc.tokens.slice(h.end, h.end + 6).map((t) => t.word).join(' '),
-          rc.tokens.slice(h.start, h.end + 6).map((t) => t.word).join(' '));
+    for (const h of gh) {
+      if (negated(c, h.start, h.end)) continue;
+      const restrictive = /^(?:فقط|only|بس)$/u.test(c.tokens[h.end]?.word ?? '')
+        || c.tokens.slice(h.start, h.end).some((x) => ['فقط', 'only', 'بس'].includes(x.word));
+      if (restrictive || !preferred(c, h.start, h.end)) {
+        genders.add(h.id);
+        const [first, last] = itemBounds(c, h.start, h.end);
+        if (mentions(c, WEAK_GENDER, true).some((x) => x.id !== h.id && x.start >= first && x.end <= last && !negated(c, x.start, x.end))) both = true;
       }
     }
-    for (const phrase of nationalityPhrases(c.text)) {
-      const at = c.text.indexOf(phrase);
-      if (preferredSpan(c, at, at + phrase.length)) continue;
-      const mapped = mapNationality(phrase);
-      if (mapped && 'codes' in mapped) r.nationalities = [...new Set([...(r.nationalities ?? []), ...mapped.codes])].sort(compare);
+    both ||= mentions(c, { both: BOTH }).length > 0;
+    if (mentions(c, MILITARY).some((h) => !negated(c, h.start, h.end) && !preferred(c, h.start, h.end))) r.militaryRequired = true;
+    certificateGroups(c, r);
+    const rc = { ...residencyClause(c), preferredDefault };
+    for (const h of mentions(rc, RESIDENCY)) {
+      if (negated(rc, h.start, h.end) || preferred(rc, h.start, h.end)) continue;
+      const [, last] = itemBounds(rc, h.start, h.end);
+      const end = Math.min(last, h.end + 6);
+      setResidency(r, rc.tokens.slice(h.end, end).map((t) => t.word).join(' '), rc.tokens.slice(h.start, end).map((t) => t.word).join(' '));
     }
-    for (const segment of c.text.split(/[,،]/u)) experiences.push(...experience(clause(segment)));
+    for (const phrase of nationalityPhrases(c.text)) {
+      for (const span of mentions(c, { phrase: [phrase] })) for (let i = span.start; i < span.end; i++) {
+        let word = c.tokens[i].word.replace(/^للمصريين$/u, 'مصريين');
+        if (['الجنسيه', 'nationality', 'nationals', 'or', 'and', 'او', 'و', 'only', 'فقط'].includes(word)) continue;
+        if (!nationalityWord(word) && word.startsWith('و')) word = word.slice(1);
+        if (!nationalityWord(word) || ARAB_NATIONALITY.has(word) || negated(c, i, i + 1) || preferred(c, i, i + 1)) continue;
+        const mapped = mapNationality(word);
+        if (mapped && 'codes' in mapped) r.nationalities = [...new Set([...(r.nationalities ?? []), ...mapped.codes])].sort(compare);
+        else if (mapped) r.other.push({ field: 'nationality', text: short(phrase) });
+      }
+    }
+    experiences.push(...experience(c));
   }
-  if (!both && allGenders.size === 1) r.gender = [...genders][0] ?? null;
+  if (!both && genders.size === 1) r.gender = [...genders][0];
   if (anyNationality(`${title} ${description}`)) { r.nationalities = null; r.other = r.other.filter((o) => o.field !== 'nationality'); }
-  const first = experiences[0];
-  if (first && !first.preferred) setYears(r, first.min, first.max);
+  const mandatory = experiences.filter((x) => !x.preferred);
+  const explicit = mandatory.filter((x) => x.explicit);
+  const selected = explicit.length ? explicit : mandatory;
+  setYears(r, selected.find((x) => x.min !== null)?.min ?? null, selected.find((x) => x.max !== null)?.max ?? null);
   return canonical(r);
 }
 

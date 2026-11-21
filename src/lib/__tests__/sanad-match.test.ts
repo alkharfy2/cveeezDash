@@ -150,7 +150,16 @@ async function main(): Promise<void> {
   assert.equal(check(profile({ city: { governorate: 'sharqia', metro: null } }), job({ place: { ...job().place, governorate: 'sharqia', metro: null } }), 'location').code, 'same_governorate');
   const metroResidency = job({ requirements: requirements({ residency: { governorate: null, metro: 'greater_cairo', text: 'القاهرة الكبرى' } }) });
   assert.equal(check(profile(), metroResidency, 'residency').code, 'residency_ok');
-  assert.equal(check(profile({ city: { governorate: 'cairo', metro: null } }), metroResidency, 'residency').question?.key, 'city');
+  for (const governorate of ['cairo', 'giza'] as const) {
+    const residency = check(profile({ city: { governorate, metro: null } }), metroResidency, 'residency');
+    assert.equal(residency.code, 'residency_ok');
+    assert.equal(residency.question, undefined);
+  }
+  const alexResidency = job({ requirements: requirements({ residency: { governorate: null, metro: 'alexandria', text: 'الإسكندرية' } }) });
+  assert.equal(check(profile({ city: { governorate: 'alexandria', metro: null } }), alexResidency, 'residency').code, 'residency_ok');
+  assert.equal(check(profile({ city: { governorate: 'alexandria', metro: null } }), metroResidency, 'residency').code, 'residency_mismatch');
+  assert.equal(check(profile({ city: { governorate: 'sharqia', metro: null } }), metroResidency, 'residency').code, 'profile_city_unknown');
+  assert.equal(check(profile({ city: { governorate: 'cairo', metro: 'alexandria' } }), metroResidency, 'residency').code, 'residency_mismatch');
   assert.equal(check(profile(), job({ requirements: requirements({ residency: { governorate: 'cairo', metro: null, text: 'القاهرة' } }) }), 'residency').code, 'residency_ok');
   console.log('✓ X8 metro commute, governorate restriction and residency comparison');
 
@@ -172,6 +181,16 @@ async function main(): Promise<void> {
   assert.equal(check(profile(), job({ requirements: requirements({ nationalities: ['SA', 'EG'], gender: 'male' }) }), 'nationality').code, 'nationality_ok');
   assert.equal(check(profile(), job({ requirements: requirements({ gender: 'male' }) }), 'gender').code, 'gender_ok');
   console.log('✓ inclusive experience tolerances, military statuses and nationality/gender passes');
+
+  for (const [years, allocation] of [[2, false], [2.5, false], [3, true], [7, true]] as const) {
+    const result = matchJob(profile({ years }), job(), ctx);
+    assert.equal(previewEligible(result, ctx.policy), true);
+    assert.equal(allocationEligible(result, ctx.policy), allocation);
+    assert.equal(rankJobsForProfile(profile({ years }), [job()], { ...ctx, mode: 'preview' }).length, 1);
+    assert.equal(rankJobsForProfile(profile({ years }), [job()], { ...ctx, mode: 'allocation' }).length, Number(allocation));
+    assert.equal(rankProfilesForJob(job(), [profile({ years })], ctx).length, Number(allocation));
+  }
+  console.log('✓ preview retains the minimum-year tolerance; allocation requires the minimum and permits above-range experience');
 
   const certJob = job({ requirements: requirements({ certificates: [{ anyOf: ['cpa', 'cma'] }] }) });
   const certKey = 'certificate:cma|cpa';
@@ -205,11 +224,24 @@ async function main(): Promise<void> {
   assert.equal(check(profile({ currentEmployer: 'ACME Company LLC' }), job(), 'employer').code, 'current_employer');
   assert.equal(check(profile({ currentEmployer: 'Acme' }), job({ employer: { ...job().employer, nameKeys: ['international acme egypt'] } }), 'employer').code, 'current_employer');
   assert.equal(check(profile({ currentEmployer: 'International Acme Egypt' }), job(), 'employer').code, 'current_employer');
-  assert.equal(check(profile({ currentEmployer: 'abc' }), job({ employer: { ...job().employer, nameKeys: ['abc egypt'] } }), 'employer').code, 'employer_ok');
+  assert.equal(check(profile({ currentEmployer: 'abc' }), job({ employer: { ...job().employer, nameKeys: ['abc egypt'] } }), 'employer').code, 'current_employer');
   assert.equal(check(profile({ currentEmployer: 'abc' }), job({ employer: { ...job().employer, nameKeys: ['abc'] } }), 'employer').code, 'current_employer');
   assert.equal(check(profile({ currentEmployer: 'Acme' }), job({ employer: { ...job().employer, nameKeys: ['acmetech'] } }), 'employer').code, 'employer_ok');
   assert.equal(check(profile({ excludedEmployers: ['Acme'] }), job({ employer: { ...job().employer, nameKeys: ['acme egypt'] } }), 'employer').code, 'excluded_employer');
   assert.equal(check(profile({ currentEmployer: 'Acme', excludedEmployers: ['Acme'] }), job(), 'employer').code, 'current_employer');
+  for (const [currentEmployer, nameKey, code] of [
+    ['PwC', 'pwc egypt', 'current_employer'], ['EY', 'ey egypt', 'current_employer'],
+    ['Contracting Company', 'hassan allam contracting', 'employer_ok'],
+    ['Banque Misr', 'misr insurance', 'employer_ok'], ['Misr', 'misr', 'current_employer'],
+    ['Orascom', 'orascom construction', 'current_employer'],
+    ['Global Egypt', 'acme global egypt', 'employer_ok'], ['المصرية', 'acme مصريه', 'employer_ok'],
+    ['الشرق الأوسط', 'acme شرق اوسط', 'employer_ok'], ['X', 'x egypt', 'employer_ok'],
+    ['PwC Egypt', 'pwc', 'current_employer'], ['PwC', 'pwcegypt', 'employer_ok'],
+  ] as const) {
+    assert.equal(check(profile({ currentEmployer }), job({ employer: { ...job().employer, nameKeys: [nameKey] } }), 'employer').code, code,
+      `${currentEmployer} vs ${nameKey}`);
+  }
+  assert.equal(check(profile({ excludedEmployers: ['EY'] }), job({ employer: { ...job().employer, nameKeys: ['ey egypt'] } }), 'employer').code, 'excluded_employer');
   const confidential = matchJob(profile({ currentEmployer: 'Acme' }), job({ employer: { id: null, nameKeys: [], confidential: true } }), ctx);
   assert.equal(confidential.requirements.verdict, 'pass');
   assert.equal(confidential.requirements.checks.at(-1)?.code, 'employer_unknown');
@@ -371,6 +403,17 @@ async function main(): Promise<void> {
   assert.ok(matchReasonsAr(matchJob(profile(), job({ requirements: requirements({ minYears: null, maxYears: null }) }), ctx), profile()).includes('مناسبة لمستوى خبرتك'));
   assert.ok(matchReasonsAr(matchJob(profile(), job({ requirements: requirements({ maxYears: null }) }), ctx), profile()).includes('خبرتك 4 سنين والمطلوب 3+ سنين'));
   assert.ok(matchReasonsAr(matchJob(profile(), job({ requirements: requirements({ minYears: null }) }), ctx), profile()).includes('خبرتك 4 سنين والمطلوب لحد 5 سنين'));
+  for (const [minYears, maxYears, years, text] of [
+    [3, 5, 4, 'خبرتك 4 سنين والمطلوب 3–5 سنين'],
+    [11, 15, 12, 'خبرتك 12 سنة والمطلوب 11–15 سنة'],
+    [12, null, 12, 'خبرتك 12 سنة والمطلوب 12+ سنة'],
+    [5, null, 5, 'خبرتك 5 سنين والمطلوب 5+ سنين'],
+    [9, 11, 10, 'خبرتك 10 سنين والمطلوب 9–11 سنة'],
+  ] as const) {
+    const p = profile({ years });
+    const j = job({ requirements: requirements({ minYears, maxYears }) });
+    assert.equal(matchReasonsAr(matchJob(p, j, ctx), p)[1], text);
+  }
   const freshProfile = profile({ years: 0 });
   assert.deepEqual(matchReasonsAr(matchJob(freshProfile, job({ requirements: requirements({ minYears: 0, maxYears: null }) }), ctx), freshProfile),
     ['نفس تخصصك: محاسب', 'طالبين Odoo، Excel، الضرائب وده عندك', 'في القاهرة']);

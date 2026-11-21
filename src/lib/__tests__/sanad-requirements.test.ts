@@ -6,6 +6,50 @@ import { aggregateMembers, type VacancyMember } from '../sanad/jobs/store';
 
 async function main() {
   const cases: [string, Partial<JobRequirements>][] = [
+    // Round 1: connector runs, per-item scope, section defaults and independent statements.
+    ['يشترط عضوية النقابة و رخصة قيادة', { certificates: [{ anyOf: ['driving_license'] }, { anyOf: ['eng_syndicate'] }] }],
+    ['CMA أو CPA و PMP', { certificates: [{ anyOf: ['cma', 'cpa'] }, { anyOf: ['pmp'] }] }],
+    ['CMA, CPA and ACCA', { certificates: [{ anyOf: ['acca'] }, { anyOf: ['cma'] }, { anyOf: ['cpa'] }] }],
+    ['CMA certification or CPA certification required', { certificates: [{ anyOf: ['cma', 'cpa'] }] }],
+    ['Certifications: CMA, CPA', { certificates: [{ anyOf: ['cma', 'cpa'] }] }],
+    ['CMA not required', { certificates: [], preferredCertificates: [] }],
+    ['لا يشترط CMA', { certificates: [], preferredCertificates: [] }],
+    ['Accountant at CMA CGM Alexandria office', { certificates: [], preferredCertificates: [] }],
+    ['Males only, Excel preferred', { gender: 'male' }],
+    ["Males only.\nWe sell women's clothing.", { gender: 'male' }],
+    ['We encourage women to apply, regardless of gender', { gender: null }],
+    ['الشغل في مدرسه بنات بس المرتب كويس', { gender: null }],
+    ['مطلوب بنات بس', { gender: 'female' }],
+    ['Military service must be completed, experience not required', { militaryRequired: true }],
+    ['Military service not required', { militaryRequired: false }],
+    ['الخدمه العسكريه غير مطلوبه', { militaryRequired: false }],
+    ['Nationality: Egyptian, age below 35', { nationalities: ['EG'], other: [] }],
+    ['Sudanese nationality required', { nationalities: null, other: [{ field: 'nationality', text: 'sudanese nationality' }] }],
+    ['سوداني الجنسيه', { nationalities: null, other: [{ field: 'nationality', text: 'سوداني الجنسيه' }] }],
+    ['خبرة في نفس المجال، 3 سنوات على الأقل', { minYears: 3, maxYears: null }],
+    ['Experience, minimum 3 years', { minYears: 3, maxYears: null }],
+    ['Age below 35 and at least 5 years experience', { minYears: 5, maxYears: null }],
+    ['السن من 22 الي 30 سنه', { minYears: null, maxYears: null }],
+    ["Minimum of 3 years' experience in accounting", { minYears: 3, maxYears: null }],
+    ['3 years’ experience', { minYears: 3, maxYears: null }],
+    ['3+ years in a similar role', { minYears: 3, maxYears: null }],
+    ['3 سنوات علي الاقل في نفس المجال', { minYears: 3, maxYears: null }],
+    ['Preferably 5 years experience.\nMinimum 3 years experience required.', { minYears: 3, maxYears: null }],
+    ['Minimum 3 years experience. Not more than 6 years experience.', { minYears: 3, maxYears: 6 }],
+    ['خبرة خمسة عشر عاما', { minYears: 15, maxYears: null }],
+    ['Preferably living in Greater Cairo.\nResidents of Giza only.', { residency: { governorate: 'giza', metro: 'greater_cairo', text: 'giza only' } }],
+    ['يشترط من سكان مدينة نصر فقط', { residency: null, other: [{ field: 'residency', text: 'من سكان مدينه نصر فقط' }] }],
+    ['Residents of Greater Cairo', { residency: { governorate: null, metro: 'greater_cairo', text: 'greater cairo' } }],
+    ['من سكان القاهره', { residency: { governorate: 'cairo', metro: 'greater_cairo', text: 'القاهره' } }],
+    ['living in maadi', { residency: null, other: [{ field: 'residency', text: 'living in maadi' }] }],
+    ['living in 6 october', { residency: null, other: [{ field: 'residency', text: 'living in 6 october' }] }],
+    ['Preferred:\nCMA. male. Military service. living in Cairo. Egyptian nationality. 3 years experience.\nRequirements:\nCPA required.',
+      { certificates: [{ anyOf: ['cpa'] }], preferredCertificates: ['cma'], gender: null, militaryRequired: false, residency: null, nationalities: null, minYears: null }],
+    ['Excel preferred. CMA', { certificates: [{ anyOf: ['cma'] }] }],
+    ['Preferred:\nCMA required. male required. Military service required. living in Cairo required. Egyptian nationality required. 3 years experience required.',
+      { certificates: [{ anyOf: ['cma'] }], gender: 'male', militaryRequired: true, residency: { governorate: 'cairo', metro: 'greater_cairo', text: 'cairo required' }, nationalities: ['EG'], minYears: 3 }],
+    ['Minimum 8 years experience. Maximum 3 years experience.', { minYears: null, maxYears: null, conflicts: ['experience'] }],
+    ['Fresh graduates. Preferably 5 years experience.', { minYears: 0, maxYears: 1 }],
     ['ذكور فقط', { gender: 'male' }], ['مطلوب للذكور', { gender: 'male' }],
     ['النوع ذكر', { gender: 'male' }], ['الجنس ذكر', { gender: 'male' }],
     ['male required', { gender: 'male' }], ['gender male', { gender: 'male' }],
@@ -105,8 +149,8 @@ async function main() {
     ['refresh graduate', { minYears: null, maxYears: null }],
     ['experience 7-3 years', { minYears: null, maxYears: null, conflicts: ['experience'] }],
     ['experience 3 years. experience 8 years', { minYears: 3 }],
-    ['fresh graduate. experience 8 years', { minYears: 0, maxYears: 1 }],
-    ['من سكان مدينة نصر', { residency: { governorate: 'cairo', metro: 'greater_cairo', text: 'مدينه نصر' } }],
+    ['fresh graduate. experience 8 years', { minYears: 8, maxYears: null }],
+    ['من سكان مدينة نصر', { residency: null, other: [{ field: 'residency', text: 'من سكان مدينه نصر' }] }],
     ['residents of Alexandria', { residency: { governorate: 'alexandria', metro: 'alexandria', text: 'alexandria' } }],
     ['يفضل سكان القاهرة', { residency: null, other: [] }],
     ['preferably living in Cairo', { residency: null, other: [] }],
@@ -117,43 +161,103 @@ async function main() {
     ['living in Riyadh', { residency: null, other: [{ field: 'residency', text: 'living in riyadh' }] }],
     ['living in Cairo Riyadh', { residency: null, other: [{ field: 'residency', text: 'living in cairo riyadh' }] }],
     ['من سكان المنطقه القريبه من الشركه', { residency: null, other: [{ field: 'residency', text: 'من سكان المنطقه القريبه من الشركه' }] }],
-    ['living in Cairo. living in Alexandria', { residency: { governorate: 'cairo', metro: 'greater_cairo', text: 'cairo' } }],
+    ['living in Cairo. living in Alexandria', { residency: null, conflicts: ['residency'] }],
     ['CMA, CPA or ACCA', { certificates: [{ anyOf: ['cma', 'cpa', 'acca'] }] }],
     ['CMA / CPA and/or ACCA', { certificates: [{ anyOf: ['cma', 'cpa', 'acca'] }] }],
-    ['CMA & CPA', { certificates: [{ anyOf: ['cma', 'cpa'] }] }],
-    ['CMA وCPA', { certificates: [{ anyOf: ['cma', 'cpa'] }] }],
+    ['CMA & CPA', { certificates: [{ anyOf: ['cma'] }, { anyOf: ['cpa'] }] }],
+    ['CMA وCPA', { certificates: [{ anyOf: ['cma'] }, { anyOf: ['cpa'] }] }],
     ['يشترط CMA او CPA', { certificates: [{ anyOf: ['cma', 'cpa'] }] }],
     ['CMA او CPA او ACCA', { certificates: [{ anyOf: ['cma', 'cpa', 'acca'] }] }],
-    ['CMA و CPA', { certificates: [{ anyOf: ['cma', 'cpa'] }] }],
+    ['CMA و CPA', { certificates: [{ anyOf: ['cma'] }, { anyOf: ['cpa'] }] }],
     ['CMA or CPA', { certificates: [{ anyOf: ['cma', 'cpa'] }] }],
     ['CMA اول CPA', { certificates: [{ anyOf: ['cma'] }, { anyOf: ['cpa'] }] }],
     ['CMA او خبرة CPA', { certificates: [{ anyOf: ['cma'] }, { anyOf: ['cpa'] }] }],
     ['مسجل بنقابه المهندسين', { certificates: [{ anyOf: ['eng_syndicate'] }] }],
     ['منتسب لنقابه المهندسين', { certificates: [{ anyOf: ['eng_syndicate'] }] }],
-    ['رخصة قيادة وسيارة خاصة', { certificates: [{ anyOf: ['driving_license', 'own_car'] }] }],
+    ['رخصة قيادة وسيارة خاصة', { certificates: [{ anyOf: ['driving_license'] }, { anyOf: ['own_car'] }] }],
     ['CMA with CPA', { certificates: [{ anyOf: ['cma'] }, { anyOf: ['cpa'] }] }],
     ['CMA CPA', { certificates: [{ anyOf: ['cma'] }, { anyOf: ['cpa'] }] }],
     ['CMA. CPA', { certificates: [{ anyOf: ['cma'] }, { anyOf: ['cpa'] }] }],
     ['يفضل CMA', { certificates: [], preferredCertificates: ['cma'] }],
     ['CPA is a plus', { certificates: [], preferredCertificates: ['cpa'] }],
     ['CMA or CPA preferred', { certificates: [], preferredCertificates: ['cma', 'cpa'] }],
-    ['preferred CMA, CPA required', { certificates: [{ anyOf: ['cma', 'cpa'] }], preferredCertificates: [] }],
-    ['required CMA, CPA preferred', { certificates: [], preferredCertificates: ['cma', 'cpa'] }],
+    ['preferred CMA, CPA required', { certificates: [{ anyOf: ['cpa'] }], preferredCertificates: ['cma'] }],
+    ['required CMA, CPA preferred', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: ['cpa'] }],
     ['preferred CMA required', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: [] }],
     ['required CMA preferred', { certificates: [], preferredCertificates: ['cma'] }],
     ['preferred qualifications must include CMA', { certificates: [{ anyOf: ['cma'] }] }],
     ['required qualifications preferably include CMA', { certificates: [], preferredCertificates: ['cma'] }],
     ['preferred one two three four five six CMA', { certificates: [{ anyOf: ['cma'] }] }],
     ['CMA one two three four preferred', { certificates: [{ anyOf: ['cma'] }] }],
-    ['preferred. CMA', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: [] }],
-    ['preferred\nCMA', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: [] }],
-    ['preferred - CMA', { certificates: [{ anyOf: ['cma'] }], preferredCertificates: [] }],
+    ['preferred. CMA', { certificates: [], preferredCertificates: ['cma'] }],
+    ['preferred\nCMA', { certificates: [], preferredCertificates: ['cma'] }],
+    ['preferred - CMA', { certificates: [], preferredCertificates: ['cma'] }],
     ['ACCA Careers', { certificates: [], preferredCertificates: [] }],
     ['ACCA global', { certificates: [] }], ['ACCA jobs', { certificates: [] }],
     ['Big 4 or CPA firm experience', { certificates: [] }],
     ['ACCA Approved Employer', { certificates: [] }],
     ['CPA is a must', { certificates: [{ anyOf: ['cpa'] }] }],
   ];
+  for (const negation of ['not required', 'not a must', 'not mandatory', 'not necessary', 'optional',
+    'لا يشترط', 'غير مطلوب', 'مش شرط', 'مش مطلوب', 'غير ضروري', 'مش ضروري', 'غير اساسي']) {
+    for (const phrase of [`CMA ${negation}`, `${negation} CMA`]) {
+      cases.push([phrase, { certificates: [], preferredCertificates: [] }]);
+      assert.deepEqual(extractCertificateMentions(phrase), [], phrase);
+    }
+    cases.push([`male candidates ${negation}`, { gender: null }],
+      [`military service ${negation}`, { militaryRequired: false }],
+      [`living in Cairo ${negation}`, { residency: null, other: [] }],
+      [`Egyptian nationality ${negation}`, { nationalities: null, other: [] }]);
+  }
+  for (const phrase of ['irrespective of gender', 'all genders', 'بغض النظر عن النوع', 'بغض النظر عن الجنس', 'ذكور واناث', 'شباب وبنات']) {
+    cases.push([`Males only. ${phrase}`, { gender: null }]);
+  }
+  for (const heading of ['preferred', 'preferably', 'nice to have', 'good to have', 'bonus', 'pluses', 'plus', 'desired', 'desirable',
+    'advantage', 'advantages', 'يفضل', 'ويفضل', 'يستحسن', 'ميزه', 'مميزات اضافيه']) {
+    cases.push([`${heading}\nCMA`, { certificates: [], preferredCertificates: ['cma'] }]);
+  }
+  for (const heading of ['requirements', 'qualifications', 'skills', 'responsibilities', 'duties', 'benefits', 'what we offer',
+    'about us', 'additional information', 'how to apply', 'المتطلبات', 'الشروط', 'المؤهلات', 'المهام', 'المسؤوليات',
+    'المسيوليات', 'المميزات', 'نقدم', 'المطلوب', 'طريقه التقديم']) {
+    cases.push([`Preferred:\nCPA\n${heading}\nCMA`, { certificates: [{ anyOf: ['cma'] }], preferredCertificates: ['cpa'] }]);
+  }
+  for (const [n, phrases] of [
+    [11, ['احدي عشر', 'احد عشر', 'eleven']], [12, ['اثني عشر', 'اثنا عشر', 'اتناشر', 'twelve']],
+    [13, ['ثلاثه عشر', 'تلاتاشر', 'thirteen']], [14, ['اربعه عشر', 'اربعتاشر', 'fourteen']],
+    [15, ['خمسه عشر', 'خمستاشر', 'fifteen']], [16, ['سته عشر', 'ستاشر', 'sixteen']],
+    [17, ['سبعه عشر', 'سبعتاشر', 'seventeen']], [18, ['ثمانيه عشر', 'تمنتاشر', 'eighteen']],
+    [19, ['تسعه عشر', 'تسعتاشر', 'nineteen']], [20, ['عشرين', 'عشرون', 'twenty']],
+  ] as const) for (const phrase of phrases) cases.push([`experience ${phrase} years`, { minYears: n, maxYears: null }]);
+  for (const phrase of ['established', 'founded', 'since', 'history', 'serving', 'in business', 'in the market', 'تاسست', 'منذ', 'تاريخ', 'في السوق', 'عريقه']) {
+    cases.push([`${phrase} 3 years experience`, { minYears: null, maxYears: null }],
+      [`${phrase} 20 years, minimum 3 years experience`, { minYears: 3, maxYears: null }]);
+  }
+  for (const phrase of ['3+', 'at least 3 years', 'minimum of 3 years', 'min 3 years', 'لا تقل عن 3 سنوات',
+    'علي الاقل 3 سنوات', '3 سنوات علي الاقل', '3 سنوات فاكثر', '3 سنوات او اكثر', '3 years or more', '3 سنوات فما فوق']) {
+    cases.push([phrase, { minYears: 3, maxYears: null }]);
+  }
+  cases.push(
+    ['15+ years in a similar role', { minYears: null, maxYears: null }],
+    ['3 years old experience', { minYears: null, maxYears: null }],
+    ['3 yrs old experience', { minYears: null, maxYears: null }],
+    ['3 سنوات من العمر خبره', { minYears: null, maxYears: null }],
+    ['CMA, Excel not required', { certificates: [{ anyOf: ['cma'] }] }],
+    ['Males only preferred', { gender: 'male' }],
+    ['ذكور فقط يفضل', { gender: 'male' }],
+    ['male candidates, female clothing', { gender: 'male' }],
+    ['military service one two three four not required', { militaryRequired: true }],
+    ['living in Cairo preferred, residents of Giza required', { residency: { governorate: 'giza', metro: 'greater_cairo', text: 'giza required' } }],
+    ['Nationality: Egyptian, Saudi preferred', { nationalities: ['EG'] }],
+    ['Egyptian nationality preferred, Egyptian nationality required', { nationalities: ['EG'] }],
+    ['Preferred:\nذكور فقط:', { gender: 'male' }],
+    ['3+ years:', { minYears: 3, maxYears: null }],
+    ['Fresh graduates:', { minYears: 0, maxYears: 1 }],
+    ['Sudanese nationality:', { nationalities: null, other: [{ field: 'nationality', text: 'sudanese nationality' }] }],
+    ['living in Cairo maadi', { residency: null, other: [{ field: 'residency', text: 'living in cairo maadi' }] }],
+    ['living in القاهره الكبري', { residency: { governorate: null, metro: 'greater_cairo', text: 'القاهره الكبري' } }],
+    ['living in Cairo. living in Alexandria. living in Cairo', { residency: null, conflicts: ['residency'] }],
+    ['Preferred:\nExcel preferred:\nCMA', { certificates: [], preferredCertificates: ['cma'] }],
+  );
   for (const [text, want] of cases) {
     const result = extractJobRequirements('', text);
     JobRequirementsSchema.parse(result);
@@ -171,7 +275,7 @@ async function main() {
   ] as const) for (const phrase of phrases) {
     assert.equal(extractJobRequirements('', `${phrase} for an accounting role`).gender, gender, phrase);
   }
-  for (const certificate of ['CMA', 'CPA', 'ACCA', 'CIA']) for (const suffix of ['firm', 'firms', 'approved', 'employer', 'careers', 'global', 'jobs']) {
+  for (const certificate of ['CMA', 'CPA', 'ACCA', 'CIA']) for (const suffix of ['firm', 'firms', 'approved', 'employer', 'careers', 'global', 'jobs', 'cgm']) {
     const text = `${certificate} ${suffix}`;
     assert.deepEqual(extractJobRequirements('', text).certificates, [], text);
     assert.deepEqual(extractCertificateMentions(text), [], text);

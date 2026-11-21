@@ -71,6 +71,9 @@ async function main() {
   console.log('✓ freshness: oldest bound, working hours only, holidays, no re-anchoring, 10-day cap');
 
   // ── Places: governorate and metro area separately ──
+  assert.equal(resolvePlace('مطلوب محاسب للعمل بدبي، المقابلات بالقاهره').conflict, true);
+  assert.equal(resolvePlace('فرصه عمل بجده').nonEgypt, true);
+  assert.equal(resolvePlace('جنوب سيناء').governorate, 'south_sinai');
   const p = (t: string) => { const r = resolvePlace(t); return [r.governorate, r.metro, r.nonEgypt]; };
   assert.deepEqual(p('القاهرة     •  عبر LinkedIn'), ['cairo', 'greater_cairo', false]);
   assert.deepEqual(p('محافظة القاهرة‬'), ['cairo', 'greater_cairo', false]);

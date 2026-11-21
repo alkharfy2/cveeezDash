@@ -17,10 +17,25 @@ export function otherQuestionKey(field: string, text: string): string {
   return `req:${createHash('sha256').update(`${field}\n${normalizeText(text)}`).digest('hex').slice(0, 12)}`;
 }
 
+// Use the same article/legal-form normalization as employer keys for generic tokens too.
+const GENERIC_EMPLOYER_WORDS = new Set([
+  'contracting', 'construction', 'engineering', 'consulting', 'consultants', 'consultancy',
+  'trading', 'industries', 'industrial', 'investment', 'investments', 'development',
+  'developments', 'developers', 'real', 'estate', 'properties', 'services', 'solutions',
+  'systems', 'technology', 'technologies', 'tech', 'international', 'global', 'egypt',
+  'egyptian', 'misr', 'middle', 'east',
+  'مصر', 'مصريه', 'المصريه', 'مقاولات', 'للمقاولات', 'هندسيه', 'للهندسه', 'استشارات',
+  'للاستشارات', 'استشاريه', 'تجاره', 'للتجاره', 'صناعات', 'للصناعات', 'صناعيه', 'استثمار',
+  'للاستثمار', 'تطوير', 'للتطوير', 'عقارات', 'عقاريه', 'خدمات', 'حلول', 'نظم', 'تكنولوجيا',
+  'دوليه', 'العالميه', 'الشرق', 'الاوسط',
+].map((word) => normalizeCompany(word).key ?? normalizeText(word)));
+
 function employerMatches(a: string, b: string): boolean {
   if (a === b) return true;
   const [short, long] = a.length <= b.length ? [a, b] : [b, a];
-  return short.replace(/\s/g, '').length >= 4 && ` ${long} `.includes(` ${short} `);
+  return short.replace(/\s/g, '').length >= 2
+    && short.split(' ').some((token) => !GENERIC_EMPLOYER_WORDS.has(token))
+    && ` ${long} `.includes(` ${short} `);
 }
 
 export function evaluateRequirements(
@@ -57,7 +72,9 @@ export function evaluateRequirements(
     else if (req.residency === null) add('residency', 'pass', 'not_required');
     else {
       const expected = req.residency.governorate ?? req.residency.metro;
-      const actual = req.residency.governorate !== null ? profile.city.governorate : profile.city.metro;
+      const metro = profile.city.metro ?? (profile.city.governorate === 'cairo' || profile.city.governorate === 'giza'
+        ? 'greater_cairo' : profile.city.governorate === 'alexandria' ? 'alexandria' : null);
+      const actual = req.residency.governorate !== null ? profile.city.governorate : metro;
       if (actual === null) add('residency', 'unknown', 'profile_city_unknown', ask('city'));
       else add('residency', actual === expected ? 'pass' : 'fail', actual === expected ? 'residency_ok' : 'residency_mismatch');
     }

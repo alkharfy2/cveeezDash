@@ -25,6 +25,7 @@ import { domainOf, domainWithin, FREE_MAIL_DOMAINS, PUBLISHER_DOMAINS, type JobD
 import { judgePosting, type JudgedPosting, type MxVerdict, type NormalizedPosting } from './normalize';
 import { normalizeKeyText } from './fingerprint';
 import { unionRequirements } from './requirements-extract';
+import type { SanadSeniority } from './roles';
 import { SANAD_SKILL_IDS, type JobRequirements, type SanadSkillId } from './vocab';
 
 export const COL = {
@@ -176,7 +177,8 @@ export interface VacancyMember {
   earliestMs: number | null;
   lastSeenMs: number;
   ambiguous: boolean;
-  requirements: JobRequirements | null;
+  requirements?: JobRequirements | null;
+  seniority?: SanadSeniority;
   skills: SanadSkillId[];
   employerNameKey: string | null;
 }
@@ -188,17 +190,22 @@ export function aggregateMembers(members: Record<string, VacancyMember>) {
   const list = Object.values(members);
   const dates = list.map((m) => m.earliestMs).filter((x): x is number => typeof x === 'number');
   const live = list.filter((m) => ELIGIBLE.includes(m.disposition));
+  const seniorities = [...new Set((live.length ? live : list).flatMap((m) =>
+    m.seniority && m.seniority !== 'unspecified' ? [m.seniority] : []))];
+  const seniority: SanadSeniority = seniorities.length === 1 ? seniorities[0] : 'unspecified';
   return {
     memberCount: list.length,
     earliestMs: dates.length ? Math.min(...dates) : null,
     // An emptied vacancy keeps its last sighting (it is simply ineligible, not unknown).
     ...(list.length ? { lastSeenMs: Math.max(...list.map((m) => m.lastSeenMs)) } : {}),
-    dispositions: [...new Set(list.map((m) => m.disposition))],
+    dispositions: [...new Set(list.map((m) => m.disposition))].sort(),
     eligible: live.length > 0,
     eligibleEmail: live.some((m) => m.channel === 'email'),
     eligibleKit: live.some((m) => m.channel === 'site'),
     ambiguousIdentity: list.some((m) => m.ambiguous),
-    requirements: unionRequirements(live.flatMap((m) => m.requirements ? [m.requirements] : [])),
+    requirements: live.some((m) => m.requirements == null) ? null
+      : unionRequirements(live.flatMap((m) => m.requirements ? [m.requirements] : [])),
+    seniority,
     skills: SANAD_SKILL_IDS.filter((id) => live.some((m) => (m.skills ?? []).includes(id))),
     employerNameKeys: [...new Set(list.flatMap((m) => m.employerNameKey != null ? [m.employerNameKey] : []))].sort(),
     confidential: !list.some((m) => m.employerNameKey != null),
@@ -315,12 +322,11 @@ export async function upsertPosting(db: Firestore, posting: NormalizedPosting, o
     if (vref && vs) {
       const members: Record<string, VacancyMember> = { ...(v?.members ?? {}) };
       members[postingId] = { disposition: judged.check.disposition, channel: judged.check.channel, earliestMs: ownEarliest, lastSeenMs: opts.nowMs, ambiguous,
-        requirements: p.requirements, skills: p.skills, employerNameKey: p.employerNameKey };
+        requirements: p.requirements, seniority: p.seniority, skills: p.skills, employerNameKey: p.employerNameKey };
       tx.set(vref, {
         employerId: emp.employerId, roleId: p.roleId, track: p.track, title: v?.title ?? p.title,
         governorate: p.place.governorate, metro: p.place.metro, titleSeniority: p.titleSeniority,
         nonEgypt: p.place.nonEgypt, placeConflict: p.place.conflict,
-        seniority: v?.seniority && v.seniority !== 'unspecified' ? v.seniority : p.seniority,
         publishers: [...new Set([...((v?.publishers as string[] | undefined) ?? []), ...(p.publisher ? [p.publisher] : [])])],
         members, ...aggregateMembers(members), base, round: v?.round ?? round,
         ...(vs.exists ? {} : { createdAt: now }), updatedAt: now,

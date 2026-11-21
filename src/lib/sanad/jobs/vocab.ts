@@ -34,7 +34,7 @@ export const REQUIREMENT_FIELDS = ['gender', 'military', 'nationality', 'experie
 export type RequirementField = (typeof REQUIREMENT_FIELDS)[number];
 
 /** Bump when extraction rules change, so stored requirements can be told apart. */
-export const REQUIREMENTS_EXTRACT_VERSION = 'req-v1';
+export const REQUIREMENTS_EXTRACT_VERSION = 'req-v2';
 
 /** Satisfied by ANY one id ("CMA or CPA"). Every group in a job must be satisfied. */
 export const CertificateGroupSchema = z.object({
