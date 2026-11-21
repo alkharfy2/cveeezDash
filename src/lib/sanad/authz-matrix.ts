@@ -27,6 +27,13 @@ export const SANAD_ENTRY_POINTS: readonly {
     note: 'requireOperator authenticates the caller, then an explicit admin role check gates supply reads.',
   },
   {
+    path: 'src/app/api/sanad/match-preview/route.ts',
+    kind: 'api',
+    guard: 'admin',
+    methods: ['GET'],
+    note: 'Admin-only read of public job data and synthetic profiles; no customer data and no writes.',
+  },
+  {
     path: 'src/app/api/sanad/files/[token]/route.ts',
     kind: 'api',
     guard: 'signed-link',

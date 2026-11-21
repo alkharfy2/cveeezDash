@@ -1,0 +1,21 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { requireOperator } from '@/lib/api-auth';
+import { sanadLog } from '@/lib/sanad/redact';
+
+export const dynamic = 'force-dynamic';
+
+/** Admin-only demo against public vacancies and synthetic profiles; no writes or messages. */
+export async function GET(request: NextRequest) {
+  const op = await requireOperator(request);
+  if (op instanceof NextResponse) return op;
+  if (op.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  try {
+    const { getAdminDb } = await import('@/lib/firebase-admin');
+    const { buildMatchPreview } = await import('@/lib/sanad/match/preview-report');
+    const report = await buildMatchPreview(getAdminDb(), Date.now());
+    return NextResponse.json({ ok: true, report });
+  } catch (e) {
+    sanadLog.error('match-preview', 'failed', e);
+    return NextResponse.json({ error: 'preview failed' }, { status: 500 });
+  }
+}

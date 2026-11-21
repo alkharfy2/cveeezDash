@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { apiFetch } from '@/lib/api-client';
+import type { MatchPreviewReport } from '@/lib/sanad/match/preview-report';
 
 interface Bucket { vacancies: number; fresh: number; freshEmail: number; freshKit: number }
 interface Report {
@@ -32,6 +33,9 @@ const LABEL: Record<string, string> = {
   acc_general: 'محاسب', acc_cost: 'محاسب تكاليف', acc_audit: 'مراجع', eng_civil: 'مهندس مدني', eng_architect: 'معماري',
   eng_mechanical: 'ميكانيكا', eng_electrical: 'كهرباء', eng_site: 'مهندس موقع', eng_technical_office: 'مكتب فني', eng_sales: 'مهندس مبيعات',
   greater_cairo: 'القاهرة الكبرى', alexandria: 'إسكندرية', cairo: 'القاهرة', giza: 'الجيزة',
+  qalyubia: 'القليوبية', sharqia: 'الشرقية', suez: 'السويس', ismailia: 'الإسماعيلية', port_said: 'بورسعيد',
+  dakahlia: 'الدقهلية', gharbia: 'الغربية', monufia: 'المنوفية', beheira: 'البحيرة', red_sea: 'البحر الأحمر',
+  south_sinai: 'جنوب سينا', damietta: 'دمياط',
   fresh_grad: 'حديث تخرج', junior_1_3: '1–3 سنين', mid_3_5: '3–5 سنين', senior_5_plus: '5+ سنين', unspecified: 'مش محدد',
   email_auto: 'إيميل (أوتوماتيك)', email_needs_approval: 'إيميل (بموافقة العميل)', kit: 'ملف جاهز', drop: 'اتشالت', hold: 'متعلّقة',
 };
@@ -128,6 +132,23 @@ export default function SanadSupplyPage() {
   };
 
   const r = data?.report;
+  const [matchPreview, setMatchPreview] = useState<MatchPreviewReport | null>(null);
+  const [matchLoading, setMatchLoading] = useState(false);
+  const [matchError, setMatchError] = useState<string | null>(null);
+  const tryMatching = async () => {
+    setMatchLoading(true);
+    setMatchError(null);
+    try {
+      const res = await apiFetch('/api/sanad/match-preview');
+      const body = await res.json();
+      if (!res.ok) throw new Error(res.status === 403 ? 'forbidden' : body?.error ?? `HTTP ${res.status}`);
+      setMatchPreview(body.report);
+    } catch (e) {
+      setMatchError(e instanceof Error && e.message === 'forbidden' ? 'الصفحة دي للأدمن بس.' : 'حصلت مشكلة في تجربة المطابقة. جرّب تاني.');
+    } finally {
+      setMatchLoading(false);
+    }
+  };
   return (
     <div className="space-y-4">
       <PageHeader title="سند — الوظايف المتاحة" description="المرحلة B: وظايف عامة بتتجمع أوتوماتيك كل يوم شغل (تجربة جافة — مفيش أي رسالة بتتبعت)." />
@@ -182,6 +203,51 @@ export default function SanadSupplyPage() {
           </Card>
         </>
       )}
+      <Card>
+        <CardHeader className="pb-2"><CardTitle className="text-base">تجربة المطابقة — عملاء وهميين</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-xs text-muted-foreground">بنجرّب محرك المطابقة على 5 عملاء وهميين ضد الوظايف الحقيقية. مفيش أي رسالة بتتبعت، وكل ضغطة بتقرا الوظايف مرة واحدة.</p>
+          <Button size="sm" variant="outline" onClick={() => void tryMatching()} disabled={matchLoading}>{matchLoading ? 'بيجرّب…' : 'جرّب المطابقة'}</Button>
+          {matchError && <p role="alert" className="text-sm text-destructive">{matchError}</p>}
+          {matchPreview && (
+            <div className="space-y-2">
+              <p className="text-xs text-muted-foreground">الحد الأدنى للسكور: {matchPreview.policy.minScore}</p>
+              {matchPreview.profiles.map((profile, index) => (
+                <details key={profile.profileId} open={index === 0} className="min-w-0 border-t pt-2 text-sm">
+                  <summary className="cursor-pointer">
+                    <span className="font-medium">{profile.label}</span>
+                    <span className="mt-1 block text-xs text-muted-foreground">في تخصصه {profile.inRole} · تنفع للعرض المجاني {profile.previewCount} · تنفع للتقديم {profile.allocationCount}</span>
+                  </summary>
+                  <div className="space-y-2 pt-2">
+                    {profile.top.map((job) => (
+                      <div key={job.vacancyId} className="space-y-1 border-t pt-2">
+                        <div className="flex flex-wrap items-center gap-2 break-words">
+                          <span className="min-w-0 break-words font-medium">{job.title || L(job.roleId)}</span>
+                          <Badge variant="outline">{job.score}</Badge>
+                          <span className="text-xs text-muted-foreground">{L(job.governorate ?? job.metro)}</span>
+                          {job.channel && <Badge variant="outline">{job.channel === 'email' ? 'إيميل' : 'ملف جاهز'}</Badge>}
+                          {job.approval.length > 0 && <Badge variant="outline">محتاج موافقة العميل</Badge>}
+                        </div>
+                        <p className="break-words text-xs">{job.reasons.join(' · ')}</p>
+                        {job.questions.length > 0 && <p className="break-words text-xs text-muted-foreground">محتاج نسأله: {job.questions.join(' · ')}</p>}
+                      </div>
+                    ))}
+                    {profile.top.length === 0 && <p className="text-xs text-muted-foreground">مفيش وظايف مناسبة للعرض دلوقتي.</p>}
+                    {profile.excluded.length > 0 && (
+                      <div className="text-xs text-muted-foreground">
+                        <p>اتشالت ليه؟</p>
+                        <ul className="list-inside list-disc">
+                          {profile.excluded.map((item) => <li key={item.code}>{item.reason} ({item.count})</li>)}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                </details>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }
