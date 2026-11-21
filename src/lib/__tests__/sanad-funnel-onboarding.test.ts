@@ -1,0 +1,94 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { initialFunnelState } from '../sanad/funnel/engine';
+import * as p from '../sanad/funnel/onboarding';
+import { toMatchProfile } from '../sanad/funnel/profile';
+import { ONBOARDING_STEPS, type ExtractedProfile } from '../sanad/funnel/types';
+import { SanadMatchProfileSchema } from '../sanad/match/types';
+
+const profile: ExtractedProfile = {
+  track: 'accounting', roleIds: ['acc_general'], years: 4, cityText: 'القاهرة', governorate: 'cairo', metro: 'greater_cairo',
+  gender: 'female', militaryStatus: null, nationality: 'EG', certificates: ['cma'], skills: ['excel'],
+  currentEmployer: 'Acme', summaryAr: 'محاسبة', facts: [],
+};
+function values<T>(parser: (s: string) => p.Parsed<T>, inputs: string[], value: T): void {
+  for (const input of inputs) assert.deepEqual(parser(input), { ok: true, value }, input);
+}
+function invalid(parser: (s: string) => unknown, inputs: string[]): void {
+  for (const input of inputs) assert.deepEqual(parser(input), { ok: false }, input);
+}
+async function main(): Promise<void> {
+  assert.deepEqual(p.parseResidency(' مدينة نصر '), { ok: true, value: { governorate: 'cairo', metro: 'greater_cairo', text: 'مدينة نصر' } });
+  assert.equal(p.parseResidency('الجيزة').ok, true);
+  assert.equal(p.parseResidency('إسكندرية').ok, true);
+  invalid(p.parseResidency, ['', 'مكان بعيد', 'دبي', 'القاهرة ودبي', 'القاهرة، إسكندرية']);
+  values(p.parseRestrict, ['١', '1 أي مكان في القاهرة الكبرى', 'أي مكان'], false);
+  values(p.parseRestrict, ['٢', 'محافظتي بس', 'نفس المحافظة'], true);
+  invalid(p.parseRestrict, ['3', 'بعيد']);
+  for (const [value, inputs] of [
+    ['completed', ['١', 'اديت', 'خلصت جيش', 'ادي الخدمه', 'أدّيت الخدمة']],
+    ['exempted', ['٢', 'معفي', 'إعفاء نهائي']], ['temporary_exemption', ['٣', 'إعفاء مؤقت']],
+    ['postponed', ['٤', 'مؤجل', 'تأجيل']], ['not_applicable', ['٥', 'مش منطبق', 'بنت', 'أنثى']],
+  ] as const) values(p.parseMilitary, [...inputs], value);
+  invalid(p.parseMilitary, ['6', 'لسه']);
+  for (const [value, inputs] of [
+    ['immediate', ['١', 'فوراً', 'حالا', 'على طول']], ['two_weeks', ['٢', 'أسبوعين']],
+    ['one_month', ['٣', 'خلال شهر']], ['more', ['٤', 'أكتر من شهر']],
+  ] as const) values(p.parseNotice, [...inputs], value);
+  invalid(p.parseNotice, ['5', 'بعدين']);
+  console.log('✓ residency, restriction, military and notice parsers');
+
+  values(p.parseSalary, ['8000', '٨٠٠٠', '۸۰۰۰', '8 آلاف', '8 الاف', '8 الف', '8 أَلْف', '8k', '8 k', '8,000', '8٬000', '8.000', '8000-10000', '٨٠٠٠–١٠٠٠٠', '8k-10k'], 8000);
+  values(p.parseSalary, ['0', '٠', 'مش فارقة', 'مش فارق'], 0);
+  values(p.parseSalary, ['1,000,000'], 1_000_000);
+  invalid(p.parseSalary, ['', 'فلوس', '-1', '1000001', '8 million', '10000-8000', '8000foo', 'Infinity']);
+  values(p.parseCurrentEmployer, ['لا', 'لأ', 'مش شغال', 'مش شغالة', 'لا مش شغال'], null);
+  values(p.parseCurrentEmployer, [' Acme '], 'Acme');
+  values(p.parseCurrentEmployer, ['x'.repeat(130)], 'x'.repeat(120));
+  invalid(p.parseCurrentEmployer, ['', 'x']);
+  values(p.parseExcluded, ['لا', 'لأ', 'مفيش', 'لا مفيش'], []);
+  values(p.parseExcluded, ['ألف، باء, جيم؛ دال; هاء/واو\n زاي و حاء'], ['ألف', 'باء', 'جيم', 'دال', 'هاء', 'واو', 'زاي', 'حاء']);
+  const names = Array.from({ length: 21 }, (_, i) => `Company ${i}`);
+  values(p.parseExcluded, [names.join(',')], names.slice(0, 20));
+  values(p.parseExcluded, ['x'.repeat(130)], ['x'.repeat(120)]);
+  invalid(p.parseExcluded, ['', ' ، ; / \n']);
+  values(p.parseApplyConsent, ['١', 'موافق', 'yes'], 'granted');
+  values(p.parseApplyConsent, ['٢', 'مش موافق', 'لأ'], 'refused');
+  invalid(p.parseApplyConsent, ['يمكن']);
+  console.log('✓ numeric bounds, employer/exclusion limits and explicit apply consent');
+
+  const state = initialFunnelState({ nowMs: 0 }); state.profile = structuredClone(profile);
+  const before = structuredClone(state);
+  assert.equal(toMatchProfile(state, 'id'), null);
+  assert.equal(p.firstStep(state), 'residency');
+  assert.equal(p.nextStep(state, 'residency'), 'military'); // gender is not confirmed yet
+  assert.deepEqual(state, before);
+  state.profileConfirmedAtMs = 0;
+  state.onboarding = { step: 'residency', retries: 0, answers: {} };
+  assert.equal(p.nextStep(state, 'residency'), 'notice');
+  assert.equal(p.nextStep(state, 'salary'), 'excluded');
+  state.onboarding.answers = { ...p.skippedAnswers(state), residency: { governorate: 'giza', metro: 'greater_cairo', text: 'الجيزة' },
+    restrictToGovernorate: true, excludedEmployers: ['Excluded'] };
+  assert.equal(p.nextStep(state, 'residency'), 'restrict');
+  assert.equal(p.nextStep(state, 'restrict'), 'notice');
+  assert.equal(p.nextStep(state, 'apply_consent'), null);
+  assert.equal(state.onboarding.answers.militaryStatus, 'not_applicable');
+  assert.equal(state.onboarding.answers.currentEmployer, 'Acme');
+  for (const step of ONBOARDING_STEPS) assert.ok(p.questionFor(step));
+  const mapped = toMatchProfile(state, 'id'); assert.ok(mapped);
+  assert.ok(SanadMatchProfileSchema.safeParse(mapped).success);
+  assert.deepEqual(mapped.city, { governorate: 'giza', metro: 'greater_cairo' });
+  assert.deepEqual(mapped.excludedEmployers, ['Excluded']);
+  assert.equal(mapped.restrictToGovernorate, true);
+  state.onboarding.answers.currentEmployer = null;
+  assert.equal(toMatchProfile(state, 'id')?.currentEmployer, null);
+  state.profile!.roleIds = ['acc_general', 'eng_civil', 'acc_general', 'acc_cost'];
+  assert.deepEqual(toMatchProfile(state, 'id')?.roleIds, ['acc_general', 'acc_cost']);
+  assert.equal(toMatchProfile(state, 'bad|id'), null);
+  state.profile!.track = null; assert.equal(toMatchProfile(state, 'id'), null);
+  state.profile!.track = 'engineering'; assert.deepEqual(toMatchProfile(state, 'id')?.roleIds, ['eng_civil']);
+  state.profile!.roleIds = []; assert.equal(toMatchProfile(state, 'id'), null);
+  assert.equal(state.profile!.governorate, 'cairo');
+  console.log('✓ pure step skipping and confirmed, schema-valid profile mapping with onboarding overrides');
+}
+main().catch(err => { console.error(err); process.exitCode = 1; });

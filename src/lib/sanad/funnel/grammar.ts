@@ -1,0 +1,92 @@
+import { normalizeLoose } from '../../funnel/arabic';
+import { isOptOutMessage } from '../../whatsapp/opt-out';
+
+const list = (entries: string): string[] => entries.split(' · ').map(normalizeLoose);
+const fillers = list('يا فندم · لو سمحت · please');
+function exactText(text: string): string {
+  let value = normalizeLoose(text);
+  let previous: string;
+  do {
+    previous = value;
+    for (const filler of fillers) {
+      if (value.endsWith(` ${filler}`)) value = value.slice(0, -filler.length).trim();
+    }
+  } while (value !== previous);
+  return value;
+}
+const exact = (text: string, entries: readonly string[]): boolean => entries.includes(exactText(text));
+const phrase = (text: string, entries: readonly string[]): boolean => {
+  const padded = ` ${normalizeLoose(text)} `;
+  return entries.some((entry) => padded.includes(` ${entry} `));
+};
+
+const erasure = list('امسح بياناتي · امسحوا بياناتي · امسحلي بياناتي · احذف بياناتي · احذفوا بياناتي · امسح كل بياناتي · امسح الداتا بتاعتي · delete my data · erase my data');
+export const isErasureRequest = (text: string): boolean => phrase(text, erasure);
+export const isStopRequest = isOptOutMessage;
+
+const jobs = list('بدور على شغل · بدور علي وظيفه · عايز شغل · عاوز شغل · محتاج شغل · محتاجه شغل · عايزه شغل · دور لي على شغل · دورلي على شغل · وظيفه · وظايف · وظائف · شغلانه · تقديم على وظايف · فرصه شغل · job · jobs · looking for a job · سند · تدورلي على شغل · ادور على شغل · وادور على شغل · وبدور على شغل');
+const cvCreate = list('اعمل cv · اعملي cv · اعملى cv · عمل cv · عايز cv · عاوز cv · عايزه cv · محتاج cv · محتاجه cv · cv جديد · تعديل cv · اعدل cv · تصميم cv · اكتب cv · اعمل سيره ذاتيه · سيره ذاتيه جديده · عايز سيره ذاتيه · وعايز cv');
+// Merely owning/sending a CV is intentionally absent from cvCreate.
+const noCv = list('معنديش cv · ماعنديش cv · ما عنديش cv · مش معايا cv · معييش cv · مفيش cv · معنديش سيره ذاتيه · ماعنديش سيره ذاتيه');
+const bothExact = list('الاتنين · الاثنين · الاتنين مع بعض · الاتنين يا ريت');
+const routingPrices = list('بكام · السعر · الاسعار · سعر · تكلفه · كام السعر · how much · price');
+export type RoutingIntent = 'job' | 'cv' | 'both' | 'no_cv' | 'price' | 'mixed';
+export function routingIntent(text: string): RoutingIntent | null {
+  if (phrase(text, noCv)) return 'no_cv';
+  if (exact(text, bothExact) || phrase(text, listBoth)) return 'both';
+  if (phrase(text, routingPrices) || exact(text, barePrice)) return 'price';
+  const job = phrase(text, jobs) || exact(text, bareJob);
+  const cv = phrase(text, cvCreate) || exact(text, bareCv);
+  return job && cv ? 'mixed' : cv ? 'cv' : job ? 'job' : null;
+}
+const listBoth = list('الاتنين مع بعض');
+const barePrice = list('كام');
+const bareJob = list('شغل');
+const bareCv = list('cv · سيره ذاتيه');
+
+const menuLabels = [
+  list('موافق · صح · بدوّر على شغل · أي مكان في القاهرة الكبرى · أي مكان في القاهرة الكبرى القاهرة والجيزة · أدّيت الخدمة · فوراً'),
+  list('مش موافق · عدّل · عايز أعمل CV · محافظتي بس · معفي · خلال أسبوعين'),
+  list('إعفاء مؤقت · خلال شهر'), list('مؤجل · أكتر من شهر'), list('مش منطبق عليّا'),
+];
+export function menuChoice(text: string): 1 | 2 | 3 | 4 | 5 | null {
+  const raw = text.trim();
+  const keycap = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣'].indexOf(raw);
+  if (keycap >= 0) return (keycap + 1) as 1 | 2 | 3 | 4 | 5;
+  const value = exactText(text);
+  for (const n of [1, 2, 3, 4, 5] as const) {
+    if (value === String(n) || menuLabels[n - 1].some((label) => value === `${n} ${label}`)) return n;
+  }
+  return null;
+}
+const yes = list('موافق · موافقه · اوافق · انا موافق · موافق جدا · نعم · ايوه · ايوا · اه · ايوه موافق · اه موافق · تمام موافق · ok · okay · yes · agree · i agree · 1 · 1 موافق');
+const no = list('2 · لا · لاء · لأ · مش موافق · غير موافق · لا شكرا · مش عايز · no · ارفض · رافض · 2 مش موافق');
+export function yesNo(text: string): 'yes' | 'no' | null {
+  return exact(text, yes) ? 'yes' : exact(text, no) ? 'no' : null;
+}
+const confirm = list('1 · صح · صحيح · مظبوط · مضبوط · تمام · تمام كده · كله صح · صح كده · ايوه · ايوا · اه · نعم · yes · ok · okay · اوك');
+const edit = list('2 · عدل · تعديل · عايز اعدل · لا · لاء · لأ · غلط · مش صح · no');
+export function cardReply(text: string): 'confirm' | 'edit' | null {
+  if (text.trim() === '👍') return 'confirm';
+  return exact(text, confirm) ? 'confirm' : exact(text, edit) ? 'edit' : null;
+}
+const done = list('1 · خلاص · خلصت · بس كده · كده خلاص · تمام · done · بس');
+export const collectDone = (text: string): boolean => exact(text, done);
+
+const payment = list('دفعت · حولت · حولتلكم · بعت الفلوس · بعتت الفلوس · ازاي ادفع · ادفع ازاي · طريقه الدفع · طرق الدفع · فودافون كاش · انستاباي · انستا باي · instapay · فيزا · تحويل بنكي · محدش رد · محدش بيرد · مفيش حد رد · ليه محدش بيرد · رقم الدفع · الايصال · ايصال');
+const subscribe = list('اشترك · عايز اشترك · عاوز اشترك · عايزه اشترك · هشترك · اشتراك · ازاي اشترك · subscribe · موافق اشترك');
+const subscribeActions = subscribe.filter((entry) => entry !== normalizeLoose('اشتراك'));
+const prices = list('بكام · السعر · الاسعار · سعر الاشتراك · كام الاشتراك · تكلفه · price · how much');
+const how = list('ازاي · بيشتغل ازاي · بتشتغل ازاي · ازاي بيشتغل · يعني ايه · ايه هو سند · ايه سند · how does it work');
+const courtesy = list('شكرا · شكرا جزيلا · متشكر · متشكره · تسلم · تسلمي · تسلم ايدك · ربنا يخليك · تمام · اوك · ok · حاضر · ماشي · طيب');
+const courtesyEmoji = new Set(['👍', '🙏', '❤️', '👌', '✅']);
+export const isCourtesy = (text: string): boolean => courtesyEmoji.has(text.trim()) || exact(text, courtesy);
+export function paywallIntent(text: string): 'subscribe' | 'price' | 'how' | 'payment' | 'courtesy' | null {
+  if (phrase(text, payment)) return 'payment';
+  const price = phrase(text, prices) || exact(text, barePrice);
+  // The noun in «سعر الاشتراك» is a price question, not a request to subscribe.
+  if (phrase(text, subscribe) && (!price || phrase(text, subscribeActions))) return 'subscribe';
+  if (price) return 'price';
+  if (phrase(text, how)) return 'how';
+  return isCourtesy(text) ? 'courtesy' : null;
+}

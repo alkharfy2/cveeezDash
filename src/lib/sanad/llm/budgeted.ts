@@ -27,6 +27,7 @@ export function withLlmBudget(provider: SanadLlmProvider, options: SanadBudgetOp
     budgeted: true,
     async structured(req) {
       const snapshot = { ...req, images: req.images?.map((image) => ({ ...image })),
+        documents: req.documents?.map((document) => ({ ...document })),
         jsonSchema: JSON.parse(JSON.stringify(structuredJsonSchema(req))) as Record<string, unknown> };
       const nowMs = options.nowMs ?? Date.now();
       const tariff = findTariff(provider.id, provider.model, nowMs);

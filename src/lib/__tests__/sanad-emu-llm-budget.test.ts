@@ -1,7 +1,7 @@
 import './sanad-test-guard';
 import assert from 'node:assert/strict';
 import { initializeApp, deleteApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { z } from 'zod';
 import { isLoopbackUrl } from './sanad-test-guard';
 import { callStructured, transcribeAudio, type SanadStructuredRequest, type SanadTranscriber } from '../sanad/llm/types';
@@ -57,7 +57,7 @@ async function main() {
   }
   try {
     // Isolated periods make repeated emulator runs independent of other budget suites.
-    for (const month of ['2026-11', '2026-12', '2027-01', '2027-02', '2027-03', '2027-04']) {
+    for (const month of ['2026-11', '2026-12', '2027-01', '2027-02', '2027-03', '2027-04', '2027-05']) {
       const time = at(month);
       await db.recursiveDelete(ledgerRef(time));
       for (const threshold of [50, 80]) await db.doc(`sanad_alerts/budget_llm_${periodKey(time, 1)}_${threshold}`).delete();
@@ -166,6 +166,31 @@ async function main() {
     const blockedLlm = llmFake();
     assert.equal((await callStructured([withLlmBudget(blockedLlm, sharedOpts)], req, env)).error, 'budget_exhausted', 'audio and LLM share one cap');
     assert.equal(blockedLlm.calls.length, 0);
+
+    // Caller mutations while the reservation awaits Firestore must not change billable PDF input.
+    const documentTime = at('2027-05');
+    let started!: () => void; let resume!: () => void;
+    const suspended = new Promise<void>((resolve) => { started = resolve; });
+    const allowed = new Promise<void>((resolve) => { resume = resolve; });
+    const delayedDb = Object.create(db) as Firestore;
+    delayedDb.runTransaction = (async (...args: Parameters<Firestore['runTransaction']>) => {
+      started(); await allowed; return db.runTransaction(...args);
+    }) as Firestore['runTransaction'];
+    const mutable: SanadStructuredRequest<{ a: number }> = { ...req,
+      documents: [{ mimeType: 'application/pdf', base64: 'original-pdf', pages: 2 }] };
+    const originalDocuments = mutable.documents!.map((document) => ({ ...document }));
+    const documentReserve = llmReserveMicroUsd(mutable, haiku)!;
+    const documentFake = llmFake();
+    const pending = callStructured([withLlmBudget(documentFake, { db: delayedDb, pool: 'paid', nowMs: documentTime })], mutable, env);
+    try {
+      await suspended;
+      mutable.documents![0].base64 = 'changed-pdf'; mutable.documents![0].pages = 4;
+      mutable.documents!.push({ mimeType: 'application/pdf', base64: 'extra-pdf', pages: 4 });
+    } finally { resume(); }
+    assert.deepEqual((await pending).value, { a: 1 });
+    assert.deepEqual(documentFake.calls[0].documents, originalDocuments);
+    const documentReservations = await ledgerRef(documentTime).collection('reservations').get();
+    assert.equal(documentReservations.docs[0].data().amount, documentReserve);
     sanadLog.info('test', 'concurrent LLM/audio caps, settlement, ambiguous spend, shared pools, and alerts passed');
   } finally {
     await deleteApp(app);

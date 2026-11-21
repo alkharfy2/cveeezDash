@@ -13,6 +13,7 @@ const apiKey = 'loopback-contract-key';
 const req: SanadStructuredRequest<{ a: number }> = {
   label: 'contract', system: 'Extract facts', user: 'private request body', schema: z.object({ a: z.number() }),
   dataClass: 'customer', maxTokens: 321,
+  documents: [{ mimeType: 'application/pdf', base64: 'cGRm', pages: 2 }],
   images: [
     { mimeType: 'image/jpeg', base64: 'anBlZw==' },
     { mimeType: 'image/png', base64: 'cG5n' },
@@ -46,6 +47,7 @@ async function main() {
     assert.equal('$schema' in body.tools[0].input_schema, false);
     assert.deepEqual(body.tools[0].input_schema, structuredJsonSchema(req));
     assert.deepEqual(body.messages, [{ role: 'user', content: [
+      ...req.documents!.map((doc) => ({ type: 'document', source: { type: 'base64', media_type: doc.mimeType, data: doc.base64 } })),
       ...req.images!.map((img) => ({ type: 'image', source: { type: 'base64', media_type: img.mimeType, data: img.base64 } })),
       { type: 'text', text: req.user },
     ] }]);
@@ -85,6 +87,7 @@ async function main() {
     assert.deepEqual(body.generationConfig, { responseMimeType: 'application/json', maxOutputTokens: 321 });
     assert.deepEqual(body.systemInstruction, { parts: [{ text: req.system + '\n\nAnswer with JSON only, matching this JSON Schema:\n' + JSON.stringify(structuredJsonSchema(req)) }] });
     assert.deepEqual(body.contents, [{ role: 'user', parts: [
+      ...req.documents!.map((doc) => ({ inlineData: { mimeType: doc.mimeType, data: doc.base64 } })),
       ...req.images!.map((img) => ({ inlineData: { mimeType: img.mimeType, data: img.base64 } })), { text: req.user },
     ] }]);
     for (const text of ['not json', '']) {

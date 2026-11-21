@@ -16,6 +16,7 @@ export function anthropicProvider({ apiKey, model = 'claude-haiku-5-5', baseUrl 
       const body = {
         model, max_tokens: requiredMaxTokens(req.maxTokens), system: req.system,
         messages: [{ role: 'user', content: [
+          ...(req.documents ?? []).map((doc) => ({ type: 'document', source: { type: 'base64', media_type: doc.mimeType, data: doc.base64 } })),
           ...(req.images ?? []).map((img) => ({ type: 'image', source: { type: 'base64', media_type: img.mimeType, data: img.base64 } })),
           { type: 'text', text: req.user },
         ] }],

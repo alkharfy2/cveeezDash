@@ -1,0 +1,82 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { cardReply, collectDone, isCourtesy, isErasureRequest, isStopRequest, menuChoice, paywallIntent, routingIntent, yesNo } from '../sanad/funnel/grammar';
+import { isOptOutMessage } from '../whatsapp/opt-out';
+
+const words = (s: string): string[] => s.split(' · ');
+function variants(s: string): string[] {
+  return [s, s.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي'),
+    s.replace(/ا/g, 'أ').replace(/ي/g, 'ى').replace(/ه/g, 'ة').replace(/ش/g, 'شَـ')];
+}
+function check<T>(fn: (text: string) => T, cases: string, expected: T, phrase = false): void {
+  for (const entry of words(cases)) for (const text of variants(entry)) {
+    assert.equal(fn(text), expected, text);
+    if (phrase) assert.equal(fn(`لو سمحت ${text} يا فندم`), expected, text);
+  }
+}
+
+async function main(): Promise<void> {
+  check(isErasureRequest, 'امسح بياناتي · امسحوا بياناتي · امسحلي بياناتي · احذف بياناتي · احذفوا بياناتي · امسح كل بياناتي · امسح الداتا بتاعتي · delete my data · erase my data', true, true);
+  assert.equal(isErasureRequest('امسح بياناتى دلوقتي'), true);
+  assert.equal(isErasureRequest('امسح بياناتيهم'), false);
+  for (const text of ['وقف', 'STOP', 'وقف التحويل', 'الغاء الاشتراك', 'ممكن إلغاء الموعد', 'مش عايز رسائل', 'stop messages please']) {
+    assert.equal(isStopRequest(text), isOptOutMessage(text));
+  }
+  assert.equal(isStopRequest('وقف'), true); assert.equal(isStopRequest('وقف التحويل'), false);
+  console.log('✓ erasure phrases and the shared strict STOP detector');
+
+  check(routingIntent, 'بدور على شغل · بدور علي وظيفه · عايز شغل · عاوز شغل · محتاج شغل · محتاجه شغل · عايزه شغل · دور لي على شغل · دورلي على شغل · وظيفه · وظايف · وظائف · شغلانه · تقديم على وظايف · فرصه شغل · job · jobs · looking for a job · سند', 'job', true);
+  check(routingIntent, 'شغل', 'job');
+  check(routingIntent, 'اعمل cv · اعملي cv · اعملى cv · عمل cv · عايز cv · عاوز cv · عايزه cv · محتاج cv · محتاجه cv · cv جديد · تعديل cv · اعدل cv · تصميم cv · اكتب cv · اعمل سيره ذاتيه · سيره ذاتيه جديده · عايز سيره ذاتيه', 'cv', true);
+  check(routingIntent, 'cv · سيره ذاتيه', 'cv');
+  check(routingIntent, 'معنديش cv · ماعنديش cv · ما عنديش cv · مش معايا cv · معييش cv · مفيش cv · معنديش سيره ذاتيه · ماعنديش سيره ذاتيه', 'no_cv', true);
+  check(routingIntent, 'الاتنين · الاثنين · الاتنين مع بعض · الاتنين يا ريت', 'both');
+  check(routingIntent, 'الاتنين مع بعض', 'both', true);
+  check(routingIntent, 'بكام · السعر · الاسعار · سعر · تكلفه · كام السعر · how much · price', 'price', true);
+  check(routingIntent, 'كام', 'price');
+  for (const has of words('عندي cv · معايا cv · cv بتاعي · cv بتاعتي · ابعتلك cv · هبعت cv · ده cv · السيره الذاتيه بتاعتي')) {
+    assert.equal(routingIntent(has), null, has);
+    assert.equal(routingIntent(`${has} بدور على شغل`), 'job', has);
+  }
+  for (const text of ['عايز ابعتلك الـ CV بتاعي عشان تدورلي على شغل', 'عندي سي في وبدور على شغل']) assert.equal(routingIntent(text), 'job');
+  for (const text of ['عايز اعمل cv وادور على شغل', 'عايز شغل وعايز cv']) assert.equal(routingIntent(text), 'mixed');
+  assert.equal(routingIntent('عايز شغل بس معنديش cv بكام'), 'no_cv');
+  assert.equal(routingIntent('الاتنين مع بعض بكام'), 'both');
+  assert.equal(routingIntent('عايز cv بكام'), 'price');
+  assert.equal(routingIntent('عايز السي ڤي'), 'cv');
+  assert.equal(routingIntent('السلام عليكم'), null);
+  assert.equal(routingIntent('myjobs'), null);
+  console.log('✓ every routing entry, spelling variants, CV possession and precedence');
+
+  for (const [n, raw] of ['١', '٢', '٣', '٤', '٥'].entries()) {
+    assert.equal(menuChoice(raw), n + 1); assert.equal(menuChoice(`${n + 1}️⃣`), n + 1);
+  }
+  assert.equal(menuChoice('1 موافق'), 1); assert.equal(menuChoice('٢ عايز أعمل CV'), 2);
+  assert.equal(menuChoice('3 خلال شهر لو سمحت'), 3);
+  assert.equal(menuChoice('12'), null); assert.equal(menuChoice('1 anything'), null);
+  check(yesNo, 'موافق · موافقه · اوافق · انا موافق · موافق جدا · نعم · ايوه · ايوا · اه · ايوه موافق · اه موافق · تمام موافق · ok · okay · yes · agree · i agree · 1 · 1 موافق', 'yes');
+  check(yesNo, '2 · لا · لاء · لأ · مش موافق · غير موافق · لا شكرا · مش عايز · no · ارفض · رافض · 2 مش موافق', 'no');
+  assert.equal(yesNo('١'), 'yes'); assert.equal(yesNo('٢'), 'no');
+  assert.equal(yesNo('موافق يا فندم لو سمحت please'), 'yes');
+  assert.equal(yesNo('مش موافق بس هفكر'), null);
+  check(cardReply, '1 · صح · صحيح · مظبوط · مضبوط · تمام · تمام كده · كله صح · صح كده · ايوه · ايوا · اه · نعم · yes · ok · okay · اوك · 👍', 'confirm');
+  check(cardReply, '2 · عدل · تعديل · عايز اعدل · لا · لاء · لأ · غلط · مش صح · no', 'edit');
+  assert.equal(cardReply('عدّل'), 'edit'); assert.equal(cardReply('خبرتي 6 سنين'), null);
+  check(collectDone, '1 · خلاص · خلصت · بس كده · كده خلاص · تمام · done · بس', true);
+  assert.equal(collectDone('١'), true); assert.equal(collectDone('لسه مخلصتش'), false);
+  console.log('✓ exact menus, consent, card replies and collection completion');
+
+  check(paywallIntent, 'دفعت · حولت · حولتلكم · بعت الفلوس · بعتت الفلوس · ازاي ادفع · ادفع ازاي · طريقه الدفع · طرق الدفع · فودافون كاش · انستاباي · انستا باي · instapay · فيزا · تحويل بنكي · محدش رد · محدش بيرد · مفيش حد رد · ليه محدش بيرد · رقم الدفع · الايصال · ايصال', 'payment', true);
+  check(paywallIntent, 'اشترك · عايز اشترك · عاوز اشترك · عايزه اشترك · هشترك · اشتراك · ازاي اشترك · subscribe · موافق اشترك', 'subscribe', true);
+  check(paywallIntent, 'بكام · السعر · الاسعار · سعر الاشتراك · كام الاشتراك · تكلفه · price · how much', 'price', true);
+  check(paywallIntent, 'كام', 'price');
+  check(paywallIntent, 'ازاي · بيشتغل ازاي · بتشتغل ازاي · ازاي بيشتغل · يعني ايه · ايه هو سند · ايه سند · how does it work', 'how', true);
+  const courtesy = 'شكرا · شكرا جزيلا · متشكر · متشكره · تسلم · تسلمي · تسلم ايدك · ربنا يخليك · تمام · اوك · ok · حاضر · ماشي · طيب · 👍 · 🙏 · ❤️ · 👌 · ✅';
+  check(isCourtesy, courtesy, true); check(paywallIntent, courtesy, 'courtesy');
+  assert.equal(paywallIntent('ازاي اشترك وادفع فودافون كاش'), 'payment');
+  assert.equal(paywallIntent('اشترك بكام'), 'subscribe');
+  assert.equal(isCourtesy('مش تمام'), false); assert.equal(isCourtesy('🤷'), false);
+  assert.equal(paywallIntent('hello'), null);
+  console.log('✓ every paywall phrase, priority and emoji courtesy');
+}
+main().catch(err => { console.error(err); process.exitCode = 1; });

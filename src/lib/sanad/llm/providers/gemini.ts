@@ -15,6 +15,7 @@ export function geminiPaidProvider({ apiKey, model, baseUrl = 'https://generativ
       const body = {
         systemInstruction: { parts: [{ text: req.system + '\n\nAnswer with JSON only, matching this JSON Schema:\n' + JSON.stringify(structuredJsonSchema(req)) }] },
         contents: [{ role: 'user', parts: [
+          ...(req.documents ?? []).map((doc) => ({ inlineData: { mimeType: doc.mimeType, data: doc.base64 } })),
           ...(req.images ?? []).map((img) => ({ inlineData: { mimeType: img.mimeType, data: img.base64 } })),
           { text: req.user },
         ] }],

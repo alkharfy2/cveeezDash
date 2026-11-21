@@ -1,0 +1,392 @@
+import './sanad-test-guard';
+import assert from 'node:assert/strict';
+import { initialFunnelState, step } from '../sanad/funnel/engine';
+import * as copy from '../sanad/funnel/copy';
+import { cardTextAr, handoffNoteAr } from '../sanad/funnel/profile';
+import type { ExtractedProfile, ExtractOutcome, FunnelInput, FunnelServices, FunnelStage, FunnelState, InboundFile, InboundKind, PreviewResult, StepResult } from '../sanad/funnel/types';
+import { SanadMatchProfileSchema } from '../sanad/match/types';
+
+const extracted: ExtractedProfile = {
+  track: 'accounting', roleIds: ['acc_general', 'acc_cost'], years: 4, cityText: 'مدينة نصر',
+  governorate: 'cairo', metro: 'greater_cairo', gender: 'male', militaryStatus: 'completed', nationality: 'EG',
+  certificates: ['cma'], skills: ['excel', 'odoo'], currentEmployer: null, summaryAr: 'محاسب خبرة 4 سنين',
+  facts: [{ id: 'f1', type: 'years', valueAr: '4 سنين', source: 'cv_pdf', confirmed: false }],
+};
+const preview: PreviewResult = {
+  status: 'shown', searchedPairs: 0, cacheOnly: true,
+  items: [
+    { rank: 1, vacancyId: 'v1', titleAr: 'محاسب', employerAr: 'شركة', placeAr: 'القاهرة', fresh: true, channel: 'email', reasonsAr: ['نفس تخصصك'], contact: null },
+    { rank: 2, vacancyId: 'v2', titleAr: 'محاسب تكاليف', employerAr: null, placeAr: null, fresh: false, channel: 'kit', reasonsAr: [], contact: { kind: 'url', value: 'https://example.test/apply' } },
+    { rank: 3, vacancyId: 'v3', titleAr: 'مراجع', employerAr: null, placeAr: null, fresh: false, channel: 'email', reasonsAr: [], contact: null },
+  ],
+};
+type Claim = Awaited<ReturnType<FunnelServices['claimExtraction']>>;
+interface Config {
+  extract?: ExtractOutcome[]; corrections?: ExtractOutcome[]; claims?: Claim[];
+  availability?: Awaited<ReturnType<FunnelServices['previewAvailability']>>;
+  preview?: Awaited<ReturnType<FunnelServices['buildPreview']>>;
+  voice?: Awaited<ReturnType<FunnelServices['transcribe']>>;
+  price?: string | null; shift?: boolean; throws?: (keyof FunnelServices)[];
+}
+function fake(config: Config = {}): { services: FunnelServices; calls: { name: keyof FunnelServices; args: unknown[] }[] } {
+  const calls: { name: keyof FunnelServices; args: unknown[] }[] = [];
+  const touch = (name: keyof FunnelServices, ...args: unknown[]): void => {
+    calls.push({ name, args: structuredClone(args) });
+    if (config.throws?.includes(name)) throw new Error('service unavailable');
+  };
+  const services: FunnelServices = {
+    async previewAvailability() { touch('previewAvailability'); return config.availability ?? 'available'; },
+    async claimExtraction(opts) { touch('claimExtraction', opts); return config.claims?.shift() ?? { ok: true }; },
+    async releaseExtraction(opts) { touch('releaseExtraction', opts); },
+    async transcribe(file, opts) { touch('transcribe', file, opts); return config.voice ?? { ok: true, text: 'أنا محاسب خبرة أربع سنين في القاهرة وبعرف Excel وOdoo' }; },
+    async extractCv(parts, opts) { touch('extractCv', parts, opts); return config.extract?.shift() ?? { ok: true, profile: structuredClone(extracted) }; },
+    async applyCorrection(profile, correction, opts) { touch('applyCorrection', profile, correction, opts); return config.corrections?.shift() ?? { ok: true, profile: { ...structuredClone(profile), years: 6 } }; },
+    async buildPreview(profile, opts) { touch('buildPreview', profile, opts); return config.preview ?? { ok: true, result: structuredClone(preview) }; },
+    async markPreviewUsed(value) { touch('markPreviewUsed', value); },
+    async priceTextAr() { touch('priceTextAr'); return config.price ?? null; },
+    async moderatorActive() { touch('moderatorActive'); return config.shift ?? true; },
+    profileId() { touch('profileId'); return 'profile-1'; },
+  };
+  return { services, calls };
+}
+let clock = 100;
+function inbound(text = '', kind: InboundKind = 'text', file: InboundFile | null = null, adLead = false): FunnelInput {
+  const atMs = ++clock;
+  return { kind: 'inbound', message: { id: `m${atMs}`, atMs, text, kind, file }, adLead };
+}
+function file(kind: 'pdf' | 'image' | 'voice', patch: Partial<InboundFile> = {}): InboundFile {
+  return { fileId: `private-${++clock}`, mimeType: kind === 'pdf' ? 'application/pdf' : kind === 'image' ? 'image/jpeg' : 'audio/ogg', bytes: 1000,
+    ...(kind === 'pdf' ? { pages: 2 } : kind === 'voice' ? { durationBoundSec: 20 } : {}), ...patch };
+}
+function state(stage: FunnelStage = 'awaiting_cv'): FunnelState {
+  const s = initialFunnelState({ nowMs: 1 }); s.stage = stage;
+  s.consent = { version: 'consent-v1', atMs: 2, inboundId: 'consent', reply: '1' };
+  if (stage === 'card' || stage === 'editing') s.profile = structuredClone(extracted);
+  return s;
+}
+async function run(s: FunnelState, input: FunnelInput, f: ReturnType<typeof fake>): Promise<StepResult> {
+  const before = structuredClone(s);
+  const r = await step(s, input, f.services);
+  assert.deepEqual(s, before, 'step must not mutate its input');
+  if (input.kind === 'inbound') assert.equal(r.state.lastGenuineInboundMs, input.message.atMs);
+  else assert.equal(r.state.lastGenuineInboundMs, s.lastGenuineInboundMs);
+  return r;
+}
+const text = (r: StepResult): string => r.replies.map((item) => item.text).join('\n');
+const count = (f: ReturnType<typeof fake>, name: keyof FunnelServices): number => f.calls.filter((c) => c.name === name).length;
+const noAi = (f: ReturnType<typeof fake>): void => {
+  for (const name of ['transcribe', 'extractCv', 'applyCorrection', 'claimExtraction'] as const) assert.equal(count(f, name), 0, name);
+};
+
+async function main(): Promise<void> {
+  const initial = initialFunnelState({ nowMs: 0 });
+  assert.equal(initial.stage, 'new'); assert.equal(initial.owner, 'sanad'); assert.equal(initial.startedAtMs, 0);
+  {
+    const f = fake(); const pdf = file('pdf');
+    let r = await run(initial, inbound('', 'pdf', pdf), f);
+    assert.equal(r.state.stage, 'routing'); assert.equal(r.state.cvParts[0].fileId, pdf.fileId);
+    r = await run(r.state, inbound('', 'image', file('image')), f);
+    r = await run(r.state, inbound('1'), f);
+    assert.equal(r.state.stage, 'consent');
+    r = await run(r.state, inbound('', 'voice', file('voice')), f);
+    assert.equal(text(r), copy.CONSENT_REASK); noAi(f); assert.equal(f.calls.length, 0);
+    r = await run(r.state, inbound('موافق'), f);
+    assert.equal(r.state.stage, 'card'); assert.equal(count(f, 'claimExtraction'), 1); assert.equal(count(f, 'extractCv'), 1);
+    const parts = f.calls.find((c) => c.name === 'extractCv')!.args[0] as { fileId: string }[];
+    assert.equal(parts[0].fileId, pdf.fileId); assert.equal(parts.length, 2);
+    assert.equal(r.consents[0].decision, 'granted');
+  }
+  for (const stage of ['new', 'routing', 'consent'] as const) for (const kind of ['pdf', 'image', 'voice'] as const) {
+    const f = fake(); const s = initialFunnelState({ nowMs: 0 }); s.stage = stage;
+    await run(s, inbound('', kind, file(kind)), f); assert.equal(f.calls.length, 0);
+  }
+  {
+    const f = fake(); let r = await run(initial, inbound('', 'pdf', file('pdf')), f);
+    const ids = r.state.cvParts.map((p) => p.fileId);
+    r = await run(r.state, inbound('1'), f); r = await run(r.state, inbound('٢'), f);
+    assert.equal(r.state.stage, 'refused'); assert.deepEqual(r.purgeFileIds, ids); assert.deepEqual(r.state.cvParts, []);
+    assert.equal(text(r), copy.CONSENT_REFUSED); assert.equal(f.calls.length, 0);
+    r = await run(r.state, inbound('', 'pdf', file('pdf')), f); assert.equal(text(r), copy.REFUSED_HINT);
+    r = await run(r.state, inbound('hello'), f); assert.equal(r.replies.length, 0);
+    r = await run(r.state, inbound('موافق'), f); assert.equal(r.state.stage, 'awaiting_cv');
+  }
+  console.log('✓ consent precedes all processing; refusals purge pending files and allow explicit re-consent');
+
+  for (const [entry, reason] of [['2', 'cv_request'], ['معنديش CV', 'no_cv'], ['الاتنين', 'both'], ['بكام', 'price_cv'], ['عايز اعمل cv وادور على شغل', 'mixed']] as const) {
+    const f = fake(); const s = state('routing'); s.cvParts = [{ kind: 'pdf', fileId: 'pending', mimeType: 'application/pdf', bytes: 10, pages: 1, text: null, inboundId: 'x', atMs: 0 }];
+    const r = await run(s, inbound(entry), f);
+    assert.equal(r.handoff?.reason, reason); assert.equal(r.state.owner, 'human'); assert.equal(text(r), copy.HANDOFF_CV_ON_SHIFT);
+    assert.deepEqual(r.purgeFileIds, ['pending']); assert.equal(r.state.cvParts.length, 0);
+  }
+  {
+    const f = fake(); let r = await run(initial, inbound('السلام عليكم'), f);
+    assert.equal(text(r), copy.ROUTING_QUESTION);
+    r = await run(r.state, inbound('1'), f); assert.equal(text(r), copy.CONSENT_NOTICE_V1);
+    r = await run(initial, inbound('بدور على شغل'), f); assert.equal(r.state.stage, 'consent');
+    r = await run(initial, inbound('', 'voice', file('voice')), f); assert.ok(text(r).startsWith(copy.WRITE_PLEASE)); noAi(f);
+    r = await run(initial, inbound('anything', 'text', null, true), f);
+    assert.equal(r.handoff?.reason, 'ad_lead'); assert.equal(r.replies.length, 0); assert.ok(r.events.some((e) => e.name === 'ad_lead'));
+    r = await run(r.state, inbound('عايز شغل'), f); assert.equal(r.replies.length, 0); assert.equal(r.events.length, 0);
+    r = await run(r.state, inbound('امسح بياناتي'), f); assert.equal(r.erase, true);
+    const human = state('card'); human.owner = 'human';
+    r = await run(human, inbound('وقف'), f); assert.equal(text(r), copy.STOPPED);
+  }
+  {
+    const f = fake({ availability: 'used' }); const s = state('consent'); s.consent = null;
+    const r = await run(s, inbound('موافق'), f);
+    assert.equal(text(r), copy.PREVIEW_USED_BEFORE + '\n' + copy.PITCH);
+    assert.equal(r.state.stage, 'paywall'); assert.equal(r.state.awaiting, 'pitch'); noAi(f);
+  }
+  console.log('✓ routing, CV handoffs, ad leads, human ownership and used previews');
+
+  {
+    const f = fake(); let r = await run(state(), inbound('', 'image', file('image')), f);
+    assert.equal(text(r), copy.PHOTO_ACK); assert.equal(r.state.stage, 'collecting'); noAi(f);
+    r = await run(r.state, inbound('١'), f); assert.equal(r.state.stage, 'card');
+    assert.equal((f.calls.find((c) => c.name === 'extractCv')!.args[0] as unknown[]).length, 1);
+  }
+  {
+    const f = fake(); let s = state();
+    for (let n = 0; n < 3; n++) s = (await run(s, inbound('', 'image', file('image')), f)).state;
+    assert.equal(s.stage, 'card'); assert.equal(count(f, 'extractCv'), 1);
+    assert.equal((f.calls.find((c) => c.name === 'extractCv')!.args[0] as unknown[]).length, 3);
+  }
+  {
+    const f = fake(); let r = await run(state(), inbound('', 'image', file('image')), f);
+    r = await run(r.state, inbound('؟'), f); assert.equal(text(r), copy.COLLECT_HINT);
+    r = await run(r.state, inbound('؟'), f); assert.equal(r.state.stage, 'card'); assert.equal(r.handoff, null);
+    const voice = fake(); await run(state(), inbound('', 'voice', file('voice')), voice);
+    const parts = voice.calls.find((c) => c.name === 'extractCv')!.args[0] as { kind: string }[];
+    assert.equal(parts[0].kind, 'voice_transcript');
+  }
+  for (const [kind, patch, expected] of [
+    ['pdf', { bytes: 6 * 1024 * 1024 }, copy.PDF_TOO_BIG], ['pdf', { pages: 5 }, copy.PDF_TOO_MANY_PAGES],
+    ['pdf', { pages: null }, copy.FILE_UNREADABLE], ['image', { bytes: 6 * 1024 * 1024 }, copy.IMAGE_TOO_BIG],
+    ['voice', { durationBoundSec: null }, copy.VOICE_FORMAT], ['voice', { durationBoundSec: 150 }, copy.VOICE_TOO_LONG],
+  ] as const) {
+    const f = fake(); const r = await run(state(), inbound('', kind, file(kind, patch)), f);
+    assert.equal(text(r), expected); assert.equal(f.calls.length, 0);
+  }
+  {
+    const f = fake(); const s = state(); s.synthetic = true;
+    assert.equal(text(await run(s, inbound('', 'pdf', file('pdf')), f)), copy.FILE_UNSUPPORTED);
+    assert.equal(text(await run(s, inbound('', 'voice', file('voice')), f)), copy.WRITE_PLEASE); noAi(f);
+    await run(s, inbound('أنا محاسب بخبرة أربع سنين وبعرف Excel وOdoo وساكن في القاهرة'), f);
+    assert.deepEqual(f.calls.find((c) => c.name === 'extractCv')?.args[1], { pool: 'free', dataClass: 'public' });
+  }
+  console.log('✓ photo collection, file/audio limits and synthetic data isolation');
+
+  for (const [outcomes, expected, claims] of [
+    [[{ ok: true, profile: extracted }], 'card', 1],
+    [[{ ok: true, profile: { ...extracted, track: null } }], 'no_track', 1],
+    [[{ ok: false, error: 'invalid_output' }, { ok: true, profile: extracted }], 'card', 2],
+    [[{ ok: false, error: 'invalid_output' }, { ok: false, error: 'invalid_output' }], 'extraction_failed', 2],
+  ] as [ExtractOutcome[], string, number][]) {
+    const f = fake({ extract: outcomes }); const r = await run(state(), inbound('', 'pdf', file('pdf')), f);
+    assert.equal(r.handoff?.reason ?? r.state.stage, expected); assert.equal(count(f, 'claimExtraction'), claims);
+    if (expected === 'card') { assert.ok(text(r).includes('انت:')); assert.ok(text(r).includes('محاسب تكاليف')); }
+    if (expected === 'no_track') assert.ok(r.state.profile);
+  }
+  {
+    const f = fake({ extract: [{ ok: false, error: 'budget_exhausted' }] });
+    const r = await run(state(), inbound('', 'pdf', file('pdf')), f);
+    assert.equal(text(r), copy.FREE_BUSY); assert.equal(r.state.stage, 'collecting'); assert.equal(r.state.cvParts.length, 1);
+    assert.equal(count(f, 'releaseExtraction'), 1);
+    assert.deepEqual(f.calls.find((c) => c.name === 'releaseExtraction')?.args, [{ replacement: false }]);
+  }
+  for (const error of ['not_cv', 'unreadable'] as const) {
+    const f = fake({ extract: [{ ok: false, error }] }); const r = await run(state(), inbound('', 'pdf', file('pdf')), f);
+    assert.equal(r.state.stage, 'awaiting_cv'); assert.equal(r.state.cvParts.length, 0);
+    assert.equal(text(r), error === 'not_cv' ? copy.NOT_CV : copy.FILE_UNREADABLE);
+  }
+  {
+    const f = fake({ claims: [{ ok: false, reason: 'used' }] }); const r = await run(state(), inbound('', 'pdf', file('pdf')), f);
+    assert.equal(r.state.stage, 'paywall'); assert.equal(count(f, 'extractCv'), 0);
+  }
+  for (const reason of ['attempts', 'replacements'] as const) {
+    const f = fake({ claims: [{ ok: false, reason }] }); const r = await run(state('card'), inbound('', 'pdf', file('pdf')), f);
+    assert.equal(r.state.stage, 'card'); assert.ok(text(r).startsWith(copy.ATTEMPTS_USED));
+  }
+  console.log('✓ extraction outcomes, bounded retry, attempt claims and budget release');
+
+  let paywall: FunnelState;
+  {
+    const f = fake(); const r = await run(state('card'), inbound('1'), f); paywall = r.state;
+    assert.equal(r.replies.length, 2); assert.equal(r.replies[1].text, copy.PITCH);
+    assert.equal(r.state.stage, 'paywall'); assert.equal(r.state.awaiting, 'pitch');
+    const mp = f.calls.find((c) => c.name === 'buildPreview')!.args[0]; assert.ok(SanadMatchProfileSchema.safeParse(mp).success);
+    assert.equal(count(f, 'markPreviewUsed'), 1); assert.ok(r.state.profile!.facts.every((fact) => fact.confirmed));
+    assert.deepEqual(f.calls.find((c) => c.name === 'markPreviewUsed')?.args, [{ status: 'shown', vacancyIds: ['v1', 'v2', 'v3'] }]);
+    const formatted = copy.previewMessageAr(preview);
+    assert.equal((formatted.match(/https:\/\//g) ?? []).length, 1); assert.ok(formatted.includes('رقم 2: https://example.test/apply'));
+    assert.ok(formatted.includes(copy.PREVIEW_FOOTER)); assert.ok(!formatted.includes('رقم 1:'));
+    const without = structuredClone(preview); without.items[1].contact = null;
+    assert.ok(!copy.previewMessageAr(without).includes('لينك التقديم'));
+    without.items[1].contact = { kind: 'email', value: 'apply@example.test' };
+    assert.ok(copy.previewMessageAr(without).includes('إيميل التقديم على الوظيفة رقم 2: apply@example.test'));
+    assert.equal(copy.previewMessageAr({ ...preview, status: 'none', items: [] }), copy.PREVIEW_NONE);
+    assert.ok(!handoffNoteAr(r.state, 'subscribe').includes('https://'));
+    assert.ok(handoffNoteAr(r.state, 'subscribe').includes('اتعرض عليه 3 وظايف'));
+    const sensitive = structuredClone(r.state);
+    sensitive.profile!.summaryAr = 'محاسب apply@example.test https://example.test/private ٠١٠١٢٣٤٥٦٧٨';
+    const note = handoffNoteAr(sensitive, 'subscribe');
+    assert.ok(!note.includes('@')); assert.ok(!note.includes('https://')); assert.ok(!note.includes('01012345678'));
+    assert.ok(note.length <= 1200);
+  }
+  {
+    const f = fake({ preview: { ok: true, result: { ...preview, status: 'none', items: [] } } });
+    const r = await run(state('card'), inbound('صح'), f);
+    assert.equal(r.replies[0].text, copy.PREVIEW_NONE); assert.equal(r.replies[1].text, copy.PITCH);
+    assert.ok(r.events.some((e) => e.name === 'preview_none'));
+    const voice = fake({ voice: { ok: true, text: 'صح' } });
+    assert.equal((await run(state('card'), inbound('', 'voice', file('voice')), voice)).state.stage, 'paywall');
+    const correction = fake({ corrections: [{ ok: true, profile: { ...extracted, roleIds: [] } }] });
+    assert.equal((await run(state('card'), inbound('غير تخصصي'), correction)).handoff?.reason, 'no_track');
+  }
+  {
+    const f = fake(); let r = await run(state('card'), inbound('2'), f);
+    assert.equal(text(r), copy.EDIT_ASK); assert.equal(r.state.stage, 'editing');
+    r = await run(r.state, inbound('خبرتي 6 سنين'), f); assert.equal(count(f, 'applyCorrection'), 1); assert.equal(r.state.stage, 'card');
+    r = await run(r.state, inbound('غير المكان'), f); r = await run(r.state, inbound('غير المهارات'), f);
+    assert.equal(r.state.editRounds, 3);
+    r = await run(r.state, inbound('تعديل رابع'), f); assert.equal(r.handoff?.reason, 'edit_rounds');
+  }
+  {
+    const f = fake(); await run(state('card'), inbound('', 'pdf', file('pdf')), f);
+    assert.deepEqual(f.calls.find((c) => c.name === 'claimExtraction')?.args, [{ replacement: true }]);
+    const photoFake = fake(); let r = await run(state('card'), inbound('', 'image', file('image')), photoFake);
+    assert.equal(r.state.stage, 'collecting'); r = await run(r.state, inbound('1'), photoFake);
+    assert.deepEqual(photoFake.calls.find((c) => c.name === 'claimExtraction')?.args, [{ replacement: true }]);
+  }
+  {
+    const f = fake({ corrections: [{ ok: false, error: 'budget_exhausted' }] });
+    const r = await run(state('card'), inbound('تعديل الخبرة'), f); assert.equal(r.state.editRounds, 0); assert.equal(r.state.stage, 'card');
+    const failed = fake({ corrections: [{ ok: false, error: 'unavailable' }] });
+    assert.equal((await run(state('card'), inbound('تعديل الخبرة'), failed)).state.stage, 'editing');
+  }
+  console.log('✓ confirmation, projected preview contacts, correction caps and replacement claims');
+
+  for (const [entry, reason] of [['اه', 'subscribe'], ['دفعت', 'payment'], ['بكام', 'price']] as const) {
+    const f = fake(); const r = await run(paywall!, inbound(entry), f);
+    assert.equal(r.handoff?.reason, reason); assert.equal(r.handoff.priority, 'high'); noAi(f);
+  }
+  {
+    const f = fake({ price: '250 جنيه' }); let r = await run(paywall!, inbound('بكام'), f);
+    assert.ok(text(r).includes('250 جنيه')); assert.equal(r.state.awaiting, null);
+    r = await run(paywall!, inbound('ازاي'), f); assert.equal(text(r), copy.HOW_IT_WORKS); assert.equal(r.state.awaiting, 'pitch');
+    r = await run(paywall!, inbound('شكرا'), f); assert.equal(r.replies.length, 0); assert.equal(r.state.awaiting, null);
+    r = await run(paywall!, inbound('unknown'), f); assert.equal(text(r), copy.PAYWALL_MENU); assert.equal(r.state.awaiting, null);
+    r = await run(r.state, inbound('unknown again'), f); assert.equal(r.handoff?.reason, 'unclassified'); noAi(f);
+  }
+  for (const kind of ['image', 'pdf', 'voice', 'file'] as const) {
+    const f = fake(); const r = await run(paywall!, inbound('', kind, file(kind === 'file' ? 'pdf' : kind)), f);
+    assert.equal(r.handoff?.reason, 'paywall_media'); noAi(f);
+  }
+  console.log('✓ canned paywall routing, contextual pitch replies and zero AI processing');
+
+  for (const stage of ['new', 'routing', 'consent', 'refused', 'awaiting_cv', 'collecting', 'card', 'editing', 'paywall', 'onboarding', 'active', 'erased', 'stopped'] as const) {
+    const f = fake(); let r = await run(state(stage), inbound('وقف'), f);
+    assert.equal(text(r), stage === 'stopped' ? '' : copy.STOPPED);
+    r = await run(r.state, inbound('وقف'), f); assert.equal(r.replies.length, 0);
+    r = await run(r.state, inbound('موافق'), f); assert.equal(r.replies.length, 0); assert.equal(f.calls.length, 0);
+  }
+  {
+    const f = fake(); const s = state('card'); s.preview = { status: 'shown', atMs: 1, vacancyIds: ['v1'] };
+    s.cvParts = [{ kind: 'pdf', fileId: 'private', text: null, bytes: 1, mimeType: 'application/pdf', pages: 1, inboundId: 'x', atMs: 1 }];
+    let r = await run(s, inbound('امسح بياناتي'), f);
+    assert.equal(r.erase, true); assert.equal(r.state.profile, null); assert.deepEqual(r.purgeFileIds, ['private']);
+    assert.equal(r.state.onboarding, null); assert.equal(r.state.handoff, null);
+    r = await run(r.state, inbound('شكرا'), f); assert.equal(r.replies.length, 0); assert.equal(r.state.stage, 'new');
+    assert.deepEqual(r.state.preview, s.preview); assert.ok(r.state.erasureRequestedAtMs);
+    r = await run(r.state, inbound('السلام عليكم'), f); assert.equal(r.state.stage, 'routing'); assert.deepEqual(r.state.preview, s.preview);
+    assert.equal(f.calls.length, 0);
+  }
+  console.log('✓ STOP in every stage, erasure scrubbing and restart with preview usage preserved');
+
+  {
+    const f = fake(); const s = structuredClone(paywall!); s.profile!.gender = 'female'; s.profile!.currentEmployer = 'Acme';
+    const activation: FunnelInput = { kind: 'activated', activationId: 'a1', by: 'staff', atMs: ++clock };
+    let r = await run(s, activation, f);
+    assert.deepEqual(r.replies.map((p) => p.text), [copy.ACTIVATED, copy.Q_RESIDENCY]); assert.equal(r.state.stage, 'onboarding');
+    const activated = structuredClone(r.state);
+    let duplicate = await run(r.state, activation, f); assert.deepEqual(duplicate.state, activated); assert.equal(duplicate.replies.length, 0);
+    duplicate = await run(r.state, { ...activation, activationId: 'renewal' }, f); assert.deepEqual(duplicate.state, activated);
+    r = await run(r.state, inbound('مدينة نصر'), f); assert.equal(text(r), copy.Q_RESTRICT);
+    r = await run(r.state, inbound('1'), f); assert.equal(text(r), copy.Q_NOTICE);
+    assert.equal(r.state.onboarding!.answers.militaryStatus, 'not_applicable');
+    r = await run(r.state, inbound('2'), f); assert.equal(text(r), copy.Q_SALARY);
+    r = await run(r.state, inbound('٨ آلاف'), f); assert.equal(text(r), copy.Q_EXCLUDED);
+    assert.equal(r.state.onboarding!.answers.currentEmployer, 'Acme');
+    r = await run(r.state, inbound('لا'), f); assert.equal(text(r), copy.Q_APPLY_CONSENT_V1);
+    r = await run(r.state, inbound('١'), f); assert.equal(r.state.stage, 'active');
+    assert.equal(r.consents[0].kind, 'apply'); assert.equal(r.consents[0].decision, 'granted');
+    assert.ok(r.events.some((e) => e.name === 'onboarding_done')); assert.equal(text(r), copy.ONBOARDING_DONE);
+    const originalFacts = extracted.facts; assert.deepEqual(r.state.profile!.facts.map((p) => p.valueAr), originalFacts.map((p) => p.valueAr));
+    let active = await run(r.state, inbound('hello'), f); assert.equal(text(active), copy.ACTIVE_ACK);
+    active = await run(active.state, inbound('شكرا'), f); assert.equal(active.replies.length, 0);
+    active = await run(active.state, inbound('hello again'), f); assert.equal(active.replies.length, 0);
+    active = await run(active.state, inbound('', 'image', file('image')), f); assert.equal(active.replies.length, 0);
+    active = await run(active.state, inbound('دفعت'), f); assert.equal(active.handoff?.reason, 'payment');
+    const subscribe = await run(r.state, inbound('اشترك'), f); assert.equal(subscribe.handoff?.reason, 'payment');
+  }
+  {
+    const f = fake(); const s = state('onboarding'); s.onboarding = { step: 'apply_consent', retries: 0, answers: {} };
+    let r = await run(s, inbound('maybe'), f); assert.ok(text(r).startsWith(copy.ONBOARDING_REASK_PREFIX));
+    r = await run(r.state, inbound('maybe'), f); assert.equal(r.state.applyConsent?.decision, 'refused');
+    assert.equal(text(r), copy.ONBOARDING_DONE_NO_APPLY); assert.equal(r.state.stage, 'active');
+    const salary = state('onboarding'); salary.onboarding = { step: 'salary', retries: 0, answers: {} };
+    r = await run(salary, inbound('maybe'), f); r = await run(r.state, inbound('maybe'), f);
+    assert.equal(r.state.onboarding?.answers.salaryFloorEgp, null);
+  }
+  {
+    const f = fake({ voice: { ok: true, text: 'مدينة نصر' } }); const s = state('onboarding');
+    s.paid = { activationId: 'paid', atMs: 1, by: 'staff' };
+    s.onboarding = { step: 'residency', retries: 0, answers: {} };
+    let r = await run(s, inbound('', 'image', file('image')), f);
+    assert.equal(text(r), copy.ONBOARDING_REASK_PREFIX + copy.Q_RESIDENCY); noAi(f);
+    r = await run(r.state, inbound('', 'voice', file('voice')), f); assert.equal(text(r), copy.Q_RESTRICT);
+    assert.deepEqual(f.calls.find((c) => c.name === 'transcribe')?.args[1], { pool: 'paid' });
+    const freeBusy = fake({ voice: { ok: false, error: 'budget_exhausted' } });
+    assert.equal(text(await run(state(), inbound('', 'voice', file('voice')), freeBusy)), copy.FREE_BUSY);
+    const paidBusy = fake({ voice: { ok: false, error: 'budget_exhausted' } });
+    assert.equal(text(await run(s, inbound('', 'voice', file('voice')), paidBusy)), copy.VOICE_FAILED);
+    for (const stage of ['stopped', 'erased'] as const) {
+      const blocked = state(stage);
+      const noop = await run(blocked, { kind: 'activated', activationId: 'x', by: 'staff', atMs: ++clock }, f);
+      assert.deepEqual(noop.state, blocked); assert.equal(noop.replies.length, 0);
+    }
+  }
+  console.log('✓ idempotent activation, skipped paid onboarding, conservative consent and active replies');
+
+  for (const [resume, expectedStage, prompt] of [
+    ['new', 'routing', copy.ROUTING_QUESTION], ['consent', 'consent', copy.CONSENT_NOTICE_V1],
+    ['collecting', 'awaiting_cv', copy.ASK_CV], ['card', 'card', cardTextAr(extracted)],
+  ] as const) {
+    const f = fake(); const s = state(resume); s.owner = 'human';
+    s.handoff = { reason: 'unclassified', resumeStage: resume, inboundId: 'x', atMs: 1 };
+    const r = await run(s, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock }, f);
+    assert.equal(r.state.stage, expectedStage); assert.equal(text(r), prompt); assert.equal(r.state.owner, 'sanad');
+  }
+  {
+    const f = fake(); const s = structuredClone(paywall!); s.owner = 'human';
+    let r = await run(s, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock }, f); assert.equal(text(r), copy.PAYWALL_MENU);
+    r = await run(r.state, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock }, f); assert.equal(r.events.length, 0);
+    const active = state('active'); active.owner = 'human'; active.paid = { activationId: 'a', atMs: 1, by: 'staff' };
+    r = await run(active, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock }, f); assert.equal(r.replies.length, 0); assert.equal(r.state.stage, 'active');
+    const paid = state('onboarding'); paid.owner = 'human'; paid.paid = active.paid;
+    paid.onboarding = { step: 'salary', retries: 1, answers: {} };
+    r = await run(paid, { kind: 'returned_to_sanad', by: 'staff', atMs: ++clock }, f);
+    assert.equal(text(r), copy.Q_SALARY); assert.equal(r.state.stage, 'onboarding');
+  }
+  for (const method of ['previewAvailability', 'claimExtraction', 'extractCv', 'transcribe', 'applyCorrection', 'buildPreview', 'markPreviewUsed', 'priceTextAr', 'moderatorActive', 'profileId'] as const) {
+    const f = fake({ throws: [method] });
+    const s = method === 'previewAvailability' ? state('consent') : ['buildPreview', 'markPreviewUsed', 'profileId', 'applyCorrection'].includes(method) ? state('card') : ['priceTextAr', 'moderatorActive'].includes(method) ? structuredClone(paywall!) : state();
+    const input = method === 'transcribe' ? inbound('', 'voice', file('voice'))
+      : ['claimExtraction', 'extractCv'].includes(method) ? inbound('', 'pdf', file('pdf'))
+      : method === 'applyCorrection' ? inbound('خبرتي ست سنين') : method === 'priceTextAr' ? inbound('بكام') : method === 'moderatorActive' ? inbound('دفعت') : inbound('1');
+    const r = await run(s, input, f); assert.ok(r.replies.length || r.handoff, method);
+    if (method === 'extractCv') assert.equal(count(f, 'extractCv'), 2);
+  }
+  console.log('✓ human return prompts, service exceptions and immutable state across every tested transition');
+}
+main().catch(err => { console.error(err); process.exitCode = 1; });

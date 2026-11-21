@@ -1,0 +1,82 @@
+import type { HandoffReason, PreviewResult } from './types';
+
+export const ROUTING_QUESTION = 'أهلاً بيك 👋 معاك سند، مساعد CVeeez للوظايف.\nحضرتك بتدوّر على شغل ولا عايز تعمل CV؟\n1️⃣ بدوّر على شغل\n2️⃣ عايز أعمل CV';
+export const ROUTING_REASK = 'معلش مفهمتش 🙏 ابعت 1 لو بتدوّر على شغل، أو 2 لو عايز تعمل CV';
+export const WRITE_PLEASE = 'ممكن تكتبلي كتابة؟ 🙏';
+export const CONSENT_NOTICE_V1 = 'قبل ما نبدأ، محتاج موافقتك:\n• هحلل الـ CV بتاعك بالذكاء الاصطناعي، وده بيستخدم مزودين خدمة برّه مصر.\n• لو مااشتركتش، بياناتك بتتمسح بعد 90 يوم من آخر رسالة.\n• لو كتبت «امسح بياناتي» في أي وقت، هنوقف أي استخدام ليها فوراً ونمسحها خلال 30 يوم.\nموافق؟ ابعت 1 (موافق) أو 2 (مش موافق)';
+export const CONSENT_REASK = 'محتاج ردك على الموافقة الأول 🙏 ابعت 1 لو موافق أو 2 لو مش موافق';
+export const CONSENT_FILE_WAITING = 'وصلني الملف ✅ بس مش هقراه غير بعد موافقتك. ابعت 1 لو موافق أو 2 لو مش موافق';
+export const CONSENT_REFUSED = 'تمام، مش هنستخدم بياناتك في أي حاجة. لو غيّرت رأيك ابعت «موافق».';
+export const ASK_CV = 'تمام ✅ ابعتلي الـ CV بتاعك: ملف PDF (لحد 4 صفحات)، أو صور (لحد 3)، أو اكتبلي خبرتك في رسالة، أو ابعت voice أقل من دقيقتين.';
+export const ASK_CV_REASK = 'ابعتلي الـ CV ملف PDF أو صور، أو اكتبلي خبرتك بالتفصيل (الوظيفة، سنين الخبرة، المكان).';
+export const PHOTO_ACK = 'وصلت الصورة ✅ لو الـ CV فيه صفحات تانية ابعتها، ولو خلاص ابعت 1';
+export const COLLECT_HINT = 'لو خلصت ابعت 1، أو ابعت باقي الصفحات';
+export const PDF_TOO_BIG = 'الملف كبير شوية، ابعته أقل من 5 ميجا أو ابعت صور';
+export const PDF_TOO_MANY_PAGES = 'الملف أكتر من 4 صفحات، ابعت نسخة أقصر أو صور لأهم الصفحات';
+export const FILE_UNREADABLE = 'مش قادر أفتح الملف ده، ابعته PDF تاني أو صور';
+export const FILE_UNSUPPORTED = 'النوع ده مش بقدر أقراه، ابعت الـ CV ملف PDF أو صور، أو اكتبلي خبرتك';
+export const IMAGE_TOO_BIG = 'الصورة كبيرة شوية، ابعتها أصغر من 5 ميجا';
+export const REFUSED_HINT = 'لو حابب نكمل ابعت «موافق»';
+export const VOICE_FORMAT = 'ابعت voice note عادي من واتساب، أو اكتبلي';
+export const VOICE_TOO_LONG = 'الـ voice طويل، خليه أقل من دقيقتين أو اكتبلي';
+export const VOICE_FAILED = 'مقدرتش أسمع الـ voice كويس، ممكن تكتبلي؟';
+export const NOT_CV = 'الملف ده مش باين إنه CV 🤔 ابعت الـ CV بتاعك PDF أو صور، أو اكتبلي خبرتك';
+export const NO_TRACK = 'سند لسه بيخدم المحاسبين والمهندسين بس 🙏';
+export const FREE_BUSY = 'فيه ضغط على الخدمة المجانية دلوقتي 🙏 جرّب تاني بعد شوية وابعت 1';
+export const ATTEMPTS_USED = 'الفحص المجاني بيشمل ملف واحد بس.';
+export const EDIT_ASK = 'قولي إيه اللي محتاج يتعدّل وأنا أظبطه (مثلاً: خبرتي 6 سنين، أو أنا ساكن في الجيزة)';
+export const EDIT_FAILED = 'مقدرتش أفهم التعديل، ممكن تكتبه تاني بشكل أوضح؟';
+export const PREVIEW_USED_BEFORE = 'الرقم ده خد الفحص المجاني قبل كده.';
+export const PREVIEW_NONE = 'دوّرت في وظايف آخر أسبوع ومالقيتش حاجة مناسبة ليك لسه 🙏';
+export const PREVIEW_FOOTER = '(بيانات التقديم على باقي الوظايف بتوصلك بعد الاشتراك)';
+export const PITCH_FIRST_SENTENCE = 'بدوّرلك كل يوم وبفصّل CV لكل وظيفة. اللي بالإيميل بقدّم عليها بنفسي، واللي على المواقع ببعتلك الملف واللينك وتدوس تقديم.';
+export const SUBSCRIBE_PROMPT = 'لو حابب تشترك ابعت «اشترك»';
+export const PITCH = PITCH_FIRST_SENTENCE + '\nتحب تشترك؟ ابعت «اشترك»';
+export const HOW_IT_WORKS = PITCH_FIRST_SENTENCE + '\nبعد الاشتراك هسألك كام سؤال، وبعدها هبعتلك الوظايف المناسبة أول بأول.\n' + SUBSCRIBE_PROMPT;
+export const PAYWALL_MENU = 'تقدر تكتب «اشترك» لو حابب تشترك، أو «بكام» للسعر، أو «ازاي» لو عايز تعرف سند بيشتغل ازاي';
+export const HANDOFF_CV_ON_SHIFT = 'تمام 👍 هحوّلك دلوقتي لزميلي في فريق الـ CV يساعدك';
+export const HANDOFF_CV_OFF_SHIFT = 'تمام 👍 هحوّلك لفريق الـ CV وهيردوا عليك في أقرب وقت';
+export const HANDOFF_SUB_ON_SHIFT = 'تمام 👍 زميلي هيكمل معاك تفاصيل الاشتراك والدفع دلوقتي';
+export const HANDOFF_SUB_OFF_SHIFT = 'تمام 👍 الفريق هيأكد معاك تفاصيل الاشتراك الساعة 10 الصبح';
+export const HANDOFF_GENERIC = 'هحوّلك لحد من الفريق يساعدك 🙏';
+export const ERASED = 'تمام ✅ وقفنا أي استخدام لبياناتك، وهتتمسح خلال 30 يوم.';
+export const STOPPED = 'تمام، مش هنبعتلك رسايل تاني من سند.';
+export const ACTIVATED = 'تم تفعيل اشتراكك في سند ✅ هسألك كام سؤال صغيرين عشان أدوّرلك صح.';
+export const ONBOARDING_REASK_PREFIX = 'معلش مفهمتش 🙏 ';
+export const Q_RESIDENCY = 'ساكن فين؟ اكتب المنطقة والمحافظة (مثلاً: مدينة نصر، القاهرة)';
+export const Q_RESTRICT = 'تحب الوظايف تكون فين؟\n1️⃣ أي مكان في القاهرة الكبرى (القاهرة والجيزة)\n2️⃣ محافظتي بس';
+export const Q_MILITARY = 'موقفك من التجنيد إيه؟\n1️⃣ أدّيت الخدمة\n2️⃣ معفي\n3️⃣ إعفاء مؤقت\n4️⃣ مؤجل\n5️⃣ مش منطبق عليّا';
+export const Q_NOTICE = 'لو اتقبلت في شغل، تقدر تبدأ إمتى؟\n1️⃣ فوراً\n2️⃣ خلال أسبوعين\n3️⃣ خلال شهر\n4️⃣ أكتر من شهر';
+export const Q_SALARY = 'أقل مرتب شهري تقبله كام جنيه؟ اكتب رقم، أو 0 لو مش فارقة';
+export const Q_CURRENT_EMPLOYER = 'انت شغال دلوقتي؟ لو آه اكتب اسم الشركة، ولو لأ اكتب «لا»';
+export const Q_EXCLUDED = 'فيه شركات مش عايزني أقدّم فيها؟ اكتب أساميها وافصل بينها بـ «،» أو اكتب «لا»\n(شركتك الحالية مش هقدّم فيها أصلاً)';
+export const Q_APPLY_CONSENT_V1 = 'آخر سؤال: موافق إن سند يقدّم باسمك من إيميلك على الوظايف اللي بالإيميل، ويبعتلك الملف واللينك للوظايف اللي على المواقع؟\n1️⃣ موافق\n2️⃣ مش موافق';
+export const ONBOARDING_DONE = 'تمام، كده ملفك جاهز ✅ هبدأ أدوّرلك وأبعتلك الوظايف المناسبة.';
+export const ONBOARDING_DONE_NO_APPLY = 'تمام ✅ مش هقدّم باسمك على أي وظيفة. هبعتلك الوظايف المناسبة والملفات وانت تقدّم بنفسك.';
+export const ACTIVE_ACK = 'تمام 👍 أنا شغال على الوظايف بتاعتك.';
+
+export function previewMessageAr(result: PreviewResult): string {
+  if (result.status === 'none') return PREVIEW_NONE;
+  const n = result.items.length;
+  let text = `لقيتلك ${n} ${n === 1 ? 'وظيفة مناسبة' : 'وظايف مناسبة'} ليك 👇`;
+  for (const item of result.items) {
+    text += `\n\n${item.rank}) ${item.titleAr}${item.employerAr ? ` — ${item.employerAr}` : ''}${item.placeAr ? ` — ${item.placeAr}` : ''}${item.fresh ? ' 🆕' : ''}`;
+    if (item.reasonsAr.length) text += `\nليه مناسبة: ${item.reasonsAr.join('، ')}`;
+    text += '\n' + (item.channel === 'email' ? '✉️ هقدّم عليها بنفسي' : '📄 هجهزلك الملف وتدوس تقديم');
+  }
+  for (const item of result.items) {
+    if (item.contact) text += item.contact.kind === 'url'
+      ? `\n🔗 لينك التقديم على الوظيفة رقم ${item.rank}: ${item.contact.value}`
+      : `\n✉️ إيميل التقديم على الوظيفة رقم ${item.rank}: ${item.contact.value}`;
+  }
+  return text + (n > 1 ? '\n' + PREVIEW_FOOTER : '');
+}
+
+export const CV_HANDOFF_REASONS: readonly HandoffReason[] = ['cv_request', 'both', 'no_cv', 'price_cv', 'mixed'];
+export const HIGH_PRIORITY_REASONS: readonly HandoffReason[] = ['subscribe', 'price', 'payment', 'paywall_media'];
+export function handoffLineAr(reason: HandoffReason, moderatorActive: boolean): string {
+  if (reason === 'ad_lead') return '';
+  if (CV_HANDOFF_REASONS.includes(reason)) return moderatorActive ? HANDOFF_CV_ON_SHIFT : HANDOFF_CV_OFF_SHIFT;
+  if (HIGH_PRIORITY_REASONS.includes(reason)) return moderatorActive ? HANDOFF_SUB_ON_SHIFT : HANDOFF_SUB_OFF_SHIFT;
+  return reason === 'no_track' ? NO_TRACK + '\n' + HANDOFF_GENERIC : HANDOFF_GENERIC;
+}

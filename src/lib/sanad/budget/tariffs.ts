@@ -17,6 +17,8 @@ export interface LlmTariff extends TariffVersion {
   outMicroUsdPerMTok: number;
   /** Worst-case input tokens for one image (large photos are tiled by some providers). */
   imageTokenBound: number;
+  /** Worst-case input tokens per PDF page. */
+  pdfPageTokenBound: number;
   /** Billable output the provider may add beyond `maxTokens` (e.g. Gemini "thinking"), reserved on top. */
   extraOutputTokenBound?: number;
 }
@@ -34,7 +36,7 @@ export const TARIFFS: readonly SanadTariff[] = [
     id: 'anthropic-haiku-2026-11-19', provider: 'anthropic', model: 'claude-haiku-5-5',
     validFrom: '2026-11-19', validUntil: '2027-07-01', checkedOn: '2026-11-19',
     source: 'anthropic.com pricing, DECISIONS.md 2026-11-19',
-    kind: 'llm', inMicroUsdPerMTok: 100_000, outMicroUsdPerMTok: 500_000, imageTokenBound: 5_000,
+    kind: 'llm', inMicroUsdPerMTok: 100_000, outMicroUsdPerMTok: 500_000, imageTokenBound: 5_000, pdfPageTokenBound: 6_000,
   },
   {
     id: 'gemini-flash-2027-01-01', provider: 'gemini-paid', model: ['gemini-flash-latest', 'gemini-3.8-flash', 'gemini-3.6-flash'],
@@ -43,7 +45,7 @@ export const TARIFFS: readonly SanadTariff[] = [
     // The moving alias uses the higher announced price to keep reservations conservative.
     // 8,000 covers a large photo tiled at 768 px (24 tiles × 258 tokens); 24,576 is the largest
     // Gemini Flash thinking budget, reserved because it is not yet verified that maxOutputTokens caps it.
-    kind: 'llm', inMicroUsdPerMTok: 1_500_000, outMicroUsdPerMTok: 7_500_000, imageTokenBound: 8_000,
+    kind: 'llm', inMicroUsdPerMTok: 1_500_000, outMicroUsdPerMTok: 7_500_000, imageTokenBound: 8_000, pdfPageTokenBound: 3_000,
     extraOutputTokenBound: 24_576,
   },
   {
@@ -67,9 +69,12 @@ function positiveCost(amount: number): number | null {
 
 export function llmReserveMicroUsd(req: SanadStructuredRequest<unknown>, tariff: LlmTariff): number | null {
   if (req.maxTokens === undefined || !Number.isSafeInteger(req.maxTokens) || req.maxTokens <= 0) return null;
+  if (req.documents?.length && (!Number.isFinite(tariff.pdfPageTokenBound) || tariff.pdfPageTokenBound <= 0)) return null;
+  if ((req.documents?.length ?? 0) > 1 || req.documents?.some((doc) => !Number.isInteger(doc.pages) || doc.pages < 1 || doc.pages > 4)) return null;
   const inputBound = Buffer.byteLength(req.system, 'utf8') + Buffer.byteLength(req.user, 'utf8')
     + Buffer.byteLength(JSON.stringify(structuredJsonSchema(req)), 'utf8') + 200
-    + (req.images?.length ?? 0) * tariff.imageTokenBound;
+    + (req.images?.length ?? 0) * tariff.imageTokenBound
+    + (req.documents ?? []).reduce((sum, doc) => sum + doc.pages * tariff.pdfPageTokenBound, 0);
   const outputBound = req.maxTokens + (tariff.extraOutputTokenBound ?? 0);
   return positiveCost((inputBound * tariff.inMicroUsdPerMTok + outputBound * tariff.outMicroUsdPerMTok) / 1_000_000);
 }

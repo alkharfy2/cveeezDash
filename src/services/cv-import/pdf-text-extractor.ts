@@ -247,6 +247,11 @@ async function collectHiddenLines(buffer: Buffer): Promise<string[]> {
   return lines;
 }
 
+/** Expose the importer's existing geometry scan without swallowing scan failures. */
+export async function findHiddenTextLines(buffer: Buffer): Promise<string[]> {
+  return collectHiddenLines(buffer);
+}
+
 /**
  * Remove from pdf-parse's output the text the page hides from human eyes.
  *

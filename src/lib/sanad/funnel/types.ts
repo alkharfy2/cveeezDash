@@ -1,0 +1,354 @@
+/**
+ * Sanad Phase F — the funnel's shared contract (PLAN.md v1.4 §4 Phase F, DECISIONS #25–#31).
+ *
+ * The conversation engine is transport-free: the staff simulator (`sim`) feeds it first, gateway number 99
+ * (`gateway`, Phase E) second. The engine never sends, stores or calls a provider itself — every side effect
+ * goes through `FunnelServices`, and every write is returned in `StepResult` for the runner to commit.
+ *
+ * Rules the types encode:
+ *  • Consent comes before any AI processing (F1): before `state.consent` is set, nothing is transcribed or
+ *    extracted; files that arrive early wait in `cvParts`.
+ *  • One free preview per number (F2/F4): `claimExtraction` claims it atomically before the first paid call.
+ *  • A fact counts only once confirmed (F3): extraction yields `confirmed: false`; «1 صح» confirms.
+ *  • Customer data reaches only budgeted, non-training providers (S6) — except in `synthetic` simulator
+ *    conversations, which carry only built-in fake CVs and use the `public` data class.
+ */
+import type { BudgetPool } from '../budget/ledger';
+import type { Governorate, Metro } from '../jobs/places';
+import type { SanadRoleId, SanadTrack } from '../jobs/roles';
+import type { SanadCertificateId, SanadSkillId } from '../jobs/vocab';
+import type { MilitaryStatus, SanadMatchProfile } from '../match/types';
+
+export const FUNNEL_STATE_VERSION = 1 as const;
+/** Versioned notices: a new wording gets a new id, and records keep the id they were given under. */
+export const CONSENT_NOTICE_VERSION = 'consent-v1';
+export const APPLY_CONSENT_VERSION = 'apply-v1';
+
+export const FUNNEL_LIMITS = {
+  pdfMaxBytes: 5 * 1024 * 1024,
+  pdfMaxPages: 4,
+  maxPhotos: 3,
+  imageMaxBytes: 5 * 1024 * 1024,
+  voiceMaxSeconds: 120,
+  /** Per number, inside its one claimed preview attempt (F2, review W10). */
+  maxExtractionAttempts: 2,
+  maxReplacementUploads: 1,
+  maxEditRounds: 3,
+  /** A typed message shorter than this is not treated as a CV. */
+  minCvTextChars: 40,
+  maxCvTextChars: 12_000,
+  maxCorrectionChars: 1_000,
+  previewItems: 3,
+  /** Unknown replies in one stage before the conversation is handed to a human (E3: "can't classify"). */
+  unknownBeforeHandoff: 2,
+  /** An onboarding answer that can't be parsed is asked again this many times, then left unknown (null). */
+  onboardingRetries: 1,
+} as const;
+
+export type TransportId = 'sim' | 'gateway';
+
+// ── Inbound ──────────────────────────────────────────────────────────────────
+
+/** 'file' = any other document (docx, xlsx, …); 'other' = sticker, location, contact card, reaction… */
+export type InboundKind = 'text' | 'image' | 'pdf' | 'voice' | 'file' | 'other';
+
+/** A file the transport already put in Sanad's private storage (D1) before the engine runs. */
+export interface InboundFile {
+  fileId: string;
+  mimeType: string;
+  bytes: number;
+  /** PDFs only: page count read locally; null = unreadable. */
+  pages?: number | null;
+  /** Audio only: exact duration bound from `audio-duration.ts`; null = a format Sanad refuses. */
+  durationBoundSec?: number | null;
+}
+
+export interface InboundMessage {
+  /** The transport's message id — the idempotency key. */
+  id: string;
+  atMs: number;
+  kind: InboundKind;
+  /** Body or caption; '' when there is none. */
+  text: string;
+  file: InboundFile | null;
+}
+
+// ── CV and profile ───────────────────────────────────────────────────────────
+
+/** Something received as (part of) a CV and not yet extracted. */
+export interface CvPart {
+  kind: 'pdf' | 'image' | 'text' | 'voice_transcript';
+  /** Private file id for pdf / image; null for text. */
+  fileId: string | null;
+  /** Typed text or a voice transcript; null for files. */
+  text: string | null;
+  mimeType: string | null;
+  bytes: number;
+  pages: number | null;
+  inboundId: string;
+  atMs: number;
+}
+
+export const FACT_TYPES = [
+  'role', 'years', 'city', 'education', 'certificate', 'skill', 'employer_current', 'employer_previous',
+  'language', 'gender', 'military', 'nationality', 'other',
+] as const;
+export type FactType = (typeof FACT_TYPES)[number];
+export type FactSource = 'cv_pdf' | 'cv_image' | 'cv_text' | 'voice' | 'customer_edit' | 'onboarding';
+
+/** `{id, type, valueAr, valueEn?, source}` (F2). The confirmed Arabic value is the truth for Phase I. */
+export interface Fact {
+  /** 'f1', 'f2', … unique inside one profile. */
+  id: string;
+  type: FactType;
+  /** ≤ 300 chars; what the customer sees and confirms. */
+  valueAr: string;
+  /** Generated lazily, only when an English post is matched (Phase I) — never at extraction. */
+  valueEn?: string;
+  source: FactSource;
+  confirmed: boolean;
+}
+
+/** What extraction (and each correction) returns, after code post-processing. */
+export interface ExtractedProfile {
+  /** null: the person is not an accountant or engineer — Sanad doesn't serve them yet. */
+  track: SanadTrack | null;
+  /** 0–4 canonical roles of `track` (S10); [0] is the main role. */
+  roleIds: SanadRoleId[];
+  /** Years of relevant experience, 0–50. */
+  years: number | null;
+  /** The place as written in the CV (≤ 80 chars). */
+  cityText: string | null;
+  /** From `resolvePlace(cityText)` — by code, never taken from the model. */
+  governorate: Governorate | null;
+  metro: Metro | null;
+  gender: 'male' | 'female' | null;
+  militaryStatus: MilitaryStatus | null;
+  /** ISO 3166 alpha-2, upper case. */
+  nationality: string | null;
+  certificates: SanadCertificateId[];
+  skills: SanadSkillId[];
+  currentEmployer: string | null;
+  /** One line for the card «انت: …» (≤ 200 chars). */
+  summaryAr: string;
+  facts: Fact[];
+}
+
+// ── State ────────────────────────────────────────────────────────────────────
+
+export type FunnelStage =
+  | 'new'          // nothing handled yet
+  | 'routing'      // asked «بتدوّر على شغل ولا عايز تعمل CV؟»
+  | 'consent'      // consent notice sent
+  | 'awaiting_cv'  // consent given, waiting for a CV
+  | 'collecting'   // photos arriving; waiting for more or «1»
+  | 'card'         // profile card shown: «1 صح / 2 عدّل»
+  | 'editing'      // asked what to change
+  | 'paywall'      // after the preview (or a preview used before): canned replies only (F6)
+  | 'onboarding'   // paid: F7 questions
+  | 'active'       // paid, onboarding done — Phases H/J take over
+  | 'refused'      // processing consent refused
+  | 'stopped'      // STOP
+  | 'erased';      // «امسح بياناتي»
+
+export type HandoffReason =
+  | 'ad_lead'            // a CVeeez ad conversation: sales, no Sanad message (F1, V3)
+  | 'cv_request'         // wants a CV made (E3)
+  | 'both'               // «الاتنين»
+  | 'no_cv'              // «معنديش CV»
+  | 'price_cv'           // «بكام» before routing — a CV price question
+  | 'mixed'              // job seeking and CV interest in one message
+  | 'no_track'           // not an accountant or engineer
+  | 'subscribe'          // «اشترك» (F5) — never to the sales AI (V2)
+  | 'price'              // Sanad price asked and no price text configured
+  | 'payment'            // «دفعت», «ازاي ادفع», «محدش رد», a payment method (V4)
+  | 'paywall_media'      // an image / file / voice in paywall mode — maybe a receipt
+  | 'unclassified'       // repeated replies Sanad can't classify
+  | 'edit_rounds'        // edit rounds used up
+  | 'extraction_failed'  // the CV couldn't be read within the allowed attempts
+  | 'preview_failed';    // the preview couldn't be built
+
+export const ONBOARDING_STEPS = [
+  'residency', 'restrict', 'military', 'notice', 'salary', 'current_employer', 'excluded', 'apply_consent',
+] as const;
+export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
+export type NoticePeriod = 'immediate' | 'two_weeks' | 'one_month' | 'more';
+
+/** `undefined` = not asked yet; `null` = asked, still unknown (Phase H asks again and blocks allocation). */
+export interface OnboardingAnswers {
+  residency?: { governorate: Governorate | null; metro: Metro | null; text: string } | null;
+  restrictToGovernorate?: boolean | null;
+  militaryStatus?: MilitaryStatus | null;
+  noticePeriod?: NoticePeriod | null;
+  salaryFloorEgp?: number | null;
+  currentEmployer?: string | null;
+  excludedEmployers?: string[] | null;
+}
+
+export interface OnboardingState {
+  step: OnboardingStep;
+  retries: number;
+  answers: OnboardingAnswers;
+}
+
+export interface ConsentSnapshot {
+  version: string;
+  atMs: number;
+  inboundId: string;
+  /** The normalised reply that matched the grammar («موافق», «1») — never free text. */
+  reply: string;
+}
+
+export interface FunnelState {
+  version: typeof FUNNEL_STATE_VERSION;
+  stage: FunnelStage;
+  /** 'human' = a moderator (or the sales flow) has the conversation; Sanad stays silent. */
+  owner: 'sanad' | 'human';
+  /** Staff simulator with built-in fake CVs only: LLM calls use the `public` data class; files are refused. */
+  synthetic: boolean;
+  startedAtMs: number;
+  /** Last genuine customer message (F8 clock). Outbound messages, acks and duplicates never move it. */
+  lastGenuineInboundMs: number | null;
+  /** Consecutive replies the current stage couldn't classify (reset on any recognised reply). */
+  unknownCount: number;
+  /** What Sanad's last question was, when a bare «اه»/«1» depends on it. */
+  awaiting: 'pitch' | null;
+  consent: ConsentSnapshot | null;
+  /** Received but not yet extracted (before consent, or while photos are being collected). */
+  cvParts: CvPart[];
+  /** Latest extraction, with corrections applied. */
+  profile: ExtractedProfile | null;
+  profileConfirmedAtMs: number | null;
+  editRounds: number;
+  preview: { status: 'shown' | 'none' | 'used_before'; atMs: number; vacancyIds: string[] } | null;
+  handoff: { reason: HandoffReason; atMs: number; inboundId: string | null; resumeStage: FunnelStage } | null;
+  paid: { activationId: string; atMs: number; by: string } | null;
+  onboarding: OnboardingState | null;
+  applyConsent: (ConsentSnapshot & { decision: 'granted' | 'refused' }) | null;
+  stoppedAtMs: number | null;
+  erasureRequestedAtMs: number | null;
+}
+
+// ── Inputs and results ───────────────────────────────────────────────────────
+
+export type FunnelInput =
+  | { kind: 'inbound'; message: InboundMessage; /** Transport says the chat started from a CVeeez ad. */ adLead: boolean }
+  /** G1 «تفعيل سند» (in Phase F: the simulator's staff button). Idempotent on `activationId`. */
+  | { kind: 'activated'; activationId: string; by: string; atMs: number }
+  /** «رجّع لسند»: a moderator gives the conversation back. */
+  | { kind: 'returned_to_sanad'; by: string; atMs: number };
+
+export const FUNNEL_EVENT_NAMES = [
+  'started', 'ad_lead', 'routing_asked', 'routed_job', 'routed_cv', 'consent_asked', 'consent_granted',
+  'consent_refused', 'cv_received', 'extraction_failed', 'card_shown', 'card_edited', 'card_confirmed',
+  'preview_shown', 'preview_none', 'preview_used_before', 'pitch_sent', 'subscribe_requested', 'handoff',
+  'returned_to_sanad', 'activated', 'onboarding_done', 'apply_consent_granted', 'apply_consent_refused',
+  'erased', 'stopped',
+] as const;
+export type FunnelEventName = (typeof FUNNEL_EVENT_NAMES)[number];
+
+/** For O7 (F10). `meta` carries ids and codes only — never customer text. */
+export interface FunnelEvent {
+  name: FunnelEventName;
+  atMs: number;
+  meta?: Record<string, string | number | boolean>;
+}
+
+export interface ConsentRecord {
+  kind: 'processing' | 'apply';
+  version: string;
+  decision: 'granted' | 'refused';
+  reply: string;
+  inboundId: string;
+  atMs: number;
+}
+
+/** E3: an idempotent handoff event; Phase E's worker routes it the way sales works today. */
+export interface HandoffEvent {
+  reason: HandoffReason;
+  inboundId: string | null;
+  atMs: number;
+  /** Internal note for the moderator: profile, preview titles, reason. No contacts. */
+  noteAr: string;
+  /** 'high' = the «سند – اشتراك» queue (subscription and payment). */
+  priority: 'normal' | 'high';
+}
+
+export interface OutboundReply {
+  kind: 'text';
+  text: string;
+}
+
+export interface StepResult {
+  state: FunnelState;
+  replies: OutboundReply[];
+  events: FunnelEvent[];
+  consents: ConsentRecord[];
+  handoff: HandoffEvent | null;
+  /** «امسح بياناتي»: the runner revokes the subject's files at once and queues the purge (F8, K4). */
+  erase: boolean;
+  /** Files to purge now, e.g. a CV kept while consent was pending and then refused. */
+  purgeFileIds: string[];
+}
+
+// ── Services the engine calls ────────────────────────────────────────────────
+
+export type ExtractError =
+  | 'not_cv' | 'unreadable' | 'invalid_output' | 'unavailable' | 'budget_exhausted' | 'no_provider';
+export type ExtractOutcome = { ok: true; profile: ExtractedProfile } | { ok: false; error: ExtractError };
+
+export type TranscribeOutcome =
+  | { ok: true; text: string }
+  | { ok: false; error: 'format' | 'too_long' | 'budget_exhausted' | 'unavailable' | 'no_provider' };
+
+export interface PreviewItem {
+  rank: number;
+  vacancyId: string;
+  /** No email, phone, URL or handle (scrubbed). */
+  titleAr: string;
+  /** Scrubbed display name; null when the employer is confidential or unknown. */
+  employerAr: string | null;
+  placeAr: string | null;
+  fresh: boolean;
+  /** email → «هقدّم عليها بنفسي»; kit → «هجهزلك الملف وتدوس تقديم». */
+  channel: 'email' | 'kit';
+  reasonsAr: string[];
+  /** Exactly one item of a preview carries a contact (DECISIONS #26, W14); the others carry none. */
+  contact: { kind: 'url' | 'email'; value: string } | null;
+}
+
+export interface PreviewResult {
+  status: 'shown' | 'none';
+  /** 1–3 items when shown. */
+  items: PreviewItem[];
+  /** Budgeted searches run for missing (role, city) pairs. */
+  searchedPairs: number;
+  /** The free search budget was exhausted (or there is no search key): cached vacancies only. */
+  cacheOnly: boolean;
+}
+export type PreviewOutcome = { ok: true; result: PreviewResult } | { ok: false; error: 'unavailable' };
+
+export interface FunnelServices {
+  /** Peek (no write): 'mine' = this conversation holds the number's claimed attempt. */
+  previewAvailability(): Promise<'available' | 'mine' | 'used'>;
+  /**
+   * Atomic, before every extraction or correction-free re-extraction call: claims the number's one preview
+   * attempt on first use and counts one extraction attempt (≤ 2; a replacement upload ≤ 1).
+   */
+  claimExtraction(opts: { replacement: boolean }): Promise<{ ok: true } | { ok: false; reason: 'used' | 'attempts' | 'replacements' }>;
+  /** Gives an attempt back when no provider ran (budget exhausted before any call). */
+  releaseExtraction(opts: { replacement: boolean }): Promise<void>;
+  transcribe(file: InboundFile, opts: { pool: BudgetPool }): Promise<TranscribeOutcome>;
+  extractCv(parts: CvPart[], opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<ExtractOutcome>;
+  applyCorrection(profile: ExtractedProfile, correction: string, opts: { pool: BudgetPool; dataClass: 'customer' | 'public' }): Promise<ExtractOutcome>;
+  /** Read-only ranking (H1/H2, preview mode); may run budgeted searches for missing pairs. */
+  buildPreview(profile: SanadMatchProfile, opts: { pool: BudgetPool }): Promise<PreviewOutcome>;
+  /** Marks the number's free preview as consumed. */
+  markPreviewUsed(result: { status: 'shown' | 'none'; vacancyIds: string[] }): Promise<void>;
+  /** `sanad_config/funnel.priceTextAr`, or null when the owner hasn't set a price yet. */
+  priceTextAr(): Promise<string | null>;
+  /** Is a moderator on shift now (decides the handoff line, E3)? */
+  moderatorActive(): Promise<boolean>;
+  /** Opaque, stable id for the match profile (no '|'). */
+  profileId(): string;
+}

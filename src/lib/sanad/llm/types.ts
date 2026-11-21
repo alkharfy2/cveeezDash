@@ -32,6 +32,7 @@ export interface SanadStructuredRequest<T> {
   dataClass: SanadDataClass;
   maxTokens?: number;
   images?: { mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; base64: string }[];
+  documents?: { mimeType: 'application/pdf'; base64: string; pages: number }[];
 }
 
 export interface SanadUsage {
@@ -116,11 +117,14 @@ export async function callStructured<T>(
   const usage: SanadUsage[] = [];
   const attempts: SanadAttempt[] = [];
   if ((req.images?.length ?? 0) > 3) return { value: null, usage, attempts, error: 'invalid_request' };
+  if ((req.documents?.length ?? 0) > 1 || req.documents?.some((doc) => !Number.isInteger(doc.pages) || doc.pages < 1 || doc.pages > 4)) {
+    return { value: null, usage, attempts, error: 'invalid_request' };
+  }
   let sawInvalid = false;
   let eligible = 0;
   let budgets = 0;
   for (const p of providers) {
-    const dataClass = req.images?.length ? 'customer' : req.dataClass;
+    const dataClass = req.images?.length || req.documents?.length ? 'customer' : req.dataClass;
     if (providerRefusal(p, dataClass, env)) {
       attempts.push({ provider: p.id, outcome: 'skipped' });
       continue;

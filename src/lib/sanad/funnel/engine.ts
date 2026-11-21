@@ -1,0 +1,423 @@
+import { normalizeLoose } from '../../funnel/arabic';
+import * as copy from './copy';
+import * as grammar from './grammar';
+import * as onboarding from './onboarding';
+import { cardTextAr, handoffNoteAr, toMatchProfile } from './profile';
+import {
+  APPLY_CONSENT_VERSION, CONSENT_NOTICE_VERSION, FUNNEL_LIMITS, FUNNEL_STATE_VERSION,
+  type CvPart, type ExtractOutcome, type FunnelEventName, type FunnelInput, type FunnelServices,
+  type FunnelStage, type FunnelState, type HandoffReason, type InboundMessage, type StepResult,
+} from './types';
+
+export function initialFunnelState(opts: { nowMs: number; synthetic?: boolean }): FunnelState {
+  return {
+    version: FUNNEL_STATE_VERSION, stage: 'new', owner: 'sanad', synthetic: opts.synthetic ?? false,
+    startedAtMs: opts.nowMs, lastGenuineInboundMs: null, unknownCount: 0, awaiting: null,
+    consent: null, cvParts: [], profile: null, profileConfirmedAtMs: null, editRounds: 0, preview: null,
+    handoff: null, paid: null, onboarding: null, applyConsent: null, stoppedAtMs: null, erasureRequestedAtMs: null,
+  };
+}
+
+/** Catch only the invocation boundary: engine/programming errors must still surface. */
+async function service<T>(call: () => T | Promise<T>, unavailable: T): Promise<T> {
+  try { return await call(); } catch { return unavailable; }
+}
+const unavailable = { ok: false, error: 'unavailable' } as const;
+
+export async function step(state: FunnelState, input: FunnelInput, services: FunnelServices): Promise<StepResult> {
+  const result: StepResult = {
+    state: structuredClone(state), replies: [], events: [], consents: [], handoff: null, erase: false, purgeFileIds: [],
+  };
+  let s = result.state;
+  const message = input.kind === 'inbound' ? input.message : null;
+  const now = input.kind === 'inbound' ? input.message.atMs : input.atMs;
+  const inboundId = message?.id ?? null;
+  const pool = s.paid ? 'paid' : 'free';
+  const dataClass = s.synthetic ? 'public' : 'customer';
+  const reply = (text: string): void => { if (text) result.replies.push({ kind: 'text', text }); };
+  const event = (name: FunnelEventName, meta?: Record<string, string | number | boolean>): void => {
+    result.events.push({ name, atMs: now, ...(meta ? { meta } : {}) });
+  };
+  const go = (stage: FunnelStage): void => { s.stage = stage; s.unknownCount = 0; };
+  const purgePending = (): void => {
+    result.purgeFileIds.push(...s.cvParts.flatMap((part) => part.fileId ? [part.fileId] : []));
+    result.purgeFileIds = [...new Set(result.purgeFileIds)];
+    s.cvParts = [];
+  };
+  async function handoff(reason: HandoffReason): Promise<void> {
+    const resumeStage = s.stage;
+    s.owner = 'human';
+    s.unknownCount = 0;
+    s.handoff = { reason, atMs: now, inboundId, resumeStage };
+    if (copy.CV_HANDOFF_REASONS.includes(reason)) purgePending();
+    // Ad leads need no shift lookup and produce no customer message.
+    const onShift = reason === 'ad_lead' ? false : await service(() => services.moderatorActive(), false);
+    reply(copy.handoffLineAr(reason, onShift));
+    result.handoff = {
+      reason, inboundId, atMs: now, noteAr: handoffNoteAr(s, reason),
+      priority: copy.HIGH_PRIORITY_REASONS.includes(reason) ? 'high' : 'normal',
+    };
+    event('handoff', { reason });
+    if (copy.CV_HANDOFF_REASONS.includes(reason)) event('routed_cv');
+    if (reason === 'subscribe') event('subscribe_requested');
+  }
+  async function unknown(prompt: string): Promise<void> {
+    s.unknownCount += 1;
+    if (s.unknownCount >= FUNNEL_LIMITS.unknownBeforeHandoff) await handoff('unclassified');
+    else reply(prompt);
+  }
+  function toConsent(): void {
+    go('consent');
+    event('routed_job'); event('consent_asked'); reply(copy.CONSENT_NOTICE_V1);
+  }
+  function usedPreview(): void {
+    s.preview = { status: 'used_before', atMs: now, vacancyIds: [] };
+    go('paywall'); s.awaiting = 'pitch';
+    reply(copy.PREVIEW_USED_BEFORE + '\n' + copy.PITCH);
+    event('preview_used_before'); event('pitch_sent');
+  }
+  async function route(intent: grammar.RoutingIntent | null): Promise<boolean> {
+    if (intent === null) return false;
+    s.unknownCount = 0;
+    if (intent === 'job') toConsent();
+    else await handoff(intent === 'cv' ? 'cv_request' : intent === 'price' ? 'price_cv' : intent);
+    return true;
+  }
+
+  /** Returns a part without appending it; callers decide whether it replaces prior uploads. */
+  function acceptFile(m: InboundMessage): CvPart | null {
+    if (s.synthetic) { reply(copy.FILE_UNSUPPORTED); return null; }
+    const file = m.file;
+    if (!file) { reply(copy.FILE_UNREADABLE); return null; }
+    if (m.kind === 'pdf') {
+      if (file.bytes > FUNNEL_LIMITS.pdfMaxBytes) { reply(copy.PDF_TOO_BIG); return null; }
+      if (file.pages == null) { reply(copy.FILE_UNREADABLE); return null; }
+      if (file.pages > FUNNEL_LIMITS.pdfMaxPages) { reply(copy.PDF_TOO_MANY_PAGES); return null; }
+    } else {
+      if (file.bytes > FUNNEL_LIMITS.imageMaxBytes) { reply(copy.IMAGE_TOO_BIG); return null; }
+      if (s.cvParts.filter((part) => part.kind === 'image').length >= FUNNEL_LIMITS.maxPhotos) return null;
+    }
+    s.unknownCount = 0;
+    return {
+      kind: m.kind === 'pdf' ? 'pdf' : 'image', fileId: file.fileId, text: null,
+      mimeType: file.mimeType, bytes: file.bytes, pages: m.kind === 'pdf' ? file.pages ?? null : null,
+      inboundId: m.id, atMs: m.atMs,
+    };
+  }
+  function textPart(text: string, kind: 'text' | 'voice_transcript'): CvPart {
+    return { kind, text: text.slice(0, FUNNEL_LIMITS.maxCvTextChars), fileId: null, mimeType: null,
+      bytes: 0, pages: null, inboundId: inboundId!, atMs: now };
+  }
+  async function transcribeVoice(m: InboundMessage): Promise<string | null> {
+    if (s.synthetic) { reply(copy.WRITE_PLEASE); return null; }
+    if (!s.consent) { reply(copy.CONSENT_REASK); return null; }
+    if (!m.file || m.file.durationBoundSec == null) { reply(copy.VOICE_FORMAT); return null; }
+    if (m.file.durationBoundSec > FUNNEL_LIMITS.voiceMaxSeconds) { reply(copy.VOICE_TOO_LONG); return null; }
+    const r = await service(() => services.transcribe(m.file!, { pool }), unavailable);
+    if (r.ok) { s.unknownCount = 0; return r.text; }
+    reply(r.error === 'budget_exhausted' && !s.paid ? copy.FREE_BUSY : copy.VOICE_FAILED);
+    return null;
+  }
+  async function extractionFailed(error: string): Promise<void> {
+    event('extraction_failed', { error }); await handoff('extraction_failed');
+  }
+  async function runExtraction(replacement: boolean): Promise<void> {
+    if (!s.consent) { toConsent(); return; }
+    event('cv_received', { parts: s.cvParts.length });
+    const claim = await service(() => services.claimExtraction({ replacement }), null);
+    if (!claim) { await extractionFailed('unavailable'); return; }
+    if (!claim.ok) {
+      if (claim.reason === 'used') usedPreview();
+      else if (s.profile) { reply(copy.ATTEMPTS_USED + '\n' + cardTextAr(s.profile)); go('card'); }
+      else await extractionFailed(claim.reason);
+      return;
+    }
+    let r: ExtractOutcome = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
+    let releasedReplacement = replacement;
+    if (!r.ok && ['invalid_output', 'unavailable', 'no_provider'].includes(r.error)) {
+      const retry = await service(() => services.claimExtraction({ replacement: false }), null);
+      if (!retry?.ok) { await extractionFailed(r.error); return; }
+      releasedReplacement = false;
+      r = await service(() => services.extractCv(s.cvParts, { pool, dataClass }), unavailable);
+      if (!r.ok) { await extractionFailed(r.error); return; }
+    }
+    if (!r.ok) {
+      if (r.error === 'budget_exhausted') {
+        await service(() => services.releaseExtraction({ replacement: releasedReplacement }), undefined);
+        reply(copy.FREE_BUSY); go('collecting');
+      } else if (r.error === 'not_cv' || r.error === 'unreadable') {
+        reply(r.error === 'not_cv' ? copy.NOT_CV : copy.FILE_UNREADABLE);
+        s.cvParts = []; go('awaiting_cv'); event('extraction_failed', { error: r.error });
+      } else await extractionFailed(r.error);
+      return;
+    }
+    s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null;
+    if (s.profile.track === null || !s.profile.roleIds.length) { await handoff('no_track'); return; }
+    s.cvParts = []; reply(cardTextAr(s.profile)); go('card'); event('card_shown');
+  }
+  async function afterConsent(): Promise<void> {
+    const availability = await service(() => services.previewAvailability(), null);
+    if (availability === null) { await extractionFailed('unavailable'); return; }
+    if (availability === 'used') usedPreview();
+    else if (s.cvParts.length) await runExtraction(false);
+    else { reply(copy.ASK_CV); go('awaiting_cv'); }
+  }
+  async function grantProcessing(text: string): Promise<void> {
+    const snapshot = { version: CONSENT_NOTICE_VERSION, atMs: now, inboundId: inboundId!, reply: normalizeLoose(text).slice(0, 40) };
+    s.consent = snapshot; s.unknownCount = 0;
+    result.consents.push({ ...snapshot, kind: 'processing', decision: 'granted' });
+    event('consent_granted'); await afterConsent();
+  }
+  async function applyEdit(text: string): Promise<void> {
+    if (!s.profile) return;
+    if (!s.consent) { toConsent(); return; }
+    if (s.editRounds >= FUNNEL_LIMITS.maxEditRounds) { await handoff('edit_rounds'); return; }
+    s.unknownCount = 0; s.editRounds += 1;
+    const r = await service(() => services.applyCorrection(s.profile!, text.slice(0, FUNNEL_LIMITS.maxCorrectionChars), { pool, dataClass }), unavailable);
+    if (r.ok) {
+      s.profile = structuredClone(r.profile); s.profileConfirmedAtMs = null;
+      if (s.profile.track === null || !s.profile.roleIds.length) { await handoff('no_track'); return; }
+      reply(cardTextAr(s.profile)); go('card'); event('card_edited');
+    } else if (r.error === 'budget_exhausted') { s.editRounds -= 1; reply(copy.FREE_BUSY); }
+    else { reply(copy.EDIT_FAILED); go('editing'); }
+  }
+  async function confirmCard(): Promise<void> {
+    if (!s.profile) return;
+    s.profile.facts = s.profile.facts.map((fact) => ({ ...fact, confirmed: true }));
+    s.profileConfirmedAtMs = now; s.unknownCount = 0; event('card_confirmed');
+    const id = await service(() => services.profileId(), null);
+    if (id === null) { await handoff('preview_failed'); return; }
+    const mp = toMatchProfile(s, id);
+    if (!mp) { await handoff('no_track'); return; }
+    const p = await service(() => services.buildPreview(mp, { pool }), unavailable);
+    if (!p.ok) { await handoff('preview_failed'); return; }
+    const vacancyIds = p.result.items.map((item) => item.vacancyId);
+    const marked = await service(async () => {
+      await services.markPreviewUsed({ status: p.result.status, vacancyIds }); return true;
+    }, false);
+    if (!marked) { await handoff('preview_failed'); return; }
+    s.preview = { status: p.result.status, atMs: now, vacancyIds };
+    reply(copy.previewMessageAr(p.result)); reply(copy.PITCH); go('paywall'); s.awaiting = 'pitch';
+    if (p.result.status === 'shown') event('preview_shown', { count: p.result.items.length });
+    else event('preview_none');
+    event('pitch_sent');
+  }
+  async function receiveCv(m: InboundMessage, replacement: boolean): Promise<void> {
+    if (m.kind === 'pdf' || m.kind === 'image') {
+      const part = acceptFile(m);
+      if (!part) return;
+      if (m.kind === 'pdf') { s.cvParts = [part]; await runExtraction(replacement); }
+      else {
+        // A first replacement photo begins a fresh collection, subsequent ones append.
+        s.cvParts = replacement && s.stage !== 'collecting' ? [part] : [...s.cvParts, part];
+        if (s.cvParts.filter((p) => p.kind === 'image').length >= FUNNEL_LIMITS.maxPhotos) await runExtraction(replacement);
+        else { reply(copy.PHOTO_ACK); go('collecting'); }
+      }
+    } else if (m.kind === 'voice') {
+      const text = await transcribeVoice(m);
+      if (text !== null) { s.cvParts.push(textPart(text, 'voice_transcript')); await runExtraction(replacement); }
+    }
+  }
+
+  function startOnboarding(): void {
+    const first = onboarding.firstStep(s);
+    if (!first) return;
+    s.onboarding = { step: first, retries: 0, answers: onboarding.skippedAnswers(s) };
+    go('onboarding'); reply(onboarding.questionFor(first));
+  }
+  async function onboardingAnswer(text: string): Promise<void> {
+    const o = s.onboarding;
+    if (!o) return;
+    const current = o.step;
+    const parsed = current === 'residency' ? onboarding.parseResidency(text)
+      : current === 'restrict' ? onboarding.parseRestrict(text)
+      : current === 'military' ? onboarding.parseMilitary(text)
+      : current === 'notice' ? onboarding.parseNotice(text)
+      : current === 'salary' ? onboarding.parseSalary(text)
+      : current === 'current_employer' ? onboarding.parseCurrentEmployer(text)
+      : current === 'excluded' ? onboarding.parseExcluded(text) : onboarding.parseApplyConsent(text);
+    if (!parsed.ok && o.retries < FUNNEL_LIMITS.onboardingRetries) {
+      o.retries += 1; reply(copy.ONBOARDING_REASK_PREFIX + onboarding.questionFor(current)); return;
+    }
+    s.unknownCount = 0; o.retries = 0;
+    if (current === 'apply_consent') {
+      const decision = parsed.ok && parsed.value === 'granted' ? 'granted' : 'refused';
+      const snapshot = {
+        version: APPLY_CONSENT_VERSION, atMs: now, inboundId: inboundId!,
+        // An unparseable reply is not retained as raw customer text.
+        reply: parsed.ok ? normalizeLoose(text).slice(0, 40) : '', decision,
+      } as const;
+      s.applyConsent = snapshot;
+      result.consents.push({ ...snapshot, kind: 'apply' });
+      event(decision === 'granted' ? 'apply_consent_granted' : 'apply_consent_refused'); event('onboarding_done');
+      reply(decision === 'granted' ? copy.ONBOARDING_DONE : copy.ONBOARDING_DONE_NO_APPLY); go('active'); return;
+    }
+    const key = { residency: 'residency', restrict: 'restrictToGovernorate', military: 'militaryStatus',
+      notice: 'noticePeriod', salary: 'salaryFloorEgp', current_employer: 'currentEmployer', excluded: 'excludedEmployers' }[current];
+    o.answers = { ...o.answers, [key]: parsed.ok ? parsed.value : null };
+    o.answers = onboarding.skippedAnswers(s);
+    const next = onboarding.nextStep(s, current);
+    if (next) { o.step = next; reply(onboarding.questionFor(next)); }
+  }
+
+  if (input.kind === 'activated') {
+    if (s.paid || s.stage === 'erased' || s.stage === 'stopped') return result;
+    s.paid = { activationId: input.activationId, atMs: now, by: input.by };
+    s.owner = 'sanad'; s.handoff = null; s.awaiting = null; s.unknownCount = 0;
+    event('activated'); reply(copy.ACTIVATED); startOnboarding(); return result;
+  }
+  if (input.kind === 'returned_to_sanad') {
+    if (s.owner !== 'human') return result;
+    const resume = s.handoff?.resumeStage ?? s.stage;
+    s.owner = 'sanad'; s.handoff = null; s.unknownCount = 0; s.awaiting = null; event('returned_to_sanad');
+    if (s.paid) {
+      if (resume === 'active' || s.stage === 'active') go('active');
+      else if (s.onboarding) { go('onboarding'); reply(onboarding.questionFor(s.onboarding.step)); }
+      else startOnboarding();
+    } else if (s.preview) { go('paywall'); reply(copy.PAYWALL_MENU); }
+    else if (resume === 'new' || resume === 'routing') { go('routing'); reply(copy.ROUTING_QUESTION); }
+    else if (resume === 'consent') { go('consent'); reply(copy.CONSENT_NOTICE_V1); }
+    else if (resume === 'card' || resume === 'editing') {
+      if (s.profile) { go('card'); reply(cardTextAr(s.profile)); }
+      else { go('awaiting_cv'); reply(copy.ASK_CV); }
+    } else if (resume === 'awaiting_cv' || resume === 'collecting') { go('awaiting_cv'); reply(copy.ASK_CV); }
+    return result;
+  }
+
+  const m = input.message;
+  s.lastGenuineInboundMs = m.atMs;
+  if (grammar.isErasureRequest(m.text)) {
+    purgePending();
+    Object.assign(s, { stage: 'erased', erasureRequestedAtMs: now, owner: 'sanad', handoff: null,
+      profile: null, profileConfirmedAtMs: null, editRounds: 0, onboarding: null, unknownCount: 0, awaiting: null });
+    result.erase = true; reply(copy.ERASED); event('erased'); return result;
+  }
+  if (grammar.isStopRequest(m.text)) {
+    if (s.stage !== 'stopped') reply(copy.STOPPED);
+    go('stopped'); s.stoppedAtMs = now; s.awaiting = null; event('stopped'); return result;
+  }
+  if (s.stage === 'stopped') return result;
+  if (s.stage === 'erased') {
+    s = result.state = { ...initialFunnelState({ nowMs: now, synthetic: s.synthetic }),
+      lastGenuineInboundMs: m.atMs, preview: s.preview, erasureRequestedAtMs: s.erasureRequestedAtMs };
+    if (grammar.isCourtesy(m.text)) return result;
+  }
+  if (s.owner === 'human') return result;
+
+  switch (s.stage) {
+    case 'new': {
+      if (input.adLead) { await handoff('ad_lead'); event('ad_lead'); break; }
+      event('started');
+      if (m.kind === 'text' && await route(grammar.routingIntent(m.text))) break;
+      if (m.kind === 'voice') reply(copy.WRITE_PLEASE + '\n' + copy.ROUTING_QUESTION);
+      else {
+        if (m.kind === 'pdf' || m.kind === 'image') {
+          const part = acceptFile(m); if (!part) break; s.cvParts.push(part);
+        }
+        reply(copy.ROUTING_QUESTION);
+      }
+      go('routing');
+      if (m.kind !== 'file' && m.kind !== 'other') event('routing_asked');
+      break;
+    }
+    case 'routing': {
+      if (m.kind === 'text') {
+        const choice = grammar.menuChoice(m.text);
+        if (choice === 1) toConsent();
+        else if (choice === 2) await handoff('cv_request');
+        else if (!await route(grammar.routingIntent(m.text))) await unknown(copy.ROUTING_REASK);
+      } else if (m.kind === 'pdf' || m.kind === 'image') {
+        const part = acceptFile(m); if (!part) break; s.cvParts.push(part);
+        reply(copy.ROUTING_REASK);
+      } else await unknown(m.kind === 'voice' ? copy.WRITE_PLEASE : copy.ROUTING_REASK);
+      break;
+    }
+    case 'consent': {
+      const decision = m.kind === 'text' ? grammar.yesNo(m.text) : null;
+      if (decision === 'yes') await grantProcessing(m.text);
+      else if (decision === 'no') {
+        result.consents.push({ kind: 'processing', version: CONSENT_NOTICE_VERSION, decision: 'refused',
+          reply: normalizeLoose(m.text).slice(0, 40), inboundId: m.id, atMs: now });
+        event('consent_refused'); reply(copy.CONSENT_REFUSED); go('refused'); purgePending();
+      } else if (m.kind === 'pdf' || m.kind === 'image') {
+        const part = acceptFile(m); if (!part) break; s.cvParts.push(part);
+        reply(copy.CONSENT_FILE_WAITING);
+      } else if (m.kind === 'voice') reply(copy.CONSENT_REASK);
+      else await unknown(copy.CONSENT_REASK);
+      break;
+    }
+    case 'refused':
+      if (m.kind === 'text' && grammar.yesNo(m.text) === 'yes') await grantProcessing(m.text);
+      else { if (s.unknownCount === 0) reply(copy.REFUSED_HINT); s.unknownCount += 1; }
+      break;
+    case 'awaiting_cv': {
+      if (m.kind === 'text') {
+        const intent = grammar.routingIntent(m.text);
+        if (intent && ['cv', 'no_cv', 'mixed', 'both'].includes(intent)) await route(intent);
+        else if (m.text.trim().length >= FUNNEL_LIMITS.minCvTextChars) {
+          s.cvParts.push(textPart(m.text.trim(), 'text')); await runExtraction(false);
+        } else await unknown(copy.ASK_CV_REASK);
+      } else if (['pdf', 'image', 'voice'].includes(m.kind)) await receiveCv(m, false);
+      else if (m.kind === 'file') reply(copy.FILE_UNSUPPORTED);
+      else await unknown(copy.ASK_CV_REASK);
+      break;
+    }
+    case 'collecting': {
+      const replacement = s.profile !== null;
+      if (['pdf', 'image', 'voice'].includes(m.kind)) await receiveCv(m, replacement);
+      else if (m.kind === 'text' && grammar.collectDone(m.text)) await runExtraction(replacement);
+      else if (m.kind === 'text' && m.text.trim().length >= FUNNEL_LIMITS.minCvTextChars) {
+        s.cvParts.push(textPart(m.text.trim(), 'text')); await runExtraction(replacement);
+      } else {
+        s.unknownCount += 1;
+        if (s.unknownCount >= FUNNEL_LIMITS.unknownBeforeHandoff) await runExtraction(replacement);
+        else reply(copy.COLLECT_HINT);
+      }
+      break;
+    }
+    case 'card':
+    case 'editing': {
+      if (m.kind === 'pdf' || m.kind === 'image') { await receiveCv(m, true); break; }
+      const text = m.kind === 'voice' ? await transcribeVoice(m) : m.kind === 'text' ? m.text.trim() : null;
+      if (!text) break;
+      const action = grammar.cardReply(text);
+      if (action === 'confirm') await confirmCard();
+      else if (action === 'edit' && s.stage === 'card') {
+        if (s.editRounds >= FUNNEL_LIMITS.maxEditRounds) await handoff('edit_rounds');
+        else { reply(copy.EDIT_ASK); go('editing'); }
+      } else await applyEdit(text);
+      break;
+    }
+    case 'paywall': {
+      if (['pdf', 'image', 'voice', 'file'].includes(m.kind)) { s.awaiting = null; await handoff('paywall_media'); break; }
+      if (m.kind !== 'text') break;
+      if (s.awaiting === 'pitch' && (grammar.yesNo(m.text) === 'yes' || grammar.menuChoice(m.text) === 1)) {
+        s.awaiting = null; await handoff('subscribe'); break;
+      }
+      s.awaiting = null;
+      const intent = grammar.paywallIntent(m.text);
+      if (intent) s.unknownCount = 0;
+      if (intent === 'payment' || intent === 'subscribe') await handoff(intent);
+      else if (intent === 'price') {
+        const price = await service(() => services.priceTextAr(), null);
+        if (price) reply(price + '\n' + copy.SUBSCRIBE_PROMPT); else await handoff('price');
+      } else if (intent === 'how') { reply(copy.HOW_IT_WORKS); s.awaiting = 'pitch'; }
+      else if (intent !== 'courtesy') await unknown(copy.PAYWALL_MENU);
+      break;
+    }
+    case 'onboarding': {
+      if (!s.onboarding) break;
+      if (m.kind === 'text') await onboardingAnswer(m.text);
+      else if (m.kind === 'voice') { const text = await transcribeVoice(m); if (text !== null) await onboardingAnswer(text); }
+      else reply(copy.ONBOARDING_REASK_PREFIX + onboarding.questionFor(s.onboarding.step));
+      break;
+    }
+    case 'active':
+      if (m.kind !== 'text') break;
+      if (['payment', 'subscribe'].includes(grammar.paywallIntent(m.text) ?? '')) await handoff('payment');
+      else if (grammar.isCourtesy(m.text)) break;
+      else if (s.unknownCount === 0) { reply(copy.ACTIVE_ACK); s.unknownCount = 1; }
+      break;
+  }
+  return result;
+}
