@@ -1,0 +1,155 @@
+/**
+ * B0 — spend guard (PLAN.md v1.4 S7, B0; reviews R7, H3, X2, W10, W12).
+ *
+ * Every billable attempt — an LLM call or a page of job search — RESERVES its worst-case cost before
+ * it runs and SETTLES once after. One ledger document per API per billing period; reservations are
+ * sub-documents keyed by attempt id, so a retried settle is a no-op.
+ *
+ *   • hard cap per API per period (LLM: 30 USD/month, DECISIONS #14; search: the provider plan)
+ *   • two pools inside the cap: `free` (the non-buyer funnel) and `paid` (subscribers + supply), so free
+ *     previews can never starve paying customers
+ *   • an ambiguous attempt keeps its reservation (settle without usage = spend the reserved amount)
+ *   • unknown bounds fail closed — a reservation needs a finite positive amount
+ *
+ * Amounts are integers in the API's unit: micro-USD for LLMs, requests for search.
+ */
+import type { Firestore } from 'firebase-admin/firestore';
+import { businessYmd } from '@/lib/tz';
+
+export type BudgetApi = 'llm' | 'jsearch' | 'serpapi' | 'apify';
+export type BudgetPool = 'free' | 'paid';
+
+export interface BudgetCaps {
+  /** Hard cap for the whole period. */
+  total: number;
+  /** Ceiling for the `free` pool inside the total. `paid` may use whatever remains of the total. */
+  freePool: number;
+  /** Billing period starts on this day of the month (Cairo). JSearch's free plan renews on the 21st. */
+  anchorDay: number;
+}
+
+export const DEFAULT_CAPS: Record<BudgetApi, BudgetCaps> = {
+  llm: { total: 30_000_000, freePool: 10_000_000, anchorDay: 1 }, // 30 USD, 10 USD for previews
+  jsearch: { total: 200, freePool: 60, anchorDay: 21 }, // free plan; 30% for previews
+  serpapi: { total: 250, freePool: 75, anchorDay: 1 },
+  apify: { total: 0, freePool: 0, anchorDay: 1 }, // off until B9 shows a gap (B8)
+};
+
+export interface LedgerState {
+  /** Reserved and not yet settled. */
+  reserved: number;
+  /** Settled spend. */
+  spent: number;
+  /** reserved + spent inside the free pool. */
+  freeUsed: number;
+}
+
+export const EMPTY_LEDGER: LedgerState = { reserved: 0, spent: 0, freeUsed: 0 };
+
+export type ReserveDenial = 'invalid_amount' | 'total_cap' | 'free_pool_cap' | 'api_off';
+
+export interface ReserveDecision {
+  ok: boolean;
+  reason?: ReserveDenial;
+  next?: LedgerState;
+  /** Share of the total used after this reservation: 0.5 / 0.8 crossings trigger admin alerts. */
+  usedShare?: number;
+}
+
+/** Pure rule — tested without Firestore. */
+export function evaluateReserve(state: LedgerState, amount: number, pool: BudgetPool, caps: BudgetCaps): ReserveDecision {
+  if (!Number.isFinite(amount) || !Number.isInteger(amount) || amount <= 0) return { ok: false, reason: 'invalid_amount' };
+  if (caps.total <= 0) return { ok: false, reason: 'api_off' };
+  const used = state.reserved + state.spent;
+  if (used + amount > caps.total) return { ok: false, reason: 'total_cap' };
+  if (pool === 'free' && state.freeUsed + amount > caps.freePool) return { ok: false, reason: 'free_pool_cap' };
+  const next: LedgerState = {
+    reserved: state.reserved + amount,
+    spent: state.spent,
+    freeUsed: state.freeUsed + (pool === 'free' ? amount : 0),
+  };
+  return { ok: true, next, usedShare: (next.reserved + next.spent) / caps.total };
+}
+
+/**
+ * Pure settle: move a reservation to spent. `actual` null = ambiguous → the whole reservation is spent.
+ * Actual spend above the reservation is recorded as-is (the cap was the worst case we could know).
+ */
+export function evaluateSettle(state: LedgerState, reservedAmount: number, pool: BudgetPool, actual: number | null): LedgerState {
+  const spentNow = actual === null || !Number.isFinite(actual) || actual < 0 ? reservedAmount : Math.round(actual);
+  return {
+    reserved: Math.max(0, state.reserved - reservedAmount),
+    spent: state.spent + spentNow,
+    freeUsed: pool === 'free' ? Math.max(0, state.freeUsed - reservedAmount + spentNow) : state.freeUsed,
+  };
+}
+
+/** Billing period id like "2026-11-21" (the anchor day of the period containing `nowMs`, Cairo). */
+export function periodKey(nowMs: number, anchorDay: number): string {
+  const [y, m, d] = businessYmd(nowMs).split('-').map(Number);
+  let py = y;
+  let pm = m;
+  if (d < anchorDay) {
+    pm -= 1;
+    if (pm === 0) { pm = 12; py -= 1; }
+  }
+  return `${py}-${String(pm).padStart(2, '0')}-${String(anchorDay).padStart(2, '0')}`;
+}
+
+export const LEDGER_COLLECTION = 'sanad_budget';
+
+export interface ReserveRequest {
+  api: BudgetApi;
+  pool: BudgetPool;
+  amount: number;
+  /** Unique per attempt — a retry or fallback is a NEW attempt and reserves again. */
+  attemptId: string;
+  caps?: BudgetCaps;
+  nowMs?: number;
+}
+
+/** Atomically reserve. Never throws: a Firestore failure is a denial (fail closed). */
+export async function reserveBudget(db: Firestore, req: ReserveRequest): Promise<ReserveDecision & { period?: string }> {
+  const caps = req.caps ?? DEFAULT_CAPS[req.api];
+  const period = periodKey(req.nowMs ?? Date.now(), caps.anchorDay);
+  const ref = db.doc(`${LEDGER_COLLECTION}/${req.api}_${period}`);
+  const resRef = ref.collection('reservations').doc(req.attemptId);
+  try {
+    return await db.runTransaction(async (tx) => {
+      const [snap, existing] = await Promise.all([tx.get(ref), tx.get(resRef)]);
+      if (existing.exists) return { ok: false, reason: 'invalid_amount' as const, period }; // attempt ids are single-use
+      const state: LedgerState = snap.exists ? { ...EMPTY_LEDGER, ...(snap.data() as Partial<LedgerState>) } : EMPTY_LEDGER;
+      const decision = evaluateReserve(state, req.amount, req.pool, caps);
+      if (!decision.ok || !decision.next) return { ...decision, period };
+      tx.set(ref, { ...decision.next, total: caps.total, freePool: caps.freePool, updatedAt: new Date() }, { merge: true });
+      tx.set(resRef, { amount: req.amount, pool: req.pool, state: 'reserved', at: new Date() });
+      return { ...decision, period };
+    });
+  } catch (err) {
+    console.error('[sanad-budget] reserve failed — denying', err instanceof Error ? err.message : err);
+    return { ok: false, reason: 'total_cap', period };
+  }
+}
+
+/** Settle once. Repeating it is a no-op. `actual` null = ambiguous (keep the whole reservation as spent). */
+export async function settleBudget(
+  db: Firestore,
+  req: { api: BudgetApi; period: string; attemptId: string; actual: number | null },
+): Promise<boolean> {
+  const ref = db.doc(`${LEDGER_COLLECTION}/${req.api}_${req.period}`);
+  const resRef = ref.collection('reservations').doc(req.attemptId);
+  try {
+    return await db.runTransaction(async (tx) => {
+      const [snap, res] = await Promise.all([tx.get(ref), tx.get(resRef)]);
+      if (!res.exists || res.data()!.state !== 'reserved') return false;
+      const { amount, pool } = res.data() as { amount: number; pool: BudgetPool };
+      const state: LedgerState = snap.exists ? { ...EMPTY_LEDGER, ...(snap.data() as Partial<LedgerState>) } : EMPTY_LEDGER;
+      tx.set(ref, { ...evaluateSettle(state, amount, pool, req.actual), updatedAt: new Date() }, { merge: true });
+      tx.update(resRef, { state: 'settled', actual: req.actual, settledAt: new Date() });
+      return true;
+    });
+  } catch (err) {
+    console.error('[sanad-budget] settle failed', err instanceof Error ? err.message : err);
+    return false;
+  }
+}
