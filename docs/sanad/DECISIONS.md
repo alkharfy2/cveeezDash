@@ -155,6 +155,8 @@ The owner proposed running Sanad on the dashboard's existing WhatsApp instead of
 
 | 32 | Guarantee by track | **Engineers:** the brief's guarantee stays, 30 Gmail applications in 30 days or the plan is extended; kits don't count. **Accountants:** a separate guarantee, «30 وظيفة مناسبة بملف مفصّل لكل واحدة», which counts delivered kits that passed the validator plus successful email sends, **possibly at a different price**. The accountant price is open, and the owner sets it before sale. |
 
+| 33 | Phase B code review | **Closed by the owner after 4 Codex rounds and 1 Gemini round** («الحالات النادره فكك منها»). <br>• **Findings:** 27, then 13, then 3, then 2. Every critical and major one was fixed and has a test. <br>• **Deferred:** the remaining rare cases and the limits listed in `PLAN.md` §9 are closed before allocation (Phase H). <br>• **Go-live:** the daily dry collection is enabled on production, as the owner approved. |
+
 **Engineering consequences** (Claude, from the code, 2026-11-21):
 - **One shared send counter:** gateway sends share one per-number daily counter (`claimNumberSendSlot`, 80 a day), which the AI and campaigns already share. Sanad's replies and digests claim from the same counter, under a Sanad sub-cap.
 - **Sales AI stays silent:** the sales AI already skips conversations marked `escalated`, `optedOut` or `aiPaused` (`gateway-ai.ts:292`). A Sanad-owned conversation must be skipped the same way by the AI draft and by heat classification. Classification calls an LLM on the text.

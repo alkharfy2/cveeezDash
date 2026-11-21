@@ -76,8 +76,9 @@ export async function buildSupplyReport(db: Firestore, nowMs: number, limit = 30
 
   // Every vacancy record is one supply unit — the store already keeps recruitment rounds apart, and the
   // report never re-merges them (B3-R2). The only folding: a record under an ABSORBED employer joins the
-  // canonical employer's record of the same role/place/seniority whose round began within 30 days of its
-  // own (consecutive rounds of one employer always start more than 30 days apart).
+  // nearest record of the CANONICAL employer itself (never another absorbed record — B4-R2) with the same
+  // role/place/seniority whose round was created within 30 days of its own. Rounds of one employer are
+  // created more than 30 days apart, so two real rounds can't both match.
   type Unit = { key: string; roleId: string; metro: string | null; governorate: string | null; seniority: string; earliestMs: number | null; firstMs: number; email: boolean; kit: boolean };
   const units: Unit[] = [];
   const strays: Unit[] = [];
@@ -90,16 +91,19 @@ export async function buildSupplyReport(db: Firestore, nowMs: number, limit = 30
     if (!v.roleId || (v.metro == null && v.governorate == null)) continue;
     const owner = String(v.employerId);
     const earliest = typeof v.earliestMs === 'number' ? v.earliestMs : null;
-    const created = v.createdAt?.toMillis?.() ?? earliest ?? v.lastSeenMs;
+    // Round start = when the vacancy record was created (not the publication date, which can be older).
+    const created = v.createdAt?.toMillis?.() ?? v.lastSeenMs;
     const unit: Unit = {
       key: `${canonical(owner)}|${v.roleId}|${v.governorate ?? v.metro}|${v.titleSeniority ?? 'any'}`,
       roleId: v.roleId, metro: v.metro ?? null, governorate: v.governorate ?? null, seniority: v.seniority ?? 'unspecified',
-      earliestMs: earliest, firstMs: Math.min(created, earliest ?? created), email: Boolean(v.eligibleEmail), kit: Boolean(v.eligibleKit),
+      earliestMs: earliest, firstMs: created, email: Boolean(v.eligibleEmail), kit: Boolean(v.eligibleKit),
     };
     (merged.has(owner) ? strays : units).push(unit);
   }
+  const targets = [...units]; // canonical-employer records only
   for (const s of strays) {
-    const twin = units.find((u) => u.key === s.key && Math.abs(u.firstMs - s.firstMs) <= WINDOW);
+    const candidates = targets.filter((u) => u.key === s.key && Math.abs(u.firstMs - s.firstMs) < WINDOW);
+    const twin = candidates.sort((a, b) => Math.abs(a.firstMs - s.firstMs) - Math.abs(b.firstMs - s.firstMs))[0];
     if (!twin) { units.push(s); continue; }
     const dates = [twin.earliestMs, s.earliestMs].filter((x): x is number => x !== null);
     twin.earliestMs = dates.length ? Math.min(...dates) : null;

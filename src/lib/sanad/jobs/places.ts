@@ -94,6 +94,8 @@ const STREET_BEFORE = new Set(['شارع', 'ميدان', 'برج', 'كورنيش
 const STREET_AFTER = new Set(['square', 'sq', 'street', 'st', 'road', 'rd', 'tower', 'mall', 'compound']);
 const EXPERIENCE_WORDS = new Set(['خبره', 'خبرات', 'سابقه', 'experience', 'exp', 'worked']);
 const WORKPLACE_WORDS = new Set(['للعمل', 'العمل', 'عمل', 'work', 'working', 'based', 'location', 'مقر', 'مكان', 'موقع', 'relocate', 'relocation', 'onsite']);
+/** "work"/"working"/«العمل» right after an experience word describe the experience, not the job (B4-S1). */
+const WORK_VERBS = new Set(['work', 'working', 'العمل', 'عمل']);
 const CLAUSE_SPLIT = /[.!?;؛\n\r|•]+|\s[-–—]\s|[–—]/u;
 const LOOKBACK = 6;
 
@@ -113,7 +115,11 @@ function foreignWorkPlace(rawText: string): boolean {
         if (STREET_BEFORE.has(words[i - 1] ?? '') || STREET_AFTER.has(words[i + wl] ?? '')) continue;
         let cue: 'work' | 'exp' | null = null;
         for (let j = i - 1; j >= Math.max(0, i - LOOKBACK); j--) {
-          if (WORKPLACE_WORDS.has(words[j])) { cue = 'work'; break; }
+          if (WORKPLACE_WORDS.has(words[j])) {
+            // «خبرة العمل في السعودية», "experience working on Saudi projects" → experience.
+            cue = WORK_VERBS.has(words[j]) && EXPERIENCE_WORDS.has(words[j - 1] ?? '') ? 'exp' : 'work';
+            break;
+          }
           if (EXPERIENCE_WORDS.has(words[j])) { cue = 'exp'; break; }
         }
         if (cue === 'exp') continue;

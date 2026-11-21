@@ -94,6 +94,10 @@ async function main() {
   assert.equal(resolvePlace('Experience in KSA required. Work location: Riyadh').nonEgypt, true);
   assert.deepEqual(p('Location: Cairo, experience in Saudi Arabia preferred.'), ['cairo', 'greater_cairo', false], 'B3-R3: the nearer cue decides');
   assert.equal(resolvePlace('مهندس مدني للعمل بالسعودية').nonEgypt, true);
+  // B4-S1: "working" right after "experience" describes the experience.
+  assert.deepEqual(p('Civil Engineer in Cairo; experience working on Saudi projects required.'), ['cairo', 'greater_cairo', false]);
+  assert.deepEqual(p('مهندس مدني بالقاهرة، خبرة العمل في السعودية مطلوبة'), ['cairo', 'greater_cairo', false]);
+  assert.equal(resolvePlace('Experience required, work in Riyadh').nonEgypt, true, 'an explicit "work in" abroad still counts');
   const both = resolvePlace('شركة مصرية بالقاهرة تطلب مهندسين للعمل في الرياض');
   assert.deepEqual([both.governorate, both.nonEgypt, both.conflict], [null, false, true], 'Egyptian + foreign work place → unresolved, never allocated');
   assert.equal(placeMatches({ metro: 'greater_cairo', governorate: 'cairo' }, both), false);

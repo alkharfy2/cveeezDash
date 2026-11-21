@@ -187,6 +187,18 @@ async function main() {
     assert.ok((r32.byRole.eng_sales?.vacancies ?? 0) >= 2, 'rounds 1 and 2 are two units');
     console.log('✓ B3-R2: rounds are never re-merged by the report');
 
+    // ── B4-R2: an absorbed employer's own rounds never fold into each other ──
+    const kp = (id: string, at: number, label: string, over: Partial<RawPosting> = {}) =>
+      upsertPosting(db, normalizePosting(raw({ sourceJobId: id, employerName: 'Kappa Builders', employerWebsite: null, title: 'Planning Engineer', ageLabel: label, observedAtMs: at, ...over })), { nowMs: at, mx: {} });
+    await kp('k1', NOW, 'قبل يومين');
+    const k2 = await kp('k2', NOW + 31 * DAY, 'قبل ساعة');
+    assert.ok(k2.vacancyId!.endsWith('_2'));
+    await kp('kw', NOW + 31 * DAY, 'قبل ساعة', { employerName: null, employerWebsite: 'https://kappa.test', title: 'Auditor' });
+    await kp('kx', NOW + 31 * DAY, 'قبل ساعة', { employerWebsite: 'https://kappa.test', title: 'Auditor' }); // folds the provisional Kappa
+    const k32 = await buildSupplyReport(db, NOW + 32 * DAY);
+    assert.ok((k32.byRole.eng_technical_office?.fresh ?? 0) >= 1, 'round 2 of the absorbed employer stays fresh');
+    console.log('✓ B4-R2: absorbed records fold only into the canonical employer, never into each other');
+
     // ── G9 in the report: a provisional employer folded later is not double-counted ──
     const mech = async () => (await buildSupplyReport(db, NOW + 3000)).byRole.eng_mechanical?.vacancies ?? 0;
     await upsertPosting(db, normalizePosting(raw({ sourceJobId: 's1', employerName: 'Sigma Group', employerWebsite: null, title: 'Mechanical Engineer' })), { nowMs: NOW, mx: {} });

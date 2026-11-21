@@ -142,7 +142,7 @@ export function normalizePosting(raw: RawPosting): NormalizedPosting {
     sameDomainJobPage,
     applyContext: recipient.applyEmail ? applyContextOf(deob.text, recipient.applyEmail) : 'none',
     titleSeniority: titleSeniority(raw.title),
-    textKey: createHash('sha256').update(normalizeKeyText(raw.description).slice(0, 4000)).digest('hex').slice(0, 16),
+    textKey: createHash('sha256').update(normalizeKeyText(raw.description)).digest('hex').slice(0, 16),
     publisher: raw.publisher,
     flags,
   };
